@@ -63,7 +63,10 @@ impl SpecialInstancePaths {
         layer: LayerId,
         bbox: Rect32,
     ) -> Arc<[usize]> {
-        let indices = db.query_cached_layer_record_indices(layer, bbox);
+        self.order_indices(db, db.query_cached_layer_record_indices(layer, bbox))
+    }
+
+    pub(super) fn order_indices(&self, db: &ChipViewDb, indices: Arc<[usize]>) -> Arc<[usize]> {
         if self.is_empty() {
             return indices;
         }

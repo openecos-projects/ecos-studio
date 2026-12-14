@@ -258,3 +258,84 @@ fn maps_check_curdir_index_entries_and_unindexed_files() {
         .to_string()
         .contains("Unindexed"));
 }
+
+#[test]
+fn catalog_does_not_authorize_a_physical_open_even_in_the_same_scope() {
+    let (_fixture, geometry, record) = shared_geometry_fixture();
+    let nodes = geometry.join("nodes.bin");
+    std::fs::write(&nodes, b"edit").unwrap();
+    let _guard = record.cache_verified_geometry();
+    let catalog = record.catalog_geometry().unwrap().unwrap();
+    assert_eq!(
+        catalog.path,
+        geometry.join("geometry.manifest").canonicalize().unwrap()
+    );
+    assert!(catalog.assets.is_empty());
+    assert!(record
+        .final_geometry_path()
+        .unwrap_err()
+        .to_string()
+        .contains("checksum"));
+    std::fs::write(&nodes, b"data").unwrap();
+    assert_eq!(record.final_geometry_path().unwrap(), Some(catalog.path));
+}
+
+#[test]
+fn catalog_rejects_invalid_deferred_files_and_stale_attempts() {
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
+    let check = |record: &Recording, message: &str| {
+        let error = record.catalog_geometry().err().unwrap().to_string();
+        assert!(error.contains(message), "{error}");
+    };
+    let nodes = geometry.join("nodes.bin");
+    std::fs::write(&nodes, b"x").unwrap();
+    check(&record, "size mismatch");
+    std::fs::remove_file(&nodes).unwrap();
+    std::fs::create_dir(&nodes).unwrap();
+    check(&record, "regular file");
+    std::fs::remove_dir(&nodes).unwrap();
+    std::fs::write(&nodes, b"data").unwrap();
+    record
+        .manifest
+        .shared_geometry
+        .as_mut()
+        .unwrap()
+        .files
+        .remove("nodes.bin");
+    check(&record, "Unindexed");
+    fixture.write(
+        "step/output/geometry/replay/manifest.json",
+        json!({"status":"recording","attempt_id":"b"}),
+    );
+    check(&record, "invalidated");
+}
+
+#[test]
+fn catalog_checks_manifest_and_each_consumed_role_before_parsing() {
+    for key in ["display.1", "layers", "drc"] {
+        let (_fixture, geometry, mut record) = shared_geometry_fixture();
+        let path = geometry.join("geometry.manifest");
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(format!("{key}=asset.gdisplay\n").as_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        let files = &mut record.manifest.shared_geometry.as_mut().unwrap().files;
+        files.insert(
+            "geometry.manifest".into(),
+            chipgeom_format::replay::Fingerprint {
+                size: bytes.len() as u64,
+                sha256: format!("{:x}", Sha256::digest(&bytes)),
+            },
+        );
+        files.insert("asset.gdisplay".into(), files["nodes.bin"].clone());
+        std::fs::write(geometry.join("asset.gdisplay"), b"edit").unwrap();
+        let checksum_error = || {
+            let error = record.catalog_geometry().err().unwrap().to_string();
+            assert!(error.contains("checksum"), "{error}");
+            error
+        };
+        assert!(checksum_error().ends_with("asset.gdisplay"));
+        bytes[0] = 0;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(checksum_error().ends_with("geometry.manifest"));
+    }
+}

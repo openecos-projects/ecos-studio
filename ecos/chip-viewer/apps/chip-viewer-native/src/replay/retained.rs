@@ -4,6 +4,7 @@ use chipgeom_format::replay::Scene;
 use std::time::{Duration, Instant};
 
 pub(super) struct RetainedFrame {
+    pub sampling: super::large_frame::SamplingSummary,
     pub macro_io: std::sync::Arc<super::macro_io::MacroIoCatalog>,
     pub clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
 
@@ -45,6 +46,7 @@ impl ReplayApp {
         let phase = self.current_phase();
         let caption = self.caption_text();
         self.retained = Some(RetainedFrame {
+            sampling: self.sampling,
             macro_io: self.macro_io.clone(),
             clock_instances: self.clock_instances.clone(),
             step: self.step,
@@ -83,6 +85,10 @@ impl ReplayApp {
         self.complete && self.pending.is_none() && self.retained.is_none()
     }
 
+    pub(super) fn displayed_sampling(&self) -> super::large_frame::SamplingSummary {
+        self.retained_display()
+            .map_or(self.sampling, |frame| frame.sampling)
+    }
     pub(super) fn displayed_complete(&self) -> bool {
         self.retained_display()
             .map_or(self.complete, |frame| frame.complete)

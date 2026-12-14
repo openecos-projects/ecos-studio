@@ -11,13 +11,18 @@ use std::{
 };
 
 pub fn assets(manifest: &Path) -> Result<Vec<(PathBuf, DisplayAsset)>> {
-    let snapshot = read_manifest(manifest)?;
+    display_assets(&read_manifest(manifest)?)
+}
+
+pub(crate) fn display_assets(
+    snapshot: &chipgeom_reader::GeometryManifest,
+) -> Result<Vec<(PathBuf, DisplayAsset)>> {
     let mut identities = std::collections::BTreeSet::new();
     snapshot
         .display
-        .into_iter()
+        .iter()
         .map(|path| {
-            let data = DisplayAsset::open(&path)?;
+            let data = DisplayAsset::open(path)?;
             ensure!(
                 identities.insert(
                     data.metadata["key"]
@@ -35,16 +40,19 @@ pub fn assets(manifest: &Path) -> Result<Vec<(PathBuf, DisplayAsset)>> {
                     "Display/geometry unit mismatch"
                 );
             }
-            Ok((path, data))
+            Ok((path.clone(), data))
         })
         .collect()
 }
 
+#[cfg(test)]
 pub fn discover(manifest: &Path) -> Result<Vec<MapCategory>> {
     Ok(categories(&assets(manifest)?))
 }
 
-pub(crate) fn categories(assets: &[(PathBuf, DisplayAsset)]) -> Vec<MapCategory> {
+pub(crate) fn categories<'a>(
+    assets: impl IntoIterator<Item = &'a (PathBuf, DisplayAsset)>,
+) -> Vec<MapCategory> {
     let mut groups = BTreeMap::<String, MapCategory>::new();
     for (path, asset) in assets {
         let meta = &asset.metadata;

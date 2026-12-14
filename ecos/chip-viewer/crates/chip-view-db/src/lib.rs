@@ -33,6 +33,8 @@ mod query_sample;
 pub use query_sample::LayerQuerySample;
 
 mod query_window;
+mod tile_records;
+pub use tile_records::TileRecordIndex;
 
 mod search;
 mod shape_lookup;
@@ -41,7 +43,9 @@ pub use search::BoundedShapeSearch;
 
 pub mod clock_tree;
 mod endpoint_shapes;
+mod owner_shapes;
 use endpoint_shapes::EndpointShapes;
+use owner_shapes::OwnerShapeLookup;
 
 pub struct ChipViewDb {
     connectivity_index: OnceLock<ConnectivityIndex>,
@@ -257,15 +261,9 @@ pub struct ShapeIdIndex {
 #[derive(Clone, Debug, Default)]
 pub struct OwnerNameIndex {
     names: Vec<Arc<str>>,
-    name_by_owner: HashMap<(u8, u64), u32>,
-    aliases_by_owner: HashMap<(u8, u64), Vec<u32>>,
+    // Stable owner order keeps the first name canonical and all aliases adjacent.
+    name_by_type: Vec<Vec<(u64, u32)>>,
     owner_shapes: OnceLock<OwnerShapeLookup>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct OwnerShapeLookup {
-    by_name: BTreeMap<Arc<str>, Vec<ShapeId>>,
-    shapes_by_owner: HashMap<(u8, u64), Vec<ShapeId>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -727,24 +725,12 @@ impl LayerShapeIndex {
     }
 }
 
-fn extend_name_shapes(
-    by_name: &mut BTreeMap<Arc<str>, Vec<ShapeId>>,
-    names: &[Arc<str>],
-    name_id: u32,
-    shape_ids: &[ShapeId],
-) {
-    let Some(name) = names.get(name_id as usize) else {
-        return;
-    };
-    by_name
-        .entry(Arc::clone(name))
-        .or_default()
-        .extend_from_slice(shape_ids);
-}
-
 impl OwnerNameIndex {
     fn from_snapshot(snapshot: &GeometrySnapshot) -> Self {
         let owner_names = snapshot.name_records().iter().filter_map(|record| {
+            if record.owner_type == OwnerType::None as u8 {
+                return None;
+            }
             Some((
                 record.owner_type,
                 record.owner_id,
@@ -759,15 +745,13 @@ impl OwnerNameIndex {
         // and shared between the name table and the lazy search lookup.
         let mut names = Vec::<Arc<str>>::new();
         let mut name_ids = HashMap::<Arc<str>, u32>::new();
-        let mut name_by_owner = HashMap::<(u8, u64), u32>::new();
-        let mut aliases_by_owner = HashMap::<(u8, u64), Vec<u32>>::new();
+        let mut name_by_type = Vec::<Vec<(u64, u32)>>::new();
         for (owner_type, owner_id, name) in owner_names {
             // Local names (for example via master names stored on OwnerRef.name_id)
             // share the name-record file but are not owner-name query keys.
             if owner_type == OwnerType::None as u8 {
                 continue;
             }
-            let owner_key = (owner_type, owner_id);
             let name = name.as_ref();
             let name_id = match name_ids.get(name) {
                 Some(&name_id) => name_id,
@@ -779,21 +763,27 @@ impl OwnerNameIndex {
                     name_id
                 }
             };
-            if let Some(&canonical) = name_by_owner.get(&owner_key) {
-                if canonical != name_id {
-                    let aliases = aliases_by_owner.entry(owner_key).or_default();
-                    if !aliases.contains(&name_id) {
-                        aliases.push(name_id);
-                    }
-                }
-            } else {
-                name_by_owner.insert(owner_key, name_id);
+            let kind = owner_type as usize;
+            if kind >= name_by_type.len() {
+                name_by_type.resize_with(kind + 1, Vec::new);
             }
+            name_by_type[kind].push((owner_id, name_id));
+        }
+        for entries in &mut name_by_type {
+            entries.sort_by_key(|entry| entry.0);
+            // Repeated aliases may be separated by other names. Keep the
+            // canonical record first and copy each owner's shapes just once per name.
+            for group in entries.chunk_by_mut(|a, b| a.0 == b.0) {
+                if group.len() > 2 {
+                    let canonical = group[0].1;
+                    group.sort_unstable_by_key(|&(_, name)| (name != canonical, name));
+                }
+            }
+            entries.dedup();
         }
         Self {
             names,
-            name_by_owner,
-            aliases_by_owner,
+            name_by_type,
             owner_shapes: OnceLock::new(),
         }
     }
@@ -815,68 +805,12 @@ impl OwnerNameIndex {
             .get_or_init(|| self.build_owner_shapes(shapes, owners))
     }
 
-    fn build_owner_shapes(&self, shapes: &[ShapeRecord], owners: &[OwnerRef]) -> OwnerShapeLookup {
-        // Group alive shapes by owner key with a single sort instead of
-        // growing one small Vec per owner through repeated map inserts.
-        let mut owner_shape_pairs = Vec::with_capacity(shapes.len());
-        for shape in shapes {
-            if shape.state != ShapeState::Alive as u8 {
-                continue;
-            }
-            let Some(owner) = owners.get(shape.owner_index as usize) else {
-                continue;
-            };
-            owner_shape_pairs.push(((owner.owner_type, owner.owner_id), shape.id));
-        }
-        owner_shape_pairs.sort_unstable();
-        let mut shapes_by_owner = HashMap::<(u8, u64), Vec<ShapeId>>::new();
-        let mut group_start = 0;
-        while group_start < owner_shape_pairs.len() {
-            let mut group_end = group_start + 1;
-            while group_end < owner_shape_pairs.len()
-                && owner_shape_pairs[group_end].0 == owner_shape_pairs[group_start].0
-            {
-                group_end += 1;
-            }
-            // Sorting the full pair makes each group's ids ascending; distinct
-            // shape records can still share one id, so dedup once per group.
-            let mut shape_ids: Vec<ShapeId> = owner_shape_pairs[group_start..group_end]
-                .iter()
-                .map(|pair| pair.1)
-                .collect();
-            shape_ids.dedup();
-            shapes_by_owner.insert(owner_shape_pairs[group_start].0, shape_ids);
-            group_start = group_end;
-        }
-
-        let mut by_name = BTreeMap::<Arc<str>, Vec<ShapeId>>::new();
-        for (&owner_key, &name_id) in &self.name_by_owner {
-            let Some(shape_ids) = shapes_by_owner.get(&owner_key) else {
-                continue;
-            };
-            extend_name_shapes(&mut by_name, &self.names, name_id, shape_ids);
-            if let Some(aliases) = self.aliases_by_owner.get(&owner_key) {
-                for &alias_id in aliases {
-                    extend_name_shapes(&mut by_name, &self.names, alias_id, shape_ids);
-                }
-            }
-        }
-        for shape_ids in by_name.values_mut() {
-            shape_ids.sort_unstable();
-            shape_ids.dedup();
-        }
-        OwnerShapeLookup {
-            by_name,
-            shapes_by_owner,
-        }
-    }
-
     pub fn query(&self, shapes: &[ShapeRecord], owners: &[OwnerRef], name: &str) -> Vec<ShapeId> {
         self.owner_shapes(shapes, owners)
             .by_name
             .get(name)
-            .cloned()
             .unwrap_or_default()
+            .to_vec()
     }
 
     pub fn query_pattern(
@@ -901,10 +835,9 @@ impl OwnerNameIndex {
         owner_id: u64,
     ) -> Vec<ShapeId> {
         self.owner_shapes(shapes, owners)
-            .shapes_by_owner
-            .get(&(owner_type, owner_id))
-            .cloned()
+            .get(owner_type, owner_id)
             .unwrap_or_default()
+            .to_vec()
     }
 
     pub fn estimated_heap_bytes(&self) -> usize {
@@ -913,44 +846,22 @@ impl OwnerNameIndex {
             .iter()
             .map(|name| size_of::<Arc<str>>() + name.len())
             .sum::<usize>();
-        let name_by_owner_bytes =
-            self.name_by_owner.len() * (size_of::<(u8, u64)>() + size_of::<u32>());
-        let aliases_by_owner_bytes = self
-            .aliases_by_owner
-            .values()
-            .map(|name_ids| size_of::<Vec<u32>>() + name_ids.capacity() * size_of::<u32>())
+        let name_by_owner_bytes = self
+            .name_by_type
+            .iter()
+            .map(|v| v.capacity() * size_of::<(u64, u32)>())
             .sum::<usize>();
-        let owner_shape_bytes = self.owner_shapes.get().map_or(0, |lookup| {
-            let by_name_bytes = lookup.by_name.len() * size_of::<Arc<str>>()
-                + lookup
-                    .by_name
-                    .values()
-                    .map(|shape_ids| {
-                        size_of::<Vec<ShapeId>>() + shape_ids.capacity() * size_of::<ShapeId>()
-                    })
-                    .sum::<usize>();
-            let shapes_by_owner_bytes = lookup
-                .shapes_by_owner
-                .values()
-                .map(|shape_ids| {
-                    size_of::<(u8, u64)>()
-                        + size_of::<Vec<ShapeId>>()
-                        + shape_ids.capacity() * size_of::<ShapeId>()
-                })
-                .sum::<usize>();
-            by_name_bytes + shapes_by_owner_bytes
-        });
         size_of::<Self>()
             + name_bytes
             + name_by_owner_bytes
-            + aliases_by_owner_bytes
-            + owner_shape_bytes
+            + self.owner_shapes.get().map_or(0, OwnerShapeLookup::bytes)
     }
 
     pub fn name_for_owner(&self, owner_type: u8, owner_id: u64) -> Option<&str> {
-        self.name_by_owner
-            .get(&(owner_type, owner_id))
-            .map(|&name_id| self.names[name_id as usize].as_ref())
+        let entries = self.name_by_type.get(owner_type as usize)?;
+        let i = entries.partition_point(|entry| entry.0 < owner_id);
+        let &(id, name) = entries.get(i)?;
+        (id == owner_id).then(|| self.names[name as usize].as_ref())
     }
 }
 
@@ -1604,7 +1515,7 @@ fn resolve_endpoint_pins_from_parts(
                         .instance_bbox
                         .map_or(shape.bbox, |r| union_rect(r, shape.bbox)),
                 );
-                if let Some(pin) = endpoints.pin_bbox(owner.path0, pin) {
+                if let Some(pin) = endpoints.pin_bbox(shapes, owner.path0, pin) {
                     geometry.pin_bbox = Some(geometry.pin_bbox.map_or(pin, |r| union_rect(r, pin)));
                 }
             }
@@ -2185,14 +2096,35 @@ impl ChipViewDb {
     }
 
     pub fn query_endpoint_pin_name(&self, instance_name: &str, pin_name: &str) -> Vec<ShapeId> {
-        self.endpoint_index().query(instance_name, pin_name)
+        self.endpoint_index()
+            .query(self.snapshot.shapes(), instance_name, pin_name)
     }
 
     /// Prepare the indexes used by interactive timing-path selection on the report loader thread.
     pub fn prewarm_timing_endpoints(&self) {
-        self.endpoint_index();
-        self.name_index()
-            .owner_shapes(self.snapshot.shapes(), self.snapshot.owners());
+        let shapes = self.snapshot.shapes();
+        let owners = self.snapshot.owners();
+        if shapes.len() < PARALLEL_SCAN_MIN_SHAPES || self.endpoint_shapes.get().is_some() {
+            self.endpoint_index();
+            self.name_index().owner_shapes(shapes, owners);
+            return;
+        }
+        // Grouping shape IDs is independent of reading names. Only the thread
+        // initializing the name index starts that work ahead of the join.
+        std::thread::scope(|scope| {
+            let mut rows = None;
+            let names = self.name_index.get_or_init(|| {
+                rows = Some(scope.spawn(|| owner_shapes::OwnerRows::build(shapes, owners)));
+                OwnerNameIndex::from_snapshot(&self.snapshot)
+            });
+            scope.spawn(|| self.endpoint_index());
+            names.owner_shapes.get_or_init(|| match rows {
+                Some(job) => {
+                    names.index_owner_rows(job.join().expect("owner index worker panicked"))
+                }
+                None => names.build_owner_shapes(shapes, owners),
+            });
+        });
     }
 
     fn endpoint_index(&self) -> &EndpointShapes {
@@ -4276,11 +4208,11 @@ mod tests {
             ),
             legacy_endpoint_pins_from_parts(&shapes, &owners, &ids, &name_index, &requests)
         );
-        assert_eq!(lookup.query("u0", "A"), vec![9, 3]);
-        assert_eq!(lookup.query("u1", "A"), vec![4]);
-        assert_eq!(lookup.query("", "CLK"), vec![5]);
-        assert_eq!(lookup.query("", "top/CLK"), vec![5]);
-        assert!(lookup.query("missing", "A").is_empty());
+        assert_eq!(lookup.query(&shapes, "u0", "A"), vec![9, 3]);
+        assert_eq!(lookup.query(&shapes, "u1", "A"), vec![4]);
+        assert_eq!(lookup.query(&shapes, "", "CLK"), vec![5]);
+        assert_eq!(lookup.query(&shapes, "", "top/CLK"), vec![5]);
+        assert!(lookup.query(&shapes, "missing", "A").is_empty());
     }
 
     #[test]

@@ -13,6 +13,9 @@ use super::{
     LoadedViewer, PendingFocus,
 };
 
+#[path = "timing_labels.rs"]
+mod timing_labels;
+
 const MAX_ROUTED_TIMING_SHAPES: usize = 20_000;
 const MAX_ROUTED_TIMING_SHAPES_PER_NET: usize = 4_096;
 const TIMING_ANCHOR_TOLERANCE_DBU: i32 = 2;
@@ -658,7 +661,7 @@ impl TimingPanelState {
                     egui::vec2(TIMELINE_Y_AXIS_WIDTH, graph_height),
                     egui::Sense::hover(),
                 );
-                let axis_plot_top = axis_rect.top() + TIMELINE_VERTICAL_PADDING + 4.0;
+                let axis_plot_top = axis_rect.top() + timing_labels::PLOT_TOP;
                 let axis_plot_bottom =
                     axis_rect.bottom() - TIMELINE_AXIS_LABEL_HEIGHT - TIMELINE_VERTICAL_PADDING;
                 paint_timeline_axis(
@@ -686,7 +689,7 @@ impl TimingPanelState {
                         let painter = ui.painter_at(rect);
                         painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(24, 26, 30));
 
-                        let plot_top = rect.top() + TIMELINE_VERTICAL_PADDING + 4.0;
+                        let plot_top = rect.top() + timing_labels::PLOT_TOP;
                         let plot_bottom =
                             rect.bottom() - TIMELINE_AXIS_LABEL_HEIGHT - TIMELINE_VERTICAL_PADDING;
                         paint_timeline_grid(&painter, rect, &scale, plot_top, plot_bottom);
@@ -753,16 +756,11 @@ impl TimingPanelState {
                                 label_color,
                             );
                             if selected || (is_max && selected_stage.is_none()) {
-                                let label_y = if point.y - 13.0 > plot_top {
-                                    point.y - 13.0
-                                } else {
-                                    point.y + 15.0
-                                };
-                                painter.text(
-                                    egui::pos2(point.x, label_y),
-                                    egui::Align2::CENTER_CENTER,
+                                timing_labels::delay(
+                                    &painter,
+                                    rect,
+                                    point.x,
                                     format_timing_delay(stage.delay_ns),
-                                    egui::FontId::monospace(9.0),
                                     if selected {
                                         HIGHLIGHTED_ROUTE_COLOR
                                     } else {
@@ -985,6 +983,7 @@ impl TimingPanelState {
             }
         }
 
+        let mut labels = Vec::with_capacity(6);
         let stage_count = path.stages.len();
         for (stage_index, stage_geometry) in geometry.stages.iter().enumerate() {
             let Some(bbox) = stage_geometry.anchor_bbox else {
@@ -1023,6 +1022,12 @@ impl TimingPanelState {
                     egui::Stroke::new(2.2_f32, SELECTED_PIN_RING_COLOR),
                 );
             }
+            if stage_index == 0 {
+                labels.push((center, "Start".to_owned(), START_PIN_COLOR));
+            }
+            if stage_index + 1 == stage_count {
+                labels.push((center, "End".to_owned(), END_PIN_COLOR));
+            }
             drawn += 1;
         }
         for (endpoint, color, is_launch, label) in [
@@ -1049,16 +1054,12 @@ impl TimingPanelState {
                 if !canvas.expand(18.0).contains(center) {
                     continue;
                 }
-                paint_timing_clock_endpoint_marker(
-                    painter,
-                    center,
-                    color,
-                    is_launch,
-                    &format!("{label}{suffix}"),
-                );
+                paint_timing_clock_endpoint_marker(painter, center, color, is_launch);
+                labels.push((center, format!("{label}{suffix}"), color));
                 drawn += 1;
             }
         }
+        timing_labels::endpoints(painter, canvas, &labels);
         drawn
     }
 
@@ -1812,7 +1813,6 @@ fn paint_timing_clock_endpoint_marker(
     center: egui::Pos2,
     color: egui::Color32,
     is_launch: bool,
-    label: &str,
 ) {
     let radius = 9.0;
     painter.circle_filled(
@@ -1845,13 +1845,6 @@ fn paint_timing_clock_endpoint_marker(
         if is_launch { "L" } else { "C" },
         egui::FontId::monospace(9.0),
         egui::Color32::from_rgb(8, 12, 18),
-    );
-    painter.text(
-        center + egui::vec2(13.0, -11.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::monospace(9.0),
-        color,
     );
 }
 

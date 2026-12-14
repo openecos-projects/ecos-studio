@@ -1,38 +1,86 @@
-//! Exact endpoint port rectangles, indexed once per snapshot for routed overlays.
+//! Endpoint rectangles and routed overlay queries share a single path-sorted
+//! pin index. Ordinals address the mapped geometry and retain shape-table order.
 use super::{lookup_name_variants, OwnerNameIndex};
 use chipgeom_format::{OwnerRef, OwnerType, Rect32, ShapeId, ShapeRecord, ShapeState};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-// The ordinal retains original shape-table order across names and instance paths.
-// When a route touches multiple pin rectangles, the first match wins.
-type NamedShapes = HashMap<String, Vec<(usize, ShapeId)>>;
+#[derive(Default)]
+struct Symbols(HashMap<String, u32>);
+
+impl Symbols {
+    fn intern(&mut self, name: &str) -> u32 {
+        if let Some(&id) = self.0.get(name) {
+            return id;
+        }
+        let id = self.0.len() as u32;
+        self.0.insert(name.to_owned(), id);
+        id
+    }
+}
+
+#[derive(Default)]
+struct PinNames {
+    exact: Symbols,
+    folded: Symbols,
+    variants: Vec<Vec<(u32, Option<u32>)>>,
+}
+
+impl PinNames {
+    fn intern(&mut self, name: &str) -> u32 {
+        let id = self.exact.intern(name);
+        if id as usize == self.variants.len() {
+            let variants = lookup_name_variants(name)
+                .into_iter()
+                .map(|variant| {
+                    let lower = variant.to_ascii_lowercase();
+                    let base = lower
+                        .split_once('[')
+                        .map(|(base, _)| self.folded.intern(base));
+                    (self.folded.intern(&lower), base)
+                })
+                .collect();
+            self.variants.push(variants);
+        }
+        id
+    }
+}
+
+struct Pin {
+    path: u32,
+    symbol: u32,
+    ordinal: usize,
+}
 
 #[derive(Default)]
 pub(super) struct EndpointShapes {
-    instances: HashMap<String, Vec<u32>>,
-    pins: HashMap<u32, NamedShapes>,
-    ports: NamedShapes,
+    instances: Vec<(Arc<str>, u32)>,
+    pins: Vec<Pin>,
+    names: PinNames,
+    ports: HashMap<String, Vec<usize>>,
     timing_ports: HashMap<String, Rect32>,
-    timing_pins: HashMap<u32, PinBounds>,
 }
 
-#[derive(Default)]
-struct PinBounds {
-    exact: HashMap<String, Rect32>,
-    indexed_by_base: HashMap<String, Rect32>,
-}
-
-fn include(table: &mut HashMap<String, Rect32>, name: &str, bbox: Rect32) {
-    if let Some(existing) = table.get_mut(name) {
-        existing.include(bbox);
-    } else {
-        table.insert(name.to_owned(), bbox);
+// The cursor always points to the first alias for the current owner.
+fn canonical_name(names: &OwnerNameIndex, owner: &OwnerRef, cursor: &mut usize) -> Option<u32> {
+    let entries = names.name_by_type.get(owner.owner_type as usize)?;
+    let target = owner.owner_id;
+    if entries.get(*cursor).is_some_and(|e| e.0 < target) {
+        *cursor += 1;
     }
+    if entries.get(*cursor).is_none_or(|e| e.0 != target) {
+        *cursor = entries.partition_point(|e| e.0 < target);
+    }
+    let &(id, name) = entries.get(*cursor)?;
+    (id == target).then_some(name)
 }
 
 impl EndpointShapes {
     pub(super) fn new(shapes: &[ShapeRecord], owners: &[OwnerRef], names: &OwnerNameIndex) -> Self {
         let mut index = Self::default();
+        // Advance linearly over the usual owner-ordered export. Restart the
+        // search on backwards jumps, keeping the first alias canonical.
+        let mut cursors = [0usize; 256];
+        let mut symbols = vec![None; names.names.len()];
         for (ordinal, shape) in shapes.iter().enumerate() {
             if shape.state != ShapeState::Alive as u8 {
                 continue;
@@ -40,62 +88,59 @@ impl EndpointShapes {
             let Some(owner) = owners.get(shape.owner_index as usize) else {
                 continue;
             };
-            let kind = OwnerType::from_raw(owner.owner_type);
-            if !matches!(
-                kind,
-                Some(
-                    OwnerType::InstanceBBox
-                        | OwnerType::InstanceHalo
-                        | OwnerType::InstancePinPortShape
-                        | OwnerType::IoPinPortShape
-                        | OwnerType::PinPortShape
-                )
-            ) {
-                continue;
-            }
-            let Some(name) = names.name_for_owner(owner.owner_type, owner.owner_id) else {
+            let Some(
+                kind @ (OwnerType::InstanceBBox
+                | OwnerType::InstanceHalo
+                | OwnerType::InstancePinPortShape
+                | OwnerType::IoPinPortShape
+                | OwnerType::PinPortShape),
+            ) = OwnerType::from_raw(owner.owner_type)
+            else {
                 continue;
             };
-            let name = name.trim();
+            let Some(name_id) =
+                canonical_name(names, owner, &mut cursors[owner.owner_type as usize])
+            else {
+                continue;
+            };
+            let raw = &names.names[name_id as usize];
+            let name = raw.trim();
             match kind {
-                Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo) => {
-                    index
-                        .instances
-                        .entry(name.to_owned())
-                        .or_default()
-                        .push(owner.path0);
+                OwnerType::InstanceBBox | OwnerType::InstanceHalo => {
+                    index.instances.push((Arc::clone(raw), owner.path0));
                 }
-                Some(OwnerType::InstancePinPortShape) => {
-                    let bounds = index.timing_pins.entry(owner.path0).or_default();
-                    for variant in lookup_name_variants(name) {
-                        let folded = variant.to_ascii_lowercase();
-                        include(&mut bounds.exact, &folded, shape.bbox);
-                        if let Some((base, _)) = folded.split_once('[') {
-                            include(&mut bounds.indexed_by_base, base, shape.bbox);
-                        }
-                    }
-                    index
-                        .pins
-                        .entry(owner.path0)
-                        .or_default()
-                        .entry(name.to_owned())
-                        .or_default()
-                        .push((ordinal, shape.id));
+                OwnerType::InstancePinPortShape => {
+                    let symbol =
+                        *symbols[name_id as usize].get_or_insert_with(|| index.names.intern(name));
+                    index.pins.push(Pin {
+                        path: owner.path0,
+                        symbol,
+                        ordinal,
+                    });
                 }
-                Some(OwnerType::PinPortShape) if owner.path0 != 0 => {}
-                Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape) => {
+                OwnerType::PinPortShape if owner.path0 != 0 => {}
+                OwnerType::IoPinPortShape | OwnerType::PinPortShape => {
                     if owner.path0 == 0 {
-                        include(&mut index.timing_ports, name, shape.bbox);
+                        index
+                            .timing_ports
+                            .entry(name.to_owned())
+                            .and_modify(|r| r.include(shape.bbox))
+                            .or_insert(shape.bbox);
                     }
                     index
                         .ports
                         .entry(name.to_owned())
                         .or_default()
-                        .push((ordinal, shape.id));
+                        .push(ordinal);
                 }
                 _ => unreachable!(),
             }
         }
+        index
+            .instances
+            .sort_unstable_by(|a, b| a.0.trim().cmp(b.0.trim()));
+        index.pins.sort_unstable_by_key(|p| (p.path, p.ordinal));
+        index.pins.shrink_to_fit();
         index
     }
 
@@ -103,59 +148,81 @@ impl EndpointShapes {
         self.timing_ports.get(name).copied()
     }
 
-    pub(super) fn pin_bbox(&self, path: u32, pin: &str) -> Option<Rect32> {
-        let bounds = self.timing_pins.get(&path)?;
+    fn pins_for(&self, path: u32) -> impl Iterator<Item = &Pin> {
+        let first = self.pins.partition_point(|p| p.path < path);
+        self.pins[first..]
+            .iter()
+            .take_while(move |p| p.path == path)
+    }
+
+    pub(super) fn pin_bbox(&self, shapes: &[ShapeRecord], path: u32, pin: &str) -> Option<Rect32> {
         let mut result = None;
         for name in lookup_name_variants(pin) {
-            let name = name.to_ascii_lowercase();
-            let base = name
+            let lower = name.to_ascii_lowercase();
+            let symbols = &self.names.folded.0;
+            let exact = symbols.get(&lower).copied();
+            let base = lower
                 .split_once('[')
-                .and_then(|(base, _)| bounds.exact.get(base));
-            for &r in [
-                bounds.exact.get(&name),
-                bounds.indexed_by_base.get(&name),
-                base,
-            ]
-            .into_iter()
-            .flatten()
-            {
+                .and_then(|(base, _)| symbols.get(base))
+                .copied();
+            // Include in record order per key, preserving Rect32's empty
+            // rectangle handling before taking the union across keys.
+            let mut bounds = [None::<Rect32>; 3];
+            for p in self.pins_for(path) {
+                for &(id, indexed) in &self.names.variants[p.symbol as usize] {
+                    let matches = [
+                        Some(id) == exact,
+                        indexed.is_some() && indexed == exact,
+                        Some(id) == base,
+                    ];
+                    for (slot, matched) in bounds.iter_mut().zip(matches) {
+                        if matched {
+                            slot.get_or_insert_default().include(shapes[p.ordinal].bbox);
+                        }
+                    }
+                }
+            }
+            for r in bounds.into_iter().flatten() {
                 result = Some(result.map_or(r, |old| super::union_rect(old, r)));
             }
         }
-
         result
     }
 
-    pub(super) fn query(&self, instance: &str, pin: &str) -> Vec<ShapeId> {
+    pub(super) fn query(&self, records: &[ShapeRecord], instance: &str, pin: &str) -> Vec<ShapeId> {
         let mut shapes = Vec::new();
-        let mut collect = |table: &NamedShapes, name: &str| {
-            if let Some(found) = table.get(name) {
-                shapes.extend_from_slice(found);
-            }
-        };
         if instance.is_empty() {
             for name in lookup_name_variants(pin) {
-                collect(&self.ports, name);
+                if let Some(found) = self.ports.get(name) {
+                    shapes.extend_from_slice(found);
+                }
             }
         } else {
             let qualified = format!("{instance}/{pin}");
-            let names = lookup_name_variants(&qualified);
-            let local_names = lookup_name_variants(pin);
-            for path in lookup_name_variants(instance)
+            let symbols: Vec<_> = lookup_name_variants(&qualified)
                 .into_iter()
-                .filter_map(|name| self.instances.get(name))
-                .flatten()
-            {
-                if let Some(table) = self.pins.get(path) {
-                    for name in names.iter().chain(&local_names) {
-                        collect(table, name);
-                    }
+                .chain(lookup_name_variants(pin))
+                .filter_map(|name| self.names.exact.0.get(name).copied())
+                .collect();
+            for instance in lookup_name_variants(instance) {
+                let first = self
+                    .instances
+                    .partition_point(|(name, _)| name.trim() < instance);
+                for (_, path) in self.instances[first..]
+                    .iter()
+                    .take_while(|(name, _)| name.trim() == instance)
+                {
+                    shapes.extend(
+                        self.pins_for(*path)
+                            .filter(|p| symbols.contains(&p.symbol))
+                            .map(|p| p.ordinal),
+                    );
                 }
             }
         }
         shapes.sort_unstable();
         shapes.dedup();
-        shapes.into_iter().map(|(_, id)| id).collect()
+        shapes.into_iter().map(|i| records[i].id).collect()
     }
 }
 
@@ -195,8 +262,62 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(
-            EndpointShapes::new(&shapes, &owners, &names).query("", "OUT"),
+            EndpointShapes::new(&shapes, &owners, &names).query(&shapes, "", "OUT"),
             [1, 3]
         );
+    }
+
+    #[test]
+    fn exact_lookup_preserves_ordinals_and_folded_bus_queries_do_not_merge_siblings() {
+        let data = [
+            (OwnerType::InstanceBBox, 20, " u "),
+            (OwnerType::InstanceHalo, 21, "u"),
+            (OwnerType::InstancePinPortShape, 90, "u/D[0]"),
+            (OwnerType::InstancePinPortShape, 11, "D[1]"),
+            (OwnerType::InstancePinPortShape, 10, "d"),
+            (OwnerType::InstancePinPortShape, 35, "D[0]"),
+        ];
+        let names = OwnerNameIndex::from_names(data.map(|(kind, id, name)| (kind as u8, id, name)));
+        let owners = data.map(|(kind, id, _)| OwnerRef {
+            owner_type: kind as u8,
+            owner_id: id,
+            path0: u32::MAX,
+            ..Default::default()
+        });
+        let bbox = |lx, hx| Rect32 {
+            lx,
+            hx,
+            ly: 2,
+            hy: 4,
+        };
+        let shapes = [
+            (0, 1, 0),
+            (1, 2, 1),
+            (2, 99, 10),
+            (3, 44, 90),
+            (4, 77, 30),
+            (5, 3, 20),
+            (2, 99, 12),
+        ]
+        .map(|(owner_index, id, x)| ShapeRecord {
+            owner_index,
+            id,
+            bbox: bbox(x, x + 1),
+            state: ShapeState::Alive as u8,
+            ..Default::default()
+        });
+        let index = EndpointShapes::new(&shapes, &owners, &names);
+        assert_eq!(index.query(&shapes, "u", "D[0]"), [99, 3, 99]);
+        assert!(index.query(&shapes, "u", "d[0]").is_empty());
+        assert_eq!(
+            index.pin_bbox(&shapes, u32::MAX, "top/d[0]"),
+            Some(bbox(10, 31))
+        );
+        assert_eq!(
+            index.pin_bbox(&shapes, u32::MAX, "D[8]"),
+            Some(bbox(30, 31))
+        );
+        assert_eq!(index.pin_bbox(&shapes, u32::MAX, "D"), Some(bbox(10, 91)));
+        assert_eq!(index.pin_bbox(&shapes, u32::MAX, "unknown"), None);
     }
 }

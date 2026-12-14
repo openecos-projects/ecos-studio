@@ -243,3 +243,36 @@ fn selected_object_card_shows_geometry_and_identity_with_the_drawer_open_or_clos
             .any(|label| label.ends_with("DBU") || label.ends_with("µm")));
     }
 }
+
+#[test]
+fn retained_lod_notice_stacks_above_gpu_limit() {
+    let fixture = Fixture::new();
+    fixture.write("attempts/a/frames/0.json",json!({"sequence":0,"base_revision":-1,"checkpoint":true,"upsert":{"die":{"kind":"die","bbox":[0,0,100,100]}},"remove":[]}));
+    let mut app = stage_app(&fixture, "place");
+    app.sampling.record_dropped("via");
+    app.sampling.record_kept();
+    let summary = app.sampling;
+    app.retain_display();
+    app.sampling = Default::default();
+    assert_eq!(app.displayed_sampling(), summary);
+    app.canvas_cache.static_truncated = true;
+    let ctx = egui::Context::default();
+    let output = ctx.run(input(1200.0), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui, None));
+    });
+    let bounds = |prefix: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().starts_with(prefix) => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(bounds("Large-layout LOD").bottom() < bounds("Geometry sampled").top());
+    app.clear_animation();
+    assert!(!app.displayed_sampling().is_active());
+}

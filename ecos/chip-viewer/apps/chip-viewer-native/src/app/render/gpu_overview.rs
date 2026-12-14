@@ -421,8 +421,9 @@ impl LoadedViewer {
                     ))
                     .or_default() += tiles.len();
             }
+            instances.shrink_to_fit();
             let byte_size =
-                instances.len() * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>();
+                instances.capacity() * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>();
             self.gpu_tile_instances.insert(
                 buffer_key,
                 std::sync::Arc::new(GpuTileData {
@@ -433,6 +434,9 @@ impl LoadedViewer {
                 }),
             );
         }
+        gpu_tile_worker::trim_cache(&mut self.gpu_tile_instances, |key| {
+            (*key != buffer_key).then_some(i128::from(key.zoom_tier != OVERVIEW_ZOOM_TIER))
+        });
         let tile_instances = &self.gpu_tile_instances[&buffer_key];
         let uniform = self.gpu_canvas_uniform(
             world,

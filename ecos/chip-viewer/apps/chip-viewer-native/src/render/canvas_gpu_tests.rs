@@ -286,3 +286,51 @@ fn line_instances_retain_physical_width_for_camera_zoom() {
         ([200, 700, 550, 700], 80.0)
     );
 }
+
+#[test]
+fn tile_size_scales_with_density_and_handles_extreme_bounds() {
+    use chipgeom_format::Rect32;
+    let die = Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 1_300_000,
+        hy: 1_300_000,
+    };
+    assert_eq!(gpu_tile_size_dbu(die, 500_000), 600_000);
+    assert_eq!(gpu_tile_size_dbu(Rect32::default(), 1_000_000), 600_000);
+    assert_eq!(
+        gpu_tile_size_dbu(
+            Rect32 {
+                hx: 50_000,
+                hy: 50_000,
+                ..die
+            },
+            1_000_000
+        ),
+        600_000
+    );
+    assert_eq!(gpu_tile_size_dbu(die, 100_000_000), 120_000);
+    assert_eq!(
+        gpu_tile_size_dbu(
+            Rect32 {
+                lx: i32::MIN,
+                hx: i32::MAX,
+                ..die
+            },
+            15_462_057
+        ),
+        600_000
+    );
+    let size = gpu_tile_size_dbu(die, 15_462_057);
+    assert!((180_000..182_000).contains(&size));
+    let zoom = Rect32 {
+        lx: 450_000,
+        ly: 450_000,
+        hx: 650_000,
+        hy: 650_000,
+    };
+    assert_eq!(
+        tile_coords_for_bbox(zoom, size),
+        [(2, 2), (2, 3), (3, 2), (3, 3)]
+    );
+}

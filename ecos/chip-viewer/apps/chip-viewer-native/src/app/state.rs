@@ -43,8 +43,15 @@ pub struct CanvasRenderStats {
 struct GpuCachedLabel {
     shape_id: ShapeId,
     key: ShapeLabelKey,
-    rect: Rect32,
     text: String,
+    kind: ShapeLabelKind,
+}
+
+// Retain only geometry and owner references until the label fits on screen.
+struct GpuLabelRecord {
+    shape_id: ShapeId,
+    owner_index: u32,
+    rect: Rect32,
     kind: ShapeLabelKind,
     category: u8,
     context_only: bool,
@@ -53,7 +60,7 @@ struct GpuCachedLabel {
 
 struct GpuTileData {
     instances: std::sync::Arc<Vec<crate::canvas_gpu::GpuShapeInstance>>,
-    labels: Vec<GpuCachedLabel>,
+    labels: Vec<GpuLabelRecord>,
     visibility_counts: BTreeMap<(u8, u8, bool), usize>,
     byte_size: usize,
 }
@@ -1256,6 +1263,9 @@ impl OwnerCategoryCache {
         if self.epoch != epoch {
             self.epoch = epoch;
             self.categories.clear();
+        }
+        if owner.owner_type == OwnerType::Via as u8 {
+            return Some(DrawingCategory::Vias);
         }
         // Detail owners share their classification by parent path and need no per-shape cache entry.
         if matches!(

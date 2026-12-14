@@ -203,10 +203,17 @@ pub fn routing_layers(record: &Recording) -> anyhow::Result<Vec<RoutingLayer>> {
         return Ok(Vec::new());
     };
     let manifest = chipgeom_reader::read_manifest(&path)?;
-    let Some(layers) = manifest.layers else {
+    layers_from_manifest(&path, manifest.layers.as_deref())
+}
+
+pub(super) fn layers_from_manifest(
+    path: &std::path::Path,
+    layers: Option<&std::path::Path>,
+) -> anyhow::Result<Vec<RoutingLayer>> {
+    let Some(layers) = layers else {
         return Ok(Vec::new());
     };
-    let path = super::data::within(path.parent().unwrap(), &layers)?;
+    let path = super::data::within(path.parent().unwrap(), layers)?;
     let mut layers = chipgeom_reader::read_layer_metadata(Some(&path))?;
     layers.sort_by_key(|l| (l.order, l.layer_id));
     let stack = chip_display::heuristic_layer_stack(layers.iter().map(|l| {

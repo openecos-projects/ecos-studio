@@ -1134,7 +1134,7 @@ pub(super) fn shape_label_info(
     owner_name: Option<&str>,
     shape_id: ShapeId,
 ) -> Option<GpuCachedLabel> {
-    let ShapeGeometry::Rect(rect) = geometry else {
+    let ShapeGeometry::Rect(_) = geometry else {
         return None;
     };
     let owner = owner?;
@@ -1147,12 +1147,8 @@ pub(super) fn shape_label_info(
     Some(GpuCachedLabel {
         shape_id,
         key,
-        rect: *rect,
         text,
         kind,
-        category: crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
-        context_only: false,
-        layer_slot: crate::canvas_gpu::UNMASKED_LAYER_SLOT,
     })
 }
 
@@ -1281,6 +1277,13 @@ pub(super) fn paint_shape_label_overlay(
 
     let font = egui::FontId::proportional(overlay.font_size);
     let clipped = painter.with_clip_rect(clip_rect);
+    if overlay.kind.is_pin() {
+        clipped.rect_filled(
+            overlay.rect.expand(2.0),
+            4.0,
+            egui::Color32::from_rgba_unmultiplied(6, 10, 18, 225),
+        );
+    }
     let galley = painter.layout_no_wrap(overlay.text.clone(), font, color);
     let angle = if overlay.vertical {
         std::f32::consts::FRAC_PI_2

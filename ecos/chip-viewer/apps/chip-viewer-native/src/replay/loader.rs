@@ -42,6 +42,7 @@ pub struct ResultAssets {
 }
 
 pub struct FrameAssets {
+    pub sampling: super::large_frame::SamplingSummary,
     pub macro_io: std::sync::Arc<super::macro_io::MacroIoCatalog>,
     pub clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
 
@@ -423,7 +424,23 @@ fn prepare_frame(
     metadata3d: &mut Option<Arc<super::scene3d::Metadata>>,
     catalogs: &mut CatalogCache,
 ) -> anyhow::Result<FrameAssets> {
-    let macro_io = load_catalog(record, request, catalogs, alive)?;
+    let logic = super::logic::load(record)?;
+    // Empty logical snapshots have no instances to render. Opening a sibling
+    // physical database here would decode a later step's checkpoint for nothing.
+    let macro_io = if logic.is_some()
+        && record.scene.objects.is_empty()
+        && record.scene.deleted.is_empty()
+        && !motion.active()
+        && !reveal.active()
+        && request
+            .catalog_source
+            .as_ref()
+            .is_some_and(|source| source.recording != request.manifest)
+    {
+        Arc::default()
+    } else {
+        load_catalog(record, request, catalogs, alive)?
+    };
     let clock_instances = record.clock_driver_instances();
     let three_d = request.three_d_budget.map(|budget| {
         (|| -> anyhow::Result<_> {
@@ -446,12 +463,13 @@ fn prepare_frame(
     anyhow::ensure!(alive(), "Seek superseded");
     let scene = record.scene.clone();
     Ok(FrameAssets {
+        sampling: record.sampling_summary(),
         macro_io,
         clock_instances,
         three_d,
         route_overlay: super::route::RouteOverlay::from_scene(&scene),
         index: SceneIndex::build(&scene, &motion),
-        logic: super::logic::load(record)?,
+        logic,
         scene,
         motion,
         reveal,
@@ -789,5 +807,43 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn logical_only_frame_defers_the_donor_until_objects_are_present() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        fixture.write(
+            "attempts/a/frames/0.json",
+            json!({
+                "sequence":0, "base_revision":-1, "checkpoint":true, "upsert":{}, "remove":[]
+            }),
+        );
+        fixture.write(
+            "attempts/a/logic.json",
+            json!({
+                "cell_count":1, "net_count":2, "cell_types":{}, "connections":[]
+            }),
+        );
+        let mut recording = fixture.open();
+        recording.manifest.frames[0].logical = Some("logic.json".into());
+        let mut request = Request {
+            catalog_source: Some(CatalogSource {
+                geometry: fixture.0.join("missing/geometry.manifest"),
+                recording: fixture.0.join("missing/manifest.json"),
+            }),
+            results: false,
+            three_d_budget: None,
+            ..request(&fixture)
+        };
+        let mut catalogs = CatalogCache::new();
+        let frame = prepare(&mut recording, &request, &|| true, &mut catalogs)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert!(frame.logic.is_some() && frame.scene.objects.is_empty());
+        assert!(catalogs.is_empty());
+        request.frame = 1;
+        assert!(prepare(&mut recording, &request, &|| true, &mut catalogs).is_err());
     }
 }

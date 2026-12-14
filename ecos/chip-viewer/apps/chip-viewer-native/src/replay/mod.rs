@@ -44,6 +44,7 @@ mod drc_review;
 mod events;
 mod flow_stepper;
 mod focus;
+mod frame_decode;
 mod geometry_analysis;
 mod gpu_animation;
 mod gpu_mesh;
@@ -52,6 +53,7 @@ pub(crate) mod integrity;
 mod ir;
 #[cfg(all(test, target_os = "linux"))]
 mod ir_validation;
+mod large_frame;
 mod layer_focus;
 #[cfg(all(test, target_os = "linux"))]
 mod layer_validation;
@@ -108,6 +110,7 @@ use std::time::Instant;
 mod completion_results;
 
 pub struct ReplayApp {
+    pub sampling: large_frame::SamplingSummary,
     catalog: Catalog,
     dashboard: Option<crate::replay::dashboard::Dashboard>,
     dashboard_loading: Option<std::sync::mpsc::Receiver<crate::replay::dashboard::Dashboard>>,
@@ -353,6 +356,7 @@ impl ReplayApp {
             completion_node_selected: false,
             recording: None,
             retained: None,
+            sampling: Default::default(),
             pending_since: None,
             prefetched_key: None,
             prefetched_log: None,

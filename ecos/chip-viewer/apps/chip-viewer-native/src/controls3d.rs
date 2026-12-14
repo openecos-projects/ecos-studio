@@ -1,6 +1,12 @@
 //! Shared 3D scale and stack-cut controls.
 use egui::{Slider, Ui};
 
+pub const Z_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=200.0;
+
+pub fn z_scale_drag_speed(value: f32) -> f64 {
+    f64::from((value.abs() * 0.02).clamp(0.02, 2.0))
+}
+
 fn step(value: &mut f32, factor: f32, delta: f32, range: std::ops::RangeInclusive<f32>) {
     *value = (*value * factor + delta).clamp(*range.start(), *range.end());
 }
@@ -14,25 +20,30 @@ pub fn scale(ui: &mut Ui, value: &mut f32) {
             .on_hover_text("Decrease Z-scale")
             .clicked()
         {
-            step(value, 1.0 / 1.2, 0.0, 0.05..=6.0);
+            step(value, 1.0 / 1.2, 0.0, Z_SCALE_RANGE);
         }
         ui.add(
-            Slider::new(value, 0.05..=6.0)
+            Slider::new(value, Z_SCALE_RANGE)
                 .logarithmic(true)
                 .show_value(false),
         )
         .on_hover_text(
-            "Vertical elevation scale (0.05 = flat, 1.0 = standard depth, 6.0 = exaggerated)",
+            "Vertical elevation scale (0.05 = flat, 1.0 = standard depth, up to 200× for large dies)",
         );
         if ui
             .small_button("+")
             .on_hover_text("Increase Z-scale")
             .clicked()
         {
-            step(value, 1.2, 0.0, 0.05..=6.0);
+            step(value, 1.2, 0.0, Z_SCALE_RANGE);
         }
         ui.label("Z-scale");
-        ui.add(egui::DragValue::new(value).speed(0.01).range(0.05..=6.0));
+        let speed = z_scale_drag_speed(*value);
+        ui.add(
+            egui::DragValue::new(value)
+                .speed(speed)
+                .range(Z_SCALE_RANGE),
+        );
     });
 }
 

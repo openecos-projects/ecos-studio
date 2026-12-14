@@ -33,6 +33,7 @@ pub(super) fn catalog_source(
 
 impl ReplayApp {
     pub(super) fn clear_animation(&mut self) {
+        self.sampling = Default::default();
         self.macro_io = Default::default();
         self.clock_instances = Default::default();
         self.canvas_cache = Default::default();
@@ -490,10 +491,11 @@ impl ReplayApp {
             || self.complete
             || has_results
             || Self::can_display(recording, &frame.scene);
-        recording.scene = frame.scene;
+        recording.set_scene(frame.scene, frame.sampling);
         if self.retained.is_some() && !drawable {
             return;
         }
+        self.sampling = frame.sampling;
         let replacing_step = self.retained.take().is_some();
         if replacing_step {
             self.analysis = Default::default();

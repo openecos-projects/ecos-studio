@@ -1619,75 +1619,39 @@ impl LoadedViewer {
                     gpu_layers.mask,
                 );
 
-                let mut tiles = crate::canvas_gpu::tile_coords_for_bbox(
-                    viewport,
-                    crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                );
+                let tile_size = self.gpu_tile_worker.tile_size_dbu;
+                let mut tiles = crate::canvas_gpu::tile_coords_for_bbox(viewport, tile_size);
                 let vx = (viewport.lx as i64 + viewport.hx as i64) / 2;
                 let vy = (viewport.ly as i64 + viewport.hy as i64) / 2;
-                let ts = crate::canvas_gpu::GPU_TILE_SIZE_DBU as i64;
+                let ts = tile_size as i64;
                 // The request channel is deliberately small. Build the most
                 // useful tile at the viewport center first, then expand
                 // outward instead of following raw coordinate order.
-                tiles.sort_by_key(|(tx, ty)| {
-                    let center_x = *tx as i64 * ts + ts / 2;
-                    let center_y = *ty as i64 * ts + ts / 2;
-                    let dx = center_x - vx;
-                    let dy = center_y - vy;
-                    dx * dx + dy * dy
-                });
-                let visible_tiles: std::collections::HashSet<_> = tiles.iter().copied().collect();
+                let distance = |tx: i32, ty: i32| {
+                    let dx = i64::from(tx) * ts + ts / 2 - vx;
+                    let dy = i64::from(ty) * ts + ts / 2 - vy;
+                    // Overview keys use sentinel coordinates outside the DBU range.
+                    i128::from(dx).pow(2) + i128::from(dy).pow(2)
+                };
+                tiles.sort_by_key(|&(tx, ty)| distance(tx, ty));
                 let tiles: Vec<_> = tiles
                     .into_iter()
                     .map(|(tx, ty)| gpu_layers.buffer_key(self.geometry_epoch, tx, ty, 0))
                     .collect();
-                let active_tile_keys = tiles.iter().copied().collect();
+                let active_tile_keys: std::collections::HashSet<_> =
+                    tiles.iter().copied().collect();
+                gpu_tile_worker::trim_cache(&mut self.gpu_tile_instances, |key| {
+                    (!active_tile_keys.contains(key)).then(|| distance(key.tile_x, key.tile_y))
+                });
                 self.gpu_tile_worker.set_active_tiles(active_tile_keys);
-
-                let cached_bytes = self
-                    .gpu_tile_instances
-                    .values()
-                    .map(|tile| tile.estimated_bytes())
-                    .sum::<usize>();
-                if self.gpu_tile_instances.len() > crate::canvas_gpu::MAX_CACHED_TILE_BUFFERS
-                    || cached_bytes > crate::canvas_gpu::MAX_CACHED_TILE_BYTES
-                {
-                    let mut cached_keys: Vec<_> = self.gpu_tile_instances.keys().copied().collect();
-                    cached_keys.sort_by_key(|k| {
-                        let tx = k.tile_x as i64 * ts + ts / 2;
-                        let ty = k.tile_y as i64 * ts + ts / 2;
-                        let dx = tx - vx;
-                        let dy = ty - vy;
-                        (
-                            !visible_tiles.contains(&(k.tile_x, k.tile_y)),
-                            dx * dx + dy * dy,
-                        )
-                    });
-
-                    let mut retained_bytes = 0;
-                    for (index, key) in cached_keys.iter().enumerate() {
-                        let size = self.gpu_tile_instances[key].estimated_bytes();
-                        if visible_tiles.contains(&(key.tile_x, key.tile_y)) {
-                            retained_bytes += size;
-                        } else if index >= crate::canvas_gpu::MAX_CACHED_TILE_BUFFERS * 3 / 4
-                            || (index > 0
-                                && retained_bytes + size
-                                    > crate::canvas_gpu::MAX_CACHED_TILE_BYTES * 3 / 4)
-                        {
-                            self.gpu_tile_instances.remove(key);
-                        } else {
-                            retained_bytes += size;
-                        }
-                    }
-                }
 
                 for buffer_key in tiles {
                     let (tx, ty) = (buffer_key.tile_x, buffer_key.tile_y);
                     let tile_bbox = Rect32 {
-                        lx: tx.saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
-                        ly: ty.saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
-                        hx: (tx + 1).saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
-                        hy: (ty + 1).saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
+                        lx: tx.saturating_mul(tile_size),
+                        ly: ty.saturating_mul(tile_size),
+                        hx: (tx + 1).saturating_mul(tile_size),
+                        hy: (ty + 1).saturating_mul(tile_size),
                     };
                     let Some(tile_instances) = self.gpu_tile_instances.get(&buffer_key) else {
                         gpu_scene_pending = true;
@@ -1725,6 +1689,16 @@ impl LoadedViewer {
                                     visible_rect,
                                 )
                             {
+                                let owner =
+                                    self.db.snapshot().owners().get(label.owner_index as usize);
+                                let Some(label) = shape_label_info(
+                                    &ShapeGeometry::Rect(label.rect),
+                                    owner,
+                                    owner.and_then(|o| self.db.owner_name(o)),
+                                    label.shape_id,
+                                ) else {
+                                    continue;
+                                };
                                 self.label_collector.insert_cached_if_winning(
                                     &label.key,
                                     screen_rect,

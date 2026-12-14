@@ -46,6 +46,7 @@ fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
     ];
     if extra_cells {
         entries.extend([
+            (O::TrackGrid, "track"),
             (O::Obs, "ram_obs"),
             (O::InstanceBBox, "pad"),
             (O::Obs, "pad_obs"),
@@ -336,4 +337,42 @@ fn catalog_extracts_only_macro_and_io_children() {
             .iter()
             .all(|s| s.rel_bbox == [0, 0, 6, 6] && s.layer_name == "M1" && s.area == 36));
     }
+}
+
+#[test]
+fn sampled_shared_hydration_is_repeatable_and_cancellable() {
+    use crate::replay::{
+        large_frame::LargeFramePolicy,
+        shared_scene::{hydrate, hydrate_with_policy},
+    };
+    let f = Fixture::new();
+    snapshot(&f.0, Rect32::default(), true);
+    let db = chip_view_db::ChipViewDb::open(f.0.join("geometry.manifest")).unwrap();
+    let policy = LargeFramePolicy::for_shared_shapes(10_000_000);
+    let exact = hydrate(&db).unwrap();
+    let (objects, s) = hydrate_with_policy(&db, &policy, &|| true).unwrap();
+    assert_eq!(
+        hydrate_with_policy(&db, &policy, &|| true).unwrap(),
+        (objects.clone(), s)
+    );
+    assert_eq!(s.total_objects, exact.len());
+    assert_eq!(s.kept_objects, objects.len());
+    assert!(s.stripped_instance_pins);
+    assert!(s.dropped_vias + s.dropped_wires > 0);
+    assert_eq!(s.skipped_track_grid, 1);
+    assert!(!objects["inst:logic"].attributes.contains_key("pins"));
+    for (key, o) in exact.iter().filter(|(_, o)| {
+        !matches!(
+            o.kind.as_str(),
+            "via" | "wire" | "route_patch" | "track_grid"
+        )
+    }) {
+        assert_eq!(objects[key].kind, o.kind);
+    }
+    assert_eq!(
+        hydrate_with_policy(&db, &policy, &|| false)
+            .unwrap_err()
+            .to_string(),
+        "Seek superseded"
+    );
 }

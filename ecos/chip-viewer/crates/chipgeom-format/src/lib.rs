@@ -12,6 +12,7 @@ pub use route_flags::{is_manual_edit, RouteStatus, SpecialShapeKind};
 pub mod display;
 pub mod replay;
 pub mod replay_analysis;
+pub mod replay_binary;
 mod replay_object;
 pub use clock_tree::*;
 

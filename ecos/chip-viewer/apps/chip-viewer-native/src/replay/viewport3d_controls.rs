@@ -92,19 +92,26 @@ impl ReplayApp {
                     }
                 });
             });
+            let previous_z_scale = self.view3d.z_scale;
+            let z_speed = crate::controls3d::z_scale_drag_speed(previous_z_scale);
             if ui
                 .add(
                     egui::DragValue::new(&mut self.view3d.z_scale)
-                        .speed(0.01)
-                        .range(0.05..=6.0)
+                        .speed(z_speed)
+                        .range(crate::controls3d::Z_SCALE_RANGE)
                         .fixed_decimals(1)
                         .prefix("Z ")
                         .suffix("×"),
                 )
-                .on_hover_text("Z-scale · drag or click to enter a value (0.05–6×)")
+                .on_hover_text("Z-scale · drag or click to enter a value (0.05–200×)")
                 .changed()
             {
                 self.view3d.z_scale_manual = true;
+                if previous_z_scale > 0.0 {
+                    let ratio = self.view3d.z_scale / previous_z_scale;
+                    self.view3d.camera.current.target.z *= ratio;
+                    self.view3d.camera.target.target.z *= ratio;
+                }
             }
             let mut cut = self.view3d.z_cut * 100.0;
             if ui
@@ -203,4 +210,78 @@ fn changing_full_layer_policy_invalidates_cached_geometry() {
         assert_eq!(view.epoch, previous.wrapping_add(1));
         assert_eq!(view.io_macro_always_all_layers, enabled);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn replay_z_scale_supports_large_die_multipliers_and_keeps_vertical_focus() {
+    use super::data::tests::Fixture;
+    let fixture = Fixture::new();
+    fixture.write(
+        "catalog.json",
+        serde_json::json!({
+            "schema":"ecos.replay.catalog.v1", "workspace":fixture.0,
+            "steps":[{"name":"routing", "seconds":1.0, "reason":"", "metrics":[]}]
+        }),
+    );
+    let mut app = ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
+    app.view3d.z_scale = 80.0;
+    app.view3d.camera.current.target.z = 100.0;
+    app.view3d.camera.target.target.z = 100.0;
+    let ctx = egui::Context::default();
+    let draw = |app: &mut ReplayApp, events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.viewport3d_controls(ui));
+            },
+        )
+    };
+    let output = draw(&mut app, Vec::new());
+    // Must not clamp 80× back to the old 6× cap.
+    assert_eq!(app.view3d.z_scale, 80.0);
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Z 80.0×" => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .expect("Z 80.0× DragValue");
+    // Drag right across separate frames (press -> move -> release) to increase Z-scale beyond 80×.
+    let _ = draw(
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = draw(
+        &mut app,
+        vec![egui::Event::PointerMoved(pos + egui::vec2(20.0, 0.0))],
+    );
+    let _ = draw(
+        &mut app,
+        vec![egui::Event::PointerButton {
+            pos: pos + egui::vec2(20.0, 0.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(app.view3d.z_scale > 80.0 && app.view3d.z_scale <= 200.0);
+    assert!(app.view3d.z_scale_manual);
+    let expected_z = 100.0 * (app.view3d.z_scale / 80.0);
+    assert!((app.view3d.camera.current.target.z - expected_z).abs() < 1e-3);
+    assert!((app.view3d.camera.target.target.z - expected_z).abs() < 1e-3);
 }

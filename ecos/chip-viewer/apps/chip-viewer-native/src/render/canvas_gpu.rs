@@ -74,7 +74,23 @@ pub struct GpuShapeInstance {
     pub width: f32,
 }
 
-pub const GPU_TILE_SIZE_DBU: i32 = 600_000;
+const MAX_GPU_TILE_SIZE_DBU: i32 = 600_000;
+const MIN_GPU_TILE_SIZE_DBU: i32 = 120_000;
+
+/// Choose one grid for the entire snapshot so panning and zooming can reuse buffers.
+pub(crate) fn gpu_tile_size_dbu(bbox: chipgeom_format::Rect32, shape_count: usize) -> i32 {
+    let width = f64::from(bbox.hx) - f64::from(bbox.lx);
+    let height = f64::from(bbox.hy) - f64::from(bbox.ly);
+    if shape_count <= 500_000
+        || width <= 0.0
+        || height <= 0.0
+        || width.max(height) <= f64::from(MIN_GPU_TILE_SIZE_DBU)
+    {
+        return MAX_GPU_TILE_SIZE_DBU;
+    }
+    let target = (width * height * 300_000.0 / shape_count as f64).sqrt();
+    (target.round() as i32).clamp(MIN_GPU_TILE_SIZE_DBU, MAX_GPU_TILE_SIZE_DBU)
+}
 
 pub fn tile_coords_for_bbox(bbox: chipgeom_format::Rect32, tile_size: i32) -> Vec<(i32, i32)> {
     if tile_size <= 0 {
@@ -502,7 +518,7 @@ mod tests {
             scale_px_per_dbu: 0.001,
             pixels_per_point: 1.5,
             screen_size_px: [200., 100.],
-            world_center_dbu_i: [101, GPU_TILE_SIZE_DBU - 101],
+            world_center_dbu_i: [101, MAX_GPU_TILE_SIZE_DBU - 101],
             world_center_dbu_frac: [0.25, 0.75],
             ..bytemuck::Zeroable::zeroed()
         };
@@ -510,10 +526,10 @@ mod tests {
             tile_scissor(
                 &uniform,
                 Some(Rect32 {
-                    lx: tx * GPU_TILE_SIZE_DBU,
-                    hx: (tx + 1) * GPU_TILE_SIZE_DBU,
-                    ly: ty * GPU_TILE_SIZE_DBU,
-                    hy: (ty + 1) * GPU_TILE_SIZE_DBU,
+                    lx: tx * MAX_GPU_TILE_SIZE_DBU,
+                    hx: (tx + 1) * MAX_GPU_TILE_SIZE_DBU,
+                    ly: ty * MAX_GPU_TILE_SIZE_DBU,
+                    hy: (ty + 1) * MAX_GPU_TILE_SIZE_DBU,
                 }),
                 &info,
             )

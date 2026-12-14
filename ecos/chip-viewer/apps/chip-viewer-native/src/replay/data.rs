@@ -1,5 +1,11 @@
+#[path = "geometry.rs"]
+mod geometry;
+use super::large_frame::{LargeFramePolicy, SamplingSummary};
 use anyhow::{ensure, Context, Result};
-use chipgeom_format::replay::{Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2};
+use chipgeom_format::replay::{
+    Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2, SCHEMA_V3,
+};
+pub(super) use geometry::CatalogGeometry;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -74,6 +80,10 @@ impl Drop for GeometryVerificationGuard<'_> {
 }
 
 pub struct Recording {
+    policy: LargeFramePolicy,
+    frame_sampling: std::cell::RefCell<std::collections::HashMap<usize, SamplingSummary>>,
+    shared_sampling: std::cell::Cell<SamplingSummary>,
+    scene_sampling: SamplingSummary,
     pub manifest: Manifest,
     workspace: PathBuf,
     root: PathBuf,
@@ -90,6 +100,32 @@ pub struct Recording {
 }
 
 impl Recording {
+    /// Counts describe decoded upserts contributing to this revision. Repeated seeks
+    /// reuse the raw summaries, so resolving an anchor never double-counts it.
+    pub fn sampling_summary(&self) -> SamplingSummary {
+        self.scene
+            .revision
+            .map(|_| self.scene_sampling)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_scene(&mut self, scene: Scene, sampling: SamplingSummary) {
+        self.scene = scene;
+        self.scene_sampling = sampling;
+    }
+
+    fn hydrate_shared(
+        &self,
+        db: &chip_view_db::ChipViewDb,
+        alive: &impl Fn() -> bool,
+    ) -> Result<()> {
+        let policy = self.policy.with_shared_shapes(db.snapshot().shapes().len());
+        let (objects, sampling) = super::shared_scene::hydrate_with_policy(db, &policy, alive)?;
+        *self.shared_scene.borrow_mut() = Some(objects);
+        self.shared_sampling.set(sampling);
+        Ok(())
+    }
+
     pub fn current_pointer(&self) -> &Path {
         &self.pointer
     }
@@ -101,7 +137,7 @@ impl Recording {
     fn verify_asset(&self, path: &Path) -> Result<PathBuf> {
         let relative = normalized_relative(path)?;
         let resolved = within(&self.root, &self.root.join(&relative))?;
-        if let Some(expected) = self.fingerprint(&relative) {
+        if let Some(expected) = fingerprint(&self.manifest, &relative) {
             crate::replay::integrity::verify(&resolved, expected)?;
         } else {
             ensure!(
@@ -113,51 +149,26 @@ impl Recording {
         Ok(resolved)
     }
 
-    fn fingerprint(&self, relative: &Path) -> Option<&chipgeom_format::replay::Fingerprint> {
-        let files = &self.manifest.files;
-        let key = relative.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
-        files.get(&key).or_else(|| {
-            files.iter().find_map(|(indexed, expected)| {
-                (normalized_relative(Path::new(indexed)).ok().as_deref() == Some(relative))
-                    .then_some(expected)
-            })
-        })
-    }
-
-    fn verify_folder(&self, folder: &Path) -> Result<()> {
-        let folder = normalized_relative(folder)?;
-        for (path, expected) in &self.manifest.files {
-            let path = normalized_relative(Path::new(path))?;
-            if path.starts_with(&folder) {
-                let resolved = within(&self.root, &self.root.join(path))?;
-                crate::replay::integrity::verify(&resolved, expected)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn verify_geometry(&self, path: &str) -> Result<PathBuf> {
-        let manifest = self.asset(path)?;
-        if !self.manifest.files.is_empty() {
-            for side in chipgeom_reader::read_manifest(&manifest)?.side_files() {
-                self.verify_asset(side.strip_prefix(&self.root)?)?;
-            }
-        }
-        Ok(manifest)
-    }
-
     pub fn delta(&self, index: usize) -> Result<Delta> {
-        let mut delta = self.raw_delta(index)?;
+        self.resolved_delta(index).map(|(delta, _)| delta)
+    }
+
+    fn resolved_delta(&self, index: usize) -> Result<(Delta, SamplingSummary)> {
+        let (mut delta, mut sampling) = self.raw_delta(index)?;
         if let Some(base) = delta.base_checkpoint {
             ensure!(
-                self.manifest.schema == SCHEMA_V2 && base == 0 && index > 0 && delta.checkpoint,
+                matches!(self.manifest.schema.as_str(), SCHEMA_V2 | SCHEMA_V3)
+                    && base == 0
+                    && index > 0
+                    && delta.checkpoint,
                 "Invalid Replay checkpoint base"
             );
             ensure!(
                 delta.translate.is_empty(),
                 "Referenced checkpoint contains translations"
             );
-            let mut baseline = self.raw_delta(base)?;
+            let (mut baseline, base_sampling) = self.raw_delta(base)?;
+            sampling.merge(base_sampling);
             ensure!(
                 baseline.checkpoint && baseline.base_checkpoint.is_none(),
                 "Invalid Replay anchor"
@@ -171,17 +182,17 @@ impl Recording {
             delta.remove.clear();
             delta.base_checkpoint = None;
         }
-        Ok(delta)
+        Ok((delta, sampling))
     }
 
-    fn raw_delta(&self, index: usize) -> Result<Delta> {
+    fn raw_delta(&self, index: usize) -> Result<(Delta, SamplingSummary)> {
         if index == 0 {
             if let Some(delta) = self.anchor.borrow().as_ref() {
-                return Ok(delta.clone());
+                return Ok((delta.clone(), self.frame_sampling.borrow()[&index]));
             }
         }
         if let Some(delta) = self.cache.borrow_mut().get(index) {
-            return Ok(delta);
+            return Ok((delta, self.frame_sampling.borrow()[&index]));
         }
         let frame = self
             .manifest
@@ -189,21 +200,11 @@ impl Recording {
             .get(index)
             .context("Missing Replay frame")?;
         let path = self.asset(&frame.path)?;
-        let delta: Delta = match frame.encoding.as_deref().unwrap_or("json") {
-            "json" | "json+base" => read(&path)?,
-            "gzip+json" | "gzip+json+base" => {
-                use std::io::Read;
-                let decoder = flate2::read::GzDecoder::new(std::fs::File::open(&path)?);
-                let mut data = Vec::new();
-                decoder.take(256 * 1024 * 1024 + 1).read_to_end(&mut data)?;
-                ensure!(
-                    data.len() <= 256 * 1024 * 1024,
-                    "Decoded Replay frame exceeds 256 MiB"
-                );
-                serde_json::from_slice(&data)?
-            }
-            _ => anyhow::bail!("Unsupported Replay frame encoding"),
-        };
+        let (delta, sampling) = super::frame_decode::decode_frame(
+            &path,
+            frame.encoding.as_deref().unwrap_or("json"),
+            &self.policy,
+        )?;
         ensure!(
             delta.sequence == index && delta.checkpoint == frame.checkpoint,
             "Frame identity mismatch"
@@ -216,6 +217,7 @@ impl Recording {
                     .is_some_and(|e| e.ends_with("+base")),
             "Checkpoint base/encoding mismatch"
         );
+        self.frame_sampling.borrow_mut().insert(index, sampling);
         if index == 0
             && self
                 .manifest
@@ -229,7 +231,7 @@ impl Recording {
         } else {
             self.cache.borrow_mut().insert(index, &delta);
         }
-        Ok(delta)
+        Ok((delta, sampling))
     }
 
     /// Reuse one full shared-geometry verification during a replay load.
@@ -238,44 +240,6 @@ impl Recording {
         cache.scopes += 1;
         cache.manifest = None;
         GeometryVerificationGuard(&self.verified_geometry)
-    }
-
-    pub fn final_geometry_path(&self) -> Result<Option<PathBuf>> {
-        if let Some(shared) = &self.manifest.shared_geometry {
-            self.check_current()?;
-            if let Some(path) = &self.verified_geometry.borrow().manifest {
-                return Ok(Some(path.clone()));
-            }
-            let root = self.shared_geometry_root()?;
-            let manifest = within(root, &root.join(&shared.manifest))?;
-            ensure!(
-                shared.files.contains_key(&shared.manifest),
-                "Unindexed geometry manifest"
-            );
-            for (path, expected) in &shared.files {
-                let path = within(root, &root.join(path))?;
-                crate::replay::integrity::verify(&path, expected)?;
-            }
-            for path in chipgeom_reader::read_manifest(&manifest)?.side_files() {
-                shared_fingerprint(root, path, shared)?;
-            }
-            let mut cache = self.verified_geometry.borrow_mut();
-            if cache.scopes > 0 {
-                cache.manifest = Some(manifest.clone());
-            }
-            return Ok(Some(manifest));
-        }
-        self.manifest
-            .final_geometry
-            .as_ref()
-            .map(|path| {
-                let folder = Path::new(path)
-                    .parent()
-                    .context("Missing geometry folder")?;
-                self.verify_folder(folder)?;
-                self.verify_geometry(path)
-            })
-            .transpose()
     }
 
     fn shared_geometry_root(&self) -> Result<&Path> {
@@ -394,7 +358,7 @@ impl Recording {
             && self.manifest.geometry_detail.as_deref() == Some("shared_geometry")
             && self.shared_scene.borrow().is_none()
         {
-            *self.shared_scene.borrow_mut() = Some(super::shared_scene::hydrate(&db)?);
+            self.hydrate_shared(&db, alive)?;
         }
         let mut orients = std::collections::HashMap::new();
         if self.manifest.geometry_detail.as_deref() == Some("physical_bounds") {
@@ -448,11 +412,6 @@ impl Recording {
 
     fn clock_tree_path(&self) -> Result<Option<PathBuf>> {
         if let Some(path) = &self.manifest.frozen_clock_tree {
-            self.verify_folder(
-                std::path::Path::new(path)
-                    .parent()
-                    .context("Missing tree folder")?,
-            )?;
             return Ok(Some(self.verify_geometry(path)?));
         }
         if self.manifest.results_frozen {
@@ -501,7 +460,7 @@ impl Recording {
             .to_path_buf();
         let manifest: Manifest = read(&path)?;
         ensure!(
-            (manifest.schema == SCHEMA || manifest.schema == SCHEMA_V2)
+            matches!(manifest.schema.as_str(), SCHEMA | SCHEMA_V2 | SCHEMA_V3)
                 && (manifest.status == "complete"
                     || (manifest.status == "diagnostic_only"
                         && manifest.diagnostic_only
@@ -538,6 +497,10 @@ impl Recording {
             .join("manifest.json");
         let pointer = within(&canonical_workspace, &pointer)?;
         let result = Self {
+            policy: LargeFramePolicy::for_manifest(&root, &manifest),
+            frame_sampling: Default::default(),
+            shared_sampling: Default::default(),
+            scene_sampling: Default::default(),
             manifest,
             workspace: canonical_workspace,
             root,
@@ -588,18 +551,22 @@ impl Recording {
         self.seek_frame_if(target, || true)
     }
 
-    pub(super) fn scene_delta(&self, index: usize) -> Result<Delta> {
-        let mut delta = self.delta(index)?;
+    pub(super) fn scene_delta(
+        &self,
+        index: usize,
+        alive: &impl Fn() -> bool,
+    ) -> Result<(Delta, SamplingSummary)> {
+        let (mut delta, mut sampling) = self.resolved_delta(index)?;
         if delta.checkpoint
             && delta.upsert.is_empty()
+            && !sampling.sampled
             && self.manifest.geometry_detail.as_deref() == Some("shared_geometry")
         {
             if self.shared_scene.borrow().is_none() {
                 let path = self
                     .final_geometry_path()?
                     .context("Missing shared geometry")?;
-                let objects = super::shared_scene::hydrate(&chip_view_db::ChipViewDb::open(path)?)?;
-                *self.shared_scene.borrow_mut() = Some(objects);
+                self.hydrate_shared(&chip_view_db::ChipViewDb::open(path)?, alive)?;
             }
             delta.upsert = self
                 .shared_scene
@@ -607,8 +574,9 @@ impl Recording {
                 .as_ref()
                 .context("Missing shared scene")?
                 .clone();
+            sampling.merge(self.shared_sampling.get());
         }
-        Ok(delta)
+        Ok((delta, sampling))
     }
 
     pub fn seek_frame_if(&mut self, target: usize, alive: impl Fn() -> bool) -> Result<()> {
@@ -621,26 +589,51 @@ impl Recording {
             .rev()
             .find(|&i| self.manifest.frames[i].checkpoint)
             .context("Missing checkpoint")?;
-        let (start, mut next) = if self
+        let (start, mut next, mut summary) = if self
             .scene
             .revision
             .is_some_and(|r| r < target && r >= checkpoint)
         {
-            (self.scene.revision.unwrap() + 1, self.scene.clone())
+            (
+                self.scene.revision.unwrap() + 1,
+                self.scene.clone(),
+                self.scene_sampling,
+            )
         } else {
-            (checkpoint, Scene::default())
+            (checkpoint, Scene::default(), SamplingSummary::default())
         };
         for i in start..=target {
             ensure!(alive(), "Seek superseded");
-            next.apply(self.scene_delta(i)?)
-                .map_err(anyhow::Error::msg)?;
+            let (delta, sampling) = self.scene_delta(i, &alive)?;
+            let is_checkpoint = delta.checkpoint;
+            next.apply(delta).map_err(anyhow::Error::msg)?;
+            if is_checkpoint {
+                summary = sampling;
+            } else {
+                summary.merge(sampling);
+            }
+            summary.sync_live_objects(next.objects.len());
         }
-        self.scene = next;
+        self.set_scene(next, summary);
         Ok(())
     }
 }
 
-fn normalized_relative(path: &Path) -> Result<PathBuf> {
+pub(super) fn fingerprint<'a>(
+    manifest: &'a Manifest,
+    relative: &Path,
+) -> Option<&'a chipgeom_format::replay::Fingerprint> {
+    let files = &manifest.files;
+    let key = relative.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+    files.get(&key).or_else(|| {
+        files.iter().find_map(|(indexed, expected)| {
+            (normalized_relative(Path::new(indexed)).ok().as_deref() == Some(relative))
+                .then_some(expected)
+        })
+    })
+}
+
+pub(super) fn normalized_relative(path: &Path) -> Result<PathBuf> {
     use std::path::Component;
 
     path.components()

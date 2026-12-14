@@ -74,20 +74,26 @@ impl ReplayMaps {
     }
 
     pub fn from_record(record: &super::data::Recording) -> anyhow::Result<Self> {
-        if let Some(manifest) = record.final_geometry_path()? {
-            let categories = crate::geometry_maps::discover(&manifest)?;
+        let catalog = record.full_catalog_geometry()?;
+        Self::from_catalog(record, catalog.as_ref())
+    }
+
+    pub(super) fn from_catalog(
+        record: &super::data::Recording,
+        catalog: Option<&super::data::CatalogGeometry>,
+    ) -> anyhow::Result<Self> {
+        if let Some(geometry) = catalog {
+            let maps = geometry
+                .assets
+                .iter()
+                .filter(|(_, asset)| asset.metadata["kind"] == "map");
             let mut result = Self {
-                root: manifest.parent().unwrap().to_path_buf(),
+                root: geometry.path.parent().unwrap().to_path_buf(),
                 ..Self::default()
             };
-            for category in categories {
+            for category in crate::geometry_maps::categories(maps) {
                 for item in category.items {
-                    if let MapSource::Geometry(path) = &item.source {
-                        let asset = chipgeom_reader::display::DisplayAsset::open(path)?;
-                        if asset.metadata["kind"] == "map" {
-                            result.items.push((item.label, item.source, None));
-                        }
-                    }
+                    result.items.push((item.label, item.source, None));
                 }
             }
             if !result.items.is_empty() {

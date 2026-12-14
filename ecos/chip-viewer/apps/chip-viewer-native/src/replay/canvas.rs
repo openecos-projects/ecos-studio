@@ -333,6 +333,20 @@ impl ReplayApp {
             }
             self.analysis.paint(&painter, hud, project);
         }
+        if let Some(text) = self.displayed_sampling().hud_text() {
+            let offset = if self.canvas_cache.static_truncated {
+                26.
+            } else {
+                8.
+            };
+            painter.text(
+                rect.left_bottom() + egui::vec2(8., -offset),
+                egui::Align2::LEFT_BOTTOM,
+                text,
+                egui::FontId::proportional(13.),
+                Color32::YELLOW,
+            );
+        }
         if self.canvas_cache.static_truncated {
             painter.text(
                 rect.left_bottom() + egui::vec2(8., -8.),

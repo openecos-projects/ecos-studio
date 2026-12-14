@@ -93,13 +93,20 @@ impl ViewClip {
     }
 }
 
-pub(super) fn catalog(record: &Recording) -> Result<Vec<ViewClip>> {
+pub(super) fn catalog(
+    record: &Recording,
+    geometry: Option<&super::data::CatalogGeometry>,
+) -> Result<Vec<ViewClip>> {
     let Some(path) = &record.manifest.analysis else {
         return Ok(Vec::new());
     };
     let mut index: Analysis = read(&record.asset(path)?)?;
     if index.geometry_display {
-        return super::geometry_analysis::catalog(record, &index.views);
+        return super::geometry_analysis::catalog(
+            record,
+            &index.views,
+            geometry.context("Missing analysis geometry")?,
+        );
     }
     index
         .views
@@ -110,7 +117,7 @@ pub(super) fn catalog(record: &Recording) -> Result<Vec<ViewClip>> {
         .views
         .iter()
         .any(|v| v.kind == "drc")
-        .then(|| super::layer_focus::routing_layers(record).map_or(0, |v| v.len()))
+        .then(|| geometry.map_or(0, super::data::CatalogGeometry::routing_layer_count))
         .unwrap_or_default();
     Ok(index
         .views
@@ -129,7 +136,10 @@ pub(super) fn catalog(record: &Recording) -> Result<Vec<ViewClip>> {
 
 #[cfg(test)]
 pub fn duration(record: &Recording) -> Result<f64> {
-    Ok(catalog(record)?.iter().map(|view| view.seconds).sum())
+    Ok(catalog(record, record.catalog_geometry()?.as_ref())?
+        .iter()
+        .map(|view| view.seconds)
+        .sum())
 }
 
 #[cfg(test)]
