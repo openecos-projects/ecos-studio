@@ -28,6 +28,21 @@
       class="mt-4 flex cursor-pointer items-center gap-3 text-sm text-(--text-primary)"
     >
       <input
+        v-model="geometrySnapshot"
+        type="checkbox"
+        data-testid="geometry-snapshot-toggle"
+      />
+      <span>
+        {{ t('geometrySnapshot') }}
+        <span class="text-(--text-secondary)">{{
+          t('geometrySnapshotDescription')
+        }}</span>
+      </span>
+    </label>
+    <label
+      class="mt-4 flex cursor-pointer items-center gap-3 text-sm text-(--text-primary)"
+    >
+      <input
         v-model="captureReplay"
         type="checkbox"
         data-testid="replay-capture-toggle"
@@ -203,11 +218,18 @@
           >
             <label
               for="cts-clock-tree-visualization"
-              class="flex cursor-pointer items-center gap-2.5"
+              class="flex items-center gap-2.5"
+              :class="
+                geometrySnapshot ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+              "
             >
               <input
                 id="cts-clock-tree-visualization"
                 v-model="clockTree"
+                :disabled="!geometrySnapshot"
+                :aria-describedby="
+                  !geometrySnapshot ? 'clock-tree-requires-snapshot' : undefined
+                "
                 type="checkbox"
                 class="h-4 w-4 shrink-0 accent-(--accent-color)"
               />
@@ -215,6 +237,13 @@
                 t('clockTree')
               }}</span>
             </label>
+            <p
+              v-if="!geometrySnapshot"
+              id="clock-tree-requires-snapshot"
+              class="mt-2 text-xs text-(--text-secondary)"
+            >
+              {{ t('clockTreeRequiresSnapshot') }}
+            </p>
           </div>
 
           <div
@@ -352,6 +381,9 @@ const stepSubprocess = defineModel<boolean | undefined>('stepSubprocess', {
   required: true,
 })
 const flowEndStep = defineModel<string>('flowEndStep', { required: true })
+const geometrySnapshot = defineModel<boolean | undefined>('geometrySnapshot', {
+  required: true,
+})
 const captureReplay = defineModel<boolean | undefined>('captureReplay', {
   required: true,
 })

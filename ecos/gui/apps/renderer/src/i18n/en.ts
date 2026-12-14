@@ -1139,6 +1139,10 @@ export default {
   flowSetup: 'Flow Setup',
   flowRangeDescription:
     'Select a continuous harden flow range. Step order remains fixed.',
+  geometrySnapshot: 'Save geometry snapshots',
+  geometrySnapshotDescription:
+    '— save Chip Viewer data and layout thumbnails after physical steps',
+  clockTreeRequiresSnapshot: 'Enable geometry snapshots to visualize the clock tree.',
   captureReplay: 'Capture Replay data',
   replayDescription: '— view layout changes after the run completes',
   noFlowDefinition:

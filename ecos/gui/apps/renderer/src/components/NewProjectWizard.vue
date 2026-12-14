@@ -1625,6 +1625,7 @@
                 <WizardFlowScopeStep
                   v-model:flow-end-step="flowEndStep"
                   v-model:step-subprocess="stepSubprocess"
+                  v-model:geometry-snapshot="config.parameters.geometry_snapshot"
                   v-model:capture-replay="config.parameters.replay_enabled"
                   v-model:clock-tree="config.parameters.clock_tree"
                   v-model:parallel-corners="config.parameters.sta_max_parallel_corners"
@@ -2423,6 +2424,7 @@ function createInitialConfig(
       target_overflow: 0.1,
       ...source_config?.parameters,
       ...initialConfig?.parameters,
+      geometry_snapshot: initialGeometrySnapshot(initialConfig) ?? true,
     }),
     origin_def:
       startStep === 'Synthesis' || startStep === 'preFloorplan'
@@ -2596,6 +2598,21 @@ function normalizeFlowStepName(value: unknown, fallback: FlowStepName): FlowStep
   // ECC discovery is authoritative. Preserve an unrecognized persisted value
   // until the discovered chain arrives, then reset it if the chain omits it.
   return candidate
+}
+
+function geometrySnapshotValue(parameters?: Record<string, unknown>) {
+  return firstBoolean(
+    parameters?.geometry_snapshot,
+    parameters?.['geometry.snapshot'],
+    isRecord(parameters?.geometry) ? parameters.geometry.snapshot : undefined,
+  )
+}
+
+function initialGeometrySnapshot(initial?: WorkspaceWizardInitialConfig) {
+  return (
+    geometrySnapshotValue(initial?.parameters) ??
+    geometrySnapshotValue(initial?.source_config?.parameters)
+  )
 }
 
 function normalizeDieAreaMode(value: unknown): DieAreaMode {
@@ -3526,6 +3543,10 @@ function applyProjectParameterDefaults(
     'max_fanout',
     firstNumber(parameters.max_fanout, parameters['Max Fanout']),
   )
+  const snapshot = geometrySnapshotValue(parameters)
+  if (snapshot !== null && initialGeometrySnapshot(props.initialConfig) === null) {
+    config.value.parameters.geometry_snapshot = snapshot
+  }
   setBooleanParameterDefault(
     'clock_tree',
     firstBoolean(
@@ -3932,6 +3953,8 @@ function applySourceWorkspaceDefaults(initialConfig?: WorkspaceWizardInitialConf
     }
   }
   Object.assign(config.value.parameters, source_config.parameters ?? {})
+  config.value.parameters.geometry_snapshot =
+    initialGeometrySnapshot(initialConfig) ?? config.value.parameters.geometry_snapshot
   syncWorkspaceConfig()
 }
 

@@ -57,6 +57,7 @@ export interface WorkspaceParameters {
   utilitization?: number
   margin?: number
   manual_macro_placement?: boolean
+  geometry_snapshot?: boolean
   replay_enabled?: boolean
 }
 

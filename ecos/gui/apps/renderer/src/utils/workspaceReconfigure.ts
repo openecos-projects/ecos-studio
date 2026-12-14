@@ -150,6 +150,7 @@ export function workspaceReconfigureInitialConfig(
           parameters['place.target_overflow'] ??
           parameters['place.stop_overflow'],
       ),
+      geometry_snapshot: parameters['geometry.snapshot'] !== false,
       clock_tree: parameters['geometry.clock_tree'] === true,
       sta_max_parallel_corners: number(parameters['sta.max_parallel_corners']),
       manual_macro_placement: parameters['macro.manual_placement'] === true,

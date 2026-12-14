@@ -87,6 +87,11 @@ describe('product e2e: repeated workspace creation', () => {
         await shot('second-workspace-top-module')
         await panel.getByTestId('workspace-wizard-continue').click()
         await expect.poll(() => panel.getAttribute('data-current-step')).toBe('3')
+        const snapshots = panel.getByTestId('geometry-snapshot-toggle')
+        expect(await snapshots.isChecked()).toBe(true)
+        const saveSnapshots = mode === 'rtl'
+        await snapshots.setChecked(saveSnapshots)
+        await shot('second-workspace-flow-settings')
         const openConfiguration = panel.getByRole('checkbox', {
           name: 'Open Step Configuration after creating',
         })
@@ -134,12 +139,16 @@ describe('product e2e: repeated workspace creation', () => {
           originalSource,
         )
         for (const workspace of manifest!.workspaces) {
-          expect(
-            await readFile(
-              resolve(design.projectRoot, workspace.workspace_path, 'origin/gcd.v'),
-              'utf8',
-            ),
-          ).toBe(originalSource)
+          const directory = resolve(design.projectRoot, workspace.workspace_path)
+          if (directory !== resolve(first.workspaceDir)) {
+            const flow = JSON.parse(
+              await readFile(join(directory, 'home/flow.json'), 'utf8'),
+            )
+            expect(flow.options.geometry.snapshot).toBe(saveSnapshots)
+          }
+          expect(await readFile(join(directory, 'origin/gcd.v'), 'utf8')).toBe(
+            originalSource,
+          )
         }
 
         await openNextWorkspaceWizard(page, design.projectRoot, projectName)

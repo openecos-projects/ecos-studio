@@ -359,6 +359,12 @@ export function backendWorkspaceOptions(
               )]: numberValue(parameters.target_overflow, 0.1),
             }
           : {}),
+        ...(typeof parameters.geometry_snapshot === 'boolean'
+          ? {
+              [specKey('geometry_snapshot', 'geometry.snapshot')]:
+                parameters.geometry_snapshot,
+            }
+          : {}),
         ...(ctsApplies && clockTreeSpecKey
           ? {
               [clockTreeSpecKey]: parameters.clock_tree === true,
