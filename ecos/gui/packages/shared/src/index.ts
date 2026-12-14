@@ -211,6 +211,7 @@ export {
   ECC_FLOW_STEPS,
   ECC_FLOW_STEP_SET,
   ECC_PERSISTED_STEP_NAMES,
+  flowStepNameMatches,
   persistedStepName,
   type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
@@ -222,7 +223,9 @@ export {
   eccStepDirectoryBase,
   eccStepDirectoryCanonical,
   eccStepLegacyDirectory,
+  isEccFlowStepName,
   resolveEccStepDirectory,
+  resolveEccStepName,
 } from './contracts/eccStepDirectories.ts'
 export type {
   EccFlowStepDirectoryRecord,

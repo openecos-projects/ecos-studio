@@ -114,3 +114,13 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
 export function persistedStepName(stage: string): string {
   return ECC_PERSISTED_STEP_NAMES[stage as EccFlowStep | 'Floorplan'] ?? stage
 }
+
+/**
+ * Whether a `home/flow.json` step name is *stage* under either spelling
+ * (`place` / `placement`). Mirrors Python's `matches_flow_step_name` in
+ * `ecos/agent/src/ecos_agent/ecc_contracts.py`: the agent API speaks the
+ * RPC-era stage ids while ledgers record whichever spelling their era used.
+ */
+export function flowStepNameMatches(name: unknown, stage: string): boolean {
+  return typeof name === 'string' && (name === stage || name === persistedStepName(stage))
+}

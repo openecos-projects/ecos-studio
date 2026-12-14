@@ -221,8 +221,10 @@ the TS mirror is `gui/packages/shared/src/contracts/eccStepDirectories.ts`
 (`resolveEccStepDirectory`). Both are pinned to the shared golden
 `agent/tests/optimization/fixtures/step_directories.json` and implement the
 same fallback order: recorded `directory` wins; a ledger without recorded
-directories (pre-rename tree) keeps the legacy stems; otherwise the canonical
-post-rename spelling. `feature/<step>.step.json` names and their facts block
+directories falls back to the stems of its naming era (the Python resolver is
+presence-aware over the workspace tree, the TS mirror dates the ledger by its
+matched record's spelling); otherwise the canonical post-rename spelling.
+`feature/<step>.step.json` names and their facts block
 keys follow the ledger's step spelling in both eras
 (`StepDirectoryLayout.step_facts_block`). The old
 `projectManagementSummary.ts` path literals derive from the vocabulary now,
@@ -239,18 +241,36 @@ mirroring `ecc_contracts.persisted_step_name`) and is pinned to the shared
 golden `agent/tests/optimization/fixtures/persisted_step_names.json` by
 `eccFlowSteps.test.ts` and `test_ecc_contract_names.py`.
 
+Migrated (rerun stage outputs): the rerun producer no longer hardcodes stage
+output stems. `agent/src/ecos_agent/workspace/rerun.py::_stage_output`
+resolves the source artifact, wipe targets, and freeze steps through the flow
+ledger (`StepDirectoryLayout`, era-aware matching through
+`ecc_contracts.matches_flow_step_name`), and the TS side
+(`gui/.../services/workspaceRerun.ts`) resolves the same shapes through
+`flowStepNameMatches` / `resolveEccStepName`; both cover the recorded LEC
+engine stems (`yosys_lec`, `kepler_formal`, `lec_dual`). Prepared rerun
+targets keep the recorded `directory` / `category` on their flow records
+(`parseWorkspaceFlow` / `prepareWorkspaceRerunFlow`), so a post-rename target
+stays loadable by ECC's `flow.json` loader (schema 3 requires both fields on
+every record). `gui/.../views/TechLibraryView.vue` help text now cites the
+current-era view-package path.
+
+Retired (verified already resolved):
+
+- The `workspaceResourceService.ts` `workspaceStepDirectoryName` rider: both
+  call sites already resolve the recorded `directory` first
+  (`buildStepResource` since #277, `replayService.inspectStep` since #281);
+  the name+tool fallback is era-correct through the record's own spelling and
+  tool, which GUI-invented steps (`lec@<step>` substages, dynamic step ids)
+  need.
+- The cross-component geometry rider: `optimization/geometry.py`'s
+  `read_terminal_geometry` resolves the filler step's
+  `output/geometry/geometry.manifest` through `StepDirectoryLayout`, and ECC
+  snapshots geometry under the filler step (`_GEOMETRY_SNAPSHOT_STEPS`,
+  `engine/flow/runner.py`).
+
 Riders (step-stem cleanups tracked outside the resolver work):
 
-- `agent/src/ecos_agent/optimization/rerun.py::_stage_output` and
-  `gui/.../services/workspaceRerun.ts` still name stage outputs by stem.
-- `agent/src/ecos_agent/tools/ecc/provider_common.py` glob and
+- `agent/src/ecos_agent/gui/provider_common.py` glob and
   `gui/.../utils/designReportExtract.ts` `STAGE_CANONICAL_NAMES` match step
   stems as aliases (both eras accepted; coverage is heuristic).
-- `gui/.../services/workspaceResourceService.ts` `workspaceStepDirectoryName`
-  computes fallback directory names instead of resolving the recorded one.
-- Cross-component geometry: the Agent reads
-  `<filler>/output/geometry` while ECC-FE publishes
-  `Floorplan_ecc/output/geometry`; the owner split must be settled before
-  either path moves.
-- `gui/.../views/TechLibraryView.vue` help text example cites a pre-rename
-  view-package path.
