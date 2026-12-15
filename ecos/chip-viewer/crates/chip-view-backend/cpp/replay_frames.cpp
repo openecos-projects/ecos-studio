@@ -486,7 +486,8 @@ void check_replay_attempt(rust::Slice<const uint8_t> path, rust::Slice<const uin
                           rust::Str status, rust::Str attempt, const ReplayPublication& publication)
 {
   const auto bytes = read_replay_frame_bytes(path, false);
-  const auto pointer = nlohmann::json::parse(bytes->begin(), bytes->end());
+  const auto pointer = nlohmann::json::parse(reinterpret_cast<const char*>(bytes->data()),
+                                             reinterpret_cast<const char*>(bytes->data() + bytes->size()));
   const auto matches = [&](const char* key, rust::Str value) {
     const auto field = pointer.find(key);
     if (field == pointer.end() || !field->is_string()) return false;
@@ -512,7 +513,8 @@ void check_replay_attempt(rust::Slice<const uint8_t> path, rust::Slice<const uin
 void check_replay_flow(rust::Slice<const uint8_t> path, rust::Str step, rust::Str expected_state)
 {
   const auto bytes = read_replay_frame_bytes(path, false);
-  const auto flow = nlohmann::json::parse(bytes->begin(), bytes->end());
+  const auto flow = nlohmann::json::parse(reinterpret_cast<const char*>(bytes->data()),
+                                          reinterpret_cast<const char*>(bytes->data() + bytes->size()));
   const auto steps = flow.find("steps");
   if (steps == flow.end() || !steps->is_array()) throw std::runtime_error("Missing flow steps");
   const std::string_view name(step.data(), step.size());

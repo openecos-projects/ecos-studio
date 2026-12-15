@@ -105,7 +105,8 @@ std::vector<BusEntry> from_display(const std::vector<uint8_t>& bytes)
   require(metadata_size <= kMaxMetadataBytes && data <= bytes.size() && index >= data && index <= bytes.size()
               && count < UINT64_MAX / 8 && (count + 1) * 8 == bytes.size() - index,
           "Invalid Bus display index");
-  const auto metadata = Json::parse(bytes.begin() + 40, bytes.begin() + data);
+  const auto metadata = Json::parse(reinterpret_cast<const char*>(bytes.data() + 40),
+                                    reinterpret_cast<const char*>(bytes.data() + data));
   require(metadata.is_object() && metadata.value("kind", "") == "bus"
               && !metadata.value("key", "").empty() && !metadata.value("label", "").empty()
               && little_endian<uint64_t>(bytes, index) == 0
@@ -117,7 +118,8 @@ std::vector<BusEntry> from_display(const std::vector<uint8_t>& bytes)
     const auto first = little_endian<uint64_t>(bytes, index + i * 8);
     const auto last = little_endian<uint64_t>(bytes, index + (i + 1) * 8);
     require(first < last && last <= index - data && last - first <= kMaxRecordBytes, "Invalid Bus display record range");
-    result.push_back(from_json(Json::from_msgpack(bytes.begin() + data + first, bytes.begin() + data + last)));
+    result.push_back(from_json(Json::from_msgpack(reinterpret_cast<const char*>(bytes.data() + data + first),
+                                                  reinterpret_cast<const char*>(bytes.data() + data + last))));
   }
   return result;
 }
@@ -138,7 +140,8 @@ std::vector<BusEntry> read_bus_metadata(const std::filesystem::path& path)
   if (path.extension() == ".gdisplay") {
     result = from_display(bytes);
   } else if (path.extension() == ".json") {
-    const auto document = Json::parse(bytes);
+    const auto document = Json::parse(reinterpret_cast<const char*>(bytes.data()),
+                                      reinterpret_cast<const char*>(bytes.data() + bytes.size()));
     const auto& rows = document.is_array() ? document : document.at("buses");
     require(rows.is_array(), "Bus metadata must contain an array");
     for (const auto& row : rows) result.push_back(from_json(row));

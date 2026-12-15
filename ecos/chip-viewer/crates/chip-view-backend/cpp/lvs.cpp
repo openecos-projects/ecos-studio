@@ -227,7 +227,9 @@ LvsReport load_lvs(::rust::Str source)
   if (path.extension() == ".gdisplay") {
     append_summary(result, legacy_replay_io::read_display_rows(path, "lvs", visit));
   } else {
-    const auto root = Json::parse(legacy_replay_io::read_file(path));
+    const auto bytes = legacy_replay_io::read_file(path);
+    const auto root = Json::parse(legacy_replay_io::as_chars(bytes.data()),
+                                  legacy_replay_io::as_chars(bytes.data() + bytes.size()));
     const auto& run_state = field(field(root, "run"), "state");
     result.has_run_state = run_state.is_string();
     if (result.has_run_state) result.run_state = run_state.get<std::string>();

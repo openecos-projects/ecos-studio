@@ -118,7 +118,8 @@ IrNetwork parse_network(const Json& view)
 
 IrDocument parse_ir_document(rust::Slice<const uint8_t> bytes)
 {
-  const auto document = Json::parse(bytes.data(), bytes.data() + bytes.size());
+  const auto document = Json::parse(reinterpret_cast<const char*>(bytes.data()),
+                                    reinterpret_cast<const char*>(bytes.data() + bytes.size()));
   const auto& units = document.at("dbu_per_micron");
   require(document.at("schema") == "ecos.emir.ir.v1" && document.at("coordinate_unit") == "dbu"
               && units.is_number_integer() && units > 0 && units <= UINT32_MAX,

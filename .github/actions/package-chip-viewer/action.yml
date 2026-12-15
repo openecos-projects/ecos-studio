@@ -32,6 +32,8 @@ runs:
         dylibbundler -od -b -x "$dest/chip-viewer-native" -s "$ECCDB_BUILD_DIR" \
           -s "$(brew --prefix llvm)/lib/c++" \
           -s "$(brew --prefix llvm)/lib/unwind" \
+          -s "$(brew --prefix xxhash)/lib" \
+          -s "$(brew --prefix zstd)/lib" \
           -d "$dest/eccdb/" -p '@executable_path/eccdb/'
         for lib in "$dest"/eccdb/*.dylib; do codesign --force -s - "$lib"; done
         codesign --force -s - "$dest/chip-viewer-native"

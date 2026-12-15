@@ -467,7 +467,8 @@ CsvMap parse_csv_map(rust::Str values, rust::Str layout, rust::Slice<const uint8
 {
   CsvMap result{};
   if (!metadata.empty()) {
-    const auto meta = Json::parse(metadata.data(), metadata.data() + metadata.size(), nullptr, false);
+    const auto meta = Json::parse(legacy_replay_io::as_chars(metadata.data()),
+                                  legacy_replay_io::as_chars(metadata.data() + metadata.size()), nullptr, false);
     if (meta.is_object()) {
       const auto schema = meta.find("schema");
       result.power = schema != meta.end() && *schema == "ecos.power.geometry.v1";

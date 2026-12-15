@@ -22,6 +22,11 @@
 
 namespace chip_view_backend::legacy_replay_io {
 using Json = nlohmann::json;
+
+inline const char* as_chars(const uint8_t* ptr) noexcept
+{
+  return reinterpret_cast<const char*>(ptr);
+}
 using namespace legacy_replay;
 namespace fs = std::filesystem;
 static_assert(std::endian::native == std::endian::little, "Legacy ecgeom records require little endian");
@@ -150,7 +155,7 @@ inline DisplayHeader display_header(rust::Slice<const uint8_t> bytes)
                 && display_field<uint64_t>(bytes, bytes.size() - 8) == index - data,
             "Invalid display record offsets");
   }
-  auto metadata = Json::parse(bytes.data() + kDisplayHeaderBytes, bytes.data() + data);
+  auto metadata = Json::parse(as_chars(bytes.data() + kDisplayHeaderBytes), as_chars(bytes.data() + data));
   require(metadata.is_object(), "Display metadata must be an object");
   const auto non_empty = [&](const char* field) {
     const auto item = metadata.find(field);
@@ -174,7 +179,7 @@ Json decode_display_rows(rust::Slice<const uint8_t> bytes, std::string_view kind
     const auto end = display_field<uint64_t>(bytes, index + (i + 1) * 8);
     require(begin < end && end <= index - data && end - begin <= 64 * 1024 * 1024,
             "Invalid display record");
-    visit(Json::from_msgpack(bytes.data() + data + begin, bytes.data() + data + end));
+    visit(Json::from_msgpack(as_chars(bytes.data() + data + begin), as_chars(bytes.data() + data + end)));
   }
   return metadata;
 }

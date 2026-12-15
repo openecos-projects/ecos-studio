@@ -143,7 +143,7 @@ Counts read_data(const path& source, bool antenna, ::rust::Vec<FindingRow>& rows
   }
 
   const auto bytes = legacy_replay_io::read_file(source);
-  const auto root = Json::parse(bytes);
+  const auto root = Json::parse(legacy_replay_io::as_chars(bytes.data()), legacy_replay_io::as_chars(bytes.data() + bytes.size()));
   const auto& report = field(root, antenna ? "antenna" : "drc");
   const auto& distribution = field(report, "distribution");
   const auto& violations = field(root, "violations");
