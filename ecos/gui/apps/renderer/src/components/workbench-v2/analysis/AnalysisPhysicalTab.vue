@@ -40,12 +40,34 @@ const sizes = computed(() => {
     size(m?.coreWidthUm, m?.coreHeightUm, m?.coreAreaUm2)
   )
 })
-const items = computed(() => [
+const utilization = computed(() => [
   {
     label: t('coreUtil'),
     value: pct(a.value?.coreUtilizationPct),
-    detail: t('sizes') + ' · ' + sizes.value,
+    detail: t('coreDemand'),
   },
+  {
+    label: t('die_utilization'),
+    value: pct(a.value?.dieUtilizationPct),
+    detail: t('dieDemand'),
+  },
+  {
+    label: t('effective_std_cell_utilization'),
+    value: pct(a.value?.effectiveStdCellUtilizationPct),
+    detail: t('cellDemand'),
+  },
+  {
+    label: t('core_physical_occupancy'),
+    value: pct(a.value?.corePhysicalOccupancyPct),
+    detail: t('coreFootprint'),
+  },
+  {
+    label: t('die_physical_occupancy'),
+    value: pct(a.value?.diePhysicalOccupancyPct),
+    detail: t('dieFootprint'),
+  },
+])
+const items = computed(() => [
   {
     label: t('routed'),
     value: wire(w.value?.routedTotalUm),
@@ -139,6 +161,7 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
           {{ t('layout') }} ↗
         </button>
       </header>
+      <AnalysisKpiStrip :items="utilization" />
       <AnalysisKpiStrip :items="items" />
       <div v-if="insights.length" class="ea-note ea-stack" data-tone="warn">
         <div v-for="item in insights" :key="item.id" class="ea-toolbar">
@@ -234,7 +257,7 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
             </div>
           </template>
           <div class="ea-row">
-            {{ t('coreUtil') }} {{ pct(a.coreUtilizationPct) }} · {{ t('logicClock') }}
+            {{ t('sizes') }} {{ sizes }} · {{ t('logicClock') }}
             {{ area(a.logicAreaUm2) }} · {{ t('macros') }} {{ area(a.macroAreaUm2) }}
           </div>
           <span v-if="a.clockSubsetAreaPctOfTotal != null" class="ea-muted">{{

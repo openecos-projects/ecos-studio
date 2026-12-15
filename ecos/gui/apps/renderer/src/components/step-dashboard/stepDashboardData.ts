@@ -1167,7 +1167,7 @@ function selectedFloorplanValues(
 ): StepDashboardSynthesisValue[] {
   return fields.map((field) => ({
     id: `${idPrefix}-${field}`,
-    label: humanize(field),
+    label: field === 'std_cell_utilization' ? 'Effective Cell Density' : humanize(field),
     value: insightMetricValue(source?.[field]),
   }))
 }
@@ -1361,6 +1361,9 @@ function floorplanMetrics(value: unknown): StepDashboardSynthesisValue[] {
         'die_bounding_height',
         'core_area',
         'core_usage',
+        'std_cell_utilization',
+        'core_physical_occupancy',
+        'die_physical_occupancy',
         'core_bounding_width',
         'core_bounding_height',
         'design_dbu',

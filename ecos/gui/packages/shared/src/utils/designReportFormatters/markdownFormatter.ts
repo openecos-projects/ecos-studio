@@ -1,3 +1,4 @@
+import { layoutRatios } from './layoutRatios.ts'
 import type {
   DesignReportData,
   DesignReportExportOptions,
@@ -99,7 +100,7 @@ export function formatMarkdownReport(
     `| **Core Area** | ${fmt(data.physical.coreAreaUm2)} | $\\mu\\text{m}^2$ | Core boundary |`,
   )
   lines.push(
-    `| **Core Utilization** | ${fmt(data.physical.coreUtilizationPct, '%')} | % | Placement density |`,
+    `| **Core Utilization** | ${fmt(data.physical.coreUtilizationPct, '%')} | % | Logic and macro area / core area |`,
   )
   lines.push(
     `| **Instance Count** | ${fmt(data.physical.instanceCount)} | cells | Total standard cells & macros |`,
@@ -150,9 +151,9 @@ export function formatMarkdownReport(
   lines.push(
     `| Core Area | ${fmt(data.physical.coreAreaUm2)} | $\\mu\\text{m}^2$ | Standard cell placement area |`,
   )
-  lines.push(
-    `| Core Utilization | ${fmt(data.physical.coreUtilizationPct, '%')} | % | Ratio of cell area to core area |`,
-  )
+  for (const [key, label, note] of layoutRatios) {
+    lines.push(`| ${label} | ${fmt(data.physical[key], '%')} | % | ${note} |`)
+  }
   lines.push(
     `| Standard Cell Area | ${fmt(data.physical.stdCellAreaUm2)} | $\\mu\\text{m}^2$ | Sum of standard cell areas |`,
   )

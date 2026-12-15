@@ -966,6 +966,9 @@ describe('step dashboard data', () => {
         die_bounding_height: 48.098,
         core_area: 1848,
         core_usage: 0.4204545319,
+        std_cell_utilization: 1.25,
+        core_physical_occupancy: 0.625,
+        die_physical_occupancy: 0.5,
         core_bounding_width: 44,
         core_bounding_height: 42,
         design_dbu: 1000,
@@ -1003,11 +1006,14 @@ describe('step dashboard data', () => {
       },
     })
 
-    expect(insights?.metrics).toHaveLength(19)
+    expect(insights?.metrics).toHaveLength(22)
     expect(insights?.metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ label: 'Die Area', value: '2313.418' }),
         expect.objectContaining({ label: 'Die Usage', value: '0.336' }),
+        expect.objectContaining({ label: 'Effective Cell Density', value: '1.25' }),
+        expect.objectContaining({ label: 'Core Physical Occupancy', value: '0.625' }),
+        expect.objectContaining({ label: 'Die Physical Occupancy', value: '0.5' }),
         expect.objectContaining({ label: 'Num Iopins', value: '54' }),
         expect.objectContaining({ label: 'Wire Len', value: '5168' }),
       ]),

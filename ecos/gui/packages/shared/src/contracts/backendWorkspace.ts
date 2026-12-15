@@ -186,6 +186,9 @@ export interface WorkspaceDatabaseFacts {
     dieHeight: number | null
     coreArea: number | null
     coreUsage: number | null
+    effectiveStdCellUtilization: number | null
+    corePhysicalOccupancy: number | null
+    diePhysicalOccupancy: number | null
     coreWidth: number | null
     coreHeight: number | null
     dbu: number | null

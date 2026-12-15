@@ -188,7 +188,15 @@ it('converts placement DBU once, preserves routed microns, iDB subsets and the o
     Congestion: { overflow: { total: { horizontal: 2, vertical: 5 } } },
   })
   await put('11_routing_ecc/feature/routing.db.json', {
-    'Design Layout': { design_dbu: 1000, core_usage: 0.3, core_area: 1000 },
+    'Design Layout': {
+      design_dbu: 1000,
+      core_usage: 0.3,
+      core_area: 1000,
+      die_usage: 0.21,
+      std_cell_utilization: 1.25,
+      core_physical_occupancy: 0.5,
+      die_physical_occupancy: 0.375,
+    },
     Instances: {
       logic: { num: 90, area: 800 },
       clock: { num: 15, area_ratio: 0.2 },
@@ -227,6 +235,10 @@ it('converts placement DBU once, preserves routed microns, iDB subsets and the o
       clockSubsetCount: 15,
       clockSubsetAreaPctOfTotal: 20,
       coreUtilizationPct: 30,
+      dieUtilizationPct: 21,
+      effectiveStdCellUtilizationPct: 125,
+      corePhysicalOccupancyPct: 50,
+      diePhysicalOccupancyPct: 37.5,
       macroAreaPctOfCore: 10,
     },
     fanout: { distribution: [{ pinCount: 33, netCount: 635, netRatioPct: 0.6 }] },

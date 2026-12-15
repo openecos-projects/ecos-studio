@@ -727,6 +727,32 @@ Use **Engineering Analysis → Checklist** for findings across the workspace.
 Open **Reports** in the inspector and select a file to preview its text. Check
 the displayed path and truncation notice when inspecting a large report.
 
+### Reading layout metrics
+
+In **Analysis → Physical**, compare five percentages from the same saved step.
+
+| Metric | Calculation |
+| --- | --- |
+| Core utilization | Functional standard cells and macros divided by core area |
+| Die utilization | The same design area divided by die outline area |
+| Effective cell density | Functional standard cells divided by usable placement row area |
+| Core physical occupancy | Area covered by placed instances inside the core divided by core area |
+| Die physical occupancy | Area covered by placed instances inside the die divided by die area |
+
+Utilization and density include unplaced demand and can exceed 100%. They exclude
+I/O pads and physical-only cells. The core follows the core bounds clipped to
+the rectilinear die outline. Without rows, iDB can use the die as the core.
+
+Usable area counts row sites once and excludes hard placement blockages, macros
+with their hard halos, and fixed physical-only cells. Soft and partial blockages
+do not reduce this area. Density is unavailable without usable rows or if a macro
+has no placement. Occupancy counts overlapping footprints once and includes I/O
+pads, fillers and other placed physical cells. It excludes halos and blockages.
+
+An em dash indicates unavailable data, including missing metrics in older runs.
+Regenerate the step to recalculate historical results. ECC stores these values
+as ratios. Density and occupancy track trends and do not affect the QoR score.
+
 ### Layout
 
 Click an available layout preview **in the inspector** to open that step's saved geometry in Chip

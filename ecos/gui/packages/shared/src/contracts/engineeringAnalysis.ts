@@ -136,6 +136,9 @@ export interface EngineeringPhysicalRouting {
     coreHeightUm: number | null
     coreUtilizationPct: number | null
     dieUtilizationPct: number | null
+    effectiveStdCellUtilizationPct: number | null
+    corePhysicalOccupancyPct: number | null
+    diePhysicalOccupancyPct: number | null
     totalInstances: number | null
     totalNets: number | null
     ioPins: number | null

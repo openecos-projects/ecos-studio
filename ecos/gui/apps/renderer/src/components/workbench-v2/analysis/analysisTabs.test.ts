@@ -223,6 +223,10 @@ it('switches congestion and metal data without mixing units or adding clock area
   physical.sourceStepId = '11_routing_ecc'
   const w = mount(AnalysisPhysicalTab, { props: { physical } })
   expect(w.text()).toContain('1.35×')
+  expect(w.text()).toContain('Effective cell density')
+  expect(w.text()).toContain('63.25%')
+  expect(w.text()).toContain('84%')
+  expect(w.text()).toContain('72.5%')
   expect(w.text()).toContain('MET4')
   await click(w, 'Placement')
   expect(w.text()).toContain('V:H 1×')
@@ -235,6 +239,16 @@ it('switches congestion and metal data without mixing units or adding clock area
   setLocale('zh-CN')
   await nextTick()
   expect(w.text()).toContain('逻辑（含时钟子集）')
+  expect(w.text()).toContain('有效布局密度')
+  expect(w.text()).toContain('核心物理占用率')
+  expect(w.text()).toContain('芯片物理占用率')
+  await w.setProps({
+    physical: {
+      ...physical,
+      area: { ...physical.area, effectiveStdCellUtilizationPct: null },
+    },
+  })
+  expect(w.findAll('.ea-kpi')[2].text()).toContain('—')
 })
 it('filters DRC by rule, layer or cell and exports just the selected report', async () => {
   const w = mount(AnalysisVerificationTab, {

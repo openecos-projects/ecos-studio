@@ -1,3 +1,4 @@
+import { layoutRatios } from './layoutRatios.ts'
 import type {
   DesignReportData,
   DesignReportExportOptions,
@@ -114,9 +115,9 @@ export function formatLatexReport(
   lines.push(
     `  & Core Area & ${fmtVal(data.physical.coreAreaUm2, '$\\mu\\mathrm{m}^2$')} \\\\`,
   )
-  lines.push(
-    `  & Core Utilization & ${fmtVal(data.physical.coreUtilizationPct, '\\%')} \\\\`,
-  )
+  for (const [key, label] of layoutRatios) {
+    lines.push(`  & ${label} & ${fmtVal(data.physical[key], '\\%')} \\\\`)
+  }
   lines.push(
     `  & Standard Cell Area & ${fmtVal(data.physical.stdCellAreaUm2, '$\\mu\\mathrm{m}^2$')} \\\\`,
   )
