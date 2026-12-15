@@ -8,11 +8,6 @@
 //! The tri-state tree renderer is shared with the other grouped sidebar
 //! nodes (nets, PDN) so every group behaves identically.
 
-use chip_model::OwnerRef;
-use chip_view_db::ChipViewDb;
-
-use crate::macro_staging::is_block_master;
-
 /// Instance classes controlled under the "Instances" drawing-data node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InstanceClass {
@@ -20,23 +15,20 @@ pub(crate) enum InstanceClass {
     StdCell,
     Filler,
 }
-pub(crate) fn classify_instance(db: &ChipViewDb, owner: &OwnerRef) -> InstanceClass {
-    let inst_name = db.owner_name(owner);
-    let local = db.owner_local_name(owner);
-    let master = db.instance_master_name(owner);
-    if is_filler_instance(inst_name, local.or(master)) {
-        return InstanceClass::Filler;
-    }
-    match master {
-        Some(master) if db.master_by_name(master).is_some_and(is_block_master) => {
-            InstanceClass::Macro
+
+impl InstanceClass {
+    pub(crate) fn tooltip(self) -> &'static str {
+        match self {
+            Self::Macro => "Block macro instances.",
+            Self::StdCell => "Standard cell instances.",
+            Self::Filler => "Filler, decap, and tap cell instances.",
         }
-        _ => InstanceClass::StdCell,
     }
 }
 
 /// True when the instance name or master local info matches filler/decap/tap
 /// naming conventions.
+#[cfg(test)]
 pub(crate) fn is_filler_instance(inst_name: Option<&str>, master_name: Option<&str>) -> bool {
     let is_filler_str = |s: &str| -> bool {
         let s = s.trim();

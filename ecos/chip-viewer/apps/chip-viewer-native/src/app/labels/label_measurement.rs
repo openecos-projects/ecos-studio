@@ -1,4 +1,5 @@
 use eframe::egui;
+#[cfg(test)]
 use egui::emath::GuiRounding as _;
 
 /// Measures label text with the same font layout used for display. Implementors
@@ -19,8 +20,10 @@ impl<Measure: Fn(&str, f32) -> egui::Vec2> LabelMeasurement for Measure {
     }
 }
 
+#[cfg(test)]
 pub(in crate::app) struct FontMeasurement<'a>(pub(in crate::app) &'a egui::epaint::Fonts);
 
+#[cfg(test)]
 impl FontMeasurement<'_> {
     fn bounded_layout(&self, text: &str, size: f32, width: f32) -> std::sync::Arc<egui::Galley> {
         let mut job = egui::text::LayoutJob::simple(
@@ -40,6 +43,7 @@ impl FontMeasurement<'_> {
     }
 }
 
+#[cfg(test)]
 impl LabelMeasurement for FontMeasurement<'_> {
     fn measure(&self, text: &str, size: f32) -> egui::Vec2 {
         self.bounded_layout(text, size, f32::INFINITY).size()
@@ -141,8 +145,11 @@ mod tests {
                                 let available = egui::vec2(width, height);
                                 let expected =
                                     (full.x <= width && full.y <= height).then_some(full);
-                                assert_eq!(measurement.fit(text, size, available), expected,
-                                    "dpr={dpr}, monospace={monospace}, text={text:?}, size={size}, available={available:?}");
+                                assert_eq!(
+                                    measurement.fit(text, size, available),
+                                    expected,
+                                    "dpr={dpr}, monospace={monospace}, text={text:?}, size={size}, available={available:?}"
+                                );
                             }
                         }
                     }

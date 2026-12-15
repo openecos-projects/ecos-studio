@@ -16,14 +16,101 @@ pub(super) struct PendingReload {
 }
 
 impl PendingReload {
-    /// Opens the snapshot and rebuilds the derived viewer data off the UI
-    /// thread, resolving the returned channel with the prepared result.
-    pub(super) fn start(manifest_path: PathBuf, completion: ReloadCompletion) -> Self {
+    pub(super) fn sync_workspace(sync: WorkspaceSync, completion: ReloadCompletion) -> Self {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let result = ChipViewDb::open_auto(&manifest_path)
-                .map(PreparedViewer::from)
-                .map_err(|err| err.to_string());
+            let prepare = || -> anyhow::Result<_> {
+                let mut source = manifest_source::resolve_saved(&sync.design_path, None)?;
+                if let Some(companion) = sync.companion_path {
+                    source = manifest_source::attach(companion, source, None, false)?;
+                }
+                let prepared = PreparedViewer::prepare_native(
+                    source,
+                    None,
+                    true,
+                    Some(&sync.saved_origins_path),
+                )?;
+                let staging = prepared.native_macro_staging.as_ref().ok_or_else(|| {
+                    anyhow::anyhow!("Cannot initialize the published macro placement")
+                })?;
+                if let Some(error) = &staging.message {
+                    anyhow::bail!("{error}");
+                }
+                let original = &prepared.snapshot_signature;
+                let current = snapshot_file_signature(original.files.keys().cloned());
+                if snapshot_file_signature_changed(original, &current) {
+                    anyhow::bail!("The published layout changed while loading. Sync again.");
+                }
+                Ok(prepared)
+            };
+            let _ = sender.send(prepare().map_err(|error| format!("{error:#}")));
+        });
+        Self {
+            started_at: Instant::now(),
+            receiver,
+            completion,
+        }
+    }
+
+    /// Opens the snapshot and rebuilds the derived viewer data off the UI
+    /// thread, resolving the returned channel with the prepared result.
+    pub(super) fn start(
+        manifest_path: PathBuf,
+        native_source: Option<NativeCanvasSource>,
+        completion: ReloadCompletion,
+        edit_enabled: bool,
+        staging_path: Option<PathBuf>,
+    ) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let prepare = |source| {
+                PreparedViewer::prepare_native(source, None, edit_enabled, staging_path.as_deref())
+            };
+            let result = (|| match native_source {
+                Some(NativeCanvasSource::Snapshot { buses, .. }) => {
+                    prepare(NativeCanvasSource::Snapshot {
+                        path: manifest_path,
+                        buses,
+                    })
+                }
+                Some(NativeCanvasSource::Manifest {
+                    path,
+                    design,
+                    explicit_buses,
+                    resolve_design_on_reload,
+                    ..
+                }) => {
+                    let source = if resolve_design_on_reload {
+                        manifest_source::resolve(&manifest_path, explicit_buses)?
+                            .ok_or_else(|| manifest_source::missing_design(&manifest_path))?
+                    } else {
+                        let mut design = *design;
+                        if manifest_path != path {
+                            if let NativeCanvasSource::Snapshot {
+                                path: source_path, ..
+                            } = &mut design
+                            {
+                                source_path.clone_from(&manifest_path);
+                            }
+                        }
+                        if let NativeCanvasSource::Snapshot { buses, .. }
+                        | NativeCanvasSource::Binary { buses, .. } = &mut design
+                        {
+                            buses.clone_from(&explicit_buses);
+                        }
+                        manifest_source::attach(path, design, explicit_buses, false)?
+                    };
+                    prepare(source)
+                }
+                Some(source) => prepare(source),
+                None => {
+                    if let Some(source) = manifest_source::resolve(&manifest_path, None)? {
+                        return prepare(source);
+                    }
+                    Err(manifest_source::missing_design(&manifest_path))
+                }
+            })()
+            .map_err(|err| err.to_string());
             let _ = sender.send(result);
         });
         Self {
@@ -35,6 +122,16 @@ impl PendingReload {
 
     pub(super) fn started_at(&self) -> Instant {
         self.started_at
+    }
+
+    pub(super) fn is_workspace_sync(&self) -> bool {
+        matches!(
+            self.completion,
+            ReloadCompletion::SessionAction {
+                expected_action: SessionActionKind::Sync,
+                ..
+            }
+        )
     }
 }
 
@@ -54,13 +151,7 @@ pub(super) enum ReloadCompletion {
         success_message: String,
         failure_prefix: &'static str,
     },
-    /// Finish the pending layout edit whose result requested the reload.
-    EditResult {
-        result: GeometryEditResult,
-        message: String,
-    },
-    /// Finish a save/discard session action and optionally close the window or
-    /// signal ECOS Studio to resume the flow.
+    /// Finish a save/discard session action and optionally close the window.
     SessionAction {
         result: SessionActionResult,
         expected_action: SessionActionKind,
@@ -97,19 +188,6 @@ impl ReloadCompletion {
                 viewer.last_edit_result = Some(success_message);
                 ReloadOutcome::default()
             }
-            ReloadCompletion::EditResult { result, message } => {
-                viewer.finish_macro_edit_result(&result);
-                if matches!(
-                    result.status,
-                    GeometryEditStatus::Accepted | GeometryEditStatus::AdjustedAccepted
-                ) {
-                    viewer.session_dirty = true;
-                }
-                viewer.complete_macro_history();
-                viewer.last_edit_result = Some(message);
-                viewer.pending_edit = None;
-                ReloadOutcome::default()
-            }
             ReloadCompletion::SessionAction {
                 result,
                 expected_action,
@@ -117,13 +195,9 @@ impl ReloadCompletion {
                 close_after,
                 resume_flow_after,
             } => {
-                if expected_action == SessionActionKind::Save {
-                    if let Some(staging) = viewer.macro_staging.as_mut() {
-                        staging.remember_saved();
-                    }
-                    if resume_flow_after {
-                        viewer.pending_resume_flow = true;
-                    }
+                if let Some(sync) = result.workspace_sync.as_ref() {
+                    viewer.workspace_sync_id = Some(expected_command_id);
+                    viewer.macro_staging_path = Some(sync.saved_origins_path.clone());
                 }
                 viewer.session_dirty = false;
                 viewer.macro_history = Default::default();
@@ -163,11 +237,6 @@ impl ReloadCompletion {
             }
             ReloadCompletion::Notify { failure_prefix, .. } => {
                 viewer.last_edit_result = Some(format!("{failure_prefix}: {err}"));
-            }
-            ReloadCompletion::EditResult { .. } => {
-                viewer.abort_macro_queue("geometry reload failed");
-                viewer.last_edit_result = Some(format!("failed to reload geometry: {err}"));
-                viewer.pending_edit = None;
             }
             ReloadCompletion::SessionAction {
                 result,
@@ -220,45 +289,16 @@ impl LoadedViewer {
             .expect("pending reload presence checked above");
         match result {
             Ok(prepared) => {
-                let mut completion = pending.completion;
-                if let ReloadCompletion::Refresh(paths) = &mut completion {
-                    self.apply_snapshot_sidecars(std::mem::take(paths.as_mut()));
+                self.replace_db(prepared);
+                self.reload_error = None;
+                pending.completion.apply_success(self)
+            }
+            Err(err) => {
+                if matches!(&pending.completion, ReloadCompletion::Notify { .. }) {
+                    self.reload_error = Some(err.clone());
                 }
-                if matches!(
-                    completion,
-                    ReloadCompletion::SessionAction {
-                        expected_action: SessionActionKind::Discard,
-                        ..
-                    }
-                ) {
-                    if let Some(staging) = self.macro_staging.as_mut() {
-                        staging.restore_saved();
-                    }
-                }
-                if let ReloadCompletion::SwitchStep(name, paths, domain) = &mut completion {
-                    self.macro_staging = None;
-                    self.macro_history = Default::default();
-                    self.manifest_macro_mode = false;
-                    self.wires = Default::default();
-                    self.wire_tools = Default::default();
-                    self.wire_diagnostics.clear();
-                    self.replace_step(prepared, name, std::mem::take(paths.as_mut()));
-                    self.configure_domain(*domain);
-                    if *domain == crate::EditDomain::Macro {
-                        let staging = self
-                            .launch_macro_staging
-                            .as_ref()
-                            .filter(|(manifest, _)| manifest == &self.db.snapshot().manifest().path)
-                            .and_then(|(_, file)| MacroStagingState::load(file, &self.db));
-                        self.manifest_macro_mode = staging.is_some();
-                        self.macro_staging =
-                            staging.or_else(|| MacroStagingState::snapshot_inventory(&self.db));
-                        self.left_dock_tab = Some(LeftDockTab::Macros);
-                    }
-                } else {
-                    self.replace_db(prepared);
-                }
-                completion.apply_success(self)
+                pending.completion.apply_failure(self, err);
+                false
             }
             Err(err) => pending.completion.apply_failure(self, err),
         }
@@ -272,19 +312,33 @@ impl LoadedViewer {
         painter: &egui::Painter,
         canvas: egui::Rect,
     ) {
-        let Some(reload) = &self.pending_reload else {
+        let (message, color) = if let Some(reload) = &self.pending_reload {
+            ui.ctx().request_repaint();
+            (
+                format!(
+                    "refreshing snapshot... {:.1}s",
+                    reload.started_at().elapsed().as_secs_f32()
+                ),
+                ecos_info_text(),
+            )
+        } else if let Some(error) = &self.reload_error {
+            (format!("Snapshot reload failed: {error}"), ecos_warning())
+        } else {
             return;
         };
-        ui.ctx().request_repaint();
-        painter.text(
-            egui::pos2(canvas.center().x, canvas.top() + 24.0),
-            egui::Align2::CENTER_TOP,
-            format!(
-                "refreshing snapshot... {:.1}s",
-                reload.started_at().elapsed().as_secs_f32()
-            ),
+        let galley = painter.layout(
+            message,
             egui::FontId::proportional(13.0),
-            ecos_info_text(),
+            color,
+            (canvas.width() - 20.0).max(1.0),
+        );
+        painter.galley(
+            egui::pos2(
+                canvas.center().x - galley.size().x * 0.5,
+                canvas.top() + 46.0,
+            ),
+            galley,
+            color,
         );
     }
 }

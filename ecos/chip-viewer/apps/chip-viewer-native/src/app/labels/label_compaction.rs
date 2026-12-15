@@ -69,19 +69,6 @@ impl ShapeLabelCollector {
         )
     }
 
-    pub(super) fn candidate_count(&self) -> usize {
-        self.dormant.len()
-            + self
-                .candidates
-                .keys()
-                .filter(|key| {
-                    self.dormant
-                        .binary_search_by(|(other, _)| other.cmp(key))
-                        .is_err()
-                })
-                .count()
-    }
-
     pub(in crate::app) fn retained_bytes(&self) -> usize {
         self.byte_len()
             + self.dormant.len() * std::mem::size_of::<(ShapeLabelKey, f32)>()

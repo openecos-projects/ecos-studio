@@ -20,17 +20,25 @@ instruction files.
 - Before publishing, run:
 
 ```bash
+bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only
 cd ecos/chip-viewer
 cargo fmt --all -- --check
-cargo test --workspace
+cargo test --workspace --locked
 ```
 
 - Build the packaged native viewer after changing startup, rendering, native
   resources, or packaging integration:
 
 ```bash
-cargo build --release -p chip-viewer-native
+bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only
 ```
+
+Run the wrapper from the Studio root. It fetches the exact commit in
+`ecos/chip-viewer/ecc-tools.rev` from a sibling ecc-tools repository when
+available, otherwise from upstream. Set `ECC_TOOLS_REPOSITORY` for an
+offline repository. For source development, set both `ECCDB_SOURCE_DIR`
+and `ECCDB_BUILD_DIR` to a matching source and build pair. Do not update
+the ECC submodule to change the viewer's native dependency.
 
 - Keep the workspace building on Linux, macOS, and Windows unless a change is
   explicitly platform-specific.
@@ -51,7 +59,7 @@ cargo build --release -p chip-viewer-native
 ## When Changing Geometry Contracts
 
 - Treat `chipgeom-format` as the source of shared record and schema definitions.
-- Check `chipgeom-reader`, `chip-view-db`, the probe CLI, and native viewer
+- Check `chipgeom-reader`, `chip-view-backend`, the probe CLI, and native viewer
   consumers together.
 - Update focused fixtures and compatibility tests with any intentional format
   change.

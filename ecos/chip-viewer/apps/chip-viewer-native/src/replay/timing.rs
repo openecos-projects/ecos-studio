@@ -1,6 +1,6 @@
 //! Animate recorded routed geometry. Cell arcs use cell/pin highlights, never flylines.
 use crate::timing_route::{Resolver, Route};
-use chipgeom_format::replay_analysis::{Analysis, Item};
+use chipgeom_format::replay_analysis::Item;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -32,65 +32,6 @@ struct Stage {
     route: Option<Arc<Route>>,
     cell: Option<[i64; 4]>,
     delay: Option<f64>,
-}
-
-/// Old captures split setup and hold; regroup by the source file/corner in memory.
-/// Unknown labels remain separate, never merge unrelated sources by a guessed prefix.
-pub(super) fn corner_name(view: &chipgeom_format::replay_analysis::View) -> &str {
-    view.summary["corner"].as_str().unwrap_or_else(|| {
-        view.label
-            .rsplit_once(" · ")
-            .filter(|(_, kind)| matches!(*kind, "setup" | "hold"))
-            .map_or(view.label.as_str(), |(corner, _)| corner)
-    })
-}
-
-pub fn group_corners(data: &mut Analysis) {
-    let mut groups = BTreeMap::<String, usize>::new();
-    let mut result: Vec<chipgeom_format::replay_analysis::View> = Vec::new();
-    for mut view in data.views.drain(..) {
-        if view.kind != "timing" {
-            result.push(view);
-            continue;
-        }
-        let corner = corner_name(&view).to_owned();
-        if let Some(&index) = groups.get(&corner) {
-            result[index].items.append(&mut view.items);
-        } else {
-            groups.insert(corner.clone(), result.len());
-            view.label = corner.clone();
-            view.summary["corner"] = corner.into();
-            result.push(view);
-        }
-    }
-    for view in &mut result {
-        if view.kind == "timing" {
-            view.items.sort_by(|a, b| {
-                let order = |i: &Item| {
-                    if i.details["analysis_type"] == "setup" {
-                        0
-                    } else {
-                        1
-                    }
-                };
-                order(a).cmp(&order(b)).then_with(|| {
-                    slack(a)
-                        .unwrap_or(f64::INFINITY)
-                        .total_cmp(&slack(b).unwrap_or(f64::INFINITY))
-                })
-            });
-            view.summary["reported_paths"] = view.items.len().into();
-            view.summary["playback"] = "All setup/hold paths in this corner play together".into();
-        }
-    }
-    data.views = result;
-}
-
-pub fn lookup_pin(name: &str, pins: &BTreeMap<String, [i64; 2]>) -> Option<[i64; 2]> {
-    pins.get(name).copied().or_else(|| {
-        name.rsplit_once(':')
-            .and_then(|(instance, pin)| pins.get(&format!("{instance}/{pin}")).copied())
-    })
 }
 
 impl TimingPath {
@@ -163,12 +104,63 @@ impl TimingPath {
         self.clocks.count()
     }
 
-    #[cfg(test)]
-    pub fn routed_strokes(&self) -> impl Iterator<Item = &crate::timing_route::Stroke> {
+    pub(super) fn routed_strokes(&self) -> impl Iterator<Item = &crate::timing_route::Stroke> {
         self.stages
             .iter()
             .filter_map(|s| s.route.as_ref())
             .flat_map(|r| &r.strokes)
+    }
+
+    /// Conservative per-plane bounds for data paths and their endpoint labels.
+    /// Launch/capture clocks have their own rendering pass.
+    pub(super) fn layer_bounds(&self) -> BTreeMap<Option<u16>, [i64; 4]> {
+        let mut layers = BTreeMap::<_, [i64; 4]>::new();
+        let mut include = |layer, b: [i64; 4]| {
+            layers
+                .entry(layer)
+                .and_modify(|bounds| {
+                    bounds[0] = bounds[0].min(b[0]);
+                    bounds[1] = bounds[1].min(b[1]);
+                    bounds[2] = bounds[2].max(b[2]);
+                    bounds[3] = bounds[3].max(b[3]);
+                })
+                .or_insert(b);
+        };
+        for stroke in self.routed_strokes() {
+            let bounds = [
+                stroke.a.x.min(stroke.b.x),
+                stroke.a.y.min(stroke.b.y),
+                stroke.a.x.max(stroke.b.x),
+                stroke.a.y.max(stroke.b.y),
+            ];
+            include(Some(stroke.a.layer), bounds);
+            if stroke.a.layer != stroke.b.layer {
+                include(Some(stroke.b.layer), bounds);
+                // The projection of a cross-layer segment can enter the frame
+                // between its two physical planes. Keep that path queryable.
+                include(None, [i64::MIN, i64::MIN, i64::MAX, i64::MAX]);
+            }
+        }
+        for &point in self.points.iter().flatten() {
+            let [x, y] = point;
+            include(None, [x, y, x, y]);
+        }
+        for cell in self.stages.iter().filter_map(|stage| stage.cell) {
+            include(None, cell);
+        }
+        layers
+    }
+
+    pub(super) fn locate_bounds(&self) -> Option<[i64; 4]> {
+        let points = self.points.iter().flatten().copied().chain(
+            self.routed_strokes()
+                .flat_map(|stroke| [[stroke.a.x, stroke.a.y], [stroke.b.x, stroke.b.y]]),
+        );
+        chip_view_backend::replay_analysis::report_focus(
+            points
+                .map(|[x, y]| [x, y, x, y])
+                .chain(self.stages.iter().filter_map(|stage| stage.cell)),
+        )
     }
 
     pub fn paint(
@@ -557,19 +549,85 @@ fn label(painter: &egui::Painter, anchor: Pos2, text: &str, color: Color32, occu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locate_bounds_include_the_detour_and_cell_pin_geometry() {
+        use crate::timing_route::{Point, Stroke};
+
+        let point = |x, y| Point { x, y, layer: 0 };
+        let path = TimingPath {
+            points: vec![Some([0, 0]), None, Some([80, 0])],
+            stages: vec![
+                Stage {
+                    route: Some(Arc::new(Route {
+                        strokes: vec![
+                            Stroke {
+                                a: point(0, 0),
+                                b: point(0, 60),
+                            },
+                            Stroke {
+                                a: point(0, 60),
+                                b: point(80, 60),
+                            },
+                            Stroke {
+                                a: point(80, 60),
+                                b: point(80, 0),
+                            },
+                        ],
+                        length: 200.0,
+                    })),
+                    cell: None,
+                    delay: None,
+                },
+                Stage {
+                    route: None,
+                    cell: Some([75, -20, 100, 10]),
+                    delay: None,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(path.locate_bounds(), Some([0, -20, 100, 60]));
+        assert_eq!(path.layer_bounds()[&Some(0)], [0, 0, 80, 60]);
+        assert_eq!(path.layer_bounds()[&None], [0, -20, 100, 10]);
+        assert_eq!(TimingPath::default().locate_bounds(), None);
+    }
+
     #[test]
     fn setup_and_hold_in_each_corner_share_one_six_second_clip() {
-        let mut data:Analysis=serde_json::from_value(serde_json::json!({"schema":"ecos.replay.analysis.v1","views":[
-            {"label":"slow · setup","kind":"timing","basis":"final","items":[{"label":"s","details":{"analysis_type":"setup"}}]},
-            {"label":"slow · hold","kind":"timing","basis":"final","items":[{"label":"h","details":{"analysis_type":"hold"}}]},
-            {"label":"fast · setup","kind":"timing","basis":"final","items":[{"label":"f"}]}]})).unwrap();
-        group_corners(&mut data);
+        let mut data:chipgeom_format::replay_analysis::Analysis=serde_json::from_value(serde_json::json!({"schema":"ecos.replay.analysis.v1","views":[
+            {"label":"slow · hold","kind":"timing","basis":"final","summary":{"keep":"first"},
+                "items":[{"label":"h","value":-5,"details":{"analysis_type":"hold"}}]},
+            {"label":"Violations","kind":"drc","basis":"final","items":[{"label":"d"}]},
+            {"label":"different display label","kind":"timing","basis":"final","summary":{"corner":"slow"},
+                "items":[{"label":"missing","details":{"analysis_type":"setup"}},
+                         {"label":"tie 1","value":1,"details":{"analysis_type":"setup"}},
+                         {"label":"worst","details":{"analysis_type":"setup","slack_ns":-1}},
+                         {"label":"tie 2","value":1,"details":{"analysis_type":"setup"}}]},
+            {"label":"fast · setup","kind":"timing","basis":"final","items":[{"label":"f"}]},
+            {"label":"unknown · other","kind":"timing","basis":"final","items":[]}]})).unwrap();
+        chip_view_backend::timing_report::group_replay_timing(&mut data);
         assert_eq!(
             data.views
                 .iter()
                 .map(|v| (&*v.label, v.items.len()))
                 .collect::<Vec<_>>(),
-            vec![("slow", 2), ("fast", 1)]
+            vec![
+                ("slow", 5),
+                ("Violations", 1),
+                ("fast", 1),
+                ("unknown · other", 0)
+            ]
+        );
+        let slow = &data.views[0];
+        assert_eq!(slow.summary["keep"], "first");
+        assert_eq!(slow.summary["reported_paths"], 5);
+        assert_eq!(
+            slow.items
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            ["worst", "tie 1", "tie 2", "missing", "h"]
         );
         assert_eq!(CORNER_SECONDS, 6.0);
     }
@@ -609,9 +667,5 @@ mod tests {
         assert!((segment_progress(0.21, 4, 0) - 0.84).abs() < 1e-6);
         assert!((segment_progress(0.22, 4, 0) - 0.88).abs() < 1e-6);
         assert_eq!(number(None, false), "N/A");
-        assert_eq!(
-            lookup_pin("u:Q", &BTreeMap::from([("u/Q".into(), [1, 2])])),
-            Some([1, 2])
-        );
     }
 }

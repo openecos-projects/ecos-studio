@@ -113,17 +113,25 @@ fn v2_explicit_gzip_encoding_and_translation_restore_exact_scene() {
     compressed
         .write_all(&serde_json::to_vec(&delta).unwrap())
         .unwrap();
-    std::fs::write(
-        fixture.0.join("attempts/a/frames/1.json"),
-        compressed.finish().unwrap(),
-    )
-    .unwrap();
+    let path = fixture.0.join("attempts/a/frames/1.json");
+    let mut bytes = compressed.finish().unwrap();
+    let trailer_crc = bytes.len() - 8;
+    bytes[trailer_crc] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
     let mut recording = fixture.open();
     recording.seek_frame(1).unwrap();
     assert_eq!(recording.scene.objects["inst:a"].bbox, [10, 0, 15, 5]);
     recording.seek_frame(2).unwrap();
     recording.seek_frame(1).unwrap();
     assert_eq!(recording.scene.objects["inst:a"].bbox, [10, 0, 15, 5]);
+
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_len(file.metadata().unwrap().len() - 4).unwrap();
+    let mut recording = fixture.open();
+    recording.seek_frame(0).unwrap();
+    let first = recording.scene.clone();
+    assert!(format!("{:#}", recording.seek_frame(1).unwrap_err()).contains("Replay gzip frame"));
+    assert_eq!(recording.scene, first);
 }
 
 #[test]
@@ -159,6 +167,48 @@ fn rerun_and_missing_delta_are_not_silently_replayed() {
         .unwrap_err()
         .to_string()
         .contains("invalidated"));
+}
+
+#[test]
+fn replay_seek_discards_the_completed_scene_if_the_request_or_attempt_changes() {
+    let fixture = Fixture::new();
+    let mut recording = fixture.open();
+    recording.seek_frame(0).unwrap();
+    let first = recording.scene.clone();
+    let checks = std::cell::Cell::new(0);
+    let error = recording
+        .seek_frame_if(1, || {
+            checks.set(checks.get() + 1);
+            checks.get() == 1
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("superseded"));
+    assert_eq!(recording.scene, first);
+
+    let error = recording
+        .seek_frame_if(1, || {
+            fixture.write(
+                "manifest.json",
+                json!({"status":"recording","attempt_id":"b"}),
+            );
+            true
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("invalidated"));
+    assert_eq!(recording.scene, first);
+}
+
+#[test]
+fn replay_ignores_legacy_attempt_checksum() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "manifest.json",
+        json!({
+            "status":"complete","attempt_id":"a","manifest_sha256":""
+        }),
+    );
+    let path = fixture.0.join("attempts/a/manifest.json");
+    assert!(Recording::open(&fixture.0, &path).is_ok());
 }
 
 #[test]
@@ -232,233 +282,46 @@ fn legacy_clock_tree_reference_requires_this_attempts_fresh_snapshot() {
 }
 
 #[test]
-#[ignore = "set ECOS_REPLAY_TEST_WORKSPACE to a real workspace directory"]
-fn real_workspace_lod_smoke() -> Result<()> {
-    let workspace = PathBuf::from(std::env::var("ECOS_REPLAY_TEST_WORKSPACE")?);
-    for step in [
-        "04_post_floorplan_ecc",
-        "06_placement_dreamplace",
-        "11_routing_ecc",
-        "12_filler_ecc",
-        "13_lvs_ecc",
-        "21_harden_ecc",
-    ] {
-        let replay = workspace.join(step).join("output/geometry/replay");
-        let pointer: serde_json::Value = read(&replay.join("manifest.json"))?;
-        let path = within(
-            &replay,
-            &replay.join(
-                pointer["manifest"]
-                    .as_str()
-                    .context("Missing attempt manifest")?,
-            ),
-        )?;
-        let mut recording = Recording::open(&workspace, &path)?;
-        let last = recording.manifest.frames.len() - 1;
-        for index in std::collections::BTreeSet::from([0, last / 2, last]) {
-            let start = std::time::Instant::now();
-            recording
-                .seek_frame(index)
-                .with_context(|| format!("{step} frame {index}"))?;
-            let s = recording.sampling_summary();
-            eprintln!(
-                "{step} frame {index}: {} ms, {} / {} objects",
-                start.elapsed().as_millis(),
-                s.kept_objects,
-                s.total_objects
-            );
-            assert!(
-                recording.scene.objects.contains_key("die"),
-                "{step} frame {index}"
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn sampled_checkpoints_translations_and_removals_use_one_recording_predicate() {
+fn replay_native_delta_reconstructs_pins_and_rejects_late_failure() {
     let fixture = Fixture::new();
     let mut manifest: serde_json::Value =
         read(&fixture.0.join("attempts/a/manifest.json")).unwrap();
-    manifest["schema"] = SCHEMA_V2.into();
-    manifest["frames"][2]["checkpoint"] = true.into();
-    manifest["frames"][2]["encoding"] = "json+base".into();
+    manifest["frames"][1]["elapsed_ns"] = json!(0);
     fixture.write("attempts/a/manifest.json", manifest);
-    let mut objects = serde_json::Map::new();
-    for kind in [
-        "die",
-        "core",
-        "macro",
-        "instance",
-        "pdn",
-        "pin",
-        "row",
-        "route_violation",
-        "route_congestion",
-    ] {
-        objects.insert(kind.into(), json!({"kind":kind,"bbox":[0,0,1,1]}));
-    }
-    for kind in ["track_grid", "via", "wire", "route_patch"] {
-        for i in 0..64 {
-            objects.insert(
-                format!("g:{kind}:{i}"),
-                json!({"kind":kind,"bbox":[0,0,1,1]}),
-            );
-        }
-    }
     fixture.write(
         "attempts/a/frames/0.json",
-        json!({"sequence":0,"checkpoint":true,"base_revision":-1,"upsert":objects,"remove":[]}),
+        json!({"sequence":0,"base_revision":-1,"checkpoint":true,"remove":[],
+            "upsert":{"a":{"kind":"instance","bbox":[1,2,4,6],
+                "pins":{"A":{"position":[2,3],"net":"signal"}}},
+                "z":{"kind":"instance","bbox":[0,0,1,1],
+                "pins":{"X":{"position":[i64::MAX,0]}}}}}),
     );
-    let mut record = fixture.open();
-    record.policy = LargeFramePolicy::for_shared_shapes(1_000_000);
-    record.seek_frame(0).unwrap();
-    let initial = record.scene.clone();
-    let summary = record.sampling_summary();
-    assert_eq!(summary.skipped_track_grid, 64);
-    for dropped in [
-        summary.dropped_vias,
-        summary.dropped_wires,
-        summary.dropped_patches,
-    ] {
-        assert!((1..64).contains(&dropped));
-    }
-    for (key, obj) in &objects {
-        let kind = obj["kind"].as_str().unwrap();
-        assert_eq!(
-            initial.objects.contains_key(key),
-            record.policy.keep_key(kind, key)
-        );
-        if !key.starts_with("g:") {
-            assert!(initial.objects.contains_key(key));
-        }
-    }
-    let removals: Vec<_> = objects
-        .keys()
-        .filter(|k| k.starts_with("g:") && k.ends_with('0'))
-        .collect();
-    let repeat: serde_json::Map<_, _> = objects
-        .iter()
-        .filter(|(k, _)| k.starts_with("g:") && k.ends_with('1'))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    for index in [1, 2] {
-        let mut delta = json!({"sequence":index,"checkpoint":index==2,"base_revision":index-1,"upsert":repeat,"remove":removals});
-        if index == 2 {
-            delta["base_checkpoint"] = 0.into();
-        } else {
-            delta["translate"] = json!({"instance":[3,5]});
-        }
-        fixture.write(&format!("attempts/a/frames/{index}.json"), delta);
-    }
-    record.seek_frame(1).unwrap();
-    assert_eq!(record.scene.objects["instance"].bbox, [3, 5, 4, 6]);
-    let expected_keys: Vec<_> = initial
-        .objects
-        .keys()
-        .filter(|k| !removals.contains(k))
-        .cloned()
-        .collect();
-    for index in [2, 0, 1, 2] {
-        record.seek_frame(index).unwrap();
-        if index == 0 {
-            assert_eq!(record.scene, initial);
-            continue;
-        }
-        assert_eq!(
-            record.scene.objects.keys().cloned().collect::<Vec<_>>(),
-            expected_keys
-        );
-        let summary = record.sampling_summary();
-        assert_eq!(summary.kept_objects, expected_keys.len());
-        assert!(summary.total_objects >= summary.kept_objects);
-        assert!(summary.is_active());
-    }
-}
+    fixture.write(
+        "attempts/a/frames/1.json",
+        json!({"sequence":1,"base_revision":0,"checkpoint":false,"remove":[],
+            "upsert":{},"translate":{"a":[10,-2]},"incremental_state":true,"touched_add":["a"]}),
+    );
+    fixture.write(
+        "attempts/a/frames/2.json",
+        json!({"sequence":2,"base_revision":1,"checkpoint":false,"remove":[],
+            "upsert":{},"translate":{"a":[1,1],"z":[1,1]}}),
+    );
 
-#[test]
-fn recording_uses_frame_fingerprints_or_legacy_file_lengths() {
-    use super::super::large_frame::MIB;
-    use chipgeom_format::replay::Fingerprint;
-
-    let f = Fixture::new();
-    let root = f.0.join("attempts/a");
-    let mut manifest: Manifest = read(&root.join("manifest.json")).unwrap();
-    let size = 150 * MIB;
-    std::fs::File::create(root.join(&manifest.frames[2].path))
-        .unwrap()
-        .set_len(size)
-        .unwrap();
+    let mut recording = fixture.open();
+    recording.seek_frame(1).unwrap();
+    let first = recording.scene.clone();
+    assert_eq!(first.objects["a"].bbox, [11, 0, 14, 4]);
     assert_eq!(
-        LargeFramePolicy::for_manifest(&root, &manifest),
-        LargeFramePolicy::for_shared_shapes(15_000_000)
+        first.objects["a"].attributes["pins"]["A"],
+        json!({
+            "position":[12,1], "net":"signal"
+        })
     );
-    manifest.files.insert(
-        manifest.frames[2].path.clone(),
-        Fingerprint {
-            size: 1,
-            sha256: String::new(),
-        },
-    );
-    manifest.files.insert(
-        "analysis.json".into(),
-        Fingerprint {
-            size,
-            sha256: String::new(),
-        },
-    );
-    assert_eq!(
-        LargeFramePolicy::for_manifest(&root, &manifest),
-        LargeFramePolicy::Exact
-    );
-}
-
-#[test]
-#[ignore = "requires equivalent JSON and ERB1 recordings from the ECC publisher"]
-fn python_binary_seek_parity() -> Result<()> {
-    let root = PathBuf::from(std::env::var("ERB1_PARITY_ROOT")?);
-    let open = |dir: &str| Recording::open(&root, &root.join(dir).join("attempts/a/manifest.json"));
-    let mut json = open("json")?;
-    let mut bin = open("bin")?;
-    let count = json.manifest.frames.len();
-    assert_eq!(count, bin.manifest.frames.len());
-    for index in (0..count).chain((0..count).rev()) {
-        json.seek_frame(index)?;
-        bin.seek_frame(index)?;
-        assert_eq!(json.scene, bin.scene, "frame {index}");
-    }
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires paired real HHL frame files"]
-fn hhl_binary_decode_parity() -> Result<()> {
-    use crate::replay::frame_decode::decode_frame;
-    let root = PathBuf::from(std::env::var("ERB1_HHL_ROOT")?);
-    for step in ["04_post_floorplan_ecc", "11_routing_ecc"] {
-        let count = if step.starts_with("04") {
-            1_962_911
-        } else {
-            6_164_345
-        };
-        for policy in [
-            LargeFramePolicy::Exact,
-            LargeFramePolicy::for_object_count(count),
-        ] {
-            let decode = |ext: &str, enc: &str| {
-                let start = std::time::Instant::now();
-                let result = decode_frame(&root.join(format!("{step}.{ext}.gz")), enc, &policy);
-                eprintln!("{step} {enc} {policy:?} decode {:?}", start.elapsed());
-                result
-            };
-            let (json, js) = decode("json", "gzip+json")?;
-            let (bin, bs) = decode("bin", "gzip+bin")?;
-            assert_eq!(js, bs);
-            assert_eq!(js.total_objects, count);
-            assert!(json.upsert.contains_key("die"));
-            assert!(json.upsert == bin.upsert);
-        }
-    }
-    Ok(())
+    assert!(first.touched.contains("a"));
+    let error = recording.seek_frame(2).unwrap_err();
+    assert_eq!(error.to_string(), "Pin translation overflow");
+    assert_eq!(recording.scene, first);
+    recording.seek_frame(0).unwrap();
+    recording.seek_frame(1).unwrap();
+    assert_eq!(recording.scene, first);
 }

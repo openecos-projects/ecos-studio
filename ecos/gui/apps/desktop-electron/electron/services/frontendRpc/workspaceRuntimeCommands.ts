@@ -3,14 +3,6 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
-  EccMacroLayoutEditApplyRequest,
-  EccMacroLayoutEditApplyResult,
-  EccLayoutEditBeginRequest,
-  EccLayoutEditBeginResult,
-  EccLayoutEditDiscardRequest,
-  EccLayoutEditDiscardResult,
-  EccLayoutEditSaveRequest,
-  EccLayoutEditSaveResult,
   EccWorkspaceCloseResult,
   EccWorkspaceConfigurationUpdateRequest,
   EccWorkspaceCreateRequest,
@@ -355,81 +347,6 @@ export class WorkspaceRuntimeCommands {
         workspaceId,
       }),
       { timeoutMs: 0 },
-    )
-  }
-
-  layoutEditBegin(request: EccLayoutEditBeginRequest): Promise<EccLayoutEditBeginResult> {
-    return this.workspaceCall('layout.edit.begin', request, (workspaceId) => ({
-      ...(request.expectedSourceFingerprint
-        ? { expectedSourceFingerprint: request.expectedSourceFingerprint }
-        : {}),
-      step: request.step,
-      workspaceId,
-    }))
-  }
-
-  layoutEditApply(
-    request: EccMacroLayoutEditApplyRequest,
-  ): Promise<EccMacroLayoutEditApplyResult> {
-    return this.context.enqueue(
-      'layout.edit.apply',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccMacroLayoutEditApplyResult>('layout.edit.apply', {
-          baseRevision: request.baseRevision,
-          commandId: request.commandId,
-          editSessionId: request.editSessionId,
-          operation: request.operation,
-        })
-      },
-    )
-  }
-
-  async layoutEditSave(
-    request: EccLayoutEditSaveRequest,
-  ): Promise<EccLayoutEditSaveResult> {
-    const result = await this.context.enqueue(
-      'layout.edit.save',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccLayoutEditSaveResult>(
-          'layout.edit.save',
-          {
-            editSessionId: request.editSessionId,
-            expectedRevision: request.expectedRevision,
-            expectedWorkspaceRevision: request.expectedWorkspaceRevision,
-            ...(request.writeMacroLocation ? { writeMacroLocation: true } : {}),
-          },
-          { timeoutMs: 0 },
-        )
-      },
-    )
-    if (typeof result.workspaceRevision === 'number') {
-      this.context.sessions.updateRevision(
-        request.workspaceHandle,
-        result.workspaceRevision,
-      )
-    }
-    return result
-  }
-
-  layoutEditDiscard(
-    request: EccLayoutEditDiscardRequest,
-  ): Promise<EccLayoutEditDiscardResult> {
-    return this.context.enqueue(
-      'layout.edit.discard',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccLayoutEditDiscardResult>('layout.edit.discard', {
-          editSessionId: request.editSessionId,
-        })
-      },
     )
   }
 

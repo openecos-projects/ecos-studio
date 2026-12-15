@@ -8,6 +8,9 @@ DRY_RUN=false
 
 REQUIRED_ENTRIES=(
   "resources/binaries/chip-viewer-native"
+  "resources/binaries/eccdb/libeccdb_core.so.1"
+  "resources/binaries/eccdb/libxxhash.so.0"
+  "resources/binaries/eccdb/libzstd.so.1"
   "resources/binaries/sizer/bin/Sizer"
   "resources/binaries/sizer/libexec/Sizer"
   "resources/binaries/sizer/lib/ld-linux-x86-64.so.2"
@@ -21,7 +24,7 @@ Usage: chip-viewer-appimage-smoke.sh [options]
 Inspect the ECOS Studio AppImage and fail if required chip viewer runtime
 payload files are missing. ECC is deliberately not packaged (slim build):
 it is acquired from the registry on first run. Required payload covers
-chip-viewer-native and the staged Sizer runtime.
+chip-viewer-native, its ECCDB libraries, and the staged Sizer runtime.
 
 Options:
   --appimage <path>   AppImage path. Defaults to the desktop-electron release.
@@ -108,7 +111,7 @@ unsquashfs -ll -o "$offset" "$APPIMAGE" > "$LIST_REPORT"
 
 missing=()
 for entry in "${REQUIRED_ENTRIES[@]}"; do
-  if ! grep -F "squashfs-root/$entry" "$LIST_REPORT" >/dev/null; then
+  if ! awk -v entry="squashfs-root/$entry" '$6 == entry { found = 1 } END { exit !found }' "$LIST_REPORT"; then
     missing+=("$entry")
   fi
 done

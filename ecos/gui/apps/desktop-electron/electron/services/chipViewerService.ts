@@ -22,8 +22,18 @@ import {
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
-  type ChipViewerFocusTargetRequest,
-  type ChipViewerNotifyUpdatingRequest,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  eccFlowStepKey,
   type ChipViewerOpenRequest,
   type ChipViewerReloadSnapshotRequest,
   type ChipViewerResumeFlowEvent,
@@ -32,44 +42,29 @@ import {
   type ChipViewerTheme,
   type ChipViewerOpenResult,
   type ChipViewerOpenStatus,
-  type EccMacroLayoutEditApplyRequest,
-  type EccMacroLayoutEditApplyResult,
-  type EccLayoutEditBeginRequest,
-  type EccLayoutEditBeginResult,
-  type EccLayoutEditDiscardRequest,
-  type EccLayoutEditDiscardResult,
-  type EccLayoutEditSaveRequest,
-  type EccLayoutEditSaveResult,
-  type EccWorkspaceStepConfigurationUpdateRequest,
   type EccWorkspaceOpenResult,
   type EccWorkspaceUpdateResult,
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
-import {
-  readEccdbMacroStaging,
-  requireSavedEccdbGeometry,
-  resolveEccdbSnapshot,
-} from './chipViewerEccdb'
 import { isPathWithinRoot } from './pathScope'
-import {
-  buildMacroStagingManifest,
-  readDefComponents,
-  type DefComponents,
-  type MacroStagingManifest,
-  type ReadBinaryFile,
-  serializeMacroStagingManifest,
-} from './chipViewerMacroStaging'
 import { parseMacroLocationTcl } from './chipViewerMacroLocationTcl'
 import { buildReplayCatalog } from './replayService'
 import { ReplayLoadingSession } from './replayLoadingSession'
+import {
+  findEccdbDomains,
+  findEccdbSnapshot,
+  resolveSnapshotFile,
+  validateEccdbSnapshot,
+} from './eccdbSnapshotReader'
 
 const BUILD_HINT =
-  'Build them with: cd ecos/chip-viewer && cargo build --release -p chip-viewer-native; then build the ECC CLI package.'
+  'Run bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only from the Studio repository root and install the ECC CLI package.'
 const VIEWER_STARTUP_HEALTH_CHECK_MS = 800
 /** R-notation orientations accepted by the ECC place_instance operation. */
 const R_ORIENTATIONS = new Set(['R0', 'R90', 'R180', 'R270', 'MX', 'MY', 'MX90', 'MY90'])
-/** Placement status vocabulary accepted by the ECC place_instance operation. */
-const PLACEMENT_STATUSES = new Set(['preserve', 'placed', 'fixed', 'unplaced'])
+function isMacroPlacementStep(step: string): boolean {
+  return ['prefloorplan', 'macroplacement'].includes(eccFlowStepKey(step))
+}
 type FileExists = (path: string) => boolean
 type EnsureDirectory = (path: string) => Promise<void>
 interface ExecFileResult {
@@ -118,14 +113,10 @@ type SpawnProcess = (
 const defaultSpawnProcess: SpawnProcess = (file, args, options) =>
   spawnProcessCallback(file, args, options)
 
-interface LayoutImageRuntime {
-  resolveEccPath: () => string
-  env: NodeJS.ProcessEnv
-}
-
-interface LayoutEditRuntime extends WireEditRuntime {
+interface LayoutEditRuntime {
   importMacroPlacements?(request: {
     commandId: string
+    commitStepOutput: boolean
     expectedWorkspaceRevision: number
     tcl: string
     workspaceHandle: string
@@ -134,17 +125,6 @@ interface LayoutEditRuntime extends WireEditRuntime {
   workspaceSession?(
     workspaceHandle: string,
   ): EccWorkspaceOpenResult | Promise<EccWorkspaceOpenResult>
-  layoutEditApply?(
-    request: EccMacroLayoutEditApplyRequest,
-  ): Promise<EccMacroLayoutEditApplyResult>
-  layoutEditBegin?(request: EccLayoutEditBeginRequest): Promise<EccLayoutEditBeginResult>
-  layoutEditDiscard?(
-    request: EccLayoutEditDiscardRequest,
-  ): Promise<EccLayoutEditDiscardResult>
-  layoutEditSave?(request: EccLayoutEditSaveRequest): Promise<EccLayoutEditSaveResult>
-  updateWorkspaceStepConfiguration?(
-    request: EccWorkspaceStepConfigurationUpdateRequest,
-  ): Promise<EccWorkspaceUpdateResult>
 }
 
 type LocalMacroPlacementStatus = 'placed' | 'fixed' | 'unplaced'
@@ -159,23 +139,16 @@ interface LocalMacroPlacement {
 
 interface LayoutEditContext {
   bridgeId: string
-  editCommandDirectory?: string
-  dirty: boolean
-  editSessionId: string
   geometryManifestPath: string
   dbuPerMicron: number | null
-  initialPlacements: Map<string, LocalMacroPlacement>
-  placements: Map<string, LocalMacroPlacement>
+  macroNames: Set<string>
   projectPath: string
-  sourceShapeVersions: Map<number, number>
-  /** Monotonic revision for uncommitted local staging commands in this session. */
-  stagingRevision: number
+  savedMacroOriginsPath?: string
+  workspaceSyncOffers?: Map<number, { revision: number; savedOriginsPath: string }>
+  lastSavedWorkspaceSyncId?: number
   step: string
   workspaceHandle: string
   workspaceRevision: number
-  legacyRpc?: boolean
-  macroPlacement?: boolean
-  revision?: number
 }
 
 /** Adopted by the IPC layer to republish a layout-edit revision bump. */
@@ -185,21 +158,12 @@ export interface ChipViewerWorkspaceRevisionNotification {
   workspaceRevision: number
 }
 
-interface NativeGeometryEditCommand {
+interface NativeSessionControlCommand {
+  action: 'discard' | 'save' | 'sync'
   command_id: number
-  expected_version: number
-  instance_name?: string
-  op: string
-  /** R-notation orientation; empty when the viewer wants to preserve it. */
-  orient?: string
-  placement_status?: string
-  requested_bbox: {
-    hx: number
-    hy: number
-    lx: number
-    ly: number
-  }
-  shape_id: number
+  workspaceSyncId?: number
+  nativePlacements?: Map<string, LocalMacroPlacement>
+  nativeDbuPerMicron?: number
 }
 
 export interface ChipViewerServiceOptions {
@@ -229,7 +193,6 @@ export interface ChipViewerServiceOptions {
   ) => void
   openLogFile?: OpenLogFile
   platform?: NodeJS.Platform
-  readBinaryFile?: ReadBinaryFile
   readTextFile?: ReadTextFile
   realPath?: (path: string) => Promise<string>
   renameFile?: RenameFile
@@ -254,19 +217,15 @@ export interface ChipViewerServiceOptions {
 
 interface SnapshotInputs {
   antennaDataPath?: string
-  dbPath: string
-  defPath: string
   drcDataPath?: string
   drcStatisPath?: string
-  eccdbPath?: string
+  eccdbPath: string
+  eccdbDomains?: [string, string, string]
   editCommandDirectory: string
   editResultDirectory: string
-  gdsPath: string
-  imagePath: string
   lvsDataPath?: string
   manifestPath: string
   mapRootPath?: string
-  viewStep?: string
   staFeatureDirPath?: string
   workspaceStepDirectory: string
 }
@@ -339,17 +298,6 @@ function executableName(baseName: string, platform: NodeJS.Platform): string {
   return platform === 'win32' ? `${baseName}.exe` : baseName
 }
 
-function packagedRuntimePayloadPaths(
-  binaryDir: string,
-  platform: NodeJS.Platform,
-): string[] {
-  if (platform !== 'linux') {
-    return []
-  }
-  const eccToolsPackageDir = join(binaryDir, '_internal', 'ecc_tools_bin')
-  return [eccToolsPackageDir, join(eccToolsPackageDir, 'lib')]
-}
-
 function ancestorPaths(startPath: string, maxDepth = 12): string[] {
   const paths: string[] = []
   let current = startPath
@@ -373,87 +321,96 @@ function requireInteger(value: unknown, field: string): number {
   return value
 }
 
-function requireShapeVersion(value: unknown, field: string): number {
-  const version = requireInteger(value, field)
-  if (version < 0 || version > 0xffff_ffff) {
-    throw new Error(
-      `invalid native edit command field: ${field} must be an unsigned 32-bit integer`,
-    )
-  }
-  return version
-}
-
-function parseNativeGeometryEditCommand(raw: string): NativeGeometryEditCommand {
+function parseNativeSessionControlCommand(raw: string): NativeSessionControlCommand {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    throw new Error('native edit command is not valid JSON')
-  }
-  if (!isRecord(parsed) || !isRecord(parsed.requested_bbox)) {
-    throw new Error('native edit command is missing requested_bbox')
-  }
-  const instanceName = parsed.instance_name
-  if (instanceName !== undefined && typeof instanceName !== 'string') {
-    throw new Error('native edit command instance_name must be a string')
-  }
-  if (typeof parsed.op !== 'string') {
-    throw new Error('native edit command is missing op')
-  }
-  const orient = parsed.orient
-  if (orient !== undefined && typeof orient !== 'string') {
-    throw new Error('native edit command orient must be a string')
-  }
-  if (orient !== undefined && orient !== '' && !R_ORIENTATIONS.has(orient)) {
-    throw new Error(`native edit command orient is not an R-notation value: ${orient}`)
-  }
-  const placementStatus = parsed.placement_status
-  if (placementStatus !== undefined && typeof placementStatus !== 'string') {
-    throw new Error('native edit command placement_status must be a string')
+    throw new Error('native session control command is not valid JSON')
   }
   if (
-    placementStatus !== undefined &&
-    placementStatus !== '' &&
-    !PLACEMENT_STATUSES.has(placementStatus)
+    !isRecord(parsed) ||
+    (parsed.action !== 'save' && parsed.action !== 'discard' && parsed.action !== 'sync')
   ) {
-    throw new Error(`native edit command placement_status is invalid: ${placementStatus}`)
+    throw new Error('native session control command has an invalid action')
+  }
+  const placements = parsed.native_placements
+  const workspaceSyncId =
+    parsed.workspace_sync_id === undefined
+      ? undefined
+      : requireInteger(parsed.workspace_sync_id, 'workspace_sync_id')
+  if (
+    workspaceSyncId !== undefined &&
+    (parsed.action !== 'save' || placements === undefined)
+  ) {
+    throw new Error('native workspace sync requires a placement save')
+  }
+  const nativeDbuPerMicron =
+    parsed.native_dbu_per_micron === undefined
+      ? undefined
+      : requireInteger(parsed.native_dbu_per_micron, 'native_dbu_per_micron')
+  if (
+    nativeDbuPerMicron !== undefined &&
+    (placements === undefined ||
+      nativeDbuPerMicron <= 0 ||
+      nativeDbuPerMicron > 0xffff_ffff)
+  ) {
+    throw new Error('invalid native placement DBU scale')
+  }
+  let nativePlacements: Map<string, LocalMacroPlacement> | undefined
+  if (placements !== undefined) {
+    if (parsed.action !== 'save' || !Array.isArray(placements)) {
+      throw new Error('invalid native placement save payload')
+    }
+    nativePlacements = new Map()
+    for (const item of placements as unknown[]) {
+      if (
+        !isRecord(item) ||
+        typeof item.name !== 'string' ||
+        !item.name ||
+        typeof item.orient !== 'string' ||
+        !R_ORIENTATIONS.has(item.orient) ||
+        (item.status !== 'placed' &&
+          item.status !== 'fixed' &&
+          item.status !== 'unplaced') ||
+        nativePlacements.has(item.name)
+      ) {
+        throw new Error('invalid or duplicate instance in native placement save payload')
+      }
+      const xDbu = requireInteger(item.x_dbu, 'x_dbu')
+      const yDbu = requireInteger(item.y_dbu, 'y_dbu')
+      if ([xDbu, yDbu].some((value) => value < -0x8000_0000 || value > 0x7fff_ffff)) {
+        throw new Error('native placement exceeds the DBU coordinate range')
+      }
+      nativePlacements.set(item.name, {
+        orient: item.orient,
+        placed: item.status !== 'unplaced',
+        placementStatus: item.status,
+        xDbu,
+        yDbu,
+      })
+    }
   }
   return {
+    action: parsed.action,
     command_id: requireInteger(parsed.command_id, 'command_id'),
-    expected_version: requireShapeVersion(parsed.expected_version, 'expected_version'),
-    ...(instanceName?.trim() ? { instance_name: instanceName.trim() } : {}),
-    ...(orient ? { orient } : {}),
-    ...(placementStatus ? { placement_status: placementStatus } : {}),
-    op: parsed.op,
-    requested_bbox: {
-      hx: requireInteger(parsed.requested_bbox.hx, 'requested_bbox.hx'),
-      hy: requireInteger(parsed.requested_bbox.hy, 'requested_bbox.hy'),
-      lx: requireInteger(parsed.requested_bbox.lx, 'requested_bbox.lx'),
-      ly: requireInteger(parsed.requested_bbox.ly, 'requested_bbox.ly'),
-    },
-    shape_id: requireInteger(parsed.shape_id, 'shape_id'),
+    workspaceSyncId,
+    nativePlacements,
+    nativeDbuPerMicron,
   }
 }
 
-function cloneMacroPlacements(
+function serializeMacroLocationTcl(
+  dbuPerMicron: number,
   placements: ReadonlyMap<string, LocalMacroPlacement>,
-): Map<string, LocalMacroPlacement> {
-  return new Map([...placements].map(([name, placement]) => [name, { ...placement }]))
-}
-
-function serializeMacroLocationTcl(layoutEdit: LayoutEditContext): string {
-  const dbuPerMicron = layoutEdit.dbuPerMicron
-  if (
-    typeof dbuPerMicron !== 'number' ||
-    !Number.isFinite(dbuPerMicron) ||
-    dbuPerMicron <= 0
-  ) {
-    throw new Error('macro placement DEF does not declare a valid DBU-per-micron scale')
+): string {
+  if (!Number.isSafeInteger(dbuPerMicron) || dbuPerMicron <= 0) {
+    throw new Error('invalid native placement DBU-per-micron scale')
   }
-  if (layoutEdit.placements.size === 0) {
+  if (placements.size === 0) {
     throw new Error('macro placement inventory is empty')
   }
-  const unplaced = [...layoutEdit.placements]
+  const unplaced = [...placements]
     .filter(([, placement]) => !placement.placed)
     .map(([name]) => name)
   if (unplaced.length > 0) {
@@ -462,7 +419,7 @@ function serializeMacroLocationTcl(layoutEdit: LayoutEditContext): string {
     )
   }
   const lines = ['# Generated by ECOS Studio']
-  for (const [name, placement] of [...layoutEdit.placements].sort(([left], [right]) =>
+  for (const [name, placement] of [...placements].sort(([left], [right]) =>
     left.localeCompare(right),
   )) {
     if (/\s/.test(name)) {
@@ -480,34 +437,121 @@ function serializeMacroLocationTcl(layoutEdit: LayoutEditContext): string {
   return `${lines.join('\n')}\n`
 }
 
-function geometryDeltaShapeVersion(
-  geometryDelta: Record<string, unknown>,
-  shapeId: number,
-  expectedVersion: number,
-): number {
-  const events = geometryDelta.events
-  if (!Array.isArray(events)) return expectedVersion
-  const matchingEvent = events.find(
-    (event) =>
-      isRecord(event) &&
-      event.shapeId === shapeId &&
-      typeof event.newVersion === 'number' &&
-      Number.isSafeInteger(event.newVersion),
-  )
-  return isRecord(matchingEvent) && typeof matchingEvent.newVersion === 'number'
-    ? matchingEvent.newVersion
-    : expectedVersion
+function isPathInside(rootPath: string, targetPath: string): boolean {
+  return isPathWithinRoot(targetPath, rootPath)
 }
 
-function geometryDeltaMessage(geometryDelta: Record<string, unknown>): string {
-  const updated = geometryDelta.updatedShapeCount
-  const inserted = geometryDelta.insertedShapeCount
-  const deleted = geometryDelta.deletedShapeCount
-  return [updated, inserted, deleted].every(
-    (value) => typeof value === 'number' && Number.isSafeInteger(value),
+async function hasStepMapData(directory: string): Promise<boolean> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  return entries.some((entry) =>
+    entry.isDirectory()
+      ? entry.name.toLowerCase().endsWith('_map')
+      : entry.isFile() && ['ir_drop.json', 'layout.csv'].includes(entry.name),
   )
-    ? `geometry updated: ${updated} updated, ${inserted} inserted, ${deleted} deleted`
-    : 'geometry updated'
+}
+
+function readStringInfo(result: WorkspaceStepInfoResult, key: string): string | null {
+  const value = result.info[key]
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function workspaceStepDetails(result: WorkspaceStepInfoResult): string {
+  const details = [
+    ...result.message,
+    ...(result.missing.length > 0 ? [`Missing: ${result.missing.join(', ')}`] : []),
+  ]
+  return details.length > 0 ? ` ${details.join(' ')}` : ''
+}
+
+async function assertContainedPath(
+  root: string,
+  path: string,
+  realPath: (path: string) => Promise<string>,
+  label: string,
+): Promise<void> {
+  const outside = () => new Error(`${label} is outside ${root}: ${path}`)
+  if (!isAbsolute(path) || !isPathInside(root, path)) throw outside()
+
+  const canonicalRoot = await realPath(root)
+  let candidate = root
+  for (const segment of relative(root, path).split(sep).filter(Boolean)) {
+    candidate = join(candidate, segment)
+    try {
+      const canonical = await realPath(candidate)
+      if (!isPathInside(canonicalRoot, canonical)) throw outside()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const entry = await lstat(candidate).catch((cause: NodeJS.ErrnoException) => {
+        if (cause.code !== 'ENOENT') throw cause
+      })
+      // A dangling symlink is different from an output that has yet to be written.
+      if (entry) throw outside()
+      return
+    }
+  }
+}
+
+function stripStepNumberPrefix(value: string): string {
+  return value.replace(/^\d+_/, '')
+}
+
+function isDrcWorkspaceStep(
+  step: string,
+  stepLabel: string,
+  stepDirectory: string,
+): boolean {
+  const candidates = [step, stepLabel, basename(stepDirectory)]
+  return candidates.some((candidate) => {
+    const normalized = stripStepNumberPrefix(candidate).toLowerCase()
+    return (
+      normalized === 'drc' || normalized === 'drc_ecc' || normalized.startsWith('drc_')
+    )
+  })
+}
+
+function isLvsWorkspaceStep(
+  step: string,
+  stepLabel: string,
+  stepDirectory: string,
+): boolean {
+  const candidates = [step, stepLabel, basename(stepDirectory)]
+  return candidates.some((candidate) => {
+    const normalized = stripStepNumberPrefix(candidate).toLowerCase()
+    return (
+      normalized === 'lvs' || normalized === 'lvs_ecc' || normalized.startsWith('lvs_')
+    )
+  })
+}
+
+function isStaWorkspaceStep(
+  step: string,
+  stepLabel: string,
+  stepDirectory: string,
+): boolean {
+  const candidates = [step, stepLabel, basename(stepDirectory)]
+  return candidates.some((candidate) => {
+    const normalized = stripStepNumberPrefix(candidate).toLowerCase()
+    return (
+      normalized === 'sta' || normalized === 'sta_ecc' || normalized.startsWith('sta_')
+    )
+  })
+}
+
+function isAntennaWorkspaceStep(
+  step: string,
+  stepLabel: string,
+  stepDirectory: string,
+): boolean {
+  return [step, stepLabel, basename(stepDirectory)].some((candidate) => {
+    const normalized = stripStepNumberPrefix(candidate.trim().toLowerCase())
+      .replace(/_ecc$/, '')
+      .replace(/[\s_]/g, '')
+    return normalized === 'antennacheck' || normalized === 'antenna'
+  })
+}
+
+function isDefViewStep(step: unknown): boolean {
+  return typeof step === 'string' && step.trim().toLowerCase() === DEF_VIEW_STEP
 }
 
 function normalizeChipViewerMode(mode: unknown): ChipViewerMode {
@@ -588,7 +632,6 @@ export class ChipViewerService {
   private readonly layoutEditRuntime?: LayoutEditRuntime
   private readonly openLogFile: OpenLogFile
   private readonly platform: NodeJS.Platform
-  private readonly readBinaryFile: ReadBinaryFile
   private readonly realPath: (path: string) => Promise<string>
   private readonly readTextFile: ReadTextFile
   private readonly renameFile: RenameFile
@@ -635,7 +678,6 @@ export class ChipViewerService {
     this.layoutEditRuntime = options.layoutEditRuntime
     this.openLogFile = options.openLogFile ?? openSync
     this.platform = options.platform ?? process.platform
-    this.readBinaryFile = options.readBinaryFile ?? readFile
     this.realPath = options.realPath ?? realpath
     this.readTextFile = options.readTextFile ?? defaultReadTextFile
     this.renameFile = options.renameFile ?? rename
@@ -747,15 +789,9 @@ export class ChipViewerService {
   ): Promise<ChipViewerOpenResult> {
     if (mode === 'replay') {
       const manifestPath = await buildReplayCatalog(projectPath)
-      const snapshotInputs: SnapshotInputs = {
-        manifestPath,
+      const snapshotInputs = {
+        snapshotPath: manifestPath,
         workspaceStepDirectory: projectPath,
-        defPath: '',
-        dbPath: '',
-        gdsPath: '',
-        imagePath: '',
-        editCommandDirectory: '',
-        editResultDirectory: '',
       }
       const { viewerPath, env } = await this.prepareViewer()
       const progress = await ReplayLoadingSession.create()
@@ -799,40 +835,33 @@ export class ChipViewerService {
     }
     const snapshotInputs = defView
       ? await this.resolveDefViewSnapshotInputs(projectPath)
-      : await this.resolveSnapshotInputs(projectPath, step, mode)
+      : await this.resolveSnapshotInputs(projectPath, step)
     await this.requireSavedGeometry(snapshotInputs, step, projectPath)
-    const { viewerPath, env, repoRoot } = await this.prepareViewer()
+    let geometryCompanion: string | undefined
+    if (snapshotInputs.manifestPath && this.fileExists(snapshotInputs.manifestPath)) {
+      geometryCompanion = await resolveSnapshotFile(
+        snapshotInputs.manifestPath,
+        projectPath,
+      )
+    }
+    const { viewerPath, env } = await this.prepareViewer()
 
-    let viewerManifestPath = snapshotInputs.eccdbPath ?? snapshotInputs.manifestPath
+    const viewerManifestPath = snapshotInputs.eccdbPath
     let editCommandDirectory: string | undefined
     let editResultDirectory: string | undefined
-    let layoutEdit: LayoutEditContext | undefined
     let macroStagingPath: string | undefined
     let macroStagingWarning: string | undefined
     let viewerSnapshotInputs = snapshotInputs
     if (mode === 'edit') {
-      const eccPath = snapshotInputs.eccdbPath
-        ? undefined
-        : this.resolveBinary('ecc', env, repoRoot)
-      layoutEdit = await this.beginLayoutEdit(
-        projectPath,
-        step,
-        viewerManifestPath,
-        snapshotInputs.eccdbPath === undefined,
-      )
-      // Only the legacy placement RPC invokes layout-image directly.
-      const eccPath = layoutEdit.legacyRpc ? this.resolveBinary('ecc', env, repoRoot) : ''
-      viewerManifestPath = layoutEdit.geometryManifestPath
+      const layoutEdit = await this.beginLayoutEdit(projectPath, step, viewerManifestPath)
       viewerSnapshotInputs = {
         ...snapshotInputs,
         editCommandDirectory: join(
           snapshotInputs.editCommandDirectory,
-          layoutEdit.editSessionId,
           layoutEdit.bridgeId,
         ),
         editResultDirectory: join(
           snapshotInputs.editResultDirectory,
-          layoutEdit.editSessionId,
           layoutEdit.bridgeId,
         ),
       }
@@ -858,27 +887,16 @@ export class ChipViewerService {
       await this.ensureDirectory(viewerSnapshotInputs.editResultDirectory)
       editCommandDirectory = viewerSnapshotInputs.editCommandDirectory
       editResultDirectory = viewerSnapshotInputs.editResultDirectory
-      if (editDomain === 'macro') {
-        const staging = await this.prepareMacroStaging(viewerSnapshotInputs, layoutEdit)
-        if ('path' in staging) macroStagingPath = staging.path
-        else macroStagingWarning = staging.warning
-      }
-      this.startEditCommandBridge(
-        {
-          resolveEccPath: () => eccPath ?? this.resolveBinary('ecc', env, repoRoot),
-          env,
-        },
-        viewerSnapshotInputs,
-        layoutEdit,
-      )
+      const saved = await this.prepareNativeMacroOrigins(viewerSnapshotInputs, layoutEdit)
+      if ('path' in saved) macroStagingPath = saved.path
+      else macroStagingWarning = saved.warning
+      this.startEditCommandBridge(viewerSnapshotInputs, layoutEdit)
     }
 
-    const viewerArgs = [
-      snapshotInputs.eccdbPath ? '--eccdb' : '--manifest',
-      viewerManifestPath,
-      '--mode',
-      mode,
-    ]
+    const viewerArgs = snapshotInputs.eccdbDomains
+      ? ['--native-canvas-binary', ...snapshotInputs.eccdbDomains, '--mode', mode]
+      : ['--eccdb', viewerManifestPath, '--mode', mode]
+    if (geometryCompanion) viewerArgs.push('--geometry-companion', geometryCompanion)
     if (snapshotInputs.drcDataPath) {
       viewerArgs.push('--drc-data', snapshotInputs.drcDataPath)
     }
@@ -911,9 +929,6 @@ export class ChipViewerService {
         '--edit-result-dir',
         viewerSnapshotInputs.editResultDirectory,
       )
-      if (layoutEdit?.dirty) {
-        viewerArgs.push('--edit-dirty')
-      }
       if (macroStagingPath) {
         viewerArgs.push('--macro-staging-file', macroStagingPath)
       }
@@ -953,62 +968,61 @@ export class ChipViewerService {
         env,
         [...viewerArgs, ...ipc.args],
         {
-          ...viewerSnapshotInputs,
-          manifestPath: viewerManifestPath,
+          snapshotPath: viewerManifestPath,
+          workspaceStepDirectory: snapshotInputs.workspaceStepDirectory,
           viewStep: mode === 'view' && !defView ? step : undefined,
         },
         () => {
-          ipc?.release()
-          if (editCommandDirectory)
-            this.releaseLayoutEditBridgeAfterViewerExit(editCommandDirectory)
+          releaseViewer()
+          if (mode === 'edit' && editCommandDirectory) {
+            this.stopEditCommandBridge(editCommandDirectory)
+          }
         },
         undefined,
         ipc,
       )
     } catch (error) {
-      ipc?.release()
-      if (editCommandDirectory) {
-        await this.releaseLayoutEditBridge(editCommandDirectory).catch(() => undefined)
+      releaseViewer()
+      if (mode === 'edit' && editCommandDirectory) {
+        this.stopEditCommandBridge(editCommandDirectory)
       }
       throw error
     }
     return result
   }
 
-  focusTarget(request: ChipViewerFocusTargetRequest): Promise<void> {
-    return this.nativeViewers.run(request.workspacePath, () =>
-      this.nativeViewers.focusTarget(request),
-    )
-  }
-
-  setTheme(theme: ChipViewerTheme): Promise<void> {
-    return this.nativeViewers.processes.setTheme(theme)
-  }
-
-  notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void> {
-    return this.nativeViewers.run(request.workspacePath, () =>
-      this.nativeViewers.notifySnapshotUpdating(request),
-    )
-  }
-
-  reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void> {
-    return this.nativeViewers.run(request.workspacePath, () =>
-      this.nativeViewers.reloadSnapshot(request),
-    )
+    return {
+      editCommandDirectory,
+      editResultDirectory,
+      geometryManifestPath: viewerManifestPath,
+      ...(mode === 'edit' && isMacroPlacementStep(step)
+        ? {
+            macroStaging:
+              macroStagingPath || snapshotInputs.eccdbDomains
+                ? { enabled: true }
+                : {
+                    enabled: false,
+                    warning:
+                      macroStagingWarning ??
+                      'Macro placement data could not be prepared; the viewer opened in move-only mode.',
+                  },
+          }
+        : {}),
+      spawned: true,
+      workspaceStepDirectory: snapshotInputs.workspaceStepDirectory,
+    }
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
-    await Promise.allSettled([
-      this.nativeViewers.dispose(),
-      ...[...this.layoutEditContexts.keys()].map((directory) =>
-        this.releaseLayoutEditBridge(directory),
-      ),
-      ...[...this.replayLoadingSessions.values()].map((session) =>
+    for (const directory of this.layoutEditContexts.keys())
+      this.stopEditCommandBridge(directory)
+    await Promise.allSettled(
+      [...this.replayLoadingSessions.values()].map((session) =>
         this.stopLoadingReplay(session),
       ),
-    ])
+    )
   }
 
   private async stopLoadingReplay(session: ReplayViewerSession): Promise<void> {
@@ -1112,7 +1126,6 @@ export class ChipViewerService {
   private async resolveSnapshotInputs(
     projectPath: string,
     step: string,
-    mode: ChipViewerMode,
   ): Promise<SnapshotInputs> {
     const layoutInfo = await this.workspaceResourceService.resolveStepInfo({
       id: 'layout',
@@ -1133,9 +1146,10 @@ export class ChipViewerService {
     const declaredEccdb = declaredManifest?.toLowerCase().endsWith('.edb')
       ? declaredManifest
       : undefined
-    const manifestPath =
-      (declaredEccdb ? undefined : declaredManifest) ||
-      (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
+    const manifestPath = declaredEccdb
+      ? join(dirname(declaredEccdb), 'geometry', 'geometry.manifest')
+      : declaredManifest ||
+        (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
     if (manifestPath) {
       await assertContainedPath(
         projectPath,
@@ -1144,15 +1158,13 @@ export class ChipViewerService {
         'Geometry manifest',
       )
     }
-    const viewManifest =
-      mode === 'view' && manifestPath && this.fileExists(manifestPath)
-        ? manifestPath
-        : null
+    const savedManifest =
+      manifestPath && this.fileExists(manifestPath) ? manifestPath : null
 
     const outputDirectory = declaredEccdb
       ? dirname(declaredEccdb)
-      : viewManifest
-        ? dirname(dirname(viewManifest))
+      : savedManifest
+        ? dirname(dirname(savedManifest))
         : outputFile && dirname(outputFile)
     const workspaceStepDirectory = outputDirectory ? dirname(outputDirectory) : undefined
     if (workspaceStepDirectory) {
@@ -1163,34 +1175,16 @@ export class ChipViewerService {
         'Workspace step directory',
       )
     }
-    const eccdbPath = await resolveEccdbSnapshot(
-      projectPath,
-      outputDirectory,
-      declaredEccdb,
-      this.fileExists,
-    )
-    if (
-      !eccdbPath &&
-      layoutInfo.response === 'missing' &&
-      !viewManifest &&
-      (!defPath || layoutInfo.missing.includes(defPath))
-    ) {
+    const eccdbPath =
+      declaredEccdb && this.fileExists(declaredEccdb)
+        ? await resolveSnapshotFile(declaredEccdb, projectPath)
+        : outputDirectory
+          ? await findEccdbSnapshot(outputDirectory, projectPath)
+          : undefined
+    if (!eccdbPath) {
       throw new Error(
-        `Workspace step ${stepLabel} layout resources are missing.${workspaceStepDetails(layoutInfo)}`,
+        `Workspace step ${stepLabel} has no authoritative ECCDB design. Run this step again to generate layout data before opening Chip Viewer.`,
       )
-    }
-
-    if (!defPath && !viewManifest && !eccdbPath) {
-      throw new Error(`Workspace step ${step} does not expose an output DEF.`)
-    }
-    if (!dbPath && !viewManifest && !eccdbPath) {
-      throw new Error(`Workspace step ${step} does not expose an output DB path.`)
-    }
-    if (!gdsPath && !viewManifest && !eccdbPath) {
-      throw new Error(`Workspace step ${step} does not expose an output GDS path.`)
-    }
-    if (!imagePath && !viewManifest && !eccdbPath) {
-      throw new Error(`Workspace step ${step} does not expose an output image path.`)
     }
     for (const [label, path] of [
       ['DEF', defPath],
@@ -1206,9 +1200,6 @@ export class ChipViewerService {
           `Workspace step ${label}`,
         )
       }
-    }
-    if (!eccdbPath && !viewManifest && defPath && !this.fileExists(defPath)) {
-      throw new Error(`Workspace step DEF does not exist: ${defPath}`)
     }
 
     if (!workspaceStepDirectory)
@@ -1245,15 +1236,11 @@ export class ChipViewerService {
 
     return {
       antennaDataPath,
-      dbPath: dbPath ?? '',
-      defPath: defPath ?? '',
       eccdbPath,
       drcStatisPath:
         isDrcStep && this.fileExists(drcStatisPath) ? drcStatisPath : undefined,
       editCommandDirectory: join(editDirectory, 'commands'),
       editResultDirectory: join(editDirectory, 'results'),
-      gdsPath: gdsPath ?? '',
-      imagePath: imagePath ?? '',
       lvsDataPath: isLvsStep && this.fileExists(lvsDataPath) ? lvsDataPath : undefined,
       manifestPath: manifestPath!,
       mapRootPath: (await hasStepMapData(mapRootPath)) ? mapRootPath : undefined,
@@ -1268,15 +1255,17 @@ export class ChipViewerService {
   ): Promise<SnapshotInputs> {
     const workspaceStepDirectory = join(projectPath, DEF_VIEW_STEP)
     const outputDirectory = join(workspaceStepDirectory, 'output')
+    const eccdbPath = await findEccdbSnapshot(outputDirectory, projectPath)
+    if (!eccdbPath) {
+      throw new Error(
+        'No authoritative ECCDB design is available for DEF View. Run DEF View again.',
+      )
+    }
     const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
     return {
-      dbPath: join(outputDirectory, 'defview_db'),
-      defPath: join(outputDirectory, 'defview.def'),
-      eccdbPath: await resolveEccdbSnapshot(projectPath, outputDirectory),
+      eccdbPath,
       editCommandDirectory: join(editDirectory, 'commands'),
       editResultDirectory: join(editDirectory, 'results'),
-      gdsPath: join(outputDirectory, 'defview.gds'),
-      imagePath: join(outputDirectory, 'defview.png'),
       manifestPath: join(outputDirectory, 'geometry', 'geometry.manifest'),
       workspaceStepDirectory,
     }
@@ -1286,7 +1275,11 @@ export class ChipViewerService {
     viewerPath: string,
     env: NodeJS.ProcessEnv,
     viewerArgs: string[],
-    snapshotInputs: SnapshotInputs,
+    snapshotInputs: {
+      snapshotPath: string
+      workspaceStepDirectory: string
+      viewStep?: string
+    },
     onExit?: () => void,
     replay?: ReplayViewerSession,
     ipc?: { ready: Promise<boolean>; token: string },
@@ -1296,7 +1289,7 @@ export class ChipViewerService {
     if (ipc) viewerEnv.ECOS_CHIP_VIEWER_IPC_TOKEN = ipc.token
     if (snapshotInputs.viewStep) viewerEnv.ECOS_CHIP_VIEWER_STEP = snapshotInputs.viewStep
     else delete viewerEnv.ECOS_CHIP_VIEWER_STEP
-    const snapshotPath = snapshotInputs.eccdbPath ?? snapshotInputs.manifestPath
+    const { snapshotPath } = snapshotInputs
     if (this.platform === 'linux' && !hasLinuxDisplayEnvironment(viewerEnv)) {
       throw new Error(
         [
@@ -1428,60 +1421,26 @@ export class ChipViewerService {
     projectPath: string,
     step: string,
     geometryManifestPath: string,
-    allowLegacyRpc: boolean,
   ): Promise<LayoutEditContext> {
     if (!this.layoutEditRuntime) {
       throw new Error('ECC layout edit runtime is not configured')
     }
+    if (!isMacroPlacementStep(step)) {
+      throw new Error('CLI-backed layout editing is available for macro placement only')
+    }
     const workspace = await this.layoutEditRuntime.openWorkspace({
       directory: projectPath,
     })
-    const legacyBegin = this.layoutEditRuntime.layoutEditBegin
-    if (allowLegacyRpc && legacyBegin) {
-      const editSession = await legacyBegin({
-        step,
-        workspaceHandle: workspace.workspaceHandle,
-      })
-      if (!editSession.geometryManifestPath) {
-        throw new Error('ECC layout edit session did not return a geometry manifest')
-      }
-      if (!Number.isInteger(workspace.workspaceRevision)) {
-        throw new Error('ECC layout edit session did not return a Workspace revision')
-      }
-      return {
-        bridgeId: this.bridgeIdFactory(this.nextEditBridgeId++),
-        dirty: editSession.dirty,
-        editSessionId: editSession.editSessionId,
-        geometryManifestPath: editSession.geometryManifestPath,
-        dbuPerMicron: null,
-        initialPlacements: new Map(),
-        placements: new Map(),
-        projectPath,
-        sourceShapeVersions: new Map(),
-        stagingRevision: 0,
-        step,
-        workspaceHandle: workspace.workspaceHandle,
-        workspaceRevision: workspace.workspaceRevision!,
-        legacyRpc: true,
-        macroPlacement: false,
-        revision: editSession.revision,
-      }
-    }
     if (!Number.isInteger(workspace.workspaceRevision)) {
       throw new Error('ECC Workspace did not return a revision')
     }
     const bridgeId = this.bridgeIdFactory(this.nextEditBridgeId++)
     return {
       bridgeId,
-      dirty: false,
-      editSessionId: bridgeId,
       geometryManifestPath,
       dbuPerMicron: null,
-      initialPlacements: new Map(),
-      placements: new Map(),
+      macroNames: new Set(),
       projectPath,
-      sourceShapeVersions: new Map(),
-      stagingRevision: 0,
       step,
       workspaceHandle: workspace.workspaceHandle,
       workspaceRevision: workspace.workspaceRevision!,
@@ -1501,104 +1460,36 @@ export class ChipViewerService {
     })
   }
 
-  /**
-   * Builds the macro staging manifest for a macro-placement edit session and
-   * publishes it into the bridge command directory. A staging failure keeps
-   * the viewer usable in move-only edit mode while returning the reason to the
-   * renderer for an explicit warning.
-   */
-  private async prepareMacroStaging(
-    snapshotInputs: SnapshotInputs,
-    layoutEdit: LayoutEditContext,
+  private async prepareNativeMacroOrigins(
+    snapshot: SnapshotInputs,
+    edit: LayoutEditContext,
   ): Promise<MacroStagingResult> {
     try {
-      const { defComponents, manifest } = await this.readMacroStaging(
-        snapshotInputs,
-        layoutEdit,
-      )
-      const stagingPath = join(snapshotInputs.editCommandDirectory, 'macro-staging.json')
-      const temporaryPath = `${stagingPath}.tmp`
-      await this.writeTextFile(temporaryPath, serializeMacroStagingManifest(manifest))
-      await this.renameFile(temporaryPath, stagingPath)
-      this.initializeMacroPlacements(layoutEdit, defComponents, manifest)
-      return { path: stagingPath }
+      const macroLocation = join(edit.projectPath, 'config', 'macro_location.tcl')
+      const savedMacrosMicrons = this.fileExists(macroLocation)
+        ? parseMacroLocationTcl(await this.readTextFile(macroLocation))
+        : []
+      const path = join(snapshot.editCommandDirectory, 'saved-macro-origins.json')
+      await this.writeNativeMacroOrigins(path, savedMacrosMicrons)
+      edit.savedMacroOriginsPath = path
+      return { path }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      console.warn(`chip viewer macro staging unavailable: ${message}`)
-      return {
-        warning: `Macro placement data could not be prepared (${message}); the viewer opened in move-only mode.`,
-      }
+      console.warn(`chip viewer saved macro locations unavailable: ${message}`)
+      return { warning: message }
     }
   }
 
-  private async readMacroStaging(snapshot: SnapshotInputs, edit: LayoutEditContext) {
-    const macroLocationPath = join(edit.projectPath, 'config', 'macro_location.tcl')
-    const savedPlacements = this.fileExists(macroLocationPath)
-      ? parseMacroLocationTcl(await this.readTextFile(macroLocationPath))
-      : []
-    const eccdbStaging = await readEccdbMacroStaging(
-      snapshot,
-      edit.projectPath,
-      savedPlacements,
-      {
-        fileExists: this.fileExists,
-        readBinaryFile: this.readBinaryFile,
-        readTextFile: this.readTextFile,
-      },
+  private async writeNativeMacroOrigins(
+    path: string,
+    savedMacrosMicrons: ReturnType<typeof parseMacroLocationTcl>,
+  ): Promise<void> {
+    const temporary = `${path}.tmp`
+    await this.writeTextFile(
+      temporary,
+      `${JSON.stringify({ schema: 1, savedMacrosMicrons })}\n`,
     )
-    if (eccdbStaging) return eccdbStaging
-
-    const manifestPath = snapshot.eccdbPath
-      ? snapshot.manifestPath
-      : edit.geometryManifestPath
-    await assertContainedPath(
-      edit.projectPath,
-      manifestPath,
-      this.realPath,
-      'Geometry manifest',
-    )
-    const manifestValues = parseGeometryManifestText(
-      await this.readTextFile(manifestPath),
-    )
-    const mastersKey = manifestValues.get('masters')
-    if (!mastersKey) throw new Error('geometry manifest is missing the masters side file')
-    const mastersPath = await resolveManifestPath(manifestPath, mastersKey, this.realPath)
-    const defComponents = await readDefComponents(snapshot.defPath, this.readBinaryFile)
-    return {
-      defComponents,
-      manifest: buildMacroStagingManifest({
-        defComponents,
-        mastersText: await this.readTextFile(mastersPath),
-        savedPlacements,
-      }),
-    }
-  }
-
-  private initializeMacroPlacements(
-    layoutEdit: LayoutEditContext,
-    defComponents: DefComponents,
-    manifest: MacroStagingManifest,
-  ): void {
-    const components = new Map(
-      defComponents.components.map((component) => [component.name, component]),
-    )
-    const placements = new Map<string, LocalMacroPlacement>()
-    for (const macro of manifest.macros) {
-      const component = components.get(macro.name)
-      const savedPlacement = macro.savedPlacement
-      const placed = Boolean(component?.placed) || savedPlacement !== undefined
-      placements.set(macro.name, {
-        orient: macro.orient,
-        placed,
-        placementStatus: placed ? 'fixed' : 'unplaced',
-        xDbu: savedPlacement?.xDbu ?? component?.x ?? 0,
-        yDbu: savedPlacement?.yDbu ?? component?.y ?? 0,
-      })
-    }
-    layoutEdit.dbuPerMicron = manifest.dbuPerMicron
-    layoutEdit.initialPlacements = cloneMacroPlacements(placements)
-    layoutEdit.placements = placements
-    layoutEdit.macroPlacement = true
+    await this.renameFile(temporary, path)
   }
 
   private editIpcHandler(
@@ -1648,7 +1539,6 @@ export class ChipViewerService {
   private readonly socketEditResults = new Map<string, Promise<Record<string, unknown>>>()
 
   private startEditCommandBridge(
-    runtime: LayoutImageRuntime,
     snapshotInputs: SnapshotInputs,
     layoutEdit: LayoutEditContext,
   ): void {
@@ -1660,11 +1550,7 @@ export class ChipViewerService {
     const watcher = this.watchDirectory(
       snapshotInputs.editCommandDirectory,
       (fileName) => {
-        void this.handleEditCommandFile(runtime, snapshotInputs, fileName).catch(
-          (error) => {
-            console.warn('Chip Viewer edit file could not be processed', error)
-          },
-        )
+        void this.handleEditCommandFile(snapshotInputs, fileName)
       },
     )
     this.editBridgeWatchers.set(snapshotInputs.editCommandDirectory, watcher)
@@ -1684,28 +1570,7 @@ export class ChipViewerService {
     }
   }
 
-  private releaseLayoutEditBridgeAfterViewerExit(editCommandDirectory: string): void {
-    const layoutEdit = this.layoutEditContexts.get(editCommandDirectory)
-    if (layoutEdit?.legacyRpc) {
-      void this.releaseLayoutEditBridge(editCommandDirectory).catch(() => undefined)
-      return
-    }
-    this.stopEditCommandBridge(editCommandDirectory)
-  }
-
-  private async releaseLayoutEditBridge(editCommandDirectory: string): Promise<void> {
-    const layoutEdit = this.layoutEditContexts.get(editCommandDirectory)
-    this.stopEditCommandBridge(editCommandDirectory)
-    if (layoutEdit?.legacyRpc && this.layoutEditRuntime?.layoutEditDiscard) {
-      await this.layoutEditRuntime.layoutEditDiscard({
-        editSessionId: layoutEdit.editSessionId,
-        workspaceHandle: layoutEdit.workspaceHandle,
-      })
-    }
-  }
-
   private async handleEditCommandFile(
-    runtime: LayoutImageRuntime,
     snapshotInputs: SnapshotInputs,
     fileName: string,
   ): Promise<void> {
@@ -1715,10 +1580,8 @@ export class ChipViewerService {
     }
 
     const commandPath = join(snapshotInputs.editCommandDirectory, fileName)
-    const editMatch = /^command-([0-9]+)\.json$/.exec(fileName)
-    const controlMatch =
-      /^control-(save|verify|discard)-([A-Za-z0-9_-]{1,128})\.json$/.exec(fileName)
-    if (!editMatch && !controlMatch) {
+    const controlMatch = /^control-(save|discard|sync)-([0-9]+)\.json$/.exec(fileName)
+    if (!controlMatch) {
       return
     }
     if (this.processedEditCommands.has(commandPath)) {
@@ -1726,277 +1589,35 @@ export class ChipViewerService {
     }
     this.processedEditCommands.add(commandPath)
 
-    const resultFileName = editMatch
-      ? fileName.replace(/^command-/, 'result-')
-      : `control-result-${controlMatch![1]}-${controlMatch![2]}.json`
+    const resultFileName = `control-result-${controlMatch[1]}-${controlMatch[2]}.json`
     const resultPath = join(snapshotInputs.editResultDirectory, resultFileName)
     const temporaryResultPath = `${resultPath}.tmp`
-    const progressPath = controlMatch
-      ? join(
-          snapshotInputs.editResultDirectory,
-          `control-progress-${controlMatch[1]}-${controlMatch[2]}.json`,
-        )
-      : undefined
-
-    const replay = this.socketEditResults.get(commandPath)
-    const saving = !replay && controlMatch?.[1] === 'save'
-    try {
-      if (saving) this.changeSaveCount(layoutEdit, 1)
-      let result: Record<string, unknown>
-      if (replay) {
-        // The socket may have closed after Studio started a long save. Acknowledge
-        // the fallback request so the viewer keeps waiting for its original result.
-        if (controlMatch && progressPath) {
-          const original = parseNativeSessionControlCommand(
-            await this.readTextFile(commandPath),
-          )
-          const action = original.action
-          await this.writeSessionActionProgress(progressPath, original, {
-            phase: action === 'save' ? 'saving' : 'discarding',
-            percent: 0,
-            message: 'Waiting for the original edit request to finish',
-          })
-        }
-        result = await replay
-      } else {
-        const raw = await this.readTextFile(commandPath).catch(() => '')
-        result = editMatch
-          ? await this.handleGeometryEditCommand(raw, layoutEdit)
-          : await this.handleSessionControlCommand(
-              runtime,
-              raw,
-              progressPath,
-              layoutEdit,
-              controlMatch![1] as NativeSessionControlCommand['action'],
-              snapshotInputs,
-            )
-      }
-      await this.ensureDirectory(dirname(temporaryResultPath))
-      await this.writeTextFile(
-        temporaryResultPath,
-        `${JSON.stringify(result, null, 2)}\n`,
-      )
-      await this.renameFile(temporaryResultPath, resultPath)
-    } finally {
-      if (saving) this.changeSaveCount(layoutEdit, -1)
-    }
-  }
-
-  private changeSaveCount(layoutEdit: LayoutEditContext, delta: 1 | -1): void {
-    const { workspaceHandle, step } = layoutEdit
-    const projectPath = resolve(layoutEdit.projectPath)
-    for (const [counts, key] of [
-      [this.savingWorkspaceHandles, workspaceHandle],
-      [this.savingProjectPaths, projectPath],
-    ] as const) {
-      const count = (counts.get(key) ?? 0) + delta
-      if (count > 0) counts.set(key, count)
-      else counts.delete(key)
-    }
-    this.nativeViewers.processes.savingChanged(projectPath, step)
-  }
-
-  private async handleGeometryEditCommand(
-    raw: string,
-    layoutEdit: LayoutEditContext,
-  ): Promise<Record<string, unknown>> {
-    try {
-      if (
-        layoutEdit.editCommandDirectory &&
-        !this.nativeViewers.processes.isEditSnapshotCurrent(
-          layoutEdit.projectPath,
-          layoutEdit.step,
-          layoutEdit.editCommandDirectory,
-        )
-      )
-        throw new Error('Open this step in Chip Viewer before editing its snapshot.')
-      if (
-        this.nativeViewers.isRunning(layoutEdit.projectPath) ||
-        resolveChipViewerEditDomain(layoutEdit.step) !== 'macro'
-      )
-        throw new Error('Macro editing is unavailable for this snapshot.')
-      const command = parseNativeGeometryEditCommand(raw)
-      if (command.op !== 'move_shape') {
-        throw new Error('only instance move is supported by the layout edit session')
-      }
-      if (!command.instance_name) {
-        throw new Error('selected shape does not identify an instance')
-      }
-      if (!this.layoutEditRuntime) {
-        throw new Error('ECC layout edit runtime is not configured')
-      }
-      if (layoutEdit.legacyRpc && this.layoutEditRuntime.layoutEditApply) {
-        const applied = await this.layoutEditRuntime.layoutEditApply({
-          baseRevision: layoutEdit.revision ?? 0,
-          commandId: `${layoutEdit.bridgeId}:${command.command_id}`,
-          editSessionId: layoutEdit.editSessionId,
-          operation: {
-            cellmaster: '',
-            createIfMissing: false,
-            instName: command.instance_name,
-            kind: 'place_instance',
-            llx: command.requested_bbox.lx,
-            lly: command.requested_bbox.ly,
-            orient: command.orient ?? '',
-            placementStatus: command.placement_status ?? 'preserve',
-            source: '',
-          },
-          workspaceHandle: layoutEdit.workspaceHandle,
-        })
-        const newVersion = geometryDeltaShapeVersion(
-          applied.geometryDelta,
-          command.shape_id,
-          command.expected_version,
-        )
-        layoutEdit.revision = applied.revision
-        layoutEdit.geometryManifestPath = applied.geometryManifestPath
-        return {
-          command_id: command.command_id,
-          committed_bbox: command.requested_bbox,
-          geometry_manifest_path: applied.geometryManifestPath,
-          message: geometryDeltaMessage(applied.geometryDelta),
-          new_version: newVersion,
-          source_version: newVersion,
-          shape_id: command.shape_id,
-          status: 'accepted',
-        }
-      }
-      const current = layoutEdit.placements.get(command.instance_name)
-      if (!current) {
-        throw new Error(
-          `selected instance is not a staged hard macro: ${command.instance_name}`,
-        )
-      }
-      const sourceVersion = layoutEdit.sourceShapeVersions.get(command.shape_id)
-      // Local staging does not mutate geometry. Anchor the source version on
-      // the first command and accept repeats against that immutable snapshot;
-      // a different version means the source advanced and requires a fresh
-      // edit session rather than silently rebasing uncommitted placements.
-      if (sourceVersion !== undefined && command.expected_version !== sourceVersion) {
-        const reason =
-          command.expected_version < sourceVersion
-            ? 'stale shape version'
-            : 'shape source version changed while editing'
-        throw new Error(
-          `${reason}: expected ${sourceVersion}, received ${command.expected_version}; discard and reopen the edit session`,
-        )
-      }
-      const acceptedSourceVersion = sourceVersion ?? command.expected_version
-      const orient = command.orient?.trim() || current.orient
-      if (!R_ORIENTATIONS.has(orient)) {
-        throw new Error(`unsupported macro orientation: ${orient}`)
-      }
-      const placementStatus = command.placement_status ?? 'preserve'
-      if (!PLACEMENT_STATUSES.has(placementStatus)) {
-        throw new Error(`unsupported placement status: ${placementStatus}`)
-      }
-      const resolvedPlacementStatus: LocalMacroPlacementStatus =
-        placementStatus === 'preserve'
-          ? current.placementStatus
-          : (placementStatus as LocalMacroPlacementStatus)
-      layoutEdit.sourceShapeVersions.set(command.shape_id, acceptedSourceVersion)
-      layoutEdit.stagingRevision += 1
-      layoutEdit.placements.set(command.instance_name, {
-        orient,
-        placed: resolvedPlacementStatus !== 'unplaced',
-        placementStatus: resolvedPlacementStatus,
-        xDbu: command.requested_bbox.lx,
-        yDbu: command.requested_bbox.ly,
-      })
-      layoutEdit.dirty = true
-      return {
-        command_id: command.command_id,
-        committed_bbox: command.requested_bbox,
-        geometry_manifest_path: layoutEdit.geometryManifestPath,
-        message: 'macro placement staged locally',
-        new_version: acceptedSourceVersion,
-        source_version: acceptedSourceVersion,
-        staging_revision: layoutEdit.stagingRevision,
-        shape_id: command.shape_id,
-        status: 'accepted',
-      }
-    } catch (error) {
-      return this.rejectedEditResult(raw, error)
-    }
-  }
-
-  private async writeMacroPlacementParams(
-    layoutEdit: LayoutEditContext,
-    macroLocationPath: string,
-    commandId: string,
-  ): Promise<string> {
-    try {
-      const entries = parseMacroLocationTcl(await this.readTextFile(macroLocationPath))
-      const update = this.layoutEditRuntime?.updateWorkspaceStepConfiguration
-      if (!update) throw new Error('Workspace parameter update is unavailable')
-      const updated = await update({
-        commandId,
-        commitStepOutput: true,
-        expectedWorkspaceRevision: layoutEdit.workspaceRevision,
-        parameters: { 'macro.placements': entries },
-        stepId: 'macroPlacement',
-        workspaceHandle: layoutEdit.workspaceHandle,
-      })
-      if (typeof updated.workspaceRevision === 'number') {
-        layoutEdit.workspaceRevision = updated.workspaceRevision
-      }
-      return `; macro_location.tcl exported and macro.placements recorded (${entries.length} macros)`
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      return `; WARNING: macro.placements writeback failed: ${reason} — macro_location.tcl may be overwritten by the next parameter refresh or DreamPlace run`
-    }
-  }
-
-  private async layoutEditSaveWithMacroFallback(layoutEdit: LayoutEditContext): Promise<{
-    saved: EccLayoutEditSaveResult
-    skippedMacroLocation: boolean
-  }> {
-    const runtime = this.layoutEditRuntime
-    if (!runtime?.layoutEditSave) {
-      throw new Error('ECC layout edit runtime is not configured')
-    }
-    const request = (writeMacroLocation: boolean): EccLayoutEditSaveRequest => ({
-      editSessionId: layoutEdit.editSessionId,
-      expectedRevision: layoutEdit.revision ?? 0,
-      workspaceHandle: layoutEdit.workspaceHandle,
-      expectedWorkspaceRevision: layoutEdit.workspaceRevision,
-      ...(writeMacroLocation ? { writeMacroLocation: true } : {}),
-    })
-    if (!layoutEdit.macroPlacement) {
-      return {
-        saved: await runtime.layoutEditSave(request(false)),
-        skippedMacroLocation: false,
-      }
-    }
-    try {
-      return {
-        saved: await runtime.layoutEditSave(request(true)),
-        skippedMacroLocation: false,
-      }
-    } catch (error) {
-      if (
-        !/unknown field: write_?macro_?location/i.test(
-          error instanceof Error ? error.message : String(error),
-        )
-      ) {
-        throw error
-      }
-      return {
-        saved: await runtime.layoutEditSave(request(false)),
-        skippedMacroLocation: true,
-      }
-    }
+    const progressPath = join(
+      snapshotInputs.editResultDirectory,
+      `control-progress-${controlMatch[1]}-${controlMatch[2]}.json`,
+    )
+    await this.handleSessionControlCommand(
+      commandPath,
+      temporaryResultPath,
+      progressPath,
+      layoutEdit,
+      controlMatch[1] as NativeSessionControlCommand['action'],
+      snapshotInputs,
+    )
+    await this.ensureDirectory(dirname(temporaryResultPath))
+    await this.renameFile(temporaryResultPath, resultPath)
   }
 
   private async handleSessionControlCommand(
-    imageRuntime: LayoutImageRuntime,
-    raw: string,
-    progressPath: string | undefined,
+    commandPath: string,
+    resultPath: string,
+    progressPath: string,
     layoutEdit: LayoutEditContext,
     expectedAction: NativeSessionControlCommand['action'],
     snapshotInputs: SnapshotInputs,
   ): Promise<Record<string, unknown>> {
     let command: NativeSessionControlCommand | undefined
+    let saving = false
     try {
       command = parseNativeSessionControlCommand(raw)
       if (command.action !== expectedAction) {
@@ -2005,13 +1626,26 @@ export class ChipViewerService {
       if (!this.layoutEditRuntime) {
         throw new Error('ECC layout edit runtime is not configured')
       }
+      if (command.action === 'sync') {
+        await this.writeSessionActionProgress(progressPath, command, {
+          message: 'Resolving the current published workspace layout',
+          percent: 15,
+          phase: 'reloading_geometry',
+        })
+        await this.prepareWorkspaceSync(layoutEdit, snapshotInputs, command, resultPath)
+        return
+      }
 
-      if (
-        command.action !== 'discard' &&
-        this.nativeViewers.isRunning(layoutEdit.projectPath)
-      ) {
-        throw new Error(
-          'Flow running. Layout edits are read-only until the run finishes.',
+      const geometryManifestPath = layoutEdit.geometryManifestPath
+      let message: string
+      if (command.action === 'save') {
+        const { nativePlacements: placements, nativeDbuPerMicron: dbuPerMicron } = command
+        if (!placements || dbuPerMicron === undefined) {
+          throw new Error('Save requires native placements and a DBU scale')
+        }
+        this.savingWorkspaceHandles.set(
+          layoutEdit.workspaceHandle,
+          (this.savingWorkspaceHandles.get(layoutEdit.workspaceHandle) ?? 0) + 1,
         )
       }
       if (command.edit_kind === 'wire') {
@@ -2066,162 +1700,99 @@ export class ChipViewerService {
             this.notifyWorkspaceRevisionChanged(layoutEdit)
           },
         )
+        saving = true
+        await this.writeSessionActionProgress(progressPath, command, {
+          message: 'Saving macro placements through ECC CLI',
+          percent: 15,
+          phase: 'saving',
+        })
+        const importMacroPlacements = this.layoutEditRuntime.importMacroPlacements
+        if (!importMacroPlacements) {
+          throw new Error('ECC CLI macro import is not configured')
+        }
+        const syncId = command.workspaceSyncId
+        const sync =
+          syncId === undefined ? undefined : layoutEdit.workspaceSyncOffers?.get(syncId)
+        if (syncId !== undefined && !sync) {
+          throw new Error(
+            'The workspace sync request no longer exists. Sync again before saving.',
+          )
+        }
+        if (!sync && layoutEdit.lastSavedWorkspaceSyncId !== undefined) {
+          throw new Error('Save these placements from the synchronized workspace layout.')
+        }
+        const expectedWorkspaceRevision = sync?.revision ?? layoutEdit.workspaceRevision
         if (
-          result.accepted &&
-          result.dirty === false &&
-          layoutEdit.editCommandDirectory
+          !sync &&
+          layoutEdit.dbuPerMicron !== null &&
+          dbuPerMicron !== layoutEdit.dbuPerMicron
         ) {
-          this.nativeViewers.processes.clearWireDirty(
-            layoutEdit.projectPath,
-            layoutEdit.editCommandDirectory,
-          )
+          throw new Error('native placement DBU scale changed while editing')
         }
-        return result
-      }
-      if (
-        layoutEdit.editCommandDirectory &&
-        !this.nativeViewers.processes.isEditSnapshotCurrent(
-          layoutEdit.projectPath,
-          layoutEdit.step,
-          layoutEdit.editCommandDirectory,
-        )
-      )
-        throw new Error('Open this step in Chip Viewer before editing its snapshot.')
-      if (
-        resolveChipViewerEditDomain(layoutEdit.step) !== 'macro' ||
-        command.action === 'verify'
-      ) {
-        throw new Error('This session cannot process a macro edit request.')
-      }
-      let geometryManifestPath = layoutEdit.geometryManifestPath
-      let message: string
-      if (command.action === 'save') {
-        if (layoutEdit.legacyRpc) {
-          await this.writeSessionActionProgress(progressPath, command, {
-            message: 'Saving layout edits in ECC',
-            percent: 15,
-            phase: 'saving',
-          })
-          const { saved, skippedMacroLocation } =
-            await this.layoutEditSaveWithMacroFallback(layoutEdit)
-          if (!saved.saved || saved.dirty) {
-            throw new Error('ECC did not confirm that dirty layout edits were published')
+        if (
+          !sync &&
+          layoutEdit.macroNames.size > 0 &&
+          (placements.size !== layoutEdit.macroNames.size ||
+            [...placements.keys()].some((name) => !layoutEdit.macroNames.has(name)))
+        ) {
+          throw new Error('native macro inventory changed while editing')
+        }
+        const tcl = serializeMacroLocationTcl(dbuPerMicron, placements)
+        const updated = await importMacroPlacements.call(this.layoutEditRuntime, {
+          commandId: `${layoutEdit.bridgeId}:${command.command_id}`,
+          commitStepOutput: eccFlowStepKey(layoutEdit.step) === 'macroplacement',
+          expectedWorkspaceRevision,
+          tcl,
+          workspaceHandle: layoutEdit.workspaceHandle,
+        })
+        if (!Number.isInteger(updated.workspaceRevision)) {
+          throw new Error('ECC CLI did not publish the updated Workspace revision')
+        }
+        layoutEdit.workspaceRevision = updated.workspaceRevision
+        if (sync) {
+          layoutEdit.savedMacroOriginsPath = sync.savedOriginsPath
+          layoutEdit.lastSavedWorkspaceSyncId = syncId
+          // Retain the token so later saves from this Viewer keep proving
+          // they are based on the synchronized design.
+          sync.revision = layoutEdit.workspaceRevision
+        }
+        // A successful commit supersedes other offers from the same or an
+        // earlier workspace revision. Keep newer offers prepared in parallel.
+        for (const [id, offer] of layoutEdit.workspaceSyncOffers ?? []) {
+          if (id !== syncId && offer.revision <= expectedWorkspaceRevision) {
+            layoutEdit.workspaceSyncOffers?.delete(id)
           }
-          await this.verifyPublishedLayoutArtifacts(saved, layoutEdit.projectPath)
-          layoutEdit.revision = saved.revision
-          let revisionNotificationRequired = false
-          if (typeof saved.workspaceRevision === 'number') {
-            layoutEdit.workspaceRevision = saved.workspaceRevision
-            revisionNotificationRequired = true
-          }
-          geometryManifestPath = saved.artifacts.geometryManifestPath
-          layoutEdit.geometryManifestPath = geometryManifestPath
-          message = 'layout edit saved; verified DEF, IDB, GDS, and geometry manifest'
-          if (skippedMacroLocation)
-            message += '; macro_location.tcl export skipped (ECC runtime too old)'
-          await this.writeSessionActionProgress(progressPath, command, {
-            message: 'Refreshing layout image',
-            percent: 65,
-            phase: 'refreshing_layout_image',
-          })
+        }
+        layoutEdit.dbuPerMicron = dbuPerMicron
+        layoutEdit.macroNames = new Set(placements.keys())
+        this.notifyWorkspaceRevisionChanged(layoutEdit)
+        message = `macro placements saved (${layoutEdit.macroNames.size} macros)`
+        if (layoutEdit.savedMacroOriginsPath) {
           try {
-            await this.refreshLayoutImage(imageRuntime, snapshotInputs)
-          } catch (imageError) {
-            message += `; layout image refresh failed: ${
-              imageError instanceof Error ? imageError.message : String(imageError)
-            }`
-          }
-          if (layoutEdit.macroPlacement && saved.macroLocationPath) {
-            const beforeMacroWritebackRevision = layoutEdit.workspaceRevision
-            await this.writeSessionActionProgress(progressPath, command, {
-              message: 'Recording macro placements in workspace parameters',
-              percent: 75,
-              phase: 'recording_macro_placements',
-            })
-            message += await this.writeMacroPlacementParams(
-              layoutEdit,
-              saved.macroLocationPath,
-              `${layoutEdit.bridgeId}:${command.command_id}:macro-params`,
+            const published = await this.readTextFile(
+              join(layoutEdit.projectPath, 'config', 'macro_location.tcl'),
             )
-            revisionNotificationRequired ||=
-              layoutEdit.workspaceRevision !== beforeMacroWritebackRevision
+            await this.writeNativeMacroOrigins(
+              layoutEdit.savedMacroOriginsPath,
+              parseMacroLocationTcl(published),
+            )
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error)
+            message += `. Could not refresh saved macro origins for reload (${reason})`
           }
-          const currentSession = await this.layoutEditRuntime.workspaceSession?.(
-            layoutEdit.workspaceHandle,
-          )
-          if (typeof currentSession?.workspaceRevision === 'number') {
-            revisionNotificationRequired ||=
-              currentSession.workspaceRevision !== layoutEdit.workspaceRevision
-            layoutEdit.workspaceRevision = currentSession.workspaceRevision
-          }
-          if (revisionNotificationRequired) {
-            this.notifyWorkspaceRevisionChanged(layoutEdit)
-          }
-          await this.writeSessionActionProgress(progressPath, command, {
-            message: 'Published layout artifacts verified',
-            percent: 90,
-            phase: 'published',
-          })
-        } else {
-          await this.writeSessionActionProgress(progressPath, command, {
-            message: 'Saving macro placements through ECC CLI',
-            percent: 15,
-            phase: 'saving',
-          })
-          const importMacroPlacements = this.layoutEditRuntime.importMacroPlacements
-          if (!importMacroPlacements) {
-            throw new Error('ECC CLI macro import is not configured')
-          }
-          const updated = await importMacroPlacements.call(this.layoutEditRuntime, {
-            commandId: `${layoutEdit.bridgeId}:${command.command_id}`,
-            expectedWorkspaceRevision: layoutEdit.workspaceRevision,
-            tcl: serializeMacroLocationTcl(layoutEdit),
-            workspaceHandle: layoutEdit.workspaceHandle,
-          })
-          if (!Number.isInteger(updated.workspaceRevision)) {
-            throw new Error('ECC CLI did not publish the updated Workspace revision')
-          }
-          layoutEdit.workspaceRevision = updated.workspaceRevision
-          layoutEdit.initialPlacements = cloneMacroPlacements(layoutEdit.placements)
-          layoutEdit.sourceShapeVersions.clear()
-          layoutEdit.stagingRevision = 0
-          layoutEdit.dirty = false
-          this.notifyWorkspaceRevisionChanged(layoutEdit)
-          message = `macro placements saved (${layoutEdit.placements.size} macros)`
-          await this.writeSessionActionProgress(progressPath, command, {
-            message: 'Macro placements committed',
-            percent: 90,
-            phase: 'published',
-          })
         }
+        await this.writeSessionActionProgress(progressPath, command, {
+          message: 'Macro placements committed',
+          percent: 90,
+          phase: 'published',
+        })
       } else {
         await this.writeSessionActionProgress(progressPath, command, {
           message: 'Discarding in-memory layout edits',
           percent: 25,
           phase: 'discarding',
         })
-        if (layoutEdit.legacyRpc && this.layoutEditRuntime.layoutEditDiscard) {
-          await this.layoutEditRuntime.layoutEditDiscard({
-            editSessionId: layoutEdit.editSessionId,
-            workspaceHandle: layoutEdit.workspaceHandle,
-          })
-          const reset = await this.layoutEditRuntime.layoutEditBegin?.({
-            step: layoutEdit.step,
-            workspaceHandle: layoutEdit.workspaceHandle,
-          })
-          if (!reset) throw new Error('ECC did not start a clean layout edit session')
-          layoutEdit.editSessionId = reset.editSessionId
-          layoutEdit.geometryManifestPath = reset.geometryManifestPath
-          layoutEdit.revision = reset.revision
-          geometryManifestPath = reset.geometryManifestPath
-          message = 'layout edit discarded'
-        } else {
-          layoutEdit.placements = cloneMacroPlacements(layoutEdit.initialPlacements)
-          layoutEdit.sourceShapeVersions.clear()
-          layoutEdit.stagingRevision = 0
-          layoutEdit.dirty = false
-          message = 'local macro placement edits discarded'
-        }
+        message = 'local macro placement edits discarded'
         await this.writeSessionActionProgress(progressPath, command, {
           message: 'Restored the last committed macro placements',
           percent: 90,
@@ -2249,8 +1820,89 @@ export class ChipViewerService {
           // The final rejection result remains the authoritative failure signal.
         }
       }
-      return this.rejectedControlResult(raw, expectedAction, error)
+      await this.ensureDirectory(dirname(resultPath))
+      await this.writeRejectedControlResult(
+        commandPath,
+        resultPath,
+        expectedAction,
+        error,
+      )
+    } finally {
+      if (saving) {
+        const handleCount =
+          this.savingWorkspaceHandles.get(layoutEdit.workspaceHandle) ?? 0
+        if (handleCount <= 1)
+          this.savingWorkspaceHandles.delete(layoutEdit.workspaceHandle)
+        else this.savingWorkspaceHandles.set(layoutEdit.workspaceHandle, handleCount - 1)
+        const projectPath = resolve(layoutEdit.projectPath)
+        const count = this.savingProjectPaths.get(projectPath) ?? 0
+        if (count <= 1) this.savingProjectPaths.delete(projectPath)
+        else this.savingProjectPaths.set(projectPath, count - 1)
+      }
     }
+  }
+
+  private async prepareWorkspaceSync(
+    layoutEdit: LayoutEditContext,
+    bridge: SnapshotInputs,
+    command: NativeSessionControlCommand,
+    resultPath: string,
+  ): Promise<void> {
+    const runtime = this.layoutEditRuntime
+    if (!runtime?.workspaceSession) {
+      throw new Error('Workspace sync is unavailable for this layout edit session.')
+    }
+    const current = await runtime.workspaceSession(layoutEdit.workspaceHandle)
+    const revision = current.workspaceRevision
+    if (
+      current.workspaceHandle !== layoutEdit.workspaceHandle ||
+      typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision)
+    ) {
+      throw new Error('ECC did not return the current workspace revision.')
+    }
+    const input = await this.resolveSnapshotInputs(
+      layoutEdit.projectPath,
+      layoutEdit.step,
+    )
+    await this.requireSavedGeometry(input, layoutEdit.step, layoutEdit.projectPath)
+    const companion = this.fileExists(input.manifestPath)
+      ? await resolveSnapshotFile(input.manifestPath, layoutEdit.projectPath)
+      : undefined
+    const macroLocation = join(layoutEdit.projectPath, 'config', 'macro_location.tcl')
+    const origins = this.fileExists(macroLocation)
+      ? parseMacroLocationTcl(await this.readTextFile(macroLocation))
+      : []
+    const verified = await runtime.workspaceSession(layoutEdit.workspaceHandle)
+    if (
+      verified.workspaceRevision !== revision ||
+      verified.workspaceHandle !== current.workspaceHandle
+    ) {
+      throw new Error(
+        'The workspace changed while preparing the published layout. Sync again.',
+      )
+    }
+    const savedOriginsPath = join(
+      bridge.editCommandDirectory,
+      `synced-macro-origins-${command.command_id}.json`,
+    )
+    await this.writeNativeMacroOrigins(savedOriginsPath, origins)
+    await this.writeTextFile(
+      resultPath,
+      `${JSON.stringify({
+        accepted: true,
+        action: command.action,
+        command_id: command.command_id,
+        workspace_sync: {
+          design_path: input.eccdbPath,
+          companion_path: companion,
+          saved_origins_path: savedOriginsPath,
+        },
+        message: 'Published layout is ready to load',
+      })}\n`,
+    )
+    layoutEdit.workspaceSyncOffers ??= new Map()
+    layoutEdit.workspaceSyncOffers.set(command.command_id, { revision, savedOriginsPath })
   }
 
   private async writeSessionActionProgress(
@@ -2259,14 +1911,7 @@ export class ChipViewerService {
     progress: {
       message: string
       percent: number
-      phase:
-        | 'saving'
-        | 'discarding'
-        | 'verifying_artifacts'
-        | 'recording_macro_placements'
-        | 'refreshing_layout_image'
-        | 'published'
-        | 'failed'
+      phase: 'saving' | 'discarding' | 'published' | 'reloading_geometry' | 'failed'
     },
   ): Promise<void> {
     if (!progressPath) return
@@ -2287,78 +1932,9 @@ export class ChipViewerService {
     await this.renameFile(temporaryProgressPath, progressPath)
   }
 
-  private async verifyPublishedLayoutArtifacts(
-    saved: EccLayoutEditSaveResult,
-    projectPath: string,
-  ): Promise<void> {
-    const artifacts = [
-      ['DEF', saved.artifacts.defPath],
-      ['IDB', saved.artifacts.dbPath],
-      ['GDS', saved.artifacts.gdsPath],
-      ['geometry manifest', saved.artifacts.geometryManifestPath],
-    ]
-    for (const [label, path] of artifacts) {
-      if (path.trim()) await assertContainedPath(projectPath, path, this.realPath, label)
-    }
-    const missing = artifacts
-      .filter(([, path]) => !path.trim() || !this.fileExists(path))
-      .map(([label]) => label)
-    if (missing.length > 0) {
-      throw new Error(`layout save did not publish: ${missing.join(', ')}`)
-    }
-    const invalidManifest = await this.snapshotResolver.findInvalidSnapshotManifest(
-      saved.artifacts.geometryManifestPath,
-    )
-    if (invalidManifest) {
-      throw new Error(`published geometry manifest is invalid: ${invalidManifest}`)
-    }
-  }
-
-  private async refreshLayoutImage(
-    runtime: LayoutImageRuntime,
-    snapshotInputs: SnapshotInputs,
-  ): Promise<void> {
-    await this.ensureDirectory(dirname(snapshotInputs.imagePath))
-    await this.execFile(
-      runtime.resolveEccPath(),
-      [
-        'layout-image',
-        '--gds',
-        snapshotInputs.gdsPath,
-        '--image',
-        snapshotInputs.imagePath,
-      ],
-      runtime.env,
-    )
-  }
-
-  private rejectedEditResult(raw: string, error: unknown): Record<string, unknown> {
-    let command: { command_id?: unknown; shape_id?: unknown } = {}
-    try {
-      command = JSON.parse(raw) as typeof command
-    } catch {
-      command = {}
-    }
-
-    const commandId = typeof command.command_id === 'number' ? command.command_id : 0
-    const shapeId = typeof command.shape_id === 'number' ? command.shape_id : 0
-    return {
-      command_id: commandId,
-      shape_id: shapeId,
-      new_version: 0,
-      status: 'rejected',
-      committed_bbox: {
-        hx: 0,
-        hy: 0,
-        lx: 0,
-        ly: 0,
-      },
-      message: error instanceof Error ? error.message : String(error),
-    }
-  }
-
-  private rejectedControlResult(
-    raw: string,
+  private async writeRejectedControlResult(
+    commandPath: string,
+    resultPath: string,
     action: NativeSessionControlCommand['action'],
     error: unknown,
   ): Record<string, unknown> {
@@ -2379,7 +1955,7 @@ export class ChipViewerService {
   private async prepareViewer() {
     const env = await this.envProvider()
     const repoRoot = this.isPackaged ? null : this.findRepoRoot()
-    const viewerPath = this.resolveBinary('chip-viewer-native', env, repoRoot)
+    const viewerPath = this.resolveViewer(env, repoRoot)
     if (repoRoot) {
       try {
         await this.execFile(viewerPath, ['--build-only'], env)
@@ -2388,14 +1964,11 @@ export class ChipViewerService {
         throw new Error(`Chip Viewer development build failed: ${detail}`)
       }
     }
-    return { viewerPath, env, repoRoot }
+    return { viewerPath, env }
   }
 
-  private resolveBinary(
-    command: 'ecc' | 'chip-viewer-native',
-    env: NodeJS.ProcessEnv,
-    repoRoot: string | null,
-  ): string {
+  private resolveViewer(env: NodeJS.ProcessEnv, repoRoot: string | null): string {
+    const command = 'chip-viewer-native'
     if (repoRoot) {
       const wrapper = join(repoRoot, 'ecos/scripts', `${command}-wrapper.sh`)
       if (this.fileExists(wrapper)) return wrapper
@@ -2404,7 +1977,7 @@ export class ChipViewerService {
 
     const candidates: string[] = []
     if (this.isPackaged) {
-      if (command === 'chip-viewer-native' && env.ECOS_CHIP_VIEWER_BIN?.trim()) {
+      if (env.ECOS_CHIP_VIEWER_BIN?.trim()) {
         candidates.push(env.ECOS_CHIP_VIEWER_BIN)
       }
       if (this.resourcesPath) {
@@ -2413,17 +1986,6 @@ export class ChipViewerService {
       }
       const packaged = candidates.find((path) => this.fileExists(path))
       if (packaged) {
-        if (command === 'ecc') {
-          const missing = packagedRuntimePayloadPaths(
-            dirname(packaged),
-            this.platform,
-          ).filter((path) => !this.fileExists(path))
-          if (missing.length) {
-            throw new Error(
-              `Incomplete packaged ECC runtime. Missing: ${missing.join(', ')}. Reinstall ECOS Studio.`,
-            )
-          }
-        }
         return packaged
       }
     }
@@ -2431,10 +1993,7 @@ export class ChipViewerService {
     if (fromPath) return fromPath
 
     const missing = candidates.length ? ` Missing: ${candidates.join(', ')}.` : ''
-    const hint =
-      command === 'ecc'
-        ? 'Install ECC with Resource Manager.'
-        : 'Set ECOS_CHIP_VIEWER_BIN or add chip-viewer-native to PATH.'
+    const hint = 'Set ECOS_CHIP_VIEWER_BIN or add chip-viewer-native to PATH.'
     throw new Error(
       `Cannot resolve ${command}.${missing} ${command} was not found on PATH. ${hint}`,
     )
@@ -2464,78 +2023,6 @@ export class ChipViewerService {
     return null
   }
 
-  private async findInvalidSnapshotManifest(
-    manifestPath: string,
-    requireDrc: boolean = false,
-  ): Promise<string | null> {
-    let values: Map<string, string>
-    try {
-      values = parseGeometryManifestText(await this.readTextFile(manifestPath))
-    } catch (error) {
-      return `manifest cannot be read: ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    }
-
-    if (values.size === 0) {
-      return `manifest has no key/value entries: ${manifestPath}`
-    }
-
-    const schemaVersion = values.get('schema_version')
-    if (schemaVersion === undefined || schemaVersion.length === 0) {
-      return 'manifest is missing schema_version'
-    }
-    if (!/^[0-9]+$/.test(schemaVersion)) {
-      return `manifest schema_version is not a non-negative integer: ${schemaVersion}`
-    }
-    if (Number(schemaVersion) !== GEOMETRY_SCHEMA_VERSION) {
-      return `manifest schema_version ${schemaVersion} is unsupported; expected ${GEOMETRY_SCHEMA_VERSION}`
-    }
-
-    if (requireDrc && !values.get('drc')) {
-      return 'manifest is missing drc'
-    }
-
-    for (const key of REQUIRED_GEOMETRY_MANIFEST_NUMBER_KEYS) {
-      const invalidNumber = invalidManifestNumber(values, key)
-      if (invalidNumber) {
-        return invalidNumber
-      }
-    }
-    for (const key of OPTIONAL_GEOMETRY_MANIFEST_NUMBER_KEYS) {
-      if (!values.has(key)) {
-        continue
-      }
-      const invalidNumber = invalidManifestNumber(values, key)
-      if (invalidNumber) {
-        return invalidNumber
-      }
-    }
-
-    for (const key of [
-      ...REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS,
-      ...OPTIONAL_GEOMETRY_MANIFEST_FILE_KEYS,
-    ]) {
-      const value = values.get(key)
-      if (!value) {
-        if (REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS.some((required) => required === key)) {
-          return `manifest is missing ${key}`
-        }
-        continue
-      }
-      try {
-        const path = await resolveManifestPath(manifestPath, value, this.realPath)
-        if (!this.fileExists(path)) {
-          return `manifest ${key} file does not exist: ${path}`
-        }
-      } catch (error) {
-        return error instanceof Error ? error.message : String(error)
-      }
-    }
-
-    return null
-  }
-
   private async requireSavedGeometry(
     snapshotInputs: SnapshotInputs,
     step: string,
@@ -2552,35 +2039,23 @@ export class ChipViewerService {
       step,
       snapshotInputs.workspaceStepDirectory,
     )
-    if (snapshotInputs.eccdbPath) {
-      const sidecar = await requireSavedEccdbGeometry(
-        snapshotInputs.eccdbPath,
-        projectPath,
+    const source = snapshotInputs.eccdbPath
+    const hasDrc = await (async () => {
+      snapshotInputs.eccdbDomains = await findEccdbDomains(source, projectPath)
+      if (snapshotInputs.eccdbDomains) return false
+      return (await validateEccdbSnapshot(source)).hasDrc
+    })().catch((error: unknown) =>
+      unavailable(error instanceof Error ? error.message : String(error)),
+    )
+    if (requireDrc && !hasDrc) {
+      const sidecar = join(
         snapshotInputs.workspaceStepDirectory,
-        requireDrc,
-        this.fileExists,
-        unavailable,
+        'feature',
+        'drc.step.json',
       )
-      if (sidecar) snapshotInputs.drcDataPath = sidecar
-      return
-    }
-
-    await assertContainedPath(
-      projectPath,
-      snapshotInputs.manifestPath,
-      this.realPath,
-      'Geometry manifest',
-    )
-    if (!this.fileExists(snapshotInputs.manifestPath)) {
-      unavailable('geometry manifest is missing')
-    }
-
-    const invalidManifest = await this.findInvalidSnapshotManifest(
-      snapshotInputs.manifestPath,
-      requireDrc,
-    )
-    if (invalidManifest) {
-      unavailable(invalidManifest)
+      if (this.fileExists(sidecar)) {
+        snapshotInputs.drcDataPath = await resolveSnapshotFile(sidecar, projectPath)
+      }
     }
   }
 }

@@ -5,10 +5,8 @@ SCRIPT_FILE="$(dirname "${BASH_SOURCE[0]}")"
 REPO_ROOT="$(cd "$SCRIPT_FILE/../.." && pwd)"
 
 build_chip_viewer() {
-  cd "$REPO_ROOT/ecos/chip-viewer"
-
-  cargo build --release \
-    -p chip-viewer-native
+  source "$REPO_ROOT/ecos/scripts/chip-viewer-eccdb.sh"
+  bash "$REPO_ROOT/ecos/scripts/chip-viewer-native-wrapper.sh" --build-only
 }
 
 is_portable_sizer_runtime() {
@@ -101,6 +99,9 @@ validate_packaged_binaries() {
 
   local required_files=(
     "$binary_dir/chip-viewer-native"
+    "$binary_dir/eccdb/libeccdb_core.so.1"
+    "$binary_dir/eccdb/libxxhash.so.0"
+    "$binary_dir/eccdb/libzstd.so.1"
     "$binary_dir/sizer/bin/Sizer"
     "$binary_dir/sizer/libexec/Sizer"
     "$binary_dir/sizer/lib/ld-linux-x86-64.so.2"
@@ -140,6 +141,8 @@ if [[ -d ecos/gui/apps/desktop-electron/resources/binaries/sizer ]]; then
 fi
 rm -rf ecos/gui/apps/desktop-electron/resources
 mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
+bash ecos/scripts/stage-chip-viewer-linux.sh \
+  "${CARGO_TARGET_DIR:-$REPO_ROOT/ecos/chip-viewer/target}/release/chip-viewer-native" \
+  "$ECCDB_BUILD_DIR" ecos/gui/apps/desktop-electron/resources/binaries
 stage_sizer_runtime
 validate_packaged_binaries

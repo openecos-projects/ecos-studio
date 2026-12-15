@@ -53,7 +53,12 @@ impl ReplayApp {
                 ) {
                     self.prefetched_log = Some((
                         step,
-                        super::log::ReplayLog::open(&self.catalog.workspace, manifest, attempt),
+                        super::log::ReplayLog::open(
+                            &self.catalog.workspace,
+                            manifest,
+                            attempt,
+                            next.publication,
+                        ),
                     ));
                 }
             }

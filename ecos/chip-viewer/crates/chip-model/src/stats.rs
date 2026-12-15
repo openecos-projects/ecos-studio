@@ -38,7 +38,7 @@ pub struct ChipViewMemoryStats {
     pub mapped_plus_index_bytes: usize,
 }
 
-/// Per-phase wall-clock timings collected while opening a `ChipViewDb`.
+/// Per-phase wall-clock timings collected while opening a design.
 /// All fields are elapsed microseconds measured with [`std::time::Instant`]; index
 /// phases are built in parallel, so their individual durations overlap.
 /// `open` builds only the geometry-query indexes; name, net, connectivity and

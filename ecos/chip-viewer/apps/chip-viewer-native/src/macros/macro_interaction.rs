@@ -1,11 +1,15 @@
 //! Multi-selection, marquee, and group-drag state for macro placement.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use chip_model::{Point32, Rect32};
+use chip_view_backend::macro_plan::{
+    preview_macro_drag, MacroBounds, MacroDragRect, MacroDragState,
+};
 
+use crate::macro_ops::native_macro_plan::{coordinates, native_bounds, native_grid};
 use crate::macro_ops::{GridSnap, PlannedMacroMove};
-use crate::macro_staging::{rect_fits_inside, MacroPlacementView, MacroSelection, MacroTarget};
+use crate::macro_staging::{MacroPlacementView, MacroSelection, MacroTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SelectionMode {
@@ -81,12 +85,14 @@ impl MacroMarquee {
 }
 
 pub(crate) struct MacroGroupDrag {
-    pub guides: [Option<crate::macro_snap::Alignment>; 2],
-    originals: Vec<MacroPlacementView>,
+    originals: Vec<MacroDragRect>,
+    group: MacroBounds,
     preview: Vec<PlannedMacroMove>,
     contains_staged: bool,
     valid: bool,
     error: Option<String>,
+    native_source: Option<(Arc<chip_view_backend::BackendSession>, u64)>,
+    last_delta: Option<(i32, i32)>,
 }
 
 impl MacroGroupDrag {
@@ -102,14 +108,51 @@ impl MacroGroupDrag {
                 placement_status: None,
             })
             .collect();
+        let group = native_bounds(placement_bounds(&originals));
+        let originals = originals
+            .iter()
+            .map(|view| MacroDragRect {
+                rect: coordinates(view.bbox),
+            })
+            .collect();
         Self {
             guides: [None, None],
             originals,
+            group,
             preview,
             contains_staged,
             valid: false,
             error: None,
+            native_source: None,
+            last_delta: None,
         }
+    }
+
+    pub(crate) fn bind_native_source(&mut self, session: Arc<chip_view_backend::BackendSession>) {
+        let revision = session.revision();
+        self.native_source = Some((session, revision));
+    }
+
+    pub(crate) fn native_revision(
+        &self,
+        current: &Arc<chip_view_backend::BackendSession>,
+    ) -> Result<u64, &'static str> {
+        let Some((session, revision)) = &self.native_source else {
+            return Err("layout changed since the edit began");
+        };
+        if !Arc::ptr_eq(session, current) || current.revision() != *revision {
+            return Err("layout changed since the edit began");
+        }
+        Ok(*revision)
+    }
+
+    pub(crate) fn needs_native_preview(&mut self, dx: i32, dy: i32) -> bool {
+        self.last_delta.replace((dx, dy)) != Some((dx, dy))
+    }
+
+    pub(crate) fn reject(&mut self, reason: String) {
+        self.valid = false;
+        self.error = Some(format!("Placement rejected: {reason}"));
     }
 
     pub(crate) fn bounds(&self) -> Option<Rect32> {
@@ -127,75 +170,33 @@ impl MacroGroupDrag {
         targets: impl Iterator<Item = Rect32>,
         tolerance: Option<f64>,
     ) {
-        self.guides = [None, None];
-        let (dx, dy) = (i64::from(delta.0), i64::from(delta.1));
-        let Some(raw) = placement_bounds(&self.originals).and_then(|r| translate_rect(r, dx, dy))
-        else {
-            self.invalidate("group move exceeds the supported coordinate range");
-            return;
+        let result = preview_macro_drag(
+            &self.originals,
+            &self.group,
+            &native_bounds(core),
+            &native_grid(snap),
+            dx,
+            dy,
+            self.contains_staged,
+        );
+        self.valid = result.state == MacroDragState::Valid;
+        self.error = match result.state {
+            MacroDragState::Valid => None,
+            MacroDragState::OutsideCore => Some("group move must finish inside the core".into()),
+            MacroDragState::CoordinateOverflow => {
+                Some("group move exceeds the supported coordinate range".into())
+            }
+            _ => unreachable!("CXX planner returned an unknown drag state"),
         };
-        let grid = snap.map_or(raw, |snap| {
-            core.filter(|core| !self.contains_staged || rect_fits_inside(raw, *core))
-                .and_then(|core| snap.snap_rect_within(raw, core))
-                .unwrap_or_else(|| snap.snap_rect(raw))
-        });
-        if let Some(tolerance) = tolerance {
-            self.guides = crate::macro_snap::alignments(raw, targets, tolerance);
-        }
-        let dx = dx + self.guides[0].map_or(i64::from(grid.lx) - i64::from(raw.lx), |g| g.offset);
-        let dy = dy + self.guides[1].map_or(i64::from(grid.ly) - i64::from(raw.ly), |g| g.offset);
-        if let (Ok(x), Ok(y)) = (dx.try_into(), dy.try_into()) {
-            self.update(x, y, core);
-        } else {
-            self.invalidate("group move exceeds the supported coordinate range");
+        for (preview, result) in self.preview.iter_mut().zip(result.rects) {
+            let [lx, ly, hx, hy] = result.rect;
+            preview.rect = Rect32 { lx, ly, hx, hy };
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn update(&mut self, dx: i32, dy: i32, core: Option<Rect32>) {
-        let mut dx = i64::from(dx);
-        let mut dy = i64::from(dy);
-        self.error = None;
-
-        if !self.contains_staged {
-            if let (Some(core), Some(bounds)) = (core, placement_bounds(&self.originals)) {
-                let Some(translated) = translate_rect(bounds, dx, dy) else {
-                    self.invalidate("group move exceeds the supported coordinate range");
-                    return;
-                };
-                let clamped = crate::macro_staging::clamp_rect_into(translated, core);
-                dx += i64::from(clamped.lx) - i64::from(translated.lx);
-                dy += i64::from(clamped.ly) - i64::from(translated.ly);
-            }
-        }
-
-        let preview = self
-            .originals
-            .iter()
-            .map(|view| {
-                translate_rect(view.bbox, dx, dy).map(|rect| PlannedMacroMove {
-                    name: view.name.clone(),
-                    orient: view.orient,
-                    rect,
-                    staged: false,
-                    placement_status: None,
-                })
-            })
-            .collect::<Option<Vec<_>>>();
-        let Some(preview) = preview else {
-            self.invalidate("group move exceeds the supported coordinate range");
-            return;
-        };
-        self.preview = preview;
-        self.valid = match core {
-            Some(core) => self
-                .preview
-                .iter()
-                .all(|item| rect_fits_inside(item.rect, core)),
-            None => false,
-        };
-        if !self.valid {
-            self.error = Some("group move must finish inside the core".to_string());
-        }
+        self.update_with_snap(dx, dy, core, None);
     }
 
     pub(crate) fn preview(&self) -> &[PlannedMacroMove] {
@@ -213,11 +214,6 @@ impl MacroGroupDrag {
     pub(crate) fn planned_moves(&self) -> Vec<PlannedMacroMove> {
         self.preview.clone()
     }
-
-    fn invalidate(&mut self, message: &str) {
-        self.valid = false;
-        self.error = Some(message.to_string());
-    }
 }
 
 pub(crate) enum MacroCanvasInteraction {
@@ -233,16 +229,6 @@ fn placement_bounds(views: &[MacroPlacementView]) -> Option<Rect32> {
             bounds.include(rect);
             bounds
         })
-}
-
-fn translate_rect(rect: Rect32, dx: i64, dy: i64) -> Option<Rect32> {
-    let coordinate = |value: i32, delta: i64| i32::try_from(i64::from(value) + delta).ok();
-    Some(Rect32 {
-        lx: coordinate(rect.lx, dx)?,
-        ly: coordinate(rect.ly, dy)?,
-        hx: coordinate(rect.hx, dx)?,
-        hy: coordinate(rect.hy, dy)?,
-    })
 }
 
 #[cfg(test)]
@@ -335,15 +321,25 @@ mod tests {
     }
 
     #[test]
-    fn bypass_clears_guides_and_freehand_delta_replaces_snap() {
-        let mut drag = MacroGroupDrag::new(vec![view("a", rect(0, 0, 10, 10), false)]);
-        let target = rect(13, 80, 24, 93);
-        let core = Some(rect(0, 0, 100, 100));
-        drag.update_guided((11, 17), core, None, std::iter::once(target), Some(8.));
-        assert_eq!(drag.preview()[0].rect, rect(13, 17, 23, 27));
-        drag.update_guided((11, 17), core, None, std::iter::once(target), None);
-        assert_eq!(drag.guides, [None, None]);
-        assert_eq!(drag.preview()[0].rect, rect(11, 17, 21, 27));
+    fn group_drag_overflow_keeps_previous_preview_and_prevents_commit() {
+        let core = rect(0, 0, i32::MAX, 100);
+        let mut drag = MacroGroupDrag::new(vec![view(
+            "a",
+            rect(i32::MAX - 20, 10, i32::MAX - 10, 20),
+            false,
+        )]);
+        drag.update(5, 0, Some(core));
+        let previous = drag.preview()[0].rect;
+        assert!(drag.valid());
+
+        drag.update(20, 0, Some(core));
+
+        assert!(!drag.valid());
+        assert_eq!(drag.preview()[0].rect, previous);
+        assert_eq!(
+            drag.error(),
+            Some("group move exceeds the supported coordinate range")
+        );
     }
 
     #[test]

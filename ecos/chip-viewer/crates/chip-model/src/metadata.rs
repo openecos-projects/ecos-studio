@@ -151,7 +151,7 @@ pub struct LayerSummary {
     pub pitch_x: i32,
     pub pitch_y: i32,
     pub min_spacing: i32,
-    pub min_area: i32,
+    pub min_area: i64,
     pub min_step: i32,
     pub cut_spacing: i32,
     pub enclosure_below: String,

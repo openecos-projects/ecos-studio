@@ -1,5 +1,6 @@
 //! Opt-in actual-window checks against a completed EMIR recording.
 use super::*;
+use crate::replay::data::read;
 use eframe::App;
 use std::{path::PathBuf, time::Duration};
 
@@ -17,7 +18,7 @@ fn real_ir_values_and_seek_match_structured_solver_nodes() {
         .unwrap();
     let record = Recording::open(&catalog.workspace, step.manifest.as_ref().unwrap()).unwrap();
     let data = crate::replay::analysis_data::load(&record).unwrap();
-    let overlays = ir::IrOverlays::load(&data, &record).unwrap();
+    let overlays = ir::IrOverlays::load(&data, &record);
     let mut networks = 0;
     for (index, view) in data
         .views

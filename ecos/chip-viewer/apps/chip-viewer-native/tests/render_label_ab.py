@@ -2,7 +2,6 @@
 """Interleave cold dense-label startup checks for two renderer executables."""
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -13,12 +12,9 @@ import sys
 from interaction_render_e2e import IsolatedDisplay
 
 
-def digest(path):
-    result = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            result.update(chunk)
-    return result.hexdigest()
+def input_metadata(path):
+    info = path.stat()
+    return {"path": str(path.resolve()), "bytes": info.st_size, "mtime_ns": info.st_mtime_ns}
 
 
 def measure(args, pair, label):
@@ -77,21 +73,21 @@ def main():
     if args.output.exists() and any(args.output.iterdir()):
         parser.error("--output must be new or empty")
     args.output.mkdir(parents=True, exist_ok=True)
-    hashes = {name: digest(getattr(args, name)) for name in ("before", "after", "manifest", "reference")}
+    inputs = {name: input_metadata(getattr(args, name)) for name in ("before", "after", "manifest", "reference")}
     runs = []
     for pair in range(1, args.pairs + 1):
         for label in (("before", "after") if pair % 2 else ("after", "before")):
             record = measure(args, pair, label)
             runs.append(record)
             print(json.dumps(record), flush=True)
-    report = {"inputs": hashes, "runs": runs, "failures": []}
+    report = {"inputs": inputs, "runs": runs, "failures": []}
     for record in runs:
         report["failures"].extend(
             f"{record['pair']}-{record['executable']}: {failure}"
             for failure in record["failures"]
         )
-    for name in hashes:
-        if digest(getattr(args, name)) != hashes[name]:
+    for name, metadata in inputs.items():
+        if input_metadata(getattr(args, name)) != metadata:
             report["failures"].append(f"{name} input changed during measurement")
     for label in ("before", "after"):
         selected = [item for item in runs if item["executable"] == label and "label_ms" in item]

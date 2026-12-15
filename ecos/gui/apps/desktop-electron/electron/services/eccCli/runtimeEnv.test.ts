@@ -254,6 +254,34 @@ describe('createEccRuntimeEnv', () => {
     expect(env.PATH).toBe(`${join(resourcesPath, 'binaries')}:/usr/bin`)
   })
 
+  it('exposes the built development viewer without overriding an explicit viewer', () => {
+    const fixture = createRepoFixture()
+    writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
+    const scripts = join(fixture.repoRoot, 'ecos', 'scripts')
+    mkdirSync(scripts, { recursive: true })
+    const wrapper = join(scripts, 'chip-viewer-native-wrapper.sh')
+    writeFileSync(wrapper, '')
+    writeFileSync(join(scripts, 'ecc-wrapper.sh'), '')
+    const target = join(fixture.repoRoot, 'custom target')
+    const options = {
+      ...fixture,
+      cwd: fixture.appPath,
+      isPackaged: false,
+      platform: 'linux' as const,
+      env: { CARGO_TARGET_DIR: target },
+    }
+    expect(createEccRuntimeEnv(options).ECOS_CHIP_VIEWER_BIN).toBeUndefined()
+    mkdirSync(join(target, 'release'), { recursive: true })
+    writeFileSync(join(target, 'release', 'chip-viewer-native'), '')
+    expect(createEccRuntimeEnv(options).ECOS_CHIP_VIEWER_BIN).toBe(wrapper)
+    expect(
+      createEccRuntimeEnv({
+        ...options,
+        env: { ...options.env, ECOS_CHIP_VIEWER_BIN: '/external/viewer' },
+      }).ECOS_CHIP_VIEWER_BIN,
+    ).toBe('/external/viewer')
+  })
+
   it('exposes the packaged chip viewer to the built-in terminal', () => {
     const fixture = createRepoFixture()
     const resourcesPath = join(fixture.repoRoot, 'packaged-resources')

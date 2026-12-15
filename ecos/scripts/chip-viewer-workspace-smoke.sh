@@ -11,8 +11,8 @@ BENCH_VIEWPORT=false
 ITERATIONS="${CHIP_VIEWER_WORKSPACE_SMOKE_ITERATIONS:-25}"
 LAYER_ID="${CHIP_VIEWER_WORKSPACE_SMOKE_LAYER:-auto}"
 MAX_VIEWPORT_P95_NS="${CHIP_VIEWER_WORKSPACE_SMOKE_MAX_VIEWPORT_P95_NS:-0}"
-MAX_MAPPED_PLUS_INDEX_BYTES="${CHIP_VIEWER_WORKSPACE_SMOKE_MAX_MAPPED_PLUS_INDEX_BYTES:-0}"
 MAX_VIEW_TILES="${CHIP_VIEWER_WORKSPACE_SMOKE_MAX_VIEW_TILES:-0}"
+MAX_PEAK_RSS_BYTES="${CHIP_VIEWER_WORKSPACE_SMOKE_MAX_PEAK_RSS_BYTES:-0}"
 STEPS=()
 BBOX=()
 
@@ -34,8 +34,7 @@ Options:
                           Benchmark viewport. Default: center quarter of design bbox.
   --max-viewport-p95-ns <ns>
                           Fail when benchmark viewport p95 exceeds this value. 0 disables.
-  --max-mapped-plus-index-bytes <n>
-                          Fail when mapped plus index memory exceeds this value. 0 disables.
+  --max-peak-rss-bytes <n> Fail when native probe peak RSS exceeds this value.
   --max-view-tiles <n>    Fail when view tile count exceeds this value. 0 disables.
   --dry-run               Print probe commands without executing.
   -h, --help              Show this help.
@@ -93,8 +92,8 @@ while [ "$#" -gt 0 ]; do
       MAX_VIEWPORT_P95_NS="$(require_value "$1" "${2:-}")"
       shift 2
       ;;
-    --max-mapped-plus-index-bytes)
-      MAX_MAPPED_PLUS_INDEX_BYTES="$(require_value "$1" "${2:-}")"
+    --max-peak-rss-bytes)
+      MAX_PEAK_RSS_BYTES="$(require_value "$1" "${2:-}")"
       shift 2
       ;;
     --max-view-tiles)
@@ -190,7 +189,7 @@ for step_dir in "${step_dirs[@]}"; do
   step_name="$(basename "$step_dir")"
   snapshot="$step_dir/output/design.edb"
   snapshot_flag=--eccdb
-  if [ ! -f "$snapshot" ]; then
+  if [ -f "$step_dir/output/geometry/geometry.manifest" ]; then
     snapshot="$step_dir/output/geometry/geometry.manifest"
     snapshot_flag=--manifest
   fi
@@ -198,12 +197,12 @@ for step_dir in "${step_dirs[@]}"; do
   bench_report="$OUT_DIR/${step_name}.chipgeom-probe.bench.json"
 
   if [ "$DRY_RUN" = true ]; then
-    echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- $snapshot_flag $snapshot --json > $report"
+    echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- --native $snapshot_flag $snapshot --json > $report"
     if [ "$BENCH_VIEWPORT" = true ]; then
       if [ "$LAYER_ID" != "auto" ] && [ "${#BBOX[@]}" -eq 4 ]; then
-        echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- $snapshot_flag $snapshot --json --bench-viewport --layer $LAYER_ID --bbox ${BBOX[*]} --iterations $ITERATIONS > $bench_report"
+        echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- --native $snapshot_flag $snapshot --json --bench-viewport --layer $LAYER_ID --bbox ${BBOX[*]} --iterations $ITERATIONS > $bench_report"
       else
-        echo "derive benchmark viewport from $report, then run chipgeom-probe --bench-viewport --layer $LAYER_ID --iterations $ITERATIONS > $bench_report"
+        echo "derive benchmark viewport from $report, then run chipgeom-probe --native --bench-viewport --layer $LAYER_ID --iterations $ITERATIONS > $bench_report"
       fi
       echo "append benchmark summary to $OUT_DIR/summary.jsonl"
     else
@@ -214,7 +213,7 @@ for step_dir in "${step_dirs[@]}"; do
 
   (
     cd "$CHIP_VIEWER_DIR"
-    cargo run -p chipgeom-probe -- "$snapshot_flag" "$snapshot" --json
+    cargo run -p chipgeom-probe -- --native "$snapshot_flag" "$snapshot" --json
   ) > "$report"
 
   if [ "$BENCH_VIEWPORT" = true ]; then
@@ -283,7 +282,7 @@ PY
 
     (
       cd "$CHIP_VIEWER_DIR"
-      cargo run -p chipgeom-probe -- \
+      cargo run -p chipgeom-probe -- --native \
         "$snapshot_flag" "$snapshot" \
         --json \
         --bench-viewport \
@@ -302,8 +301,8 @@ PY
     "$snapshot" \
     "$OUT_DIR/summary.jsonl" \
     "$MAX_VIEWPORT_P95_NS" \
-    "$MAX_MAPPED_PLUS_INDEX_BYTES" \
-    "$MAX_VIEW_TILES" <<'PY'
+    "$MAX_VIEW_TILES" \
+    "$MAX_PEAK_RSS_BYTES" <<'PY'
 import json
 import sys
 
@@ -313,8 +312,8 @@ step_name = sys.argv[3]
 snapshot_path = sys.argv[4]
 summary_path = sys.argv[5]
 max_viewport_p95_ns = int(sys.argv[6])
-max_mapped_plus_index_bytes = int(sys.argv[7])
-max_view_tiles = int(sys.argv[8])
+max_view_tiles = int(sys.argv[7])
+max_peak_rss_bytes = int(sys.argv[8])
 
 with open(report_path, "r", encoding="utf-8") as handle:
     report = json.load(handle)
@@ -322,6 +321,8 @@ with open(report_path, "r", encoding="utf-8") as handle:
 shape_count = int(report.get("shape_count", 0))
 layer_count = int(report.get("layer_count", 0))
 schema_version = report.get("schema_version")
+if report.get("backend") != "cxx":
+    raise SystemExit(f"{step_name}: expected native CXX probe")
 
 if shape_count <= 0:
     raise SystemExit(f"{step_name}: shape_count must be positive")
@@ -338,17 +339,19 @@ if bench_report_path:
 
 memory = report.get("memory") or {}
 snapshot_write = report.get("snapshot_write") or {}
-mapped_plus_index = int(memory.get("mapped_plus_index_bytes", -1))
+peak_rss_bytes = memory.get("peak_rss_bytes")
+if bench is not None:
+    bench_peak_rss = (bench_report.get("memory") or {}).get("peak_rss_bytes")
+    if bench_peak_rss is not None:
+        peak_rss_bytes = max(peak_rss_bytes or 0, bench_peak_rss)
 view_tiles = int(report.get("view_tile_count", -1))
 
 failures = []
-if max_mapped_plus_index_bytes > 0:
-    if mapped_plus_index < 0:
-        failures.append("missing memory.mapped_plus_index_bytes")
-    elif mapped_plus_index > max_mapped_plus_index_bytes:
-        failures.append(
-            f"memory.mapped_plus_index_bytes={mapped_plus_index} exceeds {max_mapped_plus_index_bytes}"
-        )
+if max_peak_rss_bytes > 0:
+    if peak_rss_bytes is None:
+        failures.append("missing memory.peak_rss_bytes")
+    elif peak_rss_bytes > max_peak_rss_bytes:
+        failures.append(f"memory.peak_rss_bytes={peak_rss_bytes} exceeds {max_peak_rss_bytes}")
 
 if max_view_tiles > 0:
     if view_tiles < 0:
@@ -369,11 +372,13 @@ summary = {
     "report": report_path,
     "schema_version": schema_version,
     "shape_count": shape_count,
-    "owner_count": int(report.get("owner_count", 0)),
+    "owner_count": report.get("owner_count"),
+    "backend": report.get("backend"),
+    "authority": report.get("authority"),
+    "memory_peak_rss_bytes": peak_rss_bytes,
     "layer_count": layer_count,
     "view_tile_count": view_tiles,
-    "memory_mapped_plus_index_bytes": mapped_plus_index,
-    "snapshot_write": {
+        "snapshot_write": {
         "dirty_lod_tile_count": snapshot_write.get("dirty_lod_tile_count"),
         "dirty_lod_rebuild_candidate_count": snapshot_write.get("dirty_lod_rebuild_candidate_count"),
         "written_side_file_count": snapshot_write.get("written_side_file_count"),
@@ -403,7 +408,7 @@ bench_text = ""
 if bench is not None:
     bench_text = (
         f" viewport_p95_ns={bench.get('p95_ns')} "
-        f"viewport_hits={bench.get('hits')} viewport_candidates={bench.get('candidates')}"
+        f"viewport_hits={bench.get('hits')}"
     )
 dirty_text = ""
 if snapshot_write.get("dirty_lod_tile_count") is not None:
@@ -418,7 +423,7 @@ if snapshot_write.get("reused_side_file_count") is not None:
 print(
     f"{step_name}: schema={schema_version} shapes={shape_count} "
     f"layers={layer_count} view_tiles={view_tiles} "
-    f"mapped_plus_index_bytes={mapped_plus_index}{dirty_text}{bench_text} report={report_path}"
+    f"peak_rss_bytes={peak_rss_bytes}{dirty_text}{bench_text} report={report_path}"
 )
 
 if failures:

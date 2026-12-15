@@ -1,11 +1,11 @@
 //! A second projection of the Replay sample, sharing its clock and loader.
 use crate::{
-    camera3d::Vec3,
     canvas_gpu3d::{CanvasGpu3dCallback, CanvasUniform3d, ShadingStyle},
     nav3d::CameraController3d,
     replay::camera_plan::{blend, Preset},
     replay::scene3d::Scene3d,
 };
+use chip_view_backend::replay_lod::{ReplayPickStyle, ReplayPickView};
 use egui::{Color32, Pos2, Sense, Stroke};
 
 const AUTO_SPIN_DEGREES_PER_SECOND: f32 = 2.5;
@@ -522,7 +522,46 @@ impl crate::replay::ReplayApp {
         let hud = (self.effective_view_mode() == super::layout::ViewMode::ThreeD
             && !self.show_harden_signoff())
         .then(|| self.paint_caption(ui, rect));
-        self.overlays3d(&painter, rect, camera, hud, &project);
+        let corner_rays = |margin: f32| {
+            let expanded = rect.expand(margin);
+            [
+                expanded.left_top(),
+                expanded.right_top(),
+                expanded.right_bottom(),
+                expanded.left_bottom(),
+            ]
+            .map(|point| {
+                camera.ray_from_screen(
+                    [point.x, point.y],
+                    [rect.min.x, rect.min.y],
+                    [rect.width(), rect.height()],
+                )
+            })
+        };
+        let plane_bounds = |rays: &[Option<crate::camera3d::Ray3>; 4], z| {
+            bounds_on_plane(
+                rays,
+                camera.eye().z,
+                z * camera.z_scale,
+                &scene.metadata.projection,
+            )
+        };
+        let mut normal_rays = None;
+        let mut hotspot_rays = None;
+        self.overlays3d(
+            &painter,
+            rect,
+            hud,
+            &project,
+            &mut |z| plane_bounds(normal_rays.get_or_insert_with(|| corner_rays(2.0)), z),
+            &mut |z| {
+                plane_bounds(
+                    hotspot_rays
+                        .get_or_insert_with(|| corner_rays(super::route::HOTSPOT_PAINT_MARGIN)),
+                    z,
+                )
+            },
+        );
         if response.clicked() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
@@ -534,60 +573,30 @@ impl crate::replay::ReplayApp {
                     [rect.left(), rect.top()],
                     [rect.width(), rect.height()],
                 ) {
-                    let bounds = scene.pick_index.root().envelope();
-                    let footprint = ray.footprint(
-                        [
-                            bounds.lower()[0].into(),
-                            bounds.lower()[1].into(),
-                            (scene.pick_z[0] * camera.z_scale).into(),
-                        ],
-                        [
-                            bounds.upper()[0].into(),
-                            bounds.upper()[1].into(),
-                            (scene.pick_z[1] * camera.z_scale).into(),
-                        ],
+                    let hidden_layers = if self.view3d.auto_layers {
+                        Vec::new()
+                    } else {
+                        self.view3d.hidden_layers.iter().copied().collect()
+                    };
+                    let style = |style: super::layer_focus::Style| ReplayPickStyle {
+                        classes: style.classes,
+                        band: style.band,
+                    };
+                    let slot = scene.picker.pick(
+                        &[ray.origin.x, ray.origin.y, ray.origin.z],
+                        &[ray.direction.x, ray.direction.y, ray.direction.z],
+                        &hidden_layers,
+                        &ReplayPickView {
+                            from: style(layer_transition.from),
+                            to: style(layer_transition.to),
+                            blend: layer_transition.fraction,
+                            progress,
+                            z_cut: uniform.z_cut,
+                            z_scale: camera.z_scale,
+                        },
                     );
-                    let picked = footprint
-                        .into_iter()
-                        .flat_map(|b| {
-                            scene.pick_index.locate_in_envelope_intersecting(
-                                rstar::AABB::from_corners(
-                                    [b[0] as f32, b[1] as f32],
-                                    [b[2] as f32, b[3] as f32],
-                                ),
-                            )
-                        })
-                        .filter_map(|entry| {
-                            let inst = &scene.instances[entry.data];
-                            let id = &scene.ids[entry.data];
-                            let id = id.as_ref()?;
-                            let exempt = self.view3d.exempt(inst.flags);
-                            if (!exempt
-                                && !self.view3d.auto_layers
-                                && self.view3d.hidden_layers.contains(&(inst._pad[0] as u16)))
-                                || layer_transition.coverage_with_policy(
-                                    inst,
-                                    self.view3d.io_macro_always_all_layers,
-                                ) <= 0.01
-                                || (inst.animation[2] == 1.0 && progress <= inst.animation[0])
-                            {
-                                return None;
-                            }
-                            let b = crate::replay::scene3d::bounds_at(inst, progress);
-                            let (min, max) = (
-                                Vec3::new(b[0], b[1], inst.z0 * camera.z_scale),
-                                Vec3::new(b[2], b[3], inst.z1 * camera.z_scale),
-                            );
-                            let (min, max) = if exempt {
-                                (min, max)
-                            } else {
-                                slice.clip_box(min, max)?
-                            };
-                            ray.intersect_aabb(min, max).map(|d| (d, entry.data, id))
-                        })
-                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                     self.selected_objects.clear();
-                    if let Some((_, _, id)) = picked {
+                    if let Some(Some(id)) = scene.ids.get(slot) {
                         self.selected_objects.insert(id.clone());
                     }
                 }
@@ -606,8 +615,76 @@ impl crate::replay::ReplayApp {
         }
     }
 }
+
+fn bounds_on_plane(
+    rays: &[Option<crate::camera3d::Ray3>; 4],
+    eye_height: f32,
+    height: f32,
+    projection: &chip_view_backend::replay_lod::ReplayWorldProjection,
+) -> Option<[i64; 4]> {
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for ray in rays {
+        let ray = (*ray)?;
+        // A near-plane ray origin alone cannot tell whether the plane is
+        // behind the camera when the viewport crosses the horizon.
+        if (height - eye_height) * ray.direction.z <= 0.0 {
+            return None;
+        }
+        let point = ray.intersect_z_plane(height)?;
+        for (axis, value) in [point.x, point.y].into_iter().enumerate() {
+            if !value.is_finite() {
+                return None;
+            }
+            min[axis] = min[axis].min(value);
+            max[axis] = max[axis].max(value);
+        }
+    }
+    // The renderer rounds world coordinates to local integer DBU and then to
+    // f32. Round outwards and include several f32 ULPs at either boundary.
+    let pad = |value: f32| 2.0 + f64::from(value.abs()) * f64::from(f32::EPSILON) * 8.0;
+    let convert = |axis: usize, value: f64, round: fn(f64) -> f64| {
+        let offset = round(value * projection.divisor) as i128;
+        offset
+            .saturating_add(i128::from(projection.origin[axis]))
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+    };
+    Some([
+        convert(0, f64::from(min[0]) - pad(min[0]), f64::floor),
+        convert(1, f64::from(min[1]) - pad(min[1]), f64::floor),
+        convert(0, f64::from(max[0]) + pad(max[0]), f64::ceil),
+        convert(1, f64::from(max[1]) + pad(max[1]), f64::ceil),
+    ])
+}
+
 fn panned_bounds(bounds: [i64; 4], pan: [f64; 2]) -> [i64; 4] {
     std::array::from_fn(|i| bounds[i].saturating_add(pan[i % 2].round() as i64))
+}
+
+#[cfg(test)]
+#[test]
+fn route_viewport_bounds_include_plane_corners_and_fall_back_at_horizon() {
+    use crate::camera3d::{Ray3, Vec3};
+    use chip_view_backend::replay_lod::ReplayWorldProjection;
+
+    let projection = ReplayWorldProjection {
+        origin: [i64::MIN, 100],
+        divisor: 2.0,
+    };
+    let mut rays = [[0.0, 0.0], [10.0, 0.0], [10.0, 20.0], [0.0, 20.0]].map(|[x, y]| {
+        Some(Ray3 {
+            origin: Vec3::new(0.0, 0.0, 10.0),
+            direction: Vec3::new(x, y, -10.0),
+        })
+    });
+    let bounds = bounds_on_plane(&rays, 10.0, 0.0, &projection).unwrap();
+    assert_eq!(bounds[0], i64::MIN);
+    assert!(bounds[1] < 100);
+    assert!(bounds[2] > i64::MIN + 20);
+    assert!(bounds[3] > 140);
+
+    rays[3].as_mut().unwrap().direction.z = 1.0;
+    assert!(bounds_on_plane(&rays, 10.0, 0.0, &projection).is_none());
 }
 
 #[cfg(test)]

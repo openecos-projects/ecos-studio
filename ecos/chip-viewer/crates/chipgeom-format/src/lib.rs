@@ -15,11 +15,10 @@ mod replay_object;
 pub use chip_model::{
     ClockEdgeKind, ClockEdgeRecord, ClockEdgeTransition, ClockNodeKind, ClockNodeRecord,
     ClockRecord, ClockTimingRecord, ClockTreeAnalysisSource, ClockTreeMetaRecord, ClockTreeStage,
-    ClockTreeStatus, GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus,
-    GeometryNameRecord, GeometryViewTileRecord, LayerId, LinePayload, NameId, OwnerId, OwnerRef,
-    OwnerType, Point32, PointPayload, Rect32, RectPayload, ShapeId, ShapeKind, ShapeRecord,
-    ShapeState, ShapeVersion, CLOCK_NODE_OWNER_VALID, CLOCK_NODE_POSITION_VALID, CLOCK_NODE_ROOT,
-    CLOCK_NODE_SINK, CLOCK_NODE_TIMING_VALID, CLOCK_TIMING_ARRIVAL_VALID,
+    ClockTreeStatus, GeometryNameRecord, GeometryViewTileRecord, LayerId, LinePayload, NameId,
+    OwnerId, OwnerRef, OwnerType, Point32, PointPayload, Rect32, RectPayload, ShapeId, ShapeKind,
+    ShapeRecord, ShapeState, ShapeVersion, CLOCK_NODE_OWNER_VALID, CLOCK_NODE_POSITION_VALID,
+    CLOCK_NODE_ROOT, CLOCK_NODE_SINK, CLOCK_NODE_TIMING_VALID, CLOCK_TIMING_ARRIVAL_VALID,
     CLOCK_TIMING_PREDECESSOR_VALID, CLOCK_TIMING_SLEW_VALID,
 };
 pub const CLOCK_TREE_SCHEMA_VERSION: u32 = 1;
@@ -117,30 +116,5 @@ mod tests {
         assert_eq!(GeometryFileKind::ClockTreeMeta as u16, 12);
         assert_eq!(GeometryFileKind::ClockTreeStrings as u16, 16);
         assert_eq!(core::mem::size_of::<GeometryViewTileRecord>(), 36);
-    }
-
-    #[test]
-    fn edit_op_deserializes_resize_rect() {
-        assert_eq!(
-            serde_json::from_str::<GeometryEditOp>("\"resize_rect\"").unwrap(),
-            GeometryEditOp::ResizeRect
-        );
-    }
-
-    #[test]
-    fn edit_result_deserializes_optional_message() {
-        let result = serde_json::from_str::<GeometryEditResult>(
-            r#"{
-              "command_id": 42,
-              "shape_id": 99,
-              "new_version": 0,
-              "status": "rejected",
-              "committed_bbox": { "lx": 0, "ly": 0, "hx": 0, "hy": 0 },
-              "message": "apply-edit failed"
-            }"#,
-        )
-        .unwrap();
-
-        assert_eq!(result.message.as_deref(), Some("apply-edit failed"));
     }
 }

@@ -25,6 +25,7 @@ import {
   relative,
   resolve,
 } from 'node:path'
+import { findEccdbSnapshot } from '../eccdbSnapshotReader'
 import type {
   EccLayoutEditApplyRequest,
   EccLayoutEditApplyResult,
@@ -1274,34 +1275,33 @@ export class EccCliRuntimeService {
 
   async importMacroPlacements(request: {
     commandId: string
+    commitStepOutput: boolean
     expectedWorkspaceRevision: number
     tcl: string
     workspaceHandle: string
   }): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
-    return await this.parameterAccess.run(session.directory, 'write', async () => {
-      await this.cli.run(
-        [
-          'macro',
-          'import',
-          '-',
-          '--project',
-          session.projectRoot,
-          '--workspace',
-          session.workspaceId,
-          '--expected-revision',
-          String(request.expectedWorkspaceRevision),
-          '--command-id',
-          request.commandId,
-          '--no-wait',
-          '--plain',
-        ],
-        { cwd: session.projectRoot, stdin: request.tcl },
-      )
-      await this.refreshSessionRevision(session)
-      return updateResult(session)
-    })
+    await this.cli.run(
+      [
+        'macro',
+        'import',
+        '-',
+        '--project',
+        session.projectRoot,
+        '--workspace',
+        session.workspaceId,
+        '--expected-revision',
+        String(request.expectedWorkspaceRevision),
+        '--command-id',
+        request.commandId,
+        '--no-wait',
+        ...(request.commitStepOutput ? ['--commit-step-output'] : []),
+      ],
+      { cwd: session.projectRoot, stdin: request.tcl },
+    )
+    await this.refreshSessionRevision(session)
+    return updateResult(session)
   }
 
   async readWorkspaceStepConfiguration(
@@ -1557,17 +1557,14 @@ export class EccCliRuntimeService {
         { cwd: session.projectRoot },
       )
       const directory = join(session.directory, 'defview')
-      const bundlePath = join(directory, 'output', 'design.edb')
-      const bundle = await stat(bundlePath).catch(() => null)
-      const geometryManifestPath = bundle?.isFile()
-        ? bundlePath
-        : join(directory, 'output', 'geometry', 'geometry.manifest')
-      const manifest = bundle?.isFile()
-        ? bundle
-        : await stat(geometryManifestPath).catch(() => null)
-      if (!manifest?.isFile()) {
+      const outputDirectory = join(directory, 'output')
+      const geometryManifestPath = await findEccdbSnapshot(
+        outputDirectory,
+        session.directory,
+      )
+      if (!geometryManifestPath) {
         throw new Error(
-          `DEF View did not generate layout geometry: ${bundlePath} or ${geometryManifestPath}`,
+          `DEF View did not generate an authoritative ECCDB design in ${outputDirectory}.`,
         )
       }
       return {

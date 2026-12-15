@@ -147,7 +147,7 @@ impl CanvasUniform3d {
 fn build_gpu_instances_3d(
     shapes: impl Iterator<
         Item = (
-            chip_view_db::ShapeGeometry,
+            chip_model::ShapeGeometry,
             chip_display::LayerStyle,
             f32,
             f32,
@@ -169,28 +169,16 @@ fn build_gpu_instances_3d(
         .collect()
 }
 
-pub(crate) fn pack_gpu_instance_3d(
-    geometry: chip_view_db::ShapeGeometry,
-    style: chip_display::LayerStyle,
-    role: chip_display::LayerRole,
-    z0: f32,
-    z1: f32,
-    extra_flags: u32,
-) -> Option<GpuShapeInstance3d> {
-    let (rect_dbu, flags) = geometry_to_instance(geometry)?;
-    let material = chip_display::MaterialKind::from_role(role);
-    let params = material.default_params();
-    Some(GpuShapeInstance3d {
-        rect_dbu,
-        z0,
-        z1: z1.max(z0 + 1.0),
-        fill_rgba: pack_rgba_u32(layer_style_rgba_3d(&style, params.alpha)),
-        material_params: chip_display::MaterialKind::pack_params(params),
-        semantic_info: chip_display::MaterialKind::pack_semantic_info(
-            role,
-            material,
-            0,
-            style.layer_id,
+pub fn build_gpu_instances_3d_with_flags(
+    shapes: impl Iterator<
+        Item = (
+            chip_model::ShapeGeometry,
+            chip_display::LayerStyle,
+            chip_display::LayerRole,
+            chip_display::MaterialKind,
+            f32,
+            f32,
+            u32,
         ),
         flags: flags | extra_flags,
         _pad: [0, 0],
@@ -235,19 +223,17 @@ pub fn layer_style_rgba_3d(style: &chip_display::LayerStyle, _alpha: f32) -> [u8
     [rgb[0], rgb[1], rgb[2], 255]
 }
 
-pub(crate) fn geometry_to_instance(
-    geometry: chip_view_db::ShapeGeometry,
-) -> Option<([i32; 4], u32)> {
+fn geometry_to_instance(geometry: chip_model::ShapeGeometry) -> Option<([i32; 4], u32)> {
     match geometry {
-        chip_view_db::ShapeGeometry::Rect(rect)
-        | chip_view_db::ShapeGeometry::Polygon { bbox: rect, .. } => {
+        chip_model::ShapeGeometry::Rect(rect)
+        | chip_model::ShapeGeometry::Polygon { bbox: rect, .. } => {
             if rect.hx <= rect.lx || rect.hy <= rect.ly {
                 return None;
             }
             Some(([rect.lx, rect.ly, rect.hx, rect.hy], 0))
         }
-        chip_view_db::ShapeGeometry::Line(line) => Some((line_to_rect_dbu(line), 1)),
-        chip_view_db::ShapeGeometry::Point(point) => {
+        chip_model::ShapeGeometry::Line(line) => Some((line_to_rect_dbu(line), 1)),
+        chip_model::ShapeGeometry::Point(point) => {
             let half = 80;
             Some((
                 [
@@ -509,6 +495,15 @@ fn vs_main(
     out.instance_idx = instance_index;
 
     let inst = s_instances[instance_index];
+    let is_ground_grid = (inst.flags & 4u) != 0u;
+
+    if !is_ground_grid && inst.z0 > u_scene.z_cut {
+        out.clip_position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
+        out.world_position = vec3<f32>(0.0);
+        return out;
+    }
+
     var face_normals = array<vec3<f32>, 6>(
         vec3<f32>(0.0, 0.0, -1.0),
         vec3<f32>(0.0, 0.0, 1.0),
@@ -535,28 +530,10 @@ fn vs_main(
         min_xy = mix(inst.from_rect.xy, min_xy, f);
         max_xy = mix(inst.from_rect.zw, max_xy, f);
     }
-    // Intersect the box before building its faces so cross-sections have caps.
-    var lower = vec3<f32>(min_xy, inst.z0 * u_scene.z_scale);
-    var upper = vec3<f32>(max_xy, inst.z1 * u_scene.z_scale);
-    if !full_layers_enabled(inst) {
-        lower=max(lower,u_scene.slice_min.xyz);
-        upper=min(upper,u_scene.slice_max.xyz);
-    }
-    let slot = select(inst._pad0, inst._pad0 >> 16u,(u_scene.render_flags & 16u)!=0u);
-    let hidden_layer = slot < 128u && (u_scene.layer_visibility_mask[(slot / 32u) % 4u] & (1u << (slot % 32u))) == 0u;
-    let hidden_object = u_scene.object_visibility_mask != 0xffffffffu && inst._pad1 < 32u && (u_scene.object_visibility_mask & (1u << inst._pad1)) == 0u;
-    let show_tiles=(u_scene.render_flags & 8u)!=0u;
-    let hide_lod = (show_tiles && (inst.flags & 2048u)!=0u) || (!show_tiles && (inst.flags & 64u)!=0u);
-    if hide_lod || hidden_object || (hidden_layer && !full_layers_enabled(inst)) || any(lower > upper) || (inst.flags & 4u) != 0u {
-        out.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
-        out.world_position = vec3<f32>(0.0);
-        return out;
-    }
-    min_xy = lower.xy;
-    max_xy = upper.xy;
-    let z0 = lower.z;
-    let z1 = upper.z;
+    let z0 = inst.z0 * u_scene.z_scale;
+    // Match the ray picker: a box crossing the cut plane still has a
+    // visible top face there, including when viewed directly from above.
+    let z1 = min(inst.z1, u_scene.z_cut) * u_scene.z_scale;
 
     var position = vec3<f32>(0.0);
     if face == 0u {
@@ -627,13 +604,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if coverage <= bayer[pixel.y * 4u + pixel.x] / 16.0 { discard; }
 
     if ((inst.flags & 4u) != 0u) {
-        discard;
-    }
-
-    // Allow rounding in perspective interpolation along the generated caps.
-    let epsilon = max(abs(in.world_position) * 0.00000025, vec3<f32>(0.0001));
-    if !is_full_layers && (any(in.world_position < u_scene.slice_min.xyz - epsilon)
-        || any(in.world_position > u_scene.slice_max.xyz + epsilon)) {
         discard;
     }
 
@@ -1562,67 +1532,6 @@ impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY
     }
 }
 
-pub fn query_rect_for_camera(
-    camera: OrbitCamera,
-    world: chip_model::Rect32,
-    aspect: f32,
-) -> chip_model::Rect32 {
-    let eye = camera.eye();
-    let target = camera.target;
-    let mut lx = eye.x.min(target.x);
-    let mut hx = eye.x.max(target.x);
-    let mut ly = eye.y.min(target.y);
-    let mut hy = eye.y.max(target.y);
-
-    // Intersect frustum corner rays with ground plane z=0
-    if let Some(inv) = camera.view_proj(aspect).invert() {
-        for &(ndc_x, ndc_y) in &[
-            (-1.0, -1.0),
-            (1.0, -1.0),
-            (-1.0, 1.0),
-            (1.0, 1.0),
-            (0.0, 0.0),
-            (-1.0, 0.0),
-            (1.0, 0.0),
-        ] {
-            if let (Some(near), Some(far)) = (
-                crate::camera3d::unproject(inv, [ndc_x, ndc_y, 0.0]),
-                crate::camera3d::unproject(inv, [ndc_x, ndc_y, 1.0]),
-            ) {
-                let dir = far.sub(near);
-                if dir.z.abs() > 1e-5 {
-                    let t = -near.z / dir.z;
-                    if t > 0.0 && t < camera.distance * 10.0 {
-                        let p = near.add(dir.scale(t));
-                        lx = lx.min(p.x);
-                        hx = hx.max(p.x);
-                        ly = ly.min(p.y);
-                        hy = hy.max(p.y);
-                    }
-                }
-            }
-        }
-    }
-
-    // Expand by camera reach so side pans are smooth
-    let reach =
-        (camera.distance * (camera.fov_y * 0.5).tan() * aspect.max(1.0)).max(camera.distance * 0.5);
-    lx = lx.min(target.x - reach);
-    hx = hx.max(target.x + reach);
-    ly = ly.min(target.y - reach);
-    hy = hy.max(target.y + reach);
-
-    let pad_x = (hx - lx) * 0.20;
-    let pad_y = (hy - ly) * 0.20;
-
-    chip_model::Rect32 {
-        lx: ((lx - pad_x).floor() as i32).max(world.lx),
-        ly: ((ly - pad_y).floor() as i32).max(world.ly),
-        hx: ((hx + pad_x).ceil() as i32).min(world.hx).max(world.lx + 1),
-        hy: ((hy + pad_y).ceil() as i32).min(world.hy).max(world.ly + 1),
-    }
-}
-
 pub fn die_diagonal(world: chip_model::Rect32) -> f32 {
     let width = (world.hx - world.lx).max(1) as f32;
     let height = (world.hy - world.ly).max(1) as f32;
@@ -1643,8 +1552,6 @@ fn overview_blend_factor(camera: OrbitCamera, world: chip_model::Rect32) -> f32 
     t * t * (3.0 - 2.0 * t)
 }
 
-pub const OVERVIEW_INSTANCE_BUDGET: usize = 48_000;
-
 pub fn overview_lod_level(camera: OrbitCamera, world: chip_model::Rect32) -> u8 {
     let ratio = camera.distance / die_diagonal(world).max(1.0);
     if ratio > 6.0 {
@@ -1656,6 +1563,7 @@ pub fn overview_lod_level(camera: OrbitCamera, world: chip_model::Rect32) -> u8 
     }
 }
 
+#[cfg(test)]
 pub fn tile_is_full_die(bbox: chip_model::Rect32, world: chip_model::Rect32) -> bool {
     let tile_w = i64::from((bbox.hx - bbox.lx).max(1));
     let tile_h = i64::from((bbox.hy - bbox.ly).max(1));
@@ -1664,6 +1572,7 @@ pub fn tile_is_full_die(bbox: chip_model::Rect32, world: chip_model::Rect32) -> 
     tile_w.saturating_mul(tile_h) * 10 >= world_w.saturating_mul(world_h) * 7
 }
 
+#[cfg(test)]
 pub fn choose_overview_lod(
     lods: impl IntoIterator<Item = (u8, usize, usize)>,
     budget: usize,
@@ -2031,7 +1940,7 @@ mod tests {
     #[test]
     fn line_instances_use_axis_aligned_thickness() {
         let instances = build_gpu_instances_3d(std::iter::once((
-            chip_view_db::ShapeGeometry::Line(chip_model::LinePayload {
+            chip_model::ShapeGeometry::Line(chip_model::LinePayload {
                 begin: chip_model::Point32 { x: 0, y: 10 },
                 end: chip_model::Point32 { x: 100, y: 10 },
                 width: 8,

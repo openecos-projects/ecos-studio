@@ -8,15 +8,18 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use chip_display::{FillPattern, LayerRole, LayerStack, LayerStyle};
+#[cfg(test)]
 use chip_model::{
-    GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, LayerId, OwnerRef,
-    OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
+    ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, OwnerLocalInfo, OwnerRef, ShapeKind,
+    ShapeRecord, ShapeState,
 };
-use chip_render::{RenderCacheStats, RenderPlanCache, ViewTilePlaneCache};
-use chip_view_db::{
-    ChipViewDb, ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, GridMetadata, LayerSummary,
-    NearestShape, OwnerLocalInfo, ShapeGeometry, SnapshotStats, UnroutedNetGuide,
+use chip_model::{
+    GridMetadata, LayerId, LayerSummary, NearestShape, OwnerType, Point32, Rect32, ShapeGeometry,
+    ShapeId, SnapshotStats, UnroutedNetGuide,
 };
+#[cfg(test)]
+use chip_render::RenderCacheStats;
+
 use eframe::egui;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -25,29 +28,27 @@ use crate::macro_interaction::{
     apply_selection, MacroCanvasInteraction, MacroGroupDrag, MacroMarquee, SelectionMode,
 };
 use crate::macro_ops::{
-    plan_macro_op_with_snap, planned_move_overlap, AlignAxis, AlignEdge, GridSnap, MacroOp,
-    MacroOpBounds, MacroTransform, PlacementStatus, PlannedMacroMove, ShiftDirection,
+    plan_macro_op_with_snap, AlignAxis, AlignEdge, GridSnap, MacroOp, MacroOpBounds,
+    MacroTransform, PlacementStatus, PlannedMacroMove, ShiftDirection,
 };
+#[cfg(test)]
 use crate::macro_orient::MacroOrientation;
-use crate::macro_staging::{
-    clamp_rect_into, instance_names_intersecting_except, rect_fits_inside, MacroStagingState,
-    MacroTarget,
-};
+
+use crate::macro_staging::{rect_fits_inside, MacroStagingState, MacroTarget};
 use crate::map_data::{ColormapMode, HeatmapData, MapCatalog, MapItem};
 
 #[path = "app/analysis/analysis_loader.rs"]
 mod analysis_loader;
 #[path = "app/analysis/analysis_overlays.rs"]
 mod analysis_overlays;
+#[path = "app/native_canvas_polygon.rs"]
+pub(crate) mod canvas_polygon;
 #[path = "app/analysis/clock_tree.rs"]
 mod clock_tree;
 #[cfg(test)]
 #[path = "app/tests/coordinate_rulers.rs"]
 mod coordinate_rulers_tests;
-#[path = "app/cpu/cpu_raster.rs"]
-mod cpu_raster;
-#[path = "app/cpu/cpu_scene.rs"]
-mod cpu_scene;
+
 mod display_data;
 #[path = "app/render/gpu3d_instances.rs"]
 mod gpu3d_instances;
@@ -57,14 +58,15 @@ mod gpu3d_worker;
 mod gpu_layers;
 #[path = "app/render/gpu_overview.rs"]
 mod gpu_overview;
-#[path = "app/render/gpu_tile_worker.rs"]
-mod gpu_tile_worker;
-#[path = "app/render/heatmap_composition.rs"]
-mod heatmap_composition;
+
 #[path = "app/labels/label_layout.rs"]
 mod label_layout;
 #[path = "app/analysis/lvs.rs"]
 mod lvs;
+#[path = "app/manifest_source.rs"]
+mod manifest_source;
+#[path = "app/native_canvas.rs"]
+pub(crate) mod native_canvas;
 #[path = "app/render/render_support.rs"]
 mod render_support;
 #[path = "app/analysis/search_worker.rs"]
@@ -89,12 +91,15 @@ mod wheel_camera;
 mod world_heatmap;
 #[cfg(test)]
 use analysis_overlays::{parse_antenna_json_text, parse_drc_json_text, parse_drc_statis_csv};
-use analysis_overlays::{AntennaOverlay, AntennaViolation, DrcOverlay, DrcTypeState, DrcViolation};
-use gpu_tile_worker::GpuTileWorker;
+use analysis_overlays::{
+    AntennaOverlay, AntennaTypeState, AntennaViolation, DrcOverlay, DrcTypeState, DrcViolation,
+};
+
 use label_layout::{
     ResolvedLabels, ShapeLabelCandidate, ShapeLabelCollector, ShapeLabelKey, ShapeLabelKind,
     ShapeLabelOverlay,
 };
+use native_canvas::{NativeCanvasScene, NativeCanvasSource};
 pub(crate) use render_support::*;
 use snapshot_reload::{PendingReload, ReloadCompletion};
 pub(crate) use viewer::split_panes;
@@ -108,12 +113,6 @@ const LAYOUT_GEOMETRY_LAYER: LayerId = 0;
 const LAYOUT_GEOMETRY_RGB: [u8; 3] = [148, 148, 148];
 const LAYOUT_GEOMETRY_MAX_FILL_ALPHA: u8 = 48;
 const LAYOUT_GEOMETRY_MAX_FRAME_ALPHA: u8 = 128;
-#[cfg(test)]
-const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_PX;
-#[cfg(test)]
-const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
-#[cfg(test)]
-const MAX_PATTERN_OPS_PER_SHAPE: usize = 96;
 const MAX_SELECTION_ENDPOINT_LINES: usize = 6;
 const HOVER_NEAREST_RADIUS_PX: f32 = 8.0;
 /// Screen-space slop allowed when clicking an editable instance bbox. At fit
@@ -153,7 +152,7 @@ include!("app/state.rs");
 impl ChipViewerApp {
     pub fn open(
         manifest: PathBuf,
-        force_eccdb: bool,
+        explicit_eccdb: bool,
         mode: String,
         edit_command_dir: Option<PathBuf>,
         edit_result_dir: Option<PathBuf>,
@@ -168,34 +167,47 @@ impl ChipViewerApp {
         sta_feature_dir: Option<PathBuf>,
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
+        native_canvas_source: Option<NativeCanvasSource>,
+        native_save_snapshot: Option<PathBuf>,
+        manifest_bus_metadata: Option<PathBuf>,
+        geometry_companion: Option<PathBuf>,
     ) -> Self {
-        let edit_enabled = edit_domain == crate::EditDomain::Macro;
+        let geometry_companion_for_loader = geometry_companion.clone();
+        let edit_enabled = mode == "edit";
+        let staging_for_loader = edit_enabled.then(|| macro_staging_path.clone()).flatten();
         let (sender, receiver) = mpsc::channel();
         let load_manifest = manifest.clone();
         thread::spawn(move || {
-            let open = if force_eccdb {
-                |path| ChipViewDb::open_eccdb(path)
-            } else {
-                |path| ChipViewDb::open_auto(path)
-            };
-            let result = open(load_manifest)
-                .map(|db| {
-                    let mut prepared = PreparedViewer::from(db);
-                    if !edit_enabled
-                        && !env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref())
-                    {
-                        prepared.step_view =
-                            std::env::var(CHIP_VIEWER_STEP_ENV).ok().and_then(|step| {
-                                step_view::StepView::prepare(
-                                    &prepared.db,
-                                    &step,
-                                    Arc::clone(&prepared.special_paths),
-                                )
-                            });
-                    }
-                    prepared
-                })
-                .map_err(|err| err.to_string());
+            let step = (!edit_enabled
+                && !env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref()))
+            .then(|| std::env::var(CHIP_VIEWER_STEP_ENV).ok())
+            .flatten();
+            let result = (|| {
+                let source = match native_canvas_source {
+                    Some(source) => Some(source),
+                    None if explicit_eccdb => Some(manifest_source::resolve_saved(
+                        &load_manifest,
+                        manifest_bus_metadata,
+                    )?),
+                    None => manifest_source::resolve(&load_manifest, manifest_bus_metadata)?,
+                };
+                if let Some(source) = source {
+                    let source = if let Some(path) = geometry_companion_for_loader {
+                        let buses = source.bus_metadata().cloned();
+                        manifest_source::attach(path, source, buses, false)?
+                    } else {
+                        source
+                    };
+                    return PreparedViewer::prepare_native(
+                        source,
+                        step.as_deref(),
+                        edit_enabled,
+                        staging_for_loader.as_deref(),
+                    );
+                }
+                Err(manifest_source::missing_design(&load_manifest))
+            })()
+            .map_err(|err: anyhow::Error| format!("{err:#}"));
             let _ = sender.send(result);
         });
         Self {
@@ -209,6 +221,7 @@ impl ChipViewerApp {
                 edit_command_dir,
                 edit_result_dir,
                 macro_staging_path,
+                native_save_snapshot,
                 drc_data_path,
                 drc_statis_path,
                 antenna_data_path,
@@ -216,6 +229,7 @@ impl ChipViewerApp {
                 lvs_data_path,
                 map_root_path,
                 sta_feature_dir,
+                geometry_companion,
                 target_format,
                 render_mode,
             }),
@@ -286,7 +300,7 @@ impl ChipViewerApp {
         }
     }
 
-    fn poll_loading(&mut self, render_state: Option<&egui_wgpu::RenderState>) {
+    fn poll_loading(&mut self) {
         let next_state = match &mut self.state {
             ViewerState::Loading(loading) => match loading.receiver.try_recv() {
                 Ok(Ok(prepared)) => {
@@ -315,13 +329,18 @@ impl ChipViewerApp {
                         loading.target_format,
                         loading.render_mode,
                     );
-                    if let Some((gpu, state)) = loaded.gpu_canvas.as_mut().zip(render_state) {
-                        let limits = state.device.limits();
-                        gpu.instance_buffer_limit =
-                            u64::from(limits.max_storage_buffer_binding_size)
-                                .min(limits.max_buffer_size) as usize;
-                    }
-                    loaded.attach_timing_feature_dir(loading.sta_feature_dir.clone());
+                    loaded.native_save_snapshot = loading.native_save_snapshot.take();
+                    let timing_manifest = loaded.native_canvas.as_ref().and_then(|canvas| {
+                        matches!(
+                            canvas.source(),
+                            native_canvas::NativeCanvasSource::Manifest { .. }
+                        )
+                        .then(|| canvas.source().primary_path().clone())
+                    });
+                    loaded.attach_timing_feature_dir(
+                        loading.sta_feature_dir.clone(),
+                        timing_manifest.or(loading.geometry_companion.take()),
+                    );
                     Some(ViewerState::Loaded(loaded))
                 }
                 Ok(Err(err)) => Some(ViewerState::Error(err)),
@@ -338,12 +357,14 @@ impl ChipViewerApp {
     }
 }
 
+#[cfg(test)]
 fn json_i32(value: Option<&serde_json::Value>) -> Option<i32> {
     value
         .and_then(|value| value.as_i64())
         .and_then(|value| i32::try_from(value).ok())
 }
 
+#[cfg(test)]
 fn json_i64(value: Option<&serde_json::Value>) -> Option<i64> {
     value.and_then(|value| {
         value
@@ -352,12 +373,14 @@ fn json_i64(value: Option<&serde_json::Value>) -> Option<i64> {
     })
 }
 
+#[cfg(test)]
 fn json_usize(value: Option<&serde_json::Value>) -> Option<usize> {
     value
         .and_then(|value| value.as_u64())
         .and_then(|value| usize::try_from(value).ok())
 }
 
+#[cfg(test)]
 fn json_string_vec(value: Option<&serde_json::Value>) -> Vec<String> {
     value
         .and_then(|value| value.as_array())
@@ -370,12 +393,19 @@ fn json_string_vec(value: Option<&serde_json::Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 fn json_string_vec_or_single(value: Option<&serde_json::Value>) -> Vec<String> {
     if let Some(text) = value.and_then(|value| value.as_str()) {
         return vec![text.to_string()];
     }
     json_string_vec(value)
 }
+
+#[cfg(test)]
+#[path = "app/tests/render_reference.rs"]
+mod render_reference;
+#[cfg(test)]
+use render_reference::*;
 
 #[cfg(test)]
 #[path = "app/tests/general.rs"]

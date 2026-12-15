@@ -449,6 +449,37 @@ pub fn read_clock_tree(manifest: &GeometryManifest) -> Result<Option<ClockTreeSn
     }
 }
 
+/// Read the history sidecar without mapping any shape or owner buffers.
+pub fn read_delta_summary(path: &Path) -> Result<(usize, Option<GeometryDeltaRecord>)> {
+    let map = mmap_checked(
+        path,
+        GeometryFileKind::Delta,
+        size_of::<GeometryDeltaRecord>() as u32,
+    )?;
+    let records = cast_records::<GeometryDeltaRecord>(&map);
+    Ok((
+        records.len(),
+        records
+            .iter()
+            .max_by_key(|record| record.sequence_id)
+            .copied(),
+    ))
+}
+
+/// Resolve the optional historical geometry delta alongside an authoritative design.
+pub fn companion_delta_path(path: &Path) -> Result<Option<PathBuf>> {
+    let values = manifest_values(path)?;
+    let Some(value) = values.get("delta").filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(manifest_path_resolver(path)?("delta", value)?))
+}
+
+/// Validate decoded clock records with the same rules used by the legacy reader.
+pub fn validate_clock_tree(snapshot: &ClockTreeSnapshot, owner_count: u64) -> Result<()> {
+    clock_tree::validate(snapshot, owner_count)
+}
+
 /// Read the first live die rectangle using only the memory-mapped shape and owner tables.
 pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_format::Rect32>> {
     use chipgeom_format::{OwnerRef, OwnerType, ShapeRecord, ShapeState};
@@ -583,15 +614,29 @@ pub fn read_display_manifest(snapshot: &Path) -> Result<Option<DisplayManifest>>
     }))
 }
 
+/// Read the optional extensions of a published manifest alongside an authoritative design.
+pub fn read_geometry_companion(path: &Path) -> Result<GeometryManifest> {
+    let values = manifest_values(path)?;
+    read_manifest_fields(path, &values, true)
+}
+
 /// Read only geometry metadata, without opening shape buffers.
 pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
     let values = manifest_values(path)?;
+    read_manifest_fields(path, &values, false)
+}
+
+fn read_manifest_fields(
+    path: &Path,
+    values: &HashMap<String, String>,
+    companion_only: bool,
+) -> Result<GeometryManifest> {
     let safe_path = manifest_path_resolver(path)?;
     let drc = values
         .get("drc")
         .map(|value| safe_path("DRC", value))
         .transpose()?;
-    let display = display_paths(&values, &safe_path)?;
+    let display = display_paths(values, &safe_path)?;
     let required = |key: &'static str| -> Result<&str> {
         values
             .get(key)
@@ -670,6 +715,38 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
             || (clock_tree_schema_version.is_some() && present_clock_keys < clock_keys.len()))
     {
         clock_tree_error = Some("clock-tree manifest extension is incomplete".to_string());
+    }
+
+    if companion_only {
+        return Ok(GeometryManifest {
+            path: path.to_path_buf(),
+            design_version: optional_string("design_version"),
+            dbu_per_micron: optional_u32("dbu_per_micron")?,
+            owner_count: optional_u64("owner_count")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            dirty_lod_tile_count: optional_u64("dirty_lod_tile_count").ok().flatten(),
+            dirty_lod_rebuild_candidate_count: optional_u64("dirty_lod_rebuild_candidate_count")
+                .ok()
+                .flatten(),
+            written_side_file_count: optional_u64("written_side_file_count").ok().flatten(),
+            reused_side_file_count: optional_u64("reused_side_file_count").ok().flatten(),
+            display,
+            buses: values
+                .get("buses")
+                .map(|value| safe_path("buses", value))
+                .transpose()?,
+            drc,
+            clock_tree_schema_version,
+            clock_tree_meta,
+            clock_tree_nodes,
+            clock_tree_edges,
+            clock_tree_timing,
+            clock_tree_strings,
+            clock_tree_error,
+            ..Default::default()
+        });
     }
 
     Ok(GeometryManifest {

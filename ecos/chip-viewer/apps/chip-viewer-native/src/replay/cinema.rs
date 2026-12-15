@@ -233,6 +233,7 @@ pub(super) fn curate_step(
         + filter.map_seconds()
         + filter.views.iter().map(|v| v.seconds).sum::<f64>();
     plan.cinema = Some(filter);
+    plan.publication = inspect.publication;
     plan
 }
 
@@ -430,8 +431,11 @@ fn no_hard_macros(record: &Recording) -> bool {
     for index in 0..record.manifest.frames.len() {
         let before = scene.objects.clone();
         if record
-            .scene_delta(index, &|| true)
-            .and_then(|(delta, _)| scene.apply(delta).map_err(anyhow::Error::msg))
+            .scene_delta(index)
+            .and_then(|delta| {
+                chip_view_backend::replay_frames::apply_delta(&mut scene, delta)?;
+                Ok(())
+            })
             .is_err()
             || (index > 0 && scene.objects != before)
             || scene.objects.values().any(|object| object.kind == "macro")

@@ -5,9 +5,13 @@ use super::{
     layer_focus::{self, RoutingLayer, Style, Transition},
     viewport2d::Viewport2d,
 };
+use chip_view_backend::replay_spatial::{
+    build_replay_drc_index, ReplayDrcBounds, ReplayDrcIndex, ReplayDrcItem, ReplayDrcQuery,
+    ReplayLayerCatalog,
+};
 use chipgeom_format::replay_analysis::Item;
 use egui::{Color32, Pos2, Rect, Stroke};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Scan {
@@ -44,11 +48,29 @@ impl super::ReplayApp {
     }
 }
 
-#[derive(Default)]
+pub(super) enum MarkerViewport<'a> {
+    Layout([i64; 4]),
+    Planes(&'a mut dyn FnMut(Option<u16>) -> Option<[i64; 4]>),
+}
+
 pub struct DrcReview {
     pub layers: Vec<RoutingLayer>,
+    catalog: ReplayLayerCatalog,
+    items: BTreeMap<usize, ReplayDrcIndex>,
     mesh: RefCell<Option<LayerMesh>>,
 }
+
+impl Default for DrcReview {
+    fn default() -> Self {
+        Self {
+            layers: Vec::new(),
+            catalog: ReplayLayerCatalog::null(),
+            items: BTreeMap::new(),
+            mesh: RefCell::new(None),
+        }
+    }
+}
+
 struct LayerMesh {
     key: (usize, Viewport2d),
     mesh: Arc<egui::Mesh>,
@@ -64,8 +86,10 @@ pub fn duration(layer_count: usize) -> f64 {
 
 impl DrcReview {
     pub fn open(record: &Recording) -> anyhow::Result<Self> {
+        let (layers, catalog) = layer_focus::routing_catalog(record)?;
         Ok(Self {
-            layers: layer_focus::routing_layers(record)?,
+            layers,
+            catalog,
             ..Self::default()
         })
     }
@@ -135,57 +159,96 @@ impl DrcReview {
         })
     }
 
-    pub fn layer_for_item(&self, item: &Item) -> Option<usize> {
-        let value = item
-            .details
-            .get("layer")
-            .or_else(|| item.details.get("layer_name"))
-            .or_else(|| item.details.get("layer_id"))?;
-        self.layers.iter().position(|layer| match value {
-            serde_json::Value::String(name) => name.eq_ignore_ascii_case(&layer.name),
-            serde_json::Value::Number(id) => id.as_u64() == Some(u64::from(layer.id)),
-            _ => false,
-        })
+    pub(super) fn set_items<'a>(
+        &mut self,
+        view: usize,
+        items: impl IntoIterator<Item = (&'a Item, &'a [[i64; 4]])>,
+    ) {
+        let empty_catalog;
+        let catalog = if let Some(catalog) = self.catalog.as_ref() {
+            catalog
+        } else {
+            empty_catalog = layer_focus::layer_catalog([]);
+            empty_catalog.as_ref().expect("empty layer catalog")
+        };
+        let layers: Vec<_> = self.layers.iter().map(|layer| layer.id).collect();
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|(item, bounds)| {
+                let layer = item
+                    .details
+                    .get("layer")
+                    .or_else(|| item.details.get("layer_name"))
+                    .or_else(|| item.details.get("layer_id"));
+                ReplayDrcItem {
+                    layer_name: layer
+                        .and_then(|layer| layer.as_str())
+                        .unwrap_or_default()
+                        .into(),
+                    layer_id: layer
+                        .and_then(|layer| layer.as_u64())
+                        .and_then(|id| u16::try_from(id).ok())
+                        .map_or(u32::MAX, u32::from),
+                    bounds: bounds
+                        .iter()
+                        .map(|&rect| ReplayDrcBounds { rect })
+                        .collect(),
+                }
+            })
+            .collect();
+        self.items
+            .insert(view, build_replay_drc_index(&items, catalog, &layers));
     }
 
     pub fn paint_items(
         &self,
         painter: &egui::Painter,
         project: &impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
-        items: &[Item],
+        view: usize,
         progress: f32,
         selected: Option<usize>,
-        show_unassigned: bool,
+        viewport: MarkerViewport<'_>,
     ) {
-        let scan = self.scan(progress);
-        for (i, item) in items.iter().enumerate() {
-            if selected.is_some_and(|s| s != i) {
-                continue;
-            }
-            let layer = self.layer_for_item(item);
-            let visible = match layer {
-                Some(layer) => scan.is_none_or(|s| s.restoring || s.layer == layer),
-                None => show_unassigned,
-            };
-            if !visible {
-                continue;
-            }
-            // Unassigned markers remain in 2D/report, never guessed onto a metal.
-            for b in &item.bboxes {
-                let id = layer.map(|i| self.layers[i].id);
+        let Some(index) = self.items.get(&view).and_then(|index| index.as_ref()) else {
+            return;
+        };
+        let active_layer = self
+            .scan(progress)
+            .filter(|scan| !scan.restoring)
+            .map_or(u32::MAX, |scan| u32::from(self.layers[scan.layer].id));
+        let paint = |layer, bounds: Option<[i64; 4]>, show_unassigned| {
+            for marker in index.markers(&ReplayDrcQuery {
+                viewport: bounds.unwrap_or_default(),
+                clip_to_viewport: bounds.is_some(),
+                selected_item: selected.unwrap_or(usize::MAX),
+                active_layer: layer,
+                show_unassigned,
+            }) {
+                let [lx, ly, hx, hy] = marker.bounds;
+                let layer = u16::try_from(marker.layer_id).ok();
                 let [Some(p0), Some(p1), Some(p2), Some(p3)] = [
-                    project(b[0], b[1], id),
-                    project(b[2], b[1], id),
-                    project(b[2], b[3], id),
-                    project(b[0], b[3], id),
+                    project(lx, ly, layer),
+                    project(hx, ly, layer),
+                    project(hx, hy, layer),
+                    project(lx, hy, layer),
                 ] else {
                     continue;
                 };
-                let points = vec![p0, p1, p2, p3];
                 painter.add(egui::Shape::closed_line(
-                    points,
+                    vec![p0, p1, p2, p3],
                     Stroke::new(1.8, Color32::from_rgb(255, 100, 113)),
                 ));
+            }
+        };
+        match viewport {
+            MarkerViewport::Layout(bounds) => paint(active_layer, Some(bounds), true),
+            MarkerViewport::Planes(bounds_for_layer) => {
+                for layer in &self.layers {
+                    let id = u32::from(layer.id);
+                    if active_layer == u32::MAX || id == active_layer {
+                        paint(id, bounds_for_layer(Some(layer.id)), false);
+                    }
+                }
             }
         }
     }
@@ -205,27 +268,19 @@ impl DrcReview {
         let mut cached = self.mesh.borrow_mut();
         if cached.as_ref().is_none_or(|m| m.key != key) {
             let mut mesh = egui::Mesh::default();
-            let mut count = 0;
-            let numeric = layer.id.to_string();
-            for (_, object) in scene.visible(transform.bounds()).filter(|(_, o)| {
-                (o.layer.eq_ignore_ascii_case(&layer.name) || o.layer == numeric)
-                    && matches!(layer_focus::class(o), 2 | 3)
-            }) {
-                if count == 80_000 {
-                    break;
-                }
-                let b = object.bbox;
+            let (boxes, limited) =
+                scene.routing_layer_bounds(transform.bounds(), &self.catalog, layer.id, 80_000);
+            for b in boxes {
                 let r = Rect::from_two_pos(
                     transform.project(b[0], b[1]),
                     transform.project(b[2], b[3]),
                 );
                 mesh.add_colored_rect(r.expand(0.35), Color32::from_rgb(89, 204, 232));
-                count += 1;
             }
             *cached = Some(LayerMesh {
                 key,
                 mesh: Arc::new(mesh),
-                limited: count == 80_000,
+                limited,
             });
         }
         let mesh = cached.as_ref().unwrap();

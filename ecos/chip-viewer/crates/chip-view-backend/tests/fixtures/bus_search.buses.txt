@@ -1,0 +1,2 @@
+name	type	left	right	net_count	pin_count	net_names	pin_names
+EXPLICIT	net	-1	-2	2	2	BUS[0], BUS[1]	INPUT[0],INPUT[1]

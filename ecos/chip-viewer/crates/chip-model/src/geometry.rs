@@ -83,6 +83,30 @@ pub enum OwnerType {
 }
 
 impl OwnerType {
+    pub fn label_from_raw(owner_type: u8) -> &'static str {
+        match Self::from_raw(owner_type) {
+            Some(OwnerType::Die) => "die",
+            Some(OwnerType::Core) => "core",
+            Some(OwnerType::Row) => "row",
+            Some(OwnerType::InstanceBBox) => "instance_bbox",
+            Some(OwnerType::InstanceHalo) => "instance_halo",
+            Some(OwnerType::NetWireSegment) => "net_wire_segment",
+            Some(OwnerType::SpecialWireSegment) => "special_wire_segment",
+            Some(OwnerType::Via) => "via",
+            Some(OwnerType::PinPortShape) => "pin_port_shape",
+            Some(OwnerType::InstancePinPortShape) => "instance_pin_port_shape",
+            Some(OwnerType::IoPinPortShape) => "io_pin_port_shape",
+            Some(OwnerType::Blockage) => "blockage",
+            Some(OwnerType::Fill) => "fill",
+            Some(OwnerType::Region) => "region",
+            Some(OwnerType::Slot) => "slot",
+            Some(OwnerType::TrackGrid) => "track_grid",
+            Some(OwnerType::GCellGrid) => "gcell_grid",
+            Some(OwnerType::Obs) => "obs",
+            _ => "other",
+        }
+    }
+
     pub fn from_raw(value: u8) -> Option<Self> {
         Some(match value {
             0 => OwnerType::None,

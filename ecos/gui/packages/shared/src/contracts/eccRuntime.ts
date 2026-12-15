@@ -117,68 +117,6 @@ export interface EccLayoutEditResetResult {
 export type EccLayoutEditApplyResult = EccLayoutEditVerifyResult &
   (({ ok: true; applied_count: number } & EccLayoutEditResetResult) | { ok: false })
 
-export interface EccLayoutEditBeginRequest extends EccWorkspaceHandleRequest {
-  expectedSourceFingerprint?: string
-  step: string
-}
-
-export interface EccLayoutEditBeginResult {
-  dirty: boolean
-  editSessionId: string
-  geometryManifestPath: string
-  geometryRevision: number
-  revision: number
-  sourceFingerprint: string
-}
-
-export interface EccMacroLayoutEditApplyRequest extends EccWorkspaceHandleRequest {
-  baseRevision: number
-  commandId: string
-  editSessionId: string
-  operation: Record<string, unknown>
-}
-
-export interface EccMacroLayoutEditApplyResult {
-  dirty: boolean
-  editSessionId: string
-  geometryDelta: Record<string, unknown>
-  geometryManifestPath: string
-  geometryRevision: number
-  revision: number
-}
-
-export interface EccLayoutEditSaveRequest extends EccWorkspaceMutationRequest {
-  editSessionId: string
-  expectedRevision: number
-  writeMacroLocation?: boolean
-}
-
-export interface EccLayoutEditSaveResult {
-  artifacts: {
-    dbPath: string
-    defPath: string
-    gdsPath: string
-    geometryManifestPath: string
-  }
-  dirty: boolean
-  editSessionId: string
-  geometryRevision: number
-  macroLocationPath?: string
-  revision: number
-  saved: boolean
-  workspaceRevision?: number
-}
-
-export interface EccLayoutEditDiscardRequest extends EccWorkspaceHandleRequest {
-  editSessionId: string
-}
-
-export interface EccLayoutEditDiscardResult {
-  discarded: boolean
-  dirty: boolean
-  editSessionId: string
-}
-
 export interface EccFlowRunRequest extends EccWorkspaceHandleRequest {
   rerun?: boolean
 }

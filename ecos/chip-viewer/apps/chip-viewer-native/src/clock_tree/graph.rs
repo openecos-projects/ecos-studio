@@ -1,4 +1,4 @@
-use chip_view_db::clock_tree::{ClockGraphIndex, ClockNode};
+use crate::clock_tree::view_model::{ClockGraphIndex, ClockNode};
 
 use super::layout::{
     self, TreeAxis, TreeAxisKind, TreeRow, LEAF_HEIGHT, LEAF_ROW_SPACING, LEAF_WIDTH, NODE_HEIGHT,

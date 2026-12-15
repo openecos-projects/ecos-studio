@@ -74,28 +74,16 @@ impl ReplayMaps {
     }
 
     pub fn from_record(record: &super::data::Recording) -> anyhow::Result<Self> {
-        let catalog = record.full_catalog_geometry()?;
-        Self::from_catalog(record, catalog.as_ref())
-    }
-
-    pub(super) fn from_catalog(
-        record: &super::data::Recording,
-        catalog: Option<&super::data::CatalogGeometry>,
-    ) -> anyhow::Result<Self> {
-        if let Some(geometry) = catalog {
-            let maps = geometry
-                .assets
-                .iter()
-                .filter(|(_, asset)| asset.metadata["kind"] == "map");
-            let mut result = Self {
-                root: geometry.path.parent().unwrap().to_path_buf(),
+        if let Some(manifest) = record.final_geometry_path()? {
+            let items = crate::geometry_maps::replay_maps(&manifest)?
+                .into_iter()
+                .map(|item| (item.label, item.source, None))
+                .collect();
+            let result = Self {
+                root: manifest.parent().unwrap().to_path_buf(),
+                items,
                 ..Self::default()
             };
-            for category in crate::geometry_maps::categories(maps) {
-                for item in category.items {
-                    result.items.push((item.label, item.source, None));
-                }
-            }
             if !result.items.is_empty() {
                 return Ok(result);
             }
@@ -122,7 +110,7 @@ impl ReplayMaps {
         use super::data::within;
 
         for data in self.cache.values() {
-            remaining = remaining.saturating_sub(data.estimated_heap_bytes());
+            remaining = remaining.saturating_sub(estimated_map_bytes(data));
         }
         for (index, (label, source, layout)) in self.items.iter().enumerate() {
             if !alive() {
@@ -137,15 +125,16 @@ impl ReplayMaps {
                     .as_deref()
                     .map(|path| within(&self.root, path).map_err(|err| err.to_string()))
                     .transpose()?;
-                source.load(layout.as_deref(), None)
+                source.load(layout.as_deref())
             })();
             match loaded {
                 Ok(data) => {
-                    let Some(budget) = remaining.checked_sub(data.estimated_heap_bytes()) else {
+                    let Some(budget) = remaining.checked_sub(estimated_map_bytes(&data)) else {
                         self.error
                             .push_str("\nReplay map preload memory budget reached");
                         break;
                     };
+                    data.prepare_spatial_queries();
                     remaining = budget;
                     self.cache.insert(index, Arc::new(data));
                 }
@@ -237,36 +226,41 @@ impl ReplayMaps {
         changed
     }
 
-    pub(super) fn mesh_state(&self) -> (Option<usize>, usize, usize, u32) {
-        (
-            self.selected,
-            self.active.as_ref().map_or(0, |v| Arc::as_ptr(v) as usize),
-            self.previous
-                .as_ref()
-                .map_or(0, |v| Arc::as_ptr(v) as usize),
-            self.morph.to_bits(),
-        )
-    }
+    #[cfg(test)]
     pub fn morphed_cells(&self) -> impl Iterator<Item = (Rect32, f32)> + '_ {
+        self.morphed_cells_in(None)
+    }
+
+    pub(super) fn morphed_cells_in(
+        &self,
+        viewport: Option<[i64; 4]>,
+    ) -> impl Iterator<Item = (Rect32, f32)> + '_ {
         self.active.iter().flat_map(move |data| {
             let previous = self.previous.as_ref().filter(|previous| {
                 self.morph < 0.999
                     && previous.rows() == data.rows()
                     && previous.columns() == data.columns()
             });
-            data.cells().filter_map(move |((row, col), bounds)| {
-                let next = data.normalized_value(row, col)?;
-                let value = previous
-                    .filter(|previous| previous.bbox(row, col) == Some(bounds))
-                    .and_then(|previous| previous.normalized_value(row, col))
-                    .map_or(next, |prev| egui::lerp(prev..=next, self.morph));
-                Some((bounds, value))
-            })
+            let visible = viewport
+                .into_iter()
+                .flat_map(|bounds| data.visible_cells(bounds));
+            let unbounded = viewport.is_none().then_some(data).into_iter();
+            unbounded
+                .flat_map(|data| data.cells())
+                .chain(visible)
+                .filter_map(move |((row, col), bounds)| {
+                    let next = data.normalized_value(row, col)?;
+                    let value = previous
+                        .filter(|previous| previous.bbox(row, col) == Some(bounds))
+                        .and_then(|previous| previous.normalized_value(row, col))
+                        .map_or(next, |prev| egui::lerp(prev..=next, self.morph));
+                    Some((bounds, value))
+                })
         })
     }
 
-    pub fn paint(&self, painter: &Painter, project: impl Fn(i64, i64) -> Pos2) {
-        for (bounds, value) in self.morphed_cells() {
+    pub fn paint(&self, painter: &Painter, viewport: [i64; 4], project: impl Fn(i64, i64) -> Pos2) {
+        for (bounds, value) in self.morphed_cells_in(Some(viewport)) {
             let [r, g, b, _] = ColormapMode::Turbo.sample(value);
             painter.rect_filled(
                 Rect::from_two_pos(
@@ -278,6 +272,11 @@ impl ReplayMaps {
             );
         }
     }
+}
+
+fn estimated_map_bytes(data: &HeatmapData) -> usize {
+    data.estimated_heap_bytes()
+        .saturating_add(data.estimated_spatial_bytes())
 }
 
 #[cfg(test)]
@@ -341,13 +340,23 @@ pub(super) mod tests {
         let mut maps = ReplayMaps::open(&fixture.0);
         assert_eq!(maps.len(), 2);
         let (_, source, layout) = &maps.items[0];
-        let budget = source
-            .load(layout.as_deref(), None)
-            .unwrap()
-            .estimated_heap_bytes();
+        let budget = estimated_map_bytes(&source.load(layout.as_deref()).unwrap());
         maps.preload_with_budget(budget, || true);
         assert_eq!(maps.cache.keys().copied().collect::<Vec<_>>(), [0]);
         assert!(maps.error.contains("memory budget"));
+    }
+
+    #[test]
+    fn clipped_cells_preserve_grid_order_and_morph_value() {
+        let mut maps = maps_with_values(&[("before", [0.0, 2.0]), ("after", [6.0, 0.0])]);
+        maps.select_morph(0, 0.0);
+        maps.select_morph(1, 0.045);
+        let full: Vec<_> = maps.morphed_cells().collect();
+        let visible: Vec<_> = maps.morphed_cells_in(Some([11, 0, 20, 10])).collect();
+        assert_eq!(visible, full[1..]);
+        let all: Vec<_> = maps.morphed_cells_in(Some([-1, -1, 21, 11])).collect();
+        assert_eq!(all, full);
+        assert_eq!(maps.morphed_cells_in(Some([500, 0, 1000, 10])).count(), 0);
     }
 
     #[test]

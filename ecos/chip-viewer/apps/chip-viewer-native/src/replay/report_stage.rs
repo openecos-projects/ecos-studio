@@ -215,15 +215,6 @@ fn netlist(ui: &mut Ui, summary: &Value, title: &str, prefix: &str) {
             };
             ui.label(formatted).on_hover_text(format!("{bytes} bytes"));
         }
-        if let Some(hash) = summary[format!("{prefix}_sha256")]
-            .as_str()
-            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            ui.add_space(8.0);
-            ui.scope(|ui| pill(ui, &format!("SHA-256 · {}", &hash[..12]), palette::cyan()))
-                .response
-                .on_hover_text(hash);
-        }
     });
 }
 

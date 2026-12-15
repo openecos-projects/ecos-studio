@@ -17,7 +17,6 @@ fn step_kind(name: &str) -> String {
 mod analysis;
 pub(crate) mod analysis_data;
 mod batch;
-mod cache;
 mod camera_plan;
 mod camera_sync;
 mod canvas;
@@ -98,12 +97,12 @@ mod view3d;
 mod viewport2d;
 mod viewport3d_controls;
 mod widgets;
-use crate::replay::data::{read, Catalog, Recording};
+use crate::replay::data::{Catalog, Recording};
 use crate::replay::maps::ReplayMaps;
 use crate::replay::motion::Motion;
 use crate::replay::plan::StepPlan;
 use crate::replay::reveal::Reveal;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use std::path::Path;
 use std::time::Instant;
 
@@ -147,6 +146,7 @@ pub struct ReplayApp {
     clock_evolution: clock_evolution::ClockEvolution,
     clock_compare_view: clock_evolution::ClockCompareView,
     clock_tree: Option<crate::clock_tree::ClockTreePanel>,
+    clock_focus: Option<focus::ClockFocus>,
     clock_tree_error: String,
     clock_tree_attempted: bool,
     error: String,
@@ -274,42 +274,37 @@ impl ReplayApp {
         Ok(value)
     }
     fn check_flow(&self) -> Result<()> {
-        let flow = self.flow()?;
-        let steps = flow["steps"].as_array().context("Missing flow steps")?;
-        ensure!(
-            !steps
-                .iter()
-                .any(|s| s["state"] == "Ongoing" || s["state"] == "Running"),
-            "Flow is running. Reopen Replay after completion."
-        );
-        if self.catalog.steps[self.step].manifest.is_some() {
-            ensure!(
-                steps
-                    .iter()
-                    .any(|s| s["name"] == self.catalog.steps[self.step].name
-                        && (s["state"] == "Success"
-                            || (s["state"] == "Incomplete"
-                                && self
-                                    .recording
-                                    .as_ref()
-                                    .is_none_or(|r| r.manifest.diagnostic_only)))),
-                "This step result is no longer current. Rerun and reopen Replay."
-            );
-        }
+        self.check_flow_state(self.recording.as_ref())
+    }
+
+    fn check_flow_state(&self, recording: Option<&Recording>) -> Result<()> {
+        let flow = self.catalog.workspace.join("home/flow.json");
+        let step = &self.catalog.steps[self.step];
+        let name = step.manifest.as_ref().map_or("", |_| step.name.as_str());
+        let expected = recording.map_or("", |recording| {
+            if recording.manifest.diagnostic_only {
+                "Incomplete"
+            } else {
+                "Success"
+            }
+        });
+        chip_view_backend::replay_frames::check_replay_flow(
+            flow.as_os_str().as_encoded_bytes(),
+            name,
+            expected,
+        )?;
         Ok(())
     }
+
     pub fn open(path: &Path) -> Result<Self> {
-        let catalog: Catalog = read(path)?;
-        ensure!(
-            catalog.schema == "ecos.replay.catalog.v1" && !catalog.steps.is_empty(),
-            "Invalid Replay catalog"
-        );
-        for step in &catalog.steps {
-            ensure!(
-                step.seconds.is_finite() && step.seconds >= 0.0,
-                "Invalid step duration"
-            );
-        }
+        let bytes = chip_view_backend::replay_frames::read_replay_frame_bytes(
+            path.as_os_str().as_encoded_bytes(),
+            false,
+        )
+        .with_context(|| format!("Read Replay catalog {}", path.display()))?;
+        let catalog: Catalog = serde_json::from_slice(bytes.as_slice())?;
+        let durations: Vec<_> = catalog.steps.iter().map(|step| step.seconds).collect();
+        chip_view_backend::replay_frames::validate_replay_catalog(&catalog.schema, &durations)?;
         let loading = loading::Progress::default();
         let preparation = Some(plan::prepare(&catalog, loading.clone()));
         let starts = vec![0.0; catalog.steps.len()];
@@ -365,6 +360,7 @@ impl ReplayApp {
             clock_overlay: Default::default(),
             clock_load: None,
             clock_tree: None,
+            clock_focus: None,
             clock_tree_error: String::new(),
             clock_tree_attempted: false,
             error: String::new(),

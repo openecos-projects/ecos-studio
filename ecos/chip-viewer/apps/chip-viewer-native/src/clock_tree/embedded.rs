@@ -1,6 +1,5 @@
 //! Embed the native hierarchical graph without opening a second graph window.
-use super::{graph::GraphHost, ClockData, ClockTreePanel};
-use chip_view_db::clock_tree::ClockTreeView;
+use super::{build_native_clock_view, graph::GraphHost, ClockData, ClockTreePanel};
 use chipgeom_reader::ClockTreeSnapshot;
 use std::sync::Arc;
 
@@ -8,7 +7,7 @@ impl ClockTreePanel {
     pub(crate) fn from_snapshot(snapshot: &ClockTreeSnapshot) -> anyhow::Result<Self> {
         let mut panel = Self::empty(None);
         panel.data = Some(Arc::new(ClockData {
-            view: ClockTreeView::build(snapshot)?,
+            view: build_native_clock_view(snapshot)?,
         }));
         panel.started = true;
         panel.open = true;

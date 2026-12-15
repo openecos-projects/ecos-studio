@@ -513,17 +513,7 @@ pub(super) fn single_line_query_text(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn overview_tile_color(style: LayerStyle, shape_count: u32) -> egui::Color32 {
-    let [r, g, b, a] = gpu_overview::overview_tile_rgba(style, shape_count);
-    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
-}
-
-pub(super) fn style_for_shape(
-    style: LayerStyle,
-    owner: Option<&OwnerRef>,
-    owner_category: Option<DrawingCategory>,
-) -> LayerStyle {
-    let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+pub(super) fn style_for_owner_type(style: LayerStyle, owner_type: Option<OwnerType>) -> LayerStyle {
     let style = match owner_type {
         Some(OwnerType::Die | OwnerType::Core) => context_style(style, 170, 2),
         Some(OwnerType::Row) => context_style(style, 46, 1),
@@ -699,14 +689,6 @@ pub(super) fn context_style(
     style
 }
 
-pub(super) fn layer_ui_states(
-    db: &ChipViewDb,
-    visibility: &BTreeMap<LayerId, bool>,
-    color_theme: chip_display::ColorTheme,
-) -> Vec<LayerUiState> {
-    layer_ui_states_from_summaries(db.layer_catalog(), visibility, color_theme)
-}
-
 pub(super) fn layer_ui_states_from_summaries(
     summaries: Vec<LayerSummary>,
     visibility: &BTreeMap<LayerId, bool>,
@@ -763,267 +745,6 @@ pub(super) enum ScreenShapePrimitive {
         center: egui::Pos2,
         radius: f32,
     },
-}
-
-#[cfg(test)]
-pub(super) fn paint_styled_shape_geometry(
-    painter: &egui::Painter,
-    geometry: ShapeGeometry,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    style: &LayerStyle,
-) -> usize {
-    let primitive = shape_screen_primitive(geometry, world, canvas, zoom, pan);
-    if !screen_primitive_bounds(primitive).intersects(canvas) {
-        return 0;
-    }
-
-    match primitive {
-        ScreenShapePrimitive::Rect(rect) => paint_styled_rect(painter, rect, canvas, *style),
-        ScreenShapePrimitive::Line { begin, end, width } => {
-            painter.line_segment(
-                [begin, end],
-                egui::Stroke::new(
-                    width.max(style.line_width_px as f32),
-                    color32(style.frame_rgba),
-                ),
-            );
-            1
-        }
-        ScreenShapePrimitive::Point { center, radius } => {
-            painter.circle_filled(center, radius, color32(style.frame_rgba));
-            1
-        }
-    }
-}
-
-#[cfg(test)]
-pub(super) fn paint_styled_rect(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    canvas: egui::Rect,
-    style: LayerStyle,
-) -> usize {
-    let visible_rect = rect.intersect(canvas);
-    if !visible_rect.is_positive() {
-        return 0;
-    }
-    let mut primitives = 0usize;
-    let can_pattern =
-        visible_rect.width() >= PATTERN_MIN_SIZE_PX && visible_rect.height() >= PATTERN_MIN_SIZE_PX;
-    let fill_color = color32(style.rgba);
-    match style.fill_pattern {
-        FillPattern::Hollow => {}
-        FillPattern::Solid => {
-            painter.rect_filled(visible_rect, 0.0, fill_color);
-            primitives += 1;
-        }
-        FillPattern::SparseDots if can_pattern => {
-            primitives += draw_pattern_dots(painter, visible_rect, fill_color, 9.0);
-        }
-        FillPattern::DenseDots if can_pattern => {
-            primitives += draw_pattern_dots(painter, visible_rect, fill_color, 5.0);
-        }
-        FillPattern::DiagonalHatch if can_pattern => {
-            primitives += draw_hatch(painter, visible_rect, fill_color, false);
-        }
-        FillPattern::CrossHatch if can_pattern => {
-            primitives += draw_hatch(painter, visible_rect, fill_color, true);
-        }
-        FillPattern::HorizontalHatch if can_pattern => {
-            primitives += draw_axis_hatch(
-                painter,
-                visible_rect,
-                fill_color,
-                HatchAxis::Horizontal,
-                MAX_PATTERN_OPS_PER_SHAPE,
-            );
-        }
-        FillPattern::VerticalHatch if can_pattern => {
-            primitives += draw_axis_hatch(
-                painter,
-                visible_rect,
-                fill_color,
-                HatchAxis::Vertical,
-                MAX_PATTERN_OPS_PER_SHAPE,
-            );
-        }
-        FillPattern::Grid if can_pattern => {
-            let first = draw_axis_hatch(
-                painter,
-                visible_rect,
-                fill_color,
-                HatchAxis::Horizontal,
-                MAX_PATTERN_OPS_PER_SHAPE / 2,
-            );
-            primitives += first
-                + draw_axis_hatch(
-                    painter,
-                    visible_rect,
-                    fill_color,
-                    HatchAxis::Vertical,
-                    MAX_PATTERN_OPS_PER_SHAPE - first.min(MAX_PATTERN_OPS_PER_SHAPE / 2),
-                );
-        }
-        FillPattern::XMark => {
-            painter.rect_filled(visible_rect, 0.0, fill_color);
-            primitives += 1;
-            if visible_rect.width() >= 6.0 && visible_rect.height() >= 6.0 {
-                primitives += draw_x_mark(
-                    painter,
-                    visible_rect,
-                    color32(style.frame_rgba),
-                    style.line_width_px.max(1) as f32,
-                );
-            }
-        }
-        _ => {}
-    }
-
-    if rect.width() >= MIN_SHAPE_SCREEN_SIZE || rect.height() >= MIN_SHAPE_SCREEN_SIZE {
-        let mut frame_rgba = style.frame_rgba;
-        if rect.width() < PATTERN_FRAME_FADE_SIZE_PX || rect.height() < PATTERN_FRAME_FADE_SIZE_PX {
-            frame_rgba[3] = frame_rgba[3].min(112);
-        }
-        painter.rect_stroke(
-            rect,
-            0.0,
-            egui::Stroke::new(style.line_width_px.max(1) as f32, color32(frame_rgba)),
-            egui::StrokeKind::Inside,
-        );
-        primitives += 1;
-    }
-    primitives
-}
-
-#[cfg(test)]
-pub(super) fn draw_pattern_dots(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    spacing: f32,
-) -> usize {
-    let x_start = rect.left() + 2.0;
-    let x_end = rect.right() - 2.0;
-    let y_start = rect.top() + 2.0;
-    let y_end = rect.bottom() - 2.0;
-    let x_source_count = pattern_sample_count(x_start, x_end, spacing);
-    let y_source_count = pattern_sample_count(y_start, y_end, spacing);
-    let (x_samples, y_samples) =
-        pattern_capped_grid(x_source_count, y_source_count, MAX_PATTERN_OPS_PER_SHAPE);
-    let mut count = 0usize;
-    for y_index in 0..y_samples {
-        let y =
-            pattern_sample_position(y_start, y_end, spacing, y_source_count, y_samples, y_index);
-        for x_index in 0..x_samples {
-            let x = pattern_sample_position(
-                x_start,
-                x_end,
-                spacing,
-                x_source_count,
-                x_samples,
-                x_index,
-            );
-            painter.circle_filled(egui::pos2(x, y), 0.8, color);
-            count += 1;
-        }
-    }
-    count
-}
-
-#[cfg(test)]
-pub(super) fn draw_hatch(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    cross: bool,
-) -> usize {
-    let first_limit = if cross {
-        MAX_PATTERN_OPS_PER_SHAPE / 2
-    } else {
-        MAX_PATTERN_OPS_PER_SHAPE
-    };
-    let mut count = draw_hatch_direction(painter, rect, color, false, first_limit);
-    if cross {
-        count += draw_hatch_direction(
-            painter,
-            rect,
-            color,
-            true,
-            MAX_PATTERN_OPS_PER_SHAPE - count.min(MAX_PATTERN_OPS_PER_SHAPE / 2),
-        );
-    }
-    count
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum HatchAxis {
-    Horizontal,
-    Vertical,
-}
-
-#[cfg(test)]
-pub(super) fn draw_axis_hatch(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    axis: HatchAxis,
-    max_ops: usize,
-) -> usize {
-    let extent = match axis {
-        HatchAxis::Horizontal => rect.height(),
-        HatchAxis::Vertical => rect.width(),
-    };
-    let source_count = pattern_sample_count(4.0, extent, 10.0);
-    let sample_count = source_count.min(max_ops);
-    let mut count = 0usize;
-    for index in 0..sample_count {
-        let offset = pattern_sample_position(4.0, extent, 10.0, source_count, sample_count, index);
-        match axis {
-            HatchAxis::Horizontal => {
-                let y = rect.top() + offset;
-                if y <= rect.bottom() {
-                    painter.line_segment(
-                        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                        egui::Stroke::new(1.0_f32, color),
-                    );
-                    count += 1;
-                }
-            }
-            HatchAxis::Vertical => {
-                let x = rect.left() + offset;
-                if x <= rect.right() {
-                    painter.line_segment(
-                        [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                        egui::Stroke::new(1.0_f32, color),
-                    );
-                    count += 1;
-                }
-            }
-        }
-    }
-    count
-}
-
-#[cfg(test)]
-pub(super) fn draw_x_mark(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    width: f32,
-) -> usize {
-    let inset = 1.5_f32.min(rect.width() * 0.2).min(rect.height() * 0.2);
-    let rect = rect.shrink(inset);
-    if !rect.is_positive() {
-        return 0;
-    }
-    let stroke = egui::Stroke::new(width, color);
-    painter.line_segment([rect.left_top(), rect.right_bottom()], stroke);
-    painter.line_segment([rect.left_bottom(), rect.right_top()], stroke);
-    2
 }
 
 pub(super) fn paint_render_stats_overlay(
@@ -1128,124 +849,6 @@ pub(super) fn record_render_stats(stats: &CanvasRenderStats) {
     }
 }
 
-pub(super) fn shape_label_info(
-    geometry: &ShapeGeometry,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-    shape_id: ShapeId,
-) -> Option<GpuCachedLabel> {
-    let ShapeGeometry::Rect(_) = geometry else {
-        return None;
-    };
-    let owner = owner?;
-    let owner_type = OwnerType::from_raw(owner.owner_type)?;
-    let owner_name = owner_name?.trim();
-    let kind = shape_label_kind(owner_type, owner)?;
-    let text = shape_label_text(kind, owner_type, owner, owner_name)?;
-    let key = shape_label_key(kind, owner, owner_name);
-
-    Some(GpuCachedLabel {
-        shape_id,
-        key,
-        text,
-        kind,
-    })
-}
-
-pub(super) fn shape_label_kind(owner_type: OwnerType, owner: &OwnerRef) -> Option<ShapeLabelKind> {
-    Some(match owner_type {
-        OwnerType::IoPinPortShape => ShapeLabelKind::IoPin,
-        OwnerType::PinPortShape if owner.path0 == 0 => ShapeLabelKind::IoPin,
-        OwnerType::PinPortShape | OwnerType::InstancePinPortShape => ShapeLabelKind::Pin,
-        OwnerType::NetWireSegment => ShapeLabelKind::Net,
-        OwnerType::SpecialWireSegment => ShapeLabelKind::Pdn,
-        OwnerType::InstanceBBox => ShapeLabelKind::Instance,
-        _ => return None,
-    })
-}
-
-pub(super) fn shape_label_candidate(
-    geometry: ShapeGeometry,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-    selected: bool,
-    highlighted: bool,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-) -> Option<ShapeLabelCandidate> {
-    let ShapeGeometry::Rect(rect) = geometry else {
-        return None;
-    };
-    let screen_rect = shape_screen_rect(rect, world, canvas, zoom, pan);
-    let visible_rect = screen_rect.intersect(canvas);
-    if !screen_rect.is_positive() || !visible_rect.is_positive() {
-        return None;
-    }
-
-    let owner = owner?;
-    let owner_type = OwnerType::from_raw(owner.owner_type)?;
-    let owner_name = owner_name?.trim();
-    let kind = shape_label_kind(owner_type, owner)?;
-    let text = shape_label_text(kind, owner_type, owner, owner_name)?;
-    let key = shape_label_key(kind, owner, owner_name);
-
-    Some(ShapeLabelCandidate {
-        key,
-        anchor_rect: screen_rect,
-        text,
-        kind,
-        rank_area: visible_rect.area(),
-        selected,
-        highlighted,
-    })
-}
-
-pub(super) fn shape_label_text(
-    kind: ShapeLabelKind,
-    owner_type: OwnerType,
-    owner: &OwnerRef,
-    owner_name: &str,
-) -> Option<String> {
-    let text = match kind {
-        ShapeLabelKind::Pin
-            if matches!(
-                owner_type,
-                OwnerType::PinPortShape | OwnerType::InstancePinPortShape
-            ) && owner.path0 != 0 =>
-        {
-            local_shape_label_name(owner_name)
-        }
-        _ => owner_name,
-    }
-    .trim();
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-pub(super) fn local_shape_label_name(name: &str) -> &str {
-    name.rsplit_once('/')
-        .map(|(_, local_name)| local_name)
-        .unwrap_or(name)
-}
-
-pub(super) fn shape_label_key(
-    kind: ShapeLabelKind,
-    owner: &OwnerRef,
-    owner_name: &str,
-) -> ShapeLabelKey {
-    match kind {
-        ShapeLabelKind::IoPin | ShapeLabelKind::Net | ShapeLabelKind::Pdn => ShapeLabelKey::Named {
-            kind,
-            text: owner_name.trim().to_string(),
-        },
-        ShapeLabelKind::Pin | ShapeLabelKind::Instance => ShapeLabelKey::Owner {
-            owner_type: owner.owner_type,
-            owner_id: owner.owner_id,
-        },
-    }
-}
-
 pub(super) fn paint_shape_label_overlay(
     painter: &egui::Painter,
     overlay: &ShapeLabelOverlay,
@@ -1306,104 +909,6 @@ pub(super) fn paint_shape_label_overlay(
             .with_angle(angle),
     );
     true
-}
-
-#[cfg(test)]
-pub(super) fn draw_hatch_direction(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    reverse: bool,
-    max_ops: usize,
-) -> usize {
-    let width = rect.width().floor();
-    let height = rect.height().floor();
-    let offset_start = -height;
-    let offset_end = (width - 3.0).max(offset_start);
-    let source_count = pattern_sample_count(offset_start, offset_end, 8.0);
-    let sample_count = source_count.min(max_ops);
-    let mut count = 0usize;
-    for index in 0..sample_count {
-        let offset = pattern_sample_position(
-            offset_start,
-            offset_end,
-            8.0,
-            source_count,
-            sample_count,
-            index,
-        );
-        let begin = (-offset).max(0.0).min(height);
-        let end = (width - offset).min(height);
-        if end - begin >= 3.0 {
-            let x0 = rect.left() + offset + begin;
-            let x1 = rect.left() + offset + end;
-            let (y0, y1) = if reverse {
-                (rect.bottom() - begin, rect.bottom() - end)
-            } else {
-                (rect.top() + begin, rect.top() + end)
-            };
-            painter.line_segment(
-                [egui::pos2(x0, y0), egui::pos2(x1, y1)],
-                egui::Stroke::new(1.0_f32, color),
-            );
-            count += 1;
-        }
-    }
-    count
-}
-
-#[cfg(test)]
-pub(super) fn pattern_sample_count(start: f32, end: f32, spacing: f32) -> usize {
-    if !start.is_finite() || !end.is_finite() || !spacing.is_finite() || spacing <= 0.0 {
-        return 0;
-    }
-    if end < start {
-        return 0;
-    }
-    ((end - start) / spacing).floor() as usize + 1
-}
-
-#[cfg(test)]
-pub(super) fn pattern_sample_position(
-    start: f32,
-    end: f32,
-    spacing: f32,
-    source_count: usize,
-    samples: usize,
-    index: usize,
-) -> f32 {
-    if source_count <= samples || samples <= 1 {
-        return start + index as f32 * spacing;
-    }
-    start + (end - start) * index as f32 / (samples - 1) as f32
-}
-
-#[cfg(test)]
-pub(super) fn pattern_capped_grid(
-    horizontal: usize,
-    vertical: usize,
-    max_ops: usize,
-) -> (usize, usize) {
-    if horizontal == 0 || vertical == 0 || max_ops == 0 {
-        return (0, 0);
-    }
-    if horizontal.saturating_mul(vertical) <= max_ops {
-        return (horizontal, vertical);
-    }
-
-    let aspect = horizontal as f32 / vertical as f32;
-    let mut horizontal_samples = ((max_ops as f32 * aspect).sqrt() as usize)
-        .max(1)
-        .min(horizontal);
-    let mut vertical_samples = (max_ops / horizontal_samples).max(1).min(vertical);
-    while horizontal_samples.saturating_mul(vertical_samples) > max_ops {
-        if horizontal_samples >= vertical_samples {
-            horizontal_samples = horizontal_samples.saturating_sub(1).max(1);
-        } else {
-            vertical_samples = vertical_samples.saturating_sub(1).max(1);
-        }
-    }
-    (horizontal_samples, vertical_samples)
 }
 
 pub(super) fn shape_screen_primitive(
@@ -1470,29 +975,6 @@ pub(super) fn paint_shape_overlay(
     true
 }
 
-pub(super) fn search_highlight_outer_stroke() -> egui::Stroke {
-    egui::Stroke::new(4.0_f32, egui::Color32::from_rgb(255, 64, 192))
-}
-
-pub(super) fn search_highlight_inner_stroke() -> egui::Stroke {
-    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 248, 210))
-}
-
-pub(super) fn clock_tree_highlight_strokes(
-    role: clock_tree::ClockTreeHighlightRole,
-) -> (egui::Stroke, egui::Stroke) {
-    match role {
-        clock_tree::ClockTreeHighlightRole::Parent => (
-            egui::Stroke::new(4.0_f32, egui::Color32::from_rgb(74, 222, 128)),
-            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(226, 255, 238)),
-        ),
-        clock_tree::ClockTreeHighlightRole::Child => (
-            egui::Stroke::new(4.0_f32, egui::Color32::from_rgb(255, 166, 64)),
-            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 244, 220)),
-        ),
-    }
-}
-
 pub(super) fn clock_tree_node_marker_vertices(
     center: egui::Pos2,
     radius: f32,
@@ -1550,49 +1032,6 @@ pub(super) fn paint_clock_tree_node_markers(
             stroke,
         ));
     }
-}
-
-pub(super) fn paint_clock_tree_highlight_overlay(
-    painter: &egui::Painter,
-    geometry: ShapeGeometry,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    role: clock_tree::ClockTreeHighlightRole,
-) -> bool {
-    let (outer, inner) = clock_tree_highlight_strokes(role);
-    paint_shape_overlay(painter, geometry.clone(), world, canvas, zoom, pan, outer)
-        | paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, inner)
-}
-
-pub(super) fn paint_search_highlight_overlay(
-    painter: &egui::Painter,
-    geometry: ShapeGeometry,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-) -> bool {
-    let outer = paint_shape_overlay(
-        painter,
-        geometry.clone(),
-        world,
-        canvas,
-        zoom,
-        pan,
-        search_highlight_outer_stroke(),
-    );
-    let inner = paint_shape_overlay(
-        painter,
-        geometry,
-        world,
-        canvas,
-        zoom,
-        pan,
-        search_highlight_inner_stroke(),
-    );
-    outer || inner
 }
 
 pub(super) fn drc_overlay_primary_color() -> egui::Color32 {
@@ -1780,6 +1219,7 @@ pub(super) fn paint_parameterized_grid_overlay(
     pan: egui::Vec2,
 ) -> usize {
     let mut drawn = 0usize;
+    let scale = world_to_screen_scale(world, canvas, zoom);
     for grid in grids {
         if !parameterized_grid_is_visible(grid, layers, visibility, zoom) {
             continue;
@@ -1788,6 +1228,11 @@ pub(super) fn paint_parameterized_grid_overlay(
             continue;
         };
         let stroke = parameterized_grid_stroke(grid, layers, owner_type);
+        // Repeated strokes blend over the entire canvas when the pitch is
+        // smaller than a stroke and its antialiasing fringe.
+        if grid.step as f64 * f64::from(scale) < f64::from(stroke.width + 1.0) {
+            continue;
+        }
         let Some(grid_viewport) = intersect_rect(viewport, grid_bounds) else {
             continue;
         };
@@ -1811,9 +1256,70 @@ pub(super) fn paint_parameterized_grid_overlay(
     drawn
 }
 
-#[path = "flyline_dashes.rs"]
-mod flyline_dashes;
-use flyline_dashes::FlylineDashes;
+pub(super) fn paint_native_grid_overlay(
+    painter: &egui::Painter,
+    scene: &native_canvas::NativeCanvasScene,
+    layers: &[LayerUiState],
+    visibility: ObjectVisibility,
+    viewport: Rect32,
+    world: Rect32,
+    canvas: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+) -> usize {
+    let scale = world_to_screen_scale(world, canvas, zoom);
+    let mut ids = Vec::new();
+    let mut strokes = std::collections::HashMap::new();
+    for (id, grid) in scene.styled_grid_definitions() {
+        if !parameterized_grid_is_visible(grid, layers, visibility, zoom) {
+            continue;
+        }
+        let Some(owner_type) = grid_owner_type(grid) else {
+            continue;
+        };
+        let stroke = parameterized_grid_stroke(grid, layers, owner_type);
+        if grid.step as f64 * f64::from(scale) < f64::from(stroke.width + 1.0) {
+            continue;
+        }
+        ids.push(id);
+        strokes.insert(id, stroke);
+    }
+    if ids.is_empty() {
+        return 0;
+    }
+    let bounds = chip_view_backend::QueryRect {
+        ll_x: viewport.lx,
+        ll_y: viewport.ly,
+        ur_x: viewport.hx,
+        ur_y: viewport.hy,
+    };
+    match scene.session().query_grid_lines(&bounds, &ids) {
+        Ok(lines) => {
+            for line in &lines {
+                let begin = Point32 {
+                    x: line.x1,
+                    y: line.y1,
+                };
+                let end = Point32 {
+                    x: line.x2,
+                    y: line.y2,
+                };
+                painter.line_segment(
+                    [
+                        world_to_screen_point(begin, world, canvas, zoom, pan),
+                        world_to_screen_point(end, world, canvas, zoom, pan),
+                    ],
+                    strokes[&line.grid_id],
+                );
+            }
+            lines.len()
+        }
+        Err(error) => {
+            log::warn!("native grid viewport query failed: {error}");
+            0
+        }
+    }
+}
 
 /// Flylines collapse into visual noise below this on-screen span, so they
 /// are skipped entirely (most valuable at extreme zoom-out).
@@ -2938,16 +2444,6 @@ pub(super) fn edit_pick_tolerance_dbu(world: Rect32, canvas: egui::Rect, zoom: f
     (EDIT_PICK_TOLERANCE_PX / scale).ceil().max(0.0) as i32
 }
 
-/// Chebyshev distance from a point to a rectangle: 0 while inside, otherwise
-/// the gap to the nearest horizontal or vertical edge.
-pub(super) fn rect_edge_distance_dbu(rect: Rect32, point: Point32) -> i32 {
-    rect.lx
-        .saturating_sub(point.x)
-        .max(point.x.saturating_sub(rect.hx))
-        .max(rect.ly.saturating_sub(point.y))
-        .max(point.y.saturating_sub(rect.hy))
-}
-
 pub(super) fn ruler_edge_snap_radius_dbu(world: Rect32, canvas: egui::Rect, zoom: f32) -> i32 {
     let scale = world_to_screen_scale(world, canvas, zoom);
     if !scale.is_finite() || scale <= 0.0 {
@@ -3047,6 +2543,7 @@ pub(super) fn zoom_at_screen_pos(
     (new_zoom, new_pan)
 }
 
+#[cfg(test)]
 pub(super) fn translate_rect(rect: Rect32, dx: i32, dy: i32) -> Rect32 {
     Rect32 {
         lx: rect.lx.saturating_add(dx),
@@ -3056,80 +2553,8 @@ pub(super) fn translate_rect(rect: Rect32, dx: i32, dy: i32) -> Rect32 {
     }
 }
 
-pub(super) fn overview_lod_candidates(preferred_lod: u8) -> [u8; 4] {
-    match preferred_lod {
-        3 => [3, 2, 1, 0],
-        2 => [2, 1, 0, 3],
-        1 => [1, 0, 2, 3],
-        _ => [0, 1, 2, 3],
-    }
-}
-
-pub(super) fn tile_is_useful_overview(
-    tile: &chip_model::GeometryViewTileRecord,
-    world: Rect32,
-) -> bool {
-    tile.shape_count > 0 && !crate::canvas_gpu3d::tile_is_full_die(tile.bbox, world)
-}
-
-pub(super) fn select_overview_lod(
-    db: &ChipViewDb,
-    layer_ids: &[LayerId],
-    viewport: Rect32,
-    world: Rect32,
-) -> Option<u8> {
-    crate::canvas_gpu3d::choose_overview_lod(
-        [0_u8, 1, 2, 3].into_iter().map(|lod| {
-            let mut total = 0usize;
-            let mut useful = 0usize;
-            for layer_id in layer_ids {
-                for tile in db.query_view_tiles(lod, *layer_id, viewport) {
-                    total += 1;
-                    if tile_is_useful_overview(tile, world) {
-                        useful += 1;
-                    }
-                }
-            }
-            (lod, total, useful)
-        }),
-        crate::canvas_gpu3d::OVERVIEW_INSTANCE_BUDGET,
-    )
-}
-
-pub(super) fn overview_tiles_for_layer<'a>(
-    db: &'a ChipViewDb,
-    preferred_lod: u8,
-    layer_id: LayerId,
-    viewport: Rect32,
-    world: Rect32,
-) -> Vec<&'a chip_model::GeometryViewTileRecord> {
-    for lod in overview_lod_candidates(preferred_lod) {
-        let tiles: Vec<_> = db
-            .query_view_tiles(lod, layer_id, viewport)
-            .into_iter()
-            .filter(|tile| tile_is_useful_overview(tile, world))
-            .collect();
-        if !tiles.is_empty() {
-            return tiles;
-        }
-    }
-    Vec::new()
-}
-
-pub(super) fn can_start_edit_command(
-    has_draft: bool,
-    has_pending_edit: bool,
-    has_pending_session_action: bool,
-) -> bool {
-    !has_draft && !has_pending_edit && !has_pending_session_action
-}
-
 pub(super) fn edit_poll_repaint_interval(has_pending_command: bool) -> Option<Duration> {
     has_pending_command.then_some(Duration::from_millis(100))
-}
-
-pub(super) fn snapshot_signature_for_db(db: &ChipViewDb) -> SnapshotFileSignature {
-    snapshot_file_signature(db.watch_paths().iter().cloned())
 }
 
 pub(super) fn snapshot_file_signature(
@@ -3147,9 +2572,16 @@ pub(super) fn snapshot_file_signature(
 }
 
 pub(super) fn snapshot_file_stamp(path: &Path) -> Option<SnapshotFileStamp> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
     fs::metadata(path).ok().map(|metadata| SnapshotFileStamp {
         modified: metadata.modified().ok(),
         len: metadata.len(),
+        #[cfg(unix)]
+        device: metadata.dev(),
+        #[cfg(unix)]
+        inode: metadata.ino(),
     })
 }
 
@@ -3158,187 +2590,6 @@ pub(super) fn snapshot_file_signature_changed(
     current: &SnapshotFileSignature,
 ) -> bool {
     previous != current
-}
-
-pub(super) fn edit_result_action(result: &GeometryEditResult) -> EditResultAction {
-    // A staging revision acknowledges an in-memory placement before publication.
-    let reload_accepted = result.staging_revision.is_none();
-    let (reload_snapshot, message) = match result.status {
-        GeometryEditStatus::Accepted => (reload_accepted, accepted_edit_result_message(result)),
-        GeometryEditStatus::AdjustedAccepted => {
-            let staging_revision = result
-                .staging_revision
-                .map(|revision| format!(" staging revision {revision}"))
-                .unwrap_or_default();
-            (
-                reload_accepted,
-                format!(
-                    "edit adjusted: shape {} version {} bbox {} {} {} {}{}",
-                    result.shape_id,
-                    result.new_version,
-                    result.committed_bbox.lx,
-                    result.committed_bbox.ly,
-                    result.committed_bbox.hx,
-                    result.committed_bbox.hy,
-                    staging_revision
-                ),
-            )
-        }
-        GeometryEditStatus::Rejected => (
-            false,
-            format!(
-                "edit rejected: shape {} restored to original geometry",
-                result.shape_id
-            ),
-        ),
-        GeometryEditStatus::Conflict => (
-            result.staging_revision.is_none(),
-            format!("edit conflict: shape {}; retry the edit", result.shape_id),
-        ),
-    };
-
-    EditResultAction {
-        reload_snapshot,
-        selected_shape_id: Some(result.shape_id),
-        message: append_edit_diagnostic(message, result),
-    }
-}
-
-pub(super) fn accepted_edit_result_message(result: &GeometryEditResult) -> String {
-    let source_version = result.source_version.unwrap_or(result.new_version);
-    if result.shape_id == 0 {
-        return match result.staging_revision {
-            Some(staging_revision) => format!(
-                "edit accepted: staged macro source version {} staging revision {}",
-                source_version, staging_revision
-            ),
-            None => format!("edit accepted: staged macro version {source_version}"),
-        };
-    }
-    match result.staging_revision {
-        Some(staging_revision) => format!(
-            "edit accepted: shape {} source version {} staging revision {}",
-            result.shape_id, source_version, staging_revision
-        ),
-        None => format!(
-            "edit accepted: shape {} version {}",
-            result.shape_id, result.new_version
-        ),
-    }
-}
-
-pub(super) fn append_edit_diagnostic(mut message: String, result: &GeometryEditResult) -> String {
-    let Some(diagnostic) = result.message.as_deref().map(str::trim) else {
-        return message;
-    };
-    if diagnostic.is_empty() {
-        return message;
-    }
-
-    message.push_str(": ");
-    message.push_str(diagnostic);
-    message
-}
-
-pub(super) fn diagnostics_lines(
-    memory: &ChipViewMemoryStats,
-    delta: &DeltaStats,
-    view_tile_count: usize,
-    exact_cache: RenderCacheStats,
-    tile_cache: RenderCacheStats,
-) -> Vec<String> {
-    let mut lines = vec![
-        format!("mmap bytes: {}", memory.mapped_bytes.total()),
-        format!("index bytes: {}", memory.index_bytes.total_bytes),
-        format!("total memory: {}", memory.mapped_plus_index_bytes),
-        format!("view tiles: {view_tile_count}"),
-        cache_stats_line("exact cache", exact_cache),
-        cache_stats_line("tile cache", tile_cache),
-        format!("delta records: {}", delta.record_count),
-    ];
-
-    lines.push(match (
-        delta.latest_sequence_id,
-        delta.latest_command_id,
-        delta.latest_shape_id,
-        delta.latest_old_version,
-        delta.latest_new_version,
-    ) {
-        (Some(sequence_id), Some(command_id), Some(shape_id), Some(old_version), Some(new_version)) => {
-            format!("latest delta: seq {sequence_id} cmd {command_id} shape {shape_id} v{old_version}->{new_version}")
-        }
-        _ => "latest delta: none".to_string(),
-    });
-
-    lines
-}
-
-pub(super) fn design_metadata_lines(manifest: &chip_model::DesignMetadata) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(name) = manifest.design_name.as_deref() {
-        lines.push(format!("design: {name}"));
-    }
-    if let Some(version) = manifest.design_version.as_deref() {
-        lines.push(format!("design version: {version}"));
-    }
-    if let Some(dbu_per_micron) = manifest.dbu_per_micron {
-        lines.push(format!("dbu per micron: {dbu_per_micron}"));
-    }
-    if let Some(manufacture_grid) = manifest.manufacture_grid {
-        lines.push(format!("manufacture grid: {manufacture_grid}"));
-    }
-    if let Some(dirty_lod_tile_count) = manifest.dirty_lod_tile_count {
-        lines.push(format!("dirty LOD tiles: {dirty_lod_tile_count}"));
-    }
-    if let Some(dirty_lod_rebuild_candidate_count) = manifest.dirty_lod_rebuild_candidate_count {
-        lines.push(format!(
-            "dirty LOD candidates: {dirty_lod_rebuild_candidate_count}"
-        ));
-    }
-    if let Some(written_side_file_count) = manifest.written_side_file_count {
-        lines.push(format!("written side files: {written_side_file_count}"));
-    }
-    if let Some(reused_side_file_count) = manifest.reused_side_file_count {
-        lines.push(format!("reused side files: {reused_side_file_count}"));
-    }
-    lines
-}
-
-pub(super) fn semantic_metadata_lines(
-    site_count: usize,
-    master_count: usize,
-    via_count: usize,
-    grid_count: usize,
-    netlist: Option<&NetlistDiagnosticCounts>,
-    group_count: usize,
-) -> Vec<String> {
-    let mut lines = vec![
-        format!("sites: {site_count}"),
-        format!("masters: {master_count}"),
-        format!("via definitions: {via_count}"),
-        format!("grid definitions: {grid_count}"),
-    ];
-    if let Some(NetlistDiagnosticCounts {
-        endpoints,
-        nets,
-        buses,
-    }) = netlist
-    {
-        lines.extend([
-            format!("connectivity endpoints: {endpoints}"),
-            format!("net definitions: {nets}"),
-            format!("buses: {buses}"),
-        ]);
-    }
-    lines.push(format!("groups: {group_count}"));
-    lines
-}
-
-pub(super) fn cache_stats_line(label: &str, stats: RenderCacheStats) -> String {
-    format!(
-        "{label}: {} entries, {} hits, {} misses",
-        stats.entries, stats.hits, stats.misses
-    )
 }
 
 #[cfg(test)]
@@ -3402,102 +2653,6 @@ pub(super) fn canvas_cursor_icon(hovered: bool, pan_active: bool) -> Option<egui
     }
 }
 
-pub(super) fn instance_move_is_allowed(owner_type: u8) -> bool {
-    OwnerType::from_raw(owner_type) == Some(OwnerType::InstanceBBox)
-}
-
-/// Picks the editable instance bbox under (or within `tolerance_dbu` of) the
-/// point. Exact containment wins over near-misses; within each group the
-/// later candidate in iteration order wins, preserving the previous
-/// topmost-shape behavior. `tolerance_dbu` is 0 for an exact hit test.
-pub(super) fn pick_top_editable_instance_bbox<'a>(
-    candidates: impl IntoIterator<Item = (&'a ShapeRecord, &'a OwnerRef)>,
-    point: Point32,
-    tolerance_dbu: i32,
-) -> Option<ShapeId> {
-    let mut best: Option<(i64, std::cmp::Reverse<usize>, ShapeId)> = None;
-    for (index, (shape, owner)) in candidates.into_iter().enumerate() {
-        if !(shape.state == ShapeState::Alive as u8
-            && shape.kind == ShapeKind::Rect as u8
-            && OwnerType::from_raw(owner.owner_type) == Some(OwnerType::InstanceBBox))
-        {
-            continue;
-        }
-        let distance = i64::from(rect_edge_distance_dbu(shape.bbox, point));
-        if distance > i64::from(tolerance_dbu) {
-            continue;
-        }
-        let key = (distance, std::cmp::Reverse(index));
-        if best
-            .as_ref()
-            .is_none_or(|(best_distance, best_index, _)| key < (*best_distance, *best_index))
-        {
-            best = Some((distance, std::cmp::Reverse(index), shape.id));
-        }
-    }
-    best.map(|(_, _, shape_id)| shape_id)
-}
-
-pub(super) fn edit_capability_lines(
-    shape: &ShapeRecord,
-    owner: Option<&OwnerRef>,
-    edit_enabled: bool,
-) -> Vec<String> {
-    if !edit_enabled {
-        return vec!["edit: view-only session".to_string()];
-    }
-    if shape.state != ShapeState::Alive as u8 {
-        return vec!["edit: read-only, shape is not alive".to_string()];
-    }
-    if shape.kind != ShapeKind::Rect as u8 {
-        return vec!["edit: read-only, only rect shapes are editable".to_string()];
-    }
-
-    let Some(owner) = owner else {
-        return vec!["edit: read-only, owner unavailable".to_string()];
-    };
-
-    if !instance_move_is_allowed(owner.owner_type) {
-        return vec![format!(
-            "edit: read-only, {} is not editable",
-            ChipViewDb::owner_type_label(owner.owner_type)
-        )];
-    }
-
-    vec![
-        "edit: move".to_string(),
-        "edit note: instance resize is rejected; move preserves master size".to_string(),
-    ]
-}
-
-pub(super) fn is_context_owner_type(owner_type: u8) -> bool {
-    matches!(
-        OwnerType::from_raw(owner_type),
-        Some(OwnerType::TrackGrid | OwnerType::GCellGrid | OwnerType::Obs)
-    )
-}
-
-pub(super) fn owner_uses_layer_visibility(owner_type: Option<OwnerType>) -> bool {
-    !matches!(
-        owner_type,
-        Some(
-            OwnerType::Die
-                | OwnerType::Core
-                | OwnerType::Row
-                | OwnerType::InstanceBBox
-                | OwnerType::InstanceHalo
-                | OwnerType::Region
-        )
-    )
-}
-
-pub(super) fn shape_uses_layer_visibility(
-    shape: &ShapeRecord,
-    owner_type: Option<OwnerType>,
-) -> bool {
-    shape.layer_id != LAYOUT_GEOMETRY_LAYER && owner_uses_layer_visibility(owner_type)
-}
-
 pub(super) fn object_visibility_needs_layout_layer(visibility: ObjectVisibility) -> bool {
     visibility.instances.any_visible()
         || visibility.fill
@@ -3507,14 +2662,6 @@ pub(super) fn object_visibility_needs_layout_layer(visibility: ObjectVisibility)
         || visibility.gcells
         || visibility.obstructions
         || visibility.regions
-}
-
-pub(super) fn is_renderable_shape(shape: &chip_model::ShapeRecord) -> bool {
-    shape.state == ShapeState::Alive as u8 && is_renderable_shape_kind(shape.kind)
-}
-
-pub(super) fn is_renderable_shape_kind(kind: u8) -> bool {
-    kind == ShapeKind::Rect as u8 || kind == ShapeKind::Line as u8 || kind == ShapeKind::Point as u8
 }
 
 pub(super) fn overlay_shape_ids(
@@ -3566,202 +2713,56 @@ pub(super) fn shape_xy_rect(geometry: ShapeGeometry) -> Option<Rect32> {
     }
 }
 
-pub(super) fn selection_detail_lines(
-    shape: &ShapeRecord,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-    owner_local_name: Option<&str>,
-) -> Vec<String> {
-    let mut lines = vec![
-        format!("shape: {}", shape.id),
-        format!("kind: {}", shape_kind_label(shape.kind)),
-        format!("state: {}", shape_state_label(shape.state)),
-        format!("version: {}", shape.version),
-        format!("flags: 0x{:04x}", shape.flags),
-    ];
-
-    if let Some(owner) = owner {
-        lines.push(format!(
-            "owner: {} {}",
-            ChipViewDb::owner_type_label(owner.owner_type),
-            owner.owner_id
-        ));
-        lines.push(format!("owner flags: 0x{:04x}", owner.flags));
-        if let Some(name) = owner_name {
-            lines.push(format!("name: {name}"));
+pub(super) fn native_via_detail_lines(detail: &chip_view_backend::EntityDetail) -> Vec<String> {
+    let mut lines = Vec::new();
+    let pair = |[x, y]: [i32; 2]| format!("{x},{y}");
+    for via in &detail.vias {
+        lines.push(format!("via: {}", via.name));
+        let source = if via.from_design {
+            "design"
+        } else {
+            "technology"
+        };
+        let via_type = if via.generated { "generated" } else { "fixed" };
+        lines.push(format!("via type: {source} {via_type}"));
+        if !via.layers.is_empty() {
+            lines.push(format!("via layers: {}", via.layers.join(" / ")));
         }
-        if let Some(local_name) = owner_local_name {
-            lines.push(format!("local name: {local_name}"));
-            if let Some(local_info) = OwnerLocalInfo::parse(local_name) {
-                lines.extend(owner_local_info_lines(&local_info));
+        if via.generated {
+            if !via.rule.is_empty() {
+                lines.push(format!("via rule: {}", via.rule));
             }
+            lines.push(format!(
+                "via cut: size {} spacing {}",
+                pair(via.cut_size),
+                pair(via.cut_spacing)
+            ));
+            lines.push(format!(
+                "via enclosure: bottom {} top {}",
+                pair(via.bottom_enclosure),
+                pair(via.top_enclosure)
+            ));
+            lines.push(format!("via row/col: {},{}", via.rows, via.columns));
         }
-        lines.push(format!(
-            "path: {} {} {} {}",
-            owner.path0, owner.path1, owner.path2, owner.path3
-        ));
-    } else {
-        lines.push("owner: unavailable".to_string());
-    }
-
-    lines
-}
-
-pub(super) fn owner_local_info_lines(local_info: &OwnerLocalInfo) -> Vec<String> {
-    if local_info.kind == "via" {
-        return via_local_info_lines(local_info);
-    }
-
-    let mut lines = Vec::new();
-    if let Some(master) = local_info.field("master") {
-        lines.push(format!("master: {master}"));
-    }
-    if let Some(site) = local_info.field("site") {
-        lines.push(format!("site: {site}"));
-    }
-    lines
-}
-
-pub(super) fn via_local_info_lines(local_info: &OwnerLocalInfo) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(via) = local_info.field("via") {
-        lines.push(format!("via: {via}"));
-    }
-    if let Some(master) = local_info.field("master") {
-        lines.push(format!("via master: {master}"));
-    }
-    if let Some(via_type) = local_info.field("type") {
-        lines.push(format!("via type: {via_type}"));
-    }
-    if let Some(rule) = local_info.field("rule") {
-        lines.push(format!("via rule: {rule}"));
-    }
-
-    let bottom = local_info.field("bottom");
-    let cut = local_info.field("cut");
-    let top = local_info.field("top");
-    if bottom.is_some() || cut.is_some() || top.is_some() {
-        lines.push(format!(
-            "via layers: {} / {} / {}",
-            bottom.unwrap_or("?"),
-            cut.unwrap_or("?"),
-            top.unwrap_or("?")
-        ));
-    }
-
-    let cut_size = local_info.field("cut_size");
-    let cut_spacing = local_info.field("cut_spacing");
-    if cut_size.is_some() || cut_spacing.is_some() {
-        lines.push(format!(
-            "via cut: size {} spacing {}",
-            cut_size.unwrap_or("?"),
-            cut_spacing.unwrap_or("?")
-        ));
-    }
-
-    let enclosure_bottom = local_info.field("enclosure_bottom");
-    let enclosure_top = local_info.field("enclosure_top");
-    if enclosure_bottom.is_some() || enclosure_top.is_some() {
-        lines.push(format!(
-            "via enclosure: bottom {} top {}",
-            enclosure_bottom.unwrap_or("?"),
-            enclosure_top.unwrap_or("?")
-        ));
-    }
-
-    if let Some(rowcol) = local_info.field("rowcol") {
-        lines.push(format!("via row/col: {rowcol}"));
-    }
-    if local_info.field("default") == Some("true") {
-        lines.push("via default: true".to_string());
-    }
-    lines
-}
-
-pub(super) fn selection_connectivity_lines(endpoints: &[&ConnectivityMetadata]) -> Vec<String> {
-    let mut lines = selection_connectivity_header_lines(endpoints);
-    for endpoint in endpoints.iter().take(MAX_SELECTION_ENDPOINT_LINES) {
-        lines.push(selection_connectivity_endpoint_line(endpoint));
-    }
-    if let Some(line) = selection_connectivity_omitted_line(endpoints) {
-        lines.push(line);
-    }
-    lines
-}
-
-pub(super) fn selection_connectivity_header_lines(
-    endpoints: &[&ConnectivityMetadata],
-) -> Vec<String> {
-    if endpoints.is_empty() {
-        return Vec::new();
-    }
-
-    vec![format!("connectivity endpoints: {}", endpoints.len())]
-}
-
-pub(super) fn selection_connectivity_endpoint_line(endpoint: &ConnectivityMetadata) -> String {
-    format!(
-        "endpoint: {} {} {} master:{}",
-        empty_label(&endpoint.endpoint_type),
-        empty_label(&endpoint.instance_name),
-        empty_label(&endpoint.pin_name),
-        empty_label(&endpoint.master_name)
-    )
-}
-
-pub(super) fn selection_connectivity_omitted_line(
-    endpoints: &[&ConnectivityMetadata],
-) -> Option<String> {
-    (endpoints.len() > MAX_SELECTION_ENDPOINT_LINES).then(|| {
-        format!(
-            "endpoints omitted: {}",
-            endpoints.len() - MAX_SELECTION_ENDPOINT_LINES
-        )
-    })
-}
-
-pub(super) fn selection_connectivity_endpoints<'a>(
-    db: &'a ChipViewDb,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-) -> Vec<&'a ConnectivityMetadata> {
-    let Some(owner_name) = owner_name else {
-        return Vec::new();
-    };
-    match owner.and_then(|owner| OwnerType::from_raw(owner.owner_type)) {
-        Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo) => {
-            db.connectivity_for_instance(owner_name)
+        if via.is_default {
+            lines.push("via default: true".to_owned());
         }
-        Some(
-            OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape,
-        ) => db.connectivity_for_pin(owner_name),
-        _ => db.connectivity_for_net(owner_name),
+        if !via.placement_orientation.is_empty() {
+            lines.push(format!("via orientation: {}", via.placement_orientation));
+        }
+        if via.placement_masks.iter().any(|&mask| mask != 0) {
+            let [top, cut, bottom] = via.placement_masks;
+            lines.push(format!("via masks (top/cut/bottom): {top}/{cut}/{bottom}"));
+        }
+        if via.array_rows > 0 && via.array_columns > 0 {
+            lines.push(format!(
+                "via placement rows/columns: {},{}",
+                via.array_rows, via.array_columns
+            ));
+            lines.push(format!("via placement step: {}", pair(via.array_step)));
+        }
     }
-}
-
-pub(super) fn empty_label(value: &str) -> &str {
-    if value.is_empty() {
-        "-"
-    } else {
-        value
-    }
-}
-
-pub(super) fn shape_kind_label(kind: u8) -> &'static str {
-    match kind {
-        value if value == ShapeKind::Point as u8 => "point",
-        value if value == ShapeKind::Line as u8 => "line",
-        value if value == ShapeKind::Rect as u8 => "rect",
-        _ => "other",
-    }
-}
-
-pub(super) fn shape_state_label(state: u8) -> &'static str {
-    match state {
-        value if value == ShapeState::Alive as u8 => "alive",
-        value if value == ShapeState::Deleted as u8 => "deleted",
-        _ => "other",
-    }
+    lines
 }
 
 pub(super) fn first_existing_shape_id<F>(
@@ -3850,8 +2851,8 @@ pub(super) fn focus_view_on_bbox(
     let canvas_width = canvas.width().max(1.0);
     let canvas_height = canvas.height().max(1.0);
     let base_scale = world_to_screen_scale(world, canvas, 1.0).max(f32::MIN_POSITIVE);
-    let target_width = (i64::from(target.hx) - i64::from(target.lx)).max(1) as f32;
-    let target_height = (i64::from(target.hy) - i64::from(target.ly)).max(1) as f32;
+    let target_width = (target.hx - target.lx).max(1) as f32;
+    let target_height = (target.hy - target.ly).max(1) as f32;
     let target_scale =
         (canvas_width / target_width).min(canvas_height / target_height) * FOCUS_VIEWPORT_FILL;
     let zoom = (target_scale / base_scale).clamp(1.0, 50_000.0);
@@ -3923,14 +2924,21 @@ pub(super) fn reduced_motion_requested(value: Option<&str>) -> bool {
     env_flag_requested(value)
 }
 
-pub(super) fn retain_existing_shape_id<F>(
-    shape_id: Option<ShapeId>,
-    mut exists: F,
-) -> Option<ShapeId>
-where
-    F: FnMut(ShapeId) -> bool,
-{
-    shape_id.filter(|shape_id| exists(*shape_id))
+pub(super) fn sidebar_section_heights(available_height: f32) -> SidebarSectionHeights {
+    let available_height = available_height.max(360.0);
+    let view = (available_height / 13.0).clamp(54.0, 78.0);
+    let interaction = (available_height * 2.0 / 13.0).clamp(136.0, 180.0);
+    let list_total =
+        (available_height - view - interaction - SIDEBAR_SECTION_RESERVE_HEIGHT).max(220.0);
+    let physical_layers = (list_total * 0.5).clamp(120.0, 420.0);
+    let drawing_data = (list_total - physical_layers).clamp(120.0, 420.0);
+
+    SidebarSectionHeights {
+        view,
+        interaction,
+        physical_layers,
+        drawing_data,
+    }
 }
 
 pub(super) fn next_native_command_id(counter: &mut u32) -> u64 {
@@ -4057,7 +3065,8 @@ pub(super) fn layer_hover_text(layer: &LayerUiState) -> String {
     text
 }
 
-pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: i32) {
+pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: impl Into<i64>) {
+    let value = value.into();
     if value > 0 {
         text.push_str(&format!("\n{label}: {value}"));
     }
@@ -4066,30 +3075,34 @@ pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CanvasDragMode {
     Pan,
-    Edit,
+    Orbit,
     MacroMove,
+    RouteMove { source: u64, revision: u64 },
     MacroMarquee,
+    NativeMarquee,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PanDragState {
     mode: Option<CanvasDragMode>,
-    accumulated_delta: egui::Vec2,
-}
-
-impl Default for PanDragState {
-    fn default() -> Self {
-        Self {
-            mode: None,
-            accumulated_delta: egui::Vec2::ZERO,
-        }
-    }
+    press_origin: Option<egui::Pos2>,
 }
 
 impl PanDragState {
     pub(super) fn start(&mut self, mode: CanvasDragMode) {
+        self.press_origin = None;
         self.mode = Some(mode);
-        self.accumulated_delta = egui::Vec2::ZERO;
+    }
+
+    pub(super) fn start_at(&mut self, mode: CanvasDragMode, origin: egui::Pos2) {
+        self.start(mode);
+        self.press_origin = Some(origin);
+    }
+
+    // Per-frame deltas omit motion below egui's initial drag threshold and
+    // the last motion if it arrives in the same frame as the release.
+    pub(super) fn displacement(&self, point: egui::Pos2) -> Option<egui::Vec2> {
+        Some(point - self.press_origin?)
     }
 
     pub(super) fn mode(&self) -> Option<CanvasDragMode> {
@@ -4100,18 +3113,16 @@ impl PanDragState {
         pan + frame_delta
     }
 
-    pub(super) fn accumulate(&mut self, frame_delta: egui::Vec2) -> egui::Vec2 {
-        self.accumulated_delta += frame_delta;
-        self.accumulated_delta
-    }
-
     pub(super) fn reset(&mut self) {
         self.mode = None;
-        self.accumulated_delta = egui::Vec2::ZERO;
+        self.press_origin = None;
     }
 }
 
-pub(super) fn write_bridge_json(path: &Path, command: &impl Serialize) -> std::io::Result<()> {
+pub(super) fn write_session_action_command(
+    path: &Path,
+    command: &SessionActionCommand,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

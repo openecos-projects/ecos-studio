@@ -134,12 +134,6 @@ impl CameraController3d {
         self.target.set_front();
     }
 
-    #[cfg(test)]
-    pub fn fit_world(&mut self, world_min: Vec3, world_max: Vec3, stack_height: f32) {
-        self.cancel_inertia();
-        self.target.fit_world(world_min, world_max, stack_height);
-    }
-
     pub fn fit_world_with_aspect(
         &mut self,
         world_min: Vec3,

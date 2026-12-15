@@ -1,18 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use chip_model::Rect32;
 use eframe::egui;
-use serde_json::Value;
 
 use super::{
     contextual_map_focus_bbox, ecos_accent, ecos_text_primary, ecos_text_secondary, ecos_warning,
     info_panel_label, section_heading, FocusTransition, LoadedViewer, PendingFocus,
 };
-
-const MAX_COMPONENT_LABELS: usize = 8;
-const MAX_TERMINAL_EXAMPLES: usize = 3;
 
 pub(super) struct LvsAnalysis {
     filter: String,
@@ -23,9 +17,8 @@ pub(super) struct LvsAnalysis {
     connectivity: Vec<LvsConnectivityAnomaly>,
     entities: Vec<LvsEntityAnomaly>,
     groups: Vec<LvsFaultGroup>,
-    distinct_types: Vec<String>,
-    cached_filter_key: Option<(String, Option<String>, usize)>,
-    cached_filtered_indices: Vec<usize>,
+    bbox: Option<Rect32>,
+    geometry: chip_view_backend::LvsGeometryHandle,
     load_error: Option<String>,
 }
 
@@ -57,58 +50,75 @@ struct LvsEntityAnomaly {
 struct LvsFaultGroup {
     violation_type: String,
     net: String,
-    components: BTreeSet<usize>,
+    component_count: usize,
+    component_examples: Vec<usize>,
     terminal_count: usize,
     shape_count: usize,
-    shapes: Vec<Rect32>,
     bbox: Option<Rect32>,
     terminal_examples: Vec<String>,
 }
 
-struct ParsedLvs {
-    run_state: Option<String>,
-    summary_counts: Vec<(String, usize)>,
-    connectivity: Vec<LvsConnectivityAnomaly>,
-    entities: Vec<LvsEntityAnomaly>,
-    groups: Vec<LvsFaultGroup>,
-}
-
 impl LvsAnalysis {
+    pub(super) fn invalidate_locations(&mut self) {
+        self.bbox = None;
+        self.geometry = chip_view_backend::LvsGeometryHandle::null();
+        for group in &mut self.groups {
+            group.bbox = None;
+        }
+    }
+
     pub(super) fn load(data_path: Option<PathBuf>) -> Option<Self> {
         let data_path = data_path?;
-        let parsed = if data_path.extension().is_some_and(|e| e == "gdisplay") {
-            load_geometry(&data_path)
-        } else {
-            fs::read_to_string(&data_path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| parse_lvs_json_text(&text))
-        };
-        match parsed {
-            Ok(parsed) => {
-                let distinct_types = parsed
-                    .groups
-                    .iter()
-                    .map(|g| g.violation_type.clone())
-                    .collect::<BTreeSet<_>>()
+        let report = data_path
+            .to_str()
+            .ok_or_else(|| "LVS report path is not UTF-8".to_owned())
+            .and_then(|path| chip_view_backend::load_lvs(path).map_err(|error| error.to_string()));
+        Some(match report {
+            Ok(report) => Self {
+                data_path,
+                run_state: report.has_run_state.then_some(report.run_state),
+                connectivity: report
+                    .connectivity
                     .into_iter()
-                    .collect();
-                Some(Self {
-                    filter: String::new(),
-                    type_filter: None,
-                    data_path,
-                    run_state: parsed.run_state,
-                    summary_counts: parsed.summary_counts,
-                    connectivity: parsed.connectivity,
-                    entities: parsed.entities,
-                    groups: parsed.groups,
-                    distinct_types,
-                    cached_filter_key: None,
-                    cached_filtered_indices: Vec::new(),
-                    load_error: None,
-                })
-            }
-            Err(error) => Some(Self::failed(data_path, error)),
-        }
+                    .map(|row| LvsConnectivityAnomaly {
+                        name: row.name,
+                        total: row.total,
+                        open: row.open,
+                        open_percentage: row.open_percentage,
+                        short: row.short_count,
+                        short_percentage: row.short_percentage,
+                    })
+                    .collect(),
+                entities: report
+                    .entities
+                    .into_iter()
+                    .map(|row| LvsEntityAnomaly {
+                        entity: row.entity,
+                        def_count: row.def_count,
+                        netlist_count: row.netlist_count,
+                        difference: row.difference,
+                    })
+                    .collect(),
+                groups: report
+                    .groups
+                    .into_iter()
+                    .map(|row| LvsFaultGroup {
+                        violation_type: row.violation_type,
+                        net: row.net,
+                        component_count: row.component_count,
+                        component_examples: row.component_examples,
+                        terminal_count: row.terminal_count,
+                        shape_count: row.shape_count,
+                        bbox: row.has_bbox.then(|| rect32(row.bbox)),
+                        terminal_examples: row.terminal_examples,
+                    })
+                    .collect(),
+                bbox: report.has_bbox.then(|| rect32(report.bbox)),
+                geometry: report.geometry,
+                load_error: None,
+            },
+            Err(error) => Self::failed(data_path, error),
+        })
     }
 
     fn failed(data_path: PathBuf, load_error: String) -> Self {
@@ -121,9 +131,8 @@ impl LvsAnalysis {
             connectivity: Vec::new(),
             entities: Vec::new(),
             groups: Vec::new(),
-            distinct_types: Vec::new(),
-            cached_filter_key: None,
-            cached_filtered_indices: Vec::new(),
+            bbox: None,
+            geometry: chip_view_backend::LvsGeometryHandle::null(),
             load_error: Some(load_error),
         }
     }
@@ -132,52 +141,21 @@ impl LvsAnalysis {
         self.connectivity.len() + self.entities.len() + self.groups.len()
     }
 
-    pub(super) fn data_path(&self) -> &Path {
-        &self.data_path
-    }
-
-    pub(super) fn studio_group(
-        &self,
-        index: Option<usize>,
-        name: Option<&str>,
-    ) -> Option<(usize, Rect32)> {
-        let index = index.or_else(|| {
-            self.groups
-                .iter()
-                .position(|g| Some(g.net.as_str()) == name)
-        })?;
-        Some((index, self.groups.get(index)?.bbox?))
-    }
-
-    pub(super) fn group_key(&self, index: usize) -> Option<(String, String)> {
-        // Fault records are grouped by violation type and net in both report formats.
-        let group = self.groups.get(index)?;
-        Some((group.violation_type.clone(), group.net.clone()))
-    }
-
-    pub(super) fn find_group(&self, (violation_type, net): &(String, String)) -> Option<usize> {
-        self.groups
-            .iter()
-            .position(|group| group.violation_type == *violation_type && group.net == *net)
-    }
-
-    pub(super) fn selected_shape_rects(&self, selected_group: Option<usize>) -> Option<&[Rect32]> {
-        let group = self.groups.get(selected_group?)?;
-        (!group.shapes.is_empty()).then_some(group.shapes.as_slice())
-    }
-
-    pub(super) fn all_shape_rects(&self) -> impl Iterator<Item = &Rect32> {
-        self.groups.iter().flat_map(|group| group.shapes.iter())
+    pub(super) fn shape_rects(&self, viewport: Rect32, group: Option<usize>) -> Vec<Rect32> {
+        self.geometry.as_ref().map_or_else(Vec::new, |geometry| {
+            geometry
+                .intersecting(
+                    &[viewport.lx, viewport.ly, viewport.hx, viewport.hy],
+                    group.unwrap_or(usize::MAX),
+                )
+                .into_iter()
+                .map(|rect| rect32(rect.bounds))
+                .collect()
+        })
     }
 
     pub(super) fn all_bbox(&self) -> Option<Rect32> {
-        let mut bbox = None;
-        for group in &self.groups {
-            if let Some(group_bbox) = group.bbox {
-                union_bbox(&mut bbox, group_bbox);
-            }
-        }
-        bbox
+        self.bbox
     }
 
     fn ensure_filtered_groups(&mut self) -> &[usize] {
@@ -215,6 +193,24 @@ impl LvsAnalysis {
         show_all: bool,
     ) -> Option<LvsSidebarAction> {
         let mut action = None;
+        ui.horizontal(|ui| {
+            section_heading(ui, "LVS ANOMALIES");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if show_all { "Hide All" } else { "Show All" };
+                if ui
+                    .add_enabled(self.bbox.is_some(), egui::Button::new(label).small())
+                    .clicked()
+                {
+                    action = Some(LvsSidebarAction::ToggleShowAll);
+                }
+                ui.label(
+                    egui::RichText::new(format!("{} findings", self.anomaly_count()))
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            });
+        });
+
         if let Some(error) = &self.load_error {
             ui.add_space(6.0);
             ui.colored_label(ecos_warning(), error);
@@ -483,10 +479,7 @@ fn lvs_fault_group_card(
                     .small()
                     .color(ecos_text_secondary()),
             );
-            if !group.net.is_empty() && ui.small_button("Highlight Net").clicked() {
-                focus_requested = Some(LvsSidebarAction::Highlight(group.net.clone()));
-            }
-            let components = component_summary(&group.components);
+            let components = component_summary(&group.component_examples, group.component_count);
             let summary = format!(
                 "{} terminals · {} shapes · component IDs: {}",
                 group.terminal_count, group.shape_count, components
@@ -503,17 +496,16 @@ fn lvs_fault_group_card(
     focus_requested
 }
 
-fn component_summary(components: &BTreeSet<usize>) -> String {
-    if components.is_empty() {
-        return "none".to_string();
+fn component_summary(examples: &[usize], count: usize) -> String {
+    if examples.is_empty() {
+        return "none".to_owned();
     }
-    let visible = components
+    let visible = examples
         .iter()
-        .take(MAX_COMPONENT_LABELS)
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(", ");
-    let hidden = components.len().saturating_sub(MAX_COMPONENT_LABELS);
+    let hidden = count.saturating_sub(examples.len());
     if hidden == 0 {
         visible
     } else {
@@ -521,245 +513,23 @@ fn component_summary(components: &BTreeSet<usize>) -> String {
     }
 }
 
-fn load_geometry(path: &Path) -> Result<ParsedLvs, String> {
-    let load = || -> anyhow::Result<_> {
-        let asset = chipgeom_reader::display::DisplayAsset::open(path)?;
-        anyhow::ensure!(asset.metadata["kind"] == "lvs", "Wrong LVS display kind");
-        let rows = (0..asset.count).map(|i| asset.record::<Value>(i).map_err(|e| e.to_string()));
-        let groups = parse_fault_records(rows).map_err(anyhow::Error::msg)?;
-        Ok(ParsedLvs {
-            run_state: asset.metadata["run"]["state"].as_str().map(str::to_owned),
-            summary_counts: summary_counts(&asset.metadata),
-            connectivity: parse_connectivity(asset.metadata.get("connectivity")),
-            entities: parse_entity_anomalies(asset.metadata.get("entity")),
-            groups,
-        })
-    };
-    load().map_err(|e| e.to_string())
-}
-
-fn parse_lvs_json_text(text: &str) -> Result<ParsedLvs, String> {
-    let root: Value = serde_json::from_str(text).map_err(|err| err.to_string())?;
-    let run_state = root
-        .get("run")
-        .and_then(|run| run.get("state"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let connectivity = parse_connectivity(root.get("connectivity"));
-    let entities = parse_entity_anomalies(root.get("entity"));
-    let groups = parse_fault_groups(root.get("violations"));
-    Ok(ParsedLvs {
-        summary_counts: summary_counts(&root),
-        run_state,
-        connectivity,
-        entities,
-        groups,
-    })
-}
-
-fn summary_counts(root: &Value) -> Vec<(String, usize)> {
-    root["connectivity"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            Some((
-                row["connectivity"].as_str()?.to_owned(),
-                json_usize(row.get("total"))?,
-            ))
-        })
-        .collect()
-}
-
-fn parse_connectivity(value: Option<&Value>) -> Vec<LvsConnectivityAnomaly> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let open = row.get("open")?;
-            let short = row.get("short")?;
-            let open_count = json_usize(open.get("count")).unwrap_or(0);
-            let short_count = json_usize(short.get("count")).unwrap_or(0);
-            if open_count == 0 && short_count == 0 {
-                return None;
-            }
-            Some(LvsConnectivityAnomaly {
-                name: row
-                    .get("connectivity")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Unknown connectivity")
-                    .to_string(),
-                total: json_usize(row.get("total")).unwrap_or(0),
-                open: open_count,
-                open_percentage: json_f64(open.get("percentage")).unwrap_or(0.0),
-                short: short_count,
-                short_percentage: json_f64(short.get("percentage")).unwrap_or(0.0),
-            })
-        })
-        .collect()
-}
-
-fn parse_entity_anomalies(value: Option<&Value>) -> Vec<LvsEntityAnomaly> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let def_count = json_i64(row.get("def")).unwrap_or(0);
-            let netlist_count = json_i64(row.get("netlist")).unwrap_or(0);
-            let difference = json_i64(row.get("difference")).unwrap_or(def_count - netlist_count);
-            if difference == 0 {
-                return None;
-            }
-            Some(LvsEntityAnomaly {
-                entity: row
-                    .get("entity")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Unknown entity")
-                    .to_string(),
-                def_count,
-                netlist_count,
-                difference,
-            })
-        })
-        .collect()
-}
-
-fn parse_fault_groups(value: Option<&Value>) -> Vec<LvsFaultGroup> {
-    parse_fault_records(
-        value
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|v| Ok(v.clone())),
-    )
-    .unwrap_or_default()
-}
-
-fn parse_fault_records(
-    records: impl Iterator<Item = Result<Value, String>>,
-) -> Result<Vec<LvsFaultGroup>, String> {
-    #[derive(Default)]
-    struct Accumulator {
-        components: BTreeSet<usize>,
-        terminal_count: usize,
-        shape_count: usize,
-        shapes: Vec<Rect32>,
-        bbox: Option<Rect32>,
-        terminal_examples: Vec<String>,
-    }
-
-    let mut groups = BTreeMap::<(String, String), Accumulator>::new();
-    for violation in records {
-        let violation = violation?;
-        let violation_type = violation
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("Unknown violation")
-            .to_string();
-        let net = violation
-            .get("net")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_string();
-        let group = groups.entry((violation_type, net)).or_default();
-        if let Some(components) = violation.get("components").and_then(Value::as_array) {
-            group.components.extend(
-                components
-                    .iter()
-                    .filter_map(|component| json_usize(Some(component))),
-            );
-        }
-        if let Some(terminals) = violation.get("terminals").and_then(Value::as_array) {
-            group.terminal_count += terminals.len();
-            let remaining = MAX_TERMINAL_EXAMPLES.saturating_sub(group.terminal_examples.len());
-            for terminal in terminals.iter().filter_map(Value::as_str).take(remaining) {
-                group.terminal_examples.push(terminal.to_string());
-            }
-        }
-        if let Some(shapes) = violation.get("shapes").and_then(Value::as_array) {
-            group.shape_count += shapes.len();
-            for shape in shapes {
-                let Some(rect) = shape.get("rect").and_then(Value::as_array) else {
-                    continue;
-                };
-                if rect.len() != 4 {
-                    continue;
-                }
-                let (Some(lx), Some(ly), Some(hx), Some(hy)) = (
-                    json_i32(rect.first()),
-                    json_i32(rect.get(1)),
-                    json_i32(rect.get(2)),
-                    json_i32(rect.get(3)),
-                ) else {
-                    continue;
-                };
-                let rect = normalized_rect(lx, ly, hx, hy);
-                group.shapes.push(rect);
-                union_bbox(&mut group.bbox, rect);
-            }
-        }
-    }
-    Ok(groups
-        .into_iter()
-        .map(|((violation_type, net), group)| LvsFaultGroup {
-            violation_type,
-            net,
-            components: group.components,
-            terminal_count: group.terminal_count,
-            shape_count: group.shape_count,
-            shapes: group.shapes,
-            bbox: group.bbox,
-            terminal_examples: group.terminal_examples,
-        })
-        .collect())
-}
-
-fn normalized_rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
-    Rect32 {
-        lx: lx.min(hx),
-        ly: ly.min(hy),
-        hx: lx.max(hx),
-        hy: ly.max(hy),
-    }
-}
-
-fn union_bbox(bbox: &mut Option<Rect32>, next: Rect32) {
-    *bbox = Some(match *bbox {
-        None => next,
-        Some(current) => Rect32 {
-            lx: current.lx.min(next.lx),
-            ly: current.ly.min(next.ly),
-            hx: current.hx.max(next.hx),
-            hy: current.hy.max(next.hy),
-        },
-    });
-}
-
-fn json_usize(value: Option<&Value>) -> Option<usize> {
-    value
-        .and_then(Value::as_u64)
-        .and_then(|value| usize::try_from(value).ok())
-}
-
-fn json_i32(value: Option<&Value>) -> Option<i32> {
-    value
-        .and_then(Value::as_i64)
-        .and_then(|value| i32::try_from(value).ok())
-}
-
-fn json_i64(value: Option<&Value>) -> Option<i64> {
-    value.and_then(Value::as_i64)
-}
-
-fn json_f64(value: Option<&Value>) -> Option<f64> {
-    value.and_then(Value::as_f64)
+fn rect32([lx, ly, hx, hy]: [i32; 4]) -> Rect32 {
+    Rect32 { lx, ly, hx, hy }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn load_test_report(json: &str) -> LvsAnalysis {
+        let directory = super::super::tests::temp_snapshot_dir("lvs-cxx");
+        let path = directory.join("lvs.step.json");
+        std::fs::write(&path, json).unwrap();
+        let analysis = LvsAnalysis::load(Some(path)).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(analysis.load_error.is_none(), "{:?}", analysis.load_error);
+        analysis
+    }
 
     const LVS_SAMPLE: &str = r#"{
         "run": {"state": "Success", "runtime_seconds": 12.0},
@@ -779,7 +549,7 @@ mod tests {
 
     #[test]
     fn parses_only_lvs_anomalies_and_aggregates_fault_groups() {
-        let parsed = parse_lvs_json_text(LVS_SAMPLE).unwrap();
+        let parsed = load_test_report(LVS_SAMPLE);
 
         assert_eq!(parsed.run_state.as_deref(), Some("Success"));
         assert_eq!(
@@ -807,29 +577,10 @@ mod tests {
             vec![LvsFaultGroup {
                 violation_type: "PowerOpenVDD".to_string(),
                 net: "VDD".to_string(),
-                components: BTreeSet::from([3, 4]),
+                component_count: 2,
+                component_examples: vec![3, 4],
                 terminal_count: 3,
                 shape_count: 3,
-                shapes: vec![
-                    Rect32 {
-                        lx: 10,
-                        ly: 20,
-                        hx: 30,
-                        hy: 40,
-                    },
-                    Rect32 {
-                        lx: 20,
-                        ly: 30,
-                        hx: 50,
-                        hy: 60,
-                    },
-                    Rect32 {
-                        lx: 0,
-                        ly: 5,
-                        hx: 5,
-                        hy: 15,
-                    },
-                ],
                 bbox: Some(Rect32 {
                     lx: 0,
                     ly: 5,
@@ -847,24 +598,23 @@ mod tests {
 
     #[test]
     fn clean_lvs_report_has_no_anomalies() {
-        let parsed = parse_lvs_json_text(
+        let parsed = load_test_report(
             r#"{
                 "run": {"state": "Success"},
                 "entity": [{"entity": "Net", "def": 8, "netlist": 8, "difference": 0}],
                 "connectivity": [{"connectivity": "Routing", "total": 8, "open": {"count": 0, "percentage": 0}, "short": {"count": 0, "percentage": 0}}],
                 "violations": []
             }"#,
-        )
-        .unwrap();
+        );
 
-        assert!(parsed.entity_anomalies().is_empty());
+        assert!(parsed.entities.is_empty());
         assert!(parsed.connectivity.is_empty());
         assert!(parsed.groups.is_empty());
     }
 
     #[test]
     fn fault_group_summaries_are_bounded() {
-        let parsed = parse_lvs_json_text(
+        let parsed = load_test_report(
             r#"{
                 "violations": [{
                     "type": "PowerOpenVDD",
@@ -874,21 +624,20 @@ mod tests {
                     "shapes": []
                 }]
             }"#,
-        )
-        .unwrap();
+        );
 
         let group = &parsed.groups[0];
         assert_eq!(group.terminal_count, 5);
         assert_eq!(group.terminal_examples, vec!["U1/VDD", "U2/VDD", "U3/VDD"]);
         assert_eq!(
-            component_summary(&group.components),
+            component_summary(&group.component_examples, group.component_count),
             "1, 2, 3, 4, 5, 6, 7, 8 +2 more"
         );
     }
 
     #[test]
     fn all_anomaly_shapes_cover_every_fault_group() {
-        let parsed = parse_lvs_json_text(
+        let analysis = load_test_report(
             r#"{
                 "violations": [
                     {
@@ -903,37 +652,18 @@ mod tests {
                     }
                 ]
             }"#,
-        )
-        .unwrap();
-        let mut analysis = LvsAnalysis {
-            filter: String::new(),
-            type_filter: None,
-            data_path: PathBuf::from("lvs.step.json"),
-            run_state: parsed.run_state,
-            summary_counts: parsed.summary_counts,
-            connectivity: parsed.connectivity,
-            entities: parsed.entities,
-            groups: parsed.groups,
-            distinct_types: Vec::new(),
-            cached_filter_key: None,
-            cached_filtered_indices: Vec::new(),
-            load_error: None,
-        };
-
-        analysis.filter = "vDd".into();
-        assert_eq!(analysis.ensure_filtered_groups(), [0]);
-        analysis.type_filter = Some("PowerOpenVSS".into());
-        assert!(analysis.ensure_filtered_groups().is_empty());
-        analysis.filter.clear();
-        let filtered = analysis.ensure_filtered_groups().to_vec();
-        assert_eq!(filtered, [1]);
-        assert_eq!(
-            super::super::viewer::Step::Previous
-                .index(None, filtered.len())
-                .map(|i| filtered[i]),
-            Some(1)
         );
-        assert_eq!(analysis.all_shape_rects().count(), 3);
+        assert_eq!(
+            analysis.shape_rects(rect32([0, 0, 110, 110]), None).len(),
+            3
+        );
+        let viewport = rect32([3, 3, 104, 104]);
+        assert_eq!(
+            analysis.shape_rects(viewport, Some(1)),
+            [rect32([100, 100, 110, 110])]
+        );
+        assert_eq!(analysis.shape_rects(rect32([0, 0, 35, 35]), None).len(), 2);
+        assert!(analysis.shape_rects(viewport, Some(9)).is_empty());
         assert_eq!(
             analysis.all_bbox(),
             Some(Rect32 {
@@ -945,9 +675,89 @@ mod tests {
         );
     }
 
-    impl ParsedLvs {
-        fn entity_anomalies(&self) -> &[LvsEntityAnomaly] {
-            &self.entities
+    #[test]
+    fn lvs_display_shares_decoding_but_preserves_replay_records() {
+        use crate::replay::data::tests::Fixture;
+        use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};
+        let fixture = Fixture::new();
+        let directory = fixture.0.join("attempts/a");
+        let path = directory.join("lvs.gdisplay");
+        let metadata = br#"{"key":"lvs","kind":"lvs","label":"LVS","entity":[{"entity":"Net","def":3,"netlist":2}]}"#;
+        let records = [
+            serde_json::json!({
+                "type":"Open", "net":"VDD", "instance":"U0",
+                "components":[9,5,9], "terminals":["U0/VDD",null,"U1/VDD"],
+                "shapes":[{"rect":[20,30,10,15]}],
+            }),
+            serde_json::json!({
+                "type":"Open", "net":"VDD", "instance":["U2"], "components":[3,5],
+                "terminals":["U2/VDD","U3/VDD"], "shapes":[{"rect":[0,0,8,9]}],
+            }),
+        ]
+        .map(|row| rmp_serde::to_vec_named(&row).unwrap());
+        let mut bytes = MAGIC.to_vec();
+        for field in [VERSION, RECORDS, metadata.len() as u32, 0] {
+            bytes.extend(field.to_le_bytes());
         }
+        bytes.extend(2_u64.to_le_bytes());
+        let data_size = records.iter().map(Vec::len).sum::<usize>();
+        bytes.extend(((HEADER_SIZE + metadata.len() + data_size) as u64).to_le_bytes());
+        bytes.extend(metadata);
+        for record in &records {
+            bytes.extend(record);
+        }
+        for offset in [0, records[0].len(), data_size] {
+            bytes.extend((offset as u64).to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+
+        let analysis = LvsAnalysis::load(Some(path.clone())).unwrap();
+        assert!(analysis.load_error.is_none(), "{:?}", analysis.load_error);
+        assert_eq!(analysis.entities[0].difference, 1);
+        assert_eq!(analysis.groups.len(), 1);
+        assert_eq!(analysis.groups[0].component_examples, [3, 5, 9]);
+        assert_eq!(analysis.groups[0].terminal_count, 5);
+        assert_eq!(
+            analysis.groups[0].terminal_examples,
+            ["U0/VDD", "U1/VDD", "U2/VDD"]
+        );
+        assert_eq!(analysis.all_bbox(), Some(rect32([0, 0, 20, 30])));
+        assert_eq!(
+            analysis.shape_rects(rect32([10, 15, 11, 16]), Some(0))[0],
+            rect32([10, 15, 20, 30])
+        );
+        std::fs::write(
+            directory.join("geometry.manifest"),
+            "schema_version=1\nshape_count=0\nowner_count=0\npayload_size=0\nmeta=m\nshapes=s\nowners=o\npayload=p\nnames=n\nname_index=i\nsidmap=a\nview=v\ndisplay.lvs=lvs.gdisplay\n",
+        ).unwrap();
+        fixture.write(
+            "attempts/a/index.json",
+            serde_json::json!({
+                "schema": "ecos.replay.analysis.v2", "geometry_display": true, "views": [],
+            }),
+        );
+        let mut recording = fixture.open();
+        recording.manifest.analysis = Some("index.json".into());
+        recording.manifest.final_geometry = Some("geometry.manifest".into());
+        recording.manifest.step = "lvs".into();
+        let replay = crate::replay::analysis_data::load(&recording).unwrap();
+        assert_eq!(replay.views.len(), 1);
+        let items = &replay.views[0].items;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].instances, ["U0"]);
+        assert_eq!(items[0].bboxes[0], [20, 30, 10, 15]);
+        assert_eq!(items[1].instances, ["U2"]);
+        assert_eq!(items[0].details["terminals"][2], "U1/VDD");
+
+        bytes.pop();
+        std::fs::write(&path, bytes).unwrap();
+        let invalid = LvsAnalysis::load(Some(path.clone())).unwrap();
+        assert!(invalid.load_error.is_some());
+        let replay = crate::replay::analysis_data::load(&recording).unwrap();
+        assert!(replay.views.is_empty());
+        assert!(replay
+            .unavailable
+            .iter()
+            .any(|error| error.contains("lvs.gdisplay")));
     }
 }

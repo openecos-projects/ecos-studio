@@ -1,7 +1,6 @@
 use super::*;
 use crate::replay::data::tests::Fixture;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 fn shared_geometry_fixture() -> (Fixture, PathBuf, Recording) {
     let fixture = Fixture::new();
@@ -15,8 +14,8 @@ fn shared_geometry_fixture() -> (Fixture, PathBuf, Recording) {
         read(&fixture.0.join("attempts/a/manifest.json")).unwrap();
     manifest["shared_geometry"] = json!({
         "manifest":"geometry.manifest","clock_tree":false,"files":{
-            "geometry.manifest":{"size":native.len(),"sha256":format!("{:x}",Sha256::digest(native))},
-            "nodes.bin":{"size":4,"sha256":format!("{:x}",Sha256::digest(b"data"))}
+            "geometry.manifest":{"size":native.len()},
+            "nodes.bin":{"size":4}
         }
     });
     fixture.write(
@@ -32,7 +31,7 @@ fn shared_geometry_fixture() -> (Fixture, PathBuf, Recording) {
 }
 
 #[test]
-fn shared_geometry_rejects_changed_content_and_stale_attempts() {
+fn shared_geometry_rejects_changed_size_and_stale_attempts() {
     let (fixture, geometry, mut record) = shared_geometry_fixture();
     assert_eq!(
         record.final_geometry_path().unwrap(),
@@ -59,12 +58,12 @@ fn shared_geometry_rejects_changed_content_and_stale_attempts() {
         .unwrap()
         .files
         .insert("nodes.bin".into(), saved);
-    std::fs::write(geometry.join("nodes.bin"), b"edit").unwrap();
+    std::fs::write(geometry.join("nodes.bin"), b"edited").unwrap();
     assert!(record
         .final_geometry_path()
         .unwrap_err()
         .to_string()
-        .contains("checksum"));
+        .contains("size mismatch"));
     fixture.write(
         "step/output/geometry/replay/manifest.json",
         json!({"status":"recording","attempt_id":"b"}),
@@ -83,7 +82,7 @@ fn shared_geometry_verification_is_scoped_to_one_load() {
     let nodes = geometry.join("nodes.bin");
     let modified = nodes.metadata().unwrap().modified().unwrap();
     assert_eq!(record.final_geometry_path().unwrap(), manifest);
-    std::fs::write(&nodes, b"edit").unwrap();
+    std::fs::write(&nodes, b"edited").unwrap();
     std::fs::File::options()
         .write(true)
         .open(&nodes)
@@ -95,7 +94,7 @@ fn shared_geometry_verification_is_scoped_to_one_load() {
             .final_geometry_path()
             .unwrap_err()
             .to_string()
-            .contains("checksum"));
+            .contains("size mismatch"));
     };
     checksum_error();
 
@@ -105,7 +104,7 @@ fn shared_geometry_verification_is_scoped_to_one_load() {
         checksum_error();
         std::fs::write(&nodes, b"data").unwrap();
         assert_eq!(record.final_geometry_path().unwrap(), manifest);
-        std::fs::write(&nodes, b"edit").unwrap();
+        std::fs::write(&nodes, b"edited").unwrap();
         assert_eq!(record.final_geometry_path().unwrap(), manifest);
         fixture.write(pointer, json!({"status":"recording","attempt_id":"b"}));
         assert!(record
@@ -158,7 +157,6 @@ fn shared_clock_tree_verifies_clock_files_without_reading_shape_buffers() {
     std::fs::write(&manifest_path, &manifest).unwrap();
     let fingerprint = |bytes: &[u8]| chipgeom_format::replay::Fingerprint {
         size: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(bytes)),
     };
     let shared = record.manifest.shared_geometry.as_mut().unwrap();
     shared.clock_tree = true;
@@ -170,9 +168,96 @@ fn shared_clock_tree_verifies_clock_files_without_reading_shape_buffers() {
     std::fs::remove_file(geometry.join("nodes.bin")).unwrap();
     let error = record.clock_tree().unwrap_err().to_string();
     assert!(error.contains("clock.bin"), "{error}");
-    std::fs::write(geometry.join("clock.bin"), b"changed clockfile").unwrap();
+    std::fs::write(geometry.join("clock.bin"), b"changed size of clock file").unwrap();
     let error = record.clock_tree().unwrap_err().to_string();
-    assert!(error.contains("checksum"), "{error}");
+    assert!(error.contains("size mismatch"), "{error}");
+}
+
+#[test]
+fn companion_clock_tree_tables_keep_archived_topology_and_reject_bad_owners() {
+    let archived = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/chipgeom-reader/testdata/clock_tree_gcd20_cts");
+    let mut manifest = chipgeom_reader::GeometryManifest {
+        clock_tree_schema_version: Some(chipgeom_format::CLOCK_TREE_SCHEMA_VERSION),
+        clock_tree_meta: Some(archived.join("geometry.clock_tree.meta.bin")),
+        clock_tree_nodes: Some(archived.join("geometry.clock_tree.nodes.bin")),
+        clock_tree_edges: Some(archived.join("geometry.clock_tree.edges.bin")),
+        clock_tree_timing: Some(archived.join("geometry.clock_tree.timing.bin")),
+        clock_tree_strings: Some(archived.join("geometry.clock_tree.strings.bin")),
+        owner_count: 33_150,
+        ..Default::default()
+    };
+    let expected = chipgeom_reader::read_clock_tree(&manifest)
+        .unwrap()
+        .unwrap();
+    let actual = read_companion_clock_tree(&manifest).unwrap().unwrap();
+    assert_eq!(actual.roots, expected.roots);
+    assert_eq!(actual.strings, expected.strings);
+    assert_eq!(
+        bytemuck::bytes_of(&actual.meta),
+        bytemuck::bytes_of(&expected.meta)
+    );
+    let rows: [(&[u8], &[u8]); 4] = [
+        (
+            bytemuck::cast_slice(&actual.clocks),
+            bytemuck::cast_slice(&expected.clocks),
+        ),
+        (
+            bytemuck::cast_slice(&actual.nodes),
+            bytemuck::cast_slice(&expected.nodes),
+        ),
+        (
+            bytemuck::cast_slice(&actual.edges),
+            bytemuck::cast_slice(&expected.edges),
+        ),
+        (
+            bytemuck::cast_slice(&actual.timing),
+            bytemuck::cast_slice(&expected.timing),
+        ),
+    ];
+    for (actual, expected) in rows {
+        assert_eq!(actual, expected);
+    }
+    let reference = crate::clock_tree::build_native_clock_view(&expected).unwrap();
+    let native = crate::clock_tree::build_native_clock_view(&actual).unwrap();
+    assert_eq!(native.clocks.len(), reference.clocks.len());
+    for (native, reference) in native.clocks.iter().zip(&reference.clocks) {
+        assert_eq!(native.roots, reference.roots);
+        assert_eq!(native.children, reference.children);
+        assert_eq!(native.parents, reference.parents);
+        assert_eq!(native.depth, reference.depth);
+        assert_eq!(native.stats, reference.stats);
+        assert_eq!(native.summary, reference.summary);
+        assert_eq!(native.issues, reference.issues);
+        assert_eq!(native.diagnostics, reference.diagnostics);
+        for node in 0..native.nodes.len() {
+            assert_eq!(native.path_to(node), reference.path_to(node));
+        }
+    }
+    let fixture = Fixture::new();
+    for path in manifest.clock_tree_side_files() {
+        std::fs::copy(path, fixture.0.join(path.file_name().unwrap())).unwrap();
+    }
+    for path in [
+        &mut manifest.clock_tree_meta,
+        &mut manifest.clock_tree_nodes,
+        &mut manifest.clock_tree_edges,
+        &mut manifest.clock_tree_timing,
+        &mut manifest.clock_tree_strings,
+    ] {
+        *path = Some(fixture.0.join(path.as_ref().unwrap().file_name().unwrap()));
+    }
+    let nodes_path = manifest.clock_tree_nodes.as_ref().unwrap();
+    let mut bytes = std::fs::read(nodes_path).unwrap();
+    let offset = chipgeom_format::GEOMETRY_FILE_HEADER_SIZE
+        + std::mem::offset_of!(chipgeom_format::ClockNodeRecord, owner_index);
+    bytes[offset..offset + 4].copy_from_slice(&(manifest.owner_count as u32).to_le_bytes());
+    std::fs::write(nodes_path, &bytes).unwrap();
+    let Err(error) = read_companion_clock_tree(&manifest) else {
+        panic!("accepted an out-of-range clock-tree node owner");
+    };
+    let error = error.to_string();
+    assert!(error.contains("owner index"), "{error}");
 }
 
 #[test]
@@ -238,18 +323,15 @@ fn maps_check_curdir_index_entries_and_unindexed_files() {
     record.manifest.maps = Some("maps".into());
     record.manifest.files.insert(
         "./maps/values.csv".into(),
-        chipgeom_format::replay::Fingerprint {
-            size: 1,
-            sha256: format!("{:x}", Sha256::digest(b"1")),
-        },
+        chipgeom_format::replay::Fingerprint { size: 1 },
     );
     assert_eq!(record.map_root().unwrap(), Some(folder.clone()));
-    std::fs::write(&values, b"2").unwrap();
+    std::fs::write(&values, b"22").unwrap();
     assert!(record
         .map_root()
         .unwrap_err()
         .to_string()
-        .contains("checksum"));
+        .contains("size mismatch"));
     std::fs::write(&values, b"1").unwrap();
     std::fs::write(folder.join("metadata.json"), b"{}").unwrap();
     assert!(record
@@ -260,46 +342,119 @@ fn maps_check_curdir_index_entries_and_unindexed_files() {
 }
 
 #[allow(dead_code)]
-#[path = "../../../../crates/chip-view-db/tests/support/bundle.rs"]
+#[path = "../../../../crates/eccdb-reader/tests/support/viewer_bundle.rs"]
 mod binary_fixture;
-
-#[test]
-fn rcx_map_reuses_live_database_with_unavailable_snapshot_path() {
-    use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};
-
-    let fixture = Fixture::new();
-    let path = fixture.0.join("rcx.gdisplay");
-    let metadata = br#"{"kind":"rcx","key":"test","label":"Capacitance"}"#;
-    let record =
-        rmp_serde::to_vec_named(&json!({"label":"top","nets":["top"],"value":1.5})).unwrap();
-    let mut bytes = MAGIC.to_vec();
-    for value in [VERSION, RECORDS, metadata.len() as u32, 0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend(1u64.to_le_bytes());
-    bytes.extend(((HEADER_SIZE + metadata.len() + record.len()) as u64).to_le_bytes());
-    bytes.extend(metadata);
-    bytes.extend(&record);
-    bytes.extend(0u64.to_le_bytes());
-    bytes.extend((record.len() as u64).to_le_bytes());
-    std::fs::write(&path, bytes).unwrap();
-
-    let bundle = binary_fixture::owner_variants_bundle();
-    let db = chip_view_db::ChipViewDb::open(bundle.path()).unwrap();
-    let expected = crate::geometry_maps::load_records(&path, bundle.path(), None).unwrap();
-    let missing_snapshot = fixture.0.join("missing.edb");
-    assert!(crate::geometry_maps::load_records(&path, &missing_snapshot, None).is_err());
-    let reused = crate::geometry_maps::load_records(&path, &missing_snapshot, Some(&db)).unwrap();
-    assert_eq!((reused.rows(), reused.columns(), reused.max()), (3, 1, 1.5));
-    assert_eq!(
-        reused.cells().collect::<Vec<_>>(),
-        expected.cells().collect::<Vec<_>>()
-    );
-}
 
 fn fingerprint(path: &Path) -> serde_json::Value {
     let bytes = std::fs::read(path).unwrap();
-    json!({"size": bytes.len(), "sha256": format!("{:x}", Sha256::digest(bytes))})
+    json!({"size": bytes.len()})
+}
+
+#[test]
+fn native_shared_checkpoint_reuses_frozen_geometry_and_applies_delta() {
+    let Some(path) = std::env::var_os("ECCDB_CHIPVIEWER_TEST_REPLAY_V3") else {
+        eprintln!("skipped: ILVS v3 fixture path is not configured");
+        return;
+    };
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
+    let snapshot = geometry.parent().unwrap().join("design.edb");
+    std::fs::copy(path, &snapshot).unwrap();
+    record.manifest.geometry_detail = Some("shared_geometry".into());
+    record.manifest.shared_geometry = Some(
+        serde_json::from_value(json!({
+            "manifest": "design.edb", "clock_tree": false,
+            "files": {"design.edb": fingerprint(&snapshot)}
+        }))
+        .unwrap(),
+    );
+    let frame_root = "step/output/geometry/replay/attempts/a";
+    std::fs::create_dir_all(fixture.0.join(frame_root).join("frames")).unwrap();
+    fixture.write(
+        &format!("{frame_root}/frames/0.json"),
+        json!({"sequence":0,"base_revision":-1,"checkpoint":true,"upsert":{},"remove":[]}),
+    );
+    record.seek_frame(0).unwrap();
+    let objects = record.scene.objects.clone();
+    assert_eq!(objects["die"].bbox, [0, 0, 4000, 1000]);
+    assert_eq!(objects["inst:U0"].attributes["pins"]["A"]["net"], "IN");
+    let wire = objects
+        .iter()
+        .find(|(_, object)| object.kind == "wire" && object.name == "MID")
+        .map(|(key, _)| key.clone())
+        .expect("MID wire in native scene");
+    assert!(wire.starts_with("g:wire:"));
+    fixture.write(
+        &format!("{frame_root}/frames/1.json"),
+        json!({"sequence":1,"base_revision":0,"checkpoint":false,"upsert":{},"remove":[wire]}),
+    );
+    record.seek_frame(1).unwrap();
+    assert!(!record.scene.objects.contains_key(&wire));
+    record.seek_frame(0).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&record.scene.objects, &objects));
+}
+
+#[test]
+fn native_three_domain_replay_verifies_each_dependency_and_recovers_scene() {
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
+    let inputs =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let session = chip_view_backend::BackendSession::open_lef_def(
+        &[inputs.join("placed_pin.lef").to_str().unwrap().into()],
+        inputs.join("bus_search.def").to_str().unwrap(),
+    )
+    .unwrap();
+    let staged = geometry.join("staged");
+    session
+        .save_placement_snapshot(session.revision(), staged.to_str().unwrap())
+        .unwrap();
+    let output = geometry.parent().unwrap();
+    let mut files = serde_json::Map::new();
+    for name in ["tech.edb", "library.edb", "design.edb"] {
+        let path = output.join(name);
+        std::fs::rename(staged.join(name), &path).unwrap();
+        files.insert(name.into(), fingerprint(&path));
+    }
+    let library = files.remove("library.edb").unwrap();
+    record.manifest.geometry_detail = Some("shared_geometry".into());
+    record.manifest.step = "drc".into();
+    record.manifest.shared_geometry = Some(
+        serde_json::from_value(json!({
+            "manifest":"design.edb", "clock_tree":false, "files":files
+        }))
+        .unwrap(),
+    );
+    assert!(record
+        .final_geometry_path()
+        .unwrap_err()
+        .to_string()
+        .contains("Unindexed"));
+    record
+        .manifest
+        .shared_geometry
+        .as_mut()
+        .unwrap()
+        .files
+        .insert(
+            "library.edb".into(),
+            serde_json::from_value(library).unwrap(),
+        );
+
+    let layout = record.frozen_layout().unwrap().unwrap();
+    assert!(layout.units.is_some());
+    assert!(layout.layers.contains_key("M1"));
+    assert!(layout.die.is_some());
+    let frame = "step/output/geometry/replay/attempts/a/frames/0.json";
+    std::fs::create_dir_all(fixture.0.join(frame).parent().unwrap()).unwrap();
+    fixture.write(
+        frame,
+        json!({"sequence":0,"base_revision":-1,"checkpoint":true,"upsert":{},"remove":[]}),
+    );
+    record.seek_frame(0).unwrap();
+    assert!(record.scene.objects.contains_key("die"));
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut Default::default())
+        .unwrap();
+    std::fs::write(output.join("library.edb"), b"replaced").unwrap();
+    assert!(record.final_geometry_path().is_err());
 }
 
 #[test]
@@ -307,8 +462,11 @@ fn binary_shared_geometry_verifies_display_paths_and_loads_clock_pack() {
     let (fixture, geometry, mut record) = shared_geometry_fixture();
     let output = geometry.parent().unwrap();
     let snapshot = output.join("design.edb");
-    let bundle = binary_fixture::analysis_bundle(Some(1), 240);
-    std::fs::copy(bundle.path(), &snapshot).unwrap();
+    std::fs::write(
+        &snapshot,
+        include_bytes!("../../tests/fixtures/analysis/top.edb"),
+    )
+    .unwrap();
     let sidecar = output.join("display.manifest");
     let display = output.join("map.gdisplay");
     std::fs::write(&sidecar, "dbu_per_micron=1000\ndisplay.0000=map.gdisplay\n").unwrap();
@@ -344,21 +502,216 @@ fn binary_shared_geometry_verifies_display_paths_and_loads_clock_pack() {
         record.final_geometry_path().unwrap(),
         Some(snapshot.clone())
     );
-    let db = chip_view_db::ChipViewDb::open(snapshot).unwrap();
-    assert_eq!(db.display_paths(), &[display.clone()]);
-    assert_eq!(db.read_die_bounds().unwrap().lx, -10);
-    assert_eq!(record.clock_tree().unwrap().unwrap().nodes[0].x, 240);
+    let sidecar = chipgeom_reader::read_display_manifest(&snapshot)
+        .unwrap()
+        .unwrap();
+    assert_eq!(sidecar.paths, [display.clone()]);
+    let layout = record.frozen_layout().unwrap().unwrap();
+    assert_eq!(layout.die, Some([0, 0, 5000, 5000]));
+    assert!(record
+        .clock_tree()
+        .unwrap()
+        .unwrap()
+        .nodes
+        .iter()
+        .any(|node| node.x == 360));
     record.manifest.step = "drc".into();
     let analysis = crate::replay::analysis_data::load(&record).unwrap();
     assert_eq!(analysis.views[0].items.len(), 1);
-    assert_eq!(analysis.views[0].items[0].details["layer"], "met1");
-    std::fs::write(&display, b"changed display asset").unwrap();
+    assert_eq!(analysis.views[0].items[0].details["layer"], "m1");
+    assert_eq!(analysis.views[0].items[0].label, "top");
+    assert_eq!(analysis.views[0].items[0].nets, ["clk"]);
+    assert_eq!(analysis.views[0].items[0].bboxes, [[20, 30, 60, 90]]);
+    assert_eq!(analysis.views[0].items[0].details["required_size"], 20);
+    std::fs::write(&display, b"changed display asset!").unwrap();
     assert!(record
         .final_geometry_path()
         .unwrap_err()
         .to_string()
-        .contains("checksum"));
+        .contains("size mismatch"));
     drop(fixture);
+}
+
+#[test]
+fn drc_timeline_and_completed_frame_choose_the_same_frozen_source() {
+    use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
+    let output = geometry.parent().unwrap();
+    let snapshot = output.join("design.edb");
+    std::fs::copy(
+        binary_fixture::analysis_bundle(Some(2), 240).path(),
+        &snapshot,
+    )
+    .unwrap();
+    let sidecar = output.join("display.manifest");
+    std::fs::write(&sidecar, "dbu_per_micron=1000\ndisplay.0000=drc.gdisplay\n").unwrap();
+    let display = output.join("drc.gdisplay");
+    let metadata = br#"{"key":"drc","kind":"drc","label":"Frozen display"}"#;
+    let row = rmp_serde::to_vec_named(&json!({
+        "type":"Display spacing","layer":"MET1","net":"top",
+        "llx":10,"lly":20,"urx":40,"ury":50
+    }))
+    .unwrap();
+    let mut bytes = MAGIC.to_vec();
+    for field in [VERSION, RECORDS, metadata.len() as u32, 0] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend(1_u64.to_le_bytes());
+    bytes.extend(((HEADER_SIZE + metadata.len() + row.len()) as u64).to_le_bytes());
+    bytes.extend(metadata);
+    bytes.extend(&row);
+    bytes.extend(0_u64.to_le_bytes());
+    bytes.extend((row.len() as u64).to_le_bytes());
+    std::fs::write(&display, bytes).unwrap();
+    record.manifest.shared_geometry = Some(
+        serde_json::from_value(json!({
+            "manifest":"design.edb","clock_tree":false,"files":{
+                "design.edb": fingerprint(&snapshot),
+                "display.manifest": fingerprint(&sidecar),
+                "drc.gdisplay": fingerprint(&display)
+            }
+        }))
+        .unwrap(),
+    );
+    record.manifest.step = "drc".into();
+    record.manifest.analysis = Some("index.json".into());
+    fixture.write(
+        "step/output/geometry/replay/attempts/a/index.json",
+        json!({
+            "schema":"ecos.replay.analysis.v2","geometry_display":true,"views":[]
+        }),
+    );
+
+    use crate::replay::analysis_data::{catalog, load};
+    let data = load(&record).unwrap();
+    let clips = catalog(&record).unwrap();
+    assert_eq!(data.views.len(), 1);
+    assert_eq!(data.views[0].items[0].label, "Display spacing");
+    assert_eq!(
+        clips
+            .iter()
+            .map(|clip| (clip.label.as_str(), clip.items))
+            .collect::<Vec<_>>(),
+        [("Frozen display", 1)]
+    );
+    let mut analysis = crate::replay::analysis::ReplayAnalysis::open(&record);
+    analysis.select_clip(&clips[0], None, 0.0);
+    assert_eq!(
+        analysis.selected_description(),
+        Some(("drc", "Frozen display"))
+    );
+
+    // A statistics-only explicit view can use the embedded locations.
+    let mut empty_display = MAGIC.to_vec();
+    for field in [VERSION, RECORDS, metadata.len() as u32, 0] {
+        empty_display.extend(field.to_le_bytes());
+    }
+    empty_display.extend(0_u64.to_le_bytes());
+    empty_display.extend(((HEADER_SIZE + metadata.len()) as u64).to_le_bytes());
+    empty_display.extend(metadata);
+    empty_display.extend(0_u64.to_le_bytes());
+    std::fs::write(&display, empty_display).unwrap();
+    record
+        .manifest
+        .shared_geometry
+        .as_mut()
+        .unwrap()
+        .files
+        .insert(
+            "drc.gdisplay".into(),
+            serde_json::from_value(fingerprint(&display)).unwrap(),
+        );
+    let data = load(&record).unwrap();
+    let clips = catalog(&record).unwrap();
+    assert_eq!(data.views.len(), 1);
+    assert_eq!(data.views[0].items[0].label, "spacing");
+    assert_eq!(clips.len(), 1);
+    assert_eq!(
+        (clips[0].label.as_str(), clips[0].items),
+        ("DRC violations", 1)
+    );
+}
+
+#[test]
+fn binary_embedded_drc_preserves_explicit_source_and_step_boundaries() {
+    use chipgeom_format::replay_analysis::{Analysis, Item, View};
+
+    let (_fixture, geometry, mut record) = shared_geometry_fixture();
+    let snapshot = geometry.parent().unwrap().join("design.edb");
+    let bundle = binary_fixture::analysis_bundle(Some(2), 240);
+    std::fs::copy(bundle.path(), &snapshot).unwrap();
+    let malformed = binary_fixture::analysis_bundle(Some(u32::MAX), 240);
+    assert!(chip_view_backend::read_replay_drc(malformed.path().to_str().unwrap()).is_err());
+    record.manifest.shared_geometry = Some(
+        serde_json::from_value(json!({
+            "manifest": "design.edb", "clock_tree": false,
+            "files": {"design.edb": fingerprint(&snapshot)}
+        }))
+        .unwrap(),
+    );
+    record.manifest.step = "drc".into();
+
+    let mut data = Analysis::default();
+    assert_eq!(
+        crate::replay::analysis_data::catalog(&record).unwrap()[0].items,
+        1
+    );
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut data).unwrap();
+    assert_eq!(data.views.len(), 1);
+    assert_eq!(data.views[0].items[0].label, "spacing");
+    assert_eq!(data.views[0].items[0].nets, ["top"]);
+
+    data.views[0].items[0] = Item {
+        label: "explicit report".into(),
+        ..Default::default()
+    };
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut data).unwrap();
+    assert_eq!(data.views[0].items[0].label, "explicit report");
+
+    data.views[0].items.clear();
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut data).unwrap();
+    assert_eq!(data.views.len(), 1);
+    assert_eq!(data.views[0].items[0].label, "spacing");
+
+    record.manifest.step = "harden".into();
+    let mut later = Analysis::default();
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut later).unwrap();
+    assert!(later.views.is_empty());
+
+    record.manifest.step = "drc".into();
+    let empty = binary_fixture::analysis_bundle(None, 240);
+    std::fs::copy(empty.path(), &snapshot).unwrap();
+    record
+        .manifest
+        .shared_geometry
+        .as_mut()
+        .unwrap()
+        .files
+        .insert(
+            "design.edb".into(),
+            serde_json::from_value(fingerprint(&snapshot)).unwrap(),
+        );
+    let mut no_violations = Analysis::default();
+    assert_eq!(
+        crate::replay::analysis_data::catalog(&record).unwrap()[0].items,
+        0
+    );
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut no_violations).unwrap();
+    assert_eq!(no_violations.views.len(), 1);
+    assert!(no_violations.views[0].items.is_empty());
+    assert_eq!(no_violations.views[0].summary["reported_violations"], 0);
+
+    no_violations.views[0] = View {
+        label: "explicit empty report".into(),
+        kind: "drc".into(),
+        basis: "final".into(),
+        unit: String::new(),
+        items: Vec::new(),
+        summary: serde_json::Value::Null,
+    };
+    crate::replay::geometry_analysis::append_embedded_drc(&record, &mut no_violations).unwrap();
+    assert_eq!(no_violations.views.len(), 1);
+    assert_eq!(no_violations.views[0].label, "explicit empty report");
 }
 
 #[test]
@@ -394,12 +747,13 @@ fn live_binary_replay_workspace() {
             );
             continue;
         };
-        let db = chip_view_db::ChipViewDb::open(&snapshot).unwrap();
         snapshots += 1;
         let metadata = crate::replay::scene3d::Metadata::open(&record, &|| true).unwrap();
-        assert_eq!(metadata.units, db.design_metadata().dbu_per_micron);
+        let authority = record.native_snapshot(&snapshot).unwrap();
+        let expected_units = authority.replay_layout_metadata().unwrap().dbu_per_micron;
+        assert_eq!(metadata.units, Some(expected_units));
         assert!(!metadata.layers.is_empty());
-        let assets = crate::geometry_maps::assets(&snapshot).unwrap();
+        let assets = crate::geometry_maps::frozen_assets(&snapshot).unwrap();
         let analysis = crate::replay::analysis_data::load(&record)
             .unwrap_or_else(|err| panic!("{}: {err:#}", step.display()));
         let kinds: std::collections::BTreeSet<_> = analysis
@@ -419,7 +773,7 @@ fn live_binary_replay_workspace() {
                 match asset.metadata["kind"].as_str() {
                     Some("ir") => assert!(crate::geometry_maps::load(path).unwrap().max() > 0.0),
                     Some("em") => assert!(
-                        crate::geometry_maps::load_records(path, &snapshot, Some(&db))
+                        crate::geometry_maps::load_records(path, &snapshot, None)
                             .unwrap()
                             .cells()
                             .count()
@@ -434,7 +788,7 @@ fn live_binary_replay_workspace() {
             for (path, asset) in &assets {
                 if asset.metadata["kind"] == "rcx" {
                     assert!(
-                        crate::geometry_maps::load_records(path, &snapshot, Some(&db))
+                        crate::geometry_maps::load_records(path, &snapshot, None)
                             .unwrap()
                             .cells()
                             .count()

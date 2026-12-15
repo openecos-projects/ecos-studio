@@ -57,7 +57,10 @@ jobs:
             libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev
             flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison
             libhwloc-dev libcurl4-openssl-dev libtbb-dev libxxhash-dev libzstd-dev
-            patchelf jq wget
+            patchelf squashfs-tools jq wget
+
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -98,6 +101,9 @@ jobs:
 
           echo "Built AppImage artifact:"
           cat /tmp/ecos-release-files.txt
+          while IFS= read -r artifact; do
+            bash ecos/scripts/chip-viewer-appimage-smoke.sh --appimage "$artifact"
+          done < /tmp/ecos-release-files.txt
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
@@ -117,6 +123,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag_name || github.ref }}
+          submodules: true
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -126,15 +133,8 @@ jobs:
         with:
           workspaces: ecos/chip-viewer
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
-
-      - name: Stage resources
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Install GUI dependencies
         working-directory: ecos/gui
@@ -168,6 +168,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag_name || github.ref }}
+          submodules: true
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -177,16 +178,8 @@ jobs:
         with:
           workspaces: ecos/chip-viewer
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
-
-      - name: Stage resources
-        shell: bash
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native.exe \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Install GUI dependencies
         working-directory: ecos/gui

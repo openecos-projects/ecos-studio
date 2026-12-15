@@ -2,15 +2,80 @@ mod embedded;
 mod graph;
 mod layout;
 mod panel;
+pub(crate) mod view_model;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{mpsc, Arc};
 
-use chip_model::{ClockTreeAnalysisSource, ClockTreeStage, ClockTreeStatus};
-use chip_view_db::clock_tree::{ClockEdge, ClockGraphIndex, ClockNode, ClockTreeView};
-use chip_view_db::ChipViewDb;
+use crate::clock_tree::view_model::{
+    ClockEdge, ClockGraphIndex, ClockNode, ClockSubtreeStats, ClockTopology, ClockTreeView,
+};
+use chip_model::{ClockNodeKind, ClockTreeAnalysisSource, ClockTreeStage, ClockTreeStatus};
+use chip_view_backend::clock_topology::{
+    analyze_clock_topology, ClockTopologyEdge, ClockTopologyNode, ClockTopologyStats,
+};
 
 use layout::TreeRow;
+
+pub(crate) fn build_native_clock_view(
+    snapshot: &chipgeom_reader::ClockTreeSnapshot,
+) -> anyhow::Result<ClockTreeView> {
+    ClockTreeView::build(snapshot)
+}
+
+fn native_clock_topology(
+    nodes: &[ClockNode],
+    edges: &[ClockEdge],
+    roots: &[usize],
+) -> anyhow::Result<ClockTopology> {
+    let inputs = nodes
+        .iter()
+        .map(|node| ClockTopologyNode {
+            sink: node.sink,
+            buffer_output: node.kind == ClockNodeKind::BufferOutput,
+            has_arrival: node.arrival_ns.is_some(),
+            arrival_ns: node.arrival_ns.unwrap_or_default(),
+        })
+        .collect::<Vec<_>>();
+    let links = edges
+        .iter()
+        .map(|edge| ClockTopologyEdge {
+            from: edge.from,
+            to: edge.to,
+        })
+        .collect::<Vec<_>>();
+    let data = analyze_clock_topology(&inputs, &links, roots)?;
+    let mut topology = ClockTopology {
+        children: Vec::with_capacity(nodes.len()),
+        parents: Vec::with_capacity(nodes.len()),
+        #[cfg(test)]
+        depth: Vec::with_capacity(nodes.len()),
+        stats: Vec::with_capacity(nodes.len()),
+        summary: clock_stats(data.summary),
+        cyclic: data.cyclic,
+    };
+    for row in data.rows {
+        topology.children.push(row.children);
+        topology.parents.push(row.parents);
+        #[cfg(test)]
+        topology.depth.push(row.depth);
+        topology.stats.push(clock_stats(row.stats));
+    }
+    Ok(topology)
+}
+
+fn clock_stats(stats: ClockTopologyStats) -> ClockSubtreeStats {
+    ClockSubtreeStats {
+        sink_count: stats.sink_count,
+        valid_sink_count: stats.valid_sink_count,
+        earliest: (stats.valid_sink_count != 0).then_some((stats.earliest_ns, stats.earliest_node)),
+        latest: (stats.valid_sink_count != 0).then_some((stats.latest_ns, stats.latest_node)),
+        min_buffers: stats.min_buffers,
+        max_buffers: stats.max_buffers,
+        issue_count: stats.issue_count,
+        exact: stats.exact,
+    }
+}
 
 pub(crate) enum LayoutTarget {
     Node {
@@ -103,8 +168,14 @@ enum TreeViewMode {
     RealDelay,
 }
 
+#[derive(Clone)]
+enum ClockSource {
+    Native(Arc<chip_view_backend::BackendSession>),
+    Companion(Arc<chipgeom_reader::GeometryManifest>),
+}
+
 pub(crate) struct ClockTreePanel {
-    db: Option<Arc<ChipViewDb>>,
+    source: Option<ClockSource>,
     receiver: Option<mpsc::Receiver<Result<ClockData, String>>>,
     data: Option<Arc<ClockData>>,
     error: Option<String>,
@@ -136,13 +207,20 @@ pub(crate) struct ClockTreePanel {
 }
 
 impl ClockTreePanel {
-    pub(crate) fn new(db: Arc<ChipViewDb>) -> Option<Self> {
-        db.has_clock_tree_manifest().then(|| Self::empty(Some(db)))
+    pub(crate) fn from_session(session: Arc<chip_view_backend::BackendSession>) -> Option<Self> {
+        session
+            .has_clock_tree()
+            .then(|| Self::empty(Some(ClockSource::Native(session))))
     }
 
-    fn empty(db: Option<Arc<ChipViewDb>>) -> Self {
+    pub(crate) fn from_companion(manifest: Arc<chipgeom_reader::GeometryManifest>) -> Option<Self> {
+        (manifest.clock_tree_side_files().next().is_some() || manifest.clock_tree_error.is_some())
+            .then(|| Self::empty(Some(ClockSource::Companion(manifest))))
+    }
+
+    fn empty(source: Option<ClockSource>) -> Self {
         Self {
-            db,
+            source,
             receiver: None,
             data: None,
             error: None,
@@ -175,8 +253,16 @@ impl ClockTreePanel {
     }
 
     #[cfg(test)]
-    pub(crate) fn snapshot_db(&self) -> &ChipViewDb {
-        self.db.as_deref().expect("clock tree backed by a snapshot")
+    pub(crate) fn loaded_node(&mut self, ctx: &egui::Context, pin: &str) -> Option<&ClockNode> {
+        self.poll(ctx);
+        assert!(self.error.is_none(), "{:?}", self.error);
+        self.data
+            .as_ref()?
+            .view
+            .clocks
+            .iter()
+            .flat_map(|clock| &clock.nodes)
+            .find(|node| node.pin_name == pin)
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -199,7 +285,7 @@ impl ClockTreePanel {
 
     fn poll(&mut self, ctx: &egui::Context) {
         if !self.started {
-            let Some(db) = self.db.as_ref().map(Arc::clone) else {
+            let Some(source) = self.source.clone() else {
                 return;
             };
             let (sender, receiver) = mpsc::channel();
@@ -208,12 +294,23 @@ impl ClockTreePanel {
             let wake = ctx.clone();
             std::thread::spawn(move || {
                 let result = (|| -> anyhow::Result<ClockData> {
-                    let snapshot = db
-                        .clock_tree()?
-                        .ok_or_else(|| anyhow::anyhow!("clock-tree extension is missing"))?;
-                    Ok(ClockData {
-                        view: ClockTreeView::build(snapshot)?,
-                    })
+                    let view = match source {
+                        ClockSource::Companion(manifest) => {
+                            chip_view_backend::clock_topology::read_companion_clock_tree(&manifest)?
+                                .as_ref()
+                                .map(build_native_clock_view)
+                        }
+                        ClockSource::Native(session) => {
+                            chip_view_backend::clock_topology::decode_clock_tables(
+                                session.clock_tables(),
+                            )?
+                            .as_ref()
+                            .map(build_native_clock_view)
+                        }
+                    }
+                    .transpose()?
+                    .ok_or_else(|| anyhow::anyhow!("clock-tree extension is missing"))?;
+                    Ok(ClockData { view })
                 })()
                 .map_err(|error| format!("{error:#}"));
                 let _ = sender.send(result);
@@ -376,7 +473,7 @@ fn layout_matches_from_candidates(
 }
 
 fn layout_matches(
-    clocks: &[chip_view_db::clock_tree::ClockGraphIndex],
+    clocks: &[crate::clock_tree::view_model::ClockGraphIndex],
     names: &[String],
 ) -> Vec<LayoutMatch> {
     layout_matches_from_candidates(clocks.iter().enumerate().map(|(clock, index)| {

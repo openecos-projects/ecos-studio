@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use chip_model::{GeometryViewTileRecord, Rect32, ShapeId};
-use chip_view_db::ChipViewDb;
 
 pub mod geometry2d;
 
@@ -16,22 +15,6 @@ pub mod geometry2d;
 /// would. Cached results may be a superset of the exact viewport; every
 /// consumer must be a draw path that clips to the canvas.
 pub const VIEWPORT_CACHE_QUANTUM_DBU: i32 = 4096;
-
-pub struct RenderPlanner;
-
-impl RenderPlanner {
-    pub fn visible_shape_ids(db: &ChipViewDb, layer_id: u16, viewport: Rect32) -> Vec<ShapeId> {
-        db.query_layer_intersect(layer_id, viewport)
-    }
-
-    pub fn visible_shape_ids_for_layers(
-        db: &ChipViewDb,
-        layer_ids: &[u16],
-        viewport: Rect32,
-    ) -> Vec<ShapeId> {
-        db.query_layers_intersect(layer_ids, viewport)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RenderPlanKey {
@@ -151,30 +134,6 @@ impl RenderPlanCache {
         self.misses = 0;
     }
 
-    pub fn visible_shape_ids(
-        &mut self,
-        db: &ChipViewDb,
-        layer_id: u16,
-        viewport: Rect32,
-    ) -> Arc<[ShapeId]> {
-        let key = RenderPlanKey::new(layer_id, viewport);
-        self.get_or_insert_with(key, || {
-            RenderPlanner::visible_shape_ids(db, layer_id, viewport)
-        })
-    }
-
-    pub fn visible_shape_ids_for_layers(
-        &mut self,
-        db: &ChipViewDb,
-        layer_ids: &[u16],
-        viewport: Rect32,
-    ) -> Arc<[ShapeId]> {
-        let key = RenderLayersPlanKey::new(layer_ids, viewport);
-        self.get_or_insert_layers_with(key, || {
-            RenderPlanner::visible_shape_ids_for_layers(db, layer_ids, viewport)
-        })
-    }
-
     pub fn get_or_insert_with(
         &mut self,
         key: RenderPlanKey,
@@ -246,22 +205,6 @@ impl ViewTilePlaneCache {
         self.order.clear();
         self.hits = 0;
         self.misses = 0;
-    }
-
-    pub fn visible_tiles(
-        &mut self,
-        db: &ChipViewDb,
-        lod_level: u8,
-        layer_id: u16,
-        viewport: Rect32,
-    ) -> Arc<[GeometryViewTileRecord]> {
-        let key = ViewTilePlaneKey::new(lod_level, layer_id, viewport);
-        self.get_or_insert_with(key, || {
-            db.query_view_tiles(lod_level, layer_id, viewport)
-                .into_iter()
-                .copied()
-                .collect()
-        })
     }
 
     pub fn get_or_insert_with(

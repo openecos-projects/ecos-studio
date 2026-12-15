@@ -3,11 +3,11 @@ use crate::replay::data::{read, Catalog, Recording};
 use crate::replay::index::SceneIndex;
 use crate::replay::motion::Motion;
 use chipgeom_format::replay::Scene;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::Instant;
+use xxhash_rust::xxh3::xxh3_128;
 
-fn fingerprint(scene: &Scene) -> Vec<u8> {
+fn fingerprint(scene: &Scene) -> u128 {
     let bytes = serde_json::to_vec(&(
         &scene.objects,
         &scene.touched,
@@ -16,7 +16,7 @@ fn fingerprint(scene: &Scene) -> Vec<u8> {
         scene.revision,
     ))
     .unwrap();
-    Sha256::digest(bytes).to_vec()
+    xxh3_128(&bytes)
 }
 
 #[test]

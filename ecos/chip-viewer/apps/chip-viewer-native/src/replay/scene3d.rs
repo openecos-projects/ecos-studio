@@ -5,6 +5,11 @@ use crate::replay::motion::Motion;
 use crate::replay::reveal::Reveal;
 use anyhow::{ensure, Result};
 use chip_display::{ColorTheme, LayerRole, LayerStack, LayerStyle, MaterialKind};
+use chip_view_backend::replay_lod::{
+    build_replay_picker_3d, plan_replay_lod, project_replay_bounds, replay_world_projection,
+    ReplayLodInput, ReplayLodSource, ReplayPickObject, ReplayPicker3d, ReplayWorldProjection,
+};
+use chip_view_backend::replay_spatial::ReplayLayerCatalog;
 use chipgeom_format::{
     replay::{Object, Scene},
     Rect32,
@@ -17,8 +22,9 @@ mod cells;
 pub struct Metadata {
     pub layers: BTreeMap<String, (u16, LayerRole, u32)>,
     pub stack: LayerStack,
-    pub origin: [i64; 2],
-    pub divisor: f64,
+    layer_catalog: ReplayLayerCatalog,
+    layers_by_slot: Vec<(u16, LayerRole, u32)>,
+    pub projection: ReplayWorldProjection,
     pub units: Option<u32>,
 }
 impl Metadata {
@@ -26,40 +32,16 @@ impl Metadata {
         let mut layers = BTreeMap::new();
         let mut units = None;
         let mut die = None;
-        if let Some(file) = record.final_geometry_path()? {
-            let shared = record.manifest.geometry_detail.as_deref() == Some("shared_geometry");
-            let (dbu, bounds, metadata) = if chip_view_db::ChipViewDb::is_eccdb_path(&file) {
-                let summary = chip_view_db::eccdb_metadata::read_header_summary(&file)?;
-                (summary.dbu_per_micron, summary.die_bounds, summary.layers)
-            } else {
-                let manifest = chipgeom_reader::read_manifest(&file)?;
-                let bounds = if shared && !record.scene.objects.contains_key("die") {
-                    chipgeom_reader::read_die_bounds(&manifest)?
-                } else {
-                    None
-                };
-                let layers = manifest
-                    .layers
-                    .map(|path| crate::replay::data::within(file.parent().unwrap(), &path))
-                    .transpose()?;
-                (
-                    manifest.dbu_per_micron,
-                    bounds,
-                    chipgeom_reader::read_layer_metadata(layers.as_deref())?,
-                )
-            };
-            units = dbu;
-            if shared {
+        if let Some(layout) = record.frozen_layout()? {
+            layers.clone_from(&layout.layers);
+            units = layout.units;
+            if record.manifest.geometry_detail.as_deref() == Some("shared_geometry") {
                 die = record
                     .scene
                     .objects
                     .get("die")
                     .map(|o| o.bbox)
-                    .or_else(|| bounds.map(|b| [b.lx, b.ly, b.hx, b.hy].map(i64::from)));
-            }
-            for layer in metadata {
-                let role = LayerRole::from_metadata(&layer.name, &layer.layer_type);
-                layers.insert(layer.name, (layer.layer_id, role, layer.order));
+                    .or(layout.die);
             }
         }
         // For legacy captures collect the complete layer vocabulary, not the
@@ -93,57 +75,48 @@ impl Metadata {
                 (id, LayerRole::from_layer_name(&name), i as u32),
             );
         }
+        let bounds = die.unwrap_or([0, 0, 1000, 1000]);
+        let projection = replay_world_projection(&bounds)?;
+        Ok(Self::from_layers(layers, projection, units))
+    }
+
+    pub(super) fn from_layers(
+        layers: BTreeMap<String, (u16, LayerRole, u32)>,
+        projection: ReplayWorldProjection,
+        units: Option<u32>,
+    ) -> Self {
+        let layer_catalog = super::layer_focus::layer_catalog(
+            layers.iter().map(|(name, layer)| (name.as_str(), layer.0)),
+        );
         let stack = chip_display::heuristic_layer_stack(layers.values().copied());
-        let [lx, ly, hx, hy] = die.unwrap_or([0, 0, 1000, 1000]);
-        let extent = ((hx as i128 - lx as i128).max(hy as i128 - ly as i128)) as f64;
-        Ok(Self {
+        let layers_by_slot = layers.values().copied().collect();
+        Self {
             layers,
             stack,
-            origin: [lx, ly],
-            divisor: (extent / 1_000_000.0).max(1.0),
+            layer_catalog,
+            layers_by_slot,
+            projection,
             units,
-        })
+        }
     }
     pub fn rect(&self, b: [i64; 4]) -> Result<Rect32> {
-        let mut out = [0; 4];
-        for i in 0..4 {
-            let x = ((b[i] as i128 - self.origin[i % 2] as i128) as f64 / self.divisor).round();
-            ensure!(
-                x.is_finite() && x >= i32::MIN as f64 && x <= i32::MAX as f64,
-                "3D coordinates exceed the local display range"
-            );
-            out[i] = x as i32;
-        }
-        Ok(Rect32 {
-            lx: out[0],
-            ly: out[1],
-            hx: out[2],
-            hy: out[3],
-        })
+        Ok(local_rect(project_replay_bounds(&self.projection, &b)?))
     }
     pub fn height(&self) -> f32 {
         self.stack.height().max(1000.0) + 400.0
     }
     pub(super) fn layer(&self, name: &str) -> Option<&(u16, LayerRole, u32)> {
-        // Early captures recorded the native layer ID as text. Match it to the
-        // frozen layer catalog so the base mesh and routed overlays share Z.
-        self.layers
-            .get(name)
-            .or_else(|| {
-                self.layers
-                    .iter()
-                    .find_map(|(key, layer)| key.eq_ignore_ascii_case(name).then_some(layer))
-            })
-            .or_else(|| {
-                let id = name.parse::<u16>().ok()?;
-                self.layers.values().find(|(layer, _, _)| *layer == id)
-            })
+        self.layers_by_slot
+            .get(self.layer_catalog.as_ref()?.layer_slot(name))
     }
     pub fn band(&self, object: &Object) -> (f32, f32, LayerRole, u16) {
         if matches!(object.kind.as_str(), "instance" | "macro") {
             return (20.0, 220.0, LayerRole::Overlap, 0);
         }
-        if let Some(&(id, role, _)) = self.layer(&object.layer) {
+        self.layer_band(&object.layer)
+    }
+    pub(super) fn layer_band(&self, name: &str) -> (f32, f32, LayerRole, u16) {
+        if let Some(&(id, role, _)) = self.layer(name) {
             if let Some(band) = self.stack.band(id) {
                 return (band.z0 + 300.0, band.z1 + 300.0, role, id);
             }
@@ -161,6 +134,7 @@ pub struct Scene3d {
     pub active_band: Option<[f32; 2]>,
     pub instances: Arc<Vec<GpuShapeInstance3d>>,
     pub ids: Vec<Option<String>>,
+    pub(super) picker: ReplayPicker3d,
     pub metadata: Arc<Metadata>,
     pub world: Rect32,
     pub simplified: bool,
@@ -177,120 +151,77 @@ impl Scene3d {
         budget: usize,
         alive: &impl Fn() -> bool,
     ) -> Result<Self> {
-        Self::build_with_details(
-            scene,
-            motion,
-            reveal,
-            metadata,
+        let frame_bounds = scene
+            .objects
+            .get("die")
+            .map_or([0, 0, 1000, 1000], |o| o.bbox);
+        let mut objects = Vec::with_capacity(scene.objects.len());
+        let mut inputs = Vec::with_capacity(scene.objects.len());
+        for (id, object) in scene.objects.iter() {
+            ensure!(alive(), "Seek superseded");
+            let touched = scene.touched.contains(id);
+            objects.push((id, object, touched));
+            inputs.push(ReplayLodInput {
+                bounds: object.bbox,
+                placed: object
+                    .attributes
+                    .get("placed")
+                    .and_then(|value| value.as_bool())
+                    != Some(false),
+                active: touched || motion.contains(id) || reveal.contains(id),
+            });
+        }
+        let lod = plan_replay_lod(
+            &inputs,
+            &ReplayLodSource {
+                current: alive,
+                kind_at: &|slot| &objects[slot].1.kind,
+                layer_at: &|slot| &objects[slot].1.layer,
+                band_at: &|slot| {
+                    let (lo, hi, _, _) = metadata.band(objects[slot].1);
+                    [lo, hi]
+                },
+            },
+            &metadata.projection,
+            &frame_bounds,
             budget,
-            &Default::default(),
-            Default::default(),
-            alive,
-        )
-    }
-    pub fn build_with_details(
-        scene: &Scene,
-        motion: &Motion,
-        reveal: &Reveal,
-        metadata: Arc<Metadata>,
-        budget: usize,
-        catalog: &super::macro_io::MacroIoCatalog,
-        clocks: Arc<std::collections::HashSet<String>>,
-        alive: &impl Fn() -> bool,
-    ) -> Result<Self> {
-        let world = metadata.rect(
-            scene
-                .objects
-                .get("die")
-                .map_or([0, 0, 1000, 1000], |o| o.bbox),
         )?;
-        let mut active_band: Option<[f32; 2]> = None;
-        let mut overflow: BTreeMap<(&str, &str, i64, i64), Object> = BTreeMap::new();
-        let cell = ((world.hx as i64 - world.lx as i64).max(world.hy as i64 - world.ly as i64)
-            / 24)
-            .max(1);
-        let classifier = super::cell_style::CellClassifier::new(
-            catalog.macro_masters.clone(),
-            catalog.io_masters.clone(),
-            clocks,
-        );
-        let cells::CellGeometry {
-            mut instances,
-            mut ids,
-            parent_count,
-            mut simplified,
-        } = cells::emit(
-            scene,
-            motion,
-            reveal,
-            &metadata,
-            budget,
-            catalog,
-            &classifier,
-            alive,
-        )?;
-        let remaining = budget - instances.len();
-        let overflow_budget = if scene.objects.len().saturating_sub(parent_count) > remaining {
-            (budget / 3).min(remaining)
-        } else {
-            0
-        };
-        let direct = budget - overflow_budget;
-        // Preserve important physical geometry before spending slots on markers
-        // or static context. Die and other boundaries have their own outline pass.
-        for pass in [Priority::Physical, Priority::Animated, Priority::Background] {
-            for (id, object) in scene.objects.iter() {
-                ensure!(alive(), "Seek superseded");
-                if !supported(object)
-                    || ((object.kind == "macro" || object.kind == "instance")
-                        && classifier.special_kind(object).is_some())
-                    || Priority::of(scene, motion, reveal, id, object) != pass
-                {
-                    continue;
-                }
-                if pass != Priority::Background
-                    && matches!(super::layer_focus::class(object), 2 | 3)
-                {
-                    let (lo, hi, _, _) = metadata.band(object);
-                    active_band =
-                        Some(active_band.map_or([lo, hi], |b| [b[0].min(lo), b[1].max(hi)]));
-                }
-                if instances.len() < direct {
-                    instances.push(instance(
-                        id,
-                        object,
-                        scene.touched.contains(id),
-                        motion,
-                        reveal,
-                        &metadata,
-                        &classifier,
-                    )?);
-                    ids.push(Some(id.clone()));
-                } else {
-                    simplified = true;
-                    if overflow_budget > 0 {
-                        let b = metadata.rect(object.bbox)?;
-                        let key = (
-                            object.kind.as_str(),
-                            object.layer.as_str(),
-                            i64::from(b.lx).div_euclid(cell),
-                            i64::from(b.ly).div_euclid(cell),
-                        );
-                        if let Some(previous) = overflow.get_mut(&key) {
-                            previous.bbox = union(previous.bbox, object.bbox);
-                        } else if overflow.len() < overflow_budget {
-                            overflow.insert(key, (**object).clone());
-                        }
-                    }
-                }
-            }
+        let mut instances = Vec::with_capacity(lod.exact.len() + lod.overflow.len());
+        let mut ids = Vec::with_capacity(instances.capacity());
+        let mut pick_objects = Vec::with_capacity(lod.exact.len());
+        for shape in lod.exact {
+            ensure!(alive(), "Seek superseded");
+            let (id, object, touched) = objects[shape.slot];
+            let item = instance(
+                id,
+                object,
+                local_rect(shape.bounds),
+                touched,
+                motion,
+                reveal,
+                &metadata,
+            )?;
+            pick_objects.push(ReplayPickObject {
+                slot: instances.len(),
+                bounds: item.rect_dbu,
+                from: item.from_rect,
+                animation: [item.animation[0], item.animation[1], item.animation[2]],
+                height: [item.z0, item.z1],
+                layer: item._pad[0] as u16,
+                drawing_class: item._pad[1],
+            });
+            instances.push(item);
+            ids.push(Some(id.clone()));
         }
         let static_motion = Motion::default();
         let static_reveal = Reveal::default();
-        for object in overflow.values() {
+        for shape in lod.overflow {
+            ensure!(alive(), "Seek superseded");
+            let (_, object, _) = objects[shape.slot];
             instances.push(instance(
                 "",
                 object,
+                local_rect(shape.bounds),
                 false,
                 &static_motion,
                 &static_reveal,
@@ -338,11 +269,12 @@ impl Scene3d {
             pick_z,
             layer_slots,
             instances: Arc::new(instances),
-            active_band,
+            active_band: lod.has_active_band.then_some(lod.active_band),
             ids,
+            picker: build_replay_picker_3d(pick_objects),
             metadata,
-            world,
-            simplified,
+            world: local_rect(lod.world),
+            simplified: lod.simplified,
             boundaries: scene
                 .objects
                 .iter()
@@ -358,56 +290,10 @@ impl Scene3d {
         })
     }
 }
-#[derive(PartialEq, Eq)]
-enum Priority {
-    Physical,
-    Animated,
-    Background,
-}
-
-impl Priority {
-    fn of(scene: &Scene, motion: &Motion, reveal: &Reveal, id: &str, object: &Object) -> Self {
-        if !(scene.touched.contains(id) || motion.contains(id) || reveal.contains(id)) {
-            Self::Background
-        } else if matches!(
-            object.kind.as_str(),
-            "macro" | "wire" | "via" | "pdn" | "route" | "route_patch"
-        ) {
-            Self::Physical
-        } else {
-            Self::Animated
-        }
-    }
-}
-
-fn supported(object: &Object) -> bool {
-    object.attributes.get("placed").and_then(|v| v.as_bool()) != Some(false)
-        && matches!(
-            object.kind.as_str(),
-            "instance"
-                | "macro"
-                | "wire"
-                | "via"
-                | "pdn"
-                | "route"
-                | "route_patch"
-                | "guide"
-                | "pin"
-                | "access_point"
-                | "access_candidate"
-        )
-}
-fn union(a: [i64; 4], b: [i64; 4]) -> [i64; 4] {
-    [
-        a[0].min(b[0]),
-        a[1].min(b[1]),
-        a[2].max(b[2]),
-        a[3].max(b[3]),
-    ]
-}
 fn instance(
     id: &str,
     object: &Object,
+    mut rect: Rect32,
     touched: bool,
     motion: &Motion,
     reveal: &Reveal,
@@ -438,7 +324,6 @@ fn instance(
         }
         color[3] = 160;
     }
-    let mut rect = meta.rect(object.bbox)?;
     // Points need visible marker geometry; keep their captured center.
     if matches!(object.kind.as_str(), "access_point" | "access_candidate") {
         let radius = 35;
@@ -474,9 +359,13 @@ fn instance(
     }
     Ok(out)
 }
+fn local_rect([lx, ly, hx, hy]: [i32; 4]) -> Rect32 {
+    Rect32 { lx, ly, hx, hy }
+}
 pub fn rect_array(b: Rect32) -> [f32; 4] {
     [b.lx as f32, b.ly as f32, b.hx as f32, b.hy as f32]
 }
+#[cfg(test)]
 pub fn bounds_at(instance: &GpuShapeInstance3d, progress: f32) -> [f32; 4] {
     let target = instance.rect_dbu.map(|x| x as f32);
     let [start, duration, _, _] = instance.animation;
@@ -537,13 +426,16 @@ mod tests {
     #[test]
     fn important_objects_spill_within_budget_and_keep_the_active_band() {
         let fixture = Fixture::new();
-        let mut metadata = Metadata::open(&fixture.open(), &|| true).unwrap();
-        metadata.layers = BTreeMap::from([
+        let metadata = Metadata::open(&fixture.open(), &|| true).unwrap();
+        let layers = BTreeMap::from([
             ("M1".into(), (1, LayerRole::Metal { level: 1 }, 1)),
             ("M8".into(), (8, LayerRole::Metal { level: 8 }, 2)),
         ]);
-        metadata.stack = chip_display::heuristic_layer_stack(metadata.layers.values().copied());
-        let metadata = Arc::new(metadata);
+        let metadata = Arc::new(Metadata::from_layers(
+            layers,
+            metadata.projection,
+            metadata.units,
+        ));
         let objects = [
             ("die", "die", "", [0, 0, 1000, 1000]),
             ("a-pin", "pin", "M1", [10, 10, 20, 20]),
@@ -563,6 +455,15 @@ mod tests {
                 Arc::make_mut(&mut scene.touched).insert(id.into());
             }
         }
+        Arc::make_mut(&mut scene.objects).insert(
+            "unplaced".into(),
+            Arc::new(
+                serde_json::from_value(json!({
+                    "kind": "instance", "bbox": [600, 600, 610, 610], "placed": false
+                }))
+                .unwrap(),
+            ),
+        );
         let build = |budget| {
             Scene3d::build(
                 &scene,
@@ -587,6 +488,12 @@ mod tests {
         assert_eq!(small.active_band, Some([lo, hi]));
         assert_eq!(small.boundaries[0].0, "die");
 
+        let full = build(7);
+        assert!(!full.simplified);
+        assert_eq!(full.instances.len(), 7);
+        assert!(full.ids.iter().all(Option::is_some));
+        assert_eq!(full.active_band, small.active_band);
+
         let empty = build(0);
         assert!(empty.simplified && empty.instances.is_empty());
         assert_eq!(empty.active_band, small.active_band);
@@ -604,7 +511,10 @@ mod tests {
         let later = Metadata::open(&record, &|| true).unwrap();
         assert_eq!(meta.stack, later.stack);
         let huge = Metadata {
-            origin: [i64::MAX - 100, i64::MIN + 100],
+            projection: ReplayWorldProjection {
+                origin: [i64::MAX - 100, i64::MIN + 100],
+                divisor: 1.0,
+            },
             ..meta
         };
         assert_eq!(
@@ -627,9 +537,9 @@ mod tests {
     #[test]
     fn numeric_capture_layers_match_named_snapshot_layers_and_overlay_height() {
         let fixture = Fixture::new();
-        let mut meta = Metadata::open(&fixture.open(), &|| true).unwrap();
-        meta.layers = BTreeMap::from([("MET2".into(), (10, LayerRole::Metal { level: 2 }, 9))]);
-        meta.stack = chip_display::heuristic_layer_stack(meta.layers.values().copied());
+        let meta = Metadata::open(&fixture.open(), &|| true).unwrap();
+        let layers = BTreeMap::from([("MET2".into(), (10, LayerRole::Metal { level: 2 }, 9))]);
+        let meta = Metadata::from_layers(layers, meta.projection, meta.units);
         let mut object: Object =
             serde_json::from_value(json!({"kind":"wire","layer":"10","bbox":[0,0,20,2]})).unwrap();
         let numeric = meta.band(&object);
@@ -696,13 +606,11 @@ mod metadata_tests {
 #[test]
 fn recorded_layer_names_resolve_to_the_same_3d_band_across_casing() {
     let layers = BTreeMap::from([("Metal1".into(), (7, LayerRole::Metal { level: 1 }, 1))]);
-    let meta = Metadata {
-        stack: chip_display::heuristic_layer_stack(layers.values().copied()),
+    let meta = Metadata::from_layers(
         layers,
-        origin: [0, 0],
-        divisor: 1.0,
-        units: None,
-    };
+        replay_world_projection(&[0, 0, 1000, 1000]).unwrap(),
+        None,
+    );
     assert_eq!(meta.layer("METAL1"), meta.layer("Metal1"));
     assert_eq!(meta.layer("metal1"), meta.layer("7"));
     assert_eq!(meta.layer("METAL1").unwrap().0, 7);

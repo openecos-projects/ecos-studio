@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 
-use chip_view_db::clock_tree::ClockGraphIndex;
+use crate::clock_tree::view_model::ClockGraphIndex;
 
 pub(super) const NODE_WIDTH: f32 = 160.0;
 pub(super) const NODE_HEIGHT: f32 = 34.0;
@@ -470,8 +470,8 @@ fn build_spatial_index(rows: Vec<TreeRow>, axis: Option<TreeAxis>) -> TreeLayout
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock_tree::view_model::{ClockInfo, ClockNode, ClockSubtreeStats};
     use chip_model::{ClockEdgeTransition, ClockNodeKind};
-    use chip_view_db::clock_tree::{ClockInfo, ClockNode, ClockSubtreeStats};
     use std::collections::HashMap;
 
     fn test_index(children: Vec<Vec<usize>>) -> ClockGraphIndex {

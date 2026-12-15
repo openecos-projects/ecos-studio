@@ -7,12 +7,6 @@ mod rendering_tests;
 pub const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_PX;
 pub const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
 pub const MIN_SHAPE_SCREEN_SIZE: f32 = 2.0;
-pub(crate) const DEFAULT_INSTANCE_BUFFER_LIMIT: usize = 128 * 1024 * 1024;
-
-/// Drawing-category sentinel packed for shapes without a category. The GPU
-/// shader and CPU visible counting treat it as always visible so
-/// uncategorized shapes stay drawn regardless of the visibility mask.
-pub(crate) const UNCATEGORIZED_DRAWING_CATEGORY: u8 = 31;
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -61,14 +55,7 @@ pub struct GpuShapeInstance {
     pub width: f32,
 }
 
-impl GpuShapeInstance {
-    pub(crate) fn drawing_category(&self) -> u8 {
-        ((self.pattern_bits >> 18) & 0x1f) as u8
-    }
-}
-
-pub const GPU_TILE_SIZE_DBU: i32 = 600_000;
-
+#[cfg(test)]
 pub fn tile_coords_for_bbox(bbox: chip_model::Rect32, tile_size: i32) -> Vec<(i32, i32)> {
     if tile_size <= 0 {
         return vec![(0, 0)];
@@ -87,22 +74,10 @@ pub fn tile_coords_for_bbox(bbox: chip_model::Rect32, tile_size: i32) -> Vec<(i3
     tiles
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct GpuBufferKey {
-    pub geometry_epoch: u64,
-    pub tile_x: i32,
-    pub tile_y: i32,
-    pub zoom_tier: u8,
-    /// Visibility of layers beyond the uniform mask. Zero if all layers fit.
-    pub layer_visibility_hash: u64,
-    pub object_visibility_bits: u32,
-}
-
 pub struct GpuCanvasState {
     pub enabled: bool,
     pub failed: bool,
     pub target_format: wgpu::TextureFormat,
-    pub(crate) instance_buffer_limit: usize,
 }
 
 impl GpuCanvasState {
@@ -120,7 +95,6 @@ impl GpuCanvasState {
             enabled,
             failed: false,
             target_format,
-            instance_buffer_limit: DEFAULT_INSTANCE_BUFFER_LIMIT,
         }
     }
 
@@ -129,7 +103,6 @@ impl GpuCanvasState {
             enabled: false,
             failed: false,
             target_format,
-            instance_buffer_limit: DEFAULT_INSTANCE_BUFFER_LIMIT,
         }
     }
 }
@@ -142,6 +115,7 @@ pub fn env_flag_requested(value: Option<&str>) -> bool {
     })
 }
 
+#[cfg(test)]
 pub fn fill_pattern_id(pattern: chip_display::FillPattern) -> u32 {
     match pattern {
         chip_display::FillPattern::Hollow => 0,
@@ -245,7 +219,7 @@ fn vs_main(
 ) -> VertexOutput {
     let inst = s_instances[instance_index];
     let category = (inst.pattern_bits >> 18u) & 0x1Fu;
-    // 31u mirrors UNCATEGORIZED_DRAWING_CATEGORY: uncategorized shapes stay
+    // Uncategorized shapes (31u) stay
     // visible regardless of the mask. Cull hidden and zero-alpha instances
     // in the vertex stage so they never reach rasterization.
     if (category < 31u && (u_canvas.visibility_mask & (1u << category)) == 0u)
@@ -608,16 +582,33 @@ mod tests {
     #[test]
     fn gpu_instances_pack_category_and_zoom_visibility_without_changing_stride() {
         let style = chip_display::LayerStyle::default_for_layer(1, chip_display::ColorTheme::Vivid);
-        let bounds = chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 10,
-            hy: 10,
-        });
-        let instances = [
-            pack_gpu_instance(bounds.clone(), style, 3, false),
-            pack_gpu_instance(bounds, style, 16, true),
-        ];
+        let instances = build_gpu_instances(
+            [
+                (
+                    chip_model::ShapeGeometry::Rect(chip_model::Rect32 {
+                        lx: 0,
+                        ly: 0,
+                        hx: 10,
+                        hy: 10,
+                    }),
+                    style,
+                    3,
+                    false,
+                ),
+                (
+                    chip_model::ShapeGeometry::Rect(chip_model::Rect32 {
+                        lx: 10,
+                        ly: 0,
+                        hx: 20,
+                        hy: 10,
+                    }),
+                    style,
+                    16,
+                    true,
+                ),
+            ]
+            .into_iter(),
+        );
 
         assert_eq!(std::mem::size_of::<GpuShapeInstance>(), 32);
         assert_eq!(std::mem::size_of::<CanvasUniform>(), 96);
@@ -663,35 +654,10 @@ mod tests {
 
 use wgpu::util::DeviceExt;
 
-pub const MAX_CACHED_TILE_BUFFERS: usize = 128;
-pub const MAX_CACHED_TILE_BYTES: usize = 512 * 1024 * 1024;
-
-fn instances_per_binding(storage_limit: u32, buffer_limit: u64) -> usize {
-    (u64::from(storage_limit).min(buffer_limit) / std::mem::size_of::<GpuShapeInstance>() as u64)
-        as usize
-}
-
-#[test]
-fn instance_binding_limit_uses_whole_instances_and_both_limits() {
-    let stride = std::mem::size_of::<GpuShapeInstance>() as u32;
-    assert_eq!(instances_per_binding(3 * stride - 1, u64::MAX), 2);
-    assert_eq!(instances_per_binding(u32::MAX, u64::from(stride)), 1);
-    assert_eq!(instances_per_binding(stride - 1, u64::MAX), 0);
-}
-
-pub struct GpuBufferCacheEntry {
-    chunks: Vec<(wgpu::BindGroup, u32)>,
-    count: usize,
-    pub last_used_frame: u64,
-}
-
 pub struct CanvasGpuResources {
     pub pipeline: wgpu::RenderPipeline,
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub uniform_buffer: wgpu::Buffer,
-    pub instance_buffers: std::collections::HashMap<GpuBufferKey, GpuBufferCacheEntry>,
-    last_uniform_bytes: Option<[u8; std::mem::size_of::<CanvasUniform>()]>,
-    last_epoch: Option<u64>,
 }
 
 impl CanvasGpuResources {
@@ -795,10 +761,7 @@ impl CanvasGpuResources {
             pipeline,
             bind_group_layout,
             uniform_buffer,
-            instance_buffers: std::collections::HashMap::new(),
-            last_uniform_bytes: None,
-            last_epoch: None,
-        }
+        })
     }
 }
 
@@ -806,245 +769,24 @@ pub fn device_supports_storage_buffers(device: &wgpu::Device) -> bool {
     device.limits().max_storage_buffers_per_shader_stage >= 1
 }
 
-fn tile_scissor(
-    uniform: &CanvasUniform,
-    tile: Option<chipgeom_format::Rect32>,
-    info: &egui::PaintCallbackInfo,
-) -> Option<[u32; 4]> {
-    let clip = info.clip_rect_in_pixels();
-    let (mut left, mut top) = (clip.left_px, clip.top_px);
-    let (mut right, mut bottom) = (left + clip.width_px, top + clip.height_px);
-    if let Some(tile) = tile {
-        let vp = info.viewport_in_pixels();
-        // screen_position in WGSL produces logical points. NDC maps those onto
-        // egui-wgpu's rounded physical viewport, including its screen offset.
-        let edge = |axis: usize, dbu: i32| {
-            let center = uniform.world_center_dbu_i[axis];
-            let relative = dbu
-                .checked_sub(center)
-                .map_or_else(|| dbu as f32 - center as f32, |delta| delta as f32)
-                - uniform.world_center_dbu_frac[axis];
-            let (delta, origin, extent) = if axis == 0 {
-                (relative, vp.left_px, vp.width_px)
-            } else {
-                (-relative, vp.top_px, vp.height_px)
-            };
-            let point = uniform.canvas_center_px[axis] + delta * uniform.scale_px_per_dbu;
-            (origin as f32 + point / uniform.screen_size_px[axis] * extent as f32).round() as i32
-        };
-        left = left.max(edge(0, tile.lx));
-        right = right.min(edge(0, tile.hx));
-        top = top.max(edge(1, tile.hy));
-        bottom = bottom.min(edge(1, tile.ly));
-    }
-    (left < right && top < bottom).then(|| {
-        [
-            left as u32,
-            top as u32,
-            (right - left) as u32,
-            (bottom - top) as u32,
-        ]
-    })
-}
-
-struct HighlightResources(CanvasGpuResources);
-
-pub struct CanvasGpuCallback {
-    pub highlight_pass: bool,
-    pub tile_bbox: Option<chipgeom_format::Rect32>,
-    pub uniform: CanvasUniform,
-    pub instances: std::sync::Arc<Vec<GpuShapeInstance>>,
-    pub buffer_key: GpuBufferKey,
-    pub frame_counter: u64,
-    pub target_format: wgpu::TextureFormat,
-}
-
-impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
-    fn prepare(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        _screen_descriptor: &egui_wgpu::ScreenDescriptor,
-        _egui_encoder: &mut wgpu::CommandEncoder,
-        callback_resources: &mut egui_wgpu::CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        if !device_supports_storage_buffers(device) {
-            return Vec::new();
-        }
-        if callback_resources.get::<CanvasGpuResources>().is_none() {
-            let Some(base) = CanvasGpuResources::new(device, self.target_format) else {
-                return Vec::new();
-            };
-            callback_resources.insert(base);
-        }
-        let resources = if self.highlight_pass {
-            if callback_resources.get::<HighlightResources>().is_none() {
-                let base = callback_resources.get::<CanvasGpuResources>().unwrap();
-                let overlay = CanvasGpuResources::for_pass(
-                    device,
-                    base.pipeline.clone(),
-                    base.bind_group_layout.clone(),
-                );
-                callback_resources.insert(HighlightResources(overlay));
-            }
-            callback_resources
-                .get_mut::<HighlightResources>()
-                .map(|res| &mut res.0)
-        } else {
-            callback_resources.get_mut::<CanvasGpuResources>()
-        };
-        let Some(resources) = resources else {
-            return Vec::new();
-        };
-
-        let uniform_bytes: [u8; std::mem::size_of::<CanvasUniform>()] =
-            bytemuck::cast(self.uniform);
-        if resources.last_uniform_bytes.as_ref() != Some(&uniform_bytes) {
-            queue.write_buffer(&resources.uniform_buffer, 0, &uniform_bytes);
-            resources.last_uniform_bytes = Some(uniform_bytes);
-        }
-
-        if self.instances.is_empty() {
-            return Vec::new();
-        }
-
-        // Evict buffers from old geometry epochs only when the epoch advances.
-        if resources.last_epoch != Some(self.buffer_key.geometry_epoch) {
-            resources
-                .instance_buffers
-                .retain(|key, _| key.geometry_epoch == self.buffer_key.geometry_epoch);
-            resources.last_epoch = Some(self.buffer_key.geometry_epoch);
-        }
-
-        if !resources.instance_buffers.contains_key(&self.buffer_key) {
-            let mut cached_bytes = resources
-                .instance_buffers
-                .values()
-                .map(|entry| entry.count as usize * std::mem::size_of::<GpuShapeInstance>())
-                .sum::<usize>();
-            let incoming_bytes = self.instances.len() * std::mem::size_of::<GpuShapeInstance>();
-            while resources.instance_buffers.len() >= MAX_CACHED_TILE_BUFFERS
-                || cached_bytes + incoming_bytes > MAX_CACHED_TILE_BYTES
-            {
-                let Some(oldest_key) = resources
-                    .instance_buffers
-                    .iter()
-                    .filter(|(_, entry)| entry.last_used_frame < self.frame_counter)
-                    .min_by_key(|(_, entry)| entry.last_used_frame)
-                    .map(|(k, _)| *k)
-                else {
-                    break;
-                };
-                if let Some(oldest) = resources.instance_buffers.remove(&oldest_key) {
-                    cached_bytes -= oldest.count as usize * std::mem::size_of::<GpuShapeInstance>();
-                }
-            }
-
-            let limits = device.limits();
-            let capacity = instances_per_binding(
-                limits.max_storage_buffer_binding_size,
-                limits.max_buffer_size,
-            );
-            if capacity == 0 {
-                return Vec::new();
-            }
-            let chunks = self
-                .instances
-                .chunks(capacity)
-                .map(|instances| {
-                    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Canvas Instance Buffer"),
-                        contents: bytemuck::cast_slice(instances),
-                        usage: wgpu::BufferUsages::STORAGE,
-                    });
-
-                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("Canvas Bind Group"),
-                        layout: &resources.bind_group_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: resources.uniform_buffer.as_entire_binding(),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: buffer.as_entire_binding(),
-                            },
-                        ],
-                    });
-
-                    (bind_group, instances.len() as u32)
-                })
-                .collect();
-            resources.instance_buffers.insert(
-                self.buffer_key,
-                GpuBufferCacheEntry {
-                    chunks,
-                    count: self.instances.len(),
-                    last_used_frame: self.frame_counter,
-                },
-            );
-        } else {
-            if let Some(entry) = resources.instance_buffers.get_mut(&self.buffer_key) {
-                entry.last_used_frame = self.frame_counter;
-            }
-        }
-
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        info: egui::PaintCallbackInfo,
-        render_pass: &mut wgpu::RenderPass<'static>,
-        callback_resources: &egui_wgpu::CallbackResources,
-    ) {
-        let resources = if self.highlight_pass {
-            callback_resources
-                .get::<HighlightResources>()
-                .map(|res| &res.0)
-        } else {
-            callback_resources.get::<CanvasGpuResources>()
-        };
-        let Some(resources) = resources else {
-            return;
-        };
-        if let Some(entry) = resources.instance_buffers.get(&self.buffer_key) {
-            if entry.count == 0 {
-                return;
-            }
-
-            let Some([x, y, width, height]) = tile_scissor(&self.uniform, self.tile_bbox, &info)
-            else {
-                return;
-            };
-            render_pass.set_scissor_rect(x, y, width, height);
-            render_pass.set_pipeline(&resources.pipeline);
-            for (bind_group, count) in &entry.chunks {
-                render_pass.set_bind_group(0, bind_group, &[]);
-                render_pass.draw(0..6, 0..*count);
-            }
-        }
-    }
-}
-
 #[inline]
+#[cfg(test)]
 pub fn pack_gpu_instance(
-    geometry: chip_view_db::ShapeGeometry,
+    geometry: chip_model::ShapeGeometry,
     style: chip_display::LayerStyle,
     category: u8,
     context_only: bool,
     layer_slot: u8,
 ) -> GpuShapeInstance {
     let (rect_dbu, shape_type) = match geometry {
-        chip_view_db::ShapeGeometry::Rect(rect)
-        | chip_view_db::ShapeGeometry::Polygon { bbox: rect, .. } => {
+        chip_model::ShapeGeometry::Rect(rect)
+        | chip_model::ShapeGeometry::Polygon { bbox: rect, .. } => {
             ([rect.lx, rect.ly, rect.hx, rect.hy], 0u32)
         }
-        chip_view_db::ShapeGeometry::Line(line) => {
+        chip_model::ShapeGeometry::Line(line) => {
             ([line.begin.x, line.begin.y, line.end.x, line.end.y], 1u32)
         }
-        chip_view_db::ShapeGeometry::Point(point) => ([point.point.x, point.point.y, 0, 0], 2u32),
+        chip_model::ShapeGeometry::Point(point) => ([point.point.x, point.point.y, 0, 0], 2u32),
     };
 
     let mut fill_rgba = style.rgba;
@@ -1070,6 +812,24 @@ pub fn pack_gpu_instance(
             _ => f32::from(style.line_width_px),
         },
     }
+}
+
+#[cfg(test)]
+pub fn build_gpu_instances(
+    shapes: impl Iterator<
+        Item = (
+            chip_model::ShapeGeometry,
+            chip_display::LayerStyle,
+            u8,
+            bool,
+        ),
+    >,
+) -> Vec<GpuShapeInstance> {
+    let mut instances = Vec::with_capacity(shapes.size_hint().0);
+    for (geometry, style, category, context_only) in shapes {
+        instances.push(pack_gpu_instance(geometry, style, category, context_only));
+    }
+    instances
 }
 
 struct HeatmapGpuResources {

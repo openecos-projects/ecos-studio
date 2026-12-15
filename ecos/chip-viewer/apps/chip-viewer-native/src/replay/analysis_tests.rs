@@ -31,14 +31,10 @@ fn active_cap_range_uses_selected_corner_values_only() {
     }))
     .unwrap();
     let mut analysis = ReplayAnalysis {
-        cap_ranges: data
-            .views
-            .iter()
-            .map(super::super::rcx::cap_range)
-            .collect(),
         data,
         ..Default::default()
     };
+    analysis.resolve(&Scene::default());
     for (selection, range) in [
         (None, None),
         (Some(0), Some((0.04, 0.3))),
@@ -69,23 +65,32 @@ fn power_peak_uses_the_largest_recorded_value_and_its_resolved_instance() {
         },
     ];
     let bbox = [100, 200, 130, 255];
-    let instances = BTreeMap::from([("a", [0, 0, 10, 10]), ("b", bbox)]);
-    let mut geometry: Vec<_> = items
-        .iter()
-        .map(|item| resolve(item, &instances, &BTreeMap::new(), &BTreeMap::new()))
-        .collect();
+    let scene = Scene {
+        objects: serde_json::from_value(serde_json::json!({
+            "inst:a":{"kind":"instance","bbox":[0,0,10,10]},
+            "inst:b":{"kind":"instance","bbox":bbox}
+        }))
+        .unwrap(),
+        ..Default::default()
+    };
+    let mut analysis = ReplayAnalysis {
+        data: report("power", items.into()),
+        ..Default::default()
+    };
+    analysis.resolve(&scene);
     assert_eq!(
-        power_peak(&items, &geometry),
+        analysis.power_peaks[0],
         Some(PowerPeak {
-            index: 2,
+            index: 1,
             value: 7e-6,
             bbox
         })
     );
     assert!(power_fade(0.5, 2, 3) <= 0.5);
     assert!(power_fade(0.85, 2, 3) > 0.5);
-    geometry[2].boxes.clear();
-    assert_eq!(power_peak(&items, &geometry), None);
+    let geometry = &mut analysis.geometry[0];
+    geometry[1].boxes.clear();
+    assert_eq!(power_peak(1, 7e-6, geometry), None);
 }
 
 #[test]
@@ -126,9 +131,14 @@ fn power_label_avoids_a_tall_completion_hud_in_both_projections() {
                     .with_clip_rect(screen);
                 let project = |x, y| Pos2::new(x as f32, y as f32);
                 if is_3d {
-                    analysis.paint_layers(&painter, Some(hud), |x, y, _| Some(project(x, y)));
+                    analysis.paint_layers(
+                        &painter,
+                        Some(hud),
+                        |_| None,
+                        |x, y, _| Some(project(x, y)),
+                    );
                 } else {
-                    analysis.paint(&painter, Some(hud), project);
+                    analysis.paint(&painter, Some(hud), [0, 0, 500, 500], project);
                 }
             },
         );
@@ -200,6 +210,7 @@ fn analysis_boxes_follow_all_four_projected_corners_in_2d_and_rotated_3d() {
                     analysis.paint(
                         &ctx.layer_painter(egui::LayerId::background()),
                         None,
+                        [0, 0, 500, 500],
                         project,
                     )
                 },
@@ -261,14 +272,118 @@ fn corner_clock_is_independent_of_path_count_and_seeking_is_deterministic() {
 
 #[test]
 fn diagnostic_rectangles_stay_local_and_missing_objects_are_reported() {
-    let item: Item = serde_json::from_value(serde_json::json!({"label":"short","bboxes":[[1,2,3,4]],"nets":["whole_net"],"instances":["missing"]})).unwrap();
-    let geometry = resolve(
-        &item,
-        &BTreeMap::new(),
-        &BTreeMap::from([("whole_net", vec![[0, 0, 100, 100]])]),
-        &BTreeMap::new(),
-    );
+    let item: Item = serde_json::from_value(serde_json::json!({
+        "label":"short","bboxes":[[1,2,3,4]],"nets":["whole_net"],
+        "instances":["missing"],"pins":["u:Q","io","u:missing"]
+    }))
+    .unwrap();
+    let scene = Scene {
+        objects: serde_json::from_value(serde_json::json!({
+            "w":{"kind":"wire","name":"whole_net","bbox":[0,0,100,100]},
+            "inst:u":{"kind":"instance","bbox":[0,0,10,10],"pins":{"Q":{"position":[1,2]}}},
+            "p":{"kind":"pin","name":"io","bbox":[-5,-2,-2,3]},
+            "inst:bad":{"kind":"instance","name":"missing","bbox":[0,0,20,20],"placed":false}
+        }))
+        .unwrap(),
+        ..Default::default()
+    };
+    let mut data = report("drc", vec![item]);
+    let item: Item =
+        serde_json::from_value(serde_json::json!({"nets":["whole_net","absent"]})).unwrap();
+    data.views[0].items.push(item);
+    let mut analysis = ReplayAnalysis {
+        data,
+        ..Default::default()
+    };
+    analysis.resolve(&scene);
+    let geometry = &analysis.geometry[0][0];
     assert_eq!(geometry.boxes, vec![[1, 2, 3, 4]]);
-    assert_eq!(geometry.missing, 1);
-    assert_eq!(bounds(&geometry), Some([1, 2, 3, 4]));
+    assert_eq!(geometry.missing, 2);
+    assert_eq!(geometry.points, vec![Some([1, 2]), Some([-3, 0]), None]);
+    assert_eq!(geometry.focus, Some([-3, 0, 3, 4]));
+    assert_eq!(analysis.geometry[0][1].boxes, [[0, 0, 100, 100]]);
+    assert_eq!(analysis.geometry[0][1].focus, Some([0, 0, 100, 100]));
+    assert_eq!(analysis.geometry[0][1].missing, 1);
+
+    let projected = std::cell::Cell::new(0);
+    let context = egui::Context::default();
+    let _ = context.run(Default::default(), |context| {
+        analysis.drc.paint_items(
+            &context.layer_painter(egui::LayerId::background()),
+            &|x, y, _| {
+                projected.set(projected.get() + 1);
+                Some(egui::pos2(x as f32, y as f32))
+            },
+            0,
+            1.0,
+            Some(1),
+            crate::replay::drc_review::MarkerViewport::Layout([50, 50, 60, 60]),
+        );
+    });
+    assert_eq!(projected.get(), 4);
+}
+
+#[test]
+fn em_annotations_use_frozen_physical_layers_in_3d() {
+    let items = ["m2", "VIA12", "+003", "missing"].map(|layer| Item {
+        value: Some(1.0),
+        bboxes: vec![[10, 15, 30, 35]],
+        segments: vec![[[10, 15], [30, 15]]],
+        details: serde_json::json!({"layer": layer}),
+        ..Default::default()
+    });
+    let mut analysis = ReplayAnalysis {
+        data: report("em", Vec::from(items)),
+        selected: Some(0),
+        progress: 1.0,
+        ..Default::default()
+    };
+    analysis.em_layers = Some(crate::replay::layer_focus::layer_catalog([
+        ("M2", 3),
+        ("VIA12", 7),
+    ]));
+    analysis.resolve(&Scene::default());
+
+    assert_eq!(
+        analysis.report_index[0].visible(|layer| match layer {
+            Some(3) => Some([10, 15, 15, 20]),
+            Some(7) => Some([100, 100, 110, 110]),
+            _ => None,
+        }),
+        [0, 2, 3]
+    );
+    let observed = std::cell::RefCell::new(Vec::new());
+    let ctx = egui::Context::default();
+    let _ = ctx.run(Default::default(), |ctx| {
+        analysis.paint_layers(
+            &ctx.layer_painter(egui::LayerId::background()),
+            None,
+            |_| None,
+            |x, y, layer| {
+                observed.borrow_mut().push(layer);
+                Some(egui::pos2(x as f32, y as f32))
+            },
+        );
+    });
+    assert_eq!(
+        observed.into_inner(),
+        [Some(3), Some(7), Some(3), None]
+            .into_iter()
+            .flat_map(|layer| [layer; 6])
+            .collect::<Vec<_>>(),
+    );
+}
+
+fn report(kind: &str, items: Vec<Item>) -> Analysis {
+    Analysis {
+        views: vec![chipgeom_format::replay_analysis::View {
+            label: String::new(),
+            kind: kind.into(),
+            basis: "final".into(),
+            unit: String::new(),
+            items,
+            summary: serde_json::Value::Null,
+        }],
+        ..Default::default()
+    }
 }

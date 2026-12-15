@@ -2,12 +2,18 @@
 mod geometry;
 use super::large_frame::{LargeFramePolicy, SamplingSummary};
 use anyhow::{ensure, Context, Result};
-use chipgeom_format::replay::{
-    Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2, SCHEMA_V3,
+use chip_display::LayerRole;
+use chip_view_backend::clock_topology::{
+    decode_clock_tables as decode_native_clock_tables, read_companion_clock_tree,
 };
-pub(super) use geometry::CatalogGeometry;
+use chip_view_backend::{resolve_design_authority, DesignAuthority};
+use chipgeom_format::replay::{Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2};
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Deserialize)]
 pub struct Step {
@@ -62,6 +68,39 @@ pub fn within(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+pub(crate) fn is_native_snapshot(path: &Path) -> Result<bool> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("edb"))
+    {
+        return Ok(true);
+    }
+    let path = path.to_str().context("Replay snapshot path is not UTF-8")?;
+    Ok(chip_view_backend::is_replay_bundle(path)?)
+}
+
+fn read_snapshot_clock_tree(path: &Path) -> Result<Option<chipgeom_reader::ClockTreeSnapshot>> {
+    if !is_v3_bundle(path)? {
+        return Ok(None);
+    }
+    let path = path
+        .to_str()
+        .context("Replay clock source path is not UTF-8")?;
+    decode_native_clock_tables(chip_view_backend::read_replay_clock_tables(path)?)
+}
+
+pub(super) fn is_v3_bundle(path: &Path) -> Result<bool> {
+    let path = path.to_str().context("Replay snapshot path is not UTF-8")?;
+    Ok(chip_view_backend::is_replay_bundle(path)?)
+}
+
+fn native_authority(path: &Path) -> Result<DesignAuthority> {
+    resolve_design_authority(path)?
+        .filter(|source| source.companion.is_none())
+        .map(|source| source.authority)
+        .context("Missing native Replay design")
+}
+
 #[derive(Default)]
 struct GeometryVerification {
     scopes: usize,
@@ -79,6 +118,12 @@ impl Drop for GeometryVerificationGuard<'_> {
     }
 }
 
+pub(super) struct FrozenLayout {
+    pub units: Option<u32>,
+    pub die: Option<[i64; 4]>,
+    pub layers: BTreeMap<String, (u16, LayerRole, u32)>,
+}
+
 pub struct Recording {
     policy: LargeFramePolicy,
     frame_sampling: std::cell::RefCell<std::collections::HashMap<usize, SamplingSummary>>,
@@ -88,14 +133,26 @@ pub struct Recording {
     workspace: PathBuf,
     root: PathBuf,
     pointer: PathBuf,
-    validated_pointer: std::cell::Cell<Option<(std::time::SystemTime, u64)>>,
+    manifest_path: PathBuf,
+    pub(super) publication: chip_view_backend::replay_frames::ReplayPublication,
     pub scene: Scene,
+    frame_state: std::cell::RefCell<chip_view_backend::replay_frames::ReplayFrameState>,
+    frame_catalog: std::sync::Arc<chip_view_backend::replay_frames::ReplayFrameCatalog>,
     pub metadata3d: Option<std::sync::Arc<crate::replay::scene3d::Metadata>>,
-    cache: std::cell::RefCell<crate::replay::cache::DeltaCache>,
+    frozen_layout: std::cell::RefCell<Option<(PathBuf, Arc<FrozenLayout>)>>,
+    cache: std::cell::RefCell<chip_view_backend::replay_frames::DeltaCache>,
     verified_geometry: std::cell::RefCell<GeometryVerification>,
     macro_io: std::cell::RefCell<Option<std::sync::Arc<super::macro_io::MacroIoCatalog>>>,
     clock_instances: std::cell::RefCell<Option<std::sync::Arc<std::collections::HashSet<String>>>>,
     shared_scene: std::cell::RefCell<Option<super::shared_scene::Objects>>,
+    native_snapshot:
+        std::cell::RefCell<Option<(PathBuf, std::sync::Arc<chip_view_backend::BackendSession>)>>,
+    legacy_snapshot: std::cell::RefCell<
+        Option<(
+            PathBuf,
+            std::sync::Arc<chip_view_backend::LegacyReplaySession>,
+        )>,
+    >,
     anchor: std::cell::RefCell<Option<Delta>>,
 }
 
@@ -130,6 +187,47 @@ impl Recording {
         &self.pointer
     }
 
+    pub(super) fn require_source(&self, attempt: &str) -> Result<()> {
+        ensure!(
+            self.manifest.attempt_id == attempt,
+            "Replay attempt changed"
+        );
+        Ok(())
+    }
+
+    pub(super) fn require_publication(
+        &self,
+        expected: Option<chip_view_backend::replay_frames::ReplayPublication>,
+    ) -> Result<()> {
+        ensure!(
+            expected.is_none_or(|publication| publication == self.publication),
+            "Replay invalidated by a rerun. Reopen after completion."
+        );
+        Ok(())
+    }
+
+    pub(super) fn for_display(&self) -> Self {
+        Self {
+            manifest: self.manifest.clone(),
+            workspace: self.workspace.clone(),
+            root: self.root.clone(),
+            pointer: self.pointer.clone(),
+            manifest_path: self.manifest_path.clone(),
+            publication: self.publication,
+            scene: Scene::default(),
+            frame_state: Default::default(),
+            frame_catalog: self.frame_catalog.clone(),
+            metadata3d: self.metadata3d.clone(),
+            frozen_layout: self.frozen_layout.clone(),
+            cache: Default::default(),
+            verified_geometry: Default::default(),
+            shared_scene: self.shared_scene.clone(),
+            native_snapshot: self.native_snapshot.clone(),
+            legacy_snapshot: self.legacy_snapshot.clone(),
+            anchor: self.anchor.clone(),
+        }
+    }
+
     pub fn asset(&self, path: &str) -> Result<PathBuf> {
         self.verify_asset(Path::new(path))
     }
@@ -149,8 +247,54 @@ impl Recording {
         Ok(resolved)
     }
 
-    pub fn delta(&self, index: usize) -> Result<Delta> {
-        self.resolved_delta(index).map(|(delta, _)| delta)
+    fn fingerprint(&self, relative: &Path) -> Option<&chipgeom_format::replay::Fingerprint> {
+        let files = &self.manifest.files;
+        let key = relative.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+        files.get(&key).or_else(|| {
+            files.iter().find_map(|(indexed, expected)| {
+                (normalized_relative(Path::new(indexed)).ok().as_deref() == Some(relative))
+                    .then_some(expected)
+            })
+        })
+    }
+
+    fn verify_folder(&self, folder: &Path) -> Result<()> {
+        let folder = normalized_relative(folder)?;
+        for (path, expected) in &self.manifest.files {
+            let path = normalized_relative(Path::new(path))?;
+            if path.starts_with(&folder) {
+                let resolved = within(&self.root, &self.root.join(path))?;
+                crate::replay::integrity::verify(&resolved, expected)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_geometry(&self, path: &str) -> Result<PathBuf> {
+        let manifest = self.asset(path)?;
+        if !self.manifest.files.is_empty() {
+            if is_native_snapshot(&manifest)? {
+                if let DesignAuthority::Domains([tech, library, _]) = native_authority(&manifest)? {
+                    for dependency in [tech, library] {
+                        self.verify_asset(dependency.strip_prefix(&self.root)?)?;
+                    }
+                }
+                let sidecar = manifest.with_file_name(chipgeom_reader::DISPLAY_MANIFEST);
+                if sidecar.symlink_metadata().is_ok() {
+                    self.verify_asset(sidecar.strip_prefix(&self.root)?)?;
+                }
+                if let Some(display) = chipgeom_reader::read_display_manifest(&manifest)? {
+                    for side in &display.paths {
+                        self.verify_asset(side.strip_prefix(&self.root)?)?;
+                    }
+                }
+            } else {
+                for side in chipgeom_reader::read_manifest(&manifest)?.side_files() {
+                    self.verify_asset(side.strip_prefix(&self.root)?)?;
+                }
+            }
+        }
+        Ok(manifest)
     }
 
     fn resolved_delta(&self, index: usize) -> Result<(Delta, SamplingSummary)> {
@@ -200,11 +344,17 @@ impl Recording {
             .get(index)
             .context("Missing Replay frame")?;
         let path = self.asset(&frame.path)?;
-        let (delta, sampling) = super::frame_decode::decode_frame(
-            &path,
-            frame.encoding.as_deref().unwrap_or("json"),
-            &self.policy,
-        )?;
+        let gzip = match frame.encoding.as_deref().unwrap_or("json") {
+            "json" | "json+base" => false,
+            "gzip+json" | "gzip+json+base" => true,
+            _ => anyhow::bail!("Unsupported Replay frame encoding"),
+        };
+        let bytes = chip_view_backend::replay_frames::read_replay_frame_bytes(
+            path.as_os_str().as_encoded_bytes(),
+            gzip,
+        )
+        .with_context(|| format!("Read Replay frame {}", path.display()))?;
+        let delta: Delta = serde_json::from_slice(bytes.as_slice())?;
         ensure!(
             delta.sequence == index && delta.checkpoint == frame.checkpoint,
             "Frame identity mismatch"
@@ -260,10 +410,15 @@ impl Recording {
                 let path = within(root, &root.join(relative))?;
                 crate::replay::integrity::verify(&path, expected)?;
             }
-            if chip_view_db::ChipViewDb::is_eccdb_path(&manifest) {
+            if is_native_snapshot(&manifest)? {
+                if let DesignAuthority::Domains([tech, library, _]) = native_authority(&manifest)? {
+                    for dependency in [tech, library] {
+                        shared_fingerprint(root, &dependency, shared)?;
+                    }
+                }
                 let sidecar = manifest.with_file_name(chipgeom_reader::DISPLAY_MANIFEST);
                 if sidecar.symlink_metadata().is_ok() {
-                    within(root, &sidecar)?;
+                    shared_fingerprint(root, &sidecar, shared)?;
                 }
                 if let Some(display) = chipgeom_reader::read_display_manifest(&manifest)? {
                     for path in &display.paths {
@@ -294,13 +449,130 @@ impl Recording {
             .transpose()
     }
 
-    fn shared_geometry_root(&self, shared: &SharedGeometry) -> Result<&Path> {
-        let (depth, suffix) =
-            if chip_view_db::ChipViewDb::is_eccdb_path(Path::new(&shared.manifest)) {
-                (4, "output")
+    pub(super) fn frozen_layout(&self) -> Result<Option<Arc<FrozenLayout>>> {
+        let Some(path) = self.final_geometry_path()? else {
+            return Ok(None);
+        };
+        let mut cache = self.frozen_layout.borrow_mut();
+        if let Some((cached_path, layout)) = cache.as_ref() {
+            if *cached_path == path {
+                return Ok(Some(layout.clone()));
+            }
+        }
+        let (dbu, die, layers) = if is_native_snapshot(&path)? {
+            let metadata = if is_v3_bundle(&path)? {
+                let source = path.to_str().context("Replay snapshot path is not UTF-8")?;
+                chip_view_backend::read_replay_layout_metadata(source)?
             } else {
-                (3, "output/geometry")
+                self.native_snapshot(&path)?.replay_layout_metadata()?
             };
+            let bounds = metadata.die;
+            let layers = metadata
+                .layers
+                .into_iter()
+                .map(|layer| {
+                    let role = LayerRole::from_metadata(&layer.name, &layer.layer_type);
+                    Ok((layer.name, (u16::try_from(layer.id)?, role, layer.order)))
+                })
+                .collect::<Result<_>>()?;
+            (
+                metadata.dbu_per_micron,
+                metadata
+                    .has_die
+                    .then_some([bounds.ll_x, bounds.ll_y, bounds.ur_x, bounds.ur_y].map(i64::from)),
+                layers,
+            )
+        } else {
+            let metadata = self.legacy_snapshot(&path)?.layout_metadata()?;
+            let layers = metadata
+                .layers
+                .into_iter()
+                .map(|layer| {
+                    let role = LayerRole::from_metadata(&layer.name, &layer.layer_type);
+                    (layer.name, (layer.id, role, layer.order))
+                })
+                .collect();
+            (
+                metadata.dbu_per_micron,
+                metadata.has_die.then_some(metadata.die.map(i64::from)),
+                layers,
+            )
+        };
+        let layout = Arc::new(FrozenLayout {
+            units: (dbu > 0).then_some(dbu),
+            die,
+            layers,
+        });
+        *cache = Some((path, layout.clone()));
+        Ok(Some(layout))
+    }
+
+    /// The caller supplies the path returned by final_geometry_path so its
+    /// attempt and listed file sizes have already been checked for this request.
+    pub(super) fn native_snapshot(
+        &self,
+        path: &Path,
+    ) -> Result<std::sync::Arc<chip_view_backend::BackendSession>> {
+        let mut cache = self.native_snapshot.borrow_mut();
+        if let Some((cached_path, session)) = &*cache {
+            if cached_path == path {
+                return Ok(session.clone());
+            }
+        }
+        let session = Arc::new(native_authority(path)?.open()?);
+        *cache = Some((path.to_path_buf(), session.clone()));
+        Ok(session)
+    }
+
+    pub(super) fn legacy_snapshot(
+        &self,
+        path: &Path,
+    ) -> Result<std::sync::Arc<chip_view_backend::LegacyReplaySession>> {
+        let mut cache = self.legacy_snapshot.borrow_mut();
+        if let Some((cached_path, session)) = &*cache {
+            if cached_path == path {
+                return Ok(session.clone());
+            }
+        }
+        let path_string = path.to_str().context("Replay geometry path is not UTF-8")?;
+        let session =
+            std::sync::Arc::new(chip_view_backend::LegacyReplaySession::open(path_string)?);
+        *cache = Some((path.to_path_buf(), session.clone()));
+        Ok(session)
+    }
+
+    pub(super) fn timing_resolver(&self, path: &Path) -> Result<crate::timing_route::Resolver> {
+        if is_native_snapshot(path)? {
+            Ok(crate::timing_route::Resolver::native(
+                self.native_snapshot(path)?,
+            ))
+        } else {
+            Ok(crate::timing_route::Resolver::captured(
+                self.legacy_snapshot(path)?,
+            ))
+        }
+    }
+
+    fn shared_geometry_root(&self, shared: &SharedGeometry) -> Result<&Path> {
+        let output = self.root.ancestors().nth(4);
+        let native_source = if Path::new(&shared.manifest)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("edb"))
+        {
+            true
+        } else if let Some(root) =
+            output.filter(|root| root.starts_with(&self.workspace) && root.ends_with("output"))
+        {
+            let candidate = root.join(normalized_relative(Path::new(&shared.manifest))?);
+            candidate.is_file() && is_native_snapshot(&within(root, &candidate)?)?
+        } else {
+            false
+        };
+        let (depth, suffix) = if native_source {
+            (4, "output")
+        } else {
+            (3, "output/geometry")
+        };
         let root = self
             .root
             .ancestors()
@@ -320,14 +592,15 @@ impl Recording {
         if !shared.clock_tree {
             return Ok(None);
         }
-        if chip_view_db::ChipViewDb::is_eccdb_path(Path::new(&shared.manifest)) {
+        let root = self.shared_geometry_root(shared)?;
+        let source = within(root, &root.join(&shared.manifest))?;
+        if is_native_snapshot(&source)? {
             let path = self
                 .final_geometry_path()?
                 .context("Missing shared geometry")?;
-            return chip_view_db::eccdb_metadata::read_clock_tree(path);
+            return read_snapshot_clock_tree(&path);
         }
         self.check_current()?;
-        let root = self.shared_geometry_root(shared)?;
         let manifest_path = within(root, &root.join(&shared.manifest))?;
         let expected = shared
             .files
@@ -339,7 +612,7 @@ impl Recording {
             let (path, expected) = shared_fingerprint(root, path, shared)?;
             crate::replay::integrity::verify(&path, expected)?;
         }
-        chipgeom_reader::read_clock_tree(&manifest)
+        read_companion_clock_tree(&manifest)
     }
 
     pub fn map_root(&self) -> Result<Option<PathBuf>> {
@@ -470,11 +743,11 @@ impl Recording {
         let Some(manifest_path) = self.clock_tree_path()? else {
             return Ok(None);
         };
-        if chip_view_db::ChipViewDb::is_eccdb_path(&manifest_path) {
-            return chip_view_db::eccdb_metadata::read_clock_tree(manifest_path);
+        if is_native_snapshot(&manifest_path)? {
+            return read_snapshot_clock_tree(&manifest_path);
         }
-        let database = chip_view_db::ChipViewDb::open(manifest_path)?;
-        Ok(database.clock_tree()?.cloned())
+        let manifest = chipgeom_reader::read_manifest(&manifest_path)?;
+        read_companion_clock_tree(&manifest)
     }
 
     fn clock_tree_path(&self) -> Result<Option<PathBuf>> {
@@ -525,7 +798,11 @@ impl Recording {
             .parent()
             .context("Missing attempt directory")?
             .to_path_buf();
-        let manifest: Manifest = read(&path)?;
+        let source = path.as_os_str().as_encoded_bytes();
+        let publication = chip_view_backend::replay_frames::replay_publication(source)?;
+        let bytes = chip_view_backend::replay_frames::read_replay_frame_bytes(source, false)
+            .with_context(|| format!("Read Replay attempt {}", path.display()))?;
+        let manifest: Manifest = serde_json::from_slice(bytes.as_slice())?;
         ensure!(
             matches!(manifest.schema.as_str(), SCHEMA | SCHEMA_V2 | SCHEMA_V3)
                 && (manifest.status == "complete"
@@ -534,29 +811,23 @@ impl Recording {
                         && manifest.flow_state.as_deref() == Some("Incomplete"))),
             "Replay attempt is incomplete or unsupported"
         );
-        ensure!(!manifest.frames.is_empty(), "Empty Replay attempt");
-        let mut elapsed = 0;
-        for (i, frame) in manifest.frames.iter().enumerate() {
-            ensure!(
-                frame.sequence == i && frame.elapsed_ns >= elapsed,
-                "Invalid Replay ordering"
-            );
-            ensure!(
-                i != 0 || frame.checkpoint,
-                "Replay must start at a checkpoint"
-            );
-            elapsed = frame.elapsed_ns;
-        }
-        ensure!(
-            elapsed <= manifest.duration_ns
-                && manifest.frames.last().is_some_and(|f| {
-                    matches!(
-                        f.state_domain.as_str(),
+        let frames = manifest
+            .frames
+            .iter()
+            .map(
+                |frame| chip_view_backend::replay_frames::ReplayFrameIdentity {
+                    sequence: frame.sequence,
+                    elapsed_ns: frame.elapsed_ns,
+                    checkpoint: frame.checkpoint,
+                    committed: matches!(
+                        frame.state_domain.as_str(),
                         "native_committed" | "analysis_complete"
-                    )
-                }),
-            "Missing committed or analysis result"
-        );
+                    ),
+                },
+            )
+            .collect::<Vec<_>>();
+        let frame_catalog =
+            chip_view_backend::replay_frames::open_replay_frames(&frames, manifest.duration_ns)?;
         let pointer = root
             .parent()
             .and_then(Path::parent)
@@ -572,43 +843,35 @@ impl Recording {
             workspace: canonical_workspace,
             root,
             pointer,
+            manifest_path: path,
+            publication,
             scene: Scene::default(),
+            frame_state: Default::default(),
+            frame_catalog: std::sync::Arc::new(frame_catalog),
             metadata3d: None,
+            frozen_layout: Default::default(),
             cache: Default::default(),
             verified_geometry: Default::default(),
             macro_io: Default::default(),
             clock_instances: Default::default(),
             validated_pointer: Default::default(),
             shared_scene: Default::default(),
+            native_snapshot: Default::default(),
+            legacy_snapshot: Default::default(),
             anchor: Default::default(),
         };
         result.check_current()?;
-        let pointer: serde_json::Value = read(&result.pointer)?;
-        if let Some(digest) = pointer["manifest_sha256"].as_str() {
-            crate::replay::integrity::verify(
-                &path,
-                &chipgeom_format::replay::Fingerprint {
-                    size: path.metadata()?.len(),
-                    sha256: digest.into(),
-                },
-            )?;
-        }
         Ok(result)
     }
 
     pub fn check_current(&self) -> Result<()> {
-        let metadata = self.pointer.metadata()?;
-        let stamp = metadata.modified().ok().map(|t| (t, metadata.len()));
-        if stamp.is_some() && self.validated_pointer.get() == stamp {
-            return Ok(());
-        }
-        let pointer: serde_json::Value = read(&self.pointer)?;
-        ensure!(
-            pointer["status"] == self.manifest.status
-                && pointer["attempt_id"] == self.manifest.attempt_id,
-            "Replay invalidated by a rerun. Reopen after completion."
-        );
-        self.validated_pointer.set(stamp);
+        chip_view_backend::replay_frames::check_replay_attempt(
+            self.pointer.as_os_str().as_encoded_bytes(),
+            self.manifest_path.as_os_str().as_encoded_bytes(),
+            &self.manifest.status,
+            &self.manifest.attempt_id,
+            &self.publication,
+        )?;
         Ok(())
     }
 
@@ -633,7 +896,12 @@ impl Recording {
                 let path = self
                     .final_geometry_path()?
                     .context("Missing shared geometry")?;
-                self.hydrate_shared(&chip_view_db::ChipViewDb::open(path)?, alive)?;
+                let objects = if is_native_snapshot(&path)? {
+                    self.native_snapshot(&path)?.replay_scene_objects()?
+                } else {
+                    self.legacy_snapshot(&path)?.scene_objects()?
+                };
+                *self.shared_scene.borrow_mut() = Some(objects);
             }
             delta.upsert = self
                 .shared_scene
@@ -647,41 +915,21 @@ impl Recording {
     }
 
     pub fn seek_frame_if(&mut self, target: usize, alive: impl Fn() -> bool) -> Result<()> {
-        self.check_current()?;
-        ensure!(target < self.manifest.frames.len(), "Missing Replay frame");
-        if self.scene.revision == Some(target) {
-            return Ok(());
-        }
-        let checkpoint = (0..=target)
-            .rev()
-            .find(|&i| self.manifest.frames[i].checkpoint)
-            .context("Missing checkpoint")?;
-        let (start, mut next, mut summary) = if self
-            .scene
-            .revision
-            .is_some_and(|r| r < target && r >= checkpoint)
-        {
-            (
-                self.scene.revision.unwrap() + 1,
-                self.scene.clone(),
-                self.scene_sampling,
-            )
-        } else {
-            (checkpoint, Scene::default(), SamplingSummary::default())
-        };
-        for i in start..=target {
-            ensure!(alive(), "Seek superseded");
-            let (delta, sampling) = self.scene_delta(i, &alive)?;
-            let is_checkpoint = delta.checkpoint;
-            next.apply(delta).map_err(anyhow::Error::msg)?;
-            if is_checkpoint {
-                summary = sampling;
-            } else {
-                summary.merge(sampling);
-            }
-            summary.sync_live_objects(next.objects.len());
-        }
-        self.set_scene(next, summary);
+        let mut state = self.frame_state.borrow_mut();
+        self.scene = state
+            .restore(
+                &self.frame_catalog,
+                target,
+                chip_view_backend::replay_frames::ReplaySeek {
+                    alive: &alive,
+                    verify: &|| self.check_current().map_err(|error| format!("{error:#}")),
+                    read: &|frame| {
+                        self.scene_delta(frame)
+                            .map_err(|error| format!("{error:#}"))
+                    },
+                },
+            )?
+            .clone();
         Ok(())
     }
 }

@@ -59,6 +59,7 @@ jobs:
               - 'ecos/gui/tailwind.config.ts'
             chip_viewer:
               - 'ecos/chip-viewer/**'
+              - 'ecos/scripts/chip-viewer-*.sh'
             build:
               - 'Makefile'
               - 'ecos/scripts/**'
@@ -167,6 +168,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
+
       - name: Set Up Rust
         uses: ./.github/actions/setup-rust-cache
         with:
@@ -175,8 +179,20 @@ jobs:
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
 
+      - name: Test the offline ECCDB checkout
+        run: bash ../scripts/test-chip-viewer-eccdb.sh
+
+      - name: Build native ECCDB
+        run: |
+          source ../scripts/chip-viewer-eccdb.sh
+          BUILD_JOBS=2 build_viewer_eccdb
+          echo "ECCDB_SOURCE_DIR=$ECCDB_SOURCE_DIR" >> "$GITHUB_ENV"
+          echo "ECCDB_BUILD_DIR=$ECCDB_BUILD_DIR" >> "$GITHUB_ENV"
+
       - name: Run Rust Tests
-        run: cargo test --workspace
+        env:
+          LD_LIBRARY_PATH: ${{ env.ECCDB_BUILD_DIR }}
+        run: cargo test --workspace --locked
 
   ecc-runtime:
     name: Wait for Pinned ECC Runtime
@@ -468,7 +484,10 @@ jobs:
             libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev
             flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison
             libhwloc-dev libcurl4-openssl-dev libtbb-dev libxxhash-dev libzstd-dev
-            patchelf jq wget
+            patchelf squashfs-tools jq wget
+
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -510,6 +529,9 @@ jobs:
 
           echo "Found AppImage artifact:"
           cat /tmp/ecos-appimage-files.txt
+          while IFS= read -r artifact; do
+            bash ecos/scripts/chip-viewer-appimage-smoke.sh --appimage "$artifact"
+          done < /tmp/ecos-appimage-files.txt
 
       - name: Upload CI AppImage Artifact
         uses: actions/upload-artifact@v4
@@ -540,6 +562,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -549,15 +573,8 @@ jobs:
         with:
           workspaces: ecos/chip-viewer
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
-
-      - name: Stage Resources
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Install GUI Dependencies
         working-directory: ecos/gui
@@ -602,6 +619,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -611,16 +630,8 @@ jobs:
         with:
           workspaces: ecos/chip-viewer
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
-
-      - name: Stage Resources
-        shell: bash
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native.exe \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Install GUI Dependencies
         working-directory: ecos/gui

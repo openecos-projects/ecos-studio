@@ -56,8 +56,13 @@ impl Viewport2d {
     }
 
     pub(super) fn bounds(&self) -> [i64; 4] {
-        let [lx, ly] = self.unproject(self.screen.left_bottom());
-        let [hx, hy] = self.unproject(self.screen.right_top());
+        self.padded_bounds(0.0)
+    }
+
+    pub(super) fn padded_bounds(&self, padding: f32) -> [i64; 4] {
+        let screen = self.screen.expand(padding);
+        let [lx, ly] = self.unproject(screen.left_bottom());
+        let [hx, hy] = self.unproject(screen.right_top());
         [
             lx.floor() as i64,
             ly.floor() as i64,

@@ -1,9 +1,28 @@
 use std::collections::BTreeSet;
 
 use super::{focus_target_for_shape_ids, LoadedViewer, PendingFocus};
+use crate::clock_tree::view_model::ClockNode;
 use crate::clock_tree::{ClockTreeSelection, LayoutTarget};
-use chip_model::{ClockNodeKind, OwnerType, Point32, Rect32, ShapeId};
-use chip_view_db::clock_tree::ClockNode;
+
+use chip_model::{ClockNodeKind, Point32, Rect32, ShapeId};
+
+pub(super) fn clock_tree_for_scene(
+    canvas: Option<&super::NativeCanvasScene>,
+) -> Option<crate::clock_tree::ClockTreePanel> {
+    use crate::clock_tree::ClockTreePanel;
+
+    match canvas {
+        Some(canvas) => match canvas.source() {
+            super::NativeCanvasSource::Manifest { metadata, .. } => {
+                ClockTreePanel::from_companion(metadata.clone())
+                    .or_else(|| ClockTreePanel::from_session(canvas.session().clone()))
+            }
+            _ => ClockTreePanel::from_session(canvas.session().clone()),
+        },
+
+        None => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClockTreeHighlightRole {
@@ -71,16 +90,16 @@ impl ClockTreeOverlay {
         self.shapes = shapes.clone();
     }
 
-    pub(super) fn clear(&mut self) {
-        self.source = None;
+    pub(super) fn clear(&mut self) -> bool {
+        let had_selection = self.source.take().is_some();
         self.highlight = None;
         self.shapes.clear();
+        had_selection
     }
 
     fn clear_if_stale(&mut self, current: ClockTreeSelection) -> bool {
         if self.source.is_some() && self.source != Some(current) {
-            self.clear();
-            true
+            self.clear()
         } else {
             false
         }
@@ -104,38 +123,46 @@ fn marker_for_node(
 
 impl LoadedViewer {
     pub(super) fn clock_tree_controls(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-        ui.spacing_mut().button_padding.x = 4.0;
-        let names = self
-            .selected
-            .and_then(|id| self.db.find_shape(id))
-            .map(|shape| {
-                let owner = self.db.owner_for_shape(shape);
-                let name = owner.and_then(|owner| self.db.owner_name(owner));
-                let mut names: Vec<String> = name.map(str::to_string).into_iter().collect();
-                for endpoint in super::selection_connectivity_endpoints(&self.db, owner, name) {
-                    names.push(endpoint.instance_name.clone());
-                    names.push(endpoint.pin_name.clone());
-                    names.push(endpoint.net_name.clone());
+        ui.add_space(4.0);
+        let (selected, names) = if let Some(canvas) = &self.native_canvas {
+            let detail = canvas.selected_detail();
+            let mut names = detail
+                .map(|detail| detail.owner_name.clone())
+                .filter(|name| !name.is_empty())
+                .into_iter()
+                .collect::<Vec<_>>();
+            if let Some(Ok(connections)) = canvas.selected_connectivity() {
+                for endpoint in &connections.endpoints {
+                    names.extend([
+                        endpoint.instance_name.clone(),
+                        endpoint.pin_name.clone(),
+                        endpoint.net_name.clone(),
+                    ]);
                     if !endpoint.instance_name.is_empty() {
                         names.push(format!("{}/{}", endpoint.instance_name, endpoint.pin_name));
                     }
                 }
-                names
-            })
-            .unwrap_or_default();
-        let (action, selection) = {
+            }
+            (detail.map(|detail| detail.entity_id), names)
+        } else {
+            let selection = (None, Vec::new());
+            selection
+        };
+        let (action, selection, was_closed) = {
             let Some(panel) = &mut self.clock_tree else {
                 return;
             };
-            if !panel.is_open() {
-                panel.open_graph();
-            }
+            let was_open = panel.is_open();
             let action = panel.sidebar(ui);
-            panel.sync_layout_selection(self.selected, &names);
-            (action, panel.selection_key())
+            let was_closed = was_open && !panel.is_open();
+            panel.sync_layout_selection(selected, &names);
+            (action, panel.selection_key(), was_closed)
         };
-        if self.clock_tree_overlay.clear_if_stale(selection) {
+        if if was_closed {
+            self.clock_tree_overlay.clear()
+        } else {
+            self.clock_tree_overlay.clear_if_stale(selection)
+        } {
             self.rebuild_highlights();
         }
         if let Some(target) = action {
@@ -143,22 +170,74 @@ impl LoadedViewer {
         }
     }
 
-    fn net_layout_shapes(&self, name: &str) -> BTreeSet<u64> {
-        let mut shapes = self
-            .db
-            .query_owner_name_for_owner_types(
-                name,
-                &[OwnerType::NetWireSegment, OwnerType::SpecialWireSegment],
-            )
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        for endpoint in self.db.connectivity_for_net(name) {
-            shapes.extend(
-                self.db
-                    .query_endpoint_pin_name(&endpoint.instance_name, &endpoint.pin_name),
-            );
+    pub(super) fn show_clock_tree_graph(&mut self, ctx: &egui::Context) {
+        let open = self
+            .clock_tree
+            .as_ref()
+            .is_some_and(|panel| panel.is_open());
+        if !open {
+            return;
         }
-        shapes
+        let result = egui::TopBottomPanel::bottom("clock_tree_graph")
+            .resizable(true)
+            .default_height(420.0)
+            .min_height(220.0)
+            .show(ctx, |ui| {
+                let panel = self.clock_tree.as_mut()?;
+                let action = panel.graph_ui(ui);
+                Some((action, panel.selection_key(), panel.is_open()))
+            })
+            .inner;
+        if let Some((action, selection, still_open)) = result {
+            if still_open {
+                if let Some(target) = action {
+                    self.focus_clock_target(target, selection);
+                }
+            } else if self.clock_tree_overlay.clear() {
+                self.rebuild_highlights();
+            }
+        }
+    }
+
+    fn net_layout_shapes(&self, name: &str) -> BTreeSet<u64> {
+        if let Some(canvas) = &self.native_canvas {
+            return canvas.clock_tree_net_shapes(name);
+        }
+
+        BTreeSet::new()
+    }
+
+    fn endpoint_layout_shapes(&self, instance: &str, pin: &str) -> BTreeSet<u64> {
+        if let Some(canvas) = &self.native_canvas {
+            return canvas.clock_tree_endpoint_shapes(instance, pin);
+        }
+
+        BTreeSet::new()
+    }
+
+    fn clock_node_marker(
+        &self,
+        node: &ClockNode,
+        kind: ClockTreeNodeMarkerKind,
+        apex_up: bool,
+        shapes: &BTreeSet<u64>,
+    ) -> Option<ClockTreeNodeMarker> {
+        if let Some(bounds) = self
+            .native_canvas
+            .as_ref()
+            .and_then(|canvas| canvas.bounds_for_native_entities(shapes))
+        {
+            let midpoint = |a: i32, b: i32| ((i64::from(a) + i64::from(b)) / 2) as i32;
+            return Some(ClockTreeNodeMarker {
+                kind,
+                position: Point32 {
+                    x: midpoint(bounds.lx, bounds.hx),
+                    y: midpoint(bounds.ly, bounds.hy),
+                },
+                apex_up,
+            });
+        }
+        marker_for_node(node, kind, apex_up)
     }
 
     fn focus_clock_target(&mut self, target: LayoutTarget, selection: ClockTreeSelection) {
@@ -177,11 +256,8 @@ impl LoadedViewer {
                         hx: node.x_dbu,
                         hy: node.y_dbu,
                     });
-                    let selected_shapes = self
-                        .db
-                        .query_endpoint_pin_name(&node.instance_name, &node.pin_name)
-                        .into_iter()
-                        .collect::<BTreeSet<_>>();
+                    let selected_shapes =
+                        self.endpoint_layout_shapes(&node.instance_name, &node.pin_name);
                     let mut parent_shapes = BTreeSet::new();
                     for net_name in parent_net_names {
                         parent_shapes.extend(self.net_layout_shapes(&net_name));
@@ -200,17 +276,28 @@ impl LoadedViewer {
                     let mut markers = parent_nodes
                         .iter()
                         .filter_map(|node| {
-                            marker_for_node(node, ClockTreeNodeMarkerKind::Parent, false)
+                            self.clock_node_marker(
+                                node,
+                                ClockTreeNodeMarkerKind::Parent,
+                                false,
+                                &self.endpoint_layout_shapes(&node.instance_name, &node.pin_name),
+                            )
                         })
                         .collect::<Vec<_>>();
                     markers.extend(child_nodes.iter().filter_map(|node| {
-                        marker_for_node(node, ClockTreeNodeMarkerKind::Child, true)
+                        self.clock_node_marker(
+                            node,
+                            ClockTreeNodeMarkerKind::Child,
+                            true,
+                            &self.endpoint_layout_shapes(&node.instance_name, &node.pin_name),
+                        )
                     }));
                     let selected_apex_up = node.sink || node.kind == ClockNodeKind::Sink;
-                    markers.extend(marker_for_node(
+                    markers.extend(self.clock_node_marker(
                         &node,
                         ClockTreeNodeMarkerKind::Selected,
                         selected_apex_up,
+                        &selected_shapes,
                     ));
                     (
                         node.name.clone(),
@@ -244,28 +331,42 @@ impl LoadedViewer {
                 });
         self.clock_tree_overlay.set(selection, highlight, &shapes);
         self.rebuild_highlights();
-        let focus = focus_target_for_shape_ids(&shapes, |id| {
-            self.db.find_shape(id).map(|shape| shape.bbox)
-        })
-        .map(|mut focus| {
-            if let Some(shape_id) = selected_shapes
-                .iter()
-                .copied()
-                .find(|shape_id| self.db.find_shape(*shape_id).is_some())
-            {
-                focus.select_shape_id = Some(shape_id);
-            }
-            focus
-        });
+        let native_bounds = self
+            .native_canvas
+            .as_ref()
+            .and_then(|canvas| canvas.bounds_for_native_entities(&shapes));
+        let focus = native_bounds
+            .map(|bbox| PendingFocus {
+                bbox,
+                select_shape_id: selected_shapes.iter().next().copied(),
+                transition: super::FocusTransition::Animated,
+            })
+            .or_else(|| focus_target_for_shape_ids(&shapes, |id| self.entity_bounds(id)))
+            .map(|mut focus| {
+                if focus.select_shape_id.is_none() {
+                    if let Some(shape_id) = selected_shapes
+                        .iter()
+                        .copied()
+                        .find(|shape_id| self.entity_bounds(*shape_id).is_some())
+                    {
+                        focus.select_shape_id = Some(shape_id);
+                    }
+                }
+                focus
+            });
         let located = focus.is_some() || fallback.is_some();
         if let Some(focus) = focus {
-            self.selected = focus.select_shape_id;
+            let mut focus = focus;
+            if let Some(canvas) = &mut self.native_canvas {
+                canvas.select_entity(focus.select_shape_id.take(), None);
+                self.selected = None;
+            } else {
+                self.selected = focus.select_shape_id;
+            }
             self.pending_focus = Some(focus);
         } else if let Some(bbox) = fallback {
             let margin = self
-                .db
-                .design_metadata()
-                .dbu_per_micron
+                .canvas_dbu_per_micron()
                 .unwrap_or(1000)
                 .min(i32::MAX as u32) as i32;
             self.pending_focus = Some(PendingFocus {
@@ -279,11 +380,17 @@ impl LoadedViewer {
                 transition: super::FocusTransition::Animated,
             });
         }
+        let layout_selection = self
+            .native_canvas
+            .as_ref()
+            .and_then(|canvas| canvas.selected_detail())
+            .map(|detail| detail.entity_id)
+            .or(self.selected);
         if let Some(panel) = &mut self.clock_tree {
             panel.set_location_status((!located).then(|| {
                 format!("No visible layout shape for {label}; the logical selection is retained.")
             }));
-            panel.last_layout_selection = self.selected;
+            panel.last_layout_selection = layout_selection;
         }
     }
 }

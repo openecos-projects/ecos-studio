@@ -68,24 +68,22 @@ pub(super) fn session_action_progress_title(
         (SessionActionKind::Discard, SessionActionProgressPhase::Completed) => "Edits discarded",
         (SessionActionKind::Save, SessionActionProgressPhase::Failed) => "Save failed",
         (SessionActionKind::Discard, SessionActionProgressPhase::Failed) => "Discard failed",
-        (SessionActionKind::Verify, SessionActionProgressPhase::Completed) => {
-            "Verification completed"
+        (SessionActionKind::Sync, SessionActionProgressPhase::Completed) => {
+            "Workspace synchronized"
         }
-        (SessionActionKind::Verify, SessionActionProgressPhase::Failed) => "Verification failed",
-        (SessionActionKind::Verify, _) => "Verifying layout",
+        (SessionActionKind::Sync, SessionActionProgressPhase::Failed) => "Workspace sync failed",
         (SessionActionKind::Save, _) => "Saving layout",
         (SessionActionKind::Discard, _) => "Discarding layout edits",
+        (SessionActionKind::Sync, _) => "Synchronizing workspace",
     }
 }
 
 impl eframe::App for ChipViewerApp {
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        self.close_studio_ipc();
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let ViewerState::Loaded(loaded) = &self.state {
-            if let Some(gl) = gl {
-                loaded.heatmap_composition.destroy(gl);
+            if let Some(canvas) = &loaded.native_canvas {
+                canvas.cancel_exact_viewport();
             }
-            loaded.cpu_scene_cache.destroy_glow();
         }
     }
 
@@ -99,7 +97,7 @@ impl eframe::App for ChipViewerApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.startup_focus_requested = true;
         }
-        self.poll_loading(_frame.wgpu_render_state());
+        self.poll_loading();
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut close_after_session_action = false;
         let mut reload_result = None;
@@ -113,7 +111,9 @@ impl eframe::App for ChipViewerApp {
                 });
             }
             loaded.previous_native_cpu_ms = _frame.info().cpu_usage.unwrap_or_default() * 1000.0;
-            loaded.poll_edit_result();
+            loaded.poll_analysis(ctx);
+            loaded.poll_map(ctx);
+            loaded.poll_timing(ctx);
             loaded.poll_session_action_progress();
             close_after_session_action = loaded.poll_session_action_result();
             // Apply a completed reload before consuming analysis results for the frame.
@@ -133,9 +133,9 @@ impl eframe::App for ChipViewerApp {
             }
             if env_flag_requested(std::env::var(PERF_BENCHMARK_ENV).ok().as_deref()) {
                 ctx.request_repaint_after(Duration::from_millis(16));
-            } else if let Some(interval) = edit_poll_repaint_interval(
-                loaded.waiting_for_file_reply() || loaded.pending_reload.is_some(),
-            ) {
+            } else if let Some(interval) =
+                edit_poll_repaint_interval(loaded.layout_operation_pending())
+            {
                 ctx.request_repaint_after(interval);
             } else {
                 ctx.request_repaint_after(SNAPSHOT_REFRESH_CHECK_INTERVAL);
@@ -215,9 +215,6 @@ impl eframe::App for ChipViewerApp {
                 .show(ctx, |ui| self.sidebar(ui));
         }
         let central_panel = match &self.state {
-            ViewerState::Loaded(loaded) if loaded.glow_rendering => {
-                egui::CentralPanel::default().frame(loaded.cpu_scene_cache.central_frame(ctx))
-            }
             _ => egui::CentralPanel::default(),
         };
         central_panel.show(ctx, |ui| {

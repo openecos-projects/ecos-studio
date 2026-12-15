@@ -210,7 +210,9 @@ impl Dashboard {
                 let record = Recording::open(workspace, path)?;
                 data.watch(record.current_pointer().to_owned());
                 record.check_current()?;
-                Checklist::from_recording(&record, workspace, name)
+                let checklist = Checklist::from_recording(&record, workspace, name)?;
+                record.check_current()?;
+                Ok(checklist)
             })();
             match loaded {
                 Ok(checklist) => merge(&mut items, checklist.items, Some(name)),
