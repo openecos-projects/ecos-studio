@@ -28,6 +28,8 @@ from ecos_agent.knowledge.contracts import SourceSearchProposal, StageRoutingPro
 from ecos_agent.workspace.contracts import (
     GuiWorkspaceSetupProposal,
 )
+from ecos_agent.ecc_contracts import ECCStepName
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 from ecos_agent.workspace.parameters import (
     WorkspaceParametersError,
     read_workspace_parameters,
@@ -310,6 +312,50 @@ def _pdk_installations(value: object) -> list[tuple[str, str, str]]:
     return installations
 
 
+#: Output artifacts are named ``<design>_<step>.<ext>`` after the step name the
+#: ledger persists (ECC ``engine/signoff/lineage.py``): ``gcd_placement.gds``
+#: after the step rename, ``gcd_place.gds`` before it. Match both spellings so
+#: either naming era identifies its design.
+_DESIGN_OUTPUT_MARKERS = ("_placement.", "_place.")
+
+
+def _design_id_from_output_name(name: str) -> str | None:
+    """The design id an output artifact name carries, if any."""
+    for marker in _DESIGN_OUTPUT_MARKERS:
+        if marker in name:
+            design = name.split(marker, 1)[0].strip()
+            return design or None
+    return None
+
+
+def _design_id_from_step_outputs(root: Path) -> str | None:
+    """The design id the placement outputs name, in either naming era.
+
+    The step directory resolves through the workspace's own ``home/flow.json``
+    (``workspace.flow_layout``: the recorded ``directory`` wins, era stems
+    otherwise) so no era's directory stem is spelled here. A bounded scan of
+    the step outputs is the last resort; avoid full-tree rglob on large
+    workspaces.
+    """
+    layout = StepDirectoryLayout.at(root)
+    output_dirs = [layout.path(ECCStepName.PLACEMENT) / "output"]
+    output_dirs.extend(
+        path
+        for path in sorted(root.glob("*/output"))
+        if path not in output_dirs
+    )
+    for output_dir in output_dirs:
+        if not output_dir.is_dir():
+            continue
+        for artifact in sorted(output_dir.iterdir()):
+            if not artifact.is_file():
+                continue
+            design = _design_id_from_output_name(artifact.name)
+            if design is not None:
+                return design
+    return None
+
+
 def _design_id_for_workspace(workspace: str) -> str | None:
     root = Path(workspace)
     try:
@@ -319,16 +365,9 @@ def _design_id_for_workspace(workspace: str) -> str | None:
     design = payload.get("design")
     if isinstance(design, str) and design.strip():
         return design.strip()
-    # Prefer known ECC output locations; avoid full-tree rglob on large workspaces.
-    for pattern in (
-        "place_dreamplace/output/*_place.*",
-        "*/output/*_place.*",
-    ):
-        for path in root.glob(pattern):
-            name = path.name
-            marker = "_place."
-            if marker in name:
-                return name.split(marker, 1)[0]
+    design = _design_id_from_step_outputs(root)
+    if design is not None:
+        return design
     dirname = root.name.strip()
     return dirname or None
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { ECC_PERSISTED_STEP_NAMES } from '../contracts/eccFlowSteps.ts'
+import { ECC_STEP_DIRECTORIES } from '../contracts/eccStepDirectories.ts'
+import { flowStepRegistry } from './flowStepRegistry.ts'
 import {
+  STAGE_CANONICAL_FUZZY_ALIASES,
+  STAGE_CANONICAL_NAMES,
   canonicalizeStageName,
   extractDesignReportData,
   formatDuration,
@@ -435,5 +440,79 @@ Summary                  16.882        0.0       0     321MHz      0.256        
       expect(result.timing.targetClockPeriodNs).toBe(20.0)
       expect(result.timing.setupWnsNs).toBe(16.622)
     })
+  })
+})
+
+describe('STAGE_CANONICAL_NAMES step vocabulary pin', () => {
+  const normalize = (value: string) => value.trim().toLowerCase()
+
+  /** Every stage spelling the shared vocabulary defines, normalized. */
+  const vocabularySpellings = (): Set<string> => {
+    const spellings = new Set<string>()
+    const add = (value: string) => spellings.add(normalize(value))
+    for (const row of flowStepRegistry) {
+      add(row.id)
+      add(row.label)
+      for (const name of row.eccNames) add(name)
+    }
+    for (const row of Object.values(ECC_STEP_DIRECTORIES)) {
+      add(row.base)
+      add(row.persisted)
+      for (const legacy of row.legacy) add(legacy)
+    }
+    for (const [stage, persisted] of Object.entries(ECC_PERSISTED_STEP_NAMES)) {
+      add(stage)
+      add(persisted)
+    }
+    return spellings
+  }
+
+  it('maps every key from the shared vocabulary or an explicit fuzzy alias', () => {
+    const vocabulary = vocabularySpellings()
+    const fuzzy = new Set(STAGE_CANONICAL_FUZZY_ALIASES.map(normalize))
+    for (const key of Object.keys(STAGE_CANONICAL_NAMES)) {
+      const normalized = normalize(key)
+      expect(
+        vocabulary.has(normalized) || fuzzy.has(normalized),
+        `STAGE_CANONICAL_NAMES key ${JSON.stringify(key)} resolves through neither the step vocabulary nor STAGE_CANONICAL_FUZZY_ALIASES`,
+      ).toBe(true)
+    }
+  })
+
+  it('keeps both naming eras of a step directory at one display name', () => {
+    for (const row of Object.values(ECC_STEP_DIRECTORIES)) {
+      const spellings = [row.base, ...row.legacy].map(normalize)
+      const mapped = spellings.filter(
+        (spelling) => STAGE_CANONICAL_NAMES[spelling] !== undefined,
+      )
+      if (mapped.length === 0) continue
+      expect(
+        spellings.every((spelling) => STAGE_CANONICAL_NAMES[spelling] !== undefined),
+        `only some directory spellings of ${row.base} map: ${spellings.join(', ')}`,
+      ).toBe(true)
+      const values = new Set(mapped.map((spelling) => STAGE_CANONICAL_NAMES[spelling]))
+      expect(values.size, `directory spellings of ${row.base} disagree`).toBe(1)
+    }
+  })
+
+  it('keeps the eccNames of one flow step at one display name', () => {
+    for (const row of flowStepRegistry) {
+      const mapped = row.eccNames
+        .map(normalize)
+        .filter((name) => STAGE_CANONICAL_NAMES[name] !== undefined)
+      const values = new Set(mapped.map((name) => STAGE_CANONICAL_NAMES[name]))
+      expect(
+        values.size,
+        `eccNames of ${row.id} disagree: ${mapped.join(', ')}`,
+      ).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it('canonicalizes post-rename stems alongside their legacy spellings', () => {
+    expect(canonicalizeStageName('placement_dreamplace')).toBe('Place')
+    expect(canonicalizeStageName('place_dreamplace')).toBe('Place')
+    expect(canonicalizeStageName('routing_ecc')).toBe('Route')
+    expect(canonicalizeStageName('route_ecc')).toBe('Route')
+    expect(canonicalizeStageName('power_analysis')).toBe('Power')
   })
 })

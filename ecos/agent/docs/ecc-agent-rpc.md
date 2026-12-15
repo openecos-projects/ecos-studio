@@ -275,8 +275,12 @@ Retired (verified already resolved):
   snapshots geometry under the filler step (`_GEOMETRY_SNAPSHOT_STEPS`,
   `engine/flow/runner.py`).
 
-Riders (step-stem cleanups tracked outside the resolver work):
-
-- `agent/src/ecos_agent/gui/provider_common.py` glob and
-  `gui/.../utils/designReportExtract.ts` `STAGE_CANONICAL_NAMES` match step
-  stems as aliases (both eras accepted; coverage is heuristic).
+Migrated (step-stem aliases): the last two stem-matching holdouts resolve
+through the shared vocabulary now. `agent/src/ecos_agent/gui/provider_common.py`
+finds the design id from the placement outputs (`<design>_<step>.<ext>` in both
+naming eras) with their directory resolved through `StepDirectoryLayout`
+instead of a `place_dreamplace` glob, and
+`gui/.../utils/designReportExtract.ts` `STAGE_CANONICAL_NAMES` is pinned to the
+vocabulary by `designReportExtract.test.ts`: every key resolves through the
+registry/directory spellings or an explicit `STAGE_CANONICAL_FUZZY_ALIASES`
+entry, and both naming eras of a step directory share one display name.
