@@ -6,9 +6,12 @@
 #include <bit>
 #include <boost/geometry.hpp>
 #include <boost/geometry/index/rtree.hpp>
+#include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -146,6 +149,25 @@ bool csv_number(std::string_view field, T& value)
     if (field.starts_with('-') || field.starts_with('+')) return false;
   }
   if (field.empty()) return false;
+#if defined(__APPLE__)
+  if constexpr (std::is_floating_point_v<T>) {
+    // The macOS 13.0 deployment target lacks floating-point std::from_chars.
+    if (std::isspace(static_cast<unsigned char>(field.front()))) return false;
+    const auto unsigned_prefix = field.starts_with('-') ? field.substr(1) : field;
+    if (unsigned_prefix.starts_with("0x") || unsigned_prefix.starts_with("0X")) return false;
+    const std::string text(field);
+    char* end = nullptr;
+    errno = 0;
+    const double parsed = std::strtod(text.c_str(), &end);
+    if (end != text.c_str() + text.size()) return false;
+    if (errno == ERANGE) {
+      value = std::isfinite(parsed) ? static_cast<T>(parsed) : std::numeric_limits<T>::quiet_NaN();
+      return true;
+    }
+    value = static_cast<T>(parsed);
+    return true;
+  }
+#endif
   const auto [end, error] = std::from_chars(field.data(), field.data() + field.size(), value);
   if (end != field.data() + field.size()) return false;
   if constexpr (std::is_floating_point_v<T>) {
