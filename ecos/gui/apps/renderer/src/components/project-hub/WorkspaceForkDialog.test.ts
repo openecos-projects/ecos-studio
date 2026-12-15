@@ -29,3 +29,37 @@ it('defaults to the next step, validates the target ID and submits the previewed
   await wrapper.get('form').trigger('submit')
   expect(wrapper.emitted('fork')).toEqual([[{ target: 'new_ws', fromStep: 'placement' }]])
 })
+
+it('greys out disabled rerun targets and never defaults onto one', async () => {
+  const wrapper = mount(WorkspaceForkDialog, {
+    props: {
+      workspaceId: 'ws',
+      steps: [
+        { id: 'pre_floorplan', label: 'pre_floorplan', completed: true },
+        {
+          id: 'filler',
+          label: 'filler',
+          completed: false,
+          disabled: true,
+          disabledReason: 'ECC filler backend is not implemented in the current runtime',
+        },
+        { id: 'drc', label: 'drc', completed: false },
+      ],
+      occupiedIds: ['ws'],
+    },
+    global: { stubs: { Dialog: { template: '<div><slot/></div>' } } },
+  })
+  // The from-step default would be filler (first after the completed step) —
+  // it falls back to the first selectable target instead.
+  expect(wrapper.get('code').text()).toBe(
+    'ecc workspace fork ws ws_fork --from pre_floorplan --to drc',
+  )
+  const disabled = wrapper
+    .findAll('option')
+    .filter((o) => o.attributes('disabled') !== undefined)
+  // One disabled entry per step select (from/to).
+  expect(disabled.map((o) => o.text())).toEqual(['filler', 'filler'])
+  expect(wrapper.get('[role="note"]').text()).toBe(
+    'filler: ECC filler backend is not implemented in the current runtime',
+  )
+})

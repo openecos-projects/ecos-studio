@@ -1,4 +1,5 @@
 import type { FlowStepState } from '../contracts/backendWorkspace.ts'
+import { ECC_DISABLED_RERUN_TARGETS } from '../contracts/eccFlowSteps.ts'
 
 /**
  * Single source of truth for backend (RTL-to-GDS) flow-step identity.
@@ -367,6 +368,22 @@ for (const { eccNames } of flowStepRegistry) {
 /** Resolve known ECC step names while preserving runtime-specific selectors verbatim. */
 export function eccCliFlowStepId(value: string): string {
   return cliStepIds.get(eccFlowStepKey(value)) ?? value
+}
+
+/**
+ * The reason a rerun/run target is disabled (ECC refuses to execute it), or
+ * null for a selectable target. Accepts any spelling of the step (registry id,
+ * persisted name, legacy stem, `<step>_<tool>` directory stem) since pickers
+ * carry different id spaces. Mirrors `ECC_DISABLED_RERUN_TARGETS` (and through
+ * it ECC's `CANDIDATE_TARGET_BACKENDS` `disabled_reason`).
+ */
+export function eccDisabledRerunTargetReason(value: string): string | null {
+  const key = eccFlowStepKey(value)
+  for (const [stage, reason] of Object.entries(ECC_DISABLED_RERUN_TARGETS)) {
+    const stageKey = eccFlowStepKey(stage)
+    if (reason && (key === stageKey || key.startsWith(stageKey))) return reason
+  }
+  return null
 }
 
 /** Normalized-name → canonical id index built from id, label, eccNames, aliases. */

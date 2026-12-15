@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   eccCliFlowStepId,
+  eccDisabledRerunTargetReason,
   flowStepCanonicalIds,
   flowStepDefinition,
   flowStepLabel,
@@ -263,5 +264,25 @@ describe('obsolete and layout classification', () => {
     expect(isLayoutFlowStep('Synthesis')).toBe(false)
     expect(isLayoutFlowStep('powerAnalysis')).toBe(false)
     expect(isLayoutFlowStep('unknown')).toBe(false)
+  })
+})
+
+describe('eccDisabledRerunTargetReason', () => {
+  it('reports the ECC candidate backend reason for filler under every spelling', () => {
+    // Pinned verbatim to CANDIDATE_TARGET_BACKENDS in
+    // ecc/agent/data/candidate_registry.py (the Python owner of the contract).
+    const reason = 'ECC filler backend is not implemented in the current runtime'
+    for (const spelling of ['filler', 'Filler', 'filler_ecc', 'FILLER']) {
+      expect(eccDisabledRerunTargetReason(spelling)).toBe(reason)
+    }
+  })
+
+  it('leaves every other target selectable', () => {
+    for (const step of flowStepCanonicalIds) {
+      if (step === 'Filler') continue
+      expect(eccDisabledRerunTargetReason(step)).toBeNull()
+    }
+    expect(eccDisabledRerunTargetReason('')).toBeNull()
+    expect(eccDisabledRerunTargetReason('custom_step')).toBeNull()
   })
 })

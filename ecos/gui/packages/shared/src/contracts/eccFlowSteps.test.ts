@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
+  ECC_DISABLED_RERUN_TARGETS,
   ECC_FLOW_STEPS,
   ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
@@ -87,5 +88,18 @@ describe('flowStepNameMatches', () => {
     expect(flowStepNameMatches('placement', 'route')).toBe(false)
     expect(flowStepNameMatches(undefined, 'place')).toBe(false)
     expect(flowStepNameMatches(7, 'place')).toBe(false)
+  })
+})
+
+describe('ECC_DISABLED_RERUN_TARGETS', () => {
+  it('mirrors the disabled CANDIDATE_TARGET_BACKENDS entries', () => {
+    // Keys are catalog stages; the reason strings are the `disabled_reason`
+    // values of CANDIDATE_TARGET_BACKENDS in ecc/agent/data/candidate_registry.py.
+    expect(ECC_DISABLED_RERUN_TARGETS).toEqual({
+      filler: 'ECC filler backend is not implemented in the current runtime',
+    })
+    for (const stage of Object.keys(ECC_DISABLED_RERUN_TARGETS)) {
+      expect(ECC_FLOW_STEPS).toContain(stage)
+    }
   })
 })

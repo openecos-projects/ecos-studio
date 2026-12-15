@@ -19,14 +19,24 @@ const prefix = props.workspaceId + '_fork'
 let suggested = prefix
 for (let i = 2; props.occupiedIds.includes(suggested); i++) suggested = prefix + '_' + i
 const target = ref(suggested)
-const lastCompleted = props.steps.map((s) => s.completed).lastIndexOf(true)
-const from = ref(
-  (lastCompleted >= 0 && props.steps[lastCompleted + 1]?.id) ||
-    props.steps.find((s) => s.id === 'pre_floorplan')?.id ||
-    props.steps[0]?.id ||
-    '',
+const selectableIds = computed(() =>
+  props.steps.filter((s) => !s.disabled).map((s) => s.id),
 )
-const to = ref(props.steps[props.steps.length - 1]?.id ?? '')
+const disabledSteps = computed(() =>
+  props.steps.filter((s) => s.disabled && s.disabledReason),
+)
+const lastCompleted = props.steps.map((s) => s.completed).lastIndexOf(true)
+const preferredFrom =
+  (lastCompleted >= 0 ? props.steps[lastCompleted + 1]?.id : undefined) ||
+  props.steps.find((s) => s.id === 'pre_floorplan')?.id ||
+  props.steps[0]?.id ||
+  ''
+const from = ref(
+  selectableIds.value.includes(preferredFrom)
+    ? preferredFrom
+    : (selectableIds.value[0] ?? ''),
+)
+const to = ref(selectableIds.value[selectableIds.value.length - 1] ?? '')
 const validId = computed(
   () =>
     /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(target.value) &&
@@ -41,7 +51,8 @@ const valid = computed(() => {
   const ids = props.steps.map((s) => s.id)
   return (
     validId.value &&
-    ids.includes(from.value) &&
+    selectableIds.value.includes(from.value) &&
+    (!to.value || selectableIds.value.includes(to.value)) &&
     (!to.value || ids.indexOf(to.value) >= ids.indexOf(from.value))
   )
 })
@@ -112,16 +123,35 @@ const canSubmit = computed(
       <label>
         <span>{{ t('fromStep') }}</span>
         <select v-model="from">
-          <option v-for="s in steps" :key="s.id" :value="s.id">{{ s.label }}</option>
+          <option
+            v-for="s in steps"
+            :key="s.id"
+            :value="s.id"
+            :disabled="s.disabled"
+            :title="s.disabledReason"
+          >
+            {{ s.label }}
+          </option>
         </select>
       </label>
       <label>
         <span>{{ t('toStep') }}</span>
         <select v-model="to">
           <option value="">—</option>
-          <option v-for="s in steps" :key="s.id" :value="s.id">{{ s.label }}</option>
+          <option
+            v-for="s in steps"
+            :key="s.id"
+            :value="s.id"
+            :disabled="s.disabled"
+            :title="s.disabledReason"
+          >
+            {{ s.label }}
+          </option>
         </select>
       </label>
+      <p v-for="s in disabledSteps" :key="s.id" class="hub-span hub-muted" role="note">
+        {{ s.label }}: {{ s.disabledReason }}
+      </p>
       <code class="hub-span">{{ buildProjectHubCliPreview(workspaceId, options) }}</code>
       <small class="hub-span hub-muted">
         {{ t(isContinuationMode ? 'forkModeContinuation' : 'forkModeBounded') }}

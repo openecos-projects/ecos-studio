@@ -32,3 +32,41 @@ it('previews and submits the selected range or forced single step', async () => 
   await wrapper.get('form').trigger('submit')
   expect(wrapper.emitted('run')?.[1]).toEqual([{ step: 'placement', force: true }])
 })
+
+it('greys out disabled rerun targets with their reason and keeps them unselectable', async () => {
+  const wrapper = mount(WorkspaceRunDialog, {
+    props: {
+      workspaceId: 'ws',
+      steps: [
+        {
+          id: 'filler',
+          label: 'filler',
+          completed: false,
+          disabled: true,
+          disabledReason: 'ECC filler backend is not implemented in the current runtime',
+        },
+        { id: 'placement', label: 'placement', completed: false },
+      ],
+    },
+    global: { stubs: { Dialog: { template: '<div><slot/></div>' } } },
+  })
+  const disabled = wrapper
+    .findAll('option')
+    .filter((o) => o.attributes('disabled') !== undefined)
+  // One disabled entry per step select (from/to).
+  expect(disabled.map((o) => o.text())).toEqual(['filler', 'filler'])
+  expect(disabled[0]!.attributes('title')).toBe(
+    'ECC filler backend is not implemented in the current runtime',
+  )
+  expect(wrapper.get('[role="note"]').text()).toBe(
+    'filler: ECC filler backend is not implemented in the current runtime',
+  )
+  // The single-step default skips the disabled first entry.
+  await wrapper.findAll('select')[0].setValue('single')
+  expect(wrapper.get('code').text()).toBe('ecc run --workspace ws --only placement')
+  // Picking the disabled target cannot produce a runnable range.
+  await wrapper.findAll('select')[0].setValue('range')
+  await wrapper.findAll('select')[1].setValue('filler')
+  await wrapper.get('form').trigger('submit')
+  expect(wrapper.emitted('run')).toBeUndefined()
+})

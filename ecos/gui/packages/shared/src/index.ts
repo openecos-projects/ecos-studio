@@ -213,6 +213,7 @@ export type {
 export {
   ECC_CATALOG_END_STEP,
   ECC_DEFAULT_STEP_TOOLS,
+  ECC_DISABLED_RERUN_TARGETS,
   ECC_FLOW_STEPS,
   ECC_FLOW_STEP_SET,
   ECC_PERSISTED_STEP_NAMES,
@@ -658,6 +659,7 @@ export {
   flowStepDefinition,
   flowStepLabel,
   flowStepRegistry,
+  eccDisabledRerunTargetReason,
   eccFlowStepKey,
   eccCliFlowStepId,
   isLayoutFlowStep,

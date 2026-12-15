@@ -104,6 +104,18 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
 }
 
 /**
+ * Candidate targets ECC's runtime refuses to execute, with the reason it
+ * reports. Mirrors the `enabled: False` entries of `CANDIDATE_TARGET_BACKENDS`
+ * (`ecc/agent/data/candidate_registry.py`) — keep keys and reason strings
+ * identical. Rerun/run target pickers grey these out instead of letting a
+ * selection fail at execution time.
+ */
+export const ECC_DISABLED_RERUN_TARGETS: Readonly<Partial<Record<EccFlowStep, string>>> =
+  {
+    filler: 'ECC filler backend is not implemented in the current runtime',
+  }
+
+/**
  * The step name ECC persists for an RPC-level stage id.
  *
  * Unpinned names (`lec@synthesis`) pass through unchanged: they are already
