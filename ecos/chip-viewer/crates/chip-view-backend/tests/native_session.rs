@@ -3112,6 +3112,25 @@ fn csv_map_preserves_unlocated_values_and_layout_only_cells() {
         .expect("ragged CSV must fail");
     assert!(ragged.to_string().contains("expected 2"));
 }
+
+#[test]
+fn csv_map_accepts_decimal_exponents_and_rejects_partial_numbers() {
+    use chip_view_backend::map_grid::read_csv_map;
+
+    let layout = b"pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,1,1\n";
+    let grid = read_csv_map(b" +1.25e-2 ,-1e-5555,1e9999\n", layout, b"").unwrap();
+    assert_eq!(grid.values[0], 0.0125);
+    assert_eq!(grid.values[1], 0.0);
+    assert!(grid.values[2].is_nan());
+    for invalid in ["0xAp4", "1e", "12z", "+-1", "--2", "1.0.1", "1\0"] {
+        let values = format!("1,{invalid}\n");
+        let error = read_csv_map(values.as_bytes(), layout, b"")
+            .err()
+            .expect("invalid number must fail");
+        assert!(error.contains("row 1, column 2"), "{invalid:?}: {error}");
+    }
+}
+
 #[test]
 fn map_spatial_query_preserves_overlap_order_and_ir_boundaries() {
     use chip_view_backend::map_grid::{build_map_spatial_index, CsvMapCell};

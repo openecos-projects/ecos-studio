@@ -6,12 +6,9 @@
 #include <bit>
 #include <boost/geometry.hpp>
 #include <boost/geometry/index/rtree.hpp>
-#include <cctype>
-#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -22,6 +19,11 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#ifdef __APPLE__
+#include <cstdlib>
+#include <xlocale.h>
+#endif
 
 #include "replay_legacy_io.h"
 
@@ -141,6 +143,20 @@ class CsvRows
   std::string_view remaining_;
 };
 
+#ifdef __APPLE__
+// Older macOS runtimes provide integer charconv but lack its floating overloads.
+bool csv_number(std::string_view field, double& value)
+{
+  if (field.empty() || field.find_first_of("xX") != field.npos) return false;
+  static const locale_t classic = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+  if (!classic) throw std::runtime_error("Cannot create C numeric locale");
+  const std::string text(field);
+  char* end = nullptr;
+  value = strtod_l(text.c_str(), &end, classic);
+  return end == text.c_str() + text.size();
+}
+#endif
+
 template <typename T>
 bool csv_number(std::string_view field, T& value)
 {
@@ -149,25 +165,6 @@ bool csv_number(std::string_view field, T& value)
     if (field.starts_with('-') || field.starts_with('+')) return false;
   }
   if (field.empty()) return false;
-#if defined(__APPLE__)
-  if constexpr (std::is_floating_point_v<T>) {
-    // The macOS 13.0 deployment target lacks floating-point std::from_chars.
-    if (std::isspace(static_cast<unsigned char>(field.front()))) return false;
-    const auto unsigned_prefix = field.starts_with('-') ? field.substr(1) : field;
-    if (unsigned_prefix.starts_with("0x") || unsigned_prefix.starts_with("0X")) return false;
-    const std::string text(field);
-    char* end = nullptr;
-    errno = 0;
-    const double parsed = std::strtod(text.c_str(), &end);
-    if (end != text.c_str() + text.size()) return false;
-    if (errno == ERANGE) {
-      value = std::isfinite(parsed) ? static_cast<T>(parsed) : std::numeric_limits<T>::quiet_NaN();
-      return true;
-    }
-    value = static_cast<T>(parsed);
-    return true;
-  }
-#endif
   const auto [end, error] = std::from_chars(field.data(), field.data() + field.size(), value);
   if (end != field.data() + field.size()) return false;
   if constexpr (std::is_floating_point_v<T>) {
