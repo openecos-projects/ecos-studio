@@ -2121,6 +2121,7 @@ describe('ECC CLI run registration handshake', () => {
       })
       service['sessions'].set('handle', {
         handle: 'handle',
+        projectId: 'project-1',
         workspaceId: 'ws_1',
         workspaceRevision: 1,
         projectRoot,
@@ -2169,6 +2170,7 @@ describe('ECC CLI run registration handshake', () => {
     vi.spyOn(service as any, 'ensureContract').mockResolvedValue(undefined)
     service['sessions'].set('handle', {
       directory,
+      projectId: 'project-1',
       projectRoot,
       workspaceId: 'ws_1',
       workspaceRevision: 1,
