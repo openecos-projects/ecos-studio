@@ -10,6 +10,16 @@ PLACE_SOURCE_PATHS = {
     "ecos.params": "ecc/chipcompiler/cli/project/params.py",
     "dreamplace.runner": "ecc/chipcompiler/tools/ecc_dreamplace/runner.py",
     "dreamplace.module": "ecc/chipcompiler/tools/ecc_dreamplace/module.py",
+    "dreamplace.builder": "ecc/chipcompiler/tools/ecc_dreamplace/builder.py",
+    "dreamplace.parameter_schema": "ecc/chipcompiler/data/parameter_schema.py",
+    "dreamplace.run_modes": "ecc/chipcompiler/tools/ecc_dreamplace/run_modes.py",
+    "dreamplace.legalization_config": "ecc/chipcompiler/data/config_params/dreamplace_legalization.py",
+    "dreamplace.params": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/params.json",
+    "dreamplace.padding": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/cell_padding.py",
+    "dreamplace.detailed_timing": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/flows/post_gp/detailed_place_timing.py",
+    "dreamplace.timing_windows": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/flows/s5b1/inflation_s5b1.py",
+    "dreamplace.rc_sizing": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/flows/post_gp/rc_sizing.py",
+    "dreamplace.spef_tree": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/ops/gr_parasitics/src/spef_tree.cpp",
     "dreamplace.parameter_runtime_observer": (
         "ecc/agent/data/parameter_runtime_observer.py"
     ),
@@ -36,13 +46,36 @@ PLACE_SOURCE_PATHS = {
     "dreamplace.utility": "ecc/chipcompiler/tools/ecc_dreamplace/utility.py",
 }
 
-GUI_PARAMETER_MAP = {
-    "target_density": "place.target_density",
-    "stop_overflow": "place.target_overflow",
-    "cell_padding_x": "place.cell_padding_x",
-    "routability_opt_flag": "place.routability_opt",
+PLACEMENT_PARAMETER_SOURCES = {
+    "target_density": (
+        "ecos.params", "dreamplace.parameter_runtime_observer", "dreamplace.database",
+        "dreamplace.basic", "dreamplace.objective", "dreamplace.nonlinear",
+    ),
+    "stop_overflow": ("ecos.params", "dreamplace.parameter_runtime_observer", "dreamplace.objective", "dreamplace.nonlinear"),
+    "cell_padding_sites": ("ecos.params", "dreamplace.parameter_runtime_observer", "dreamplace.parameter_schema"),
+    "routability_opt_flag": ("ecos.params", "dreamplace.parameter_runtime_observer", "dreamplace.objective", "dreamplace.nonlinear"),
+    "density_weight": ("dreamplace.parameter_runtime_observer", "dreamplace.objective", "dreamplace.nonlinear"),
 }
-FORCED_OFF = {"with_sta", "timing_opt_flag", "timing_eval_flag", "differentiable_timing_obj"}
+
+DREAMPLACE_PARAMETER_SOURCES = {
+    "zero_clock_net_weight_flag": ("dreamplace.database", "dreamplace.basic"),
+    "cell_padding_sites": ("dreamplace.database", "dreamplace.nonlinear"),
+    "single_side_cell_padding_flag": ("dreamplace.padding", "dreamplace.database"),
+    "detailed_place_with_padding_flag": ("dreamplace.nonlinear", "dreamplace.padding"),
+    "detailed_place_iters": ("dreamplace.basic",),
+    "detailed_place_timing_weight_mode": ("dreamplace.detailed_timing",),
+    "detailed_place_sequential_max_disp_rows": ("dreamplace.detailed_timing",),
+    "detailed_place_zero_clock_net_weight_flag": ("dreamplace.detailed_timing",),
+    "timing_opt_buffering_rounds": ("dreamplace.timing_windows",),
+    "timing_opt_flag": ("dreamplace.placer",),
+    "timing_placement_carrier": ("dreamplace.params",),
+    "buffering_candidate_drive_type_mode": ("dreamplace.params", "dreamplace.builder"),
+    "timing_rc_mode": ("dreamplace.params",),
+    "diff_sizing_timing_rc_mode": ("dreamplace.builder",),
+    "spef_input": ("dreamplace.rc_sizing",),
+    "spef_coupling_cap_scale": ("dreamplace.rc_sizing", "dreamplace.spef_tree"),
+    "spef_reconcile_lumped_cap": ("dreamplace.rc_sizing", "dreamplace.spef_tree"),
+}
 
 
 def _sha256(value: bytes) -> str:
@@ -87,6 +120,7 @@ PLACE_PARAMETER_SEMANTICS = {
     "ignore_net_weight": ("The threshold for ignoring high-weight nets.", "It filters excessively weighted nets from weighted-HPWL evaluation."),
     "shift_factor": ("The input-coordinate shift.", "It changes the coordinate origin while input data is loaded."),
     "ignore_net_degree": ("The net-degree ignore threshold.", "It masks high-fanout nets so they do not dominate wirelength and selected evaluation operators."),
+    "zero_clock_net_weight_flag": ("Whether to give clock nets zero weight during placement.", "When enabled, DreamPlace zeroes detected clock-net weights and excludes those nets from the degree-based wirelength mask."),
     "gp_noise_ratio": ("The global-placement initialization noise ratio.", "It sets the positional perturbation applied by random-center initialization."),
     "auto_adjust_bins": ("The automatic density-bin adjustment switch.", "It allows the placer to adapt density-grid settings to design data."),
     "enable_fillers": ("Whether filler nodes are inserted.", "Filler nodes participate in the density model so continuous optimization represents available area."),
@@ -145,7 +179,14 @@ PLACE_PARAMETER_SEMANTICS = {
     "macro_overlap_flag": ("The macro-overlap penalty switch.", "It controls whether the objective includes a macro-overlap penalty."),
     "macro_overlap_weight": ("The macro-overlap penalty weight.", "It sets the macro-overlap term's influence in the global-placement objective."),
     "macro_overlap_mult_weight": ("The macro-overlap penalty multiplier.", "It scales the update strength of the macro-overlap penalty."),
-    "cell_padding_x": ("The standard-cell padding along X, in sites.", "DREAMPlace quantizes and may cap the padding before expanding movable-cell and pin geometry. A requested zero is effective when confirmed as zero; a positive request clipped to zero is inactive. The actual value remains the placement padding in sites, not the geometry restored for legalization."),
+    "cell_padding_sites": ("The horizontal padding per padded side of a movable cell, in whole placement sites.", "DreamPlace converts the site count to a width and caps it to fit the movable-area limit. A confirmed zero request is effective. A positive request clipped to zero is inactive."),
+    "cell_padding_x": ("The horizontal padding width DreamPlace uses internally for each padded side.", "DreamPlace multiplies a positive `cell_padding_sites` value by the site width. The runtime observer converts the applied width back to sites before legalization. A positive request clipped to zero is inactive."),
+    "single_side_cell_padding_flag": ("Which sides of a movable cell receive horizontal padding.", "A value of `1` adds padding on the right only. A value of `0` pads both sides and shifts the cell origin and pin offsets to preserve physical pin positions."),
+    "detailed_place_with_padding_flag": ("Whether internal detailed placement uses padded cell widths.", "When enabled, DreamPlace keeps active padding through detailed placement and removes it afterward. Otherwise it restores the original widths after legalization."),
+    "detailed_place_iters": ("The number of outer ABCDPlace passes.", "Each pass runs K-Reorder, independent-set matching, global swap, and K-Reorder again. DreamPlace schedules at least one pass when internal detailed placement runs."),
+    "detailed_place_timing_weight_mode": ("The timing guidance used during detailed placement.", "`slack` derives net weights from pin slack. `star_tdp` uses timing gradients to weight driver-to-sink pin pairs."),
+    "detailed_place_sequential_max_disp_rows": ("The per-pass Manhattan displacement limit for sequential clock sinks, in row heights.", "Timing-guided detailed placement bounds register and latch movement by this distance. A negative value disables this limit."),
+    "detailed_place_zero_clock_net_weight_flag": ("Whether timing-guided detailed placement gives clock nets zero weight.", "An explicit setting overrides `zero_clock_net_weight_flag` for detailed placement. When omitted, the placement setting applies."),
     "bndry_padding_x": ("The placement-boundary padding along X.", "It shrinks the effective horizontal placement range of movable cells."),
     "bndry_padding_y": ("The placement-boundary padding along Y.", "It shrinks the effective vertical placement range of movable cells."),
     "pin_density": ("The pin-density target or threshold.", "It participates in pin-density congestion estimation and area adjustment."),
@@ -154,11 +195,11 @@ PLACE_PARAMETER_SEMANTICS = {
     "risa_weights": ("The RISA weighting switch.", "It controls whether the related weighting strategy participates in the objective or evaluation."),
     "macro_pin_halo_x": ("The macro-pin halo along X.", "It expands the horizontal macro-pin influence region for density or congestion modeling."),
     "macro_pin_halo_y": ("The macro-pin halo along Y.", "It expands the vertical macro-pin influence region for density or congestion modeling."),
-    "timing_opt_flag": ("The timing-optimization switch.", "The current ECOS execution boundary disables it, so it does not participate in the placement algorithm."),
-    "timing_eval_flag": ("The timing-evaluation switch.", "The current ECOS execution boundary disables it, so it does not participate in the placement algorithm."),
+    "timing_opt_flag": ("The legacy OpenTimer integration switch.", "DreamPlace raises an error if this flag is enabled. Placement timing windows use `timing_opt_enabled`."),
+    "timing_eval_flag": ("Whether to evaluate placement timing.", "It enables timing reports and triggers timing input preparation for placement. Standalone legalization disables it."),
     "enable_net_weighting": ("The net-weight-update switch.", "It controls whether timing or another strategy updates net weights in the placement objective."),
-    "with_sta": ("The STA integration switch.", "The current ECOS execution boundary disables it, so the STA path is not initialized."),
-    "differentiable_timing_obj": ("The differentiable-timing-objective switch.", "The current ECOS execution boundary disables it, so it is not added to the placement objective."),
+    "with_sta": ("The static timing analysis switch.", "It requests timing inputs for placement. Standalone legalization disables STA."),
+    "differentiable_timing_obj": ("The differentiable timing objective switch.", "It requests timing inputs for the placement objective. Standalone legalization disables it."),
     "pin2pin_max_weight": ("The maximum pin-to-pin weight.", "It limits the upper bound of pin-to-pin timing or connectivity weighting."),
     "pin2pin_min_weight": ("The minimum pin-to-pin weight.", "It limits the lower bound of pin-to-pin timing or connectivity weighting."),
     "pin2pin_accumulate_weight": ("The pin-to-pin accumulated weight.", "It controls accumulation across pin-to-pin weight-update rounds."),
@@ -233,19 +274,20 @@ PLACE_PARAMETER_SEMANTICS = {
     "timing_obj_profile": ("The timing-objective profiling switch.", "It enables performance counters for timing-objective evaluation."),
     "timing_obj_profile_interval": ("The timing-objective profile interval.", "It sets how many global-placement steps separate performance summaries."),
     "timing_objective_lane": ("The timing-objective term selection.", "It selects timing-only terms or timing with slew and capacitance terms."),
-    "timing_opt_buffering_enabled": ("The timing-window buffering switch.", "It enables Segment buffering inside electrical timing-optimization windows."),
+    "timing_opt_buffering_enabled": ("The timing-window buffering switch.", "It enables buffering inside electrical timing-optimization windows during placement."),
+    "timing_opt_buffering_rounds": ("The maximum number of incremental buffering rounds per timing-optimization window.", "It limits how many rounds the discrete candidate buffer scheduler can run in each window."),
     "timing_opt_coefficients": ("The sizing-window coefficient policy.", "It inherits live timing coefficients or applies fixed WNS, TNS, capacitance, and slew weights during sizing rounds."),
     "timing_opt_enabled": ("The electrical timing-optimization switch.", "It enables timing-optimization windows during placement."),
     "timing_opt_max_windows": ("The maximum number of timing-optimization windows.", "It caps electrical timing-optimization passes in one placement run."),
     "timing_opt_overflow_milestones": ("The overflow milestones that trigger timing-optimization windows.", "It defines descending one-shot thresholds; an empty list uses inflation-triggered windows."),
     "timing_opt_sizing_rounds": ("The maximum discrete size and VT rounds per timing window.", "It caps discrete refinement inside each electrical timing-optimization window."),
-    "timing_placement_carrier": ("The coordinate timing method.", "It selects direct-loss or pin-to-pin timing controls while preserving mutually exclusive global-placement paths."),
-    "timing_rc_mode": ("The timing-parasitics source.", "It selects placement estimates or global-route parasitics, which require native ECC CPU sizing or STA."),
+    "timing_placement_carrier": ("How timing guides global placement.", "It selects direct timing loss (`direct_loss`), star pin pairs (`star_pin_pair`), pin-to-pin weighting (`pin2pin`), or gradient-based net weights (`gradient_net_weight`)."),
+    "timing_rc_mode": ("The timing-parasitics source.", "It selects placement estimates (`placement`), global routing (`gr`), or extracted parasitics (`spef`). The latter two require native ECC CPU sizing or STA."),
     "timing_surrogate_mode": ("The cell timing-evaluation mode.", "It selects automatic, mixed, LUT-only, or surrogate-only timing evaluation."),
     "timing_topology_enable_overflow_threshold": ("The overflow threshold for timing-topology updates.", "It activates topology updates when density overflow falls below the configured value."),
     "timing_topology_refresh_interval": ("The timing-topology refresh interval.", "It sets the number of global-placement steps between full topology refreshes."),
     "buffering_candidate_drive_strength_table": ("The external four-buffer drive-strength table for candidate buffering.", "It supplies the drive-strength mapping used by typed discrete candidate buffering."),
-    "buffering_candidate_drive_type_mode": ("The candidate discrete buffer type selection mode.", "It selects between a single fixed buffer type (`single_fixed`) and a four-strength table (`four_strength_table`)."),
+    "buffering_candidate_drive_type_mode": ("The buffer types available for discrete candidate buffering.", "It selects a fixed type (`single_fixed`), a four-strength table (`four_strength_table`), or the fast buffer set (`fast_buffers`)."),
     "buffering_candidate_strategy": ("The candidate buffering action selector used by joint placement.", "It selects between `continuous` relaxation and `discrete_net_gradient` updates."),
     "diff_buffering_coefficients": ("The differential-buffering WNS, TNS, capacitance, and slew coefficients.", "It weights the timing and electrical objective in the standalone diff-buffering profile."),
     "diff_buffering_rounds": ("The number of standalone differential-buffering rounds.", "It configures the buffering step count executed by the standalone diff-buffering profile."),
@@ -254,7 +296,10 @@ PLACE_PARAMETER_SEMANTICS = {
     "diff_optimization_mode": ("The diff_opt discrete phase mode.", "It selects `sizing`, `buffering`, or `joint` discrete optimization while keeping standalone `diff_sizing` separate."),
     "diff_sizing_optimization_flows": ("The ordered phase schedule for standalone diff_sizing.", "When set, it overrides the default standalone diff-sizing stages with explicit action, round count, timing weight, and selection-percent tuples."),
     "diff_sizing_terminal_gr_sta_enabled": ("The post-diff-sizing terminal GR and STA switch.", "When enabled, it re-reads the final DEF after diff_sizing to run terminal global routing with RRR and STA."),
-    "diff_sizing_timing_rc_mode": ("The standalone diff_sizing timing RC source.", "It selects placement parasitics (`placement`) or the frozen global-routing snapshot (`gr`)."),
+    "diff_sizing_timing_rc_mode": ("The standalone diff_sizing timing RC source.", "It selects placement estimates (`placement`), a frozen global-routing snapshot (`gr`), or extracted post-route parasitics (`spef`)."),
+    "spef_input": ("The path to a post-route SPEF or SPEF.gz file.", "In `spef` timing mode, DreamPlace needs an existing file to build the parasitic network. ECC checks relative paths in the workspace first, then under the PDK root."),
+    "spef_coupling_cap_scale": ("A finite, nonnegative multiplier for SPEF coupling capacitances.", "The SPEF reader scales coupling contributions before adding them to node capacitances. Grounded capacitances keep their original values."),
+    "spef_reconcile_lumped_cap": ("Whether to recover capacitance missing from explicit SPEF entries.", "When the `*D_NET` total exceeds the unscaled `*CAP` sum beyond tolerance, the reader divides the excess equally among distinct pin nodes. It rejects this option when `*DESIGN_FLOW` includes `PIN_CAP`."),
     "inflation_density_weight_scale": ("The positive scale for the post-inflation density-weight restart ratio.", "It scales the normalized gradient ratio when reinitializing density weight after routability inflation."),
     "inflation_filler_consumption_mode": ("The filler-consumption policy during routability inflation.", "It selects `filler_first`, `proportional`, or `capacity_only` to decide how inflated cell area is offset against filler and target density."),
     "joint_alternating_buffer_commit_policy": ("The physical buffer commit policy for the discrete alternating sizing and buffering profile.", "It controls when buffered net changes are committed to physical geometry (`final_only`)."),
@@ -273,35 +318,33 @@ PLACE_PARAMETER_SEMANTICS = {
 }
 
 
-def _parameter_body(name: str, _default: object) -> str:
+def _parameter_body(name: str) -> str:
     meaning, role = PLACE_PARAMETER_SEMANTICS[name]
     return f"**Meaning:** {meaning}\n\n**Role:** {role}"
 
 
 def _add_parameters(entries: list[dict[str, object]], documents: dict[str, list[str]], config: dict[str, object]) -> None:
-    for name, default in config.items():
+    for name in config:
         evidence = ("dreamplace.config", "dreamplace.overrides", "dreamplace.module")
-        if name in GUI_PARAMETER_MAP:
-            evidence += ("ecos.params",)
-        consumer_evidence = {
-            "target_density": (
-                "dreamplace.database",
-                "dreamplace.basic",
-                "dreamplace.objective",
-                "dreamplace.nonlinear",
-            ),
-            "stop_overflow": ("dreamplace.objective", "dreamplace.nonlinear"),
-            "cell_padding_x": ("dreamplace.database", "dreamplace.nonlinear"),
-            "routability_opt_flag": ("dreamplace.objective", "dreamplace.nonlinear"),
-            "density_weight": ("dreamplace.objective", "dreamplace.nonlinear"),
-        }
-        consumer_sources = consumer_evidence.get(name, ())
-        if consumer_sources:
-            evidence += ("dreamplace.parameter_runtime_observer", *consumer_sources)
+        evidence += PLACEMENT_PARAMETER_SOURCES.get(name, ())
+        evidence += DREAMPLACE_PARAMETER_SOURCES.get(name, ())
         aliases = (name, name.replace("_", " "), f"DreamPlace {name}")
         if name == "stop_overflow":
             aliases += ("target overflow", "placement target overflow", "placer target overflow")
-        _add(entries, documents, entity_id=f"parameter.dreamplace.{name}", kind="parameter", aliases=aliases, document="parameters.md", body=_parameter_body(name, default), evidence=evidence, include_evidence=False)
+        _add(entries, documents, entity_id=f"parameter.dreamplace.{name}", kind="parameter", aliases=aliases, document="parameters.md", body=_parameter_body(name), evidence=evidence, include_evidence=False)
+
+    # ECC configures sites, but DreamPlace and the runtime observer still use the width.
+    _add(
+        entries,
+        documents,
+        entity_id="parameter.dreamplace.cell_padding_x",
+        kind="parameter",
+        aliases=("cell_padding_x", "cell padding x", "DreamPlace cell_padding_x"),
+        document="parameters.md",
+        body=_parameter_body("cell_padding_x"),
+        evidence=("dreamplace.database", "dreamplace.nonlinear", "dreamplace.parameter_runtime_observer"),
+        include_evidence=False,
+    )
 
 
 def _add_algorithms(entries: list[dict[str, object]], documents: dict[str, list[str]]) -> None:
@@ -309,7 +352,7 @@ def _add_algorithms(entries: list[dict[str, object]], documents: dict[str, list[
         (
             "algorithm.place.execution",
             ("place内部算法", "place算法", "布局算法", "布局流程", "place执行流程", "place如何执行", "place怎么执行", "place怎么运行", "place execution", "place flow", "place stage", "how does place execute", "how does place work", "placement algorithm"),
-            "**Execution path:** The ECOS `place` runner obtains the ECC module, constructs `DreamplaceModule`, builds `PlacementEngine`, imports the ECC-backed raw database with `setup_rawdb()`, builds the Python placement database, and invokes `NonLinearPlace`.\n\n**Stage order inside one place invocation:** When the corresponding controls are enabled, the order is `global placement -> acceptance gate -> legalization -> detailed placement`. The acceptance gate runs after global placement; excessive overflow or a non-finite objective returns infinite HPWL and prevents later stages.\n\n**Flow distinction:** ECOS also has a separate `legalization` flow step after CTS. That step invokes the same module with global placement disabled, so it legalizes its incoming placement rather than rerunning global placement.\n\n**Post-processing boundary:** The runner requests feature maps, saves data, and runs analysis after DreamPlace returns. Those calls are not independent proof that every requested artifact was produced.",
+            "**Execution path:** With the ECC backend, the ECOS `place` runner obtains the ECC module, constructs `DreamplaceModule`, builds `PlacementEngine`, imports the ECC-backed raw database with `setup_rawdb()`, builds the Python placement database, and invokes `NonLinearPlace`.\n\n**Stage order inside one place invocation:** When the corresponding controls are enabled, the order is `global placement -> acceptance gate -> legalization -> detailed placement`. Excessive overflow or a non-finite objective at the gate returns infinite HPWL and prevents later stages.\n\n**Flow distinction:** ECOS also has a separate `legalization` flow step after CTS. That step uses its own padding settings with global placement disabled.\n\n**Post-processing boundary:** For a full ECC run, the runner reloads the committed DEF and Verilog, saves the design, then requests the placement map and runs analysis. Placement-only runs skip shared persistence and analysis.",
             ("dreamplace.runner", "dreamplace.module", "dreamplace.placer", "dreamplace.nonlinear"),
         ),
         (
@@ -400,29 +443,29 @@ def _add_artifacts(entries: list[dict[str, object]], documents: dict[str, list[s
             "output_def",
             "output/{design}_place.def.gz",
             "The placed DEF is the physical-design interchange file exported from the current ECC database. Compared with the floorplan input DEF, its COMPONENTS section contains the standard-cell placement coordinates and row orientation written back by DreamPlace; it also carries the current die, rows, pins, blockages, macros, and net connectivity.",
-            "`NonLinearPlace` applies the optimized movable-cell positions to `macroPlaceDB`, which unscales the coordinates and writes them into ECC. The common place `save_data` path then invokes `def_save` on that updated database.",
-            ("dreamplace.nonlinear", "dreamplace.placer", "dreamplace.runner", "ecc.runner", "ecc.module"),
+            "`DreamplaceModule` calls `PlacementEngine.write_back` to write the placed DEF. For a full ECC run, the runner reloads this DEF and the output Verilog before `save_data` calls `def_save`.",
+            ("dreamplace.module", "dreamplace.placer", "dreamplace.runner", "ecc.runner", "ecc.module"),
         ),
         (
             "output_verilog",
             "output/{design}_place.v.gz",
             "The place Verilog is a gate-level logical-netlist export of the current ECC database: module structure, cell instances, ports, and logical net connectivity. It does not encode physical placement coordinates; those belong to the DEF, GDS, database checkpoint, and geometry snapshot.",
-            "After DreamPlace has updated the in-memory design, `save_data` calls `verilog_save`, which delegates to ECC's netlist exporter and writes the resulting logical connectivity to this path.",
-            ("dreamplace.runner", "ecc.runner", "ecc.module"),
+            "`DreamplaceModule` calls `PlacementEngine.write_verilog` to export logical connectivity. For a full ECC run, the runner reloads the output netlist and DEF before `save_data` calls `verilog_save`.",
+            ("dreamplace.module", "dreamplace.runner", "ecc.runner", "ecc.module"),
         ),
         (
             "output_gds",
             "output/{design}_place.gds",
             "The place GDS is a binary physical-layout export of the current ECC database. It represents the die-level physical geometry and current placed instance hierarchy, including the standard-cell locations produced by placement, in stream format suitable for physical-layout viewers.",
-            "The placement solution is written into ECC before the common persistence path calls `gds_save`; ECC serializes that current physical database as the GDS file.",
-            ("dreamplace.nonlinear", "dreamplace.runner", "ecc.runner", "ecc.module"),
+            "The ECC builder reserves this path. The placement runner's `save_data` call does not invoke `gds_save`, so a successful placement does not guarantee a GDS file.",
+            ("ecc.builder", "dreamplace.runner", "ecc.runner", "ecc.module"),
         ),
         (
             "output_db",
             "output/{design}_place_db",
             "The place database directory is an ECC checkpoint for subsequent flow stages. Its layout files include metadata, units, die, layers, sites, rows, routing grids, cell masters, via rules, and vias; its design files include metadata, instances, IO pins, nets, special nets, blockages, regions, slots, groups, and fills.",
-            "The common persistence path calls `save_data` after placement. The next stage can load this directory to reconstruct the same placed ECC database instead of reparsing the source design.",
-            ("dreamplace.runner", "ecc.runner", "ecc.module"),
+            "The builder allocates a database path, but `save_data` does not write a database checkpoint. The ECC placement runner reloads the design from DEF and Verilog with `db=None`.",
+            ("ecc.builder", "dreamplace.runner", "ecc.runner", "ecc.module"),
         ),
         (
             "output_image",
@@ -470,7 +513,7 @@ def _add_artifacts(entries: list[dict[str, object]], documents: dict[str, list[s
             "feature_map",
             "feature/place.map.json",
             "This JSON is the placement evaluation-map index. It records the generated density, pin-density, net-density, RUDY, LUT-RUDY, and EGR map resources that the GUI and plotting code use to render placement heatmaps.",
-            "Immediately after DreamPlace returns, the place runner calls `feature_placement_map`. ECC initializes the placement evaluator, builds the union placement-evaluation summary, and serializes the map-resource paths through `feature_pl_eval`.",
+            "After `save_data` succeeds, the ECC placement runner calls `feature_placement_map`. ECC initializes the placement evaluator, builds the union placement-evaluation summary, and serializes the map-resource paths through `feature_pl_eval`.",
             ("dreamplace.runner", "ecc.module", "ecc.feature_manager", "ecc.feature_union", "ecc.feature_parser"),
         ),
         (
@@ -509,7 +552,7 @@ def _add_artifacts(entries: list[dict[str, object]], documents: dict[str, list[s
         kind="artifact",
         aliases=("place artifacts", "place outputs", "placement artifacts", "布局产物", "place输出文件", "产物", "输出"),
         document="artifacts.md",
-        body="**Meaning:** The place artifact set is the collection of source artifacts, structured feature and QoR records, GUI geometry data, and execution logs produced around a DreamPlace placement run. Each file exposes a different view of the same placed design state or of the analysis performed on it.\n\n**Calculation:** The DreamPlace runner updates the ECC database, produces placement-map features, persists the physical outputs and checkpoint, then runs QoR analysis and plotting. The records below identify the actual content and generation chain for every published or reserved place artifact path.",
+        body="**Meaning:** The place artifact set includes source artifacts, structured feature and QoR records, GUI geometry data, and execution logs for a DreamPlace run.\n\n**Calculation:** DreamPlace writes DEF and Verilog. For a full ECC run, the runner reloads both files, saves the design before placement-map evaluation, then runs analysis and plotting. Placement-only runs skip these later steps.",
         evidence=("ecc.builder", "dreamplace.runner", "ecc.runner"),
         evidence_label="Source evidence:",
     )
@@ -533,12 +576,12 @@ def _add_artifacts(entries: list[dict[str, object]], documents: dict[str, list[s
 def _add_failures(entries: list[dict[str, object]], documents: dict[str, list[str]]) -> None:
     records = [
         ("dreamplace_import", ("dreamplace import failed", "DreamPlace导入失败"), "`is_eda_exist()` catches a DreamPlace import exception, records `dreamplace: import failed`, and makes the step return `False`. Check the runtime `dreamplace` module and its compiled dependencies.", ("dreamplace.utility", "dreamplace.runner")),
-        ("missing_ecc_module", ("ECC module unavailable", "ECC模块不可用"), "The runner invokes DreamPlace only when `get_eda_instance()` returns an ECC module. If it returns no module, placement does not enter the module.", ("dreamplace.runner",)),
-        ("overflow_or_nonfinite_objective", ("place overflow nan inf", "布局overflow或NaN"), "When final overflow exceeds `stop_overflow`, or the objective is `Inf` or `NaN`, `NonLinearPlace` skips legalization and detailed placement and returns infinite HPWL.", ("dreamplace.nonlinear",)),
-        ("infinite_hpwl", ("hpwl inf", "HPWL无穷"), '`DreamplaceModule` treats `ppa["hpwl"] == inf` as a failure and returns `False`.', ("dreamplace.module",)),
+        ("missing_ecc_module", ("ECC module unavailable", "ECC模块不可用"), "The ECC backend requires `get_eda_instance()` to return a database module before placement. The OpenROAD placement backend skips this lookup.", ("dreamplace.runner",)),
+        ("overflow_or_nonfinite_objective", ("place overflow nan inf", "布局overflow或NaN"), "For standalone placement, the overflow gate compares final overflow against `stop_overflow` plus the nonnegative `placement_overflow_tolerance`. Excess overflow or a non-finite objective makes `NonLinearPlace` skip legalization and detailed placement and return infinite HPWL.", ("dreamplace.nonlinear",)),
+        ("infinite_hpwl", ("hpwl inf", "HPWL无穷"), "`DreamplaceModule` accepts the result statuses `ok`, `success`, and `completed`. Without a status, it rejects missing or non-finite HPWL.", ("dreamplace.module",)),
         ("missing_feature_map", ("place map missing", "place map缺失"), "The runner requests `feature_placement_map(json_path=step.feature.map)`. When the expected map is missing, it must not claim that QoR metrics were generated.", ("dreamplace.runner", "ecc.builder")),
         ("missing_external_detailed_placer", ("detailed placer missing", "详细布局器缺失"), "When `detailed_place_engine` is configured but its path does not exist, `PlacementEngine` records only a warning. The shipped configuration leaves the engine path empty, so no external detailed placer is invoked; in-process detailed placement is controlled separately by `detailed_place_flag`.", ("dreamplace.placer", "dreamplace.config")),
-        ("misleading_subflow_success", ("subflow success", "subflow成功但失败"), "After DreamPlace returns, the runner unconditionally marks the subflow `run-placement` as successful, and `save_data` can later overwrite the result. Subflow success alone is not placement-success evidence; check terminal state, logs, and artifacts.", ("dreamplace.runner", "dreamplace.module")),
+        ("misleading_subflow_success", ("subflow success", "subflow成功但失败"), "The runner marks the placement subflow incomplete if DreamPlace fails. A successful subflow can still precede a failed `save_data` call, so check the terminal result and saved artifacts.", ("dreamplace.runner", "dreamplace.module")),
     ]
     for name, aliases, body, evidence in records:
         _add(entries, documents, entity_id=f"failure.place.{name}", kind="failure_mode", aliases=aliases, document="failures.md", body=body, evidence=evidence, evidence_label="Source evidence:")

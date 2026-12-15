@@ -12,6 +12,7 @@ from .algorithm_details import ALGORITHM_DETAILS, SOURCE_PATHS as ALGORITHM_SOUR
 from .metric_details import METRIC_DETAILS, SOURCE_PATHS as METRIC_SOURCE_PATHS
 from .failure_details import FAILURE_DETAILS, FAILURE_NATIVE_SOURCE_IDS
 from .place_details import (
+    DREAMPLACE_PARAMETER_SOURCES,
     PLACE_PARAMETER_SEMANTICS,
     PLACE_REGRESSION_CASES,
     PLACE_SOURCE_PATHS,
@@ -142,11 +143,12 @@ STAGES = (
         "legalization",
         "legalization",
         ("legalization", "legalize", "placement legalization", "legalization stage", "合法化阶段"),
-        "The DreamPlace runner loads ECC data, builds `DreamplaceModule`, forces legalization-only parameters, creates the placement engine, and runs it. In legalization-only mode global placement, fillers, and detailed placement are disabled while `legalize_flag` is enabled, and cell padding is reset to the placement site width; the runner then saves the design and runs analysis and checklist generation.",
-        "A missing ECC instance prevents execution. DreamPlace reports failure when its PPA result has infinite HPWL, so subflow progress alone is not terminal legalization evidence.",
+        "The DreamPlace runner loads the ECC design and applies the legalization step's own padding settings. It enables `legalize_flag` and disables global placement, fillers, and detailed placement. If the input is already legal at the active cell widths, DreamPlace skips redundant legalization. On success the runner saves the design and runs analysis.",
+        "A missing ECC instance or a failed DreamPlace result stops legalization. When the result has no status, the module requires finite HPWL. Verify the save result separately.",
         "The standard GUI stage comparison has no legalization-specific numeric metric. Database and QoR artifacts are still produced by the shared analysis path when the run reaches it.",
         "ecc/chipcompiler/tools/ecc_dreamplace/configs/defaults/dreamplace_ecc.json",
         ("dreamplace.runner", "dreamplace.module", "ecc.runner", "ecc.module"),
+        source_paths=tuple(PLACE_SOURCE_PATHS.items()),
     ),
     Stage(
         "sizer",
@@ -294,7 +296,9 @@ LEGALIZATION_OVERRIDES = {
     "global_place_flag": ("Whether continuous global placement runs.", "The legalization runner forces it to `0`, so global placement is skipped regardless of the serialized default."),
     "legalize_flag": ("Whether DreamPlace legalization runs.", "The legalization runner forces it to `1`, enabling the legalizer."),
     "detailed_place_flag": ("The detailed-placement enable flag.", "The legalization runner forces it to `0` for the standalone legalization step, so no detailed refinement follows legalization there."),
-    "cell_padding_x": ("The standard-cell padding along X, in sites.", "The legalization runner zeroes the configured padding, then resets it to the placement site width for the standalone legalization step."),
+    "cell_padding_sites": ("The horizontal padding per padded side in placement sites for standalone legalization.", "The legalization step resolves its own padding independently of placement. If padded legalization fails, DreamPlace can retry with one less site at a time down to zero."),
+    "single_side_cell_padding_flag": ("Which sides of a movable cell receive legalization padding.", "Standalone legalization defaults to right-side padding (`1`). Setting `0` adds the configured width on both sides."),
+    "detailed_place_with_padding_flag": ("Whether to keep padding during detailed placement.", "Standalone legalization forces this flag and `detailed_place_flag` to `0` and restores the original widths after legalization."),
     "enable_fillers": ("Whether filler nodes participate in the placement model.", "The legalization runner forces it to `0`, so it does not insert filler nodes."),
     "random_center_init_flag": ("Whether random-center initialization runs.", "The legalization runner forces it to `0`, preserving the incoming placed state for legalization."),
     "auto_adjust_bins": ("Whether DreamPlace may adjust density bins automatically.", "The legalization runner forces it to `1` for its legalize-only setup."),
@@ -469,6 +473,13 @@ def _add_parameters(
             # Compatibility-only field; the main iFP flow does not consume it.
             continue
         meaning, role = _parameter_detail(stage, key)
+        parameter_sources = ()
+        if stage.slug == "legalization":
+            parameter_sources = DREAMPLACE_PARAMETER_SOURCES.get(key, ())
+            if key in {"cell_padding_sites", "single_side_cell_padding_flag"}:
+                parameter_sources += ("dreamplace.legalization_config",)
+            elif key in LEGALIZATION_OVERRIDES:
+                parameter_sources += ("dreamplace.run_modes",)
         _add(
             entries,
             documents,
@@ -477,7 +488,7 @@ def _add_parameters(
             aliases=tuple(f"{alias} {key}" for alias in stage.aliases),
             document="parameters.md",
             body=f"**Meaning:** {meaning}\n\n**Role:** {role}",
-            evidence=evidence,
+            evidence=(*evidence, *parameter_sources),
         )
 
 

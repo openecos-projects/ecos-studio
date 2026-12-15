@@ -86,7 +86,7 @@
 
 **Role:** The legalization runner forces it to `1` for its legalize-only setup.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.run_modes**
 
 <a id="parameter.legalization.aux_input"></a>
 ## parameter.legalization.aux_input
@@ -136,11 +136,11 @@
 <a id="parameter.legalization.buffering_candidate_drive_type_mode"></a>
 ## parameter.legalization.buffering_candidate_drive_type_mode
 
-**Meaning:** The candidate discrete buffer type selection mode.
+**Meaning:** The buffer types available for discrete candidate buffering.
 
-**Role:** It selects between a single fixed buffer type (`single_fixed`) and a four-strength table (`four_strength_table`).
+**Role:** It selects a fixed type (`single_fixed`), a four-strength table (`four_strength_table`), or the fast buffer set (`fast_buffers`).
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.params**, **dreamplace.builder**
 
 <a id="parameter.legalization.buffering_candidate_strategy"></a>
 ## parameter.legalization.buffering_candidate_strategy
@@ -322,14 +322,14 @@
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
-<a id="parameter.legalization.cell_padding_x"></a>
-## parameter.legalization.cell_padding_x
+<a id="parameter.legalization.cell_padding_sites"></a>
+## parameter.legalization.cell_padding_sites
 
-**Meaning:** The standard-cell padding along X, in sites.
+**Meaning:** The horizontal padding per padded side in placement sites for standalone legalization.
 
-**Role:** The legalization runner zeroes the configured padding, then resets it to the placement site width for the standalone legalization step.
+**Role:** The legalization step resolves its own padding independently of placement. If padded legalization fails, DreamPlace can retry with one less site at a time down to zero.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.database**, **dreamplace.nonlinear**, **dreamplace.legalization_config**
 
 <a id="parameter.legalization.def_input"></a>
 ## parameter.legalization.def_input
@@ -374,7 +374,52 @@
 
 **Role:** The legalization runner forces it to `0` for the standalone legalization step, so no detailed refinement follows legalization there.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.run_modes**
+
+<a id="parameter.legalization.detailed_place_iters"></a>
+## parameter.legalization.detailed_place_iters
+
+**Meaning:** The number of outer ABCDPlace passes.
+
+**Role:** Each pass runs K-Reorder, independent-set matching, global swap, and K-Reorder again. DreamPlace schedules at least one pass when internal detailed placement runs.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.basic**
+
+<a id="parameter.legalization.detailed_place_sequential_max_disp_rows"></a>
+## parameter.legalization.detailed_place_sequential_max_disp_rows
+
+**Meaning:** The per-pass Manhattan displacement limit for sequential clock sinks, in row heights.
+
+**Role:** Timing-guided detailed placement bounds register and latch movement by this distance. A negative value disables this limit.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.detailed_timing**
+
+<a id="parameter.legalization.detailed_place_timing_weight_mode"></a>
+## parameter.legalization.detailed_place_timing_weight_mode
+
+**Meaning:** The timing guidance used during detailed placement.
+
+**Role:** `slack` derives net weights from pin slack. `star_tdp` uses timing gradients to weight driver-to-sink pin pairs.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.detailed_timing**
+
+<a id="parameter.legalization.detailed_place_with_padding_flag"></a>
+## parameter.legalization.detailed_place_with_padding_flag
+
+**Meaning:** Whether to keep padding during detailed placement.
+
+**Role:** Standalone legalization forces this flag and `detailed_place_flag` to `0` and restores the original widths after legalization.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.nonlinear**, **dreamplace.padding**, **dreamplace.run_modes**
+
+<a id="parameter.legalization.detailed_place_zero_clock_net_weight_flag"></a>
+## parameter.legalization.detailed_place_zero_clock_net_weight_flag
+
+**Meaning:** Whether timing-guided detailed placement gives clock nets zero weight.
+
+**Role:** An explicit setting overrides `zero_clock_net_weight_flag` for detailed placement. When omitted, the placement setting applies.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.detailed_timing**
 
 <a id="parameter.legalization.deterministic_flag"></a>
 ## parameter.legalization.deterministic_flag
@@ -525,9 +570,9 @@
 
 **Meaning:** The standalone diff_sizing timing RC source.
 
-**Role:** It selects placement parasitics (`placement`) or the frozen global-routing snapshot (`gr`).
+**Role:** It selects placement estimates (`placement`), a frozen global-routing snapshot (`gr`), or extracted post-route parasitics (`spef`).
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.builder**
 
 <a id="parameter.legalization.diff_timing_driven_placement"></a>
 ## parameter.legalization.diff_timing_driven_placement
@@ -541,9 +586,9 @@
 <a id="parameter.legalization.differentiable_timing_obj"></a>
 ## parameter.legalization.differentiable_timing_obj
 
-**Meaning:** The differentiable-timing-objective switch.
+**Meaning:** The differentiable timing objective switch.
 
-**Role:** The current ECOS execution boundary disables it, so it is not added to the placement objective.
+**Role:** It requests timing inputs for the placement objective. Standalone legalization disables it.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -617,7 +662,7 @@
 
 **Role:** The legalization runner forces it to `0`, so it does not insert filler nodes.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.run_modes**
 
 <a id="parameter.legalization.enable_net_weighting"></a>
 ## parameter.legalization.enable_net_weighting
@@ -689,7 +734,7 @@
 
 **Role:** The legalization runner forces it to `0`, so global placement is skipped regardless of the serialized default.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.run_modes**
 
 <a id="parameter.legalization.global_place_stages"></a>
 ## parameter.legalization.global_place_stages
@@ -1058,7 +1103,7 @@
 
 **Role:** The legalization runner forces it to `1`, enabling the legalizer.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.run_modes**
 
 <a id="parameter.legalization.macro_halo_x"></a>
 ## parameter.legalization.macro_halo_x
@@ -1373,7 +1418,7 @@
 
 **Role:** The legalization runner forces it to `0`, preserving the incoming placed state for legalization.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.run_modes**
 
 <a id="parameter.legalization.random_seed"></a>
 ## parameter.legalization.random_seed
@@ -1510,6 +1555,15 @@
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
+<a id="parameter.legalization.single_side_cell_padding_flag"></a>
+## parameter.legalization.single_side_cell_padding_flag
+
+**Meaning:** Which sides of a movable cell receive legalization padding.
+
+**Role:** Standalone legalization defaults to right-side padding (`1`). Setting `0` adds the configured width on both sides.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.padding**, **dreamplace.database**, **dreamplace.legalization_config**
+
 <a id="parameter.legalization.sizing_parameterization"></a>
 ## parameter.legalization.sizing_parameterization
 
@@ -1527,6 +1581,33 @@
 **Role:** It changes net processing order during placement-data preparation.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+
+<a id="parameter.legalization.spef_coupling_cap_scale"></a>
+## parameter.legalization.spef_coupling_cap_scale
+
+**Meaning:** A finite, nonnegative multiplier for SPEF coupling capacitances.
+
+**Role:** The SPEF reader scales coupling contributions before adding them to node capacitances. Grounded capacitances keep their original values.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.rc_sizing**, **dreamplace.spef_tree**
+
+<a id="parameter.legalization.spef_input"></a>
+## parameter.legalization.spef_input
+
+**Meaning:** The path to a post-route SPEF or SPEF.gz file.
+
+**Role:** In `spef` timing mode, DreamPlace needs an existing file to build the parasitic network. ECC checks relative paths in the workspace first, then under the PDK root.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.rc_sizing**
+
+<a id="parameter.legalization.spef_reconcile_lumped_cap"></a>
+## parameter.legalization.spef_reconcile_lumped_cap
+
+**Meaning:** Whether to recover capacitance missing from explicit SPEF entries.
+
+**Role:** When the `*D_NET` total exceeds the unscaled `*CAP` sum beyond tolerance, the reader divides the excess equally among distinct pin nodes. It rejects this option when `*DESIGN_FLOW` includes `PIN_CAP`.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.rc_sizing**, **dreamplace.spef_tree**
 
 <a id="parameter.legalization.start_iter"></a>
 ## parameter.legalization.start_iter
@@ -1603,9 +1684,9 @@
 <a id="parameter.legalization.timing_eval_flag"></a>
 ## parameter.legalization.timing_eval_flag
 
-**Meaning:** The timing-evaluation switch.
+**Meaning:** Whether to evaluate placement timing.
 
-**Role:** The current ECOS execution boundary disables it, so it does not participate in the placement algorithm.
+**Role:** It enables timing reports and triggers timing input preparation for placement. Standalone legalization disables it.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1668,9 +1749,18 @@
 
 **Meaning:** The timing-window buffering switch.
 
-**Role:** It enables Segment buffering inside electrical timing-optimization windows.
+**Role:** It enables buffering inside electrical timing-optimization windows during placement.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+
+<a id="parameter.legalization.timing_opt_buffering_rounds"></a>
+## parameter.legalization.timing_opt_buffering_rounds
+
+**Meaning:** The maximum number of incremental buffering rounds per timing-optimization window.
+
+**Role:** It limits how many rounds the discrete candidate buffer scheduler can run in each window.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.timing_windows**
 
 <a id="parameter.legalization.timing_opt_coefficients_cap"></a>
 ## parameter.legalization.timing_opt_coefficients_cap
@@ -1729,11 +1819,11 @@
 <a id="parameter.legalization.timing_opt_flag"></a>
 ## parameter.legalization.timing_opt_flag
 
-**Meaning:** The timing-optimization switch.
+**Meaning:** The legacy OpenTimer integration switch.
 
-**Role:** The current ECOS execution boundary disables it, so it does not participate in the placement algorithm.
+**Role:** DreamPlace raises an error if this flag is enabled. Placement timing windows use `timing_opt_enabled`.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.placer**
 
 <a id="parameter.legalization.timing_opt_max_windows"></a>
 ## parameter.legalization.timing_opt_max_windows
@@ -1765,11 +1855,11 @@
 <a id="parameter.legalization.timing_placement_carrier"></a>
 ## parameter.legalization.timing_placement_carrier
 
-**Meaning:** The coordinate timing method.
+**Meaning:** How timing guides global placement.
 
-**Role:** It selects direct-loss or pin-to-pin timing controls while preserving mutually exclusive global-placement paths.
+**Role:** It selects direct timing loss (`direct_loss`), star pin pairs (`star_pin_pair`), pin-to-pin weighting (`pin2pin`), or gradient-based net weights (`gradient_net_weight`).
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.params**
 
 <a id="parameter.legalization.timing_propagation_device"></a>
 ## parameter.legalization.timing_propagation_device
@@ -1785,9 +1875,9 @@
 
 **Meaning:** The timing-parasitics source.
 
-**Role:** It selects placement estimates or global-route parasitics, which require native ECC CPU sizing or STA.
+**Role:** It selects placement estimates (`placement`), global routing (`gr`), or extracted parasitics (`spef`). The latter two require native ECC CPU sizing or STA.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.params**
 
 <a id="parameter.legalization.timing_sizing_action"></a>
 ## parameter.legalization.timing_sizing_action
@@ -1882,8 +1972,17 @@
 <a id="parameter.legalization.with_sta"></a>
 ## parameter.legalization.with_sta
 
-**Meaning:** The STA integration switch.
+**Meaning:** The static timing analysis switch.
 
-**Role:** The current ECOS execution boundary disables it, so the STA path is not initialized.
+**Role:** It requests timing inputs for placement. Standalone legalization disables STA.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
+
+<a id="parameter.legalization.zero_clock_net_weight_flag"></a>
+## parameter.legalization.zero_clock_net_weight_flag
+
+**Meaning:** Whether to give clock nets zero weight during placement.
+
+**Role:** When enabled, DreamPlace zeroes detected clock-net weights and excludes those nets from the degree-based wirelength mask.
+
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**, **dreamplace.database**, **dreamplace.basic**

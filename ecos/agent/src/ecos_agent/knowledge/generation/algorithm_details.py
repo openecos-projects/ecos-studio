@@ -164,8 +164,8 @@ ALGORITHM_DETAILS: dict[str, tuple[AlgorithmDetail, ...]] = {
         (
             "legalize_only_setup",
             ("legalization legalize only setup", "dreamplace legalization parameters"),
-            "**Input and state:** The standalone legalization runner uses the current ECC-backed DEF/netlist state and forces DreamPlace global placement, fillers, random-center initialization, and detailed placement off while enabling `legalize_flag`, with cell padding reset to the placement site width.\n\n**Algorithm:** `PlacementEngine.setup_rawdb()` imports the ECC database, builds placement tensors and operators, then invokes `NonLinearPlace` in legalize-only mode.\n\n**Stop:** The engine returns its PPA dictionary; an infinite HPWL is the runner's failure signal, while a finite value is still only auditable with saved stage artifacts.",
-            ("dreamplace.module", "dreamplace.placer"),
+            "**Input and state:** Standalone legalization uses its own `cell_padding_sites` and `single_side_cell_padding_flag` settings. It enables `legalize_flag` and disables global placement, fillers, random-center initialization, and detailed placement.\n\n**Algorithm:** `PlacementEngine.setup_rawdb()` imports the ECC database. `NonLinearPlace` checks legality at the active cell widths and skips legalization if the input already passes. Otherwise, it can retry failed legalization with progressively less padding.\n\n**Stop:** `DreamplaceModule` accepts an explicit status of `ok`, `success`, or `completed`. Without a status it requires finite HPWL. The runner checks the module result before saving.",
+            ("dreamplace.module", "dreamplace.placer", "dreamplace.run_modes", "dreamplace.legalization_config", "dreamplace.nonlinear"),
         ),
         (
             "legalization_pipeline",

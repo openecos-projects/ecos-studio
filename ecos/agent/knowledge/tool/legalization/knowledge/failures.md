@@ -1,7 +1,7 @@
 <a id="failure.legalization.preconditions"></a>
 ## failure.legalization.preconditions
 
-**Failure mode:** A missing ECC instance prevents execution. DreamPlace reports failure when its PPA result has infinite HPWL, so subflow progress alone is not terminal legalization evidence.
+**Failure mode:** A missing ECC instance or a failed DreamPlace result stops legalization. When the result has no status, the module requires finite HPWL. Verify the save result separately.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **dreamplace.basic_place**, **dreamplace.placer**, **dreamplace.nonlinear**, **dreamplace.macro_legalize**, **dreamplace.greedy_legalize**, **dreamplace.abacus_legalize**
 
@@ -36,7 +36,7 @@
 <a id="failure.legalization.infinite_hpwl"></a>
 ## failure.legalization.infinite_hpwl
 
-**Failure mode:** `DreamplaceModule` returns false when `PlacementEngine.run()` reports infinite HPWL. The DreamPlace runner's progress record must not override that terminal tool result.
+**Failure mode:** If `PlacementEngine.run()` returns no status, `DreamplaceModule` rejects missing or non-finite HPWL. An explicit failure status stops legalization even with finite HPWL.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **dreamplace.basic_place**, **dreamplace.placer**, **dreamplace.nonlinear**, **dreamplace.macro_legalize**, **dreamplace.greedy_legalize**, **dreamplace.abacus_legalize**
 

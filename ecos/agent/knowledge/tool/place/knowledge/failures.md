@@ -8,21 +8,21 @@
 <a id="failure.place.missing_ecc_module"></a>
 ## failure.place.missing_ecc_module
 
-The runner invokes DreamPlace only when `get_eda_instance()` returns an ECC module. If it returns no module, placement does not enter the module.
+The ECC backend requires `get_eda_instance()` to return a database module before placement. The OpenROAD placement backend skips this lookup.
 
 **Source evidence:** **dreamplace.runner**
 
 <a id="failure.place.overflow_or_nonfinite_objective"></a>
 ## failure.place.overflow_or_nonfinite_objective
 
-When final overflow exceeds `stop_overflow`, or the objective is `Inf` or `NaN`, `NonLinearPlace` skips legalization and detailed placement and returns infinite HPWL.
+For standalone placement, the overflow gate compares final overflow against `stop_overflow` plus the nonnegative `placement_overflow_tolerance`. Excess overflow or a non-finite objective makes `NonLinearPlace` skip legalization and detailed placement and return infinite HPWL.
 
 **Source evidence:** **dreamplace.nonlinear**
 
 <a id="failure.place.infinite_hpwl"></a>
 ## failure.place.infinite_hpwl
 
-`DreamplaceModule` treats `ppa["hpwl"] == inf` as a failure and returns `False`.
+`DreamplaceModule` accepts the result statuses `ok`, `success`, and `completed`. Without a status, it rejects missing or non-finite HPWL.
 
 **Source evidence:** **dreamplace.module**
 
@@ -43,6 +43,6 @@ When `detailed_place_engine` is configured but its path does not exist, `Placeme
 <a id="failure.place.misleading_subflow_success"></a>
 ## failure.place.misleading_subflow_success
 
-After DreamPlace returns, the runner unconditionally marks the subflow `run-placement` as successful, and `save_data` can later overwrite the result. Subflow success alone is not placement-success evidence; check terminal state, logs, and artifacts.
+The runner marks the placement subflow incomplete if DreamPlace fails. A successful subflow can still precede a failed `save_data` call, so check the terminal result and saved artifacts.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**

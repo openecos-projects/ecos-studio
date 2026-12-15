@@ -38,7 +38,7 @@
 
 **Meaning:** The timing-parasitics source.
 
-**Role:** It selects placement estimates or global-route parasitics, which require native ECC CPU sizing or STA.
+**Role:** It selects placement estimates (`placement`), global routing (`gr`), or extracted parasitics (`spef`). The latter two require native ECC CPU sizing or STA.
 
 <a id="parameter.dreamplace.cell_model_schema"></a>
 ## parameter.dreamplace.cell_model_schema
@@ -214,6 +214,13 @@
 **Meaning:** The net-degree ignore threshold.
 
 **Role:** It masks high-fanout nets so they do not dominate wirelength and selected evaluation operators.
+
+<a id="parameter.dreamplace.zero_clock_net_weight_flag"></a>
+## parameter.dreamplace.zero_clock_net_weight_flag
+
+**Meaning:** Whether to give clock nets zero weight during placement.
+
+**Role:** When enabled, DreamPlace zeroes detected clock-net weights and excludes those nets from the degree-based wirelength mask.
 
 <a id="parameter.dreamplace.gp_noise_ratio"></a>
 ## parameter.dreamplace.gp_noise_ratio
@@ -642,12 +649,54 @@
 
 **Role:** It scales the update strength of the macro-overlap penalty.
 
-<a id="parameter.dreamplace.cell_padding_x"></a>
-## parameter.dreamplace.cell_padding_x
+<a id="parameter.dreamplace.cell_padding_sites"></a>
+## parameter.dreamplace.cell_padding_sites
 
-**Meaning:** The standard-cell padding along X, in sites.
+**Meaning:** The horizontal padding per padded side of a movable cell, in whole placement sites.
 
-**Role:** DREAMPlace quantizes and may cap the padding before expanding movable-cell and pin geometry. A requested zero is effective when confirmed as zero; a positive request clipped to zero is inactive. The actual value remains the placement padding in sites, not the geometry restored for legalization.
+**Role:** DreamPlace converts the site count to a width and caps it to fit the movable-area limit. A confirmed zero request is effective. A positive request clipped to zero is inactive.
+
+<a id="parameter.dreamplace.single_side_cell_padding_flag"></a>
+## parameter.dreamplace.single_side_cell_padding_flag
+
+**Meaning:** Which sides of a movable cell receive horizontal padding.
+
+**Role:** A value of `1` adds padding on the right only. A value of `0` pads both sides and shifts the cell origin and pin offsets to preserve physical pin positions.
+
+<a id="parameter.dreamplace.detailed_place_with_padding_flag"></a>
+## parameter.dreamplace.detailed_place_with_padding_flag
+
+**Meaning:** Whether internal detailed placement uses padded cell widths.
+
+**Role:** When enabled, DreamPlace keeps active padding through detailed placement and removes it afterward. Otherwise it restores the original widths after legalization.
+
+<a id="parameter.dreamplace.detailed_place_iters"></a>
+## parameter.dreamplace.detailed_place_iters
+
+**Meaning:** The number of outer ABCDPlace passes.
+
+**Role:** Each pass runs K-Reorder, independent-set matching, global swap, and K-Reorder again. DreamPlace schedules at least one pass when internal detailed placement runs.
+
+<a id="parameter.dreamplace.detailed_place_timing_weight_mode"></a>
+## parameter.dreamplace.detailed_place_timing_weight_mode
+
+**Meaning:** The timing guidance used during detailed placement.
+
+**Role:** `slack` derives net weights from pin slack. `star_tdp` uses timing gradients to weight driver-to-sink pin pairs.
+
+<a id="parameter.dreamplace.detailed_place_sequential_max_disp_rows"></a>
+## parameter.dreamplace.detailed_place_sequential_max_disp_rows
+
+**Meaning:** The per-pass Manhattan displacement limit for sequential clock sinks, in row heights.
+
+**Role:** Timing-guided detailed placement bounds register and latch movement by this distance. A negative value disables this limit.
+
+<a id="parameter.dreamplace.detailed_place_zero_clock_net_weight_flag"></a>
+## parameter.dreamplace.detailed_place_zero_clock_net_weight_flag
+
+**Meaning:** Whether timing-guided detailed placement gives clock nets zero weight.
+
+**Role:** An explicit setting overrides `zero_clock_net_weight_flag` for detailed placement. When omitted, the placement setting applies.
 
 <a id="parameter.dreamplace.bndry_padding_x"></a>
 ## parameter.dreamplace.bndry_padding_x
@@ -708,16 +757,16 @@
 <a id="parameter.dreamplace.timing_opt_flag"></a>
 ## parameter.dreamplace.timing_opt_flag
 
-**Meaning:** The timing-optimization switch.
+**Meaning:** The legacy OpenTimer integration switch.
 
-**Role:** The current ECOS execution boundary disables it, so it does not participate in the placement algorithm.
+**Role:** DreamPlace raises an error if this flag is enabled. Placement timing windows use `timing_opt_enabled`.
 
 <a id="parameter.dreamplace.timing_eval_flag"></a>
 ## parameter.dreamplace.timing_eval_flag
 
-**Meaning:** The timing-evaluation switch.
+**Meaning:** Whether to evaluate placement timing.
 
-**Role:** The current ECOS execution boundary disables it, so it does not participate in the placement algorithm.
+**Role:** It enables timing reports and triggers timing input preparation for placement. Standalone legalization disables it.
 
 <a id="parameter.dreamplace.diff_timing_driven_placement"></a>
 ## parameter.dreamplace.diff_timing_driven_placement
@@ -736,16 +785,16 @@
 <a id="parameter.dreamplace.with_sta"></a>
 ## parameter.dreamplace.with_sta
 
-**Meaning:** The STA integration switch.
+**Meaning:** The static timing analysis switch.
 
-**Role:** The current ECOS execution boundary disables it, so the STA path is not initialized.
+**Role:** It requests timing inputs for placement. Standalone legalization disables STA.
 
 <a id="parameter.dreamplace.differentiable_timing_obj"></a>
 ## parameter.dreamplace.differentiable_timing_obj
 
-**Meaning:** The differentiable-timing-objective switch.
+**Meaning:** The differentiable timing objective switch.
 
-**Role:** The current ECOS execution boundary disables it, so it is not added to the placement objective.
+**Role:** It requests timing inputs for the placement objective. Standalone legalization disables it.
 
 <a id="parameter.dreamplace.pin2pin_max_weight"></a>
 ## parameter.dreamplace.pin2pin_max_weight
@@ -815,7 +864,7 @@
 
 **Meaning:** The timing-window buffering switch.
 
-**Role:** It enables Segment buffering inside electrical timing-optimization windows.
+**Role:** It enables buffering inside electrical timing-optimization windows during placement.
 
 <a id="parameter.dreamplace.timing_opt_max_windows"></a>
 ## parameter.dreamplace.timing_opt_max_windows
@@ -837,6 +886,13 @@
 **Meaning:** The maximum discrete size and VT rounds per timing window.
 
 **Role:** It caps discrete refinement inside each electrical timing-optimization window.
+
+<a id="parameter.dreamplace.timing_opt_buffering_rounds"></a>
+## parameter.dreamplace.timing_opt_buffering_rounds
+
+**Meaning:** The maximum number of incremental buffering rounds per timing-optimization window.
+
+**Role:** It limits how many rounds the discrete candidate buffer scheduler can run in each window.
 
 <a id="parameter.dreamplace.timing_coeff_growth_factor"></a>
 ## parameter.dreamplace.timing_coeff_growth_factor
@@ -878,7 +934,28 @@
 
 **Meaning:** The standalone diff_sizing timing RC source.
 
-**Role:** It selects placement parasitics (`placement`) or the frozen global-routing snapshot (`gr`).
+**Role:** It selects placement estimates (`placement`), a frozen global-routing snapshot (`gr`), or extracted post-route parasitics (`spef`).
+
+<a id="parameter.dreamplace.spef_input"></a>
+## parameter.dreamplace.spef_input
+
+**Meaning:** The path to a post-route SPEF or SPEF.gz file.
+
+**Role:** In `spef` timing mode, DreamPlace needs an existing file to build the parasitic network. ECC checks relative paths in the workspace first, then under the PDK root.
+
+<a id="parameter.dreamplace.spef_coupling_cap_scale"></a>
+## parameter.dreamplace.spef_coupling_cap_scale
+
+**Meaning:** A finite, nonnegative multiplier for SPEF coupling capacitances.
+
+**Role:** The SPEF reader scales coupling contributions before adding them to node capacitances. Grounded capacitances keep their original values.
+
+<a id="parameter.dreamplace.spef_reconcile_lumped_cap"></a>
+## parameter.dreamplace.spef_reconcile_lumped_cap
+
+**Meaning:** Whether to recover capacitance missing from explicit SPEF entries.
+
+**Role:** When the `*D_NET` total exceeds the unscaled `*CAP` sum beyond tolerance, the reader divides the excess equally among distinct pin nodes. It rejects this option when `*DESIGN_FLOW` includes `PIN_CAP`.
 
 <a id="parameter.dreamplace.diff_sizing_optimization_flows"></a>
 ## parameter.dreamplace.diff_sizing_optimization_flows
@@ -911,9 +988,9 @@
 <a id="parameter.dreamplace.timing_placement_carrier"></a>
 ## parameter.dreamplace.timing_placement_carrier
 
-**Meaning:** The coordinate timing method.
+**Meaning:** How timing guides global placement.
 
-**Role:** It selects direct-loss or pin-to-pin timing controls while preserving mutually exclusive global-placement paths.
+**Role:** It selects direct timing loss (`direct_loss`), star pin pairs (`star_pin_pair`), pin-to-pin weighting (`pin2pin`), or gradient-based net weights (`gradient_net_weight`).
 
 <a id="parameter.dreamplace.max_net_weight"></a>
 ## parameter.dreamplace.max_net_weight
@@ -1240,9 +1317,9 @@
 <a id="parameter.dreamplace.buffering_candidate_drive_type_mode"></a>
 ## parameter.dreamplace.buffering_candidate_drive_type_mode
 
-**Meaning:** The candidate discrete buffer type selection mode.
+**Meaning:** The buffer types available for discrete candidate buffering.
 
-**Role:** It selects between a single fixed buffer type (`single_fixed`) and a four-strength table (`four_strength_table`).
+**Role:** It selects a fixed type (`single_fixed`), a four-strength table (`four_strength_table`), or the fast buffer set (`fast_buffers`).
 
 <a id="parameter.dreamplace.buffering_candidate_drive_strength_table"></a>
 ## parameter.dreamplace.buffering_candidate_drive_strength_table
@@ -1397,3 +1474,10 @@
 **Meaning:** The maximum adaptive L-shape weight multiplier.
 
 **Role:** It caps the adaptive L-shape weight relative to the first calibrated weight in each epoch; zero disables the relative cap.
+
+<a id="parameter.dreamplace.cell_padding_x"></a>
+## parameter.dreamplace.cell_padding_x
+
+**Meaning:** The horizontal padding width DreamPlace uses internally for each padded side.
+
+**Role:** DreamPlace multiplies a positive `cell_padding_sites` value by the site width. The runtime observer converts the applied width back to sites before legalization. A positive request clipped to zero is inactive.

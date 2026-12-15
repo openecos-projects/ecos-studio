@@ -1,20 +1,20 @@
 <a id="algorithm.legalization.execution"></a>
 ## algorithm.legalization.execution
 
-**Execution path:** The DreamPlace runner loads ECC data, builds `DreamplaceModule`, forces legalization-only parameters, creates the placement engine, and runs it. In legalization-only mode global placement, fillers, and detailed placement are disabled while `legalize_flag` is enabled, and cell padding is reset to the placement site width; the runner then saves the design and runs analysis and checklist generation.
+**Execution path:** The DreamPlace runner loads the ECC design and applies the legalization step's own padding settings. It enables `legalize_flag` and disables global placement, fillers, and detailed placement. If the input is already legal at the active cell widths, DreamPlace skips redundant legalization. On success the runner saves the design and runs analysis.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**
 
 <a id="algorithm.legalization.legalize_only_setup"></a>
 ## algorithm.legalization.legalize_only_setup
 
-**Input and state:** The standalone legalization runner uses the current ECC-backed DEF/netlist state and forces DreamPlace global placement, fillers, random-center initialization, and detailed placement off while enabling `legalize_flag`, with cell padding reset to the placement site width.
+**Input and state:** Standalone legalization uses its own `cell_padding_sites` and `single_side_cell_padding_flag` settings. It enables `legalize_flag` and disables global placement, fillers, random-center initialization, and detailed placement.
 
-**Algorithm:** `PlacementEngine.setup_rawdb()` imports the ECC database, builds placement tensors and operators, then invokes `NonLinearPlace` in legalize-only mode.
+**Algorithm:** `PlacementEngine.setup_rawdb()` imports the ECC database. `NonLinearPlace` checks legality at the active cell widths and skips legalization if the input already passes. Otherwise, it can retry failed legalization with progressively less padding.
 
-**Stop:** The engine returns its PPA dictionary; an infinite HPWL is the runner's failure signal, while a finite value is still only auditable with saved stage artifacts.
+**Stop:** `DreamplaceModule` accepts an explicit status of `ok`, `success`, or `completed`. Without a status it requires finite HPWL. The runner checks the module result before saving.
 
-**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **dreamplace.placer**
+**Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **dreamplace.placer**, **dreamplace.run_modes**, **dreamplace.legalization_config**, **dreamplace.nonlinear**
 
 <a id="algorithm.legalization.legalization_pipeline"></a>
 ## algorithm.legalization.legalization_pipeline
