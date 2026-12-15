@@ -133,6 +133,24 @@
 
 **Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
 
+<a id="parameter.floorplan.io_placer_io_cell_file_path"></a>
+## parameter.floorplan.io_placer_io_cell_file_path
+
+**Meaning:** The `io_placer.io_cell.file_path` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
+<a id="parameter.floorplan.io_placer_io_cell_mode"></a>
+## parameter.floorplan.io_placer_io_cell_mode
+
+**Meaning:** The `io_placer.io_cell.mode` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
 <a id="parameter.floorplan.io_placer_io_cell_power_target_group_spacing"></a>
 ## parameter.floorplan.io_placer_io_cell_power_target_group_spacing
 

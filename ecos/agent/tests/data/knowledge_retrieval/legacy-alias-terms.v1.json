@@ -927,6 +927,20 @@
       "floorplan stage io_placer.io_cell.definition_file_path",
       "布局规划阶段 io_placer.io_cell.definition_file_path"
     ],
+    "floorplan:parameter.floorplan.io_placer_io_cell_file_path": [
+      "floorplan io_placer.io_cell.file_path",
+      "floor plan io_placer.io_cell.file_path",
+      "floorplanning io_placer.io_cell.file_path",
+      "floorplan stage io_placer.io_cell.file_path",
+      "布局规划阶段 io_placer.io_cell.file_path"
+    ],
+    "floorplan:parameter.floorplan.io_placer_io_cell_mode": [
+      "floorplan io_placer.io_cell.mode",
+      "floor plan io_placer.io_cell.mode",
+      "floorplanning io_placer.io_cell.mode",
+      "floorplan stage io_placer.io_cell.mode",
+      "布局规划阶段 io_placer.io_cell.mode"
+    ],
     "floorplan:parameter.floorplan.io_placer_io_cell_power_target_group_spacing": [
       "floorplan io_placer.io_cell.power.target_group_spacing",
       "floor plan io_placer.io_cell.power.target_group_spacing",
