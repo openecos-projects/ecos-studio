@@ -241,19 +241,25 @@ mirroring `ecc_contracts.persisted_step_name`) and is pinned to the shared
 golden `agent/tests/optimization/fixtures/persisted_step_names.json` by
 `eccFlowSteps.test.ts` and `test_ecc_contract_names.py`.
 
-Migrated (rerun stage outputs): the rerun producer no longer hardcodes stage
-output stems. `agent/src/ecos_agent/workspace/rerun.py::_stage_output`
-resolves the source artifact, wipe targets, and freeze steps through the flow
-ledger (`StepDirectoryLayout`, era-aware matching through
-`ecc_contracts.matches_flow_step_name`), and the TS side
-(`gui/.../services/workspaceRerun.ts`) resolves the same shapes through
-`flowStepNameMatches` / `resolveEccStepName`; both cover the recorded LEC
-engine stems (`yosys_lec`, `kepler_formal`, `lec_dual`). Prepared rerun
-targets keep the recorded `directory` / `category` on their flow records
-(`parseWorkspaceFlow` / `prepareWorkspaceRerunFlow`), so a post-rename target
-stays loadable by ECC's `flow.json` loader (schema 3 requires both fields on
-every record). `gui/.../views/TechLibraryView.vue` help text now cites the
-current-era view-package path.
+Workspace reruns require `home/flow.json` schema 3. The Agent rejects
+missing or unsupported versions, including schemas 1 and 2. Each step
+must have a unique name, a tool, a valid state, a unique safe directory
+and a category of `PNR` or `CHECKER`. Inserted checks such as
+`lec@placement` stay in the source flow without a separate rerun option.
+
+- The Agent offers successful stages with output in the recorded
+  `<directory>/output/`. It uses the recorded name in the filename,
+  including `timing_optimization` for Sizer. LEC engines publish
+  `<design>_<name>_result.json`.
+- The confirmation contract `flow-agent.workspace_rerun_contract.v1` keeps
+  RPC stage ids in `target_step` and `end_step`. For `single_step` they must
+  match. The Agent offers `full_flow` through `Harden` only when the final
+  recorded step is `harden`.
+- After confirmation, Electron checks the SHA-256 hashes of the flow bytes
+  and the selected artifact. ECC `workspace fork` creates and registers the
+  target, resetting from the recorded step. Before applying step parameters
+  or starting execution, Electron verifies the target id and the fresh
+  `workspace.derived` snapshot at revision 1.
 
 Retired (verified already resolved):
 

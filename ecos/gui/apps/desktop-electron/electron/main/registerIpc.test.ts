@@ -1210,7 +1210,7 @@ describe('registerIpc', () => {
           requires_gui_review: true,
           rerun_id: 'gcd_rerun_place',
           schema_version: 'flow-agent.workspace_rerun_contract.v1',
-          source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
+          source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
           source_flow_json_sha256: 'a'.repeat(64),
           source_stage_artifact_sha256: 'b'.repeat(64),
           source_workspace: '/runs/gcd',
@@ -1777,7 +1777,7 @@ describe('registerIpc', () => {
         requires_gui_review: true,
         rerun_id: 'gcd_rerun_place',
         schema_version: 'flow-agent.workspace_rerun_contract.v1',
-        source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
+        source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
         source_flow_json_sha256: 'a'.repeat(64),
         source_stage_artifact_sha256: 'b'.repeat(64),
         source_workspace: '/runs/gcd',
@@ -1840,7 +1840,7 @@ describe('registerIpc', () => {
       requires_gui_review: true as const,
       rerun_id: 'gcd_rerun_place',
       schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
-      source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
+      source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
       source_flow_json_sha256: 'a'.repeat(64),
       source_stage_artifact_sha256: 'b'.repeat(64),
       source_workspace: '/runs/gcd',
@@ -1848,7 +1848,10 @@ describe('registerIpc', () => {
       target_workspace: '/runs/gcd_rerun_place',
     }
     fromWebContents.mockReturnValue(window)
-    prepareWorkspaceRerunMock.mockResolvedValue({ directory: contract.target_workspace })
+    prepareWorkspaceRerunMock.mockResolvedValue({
+      directory: contract.target_workspace,
+      stepName: 'placement',
+    })
     await handlers.get(desktopApiIpcChannels.agentStartSession)?.(
       { sender: owner },
       session,
@@ -1868,110 +1871,150 @@ describe('registerIpc', () => {
     await expect(
       prepare?.({ sender: owner }, { token: forwarded.workspaceRerunToken }),
     ).resolves.toMatchObject({ directory: contract.target_workspace })
-    expect(prepareWorkspaceRerunMock).toHaveBeenCalledWith(contract)
+    expect(prepareWorkspaceRerunMock).toHaveBeenCalledWith(contract, expect.any(Function))
   })
 
-  it('executes a prepared rerun through the target workspace handle owned by its window', async () => {
-    let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
-    const agentRuntimeService = {
-      onEvent: vi.fn((listener) => {
-        emitAgentEvent = listener
-        return () => undefined
-      }),
-      sendMessage: vi.fn(),
-      start: vi.fn(),
-      startSession: vi.fn(async (request) => ({ sessionId: request.sessionId })),
-    } as unknown as DesktopBridgeServices['agentRuntimeService']
-    const { handlers, services } = registerHandlers(agentRuntimeService)
-    const window = {
-      focus: vi.fn(),
-      isDestroyed: vi.fn(() => false),
-      isMinimized: vi.fn(() => false),
-      restore: vi.fn(),
-      show: vi.fn(),
-    }
-    const owner = {
-      id: 101,
-      isDestroyed: vi.fn(() => false),
-      once: vi.fn(),
-      send: vi.fn(),
-    }
-    const session = { providerId: 'ecos_agent', sessionId: 'gui-session-1' }
-    const contract = {
-      design_id: 'gcd',
-      end_step: 'place',
-      execution_scope: 'full_flow' as const,
-      parameter_patch: [{ knob_id: 'place.target_density', value: 0.55 }],
-      requires_gui_review: true as const,
-      rerun_id: 'gcd_rerun_place',
-      schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
-      source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
-      source_flow_json_sha256: 'a'.repeat(64),
-      source_stage_artifact_sha256: 'b'.repeat(64),
-      source_workspace: '/runs/gcd',
-      target_step: 'place',
-      target_workspace: '/runs/gcd_rerun_place',
-    }
-    fromWebContents.mockReturnValue(window)
-    workspaceWindowRegistry.register(contract.source_workspace, window)
-    mockAgentWorkspaceContext(services)
-    prepareWorkspaceRerunMock.mockResolvedValue({ directory: contract.target_workspace })
-    await openBackendWorkspace(
-      handlers,
-      { sender: owner },
-      { directory: contract.source_workspace },
-    )
-    await handlers.get(desktopApiIpcChannels.agentStartSession)?.(
-      { sender: owner },
-      session,
-    )
-    emitAgentEvent?.({ ...session, type: 'workspace_rerun', workspaceRerun: contract })
-
-    const forwarded = owner.send.mock.calls[0]?.[1]
-    if (!forwarded || typeof forwarded !== 'object') {
-      throw new Error('Workspace rerun event was not forwarded.')
-    }
-    const rerunToken = (forwarded as { workspaceRerunToken: string }).workspaceRerunToken
-    const prepared = (await handlers.get(
-      desktopApiIpcChannels.workspacePrepareFlowAgentRerun,
-    )?.({ sender: owner }, { token: rerunToken })) as { executionToken: string }
-
-    await expect(
-      handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+  it.each([
+    ['gcd_rerun_place', 1, 'workspace.derived', true],
+    ['other', 1, 'workspace.derived', false],
+    ['gcd_rerun_place', 2, 'workspace.derived', false],
+    ['gcd_rerun_place', 1, 'workspace.created', false],
+  ] as const)(
+    'authorizes the prepared rerun only once for snapshot %s v%i %s',
+    async (workspaceId, workspaceRevision, cause, authorized) => {
+      let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
+      const agentRuntimeService = {
+        onEvent: vi.fn((listener) => {
+          emitAgentEvent = listener
+          return () => undefined
+        }),
+        sendMessage: vi.fn(),
+        start: vi.fn(),
+        startSession: vi.fn(async (request) => ({ sessionId: request.sessionId })),
+      } as unknown as DesktopBridgeServices['agentRuntimeService']
+      const { handlers, services } = registerHandlers(agentRuntimeService)
+      const window = {
+        focus: vi.fn(),
+        isDestroyed: vi.fn(() => false),
+        isMinimized: vi.fn(() => false),
+        restore: vi.fn(),
+        show: vi.fn(),
+      }
+      const owner = {
+        id: 101,
+        isDestroyed: vi.fn(() => false),
+        once: vi.fn(),
+        send: vi.fn(),
+      }
+      const session = { providerId: 'ecos_agent', sessionId: 'gui-session-1' }
+      const contract = {
+        design_id: 'gcd',
+        end_step: 'Harden',
+        execution_scope: 'full_flow' as const,
+        parameter_patch: [{ knob_id: 'place.target_density', value: 0.55 }],
+        requires_gui_review: true as const,
+        rerun_id: 'gcd_rerun_place',
+        schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
+        source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
+        source_flow_json_sha256: 'a'.repeat(64),
+        source_stage_artifact_sha256: 'b'.repeat(64),
+        source_workspace: '/runs/gcd',
+        target_step: 'place',
+        target_workspace: '/runs/gcd_rerun_place',
+      }
+      fromWebContents.mockReturnValue(window)
+      workspaceWindowRegistry.register(contract.source_workspace, window)
+      mockAgentWorkspaceContext(services)
+      services.eccRuntimeService.deriveWorkspace.mockResolvedValue({
+        directory: contract.target_workspace,
+        workspaceHandle: 'target-gui-handle',
+        workspaceId: contract.rerun_id,
+        workspaceRevision: 1,
+      })
+      const preparation = {
+        directory: contract.target_workspace,
+        stepName: 'placement',
+      }
+      prepareWorkspaceRerunMock.mockImplementation(async (_contract, derive) => {
+        await derive({
+          directory: contract.source_workspace,
+          resetFromStep: 'placement',
+          targetDirectory: contract.target_workspace,
+        })
+        return preparation
+      })
+      await openBackendWorkspace(
+        handlers,
         { sender: owner },
-        { token: prepared.executionToken },
-      ),
-    ).resolves.toMatchObject({
-      error: { message: 'Workspace rerun target is not bound to this window.' },
-      ok: false,
-    })
-    workspaceWindowRegistry.register(contract.target_workspace, window)
-    services.eccRuntimeService.openWorkspace.mockResolvedValue({
-      directory: contract.target_workspace,
-      workspaceHandle: 'target-gui-handle',
-    })
-    services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
-      engineeringSnapshot: { workspaceRevision: 1 },
-    })
-    await openBackendWorkspace(
-      handlers,
-      { sender: owner },
-      { directory: contract.target_workspace },
-    )
-    await expect(
-      handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+        { directory: contract.source_workspace },
+      )
+      await handlers.get(desktopApiIpcChannels.agentStartSession)?.(
         { sender: owner },
-        { token: prepared.executionToken },
-      ),
-    ).resolves.toBeUndefined()
+        session,
+      )
+      emitAgentEvent?.({ ...session, type: 'workspace_rerun', workspaceRerun: contract })
 
-    expect(executeWorkspaceRerunMock).toHaveBeenCalledWith(
-      contract,
-      services.eccRuntimeService,
-      'target-gui-handle',
-      1,
-    )
-  })
+      const forwarded = owner.send.mock.calls[0]?.[1]
+      if (!forwarded || typeof forwarded !== 'object') {
+        throw new Error('Workspace rerun event was not forwarded.')
+      }
+      const rerunToken = (forwarded as { workspaceRerunToken: string })
+        .workspaceRerunToken
+      const prepared = (await handlers.get(
+        desktopApiIpcChannels.workspacePrepareFlowAgentRerun,
+      )?.({ sender: owner }, { token: rerunToken })) as { executionToken: string }
+
+      await expect(
+        handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+          { sender: owner },
+          { token: prepared.executionToken },
+        ),
+      ).resolves.toMatchObject({
+        error: { message: 'Workspace rerun target is not bound to this window.' },
+        ok: false,
+      })
+      workspaceWindowRegistry.register(contract.target_workspace, window)
+      expect(prepared).toEqual({
+        directory: contract.target_workspace,
+        executionToken: expect.any(String),
+      })
+      expect(services.eccRuntimeService.deriveWorkspace).toHaveBeenCalledExactlyOnceWith({
+        commandId: expect.any(String),
+        directory: contract.source_workspace,
+        resetFromStep: 'placement',
+        targetDirectory: contract.target_workspace,
+        workspaceHandle: 'workspace-1',
+      })
+      services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
+        engineeringSnapshot: { workspaceRevision, workspaceId, cause },
+      })
+      const execute = () =>
+        handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+          { sender: owner },
+          { token: prepared.executionToken },
+        )
+      if (authorized) {
+        await expect(execute()).resolves.toBeUndefined()
+        expect(executeWorkspaceRerunMock).toHaveBeenCalledExactlyOnceWith(
+          contract,
+          services.eccRuntimeService,
+          'target-gui-handle',
+          1,
+          preparation,
+        )
+      } else {
+        await expect(execute()).resolves.toMatchObject({
+          error: { message: 'Workspace rerun target changed after preparation.' },
+          ok: false,
+        })
+        expect(executeWorkspaceRerunMock).not.toHaveBeenCalled()
+      }
+      await expect(execute()).resolves.toMatchObject({
+        error: { message: 'Workspace rerun execution authorization is invalid.' },
+        ok: false,
+      })
+    },
+  )
 
   it('executes a rerun when ECC opens the target under a canonical path alias', async () => {
     let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
@@ -2006,7 +2049,7 @@ describe('registerIpc', () => {
       requires_gui_review: true as const,
       rerun_id: 'gcd_rerun_place',
       schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
-      source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
+      source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
       source_flow_json_sha256: 'a'.repeat(64),
       source_stage_artifact_sha256: 'b'.repeat(64),
       source_workspace: '/runs/gcd',
@@ -2016,7 +2059,10 @@ describe('registerIpc', () => {
     fromWebContents.mockReturnValue(window)
     workspaceWindowRegistry.register(contract.source_workspace, window)
     mockAgentWorkspaceContext(services)
-    prepareWorkspaceRerunMock.mockResolvedValue({ directory: contract.target_workspace })
+    prepareWorkspaceRerunMock.mockResolvedValue({
+      directory: contract.target_workspace,
+      stepName: 'placement',
+    })
     await openBackendWorkspace(
       handlers,
       { sender: owner },
@@ -2044,7 +2090,11 @@ describe('registerIpc', () => {
       workspaceHandle: 'aliased-handle',
     })
     services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
-      engineeringSnapshot: { workspaceRevision: 1 },
+      engineeringSnapshot: {
+        workspaceId: contract.rerun_id,
+        workspaceRevision: 1,
+        cause: 'workspace.derived',
+      },
     })
     await openBackendWorkspace(
       handlers,
@@ -2063,6 +2113,7 @@ describe('registerIpc', () => {
       services.eccRuntimeService,
       'aliased-handle',
       1,
+      { directory: contract.target_workspace, stepName: 'placement' },
     )
   })
 

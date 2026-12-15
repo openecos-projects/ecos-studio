@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto'
 
-import type { DesktopAgentWorkspaceRerunContract } from '@ecos-studio/shared'
+import type {
+  DesktopAgentWorkspaceRerunContract,
+  EccWorkspaceStepConfigurationUpdateRequest,
+} from '@ecos-studio/shared'
+
+export interface PreparedRerun {
+  directory: string
+  stepName: string
+}
 
 export interface WorkspaceRerunRuntime {
   startFlowOperation(request: {
@@ -16,16 +24,9 @@ export interface WorkspaceRerunRuntime {
     step: string
     workspaceHandle: string
   }): Promise<{ operationId: string }>
-  updateWorkspaceConfiguration(request: {
-    commandId: string
-    configuration: {
-      design: Record<string, never>
-      parameters: Record<string, unknown>
-      pdk: Record<string, never>
-    }
-    expectedWorkspaceRevision: number
-    workspaceHandle: string
-  }): Promise<{ workspaceRevision: number }>
+  updateWorkspaceStepConfiguration(
+    request: EccWorkspaceStepConfigurationUpdateRequest,
+  ): Promise<{ workspaceRevision: number }>
   waitForOperation(request: {
     operationId: string
     workspaceHandle: string
@@ -46,7 +47,9 @@ export function isWorkspaceRerunParameterValue(value: unknown): boolean {
 
 export function hasValidWorkspaceRerunDomainUpdates(
   contract: DesktopAgentWorkspaceRerunContract,
-): boolean {
+): contract is DesktopAgentWorkspaceRerunContract & {
+  workspace_parameters: Record<string, unknown>
+} {
   if (
     !contract.workspace_parameters ||
     typeof contract.workspace_parameters !== 'object' ||
@@ -67,51 +70,55 @@ export function hasValidWorkspaceRerunDomainUpdates(
   return validOptions(contract.workspace_parameters)
 }
 
+// A cold catalog uses the legacy Agent knob ids. ECC param apply needs spec keys.
+const ECC_PARAMETER_KEYS = new Map([
+  ['place.target_overflow', 'place.stop_overflow'],
+  ['place.routability_opt', 'place.routability_opt_flag'],
+])
+
 export async function executeWorkspaceRerunDomain(
   contract: DesktopAgentWorkspaceRerunContract,
   runtime: WorkspaceRerunRuntime,
   workspaceHandle: string,
   initialWorkspaceRevision: number | undefined,
+  prepared: PreparedRerun,
 ): Promise<void> {
   if (!hasValidWorkspaceRerunDomainUpdates(contract)) {
     throw new Error('Workspace rerun contract is invalid.')
   }
-  if (!Number.isInteger(initialWorkspaceRevision)) {
+  if (
+    initialWorkspaceRevision === undefined ||
+    !Number.isInteger(initialWorkspaceRevision)
+  ) {
     throw new Error('Workspace rerun revision is unavailable.')
   }
   const workspaceParameters = contract.workspace_parameters
-  if (!workspaceParameters) {
-    throw new Error('Workspace rerun contract is invalid.')
-  }
-  let workspaceRevision = initialWorkspaceRevision!
+  let workspaceRevision = initialWorkspaceRevision
   if (Object.keys(workspaceParameters).length) {
-    const updated = await runtime.updateWorkspaceConfiguration({
+    const updated = await runtime.updateWorkspaceStepConfiguration({
       commandId: randomUUID(),
-      configuration: {
-        design: {},
-        parameters: workspaceParameters,
-        pdk: {},
-      },
       expectedWorkspaceRevision: workspaceRevision,
       workspaceHandle,
+      stepId: prepared.stepName,
+      parameters: Object.fromEntries(
+        Object.entries(workspaceParameters).map(([key, value]) => [
+          ECC_PARAMETER_KEYS.get(key) ?? key,
+          value,
+        ]),
+      ),
     })
     workspaceRevision = updated.workspaceRevision
   }
+  const operationRequest = {
+    expectedWorkspaceRevision: workspaceRevision,
+    idempotencyKey: randomUUID(),
+    rerun: false,
+    workspaceHandle,
+  }
   const operation =
     contract.execution_scope === 'full_flow'
-      ? await runtime.startFlowOperation({
-          expectedWorkspaceRevision: workspaceRevision,
-          idempotencyKey: randomUUID(),
-          rerun: false,
-          workspaceHandle,
-        })
-      : await runtime.startStepOperation({
-          expectedWorkspaceRevision: workspaceRevision,
-          idempotencyKey: randomUUID(),
-          rerun: false,
-          step: contract.target_step,
-          workspaceHandle,
-        })
+      ? await runtime.startFlowOperation(operationRequest)
+      : await runtime.startStepOperation({ ...operationRequest, step: prepared.stepName })
   const completed = await runtime.waitForOperation({
     operationId: operation.operationId,
     workspaceHandle,

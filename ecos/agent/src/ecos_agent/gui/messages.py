@@ -227,22 +227,26 @@ def rerun_stage_choice(language: str, prompt_id: str, stages: tuple[str, ...]) -
     )
 
 
-def rerun_scope_choice(language: str, prompt_id: str, flow_end: str) -> dict[str, Any]:
-    return _choice(
-        prompt_id,
-        _prompt(language, "选择执行范围", "Choose the execution scope"),
-        (
-            _prompt(
-                language,
-                "只重跑所选阶段，然后停止",
-                "Rerun only the selected stage, then stop",
-            ),
+def rerun_scope_choice(language: str, prompt_id: str, flow_end: str | None) -> dict[str, Any]:
+    labels = [
+        _prompt(
+            language,
+            "只重跑所选阶段，然后停止",
+            "Rerun only the selected stage, then stop",
+        )
+    ]
+    if flow_end is not None:
+        labels.append(
             _prompt(
                 language,
                 f"从所选阶段重跑，并继续到标准流程终点（{flow_end}）",
                 f"Rerun from the selected stage through the standard flow end ({flow_end})",
-            ),
-        ),
+            )
+        )
+    return _choice(
+        prompt_id,
+        _prompt(language, "选择执行范围", "Choose the execution scope"),
+        tuple(labels),
         variant="list",
     )
 

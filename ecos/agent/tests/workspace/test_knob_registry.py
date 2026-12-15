@@ -47,7 +47,13 @@ def _workspace_without_completed_stages(root: Path) -> Path:
     home = workspace / "home"
     home.mkdir(parents=True)
     (home / "flow.json").write_text(
-        json.dumps({"steps": [{"name": "place", "tool": "dreamplace", "state": "Pending"}]}),
+        json.dumps({
+            "schema_version": 3,
+            "steps": [{
+                "name": "placement", "tool": "dreamplace", "state": "Pending",
+                "directory": "06_placement_dreamplace", "category": "PNR",
+            }],
+        }),
         encoding="utf-8",
     )
     (home / "parameters.json").write_text(

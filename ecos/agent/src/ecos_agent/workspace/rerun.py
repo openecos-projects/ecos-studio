@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -17,7 +18,6 @@ from ecos_agent.ecc_contracts import (
     matches_flow_step_name,
 )
 from ecos_agent.hashing import file_sha256
-from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 from ecos_agent.workspace.knob_registry import (
     BOOLEAN_KNOBS,
     KnobTarget,
@@ -40,23 +40,25 @@ _STAGE_OUTPUT_SUFFIXES = (".def.gz", ".v.gz", ".gds")
 # Engines that own LEC steps; mirrored by the Electron-side LEC_STEP_TOOLS
 # (workspaceRerun.ts). ECC names the post-rename engine `kepler_formal`.
 _LEC_TOOLS = frozenset({"yosys_lec", "kepler_formal", "lec_dual"})
-_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+$")
+_STEP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,127}|lec@[a-z][a-z0-9_]*")
+_STEP_STATES = ("Invalid", "Unstart", "Success", "Ongoing", "Pending", "Incomplete", "Skipped")
+_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_STEP_DIRECTORY = re.compile(r"[A-Za-z0-9_@-]+")
+_RESERVED_DIRECTORIES = {"home", "config", "origin", "log", "defview", ".agent"}
 BOOLEAN_RERUN_KNOBS = BOOLEAN_KNOBS
 
 
-def _flow_step_key(name: object) -> str | None:
-    """The rerun stage id a flow record name denotes, under either spelling.
+def _flow_step_key(name: str) -> str | None:
+    """Map the recorded step name to its Agent stage id."""
+    return next((key for key in _STEP_NAMES if matches_flow_step_name(name, key)), None)
 
-    ``home/flow.json`` names steps with the RPC-era id in pre-rename ledgers
-    (``place``) and with the persisted ECC name afterwards (``placement``);
-    the agent API speaks the RPC-era ids (see `ecc_contracts.matches_flow_step_name`).
-    """
-    if not isinstance(name, str):
-        return None
-    for key in _STEP_NAMES:
-        if matches_flow_step_name(name, key):
-            return key
-    return None
+
+@dataclass(frozen=True)
+class _RerunStep:
+    name: str
+    tool: str
+    directory: str
+    completed: bool
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,7 @@ class GuiWorkspaceRerunSource:
     allowed_stages: tuple[str, ...]
     stage_artifact_ref: dict[str, str]
     stage_artifact_sha256: dict[str, str]
+    can_rerun_full_flow: bool = True
 
 
 @dataclass(frozen=True)
@@ -173,21 +176,32 @@ class GuiWorkspaceRerunResolver:
         if (
             not source.is_relative_to(self.workspace_root)
             or not source.is_dir()
+            or (source / "home").is_symlink()
+            or (source / "home" / "flow.json").is_symlink()
             or not (source / "home" / "flow.json").is_file()
         ):
             raise ValueError("source workspace is invalid")
         flow_path = source / "home" / "flow.json"
-        flow = self._read_flow(flow_path)
-        end_step = self._flow_end_step(flow)
-        completed = self._completed_steps(flow, design_id, source)
+        flow, flow_sha256 = self._read_flow(flow_path)
+        stages = self._rerun_stages(flow, source)
+        end_step = _STEP_NAMES[next(reversed(stages))]
+        completed = {}
+        for stage, record in stages.items():
+            if record.completed:
+                artifact = self._stage_output(source, design_id, record)
+                if artifact is not None:
+                    completed[stage] = artifact
         if not completed:
             raise ValueError(f"No completed rerun stages in ECOS workspace: {source}")
         return GuiWorkspaceRerunDiscovery(
             GuiWorkspaceRerunSource(
                 workspace_path=source,
                 design_id=design_id,
-                flow_json_sha256=file_sha256(flow_path),
+                flow_json_sha256=flow_sha256,
                 end_step=end_step,
+                can_rerun_full_flow=matches_flow_step_name(
+                    flow["steps"][-1]["name"], _CATALOG_END_STEP
+                ),
                 allowed_stages=tuple(completed),
                 stage_artifact_ref={
                     step: artifact.relative_to(source).as_posix()
@@ -210,6 +224,8 @@ class GuiWorkspaceRerunResolver:
             raise ValueError(f"{target_step} is not an allowed completed stage")
         if execution_scope not in _RERUN_SCOPES:
             raise ValueError("rerun execution scope is invalid")
+        if execution_scope == "full_flow" and not source.can_rerun_full_flow:
+            raise ValueError("This source flow ends before Harden. Choose a single-step rerun.")
         target = self._next_rerun_target(source.workspace_path, target_step)
         patch = self.validate_patch(target_step, parameter_patch)
         return GuiWorkspaceRerunContract(
@@ -248,11 +264,12 @@ class GuiWorkspaceRerunResolver:
     ) -> tuple[tuple[str, object], ...]:
         if target_step not in source.allowed_stages:
             raise ValueError("rerun stage is invalid")
-        return self.stage_parameter_values(source.workspace_path, target_step)
+        directory = Path(source.stage_artifact_ref[target_step]).parts[0]
+        return self.stage_parameter_values(source.workspace_path, target_step, directory)
 
     @staticmethod
     def stage_parameter_values(
-        workspace_path: Path, target_step: str
+        workspace_path: Path, target_step: str, directory: str | None = None
     ) -> tuple[tuple[str, object], ...]:
         """Readable knobs for a step, independent of whether that step has run.
 
@@ -263,7 +280,7 @@ class GuiWorkspaceRerunResolver:
             raise ValueError("rerun stage is invalid")
         values = []
         for knob_id in sorted(authorized_knobs_for_step(step)):
-            value = _current_parameter_value(workspace_path, knob_id)
+            value = _current_parameter_value(workspace_path, knob_id, directory)
             if value is not _MISSING:
                 values.append((knob_id, value))
         return tuple(values)
@@ -279,71 +296,74 @@ class GuiWorkspaceRerunResolver:
         return candidates[0].resolve()
 
     @staticmethod
-    def _read_flow(path: Path) -> dict[str, object]:
+    def _read_flow(path: Path) -> tuple[dict[str, object], str]:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            # Freeze the exact bytes used to discover the source artifacts.
+            data = path.read_bytes()
+            payload = json.loads(data.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"workspace flow.json is invalid: {exc}") from exc
         if not isinstance(payload, dict) or not isinstance(payload.get("steps"), list):
             raise ValueError("workspace flow.json has no step list")
-        return payload
+        version = payload.get("schema_version")
+        if type(version) is not int or version != 3:
+            raise ValueError("workspace flow.json has an unsupported schema version")
+        return payload, "sha256:" + hashlib.sha256(data).hexdigest()
 
-    def _completed_steps(self, flow: dict[str, object], design_id: str, source: Path) -> dict[str, Path]:
-        stages: dict[str, Path] = {}
-        layout = StepDirectoryLayout.at(source)
+    @staticmethod
+    def _rerun_stages(flow: dict[str, object], source: Path) -> dict[str, _RerunStep]:
+        """Keep the spelling, tool, and directory of each unique RPC stage together."""
+        stages: dict[str, _RerunStep] = {}
+        directories: set[str] = set()
+        names: set[str] = set()
         for record in flow["steps"]:
-            if not isinstance(record, dict) or record.get("state") != "Success":
-                continue
-            step = _flow_step_key(record.get("name"))
+            if not isinstance(record, dict):
+                raise ValueError("workspace flow has an invalid step record")
+            name = record.get("name")
             tool = record.get("tool")
-            if step is None or not isinstance(tool, str):
-                continue
-            try:
-                stages[step] = self._stage_output(layout, design_id, step, tool)
-            except ValueError:
-                continue
+            if not isinstance(name, str) or not _STEP_NAME.fullmatch(name):
+                raise ValueError("workspace flow has an invalid step name")
+            if not isinstance(tool, str) or not _TOOL_NAME.fullmatch(tool):
+                raise ValueError(f"workspace step {name} has an invalid tool")
+            state = record.get("state")
+            if record.get("category") not in ("PNR", "CHECKER"):
+                raise ValueError(f"workspace step {name} has an invalid category")
+            if state not in _STEP_STATES:
+                raise ValueError(f"workspace step {name} has an invalid state")
+            stage = _flow_step_key(name)
+            if (stage or name) in names:
+                raise ValueError(f"workspace flow has an ambiguous stage: {name}")
+            names.add(stage or name)
+            directory = record.get("directory")
+            if (
+                not isinstance(directory, str)
+                or len(directory) > 256
+                or not _STEP_DIRECTORY.fullmatch(directory)
+                or directory.lower() in _RESERVED_DIRECTORIES
+                or (source / directory).is_symlink()
+            ):
+                raise ValueError(f"workspace step {name} has an invalid directory")
+            if directory in directories:
+                raise ValueError(f"workspace flow has a duplicate directory: {directory}")
+            directories.add(directory)
+            # Inserted steps such as lec@placement are distinct from the RPC stage lec.
+            if stage is not None:
+                stages[stage] = _RerunStep(name, tool, directory, state == "Success")
+        if not stages:
+            raise ValueError("workspace flow has no supported end step")
         return stages
 
     @staticmethod
-    def _flow_end_step(flow: dict[str, object]) -> ECCStepName:
-        """Source workspace's configured last step (may be short of the catalog end)."""
-        for record in reversed(flow["steps"]):
-            if not isinstance(record, dict):
-                continue
-            step = _flow_step_key(record.get("name"))
-            if step is not None:
-                return _STEP_NAMES[step]
-        raise ValueError("workspace flow has no supported end step")
-
-    @staticmethod
-    def _stage_output(layout: StepDirectoryLayout, design_id: str, step: str, tool: str) -> Path:
-        if not _TOOL_NAME.fullmatch(tool):
-            raise ValueError(f"completed stage {step} has an invalid tool")
-        source = layout.root
-        # The stage directory follows the ledger (the recorded `directory`
-        # wins; see flow_layout.StepDirectoryLayout), and the file stem
-        # follows the step name the ledger persists
-        # (`output/<design>_harden.gds`; a pre-rename tree kept
-        # `<design>_Harden.gds`). Sizer publishes underscored lowercase
-        # directory and file stems.
-        name = layout.step_name(step)
-        stem = "_".join(name.split()).lower() if tool == "sizer" else name
-        output_dir = source / layout.name(step) / "output"
-        try:
-            output_dir.resolve().relative_to(source)
-        except ValueError as exc:
-            raise ValueError(f"completed stage {step} output escapes workspace") from exc
-        if tool in _LEC_TOOLS:
-            # LEC stages publish an equivalence result JSON instead of layout outputs.
-            result = output_dir / f"{design_id}_{stem}_result.json"
-            if result.is_file() and not result.is_symlink():
-                return result
-            raise ValueError(f"completed stage {step} has no matching output artifact")
-        for suffix in _STAGE_OUTPUT_SUFFIXES:
-            output = output_dir / f"{design_id}_{stem}{suffix}"
+    def _stage_output(source: Path, design_id: str, record: _RerunStep) -> Path | None:
+        output_dir = source / record.directory / "output"
+        if output_dir.is_symlink() or not output_dir.resolve().is_relative_to(source):
+            raise ValueError(f"completed stage {record.name} output escapes workspace")
+        suffixes = ("_result.json",) if record.tool in _LEC_TOOLS else _STAGE_OUTPUT_SUFFIXES
+        for suffix in suffixes:
+            output = output_dir / f"{design_id}_{record.name}{suffix}"
             if output.is_file() and not output.is_symlink():
                 return output
-        raise ValueError(f"completed stage {step} has no matching output artifact")
+        return None
 
     @staticmethod
     def validate_patch(
@@ -355,8 +375,9 @@ class GuiWorkspaceRerunResolver:
         patch = ECCParameterPatch(items=items)
         assert_authorized_parameter_patch(step, patch)
         for item in patch.items:
-            _validate_value(item)
+            validate_value(item)
         return patch
+
 
 def catalog_end_step() -> ECCStepName:
     """Standard ECC flow terminus used by full_flow reruns."""
@@ -366,7 +387,7 @@ def catalog_end_step() -> ECCStepName:
 _MISSING = object()
 
 
-def _current_parameter_value(workspace: Path, knob_id: str) -> object:
+def _current_parameter_value(workspace: Path, knob_id: str, directory: str | None) -> object:
     """Read a knob so contracts can show a real old value.
 
     Prefers the ECC-canonical step config, falling back to parameters.json: step
@@ -374,6 +395,12 @@ def _current_parameter_value(workspace: Path, knob_id: str) -> object:
     that.
     """
     spec = knob_spec(knob_id)
+    if directory and spec.config:
+        config = spec.config
+        target = KnobTarget(config.surface, f"{directory}/{config.file}", config.json_path)
+        value = _read_target_value(workspace, target)
+        if value is not _MISSING:
+            return value
     for target in (spec.read_target, spec.write_target):
         value = _read_target_value(workspace, target)
         if value is not _MISSING:
@@ -399,7 +426,3 @@ def _read_target_value(workspace: Path, target: KnobTarget) -> object:
             return _MISSING
         current = current[key]
     return current
-
-
-def _validate_value(item: ECCParameterPatchItem) -> None:
-    validate_value(item)

@@ -11,7 +11,7 @@ from typing import Literal, Mapping
 from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.workspace.knob_registry import KNOB_SPECS
 from ecos_agent.gui.session import ProviderSession
-from ecos_agent.workspace.rerun import GuiWorkspaceRerunResolver
+from ecos_agent.workspace.rerun import GuiWorkspaceRerunResolver, catalog_end_step
 
 _RERUN_RESULT_PREFIX = "workspace_rerun_result:"
 
@@ -33,6 +33,13 @@ class WorkspaceFlow:
         if resolver is None:
             raise ValueError("Rerun workspace recommendation is missing")
         return resolver
+
+    @property
+    def full_flow_end(self) -> str | None:
+        discovery = self.session.rerun_discovery
+        if discovery is None or not discovery.source.can_rerun_full_flow:
+            return None
+        return catalog_end_step().value
 
     def tunable_parameters(self, workspace: Path) -> tuple[tuple[str, object], ...]:
         merged: dict[str, object] = {}

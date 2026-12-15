@@ -379,17 +379,14 @@ describe('AIChatPanel flow contracts', () => {
     expect(source).toContain('workspace_rerun_result:')
     expect(source).toContain('await desktopApi.workspace.bindWindow(prepared.directory)')
     expect(source).toMatch(
-      /const opened = await openProject\([\s\S]*const projectContext = await registerAgentRerunWorkspaceInProject\([\s\S]*await router\.push\(\{[\s\S]*projectRoot: projectContext\?\.projectRoot[\s\S]*await nextTick\(\)[\s\S]*invalidateWorkspaceResources\(\['flow', 'step', 'maps', 'logs', 'parameters'\]\)[\s\S]*await executeRerun/,
+      /const opened = await openProject\([\s\S]*const projectContext = await resolveAgentRerunProject\([\s\S]*await router\.push\(\{[\s\S]*projectRoot: projectContext\?\.projectRoot[\s\S]*await nextTick\(\)[\s\S]*invalidateWorkspaceResources\(\['flow', 'step', 'maps', 'logs', 'parameters'\]\)[\s\S]*await executeRerun/,
     )
     expect(source).toContain('executeRerun({ token: prepared.executionToken })')
     expect(source).toContain('markAgentWorkspaceRerunHomePrepared(prepared.directory)')
     expect(source).not.toContain('requestHomeRunArtifactReset(prepared.directory)')
-    expect(source).toContain('registerAgentRerunWorkspaceInProject(')
-    expect(source).toContain('registerProjectManagedWorkspace({')
+    expect(source).not.toContain('registerProjectManagedWorkspace')
     expect(source).toContain('resolveManagedProjectContext({')
-    expect(source).toContain(
-      'const projectContext = await registerAgentRerunWorkspaceInProject(',
-    )
+    expect(source).toContain('const projectContext = await resolveAgentRerunProject(')
     expect(source).toContain('projectRoot: projectContext?.projectRoot')
     expect(source).toContain('projectName: projectContext?.projectName')
     expect(source).toContain(

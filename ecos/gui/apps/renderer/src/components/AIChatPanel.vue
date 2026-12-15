@@ -329,6 +329,7 @@ import { storeToRefs } from 'pinia'
 import Dialog from 'primevue/dialog'
 import type {
   DesktopAgentEvent,
+  DesktopAgentWorkspaceRerunPrepareResult,
   DesktopAgentInteractionRequest,
   DesktopAgentSetModelSettingsRequest,
   DesktopAgentWorkspaceSignoffContract,
@@ -392,10 +393,7 @@ import { readWorkspaceFlowResourceApi } from '@/api/workspaceResources'
 import { canExportSignoffPackage } from '@/composables/useSignoffPackageExport'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { loadAgentPdkInstallations } from '@/utils/agentPdkInstallations'
-import {
-  registerProjectManagedWorkspace,
-  resolveManagedProjectContext,
-} from '@/utils/projectManifestRegistration'
+import { resolveManagedProjectContext } from '@/utils/projectManifestRegistration'
 
 const props = withDefaults(
   defineProps<{
@@ -1403,7 +1401,12 @@ async function flushPendingGuiActionForActiveTab(): Promise<void> {
     return
   }
   if (pending.type === 'rerun') {
-    await executeWorkspaceRerun(pending.contract, pending.token, sessionId)
+    await executeWorkspaceRerun(
+      pending.contract,
+      pending.token,
+      sessionId,
+      pending.prepared,
+    )
     return
   }
   if (pending.type === 'continue') {
@@ -2242,6 +2245,7 @@ async function executeWorkspaceRerun(
   contract: NonNullable<DesktopAgentEvent['workspaceRerun']>,
   token: string,
   ownerSessionId = agentSessionId.value ?? '',
+  previousPreparation?: DesktopAgentWorkspaceRerunPrepareResult,
 ): Promise<void> {
   const ui = sessionUi(ownerSessionId)
   const desktopApi = getOptionalDesktopApi()
@@ -2256,7 +2260,12 @@ async function executeWorkspaceRerun(
     return
   }
   if (!isActiveGuiOwner(ownerSessionId)) {
-    deferGuiAction(ownerSessionId, { type: 'rerun', contract, token })
+    deferGuiAction(ownerSessionId, {
+      type: 'rerun',
+      contract,
+      token,
+      prepared: previousPreparation,
+    })
     return
   }
   if (ui.isWorkspaceRerunPending) {
@@ -2273,10 +2282,10 @@ async function executeWorkspaceRerun(
   try {
     await desktopApi.workspace.bindWindow(contract.source_workspace)
     messageStore.appendToolProgress('Preparing isolated rerun workspace.', ownerSessionId)
-    const prepared = await prepareRerun({ token })
+    const prepared = previousPreparation ?? (await prepareRerun({ token }))
     preparedDirectory = prepared.directory
     if (!isActiveGuiOwner(ownerSessionId)) {
-      deferGuiAction(ownerSessionId, { type: 'rerun', contract, token })
+      deferGuiAction(ownerSessionId, { type: 'rerun', contract, token, prepared })
       return
     }
     messageStore.appendToolProgress('Opening isolated rerun workspace.', ownerSessionId)
@@ -2290,11 +2299,7 @@ async function executeWorkspaceRerun(
     })
     if (!opened) throw new Error('The rerun workspace could not be opened.')
     await desktopApi.workspace.bindWindow(prepared.directory)
-    const projectContext = await registerAgentRerunWorkspaceInProject(
-      contract,
-      prepared.directory,
-      ownerSessionId,
-    )
+    const projectContext = await resolveAgentRerunProject(contract, ownerSessionId)
     await router.push({
       name: ':step',
       params: { step: contract.target_step },
@@ -2374,13 +2379,12 @@ async function executeWorkspaceRerun(
   }
 }
 
-async function registerAgentRerunWorkspaceInProject(
+function resolveAgentRerunProject(
   contract: NonNullable<DesktopAgentEvent['workspaceRerun']>,
-  workspacePath: string,
   ownerSessionId: string,
-): Promise<Awaited<ReturnType<typeof resolveManagedProjectContext>>> {
+) {
   const ownerTab = agentShell.tabs.find((tab) => tab.id === ownerSessionId)
-  const projectContext = await resolveManagedProjectContext({
+  return resolveManagedProjectContext({
     preferred: {
       projectRoot:
         ownerTab?.projectRoot ||
@@ -2391,23 +2395,6 @@ async function registerAgentRerunWorkspaceInProject(
     },
     workspacePath: contract.source_workspace,
   })
-  if (!projectContext) return null
-
-  await registerProjectManagedWorkspace({
-    workspacePath,
-    projectContext,
-    routeQuery: {
-      sourceWorkspace: baseName(contract.source_workspace),
-      sourceStep: contract.target_step,
-      sourceOutputPath: contract.source_stage_artifact,
-      startStep: contract.target_step,
-      endStep: contract.end_step,
-    },
-    onWarning: (summary, detail) => {
-      messageStore.addAssistantMessage(`${summary}: ${detail}`, 'done', ownerSessionId)
-    },
-  })
-  return projectContext
 }
 
 async function reportWorkspaceRerunResult(

@@ -140,7 +140,11 @@ import {
   workspaceWindowRegistry,
   type WorkspaceWindowLike,
 } from '../services/workspaceWindowRegistry'
-import { executeWorkspaceRerun, prepareWorkspaceRerun } from '../services/workspaceRerun'
+import {
+  executeWorkspaceRerun,
+  prepareWorkspaceRerun,
+  type PreparedRerun,
+} from '../services/workspaceRerun'
 import { executeProductCommand } from '../services/productCommandService'
 import {
   assessRunStaleness,
@@ -1081,6 +1085,7 @@ export function registerIpc(
     {
       contract: DesktopAgentWorkspaceRerunContract
       sender: IpcMainInvokeEvent['sender']
+      prepared: PreparedRerun
     }
   >()
   /** Last runtime.ready per tool and directory, replayed when a handle subscribes. */
@@ -1885,6 +1890,7 @@ export function registerIpc(
   })
 
   handle(desktopApiIpcChannels.workspacePrepareFlowAgentRerun, async (event, request) => {
+    requireBackendMutationAllowed(event)
     const token = readWorkspaceRerunToken(request)
     const pending = pendingWorkspaceReruns.get(token)
     if (!pending || pending.sender !== event.sender) {
@@ -1902,11 +1908,38 @@ export function registerIpc(
     ) {
       throw new Error('Workspace rerun source is not bound to this window.')
     }
+    requireOptimizationParentDirectoryAllowed(event, sourceWorkspace)
     pendingWorkspaceReruns.delete(token)
-    const prepared = await prepareWorkspaceRerun(pending.contract)
+    const prepared = await prepareWorkspaceRerun(pending.contract, async (request) => {
+      const workspaceHandle = workspaceHandleForSender(event.sender, sourceWorkspace)
+      if (!workspaceHandle)
+        throw new Error('Workspace rerun source is not active in this window.')
+      const target = request.targetDirectory
+      if (
+        backendWorkspaceOpenClaims.has(target) ||
+        workspaceOwnedByAnotherSender(event.sender, target)
+      ) {
+        throw new Error('Workspace Runtime Session is owned by another window.')
+      }
+      backendWorkspaceOpenClaims.set(target, event.sender)
+      try {
+        const result = await services.eccRuntimeService.deriveWorkspace({
+          ...request,
+          workspaceHandle,
+          commandId: randomUUID(),
+        })
+        if (result.directory !== target || result.workspaceHandle === workspaceHandle) {
+          throw new Error('Workspace rerun target mismatch.')
+        }
+        trackWorkspaceHandle(event.sender, result.workspaceHandle, target)
+        return result
+      } finally {
+        backendWorkspaceOpenClaims.delete(target)
+      }
+    })
     const executionToken = randomUUID()
-    pendingWorkspaceRerunExecutions.set(executionToken, pending)
-    return { ...prepared, executionToken }
+    pendingWorkspaceRerunExecutions.set(executionToken, { ...pending, prepared })
+    return { directory: prepared.directory, executionToken }
   })
 
   handle(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun, async (event, request) => {
@@ -1928,6 +1961,7 @@ export function registerIpc(
     ) {
       throw new Error('Workspace rerun target is not bound to this window.')
     }
+    pendingWorkspaceRerunExecutions.delete(token)
     let workspaceHandle =
       workspaceHandleForSender(event.sender, targetWorkspace) ||
       workspaceHandleForSender(event.sender, pending.contract.target_workspace)
@@ -1949,21 +1983,26 @@ export function registerIpc(
       }
       workspaceHandle = openedHandle
     }
-    pendingWorkspaceRerunExecutions.delete(token)
     const runtimeSnapshot = await services.eccRuntimeService.workspaceSnapshot({
       workspaceHandle,
     })
-    const workspaceRevision =
-      isRecord(runtimeSnapshot) &&
-      isRecord(runtimeSnapshot.engineeringSnapshot) &&
-      typeof runtimeSnapshot.engineeringSnapshot.workspaceRevision === 'number'
-        ? runtimeSnapshot.engineeringSnapshot.workspaceRevision
+    const snapshot =
+      isRecord(runtimeSnapshot) && isRecord(runtimeSnapshot.engineeringSnapshot)
+        ? runtimeSnapshot.engineeringSnapshot
         : undefined
+    if (
+      snapshot?.workspaceId !== pending.contract.rerun_id ||
+      snapshot.workspaceRevision !== 1 ||
+      snapshot.cause !== 'workspace.derived'
+    ) {
+      throw new Error('Workspace rerun target changed after preparation.')
+    }
     await executeWorkspaceRerun(
       pending.contract,
       services.eccRuntimeService,
       workspaceHandle,
-      workspaceRevision,
+      snapshot.workspaceRevision,
+      pending.prepared,
     )
   })
 

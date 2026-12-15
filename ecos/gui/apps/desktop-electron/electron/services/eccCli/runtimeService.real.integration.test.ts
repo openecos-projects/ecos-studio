@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { EccCliRuntimeService } from './runtimeService'
 import { projectNeedsCliMigration } from './legacyMigration'
+import { readWorkspaceFlow } from './persistedState'
 
 const enabled = process.env.ECOS_REAL_ECC_INTEGRATION === '1'
 const describeReal = enabled ? describe : describe.skip
@@ -114,6 +115,67 @@ describeReal('ECC CLI runtime real integration', () => {
     }
   }, 120_000)
 
+  it('forks a managed Workspace with its completed prefix and preserves the source', async () => {
+    const service = createService(requiredPath('ECOS_REAL_ECC_WRAPPER'))
+    const root = await mkdtemp(
+      join(requiredPath('ECOS_REAL_TEST_PARENT'), 'ecos-cli-fork.'),
+    )
+    try {
+      const projectRoot = join(root, 'project')
+      const directory = join(projectRoot, 'source')
+      const targetDirectory = join(projectRoot, 'trial')
+      const request = workspaceRequest(
+        projectRoot,
+        directory,
+        requiredPath('ECOS_REAL_PDK_ROOT'),
+        requiredPath('ECOS_REAL_RTL'),
+      )
+      const created = await service.createWorkspace({
+        ...request,
+        projectMode: 'create',
+        workspaceSpec: {
+          ...request.workspaceSpec,
+          flow: {
+            flowId: 'rtl2gds',
+            fromStepId: 'synthesis',
+            throughStepId: 'pre_floorplan',
+          },
+        },
+      })
+      await runFlow(service, created.workspaceHandle, requiredRevision(created), false)
+      const before = await treeContents(directory)
+      const fork = await service.deriveWorkspace({
+        workspaceHandle: created.workspaceHandle,
+        directory,
+        targetDirectory,
+        resetFromStep: 'pre_floorplan',
+        commandId: randomUUID(),
+      })
+      expect(fork).toMatchObject({
+        directory: targetDirectory,
+        workspaceId: 'trial',
+        workspaceRevision: 1,
+      })
+      await expect(service.workspaceSession(fork.workspaceHandle)).resolves.toEqual(fork)
+      expect((await readWorkspaceFlow(targetDirectory)).steps).toMatchObject([
+        { name: 'synthesis', state: 'Success' },
+        { name: 'pre_floorplan', state: 'Unstart' },
+      ])
+      const outputs = await service.workspaceStepOutputs(targetDirectory, 'synthesis')
+      const netlist = outputs.steps[0]?.verilog
+      if (!netlist?.exists) throw new Error('Missing synthesis netlist in the fork')
+      expect(await readFile(join(targetDirectory, netlist.path), 'base64')).toBe(
+        before[join(directory, netlist.path)],
+      )
+      expect(await treeContents(directory)).toEqual(before)
+    } finally {
+      await service.shutdown()
+      if (process.env.ECOS_REAL_ECC_KEEP !== '1') {
+        await rm(root, { force: true, recursive: true })
+      }
+    }
+  }, 120_000)
+
   it('executes the backend GUI project and workspace lifecycle through ECC CLI', async () => {
     const wrapper = requiredPath('ECOS_REAL_ECC_WRAPPER')
     const pdkRoot = requiredPath('ECOS_REAL_PDK_ROOT')
@@ -169,11 +231,24 @@ describeReal('ECC CLI runtime real integration', () => {
     const refreshedRevision = requiredRevision(refreshed)
     expect(refreshedRevision).toBeGreaterThan(currentRevision)
 
+    // The timing input owns this clock. Reject the edit without advancing the revision.
+    await expect(
+      service.updateWorkspaceConfiguration({
+        commandId: randomUUID(),
+        configuration: {
+          design: {},
+          parameters: { 'design.frequency_mhz': 125 },
+          pdk: {},
+        },
+        expectedWorkspaceRevision: refreshedRevision,
+        workspaceHandle: created.workspaceHandle,
+      }),
+    ).rejects.toThrow(/primary_clocks/)
     const updated = await service.updateWorkspaceConfiguration({
       commandId: randomUUID(),
       configuration: {
         design: {},
-        parameters: { 'design.frequency_mhz': 125 },
+        parameters: { 'synthesis.slang_args': ['--allow-hierarchical-const'] },
         pdk: {},
       },
       expectedWorkspaceRevision: refreshedRevision,
@@ -191,16 +266,19 @@ describeReal('ECC CLI runtime real integration', () => {
     }
     expect(
       synthesisConfiguration.parameters.find(
-        (parameter) => parameter.param === 'design.frequency_mhz',
+        (parameter) => parameter.param === 'synthesis.slang_args',
       )?.value,
-    ).toBe(125)
+    ).toEqual(['--allow-hierarchical-const'])
 
     const managedRefresh = await service.updateWorkspace({
       commandId: randomUUID(),
       expectedWorkspaceRevision: updatedRevision,
       workspaceBindings: request.workspaceBindings,
       workspaceHandle: created.workspaceHandle,
-      workspaceSpec: request.workspaceSpec,
+      workspaceSpec: {
+        ...request.workspaceSpec,
+        parameters: { 'synthesis.slang_args': [] },
+      },
     })
     const managedRevision = requiredRevision(managedRefresh)
     expect(managedRevision).toBeGreaterThan(updatedRevision)
@@ -262,14 +340,32 @@ describeReal('ECC CLI runtime real integration', () => {
 
     const restarted = createService(wrapper)
     services.push(restarted)
+    const beforeOpen = await treeContents(projectRoot)
     const migrated = await restarted.openWorkspace({ directory: legacyRoot })
+    const migratedManifest = await restarted.loadProjectManifest(projectRoot)
+    if (migratedManifest.project_migration?.status === 'legacy-readonly') {
+      // Pinned ECC removed migrate. Other migration failures must still fail this test.
+      expect(migratedManifest.project_migration.reason).toMatch(
+        /No such command ['"]migrate['"]/,
+      )
+      expect(migrated).toMatchObject({ directory: legacyRoot, workspaceId: 'ws_0001' })
+      await expect(
+        restarted.deriveWorkspace({
+          directory: legacyRoot,
+          targetDirectory: join(projectRoot, 'trial'),
+          resetFromStep: 'synthesis',
+          workspaceHandle: migrated.workspaceHandle,
+        }),
+      ).rejects.toThrow(/read-only/)
+      expect(await treeContents(projectRoot)).toEqual(beforeOpen)
+      return
+    }
     expect(migrated).toMatchObject({
       directory: workspaceRoot,
       workspaceId: 'ws_0001',
     })
     await expect(access(legacyRoot)).rejects.toThrow(/ENOENT/)
     await access(workspaceRoot)
-    const migratedManifest = await restarted.loadProjectManifest(projectRoot)
     expect(migratedManifest).toMatchObject({
       root_path: projectRoot,
       workspaces: [

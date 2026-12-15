@@ -13,6 +13,7 @@ from .provider_support import (
     last_event as _last_event,
     proposal as _proposal,
     send_session_input as _send,
+    write_rerun_workspace,
     write_workspace_inputs as _write_workspace_inputs,
 )
 
@@ -672,15 +673,7 @@ def test_numeric_semantic_fallback_fails_closed_when_codex_times_out(tmp_path: P
 
 def test_rerun_fails_closed_when_mock_codex_times_out(tmp_path: Path) -> None:
     workspace = tmp_path / "gcd"
-    flow = workspace / "home" / "flow.json"
-    flow.parent.mkdir(parents=True)
-    flow.write_text(
-        '{"steps": [{"name": "place", "tool": "dreamplace", "state": "Success"}]}',
-        encoding="utf-8",
-    )
-    output = workspace / "place_dreamplace" / "output"
-    output.mkdir(parents=True)
-    (output / "gcd_place.def.gz").write_bytes(b"def")
+    write_rerun_workspace(workspace, ("placement", "dreamplace"))
     config = workspace / "config"
     config.mkdir()
     (config / "dreamplace_ecc.json").write_text('{"target_density": 0.2}', encoding="utf-8")
