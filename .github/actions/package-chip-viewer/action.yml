@@ -20,7 +20,7 @@ runs:
         export CMAKE_PREFIX_PATH="$(brew --prefix boost):$(brew --prefix xxhash):$(brew --prefix zstd)"
         export CC="$(brew --prefix llvm)/bin/clang"
         export CXX="$(brew --prefix llvm)/bin/clang++"
-        export MACOSX_DEPLOYMENT_TARGET=13.0
+        export MACOSX_DEPLOYMENT_TARGET=13.3
         export CXXFLAGS="-nostdinc++ -isystem $(brew --prefix llvm)/include/c++/v1"
         export LDFLAGS="-L$(brew --prefix llvm)/lib/c++"
         export RUSTFLAGS="-Lnative=$(brew --prefix llvm)/lib/c++"
