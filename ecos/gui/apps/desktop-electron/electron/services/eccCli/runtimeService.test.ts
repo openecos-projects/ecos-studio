@@ -4,7 +4,7 @@ import type {
 } from '@ecos-studio/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -2210,6 +2210,92 @@ describe('ECC CLI run registration handshake', () => {
       'test',
       ...selector,
     ])
+  })
+
+  it('deduplicates project reconcile and waits for it before starting a run', async () => {
+    const projectRoot = await realpath(await mkdtemp(join(tmpdir(), 'ecc-reconcile-')))
+    temporaryDirectories.push(projectRoot)
+    const directory = join(projectRoot, 'ws_1')
+    await mkdir(join(directory, 'home'), { recursive: true })
+    await writeFile(
+      join(projectRoot, 'project.json'),
+      JSON.stringify({
+        schema_version: 1,
+        project_id: 'project-1',
+        name: 'demo',
+        design_name: 'gcd',
+        root_path: projectRoot,
+        base_design: {},
+        objectives: {},
+        workspaces: [{ workspace_id: 'ws_1', workspace_path: directory }],
+      }),
+    )
+    await writeFile(
+      join(directory, 'home', 'flow.json'),
+      JSON.stringify({ steps: [{ name: 'macro_placement', state: 'Unstart' }] }),
+    )
+    const service = new EccCliRuntimeService({
+      resolveLaunch: vi.fn(),
+      runtimeId: 'test-runtime',
+    })
+    vi.spyOn(service as any, 'ensureContract').mockResolvedValue(undefined)
+    service['sessions'].set('handle', {
+      directory,
+      projectId: 'project-1',
+      projectRoot,
+      workspaceId: 'ws_1',
+      workspaceRevision: 1,
+      handle: 'handle',
+    })
+    let finishReconcile!: () => void
+    const reconcileGate = new Promise<void>((resolve) => {
+      finishReconcile = resolve
+    })
+    const events: string[] = []
+    const runSpy = vi
+      .spyOn(EccCliProcess.prototype, 'run')
+      .mockImplementation(async (args) => {
+        if (args[0] === 'project' && args[1] === 'reconcile') {
+          events.push('reconcile:start')
+          await reconcileGate
+          events.push('reconcile:end')
+        }
+        return { exitCode: 0, stdout: '', stderr: '' }
+      })
+    const spawnSpy = vi
+      .spyOn(EccCliProcess.prototype, 'spawnDetached')
+      .mockImplementation(async () => {
+        events.push('run:spawn')
+        throw new Error('captured launch')
+      })
+
+    const loadA = service.loadProjectManifest(projectRoot)
+    const loadB = service.loadProjectManifest(projectRoot)
+    await vi.waitFor(() => expect(events).toEqual(['reconcile:start']))
+    const runPromise = service
+      .startStepOperation({
+        workspaceHandle: 'handle',
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: 'step-1',
+        step: 'macro_placement',
+      })
+      .catch((error: Error) => error)
+
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(spawnSpy).not.toHaveBeenCalled()
+    expect(
+      runSpy.mock.calls.filter(
+        ([args]) => args[0] === 'project' && args[1] === 'reconcile',
+      ),
+    ).toHaveLength(1)
+
+    finishReconcile()
+    const [manifestA, manifestB, runError] = await Promise.all([loadA, loadB, runPromise])
+    expect(manifestA.project_id).toBe('project-1')
+    expect(manifestB.project_id).toBe('project-1')
+    expect(runError).toBeInstanceOf(Error)
+    expect((runError as Error).message).toBe('captured launch')
+    expect(events).toEqual(['reconcile:start', 'reconcile:end', 'run:spawn'])
   })
 
   it('accepts the registered ECC child when a launcher owns a different PID', () => {

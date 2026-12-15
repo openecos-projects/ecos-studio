@@ -195,6 +195,7 @@ export class EccCliRuntimeService {
   private readonly rtlImportRetries = new Map<string, string>()
   private createChecks: Promise<unknown> = Promise.resolve()
   private readonly projectMigrations = new Map<string, Promise<void>>()
+  private readonly projectReconciles = new Map<string, Promise<void>>()
   private readonly legacyReadOnlyRoots = new Set<string>()
   private readonly operations = new Map<string, TrackedOperation>()
   private readonly defViewsInFlight = new Set<string>()
@@ -293,15 +294,35 @@ export class EccCliRuntimeService {
   }
 
   private async reconcileProject(projectRoot: string, mode: '--no-wait' | '--plain') {
-    await this.cli
+    if (mode === '--no-wait') {
+      const existing = this.projectReconciles.get(projectRoot)
+      if (existing) return await existing
+      const registering = [...this.operations.values()].some(
+        (tracked) => tracked.projectRoot === projectRoot && tracked.registrationPending,
+      )
+      if (registering) return
+    }
+    const reconcile = this.cli
       .run(['project', 'reconcile', '--project', projectRoot, mode], {
         cwd: projectRoot,
       })
+      .then(() => undefined)
       .catch((error) => {
         // ECC uses exit code 20 for a non-fatal reconciliation finding. The
         // manifest remains readable and the next explicit operation can retry.
         if (!(error instanceof EccCliCommandError) || error.exitCode !== 20) throw error
       })
+    if (mode !== '--no-wait') {
+      await reconcile
+      return
+    }
+    const tracked = reconcile.finally(() => {
+      if (this.projectReconciles.get(projectRoot) === tracked) {
+        this.projectReconciles.delete(projectRoot)
+      }
+    })
+    this.projectReconciles.set(projectRoot, tracked)
+    await tracked
   }
 
   private async migrateLegacyProjectIfNeeded(
@@ -1968,6 +1989,7 @@ export class EccCliRuntimeService {
       watcher: null,
     }
     this.operations.set(runId, tracked)
+    await this.projectReconciles.get(session.projectRoot)?.catch(() => undefined)
     let childExited: { code: number | null; signal: NodeJS.Signals | null } | null = null
     const child = await this.cli
       .spawnDetached(args, {

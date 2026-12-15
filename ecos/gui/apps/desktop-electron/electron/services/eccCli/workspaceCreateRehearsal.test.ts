@@ -549,3 +549,58 @@ it('rehearses older forks against a scratch source registration and removes the 
   expect(fake.legacy).toHaveBeenCalledOnce()
   expect(await scratchRemoved(fake.scratchRoots[0]!)).toBe(true)
 })
+
+it('rehearses in scratch when project apply carries pending pdk.root changes not yet in ecc.toml', async () => {
+  const root = await project()
+  await writeFile(join(root, 'ecc.toml'), '[design]\nname = "gcd"\n')
+  const executed: string[][] = []
+  const run = vi.fn(async (args: readonly string[]) => {
+    executed.push([...args])
+    expect(args).not.toContain('--dry-run')
+    const scratch = args[args.indexOf('--project') + 1]!
+    expect(scratch).not.toBe(root)
+    if (args[0] === 'workspace' && args[1] === 'create') {
+      await mkdir(join(scratch, 'ws_1', 'home'), { recursive: true })
+      await writeFile(
+        join(scratch, 'ws_1', 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 1,
+          steps: [
+            { name: 'synthesis', state: 'Unstart', tool: 'yosys' },
+            { name: 'harden', state: 'Unstart', tool: 'ecc' },
+          ],
+        }),
+      )
+    }
+    return { exitCode: 0, stderr: '', stdout: '' }
+  })
+
+  const result = await rehearseWorkspaceCreate(
+    { run },
+    rehearsal(root, {
+      commands: (scratchRoot) => [
+        [
+          'project',
+          'apply',
+          '--project',
+          scratchRoot,
+          '--no-wait',
+          '--set',
+          'pdk.root=/pdks/ics55',
+        ],
+        ['workspace', 'create', 'ws_1', '--project', scratchRoot, '--no-wait'],
+      ],
+    }),
+  )
+
+  expect(result).toEqual({
+    availability: 'checked',
+    issues: [],
+    plan: { steps: ['synthesis', 'harden'] },
+  })
+  expect(executed.map((args) => args.slice(0, 2))).toEqual([
+    ['project', 'apply'],
+    ['workspace', 'create'],
+  ])
+  expect(await readFile(join(root, 'ecc.toml'), 'utf8')).toBe('[design]\nname = "gcd"\n')
+})

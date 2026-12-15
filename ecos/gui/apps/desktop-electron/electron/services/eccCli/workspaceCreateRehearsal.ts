@@ -129,12 +129,17 @@ export async function rehearseWorkspaceCreate(
   }
 }
 
-/** Undefined selects the legacy scratch rehearsal only for an unsupported create option. */
+/**
+ * Undefined selects the scratch rehearsal when `--dry-run` is unavailable or
+ * when the request carries pending project input/config edits that dry-run on
+ * the unmodified project root would not see.
+ */
 async function nativePreview(
   cli: RehearsalCli,
   rehearsal: WorkspaceCreateRehearsal,
 ): Promise<EccWorkspaceCreateValidationResult | undefined> {
   const commands = await rehearsal.commands(rehearsal.projectRoot)
+  if (await changesProjectInputs(commands, rehearsal.projectRoot)) return
   const command = commands.find(
     ([group, op]) => group === 'workspace' && (op === 'create' || op === 'fork'),
   )
@@ -200,7 +205,9 @@ async function changesProjectInputs(commands: string[][], root: string) {
   if (commands.some(([group, op]) => group === 'rtl' && op === 'import')) return true
   const apply = commands.find(([group, op]) => group === 'project' && op === 'apply')
   if (!apply?.some((arg) => arg === '--set' || arg === '--unset')) return false
-  const config = parseToml(await readFile(join(root, 'ecc.toml'), 'utf8'))
+  const raw = await readFile(join(root, 'ecc.toml'), 'utf8').catch(() => null)
+  if (raw === null) return true
+  const config = parseToml(raw)
   return apply.some((flag, index) => {
     if (flag !== '--set' && flag !== '--unset') return false
     const field = apply[index + 1]!
