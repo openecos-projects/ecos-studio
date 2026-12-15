@@ -29,12 +29,32 @@ runs:
         dest="$PWD/ecos/gui/apps/desktop-electron/resources/binaries"
         mkdir -p "$dest/eccdb"
         cp ecos/chip-viewer/target/release/chip-viewer-native "$dest/"
+        bundle_rpath='@executable_path/eccdb/'
         dylibbundler -od -b -x "$dest/chip-viewer-native" -s "$ECCDB_BUILD_DIR" \
           -s "$(brew --prefix llvm)/lib/c++" \
           -s "$(brew --prefix llvm)/lib/unwind" \
           -s "$(brew --prefix xxhash)/lib" \
           -s "$(brew --prefix zstd)/lib" \
-          -d "$dest/eccdb/" -p '@executable_path/eccdb/'
+          -d "$dest/eccdb/" -p "$bundle_rpath"
+
+        # dylibbundler maps distinct LLVM run paths to the same directory.
+        # dyld rejects duplicate LC_RPATH entries even for direct dependencies.
+        llvm_bin="$(brew --prefix llvm)/bin"
+        count_bundle_rpaths() {
+          "$llvm_bin/llvm-otool" -l "$1" | awk -v path="$bundle_rpath" '
+            $1 == "path" && $2 == path { count++ }
+            END { print count + 0 }'
+        }
+        for image in "$dest"/eccdb/*.dylib "$dest/chip-viewer-native"; do
+          count="$(count_bundle_rpaths "$image")"
+          if (( count > 1 )); then
+            echo "Removing duplicate LC_RPATH entries from $image"
+            for ((i = 1; i < count; i++)); do
+              "$llvm_bin/llvm-install-name-tool" -delete_rpath "$bundle_rpath" "$image"
+            done
+            [[ "$(count_bundle_rpaths "$image")" == 1 ]] || exit 1
+          fi
+        done
         for lib in "$dest"/eccdb/*.dylib; do codesign --force -s - "$lib"; done
         codesign --force -s - "$dest/chip-viewer-native"
         "$dest/chip-viewer-native" --help
