@@ -1568,12 +1568,12 @@
       "placement legalization cell_model_schema",
       "合法化阶段 cell_model_schema"
     ],
-    "legalization:parameter.legalization.cell_padding_x": [
-      "legalization cell_padding_x",
-      "legalize cell_padding_x",
-      "placement legalization cell_padding_x",
-      "legalization stage cell_padding_x",
-      "合法化阶段 cell_padding_x"
+    "legalization:parameter.legalization.cell_padding_sites": [
+      "legalization cell_padding_sites",
+      "legalize cell_padding_sites",
+      "placement legalization cell_padding_sites",
+      "legalization stage cell_padding_sites",
+      "合法化阶段 cell_padding_sites"
     ],
     "legalization:parameter.legalization.def_input": [
       "legalization def_input",
@@ -1609,6 +1609,41 @@
       "placement legalization detailed_place_flag",
       "legalization stage detailed_place_flag",
       "合法化阶段 detailed_place_flag"
+    ],
+    "legalization:parameter.legalization.detailed_place_iters": [
+      "legalization detailed_place_iters",
+      "legalize detailed_place_iters",
+      "placement legalization detailed_place_iters",
+      "legalization stage detailed_place_iters",
+      "合法化阶段 detailed_place_iters"
+    ],
+    "legalization:parameter.legalization.detailed_place_sequential_max_disp_rows": [
+      "legalization detailed_place_sequential_max_disp_rows",
+      "legalize detailed_place_sequential_max_disp_rows",
+      "placement legalization detailed_place_sequential_max_disp_rows",
+      "legalization stage detailed_place_sequential_max_disp_rows",
+      "合法化阶段 detailed_place_sequential_max_disp_rows"
+    ],
+    "legalization:parameter.legalization.detailed_place_timing_weight_mode": [
+      "legalization detailed_place_timing_weight_mode",
+      "legalize detailed_place_timing_weight_mode",
+      "placement legalization detailed_place_timing_weight_mode",
+      "legalization stage detailed_place_timing_weight_mode",
+      "合法化阶段 detailed_place_timing_weight_mode"
+    ],
+    "legalization:parameter.legalization.detailed_place_with_padding_flag": [
+      "legalization detailed_place_with_padding_flag",
+      "legalize detailed_place_with_padding_flag",
+      "placement legalization detailed_place_with_padding_flag",
+      "legalization stage detailed_place_with_padding_flag",
+      "合法化阶段 detailed_place_with_padding_flag"
+    ],
+    "legalization:parameter.legalization.detailed_place_zero_clock_net_weight_flag": [
+      "legalization detailed_place_zero_clock_net_weight_flag",
+      "legalize detailed_place_zero_clock_net_weight_flag",
+      "placement legalization detailed_place_zero_clock_net_weight_flag",
+      "legalization stage detailed_place_zero_clock_net_weight_flag",
+      "合法化阶段 detailed_place_zero_clock_net_weight_flag"
     ],
     "legalization:parameter.legalization.deterministic_flag": [
       "legalization deterministic_flag",
@@ -2537,6 +2572,13 @@
       "legalization stage shift_factor",
       "合法化阶段 shift_factor"
     ],
+    "legalization:parameter.legalization.single_side_cell_padding_flag": [
+      "legalization single_side_cell_padding_flag",
+      "legalize single_side_cell_padding_flag",
+      "placement legalization single_side_cell_padding_flag",
+      "legalization stage single_side_cell_padding_flag",
+      "合法化阶段 single_side_cell_padding_flag"
+    ],
     "legalization:parameter.legalization.sizing_parameterization": [
       "legalization sizing_parameterization",
       "legalization stage sizing_parameterization",
@@ -2550,6 +2592,27 @@
       "placement legalization sort_nets_by_degree",
       "legalization stage sort_nets_by_degree",
       "合法化阶段 sort_nets_by_degree"
+    ],
+    "legalization:parameter.legalization.spef_coupling_cap_scale": [
+      "legalization spef_coupling_cap_scale",
+      "legalize spef_coupling_cap_scale",
+      "placement legalization spef_coupling_cap_scale",
+      "legalization stage spef_coupling_cap_scale",
+      "合法化阶段 spef_coupling_cap_scale"
+    ],
+    "legalization:parameter.legalization.spef_input": [
+      "legalization spef_input",
+      "legalize spef_input",
+      "placement legalization spef_input",
+      "legalization stage spef_input",
+      "合法化阶段 spef_input"
+    ],
+    "legalization:parameter.legalization.spef_reconcile_lumped_cap": [
+      "legalization spef_reconcile_lumped_cap",
+      "legalize spef_reconcile_lumped_cap",
+      "placement legalization spef_reconcile_lumped_cap",
+      "legalization stage spef_reconcile_lumped_cap",
+      "合法化阶段 spef_reconcile_lumped_cap"
     ],
     "legalization:parameter.legalization.start_iter": [
       "legalization start_iter",
@@ -2662,6 +2725,13 @@
       "legalize timing_opt_buffering_enabled",
       "placement legalization timing_opt_buffering_enabled",
       "合法化阶段 timing_opt_buffering_enabled"
+    ],
+    "legalization:parameter.legalization.timing_opt_buffering_rounds": [
+      "legalization timing_opt_buffering_rounds",
+      "legalize timing_opt_buffering_rounds",
+      "placement legalization timing_opt_buffering_rounds",
+      "legalization stage timing_opt_buffering_rounds",
+      "合法化阶段 timing_opt_buffering_rounds"
     ],
     "legalization:parameter.legalization.timing_opt_coefficients_cap": [
       "legalization stage timing_opt_coefficients_cap",
@@ -2830,6 +2900,13 @@
       "placement legalization with_sta",
       "legalization stage with_sta",
       "合法化阶段 with_sta"
+    ],
+    "legalization:parameter.legalization.zero_clock_net_weight_flag": [
+      "legalization zero_clock_net_weight_flag",
+      "legalize zero_clock_net_weight_flag",
+      "placement legalization zero_clock_net_weight_flag",
+      "legalization stage zero_clock_net_weight_flag",
+      "合法化阶段 zero_clock_net_weight_flag"
     ],
     "place:algorithm.dreamplace.detailed_placement": [
       "detailed placement",
@@ -3291,6 +3368,11 @@
       "cell model schema",
       "cell_model_schema"
     ],
+    "place:parameter.dreamplace.cell_padding_sites": [
+      "cell_padding_sites",
+      "cell padding sites",
+      "DreamPlace cell_padding_sites"
+    ],
     "place:parameter.dreamplace.cell_padding_x": [
       "cell_padding_x",
       "cell padding x",
@@ -3320,6 +3402,31 @@
       "detailed_place_flag",
       "detailed place flag",
       "DreamPlace detailed_place_flag"
+    ],
+    "place:parameter.dreamplace.detailed_place_iters": [
+      "detailed_place_iters",
+      "detailed place iters",
+      "DreamPlace detailed_place_iters"
+    ],
+    "place:parameter.dreamplace.detailed_place_sequential_max_disp_rows": [
+      "detailed_place_sequential_max_disp_rows",
+      "detailed place sequential max disp rows",
+      "DreamPlace detailed_place_sequential_max_disp_rows"
+    ],
+    "place:parameter.dreamplace.detailed_place_timing_weight_mode": [
+      "detailed_place_timing_weight_mode",
+      "detailed place timing weight mode",
+      "DreamPlace detailed_place_timing_weight_mode"
+    ],
+    "place:parameter.dreamplace.detailed_place_with_padding_flag": [
+      "detailed_place_with_padding_flag",
+      "detailed place with padding flag",
+      "DreamPlace detailed_place_with_padding_flag"
+    ],
+    "place:parameter.dreamplace.detailed_place_zero_clock_net_weight_flag": [
+      "detailed_place_zero_clock_net_weight_flag",
+      "detailed place zero clock net weight flag",
+      "DreamPlace detailed_place_zero_clock_net_weight_flag"
     ],
     "place:parameter.dreamplace.deterministic_flag": [
       "deterministic_flag",
@@ -3921,6 +4028,11 @@
       "shift factor",
       "DreamPlace shift_factor"
     ],
+    "place:parameter.dreamplace.single_side_cell_padding_flag": [
+      "single_side_cell_padding_flag",
+      "single side cell padding flag",
+      "DreamPlace single_side_cell_padding_flag"
+    ],
     "place:parameter.dreamplace.sizing_parameterization": [
       "DreamPlace sizing_parameterization",
       "sizing parameterization",
@@ -3930,6 +4042,21 @@
       "sort_nets_by_degree",
       "sort nets by degree",
       "DreamPlace sort_nets_by_degree"
+    ],
+    "place:parameter.dreamplace.spef_coupling_cap_scale": [
+      "spef_coupling_cap_scale",
+      "spef coupling cap scale",
+      "DreamPlace spef_coupling_cap_scale"
+    ],
+    "place:parameter.dreamplace.spef_input": [
+      "spef_input",
+      "spef input",
+      "DreamPlace spef_input"
+    ],
+    "place:parameter.dreamplace.spef_reconcile_lumped_cap": [
+      "spef_reconcile_lumped_cap",
+      "spef reconcile lumped cap",
+      "DreamPlace spef_reconcile_lumped_cap"
     ],
     "place:parameter.dreamplace.start_iter": [
       "start_iter",
@@ -4013,6 +4140,11 @@
       "DreamPlace timing_opt_buffering_enabled",
       "timing opt buffering enabled",
       "timing_opt_buffering_enabled"
+    ],
+    "place:parameter.dreamplace.timing_opt_buffering_rounds": [
+      "timing_opt_buffering_rounds",
+      "timing opt buffering rounds",
+      "DreamPlace timing_opt_buffering_rounds"
     ],
     "place:parameter.dreamplace.timing_opt_coefficients": [
       "DreamPlace timing_opt_coefficients",
@@ -4113,6 +4245,11 @@
       "with_sta",
       "with sta",
       "DreamPlace with_sta"
+    ],
+    "place:parameter.dreamplace.zero_clock_net_weight_flag": [
+      "zero_clock_net_weight_flag",
+      "zero clock net weight flag",
+      "DreamPlace zero_clock_net_weight_flag"
     ],
     "rcx:algorithm.rcx.capacitance_and_spef": [
       "rcx capacitance spef writing",

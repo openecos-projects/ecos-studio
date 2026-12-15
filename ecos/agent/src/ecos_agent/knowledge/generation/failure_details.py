@@ -35,7 +35,7 @@ FAILURE_DETAILS = {
         ("runtime", ("legalization dreamplace unavailable", "dreamplace import failed"), "The DreamPlace runner returns false before construction when its runtime or native operators are unavailable."),
         ("input", ("legalization input missing", "legalization def verilog missing"), "The legalizer needs a readable incoming DEF/netlist and placement geometry; a missing or invalid input prevents `setup_rawdb()` from producing a candidate."),
         ("legality", ("legalization legality check failed", "illegal placement retained"), "If the legality check fails after greedy or Abacus refinement, DreamPlace retains the earlier designated candidate rather than claiming an illegal result is legal."),
-        ("infinite_hpwl", ("legalization hpwl inf", "dreamplace legalization failed"), "`DreamplaceModule` returns false when `PlacementEngine.run()` reports infinite HPWL. The DreamPlace runner's progress record must not override that terminal tool result."),
+        ("infinite_hpwl", ("legalization hpwl inf", "dreamplace legalization failed"), "If `PlacementEngine.run()` returns no status, `DreamplaceModule` rejects missing or non-finite HPWL. An explicit failure status stops legalization even with finite HPWL."),
     ),
     "sizer": (
         ("runtime", ("sizer runtime unavailable", "timing optimization scripts missing"), "The runner returns `Invalid` before subprocess execution when ECC, Sizer, or DreamPlace is unavailable, or when the generated Sizer env/cmd script paths do not exist."),

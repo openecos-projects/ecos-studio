@@ -1,9 +1,9 @@
 <a id="artifact.place.outputs"></a>
 ## artifact.place.outputs
 
-**Meaning:** The place artifact set is the collection of source artifacts, structured feature and QoR records, GUI geometry data, and execution logs produced around a DreamPlace placement run. Each file exposes a different view of the same placed design state or of the analysis performed on it.
+**Meaning:** The place artifact set includes source artifacts, structured feature and QoR records, GUI geometry data, and execution logs for a DreamPlace run.
 
-**Calculation:** The DreamPlace runner updates the ECC database, produces placement-map features, persists the physical outputs and checkpoint, then runs QoR analysis and plotting. The records below identify the actual content and generation chain for every published or reserved place artifact path.
+**Calculation:** DreamPlace writes DEF and Verilog. For a full ECC run, the runner reloads both files, saves the design before placement-map evaluation, then runs analysis and plotting. Placement-only runs skip these later steps.
 
 **Source evidence:** **ecc.builder**, **dreamplace.runner**, **ecc.runner**
 
@@ -12,36 +12,36 @@
 
 **Meaning:** The placed DEF is the physical-design interchange file exported from the current ECC database. Compared with the floorplan input DEF, its COMPONENTS section contains the standard-cell placement coordinates and row orientation written back by DreamPlace; it also carries the current die, rows, pins, blockages, macros, and net connectivity.
 
-**Calculation:** `NonLinearPlace` applies the optimized movable-cell positions to `macroPlaceDB`, which unscales the coordinates and writes them into ECC. The common place `save_data` path then invokes `def_save` on that updated database.
+**Calculation:** `DreamplaceModule` calls `PlacementEngine.write_back` to write the placed DEF. For a full ECC run, the runner reloads this DEF and the output Verilog before `save_data` calls `def_save`.
 
-**Source evidence:** **dreamplace.nonlinear**, **dreamplace.placer**, **dreamplace.runner**, **ecc.runner**, **ecc.module**
+**Source evidence:** **dreamplace.module**, **dreamplace.placer**, **dreamplace.runner**, **ecc.runner**, **ecc.module**
 
 <a id="artifact.place.output_verilog"></a>
 ## artifact.place.output_verilog
 
 **Meaning:** The place Verilog is a gate-level logical-netlist export of the current ECC database: module structure, cell instances, ports, and logical net connectivity. It does not encode physical placement coordinates; those belong to the DEF, GDS, database checkpoint, and geometry snapshot.
 
-**Calculation:** After DreamPlace has updated the in-memory design, `save_data` calls `verilog_save`, which delegates to ECC's netlist exporter and writes the resulting logical connectivity to this path.
+**Calculation:** `DreamplaceModule` calls `PlacementEngine.write_verilog` to export logical connectivity. For a full ECC run, the runner reloads the output netlist and DEF before `save_data` calls `verilog_save`.
 
-**Source evidence:** **dreamplace.runner**, **ecc.runner**, **ecc.module**
+**Source evidence:** **dreamplace.module**, **dreamplace.runner**, **ecc.runner**, **ecc.module**
 
 <a id="artifact.place.output_gds"></a>
 ## artifact.place.output_gds
 
 **Meaning:** The place GDS is a binary physical-layout export of the current ECC database. It represents the die-level physical geometry and current placed instance hierarchy, including the standard-cell locations produced by placement, in stream format suitable for physical-layout viewers.
 
-**Calculation:** The placement solution is written into ECC before the common persistence path calls `gds_save`; ECC serializes that current physical database as the GDS file.
+**Calculation:** The ECC builder reserves this path. The placement runner's `save_data` call does not invoke `gds_save`, so a successful placement does not guarantee a GDS file.
 
-**Source evidence:** **dreamplace.nonlinear**, **dreamplace.runner**, **ecc.runner**, **ecc.module**
+**Source evidence:** **ecc.builder**, **dreamplace.runner**, **ecc.runner**, **ecc.module**
 
 <a id="artifact.place.output_db"></a>
 ## artifact.place.output_db
 
 **Meaning:** The place database directory is an ECC checkpoint for subsequent flow stages. Its layout files include metadata, units, die, layers, sites, rows, routing grids, cell masters, via rules, and vias; its design files include metadata, instances, IO pins, nets, special nets, blockages, regions, slots, groups, and fills.
 
-**Calculation:** The common persistence path calls `save_data` after placement. The next stage can load this directory to reconstruct the same placed ECC database instead of reparsing the source design.
+**Calculation:** The builder allocates a database path, but `save_data` does not write a database checkpoint. The ECC placement runner reloads the design from DEF and Verilog with `db=None`.
 
-**Source evidence:** **dreamplace.runner**, **ecc.runner**, **ecc.module**
+**Source evidence:** **ecc.builder**, **dreamplace.runner**, **ecc.runner**, **ecc.module**
 
 <a id="artifact.place.output_image"></a>
 ## artifact.place.output_image
@@ -102,7 +102,7 @@
 
 **Meaning:** This JSON is the placement evaluation-map index. It records the generated density, pin-density, net-density, RUDY, LUT-RUDY, and EGR map resources that the GUI and plotting code use to render placement heatmaps.
 
-**Calculation:** Immediately after DreamPlace returns, the place runner calls `feature_placement_map`. ECC initializes the placement evaluator, builds the union placement-evaluation summary, and serializes the map-resource paths through `feature_pl_eval`.
+**Calculation:** After `save_data` succeeds, the ECC placement runner calls `feature_placement_map`. ECC initializes the placement evaluator, builds the union placement-evaluation summary, and serializes the map-resource paths through `feature_pl_eval`.
 
 **Source evidence:** **dreamplace.runner**, **ecc.module**, **ecc.feature_manager**, **ecc.feature_union**, **ecc.feature_parser**
 

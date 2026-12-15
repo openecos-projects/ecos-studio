@@ -1,13 +1,13 @@
 <a id="algorithm.place.execution"></a>
 ## algorithm.place.execution
 
-**Execution path:** The ECOS `place` runner obtains the ECC module, constructs `DreamplaceModule`, builds `PlacementEngine`, imports the ECC-backed raw database with `setup_rawdb()`, builds the Python placement database, and invokes `NonLinearPlace`.
+**Execution path:** With the ECC backend, the ECOS `place` runner obtains the ECC module, constructs `DreamplaceModule`, builds `PlacementEngine`, imports the ECC-backed raw database with `setup_rawdb()`, builds the Python placement database, and invokes `NonLinearPlace`.
 
-**Stage order inside one place invocation:** When the corresponding controls are enabled, the order is `global placement -> acceptance gate -> legalization -> detailed placement`. The acceptance gate runs after global placement; excessive overflow or a non-finite objective returns infinite HPWL and prevents later stages.
+**Stage order inside one place invocation:** When the corresponding controls are enabled, the order is `global placement -> acceptance gate -> legalization -> detailed placement`. Excessive overflow or a non-finite objective at the gate returns infinite HPWL and prevents later stages.
 
-**Flow distinction:** ECOS also has a separate `legalization` flow step after CTS. That step invokes the same module with global placement disabled, so it legalizes its incoming placement rather than rerunning global placement.
+**Flow distinction:** ECOS also has a separate `legalization` flow step after CTS. That step uses its own padding settings with global placement disabled.
 
-**Post-processing boundary:** The runner requests feature maps, saves data, and runs analysis after DreamPlace returns. Those calls are not independent proof that every requested artifact was produced.
+**Post-processing boundary:** For a full ECC run, the runner reloads the committed DEF and Verilog, saves the design, then requests the placement map and runs analysis. Placement-only runs skip shared persistence and analysis.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **dreamplace.placer**, **dreamplace.nonlinear**
 
