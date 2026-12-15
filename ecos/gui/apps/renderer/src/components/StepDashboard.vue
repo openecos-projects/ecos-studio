@@ -257,27 +257,11 @@
             <div class="header-actions">
               <span v-if="data.hasGeometry" class="dashboard-muted">Geometry ready</span>
               <button
-                v-if="macroPlacementAvailable"
-                type="button"
-                class="dashboard-icon-button"
-                :disabled="!chipViewerAvailable || chipViewerEditBusy"
-                title="Place Macros"
-                aria-label="Place Macros"
-                @click="void openChipViewer('edit')"
-              >
-                <i
-                  :class="
-                    chipViewerEditBusy ? 'ri-loader-4-line spin' : 'ri-drag-move-2-line'
-                  "
-                  aria-hidden="true"
-                />
-              </button>
-              <button
                 type="button"
                 class="dashboard-icon-button"
                 :disabled="!chipViewerAvailable || chipViewerBusy"
-                title="Open Chip Viewer"
-                aria-label="Open Chip Viewer"
+                :title="t('chipViewerOpen')"
+                :aria-label="t('chipViewerOpen')"
                 @click="void openChipViewer()"
               >
                 <i
@@ -285,6 +269,11 @@
                   aria-hidden="true"
                 />
               </button>
+              <ChipViewerLayoutActions
+                v-if="currentProject?.path && chipViewerStep"
+                :workspace-path="currentProject.path"
+                :step="chipViewerStep"
+              />
             </div>
           </header>
           <button
@@ -613,8 +602,28 @@
                   <tbody>
                     <tr v-for="row in data.lvsInsights.violations" :key="row.id">
                       <th :title="row.type">{{ row.type }}</th>
-                      <td :title="row.net">{{ row.net }}</td>
-                      <td :title="row.instance">{{ row.instance }}</td>
+                      <td :title="row.net">
+                        <LayoutInspectButton
+                          v-if="currentProject?.path && row.net && row.net !== '—'"
+                          :workspace-path="currentProject.path"
+                          :step="data.step"
+                          kind="lvs"
+                          :name="row.net"
+                          >{{ row.net }}</LayoutInspectButton
+                        ><template v-else>{{ row.net }}</template>
+                      </td>
+                      <td :title="row.instance">
+                        <LayoutInspectButton
+                          v-if="
+                            currentProject?.path && row.instance && row.instance !== '—'
+                          "
+                          :workspace-path="currentProject.path"
+                          :step="data.step"
+                          kind="lvs"
+                          :name="row.instance"
+                          >{{ row.instance }}</LayoutInspectButton
+                        ><template v-else>{{ row.instance }}</template>
+                      </td>
                       <td :title="row.terminals">{{ row.terminals }}</td>
                       <td :title="row.components">{{ row.components }}</td>
                     </tr>
@@ -1032,6 +1041,8 @@
   </Dialog>
 
   <TimingAnalysisDialog
+    :workspace-path="currentProject?.path"
+    :focus-path="currentProject?.path ? focusTimingPath : undefined"
     :visible="showTimingAnalysis"
     :header="timingDialogTitle"
     :overview="data?.timingAnalysis?.overview ?? null"
@@ -1100,8 +1111,13 @@
 </template>
 
 <script setup lang="ts">
+import { timingTargetId } from './layoutProbe'
+import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { useI18n } from '@/i18n'
+import ChipViewerLayoutActions from './step-dashboard/ChipViewerLayoutActions.vue'
 import { formatStepToolName, StepEnum } from '@/api/type'
 import { useStepDashboardData } from '@/composables/useStepDashboardData'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
@@ -1112,7 +1128,7 @@ import { getDesktopApi } from '@/platform/desktop'
 import {
   buildChipViewerOpenRequest,
   canOpenChipViewer,
-  chipViewerLoadingMessage,
+  CHIP_VIEWER_LOADING_MESSAGE,
 } from './drawingAreaChipViewer'
 import { beginChipViewerOpening } from '@/composables/chipViewerOpeningStatus'
 import StatusPieChart from './home/StatusPieChart.vue'
@@ -1151,7 +1167,28 @@ const { openReport, reportDialog } = useStepReportDialog(
   currentStep,
   computed(() => data.value?.step),
 )
+async function focusTimingPath(
+  path: import('./flow-insights/flowInsightsData').StaCriticalPath,
+) {
+  if (!currentProject.value?.path) return
+  try {
+    await chipViewerActions.focusTarget({
+      workspacePath: currentProject.value.path,
+      step: data.value?.step || currentStep.value,
+      kind: 'timing_path',
+      id: timingTargetId(path),
+    })
+  } catch {
+    showToast({
+      severity: 'warn',
+      summary: t('chipViewerHighlightFailed'),
+      detail: t('chipViewerLayoutUnavailable'),
+      life: 6000,
+    })
+  }
+}
 const { currentProject, showToast } = useWorkspace()
+const { t } = useI18n()
 const { flowStages } = useBackendFlowStages()
 const {
   loading: configLoading,
@@ -1159,7 +1196,6 @@ const {
   stepConfigPathResolved,
 } = useStepConfigInfo()
 const chipViewerBusy = ref(false)
-const chipViewerEditBusy = ref(false)
 const dataChartIndex = ref(0)
 const showChecklistDetails = ref(false)
 const showQorDetails = ref(false)
@@ -1179,20 +1215,10 @@ const chipViewerStep = computed(() =>
 const chipViewerAvailable = computed(() =>
   canOpenChipViewer({
     chipViewerBusy: chipViewerBusy.value,
-    chipViewerEditBusy: chipViewerEditBusy.value,
     isDesktopRuntime: true,
     projectPath: currentProject.value?.path,
     step: chipViewerStep.value,
   }),
-)
-// Manual macro placement can start from either the unplaced preFloorplan
-// result or the placed macroPlacement result.
-const macroPlacementAvailable = computed(
-  () =>
-    (chipViewerStep.value === StepEnum.PRE_FLOORPLAN ||
-      chipViewerStep.value === StepEnum.MACRO_PLACEMENT) &&
-    data.value?.hasGeometry === true &&
-    chipViewerAvailable.value,
 )
 const currentFlowStage = computed(() => {
   const step = (data.value?.step ?? currentStep.value).trim().toLowerCase()
@@ -1466,22 +1492,21 @@ function onSnapshotAction(actionId: string): void {
   if (actionId === 'drc') openDataSummary()
 }
 
-async function openChipViewer(mode: 'view' | 'edit' = 'view'): Promise<void> {
+async function openChipViewer(): Promise<void> {
   const projectPath = currentProject.value?.path
   const step = chipViewerStep.value
   if (!projectPath || !step || !chipViewerAvailable.value) return
 
-  const busy = mode === 'edit' ? chipViewerEditBusy : chipViewerBusy
-  const openingStatus = beginChipViewerOpening(chipViewerLoadingMessage(mode), step)
+  const openingStatus = beginChipViewerOpening(CHIP_VIEWER_LOADING_MESSAGE, step)
   let started = false
-  busy.value = true
+  chipViewerBusy.value = true
   try {
     const result = await getDesktopApi().chipViewer.open(
-      buildChipViewerOpenRequest(projectPath, step, mode),
+      buildChipViewerOpenRequest(projectPath, step),
     )
     openingStatus.complete()
     started = true
-    if (mode === 'edit' && result.macroStaging && !result.macroStaging.enabled) {
+    if (result?.macroStaging && !result.macroStaging.enabled) {
       showToast({
         severity: 'warn',
         summary: 'Macro placement staging unavailable',
@@ -1501,7 +1526,7 @@ async function openChipViewer(mode: 'view' | 'edit' = 'view'): Promise<void> {
     })
   } finally {
     if (!started) openingStatus.finish()
-    busy.value = false
+    chipViewerBusy.value = false
   }
 }
 

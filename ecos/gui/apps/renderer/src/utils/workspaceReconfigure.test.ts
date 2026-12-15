@@ -19,6 +19,7 @@ describe('workspaceReconfigureInitialConfig', () => {
             ],
             parameters: {
               'design.frequency_mhz': 250,
+              'geometry.snapshot': false,
               'floorplan.core_margin': [3, 4],
               'macro.manual_placement': true,
               'cts.max_fanout': '32',
@@ -96,6 +97,7 @@ describe('workspaceReconfigureInitialConfig', () => {
         design: 'gcd',
         top_module: 'gcd_top',
         frequency_max: 250,
+        geometry_snapshot: false,
         margin: 3,
         manual_macro_placement: true,
         max_fanout: 32,

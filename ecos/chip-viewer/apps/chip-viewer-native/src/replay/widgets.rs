@@ -1,5 +1,9 @@
 //! Small replay widgets shared by the dock, analysis window and results column.
-use crate::replay::checklist::Item;
+use crate::replay::console_style as palette;
+use crate::replay::{
+    checklist::Item,
+    console_style::{amber, teal},
+};
 use egui::{Color32, Id, Stroke};
 use std::{collections::HashMap, hash::Hash};
 
@@ -31,23 +35,23 @@ impl CheckMark {
         if !ready {
             return Self::Pending;
         }
-        if item.is_blocked() {
-            return Self::Failed;
-        }
-        match item.state.trim().to_ascii_lowercase().as_str() {
-            "pass" | "passed" | "success" => Self::Pass,
-            "fail" | "failed" | "failure" | "error" => Self::Failed,
-            "ignore" | "ignored" | "skip" | "skipped" => Self::Ignored,
-            "warning" | "attention" => Self::Advisory,
+        match item.display_state() {
+            "failed" => Self::Failed,
+            "pass" => Self::Pass,
+            "skipped" => Self::Ignored,
+            "warning" => Self::Advisory,
             _ => Self::Pending,
         }
     }
 
     pub fn color(&self) -> Color32 {
         match self {
-            Self::Pass | Self::Advisory => Color32::from_rgb(93, 207, 143),
-            Self::Failed => Color32::from_rgb(244, 104, 104),
-            Self::Pending | Self::Ignored => Color32::from_gray(135),
+            Self::Pass => teal(),
+            Self::Advisory => amber(),
+            Self::Failed => palette::themed(Color32::from_rgb(244, 104, 104), palette::rose()),
+            Self::Pending | Self::Ignored => {
+                palette::themed(Color32::from_gray(135), palette::muted())
+            }
         }
     }
 
@@ -101,7 +105,10 @@ mod tests {
     fn check_marks_preserve_ignored_and_unrevealed_states() {
         for (state, blocked, ready, expected) in [
             ("pass", false, true, CheckMark::Pass),
-            ("FAILED", false, true, CheckMark::Failed),
+            ("FAILED", false, true, CheckMark::Advisory),
+            ("FAILED", true, true, CheckMark::Failed),
+            (" error ", false, true, CheckMark::Advisory),
+            ("unknown", false, true, CheckMark::Pending),
             ("blocked", false, true, CheckMark::Failed),
             ("ignore", false, true, CheckMark::Ignored),
             ("ignored", false, true, CheckMark::Ignored),

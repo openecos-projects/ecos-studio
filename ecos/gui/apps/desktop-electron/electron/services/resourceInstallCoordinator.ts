@@ -15,8 +15,10 @@ export interface ResourceInstallContext<
 export type ResourceCancellationOutcome = 'cancelled' | 'not_found' | 'too_late'
 
 interface RootInstall<TEvent, TResult> {
+  started: boolean
   cancellation?: Promise<ResourceCancellationOutcome>
   controller: AbortController
+  policy: string
   completion?: Promise<TResult>
   subscriber: ResourceInstallSubscriber<TEvent>
 }
@@ -28,6 +30,7 @@ interface SharedInstall<TEvent, TResult> {
   context: ResourceInstallContext<TEvent>
   controller: AbortController
   promise: Promise<TResult>
+  policy: string
   resourceId: string
   state: SharedInstallState
   subscribers: Set<ResourceInstallSubscriber<TEvent>>
@@ -41,15 +44,19 @@ export class ResourceInstallCoordinator<TEvent, TResult> {
     SharedInstall<TEvent, TResult>
   >()
   private readonly rootSubscribers = new WeakSet<ResourceInstallSubscriber<TEvent>>()
-  private readonly roots = new Map<string, RootInstall<TEvent, TResult>>()
+  private readonly roots = new Map<string, Set<RootInstall<TEvent, TResult>>>()
 
   runRoot(
     resourceId: string,
     listener: ((event: TEvent) => void) | undefined,
     task: (subscriber: ResourceInstallSubscriber<TEvent>) => Promise<TResult>,
+    policy = 'auto',
   ): Promise<TResult> {
-    const existingRoot = this.roots.get(resourceId)
-    if (existingRoot?.completion) return existingRoot.completion
+    const roots = this.roots.get(resourceId) ?? new Set<RootInstall<TEvent, TResult>>()
+    const activeRoot = () => Array.from(roots).find((root) => root.started)
+    const existingRoot = activeRoot()
+    if (existingRoot?.policy === policy && existingRoot.completion)
+      return existingRoot.completion
 
     const controller = new AbortController()
     let root!: RootInstall<TEvent, TResult>
@@ -61,16 +68,34 @@ export class ResourceInstallCoordinator<TEvent, TResult> {
       },
     }
     root = {
+      started: !existingRoot,
       controller,
+      policy,
       subscriber,
     }
     this.rootSubscribers.add(subscriber)
-    this.roots.set(resourceId, root)
+    roots.add(root)
+    this.roots.set(resourceId, roots)
 
-    const completion = startAsyncTask(async () => await task(subscriber)).finally(() => {
-      if (this.roots.get(resourceId) === root) {
-        this.roots.delete(resourceId)
+    const completion = startAsyncTask(async () => {
+      if (!root.started) {
+        let active = activeRoot()
+        while (active?.completion) {
+          if (active.policy === policy)
+            return await waitForOperationWithAbort(active.completion, subscriber.signal)
+          await waitForOperationWithAbort(
+            active.completion.catch(() => undefined),
+            subscriber.signal,
+          )
+          active = activeRoot()
+        }
+        root.started = true
       }
+      throwIfAborted(subscriber.signal)
+      return await task(subscriber)
+    }).finally(() => {
+      roots.delete(root)
+      if (!roots.size) this.roots.delete(resourceId)
     })
     root.completion = completion
     return completion
@@ -93,17 +118,24 @@ export class ResourceInstallCoordinator<TEvent, TResult> {
     resourceId: string,
     subscriber: ResourceInstallSubscriber<TEvent>,
     task: (context: ResourceInstallContext<TEvent>) => Promise<TResult>,
+    policy = 'auto',
   ): Promise<TResult> {
     throwIfAborted(subscriber.signal)
 
     let operation = this.operations.get(resourceId)
-    if (operation && !operation.acceptingSubscribers) {
-      await operation.promise.catch(() => undefined)
+    while (
+      operation &&
+      (!operation.acceptingSubscribers || operation.policy !== policy)
+    ) {
+      await waitForOperationWithAbort(
+        operation.promise.catch(() => undefined),
+        subscriber.signal,
+      )
       throwIfAborted(subscriber.signal)
       operation = this.operations.get(resourceId)
     }
     if (!operation) {
-      operation = this.createOperation(resourceId, task)
+      operation = this.createOperation(resourceId, task, policy)
     }
 
     operation.subscribers.add(subscriber)
@@ -151,9 +183,19 @@ export class ResourceInstallCoordinator<TEvent, TResult> {
   }
 
   async cancelAndWait(resourceId: string): Promise<ResourceCancellationOutcome> {
-    const root = this.roots.get(resourceId)
-    if (root) {
-      return await root.subscriber.cancel()
+    const roots = this.roots.get(resourceId)
+    if (roots) {
+      const results = await Promise.allSettled(
+        Array.from(roots, (root) => root.subscriber.cancel()),
+      )
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason
+      }
+      return results.some(
+        (result) => result.status === 'fulfilled' && result.value === 'too_late',
+      )
+        ? 'too_late'
+        : 'cancelled'
     }
 
     const operation = this.operations.get(resourceId)
@@ -164,6 +206,7 @@ export class ResourceInstallCoordinator<TEvent, TResult> {
   private createOperation(
     resourceId: string,
     task: (context: ResourceInstallContext<TEvent>) => Promise<TResult>,
+    policy: string,
   ): SharedInstall<TEvent, TResult> {
     const controller = new AbortController()
     const subscribers = new Set<ResourceInstallSubscriber<TEvent>>()
@@ -188,6 +231,7 @@ export class ResourceInstallCoordinator<TEvent, TResult> {
       },
       promise: Promise.resolve(undefined as TResult),
       resourceId,
+      policy,
       state: 'running',
       subscribers,
     }

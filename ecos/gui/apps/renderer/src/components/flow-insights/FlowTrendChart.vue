@@ -1,14 +1,9 @@
 <template>
-  <div
-    ref="chartElement"
-    class="flow-trend-chart"
-    :class="{ 'is-running': hasAnimatedSeries }"
-    :aria-label="label"
-  />
+  <div ref="chartElement" class="flow-trend-chart" :aria-label="label" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
@@ -103,12 +98,10 @@ const emit = defineEmits<{
 }>()
 
 const themeStore = useThemeStore()
-const { themeName } = storeToRefs(themeStore)
+const { themeName, themePreset } = storeToRefs(themeStore)
 const chartElement = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
-
-const hasAnimatedSeries = computed(() => props.series.some((item) => item.animated))
 
 function compactNumber(value: number): string {
   if (!Number.isFinite(value)) return '--'
@@ -236,7 +229,7 @@ async function renderChart(): Promise<void> {
     const pieSeries = props.series[0]
     chart.setOption(
       {
-        animationDuration: 180,
+        animation: false,
         tooltip: {
           appendToBody: true,
           trigger: 'item',
@@ -281,8 +274,8 @@ async function renderChart(): Promise<void> {
 
   chart.setOption(
     {
-      animationDuration: hasAnimatedSeries.value ? 900 : 180,
-      animationEasing: hasAnimatedSeries.value ? 'cubicOut' : 'cubicInOut',
+      color: palette,
+      animation: false,
       grid: {
         left: 56,
         right: hasSecondAxis ? 56 : 24,
@@ -372,7 +365,13 @@ async function renderChart(): Promise<void> {
           borderRadius: item.type === 'bar' && !item.stack ? [3, 3, 0, 0] : 0,
           opacity: item.animated ? 0.92 : 1,
         },
-        lineStyle: item.dashed ? { type: 'dashed' } : undefined,
+        lineStyle:
+          item.type === 'line'
+            ? {
+                color: item.color ?? palette[index % palette.length],
+                ...(item.dashed ? { type: 'dashed' } : {}),
+              }
+            : undefined,
         symbol: item.symbol ?? 'circle',
         symbolRotate: item.symbolRotate,
         symbolSize: item.symbol ? 9 : 6,
@@ -422,7 +421,7 @@ watch(
   { deep: true, immediate: true },
 )
 
-watch(themeName, async () => {
+watch([themeName, themePreset], async () => {
   disposeChart()
   await renderChart()
 })
@@ -438,15 +437,5 @@ onBeforeUnmount(() => {
   min-height: 0;
   min-width: 0;
   width: 100%;
-}
-
-.flow-trend-chart.is-running {
-  animation: flow-trend-running 1.6s ease-in-out infinite;
-}
-
-@keyframes flow-trend-running {
-  50% {
-    filter: saturate(1.15);
-  }
 }
 </style>

@@ -1,108 +1,111 @@
 <template>
   <div
-    class="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-4 sm:p-6"
+    class="frontend-wizard-overlay fixed inset-0 z-[100] flex items-center justify-center"
+    :class="isWizardMaximized ? 'p-0' : 'p-4 sm:p-6'"
   >
     <div
-      class="relative flex h-[85vh] max-h-[850px] w-full max-w-5xl flex-col overflow-hidden rounded-[24px] border border-white/10 bg-(--bg-primary) shadow-[0_32px_64px_-16px_rgba(0,0,0,0.5)] ring-1 ring-black/5 dark:border-white/5 dark:ring-white/5"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="frontend-wizard-title"
+      class="relative flex w-full flex-col overflow-hidden border border-(--border-color) bg-(--bg-primary) shadow-(--shadow-modal,0_20px_48px_-16px_rgba(0,0,0,0.45))"
+      :class="
+        isWizardMaximized
+          ? 'h-full max-h-none max-w-none rounded-none'
+          : 'h-[88vh] max-h-[880px] max-w-6xl rounded-xl'
+      "
     >
-      <div class="absolute top-0 right-0 left-0 h-1 bg-(--accent-color)"></div>
-
-      <button
-        class="absolute top-6 right-6 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-(--bg-secondary)/80 text-(--text-secondary) transition-colors hover:bg-(--border-color) hover:text-(--text-primary) disabled:cursor-not-allowed disabled:opacity-50"
-        :disabled="isCreating"
-        @click="requestClose"
-      >
-        <i class="ri-close-line text-lg"></i>
-      </button>
-
-      <div class="flex h-full flex-col md:flex-row">
-        <aside
-          class="relative flex w-full shrink-0 flex-col border-r border-(--border-color)/40 bg-(--bg-secondary)/40 p-8 md:w-80 md:p-10"
+      <div class="absolute top-4 right-6 z-20 flex gap-2">
+        <button
+          type="button"
+          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-(--border-color) bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-tertiary) hover:text-(--text-primary)"
+          :title="isWizardMaximized ? 'Restore window' : 'Maximize window'"
+          :aria-label="isWizardMaximized ? 'Restore window' : 'Maximize window'"
+          :aria-pressed="isWizardMaximized"
+          @click="isWizardMaximized = !isWizardMaximized"
         >
-          <div
-            class="pointer-events-none absolute top-0 left-0 h-full w-full bg-gradient-to-b from-white/5 to-transparent"
-          ></div>
+          <i
+            :class="isWizardMaximized ? 'ri-fullscreen-exit-line' : 'ri-fullscreen-line'"
+            aria-hidden="true"
+          ></i>
+        </button>
+        <button
+          type="button"
+          title="Close"
+          aria-label="Close"
+          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-(--border-color) bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-tertiary) hover:text-(--text-primary) disabled:cursor-not-allowed disabled:bg-(--bg-tertiary) disabled:text-(--text-secondary)"
+          :disabled="isCreating"
+          @click="requestClose"
+        >
+          <i class="ri-close-line text-lg" aria-hidden="true"></i>
+        </button>
+      </div>
 
-          <div class="relative z-10 mb-12">
-            <h1 class="text-3xl font-bold tracking-tight text-(--text-primary)">
-              New Workspace
+      <div class="flex min-h-0 flex-1 flex-col md:flex-row">
+        <aside
+          class="flex w-full shrink-0 flex-col border-b border-(--border-color) bg-(--bg-secondary) p-6 md:w-72 md:border-r md:border-b-0"
+        >
+          <div class="mb-5 pr-20 md:pr-0">
+            <h1
+              id="frontend-wizard-title"
+              class="text-xl font-bold text-(--text-primary)"
+            >
+              {{
+                initialConfig?.replaceExistingWorkspace
+                  ? 'Reconfigure Workspace'
+                  : 'New Workspace'
+              }}
             </h1>
-            <p class="mt-2 text-sm text-(--text-secondary)">
+            <p class="mt-1 text-sm text-(--text-secondary)">
               Frontend verification setup
             </p>
           </div>
 
-          <div class="relative z-10 flex flex-col gap-8">
-            <template v-for="(step, index) in steps" :key="step.id">
-              <div
-                class="group relative flex items-start gap-4"
+          <ol class="flex flex-wrap gap-x-4 gap-y-2 md:flex-col md:gap-5">
+            <li v-for="step in steps" :key="step.id">
+              <button
+                type="button"
+                class="flex items-center gap-2 rounded-md text-left text-sm font-semibold enabled:cursor-pointer enabled:hover:text-(--text-primary)"
                 :class="
-                  step.id <= highestStep && step.id !== currentStep
-                    ? 'cursor-pointer transition-opacity hover:opacity-80'
-                    : 'cursor-default'
+                  step.id <= currentStep
+                    ? 'text-(--text-primary)'
+                    : 'text-(--text-secondary)'
+                "
+                :aria-current="step.id === currentStep ? 'step' : undefined"
+                :disabled="
+                  step.id === currentStep ||
+                  (step.id > currentStep && (step.id > highestStep || !canProceed))
                 "
                 @click="handleStepClick(step.id)"
               >
-                <div
-                  v-if="index < steps.length - 1"
-                  class="absolute top-12 bottom-[-32px] left-5 w-[2px] -translate-x-1/2 rounded-full transition-colors"
+                <span
+                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border"
                   :class="
-                    currentStep > step.id
-                      ? 'bg-(--accent-color)'
-                      : 'bg-(--border-color)/60'
+                    step.id <= currentStep
+                      ? 'border-transparent bg-(--accent-action) text-(--accent-text)'
+                      : 'border-(--border-color) bg-(--bg-primary) text-(--text-secondary)'
                   "
-                ></div>
-
-                <div class="relative z-10 flex shrink-0 flex-col items-center">
-                  <div
-                    :class="[
-                      'flex h-10 w-10 items-center justify-center rounded-full text-sm font-semibold shadow-sm transition-colors',
-                      currentStep > step.id
-                        ? 'border border-transparent bg-(--accent-color) text-white ring-4 ring-(--accent-color)/20'
-                        : currentStep === step.id
-                          ? 'border border-transparent bg-(--accent-color) text-white ring-4 ring-(--accent-color)/30'
-                          : 'border border-(--border-color) bg-(--bg-primary)/80 text-(--text-secondary)',
-                    ]"
-                  >
-                    <i v-if="currentStep > step.id" class="ri-check-line text-lg"></i>
-                    <span v-else>{{ step.id }}</span>
-                  </div>
-                </div>
-
-                <div
-                  class="flex flex-col pt-2 transition-transform"
-                  :class="currentStep === step.id ? 'translate-x-1' : ''"
                 >
-                  <span
-                    :class="[
-                      'text-base font-semibold transition-colors',
-                      currentStep >= step.id
-                        ? 'text-(--text-primary)'
-                        : 'text-(--text-secondary)',
-                    ]"
-                  >
-                    {{ step.title }}
-                  </span>
-                  <span
-                    v-if="currentStep === step.id"
-                    class="mt-1 text-xs font-medium tracking-wide text-(--accent-color) uppercase"
-                  >
-                    In Progress
-                  </span>
-                </div>
-              </div>
-            </template>
-          </div>
+                  <i
+                    v-if="currentStep > step.id"
+                    class="ri-check-line"
+                    aria-hidden="true"
+                  ></i>
+                  <span v-else>{{ step.id }}</span>
+                </span>
+                {{ step.title }}
+              </button>
+            </li>
+          </ol>
         </aside>
 
-        <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
-          <div class="shrink-0 px-8 pt-6 md:px-12">
+        <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-(--bg-primary)">
+          <div class="shrink-0 px-6 pt-4 md:pr-28 md:pl-8">
             <FrontendExperimentalBanner />
           </div>
 
           <div
             ref="wizardScrollRef"
-            class="custom-scrollbar flex-1 overflow-y-auto p-8 md:p-12"
+            class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-6 md:p-8"
           >
             <Transition name="fade-slide" mode="out-in">
               <section
@@ -126,18 +129,18 @@
                 <div class="space-y-6">
                   <section
                     v-if="!standaloneWorkspace"
-                    class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5"
+                    class="rounded-xl border border-(--border-color) bg-(--bg-secondary) p-5"
                   >
                     <div
                       v-if="!lockProjectContext"
-                      class="mb-5 inline-flex rounded-lg border border-(--border-color) bg-(--bg-primary)/80 p-1"
+                      class="mb-5 inline-flex rounded-lg border border-(--border-color) bg-(--bg-primary) p-1"
                     >
                       <button
                         type="button"
                         class="rounded-md px-4 py-2 text-sm font-semibold transition-colors"
                         :class="
                           projectContext.mode === 'select'
-                            ? 'bg-(--accent-color) text-white'
+                            ? 'bg-(--accent-action) text-(--accent-text)'
                             : 'text-(--text-secondary) hover:text-(--text-primary)'
                         "
                         @click="setProjectMode('select')"
@@ -149,7 +152,7 @@
                         class="rounded-md px-4 py-2 text-sm font-semibold transition-colors"
                         :class="
                           projectContext.mode === 'create'
-                            ? 'bg-(--accent-color) text-white'
+                            ? 'bg-(--accent-action) text-(--accent-text)'
                             : 'text-(--text-secondary) hover:text-(--text-primary)'
                         "
                         @click="setProjectMode('create')"
@@ -160,7 +163,7 @@
 
                     <div
                       v-if="projectManifestError"
-                      class="mb-5 rounded-lg border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+                      class="mb-5 rounded-lg border border-(--danger-color) bg-(--danger-bg) px-4 py-3 text-sm text-(--danger-color)"
                     >
                       {{ projectManifestError }}
                     </div>
@@ -169,7 +172,8 @@
                       <div>
                         <label
                           class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                          >Project Root <span class="text-red-500">*</span></label
+                          >Project Root
+                          <span class="text-(--danger-color)">*</span></label
                         >
                         <div class="flex gap-3">
                           <input
@@ -178,17 +182,15 @@
                             type="text"
                             placeholder="Choose an existing frontend project..."
                             :class="[
-                              'min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none',
-                              lockProjectContext
-                                ? 'cursor-default opacity-75'
-                                : 'cursor-pointer',
+                              'min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none',
+                              lockProjectContext ? 'cursor-default' : 'cursor-pointer',
                             ]"
                             @click="selectProjectRoot"
                           />
                           <button
                             v-if="!lockProjectContext"
                             type="button"
-                            class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
+                            class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary) px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
                             @click="selectProjectRoot"
                           >
                             <i class="ri-folder-open-line"></i>
@@ -221,8 +223,8 @@
                             :class="
                               normalizePath(projectContext.project_root) ===
                               normalizePath(project.path)
-                                ? 'border-(--accent-color) bg-(--accent-color)/10'
-                                : 'border-(--border-color) bg-(--bg-secondary)/35 hover:border-(--accent-color)/45'
+                                ? 'border-(--accent-color) bg-(--accent-soft)'
+                                : 'border-(--border-color) bg-(--bg-secondary) hover:border-(--accent-color)'
                             "
                             @click="selectProjectFromHistory(project)"
                           >
@@ -261,7 +263,8 @@
                       <div>
                         <label
                           class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                          >Project Parent Path <span class="text-red-500">*</span></label
+                          >Project Parent Path
+                          <span class="text-(--danger-color)">*</span></label
                         >
                         <div class="flex gap-3">
                           <input
@@ -269,12 +272,12 @@
                             readonly
                             type="text"
                             placeholder="Choose where to create the project..."
-                            class="min-w-0 flex-1 cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none"
+                            class="min-w-0 flex-1 cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none"
                             @click="selectProjectParentPath"
                           />
                           <button
                             type="button"
-                            class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
+                            class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary) px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
                             @click="selectProjectParentPath"
                           >
                             <i class="ri-folder-open-line"></i>
@@ -287,7 +290,7 @@
                     <div class="mt-5">
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Project Name <span class="text-red-500">*</span></label
+                        >Project Name <span class="text-(--danger-color)">*</span></label
                       >
                       <input
                         v-model.trim="projectContext.project_name"
@@ -295,19 +298,24 @@
                         placeholder="e.g. project_fe"
                         :readonly="lockProjectContext"
                         :class="[
-                          'w-full rounded-lg border bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)',
-                          projectNameError ? 'border-red-500' : 'border-(--border-color)',
-                          lockProjectContext ? 'cursor-default opacity-75' : '',
+                          'w-full rounded-lg border bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)',
+                          projectNameError
+                            ? 'border-(--danger-color)'
+                            : 'border-(--border-color)',
+                          lockProjectContext ? 'cursor-default' : '',
                         ]"
                         @input="handleProjectNameInput"
                       />
-                      <p v-if="projectNameError" class="mt-2 text-xs text-red-500">
+                      <p
+                        v-if="projectNameError"
+                        class="mt-2 text-xs text-(--danger-color)"
+                      >
                         {{ projectNameError }}
                       </p>
                     </div>
 
                     <div
-                      class="mt-5 grid gap-3 rounded-lg border border-(--border-color) bg-(--bg-primary)/70 p-4 text-sm md:grid-cols-2"
+                      class="mt-5 grid gap-3 rounded-lg border border-(--border-color) bg-(--bg-primary) p-4 text-sm md:grid-cols-2"
                     >
                       <div>
                         <span
@@ -337,27 +345,31 @@
                   </section>
 
                   <section
-                    class="space-y-5 rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5"
+                    class="space-y-5 rounded-xl border border-(--border-color) bg-(--bg-secondary) p-5"
                   >
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Workspace Name <span class="text-red-500">*</span></label
+                        >Workspace Name
+                        <span class="text-(--danger-color)">*</span></label
                       >
                       <input
                         v-model.trim="workspaceName"
                         type="text"
                         placeholder="e.g. ws_0001"
                         :disabled="lockWorkspaceDirectory"
-                        class="w-full rounded-lg border bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                        class="w-full rounded-lg border bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                         :class="
                           workspaceNameError
-                            ? 'border-red-500'
+                            ? 'border-(--danger-color)'
                             : 'border-(--border-color)'
                         "
                         @input="workspaceNameTouched = true"
                       />
-                      <p v-if="workspaceNameError" class="mt-2 text-xs text-red-500">
+                      <p
+                        v-if="workspaceNameError"
+                        class="mt-2 text-xs text-(--danger-color)"
+                      >
                         {{ workspaceNameError }}
                       </p>
                     </div>
@@ -365,7 +377,7 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Design Name <span class="text-red-500">*</span></label
+                        >Design Name <span class="text-(--danger-color)">*</span></label
                       >
                       <input
                         v-model.trim="config.parameters.design"
@@ -377,16 +389,21 @@
                             Boolean(selectedProjectManifest))
                         "
                         :class="[
-                          'w-full rounded-lg border bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)',
-                          designNameError ? 'border-red-500' : 'border-(--border-color)',
+                          'w-full rounded-lg border bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)',
+                          designNameError
+                            ? 'border-(--danger-color)'
+                            : 'border-(--border-color)',
                           lockProjectContext ||
                           (projectContext.mode === 'select' && selectedProjectManifest)
-                            ? 'cursor-default opacity-75'
+                            ? 'cursor-default'
                             : '',
                         ]"
                         @input="designNameTouched = true"
                       />
-                      <p v-if="designNameError" class="mt-2 text-xs text-red-500">
+                      <p
+                        v-if="designNameError"
+                        class="mt-2 text-xs text-(--danger-color)"
+                      >
                         {{ designNameError }}
                       </p>
                     </div>
@@ -400,7 +417,7 @@
                         v-model="config.parameters.description"
                         rows="3"
                         placeholder="Briefly describe this frontend flow..."
-                        class="w-full resize-none rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                        class="w-full resize-none rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                       ></textarea>
                     </div>
 
@@ -455,12 +472,12 @@
                         >Workspace Location</span
                       >
                       <p
-                        class="mt-1 truncate rounded-lg border border-(--border-color) bg-(--bg-primary)/70 px-3 py-2.5 font-mono text-sm text-(--text-primary)"
+                        class="mt-1 truncate rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 font-mono text-sm text-(--text-primary)"
                         :title="config.directory"
                       >
                         {{ config.directory || '-' }}
                       </p>
-                      <p v-if="directoryError" class="mt-2 text-xs text-red-500">
+                      <p v-if="directoryError" class="mt-2 text-xs text-(--danger-color)">
                         {{ directoryError }}
                       </p>
                     </div>
@@ -512,7 +529,7 @@
                   <section>
                     <div class="mb-3 flex items-center justify-between gap-3">
                       <label class="text-sm font-semibold text-(--text-primary)"
-                        >CPU <span class="text-red-500">*</span></label
+                        >CPU <span class="text-(--danger-color)">*</span></label
                       >
                       <span class="text-xs text-(--text-secondary)"
                         >{{ visibleCores.length }} options</span
@@ -534,9 +551,9 @@
                   <section v-if="selectedCoreId === CUSTOM_FILELIST_ID" class="group">
                     <label
                       for="cpu-top-module"
-                      class="mb-2 block text-sm font-semibold text-(--text-primary) transition-colors group-focus-within:text-(--accent-color)"
+                      class="mb-2 block text-sm font-semibold text-(--text-primary) transition-colors group-focus-within:text-(--text-primary)"
                     >
-                      CPU Top Module <span class="text-red-500">*</span>
+                      CPU Top Module <span class="text-(--danger-color)">*</span>
                     </label>
                     <input
                       id="cpu-top-module"
@@ -547,15 +564,15 @@
                       placeholder="e.g. ysyx_00000000"
                       :aria-invalid="Boolean(cpuTopModuleError)"
                       :class="[
-                        'w-full rounded-xl border bg-(--bg-secondary)/40 px-4 py-3.5 font-mono text-(--text-primary) shadow-sm transition-colors placeholder:text-(--text-secondary)/50 focus:bg-(--bg-primary)/80 focus:outline-none',
+                        'w-full rounded-xl border bg-(--bg-secondary) px-4 py-3.5 font-mono text-(--text-primary) transition-colors placeholder:text-(--text-secondary) focus:bg-(--bg-primary) focus:outline-none',
                         cpuTopModuleError
-                          ? 'border-red-500 focus:border-red-500'
+                          ? 'border-(--danger-color) focus:border-(--danger-color)'
                           : 'border-(--border-color) focus:border-(--accent-color)',
                       ]"
                     />
                     <p
                       v-if="cpuTopModuleError"
-                      class="mt-2 flex items-center gap-1 text-xs text-red-500"
+                      class="mt-2 flex items-center gap-1 text-xs text-(--danger-color)"
                     >
                       <i class="ri-error-warning-fill"></i> {{ cpuTopModuleError }}
                     </p>
@@ -573,7 +590,8 @@
                     >
                       <div>
                         <label class="text-sm font-semibold text-(--text-primary)"
-                          >CPU Design Files <span class="text-red-500">*</span></label
+                          >CPU Design Files
+                          <span class="text-(--danger-color)">*</span></label
                         >
                         <p class="mt-1 text-xs text-(--text-secondary)">
                           Provide an existing filelist or select the RTL files directly.
@@ -731,7 +749,7 @@
                   <section>
                     <div class="mb-3 flex items-center justify-between gap-3">
                       <label class="text-sm font-semibold text-(--text-primary)"
-                        >SoC Harness <span class="text-red-500">*</span></label
+                        >SoC Harness <span class="text-(--danger-color)">*</span></label
                       >
                       <span class="text-xs text-(--text-secondary)"
                         >{{ visibleSocHarnesses.length }} options</span
@@ -820,7 +838,7 @@
                         <div
                           class="flex items-center gap-2 text-sm font-bold text-(--text-primary)"
                         >
-                          <i class="ri-code-box-line text-(--accent-color)"></i>
+                          <i class="ri-code-box-line text-(--text-primary)"></i>
                           <span>CPU Top IO Contract</span>
                         </div>
                         <p class="mt-1 text-xs text-(--text-secondary)">
@@ -863,10 +881,10 @@
                     </div>
 
                     <div
-                      class="mt-4 overflow-hidden rounded-xl border border-(--border-color)/70 bg-(--bg-primary)/65"
+                      class="mt-4 overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-primary)"
                     >
                       <div
-                        class="flex items-center justify-between gap-3 border-b border-(--border-color)/70 px-4 py-2.5"
+                        class="flex items-center justify-between gap-3 border-b border-(--border-color) px-4 py-2.5"
                       >
                         <span
                           class="text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
@@ -914,18 +932,18 @@
               <section v-else key="step3" class="mx-auto w-full max-w-2xl">
                 <div class="mb-10 text-center">
                   <div
-                    class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border shadow-sm"
+                    class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border"
                     :class="
                       validationOk
-                        ? 'border-green-500/20 bg-green-500/10'
-                        : 'border-red-500/20 bg-red-500/10'
+                        ? 'border-(--success-color) bg-(--success-bg)'
+                        : 'border-(--danger-color) bg-(--danger-bg)'
                     "
                   >
                     <i
                       :class="
                         validationOk
-                          ? 'ri-check-double-line text-green-500'
-                          : 'ri-error-warning-line text-red-500'
+                          ? 'ri-check-double-line text-(--success-color)'
+                          : 'ri-error-warning-line text-(--danger-color)'
                       "
                       class="text-3xl"
                     ></i>
@@ -1110,11 +1128,11 @@
           </div>
 
           <div
-            class="z-10 flex shrink-0 items-center justify-between border-t border-(--border-color)/60 bg-(--bg-primary)/80 px-8 py-6 shadow-[0_-10px_30px_-15px_rgba(0,0,0,0.1)] backdrop-blur-md md:px-12"
+            class="flex shrink-0 items-center justify-between border-t border-(--border-color) bg-(--bg-primary) px-6 py-3 md:px-8"
           >
             <button
               v-if="currentStep > 1"
-              class="flex cursor-pointer items-center gap-2 rounded-xl border border-(--border-color) bg-(--bg-secondary)/40 px-6 py-3 font-semibold text-(--text-primary) shadow-sm transition-colors hover:bg-(--bg-secondary)/80"
+              class="flex cursor-pointer items-center gap-2 rounded-md border border-(--border-color) bg-(--bg-secondary) px-3 py-1.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
               @click="prevStep"
             >
               <i class="ri-arrow-left-line"></i>
@@ -1122,9 +1140,9 @@
             </button>
             <div v-else></div>
 
-            <div class="flex items-center gap-4">
+            <div class="flex items-center gap-2">
               <button
-                class="cursor-pointer rounded-xl px-6 py-3 font-semibold text-(--text-secondary) transition-colors hover:bg-(--bg-secondary)/50 hover:text-(--text-primary) disabled:cursor-not-allowed disabled:opacity-50"
+                class="cursor-pointer rounded-md px-3 py-1.5 text-sm font-semibold text-(--text-secondary) transition-colors hover:bg-(--bg-secondary) hover:text-(--text-primary) disabled:cursor-not-allowed disabled:bg-(--bg-tertiary) disabled:text-(--text-secondary)"
                 :disabled="isCreating"
                 @click="requestClose"
               >
@@ -1133,7 +1151,7 @@
 
               <button
                 v-if="currentStep < FINAL_STEP"
-                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-semibold text-white shadow-sm transition-all hover:bg-(--accent-color)/90 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-sm"
+                class="flex cursor-pointer items-center gap-2 rounded-md bg-(--accent-action) px-3 py-1.5 text-sm font-semibold text-(--accent-text) hover:outline hover:outline-(--accent-color) disabled:cursor-not-allowed disabled:bg-(--bg-tertiary) disabled:text-(--text-secondary)"
                 :disabled="!canProceed"
                 @click="nextStep"
               >
@@ -1143,13 +1161,21 @@
 
               <button
                 v-else
-                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-bold text-white shadow-md transition-all hover:opacity-90 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
+                class="flex cursor-pointer items-center gap-2 rounded-md bg-(--accent-action) px-3 py-1.5 text-sm font-bold text-(--accent-text) hover:outline hover:outline-(--accent-color) disabled:cursor-not-allowed disabled:bg-(--bg-tertiary) disabled:text-(--text-secondary)"
                 :disabled="isCreating || !canProceed"
                 @click="createProject"
               >
                 <i v-if="isCreating" class="ri-loader-4-line animate-spin"></i>
                 <i v-else class="ri-rocket-line"></i>
-                {{ isCreating ? 'Creating Workspace...' : 'Create Workspace' }}
+                {{
+                  initialConfig?.replaceExistingWorkspace
+                    ? isCreating
+                      ? 'Saving Changes...'
+                      : 'Save Changes'
+                    : isCreating
+                      ? 'Creating Workspace...'
+                      : 'Create Workspace'
+                }}
               </button>
             </div>
           </div>
@@ -1275,6 +1301,7 @@ function createEmptyCatalog(): FrontendCatalogPayload {
   }
 }
 
+const isWizardMaximized = ref(false)
 const currentStep = ref(1)
 const highestStep = ref(1)
 const isCreating = computed(() => props.creating)
@@ -1704,11 +1731,13 @@ const canProceed = computed(() => {
 })
 
 onUnmounted(() => {
+  document.removeEventListener('keydown', handleWizardKeydown)
   validationToken += 1
   projectManifestLoadGeneration += 1
 })
 
 onMounted(() => {
+  document.addEventListener('keydown', handleWizardKeydown)
   syncProjectTarget()
   if (isCpuCore.value) void loadCatalog()
   if (!lockProjectContext.value) void loadProjectHistoryEntries()
@@ -2266,11 +2295,11 @@ function cpuRtlFileDirectory(file: string): string {
 function cpuRtlFileIcon(file: string): string {
   const normalized = file.toLowerCase()
   if (normalized.endsWith('.vh') || normalized.endsWith('.svh')) {
-    return 'ri-file-text-line text-amber-400'
+    return 'ri-file-text-line text-(--warn-color)'
   }
   return normalized.endsWith('.sv')
-    ? 'ri-code-s-slash-line text-sky-400'
-    : 'ri-file-code-line text-emerald-400'
+    ? 'ri-code-s-slash-line text-(--text-primary)'
+    : 'ri-file-code-line text-(--success-color)'
 }
 
 async function confirmCpuRtlSelection(): Promise<void> {
@@ -2427,6 +2456,10 @@ const requestClose = () => {
   if (!isCreating.value) emit('close')
 }
 
+function handleWizardKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') requestClose()
+}
+
 const CatalogCard = defineComponent({
   props: {
     active: { type: Boolean, required: true },
@@ -2445,10 +2478,10 @@ const CatalogCard = defineComponent({
     const comboClass = () => {
       if (!props.compatibility) return 'bg-(--bg-primary) text-(--text-secondary)'
       if (props.compatibility.support_level === 'supported')
-        return 'bg-emerald-500/10 text-emerald-400'
+        return 'bg-(--success-bg) text-(--success-color)'
       if (props.compatibility.support_level === 'experimental')
-        return 'bg-amber-500/10 text-amber-400'
-      return 'bg-red-500/10 text-red-400'
+        return 'bg-(--warn-bg) text-(--warn-color)'
+      return 'bg-(--danger-bg) text-(--danger-color)'
     }
     const comboLabel = () => {
       if (!props.compatibility) return ''
@@ -2463,9 +2496,9 @@ const CatalogCard = defineComponent({
         'button',
         {
           class: [
-            'group cursor-pointer rounded-xl border bg-(--bg-secondary)/30 p-4 text-left transition-colors hover:bg-(--bg-secondary)/70',
+            'group cursor-pointer rounded-xl border bg-(--bg-secondary) p-4 text-left transition-colors hover:bg-(--bg-secondary)',
             props.active
-              ? 'border-(--accent-color) ring-2 ring-(--accent-color)/20'
+              ? 'border-(--accent-color) ring-1 ring-(--accent-color)'
               : 'border-(--border-color) hover:border-(--text-secondary)',
           ],
           type: 'button',
@@ -2478,11 +2511,11 @@ const CatalogCard = defineComponent({
               'div',
               {
                 class:
-                  'flex h-10 w-10 items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-primary)/80',
+                  'flex h-10 w-10 items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-primary)',
               },
               [
                 h('i', {
-                  class: `${props.icon} text-lg ${props.active ? 'text-(--accent-color)' : 'text-(--text-secondary)'}`,
+                  class: `${props.icon} text-lg ${props.active ? 'text-(--text-primary)' : 'text-(--text-secondary)'}`,
                 }),
               ],
             ),
@@ -2492,9 +2525,9 @@ const CatalogCard = defineComponent({
                 class: [
                   'rounded-full px-2 py-1 text-[10px] font-semibold uppercase',
                   props.entry.status === 'stable'
-                    ? 'bg-emerald-500/10 text-emerald-400'
+                    ? 'bg-(--success-bg) text-(--success-color)'
                     : props.entry.status === 'experimental'
-                      ? 'bg-amber-500/10 text-amber-400'
+                      ? 'bg-(--warn-bg) text-(--warn-color)'
                       : 'bg-(--bg-primary) text-(--text-secondary)',
                 ],
               },
@@ -2518,10 +2551,10 @@ const CatalogCard = defineComponent({
                 class: [
                   'rounded px-1.5 py-0.5 text-[10px] font-semibold',
                   props.entry.integration_level === 'sim_ready'
-                    ? 'bg-emerald-500/10 text-emerald-400'
+                    ? 'bg-(--success-bg) text-(--success-color)'
                     : props.entry.integration_level === 'filelist_ready'
-                      ? 'bg-sky-500/10 text-sky-400'
-                      : 'bg-(--bg-primary)/70 text-(--text-secondary)',
+                      ? 'bg-(--accent-soft) text-(--text-primary)'
+                      : 'bg-(--bg-primary) text-(--text-secondary)',
                 ],
               },
               capability(),
@@ -2532,7 +2565,7 @@ const CatalogCard = defineComponent({
                     'span',
                     {
                       class:
-                        'rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400',
+                        'rounded bg-(--accent-soft) px-1.5 py-0.5 text-[10px] font-semibold text-(--text-primary)',
                     },
                     'Built-in filelist',
                   ),
@@ -2558,7 +2591,7 @@ const CatalogCard = defineComponent({
                     'span',
                     {
                       class:
-                        'rounded bg-(--bg-primary)/70 px-1.5 py-0.5 text-[10px] text-(--text-secondary)',
+                        'rounded bg-(--bg-primary) px-1.5 py-0.5 text-[10px] text-(--text-secondary)',
                     },
                     props.compatibility.supported_test_suites.join('/'),
                   ),
@@ -2570,7 +2603,7 @@ const CatalogCard = defineComponent({
                   'span',
                   {
                     class:
-                      'rounded bg-(--bg-primary)/70 px-1.5 py-0.5 text-[10px] text-(--text-secondary)',
+                      'rounded bg-(--bg-primary) px-1.5 py-0.5 text-[10px] text-(--text-secondary)',
                   },
                   String(isa),
                 ),
@@ -2593,9 +2626,9 @@ const StatusPill = defineComponent({
           class: [
             'ml-auto shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold uppercase',
             props.status === 'stable'
-              ? 'bg-emerald-500/10 text-emerald-400'
+              ? 'bg-(--success-bg) text-(--success-color)'
               : props.status === 'experimental'
-                ? 'bg-amber-500/10 text-amber-400'
+                ? 'bg-(--warn-bg) text-(--warn-color)'
                 : 'bg-(--bg-primary) text-(--text-secondary)',
           ],
         },
@@ -2619,11 +2652,11 @@ const PathPicker = defineComponent({
           'label',
           {
             class:
-              'mb-2 block text-sm font-semibold text-(--text-primary) transition-colors group-focus-within:text-(--accent-color)',
+              'mb-2 block text-sm font-semibold text-(--text-primary) transition-colors group-focus-within:text-(--text-primary)',
           },
           [
             props.label,
-            props.required ? h('span', { class: 'text-red-500' }, ' *') : null,
+            props.required ? h('span', { class: 'text-(--danger-color)' }, ' *') : null,
           ],
         ),
         h('div', { class: 'flex gap-3' }, [
@@ -2641,7 +2674,7 @@ const PathPicker = defineComponent({
               readonly: true,
               placeholder: 'Choose a file...',
               class:
-                'w-full cursor-pointer truncate rounded-xl border border-(--border-color) bg-(--bg-secondary)/40 py-3 pl-10 pr-4 text-(--text-primary) shadow-sm transition-colors placeholder:text-(--text-secondary)/50 focus:bg-(--bg-primary)/80',
+                'w-full cursor-pointer truncate rounded-xl border border-(--border-color) bg-(--bg-secondary) py-3 pl-10 pr-4 text-(--text-primary) transition-colors placeholder:text-(--text-secondary) focus:bg-(--bg-primary)',
               onClick: () => emit('browse'),
             }),
           ]),
@@ -2649,7 +2682,7 @@ const PathPicker = defineComponent({
             'button',
             {
               class:
-                'shrink-0 cursor-pointer rounded-xl border border-(--border-color) bg-(--bg-primary)/50 px-5 py-3 font-medium text-(--text-primary) shadow-sm transition-colors hover:border-(--text-secondary) hover:bg-(--bg-secondary)',
+                'shrink-0 cursor-pointer rounded-xl border border-(--border-color) bg-(--bg-primary) px-5 py-3 font-medium text-(--text-primary) transition-colors hover:border-(--text-secondary) hover:bg-(--bg-secondary)',
               onClick: () => emit('browse'),
             },
             'Browse',
@@ -2671,26 +2704,26 @@ const ReviewSection = defineComponent({
         'div',
         {
           class:
-            'overflow-hidden rounded-2xl border border-(--border-color) bg-(--bg-secondary)/20 backdrop-blur-sm',
+            'overflow-hidden rounded-2xl border border-(--border-color) bg-(--bg-secondary)',
         },
         [
           h(
             'div',
             {
               class:
-                'flex items-center justify-between border-b border-(--border-color)/60 bg-(--bg-secondary)/40 px-6 py-4',
+                'flex items-center justify-between border-b border-(--border-color) bg-(--bg-secondary) px-6 py-4',
             },
             [
               h(
                 'h3',
                 { class: 'flex items-center gap-2 font-bold text-(--text-primary)' },
-                [h('i', { class: `${props.icon} text-(--accent-color)` }), props.title],
+                [h('i', { class: `${props.icon} text-(--text-primary)` }), props.title],
               ),
               h(
                 'button',
                 {
                   class:
-                    'cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-(--accent-color) transition-colors hover:bg-(--accent-color)/10 hover:text-(--accent-color)/80',
+                    'cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-(--text-primary) transition-colors hover:bg-(--accent-soft)',
                   onClick: () => emit('edit'),
                 },
                 'Edit',
@@ -2727,7 +2760,7 @@ const ReviewItem = defineComponent({
             class: [
               'mt-1.5 truncate font-medium text-(--text-primary)',
               props.monospace
-                ? 'rounded-lg border border-(--border-color)/50 bg-(--bg-primary)/60 p-2.5 font-mono text-sm'
+                ? 'rounded-lg border border-(--border-color) bg-(--bg-primary) p-2.5 font-mono text-sm'
                 : '',
             ],
             title: props.value,
@@ -2740,6 +2773,14 @@ const ReviewItem = defineComponent({
 </script>
 
 <style scoped>
+.frontend-wizard-overlay {
+  background-color: color-mix(
+    in srgb,
+    light-dark(var(--text-primary), var(--bg-primary)) 45%,
+    transparent
+  );
+}
+
 .fade-slide-enter-active,
 .fade-slide-leave-active {
   transition:
@@ -2781,14 +2822,15 @@ const ReviewItem = defineComponent({
   gap: 0.65rem;
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  background: var(--bg-secondary);
   color: var(--text-secondary);
   padding: 1rem;
 }
 
 .state-panel.failed {
-  border-color: color-mix(in srgb, #ef4444 45%, var(--border-color));
-  background: color-mix(in srgb, #ef4444 8%, transparent);
+  border-color: var(--danger-color);
+  background: var(--danger-bg);
+  color: var(--text-primary);
 }
 
 .state-panel .text-action {
@@ -2815,7 +2857,7 @@ const ReviewItem = defineComponent({
   gap: 1rem;
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-secondary) 30%, transparent);
+  background: var(--bg-secondary);
   color: var(--text-primary);
   padding: 0.8rem 0.95rem;
   text-align: left;
@@ -2828,7 +2870,7 @@ const ReviewItem = defineComponent({
 .option-row:hover,
 .option-row.active {
   border-color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
+  background: var(--accent-soft);
 }
 
 .option-row > span:first-child {
@@ -2861,7 +2903,7 @@ const ReviewItem = defineComponent({
   overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-secondary) 38%, transparent);
+  background: var(--bg-secondary);
   padding: 0.2rem;
 }
 
@@ -2887,8 +2929,7 @@ const ReviewItem = defineComponent({
 
 .cpu-source-mode button.active {
   background: var(--bg-primary);
-  color: var(--accent-color);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  color: var(--text-primary);
 }
 
 .cpu-source-browser {
@@ -2899,7 +2940,7 @@ const ReviewItem = defineComponent({
   overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-secondary) 28%, transparent);
+  background: var(--bg-secondary);
 }
 
 .cpu-source-actions {
@@ -2917,10 +2958,10 @@ const ReviewItem = defineComponent({
   height: 2.5rem;
   align-items: center;
   justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--accent-color) 30%, var(--border-color));
+  border: 1px solid var(--border-color);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--accent-color) 9%, transparent);
-  color: var(--accent-color);
+  background: var(--accent-soft);
+  color: var(--text-primary);
   font-size: 1.15rem;
 }
 
@@ -2966,8 +3007,8 @@ const ReviewItem = defineComponent({
   width: 100%;
   margin-top: 1rem;
   border: 1px solid var(--accent-color);
-  background: var(--accent-color);
-  color: white;
+  background: var(--accent-action);
+  color: var(--accent-text);
   padding: 0.65rem 0.8rem;
 }
 
@@ -3053,8 +3094,8 @@ const ReviewItem = defineComponent({
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-  color: var(--accent-color) !important;
+  background: var(--accent-soft);
+  color: var(--text-primary) !important;
   font-size: 0.7rem;
   font-weight: 800;
 }
@@ -3099,7 +3140,7 @@ const ReviewItem = defineComponent({
 }
 
 .cpu-source-file-row:hover {
-  background: color-mix(in srgb, var(--bg-primary) 55%, transparent);
+  background: var(--bg-primary);
 }
 
 .cpu-source-file-row > i {
@@ -3140,8 +3181,8 @@ const ReviewItem = defineComponent({
 }
 
 .cpu-source-file-row button:hover {
-  background: color-mix(in srgb, #ef4444 10%, transparent);
-  color: #ef4444;
+  background: var(--danger-bg);
+  color: var(--danger-color);
 }
 
 .cpu-source-selection-footer {
@@ -3152,7 +3193,7 @@ const ReviewItem = defineComponent({
 .cpu-source-message {
   min-width: 0;
   overflow: hidden;
-  color: #ef4444;
+  color: var(--danger-color);
   font-size: 0.68rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3161,16 +3202,16 @@ const ReviewItem = defineComponent({
 .cpu-source-confirm {
   flex: 0 0 auto;
   border: 1px solid var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-  color: var(--accent-color);
+  background: var(--accent-soft);
+  color: var(--text-primary);
   padding: 0.58rem 0.8rem;
 }
 
 .cpu-source-confirm:disabled {
   border-color: var(--border-color);
+  background: var(--bg-tertiary);
   color: var(--text-secondary);
   cursor: not-allowed;
-  opacity: 0.6;
 }
 
 @media (max-width: 767px) {
@@ -3190,9 +3231,9 @@ const ReviewItem = defineComponent({
 
 .cpu-top-contract {
   scroll-margin-top: 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--accent-color) 25%, var(--border-color));
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--accent-color) 6%, var(--bg-secondary) 24%);
+  background: var(--accent-soft);
   padding: 1rem;
 }
 
@@ -3200,7 +3241,7 @@ const ReviewItem = defineComponent({
   min-width: 0;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
+  background: var(--bg-primary);
   padding: 0.65rem 0.75rem;
 }
 
@@ -3230,23 +3271,23 @@ const ReviewItem = defineComponent({
 .validation-panel {
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-secondary) 35%, transparent);
+  background: var(--bg-secondary);
   padding: 1rem;
 }
 
 .validation-panel.success {
-  border-color: color-mix(in srgb, #10b981 45%, var(--border-color));
-  background: color-mix(in srgb, #10b981 8%, transparent);
+  border-color: var(--success-color);
+  background: var(--success-bg);
 }
 
 .validation-panel.warning {
-  border-color: color-mix(in srgb, #f59e0b 45%, var(--border-color));
-  background: color-mix(in srgb, #f59e0b 8%, transparent);
+  border-color: var(--warn-color);
+  background: var(--warn-bg);
 }
 
 .validation-panel.failed {
-  border-color: color-mix(in srgb, #ef4444 45%, var(--border-color));
-  background: color-mix(in srgb, #ef4444 8%, transparent);
+  border-color: var(--danger-color);
+  background: var(--danger-bg);
 }
 
 .validation-head {
@@ -3257,7 +3298,7 @@ const ReviewItem = defineComponent({
 
 .validation-head > i {
   margin-top: 0.1rem;
-  color: var(--accent-color);
+  color: var(--text-primary);
   font-size: 1.1rem;
 }
 
@@ -3273,7 +3314,7 @@ const ReviewItem = defineComponent({
 
 .validation-head span {
   margin-top: 0.15rem;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: 0.78rem;
 }
 
@@ -3287,15 +3328,15 @@ const ReviewItem = defineComponent({
   display: flex;
   align-items: flex-start;
   gap: 0.45rem;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: 0.76rem;
 }
 
 .validation-issue.error i {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .validation-issue.warning i {
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 </style>

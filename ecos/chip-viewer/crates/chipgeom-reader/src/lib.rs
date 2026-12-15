@@ -201,12 +201,20 @@ pub struct ConnectivityMetadata {
     pub instance_name: String,
     pub pin_name: String,
     pub master_name: String,
+    #[serde(default)]
+    pub pin_direction: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct NetMetadata {
     pub name: String,
     pub kind: String,
+}
+
+impl NetMetadata {
+    pub fn is_pdn(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("power") || self.kind.eq_ignore_ascii_case("ground")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -295,6 +303,18 @@ impl GeometryDeltaStorage {
 
 impl GeometrySnapshot {
     pub fn open(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        let snapshot = Self::open_allow_empty_view(manifest_path)?;
+        if snapshot.view_tile_records().is_empty() && !snapshot.shapes().is_empty() {
+            anyhow::bail!(
+                "geometry.view.bin must contain view tile records for non-empty snapshots"
+            );
+        }
+        Ok(snapshot)
+    }
+
+    /// Open a checked snapshot for consumers with a shape-based overview fallback.
+    /// The view file and its valid header are still required.
+    pub fn open_allow_empty_view(manifest_path: impl AsRef<Path>) -> Result<Self> {
         let manifest = read_manifest(manifest_path.as_ref())?;
         let meta = mmap_checked(
             &manifest.meta,
@@ -564,11 +584,6 @@ impl GeometrySnapshot {
         }
         if self.sidmap_records().len() != self.shapes().len() {
             anyhow::bail!("geometry.sidmap.bin count does not match geometry.shapes.bin");
-        }
-        if self.view_tile_records().is_empty() && !self.shapes().is_empty() {
-            anyhow::bail!(
-                "geometry.view.bin must contain view tile records for non-empty snapshots"
-            );
         }
         Ok(())
     }
@@ -1202,6 +1217,9 @@ fn read_connectivity_metadata(path: Option<&Path>) -> Result<Vec<ConnectivityMet
             instance_name: metadata_string(fields[3]),
             pin_name: metadata_string(fields[4]),
             master_name: metadata_string(fields[5]),
+            pin_direction: fields
+                .get(6)
+                .map_or_else(String::new, |field| metadata_string(field)),
         }))
     })
 }
@@ -1775,9 +1793,9 @@ mod tests {
         let connectivity_path = snapshot_dir.join("geometry.connectivity.txt");
         std::fs::write(
             &connectivity_path,
-            "net\tkind\tendpoint_type\tinstance\tpin\tmaster\n\
+            "net\tkind\tendpoint_type\tinstance\tpin\tmaster\tpin_direction\n\
              clk\tclock\tinstance\tu0\tA\tINVX1\n\
-             clk\tclock\tio\t\tclk_in\t\n",
+             clk\tclock\tio\t\tclk_in\t\tinput\n",
         )
         .unwrap();
         let nets_path = snapshot_dir.join("geometry.nets.txt");
@@ -1785,7 +1803,7 @@ mod tests {
             &nets_path,
             "name\tkind\n\
              clk\tclock\n\
-             data\tunknown\n",
+             data\tunknown\nVDD\tpower\nanalog_return\tground\n",
         )
         .unwrap();
         let buses_path = snapshot_dir.join("geometry.buses.txt");
@@ -1947,6 +1965,8 @@ mod tests {
         assert_eq!(snapshot.connectivity_metadata()[0].instance_name, "u0");
         assert_eq!(snapshot.connectivity_metadata()[0].pin_name, "A");
         assert_eq!(snapshot.connectivity_metadata()[0].master_name, "INVX1");
+        assert_eq!(snapshot.connectivity_metadata()[0].pin_direction, "");
+        assert_eq!(snapshot.connectivity_metadata()[1].pin_direction, "input");
         assert_eq!(
             snapshot.net_metadata(),
             &[
@@ -1958,7 +1978,24 @@ mod tests {
                     name: "data".to_string(),
                     kind: "unknown".to_string(),
                 },
+                NetMetadata {
+                    name: "VDD".into(),
+                    kind: "power".into()
+                },
+                NetMetadata {
+                    name: "analog_return".into(),
+                    kind: "ground".into()
+                },
             ]
+        );
+        assert_eq!(
+            snapshot
+                .net_metadata()
+                .iter()
+                .filter(|net| net.is_pdn())
+                .map(|net| net.name.as_str())
+                .collect::<Vec<_>>(),
+            ["VDD", "analog_return"]
         );
         assert_eq!(
             snapshot.bus_metadata(),

@@ -240,7 +240,8 @@ describe('Home QoR comparison data', () => {
   })
 
   it('formats scores, values, and comparison labels for the detail dialog', () => {
-    expect(formatQorScore(88)).toBe('88')
+    expect(formatQorScore(88)).toBe('88.0')
+    expect(formatQorScore(81.45519607843136)).toBe('81.5')
     expect(formatQorScore(88.04)).toBe('88.0')
     expect(formatQorValue(60.824, 'MB')).toBe('60.824 MB')
     expect(

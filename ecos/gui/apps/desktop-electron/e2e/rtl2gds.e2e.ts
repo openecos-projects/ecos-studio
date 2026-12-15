@@ -18,6 +18,7 @@ import {
   readOverviewStepStates,
   registerWorkspaceRoot,
   runWorkspaceStep,
+  showFlowDag,
   waitFlowTerminal,
   waitToolchainReady,
   type WorkspaceJourney,
@@ -212,12 +213,10 @@ describe('product e2e: backend rtl2gds journey', () => {
     'keeps Workspace Flow cards and the run control synchronized during the rtl2gds flow',
     async () => {
       const page = launched!.page
-      await page.evaluate(() => {
-        window.location.hash = '#/workspace/home'
-      })
+      await showFlowDag(page)
       const flowDashboard = page.locator('.workspace-flow-dashboard')
       await flowDashboard.waitFor({ state: 'visible' })
-      const runControl = flowDashboard.locator('.flow-header .flow-run-icon-button')
+      const runControl = flowDashboard.locator('.workbench-header .flow-run-start-button')
       const readFlowCardStatus = async (stepName: string) =>
         flowDashboard.locator('.flow-step-card').evaluateAll((cards, name) => {
           const card = cards.find(
@@ -229,6 +228,8 @@ describe('product e2e: backend rtl2gds journey', () => {
         }, stepName)
       const deadline = Date.now() + FLOW_TIMEOUT_MS
       await runControl.click()
+      const preflightDialog = page.locator('.wb-dialog')
+      let confirmedPreflight = false
       await expect
         .poll(
           async () => {
@@ -238,6 +239,17 @@ describe('product e2e: backend rtl2gds journey', () => {
             operationId = projection.operations.find(
               (operation) => operation.workspaceDirectory === workspace!.workspaceDir,
             )?.operationId
+            if (
+              !operationId &&
+              !confirmedPreflight &&
+              (await preflightDialog.isVisible().catch(() => false))
+            ) {
+              const confirm = preflightDialog.locator('button.wb-primary:not([disabled])')
+              if (await confirm.isVisible().catch(() => false)) {
+                confirmedPreflight = true
+                await confirm.click()
+              }
+            }
             return operationId
           },
           { timeout: 30_000 },

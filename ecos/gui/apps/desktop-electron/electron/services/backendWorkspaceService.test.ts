@@ -210,38 +210,58 @@ function manifestForWorkspaces(workspaceIds: string[], baselineId: string) {
 }
 
 describe('BackendWorkspaceService', () => {
-  it('overlays the live flow state over the last engineering snapshot', () => {
-    const snapshot = engineeringSnapshot()
-    snapshot.flow = {
-      steps: [
-        {
-          name: 'Synthesis',
-          state: 'Success',
-          runtime: '0:0:1',
-          'peak memory (mb)': 1,
-          tool: 'yosys',
-          info: {},
-        },
-      ],
-    }
-    const persisted = persistedSnapshotResult(snapshot)
-    const flow = flowSection(persisted, {
-      steps: [
-        {
-          name: 'Synthesis',
-          state: 'Ongoing',
-          runtime: '',
-          peakMemory: 2,
-          tool: 'yosys',
-        },
-      ],
-    })
+  it.each([
+    ['Ongoing', 'running'],
+    ['Blocked', 'blocked'],
+  ])(
+    'overlays live %s state and diagnostics over the last engineering snapshot',
+    (liveState, expectedState) => {
+      const snapshot = engineeringSnapshot()
+      snapshot.flow = {
+        steps: [
+          {
+            name: 'Synthesis',
+            state: 'Success',
+            runtime: '0:0:1',
+            'peak memory (mb)': 1,
+            tool: 'yosys',
+            info: {},
+          },
+        ],
+      }
+      const persisted = persistedSnapshotResult(snapshot)
+      const failure = { kind: 'gate_blocked', summary: 'Blocked', message: 'Check gate' }
+      const notices = [{ code: 'setting', message: 'Ignored setting' }]
+      const flow = flowSection(persisted, {
+        steps: [
+          {
+            name: 'Synthesis',
+            state: liveState,
+            runtime: '',
+            peakMemory: 2,
+            failure,
+            notices,
+            tool: 'yosys',
+          },
+        ],
+      })
 
-    expect(flow).toMatchObject({
-      status: 'ready',
-      data: { steps: [{ name: 'Synthesis', state: 'running', peakMemoryMb: 2 }] },
-    })
-  })
+      expect(flow).toMatchObject({
+        status: 'ready',
+        data: {
+          steps: [
+            {
+              name: 'Synthesis',
+              state: expectedState,
+              peakMemoryMb: 2,
+              failure,
+              notices,
+            },
+          ],
+        },
+      })
+    },
+  )
 
   it('invalidates the previous Context when its window scope is cleared', async () => {
     const service = new BackendWorkspaceService({
@@ -296,6 +316,7 @@ describe('BackendWorkspaceService', () => {
     })
     const snapshot = engineeringSnapshot()
     snapshot.parameters.die_area = { utilitization: 0.41 }
+    snapshot.parameters.site_width_dbu = 190
     const service = new BackendWorkspaceService({
       projectManagementReadService: {
         readEngineeringSnapshot: vi
@@ -315,6 +336,7 @@ describe('BackendWorkspaceService', () => {
           data: {
             clock: 'clk',
             coreUtilization: 0.41,
+            siteWidthDbu: 190,
             design: 'gcd',
             dieArea: 14400,
             frequencyMaxMhz: 200,
@@ -540,6 +562,70 @@ describe('BackendWorkspaceService', () => {
       status: 'ready',
     })
   })
+
+  it.each([
+    {
+      state: 'Success',
+      findingState: 'pass',
+      expected: ['passed', 'passed', 'attention'],
+      findingStates: ['pass', 'pass', 'pass', 'warning'],
+    },
+    {
+      state: 'Incomplete',
+      findingState: 'unavailable',
+      expected: ['attention', 'attention', 'attention'],
+      findingStates: ['warning', 'warning', 'unavailable', 'warning'],
+    },
+    {
+      state: 'Interrupted',
+      findingState: 'failed',
+      expected: ['attention', 'attention', 'attention'],
+      findingStates: ['warning', 'warning', 'failed', 'warning'],
+    },
+  ])(
+    'projects advisory checklist status with EMIR $state and antenna report $findingState',
+    async ({ state, findingState, expected, findingStates }) => {
+      const snapshot = engineeringSnapshot()
+      snapshot.flow.steps = [
+        { name: 'antennaCheck', state: 'Success' },
+        { name: 'emir', state },
+        { name: 'drc', state: 'Success' },
+      ].map((step) => ({
+        ...step,
+        checklist_status: { status: 'attention', blocked: false, failed_items: [] },
+      }))
+      snapshot.checklist.items = [
+        {
+          id: 'flow.antenna_check.completed',
+          step: 'antenna_check',
+          state: 'warning',
+          category: 'flow',
+        },
+        { id: 'flow.emir.completed', step: 'emir', state: 'warning', category: 'flow' },
+        {
+          id: 'artifact.antenna_check.report',
+          step: 'antenna_check',
+          state: findingState,
+          category: 'report',
+        },
+        { id: 'flow.drc.completed', step: 'drc', state: 'warning', category: 'flow' },
+      ].map((item) => ({ ...item, blocked: false, title: item.id, summary: '' }))
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: persistedReadService(snapshot),
+        workspaceRootProvider: workspaceRootProvider(),
+      })
+
+      const { overview } = await runWithWindowScope(43, () => service.getOverview())
+      expect(overview.flow).toMatchObject({
+        status: 'ready',
+        data: { steps: expected.map((checklistStatus) => ({ checklistStatus })) },
+      })
+      expect(overview.checklist).toMatchObject({
+        status: 'ready',
+        data: { findings: findingStates.map((state) => ({ state })) },
+      })
+    },
+  )
 
   it('coalesces one Query per generation and refreshes with a new generation', async () => {
     let resolveRoot!: (value: string) => void
@@ -957,6 +1043,89 @@ describe('BackendWorkspaceService', () => {
           criticalPathsTruncated: false,
         },
       },
+    })
+  })
+
+  it('projects reported congestion and missing STA corner names', async () => {
+    const snapshot = engineeringSnapshot()
+    snapshot.flow = { steps: [{ name: 'STA', state: 'Success', tool: 'ecc' }] }
+    snapshot.metrics = [
+      engineeringMetric('place_congestion_egr_overflow_total', 12),
+      engineeringMetric('place_congestion_egr_overflow_max', 3),
+      engineeringMetric('sta_missing_corner_count', 1),
+    ]
+    const artifacts = [
+      {
+        artifactId: 'sta',
+        stepId: 'STA',
+        availability: 'available',
+        kind: 'sta_timing_issues',
+        name: 'sta_timing_issues.json',
+        reference: 'STA_ecc/analysis/sta_timing_issues.json',
+      },
+    ]
+    Object.assign(snapshot, { artifacts })
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact: async () => ({
+          ok: true,
+          bytes: new TextEncoder().encode(
+            JSON.stringify({ schema_version: 1, missing_corners: ['SS'] }),
+          ),
+        }),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const result = await runWithWindowScope(56, () => service.getOverview())
+    expect(result.overview.flowInsights).toMatchObject({
+      status: 'ready',
+      data: {
+        congestion: [
+          { stepId: 'Place', mapKind: 'egr', direction: 'union', max: 3, total: 12 },
+        ],
+        sta: { corners: [{ corner: 'SS', availability: 'missing' }] },
+      },
+    })
+  })
+
+  it.each([
+    ['power_report', 'text/plain', 'Total power 15 mW'],
+    ['power_summary', 'application/json', '{"power_summary":{}}'],
+  ])('returns readable %s content', async (kind, mimeType, text) => {
+    const snapshot = engineeringSnapshot()
+    const artifacts = [
+      {
+        artifactId: 'power',
+        stepId: 'power_analysis',
+        availability: 'available',
+        kind,
+        name: 'power',
+        reference: 'power_analysis_ecc/report/power',
+      },
+    ]
+    Object.assign(snapshot, { artifacts })
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact: async () => ({
+          ok: true,
+          bytes: new TextEncoder().encode(text),
+        }),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const overview = await runWithWindowScope(58, () => service.getOverview())
+    const result = await runWithWindowScope(58, () =>
+      service.getArtifact({
+        artifactId: 'power',
+        workspaceRevision: snapshot.workspaceRevision,
+        workspaceContextId: overview.workspaceContextId,
+      }),
+    )
+    expect(result.artifact).toMatchObject({
+      status: 'ready',
+      data: { kind, mimeType, text },
     })
   })
 

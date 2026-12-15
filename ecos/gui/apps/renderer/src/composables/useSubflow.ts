@@ -464,12 +464,31 @@ export function useSubflow() {
       for (const event of events) {
         if (
           existingBackendRuntimeEvents.has(event) ||
-          handledBackendRuntimeEvents.has(event) ||
-          !sameStepName(backendRuntimeEventStep(event) ?? '', currentStep)
+          handledBackendRuntimeEvents.has(event)
         ) {
           continue
         }
         handledBackendRuntimeEvents.add(event)
+        const projected =
+          event.type === 'operation.progress' ? event.data?.subflows : null
+        if (projected && typeof projected === 'object') {
+          const stages = Object.entries(projected).find(([step]) =>
+            sameStepName(step, currentStep),
+          )?.[1]
+          if (Array.isArray(stages)) {
+            runtimeUpdateRevision++
+            for (const stage of stages) {
+              if (typeof stage?.name === 'string' && typeof stage.state === 'string')
+                updateSubflowStage(
+                  stage.name,
+                  stage.state,
+                  typeof stage.runtime === 'string' ? stage.runtime : '',
+                  typeof stage.peakMemoryMb === 'number' ? stage.peakMemoryMb : undefined,
+                )
+            }
+          }
+        }
+        if (!sameStepName(backendRuntimeEventStep(event) ?? '', currentStep)) continue
         const kind = backendRuntimeEventKind(event)
         if (kind === 'step.started') {
           stepExecutionActive = true

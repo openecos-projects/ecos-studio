@@ -15,8 +15,27 @@ pub(super) struct PendingLoad {
     pub animate: bool,
 }
 
+pub(super) fn catalog_source(
+    catalog: &super::data::Catalog,
+    plans: &[super::plan::StepPlan],
+    step: usize,
+) -> Option<super::loader::CatalogSource> {
+    (0..=step)
+        .rev()
+        .chain(step + 1..plans.len())
+        .find_map(|index| {
+            Some(super::loader::CatalogSource {
+                geometry: plans[index].geometry_manifest.clone()?,
+                recording: catalog.steps[index].manifest.clone()?,
+            })
+        })
+}
+
 impl ReplayApp {
     pub(super) fn clear_animation(&mut self) {
+        self.sampling = Default::default();
+        self.macro_io = Default::default();
+        self.clock_instances = Default::default();
         self.canvas_cache = Default::default();
         self.view3d.scene = None;
         self.invalidate_prefetch();
@@ -165,9 +184,7 @@ impl ReplayApp {
                                 == Some(&recording.manifest.attempt_id),
                             "Replay changed during preparation. Reopen after completion."
                         );
-                        let flow: serde_json::Value = crate::replay::data::read(
-                            &self.catalog.workspace.join("home/flow.json"),
-                        )?;
+                        let flow = self.flow()?;
                         let expected = if recording.manifest.diagnostic_only {
                             "Incomplete"
                         } else {
@@ -378,6 +395,7 @@ impl ReplayApp {
         let plan = &self.plans[step];
         Some(Request {
             step,
+            catalog_source: catalog_source(&self.catalog, &self.plans, step),
             workspace: self.catalog.workspace.clone(),
             manifest: self.catalog.steps[step].manifest.clone()?,
             attempt: plan.attempt_id.clone()?,
@@ -473,10 +491,11 @@ impl ReplayApp {
             || self.complete
             || has_results
             || Self::can_display(recording, &frame.scene);
-        recording.scene = frame.scene;
+        recording.set_scene(frame.scene, frame.sampling);
         if self.retained.is_some() && !drawable {
             return;
         }
+        self.sampling = frame.sampling;
         let replacing_step = self.retained.take().is_some();
         if replacing_step {
             self.analysis = Default::default();
@@ -489,6 +508,8 @@ impl ReplayApp {
         }
         self.route_overlay = route_overlay;
         self.logic = frame.logic;
+        self.macro_io = frame.macro_io;
+        self.clock_instances = frame.clock_instances;
         self.scene_index = frame.index;
         self.motion = frame.motion;
         self.reveal = frame.reveal;
@@ -514,6 +535,8 @@ impl ReplayApp {
         if self.position >= end {
             if self.step + 1 < self.plans.len() {
                 self.select(self.step + 1, end, false);
+            } else if self.looping {
+                self.select(0, 0.0, false);
             } else {
                 self.playing = false;
             }

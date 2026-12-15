@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  eccCliFlowStepId,
   flowStepCanonicalIds,
   flowStepDefinition,
   flowStepLabel,
@@ -14,6 +15,17 @@ import {
 import { ECC_PERSISTED_STEP_NAMES } from '../contracts/eccFlowSteps.ts'
 
 describe('flow step registry', () => {
+  it.each([
+    ['diff_sizing', 'diff_sizing'],
+    ['place', 'placement'],
+    ['route', 'routing'],
+    ['sizer', 'timing_optimization'],
+    ['postRouteLec', 'post_route_lec'],
+    ['lec@timing_optimization', 'lec@timing_optimization'],
+  ])('resolves the CLI selector %s to %s', (input, expected) => {
+    expect(eccCliFlowStepId(input)).toBe(expected)
+  })
+
   it('defines every canonical step exactly once, in canonical order', () => {
     expect(flowStepRegistry.map((step) => step.id)).toEqual([...flowStepCanonicalIds])
   })
@@ -187,6 +199,7 @@ describe('parseProjectManifestFlowStep', () => {
     expect(parseProjectManifestFlowStep('emir')).toBe('EMIR')
     expect(parseProjectManifestFlowStep('postRouteLec')).toBe('Post-route LEC')
     expect(parseProjectManifestFlowStep('preplace')).toBe('Place')
+    expect(parseProjectManifestFlowStep('diff_opt')).toBe('Place')
     expect(parseProjectManifestFlowStep('diff_sizing')).toBe('Place')
     expect(parseProjectManifestFlowStep('place')).toBe('Place')
     expect(parseProjectManifestFlowStep('route')).toBe('Route')

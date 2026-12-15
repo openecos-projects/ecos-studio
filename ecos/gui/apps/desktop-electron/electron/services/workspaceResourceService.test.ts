@@ -66,6 +66,35 @@ async function writeWorkspace(
 }
 
 describe('WorkspaceResourceService', () => {
+  it('resolves terminal refresh inputs from the captured workspace after the window root changes', async () => {
+    const workspaceA = await tempWorkspace()
+    const workspaceB = await tempWorkspace()
+    const projectScopeProvider = provider(workspaceB)
+    const service = new WorkspaceResourceService({ projectScopeProvider })
+    const request = { step: 'route', id: 'layout' } as const
+    for (const root of [workspaceA, workspaceB]) {
+      await writeWorkspace(root, [{ name: 'route', tool: 'ecc' }])
+      const geometry = join(root, 'route_ecc/output/geometry')
+      await mkdir(geometry, { recursive: true })
+      await writeFile(join(geometry, 'geometry.manifest'), 'schema_version=1')
+    }
+    await expect(
+      service.resolveStepInfoForWorkspace(request, workspaceA),
+    ).resolves.toMatchObject({
+      response: 'available',
+      info: {
+        geometryManifest: join(workspaceA, 'route_ecc/output/geometry/geometry.manifest'),
+      },
+    })
+    expect(projectScopeProvider.getProjectRoot).not.toHaveBeenCalled()
+    await expect(service.resolveStepInfo(request)).resolves.toMatchObject({
+      response: 'available',
+      info: {
+        geometryManifest: join(workspaceB, 'route_ecc/output/geometry/geometry.manifest'),
+      },
+    })
+  })
+
   it('only exposes the Antenna report in the Antenna Check layout info', async () => {
     const root = await tempWorkspace()
     const steps = ['floorplan', 'routing', 'sta', 'antennaCheck']

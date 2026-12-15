@@ -1,3 +1,4 @@
+import { validQorSnapshotExtension } from './qorSnapshotExtension.ts'
 import type {
   EccEngineeringAnalysisArtifactRef,
   EccEngineeringMetric,
@@ -9,6 +10,9 @@ import type {
   EccWorkspaceInspectSignoffResult,
 } from '../contracts/eccRuntime.ts'
 import type { ReadIssue, ReadSection } from '../contracts/backendWorkspace.ts'
+
+import { reconcileAdvisorySignoffAssessment } from './advisoryChecklist.ts'
+import { normalizeFlowState } from './flowStepRegistry.ts'
 
 export const ENGINEERING_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 export const ENGINEERING_SNAPSHOT_SCHEMA_VERSION = 7
@@ -198,6 +202,24 @@ export function validateEngineeringSnapshot(
     }
   }
 
+  const flow = validFlow(value.flow) ? value.flow : null
+  const checklist = validChecklist(value.checklist) ? value.checklist : null
+  const signoff = validSignoff(value.signoffAssessment) ? value.signoffAssessment : null
+  // Signoff consumers share these validated sections, including persisted reads
+  // and explicit reviews. Keep the raw producer checklist as evidence.
+  const projectedSignoff =
+    flow && checklist && signoff
+      ? reconcileAdvisorySignoffAssessment(
+          signoff,
+          checklist.items,
+          new Set(
+            flow.steps
+              .filter((step) => normalizeFlowState(step.state) === 'succeeded')
+              .map((step) => step.name),
+          ),
+        )
+      : signoff
+
   return {
     ok: true,
     snapshot: {
@@ -219,9 +241,7 @@ export function validateEngineeringSnapshot(
       workspaceRevision: value.workspaceRevision,
     },
     sections: {
-      flow: validFlow(value.flow)
-        ? ready(value.flow)
-        : unavailable('ENGINEERING_FLOW_INVALID'),
+      flow: flow ? ready(flow) : unavailable('ENGINEERING_FLOW_INVALID'),
       metrics: value.metrics.every(validMetric)
         ? ready(value.metrics)
         : unavailable('ENGINEERING_METRICS_INVALID'),
@@ -231,11 +251,11 @@ export function validateEngineeringSnapshot(
           : validQorSnapshotExtension(value.qorSnapshotExtension)
             ? ready(value.qorSnapshotExtension)
             : unavailable('ENGINEERING_QOR_SNAPSHOT_EXTENSION_INVALID'),
-      signoff: validSignoff(value.signoffAssessment)
-        ? ready(value.signoffAssessment)
+      signoff: projectedSignoff
+        ? ready(projectedSignoff)
         : unavailable('ENGINEERING_SIGNOFF_INVALID'),
-      checklist: validChecklist(value.checklist)
-        ? ready(value.checklist)
+      checklist: checklist
+        ? ready(checklist)
         : unavailable('ENGINEERING_CHECKLIST_INVALID'),
       timingPreview: validTimingPreview(value.timingPreview)
         ? ready(value.timingPreview)
@@ -260,7 +280,9 @@ function unavailable<T>(code: string): ReadSection<T> {
   return { status: 'unavailable', issues: [{ code }] }
 }
 
-function validFlow(value: unknown): value is EccEngineeringSnapshot['flow'] {
+function validFlow(value: unknown): value is EccEngineeringSnapshot['flow'] & {
+  steps: { name: string; state: string }[]
+} {
   if (!record(value) || !Array.isArray(value.steps)) return false
   return value.steps.every(
     (step) => record(step) && nonEmptyString(step.name) && nonEmptyString(step.state),
@@ -326,246 +348,6 @@ function validScalarRecord(
   )
 }
 
-function validQorSnapshotExtension(value: unknown): value is EccQorSnapshotExtension {
-  if (!record(value)) return false
-  const status = value.status
-  const baseKeys = [
-    'schemaVersion',
-    'scoringEngine',
-    'status',
-    'score',
-    'scalarStatus',
-    'profile',
-    'qphys',
-    'feasibility',
-    'evidence',
-    'diagnoses',
-    'inflation',
-    'power',
-    'artifactIds',
-  ]
-  if (
-    !exactKeys(value, status === 'unavailable' ? [...baseKeys, 'reason'] : baseKeys) ||
-    value.schemaVersion !== 1 ||
-    value.scoringEngine !== 'qor-v3' ||
-    !['available', 'unavailable'].includes(String(status)) ||
-    !boundedNumber(value.score, 0, 100, true) ||
-    !['GREEN', 'YELLOW', 'ORANGE', 'RED', 'FAIL', 'NOT_RATED'].includes(
-      String(value.scalarStatus),
-    ) ||
-    !boundedText(value.profile, [
-      'balanced',
-      'timing_critical',
-      'low_power',
-      'area_optimized',
-    ]) ||
-    !validQorDimensions(value.qphys) ||
-    !validQorFeasibility(value.feasibility) ||
-    !validQorEvidence(value.evidence) ||
-    !Array.isArray(value.diagnoses) ||
-    value.diagnoses.length > 64 ||
-    !value.diagnoses.every(validQorDiagnosis) ||
-    !validQorInflation(value.inflation) ||
-    !validQorPower(value.power) ||
-    !Array.isArray(value.artifactIds) ||
-    value.artifactIds.length > 512 ||
-    !value.artifactIds.every((id) => boundedText(id))
-  ) {
-    return false
-  }
-  return status !== 'unavailable' || boundedText(value.reason)
-}
-
-function validQorDimensions(value: unknown): boolean {
-  if (!record(value)) return false
-  const keys = ['timing', 'interconnect', 'area', 'power', 'robustness']
-  if (
-    Object.keys(value).length > keys.length ||
-    !Object.keys(value).every((key) => keys.includes(key))
-  ) {
-    return false
-  }
-  return Object.values(value).every((dimension) => {
-    if (!record(dimension)) return false
-    return (
-      exactKeys(dimension, ['value', 'state', 'featureIds']) &&
-      boundedNumber(dimension.value, 0, 100, true) &&
-      ['PASS', 'FAIL', 'WATCH', 'OVER_PROVISIONED', 'OPPORTUNITY', 'UNKNOWN'].includes(
-        String(dimension.state),
-      ) &&
-      Array.isArray(dimension.featureIds) &&
-      dimension.featureIds.length <= 32 &&
-      dimension.featureIds.every((id) => boundedText(id))
-    )
-  })
-}
-
-function validQorFeasibility(value: unknown): boolean {
-  if (
-    !record(value) ||
-    !exactKeys(value, ['status', 'gates']) ||
-    !['PASS', 'PHYSICAL_FAIL', 'NOT_VERIFIED', 'UNKNOWN'].includes(String(value.status))
-  ) {
-    return false
-  }
-  return (
-    Array.isArray(value.gates) &&
-    value.gates.length <= 32 &&
-    value.gates.every((gate) => {
-      if (!record(gate)) return false
-      return (
-        exactKeys(gate, [
-          'id',
-          'stage',
-          'state',
-          'blocksTapeout',
-          'metrics',
-          'availability',
-        ]) &&
-        boundedText(gate.id) &&
-        boundedText(gate.stage) &&
-        ['passed', 'failed', 'unavailable'].includes(String(gate.state)) &&
-        typeof gate.blocksTapeout === 'boolean' &&
-        Array.isArray(gate.metrics) &&
-        gate.metrics.length <= 32 &&
-        gate.metrics.every((metric) => boundedText(metric)) &&
-        (gate.availability === null || boundedText(gate.availability))
-      )
-    })
-  )
-}
-
-function validQorEvidence(value: unknown): boolean {
-  if (
-    !record(value) ||
-    !exactKeys(value, ['index', 'state', 'integrity', 'coverage', 'consistency']) ||
-    !['HIGH', 'MODERATE', 'LIMITED', 'INSUFFICIENT', 'NOT_VERIFIED'].includes(
-      String(value.state),
-    )
-  ) {
-    return false
-  }
-  return (
-    boundedNumber(value.index, 0, 100, true) &&
-    boundedNumber(value.integrity, 0, 1, true) &&
-    boundedNumber(value.coverage, 0, 1, true) &&
-    boundedNumber(value.consistency, 0, 1, true)
-  )
-}
-
-function validQorDiagnosis(value: unknown): boolean {
-  if (!record(value)) return false
-  return (
-    exactKeys(value, [
-      'diagnosisId',
-      'state',
-      'severity',
-      'confidence',
-      'triggerFeatures',
-      'affectedDimensions',
-      'interventions',
-      'interventionConfidence',
-      'validationRequired',
-    ]) &&
-    boundedText(value.diagnosisId) &&
-    boundedText(value.state) &&
-    boundedNumber(value.severity, 0, 1, false) &&
-    ['HIGH', 'MEDIUM', 'LOW'].includes(String(value.confidence)) &&
-    Array.isArray(value.triggerFeatures) &&
-    value.triggerFeatures.length <= 32 &&
-    value.triggerFeatures.every((item) => boundedText(item)) &&
-    Array.isArray(value.affectedDimensions) &&
-    value.affectedDimensions.length <= 16 &&
-    value.affectedDimensions.every((item) => boundedText(item)) &&
-    Array.isArray(value.interventions) &&
-    value.interventions.length <= 4 &&
-    value.interventions.every(validQorIntervention) &&
-    ['HIGH', 'MEDIUM', 'LOW'].includes(String(value.interventionConfidence)) &&
-    (value.validationRequired === null || boundedText(value.validationRequired))
-  )
-}
-
-function validQorIntervention(value: unknown): boolean {
-  if (!record(value)) return false
-  return (
-    exactKeys(value, [
-      'hypothesis',
-      'tier',
-      'confidence',
-      'parameterKnob',
-      'validationProcedure',
-    ]) &&
-    boundedText(value.hypothesis) &&
-    ['TIER_1_FEASIBILITY', 'TIER_2_BOTTLENECK', 'TIER_3_OPPORTUNITY'].includes(
-      String(value.tier),
-    ) &&
-    ['HIGH', 'MEDIUM', 'LOW'].includes(String(value.confidence)) &&
-    (value.parameterKnob === null || boundedText(value.parameterKnob)) &&
-    (value.validationProcedure === null || boundedText(value.validationProcedure))
-  )
-}
-
-function validQorInflation(value: unknown): boolean {
-  if (!record(value)) return false
-  return (
-    exactKeys(value, [
-      'iPlace',
-      'iRoute',
-      'iTotal',
-      'congestionSeverity',
-      'compatibilityStatus',
-    ]) &&
-    boundedNumber(value.iPlace, 0, null, true) &&
-    boundedNumber(value.iRoute, 0, null, true) &&
-    boundedNumber(value.iTotal, 0, null, true) &&
-    boundedNumber(value.congestionSeverity, 0, null, true) &&
-    ['EXACT_COMPATIBLE', 'MAPPED_COMPATIBLE', 'INCOMPATIBLE', 'UNAVAILABLE'].includes(
-      String(value.compatibilityStatus),
-    )
-  )
-}
-
-function validQorPower(value: unknown): boolean {
-  if (!record(value)) return false
-  return (
-    exactKeys(value, ['totalUw', 'budgetUw', 'sourceKind', 'corner']) &&
-    boundedNumber(value.totalUw, 0, null, true) &&
-    boundedNumber(value.budgetUw, 0, null, true) &&
-    (value.sourceKind === null ||
-      value.sourceKind === 'signoff' ||
-      value.sourceKind === 'synthesis') &&
-    (value.corner === null || boundedText(value.corner))
-  )
-}
-
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value)
-  return actual.length === keys.length && keys.every((key) => actual.includes(key))
-}
-
-function boundedText(value: unknown, values?: readonly string[]): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= 512 &&
-    (values === undefined || values.includes(value))
-  )
-}
-
-function boundedNumber(
-  value: unknown,
-  low: number | null,
-  high: number | null,
-  nullable: boolean,
-): value is number | null {
-  if (value === null) return nullable
-  return (
-    finiteNumber(value) &&
-    (low === null || value >= low) &&
-    (high === null || value <= high)
-  )
-}
-
 function validMetric(value: unknown): value is EccEngineeringMetric {
   if (!record(value)) return false
   return (
@@ -614,8 +396,50 @@ function validSignoff(value: unknown): value is EccWorkspaceInspectSignoffResult
     Array.isArray(value.groups) &&
     value.groups.every(validSignoffGroup) &&
     Array.isArray(value.risks) &&
-    value.risks.every(validSignoffRisk)
+    value.risks.every(validSignoffRisk) &&
+    (value.provenance === undefined || validSignoffProvenance(value.provenance))
   )
+}
+
+function validSignoffProvenance(value: unknown): boolean {
+  if (!record(value)) return false
+  if (!nonEmptyString(value.packageScope) || typeof value.workspaceId !== 'string') {
+    return false
+  }
+  if (
+    value.sourceWorkspaceId !== undefined &&
+    typeof value.sourceWorkspaceId !== 'string'
+  ) {
+    return false
+  }
+  if (value.branchStep !== undefined && typeof value.branchStep !== 'string') {
+    return false
+  }
+  if (
+    !Array.isArray(value.lineage) ||
+    !value.lineage.every((hop) => record(hop) && nonEmptyString(hop.workspaceId))
+  ) {
+    return false
+  }
+  if (
+    !Array.isArray(value.inheritedSteps) ||
+    !value.inheritedSteps.every((step) => typeof step === 'string')
+  ) {
+    return false
+  }
+  if (
+    !record(value.resolvedSteps) ||
+    !Object.values(value.resolvedSteps).every(
+      (step) =>
+        record(step) &&
+        nonEmptyString(step.workspace_id) &&
+        typeof step.directory === 'string' &&
+        typeof step.state === 'string',
+    )
+  ) {
+    return false
+  }
+  return typeof value.resolvedFromLineage === 'boolean'
 }
 
 function validSignoffGroup(value: unknown): boolean {

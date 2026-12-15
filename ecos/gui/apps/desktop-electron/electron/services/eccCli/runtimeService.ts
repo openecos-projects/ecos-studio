@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util'
+import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
+import { runLayoutEdit, verificationReceipt } from './layoutEdits'
+import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -22,6 +26,12 @@ import {
   resolve,
 } from 'node:path'
 import type {
+  EccLayoutEditApplyRequest,
+  EccLayoutEditApplyResult,
+  EccLayoutEditVerifyRequest,
+  EccLayoutEditVerifyResult,
+  EccLayoutEditResetRequest,
+  EccLayoutEditResetResult,
   EccBackgroundOperationLogResult,
   EccBackgroundOperationProjection,
   EccEngineeringSnapshot,
@@ -70,7 +80,12 @@ import type {
   ProjectManifestMutation,
   ProjectRuntimeProcessEntry,
 } from '@ecos-studio/shared'
-import { assertWorkspaceCreateMaxFanout, eccFlowStepKey } from '@ecos-studio/shared'
+import {
+  assertWorkspaceCreateMaxFanout,
+  eccCliFlowStepId,
+  eccFlowStepKey,
+} from '@ecos-studio/shared'
+import type { ProjectInitializer } from '../projectManifestService'
 import { electronLogger } from '../logger'
 import { isPathWithinRoot } from '../pathScope'
 import { normalizeWorkspacePath } from '../workspacePath'
@@ -82,6 +97,7 @@ import {
   readLegacyProjectManifest,
 } from './legacyMigration'
 import {
+  assertEccCliPlatformSupported,
   EccCliCommandError,
   EccCliProcess,
   type EccCliProcessOptions,
@@ -92,6 +108,11 @@ import {
   removeCreatedProjectRoot,
   type CreatedProjectRoot,
 } from './createdProjectRoot'
+import {
+  initializeScaffoldedProject,
+  readScaffoldedTiming,
+  scaffoldedProjectInputs,
+} from './scaffoldedProjectInit'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
 import { flowBlockOutcome, terminalState } from './operationOutcome'
 import { stepSubprocessArgs } from './workspaceExecution'
@@ -106,9 +127,21 @@ import {
 import { rehearseWorkspaceCreate } from './workspaceCreateRehearsal'
 import { forkWorkspace } from './workspaceFork'
 import {
+  inspectExistingProjectTiming,
+  PROJECT_TIMING_TEMPLATE,
+  type ExistingProjectTiming,
+} from './workspaceCreateTiming'
+import {
   watchWorkspaceOperationFiles,
   type WorkspaceOperationFileWatcher,
 } from './workspaceFileWatcher'
+import {
+  hasWorkspaceConfigurationTransaction,
+  withWorkspaceConfigurationReadLock,
+  WorkspaceParameterAccess,
+} from './workspaceReadLock'
+
+export { assertEccCliPlatformSupported } from './cliProcess'
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 const WATCH_DEBOUNCE_MS = 75
@@ -124,6 +157,8 @@ interface WorkspaceSession {
 }
 
 interface TrackedOperation {
+  settledSteps: Map<string, string>
+  telemetry?: RunTelemetryTail
   operation: EccRuntimeOperation
   projectRoot: string
   registrationPending: boolean
@@ -137,11 +172,20 @@ interface TrackedOperation {
 
 export interface EccCliRuntimeServiceOptions extends EccCliProcessOptions {
   runtimeId?: string | (() => string)
+  withWorkspaceReadLock?: typeof withWorkspaceConfigurationReadLock
+  readLockTimeoutSeconds?: number
+}
+
+interface WorkspaceStepConfigurationRecovery {
+  needsRecovery: true
+  canonicalStep: string
+  workspaceId: string
 }
 
 export class EccCliRuntimeService {
   private readonly cli: EccCliProcess
   private readonly sessions = new Map<string, WorkspaceSession>()
+  private readonly parameterAccess = new WorkspaceParameterAccess()
   private readonly handleByDirectory = new Map<string, string>()
   private readonly knownProjectRoots = new Set<string>()
   /**
@@ -151,6 +195,7 @@ export class EccCliRuntimeService {
   private readonly rtlImportRetries = new Map<string, string>()
   private createChecks: Promise<unknown> = Promise.resolve()
   private readonly projectMigrations = new Map<string, Promise<void>>()
+  private readonly projectReconciles = new Map<string, Promise<void>>()
   private readonly legacyReadOnlyRoots = new Set<string>()
   private readonly operations = new Map<string, TrackedOperation>()
   private readonly defViewsInFlight = new Set<string>()
@@ -249,15 +294,35 @@ export class EccCliRuntimeService {
   }
 
   private async reconcileProject(projectRoot: string, mode: '--no-wait' | '--plain') {
-    await this.cli
+    if (mode === '--no-wait') {
+      const existing = this.projectReconciles.get(projectRoot)
+      if (existing) return await existing
+      const registering = [...this.operations.values()].some(
+        (tracked) => tracked.projectRoot === projectRoot && tracked.registrationPending,
+      )
+      if (registering) return
+    }
+    const reconcile = this.cli
       .run(['project', 'reconcile', '--project', projectRoot, mode], {
         cwd: projectRoot,
       })
+      .then(() => undefined)
       .catch((error) => {
         // ECC uses exit code 20 for a non-fatal reconciliation finding. The
         // manifest remains readable and the next explicit operation can retry.
         if (!(error instanceof EccCliCommandError) || error.exitCode !== 20) throw error
       })
+    if (mode !== '--no-wait') {
+      await reconcile
+      return
+    }
+    const tracked = reconcile.finally(() => {
+      if (this.projectReconciles.get(projectRoot) === tracked) {
+        this.projectReconciles.delete(projectRoot)
+      }
+    })
+    this.projectReconciles.set(projectRoot, tracked)
+    await tracked
   }
 
   private async migrateLegacyProjectIfNeeded(
@@ -343,6 +408,7 @@ export class EccCliRuntimeService {
   async mutateProjectManifest(
     projectRoot: string,
     mutation: ProjectManifestMutation | Record<string, unknown>,
+    initialize?: ProjectInitializer,
   ): Promise<EccProjectManifest> {
     await this.ensureContract()
     const root = resolve(projectRoot)
@@ -350,7 +416,11 @@ export class EccCliRuntimeService {
     const requested = mutation as Record<string, unknown>
     const type = requireString(requested.type)
     if (type === 'create') {
-      await this.cli.run(projectManifestCreateArgs(root, requested))
+      const init = async () => {
+        await this.cli.run(projectManifestCreateArgs(root, requested))
+      }
+      if (initialize) await initialize(init)
+      else await init()
       const rtlImport = rtlImportArgs(root, rtlImportSelection(requested.rtlImport))
       if (rtlImport) await this.cli.run(rtlImport, { cwd: root })
     } else {
@@ -440,16 +510,12 @@ export class EccCliRuntimeService {
   }
 
   /**
-   * Check `createWorkspace` by running its ECC commands on a temporary copy
-   * of the Project (or a temporary new Project), without changing anything.
+   * Preview creation with ECC or rehearse in scratch for a new project or older runtime.
    */
   async validateWorkspaceCreate(
     request: EccWorkspaceCreateValidationRequest,
   ): Promise<EccWorkspaceCreateValidationResult> {
     assertWorkspaceCreateMaxFanout(request.workspaceSpec.parameters)
-    if (request.deriveFrom) {
-      throw new Error('A derived Workspace cannot be checked before it is created.')
-    }
     if (!request.projectRoot?.trim()) {
       throw new Error('Workspace creation requires an existing Project root.')
     }
@@ -475,6 +541,8 @@ export class EccCliRuntimeService {
     const createRequest = { ...request, commandId: randomUUID() }
     let projectRoot: string
     let retriesRtlImport: boolean
+    let hasScaffold = false
+    let scaffoldTiming: string | undefined
     try {
       projectRoot = newProject
         ? resolve(request.projectRoot)
@@ -482,6 +550,15 @@ export class EccCliRuntimeService {
       retriesRtlImport =
         !newProject &&
         Boolean(this.retryableRtlImport(createRequest, projectRoot)?.includes('--force'))
+      const scaffold = newProject ? await scaffoldedProjectInputs(projectRoot) : null
+      hasScaffold = Boolean(scaffold)
+      if (scaffold) {
+        scaffoldTiming = await readScaffoldedTiming(
+          projectRoot,
+          scaffold.sdcPath,
+          inputRolePaths(request).get('sdc')?.[0],
+        )
+      }
     } catch (error) {
       // The Project is missing, uninitialized, or read-only, or the request
       // cannot become Create's commands; Create would stop here too.
@@ -489,29 +566,49 @@ export class EccCliRuntimeService {
     }
     const check = this.createChecks.then(() =>
       rehearseWorkspaceCreate(this.cli, {
+        forkSourceId: request.deriveFrom?.workspaceId,
         newProject,
+        hasScaffold,
         projectRoot,
         targetDirectory: resolve(request.targetDirectory),
         targetPath,
-        commands: (scratchRoot) => {
+        commands: async (scratchRoot) => {
           const scratchRequest = {
             ...createRequest,
             projectRoot: scratchRoot,
             targetDirectory: join(scratchRoot, targetPath),
           }
+          if (scratchRequest.deriveFrom) {
+            return [
+              [
+                'workspace',
+                'fork',
+                scratchRequest.deriveFrom.workspaceId,
+                basename(scratchRequest.targetDirectory),
+                '--project',
+                scratchRoot,
+                ...workspaceFlowArgs(scratchRequest.workspaceSpec),
+              ],
+            ]
+          }
           const init = projectInitArgs(scratchRequest, scratchRoot)
           const rtlImport = workspaceCreateRtlImport(scratchRequest, scratchRoot)
+          const options = await workspaceCreateOptions(scratchRequest, scratchRoot)
+          if (scaffoldTiming !== undefined) {
+            options.timingInput = join(dirname(scratchRoot), 'scaffold-timing.toml')
+            await writeFile(options.timingInput, scaffoldTiming, { flag: 'wx' })
+          }
           return [
             ...(init ? [init] : []),
             ...(rtlImport
               ? [retriesRtlImport ? [...rtlImport, '--force'] : rtlImport]
               : []),
-            ...workspaceCreateCommands(scratchRequest, scratchRoot),
+            ...workspaceCreateCommands(scratchRequest, scratchRoot, options),
           ]
         },
       }),
     )
-    // One check at a time: each one copies the Project.
+    // Serialize previews so legacy scratch rehearsals cannot pile up.
     this.createChecks = check.catch(() => undefined)
     return await check
   }
@@ -527,7 +624,24 @@ export class EccCliRuntimeService {
     const requestedProjectRoot = resolve(request.projectRoot)
     const initArgs = projectInitArgs(request, requestedProjectRoot)
     const beforeInit = initArgs ? await projectRootBeforeInit(requestedProjectRoot) : null
-    if (initArgs) await this.cli.run(initArgs)
+    const scaffold =
+      initArgs && !beforeInit ? await scaffoldedProjectInputs(requestedProjectRoot) : null
+    const scaffoldTiming = scaffold
+      ? await readScaffoldedTiming(
+          requestedProjectRoot,
+          scaffold.sdcPath,
+          inputRolePaths(request).get('sdc')?.[0],
+        )
+      : undefined
+    const rollbackScaffoldInit =
+      scaffold && initArgs
+        ? await initializeScaffoldedProject(
+            requestedProjectRoot,
+            (directory) => this.cli.run(projectInitArgs(request, directory)!),
+            scaffoldTiming,
+          )
+        : null
+    if (initArgs && !rollbackScaffoldInit) await this.cli.run(initArgs)
     // Everything after `ecc init` runs under the cleanup below.
     let created: CreatedProjectRoot | null = null
     let projectRoot = requestedProjectRoot
@@ -541,10 +655,28 @@ export class EccCliRuntimeService {
         )
       }
       projectRoot = await this.initializedProjectRoot(requestedProjectRoot)
-      const rtlImport = this.retryableRtlImport(request, projectRoot)
+      const inputs = inputRolePaths(request)
+      const rtl = inputs.get('rtl')
+      const inPlaceRtl =
+        scaffold &&
+        rtl?.length &&
+        !inputs.has('filelist') &&
+        rtl.every((path) =>
+          scaffold.rtlPaths.includes(
+            relative(projectRoot, resolve(path)).split('\\').join('/'),
+          ),
+        )
+          ? rtl
+          : undefined
+      const rtlImport = inPlaceRtl ? null : this.retryableRtlImport(request, projectRoot)
+      const options = await workspaceCreateOptions(request, projectRoot)
+      options.inPlaceRtl = inPlaceRtl
+      if (scaffoldTiming !== undefined) {
+        options.timingInput = join(projectRoot, PROJECT_TIMING_TEMPLATE)
+      }
       const commands = [
         ...(rtlImport ? [rtlImport] : []),
-        ...workspaceCreateCommands(request, projectRoot),
+        ...workspaceCreateCommands(request, projectRoot, options),
       ]
       for (const args of commands) {
         running = args
@@ -552,6 +684,12 @@ export class EccCliRuntimeService {
         if (args === rtlImport) imported = true
       }
     } catch (error) {
+      await rollbackScaffoldInit?.().catch((cleanupError) => {
+        electronLogger.warn(
+          'Failed to remove metadata for a failed template Project: %s',
+          cleanupError,
+        )
+      })
       if (running && error instanceof Error) {
         error.message = `ecc ${running.slice(0, 2).join(' ')} failed: ${error.message}`
       }
@@ -983,6 +1121,23 @@ export class EccCliRuntimeService {
     return path
   }
 
+  async writeLegacyEccDb(directory: string, content: string): Promise<void> {
+    const handle = this.handleByDirectory.get(normalizeWorkspacePath(directory))
+    const session = this.requireSession(handle ?? '')
+    const discovery = await this.describeWorkspaceSpec()
+    await this.parameterAccess.run(session.directory, 'write', () =>
+      writeLegacyEccDbConfig(session.directory, content, discovery, () => {
+        this.assertProjectWritable(session.projectRoot)
+        if (
+          this.sessions.get(session.handle) !== session ||
+          this.isWorkspaceRuntimeActive(session.directory)
+        ) {
+          throw new Error('Workspace is unavailable or running.')
+        }
+      }),
+    )
+  }
+
   async updateWorkspaceConfiguration(
     request: EccWorkspaceConfigurationUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
@@ -1001,28 +1156,123 @@ export class EccCliRuntimeService {
     if (!Object.keys(request.configuration.parameters).length) {
       return updateResult(session)
     }
-    await this.applyWorkspaceParameters(
+    const committedRevision = await this.applyWorkspaceParameters(
       session,
       request.configuration.parameters,
       request.expectedWorkspaceRevision,
       request.commandId,
     )
-    return updateResult(session)
+    return updateResult(session, committedRevision)
   }
 
   async updateWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
-    await this.applyWorkspaceParameters(
+    const committedRevision = await this.applyWorkspaceParameters(
       session,
       request.parameters,
       request.expectedWorkspaceRevision,
       request.commandId,
       request.stepId,
       request.commitStepOutput === true,
+      request.unsetParameters,
     )
-    return updateResult(session)
+    return updateResult(session, committedRevision)
+  }
+
+  async verifyLayoutWireEdits(
+    request: EccLayoutEditVerifyRequest,
+  ): Promise<EccLayoutEditVerifyResult> {
+    const session = this.requireSession(request.workspaceHandle)
+    return this.parameterAccess.run(session.directory, 'read', async () =>
+      verificationReceipt(
+        await runLayoutEdit(this.cli, session, request.step, 'verify', request.patch),
+      ),
+    )
+  }
+
+  async applyLayoutWireEdits(
+    request: EccLayoutEditApplyRequest,
+  ): Promise<EccLayoutEditApplyResult> {
+    const session = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(session.projectRoot)
+    return this.parameterAccess.run(session.directory, 'write', async () => {
+      const receipt = await runLayoutEdit(
+        this.cli,
+        session,
+        request.step,
+        'apply',
+        request.patch,
+        request,
+      )
+      const verified = verificationReceipt(receipt)
+      if (!verified.ok) return { ...verified, ok: false as const }
+      const count = receipt.applied_count
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
+        throw new Error('Invalid ECC applied count.')
+      return {
+        ...verified,
+        ok: true as const,
+        ...(await this.adoptLayoutEditReceipt(session, receipt)),
+        applied_count: count,
+      }
+    })
+  }
+
+  async resetLayoutWireEdits(
+    request: EccLayoutEditResetRequest,
+  ): Promise<EccLayoutEditResetResult> {
+    const session = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(session.projectRoot)
+    return this.parameterAccess.run(session.directory, 'write', async () => {
+      const receipt = await runLayoutEdit(
+        this.cli,
+        session,
+        request.step,
+        'reset',
+        undefined,
+        request,
+      )
+      return this.adoptLayoutEditReceipt(session, receipt)
+    })
+  }
+
+  private async adoptLayoutEditReceipt(
+    session: WorkspaceSession,
+    receipt: Record<string, unknown>,
+  ): Promise<EccLayoutEditResetResult> {
+    if (
+      typeof receipt.geometry_manifest_path !== 'string' ||
+      !receipt.geometry_manifest_path.trim() ||
+      receipt.ok === false
+    )
+      throw new Error('ECC did not confirm a published layout snapshot.')
+    if (
+      !isAbsolute(receipt.geometry_manifest_path) ||
+      basename(receipt.geometry_manifest_path) !== 'geometry.manifest'
+    ) {
+      throw new Error('ECC returned an invalid layout geometry manifest path.')
+    }
+    const [geometryManifest, workspaceRoot] = await Promise.all([
+      realpath(receipt.geometry_manifest_path),
+      realpath(session.directory),
+    ])
+    if (!isPathWithinRoot(geometryManifest, workspaceRoot))
+      throw new Error('ECC layout geometry manifest is outside the workspace.')
+    const revision = receipt.workspace_revision
+    if (revision === undefined) await this.refreshSessionRevision(session)
+    else if (
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0
+    )
+      session.workspaceRevision = Math.max(session.workspaceRevision, revision)
+    else throw new Error('Invalid workspace revision in ECC layout edit receipt.')
+    return {
+      geometry_manifest_path: geometryManifest,
+      workspace_revision: revision ?? session.workspaceRevision,
+    }
   }
 
   async importMacroPlacements(request: {
@@ -1033,41 +1283,41 @@ export class EccCliRuntimeService {
   }): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
-    await this.cli.run(
-      [
-        'macro',
-        'import',
-        '-',
-        '--project',
-        session.projectRoot,
-        '--workspace',
-        session.workspaceId,
-        '--expected-revision',
-        String(request.expectedWorkspaceRevision),
-        '--command-id',
-        request.commandId,
-        '--no-wait',
-        '--commit-step-output',
-      ],
-      { cwd: session.projectRoot, stdin: request.tcl },
-    )
-    await this.refreshSessionRevision(session)
-    return updateResult(session)
+    return await this.parameterAccess.run(session.directory, 'write', async () => {
+      await this.cli.run(
+        [
+          'macro',
+          'import',
+          '-',
+          '--project',
+          session.projectRoot,
+          '--workspace',
+          session.workspaceId,
+          '--expected-revision',
+          String(request.expectedWorkspaceRevision),
+          '--command-id',
+          request.commandId,
+          '--no-wait',
+          '--plain',
+        ],
+        { cwd: session.projectRoot, stdin: request.tcl },
+      )
+      await this.refreshSessionRevision(session)
+      return updateResult(session)
+    })
   }
 
   async readWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationReadRequest,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
     const session = this.requireSession(request.workspaceHandle)
-    const snapshot = await readPersistedEngineeringSnapshot(
-      session.directory,
-      session.workspaceId,
-    )
-    return await this.readWorkspaceStepConfigurationFromCli(
-      session.projectRoot,
-      session.workspaceId,
-      request.step,
-      snapshot,
+    return await this.parameterAccess.run(session.directory, 'read', () =>
+      this.readWorkspaceStepConfigurationFromCli(
+        session.projectRoot,
+        session.directory,
+        request.step,
+        session.workspaceId,
+      ),
     )
   }
 
@@ -1075,35 +1325,111 @@ export class EccCliRuntimeService {
     directory: string,
     step: string,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
-    const snapshot = await readPersistedEngineeringSnapshot(directory)
-    const project = await discoverProject(directory)
+    const project = await this.discoverProject(directory)
     if (!project) throw new Error('Workspace project could not be discovered.')
-    return await this.readWorkspaceStepConfigurationFromCli(
-      project.projectRoot,
-      snapshot.workspaceId,
-      step,
-      snapshot,
+    const manifest = await readProjectManifest(project.projectRoot)
+    const declared = await declaredWorkspaceForDirectory(manifest, directory)
+    if (!declared) {
+      throw new Error('Project Manifest does not declare this Workspace.')
+    }
+    return await this.parameterAccess.run(declared.directory, 'read', () =>
+      this.readWorkspaceStepConfigurationFromCli(
+        project.projectRoot,
+        declared.directory,
+        step,
+        declared.entry.workspace_id,
+      ),
     )
   }
 
   private async readWorkspaceStepConfigurationFromCli(
     projectRoot: string,
-    workspaceId: string,
+    directory: string,
     step: string,
-    snapshot: EccEngineeringSnapshot,
+    expectedWorkspaceId: string,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
-    const steps = snapshot.flow.steps
-    const resolved = Array.isArray(steps)
-      ? steps.find(
-          (entry) =>
-            isRecord(entry) &&
-            typeof entry.name === 'string' &&
-            eccFlowStepKey(entry.name) === eccFlowStepKey(step),
-        )
-      : undefined
-    const canonicalStep =
-      isRecord(resolved) && typeof resolved.name === 'string' ? resolved.name : step
-    const result = await this.cli.run(
+    const withWorkspaceReadLock =
+      this.options.withWorkspaceReadLock ?? withWorkspaceConfigurationReadLock
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await withWorkspaceReadLock<
+        | EccWorkspaceStepConfigurationReadResult
+        | WorkspaceStepConfigurationRecovery
+        | null
+      >(
+        directory,
+        async (resolvedDir) => {
+          const needsRecovery = hasWorkspaceConfigurationTransaction(resolvedDir)
+          const before = await readPersistedEngineeringSnapshot(
+            resolvedDir,
+            expectedWorkspaceId,
+          )
+          if (before.workspaceId !== expectedWorkspaceId) {
+            throw new Error('ENGINEERING_WORKSPACE_ID_MISMATCH')
+          }
+          const canonicalStep = resolveWorkspaceParameterStep(step, before)
+          if (needsRecovery) {
+            return {
+              needsRecovery: true,
+              canonicalStep,
+              workspaceId: expectedWorkspaceId,
+            }
+          }
+
+          const stdout = await this.listWorkspaceStepParameters(
+            projectRoot,
+            canonicalStep,
+            expectedWorkspaceId,
+          )
+          if (hasWorkspaceConfigurationTransaction(resolvedDir)) return null
+          const after = await readPersistedEngineeringSnapshot(
+            resolvedDir,
+            expectedWorkspaceId,
+          )
+          if (
+            before.workspaceId !== after.workspaceId ||
+            before.workspaceRevision !== after.workspaceRevision
+          )
+            return null
+
+          const { parameters, stepId } = parseWorkspaceParameterRecords(stdout)
+          if (!stepId)
+            throw new Error('ECC workspace parameter records have no flow step.')
+          const scope = {
+            step: stepId,
+            stepId,
+            workspaceId: after.workspaceId,
+            workspaceRevision: after.workspaceRevision,
+          }
+          return parameters.length === 0
+            ? {
+                ...scope,
+                parameters: [],
+                reason: 'step_configuration_unavailable',
+                status: 'unavailable',
+              }
+            : { ...scope, parameters, status: 'available' }
+        },
+        { timeoutSeconds: this.options.readLockTimeoutSeconds },
+      )
+      if (!result) continue
+      if (!('needsRecovery' in result)) return result
+      // Loading an orphaned transaction takes ECC's exclusive configuration lock.
+      // Discard this output and retry the read with both shared locks held.
+      await this.listWorkspaceStepParameters(
+        projectRoot,
+        result.canonicalStep,
+        result.workspaceId,
+      )
+    }
+    throw new Error('Workspace revision changed while reading step parameters.')
+  }
+
+  private async listWorkspaceStepParameters(
+    projectRoot: string,
+    canonicalStep: string,
+    workspaceId: string,
+  ): Promise<string> {
+    const { stdout } = await this.cli.run(
       [
         'param',
         'list',
@@ -1118,29 +1444,7 @@ export class EccCliRuntimeService {
       ],
       { cwd: projectRoot },
     )
-    const projection = parseWorkspaceParameterRecords(result.stdout)
-    const parameters = projection.parameters
-    const stepId = projection.stepId
-    if (!stepId) throw new Error('ECC workspace parameter records have no flow step.')
-    if (parameters.length === 0) {
-      return {
-        parameters: [],
-        reason: 'step_configuration_unavailable',
-        status: 'unavailable',
-        step: stepId,
-        stepId,
-        workspaceId: snapshot.workspaceId,
-        workspaceRevision: snapshot.workspaceRevision,
-      }
-    }
-    return {
-      parameters,
-      status: 'available',
-      step: stepId,
-      stepId,
-      workspaceId: snapshot.workspaceId,
-      workspaceRevision: snapshot.workspaceRevision,
-    }
+    return stdout
   }
 
   async workspaceStepOutputs(
@@ -1529,20 +1833,7 @@ export class EccCliRuntimeService {
       operationId: tracked.operation.operationId,
       entry: manifest.runtime_processes?.[tracked.session.workspaceId],
     })
-    const info = await stat(path)
-    const maxBytes = 64 * 1024
-    const offset = Math.max(0, info.size - maxBytes)
-    const handle = await open(path, 'r')
-    try {
-      const buffer = Buffer.alloc(Math.min(info.size, maxBytes))
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
-      return {
-        content: buffer.subarray(0, bytesRead).toString('utf8'),
-        truncated: offset > 0,
-      }
-    } finally {
-      await handle.close()
-    }
+    return readOperationLogTail(path, 64 * 1024)
   }
 
   isWorkspaceRuntimeActive(directory: string): boolean {
@@ -1628,16 +1919,37 @@ export class EccCliRuntimeService {
     await this.ensureContract()
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
+    const runId = randomUUID()
+    const step =
+      kind === 'step'
+        ? await resolveRunStep(
+            session.directory,
+            (request as EccRuntimeStartStepRequest).step,
+          )
+        : ''
+    let selector: string[]
+    if (kind === 'step') {
+      selector = ['--only', step, ...(request.rerun ? ['--force'] : [])]
+    } else {
+      const flowRequest = request as EccRuntimeStartFlowRequest
+      const from =
+        flowRequest.fromStep &&
+        (await resolveRunStep(session.directory, flowRequest.fromStep))
+      const to =
+        flowRequest.toStep &&
+        (await resolveRunStep(session.directory, flowRequest.toStep))
+      if (flowRequest.rerun) selector = ['--from', await firstFlowStep(session)]
+      else if (from) selector = ['--from', from, ...(to ? ['--to', to] : [])]
+      else if (flowRequest.resume || to)
+        selector = ['--resume', ...(to ? ['--to', to] : [])]
+      else selector = []
+    }
+    const settledSteps = settledStepSignatures(
+      await readWorkspaceFlow(session.directory).catch(() => undefined),
+    )
     if (this.isWorkspaceRuntimeActive(session.directory)) {
       throw codedError('Workspace already has an active ECC run.', 'WORKSPACE_BUSY')
     }
-    const runId = randomUUID()
-    const step = kind === 'step' ? (request as EccRuntimeStartStepRequest).step : ''
-    const rerunArgs = request.rerun
-      ? kind === 'step'
-        ? ['--force']
-        : ['--from', await firstFlowStep(session)]
-      : []
     const args = [
       'run',
       '--project',
@@ -1655,8 +1967,7 @@ export class EccCliRuntimeService {
       operationLogPath(runId),
       '--command-id',
       request.idempotencyKey,
-      ...(kind === 'step' ? ['--only', step] : []),
-      ...rerunArgs,
+      ...selector,
     ]
     const operation = operationSnapshot(
       session,
@@ -1666,6 +1977,7 @@ export class EccCliRuntimeService {
       Boolean(request.rerun),
     )
     const tracked: TrackedOperation = {
+      settledSteps,
       operation,
       projectRoot: session.projectRoot,
       registrationPending: true,
@@ -1677,11 +1989,17 @@ export class EccCliRuntimeService {
       watcher: null,
     }
     this.operations.set(runId, tracked)
+    await this.projectReconciles.get(session.projectRoot)?.catch(() => undefined)
     let childExited: { code: number | null; signal: NodeJS.Signals | null } | null = null
-    const child = await this.cli.spawnDetached(args, {
-      cwd: session.projectRoot,
-      logFile: join(session.directory, operationLogPath(runId)),
-    })
+    const child = await this.cli
+      .spawnDetached(args, {
+        cwd: session.projectRoot,
+        logFile: join(session.directory, operationLogPath(runId)),
+      })
+      .catch((error: unknown) => {
+        this.operations.delete(runId)
+        throw error
+      })
     child.once('exit', (code, signal) => {
       childExited = { code, signal }
       tracked.registrationPending = false
@@ -1701,8 +2019,17 @@ export class EccCliRuntimeService {
     } catch (error) {
       if (childExited) {
         this.operations.delete(runId)
+        const path = await resolveContainedLogPath(
+          session.directory,
+          operationLogPath(runId),
+        ).catch(() => null)
+        const detail = path
+          ? await readOperationLogTail(path, 4096)
+              .then(({ content }) => content.trim().replace(/\s+/g, ' ').slice(-280))
+              .catch(() => '')
+          : ''
         throw codedError(
-          `ECC CLI exited before registering the run (status ${childExitStatus(childExited)}).`,
+          `ECC CLI exited before registering the run (status ${childExitStatus(childExited)})${detail ? `: ${detail}` : '.'}`,
           'ECC_RUN_START_FAILED',
         )
       }
@@ -1746,7 +2073,12 @@ export class EccCliRuntimeService {
         .catch(() => undefined)
       return
     }
+    const settledSteps = settledStepSignatures(
+      await readWorkspaceFlow(session.directory).catch(() => undefined),
+    )
+    if (this.operations.has(entry.run_id)) return
     const tracked: TrackedOperation = {
+      settledSteps,
       operation: operationSnapshot(session, entry.run_id, 'flow', '', false),
       projectRoot: session.projectRoot,
       registrationPending: false,
@@ -1837,6 +2169,20 @@ export class EccCliRuntimeService {
     } catch {
       return
     }
+    const tail = (tracked.telemetry ??= new RunTelemetryTail(
+      tracked.session.directory,
+      tracked.operation.operationId,
+      (notice) =>
+        this.emit({
+          type: 'operation.progress',
+          method: tracked.operation.kind === 'step' ? 'flow.run_step' : 'flow.run',
+          operationId: tracked.operation.operationId,
+          workspaceDirectory: tracked.session.directory,
+          workspaceHandle: tracked.session.handle,
+          ...notice,
+        }),
+    ))
+    const telemetry = await tail.read().catch(() => undefined)
     if (
       refreshSequence !== tracked.refreshSequence ||
       isTerminal(tracked.operation.state)
@@ -1844,10 +2190,39 @@ export class EccCliRuntimeService {
       return
     }
     const current = manifest.runtime_processes?.[tracked.session.workspaceId]
-    const ongoing = flow.steps.find((step) => step.state === 'Ongoing')
+    const committedSteps: string[] = []
+    if (current?.run_id === tracked.operation.operationId) {
+      const settled = settledStepSignatures(flow)
+      for (const step of flow.steps) {
+        const key = step.name.toLowerCase()
+        if (settled.has(key) && settled.get(key) !== tracked.settledSteps.get(key))
+          committedSteps.push(step.name)
+      }
+      if (committedSteps.length) {
+        const isCurrent = () =>
+          refreshSequence === tracked.refreshSequence &&
+          !isTerminal(tracked.operation.state)
+        await this.refreshSessionRevision(tracked.session, isCurrent).catch(
+          () => undefined,
+        )
+        if (!isCurrent()) return
+      }
+      tracked.settledSteps = settled
+    }
+    const activeSteps = flow.steps.filter((step) => step.state === 'Ongoing')
+    const ongoingSteps = activeSteps.map((s) => s.name)
+    const ongoing = activeSteps[0]
+    const subflows = Object.fromEntries(
+      Array.from(telemetry?.stages ?? [], ([step, stages]) => [
+        step,
+        [...stages.values()],
+      ]),
+    )
     const currentStep = ongoing?.name ?? tracked.operation.currentStep
     const currentTool = ongoing?.tool ?? tracked.operation.currentTool
     const projectionChanged =
+      tracked.operation.liveProgress !== telemetry?.progress ||
+      JSON.stringify(subflows) !== JSON.stringify(tracked.operation.subflows ?? {}) ||
       currentStep !== tracked.operation.currentStep ||
       currentTool !== tracked.operation.currentTool ||
       !operationFlowMatches(tracked.operation.flow, flow)
@@ -1856,6 +2231,9 @@ export class EccCliRuntimeService {
         ...tracked.operation,
         currentStep,
         currentTool,
+        ongoingSteps,
+        liveProgress: telemetry?.progress,
+        subflows,
         flow,
         updatedAt: now(),
       }
@@ -1863,9 +2241,9 @@ export class EccCliRuntimeService {
     if (current?.run_id === tracked.operation.operationId) {
       const registrationChanged = tracked.registrationPending
       tracked.registrationPending = false
-      if (!projectionChanged && !registrationChanged) return
+      if (!projectionChanged && !registrationChanged && !committedSteps.length) return
       this.invalidate()
-      this.emitOperationEvent(tracked, 'operation.progress')
+      this.emitOperationEvent(tracked, 'operation.progress', committedSteps)
       return
     }
     if (tracked.registrationPending) return
@@ -1875,7 +2253,7 @@ export class EccCliRuntimeService {
       ...tracked.operation,
       error:
         terminal === 'failed'
-          ? { code: 'flow_failed', message: 'ECC flow failed.' }
+          ? (telemetry?.failure ?? { code: 'flow_failed', message: 'ECC flow failed.' })
           : null,
       flow,
       ...(flowBlock ? { flowBlock } : {}),
@@ -1943,7 +2321,8 @@ export class EccCliRuntimeService {
     commandId: string,
     step?: string,
     commitStepOutput = false,
-  ): Promise<void> {
+    unsetParameters: readonly string[] = [],
+  ): Promise<number> {
     const args = [
       'param',
       'apply',
@@ -1956,28 +2335,46 @@ export class EccCliRuntimeService {
       '--command-id',
       commandId,
       '--no-wait',
+      '--plain',
       ...(step ? ['--step', step] : []),
       ...(commitStepOutput ? ['--commit-step-output'] : []),
+      ...unsetParameters.flatMap((key) => ['--unset', key]),
       ...Object.entries(parameters).flatMap(([key, value]) => [
         '--set',
         `${key}=${encodeCliValue(value)}`,
       ]),
     ]
-    await this.runWorkspaceMutation(session, args)
+    return await this.parameterAccess.run(session.directory, 'write', () =>
+      this.runWorkspaceMutation(session, args),
+    )
   }
 
   private async runWorkspaceMutation(session: WorkspaceSession, args: string[]) {
     this.assertProjectWritable(session.projectRoot)
-    await this.cli.run(args, { cwd: session.projectRoot })
-    await this.refreshSessionRevision(session)
+    const { stdout } = await this.cli.run(args, { cwd: session.projectRoot })
+    if (args[0] !== 'param' || args[1] !== 'apply') {
+      await this.refreshSessionRevision(session)
+      return session.workspaceRevision
+    }
+    const receiptRevision = parseWorkspaceRevisionReceipt(stdout)
+    if (receiptRevision === undefined) {
+      throw new Error(
+        'ECC param apply did not return a committed Workspace Revision receipt.',
+      )
+    }
+    session.workspaceRevision = receiptRevision
+    return receiptRevision
   }
 
-  private async refreshSessionRevision(session: WorkspaceSession) {
+  private async refreshSessionRevision(
+    session: WorkspaceSession,
+    isCurrent = () => true,
+  ) {
     const snapshot = await readPersistedEngineeringSnapshot(
       session.directory,
       session.workspaceId,
     )
-    session.workspaceRevision = snapshot.workspaceRevision
+    if (isCurrent()) session.workspaceRevision = snapshot.workspaceRevision
   }
 
   private assertProjectWritable(projectRoot: string): void {
@@ -2067,6 +2464,7 @@ export class EccCliRuntimeService {
       | 'operation.completed'
       | 'operation.cancelled'
       | 'operation.failed',
+    committedSteps: string[] = [],
   ): void {
     const base = {
       method: tracked.operation.kind === 'step' ? 'flow.run_step' : 'flow.run',
@@ -2077,7 +2475,20 @@ export class EccCliRuntimeService {
     if (type === 'operation.progress') {
       this.emit({
         ...base,
-        data: { state: tracked.operation.state },
+        data: {
+          state: tracked.operation.state,
+          ...(committedSteps.length
+            ? {
+                stepCommitted: true,
+                committedSteps,
+                workspaceRevision: tracked.session.workspaceRevision,
+              }
+            : {}),
+          ongoingSteps: tracked.operation.ongoingSteps,
+          liveProgress: tracked.operation.liveProgress,
+          subflows: tracked.operation.subflows,
+        },
+        message: tracked.operation.liveProgress?.message,
         phase: 'running',
         step: tracked.operation.currentStep,
         type,
@@ -2098,6 +2509,8 @@ export class EccCliRuntimeService {
       this.emit({
         ...base,
         code: tracked.operation.error?.code,
+        details: tracked.operation.error,
+        step: tracked.operation.error?.step,
         message: tracked.operation.error?.message ?? 'ECC flow was interrupted.',
         type,
         workspaceRevision: tracked.session.workspaceRevision,
@@ -2115,11 +2528,36 @@ function sessionResult(session: WorkspaceSession) {
   }
 }
 
-function updateResult(session: WorkspaceSession): EccWorkspaceUpdateResult {
+function parseWorkspaceRevisionReceipt(stdout: string): number | undefined {
+  const output = stdout.trim()
+  let revision: unknown
+  if (output.startsWith('{') || output.startsWith('[')) {
+    const parsed = parseJsonLiteral(output)
+    const record = (Array.isArray(parsed) ? parsed : [parsed]).find(
+      (item) => isRecord(item) && Object.hasOwn(item, 'workspace_revision'),
+    )
+    revision = record?.workspace_revision
+  } else {
+    // Plain receipts use key=value fields and can quote paths containing spaces.
+    const fields = output.matchAll(/(?:^|\s)([a-z_]+)=("(?:[^"\\]|\\.)*"|[^\s]*)/g)
+    const field = [...fields].find(([, key]) => key === 'workspace_revision')
+    if (field) revision = /^\d+$/.test(field[2]!) ? Number(field[2]) : NaN
+  }
+  if (revision === undefined) return undefined
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error('ECC param apply returned an invalid Workspace Revision.')
+  }
+  return revision
+}
+
+function updateResult(
+  session: WorkspaceSession,
+  workspaceRevision = session.workspaceRevision,
+): EccWorkspaceUpdateResult {
   return {
     directory: session.directory,
     workspaceId: session.workspaceId,
-    workspaceRevision: session.workspaceRevision,
+    workspaceRevision,
   }
 }
 
@@ -2192,7 +2630,9 @@ export function operationFlowMatches(
       step.tool === candidate.tool &&
       step.state === candidate.state &&
       step.runtime === candidate.runtime &&
-      step.peakMemory === candidate.peakMemory
+      step.peakMemory === candidate.peakMemory &&
+      isDeepStrictEqual(step.failure, candidate.failure) &&
+      isDeepStrictEqual(step.notices, candidate.notices)
     )
   })
 }
@@ -2282,6 +2722,22 @@ function buildCatalog(
   return { schemaVersion: 1, parameterCatalog, flowDefinitions }
 }
 
+function resolveWorkspaceParameterStep(
+  step: string,
+  snapshot: EccEngineeringSnapshot,
+): string {
+  const steps = snapshot.flow.steps
+  const resolved = Array.isArray(steps)
+    ? steps.find(
+        (entry) =>
+          isRecord(entry) &&
+          typeof entry.name === 'string' &&
+          eccFlowStepKey(entry.name) === eccFlowStepKey(step),
+      )
+    : undefined
+  return isRecord(resolved) && typeof resolved.name === 'string' ? resolved.name : step
+}
+
 function parseWorkspaceParameterRecords(output: string): {
   parameters: EccWorkspaceParameterRecord[]
   stepId: string
@@ -2327,8 +2783,12 @@ function parseWorkspaceParameterRecords(output: string): {
 function workspaceFlowArgs(spec: Record<string, unknown>): string[] {
   const flow = isRecord(spec.flow) ? spec.flow : {}
   return [
-    ...(typeof flow.fromStepId === 'string' ? ['--from', flow.fromStepId] : []),
-    ...(typeof flow.throughStepId === 'string' ? ['--to', flow.throughStepId] : []),
+    ...(typeof flow.fromStepId === 'string'
+      ? ['--from', eccCliFlowStepId(flow.fromStepId)]
+      : []),
+    ...(typeof flow.throughStepId === 'string'
+      ? ['--to', eccCliFlowStepId(flow.throughStepId)]
+      : []),
   ]
 }
 
@@ -2340,9 +2800,10 @@ export function inputRolePaths(
 ): Map<string, string[]> {
   const spec = request.workspaceSpec
   const bindings = request.workspaceBindings
-  const inputBindings = requireRecord(bindings.inputs)
   const inputs = Array.isArray(spec.inputs) ? spec.inputs : []
   const byRole = new Map<string, string[]>()
+  if (bindings.inputs === undefined && inputs.length === 0) return byRole
+  const inputBindings = requireRecord(bindings.inputs)
   for (const value of inputs) {
     if (!isRecord(value)) continue
     const inputId = optionalString(value.inputId)
@@ -2425,11 +2886,32 @@ function workspaceCreateRtlImport(
   })
 }
 
+interface WorkspaceCreateOptions {
+  existingProjectTiming?: ExistingProjectTiming
+  inPlaceRtl?: string[]
+  timingInput?: string
+}
+
+async function workspaceCreateOptions(
+  request: EccWorkspaceCreateRequest,
+  projectRoot: string,
+): Promise<WorkspaceCreateOptions> {
+  if (
+    request.deriveFrom ||
+    request.projectMode === 'create' ||
+    inputRolePaths(request).has('sdc')
+  ) {
+    return {}
+  }
+  return { existingProjectTiming: await inspectExistingProjectTiming(projectRoot) }
+}
+
 export function projectSettingsArgs(
   request: Pick<
     EccWorkspaceCreateRequest,
-    'workspaceSpec' | 'workspaceBindings' | 'eccPdkConfig'
+    'workspaceSpec' | 'workspaceBindings' | 'eccPdkConfig' | 'projectMode'
   >,
+  options?: WorkspaceCreateOptions,
 ): string[] {
   const spec = request.workspaceSpec
   const bindings = request.workspaceBindings
@@ -2438,6 +2920,10 @@ export function projectSettingsArgs(
   const flow = requireRecord(spec.flow)
   const pdkBindings = requireRecord(bindings.pdk)
   const byRole = inputRolePaths(request)
+  const sdc = options?.timingInput ?? byRole.get('sdc')?.[0]
+  const unsetSdc =
+    !sdc &&
+    (request.projectMode === 'create' || options?.existingProjectTiming === 'placeholder')
   const parameters = isRecord(spec.parameters) ? spec.parameters : {}
   const set = (key: string, value: unknown): string[] => {
     if (typeof value === 'string' && value.trim()) return ['--set', `${key}=${value}`]
@@ -2450,17 +2936,17 @@ export function projectSettingsArgs(
     return []
   }
   const pdkConfig = request.eccPdkConfig
-  // design.rtl is intentionally absent: RTL sources are imported into the
-  // project rtl/ directory by `ecc rtl import` (see workspaceCreateRtlImport)
-  // and ECC materializes workspaces from the project's ecc.toml.
+  // Pending RTL is normally imported. Template files already in rtl/ can
+  // be registered directly in the project without copying them onto themselves.
   return [
     ...set('design.name', design.name),
     ...set('design.top', design.topModule),
+    ...set('design.rtl', options?.inPlaceRtl),
     ...set('design.clock_port', design.clockPort),
     ...set('design.frequency_mhz', parameters['design.frequency_mhz']),
     ...set('design.netlist', byRole.get('netlist')?.[0]),
     ...set('design.def', byRole.get('def')?.[0]),
-    ...set('design.sdc', byRole.get('sdc')?.[0]),
+    ...(unsetSdc ? ['--unset', 'design.sdc'] : set('design.sdc', sdc)),
     ...set('pdk.name', pdk.familyId),
     ...set('pdk.root', pdkBindings.root),
     ...set('pdk.external_paths', pdkConfig?.externalPaths),
@@ -2538,6 +3024,7 @@ export function projectManifestCreateArgs(
 export function workspaceCreateCommands(
   request: EccWorkspaceCreateRequest,
   projectRoot: string,
+  options?: WorkspaceCreateOptions,
 ): string[][] {
   const workspaceId = basename(resolve(request.targetDirectory))
   const executionArgs = stepSubprocessArgs(
@@ -2562,10 +3049,7 @@ export function workspaceCreateCommands(
         workspaceId,
         '--project',
         projectRoot,
-        '--from',
-        flow.fromStepId,
-        '--to',
-        flow.throughStepId,
+        ...workspaceFlowArgs(request.workspaceSpec),
         '--command-id',
         request.commandId,
         '--no-wait',
@@ -2587,13 +3071,17 @@ export function workspaceCreateCommands(
         : []),
     ]
   }
+  // A timing input can own the clock even when project apply stores a frequency.
+  const preserveSdc =
+    inputRolePaths(request).has('sdc') ||
+    (request.projectMode !== 'create' && options?.existingProjectTiming === 'preserve')
   return [
     [
       'project',
       'apply',
       '--project',
       projectRoot,
-      ...projectSettingsArgs(request),
+      ...projectSettingsArgs(request, options),
       '--no-wait',
     ],
     [
@@ -2609,7 +3097,10 @@ export function workspaceCreateCommands(
       '--no-wait',
       ...workspaceFlowArgs(request.workspaceSpec),
       ...executionArgs,
-      ...parameterArgs(request.workspaceSpec.parameters),
+      ...parameterArgs(
+        request.workspaceSpec.parameters,
+        preserveSdc ? 'design.frequency_mhz' : undefined,
+      ),
     ],
   ]
 }
@@ -2693,17 +3184,29 @@ async function legacyOriginRtlImportArgs(
   return rtlImportArgs(session.projectRoot, { verilog })
 }
 
-function parameterArgs(value: unknown): string[] {
+function parameterArgs(value: unknown, omitKey?: string): string[] {
   if (!isRecord(value)) return []
-  return Object.entries(value).flatMap(([key, parameter]) => [
-    '--set',
-    `${key}=${encodeCliValue(parameter)}`,
-  ])
+  return Object.entries(value)
+    .filter(([key]) => key !== omitKey)
+    .flatMap(([key, parameter]) => ['--set', `${key}=${encodeCliValue(parameter)}`])
 }
 
 function encodeCliValue(value: unknown): string {
   if (typeof value === 'string') return value
   return JSON.stringify(value)
+}
+
+function settledStepSignatures(flow?: PersistedFlow): Map<string, string> {
+  const settled = new Map<string, string>()
+  for (const step of flow?.steps ?? []) {
+    if (step.state !== 'Unstart' && step.state !== 'Ongoing') {
+      settled.set(
+        step.name.toLowerCase(),
+        `${step.state}|${step.runtime}|${step.peakMemory}`,
+      )
+    }
+  }
+  return settled
 }
 
 async function firstFlowStep(session: WorkspaceSession): Promise<string> {
@@ -2731,6 +3234,30 @@ export function workspaceParameterValue(
     }
   }
   return entry.default
+}
+
+async function resolveRunStep(directory: string, requested: string): Promise<string> {
+  const flow = await readWorkspaceFlow(directory).catch(() => null)
+  if (!flow || flow.steps.some(({ name }) => name === requested)) return requested
+  const key = eccFlowStepKey(requested)
+  return flow.steps.find(({ name }) => eccFlowStepKey(name) === key)?.name ?? requested
+}
+
+async function readOperationLogTail(path: string, maxBytes: number) {
+  const info = await stat(path)
+  if (!info.isFile()) throw new Error('Expected an ECC operation log file.')
+  const offset = Math.max(0, info.size - maxBytes)
+  const handle = await open(path, 'r')
+  try {
+    const buffer = Buffer.alloc(Math.min(info.size, maxBytes))
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
+    return {
+      content: buffer.subarray(0, bytesRead).toString('utf8'),
+      truncated: offset > 0,
+    }
+  } finally {
+    await handle.close()
+  }
 }
 
 function operationLogPath(runId: string): string {
@@ -2973,21 +3500,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function codedError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code })
-}
-
-/**
- * The CLI contract 1 process identity (pidfd, signals, detached lifecycle)
- * is Linux-only; every other platform must fail closed before any backend
- * ECC operation (gui_in_cli.md §12.4, extend_cli.md §16/§21.4).
- */
-export function assertEccCliPlatformSupported(
-  platform: NodeJS.Platform = process.platform,
-): void {
-  if (platform === 'linux') return
-  throw codedError(
-    `ECC CLI backend is only supported on Linux, not on ${platform}.`,
-    'ECC_CLI_PLATFORM_UNSUPPORTED',
-  )
 }
 
 function now(): number {

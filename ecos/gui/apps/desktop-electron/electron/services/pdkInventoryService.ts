@@ -31,7 +31,7 @@ export interface PdkInventoryServiceOptions {
   managedRoot?: string
   jsonWriter?: typeof writeJsonAtomic
   legacyCleaner?: () => Promise<void>
-  verifyIcs55Root?: (root: string) => Promise<ManualPdkConfiguration>
+  verifyIcs55Root?: (root: string, refresh?: boolean) => Promise<ManualPdkConfiguration>
 }
 
 export interface ManagedPdkInstallationRequest extends PdkImportRequest {
@@ -139,7 +139,7 @@ export class PdkInventoryService {
       await this.writeInventory(inventory)
       try {
         throwIfAborted(signal)
-        const result = await this.snapshot(installation)
+        const result = await this.snapshot(installation, true)
         throwIfAborted(signal)
         return result
       } catch (error) {
@@ -508,6 +508,7 @@ export class PdkInventoryService {
   async inspectIcs55Root(
     root: string,
     release?: string,
+    refresh = false,
   ): Promise<
     Pick<
       PdkInstallationSnapshot,
@@ -529,7 +530,7 @@ export class PdkInventoryService {
       }
       if (!this.options.verifyIcs55Root)
         throw new Error('ECC PDK verification is unavailable')
-      const defaultResources = await this.options.verifyIcs55Root(root)
+      const defaultResources = await this.options.verifyIcs55Root(root, refresh)
       return {
         dataVersion: marker || null,
         readiness: 'ready',
@@ -549,6 +550,7 @@ export class PdkInventoryService {
 
   private async snapshot(
     installation: PdkInstallationRecord,
+    refresh = false,
   ): Promise<PdkInstallationSnapshot> {
     try {
       const rootStats = await stat(installation.root)
@@ -573,6 +575,7 @@ export class PdkInventoryService {
         installation.ownership === 'managed'
           ? (installation.version ?? undefined)
           : undefined,
+        refresh,
       )
       return {
         ...installation,

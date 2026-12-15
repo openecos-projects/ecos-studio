@@ -2,17 +2,32 @@
   <article
     v-bind="$attrs"
     class="flow-signoff-card"
-    aria-label="Signoff delivery milestone"
+    :class="{ 'flow-signoff-card--compact': inlineReview, 'is-eligible': eligible }"
+    :aria-label="label('Signoff delivery milestone', '签核交付里程碑')"
   >
-    <header>Signoff</header>
-    <i class="ri-shield-check-line" aria-hidden="true" />
-    <strong>{{ eligible ? 'Ready for review' : 'Waiting for verification' }}</strong>
-    <p>Delivery review, not a runtime step</p>
-    <button type="button" :disabled="!eligible" @click="void exportSignoffPackage()">
-      Review &amp; export
+    <header>
+      <span>{{ w('signoff') }}</span>
+      <i v-if="inlineReview" class="ri-shield-check-fill" aria-hidden="true" />
+    </header>
+    <i v-if="!inlineReview" class="ri-shield-check-line" aria-hidden="true" />
+    <strong>{{
+      eligible
+        ? label('Ready for review', '可进行签核审查')
+        : label('Waiting for verification', '等待验证完成')
+    }}</strong>
+    <p v-if="!inlineReview">
+      {{ label('Delivery review, not a runtime step', '交付审查节点，非运行步骤') }}
+    </p>
+    <button
+      type="button"
+      :disabled="!inlineReview && !eligible"
+      @click="inlineReview ? emit('review') : void exportSignoffPackage()"
+    >
+      {{ label('Review & export', '审查与导出') }}
     </button>
   </article>
   <SignoffPackageReviewDialog
+    v-if="!inlineReview"
     :visible="signoffPackageReview.visible"
     :loading="signoffPackageReview.loading"
     :error="signoffPackageReview.error"
@@ -28,7 +43,11 @@ import SignoffPackageReviewDialog from '@/components/SignoffPackageReviewDialog.
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useWorkspace } from '@/composables/useWorkspace'
 
-defineProps<{ eligible: boolean }>()
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
+
+const { w, label } = useWorkbenchI18n()
+defineProps<{ eligible: boolean; inlineReview?: boolean }>()
+const emit = defineEmits<{ review: [] }>()
 defineOptions({ inheritAttrs: false })
 const { currentProject, workspaceSession, showToast } = useWorkspace()
 const {
@@ -57,6 +76,48 @@ const {
   color: var(--text-primary);
   font-size: 10px;
   text-align: center;
+}
+.flow-signoff-card--compact {
+  width: var(--flow-step-width, 172px);
+  height: var(--flow-step-height, 108px);
+  padding: 0 7px 7px;
+  border-radius: 8px;
+}
+.flow-signoff-card--compact header {
+  display: flex;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+  font-size: 12px;
+  font-weight: 700;
+}
+.flow-signoff-card--compact i {
+  color: color-mix(in srgb, var(--accent-color) 65%, var(--text-secondary));
+  font-size: 13px;
+}
+.flow-signoff-card--compact.is-eligible i {
+  color: var(--success-color);
+}
+.flow-signoff-card--compact strong {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.flow-signoff-card--compact button {
+  width: 100%;
+  padding-block: 4px;
+  background: var(--bg-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.flow-signoff-card--compact.is-eligible button {
+  border-color: color-mix(in srgb, var(--accent-color) 35%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-secondary));
+}
+.flow-signoff-card--compact button:hover {
+  border-color: var(--accent-color);
 }
 header {
   align-self: flex-start;

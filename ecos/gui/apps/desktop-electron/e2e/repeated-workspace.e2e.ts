@@ -8,16 +8,19 @@ import {
   createBackendProject,
   createDefaultWorkspace,
   importExternalPdk,
+  openProjectHub,
   openWorkspaceInUi,
   registerWorkspaceRoot,
   waitToolchainReady,
 } from './support/journey'
 import { createMilestoneShots } from './support/screenshots'
 
-async function openNextWorkspaceWizard(page: Page, projectName: string) {
-  await page.evaluate(() => {
-    window.location.hash = '#/projects'
-  })
+async function openNextWorkspaceWizard(
+  page: Page,
+  projectRoot: string,
+  projectName: string,
+) {
+  await openProjectHub(page, projectRoot)
   const newWorkspace = page.getByRole('button', {
     name: `New workspace in ${projectName}`,
     exact: true,
@@ -26,13 +29,11 @@ async function openNextWorkspaceWizard(page: Page, projectName: string) {
   await newWorkspace.click()
   const panel = page.locator('.new-workspace-wizard-panel')
   await panel.waitFor({ state: 'visible' })
-  for (let step = 1; step < 7; step += 1) {
-    await expect.poll(() => panel.getAttribute('data-current-step')).toBe(String(step))
-    const continueButton = panel.locator('footer button').filter({ hasText: 'Continue' })
-    await expect.poll(() => continueButton.isEnabled(), { timeout: 60_000 }).toBe(true)
-    await continueButton.click()
-  }
-  await expect.poll(() => panel.getAttribute('data-current-step')).toBe('7')
+  const continueButton = panel.getByTestId('workspace-wizard-continue')
+  await expect.poll(() => panel.getAttribute('data-current-step')).toBe('1')
+  await expect.poll(() => continueButton.isEnabled(), { timeout: 60_000 }).toBe(true)
+  await continueButton.click()
+  await expect.poll(() => panel.getAttribute('data-current-step')).toBe('2')
   await expect
     .poll(() => panel.locator('.top-module-select .p-select-label').innerText(), {
       timeout: 60_000,
@@ -41,11 +42,7 @@ async function openNextWorkspaceWizard(page: Page, projectName: string) {
   expect(
     await panel.getByText('No module declarations were found.', { exact: false }).count(),
   ).toBe(0)
-  await expect
-    .poll(() =>
-      panel.locator('footer button').filter({ hasText: 'Create Workspace' }).isEnabled(),
-    )
-    .toBe(true)
+  await expect.poll(() => continueButton.isEnabled(), { timeout: 60_000 }).toBe(true)
   return panel
 }
 
@@ -86,12 +83,21 @@ describe('product e2e: repeated workspace creation', () => {
         await registerWorkspaceRoot(page, first.workspaceDir)
         await openWorkspaceInUi(page, first)
 
-        const panel = await openNextWorkspaceWizard(page, projectName)
+        const panel = await openNextWorkspaceWizard(page, design.projectRoot, projectName)
         await shot('second-workspace-top-module')
-        await panel
-          .locator('footer button')
-          .filter({ hasText: 'Create Workspace' })
-          .click()
+        await panel.getByTestId('workspace-wizard-continue').click()
+        await expect.poll(() => panel.getAttribute('data-current-step')).toBe('3')
+        const snapshots = panel.getByTestId('geometry-snapshot-toggle')
+        expect(await snapshots.isChecked()).toBe(true)
+        const saveSnapshots = mode === 'rtl'
+        await snapshots.setChecked(saveSnapshots)
+        await shot('second-workspace-flow-settings')
+        const openConfiguration = panel.getByRole('checkbox', {
+          name: 'Open Step Configuration after creating',
+        })
+        expect(await openConfiguration.isChecked()).toBe(false)
+        if (mode === 'filelist') await openConfiguration.check()
+        await panel.getByTestId('workspace-wizard-create').click()
         await panel.waitFor({ state: 'detached', timeout: 120_000 })
         const readManifest = () =>
           page.evaluate(
@@ -111,9 +117,21 @@ describe('product e2e: repeated workspace creation', () => {
           name: 'Step Configuration',
           exact: true,
         })
-        await stepConfig.waitFor({ state: 'visible', timeout: 60_000 })
-        await stepConfig.getByRole('button', { name: 'Close', exact: true }).click()
-        await stepConfig.waitFor({ state: 'hidden' })
+        await page.waitForFunction(
+          () => /^#\/workspace\/(?:home|flow)/.test(window.location.hash),
+          undefined,
+          { timeout: 60_000 },
+        )
+        if (mode === 'filelist') {
+          await stepConfig.waitFor({ state: 'visible', timeout: 60_000 })
+          await stepConfig.getByRole('button', { name: 'Close', exact: true }).click()
+          await stepConfig.waitFor({ state: 'hidden' })
+        } else {
+          await page
+            .locator('.workbench-header.flow-header')
+            .waitFor({ state: 'visible', timeout: 60_000 })
+          expect(await stepConfig.count()).toBe(0)
+        }
         await shot('second-workspace-created')
 
         const manifest = await readManifest()
@@ -121,15 +139,19 @@ describe('product e2e: repeated workspace creation', () => {
           originalSource,
         )
         for (const workspace of manifest!.workspaces) {
-          expect(
-            await readFile(
-              resolve(design.projectRoot, workspace.workspace_path, 'origin/gcd.v'),
-              'utf8',
-            ),
-          ).toBe(originalSource)
+          const directory = resolve(design.projectRoot, workspace.workspace_path)
+          if (directory !== resolve(first.workspaceDir)) {
+            const flow = JSON.parse(
+              await readFile(join(directory, 'home/flow.json'), 'utf8'),
+            )
+            expect(flow.options.geometry.snapshot).toBe(saveSnapshots)
+          }
+          expect(await readFile(join(directory, 'origin/gcd.v'), 'utf8')).toBe(
+            originalSource,
+          )
         }
 
-        await openNextWorkspaceWizard(page, projectName)
+        await openNextWorkspaceWizard(page, design.projectRoot, projectName)
         await shot('third-workspace-top-module')
         console.log(
           `${mode}: second workspace created and third wizard retains gcd; evidence: ${outDir}`,

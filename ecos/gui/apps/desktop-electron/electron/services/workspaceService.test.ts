@@ -11,6 +11,8 @@ import {
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { WorkspaceService } from './workspaceService'
+import { writeLegacyEccDbConfig } from './eccCli/legacyEccDbConfig'
+import { withWorkspaceConfigurationReadLock } from './eccCli/workspaceReadLock'
 
 const tempDirectories: string[] = []
 type ProjectScopeProviderDouble = ConstructorParameters<
@@ -806,6 +808,53 @@ describe('WorkspaceService', () => {
 
     await expect(readFile(filePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     expect(runtimeMutationGuard.isWorkspaceRuntimeActive).toHaveBeenCalledWith(directory)
+  })
+
+  it('permits only missing ECC DB parameters in an idle, exclusively locked workspace', async () => {
+    const directory = await createTempDir('ecos-ecc-db-')
+    await mkdir(join(directory, 'home'))
+    await writeFile(join(directory, 'home', 'workspace.toml'), 'format = 1\n')
+    await mkdir(join(directory, 'config'))
+    const path = join(directory, 'config', 'db_ecc.json')
+    const original = {
+      INPUT: { thread_number: 4, spef_path: '', tech_lef_path: 'tech.lef' },
+      OUTPUT: { output_dir_path: 'out' },
+      extension: true,
+    }
+    await writeFile(path, JSON.stringify(original))
+    const guard = {
+      isWorkspaceRuntimeActive: vi.fn().mockReturnValue(false),
+      writeLegacyEccDb: (root: string, text: string) =>
+        writeLegacyEccDbConfig(
+          root,
+          text,
+          { parameterCatalog: [{ id: 'db.spef_path' }] },
+          () => {},
+        ),
+    }
+    const { service } = createWorkspaceService(directory, path, {
+      runtimeMutationGuard: guard,
+    })
+    const save = (changes: Record<string, unknown>) =>
+      service.writeProjectTextFile(
+        path,
+        JSON.stringify({ ...original, INPUT: { ...original.INPUT, ...changes } }),
+      )
+    await expect(save({ thread_number: 257 })).rejects.toThrow('Invalid db.thread_number')
+    await expect(save({ tech_lef_path: 'replacement' })).rejects.toThrow('Unexpected')
+    await expect(save({ spef_path: 'native.spef' })).rejects.toThrow('Unexpected')
+    guard.isWorkspaceRuntimeActive.mockReturnValueOnce(true)
+    await expect(save({ thread_number: 8 })).rejects.toThrow('flow is running')
+    await withWorkspaceConfigurationReadLock(directory, async () => {
+      await expect(save({ thread_number: 8 })).rejects.toThrow('exclusive ECC')
+    })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(original)
+    const changes = { thread_number: 8, vcd_path: 'activity.vcd' }
+    await save(changes)
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+      ...original,
+      INPUT: { ...original.INPUT, ...changes },
+    })
   })
 
   it('blocks direct configuration writes for an idle descriptor Workspace', async () => {

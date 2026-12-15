@@ -44,25 +44,51 @@ describe('RtlImportStep', () => {
     expect(wrapper.text()).toContain('/rtl/b.v')
   })
 
-  it('adds dialog-picked RTL files and clears a pending filelist (exclusive)', async () => {
+  it('adds multiple dialog-picked RTL files and clears a pending filelist', async () => {
     const wrapper = mount(RtlImportStep, {
       props: { verilog: [], filelist: '/rtl/sources.f' },
       global: { stubs },
     })
     apiMocks.pickRtlSources.mockResolvedValueOnce({
       directories: [],
-      files: ['/rtl/picked.v'],
+      files: ['/rtl/picked.v', '/rtl/other.sv.gz'],
     })
-    const picker = wrapper.vm as unknown as { browseRtlFiles(): Promise<void> }
-    await picker.browseRtlFiles()
+    await wrapper.get('button[aria-expanded]').trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Select RTL files...')!
+      .trigger('click')
     await flushPromises()
 
-    const updates = wrapper.emitted('update:selection')
-    expect(updates).toBeTruthy()
-    expect(updates![updates!.length - 1][0]).toEqual({
-      verilog: ['/rtl/picked.v'],
+    expect(apiMocks.pickRtlSources).toHaveBeenCalledWith({
+      multiple: true,
+      title: 'Select RTL Design Files',
+    })
+    expect(lastSelection(wrapper)).toEqual({
+      verilog: ['/rtl/picked.v', '/rtl/other.sv.gz'],
       filelist: '',
     })
+    expect(wrapper.get('button[aria-expanded]').attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('dismisses Browse on an outside click and allows clearing the pending filelist', async () => {
+    const wrapper = mount(RtlImportStep, {
+      attachTo: document.body,
+      props: { verilog: [], filelist: '/rtl/sources.f' },
+      global: { stubs },
+    })
+    const browse = wrapper.get('button[aria-expanded]')
+    await browse.trigger('click')
+    expect(wrapper.text()).toContain('Select design folder...')
+    await wrapper.get('h3').trigger('click')
+    expect(browse.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.text()).not.toContain('Select design folder...')
+    await wrapper.get('button[aria-label="Clear filelist"]').trigger('click')
+    expect(lastSelection(wrapper)).toEqual({ verilog: [], filelist: '' })
+    await wrapper.setProps({ filelist: '' })
+    expect(wrapper.find('button[aria-label="Clear filelist"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('emits an exclusive filelist selection and resets scanned state', async () => {
@@ -97,7 +123,7 @@ describe('RtlImportStep', () => {
     await picker.browseRtlFiles()
     await flushPromises()
     expect(wrapper.emitted('update:selection')).toBeUndefined()
-    expect(picker.manualFilePickError).toContain('RTL design files')
+    expect(picker.manualFilePickError).toContain('Verilog or SystemVerilog')
   })
 
   it('scans a selected folder and emits its files as the selection', async () => {

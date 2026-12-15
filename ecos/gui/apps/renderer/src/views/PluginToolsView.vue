@@ -2,22 +2,33 @@
   <div class="resource-manager-view">
     <div class="manager-scrim" aria-hidden="true"></div>
 
-    <section class="manager-dialog" aria-labelledby="resource-manager-title">
+    <section
+      class="manager-dialog surface-popover"
+      aria-labelledby="resource-manager-title"
+    >
       <button
         type="button"
         class="manager-close"
-        aria-label="Close resource manager"
+        :aria-label="t('closeResourceManager')"
         @click="goHome"
       >
         <i class="ri-close-line" aria-hidden="true"></i>
       </button>
 
       <header class="manager-header">
-        <h1 id="resource-manager-title">Resource Manager</h1>
+        <h1 id="resource-manager-title">{{ t('resourceManager') }}</h1>
         <p>
-          Manage frontend resources, EDA tools, compiler toolchains, PDKs, and MPC
-          projects
+          {{ t('resourceManagerDescription') }}
         </p>
+        <button
+          class="manager-storage-button"
+          type="button"
+          :disabled="storageOpening"
+          @click="openStorage"
+        >
+          <i class="ri-hard-drive-3-line" aria-hidden="true"></i>
+          {{ storageCopy.title }}
+        </button>
       </header>
 
       <CliInstallerCard />
@@ -30,13 +41,16 @@
           @docs="openDocs"
         />
 
-        <main class="manager-content-panel">
+        <main class="manager-content-panel tech-card">
           <PluginManagerToolbar
             v-model:search="searchQuery"
             :tabs="tabItems"
             :active-tab="statusFilter"
             :result-count="filteredRows.length"
             :refreshing="pluginStore.refreshing"
+            :mirror-preference="pluginStore.mirrorPreference"
+            :mirror-busy="mirrorBusy"
+            @mirror="changeMirrorPreference"
             @select-tab="statusFilter = $event"
             @refresh="pluginStore.refresh()"
           />
@@ -54,6 +68,8 @@
             {{ managerErrorText }}
           </div>
 
+          <PluginQuickSetupSuites v-show="showSuites" :rows="resourceRows" />
+
           <PluginResourceCardGrid
             :rows="filteredRows"
             :loading="pluginStore.loading"
@@ -62,24 +78,43 @@
             @install-version="
               (row, version) => pluginStore.installResource(row.resource.id, version)
             "
+            @retry-with-cnb="
+              (row, version) =>
+                pluginStore.installResource(row.resource.id, version, 'cnb')
+            "
             @homepage="handleHomepage"
             @clear-filters="clearFilters"
           />
         </main>
       </div>
     </section>
+    <StorageDrawer
+      v-if="!shell"
+      :open="storageOpen"
+      :project-roots="storageRoots"
+      @close="storageOpen = false"
+      @open-project="openStorageProject"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from '@/i18n'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
+import type { ResourceMirrorMode } from '@ecos-studio/shared'
+import PluginQuickSetupSuites from '@/components/plugins/PluginQuickSetupSuites.vue'
 import { useRouter } from 'vue-router'
+import StorageDrawer from '@/components/storage/StorageDrawer.vue'
+import { useStorageI18n } from '@/components/storage/storageI18n'
+import { loadProjectHistory } from '@/utils/projectHistory'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
 import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
 import PluginManagerToolbar from '@/components/plugins/PluginManagerToolbar.vue'
 import PluginResourceCardGrid from '@/components/plugins/PluginResourceCardGrid.vue'
 import { usePluginStore } from '@/stores/pluginStore'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { usePdkManager } from '@/composables/usePdkManager'
 import { getDesktopApi } from '@/platform/desktop'
 import {
@@ -99,24 +134,69 @@ import {
 } from './pluginManagerFilters'
 import type { CategoryFilter, StatusFilter } from './pluginManagerFilters'
 
+const { t } = useI18n()
+
 const router = useRouter()
+const shell = inject(SHELL_ACTIONS_KEY, null)
+const storageCopy = useStorageI18n()
+const storageOpen = ref(false)
+const storageOpening = ref(false)
+const storageRoots = ref<string[]>([])
+
+async function openStorage() {
+  if (shell) {
+    shell.openStorage()
+    return
+  }
+  storageOpening.value = true
+  try {
+    storageRoots.value = (await loadProjectHistory()).map(({ path }) => path)
+  } catch {
+    storageRoots.value = []
+  } finally {
+    storageOpen.value = true
+    storageOpening.value = false
+  }
+}
+
+function openStorageProject(projectRoot: string) {
+  storageOpen.value = false
+  void router.push({ name: 'Projects', query: { projectRoot } })
+}
 const pluginStore = usePluginStore()
+const { requestConfirmation } = useConfirmDialog()
 const { importPdk } = usePdkManager()
 
 const searchQuery = ref('')
+const mirrorBusy = ref(true)
+const mirrorPreferenceErrorDetail = ref<string | null>(null)
+const mirrorPreferenceErrorKey = ref<'mirrorReadError' | 'mirrorWriteError'>(
+  'mirrorReadError',
+)
 const categoryFilter = ref<CategoryFilter>('all')
 const statusFilter = ref<StatusFilter>('all')
 const importingResourceIds = ref<Set<string>>(new Set())
 
 const resourceRows = computed<ResourceRow[]>(() => {
   return pluginStore.resources.map((resource) => {
-    return resourceToRow(resource, pluginStore.resourceProgress[resource.id])
+    const progress = pluginStore.resourceProgress[resource.id]
+    const detail = pluginStore.resourceErrors[resource.id]
+    if (
+      detail &&
+      (resource.status === 'available' || resource.status === 'update_available')
+    ) {
+      return resourceToRow({ ...resource, status: 'error', error: detail }, progress)
+    }
+    return resourceToRow(resource, progress)
   })
 })
 
 const managerErrorText = computed(() => {
+  if (mirrorPreferenceErrorDetail.value !== null) {
+    return t(mirrorPreferenceErrorKey.value, { error: mirrorPreferenceErrorDetail.value })
+  }
   return pluginStore.error
-    ? compactResourceMessage(pluginStore.error, 'Resource manager error')
+    ? compactResourceMessage(pluginStore.error, t('resourceManagerError'))
     : null
 })
 
@@ -132,13 +212,46 @@ const sidebarItems = computed(() => buildSidebarItems(resourceRows.value))
 const tabItems = computed(() => buildStatusTabs(resourceRows.value))
 const frontendSummary = computed(() => frontendReadiness(resourceRows.value))
 
+const showSuites = computed(
+  () =>
+    ['all', 'tools', 'pdks'].includes(categoryFilter.value) &&
+    statusFilter.value === 'all' &&
+    !searchQuery.value.trim(),
+)
+
 onMounted(() => {
+  void loadMirrorPreference()
+
   void pluginStore.fetchTools()
 })
 
 onUnmounted(() => {
   pluginStore.cleanup()
 })
+
+async function loadMirrorPreference() {
+  try {
+    await pluginStore.loadMirrorPreference()
+  } catch (error) {
+    mirrorPreferenceErrorKey.value = 'mirrorReadError'
+    mirrorPreferenceErrorDetail.value = String(error)
+  } finally {
+    mirrorBusy.value = false
+  }
+}
+
+async function changeMirrorPreference(mode: ResourceMirrorMode) {
+  mirrorBusy.value = true
+  mirrorPreferenceErrorDetail.value = null
+  try {
+    await pluginStore.setMirrorPreference(mode)
+  } catch (error) {
+    mirrorPreferenceErrorKey.value = 'mirrorWriteError'
+    mirrorPreferenceErrorDetail.value = String(error)
+  } finally {
+    mirrorBusy.value = false
+  }
+}
 
 function clearFilters(): void {
   searchQuery.value = ''
@@ -191,7 +304,7 @@ async function handleLocalImport(row: ResourceRow): Promise<void> {
 
     const desktopApi = getDesktopApi()
     const path = await desktopApi.dialog.pickDirectory({
-      title: `Select Local ${row.name} Directory`,
+      title: t('pluginToolsViewSelectLocalNameDirectory', { name: row.name }),
     })
     if (!path) {
       return
@@ -210,9 +323,20 @@ async function handleRowRemove(row: ResourceRow): Promise<void> {
   if (!action) return
   const isDestructive = action === 'uninstall'
   const confirmMsg = isDestructive
-    ? `Are you sure you want to uninstall "${row.name}"? This action cannot be undone.`
-    : `Remove reference to "${row.name}"?`
-  if (!confirm(confirmMsg)) return
+    ? t('pluginToolsViewAreYouSureYouWantToUninstall', { name: row.name })
+    : t('pluginToolsViewRemoveReferenceToName', { name: row.name })
+  if (
+    !(await requestConfirmation({
+      title: isDestructive
+        ? t('pluginToolsViewUninstallResource')
+        : t('pluginToolsViewRemoveResourceReference'),
+      message: confirmMsg,
+      confirmLabel: isDestructive ? t('uninstall') : t('pluginToolsViewRemoveReference'),
+      cancelLabel: t('cancel'),
+      tone: isDestructive ? 'danger' : 'warn',
+    }))
+  )
+    return
 
   if (action === 'remove_reference') {
     if (row.type === 'pdk') {
@@ -236,7 +360,8 @@ async function handleHomepage(row: ResourceRow): Promise<void> {
 }
 
 function goHome(): void {
-  router.push('/')
+  if (router.options.history.state.back) router.back()
+  else void router.push('/')
 }
 
 async function openDocs(): Promise<void> {
@@ -253,14 +378,8 @@ async function openDocs(): Promise<void> {
 <style scoped>
 /* ---- Layout ---- */
 .resource-manager-view {
-  --success-color: #2f9f6f;
-  --success-bg: color-mix(in srgb, var(--success-color) 14%, transparent);
   --info-color: var(--accent-color);
-  --info-bg: color-mix(in srgb, var(--info-color) 14%, transparent);
-  --warn-color: #d99a2b;
-  --warn-bg: color-mix(in srgb, var(--warn-color) 14%, transparent);
-  --danger-color: #d85d5d;
-  --danger-bg: color-mix(in srgb, var(--danger-color) 14%, transparent);
+  --info-bg: var(--accent-soft);
   --dialog-inline-gutter: clamp(24px, 6vw, 96px);
   --dialog-block-gutter: clamp(28px, 7vh, 64px);
   position: relative;
@@ -279,7 +398,7 @@ async function openDocs(): Promise<void> {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: rgba(17, 24, 39, 0.32);
+  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
 }
 
 /* ---- Dialog ---- */
@@ -294,10 +413,8 @@ async function openDocs(): Promise<void> {
   margin: 0 auto;
   padding: clamp(24px, 3.2vh, 36px) clamp(24px, 3vw, 38px) clamp(24px, 3.4vh, 38px);
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border-color) 92%, transparent);
+  border: 1px solid var(--border-subtle);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
-  box-shadow: 0 34px 90px rgba(15, 23, 42, 0.24);
 }
 
 .manager-close {
@@ -363,9 +480,7 @@ async function openDocs(): Promise<void> {
   padding: 16px;
   overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-primary) 78%, transparent);
+  border-radius: 12px;
 }
 
 .resource-error {
@@ -377,13 +492,28 @@ async function openDocs(): Promise<void> {
   font-size: 12px;
 }
 
-/* ---- Dark mode overrides ---- */
-:global(.dark) .manager-scrim {
-  background: rgba(0, 0, 0, 0.4);
+.manager-storage-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
 }
 
-:global(.dark) .manager-dialog {
-  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.4);
+.manager-storage-button:hover:not(:disabled),
+.manager-close:hover {
+  color: var(--accent-color);
+  background: var(--accent-soft);
+}
+
+.manager-storage-button:disabled {
+  cursor: wait;
 }
 
 /* ---- Responsive ---- */

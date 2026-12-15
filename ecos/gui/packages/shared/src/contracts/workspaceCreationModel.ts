@@ -40,10 +40,7 @@ export interface WorkspaceCreationModel {
 
 export interface WorkspaceCreationModelApi {
   get(request?: WorkspaceCreationModelRequest): Promise<WorkspaceCreationModel>
-  /**
-   * Run Create's ECC commands on a temporary copy of the Project; the real
-   * Project is not changed.
-   */
+  /** Preview creation without changing the project. */
   validate(
     request: EccWorkspaceCreateValidationRequest,
   ): Promise<EccWorkspaceCreateValidationResult>

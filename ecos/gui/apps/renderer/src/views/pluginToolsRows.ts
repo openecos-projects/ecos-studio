@@ -1,5 +1,8 @@
+import { useI18n } from '@/i18n'
 import type { InstallProgress, ResourceAction, ResourceItem } from '@/api/plugin'
 import { CHECKSUM_MISSING_HINT, updateCheckFootnote } from './pluginResourceMeta'
+
+const { t } = useI18n()
 
 export type ResourceType = 'tool' | 'pdk' | 'mpc'
 export type StatusKind = 'available' | 'installed' | 'update' | 'installing' | 'error'
@@ -33,6 +36,8 @@ export interface ResourceRow {
   statusText: string
   statusTitle: string
   statusKind: StatusKind
+  errorDetail: string | null
+  hasDownloadError: boolean
   icon: string
   accent: string
   flowTags: string[]
@@ -67,14 +72,17 @@ const toolMeta: Record<string, { icon: string; accent: string }> = {
 
 const mpcMeta = { icon: 'MPC', accent: '#3f7cac' }
 
-export function formatResourceSize(size: number | null): {
+export function formatResourceSize(
+  size: number | null,
+  partial = false,
+): {
   sizeLabel: string
   sizeMb: number
 } {
   if (!size || size <= 0) return { sizeLabel: '-', sizeMb: 0 }
 
   const sizeMb = size / (1024 * 1024)
-  return { sizeLabel: formatResourceSizeMb(sizeMb), sizeMb }
+  return { sizeLabel: `${partial ? '≥ ' : ''}${formatResourceSizeMb(sizeMb)}`, sizeMb }
 }
 
 export function formatResourceSizeMb(sizeMb: number): string {
@@ -95,7 +103,7 @@ function versionLabel(resource: ResourceItem): string {
     resource.installed_version ||
     (resource.source === 'local' ? undefined : resource.available_versions[0])
   if (!version) {
-    return resource.source === 'local' ? 'Local' : '-'
+    return resource.source === 'local' ? t('local') : '-'
   }
   return formatResourceVersion(version)
 }
@@ -165,7 +173,7 @@ function progressPercentFor(progress: InstallProgress | undefined): number | nul
 
 export function compactResourceMessage(
   message: string | null | undefined,
-  fallback: string = 'Resource operation failed',
+  fallback: string = t('resourceOperationFailed'),
 ): string {
   const text = message?.trim()
   if (!text) return fallback
@@ -179,28 +187,32 @@ export function compactResourceMessage(
     !lower.includes('fetch failed') &&
     !lower.includes('und_err')
 
+  if (/timeout|timed out/.test(lower)) return t('connectionTimeout')
+  if (isDownloadFailure(text) || hasUrl) return t('downloadFailed')
   if (isShortDisplayText) return text
-  if (lower.includes('timeout') || lower.includes('und_err_connect_timeout'))
-    return 'Connection timeout'
-  if (lower.includes('failed to download') || lower.includes('fetch failed') || hasUrl)
-    return 'Download failed'
   if (lower.includes('checksum') || lower.includes('hash') || lower.includes('integrity'))
-    return 'Verification failed'
+    return t('verificationFailed')
   if (lower.includes('post-install') || lower.includes('post_install'))
-    return 'Post-install failed'
+    return t('postInstallFailed')
   if (lower.includes('not found') || lower.includes('missing'))
-    return 'Resource not found'
+    return t('resourceNotFound')
   return fallback
+}
+
+function isDownloadFailure(message: string): boolean {
+  return /failed to download|download failed|fetch failed|network error|timeout|timed out|und_err|econnreset|econnrefused|enotfound|eai_again|http [45]\d\d/i.test(
+    message,
+  )
 }
 
 function installedStatusText(resource: ResourceItem): string {
   if (isLocalTool(resource)) {
-    return 'Local'
+    return t('local')
   }
   if (resource.type === 'pdk' && resource.active) {
-    return 'Active'
+    return t('active')
   }
-  return 'Installed'
+  return t('installed')
 }
 
 function isLocalTool(resource: ResourceItem): boolean {
@@ -217,9 +229,9 @@ function isReplaceableLocalTool(resource: ResourceItem): boolean {
 }
 
 function errorStatusText(resource: ResourceItem): string {
-  if (resource.status === 'missing') return 'Missing'
-  if (resource.status === 'invalid') return 'Invalid'
-  return 'Error'
+  if (resource.status === 'missing') return t('missing')
+  if (resource.status === 'invalid') return t('invalid')
+  return t('error')
 }
 
 function rowDescription(resource: ResourceItem): { text: string; title: string } {
@@ -236,23 +248,23 @@ function rowDescription(resource: ResourceItem): { text: string; title: string }
 function progressStatusText(progress: InstallProgress | undefined): string {
   switch (progress?.phase) {
     case 'downloading':
-      return 'Downloading'
+      return t('downloading')
     case 'verifying':
-      return 'Verifying'
+      return t('verifying')
     case 'extracting':
-      return 'Extracting'
+      return t('extracting')
     case 'post_install':
-      return 'Post-install'
+      return t('postInstall')
     case 'uninstalling':
-      return 'Removing'
+      return t('removing')
     case 'done':
-      return 'Installed'
+      return t('installed')
     case 'cancelled':
-      return 'Cancelled'
+      return t('cancelled')
     case 'error':
-      return 'Error'
+      return t('error')
     default:
-      return 'Installing'
+      return t('installing')
   }
 }
 
@@ -278,14 +290,15 @@ function mapStatus(
     case 'update_available':
       return {
         kind: 'update',
-        text: resource.update_kind === 'rebuild' ? 'Republished' : 'Update available',
+        text:
+          resource.update_kind === 'rebuild' ? t('republished') : t('updateAvailable'),
       }
     case 'error':
     case 'missing':
     case 'invalid':
       return { kind: 'error', text: errorStatusText(resource) }
     default:
-      return { kind: 'available', text: 'Available' }
+      return { kind: 'available', text: t('available') }
   }
 }
 
@@ -414,7 +427,7 @@ export function resourceToRow(
 ): ResourceRow {
   const progressPercent = progressPercentFor(progress)
   const progressMessage = progress?.message.trim() ? progress.message.trim() : null
-  const size = formatResourceSize(resource.size)
+  const size = formatResourceSize(resource.size, resource.size_partial)
   const status = mapStatus(resource, progress)
   const description = rowDescription(resource)
   const flowTags = frontendFlowTagsFor(resource)
@@ -441,10 +454,16 @@ export function resourceToRow(
     version: versionLabel(resource),
     sizeLabel: size.sizeLabel,
     sizeMb: size.sizeMb,
-    platform: resource.platform || (resource.source === 'local' ? 'Local' : ''),
+    platform: resource.platform || (resource.source === 'local' ? t('local') : ''),
     statusText: status.text,
     statusTitle: status.kind === 'error' ? resource.error || '' : '',
     statusKind: status.kind,
+    errorDetail: status.kind === 'error' ? resource.error : null,
+    hasDownloadError:
+      resource.status === 'error' &&
+      resource.available_versions.length > 0 &&
+      (resource.actions.includes('install') || resource.actions.includes('update')) &&
+      isDownloadFailure(resource.error ?? ''),
     icon: iconFor(resource),
     accent: accentFor(resource),
     flowTags,

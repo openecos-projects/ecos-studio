@@ -16,8 +16,10 @@ mod pattern_texture;
 mod preview_priority;
 #[path = "cpu_world_source.rs"]
 mod world_source;
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(all(not(test), not(target_os = "linux")))]
 use builder::build_scene;
+#[cfg(test)]
+pub(super) use builder::build_scene;
 pub(super) use pattern_texture::PatternTextureSet;
 pub(in crate::app::cpu_scene) use preview_priority::{PriorityBuilder, PriorityCache};
 
@@ -63,6 +65,10 @@ pub(super) mod sparse_rects;
 #[path = "cpu_retained_regions.rs"]
 pub(super) mod retained_regions;
 
+#[path = "cpu_png_snapshot.rs"]
+mod png_snapshot;
+pub(in crate::app) use png_snapshot::render_png_viewport;
+
 #[cfg(test)]
 #[path = "cpu_scene_tests.rs"]
 mod tests;
@@ -92,6 +98,8 @@ pub(super) struct SceneKey {
 pub(super) struct SceneRequest {
     key: SceneKey,
     db: Arc<ChipViewDb>,
+    clock_drivers: Arc<std::collections::HashSet<String>>,
+    special_paths: Arc<SpecialInstancePaths>,
     data_bounds: Option<Rect32>,
     layer_ids: Vec<LayerId>,
     layers: LayerRenderIndex,
@@ -733,6 +741,8 @@ impl LoadedViewer {
             overlay_labels.insert(candidate);
         }
         SceneRequest {
+            clock_drivers: Arc::clone(&self.clock_drivers),
+            special_paths: Arc::clone(&self.special_paths),
             data_bounds: self.stats.bbox,
             key: SceneKey {
                 epoch: self.geometry_epoch,

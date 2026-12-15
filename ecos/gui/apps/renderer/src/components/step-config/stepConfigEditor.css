@@ -111,7 +111,9 @@
   font-size: 12px;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition:
+    background-color 100ms ease,
+    border-color 100ms ease;
 }
 
 .step-config-root .btn-text:hover:not(:disabled) {
@@ -130,17 +132,18 @@
   gap: 4px;
   padding: 5px 12px;
   border: none;
-  background: #6366f1;
-  color: white;
+  background: var(--accent-action);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition:
+    background-color 100ms ease,
+    border-color 100ms ease;
 }
 
 .step-config-root .btn-primary:hover:not(:disabled) {
-  background: #4f46e5;
 }
 
 .step-config-root .btn-primary:disabled {
@@ -350,11 +353,6 @@
   flex: 1 1 0%;
   container-type: inline-size;
   container-name: step-config;
-}
-
-/* Read-only baseline column: reference styling, no mutation affordances */
-.step-config-root .is-readonly .sc-pro-btn {
-  display: none;
 }
 
 .step-config-root .is-readonly input,

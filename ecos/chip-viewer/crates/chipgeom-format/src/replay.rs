@@ -1,10 +1,12 @@
 //! Versioned, sampled physical-bounds replay contract. No synthetic frames.
+pub use crate::replay_object::ObjectSeed;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 pub const SCHEMA: &str = "ecos.replay.v1";
 pub const SCHEMA_V2: &str = "ecos.replay.v2";
+pub const SCHEMA_V3: &str = "ecos.replay.v3";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
@@ -31,6 +33,8 @@ pub struct Object {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Frame {
+    #[serde(default)]
+    pub object_count: Option<usize>,
     pub sequence: usize,
     pub elapsed_ns: u64,
     pub phase: String,
@@ -126,7 +130,7 @@ pub struct Manifest {
     pub files: BTreeMap<String, Fingerprint>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Delta {
     pub sequence: usize,
     pub base_revision: i64,

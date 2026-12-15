@@ -1,6 +1,8 @@
 <template>
   <div class="insight-module">
-    <div v-if="!model" class="insight-empty">Waiting for DRC statistics…</div>
+    <div v-if="!model" class="insight-empty">
+      {{ t('drcPanelWaitingForDRCStatistics') }}
+    </div>
     <template v-else>
       <div class="drc-hero-row">
         <div
@@ -13,11 +15,11 @@
         </div>
         <div class="drc-related">
           <div class="drc-related-card" :class="toneClass(related.routeDrViolations)">
-            <span>Route DR</span>
+            <span>{{ t('drcPanelRouteDR') }}</span>
             <strong>{{ formatCount(related.routeDrViolations) }}</strong>
           </div>
           <div class="drc-related-card" :class="toneClass(related.routeLaOverflow)">
-            <span>LA overflow</span>
+            <span>{{ t('drcPanelLAOverflow') }}</span>
             <strong>{{ formatCount(related.routeLaOverflow) }}</strong>
           </div>
         </div>
@@ -25,12 +27,18 @@
 
       <section class="drc-card">
         <header class="drc-subheader">
-          <h3>{{ chartMode === 'pie' ? 'Violation Share' : 'Violations by Layer' }}</h3>
+          <h3>
+            {{
+              chartMode === 'pie'
+                ? t('drcPanelViolationShare')
+                : t('drcPanelViolationsByLayer')
+            }}
+          </h3>
           <div class="drc-mode">
             <span class="drc-hint">{{
               selectedTypeName
                 ? humanize(selectedTypeName)
-                : `${model.layerColumns.length} layers`
+                : t('drcPanelCountLayers', { count: model.layerColumns.length })
             }}</span>
             <button
               type="button"
@@ -38,7 +46,7 @@
               :class="{ 'is-active': chartMode === 'bar' }"
               @click="chartMode = 'bar'"
             >
-              Bars
+              {{ t('drcPanelBars') }}
             </button>
             <button
               type="button"
@@ -46,66 +54,181 @@
               :class="{ 'is-active': chartMode === 'pie' }"
               @click="chartMode = 'pie'"
             >
-              Pie
+              {{ t('drcPanelPie') }}
             </button>
           </div>
         </header>
         <FlowTrendChart
-          :label="chartMode === 'pie' ? 'DRC violation share' : 'DRC violations by layer'"
+          :label="
+            chartMode === 'pie'
+              ? t('drcPanelDRCViolationShare')
+              : t('drcPanelDRCViolationsByLayer')
+          "
           :categories="chartCategories"
           :series="layerSeries"
           :mode="chartMode === 'pie' ? 'pie' : 'cartesian'"
-          left-unit="count"
+          :left-unit="t('drcCountUnit')"
           :y-max="isClean && chartMode === 'bar' ? 1 : undefined"
           height="220px"
         />
         <p v-if="isClean" class="drc-clean-baseline">
           <i class="ri-checkbox-circle-line" aria-hidden="true" />
-          <span>All layers clean</span>
+          <span>{{ t('drcPanelAllLayersClean') }}</span>
         </p>
       </section>
 
       <section class="drc-card" v-if="model.types.length">
         <header class="drc-subheader">
-          <h3>Violations by Type</h3>
+          <h3>{{ t('drcPanelViolationsByType') }}</h3>
+          <div class="drc-mode">
+            <input
+              v-model="ruleFilter"
+              type="search"
+              class="drc-search"
+              :placeholder="label('Filter rules…', '筛选规则…')"
+              :aria-label="label('Filter DRC rules', '筛选 DRC 规则')"
+            />
+            <div v-if="ruleTotalPages > 1" class="drc-pager">
+              <button
+                type="button"
+                class="drc-chip"
+                :disabled="rulePage <= 1"
+                @click="rulePage = Math.max(1, rulePage - 1)"
+              >
+                {{ label('Prev', '上一页') }}
+              </button>
+              <span class="drc-hint tabular-nums"
+                >{{ rulePage }} / {{ ruleTotalPages }}</span
+              >
+              <button
+                type="button"
+                class="drc-chip"
+                :disabled="rulePage >= ruleTotalPages"
+                @click="rulePage = Math.min(ruleTotalPages, rulePage + 1)"
+              >
+                {{ label('Next', '下一页') }}
+              </button>
+            </div>
+          </div>
         </header>
-        <ul class="drc-type-list">
-          <li
-            v-for="type in model.types"
-            :key="type.name"
-            :class="{ 'is-active': selectedTypeName === type.name }"
-            @click="toggleType(type.name)"
-          >
-            <strong class="drc-type-name" :title="type.name">{{
-              humanize(type.name)
-            }}</strong>
-            <span class="drc-type-bar" aria-hidden="true">
-              <span :style="{ width: `${typeShare(type.total)}%` }" />
-            </span>
-            <span class="drc-type-count">{{ type.total }}</span>
-            <span class="drc-type-share">{{ typeShare(type.total).toFixed(1) }}%</span>
-            <span class="drc-type-layer">{{
-              type.maxLayer ? `main: ${type.maxLayer}` : ''
-            }}</span>
-          </li>
-        </ul>
+        <div class="drc-split-pane">
+          <div class="drc-master-pane">
+            <ul class="drc-type-list">
+              <li
+                v-for="type in pagedTypes"
+                :key="type.name"
+                :class="{
+                  'is-active': selectedTypeName === type.name,
+                  'layout-match':
+                    selectedLayer && type.values[layerIndexOf(selectedLayer)] > 0,
+                }"
+                @click="toggleType(type.name)"
+              >
+                <strong class="drc-type-name" :title="type.name">{{
+                  humanize(type.name)
+                }}</strong>
+                <span class="drc-type-bar" aria-hidden="true">
+                  <span :style="{ width: `${typeShare(type.total)}%` }" />
+                </span>
+                <span class="drc-type-count">{{ type.total }}</span>
+                <span class="drc-type-share"
+                  >{{ typeShare(type.total).toFixed(1) }}%</span
+                >
+                <span class="drc-type-layer">{{
+                  type.maxLayer ? t('drcPanelMainLayer', { layer: type.maxLayer }) : ''
+                }}</span>
+                <button
+                  v-if="workspacePath && type.total > 0"
+                  type="button"
+                  class="drc-type-focus"
+                  :title="t('chipViewerHighlight')"
+                  :aria-label="t('chipViewerHighlight')"
+                  @click.stop="void focusRule(type.name)"
+                >
+                  <i class="ri-focus-3-line" aria-hidden="true" />
+                </button>
+                <button
+                  v-if="!inline && type.total > 0"
+                  type="button"
+                  class="drc-type-focus"
+                  :title="t('askAgent')"
+                  :aria-label="t('askAgent')"
+                  @click.stop="diagnoseRule(type)"
+                >
+                  <i class="ri-sparkling-2-line" aria-hidden="true" />
+                </button>
+              </li>
+            </ul>
+            <p v-if="!pagedTypes.length" class="drc-clean-baseline">
+              {{
+                label('No rules match the current filter.', '当前筛选条件下无匹配规则。')
+              }}
+            </p>
+          </div>
+          <aside v-if="inspectedType" class="drc-detail-pane">
+            <header class="drc-detail-header">
+              <div>
+                <strong>{{ humanize(inspectedType.name) }}</strong>
+                <p class="drc-detail-meta tabular-nums">
+                  {{ inspectedType.total }} {{ t('drcPanelViolations') }} ·
+                  {{ typeShare(inspectedType.total).toFixed(1) }}%
+                </p>
+              </div>
+              <button
+                v-if="workspacePath && inspectedType.total > 0"
+                type="button"
+                class="drc-chip is-active"
+                @click="
+                  void focusRule(inspectedType.name, inspectedType.maxLayer || undefined)
+                "
+              >
+                {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+              </button>
+            </header>
+            <ul class="drc-detail-layers">
+              <li
+                v-for="item in inspectedTypeLayers"
+                :key="item.layer"
+                class="drc-detail-layer-row"
+              >
+                <span class="drc-detail-layer-name">{{ item.layer }}</span>
+                <span class="drc-type-bar" aria-hidden="true">
+                  <span
+                    :style="{
+                      width: `${inspectedType.total ? (item.count / inspectedType.total) * 100 : 0}%`,
+                    }"
+                  />
+                </span>
+                <strong class="tabular-nums">{{ item.count }}</strong>
+                <button
+                  v-if="workspacePath"
+                  type="button"
+                  class="drc-chip"
+                  @click="void focusRule(inspectedType.name, item.layer)"
+                >
+                  {{ label('Locate', '定位') }}
+                </button>
+              </li>
+            </ul>
+          </aside>
+        </div>
       </section>
 
-      <section class="drc-card">
+      <section v-if="!inline" class="drc-card">
         <header class="drc-subheader">
-          <h3>Layer × Type Matrix</h3>
+          <h3>{{ t('drcPanelLayerTypeMatrix') }}</h3>
           <label class="drc-toggle">
             <input v-model="nonZeroOnly" type="checkbox" />
-            Non-zero only
+            {{ t('drcPanelNonZeroOnly') }}
           </label>
         </header>
         <div class="drc-matrix-scroll">
           <table class="drc-matrix">
             <thead>
               <tr>
-                <th class="drc-type-col">Type</th>
+                <th class="drc-type-col">{{ t('drcPanelType') }}</th>
                 <th v-for="layer in visibleLayers" :key="layer">{{ layer }}</th>
-                <th>{{ model.totalColumn }}</th>
+                <th>{{ t('drcPanelTotal') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -116,12 +239,22 @@
                   :key="layer"
                   :class="{ 'is-hot': type.values[layerIndexOf(layer)] > 0 }"
                 >
-                  {{ type.values[layerIndexOf(layer)] || '·' }}
+                  <button
+                    v-if="workspacePath && type.values[layerIndexOf(layer)]"
+                    type="button"
+                    @click="focusRule(type.name, layer)"
+                    :aria-label="`${type.name} · ${layer}`"
+                  >
+                    {{ type.values[layerIndexOf(layer)] }}
+                  </button>
+                  <template v-else>{{
+                    type.values[layerIndexOf(layer)] || '·'
+                  }}</template>
                 </td>
                 <td class="drc-row-total">{{ type.total || '·' }}</td>
               </tr>
               <tr class="drc-total-row">
-                <th class="drc-type-col">Total</th>
+                <th class="drc-type-col">{{ t('drcPanelTotal') }}</th>
                 <td v-for="layer in visibleLayers" :key="layer">
                   {{ model.totalByLayer[layerIndexOf(layer)] || '·' }}
                 </td>
@@ -130,30 +263,122 @@
             </tbody>
           </table>
         </div>
-        <p v-if="model.truncated" class="drc-clean-baseline">
-          Showing {{ model.reportedCount ?? model.types.length }} reported rule/layer
-          entries from the bounded Snapshot summary.
-        </p>
       </section>
+      <p v-if="model.truncated" class="drc-clean-baseline">
+        {{ t('drcBoundedEntries', { count: model.reportedCount ?? model.types.length }) }}
+      </p>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { StepEnum, getStepMetadata } from '@/api/type'
+import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import { useAskAgent } from '@/composables/useAskAgent'
+import { useI18n } from '@/i18n'
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import FlowTrendChart from './FlowTrendChart.vue'
 import type { FlowTrendSeries } from './FlowTrendChart.vue'
 import type { DrcLayerTypeMatrix, DrcRelatedMetrics } from './flowInsightsData'
 import { buildDrcRelatedMetrics } from './flowInsightsData'
 
 const props = defineProps<{
+  selectedLayer?: string | null
+  inline?: boolean
   model: DrcLayerTypeMatrix | null
+  workspacePath?: string
   related?: DrcRelatedMetrics | null
 }>()
+
+const { t } = useI18n()
+const { label } = useWorkbenchI18n()
+const emit = defineEmits<{ 'chip-viewer-error': [] }>()
+
+const { askAgent } = useAskAgent()
+
+function diagnoseRule(rule: DrcLayerTypeMatrix['types'][number]) {
+  askAgent({
+    title: rule.name,
+    step: related.value.drcStepName ?? StepEnum.DRC,
+    workspacePath: props.workspacePath,
+    prompt: t('askAgentDrcPrompt', {
+      rule: rule.name,
+      count: rule.total,
+      total: props.model?.totalCount ?? '—',
+      layer: rule.maxLayer ?? '—',
+      workspace: props.workspacePath ?? '—',
+    }),
+  })
+}
+
+async function focusRule(name: string, layer?: string): Promise<void> {
+  const workspacePath = props.workspacePath
+  if (!workspacePath) return
+  const step = related.value.drcStepName ?? StepEnum.DRC
+  try {
+    // The summary contains rule counts. The native overlay resolves the first
+    // matching violation and its bounds from the committed snapshot.
+    await chipViewerActions.focusTarget({
+      workspacePath,
+      step: getStepMetadata(step)?.path ?? step,
+      kind: 'drc',
+      id: name,
+      ...(layer ? { layer } : {}),
+      name,
+      bbox: null,
+    })
+  } catch {
+    emit('chip-viewer-error')
+  }
+}
 
 const nonZeroOnly = ref(false)
 const selectedTypeName = ref<string | null>(null)
 const chartMode = ref<'bar' | 'pie'>('bar')
+const ruleFilter = ref('')
+const rulePage = ref(1)
+const RULE_PAGE_SIZE = 25
+
+watch(ruleFilter, () => {
+  rulePage.value = 1
+})
+
+const filteredTypes = computed(() => {
+  const types = props.model?.types ?? []
+  const needle = ruleFilter.value.trim().toLowerCase()
+  if (!needle) return types
+  return types.filter(
+    (type) =>
+      type.name.toLowerCase().includes(needle) ||
+      humanize(type.name).toLowerCase().includes(needle) ||
+      (type.maxLayer ?? '').toLowerCase().includes(needle),
+  )
+})
+const ruleTotalPages = computed(() =>
+  Math.max(1, Math.ceil(filteredTypes.value.length / RULE_PAGE_SIZE)),
+)
+const pagedTypes = computed(() => {
+  const clamped = Math.min(Math.max(1, rulePage.value), ruleTotalPages.value)
+  const start = (clamped - 1) * RULE_PAGE_SIZE
+  return filteredTypes.value.slice(start, start + RULE_PAGE_SIZE)
+})
+const inspectedType = computed(() => {
+  if (selectedTypeName.value) {
+    const match = props.model?.types.find((type) => type.name === selectedTypeName.value)
+    if (match) return match
+  }
+  return pagedTypes.value[0] ?? null
+})
+const inspectedTypeLayers = computed(() => {
+  const type = inspectedType.value
+  const layers = props.model?.layerColumns ?? []
+  if (!type) return []
+  return layers
+    .map((layer, index) => ({ layer, count: type.values[index] ?? 0 }))
+    .filter((entry) => entry.count > 0)
+    .sort((a, b) => b.count - a.count)
+})
 
 const related = computed(() => props.related ?? buildDrcRelatedMetrics({}))
 const drcCount = computed(() => related.value.drcCount ?? props.model?.totalCount ?? null)
@@ -161,10 +386,10 @@ const displayDrcCount = computed(() => drcCount.value ?? '—')
 const isClean = computed(() => drcCount.value === 0)
 const drcStatus = computed(() =>
   drcCount.value === null
-    ? 'total unavailable'
+    ? t('drcPanelTotalUnavailable')
     : isClean.value
-      ? 'CLEAN · all layers pass'
-      : 'violations detected',
+      ? t('drcPanelCLEANAllLayersPass')
+      : t('drcPanelViolationsDetected'),
 )
 
 const chartCategories = computed(() => {
@@ -181,10 +406,10 @@ const layerSeries = computed<FlowTrendSeries[]>(() => {
     return [
       {
         id: 'drc-by-type-pie',
-        label: 'Violations',
+        label: t('drcPanelViolations'),
         type: 'bar',
         values: props.model.types.map((type) => type.total),
-        unit: 'count',
+        unit: t('drcCountUnit'),
       },
     ]
   }
@@ -197,16 +422,16 @@ const layerSeries = computed<FlowTrendSeries[]>(() => {
       label: type.name,
       type: 'bar' as const,
       values: type.values,
-      unit: 'count',
+      unit: t('drcCountUnit'),
     }))
   }
   return [
     {
       id: 'drc-by-layer',
-      label: 'Violations',
+      label: t('drcPanelViolations'),
       type: 'bar',
       values: props.model.totalByLayer,
-      unit: 'count',
+      unit: t('drcCountUnit'),
     },
   ]
 })
@@ -228,11 +453,12 @@ function toggleType(name: string): void {
 }
 
 const heroTitle = computed(() => {
-  if (!related.value.drcStepName) return 'DRC step unavailable'
-  if (drcCount.value === null) return `${related.value.drcStepName} total unavailable`
+  if (!related.value.drcStepName) return t('drcPanelDRCStepUnavailable')
+  if (drcCount.value === null)
+    return t('drcPanelStepTotalUnavailable', { step: related.value.drcStepName })
   return isClean.value
-    ? `${related.value.drcStepName} is clean`
-    : `${related.value.drcStepName} violations`
+    ? t('drcPanelStepIsClean', { step: related.value.drcStepName })
+    : t('drcPanelStepViolations', { step: related.value.drcStepName })
 })
 
 function formatCount(value: number | null): string {
@@ -260,6 +486,101 @@ function humanize(value: string): string {
 </script>
 
 <style scoped>
+.drc-type-focus {
+  padding: 4px 8px;
+  color: var(--accent-color);
+  border-radius: 4px;
+}
+
+.drc-search {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 11px;
+  min-width: 150px;
+  padding: 3px 8px;
+}
+
+.drc-pager {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.drc-split-pane {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, 0.9fr);
+}
+
+.drc-master-pane {
+  max-height: 420px;
+  min-width: 0;
+  overflow: auto;
+}
+
+.drc-detail-pane {
+  background: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  min-width: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.drc-detail-header {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+
+.drc-detail-header strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.drc-detail-meta {
+  color: var(--text-secondary);
+  font-size: 11px;
+  margin: 2px 0 0;
+}
+
+.drc-detail-layers {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.drc-detail-layer-row {
+  align-items: center;
+  display: grid;
+  font-size: 11px;
+  gap: 8px;
+  grid-template-columns: minmax(56px, auto) 1fr auto auto;
+}
+
+.drc-detail-layer-name {
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+}
+
+@media (max-width: 820px) {
+  .drc-split-pane {
+    grid-template-columns: 1fr;
+  }
+}
+
 .insight-module {
   display: flex;
   flex-direction: column;
@@ -442,10 +763,9 @@ function humanize(value: string): string {
   cursor: pointer;
   display: grid;
   gap: 8px;
-  grid-template-columns: minmax(90px, 1.2fr) minmax(60px, 2fr) 40px 44px minmax(
-      70px,
-      0.8fr
-    );
+  grid-template-columns:
+    minmax(90px, 1.2fr) minmax(60px, 2fr) 40px 44px minmax(70px, 0.8fr)
+    auto auto;
   padding: 2px 4px;
 }
 
@@ -548,5 +868,11 @@ function humanize(value: string): string {
 
 .drc-total-row {
   background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+}
+</style>
+
+<style scoped>
+.layout-match {
+  outline: 2px solid var(--accent-color, #278db5);
 }
 </style>

@@ -31,7 +31,7 @@ export function slackClass(value: number | null | undefined): string[] {
 }
 
 export function countClass(value: number | null | undefined): string[] {
-  if (value === null || value === undefined) return ['is-missing']
+  if (value === null || value === undefined || value < 0) return ['is-missing']
   return value === 0 ? ['is-good'] : ['is-bad']
 }
 

@@ -29,6 +29,7 @@ function queryIssue(error: unknown): ReadIssue {
 
 export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession', () => {
   const committedByWorkspace = new Map<string, WorkspaceOverviewCore>()
+  const committedVersion = ref(0)
   const projection = ref<QueryProjectionState<WorkspaceOverviewCore>>({
     data: null,
     status: 'idle',
@@ -36,7 +37,7 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
   const workspaceContextId = ref<string | null>(null)
   const generation = ref(-1)
   let requestSequence = 0
-  let currentWorkspaceKey: string | null = null
+  const workspacePath = ref<string | null>(null)
   let unsubscribe: (() => void) | null = null
   let unregisterRenderTask: (() => void) | null = null
 
@@ -45,7 +46,7 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
     workspaceContextId.value = result.workspaceContextId
     generation.value = result.generation
     projection.value = { data: result.overview, status: 'ready' }
-    if (currentWorkspaceKey) cacheCommitted(currentWorkspaceKey, result.overview)
+    if (workspacePath.value) cacheCommitted(workspacePath.value, result.overview)
   }
 
   async function load(): Promise<void> {
@@ -83,13 +84,13 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
   }
 
   function start(
-    workspacePath?: string,
+    path?: string,
     options: BackendWorkspaceSessionStartOptions = {},
   ): Promise<void> {
-    const workspaceKey = normalizeWorkspaceKey(workspacePath)
-    if (workspaceKey !== currentWorkspaceKey) {
+    const workspaceKey = normalizeWorkspaceKey(path)
+    if (workspaceKey !== workspacePath.value) {
       requestSequence += 1
-      currentWorkspaceKey = workspaceKey
+      workspacePath.value = workspaceKey
       workspaceContextId.value = null
       generation.value = -1
       const committed = workspaceKey ? committedByWorkspace.get(workspaceKey) : null
@@ -117,7 +118,7 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
 
   function clear(): void {
     requestSequence += 1
-    currentWorkspaceKey = null
+    workspacePath.value = null
     workspaceContextId.value = null
     generation.value = -1
     projection.value = { data: null, status: 'idle' }
@@ -133,6 +134,13 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
 
   function clearWorkspace(workspacePath: string): void {
     committedByWorkspace.delete(normalizeWorkspaceKey(workspacePath) ?? '')
+    committedVersion.value += 1
+  }
+
+  function committedOverview(path?: string): WorkspaceOverviewCore | null {
+    void committedVersion.value
+    const key = normalizeWorkspaceKey(path)
+    return key ? (committedByWorkspace.get(key) ?? null) : null
   }
 
   function cacheCommitted(workspaceKey: string, overview: WorkspaceOverviewCore): void {
@@ -140,14 +148,16 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
     committedByWorkspace.set(workspaceKey, overview)
     while (committedByWorkspace.size > 8) {
       const oldest = committedByWorkspace.keys().next().value
-      if (!oldest || oldest === currentWorkspaceKey) break
+      if (!oldest || oldest === workspacePath.value) break
       committedByWorkspace.delete(oldest)
     }
+    committedVersion.value += 1
   }
 
   return {
     clear,
     clearWorkspace,
+    committedOverview,
     dispose,
     generation,
     load,
@@ -155,6 +165,7 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
     refresh,
     start,
     workspaceContextId,
+    workspacePath,
   }
 })
 

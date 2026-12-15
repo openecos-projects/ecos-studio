@@ -142,6 +142,25 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     })
   })
 
+  it.each([{ resume: true }, { fromStep: 'place', toStep: 'route' }, { toStep: 'drc' }])(
+    'forwards managed selectors %j',
+    async (options) => {
+      currentProject.value = { path: '/work/demo' }
+      startFlowOperationApi.mockResolvedValue({
+        operationId: 'selected',
+        state: 'queued',
+      })
+      await useFlowRunner().runAllFlow(options)
+      expect(startFlowOperationApi).toHaveBeenCalledExactlyOnceWith({
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: expect.any(String),
+        rerun: false,
+        workspaceHandle: 'workspace-demo',
+        ...options,
+      })
+    },
+  )
+
   it('starts backend flows through the main runtime operation tracker', async () => {
     currentProject.value = { path: '/work/demo' }
     startFlowOperationApi.mockResolvedValue({
@@ -290,6 +309,26 @@ describe('useFlowRunner desktop and design-tool routing', () => {
       'maps',
       'logs',
     ])
+  })
+
+  it('releases the run lock on terminal operation state, including cancellation', async () => {
+    currentProject.value = { path: '/work/demo' }
+    startStepOperationApi.mockResolvedValue({
+      operationId: 'operation-step',
+      state: 'queued',
+    })
+    let rejectOperation: ((error: Error) => void) | undefined
+    waitForRuntimeOperation.mockImplementation(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectOperation = reject
+        }),
+    )
+    const runner = useFlowRunner()
+    await runner.runFlow({ step: 'Route' })
+    expect(runner.isRunning.value).toBe(true)
+    rejectOperation?.(new Error('Cancelled'))
+    await vi.waitFor(() => expect(runner.isRunning.value).toBe(false))
   })
 
   it('tracks flow activity independently per workspace', () => {

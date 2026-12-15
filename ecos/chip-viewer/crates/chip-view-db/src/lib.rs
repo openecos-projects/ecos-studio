@@ -18,6 +18,11 @@ use chipgeom_reader::{GeometrySnapshot, LayerMetadata};
 use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
+mod editable_nets;
+mod picking;
+mod unrouted_guides;
+pub use unrouted_guides::UnroutedNetGuide;
+
 mod view_tiles;
 pub use view_tiles::ViewTileIndex;
 
@@ -28,6 +33,8 @@ mod query_sample;
 pub use query_sample::LayerQuerySample;
 
 mod query_window;
+mod tile_records;
+pub use tile_records::TileRecordIndex;
 
 mod search;
 mod shape_lookup;
@@ -36,18 +43,23 @@ pub use search::BoundedShapeSearch;
 
 pub mod clock_tree;
 mod endpoint_shapes;
+mod owner_shapes;
 use endpoint_shapes::EndpointShapes;
+use owner_shapes::OwnerShapeLookup;
 
 pub struct ChipViewDb {
     connectivity_index: OnceLock<ConnectivityIndex>,
     layer_index: LayerShapeIndex,
     endpoint_shapes: OnceLock<EndpointShapes>,
     name_index: OnceLock<OwnerNameIndex>,
+    instance_name_records: OnceLock<Vec<usize>>,
+    editable_nets: OnceLock<Vec<NetMetadata>>,
     net_guides: OnceLock<Vec<UnroutedNetGuide>>,
     net_index: OnceLock<NetMetadataIndex>,
     shape_index: ShapeIdIndex,
     snapshot: GeometrySnapshot,
     view_index: OnceLock<ViewTileIndex>,
+    stats: OnceLock<SnapshotStats>,
     window_queries: query_window::WindowQueries,
 }
 
@@ -66,6 +78,7 @@ pub struct SnapshotStats {
     pub group_count: usize,
     pub bbox: Option<Rect32>,
     pub die_bbox: Option<Rect32>,
+    pub core_bbox: Option<Rect32>,
     pub owner_type_counts: BTreeMap<u8, usize>,
 }
 
@@ -153,15 +166,6 @@ pub struct LayerSummary {
     pub lef58_rule_count: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnroutedNetGuide {
-    pub net_name: String,
-    pub net_kind: String,
-    pub hub: Point32,
-    pub pin_centers: Vec<Point32>,
-    pub bbox: Rect32,
-}
-
 #[derive(Clone, Debug)]
 pub struct ShapeDetail {
     pub shape: ShapeRecord,
@@ -213,9 +217,38 @@ pub enum ShapeGeometry {
     Point(PointPayload),
 }
 
+#[derive(Clone, Debug)]
+enum LayerIndices {
+    Compact(Arc<[u32]>),
+    Wide(Arc<[usize]>),
+}
+impl LayerIndices {
+    fn get(&self, i: usize) -> usize {
+        match self {
+            Self::Compact(v) => v[i] as usize,
+            Self::Wide(v) => v[i],
+        }
+    }
+    fn len(&self) -> usize {
+        match self {
+            Self::Compact(v) => v.len(),
+            Self::Wide(v) => v.len(),
+        }
+    }
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Compact(v) => size_of_val(v.as_ref()),
+            Self::Wide(v) => size_of_val(v.as_ref()),
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.len()).map(|i| self.get(i))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LayerShapeIndex {
-    by_layer: BTreeMap<u16, Arc<[usize]>>,
+    by_layer: BTreeMap<u16, LayerIndices>,
     spatial_by_layer: BTreeMap<u16, OnceLock<RTree<LayerSpatialEntry>>>,
     layer_bboxes: RTree<LayerBBoxEntry>,
 }
@@ -229,15 +262,9 @@ pub struct ShapeIdIndex {
 #[derive(Clone, Debug, Default)]
 pub struct OwnerNameIndex {
     names: Vec<Arc<str>>,
-    name_by_owner: HashMap<(u8, u64), u32>,
-    aliases_by_owner: HashMap<(u8, u64), Vec<u32>>,
+    // Stable owner order keeps the first name canonical and all aliases adjacent.
+    name_by_type: Vec<Vec<(u64, u32)>>,
     owner_shapes: OnceLock<OwnerShapeLookup>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct OwnerShapeLookup {
-    by_name: BTreeMap<Arc<str>, Vec<ShapeId>>,
-    shapes_by_owner: HashMap<(u8, u64), Vec<ShapeId>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -251,14 +278,6 @@ struct ConnectivityIndex {
     by_net_name: BTreeMap<String, Vec<usize>>,
     by_pin_name: BTreeMap<String, Vec<usize>>,
     by_qualified_pin_name: BTreeMap<String, Vec<usize>>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct EndpointPinLookup {
-    instance_paths_by_name: BTreeMap<String, BTreeSet<u32>>,
-    instance_pin_bboxes_by_path: BTreeMap<u32, BTreeMap<String, Rect32>>,
-    instance_pin_bboxes_by_name: BTreeMap<String, Rect32>,
-    io_pin_bboxes_by_name: BTreeMap<String, Rect32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,18 +329,22 @@ const CONNECTIVITY_PARALLEL_MIN_ENDPOINTS: usize = 4096;
 
 /// Result of scanning one chunk for the ordered layer directory and bounds.
 #[derive(Default)]
-struct LayerScan {
-    by_layer: BTreeMap<u16, Vec<usize>>,
+struct LayerScan<T> {
+    by_layer: BTreeMap<u16, Vec<T>>,
     layer_bbox_map: BTreeMap<u16, [i32; 4]>,
 }
 
-fn scan_layer_chunk(shapes: &[ShapeRecord], index_offset: usize) -> LayerScan {
+fn scan_layer_chunk<T: Default>(
+    shapes: &[ShapeRecord],
+    index_offset: usize,
+    convert: fn(usize) -> T,
+) -> LayerScan<T> {
     let mut scan = LayerScan::default();
     for (local_index, shape) in shapes.iter().enumerate() {
         if shape.state != ShapeState::Alive as u8 {
             continue;
         }
-        let index = index_offset + local_index;
+        let index = convert(index_offset + local_index);
         scan.by_layer.entry(shape.layer_id).or_default().push(index);
         // Merge this shape's bbox into the per-layer AABB.
         let b = shape.bbox;
@@ -342,7 +365,11 @@ fn scan_layer_chunk(shapes: &[ShapeRecord], index_offset: usize) -> LayerScan {
     scan
 }
 
-fn parallel_layer_scans(shapes: &[ShapeRecord], workers: usize) -> Vec<LayerScan> {
+fn parallel_layer_scans<T: Send + Default>(
+    shapes: &[ShapeRecord],
+    workers: usize,
+    convert: fn(usize) -> T,
+) -> Vec<LayerScan<T>> {
     let chunk_len = shapes.len().div_ceil(workers);
     std::thread::scope(|scope| {
         shapes
@@ -350,7 +377,7 @@ fn parallel_layer_scans(shapes: &[ShapeRecord], workers: usize) -> Vec<LayerScan
             .enumerate()
             .map(|(chunk_index, chunk)| {
                 let index_offset = chunk_index * chunk_len;
-                scope.spawn(move || scan_layer_chunk(chunk, index_offset))
+                scope.spawn(move || scan_layer_chunk(chunk, index_offset, convert))
             })
             .collect::<Vec<_>>()
             .into_iter()
@@ -369,13 +396,24 @@ fn timed<T>(phase: impl FnOnce() -> T) -> (T, Duration) {
 
 impl LayerShapeIndex {
     pub fn from_shapes(shapes: &[ShapeRecord]) -> Self {
+        if u32::try_from(shapes.len().saturating_sub(1)).is_ok() {
+            Self::build_directory(shapes, |i| i as u32, LayerIndices::Compact)
+        } else {
+            Self::build_directory(shapes, |i| i, LayerIndices::Wide)
+        }
+    }
+    fn build_directory<T: Default + Send>(
+        shapes: &[ShapeRecord],
+        convert: fn(usize) -> T,
+        freeze: fn(Arc<[T]>) -> LayerIndices,
+    ) -> Self {
         let workers = index_worker_count();
         let scans = if workers > 1 && shapes.len() >= PARALLEL_SCAN_MIN_SHAPES {
-            parallel_layer_scans(shapes, workers)
+            parallel_layer_scans(shapes, workers, convert)
         } else {
-            vec![scan_layer_chunk(shapes, 0)]
+            vec![scan_layer_chunk(shapes, 0, convert)]
         };
-        let mut by_layer: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+        let mut by_layer: BTreeMap<u16, Vec<T>> = BTreeMap::new();
         let mut layer_bbox_map: BTreeMap<u16, [i32; 4]> = BTreeMap::new();
         // Merge chunk scans in chunk order so per-layer index and entry
         // vectors keep their original ascending-by-shape-index ordering.
@@ -397,7 +435,7 @@ impl LayerShapeIndex {
         }
         let by_layer = by_layer
             .into_iter()
-            .map(|(layer_id, indices)| (layer_id, Arc::from(indices)))
+            .map(|(layer_id, indices)| (layer_id, freeze(indices.into())))
             .collect::<BTreeMap<_, _>>();
         let spatial_by_layer = by_layer
             .keys()
@@ -440,11 +478,7 @@ impl LayerShapeIndex {
             + self
                 .by_layer
                 .values()
-                .map(|indices| {
-                    size_of::<u16>()
-                        + size_of::<Arc<[usize]>>()
-                        + indices.len() * size_of::<usize>()
-                })
+                .map(|indices| size_of::<u16>() + size_of::<LayerIndices>() + indices.bytes())
                 .sum::<usize>()
             + self
                 .spatial_by_layer
@@ -500,7 +534,7 @@ impl LayerShapeIndex {
                     .get(layer_id)
                     .into_iter()
                     .flat_map(|indices| indices.iter())
-                    .map(|index| shapes[*index].id)
+                    .map(|index| shapes[index].id)
                     .collect()
             } else {
                 self.query_layer_intersect(shapes, *layer_id, bbox)
@@ -532,7 +566,7 @@ impl LayerShapeIndex {
         let tree = self.spatial_by_layer.get(&layer_id)?.get_or_init(|| {
             let entries = indices
                 .iter()
-                .map(|&index| LayerSpatialEntry {
+                .map(|index| LayerSpatialEntry {
                     index,
                     envelope: rect_envelope(shapes[index].bbox),
                 })
@@ -612,6 +646,16 @@ impl LayerShapeIndex {
         layer_ids: &[u16],
         point: Point32,
     ) -> Option<ShapeId> {
+        self.pick_top_shape_where(shapes, layer_ids, point, |_| true)
+    }
+
+    fn pick_top_shape_where(
+        &self,
+        shapes: &[ShapeRecord],
+        layer_ids: &[u16],
+        point: Point32,
+        mut predicate: impl FnMut(&ShapeRecord) -> bool,
+    ) -> Option<ShapeId> {
         layer_ids
             .iter()
             .flat_map(|layer_id| {
@@ -622,6 +666,7 @@ impl LayerShapeIndex {
                 shape.state == ShapeState::Alive as u8
                     && is_pickable_shape_kind(shape.kind)
                     && rect_contains_point(shape.bbox, point)
+                    && predicate(shape)
             })
             .max()
             .map(|index| shapes[index].id)
@@ -655,7 +700,7 @@ impl LayerShapeIndex {
                     self.by_layer
                         .get(layer_id)
                         .into_iter()
-                        .flat_map(|indices| indices.iter().copied())
+                        .flat_map(|indices| indices.iter())
                 })
                 .collect::<Vec<_>>()
         };
@@ -681,24 +726,12 @@ impl LayerShapeIndex {
     }
 }
 
-fn extend_name_shapes(
-    by_name: &mut BTreeMap<Arc<str>, Vec<ShapeId>>,
-    names: &[Arc<str>],
-    name_id: u32,
-    shape_ids: &[ShapeId],
-) {
-    let Some(name) = names.get(name_id as usize) else {
-        return;
-    };
-    by_name
-        .entry(Arc::clone(name))
-        .or_default()
-        .extend_from_slice(shape_ids);
-}
-
 impl OwnerNameIndex {
     fn from_snapshot(snapshot: &GeometrySnapshot) -> Self {
         let owner_names = snapshot.name_records().iter().filter_map(|record| {
+            if record.owner_type == OwnerType::None as u8 {
+                return None;
+            }
             Some((
                 record.owner_type,
                 record.owner_id,
@@ -713,15 +746,13 @@ impl OwnerNameIndex {
         // and shared between the name table and the lazy search lookup.
         let mut names = Vec::<Arc<str>>::new();
         let mut name_ids = HashMap::<Arc<str>, u32>::new();
-        let mut name_by_owner = HashMap::<(u8, u64), u32>::new();
-        let mut aliases_by_owner = HashMap::<(u8, u64), Vec<u32>>::new();
+        let mut name_by_type = Vec::<Vec<(u64, u32)>>::new();
         for (owner_type, owner_id, name) in owner_names {
             // Local names (for example via master names stored on OwnerRef.name_id)
             // share the name-record file but are not owner-name query keys.
             if owner_type == OwnerType::None as u8 {
                 continue;
             }
-            let owner_key = (owner_type, owner_id);
             let name = name.as_ref();
             let name_id = match name_ids.get(name) {
                 Some(&name_id) => name_id,
@@ -733,21 +764,27 @@ impl OwnerNameIndex {
                     name_id
                 }
             };
-            if let Some(&canonical) = name_by_owner.get(&owner_key) {
-                if canonical != name_id {
-                    let aliases = aliases_by_owner.entry(owner_key).or_default();
-                    if !aliases.contains(&name_id) {
-                        aliases.push(name_id);
-                    }
-                }
-            } else {
-                name_by_owner.insert(owner_key, name_id);
+            let kind = owner_type as usize;
+            if kind >= name_by_type.len() {
+                name_by_type.resize_with(kind + 1, Vec::new);
             }
+            name_by_type[kind].push((owner_id, name_id));
+        }
+        for entries in &mut name_by_type {
+            entries.sort_by_key(|entry| entry.0);
+            // Repeated aliases may be separated by other names. Keep the
+            // canonical record first and copy each owner's shapes just once per name.
+            for group in entries.chunk_by_mut(|a, b| a.0 == b.0) {
+                if group.len() > 2 {
+                    let canonical = group[0].1;
+                    group.sort_unstable_by_key(|&(_, name)| (name != canonical, name));
+                }
+            }
+            entries.dedup();
         }
         Self {
             names,
-            name_by_owner,
-            aliases_by_owner,
+            name_by_type,
             owner_shapes: OnceLock::new(),
         }
     }
@@ -769,68 +806,12 @@ impl OwnerNameIndex {
             .get_or_init(|| self.build_owner_shapes(shapes, owners))
     }
 
-    fn build_owner_shapes(&self, shapes: &[ShapeRecord], owners: &[OwnerRef]) -> OwnerShapeLookup {
-        // Group alive shapes by owner key with a single sort instead of
-        // growing one small Vec per owner through repeated map inserts.
-        let mut owner_shape_pairs = Vec::with_capacity(shapes.len());
-        for shape in shapes {
-            if shape.state != ShapeState::Alive as u8 {
-                continue;
-            }
-            let Some(owner) = owners.get(shape.owner_index as usize) else {
-                continue;
-            };
-            owner_shape_pairs.push(((owner.owner_type, owner.owner_id), shape.id));
-        }
-        owner_shape_pairs.sort_unstable();
-        let mut shapes_by_owner = HashMap::<(u8, u64), Vec<ShapeId>>::new();
-        let mut group_start = 0;
-        while group_start < owner_shape_pairs.len() {
-            let mut group_end = group_start + 1;
-            while group_end < owner_shape_pairs.len()
-                && owner_shape_pairs[group_end].0 == owner_shape_pairs[group_start].0
-            {
-                group_end += 1;
-            }
-            // Sorting the full pair makes each group's ids ascending; distinct
-            // shape records can still share one id, so dedup once per group.
-            let mut shape_ids: Vec<ShapeId> = owner_shape_pairs[group_start..group_end]
-                .iter()
-                .map(|pair| pair.1)
-                .collect();
-            shape_ids.dedup();
-            shapes_by_owner.insert(owner_shape_pairs[group_start].0, shape_ids);
-            group_start = group_end;
-        }
-
-        let mut by_name = BTreeMap::<Arc<str>, Vec<ShapeId>>::new();
-        for (&owner_key, &name_id) in &self.name_by_owner {
-            let Some(shape_ids) = shapes_by_owner.get(&owner_key) else {
-                continue;
-            };
-            extend_name_shapes(&mut by_name, &self.names, name_id, shape_ids);
-            if let Some(aliases) = self.aliases_by_owner.get(&owner_key) {
-                for &alias_id in aliases {
-                    extend_name_shapes(&mut by_name, &self.names, alias_id, shape_ids);
-                }
-            }
-        }
-        for shape_ids in by_name.values_mut() {
-            shape_ids.sort_unstable();
-            shape_ids.dedup();
-        }
-        OwnerShapeLookup {
-            by_name,
-            shapes_by_owner,
-        }
-    }
-
     pub fn query(&self, shapes: &[ShapeRecord], owners: &[OwnerRef], name: &str) -> Vec<ShapeId> {
         self.owner_shapes(shapes, owners)
             .by_name
             .get(name)
-            .cloned()
             .unwrap_or_default()
+            .to_vec()
     }
 
     pub fn query_pattern(
@@ -855,10 +836,9 @@ impl OwnerNameIndex {
         owner_id: u64,
     ) -> Vec<ShapeId> {
         self.owner_shapes(shapes, owners)
-            .shapes_by_owner
-            .get(&(owner_type, owner_id))
-            .cloned()
+            .get(owner_type, owner_id)
             .unwrap_or_default()
+            .to_vec()
     }
 
     pub fn estimated_heap_bytes(&self) -> usize {
@@ -867,44 +847,22 @@ impl OwnerNameIndex {
             .iter()
             .map(|name| size_of::<Arc<str>>() + name.len())
             .sum::<usize>();
-        let name_by_owner_bytes =
-            self.name_by_owner.len() * (size_of::<(u8, u64)>() + size_of::<u32>());
-        let aliases_by_owner_bytes = self
-            .aliases_by_owner
-            .values()
-            .map(|name_ids| size_of::<Vec<u32>>() + name_ids.capacity() * size_of::<u32>())
+        let name_by_owner_bytes = self
+            .name_by_type
+            .iter()
+            .map(|v| v.capacity() * size_of::<(u64, u32)>())
             .sum::<usize>();
-        let owner_shape_bytes = self.owner_shapes.get().map_or(0, |lookup| {
-            let by_name_bytes = lookup.by_name.len() * size_of::<Arc<str>>()
-                + lookup
-                    .by_name
-                    .values()
-                    .map(|shape_ids| {
-                        size_of::<Vec<ShapeId>>() + shape_ids.capacity() * size_of::<ShapeId>()
-                    })
-                    .sum::<usize>();
-            let shapes_by_owner_bytes = lookup
-                .shapes_by_owner
-                .values()
-                .map(|shape_ids| {
-                    size_of::<(u8, u64)>()
-                        + size_of::<Vec<ShapeId>>()
-                        + shape_ids.capacity() * size_of::<ShapeId>()
-                })
-                .sum::<usize>();
-            by_name_bytes + shapes_by_owner_bytes
-        });
         size_of::<Self>()
             + name_bytes
             + name_by_owner_bytes
-            + aliases_by_owner_bytes
-            + owner_shape_bytes
+            + self.owner_shapes.get().map_or(0, OwnerShapeLookup::bytes)
     }
 
     pub fn name_for_owner(&self, owner_type: u8, owner_id: u64) -> Option<&str> {
-        self.name_by_owner
-            .get(&(owner_type, owner_id))
-            .map(|&name_id| self.names[name_id as usize].as_ref())
+        let entries = self.name_by_type.get(owner_type as usize)?;
+        let i = entries.partition_point(|entry| entry.0 < owner_id);
+        let &(id, name) = entries.get(i)?;
+        (id == owner_id).then(|| self.names[name as usize].as_ref())
     }
 }
 
@@ -1044,8 +1002,8 @@ impl ConnectivityIndex {
     ) -> Vec<&'a ConnectivityMetadata> {
         indices
             .into_iter()
-            .flat_map(|indices| indices.iter().copied())
-            .filter_map(|index| endpoints.get(index))
+            .flat_map(|indices| indices.iter())
+            .filter_map(|index| endpoints.get(*index))
             .collect()
     }
 
@@ -1055,132 +1013,6 @@ impl ConnectivityIndex {
             + connectivity_index_map_bytes(&self.by_net_name)
             + connectivity_index_map_bytes(&self.by_pin_name)
             + connectivity_index_map_bytes(&self.by_qualified_pin_name)
-    }
-}
-
-impl EndpointPinLookup {
-    fn from_parts(
-        shapes: &[ShapeRecord],
-        owners: &[OwnerRef],
-        name_index: &OwnerNameIndex,
-    ) -> Self {
-        let mut lookup = Self::default();
-        for shape in shapes {
-            if shape.state != ShapeState::Alive as u8 {
-                continue;
-            }
-            let Some(owner) = owners.get(shape.owner_index as usize) else {
-                continue;
-            };
-            let owner_type = OwnerType::from_raw(owner.owner_type);
-            if !matches!(
-                owner_type,
-                Some(
-                    OwnerType::InstanceBBox
-                        | OwnerType::InstanceHalo
-                        | OwnerType::InstancePinPortShape
-                        | OwnerType::IoPinPortShape
-                        | OwnerType::PinPortShape
-                )
-            ) {
-                continue;
-            }
-            let Some(owner_name) = name_index.name_for_owner(owner.owner_type, owner.owner_id)
-            else {
-                continue;
-            };
-
-            match owner_type {
-                Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo) => {
-                    for name in lookup_name_variants(owner_name) {
-                        lookup
-                            .instance_paths_by_name
-                            .entry(name.to_string())
-                            .or_default()
-                            .insert(owner.path0);
-                    }
-                }
-                Some(OwnerType::InstancePinPortShape) => {
-                    for name in lookup_name_variants(owner_name) {
-                        merge_named_rect(&mut lookup.instance_pin_bboxes_by_name, name, shape.bbox);
-                        lookup
-                            .instance_pin_bboxes_by_path
-                            .entry(owner.path0)
-                            .or_default()
-                            .entry(name.to_string())
-                            .and_modify(|current| *current = union_rect(*current, shape.bbox))
-                            .or_insert(shape.bbox);
-                    }
-                }
-                Some(OwnerType::IoPinPortShape) => {
-                    for name in lookup_name_variants(owner_name) {
-                        merge_named_rect(&mut lookup.io_pin_bboxes_by_name, name, shape.bbox);
-                    }
-                }
-                Some(OwnerType::PinPortShape) if owner.path0 == 0 => {
-                    for name in lookup_name_variants(owner_name) {
-                        merge_named_rect(&mut lookup.io_pin_bboxes_by_name, name, shape.bbox);
-                    }
-                }
-                _ => {}
-            }
-        }
-        lookup
-    }
-
-    fn instance_pin_bbox(&self, endpoint: &ConnectivityMetadata) -> Option<Rect32> {
-        let mut bbox = None;
-        let mut matched_instance = false;
-        for instance_name in lookup_name_variants(&endpoint.instance_name) {
-            let Some(paths) = self.instance_paths_by_name.get(instance_name) else {
-                continue;
-            };
-            matched_instance = true;
-            for path in paths {
-                let Some(pin_bboxes) = self.instance_pin_bboxes_by_path.get(path) else {
-                    continue;
-                };
-                for pin_name in lookup_name_variants(&endpoint.pin_name) {
-                    if let Some(pin_bbox) = pin_bboxes.get(pin_name) {
-                        bbox = Some(match bbox {
-                            Some(current) => union_rect(current, *pin_bbox),
-                            None => *pin_bbox,
-                        });
-                    }
-                }
-            }
-        }
-
-        if bbox.is_none() && !matched_instance {
-            bbox = self.any_instance_pin_bbox(&endpoint.pin_name);
-        }
-        bbox
-    }
-
-    fn io_pin_bbox(&self, endpoint: &ConnectivityMetadata) -> Option<Rect32> {
-        let mut bbox = None;
-        for pin_name in lookup_name_variants(&endpoint.pin_name) {
-            if let Some(pin_bbox) = self.io_pin_bboxes_by_name.get(pin_name) {
-                bbox = Some(match bbox {
-                    Some(current) => union_rect(current, *pin_bbox),
-                    None => *pin_bbox,
-                });
-            }
-        }
-        bbox
-    }
-
-    fn any_instance_pin_bbox(&self, pin_name: &str) -> Option<Rect32> {
-        let mut bbox = None;
-        for name in lookup_name_variants(pin_name) {
-            if let Some(pin_bbox) = self.instance_pin_bboxes_by_name.get(name) {
-                bbox = Some(match bbox {
-                    Some(current) => union_rect(current, *pin_bbox),
-                    None => *pin_bbox,
-                });
-            }
-        }
-        bbox
     }
 }
 
@@ -1196,12 +1028,6 @@ fn lookup_name_variants(name: &str) -> Vec<&str> {
         }
     }
     vec![name]
-}
-
-fn merge_named_rect(map: &mut BTreeMap<String, Rect32>, name: &str, bbox: Rect32) {
-    map.entry(name.to_string())
-        .and_modify(|current| *current = union_rect(*current, bbox))
-        .or_insert(bbox);
 }
 
 fn push_connectivity_index(
@@ -1651,10 +1477,59 @@ fn query_pin_shape_ids_from_endpoint_refs(
     shape_ids.into_iter().collect()
 }
 
+fn resolve_endpoint_pins_from_parts(
+    shapes: &[ShapeRecord],
+    owners: &[OwnerRef],
+    shape_index: &ShapeIdIndex,
+    names: &OwnerNameIndex,
+    endpoints: &EndpointShapes,
+    requests: &[(&str, &str)],
+) -> Vec<EndpointPinGeometry> {
+    requests
+        .iter()
+        .map(|&(instance, pin)| {
+            let mut geometry = EndpointPinGeometry::default();
+            if instance.trim().is_empty() {
+                if !pin.trim().is_empty() {
+                    geometry.pin_bbox = endpoints.top_port_bbox(pin.trim());
+                }
+                return geometry;
+            }
+            let named = &names.owner_shapes(shapes, owners).by_name;
+            for &id in named.get(instance.trim()).into_iter().flatten() {
+                let Some(shape) = shape_index.find(shapes, id) else {
+                    continue;
+                };
+                let Some(owner) = owners.get(shape.owner_index as usize) else {
+                    continue;
+                };
+                if shape.state != ShapeState::Alive as u8
+                    || !matches!(
+                        OwnerType::from_raw(owner.owner_type),
+                        Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+                    )
+                {
+                    continue;
+                }
+                geometry.instance_bbox = Some(
+                    geometry
+                        .instance_bbox
+                        .map_or(shape.bbox, |r| union_rect(r, shape.bbox)),
+                );
+                if let Some(pin) = endpoints.pin_bbox(shapes, owner.path0, pin) {
+                    geometry.pin_bbox = Some(geometry.pin_bbox.map_or(pin, |r| union_rect(r, pin)));
+                }
+            }
+            geometry
+        })
+        .collect()
+}
+
 /// Resolves a batch of timing endpoints with one pass for instance extents and
 /// one pass for pin-port shapes. Timing paths contain tens of stages, so this
 /// avoids repeating the full shape scan performed by single-endpoint queries.
-fn resolve_endpoint_pins_from_parts(
+#[cfg(test)]
+fn legacy_endpoint_pins_from_parts(
     shapes: &[ShapeRecord],
     owners: &[OwnerRef],
     shape_index: &ShapeIdIndex,
@@ -1788,6 +1663,7 @@ fn resolve_endpoint_pins_from_parts(
     resolved
 }
 
+#[cfg(test)]
 fn pin_name_matches(requested: &str, owner_name: &str) -> bool {
     let requested = lookup_name_variants(requested);
     let owner_name = lookup_name_variants(owner_name);
@@ -1823,170 +1699,6 @@ fn collect_named_shape_ids(
         return;
     }
     shape_ids.extend(name_index.query(shapes, owners, name));
-}
-
-fn unrouted_net_guides_from_parts(
-    shapes: &[ShapeRecord],
-    owners: &[OwnerRef],
-    name_index: &OwnerNameIndex,
-    net_index: &NetMetadataIndex,
-    endpoints: &[ConnectivityMetadata],
-) -> Vec<UnroutedNetGuide> {
-    let routed_nets = routed_net_names(shapes, owners, name_index);
-    let mut endpoints_by_net = BTreeMap::<String, Vec<&ConnectivityMetadata>>::new();
-    for endpoint in endpoints {
-        if endpoint.net_name.is_empty() {
-            continue;
-        }
-        endpoints_by_net
-            .entry(endpoint.net_name.clone())
-            .or_default()
-            .push(endpoint);
-    }
-
-    let mut endpoint_lookup = None::<EndpointPinLookup>;
-    let mut guides = Vec::new();
-    for (net_name, net_endpoints) in endpoints_by_net {
-        if routed_nets.contains(&net_name) {
-            continue;
-        }
-
-        let lookup = endpoint_lookup
-            .get_or_insert_with(|| EndpointPinLookup::from_parts(shapes, owners, name_index));
-        let mut pin_bboxes = BTreeMap::<(i32, i32, i32, i32), Rect32>::new();
-        for endpoint in &net_endpoints {
-            if let Some(bbox) = endpoint_pin_bbox(lookup, endpoint) {
-                let normalized = normalize_rect(bbox);
-                pin_bboxes.insert(
-                    (normalized.lx, normalized.ly, normalized.hx, normalized.hy),
-                    normalized,
-                );
-            }
-        }
-        if pin_bboxes.len() < 2 {
-            continue;
-        }
-
-        let pin_centers = pin_bboxes
-            .values()
-            .map(|bbox| rect_center(*bbox))
-            .collect::<Vec<_>>();
-        let hub = point_centroid(&pin_centers);
-        let bbox = guide_bbox(pin_bboxes.values().copied(), hub);
-        let net_kind = net_index
-            .kind_for_name(&net_name)
-            .or_else(|| {
-                net_endpoints
-                    .iter()
-                    .map(|endpoint| endpoint.net_kind.trim())
-                    .find(|kind| !kind.is_empty())
-            })
-            .unwrap_or("other")
-            .to_string();
-
-        guides.push(UnroutedNetGuide {
-            net_name,
-            net_kind,
-            hub,
-            pin_centers,
-            bbox,
-        });
-    }
-    guides
-}
-
-fn routed_net_names(
-    shapes: &[ShapeRecord],
-    owners: &[OwnerRef],
-    name_index: &OwnerNameIndex,
-) -> BTreeSet<String> {
-    let mut routed = BTreeSet::new();
-    let mut seen_owners = HashSet::new();
-    for shape in shapes {
-        let Some(owner) = owners.get(shape.owner_index as usize) else {
-            continue;
-        };
-        if owner.owner_type != OwnerType::NetWireSegment as u8
-            || !seen_owners.insert(owner.owner_id)
-        {
-            continue;
-        }
-        if let Some(name) = name_index.name_for_owner(owner.owner_type, owner.owner_id) {
-            routed.insert(name.to_string());
-        }
-    }
-    routed
-}
-
-fn endpoint_pin_bbox(
-    lookup: &EndpointPinLookup,
-    endpoint: &ConnectivityMetadata,
-) -> Option<Rect32> {
-    match endpoint.endpoint_type.trim().to_ascii_lowercase().as_str() {
-        "instance" => endpoint_instance_pin_bbox(lookup, endpoint),
-        "io" => endpoint_io_pin_bbox(lookup, endpoint),
-        _ => endpoint_any_pin_bbox(lookup, endpoint),
-    }
-}
-
-fn endpoint_instance_pin_bbox(
-    lookup: &EndpointPinLookup,
-    endpoint: &ConnectivityMetadata,
-) -> Option<Rect32> {
-    lookup.instance_pin_bbox(endpoint)
-}
-
-fn endpoint_io_pin_bbox(
-    lookup: &EndpointPinLookup,
-    endpoint: &ConnectivityMetadata,
-) -> Option<Rect32> {
-    lookup.io_pin_bbox(endpoint)
-}
-
-fn endpoint_any_pin_bbox(
-    lookup: &EndpointPinLookup,
-    endpoint: &ConnectivityMetadata,
-) -> Option<Rect32> {
-    endpoint_instance_pin_bbox(lookup, endpoint).or_else(|| endpoint_io_pin_bbox(lookup, endpoint))
-}
-
-fn rect_center(rect: Rect32) -> Point32 {
-    let rect = normalize_rect(rect);
-    Point32 {
-        x: midpoint_i32(rect.lx, rect.hx),
-        y: midpoint_i32(rect.ly, rect.hy),
-    }
-}
-
-fn point_centroid(points: &[Point32]) -> Point32 {
-    let count = points.len().max(1) as i64;
-    let sum_x = points.iter().map(|point| i64::from(point.x)).sum::<i64>();
-    let sum_y = points.iter().map(|point| i64::from(point.y)).sum::<i64>();
-    Point32 {
-        x: saturating_i64_to_i32(sum_x / count),
-        y: saturating_i64_to_i32(sum_y / count),
-    }
-}
-
-fn guide_bbox(pin_bboxes: impl IntoIterator<Item = Rect32>, hub: Point32) -> Rect32 {
-    let mut bbox = Rect32 {
-        lx: hub.x,
-        ly: hub.y,
-        hx: hub.x,
-        hy: hub.y,
-    };
-    for pin_bbox in pin_bboxes {
-        bbox = union_rect(bbox, pin_bbox);
-    }
-    bbox
-}
-
-fn midpoint_i32(lhs: i32, rhs: i32) -> i32 {
-    saturating_i64_to_i32((i64::from(lhs) + i64::from(rhs)) / 2)
-}
-
-fn saturating_i64_to_i32(value: i64) -> i32 {
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 fn normalize_rect(rect: Rect32) -> Rect32 {
@@ -2028,7 +1740,16 @@ fn filter_shape_ids_by_owner_types(
 
 impl ChipViewDb {
     pub fn open(manifest_path: impl AsRef<Path>) -> Result<Self> {
-        let (db, _timings) = Self::open_internal(manifest_path, false)?;
+        let (db, _timings) = Self::open_internal(|| GeometrySnapshot::open(manifest_path), false)?;
+        Ok(db)
+    }
+
+    /// Allow a valid empty view tile table when the consumer can render from shapes.
+    pub fn open_allow_empty_view(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        let (db, _) = Self::open_internal(
+            || GeometrySnapshot::open_allow_empty_view(manifest_path),
+            false,
+        )?;
         Ok(db)
     }
 
@@ -2038,16 +1759,16 @@ impl ChipViewDb {
     /// are not needed to prepare the initial geometry. Unrouted net guides are
     /// always lazy, so `OpenTimings::net_guides` is zero.
     pub fn open_with_timings(manifest_path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
-        Self::open_internal(manifest_path, true)
+        Self::open_internal(|| GeometrySnapshot::open(manifest_path), true)
     }
 
     fn open_internal(
-        manifest_path: impl AsRef<Path>,
+        open_snapshot: impl FnOnce() -> Result<GeometrySnapshot>,
         build_auxiliary_indexes: bool,
     ) -> Result<(Self, OpenTimings)> {
         let total_start = Instant::now();
         let snapshot_start = Instant::now();
-        let snapshot = GeometrySnapshot::open(manifest_path)?;
+        let snapshot = open_snapshot()?;
         let snapshot_open = snapshot_start.elapsed();
 
         let (optional, layer_index, shape_index) = std::thread::scope(|scope| {
@@ -2062,15 +1783,7 @@ impl ChipViewDb {
             let views = build_auxiliary_indexes.then(|| {
                 scope.spawn(|| timed(|| ViewTileIndex::from_tiles(snapshot.view_tile_records())))
             });
-            let layers = scope.spawn(|| {
-                timed(|| {
-                    let index = LayerShapeIndex::from_shapes(snapshot.shapes());
-                    if build_auxiliary_indexes {
-                        index.prewarm_spatial_indexes(snapshot.shapes());
-                    }
-                    index
-                })
-            });
+            let layers = scope.spawn(|| timed(|| LayerShapeIndex::from_shapes(snapshot.shapes())));
             let shapes = scope.spawn(|| timed(|| ShapeIdIndex::from_shapes(snapshot.shapes())));
             let names =
                 build_auxiliary_indexes.then(|| timed(|| OwnerNameIndex::from_snapshot(&snapshot)));
@@ -2114,11 +1827,14 @@ impl ChipViewDb {
             layer_index,
             endpoint_shapes: OnceLock::new(),
             name_index: OnceLock::new(),
+            instance_name_records: OnceLock::new(),
+            editable_nets: OnceLock::new(),
             net_guides: OnceLock::new(),
             net_index: OnceLock::new(),
             shape_index,
             snapshot,
             view_index: OnceLock::new(),
+            stats: Default::default(),
             window_queries: Default::default(),
         };
         if build_auxiliary_indexes {
@@ -2183,6 +1899,10 @@ impl ChipViewDb {
     }
 
     pub fn stats(&self) -> SnapshotStats {
+        self.stats.get_or_init(|| self.compute_stats()).clone()
+    }
+
+    fn compute_stats(&self) -> SnapshotStats {
         let mut stats = SnapshotStats {
             owner_count: self.snapshot.owners().len(),
             name_count: self.snapshot.name_records().len(),
@@ -2209,12 +1929,15 @@ impl ChipViewDb {
                 .unwrap_or_else(|| stats.bbox = Some(shape.bbox));
             if let Some(owner) = self.snapshot.owners().get(shape.owner_index as usize) {
                 *stats.owner_type_counts.entry(owner.owner_type).or_insert(0) += 1;
-                if owner.owner_type == OwnerType::Die as u8 {
-                    stats
-                        .die_bbox
-                        .as_mut()
-                        .map(|bbox| bbox.include(shape.bbox))
-                        .unwrap_or_else(|| stats.die_bbox = Some(shape.bbox));
+                let boundary = match OwnerType::from_raw(owner.owner_type) {
+                    Some(OwnerType::Die) => &mut stats.die_bbox,
+                    Some(OwnerType::Core) => &mut stats.core_bbox,
+                    _ => continue,
+                };
+                if let Some(bbox) = boundary {
+                    bbox.include(shape.bbox);
+                } else {
+                    *boundary = Some(shape.bbox);
                 }
             }
         }
@@ -2312,19 +2035,17 @@ impl ChipViewDb {
     /// Builds unrouted-net guides for a background prewarm. Safe to call more
     /// than once; only the first completed build is retained.
     pub fn prewarm_unrouted_net_guides(&self) {
-        if self.net_guides.get().is_some() {
-            return;
-        }
-        let _ = self.net_guides.set(self.build_unrouted_net_guides());
+        self.unrouted_net_guides();
     }
 
     fn build_unrouted_net_guides(&self) -> Vec<UnroutedNetGuide> {
-        unrouted_net_guides_from_parts(
+        unrouted_guides::build_unrouted_net_guides(
             self.snapshot.shapes(),
             self.snapshot.owners(),
             self.name_index(),
             self.net_index(),
             self.snapshot.connectivity_metadata(),
+            self.snapshot.clock_tree().ok().flatten(),
         )
     }
 
@@ -2388,26 +2109,59 @@ impl ChipViewDb {
     }
 
     pub fn query_endpoint_pin_name(&self, instance_name: &str, pin_name: &str) -> Vec<ShapeId> {
-        self.endpoint_shapes
-            .get_or_init(|| {
-                EndpointShapes::new(
-                    self.snapshot.shapes(),
-                    self.snapshot.owners(),
-                    self.name_index(),
-                )
-            })
-            .query(instance_name, pin_name)
+        self.endpoint_index()
+            .query(self.snapshot.shapes(), instance_name, pin_name)
+    }
+
+    /// Prepare the indexes used by interactive timing-path selection on the report loader thread.
+    pub fn prewarm_timing_endpoints(&self) {
+        let shapes = self.snapshot.shapes();
+        let owners = self.snapshot.owners();
+        if shapes.len() < PARALLEL_SCAN_MIN_SHAPES || self.endpoint_shapes.get().is_some() {
+            self.endpoint_index();
+            self.name_index().owner_shapes(shapes, owners);
+            return;
+        }
+        // Grouping shape IDs is independent of reading names. Only the thread
+        // initializing the name index starts that work ahead of the join.
+        std::thread::scope(|scope| {
+            let mut rows = None;
+            let names = self.name_index.get_or_init(|| {
+                rows = Some(scope.spawn(|| owner_shapes::OwnerRows::build(shapes, owners)));
+                OwnerNameIndex::from_snapshot(&self.snapshot)
+            });
+            scope.spawn(|| self.endpoint_index());
+            names.owner_shapes.get_or_init(|| match rows {
+                Some(job) => {
+                    names.index_owner_rows(job.join().expect("owner index worker panicked"))
+                }
+                None => names.build_owner_shapes(shapes, owners),
+            });
+        });
+    }
+
+    fn endpoint_index(&self) -> &EndpointShapes {
+        self.endpoint_shapes.get_or_init(|| {
+            EndpointShapes::new(
+                self.snapshot.shapes(),
+                self.snapshot.owners(),
+                self.name_index(),
+            )
+        })
     }
 
     /// Resolves instance and pin bounding boxes for a batch of timing
-    /// endpoints. The lookup scans shapes twice per batch instead of once per
-    /// endpoint, which keeps timing-path overlay resolution bounded.
+    /// endpoints in request order, using the snapshot's shared port index.
     pub fn resolve_endpoint_pins(&self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
+        if requests.is_empty() {
+            return Vec::new();
+        }
         resolve_endpoint_pins_from_parts(
             self.snapshot.shapes(),
             self.snapshot.owners(),
             &self.shape_index,
             self.name_index(),
+            self.endpoint_index(),
             requests,
         )
     }
@@ -2598,11 +2352,67 @@ impl ChipViewDb {
     }
 
     pub fn pick_top_shape(&self, layer_ids: &[u16], point: Point32) -> Option<ShapeId> {
+        self.pick_top_shape_where(layer_ids, point, |_| true)
+    }
+
+    /// Picks the last matching shape in snapshot record order at the given point.
+    pub fn pick_top_shape_where(
+        &self,
+        layer_ids: &[u16],
+        point: Point32,
+        predicate: impl FnMut(&ShapeRecord) -> bool,
+    ) -> Option<ShapeId> {
+        self.pick_shapes_where(layer_ids, point, 0.0, predicate)
+            .first()
+            .copied()
+    }
+
+    /// Iterate live shapes in snapshot order without constructing a spatial query.
+    pub fn layer_records(&self, layer: u16) -> impl Iterator<Item = &ShapeRecord> {
         self.layer_index
-            .pick_top_shape(self.snapshot.shapes(), layer_ids, point)
+            .by_layer
+            .get(&layer)
+            .into_iter()
+            .flat_map(LayerIndices::iter)
+            .map(|i| &self.snapshot.shapes()[i])
+    }
+
+    /// Mapped names (canonical first, then aliases) used by macro placement.
+    /// Only instance and halo name-record offsets are retained. No shape IDs
+    /// or name strings are copied into the global search index.
+    pub fn instance_owner_names(&self, owner: &OwnerRef) -> impl Iterator<Item = &str> {
+        let records = self.snapshot.name_records();
+        let key = |i: usize| (records[i].owner_type, records[i].owner_id);
+        let offsets = self.instance_name_records.get_or_init(|| {
+            let mut offsets: Vec<_> = (0..records.len())
+                .filter(|&i| {
+                    matches!(
+                        OwnerType::from_raw(records[i].owner_type),
+                        Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+                    )
+                })
+                .collect();
+            offsets.sort_by_key(|&i| key(i));
+            offsets
+        });
+        let target = (owner.owner_type, owner.owner_id);
+        let start = offsets.partition_point(|&i| key(i) < target);
+        offsets[start..]
+            .iter()
+            .copied()
+            .take_while(move |&i| key(i) == target)
+            .filter_map(|i| self.snapshot.owner_name(&records[i]))
     }
 
     pub fn owner_name(&self, owner: &OwnerRef) -> Option<&str> {
+        if self.name_index.get().is_none()
+            && matches!(
+                OwnerType::from_raw(owner.owner_type),
+                Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+            )
+        {
+            return self.instance_owner_names(owner).next();
+        }
         self.name_index()
             .name_for_owner(owner.owner_type, owner.owner_id)
     }
@@ -2654,6 +2464,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn write_open_fixture() -> PathBuf {
+        write_open_fixture_with_names(&[(OwnerType::NetWireSegment, "netA")])
+    }
+
+    fn write_open_fixture_with_names(names: &[(OwnerType, &str)]) -> PathBuf {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -2701,19 +2515,28 @@ mod tests {
         };
         let shapes = [shape, deleted_shape];
         let owners = [owner, deleted_owner];
-        let owner_name = b"netA";
-        let name_record = GeometryNameRecord {
-            owner_type: OwnerType::NetWireSegment as u8,
-            owner_id: 7,
-            name_size: owner_name.len() as u32,
-            ..GeometryNameRecord::default()
-        };
+        let mut payload = Vec::new();
+        let records: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, name))| {
+                let record = GeometryNameRecord {
+                    owner_type: *kind as u8,
+                    owner_id: 7 + i as u64,
+                    name_offset: payload.len() as u64,
+                    name_size: name.len() as u32,
+                    ..Default::default()
+                };
+                payload.extend_from_slice(name.as_bytes());
+                record
+            })
+            .collect();
         let meta = GeometryMetaRecord {
             shape_count: shapes.len() as u64,
             owner_count: owners.len() as u64,
             next_shape_id: 3,
-            name_record_count: 1,
-            name_payload_size: owner_name.len() as u64,
+            name_record_count: records.len() as u64,
+            name_payload_size: payload.len() as u64,
             ..GeometryMetaRecord::default()
         };
         let write_file = |name: &str, kind: GeometryFileKind, record_size: u32, bytes: &[u8]| {
@@ -2754,12 +2577,12 @@ mod tests {
             bytemuck::cast_slice(&owners),
         );
         write_file("geometry.payload.bin", GeometryFileKind::Payload, 1, &[]);
-        write_file("geometry.names.bin", GeometryFileKind::Names, 1, owner_name);
+        write_file("geometry.names.bin", GeometryFileKind::Names, 1, &payload);
         write_file(
             "geometry.name_index.bin",
             GeometryFileKind::NameIndex,
             size_of::<GeometryNameRecord>() as u32,
-            bytemuck::bytes_of(&name_record),
+            bytemuck::cast_slice(&records),
         );
         write_file(
             "geometry.sidmap.bin",
@@ -2814,6 +2637,41 @@ mod tests {
     }
 
     #[test]
+    fn editable_net_metadata_synthesizes_special_nets_from_owner_names() {
+        let special = OwnerType::SpecialWireSegment;
+        let manifest = write_open_fixture_with_names(&[
+            (special, "VSS"),
+            (special, "VDD"),
+            (special, "VSS"),
+            (special, "sig"),
+            (OwnerType::Die, "die"),
+        ]);
+        let dir = manifest.parent().unwrap();
+        writeln!(
+            File::options().append(true).open(&manifest).unwrap(),
+            "nets=geometry.nets.txt"
+        )
+        .unwrap();
+        std::fs::write(dir.join("geometry.nets.txt"), "name\tkind\nsig\tsignal\n").unwrap();
+        let db = ChipViewDb::open(&manifest).unwrap();
+        assert_eq!(db.net_metadata().len(), 1);
+        assert_eq!(db.net_kind_for_name("VDD"), None);
+        let expected = [("sig", "signal"), ("VDD", "power"), ("VSS", "ground")];
+        assert_eq!(
+            db.editable_net_metadata()
+                .iter()
+                .map(|n| (n.name.as_str(), n.kind.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for (name, kind) in expected {
+            assert_eq!(db.editable_net_kind_for_name(name), Some(kind));
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn normal_open_defers_auxiliary_indexes_until_a_consumer_requests_them() {
         let manifest = write_open_fixture();
         let directory = manifest.parent().unwrap().to_path_buf();
@@ -2828,10 +2686,12 @@ mod tests {
         assert_eq!(memory.index_bytes.connectivity_index_bytes, 0);
         assert_eq!(memory.index_bytes.view_index_bytes, 0);
 
-        let layer_indices = Arc::clone(db.layer_index.by_layer.get(&1).unwrap());
+        assert!(matches!(
+            db.layer_index.by_layer[&1],
+            LayerIndices::Compact(_)
+        ));
         let viewport = db.stats().bbox.unwrap();
         let queried_indices = db.query_cached_layer_record_indices(1, viewport);
-        assert!(Arc::ptr_eq(&layer_indices, &queried_indices));
         assert_eq!(queried_indices.as_ref(), &[0]);
         assert_eq!(db.query_cached_layer_intersect(1, viewport), vec![1]);
 
@@ -2848,6 +2708,19 @@ mod tests {
 
         drop(db);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn pick_aperture_queries_neighboring_geometry_and_filters_visibility() {
+        let manifest = write_open_fixture();
+        let db = ChipViewDb::open(&manifest).unwrap();
+        let point = Point32 { x: 16, y: 5 };
+        assert!(db.pick_top_shape(&[1], point).is_none());
+        assert_eq!(db.pick_shapes_where(&[1, 1], point, 6.0, |_| true), [1]);
+        assert!(db.pick_shapes_where(&[1], point, 5.9, |_| true).is_empty());
+        assert!(db.pick_shapes_where(&[1], point, 6.0, |_| false).is_empty());
+        drop(db);
+        std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -3351,6 +3224,23 @@ mod tests {
         );
         assert_eq!(
             index.pick_top_rect(&shapes, &[3], Point32 { x: 25, y: 5 }),
+            None
+        );
+    }
+
+    #[test]
+    fn layer_shape_index_picks_under_filtered_shape() {
+        let shapes = [shape(40, 3), shape(10, 3)];
+        let index = LayerShapeIndex::from_shapes(&shapes);
+        let point = Point32 { x: 5, y: 5 };
+
+        assert_eq!(index.pick_top_shape(&shapes, &[3], point), Some(10));
+        assert_eq!(
+            index.pick_top_shape_where(&shapes, &[3], point, |shape| shape.id == 40),
+            Some(40)
+        );
+        assert_eq!(
+            index.pick_top_shape_where(&shapes, &[3], point, |_| false),
             None
         );
     }
@@ -4312,11 +4202,30 @@ mod tests {
         );
 
         let lookup = EndpointShapes::new(&shapes, &owners, &name_index);
-        assert_eq!(lookup.query("u0", "A"), vec![9, 3]);
-        assert_eq!(lookup.query("u1", "A"), vec![4]);
-        assert_eq!(lookup.query("", "CLK"), vec![5]);
-        assert_eq!(lookup.query("", "top/CLK"), vec![5]);
-        assert!(lookup.query("missing", "A").is_empty());
+        let requests = [
+            ("u1", "A"),
+            ("u0", "A"),
+            ("u1", "A"),
+            ("", "CLK"),
+            ("", "top/CLK"),
+        ];
+        let ids = ShapeIdIndex::from_shapes(&shapes);
+        assert_eq!(
+            resolve_endpoint_pins_from_parts(
+                &shapes,
+                &owners,
+                &ids,
+                &name_index,
+                &lookup,
+                &requests
+            ),
+            legacy_endpoint_pins_from_parts(&shapes, &owners, &ids, &name_index, &requests)
+        );
+        assert_eq!(lookup.query(&shapes, "u0", "A"), vec![9, 3]);
+        assert_eq!(lookup.query(&shapes, "u1", "A"), vec![4]);
+        assert_eq!(lookup.query(&shapes, "", "CLK"), vec![5]);
+        assert_eq!(lookup.query(&shapes, "", "top/CLK"), vec![5]);
+        assert!(lookup.query(&shapes, "missing", "A").is_empty());
     }
 
     #[test]
@@ -4417,13 +4326,26 @@ mod tests {
         );
         let shape_index = ShapeIdIndex::from_shapes(&shapes);
 
+        let index = EndpointShapes::new(&shapes, &owners, &name_index);
+        let requests = [
+            ("u0", "A"),
+            ("", "CLK"),
+            ("missing", "A"),
+            ("u0", "other/a[1]"),
+            ("u0", "A"),
+            ("", "clk"),
+        ];
         let resolved = resolve_endpoint_pins_from_parts(
             &shapes,
             &owners,
             &shape_index,
             &name_index,
-            &[("u0", "A"), ("", "CLK"), ("missing", "A")],
+            &index,
+            &requests,
         );
+        let legacy =
+            legacy_endpoint_pins_from_parts(&shapes, &owners, &shape_index, &name_index, &requests);
+        assert_eq!(resolved, legacy);
 
         assert_eq!(
             resolved[0].instance_bbox,
@@ -4454,321 +4376,6 @@ mod tests {
             })
         );
         assert_eq!(resolved[2], EndpointPinGeometry::default());
-    }
-
-    #[test]
-    fn unrouted_net_guides_connect_pin_centers_when_net_has_no_wire_shapes() {
-        let owners = [
-            OwnerRef {
-                owner_type: OwnerType::InstanceBBox as u8,
-                owner_id: 20,
-                path0: 3,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::InstancePinPortShape as u8,
-                owner_id: 21,
-                path0: 3,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::IoPinPortShape as u8,
-                owner_id: 22,
-                ..OwnerRef::default()
-            },
-        ];
-        let shapes = [
-            ShapeRecord {
-                owner_index: 0,
-                bbox: Rect32 {
-                    lx: 0,
-                    ly: 0,
-                    hx: 100,
-                    hy: 100,
-                },
-                ..shape(1, 0)
-            },
-            ShapeRecord {
-                owner_index: 1,
-                bbox: Rect32 {
-                    lx: 10,
-                    ly: 10,
-                    hx: 20,
-                    hy: 20,
-                },
-                ..shape(2, 1)
-            },
-            ShapeRecord {
-                owner_index: 2,
-                bbox: Rect32 {
-                    lx: 50,
-                    ly: 30,
-                    hx: 70,
-                    hy: 50,
-                },
-                ..shape(3, 1)
-            },
-        ];
-        let name_index = OwnerNameIndex::from_shapes_and_names(
-            &shapes,
-            &owners,
-            [
-                (OwnerType::InstanceBBox as u8, 20, "u0".to_string()),
-                (OwnerType::InstancePinPortShape as u8, 21, "A".to_string()),
-                (OwnerType::IoPinPortShape as u8, 22, "CLK".to_string()),
-            ],
-        );
-        let net_index = NetMetadataIndex::from_nets(&[NetMetadata {
-            name: "clk".to_string(),
-            kind: "clock".to_string(),
-        }]);
-        let endpoints = [
-            ConnectivityMetadata {
-                net_name: "clk".to_string(),
-                net_kind: "clock".to_string(),
-                endpoint_type: "instance".to_string(),
-                instance_name: "u0".to_string(),
-                pin_name: "A".to_string(),
-                master_name: "INVX1".to_string(),
-            },
-            ConnectivityMetadata {
-                net_name: "clk".to_string(),
-                net_kind: "clock".to_string(),
-                endpoint_type: "io".to_string(),
-                pin_name: "CLK".to_string(),
-                ..ConnectivityMetadata::default()
-            },
-        ];
-
-        let guides =
-            unrouted_net_guides_from_parts(&shapes, &owners, &name_index, &net_index, &endpoints);
-
-        assert_eq!(
-            guides,
-            vec![UnroutedNetGuide {
-                net_name: "clk".to_string(),
-                net_kind: "clock".to_string(),
-                hub: Point32 { x: 37, y: 27 },
-                pin_centers: vec![Point32 { x: 15, y: 15 }, Point32 { x: 60, y: 40 }],
-                bbox: Rect32 {
-                    lx: 10,
-                    ly: 10,
-                    hx: 70,
-                    hy: 50,
-                },
-            }]
-        );
-    }
-
-    #[test]
-    fn unrouted_net_guides_disambiguate_duplicate_instance_pin_names_by_instance_path() {
-        let owners = [
-            OwnerRef {
-                owner_type: OwnerType::InstanceBBox as u8,
-                owner_id: 20,
-                path0: 3,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::InstanceBBox as u8,
-                owner_id: 21,
-                path0: 4,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::InstancePinPortShape as u8,
-                owner_id: 22,
-                path0: 3,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::InstancePinPortShape as u8,
-                owner_id: 23,
-                path0: 4,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::IoPinPortShape as u8,
-                owner_id: 24,
-                ..OwnerRef::default()
-            },
-        ];
-        let shapes = [
-            ShapeRecord {
-                owner_index: 0,
-                ..shape(1, 0)
-            },
-            ShapeRecord {
-                owner_index: 1,
-                ..shape(2, 0)
-            },
-            ShapeRecord {
-                owner_index: 2,
-                bbox: Rect32 {
-                    lx: 10,
-                    ly: 10,
-                    hx: 20,
-                    hy: 20,
-                },
-                ..shape(3, 1)
-            },
-            ShapeRecord {
-                owner_index: 3,
-                bbox: Rect32 {
-                    lx: 1000,
-                    ly: 1000,
-                    hx: 1010,
-                    hy: 1010,
-                },
-                ..shape(4, 1)
-            },
-            ShapeRecord {
-                owner_index: 4,
-                bbox: Rect32 {
-                    lx: 50,
-                    ly: 30,
-                    hx: 70,
-                    hy: 50,
-                },
-                ..shape(5, 1)
-            },
-        ];
-        let name_index = OwnerNameIndex::from_shapes_and_names(
-            &shapes,
-            &owners,
-            [
-                (OwnerType::InstanceBBox as u8, 20, "u0".to_string()),
-                (OwnerType::InstanceBBox as u8, 21, "u1".to_string()),
-                (
-                    OwnerType::InstancePinPortShape as u8,
-                    22,
-                    "u0/A".to_string(),
-                ),
-                (
-                    OwnerType::InstancePinPortShape as u8,
-                    23,
-                    "u1/A".to_string(),
-                ),
-                (OwnerType::IoPinPortShape as u8, 24, "CLK".to_string()),
-            ],
-        );
-        let endpoints = [
-            ConnectivityMetadata {
-                net_name: "clk".to_string(),
-                endpoint_type: "instance".to_string(),
-                instance_name: "u0".to_string(),
-                pin_name: "A".to_string(),
-                ..ConnectivityMetadata::default()
-            },
-            ConnectivityMetadata {
-                net_name: "clk".to_string(),
-                endpoint_type: "io".to_string(),
-                pin_name: "CLK".to_string(),
-                ..ConnectivityMetadata::default()
-            },
-        ];
-
-        let guides = unrouted_net_guides_from_parts(
-            &shapes,
-            &owners,
-            &name_index,
-            &NetMetadataIndex::default(),
-            &endpoints,
-        );
-
-        assert_eq!(guides.len(), 1);
-        assert_eq!(
-            guides[0].pin_centers,
-            vec![Point32 { x: 15, y: 15 }, Point32 { x: 60, y: 40 }]
-        );
-        assert_eq!(
-            guides[0].bbox,
-            Rect32 {
-                lx: 10,
-                ly: 10,
-                hx: 70,
-                hy: 50,
-            }
-        );
-    }
-
-    #[test]
-    fn unrouted_net_guides_skip_nets_with_real_wire_shapes() {
-        let owners = [
-            OwnerRef {
-                owner_type: OwnerType::NetWireSegment as u8,
-                owner_id: 10,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::IoPinPortShape as u8,
-                owner_id: 22,
-                ..OwnerRef::default()
-            },
-            OwnerRef {
-                owner_type: OwnerType::IoPinPortShape as u8,
-                owner_id: 23,
-                ..OwnerRef::default()
-            },
-        ];
-        let shapes = [
-            ShapeRecord {
-                owner_index: 0,
-                ..shape(1, 1)
-            },
-            ShapeRecord {
-                owner_index: 1,
-                bbox: Rect32 {
-                    lx: 0,
-                    ly: 0,
-                    hx: 10,
-                    hy: 10,
-                },
-                ..shape(2, 1)
-            },
-            ShapeRecord {
-                owner_index: 2,
-                bbox: Rect32 {
-                    lx: 100,
-                    ly: 100,
-                    hx: 110,
-                    hy: 110,
-                },
-                ..shape(3, 1)
-            },
-        ];
-        let name_index = OwnerNameIndex::from_shapes_and_names(
-            &shapes,
-            &owners,
-            [
-                (OwnerType::NetWireSegment as u8, 10, "clk".to_string()),
-                (OwnerType::IoPinPortShape as u8, 22, "CLK0".to_string()),
-                (OwnerType::IoPinPortShape as u8, 23, "CLK1".to_string()),
-            ],
-        );
-        let endpoints = [
-            ConnectivityMetadata {
-                net_name: "clk".to_string(),
-                endpoint_type: "io".to_string(),
-                pin_name: "CLK0".to_string(),
-                ..ConnectivityMetadata::default()
-            },
-            ConnectivityMetadata {
-                net_name: "clk".to_string(),
-                endpoint_type: "io".to_string(),
-                pin_name: "CLK1".to_string(),
-                ..ConnectivityMetadata::default()
-            },
-        ];
-
-        assert!(unrouted_net_guides_from_parts(
-            &shapes,
-            &owners,
-            &name_index,
-            &NetMetadataIndex::default(),
-            &endpoints,
-        )
-        .is_empty());
     }
 
     #[test]

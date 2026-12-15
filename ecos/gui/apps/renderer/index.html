@@ -28,36 +28,42 @@
         flex-direction: column;
         gap: 20px;
         border-radius: 10px;
-        background: #ffffff;
+        background: #f4f5f7;
         border: 1px solid rgba(128, 128, 128, 0.3);
         font-family: system-ui, 'Noto Sans SC', sans-serif;
       }
 
       html.dark #splash-screen {
-        background: #1e1e1e;
+        background: #14161a;
       }
       html.dark .splash-text {
-        color: #666666;
+        color: #98a2b3;
       }
       html.dark .splash-spinner {
         border-color: rgba(255, 255, 255, 0.08);
-        border-top-color: #00897b;
+        border-top-color: #4c8dff;
       }
 
       .splash-spinner {
         width: 28px;
         height: 28px;
         border: 3px solid rgba(0, 0, 0, 0.06);
-        border-top-color: #00bfa5;
+        border-top-color: #1d5fd6;
         border-radius: 50%;
         animation: splash-spin 0.8s linear infinite;
       }
 
       .splash-text {
         font-size: 13px;
-        color: #9ca3af;
+        color: #525c6c;
         font-weight: 500;
         letter-spacing: 0.5px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .splash-spinner {
+          animation: none;
+        }
       }
 
       @keyframes splash-spin {
@@ -70,7 +76,10 @@
       // 在首次绘制前同步应用主题，避免闪烁
       ;(function () {
         var t = localStorage.getItem('theme')
-        if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme:dark)').matches)) {
+        if (
+          t === 'dark' ||
+          (t !== 'light' && matchMedia('(prefers-color-scheme:dark)').matches)
+        ) {
           document.documentElement.classList.add('dark')
         }
       })()

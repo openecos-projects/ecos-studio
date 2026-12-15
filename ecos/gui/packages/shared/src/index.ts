@@ -98,6 +98,7 @@ export type {
   WorkspaceStepAnalysis,
   WorkspaceStepDetail,
 } from './contracts/backendWorkspace.ts'
+export type * from './contracts/engineeringAnalysis.ts'
 export type {
   BackendProjectComparison,
   BackendProjectComparisonApi,
@@ -194,6 +195,10 @@ export type {
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerOpenStatus,
+  GdsViewerFindStepRequest,
+  GdsViewerFindStepResult,
+  GdsViewerOpenRequest,
+  GdsViewerOpenResult,
   ReplayLoadingProgress,
   PdkDetectedFiles,
   ScannedPdkDirectory,
@@ -247,15 +252,26 @@ export type {
   QorReportSupportingMetric,
   QorReportTimingSlack,
   QorReportV3,
+  QorReport,
+  QorScoringEngine,
 } from './contracts/qorReport.ts'
-export { parseQorReport } from './contracts/qorReport.ts'
+export { parseQorReport, SUPPORTED_QOR_SCORING_ENGINES } from './contracts/qorReport.ts'
 export type {
   EccFlowRunRequest,
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
+  EccLayoutEditPatch,
+  EccLayoutEditDiagnostic,
+  EccLayoutEditSummary,
   EccLayoutEditApplyRequest,
   EccLayoutEditApplyResult,
+  EccLayoutEditVerifyRequest,
+  EccLayoutEditVerifyResult,
+  EccLayoutEditResetRequest,
+  EccLayoutEditResetResult,
+  EccMacroLayoutEditApplyRequest,
+  EccMacroLayoutEditApplyResult,
   EccLayoutEditBeginRequest,
   EccLayoutEditBeginResult,
   EccLayoutEditDiscardRequest,
@@ -324,6 +340,10 @@ export type {
   SignoffAdditionalFile,
   EccWorkspaceHandleRequest,
   EccWorkspaceRefreshConfigRequest,
+  EccSignoffLineageHop,
+  EccSignoffPackageScope,
+  EccSignoffProvenance,
+  EccSignoffResolvedStep,
   EccWorkspaceInspectSignoffResult,
   EccWorkspaceInfoRequest,
   EccWorkspaceInfoResult,
@@ -362,6 +382,14 @@ export {
   type EngineeringSnapshotValidationResult,
   type WorkspaceOpenSnapshotErrorCode,
 } from './utils/engineeringSnapshot.ts'
+export {
+  advisoryStepHasAnomaly,
+  isAdvisoryChecklistStep,
+  isAdvisoryFlowCompletedFinding,
+  reconcileAdvisoryChecklistFindings,
+  reconcileAdvisorySignoffAssessment,
+  reconcileAdvisoryStepChecklistStatus,
+} from './utils/advisoryChecklist.ts'
 export { engineeringSnapshotMetricStep } from './utils/engineeringMetricStep.ts'
 export {
   QOR_SCORE_BAND_GREEN_MIN,
@@ -377,6 +405,7 @@ export type {
   ResourceImportPdkRequest,
   ResourceInfo,
   ResourceInstallRequest,
+  ResourceMirrorMode,
   ResourceJob,
   ResourceList,
   MpcSpecReadResult,
@@ -616,6 +645,11 @@ export type {
   ProjectAnalysisArtifactPolicy,
   ProjectManagementStepAnalysisSpec,
 } from './utils/projectManagementSummary.ts'
+export {
+  checklistDisplayState,
+  isChecklistItemBlocked,
+  type ChecklistDisplayState,
+} from './utils/checklistDisplay.ts'
 export { stepAnalysisAvailability } from './utils/projectAnalysisAvailability.ts'
 export { validateMpcSpec } from './utils/mpcSpec.ts'
 export type { ValidatedMpcSpec, ValidatedMpcSpecDesign } from './utils/mpcSpec.ts'
@@ -625,8 +659,10 @@ export {
   flowStepLabel,
   flowStepRegistry,
   eccFlowStepKey,
+  eccCliFlowStepId,
   isLayoutFlowStep,
   isObsoleteFlowStepName,
+  normalizeFlowState,
   normalizeFlowStepName,
 } from './utils/flowStepRegistry.ts'
 export type { FlowStepDefinition } from './utils/flowStepRegistry.ts'
@@ -718,3 +754,33 @@ export {
   genericRtlFlowSteps,
   type FrontendDesignKind,
 } from './utils/frontendDesign'
+
+export type * from './contracts/chipViewerIpc.ts'
+
+export * from './contracts/studioMeta.ts'
+export type * from './contracts/studioStorage.ts'
+export type {
+  ProjectSourceFileEntry,
+  ProjectSourceFileContent,
+  ProjectSourceSearchHit,
+  WorkspaceSourceDiffFile,
+  WorkspaceSourceDiffResult,
+  StudioSourceWriteRequest,
+  StudioSourcesApi,
+  StudioTemplateScaffoldRequest,
+  StudioTemplateScaffoldResult,
+} from './contracts/studioSources.ts'
+export {
+  BUILTIN_DESIGN_TEMPLATES,
+  getDesignTemplate,
+  validateDesignTemplate,
+  type DesignTemplate,
+  type DesignTemplateFile,
+  type DesignTemplateId,
+} from './utils/designTemplates.ts'
+export * from './contracts/diagnostics.ts'
+export {
+  isWorkspaceRepairAction,
+  validRepairWorkspaceId,
+  isJsonValue,
+} from './contracts/workspaceRepair.ts'

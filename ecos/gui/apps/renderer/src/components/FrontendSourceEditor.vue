@@ -1,6 +1,15 @@
 <template>
   <div class="source-editor">
-    <div v-if="!source?.path" class="source-empty">
+    <FrontendSourceTabStrip
+      v-if="tabs.length"
+      :tabs="tabs"
+      :active-path="activeSource?.path"
+      :is-dirty="sourceTabs.isDirty"
+      :busy="saving"
+      @select="selectSourceTab"
+      @close="closeSourceTab"
+    />
+    <div v-if="!activeSource?.path" class="source-empty">
       <i class="ri-file-code-line"></i>
       <span>Select a source file from Src.</span>
     </div>
@@ -8,10 +17,10 @@
     <template v-else>
       <header class="source-toolbar">
         <div class="source-title">
-          <strong :title="source.path">{{
-            source.label || fileName(source.path)
+          <strong :title="activeSource.path">{{
+            activeSource.label || fileName(activeSource.path)
           }}</strong>
-          <span :title="source.path">{{ source.path }}</span>
+          <span :title="activeSource.path">{{ activeSource.path }}</span>
         </div>
         <div class="source-actions">
           <span class="source-state" :class="{ dirty: isDirty, saving }">{{
@@ -22,7 +31,7 @@
             class="icon-action"
             title="Reload"
             :disabled="busy"
-            @click="void loadSource()"
+            @click="reloadSource"
           >
             <i :class="loading ? 'ri-loader-4-line spin' : 'ri-refresh-line'"></i>
           </button>
@@ -111,6 +120,17 @@
 </template>
 
 <script setup lang="ts">
+import FrontendSourceTabStrip from './frontend/FrontendSourceTabStrip.vue'
+import {
+  beginFileSave,
+  finishFileSave,
+  frontendSourceDraftScope,
+  frontendSourceDraftSession,
+  markFileSaved,
+} from './frontendSourceDraftStore'
+import type { FrontendSourceTab } from './frontendSourceTabs'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
 import type * as Monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CMDEnum, InfoEnum, ResponseEnum, StateEnum } from '@/api/type'
@@ -163,6 +183,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   saved: []
   linted: []
+  selectSource: [source: FrontendSourceTab | null]
 }>()
 
 const SOURCE_CHAR_LIMIT = 4_000_000
@@ -174,9 +195,19 @@ const { currentProject, showToast, invalidateWorkspaceResources, workspaceSessio
 const themeStore = useThemeStore()
 const editorHost = ref<HTMLElement | null>(null)
 const loading = ref(false)
-const saving = ref(false)
+const localSaveInFlight = ref(false)
 const error = ref('')
-const isDirty = ref(false)
+const { t } = useI18n()
+const { requestConfirmation } = useConfirmDialog()
+const draftScope = frontendSourceDraftScope(
+  currentProject.value?.path,
+  workspaceSession.value.sessionId,
+)
+const { sourceTabs, drafts } = frontendSourceDraftSession(draftScope)
+const { tabs, activeTab: activeSource } = sourceTabs
+const activeDraft = computed(() => drafts.get(activeSource.value?.path ?? ''))
+const savedContent = computed(() => activeDraft.value?.savedContent)
+const isDirty = computed(() => activeDraft.value?.dirty ?? false)
 const lintRunning = ref(false)
 const lintStatus = ref<'idle' | 'running' | 'success' | 'failed' | 'error'>('idle')
 const lintLog = ref('')
@@ -192,7 +223,6 @@ let applyTheme: ((theme: 'light' | 'dark') => void) | null = null
 let initializePromise: Promise<void> | null = null
 let editorId = 0
 let activeModelPath = ''
-let savedContent = ''
 let loadToken = 0
 let applyingContent = false
 let componentDisposed = false
@@ -200,17 +230,20 @@ let componentDisposed = false
 const editorTheme = computed<'dark' | 'light'>(() =>
   themeStore.themeName === 'dark' ? 'dark' : 'light',
 )
+const saving = computed(
+  () => localSaveInFlight.value || activeDraft.value?.saveToken !== undefined,
+)
 const busy = computed(() => loading.value || saving.value || lintRunning.value)
 const canSave = computed(() =>
   Boolean(
-    props.source?.path &&
-    sourceModel &&
     isDirty.value &&
     !busy.value &&
-    !sourceTruncated.value,
+    !sourceTruncated.value &&
+    sourceModel &&
+    activeModelPath === activeSource.value?.path,
   ),
 )
-const canLint = computed(() => Boolean(props.source?.path && !busy.value))
+const canLint = computed(() => Boolean(activeSource.value?.path && !busy.value))
 const sourceStateText = computed(() => {
   if (saving.value) return 'Saving'
   if (loading.value) return 'Loading'
@@ -232,7 +265,53 @@ const lintSubtitle = computed(() => {
   return lintLog.value ? 'no diagnostics parsed' : 'not run yet'
 })
 
+watch(
+  () => props.source,
+  (source, previous) => {
+    if (source) sourceTabs.openOrActivate(source)
+    else if (previous) sourceTabs.deactivate()
+  },
+  { immediate: true },
+)
+
 onMounted(() => void loadSource())
+
+function selectSourceTab(tab: FrontendSourceTab): void {
+  sourceTabs.openOrActivate(tab)
+  emit('selectSource', tab)
+}
+
+async function closeSourceTab(tab: FrontendSourceTab): Promise<void> {
+  const discard = sourceTabs.isDirty(tab.path)
+  if (discard && !(await confirmDiscard(tab))) return
+  if (componentDisposed) return
+  const wasActive = activeSource.value?.path === tab.path
+  if (!sourceTabs.close(tab.path, discard)) return
+  const draft = drafts.get(tab.path)
+  if (draft?.saveToken !== undefined) {
+    // Discard edits while still letting the outstanding write settle.
+    draft.content = draft.saveToken.content
+    draft.dirty = draft.content !== draft.savedContent
+  } else drafts.delete(tab.path)
+  if (wasActive) emit('selectSource', activeSource.value)
+}
+
+function confirmDiscard(tab: FrontendSourceTab): Promise<boolean> {
+  return requestConfirmation({
+    title: t('discardSourceEdits'),
+    message: t('frontendSourceDiscard', { name: tab.label }),
+    confirmLabel: t('discardEdits'),
+    cancelLabel: t('cancel'),
+    tone: 'warn',
+  })
+}
+
+async function reloadSource(): Promise<void> {
+  const tab = activeSource.value
+  if (!tab || (sourceTabs.isDirty(tab.path) && !(await confirmDiscard(tab)))) return
+  if (activeSource.value?.path === tab.path && !componentDisposed)
+    await loadSource({ reload: true })
+}
 
 onBeforeUnmount(() => {
   componentDisposed = true
@@ -243,7 +322,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => props.source?.path,
+  () => activeSource.value?.path,
   () => {
     resetLint()
     void loadSource()
@@ -263,7 +342,7 @@ watch(editorTheme, (theme) => {
 })
 
 async function ensureEditor(): Promise<void> {
-  if (editor || componentDisposed || !props.source?.path) return
+  if (editor || componentDisposed || !activeSource.value?.path) return
   if (initializePromise) {
     await initializePromise
     return
@@ -279,14 +358,14 @@ async function ensureEditor(): Promise<void> {
 
 async function initializeEditor(): Promise<void> {
   const runtime = await import('./monacoRuntime')
-  if (componentDisposed || !props.source?.path || !editorHost.value) return
+  if (componentDisposed || !activeSource.value?.path || !editorHost.value) return
 
   editorId ||= runtime.nextMonacoEditorId()
   monaco = runtime.getMonacoRuntime(editorTheme.value)
   applyTheme = runtime.setMonacoTheme
   editor = monaco.editor.create(editorHost.value, {
     model: null,
-    readOnly: false,
+    readOnly: true,
     domReadOnly: false,
     ariaLabel: 'Source code editor',
     automaticLayout: true,
@@ -315,56 +394,68 @@ async function initializeEditor(): Promise<void> {
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveSource())
 }
 
-async function loadSource(): Promise<void> {
+async function loadSource({ reload = false } = {}): Promise<void> {
   const token = ++loadToken
-  const source = props.source
+  const source = activeSource.value
   if (!source?.path) {
     loading.value = false
     disposeEditor()
-    savedContent = ''
-    isDirty.value = false
     sourceTruncated.value = false
     return
   }
 
   loading.value = true
   error.value = ''
+  editor?.updateOptions({ readOnly: true })
   try {
     await ensureEditor()
     if (token !== loadToken || !editor || !monaco) return
     const targetModel = activateSourceModel(source.path)
-    const result = await readOptionalProjectTextFileTail(source.path, SOURCE_CHAR_LIMIT, {
-      projectPath: currentProject.value?.path,
-    })
-    if (token !== loadToken || targetModel !== sourceModel) return
-    if (!result) {
-      throw new Error('Source file is not readable in current workspace scope.')
+    const draft = drafts.get(source.path)
+    sourceTruncated.value = false
+    if (draft && (draft.saveToken !== undefined || (!reload && draft.dirty))) {
+      if (reload && draft.saveToken) draft.content = draft.saveToken.content
+      setEditorContent(draft.content)
+      updateDirtyState(source.path, targetModel.getValue())
+    } else {
+      const result = await readOptionalProjectTextFileTail(
+        source.path,
+        SOURCE_CHAR_LIMIT,
+        {
+          projectPath: currentProject.value?.path,
+        },
+      )
+      if (token !== loadToken || targetModel !== sourceModel) return
+      if (!result) {
+        throw new Error('Source file is not readable in current workspace scope.')
+      }
+      sourceTruncated.value = result.truncated
+      setEditorContent(
+        result.truncated
+          ? `/* File is too large; showing tail only. */\n${result.content}`
+          : result.content,
+      )
+      const content = targetModel.getValue()
+      if (result.truncated) drafts.delete(source.path)
+      else drafts.set(source.path, { content, savedContent: content, dirty: false })
+      sourceTabs.setDirty(source.path, false)
     }
-    const content = result.truncated
-      ? `/* File is too large; showing tail only. */\n${result.content}`
-      : result.content
-    sourceTruncated.value = result.truncated
-    savedContent = content
-    setEditorContent(content)
-    isDirty.value = false
     updateDiagnosticMarkers()
     focusExternalTarget()
   } catch (err) {
     if (token === loadToken) {
       error.value = err instanceof Error ? err.message : String(err)
-      savedContent = ''
-      setEditorContent('')
-      isDirty.value = false
-      sourceTruncated.value = false
-      updateDiagnosticMarkers()
     }
   } finally {
-    if (token === loadToken) loading.value = false
+    if (token === loadToken) {
+      loading.value = false
+      editor?.updateOptions({ readOnly: sourceTruncated.value })
+    }
   }
 }
 
 async function saveSource(): Promise<void> {
-  const sourcePath = props.source?.path
+  const sourcePath = activeSource.value?.path
   const targetModel = sourceModel
   if (!sourcePath || !targetModel || activeModelPath !== sourcePath) return
   if (sourceTruncated.value) {
@@ -380,20 +471,15 @@ async function saveSource(): Promise<void> {
   }
   if (!isDirty.value || busy.value) return
 
-  saving.value = true
+  const saveToken = beginFileSave(draftScope, sourcePath)
+  if (saveToken === undefined) return
+  localSaveInFlight.value = true
   error.value = ''
   const content = targetModel.getValue()
   const projectPath = currentProject.value?.path
   try {
     await writeProjectTextFile(sourcePath, content, { projectPath })
-    if (
-      sourceModel === targetModel &&
-      props.source?.path === sourcePath &&
-      activeModelPath === sourcePath
-    ) {
-      savedContent = content
-      isDirty.value = currentContent() !== savedContent
-    }
+    markFileSaved(draftScope, sourcePath, content, saveToken)
     emit('saved')
     showToast({
       severity: 'success',
@@ -410,7 +496,8 @@ async function saveSource(): Promise<void> {
       life: 6000,
     })
   } finally {
-    saving.value = false
+    finishFileSave(draftScope, sourcePath, saveToken)
+    localSaveInFlight.value = false
   }
 }
 
@@ -419,7 +506,7 @@ async function runLint(allowStaleResources = false): Promise<void> {
   const directory = currentProject.value?.path
   if (!directory) return
   const previousLint = {
-    sourcePath: props.source?.path,
+    sourcePath: activeSource.value?.path,
     status: lintStatus.value,
     log: lintLog.value,
     diagnostics: diagnostics.value,
@@ -455,7 +542,7 @@ async function runLint(allowStaleResources = false): Promise<void> {
         isCurrentContext,
       )
     ) {
-      if (isCurrentContext() && props.source?.path === previousLint.sourcePath) {
+      if (isCurrentContext() && activeSource.value?.path === previousLint.sourcePath) {
         lintStatus.value = previousLint.status
         lintLog.value = previousLint.log
         setDiagnostics(previousLint.diagnostics)
@@ -504,11 +591,25 @@ async function loadLintDetail(): Promise<void> {
 }
 
 function parseCurrentDiagnostics(text: string): VerilatorDiagnostic[] {
-  const sourcePath = props.source?.path || ''
+  const sourcePath = activeSource.value?.path || ''
   return parseVerilatorDiagnostics(text).filter(
     (diagnostic) => !sourcePath || diagnosticMatchesPath(diagnostic.file, sourcePath),
   )
 }
+
+function updateDirtyState(path: string, content: string): void {
+  const draft = drafts.get(path)
+  if (!draft) return
+  draft.content = content
+  draft.dirty = content !== draft.savedContent
+  sourceTabs.setDirty(path, draft.dirty)
+}
+
+watch(savedContent, () => {
+  if (sourceModel && !loading.value && activeModelPath === activeSource.value?.path) {
+    updateDirtyState(activeModelPath, sourceModel.getValue())
+  }
+})
 
 function activateSourceModel(sourcePath: string): Monaco.editor.ITextModel {
   if (!monaco || !editor) throw new Error('Monaco source editor is not ready.')
@@ -527,12 +628,11 @@ function activateSourceModel(sourcePath: string): Monaco.editor.ITextModel {
     }),
   )
   activeModelPath = sourcePath
-  savedContent = ''
-  isDirty.value = false
+  sourceTruncated.value = false
   editor.setModel(sourceModel)
   modelChangeSubscription = editor.onDidChangeModelContent(() => {
     if (applyingContent || loading.value) return
-    isDirty.value = currentContent() !== savedContent
+    updateDirtyState(activeModelPath, currentContent())
   })
   return sourceModel
 }
@@ -590,11 +690,11 @@ function jumpToDiagnostic(diagnostic: VerilatorDiagnostic): void {
 
 function focusExternalTarget(): void {
   const target = props.focusTarget
-  if (!target?.line) return
+  if (!target?.line || activeModelPath !== activeSource.value?.path) return
   if (
     target.path &&
-    props.source?.path &&
-    !diagnosticMatchesPath(target.path, props.source.path)
+    activeSource.value?.path &&
+    !diagnosticMatchesPath(target.path, activeSource.value.path)
   )
     return
   jumpToPosition(target.line, target.column || 1)

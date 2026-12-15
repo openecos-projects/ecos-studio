@@ -16,6 +16,7 @@ pub struct ReplayMaps {
     items: Vec<(String, MapSource, Option<PathBuf>)>,
     pub selected: Option<usize>,
     active: Option<Arc<HeatmapData>>,
+    pub(super) mesh_3d: std::cell::RefCell<Option<(super::overlays3d::MeshKey, Arc<egui::Mesh>)>>,
     cache: BTreeMap<usize, Arc<HeatmapData>>,
     previous: Option<Arc<HeatmapData>>,
     morph: f32,
@@ -30,6 +31,7 @@ impl Default for ReplayMaps {
             items: Vec::new(),
             selected: None,
             active: None,
+            mesh_3d: Default::default(),
             cache: BTreeMap::new(),
             previous: None,
             morph: 1.0,
@@ -72,20 +74,26 @@ impl ReplayMaps {
     }
 
     pub fn from_record(record: &super::data::Recording) -> anyhow::Result<Self> {
-        if let Some(manifest) = record.final_geometry_path()? {
-            let categories = crate::geometry_maps::discover(&manifest)?;
+        let catalog = record.full_catalog_geometry()?;
+        Self::from_catalog(record, catalog.as_ref())
+    }
+
+    pub(super) fn from_catalog(
+        record: &super::data::Recording,
+        catalog: Option<&super::data::CatalogGeometry>,
+    ) -> anyhow::Result<Self> {
+        if let Some(geometry) = catalog {
+            let maps = geometry
+                .assets
+                .iter()
+                .filter(|(_, asset)| asset.metadata["kind"] == "map");
             let mut result = Self {
-                root: manifest.parent().unwrap().to_path_buf(),
+                root: geometry.path.parent().unwrap().to_path_buf(),
                 ..Self::default()
             };
-            for category in categories {
+            for category in crate::geometry_maps::categories(maps) {
                 for item in category.items {
-                    if let MapSource::Geometry(path) = &item.source {
-                        let asset = chipgeom_reader::display::DisplayAsset::open(path)?;
-                        if asset.metadata["kind"] == "map" {
-                            result.items.push((item.label, item.source, None));
-                        }
-                    }
+                    result.items.push((item.label, item.source, None));
                 }
             }
             if !result.items.is_empty() {
@@ -229,6 +237,16 @@ impl ReplayMaps {
         changed
     }
 
+    pub(super) fn mesh_state(&self) -> (Option<usize>, usize, usize, u32) {
+        (
+            self.selected,
+            self.active.as_ref().map_or(0, |v| Arc::as_ptr(v) as usize),
+            self.previous
+                .as_ref()
+                .map_or(0, |v| Arc::as_ptr(v) as usize),
+            self.morph.to_bits(),
+        )
+    }
     pub fn morphed_cells(&self) -> impl Iterator<Item = (Rect32, f32)> + '_ {
         self.active.iter().flat_map(move |data| {
             let previous = self.previous.as_ref().filter(|previous| {

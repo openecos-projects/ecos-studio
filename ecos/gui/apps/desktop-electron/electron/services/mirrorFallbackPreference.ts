@@ -1,3 +1,25 @@
+import type { ResourceMirrorMode } from '@ecos-studio/shared'
+import { SettingsStore } from './settingsStore'
+
+export function isResourceMirrorMode(value: unknown): value is ResourceMirrorMode {
+  return value === 'auto' || value === 'cnb' || value === 'github'
+}
+
+export function createResourceMirrorSettings(filePath: string) {
+  const settings = new SettingsStore({ filePath })
+  const key = 'mirrorMode'
+  return {
+    async get(): Promise<ResourceMirrorMode> {
+      const mode = await settings.get(key)
+      return isResourceMirrorMode(mode) ? mode : 'auto'
+    },
+    async set(mode: ResourceMirrorMode): Promise<ResourceMirrorMode> {
+      await settings.set(key, mode)
+      return mode
+    },
+  }
+}
+
 /**
  * Session-scoped memory of download hosts that already failed over to their
  * mirror. Once a primary host is recorded, later downloads skip the primary

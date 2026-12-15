@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
 import type { ResourceItem } from '@/api/plugin'
 import PluginToolsView from './PluginToolsView.vue'
 
 const viewMocks = vi.hoisted(() => ({
   push: vi.fn(),
+  loadProjectHistory: vi.fn(async () => [{ path: '/work/gcd' }]),
   importPdk: vi.fn(async () => ({ id: 'pdk-installation:ics55' })),
   getDesktopApi: vi.fn(() => ({
     dialog: { pickDirectory: vi.fn() },
@@ -17,6 +20,10 @@ const viewMocks = vi.hoisted(() => ({
     refreshing: false,
     error: null as string | null,
     resourceProgress: {},
+    resourceErrors: {},
+    mirrorPreference: 'auto',
+    loadMirrorPreference: vi.fn(async () => undefined),
+    setMirrorPreference: vi.fn(async () => undefined),
     fetchTools: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
     cleanup: vi.fn(),
@@ -30,6 +37,9 @@ const viewMocks = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('@/utils/projectHistory', () => ({
+  loadProjectHistory: viewMocks.loadProjectHistory,
+}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: viewMocks.push }) }))
 vi.mock('@/stores/pluginStore', () => ({ usePluginStore: () => viewMocks.store }))
 vi.mock('@/composables/usePdkManager', () => ({
@@ -71,7 +81,159 @@ function pdkResource(overrides: Partial<ResourceItem>): ResourceItem {
   }
 }
 
+it('opens the storage drawer with project history and routes to Project Hub', async () => {
+  const wrapper = mount(PluginToolsView, { global: { stubs: { StorageDrawer: true } } })
+  try {
+    await wrapper.get('.manager-storage-button').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.getComponent({ name: 'StorageDrawer' })
+    expect(drawer.props('open')).toBe(true)
+    expect(drawer.props('projectRoots')).toEqual(['/work/gcd'])
+    drawer.vm.$emit('open-project', '/work/gcd')
+    expect(viewMocks.push).toHaveBeenLastCalledWith({
+      name: 'Projects',
+      query: { projectRoot: '/work/gcd' },
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 describe('PluginToolsView PDK behavior', () => {
+  it('loads the selected download source and applies a per-install CNB override', async () => {
+    viewMocks.store.resources = [
+      pdkResource({
+        status: 'error',
+        error: 'Failed to download https://example.com/ics55.tar: HTTP 503',
+        available_versions: ['2.0.0', '1.10.103'],
+        mirror_available_versions: ['1.10.103'],
+        available_version_sizes: {
+          '2.0.0': 150 * 1024 ** 2,
+          '1.10.103': 140 * 1024 ** 2,
+        },
+      }),
+    ]
+    const wrapper = mount(PluginToolsView)
+    await flushPromises()
+    expect(viewMocks.store.loadMirrorPreference).toHaveBeenCalled()
+    await wrapper.get('.mirror-source select').setValue('github')
+    expect(viewMocks.store.setMirrorPreference).toHaveBeenCalledWith('github')
+    const version = wrapper.get('select[aria-label="ICS55 download version"]')
+    expect(wrapper.get('.plugin-card-title small').text()).toBe('150.00 MB')
+    await version.setValue('1.10.103')
+    expect(wrapper.get('.plugin-card-title small').text()).toBe('140.00 MB')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Retry with CNB')!
+      .trigger('click')
+    expect(viewMocks.store.installResource).toHaveBeenLastCalledWith(
+      'pdk:ics55',
+      '1.10.103',
+      'cnb',
+    )
+    wrapper.unmount()
+  })
+
+  it('translates a mirror preference error again when the locale changes', async () => {
+    const { setLocale } = useI18n()
+    setLocale('zh-CN')
+    viewMocks.store.setMirrorPreference.mockRejectedValueOnce(
+      new Error('disk unavailable'),
+    )
+    const wrapper = mount(PluginToolsView)
+    try {
+      await flushPromises()
+      await wrapper.get('.mirror-source select').setValue('github')
+      await flushPromises()
+      const banner = wrapper.get('.resource-error')
+      expect(banner.text()).toContain('无法保存下载来源设置')
+      expect(banner.text()).toContain('disk unavailable')
+      setLocale('en')
+      await flushPromises()
+      expect(banner.text()).toBe(
+        'Could not save download source preference. Error: disk unavailable',
+      )
+      expect(banner.text()).not.toMatch(/\p{Script=Han}/u)
+      setLocale('zh-CN')
+      await flushPromises()
+      expect(banner.text()).toContain('无法保存下载来源设置')
+      expect(banner.text()).not.toContain('Could not save')
+    } finally {
+      setLocale('en')
+      wrapper.unmount()
+    }
+  })
+
+  it('shows unresolved required PDKs by name and marks partial suite download sizes', () => {
+    const ecc = pdkResource({
+      id: 'tool:ecc',
+      type: 'tool',
+      name: 'ecc',
+      display_name: 'ECC',
+      status: 'installed',
+      installed_version: '1.0.0',
+      requires: ['pdk:required-family'],
+    })
+    viewMocks.store.resources = [ecc, pdkResource({ status: 'installed' })]
+    const missing = mount(PluginToolsView)
+    const backend = missing.get('.suite')
+    expect(backend.text()).toContain('Required PDK unavailable: required-family')
+    expect(backend.text()).toContain('1 missing')
+    expect(backend.text()).not.toContain('Ready')
+    missing.unmount()
+
+    viewMocks.store.resources = [
+      ecc,
+      pdkResource({
+        id: 'pdk:required-family',
+        name: 'required-family',
+        size: 30 * 1024 ** 2,
+        size_partial: true,
+      }),
+    ]
+    const partial = mount(PluginToolsView)
+    expect(partial.get('.suite').text()).toContain('30.00 MB + unknown sizes')
+    partial.unmount()
+  })
+
+  it('queues only the missing members of a suite built from the catalog', async () => {
+    const tool = (
+      name: string,
+      status: ResourceItem['status'],
+      size: number,
+    ): ResourceItem =>
+      pdkResource({
+        id: `tool:${name}`,
+        type: 'tool',
+        name,
+        display_name: name,
+        category: 'eda',
+        status,
+        size: size * 1024 ** 2,
+        actions: status === 'available' ? ['install'] : ['uninstall'],
+      })
+    viewMocks.store.resources = [
+      tool('openroad', 'installed', 60),
+      tool('yosys', 'available', 40),
+      tool('verilator', 'available', 30),
+      pdkResource({ size: 150 * 1024 ** 2 }),
+    ]
+    viewMocks.store.installResource.mockClear()
+    const wrapper = mount(PluginToolsView)
+    const backend = wrapper
+      .findAll('.suite')
+      .find((suite) => suite.text().includes('Backend RTL-to-GDS Suite'))!
+    expect(backend.text()).toContain('1 / 3 installed')
+    expect(backend.text()).toContain('2 missing · 190.00 MB')
+    await backend.get('button').trigger('click')
+    await flushPromises()
+    expect(viewMocks.store.installResource.mock.calls).toEqual([
+      ['tool:yosys'],
+      ['pdk:ics55'],
+    ])
+    wrapper.unmount()
+  })
+
   it('installs the selected registry version and retries that same version', async () => {
     for (const status of ['available', 'error'] as const) {
       viewMocks.store.resources = [
@@ -119,6 +281,33 @@ describe('PluginToolsView PDK behavior', () => {
     await tabs.find((button) => button.text().includes('Installed'))!.trigger('click')
     expect(wrapper.findAll('.plugin-card')).toHaveLength(1)
     expect(wrapper.find('.plugin-card').text()).toContain('Installed')
+    wrapper.unmount()
+  })
+
+  it('uninstalls a managed resource only after confirming', async () => {
+    viewMocks.store.uninstallResource.mockClear()
+    viewMocks.store.resources = [
+      pdkResource({
+        status: 'installed',
+        installed_version: '1.10.100',
+        path: '/pdks/ics55',
+        source: 'managed',
+        actions: ['uninstall'],
+      }),
+    ]
+    const wrapper = mount(PluginToolsView)
+    const uninstall = wrapper.get('button[aria-label="Uninstall"]')
+    const { active, settle } = useConfirmDialog()
+    await uninstall.trigger('click')
+    expect(active.value?.options.tone).toBe('danger')
+    settle(active.value!, false)
+    await flushPromises()
+    expect(viewMocks.store.uninstallResource).not.toHaveBeenCalled()
+
+    await uninstall.trigger('click')
+    settle(active.value!, true)
+    await flushPromises()
+    expect(viewMocks.store.uninstallResource).toHaveBeenCalledWith('pdk:ics55')
     wrapper.unmount()
   })
 

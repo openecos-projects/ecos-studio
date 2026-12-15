@@ -9,6 +9,7 @@ import type {
   WorkspaceDirectoryReplacement,
 } from '@ecos-studio/shared'
 import { isPathWithinRoot } from './pathScope'
+import { studioMetaService } from './studioMetaService'
 import { validateProjectManifestMutation } from './projectManifestMutationValidation'
 import type { FrontendProjectManifestService } from './frontendProjectManifestService'
 
@@ -37,6 +38,8 @@ export interface ProjectManifestReplacementProvider {
   ): Promise<void>
 }
 
+export type ProjectInitializer = (init: () => Promise<void>) => Promise<void>
+
 export interface ProjectManifestRuntime {
   discoverProject(directory: string): Promise<{
     projectId: string
@@ -47,6 +50,7 @@ export interface ProjectManifestRuntime {
   mutateProjectManifest(
     projectRoot: string,
     mutation: ProjectManifestMutation | Record<string, unknown>,
+    initialize?: ProjectInitializer,
   ): Promise<EccProjectManifest>
 }
 
@@ -69,6 +73,7 @@ export class ProjectManifestService {
 
   async mutate(
     request: ProjectManifestMutationRequest,
+    initialize?: ProjectInitializer,
   ): Promise<ProjectManifestMutationResult> {
     if (!request?.projectRoot?.trim()) {
       throw new Error('Project manifest mutation requires a project root')
@@ -79,17 +84,30 @@ export class ProjectManifestService {
       this.projectScopeProvider.resolveProjectCreationRoot
         ? await this.projectScopeProvider.resolveProjectCreationRoot(request.projectRoot)
         : await this.projectScopeProvider.resolveProjectRoot(request.projectRoot)
-    return await this.enqueue(projectRoot, async () => {
-      if (
-        (request.mutation.type === 'create' &&
-          request.mutation.projectType === 'frontend') ||
-        (await this.frontend?.load(projectRoot))
-      ) {
-        if (!this.frontend) throw new Error('Frontend project management is unavailable.')
-        return await this.frontend.mutate(projectRoot, request.mutation)
-      }
-      return await this.mutateThroughRuntime(projectRoot, request.mutation)
-    })
+    const mutate = () =>
+      this.enqueue(projectRoot, async () => {
+        if (
+          (request.mutation.type === 'create' &&
+            request.mutation.projectType === 'frontend') ||
+          (await this.frontend?.load(projectRoot))
+        ) {
+          if (!this.frontend)
+            throw new Error('Frontend project management is unavailable.')
+          return await this.frontend.mutate(projectRoot, request.mutation)
+        }
+        return await this.mutateThroughRuntime(projectRoot, request.mutation, initialize)
+      })
+    if (
+      request.mutation.type === 'delete-workspace' ||
+      request.mutation.type === 'archive-workspace'
+    ) {
+      return await studioMetaService.withUnpinnedWorkspace(
+        projectRoot,
+        request.mutation.workspaceId,
+        mutate,
+      )
+    }
+    return await mutate()
   }
 
   async load(requestedProjectRoot: string): Promise<ProjectManifest> {
@@ -217,6 +235,7 @@ export class ProjectManifestService {
   private async mutateThroughRuntime(
     projectRoot: string,
     requestedMutation: ProjectManifestMutation,
+    initialize?: ProjectInitializer,
   ): Promise<ProjectManifestMutationResult> {
     let mutation: ProjectManifestMutation | Record<string, unknown> = requestedMutation
     if (requestedMutation.type === 'record-replacement-backup') {
@@ -241,7 +260,7 @@ export class ProjectManifestService {
         'retain',
       )
     }
-    const manifest = await this.mutateManifest(projectRoot, mutation)
+    const manifest = await this.mutateManifest(projectRoot, mutation, initialize)
 
     let cleanupPending = false
     const replacementId =
@@ -270,8 +289,11 @@ export class ProjectManifestService {
   private mutateManifest(
     projectRoot: string,
     mutation: ProjectManifestMutation | Record<string, unknown>,
+    initialize?: ProjectInitializer,
   ): Promise<EccProjectManifest> {
-    return this.runtime.mutateProjectManifest(projectRoot, mutation)
+    return initialize
+      ? this.runtime.mutateProjectManifest(projectRoot, mutation, initialize)
+      : this.runtime.mutateProjectManifest(projectRoot, mutation)
   }
 
   private async setReplacementRecoveryMode(

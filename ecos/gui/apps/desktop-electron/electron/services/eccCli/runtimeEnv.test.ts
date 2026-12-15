@@ -10,7 +10,13 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createEccRuntimeEnv, resolveDataHome, resolveEccExecutable } from './runtimeEnv'
+import {
+  createEccRuntimeEnv,
+  resolveDataHome,
+  resolveDurableEccExecutable,
+  resolveEccRuntimeBinDir,
+  resolveEccExecutable,
+} from './runtimeEnv'
 
 function createRepoFixture(): {
   appPath: string
@@ -667,26 +673,37 @@ describe('bundle home resolution', () => {
     expect(executable).toBe(join(binariesDir, 'ecc'))
   })
 
-  it('prefers packaged binaries over the bundle home', () => {
-    const fixture = createRepoFixture()
-    const { dataHome } = createBundleHome(fixture.repoRoot)
-    const resourcesPath = join(fixture.repoRoot, 'packaged-resources')
-    const packagedEcc = join(resourcesPath, 'binaries', 'ecc')
-    mkdirSync(join(resourcesPath, 'binaries'), { recursive: true })
-    writeFileSync(packagedEcc, '#!/usr/bin/env bash\n')
+  it.each(['packaged-resources', '.mount_ECOS'])(
+    'keeps every runtime path together with resources in %s',
+    (mount) => {
+      const fixture = createRepoFixture()
+      const { dataHome, binariesDir } = createBundleHome(fixture.repoRoot)
+      const resourcesPath = join(fixture.repoRoot, mount)
+      const packagedEcc = join(resourcesPath, 'binaries', 'ecc')
+      const bin = join(resourcesPath, 'binaries')
+      const lib = join(bin, '_internal', 'ecc_tools_bin', 'lib')
+      mkdirSync(lib, { recursive: true })
+      writeFileSync(packagedEcc, '#!/usr/bin/env bash\n')
 
-    const executable = resolveEccExecutable({
-      appPath: fixture.appPath,
-      cwd: fixture.appPath,
-      env: { ECOS_ELECTRON_RESOURCES_PATH: resourcesPath, PATH: '/usr/bin' },
-      isPackaged: true,
-      platform: 'linux',
-      userDataPath: fixture.userDataPath,
-      dataHome,
-    })
-
-    expect(executable).toBe(packagedEcc)
-  })
+      const options = {
+        appPath: fixture.appPath,
+        cwd: fixture.appPath,
+        env: { ECOS_ELECTRON_RESOURCES_PATH: resourcesPath, PATH: '/usr/bin' },
+        isPackaged: true,
+        platform: 'linux' as const,
+        userDataPath: fixture.userDataPath,
+        dataHome,
+      }
+      const selected = mount.startsWith('.mount_') ? binariesDir : bin
+      expect(resolveEccRuntimeBinDir(options)).toBe(selected)
+      expect(resolveDurableEccExecutable(options)).toBe(join(selected, 'ecc'))
+      expect(createEccRuntimeEnv(options)).toMatchObject({
+        PATH: selected + ':/usr/bin',
+        LD_LIBRARY_PATH: join(selected, '_internal', 'ecc_tools_bin', 'lib'),
+      })
+      expect(resolveEccExecutable(options)).toBe(join(selected, 'ecc'))
+    },
+  )
 
   it('returns null when neither packaged nor bundle-home binaries exist', () => {
     const fixture = createRepoFixture()

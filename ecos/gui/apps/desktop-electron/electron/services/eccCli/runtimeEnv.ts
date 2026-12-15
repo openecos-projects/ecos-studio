@@ -265,47 +265,16 @@ function resolveDevelopmentEccBinDir(options: EccRuntimeEnvOptions): string | nu
 }
 
 export function resolveEccExecutable(options: EccRuntimeEnvOptions): string | null {
-  const executableName = packagedEccExecutableName(options.platform)
-
-  // An explicit external runtime wins every other resolution, in packaged
-  // and development mode alike.
-  const externalBin = resolveExternalRuntimeBin(options)
-  if (externalBin) return join(externalBin, executableName)
-
-  if (options.isPackaged) {
-    const packagedCandidate = join(resolvePackagedBinariesPath(options), executableName)
-    if (existsSync(packagedCandidate)) {
-      return packagedCandidate
-    }
-    const bundleHomeBin = resolveBundleHomeRuntimeBin(options)
-    return bundleHomeBin ? join(bundleHomeBin, executableName) : null
-  }
-
-  const repoRoot = findRepoRootFromAppPath(options.appPath)
-  if (!repoRoot) return null
-  const developmentBinDir = resolveDevelopmentEccBinDir(options)
-  if (!developmentBinDir) return null
-
-  const candidate = join(developmentBinDir, executableName)
-  return existsSync(candidate) ? candidate : null
+  const bin = resolveEccRuntimeBinDir(options)
+  return bin ? join(bin, packagedEccExecutableName(options.platform)) : null
 }
 
 /** Resolve an ECC binary whose installation survives the Electron process. */
 export function resolveDurableEccExecutable(
   options: EccRuntimeEnvOptions,
 ): string | null {
-  const executableName = packagedEccExecutableName(options.platform)
-  const externalBin = resolveExternalRuntimeBin(options)
-  if (externalBin) return join(externalBin, executableName)
-  if (!options.isPackaged) return resolveEccExecutable(options)
-
-  const bundleHomeBin = resolveBundleHomeRuntimeBin(options)
-  if (bundleHomeBin) return join(bundleHomeBin, executableName)
-  const packagedCandidate = join(resolvePackagedBinariesPath(options), executableName)
-  if (!existsSync(packagedCandidate) || isTemporaryAppImagePath(packagedCandidate)) {
-    return null
-  }
-  return packagedCandidate
+  const path = resolveEccExecutable(options)
+  return path && !isTemporaryAppImagePath(path) ? path : null
 }
 
 function isTemporaryAppImagePath(path: string): boolean {
@@ -322,18 +291,18 @@ export function resolveEccRuntimeBinDir(options: EccRuntimeEnvOptions): string |
   const externalBin = resolveExternalRuntimeBin(options)
   if (externalBin) return externalBin
   if (options.isPackaged) {
-    return resolvePackagedRuntimeBin(options) ?? resolveBundleHomeRuntimeBin(options)
+    const packaged = resolvePackagedRuntimeBin(options)
+    // AppImage mounts disappear on exit. Prefer the durable bundle for every
+    // caller when the packaged binary would live in a temporary mount.
+    if (packaged && !isTemporaryAppImagePath(packaged)) return packaged
+    return resolveBundleHomeRuntimeBin(options) ?? packaged
   }
   return resolveDevelopmentEccBinDir(options)
 }
 
 export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.ProcessEnv {
-  const externalRuntimeBin = resolveExternalRuntimeBin(options)
-
   if (options.isPackaged) {
-    const packagedRuntimeBin = resolvePackagedRuntimeBin(options)
-    const bundleHomeRuntimeBin = resolveBundleHomeRuntimeBin(options)
-    const runtimeBin = externalRuntimeBin ?? bundleHomeRuntimeBin ?? packagedRuntimeBin
+    const runtimeBin = resolveEccRuntimeBinDir(options)
     const libraryBinariesPath = runtimeBin ?? resolvePackagedBinariesPath(options)
     const resourcesPath = resolvePackagedResourcesPath(options)
     const {
@@ -347,10 +316,7 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       libraryBinariesPath,
       options.platform,
     )
-    const sizerEnv = packagedSizerEnv(
-      resolvePackagedBinariesPath(options),
-      options.platform,
-    )
+    const sizerEnv = packagedSizerEnv(libraryBinariesPath, options.platform)
     const chipViewerEnv = packagedChipViewerEnv(resourcesPath)
 
     if (runtimeBin) {
@@ -379,6 +345,7 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
     return { ...baseEnv, ...sizerEnv, ...chipViewerEnv }
   }
 
+  const externalRuntimeBin = resolveExternalRuntimeBin(options)
   const developmentBinDir = externalRuntimeBin ?? resolveDevelopmentEccBinDir(options)
   if (!developmentBinDir) {
     return { ...options.env }

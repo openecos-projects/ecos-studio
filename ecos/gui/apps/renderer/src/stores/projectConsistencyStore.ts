@@ -54,8 +54,17 @@ export const useProjectConsistencyStore = defineStore('projectConsistency', () =
     reports.value = Object.fromEntries(checked.flatMap((entry) => (entry ? [entry] : [])))
   }
 
-  async function repair(projectRoot: string): Promise<ProjectDoctorRepairResult> {
+  async function repair(
+    projectRoot: string,
+    onRepaired?: () => void,
+  ): Promise<ProjectDoctorRepairResult> {
     const result = await repairProjectConsistency(projectRoot)
+    // Clearing the report can unmount the strip that emits the repaired event.
+    try {
+      onRepaired?.()
+    } catch (error) {
+      console.warn('Failed to notify the caller of the project repair', error)
+    }
     // Re-check so the panel reflects the post-repair directory facts.
     try {
       const report = await checkProjectConsistency(projectRoot)

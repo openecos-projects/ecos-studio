@@ -1,320 +1,121 @@
-import type { EccWorkspacePdkConfigPersist } from './projectEccConfig.ts'
-import type { PdkRequirement } from './pdkInventory.ts'
+import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
+import type { QorScoringEngine } from './qorReport.ts'
+import type {
+  EccWorkspaceHandleRequest,
+  EccWorkspaceStepOutputsResult,
+  EccWorkspaceMutationRequest,
+  EccWorkspaceInspectSignoffResult,
+} from './eccWorkspace.ts'
 
-export interface EccWorkspaceCreateRequest {
-  commandId: string
-  targetDirectory: string
-  /**
-   * Design inputs with role `rtl`/`filelist` on a non-derived create mean
-   * "import these sources into the project rtl/ directory" (`ecc rtl import`
-   * runs after `ecc init` / before `ecc project apply`, which no longer sets
-   * design.rtl). A project that already declares design RTL sends no
-   * rtl/filelist inputs; ECC materializes the workspace from ecc.toml.
-   */
-  workspaceBindings: Record<string, unknown>
-  workspaceSpec: Record<string, unknown>
-  pdkInstallationId?: string
-  pdkRequirement?: PdkRequirement
-  projectId?: string
-  projectMode?: 'create' | 'select'
-  projectName?: string
-  projectRoot?: string
-  projectMpc?: {
-    designIndex: number
-    displayName: string
-    resourceId: string
-    root: string
-    version: string
-  }
-  deriveFrom?: {
-    sourceStep?: string
-    workspaceId: string
-  }
-  /**
-   * ecc.toml persistence intent for this create/update. Consumed by the
-   * Electron bridge (stripped before the request reaches ECC).
-   */
-  eccPdkConfig?: EccWorkspacePdkConfigPersist
+export type * from './eccWorkspace.ts'
+
+type Point = [number, number]
+type Box = [number, number, number, number]
+type RouteStatus = 'fixed' | 'routed' | 'cover'
+type NetUse = 'power' | 'ground' | 'signal' | 'clock'
+interface LayoutTarget {
+  shape_id?: number
+  net?: string
+  layer?: string
+  bbox?: Box
 }
+type Translation = { dx: number; dy: number }
+type LayoutOperation = { domain: 'pdn' | 'net' } & (
+  | {
+      op: 'add_wire'
+      net: string
+      layer: string
+      points: Point[]
+      net_use?: NetUse
+      width?: number
+      shape?:
+        | 'stripe'
+        | 'ring'
+        | 'followpin'
+        | 'blockwire'
+        | 'corewire'
+        | 'iowire'
+        | 'padring'
+        | 'blockring'
+        | 'fillwire'
+      status?: RouteStatus
+    }
+  | ({ op: 'move_wire'; target: LayoutTarget } & (
+      | Translation
+      | { new_points: [Point, Point] }
+    ))
+  | {
+      op: 'resize_wire'
+      target: LayoutTarget
+      new_bbox?: Box
+      new_points?: [Point, Point]
+      new_width?: number
+    }
+  | { op: 'remove_wire' | 'remove_via'; target: LayoutTarget }
+  | ({
+      op: 'add_via'
+      net: string
+      at: Point
+      net_use?: NetUse
+      rows?: number
+      cols?: number
+      status?: RouteStatus
+    } & ({ via_master: string } | { from_layer: string; to_layer: string }))
+  | ({ op: 'move_via'; target: LayoutTarget } & (Translation | { at: Point }))
+  | { op: 'set_status'; target: LayoutTarget; status: RouteStatus }
+)
 
-export interface EccWorkspaceOpenRequest {
-  directory: string
-  workspaceBindings?: Record<string, unknown>
+export interface EccLayoutEditPatch {
+  schema_version: 1
+  step?: string
+  units: 'dbu' | 'um'
+  dbu_per_micron?: number
+  ops: LayoutOperation[]
 }
-
-export interface EccWorkspaceSpecValidationRequest {
-  workspaceSpec: Record<string, unknown>
-  workspaceBindings: Record<string, unknown>
+export interface EccLayoutEditDiagnostic {
+  severity: 'warning' | 'error'
+  code: string
+  message: string
+  layer?: string
+  net?: string
+  other_net?: string
+  bbox?: Box
 }
-
-export interface EccWorkspaceSpecValidationResult {
-  issues: Array<{
-    code: string
-    details: Record<string, unknown>
-    path: string
-    severity: 'error' | 'warning'
-  }>
-  resolvedWorkspaceSpec?: Record<string, unknown>
-}
-
-/**
- * The request the wizard would submit on Create; `commandId` is not needed
- * because nothing is recorded.
- */
-export type EccWorkspaceCreateValidationRequest = Omit<
-  EccWorkspaceCreateRequest,
-  'commandId'
+export type EccLayoutEditSummary = Partial<
+  Record<
+    | 'wires_added'
+    | 'wires_moved'
+    | 'wires_resized'
+    | 'wires_removed'
+    | 'vias_added'
+    | 'vias_moved'
+    | 'vias_removed'
+    | 'status_changed',
+    number
+  >
 >
-
-/**
- * Findings of running Create's ECC commands on a temporary copy of the
- * Project. Issue `path` names the ECC command that reported it (`init`,
- * `rtl import`, `project apply`, `workspace create`).
- */
-export interface EccWorkspaceCreateValidationResult extends Pick<
-  EccWorkspaceSpecValidationResult,
-  'issues'
-> {
-  /**
-   * `unavailable`: nothing was checked (derived Workspace, unresolved PDK or
-   * MPC selection, or ECC could not run); Create stays enabled.
-   */
-  availability: 'checked' | 'unavailable'
-  /** Steps of the Workspace the check created, from its flow.json. */
-  plan?: { steps: string[] }
-  reason?: string
+export interface EccLayoutEditVerifyRequest extends EccWorkspaceHandleRequest {
+  step: string
+  patch: EccLayoutEditPatch
 }
-
-export interface EccWorkspaceUpdateRequest
-  extends EccWorkspaceMutationRequest, EccWorkspaceSpecValidationRequest {
+export interface EccLayoutEditResetRequest extends EccWorkspaceMutationRequest {
   commandId: string
-  /**
-   * ecc.toml persistence intent for this update. Consumed by the Electron
-   * bridge (stripped before the request reaches ECC).
-   */
-  eccPdkConfig?: EccWorkspacePdkConfigPersist
-  /**
-   * Keep the replaced Workspace generation as a sibling backup directory.
-   * Omitted when false so older ECC runtimes (which reject unknown fields)
-   * still accept the update; ECC treats a missing flag as false.
-   */
-  retainBackup?: boolean
-}
-
-export interface EccWorkspaceUpdateResult {
-  /** Retained previous-generation directory when the update kept a backup. */
-  backupDirectory?: string | null
-  directory: string
-  executionReadiness?: { ready: boolean; code?: string }
-  workspaceId: string
-  workspaceRevision: number
-}
-
-export interface EccWorkspaceConfigurationUpdateRequest extends EccWorkspaceMutationRequest {
-  commandId: string
-  configuration: {
-    design: Partial<{ name: string; topModule: string; clockPort: string }>
-    parameters: Record<string, unknown>
-    pdk: Partial<{ familyId: string }>
-  }
-  pdkRoot?: string
-}
-
-export interface EccWorkspaceStepConfigurationUpdateRequest extends EccWorkspaceMutationRequest {
-  commandId: string
-  /**
-   * The caller published the current output of `stepId`; keep that step
-   * successful and invalidate only its downstream suffix.
-   */
-  commitStepOutput?: boolean
-  parameters: Record<string, unknown>
-  stepId: string
-}
-
-export interface EccWorkspaceStepConfigurationReadRequest extends EccWorkspaceHandleRequest {
   step: string
 }
-
-export interface EccWorkspaceParameterRecord {
-  applies: string
-  choices?: unknown[]
-  default: unknown
-  description: string
-  param: string
-  range?: unknown[]
-  source?: string
-  type: string
-  unit?: string
-  value: unknown
+export interface EccLayoutEditApplyRequest extends EccLayoutEditResetRequest {
+  patch: EccLayoutEditPatch
 }
-
-export type EccWorkspaceStepConfigurationReadResult =
-  | {
-      parameters: EccWorkspaceParameterRecord[]
-      status: 'available'
-      step: string
-      stepId: string
-      workspaceId: string
-      workspaceRevision: number
-    }
-  | {
-      parameters?: EccWorkspaceParameterRecord[]
-      reason: string
-      status: 'missing' | 'unavailable'
-      step: string
-      stepId?: string
-      workspaceId?: string
-      workspaceRevision?: number
-    }
-
-export interface EccWorkspaceHandleRequest {
-  workspaceHandle: string
-  expectedWorkspaceRevision?: number
-}
-
-export interface EccWorkspaceRefreshConfigRequest extends EccWorkspaceHandleRequest {
-  force?: boolean
-}
-
-export interface EccWorkspaceStepOutputArtifact {
-  exists: boolean
-  path: string
-}
-
-export interface EccWorkspaceStepOutputEntry {
-  def: EccWorkspaceStepOutputArtifact | null
-  state: string
-  step: string
-  tool: string
-  verilog: EccWorkspaceStepOutputArtifact | null
-}
-
-export interface EccWorkspaceStepOutputsResult {
-  design: string
-  directory: string
-  sdc: EccWorkspaceStepOutputArtifact | null
-  steps: EccWorkspaceStepOutputEntry[]
-}
-
-export interface EccWorkspaceMutationRequest extends EccWorkspaceHandleRequest {
-  expectedWorkspaceRevision: number
-}
-
-export interface EccWorkspaceInfoRequest extends EccWorkspaceHandleRequest {
-  id: string
-  step: string
-}
-
-export interface SignoffAdditionalFile {
-  archivePath: string
-  content: string
-}
-
-export interface EccWorkspaceExportSignoffRequest extends EccWorkspaceHandleRequest {
-  additionalFiles?: SignoffAdditionalFile[]
-  outputPath: string
-}
-
-export type EccSignoffReviewStatus = 'ready' | 'attention' | 'blocked'
-
-export interface EccSignoffReviewGroup {
-  id: 'initial' | 'config' | 'harden' | 'final_design' | 'sta' | 'spef' | 'reports'
-  label: string
-  status: EccSignoffReviewStatus
-  available: number
-  expected: number
-  summary: string
-}
-
-export type EccSignoffReviewDetailKind =
-  | 'flow'
-  | 'artifact'
-  | 'configuration'
-  | 'provenance'
-  | 'quality_gate'
-  | 'report'
-  | 'freshness'
-
-export interface EccSignoffReviewEvidence {
-  destination?: string
-  kind: string
-  path: string
-  selector?: string
-}
-
-export interface EccSignoffReviewDetail {
-  kind: EccSignoffReviewDetailKind
-  label: string
-  location: string
-  reason: string
-  owner: 'qor' | 'checklist'
-  policy: 'block' | 'warn'
-  state: 'pass' | 'failed' | 'warning' | 'unavailable'
-  evidence: EccSignoffReviewEvidence[]
-}
-
-export interface EccSignoffReviewRisk {
-  details: EccSignoffReviewDetail[]
-  severity: 'blocked' | 'warning'
-  title: string
-  summary: string
-}
-
-export interface EccWorkspaceOpenResult {
-  directory: string
-  reused?: boolean
-  workspaceId?: string
-  workspaceHandle: string
-  workspaceRevision?: number
-}
-
-export interface EccWorkspaceCreateResult extends EccWorkspaceOpenResult {
-  creationId?: string
-}
-
-export interface EccWorkspaceCloseResult {
+export interface EccLayoutEditVerifyResult {
   ok: boolean
-  retained?: boolean
+  diagnostics: EccLayoutEditDiagnostic[]
+  summary: EccLayoutEditSummary
 }
-
-export interface EccWorkspaceInfoResult {
-  id: string
-  info: unknown
-  step: string
+export interface EccLayoutEditResetResult {
+  workspace_revision: number
+  geometry_manifest_path: string
 }
-
-export interface EccWorkspaceRefreshConfigResult {
-  directory: string
-  refreshed: boolean
-  workspaceRevision?: number
-}
-
-export interface EccWorkspaceResetFlowResult {
-  directory: string
-  workspaceRevision?: number
-}
-
-export interface EccWorkspaceDefViewRequest {
-  defPath: string
-  workspaceHandle: string
-}
-
-export interface EccWorkspaceDefViewResult {
-  defPath: string
-  directory: string
-  geometryManifestPath: string
-  workspaceHandle: string
-}
-
-export interface EccWorkspaceExportSignoffResult {
-  outputPath: string
-}
-
-export interface EccWorkspaceInspectSignoffResult {
-  status: EccSignoffReviewStatus
-  groups: EccSignoffReviewGroup[]
-  risks: EccSignoffReviewRisk[]
-}
+export type EccLayoutEditApplyResult = EccLayoutEditVerifyResult &
+  (({ ok: true; applied_count: number } & EccLayoutEditResetResult) | { ok: false })
 
 export interface EccLayoutEditBeginRequest extends EccWorkspaceHandleRequest {
   expectedSourceFingerprint?: string
@@ -330,14 +131,14 @@ export interface EccLayoutEditBeginResult {
   sourceFingerprint: string
 }
 
-export interface EccLayoutEditApplyRequest extends EccWorkspaceHandleRequest {
+export interface EccMacroLayoutEditApplyRequest extends EccWorkspaceHandleRequest {
   baseRevision: number
   commandId: string
   editSessionId: string
   operation: Record<string, unknown>
 }
 
-export interface EccLayoutEditApplyResult {
+export interface EccMacroLayoutEditApplyResult {
   dirty: boolean
   editSessionId: string
   geometryDelta: Record<string, unknown>
@@ -410,7 +211,12 @@ export interface EccRuntimeOperation {
   createdAt: number
   currentStep: string
   currentTool: string
-  error: { code: string; message: string } | null
+  ongoingSteps?: string[]
+  liveProgress?: { step: string; message: string; metrics: Record<string, number> }
+  subflows?: Record<string, EccEngineeringSubflowStep[]>
+  error:
+    | (Partial<PersistedStepFailure> & { code: string; message: string; step?: string })
+    | null
   flow?: { steps: EccRuntimeStepSnapshot[] }
   /**
    * Set when the flow did not succeed because a step's checklist gate blocked
@@ -510,6 +316,12 @@ export interface EccBackgroundOperationLogResult {
 export interface EccRuntimeStartFlowRequest extends EccWorkspaceMutationRequest {
   idempotencyKey: string
   rerun?: boolean
+  /** Continue from the first non-succeeded step (`ecc run --resume`). */
+  resume?: boolean
+  /** Inclusive start step (`ecc run --from <step>`). */
+  fromStep?: string
+  /** Inclusive end step (`ecc run --to <step>`). */
+  toStep?: string
   /** Bypasses the pre-run stale-resource guard after explicit user confirmation. */
   allowStaleResources?: boolean
 }
@@ -581,6 +393,8 @@ export interface EccRuntimeOperationRequest extends EccWorkspaceHandleRequest {
 }
 
 export interface EccRuntimeStepSnapshot {
+  failure?: PersistedStepFailure
+  notices?: PersistedStepNotice[]
   name: string
   peakMemory: number
   runtime: string
@@ -730,11 +544,14 @@ export interface EccQorSnapshotDiagnosis {
 
 export interface EccQorSnapshotExtension {
   schemaVersion: 1
-  scoringEngine: 'qor-v3'
+  scoringEngine: QorScoringEngine
   status: 'available' | 'unavailable'
   reason?: string
   score: number | null
   scalarStatus: 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED' | 'FAIL' | 'NOT_RATED'
+  interimScore?: number | null
+  interimStatus?: EccQorSnapshotExtension['scalarStatus']
+  calibrationPreset?: string
   profile: 'balanced' | 'timing_critical' | 'low_power' | 'area_optimized'
   qphys: Record<string, EccQorSnapshotDimension>
   feasibility: {

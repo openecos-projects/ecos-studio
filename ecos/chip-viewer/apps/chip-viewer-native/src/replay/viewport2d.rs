@@ -25,6 +25,16 @@ impl Viewport2d {
         pan[1] += f64::from(delta.y) / f64::from(scale);
     }
 
+    pub(super) fn anchor_zoom(
+        pan: &mut [f64; 2],
+        offset: Vec2,
+        old_zoom: f32,
+        zoom: f32,
+        scale: f32,
+    ) {
+        Self::pan(pan, offset * (1.0 - zoom / old_zoom), scale);
+    }
+
     pub(super) fn project(&self, x: i64, y: i64) -> Pos2 {
         let center = self.screen.center();
         Pos2::new(
@@ -77,4 +87,15 @@ mod tests {
         assert_eq!(after.pick(p), [1110, 2040]);
         assert_eq!(after.bounds(), [985, 1994, 1185, 2094]);
     }
+}
+
+#[test]
+fn zoom_anchor_keeps_cursor_on_the_same_world_point() {
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 500.));
+    let cursor = egui::pos2(170., 410.);
+    let bounds = [-100, 20, 100, 220];
+    let mut pan = [20., 5.];
+    let point = Viewport2d::new(rect, bounds, pan, 2.).pick(cursor);
+    Viewport2d::anchor_zoom(&mut pan, cursor - rect.center(), 1., 256., 512.);
+    assert_eq!(Viewport2d::new(rect, bounds, pan, 512.).pick(cursor), point);
 }

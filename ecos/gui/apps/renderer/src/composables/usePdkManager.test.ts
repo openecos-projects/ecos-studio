@@ -122,6 +122,14 @@ const desktopBridge = {
   productCommands: {
     execute: async () => ({ accepted: false, operationId: '', state: '' }),
   },
+  diagnostics: {
+    previewWorkspaceRepair: vi.fn(),
+    applyWorkspaceRepair: vi.fn(),
+    exportDiagnosticBundle: vi.fn(),
+    checkWorkspaceReadiness: vi.fn(),
+    inspectProjectDoctor: vi.fn(),
+    repairProjectDoctor: vi.fn(),
+  },
   workspaceCreationModel: {
     get: async () => ({
       context: {},
@@ -174,6 +182,8 @@ const desktopBridge = {
     saveFile: async () => null,
   },
   workspace: {
+    readLayoutEditSummary: async () => null,
+    resetLayoutEdits: async () => ({ workspace_revision: 1, geometry_manifest_path: '' }),
     openOrFocus: async () => ({ action: 'proceed' as const }),
     bindWindow: async (path: string) => path,
     unbindWindow: async () => undefined,
@@ -238,6 +248,8 @@ const desktopBridge = {
     }),
   },
   resources: {
+    getMirrorPreference: async () => 'auto',
+    setMirrorPreference: async (mode) => mode,
     list: listResources,
     get: async () => {
       throw new Error('not found')
@@ -295,6 +307,12 @@ const desktopBridge = {
     onExit: () => () => undefined,
   },
   chipViewer: {
+    focusTarget: async () => undefined,
+    setTheme: async () => undefined,
+    notifySnapshotUpdating: async () => undefined,
+    reloadSnapshot: async () => undefined,
+    onStateChanged: () => () => undefined,
+    onSelectionChanged: () => () => undefined,
     replaySettings: async () => ({ enabled: false }),
     isOpen: async () => ({ open: false }),
     open: async () => ({

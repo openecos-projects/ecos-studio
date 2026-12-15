@@ -9,17 +9,7 @@
     @update:visible="$emit('close')"
   >
     <div class="step-log-dialog">
-      <FlowLogPanel
-        :active-step-name="flowLogStepName"
-        :content-by-key="flowLogContentByKey"
-        :ensure-content="ensureFlowLogSegmentContentLoaded"
-        :error="flowLogError"
-        :execution-active="currentWorkspaceFlowExecutionActive"
-        :loading="flowLogLoading"
-        :selected-node="step"
-        :selected-node-pinned="true"
-        :segments="flowLogSegments"
-      />
+      <FlowLogPanel v-bind="log" :selected-node="step" selected-node-pinned />
     </div>
   </Dialog>
 </template>
@@ -27,20 +17,11 @@
 <script setup lang="ts">
 import Dialog from 'primevue/dialog'
 import FlowLogPanel from '@/components/workbench/FlowLogPanel.vue'
-import { useBackendFlowLogs } from '@/composables/useBackendFlowLogs'
+import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 import type { DashboardFlowStep } from './flowDashboardData'
 
-defineProps<{ step: DashboardFlowStep }>()
+defineProps<{ step: DashboardFlowStep; log: FlowLogViewProps }>()
 defineEmits<{ close: [] }>()
-const {
-  currentWorkspaceFlowExecutionActive,
-  flowLogStepName,
-  flowLogContentByKey,
-  ensureFlowLogSegmentContentLoaded,
-  flowLogError,
-  flowLogLoading,
-  flowLogSegments,
-} = useBackendFlowLogs()
 </script>
 
 <style scoped>

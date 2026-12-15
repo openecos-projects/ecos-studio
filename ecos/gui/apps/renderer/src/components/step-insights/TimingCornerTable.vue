@@ -1,12 +1,12 @@
 <template>
   <section class="timing-table-card" :class="{ 'is-compact': compact }">
     <header v-if="!compact" class="timing-subheader">
-      <h3>Corner Overview</h3>
+      <h3>{{ t('timingCornerTableCornerOverview') }}</h3>
       <div class="timing-toolbar">
         <label v-if="pathGroupOptions?.length" class="timing-toggle">
-          Path group
+          {{ t('timingCornerTablePathGroup') }}
           <select :value="selectedPathGroup" @change="onPathGroupChange">
-            <option value="summary">Summary</option>
+            <option value="summary">{{ t('timingCornerTableSummary') }}</option>
             <option v-for="group in pathGroupOptions" :key="group" :value="group">
               {{ group }}
             </option>
@@ -17,30 +17,48 @@
             type="checkbox"
             :checked="negativeFirst"
             @change="onNegativeFirstChange"
-          />Negative first</label
+          />{{ t('timingCornerTableNegativeFirst') }}</label
         >
       </div>
     </header>
     <p v-if="!compact" class="timing-source-legend">
-      <span>Red cells</span> identify Worst-row sources, including ties; red does not
-      necessarily mean a violation. NVP highlights non-zero contributors to the total.
+      <span class="timing-source-marker">{{ t('timingCornerTableBlueMarkers') }}</span>
+      {{ t('timingCornerTableIdentifyWorstRowSourcesIncludingTiesAnd') }}
+      <span class="timing-violation">{{ t('timingCornerTableRedValues') }}</span>
+      {{ t('timingCornerTableIndicateTimingViolations') }}
     </p>
     <div class="timing-table-scroll">
       <table class="timing-table">
         <thead>
           <tr>
-            <th class="timing-corner-col">Corner</th>
-            <th>{{ compact ? 'Setup WNS' : 'Setup WNS (ns)' }}</th>
-            <th>{{ compact ? 'Setup TNS' : 'Setup TNS (ns)' }}</th>
-            <th title="Number of violating setup paths">
-              {{ compact ? 'NVP' : 'Setup NVP' }}
+            <th class="timing-corner-col">{{ t('timingCornerTableCorner') }}</th>
+            <th>
+              {{
+                compact
+                  ? t('timingCornerTableSetupWNS')
+                  : t('timingCornerTableSetupWNSNs')
+              }}
             </th>
-            <th>{{ compact ? 'Hold WNS' : 'Hold WNS (ns)' }}</th>
-            <th>{{ compact ? 'Hold TNS' : 'Hold TNS (ns)' }}</th>
-            <th title="Number of violating hold paths">
-              {{ compact ? 'NVP' : 'Hold NVP' }}
+            <th>
+              {{
+                compact
+                  ? t('timingCornerTableSetupTNS')
+                  : t('timingCornerTableSetupTNSNs')
+              }}
             </th>
-            <th v-if="!compact">Freq (MHz)</th>
+            <th :title="t('timingCornerTableNumberOfViolatingSetupPaths')">
+              {{ compact ? 'NVP' : t('timingCornerTableSetupNVP') }}
+            </th>
+            <th>{{ compact ? t('flowKpiHold') : t('timingCornerTableHoldWNSNs') }}</th>
+            <th>
+              {{
+                compact ? t('timingCornerTableHoldTNS') : t('timingCornerTableHoldTNSNs')
+              }}
+            </th>
+            <th :title="t('timingCornerTableNumberOfViolatingHoldPaths')">
+              {{ compact ? 'NVP' : t('timingCornerTableHoldNVP') }}
+            </th>
+            <th v-if="!compact">{{ t('timingCornerTableFreqMHz') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -52,7 +70,9 @@
           >
             <th class="timing-corner-col" :title="row.corner">{{ row.corner }}</th>
             <template v-if="row.missing">
-              <td :colspan="compact ? 6 : 7" class="timing-missing-cell">missing</td>
+              <td :colspan="compact ? 6 : 7" class="timing-missing-cell">
+                {{ t('timingCornerTableMissing') }}
+              </td>
             </template>
             <template v-else>
               <td
@@ -103,22 +123,28 @@
           <tr class="timing-total-row">
             <th
               class="timing-corner-col"
-              title="WNS/TNS and frequency are worst-corner values; NVP is summed across corners."
+              :title="t('timingCornerTableWNSTNSAndFrequencyAreWorstCorner')"
             >
-              Worst
+              {{ t('timingCornerTableWorst') }}
             </th>
             <td :class="slackClass(overview.worstSetup?.wns)">
               {{ formatSlack(overview.worstSetup?.wns) }}
             </td>
             <td :class="slackClass(minSetupTns)">{{ formatSlack(minSetupTns) }}</td>
-            <td title="Total setup NVP across corners">
+            <td
+              :class="countClass(overview.setupViolationCount)"
+              :title="t('timingCornerTableTotalSetupNVPAcrossCorners')"
+            >
               {{ overview.setupViolationCount ?? '—' }}
             </td>
             <td :class="slackClass(overview.worstHold?.wns)">
               {{ formatSlack(overview.worstHold?.wns) }}
             </td>
             <td :class="slackClass(minHoldTns)">{{ formatSlack(minHoldTns) }}</td>
-            <td title="Total hold NVP across corners">
+            <td
+              :class="countClass(overview.holdViolationCount)"
+              :title="t('timingCornerTableTotalHoldNVPAcrossCorners')"
+            >
               {{ overview.holdViolationCount ?? '—' }}
             </td>
             <td v-if="!compact">
@@ -134,6 +160,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed } from 'vue'
 import {
   formatStaPathPreview,
@@ -141,6 +168,8 @@ import {
   type StaOverviewModel,
 } from '../flow-insights/flowInsightsData'
 import { countClass, formatSlack, slackClass } from './timingFormat'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   overview: StaOverviewModel
@@ -238,8 +267,8 @@ function metricCellTitle(
 ): string {
   const source = isWorstSource(row, analysisType, metric)
     ? metric === 'nvp'
-      ? 'Contributes to the Worst-row NVP total'
-      : 'Source of the Worst-row value (ties included)'
+      ? t('timingCornerTableContributesToTheWorstRowNVPTotal')
+      : t('timingCornerTableSourceOfTheWorstRowValueTies')
     : ''
   return [source, props.compact ? '' : formatStaPathPreview(row.firstPath)]
     .filter(Boolean)
@@ -387,14 +416,16 @@ function onNegativeFirstChange(event: Event): void {
   color: var(--success-color);
 }
 
-.timing-table td.is-bad {
+.timing-table td.is-bad,
+.timing-violation {
   color: var(--danger-color);
   font-weight: 700;
 }
 
-.timing-table td.is-worst-source {
-  background: color-mix(in srgb, var(--danger-color, #dc2626) 8%, transparent);
-  color: var(--danger-color, #dc2626);
+.timing-table td.is-worst-source,
+.timing-source-marker {
+  background: var(--info-bg);
+  box-shadow: inset 2px 0 var(--info-color);
   font-weight: 700;
 }
 
@@ -404,9 +435,8 @@ function onNegativeFirstChange(event: Event): void {
   margin: 0;
 }
 
-.timing-source-legend span {
-  color: var(--danger-color, #dc2626);
-  font-weight: 700;
+.timing-source-marker {
+  padding-inline: 5px;
 }
 
 .timing-table td.is-missing {

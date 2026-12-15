@@ -4,7 +4,6 @@
       <FrontendLeftSidebar
         v-if="showLeftSidebar && currentProject?.designTool === 'frontend'"
       />
-      <LeftSidebar v-else-if="showLeftSidebar" />
       <div class="workspace-body">
         <div class="workspace-editor">
           <router-view />
@@ -17,8 +16,11 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import {
+  clearFrontendSourceDraftSession,
+  frontendSourceDraftScope,
+} from '@/components/frontendSourceDraftStore'
 import FrontendLeftSidebar from '../components/FrontendLeftSidebar.vue'
-import LeftSidebar from '../components/LeftSidebar.vue'
 import { clearHomeSnapshotCache } from '../composables/useHomeSnapshots'
 import { clearStepDashboardDataCache } from '../composables/useStepDashboardData'
 import { useWorkspace } from '../composables/useWorkspace'
@@ -34,8 +36,8 @@ const backendWorkspaceSession = useBackendWorkspaceSession()
 const backgroundOperations = useBackgroundOperationStore()
 useWorkspaceAgentFlowCapture()
 const showLeftSidebar = computed(() => route.path !== '/workspace/projects')
-const workspaceViewKey = computed(
-  () => `${currentProject.value?.path ?? ''}:${workspaceSession.value.sessionId}`,
+const workspaceViewKey = computed(() =>
+  frontendSourceDraftScope(currentProject.value?.path, workspaceSession.value.sessionId),
 )
 
 watch(
@@ -52,6 +54,11 @@ watch(
       state === 'active' &&
       (sessionId !== previousSessionId || previousState !== 'active')
     if (pathChanged || activeSessionReplaced) {
+      if (pathChanged || sessionId !== previousSessionId) {
+        clearFrontendSourceDraftSession(
+          frontendSourceDraftScope(previousPath, previousSessionId),
+        )
+      }
       if (path) backendWorkspaceSession.clearWorkspace(path)
       backendWorkspaceSession.clear()
       if (path && currentProject.value?.designTool !== 'frontend') {
@@ -75,7 +82,12 @@ watch(
 onMounted(() => {
   agentShell.setMode('workspace')
   agentShell.closeHomeAgent()
-  agentShell.closeWorkspaceAgent()
+  const handoffSessionId = agentShell.consumeWorkspaceAgentOpenOnMount()
+  if (handoffSessionId && agentShell.activateTab(handoffSessionId)) {
+    agentShell.openWorkspaceAgent()
+  } else {
+    agentShell.closeWorkspaceAgent()
+  }
   const path = currentProject.value?.path
   if (path && currentProject.value?.designTool !== 'frontend') {
     void backendWorkspaceSession.start(path)
@@ -83,6 +95,7 @@ onMounted(() => {
 })
 
 onBeforeRouteLeave(() => {
+  clearFrontendSourceDraftSession(workspaceViewKey.value)
   backendWorkspaceSession.dispose()
   clearStepDashboardDataCache()
   clearHomeSnapshotCache()

@@ -245,6 +245,8 @@ impl Fixture {
             )
         });
         SceneRequest {
+            clock_drivers: db_clock_drivers(&self.db),
+            special_paths: Arc::new(SpecialInstancePaths::from_db(&self.db)),
             data_bounds: self.db.stats().bbox,
             key: SceneKey {
                 epoch: 1,
@@ -320,8 +322,14 @@ fn cached_mesh_matches_original_rect_line_point_draw_order_and_colors() {
                     let shape = fixture.db.find_shape(shape_id).unwrap();
                     let owner = fixture.db.owner_for_shape(shape);
                     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                    let category =
-                        owner.and_then(|owner| drawing_category_for_owner(&fixture.db, owner));
+                    let category = owner.and_then(|owner| {
+                        drawing_category_for_owner_with_context(
+                            &fixture.db,
+                            owner,
+                            None,
+                            &request.special_paths,
+                        )
+                    });
                     if !is_renderable_shape(shape)
                         || !request.zoom_rules.is_drawn_at_zoom(owner_type, zoom)
                         || !shape_is_visible_fast(
@@ -334,9 +342,14 @@ fn cached_mesh_matches_original_rect_line_point_draw_order_and_colors() {
                     {
                         continue;
                     }
-                    let style =
-                        visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
-                            .unwrap();
+                    let style = visible_style_for_shape_fast(
+                        shape,
+                        owner,
+                        owner_type,
+                        category,
+                        &request.layers,
+                    )
+                    .unwrap();
                     if paint_styled_shape_geometry(
                         &painter,
                         fixture.db.shape_geometry(shape),
@@ -528,6 +541,54 @@ fn idle_repaint_reuses_scene_and_visibility_changes_discard_stale_results() {
     assert_eq!(first.drawn, refreshed.drawn);
     assert!(!Arc::ptr_eq(&first, &refreshed));
     assert_eq!(cache.inbox.generation.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn heatmap_composition_key_changes_when_flyline_overrides_toggle_or_clear() {
+    use crate::app::heatmap_composition::Key;
+    use crate::app::{viewer::NetSelection, ActiveHeatmap};
+    use crate::map_data::HeatmapData;
+
+    let fixture = Fixture::new();
+    let request = fixture.request(1.0, 1.0);
+    let scene = builder::build_with_workers(&request, &|| true, 1).unwrap();
+    let values = fixture.path.join("values.csv");
+    let layout = fixture.path.join("layout.csv");
+    fs::write(&values, "1\n").unwrap();
+    fs::write(
+        &layout,
+        "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,100,100\n",
+    )
+    .unwrap();
+    let heatmap = ActiveHeatmap::new("Test".into(), HeatmapData::load(&values, &layout).unwrap());
+    let painter = fixture.ctx.layer_painter(egui::LayerId::background());
+    let key = |selection: &NetSelection| {
+        Key::new(
+            &scene,
+            &heatmap,
+            true,
+            selection.flyline_override_epoch(),
+            &painter,
+        )
+    };
+    let mut selection = NetSelection::default();
+    let initial = key(&selection);
+    selection.set_flyline_override("clk", true);
+    let shown = key(&selection);
+    assert!(!initial.matches(&shown));
+
+    selection.set_flyline_override("clk", false);
+    let hidden = key(&selection);
+    assert!(!shown.matches(&hidden));
+    selection.set_flyline_override("clk", false);
+    assert!(hidden.matches(&key(&selection)));
+
+    selection.clear();
+    let cleared = key(&selection);
+    assert!(!hidden.matches(&cleared));
+    assert!(!initial.matches(&cleared));
+    selection.clear();
+    assert!(cleared.matches(&key(&selection)));
 }
 
 #[test]

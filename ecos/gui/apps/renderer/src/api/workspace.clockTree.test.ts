@@ -20,6 +20,29 @@ function config(clockTree: boolean): WorkspaceConfig {
 }
 
 describe('clock-tree workspace parameter projection', () => {
+  it.each([false, true])(
+    'submits geometry.snapshot=%s independently of CTS and Replay',
+    (enabled) => {
+      const workspace = config(false)
+      workspace.parameters.geometry_snapshot = enabled
+      workspace.parameters.replay_enabled = !enabled
+      workspace.flow_config = {
+        start_step: 'pre_floorplan',
+        end_step: 'pre_floorplan',
+        steps: ['pre_floorplan'],
+      }
+      const { parameters } = backendWorkspaceOptions(workspace, workspace.directory, {
+        clock_tree: 'geometry.clock_tree',
+        replay_enabled: 'replay.enabled',
+      }).workspaceSpec
+      expect(parameters).toMatchObject({
+        'geometry.snapshot': enabled,
+        'replay.enabled': !enabled,
+      })
+      expect(parameters).not.toHaveProperty('geometry.clock_tree')
+    },
+  )
+
   it('uses the catalog display key and preserves an enabled toggle', () => {
     const options = backendWorkspaceOptions(config(true), '/workspace/clock-tree', {
       clock_tree: 'geometry.clock_tree',

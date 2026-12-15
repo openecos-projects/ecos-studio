@@ -72,29 +72,17 @@ import { recentProjectFreshness, recentProjectSnapshot } from './recentProjectSn
 import { classifyWorkspaceOpenError } from '@ecos-studio/shared'
 import { useSnapshotOpenRecovery } from './useSnapshotOpenRecovery'
 
-interface SerializedProject {
-  id: string
-  name: string
-  path: string
-  lastOpened: string
-  designTool?: DesignTool
-  pdk?: string
-  topModule?: string
-  frequencyTarget?: number
-  coreUtilization?: number
-  status?: ProjectStatus
-  totalSteps?: number
-  completedSteps?: number
-  currentStep?: string
-  totalRuntime?: string
-  committedWorkspaceId?: string
-  committedRevision?: number
-  committedVerifiedAt?: string
-  committedFreshness?: 'last-verified' | 'stale'
-}
+import {
+  addToRecent,
+  normalizePath,
+  recentProjects,
+  registerCreatedWorkspace,
+  serializeProject,
+  workspaceNameFromPath,
+  type SerializedProject,
+} from './recentProjects'
 
 const currentProject = ref<Project | null>()
-const recentProjects = ref<Project[]>([])
 let openProjectRequestSequence = 0
 let activeCurrentProjectPathOwner: number | null = null
 let activeProjectRootOwner: number | null = null
@@ -325,22 +313,6 @@ export function useWorkspace() {
     }
   }
 
-  /**
-   * 路径标准化：处理跨平台路径分隔符，移除末尾斜杠
-   */
-  const normalizePath = (path: string): string => {
-    // 统一使用正斜杠（desktop runtime 内部会自动处理平台差异）
-    let normalized = path.replace(/\\/g, '/')
-    // 移除末尾的斜杠
-    if (normalized.endsWith('/') && normalized.length > 1) {
-      normalized = normalized.slice(0, -1)
-    }
-    return normalized
-  }
-
-  const workspaceNameFromPath = (path: string): string =>
-    path.split('/').filter(Boolean).pop() || path
-
   type WorkspaceAffinityResult =
     | { action: 'focused' }
     | { action: 'proceed'; previousPath: string | null }
@@ -387,17 +359,6 @@ export function useWorkspace() {
       await desktopApi.workspace.unbindWindow(path)
     } catch (error) {
       console.error('Failed to unbind workspace window:', error)
-    }
-  }
-
-  /**
-   * 序列化项目：将 Date 转换为 ISO 字符串
-   */
-  const serializeProject = (project: Project): SerializedProject => {
-    return {
-      ...project,
-      path: normalizePath(project.path),
-      lastOpened: project.lastOpened.toISOString(),
     }
   }
 
@@ -508,6 +469,21 @@ export function useWorkspace() {
         activeProjectRootOwner = null
       } catch (error) {
         console.error('Failed to restore project root permission:', error)
+      }
+    })
+
+  const restoreActiveWorkspaceFileScope = (): Promise<void> =>
+    enqueueProjectRootMutation(async () => {
+      const workspacePath = currentProject.value?.path
+      if (!workspacePath) return
+      try {
+        const api = getDesktopApi()
+        await api.workspace.registerProjectRoot(workspacePath)
+        activeProjectRootOwner = null
+        const context = await resolveProjectRouteContextForWorkspace(workspacePath)
+        if (context) await api.workspace.registerProjectReadRoot(context.projectRoot)
+      } catch (error) {
+        console.warn('Failed to restore the active Workspace file scope.', error)
       }
     })
 
@@ -681,35 +657,6 @@ export function useWorkspace() {
     await setSetting('recent_projects', serialized)
   }
 
-  /**
-   * 更新并保存最近项目
-   */
-  const addToRecent = async (project: Project) => {
-    try {
-      // 标准化路径
-      const normalizedProject = {
-        ...project,
-        path: normalizePath(project.path),
-      }
-
-      // 去重：如果路径已存在，先删掉旧的
-      const filtered = recentProjects.value.filter(
-        (p) => normalizePath(p.path) !== normalizedProject.path,
-      )
-
-      // 置顶：把最新的放到第一位
-      recentProjects.value = [normalizedProject, ...filtered]
-
-      // 序列化并持久化到磁盘
-      const serialized = recentProjects.value.map(serializeProject)
-      await setSetting('recent_projects', serialized)
-
-      return true
-    } catch (error) {
-      console.error('Add to recent error:', error)
-      return false
-    }
-  }
   const openProject = async (
     project?: Project,
     options: {
@@ -1344,19 +1291,13 @@ export function useWorkspace() {
           await finalizeReplacement()
         }
 
+        const createdProject = await registerCreatedWorkspace(
+          canonicalProjectRoot,
+          designTool,
+        )
+        await completeWorkspaceCreation()
+
         if (options.shouldActivate && !options.shouldActivate()) {
-          if (
-            !(await addToRecent({
-              id: canonicalProjectRoot,
-              name: workspaceNameFromPath(canonicalProjectRoot),
-              path: canonicalProjectRoot,
-              designTool,
-              lastOpened: new Date(),
-            }))
-          ) {
-            throw new Error('Workspace creation did not finish application registration.')
-          }
-          await completeWorkspaceCreation()
           candidateCreationCompleted = true
           showToast({
             severity: 'success',
@@ -1366,19 +1307,6 @@ export function useWorkspace() {
           })
           return true
         }
-
-        const createdProject: Project = {
-          id: canonicalProjectRoot,
-          name: workspaceNameFromPath(canonicalProjectRoot),
-          path: canonicalProjectRoot,
-          designTool,
-          lastOpened: new Date(),
-        }
-
-        if (!(await addToRecent(createdProject))) {
-          throw new Error('Workspace creation did not finish application registration.')
-        }
-        await completeWorkspaceCreation()
 
         const createdSession = workspaceLifecycle.beginSession({
           projectRoot: canonicalProjectRoot,
@@ -2244,6 +2172,7 @@ export function useWorkspace() {
     importProject,
     closeProject,
     snapshotCurrentProject,
+    restoreActiveWorkspaceFileScope,
     updateWindowTitle,
     runtimeEventClient,
     runtimeEvents,

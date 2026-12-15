@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
@@ -10,11 +10,15 @@ import type {
   DesktopFileDialogOptions,
   DesktopRtlSourceDialogOptions,
   ChipViewerOpenRequest,
+  ChipViewerResumeFlowEvent,
+  ChipViewerSelectionEvent,
+  ChipViewerStateEvent,
   DesktopMenuEventId,
   ProjectManifestMutationRequest,
   ResourceJob,
   ResourceImportLocalRequest,
   ResourceInstallRequest,
+  ResourceMirrorMode,
   ResourceUpdatesDetectedEvent,
   DesktopSettingsValue,
   DesktopShellDataEvent,
@@ -82,6 +86,7 @@ function subscribeToDesktopEvent(
 }
 
 const desktopApi: DesktopApi = {
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   app: {
     getVersions: () => invokeDesktop(desktopApiIpcChannels.appGetVersions),
     getEnvironmentDoctor: () =>
@@ -89,12 +94,42 @@ const desktopApi: DesktopApi = {
     getQuickStartResources: () =>
       invokeDesktop(desktopApiIpcChannels.appGetQuickStartResources),
     getQuickStartRoot: () => invokeDesktop(desktopApiIpcChannels.appGetQuickStartRoot),
-    prepareQuickStartProject: (name) =>
-      invokeDesktop(desktopApiIpcChannels.appPrepareQuickStartProject, name),
+    prepareQuickStartProject: (name, attemptToken) =>
+      invokeDesktop(
+        desktopApiIpcChannels.appPrepareQuickStartProject,
+        name,
+        attemptToken,
+      ),
+    finalizeQuickStartProject: (projectRoot, attemptToken) =>
+      invokeDesktop(
+        desktopApiIpcChannels.appFinalizeQuickStartProject,
+        projectRoot,
+        attemptToken,
+      ),
+    cleanupQuickStartProject: (projectRoot, attemptToken) =>
+      invokeDesktop(
+        desktopApiIpcChannels.appCleanupQuickStartProject,
+        projectRoot,
+        attemptToken,
+      ),
   },
   productCommands: {
     execute: (request) =>
       invokeDesktop(desktopApiIpcChannels.productCommandExecute, request),
+  },
+  diagnostics: {
+    previewWorkspaceRepair: (input) =>
+      invokeDesktop(desktopApiIpcChannels.previewWorkspaceRepair, input),
+    applyWorkspaceRepair: (input) =>
+      invokeDesktop(desktopApiIpcChannels.applyWorkspaceRepair, input),
+    exportDiagnosticBundle: (input) =>
+      invokeDesktop(desktopApiIpcChannels.exportDiagnosticBundle, input),
+    checkWorkspaceReadiness: (input) =>
+      invokeDesktop(desktopApiIpcChannels.checkWorkspaceReadiness, input),
+    inspectProjectDoctor: (input) =>
+      invokeDesktop(desktopApiIpcChannels.inspectProjectDoctor, input),
+    repairProjectDoctor: (input) =>
+      invokeDesktop(desktopApiIpcChannels.repairProjectDoctor, input),
   },
   workspaceCreationModel: {
     get: (request) =>
@@ -161,11 +196,47 @@ const desktopApi: DesktopApi = {
     set: (key, value) => invokeDesktop(desktopApiIpcChannels.settingsSet, key, value),
     delete: (key) => invokeDesktop(desktopApiIpcChannels.settingsDelete, key),
   },
+  studioStorage: {
+    inspect: (roots) =>
+      invokeDesktop(desktopApiIpcChannels.studioStorageInspect, [...roots]),
+    openInFolder: (path) =>
+      invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
+  },
+  studioSources: {
+    scaffoldTemplate: (targetDir, templateId) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesScaffoldTemplate, {
+        targetDir,
+        templateId,
+      }),
+    readWorkspaceStepLog: (request) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesReadWorkspaceStepLog, request),
+    listFiles: (root) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesListFiles, root),
+    readFile: (root, path) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesReadFile, root, path),
+    writeFile: (...args) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesWriteFile, ...args),
+    searchFiles: (root, query) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesSearchFiles, root, query),
+    diffWorkspace: (root, path) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesDiffWorkspace, root, path),
+  },
+  studioMeta: {
+    read: (projectRoot) =>
+      invokeDesktop(desktopApiIpcChannels.studioMetaRead, projectRoot),
+    update: (projectRoot, patch) =>
+      invokeDesktop(desktopApiIpcChannels.studioMetaUpdate, projectRoot, patch),
+  },
   projectManifest: {
     mutate: (request: ProjectManifestMutationRequest) =>
       invokeDesktop(desktopApiIpcChannels.projectManifestMutate, request),
   },
   backendWorkspace: {
+    readEngineeringAnalysis: (request) =>
+      invokeDesktop(
+        desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
+        request,
+      ),
     getArtifact: (request) =>
       invokeDesktop(desktopApiIpcChannels.backendWorkspaceGetArtifact, request),
     getChecklistEvidence: (request) =>
@@ -264,6 +335,10 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.dialogPickRtlSources, options),
   },
   workspace: {
+    resetLayoutEdits: (request) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceResetLayoutEdits, request),
+    readLayoutEditSummary: (request) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceReadLayoutEditSummary, request),
     isProjectDirectory: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceIsProjectDirectory, path),
     openOrFocus: (path) =>
@@ -362,6 +437,34 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerOpen, request),
     isOpen: (request: ChipViewerOpenRequest) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerIsOpen, request),
+    focusTarget: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerFocusTarget, request),
+    setTheme: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerSetTheme, request),
+    notifySnapshotUpdating: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, request),
+    reloadSnapshot: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerReloadSnapshot, request),
+    onStateChanged: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerStateChanged,
+        (_event, payload) => listener(payload as ChipViewerStateEvent),
+      ),
+    onSelectionChanged: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerSelectionChanged,
+        (_event, payload) => listener(payload as ChipViewerSelectionEvent),
+      ),
+    onResumeFlow: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerResumeFlow,
+        (_event, payload) => listener(payload as ChipViewerResumeFlowEvent),
+      ),
+  },
+  gdsViewer: {
+    findStepGds: (request) =>
+      invokeDesktop(desktopApiIpcChannels.gdsViewerFindStepGds, request),
+    open: (request) => invokeDesktop(desktopApiIpcChannels.gdsViewerOpen, request),
   },
   workspaceResources: {
     getIndex: () => invokeDesktop(desktopApiIpcChannels.workspaceResourcesGetIndex),
@@ -372,6 +475,10 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.workspaceResourcesResolveStepInfo, request),
   },
   resources: {
+    getMirrorPreference: () =>
+      invokeDesktop(desktopApiIpcChannels.resourcesGetMirrorPreference),
+    setMirrorPreference: (mode: ResourceMirrorMode) =>
+      invokeDesktop(desktopApiIpcChannels.resourcesSetMirrorPreference, mode),
     list: () => invokeDesktop(desktopApiIpcChannels.resourcesList),
     get: (resourceId) => invokeDesktop(desktopApiIpcChannels.resourcesGet, resourceId),
     readMpcSpec: (resourceId) =>

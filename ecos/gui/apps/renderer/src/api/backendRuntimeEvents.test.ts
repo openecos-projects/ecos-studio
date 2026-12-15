@@ -203,6 +203,32 @@ describe('connectBackendRuntimeEventSession', () => {
     expect(sink.invalidations).toEqual([])
   })
 
+  it('invalidates resources on step settlement during a managed flow', () => {
+    const sink = createSink()
+    connectBackendRuntimeEventSession('workspace-handle', '/work/gcd', sink)
+    const event = {
+      designTool: 'backend',
+      type: 'operation.progress',
+      phase: 'running',
+      method: 'flow.run',
+      step: 'post_floorplan',
+      workspaceHandle: 'workspace-handle',
+    } as const
+    bridge.emit(event)
+    expect(sink.invalidations).toEqual([])
+    bridge.emit({
+      ...event,
+      data: {
+        stepCommitted: true,
+        committedSteps: ['macro_placement'],
+        workspaceRevision: 8,
+      },
+    })
+    expect(sink.invalidations).toEqual(['post_floorplan'])
+    expect(sink.onRevision).toHaveBeenCalledWith(8)
+    expect(sink.onTerminal).not.toHaveBeenCalled()
+  })
+
   it('forwards the committed revision from a terminal CLI operation', () => {
     const sink = createSink()
     connectBackendRuntimeEventSession('workspace-handle', '/work/gcd', sink)

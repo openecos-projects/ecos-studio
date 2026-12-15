@@ -276,10 +276,44 @@ pub(crate) struct GridSnap {
 
 impl GridSnap {
     pub(crate) fn snap_rect(self, rect: Rect32) -> Rect32 {
-        let width = i64::from(rect.hx) - i64::from(rect.lx);
-        let height = i64::from(rect.hy) - i64::from(rect.ly);
         let lx = snap_coordinate(self.origin_x, self.step_x, rect.lx);
         let ly = snap_coordinate(self.origin_y, self.step_y, rect.ly);
+        Self::rect_at(rect, lx, ly)
+    }
+
+    pub(crate) fn snap_rect_within(self, rect: Rect32, bounds: Rect32) -> Option<Rect32> {
+        let snap_axis = |origin: i32, step: i64, value: i32, min: i32, max: i64| {
+            let base = i64::from(origin);
+            let step = step.max(1);
+            let min_index = -((base - i64::from(min)).div_euclid(step));
+            let max_index = (max - base).div_euclid(step);
+            (min_index <= max_index).then(|| {
+                snap_coordinate(origin, step, value)
+                    .clamp(base + min_index * step, base + max_index * step)
+            })
+        };
+        let width = i64::from(rect.hx) - i64::from(rect.lx);
+        let height = i64::from(rect.hy) - i64::from(rect.ly);
+        let lx = snap_axis(
+            self.origin_x,
+            self.step_x,
+            rect.lx,
+            bounds.lx,
+            i64::from(bounds.hx) - width,
+        )?;
+        let ly = snap_axis(
+            self.origin_y,
+            self.step_y,
+            rect.ly,
+            bounds.ly,
+            i64::from(bounds.hy) - height,
+        )?;
+        Some(Self::rect_at(rect, lx, ly))
+    }
+
+    fn rect_at(rect: Rect32, lx: i64, ly: i64) -> Rect32 {
+        let width = i64::from(rect.hx) - i64::from(rect.lx);
+        let height = i64::from(rect.hy) - i64::from(rect.ly);
         Rect32 {
             lx: clamp_i64_to_i32(lx),
             ly: clamp_i64_to_i32(ly),
@@ -313,7 +347,6 @@ pub(crate) enum MacroOp {
     Shift {
         direction: ShiftDirection,
         distance_dbu: i64,
-        per_item: bool,
     },
     ShiftToBoundary {
         edge: BoundaryEdge,
@@ -527,8 +560,7 @@ pub(crate) fn plan_macro_op_with_snap(
         MacroOp::Shift {
             direction,
             distance_dbu,
-            per_item,
-        } => shift_op(views, *direction, *distance_dbu, *per_item),
+        } => shift_op(views, *direction, *distance_dbu),
         MacroOp::ShiftToBoundary {
             edge,
             target,
@@ -581,7 +613,11 @@ pub(crate) fn plan_macro_op_with_snap(
     if op.changes_geometry() {
         if let Some(snap) = snap {
             for planned in &mut plan.moves {
-                planned.rect = snap.snap_rect(planned.rect);
+                planned.rect = bounds
+                    .core
+                    .filter(|core| crate::macro_staging::rect_fits_inside(planned.rect, *core))
+                    .and_then(|core| snap.snap_rect_within(planned.rect, core))
+                    .unwrap_or_else(|| snap.snap_rect(planned.rect));
             }
         }
     }
@@ -645,7 +681,6 @@ fn shift_op(
     views: &[crate::macro_staging::MacroPlacementView],
     direction: ShiftDirection,
     distance_dbu: i64,
-    _per_item: bool,
 ) -> MacroOpPlan {
     let mut plan = MacroOpPlan::empty();
     if views.is_empty() {
@@ -1539,7 +1574,6 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Right,
                 distance_dbu: 25,
-                per_item: false,
             },
             &[
                 view("u_a", rect(0, 0, 10, 10), MacroOrientation::R0),
@@ -1857,7 +1891,6 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Right,
                 distance_dbu: 13,
-                per_item: false,
             },
             &[view("a", rect(0, 0, 10, 10), MacroOrientation::R0)],
             MacroOpBounds::default(),
@@ -1948,7 +1981,6 @@ mod tests {
                 &MacroOp::Shift {
                     direction,
                     distance_dbu: 5,
-                    per_item: true,
                 },
                 &[
                     view("a", rect(10, 10, 20, 20), MacroOrientation::R0),
@@ -2197,7 +2229,6 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Up,
                 distance_dbu: 13,
-                per_item: false,
             },
             &[view("a", rect(3, 4, 13, 14), MacroOrientation::R0)],
             MacroOpBounds::default(),

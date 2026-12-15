@@ -1,5 +1,8 @@
+import { useI18n } from '@/i18n'
 import { isEdaToolRow } from './pluginToolsRows'
 import type { ResourceRow } from './pluginToolsRows'
+
+const { t } = useI18n()
 
 export type CategoryFilter = 'all' | 'frontend' | 'tools' | 'pdks' | 'mpc' | 'installed'
 export type StatusFilter = 'all' | 'available' | 'installed' | 'updates'
@@ -62,22 +65,22 @@ export function filterResourceRows(
 
 export function buildSidebarItems(rows: ResourceRow[]): SidebarItem[] {
   return [
-    { id: 'all', label: 'All Resources', icon: 'ri-apps-2-line', count: rows.length },
+    { id: 'all', label: t('allResources'), icon: 'ri-apps-2-line', count: rows.length },
     {
       id: 'frontend',
-      label: 'Frontend Flow',
+      label: t('frontendFlow'),
       icon: 'ri-flow-chart',
       count: rows.filter((row) => row.isFrontendTool).length,
     },
     {
       id: 'tools',
-      label: 'EDA Tools',
+      label: t('edaTools'),
       icon: 'ri-tools-line',
       count: rows.filter(isEdaToolRow).length,
     },
     {
       id: 'pdks',
-      label: 'PDKs',
+      label: t('pdks'),
       icon: 'ri-cpu-line',
       count: rows.filter((row) => row.type === 'pdk').length,
     },
@@ -89,7 +92,7 @@ export function buildSidebarItems(rows: ResourceRow[]): SidebarItem[] {
     },
     {
       id: 'installed',
-      label: 'Installed',
+      label: t('installed'),
       icon: 'ri-checkbox-circle-line',
       count: rows.filter(isInstalledLikeRow).length,
     },
@@ -98,22 +101,22 @@ export function buildSidebarItems(rows: ResourceRow[]): SidebarItem[] {
 
 export function buildStatusTabs(rows: ResourceRow[]): StatusTabItem[] {
   return [
-    { id: 'all', label: 'All', icon: 'ri-apps-line', badge: 0 },
+    { id: 'all', label: t('all'), icon: 'ri-apps-line', badge: 0 },
     {
       id: 'available',
-      label: 'Available',
+      label: t('available'),
       icon: 'ri-download-line',
       badge: rows.filter((row) => row.statusKind === 'available').length,
     },
     {
       id: 'installed',
-      label: 'Installed',
+      label: t('installed'),
       icon: 'ri-check-line',
       badge: rows.filter(isInstalledLikeRow).length,
     },
     {
       id: 'updates',
-      label: 'Updates',
+      label: t('updates'),
       icon: 'ri-arrow-up-circle-line',
       badge: rows.filter((row) => row.statusKind === 'update').length,
     },

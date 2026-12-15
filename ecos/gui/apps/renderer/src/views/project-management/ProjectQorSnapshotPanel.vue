@@ -1,9 +1,19 @@
 <template>
-  <section class="dash-qphys" aria-label="QoR v3 Snapshot">
+  <section class="dash-qphys" aria-label="QoR Snapshot">
     <header class="dash-section-head">
-      <span>QoR record breakdown</span>
+      <span
+        >QoR record breakdown<span v-if="workspaceName">
+          · {{ workspaceName }}</span
+        ></span
+      >
       <small :class="dashboardToneClass(insights.scoreTone)">{{ headerNote }}</small>
     </header>
+    <small
+      v-if="insights.score == null && insights.interimScore != null"
+      class="tone-neutral"
+    >
+      Interim {{ formatScore(insights.interimScore) }} (unverified)
+    </small>
     <div v-if="insights.dimensions.length > 0" class="dash-qphys-list">
       <div
         v-for="dimension in insights.dimensions"
@@ -30,12 +40,22 @@
         <small class="dash-qphys-state">{{ dimension.state }}</small>
       </div>
     </div>
-    <p v-else class="dash-qphys-empty">QoR v3 Snapshot unavailable</p>
+    <p v-else class="dash-qphys-empty">
+      {{
+        insights.status === 'unavailable'
+          ? 'QoR Snapshot unavailable'
+          : 'No QoR dimensions available'
+      }}
+    </p>
     <div v-if="insights.diagnoses.length > 0" class="dash-diagnoses">
       <details v-for="diagnosis in insights.diagnoses" :key="diagnosis.id">
-        <summary :class="dashboardToneClass(diagnosis.tone)">
-          {{ diagnosis.state }} · {{ diagnosis.id }} · {{ diagnosis.confidence }}
+        <summary>
+          {{ formatDiagnosisTitle(diagnosis.id) }}
+          <small :class="dashboardToneClass(diagnosis.tone)">
+            {{ diagnosis.state }} · {{ diagnosis.confidence }}
+          </small>
         </summary>
+
         <p v-if="diagnosis.severity !== null">
           Severity {{ diagnosis.severity.toFixed(2) }}
         </p>
@@ -73,11 +93,11 @@
         </div>
         <div v-if="insights.feasibility">
           <dt>Feasibility</dt>
-          <dd>{{ insights.feasibility.status }}</dd>
+          <dd>{{ localizedStatus(insights.feasibility.status) }}</dd>
           <ul v-if="insights.feasibility.gates.length" class="dash-qor-gates">
             <li v-for="gate in insights.feasibility.gates" :key="gate.id">
-              <span>{{ gate.id }}</span>
-              <small>{{ gate.state }}</small>
+              <span>{{ formatGateTitle(gate.id) }}</span>
+              <small>{{ localizedStatus(gate.state) }}</small>
             </li>
           </ul>
         </div>
@@ -91,21 +111,24 @@
 </template>
 
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed } from 'vue'
 import type { DashboardQorInsights } from './projectDashboard'
-import { dashboardToneClass } from './projectDashboard'
+import { formatDiagnosisTitle, formatGateTitle } from './diagnosisFormat'
+import { dashboardToneClass, formatScore } from './projectDashboard'
 
 const props = defineProps<{
+  workspaceName?: string
   insights: DashboardQorInsights
 }>()
 
 const headerNote = computed(() => {
   const { insights } = props
-  if (insights.status !== 'available') return 'QoR v3'
+  if (insights.status !== 'available') return 'QoR'
   if (insights.scalarStatus === 'NOT_RATED' || insights.score === null) {
-    return 'NR · QoR v3'
+    return 'NR · QoR'
   }
-  return `${insights.score.toFixed(1)} · ${insights.scalarStatus} · QoR v3`
+  return `${formatScore(insights.score)} · ${localizedStatus(insights.scalarStatus)} · QoR`
 })
 
 function formatIndex(value: number | null): string {
@@ -117,9 +140,9 @@ function formatRatio(value: number | null): string {
 }
 
 function formatPower(totalUw: number | null, budgetUw: number | null): string {
-  const total = totalUw === null ? 'NR' : totalUw.toFixed(1) + ' uW'
+  const total = totalUw === null ? 'NR' : totalUw.toFixed(1) + ' µW'
   const budget =
-    budgetUw === null ? 'no budget declared' : budgetUw.toFixed(1) + ' uW budget'
+    budgetUw === null ? 'no budget declared' : budgetUw.toFixed(1) + ' µW budget'
   return total + ' · ' + budget
 }
 </script>
@@ -349,6 +372,12 @@ function formatPower(totalUw: number | null, budgetUw: number | null): string {
   cursor: pointer;
   font-size: 12px;
   font-weight: 700;
+}
+
+.dash-diagnoses summary small {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .dash-diagnoses p {

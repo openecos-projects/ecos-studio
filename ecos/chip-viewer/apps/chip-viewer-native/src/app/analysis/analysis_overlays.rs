@@ -26,6 +26,17 @@ pub(super) struct DrcViolation {
     pub(super) insts: Vec<String>,
 }
 
+impl DrcViolation {
+    pub(super) fn same_finding(&self, other: &Self) -> bool {
+        self.drc_type == other.drc_type
+            && self.layer == other.layer
+            && self.bbox == other.bbox
+            && self.required_size == other.required_size
+            && self.nets == other.nets
+            && self.insts == other.insts
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct DrcTypeCounts {
     pub(super) total_count: usize,
@@ -54,13 +65,7 @@ pub(super) struct DrcOverlay {
     pub(super) load_error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AntennaTypeState {
-    pub(super) name: String,
-    pub(super) total_count: usize,
-    pub(super) layer_counts: BTreeMap<String, usize>,
-    pub(super) visible: bool,
-}
+type AntennaTypeState = DrcTypeState;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AntennaViolation {
@@ -71,6 +76,17 @@ pub(super) struct AntennaViolation {
     pub(super) required_size: Option<i64>,
     pub(super) nets: Vec<String>,
     pub(super) insts: Vec<String>,
+}
+
+impl AntennaViolation {
+    pub(super) fn same_finding(&self, other: &Self) -> bool {
+        self.antenna_type == other.antenna_type
+            && self.layer == other.layer
+            && self.bbox == other.bbox
+            && self.required_size == other.required_size
+            && self.nets == other.nets
+            && self.insts == other.insts
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -165,13 +181,6 @@ impl DrcOverlay {
 
     pub(super) fn total_count(&self) -> usize {
         self.type_states.iter().map(|state| state.total_count).sum()
-    }
-
-    pub(super) fn selected_type_count(&self) -> usize {
-        self.type_states
-            .iter()
-            .filter(|state| state.visible)
-            .count()
     }
 
     pub(super) fn set_all_visible(&mut self, visible: bool) {
@@ -306,7 +315,13 @@ fn merge_drc_counts(
             target_counts.total_count = source_counts.total_count;
         }
         for (layer, count) in source_counts.layer_counts {
-            target_counts.layer_counts.entry(layer).or_insert(count);
+            if !target_counts
+                .layer_counts
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case(&layer))
+            {
+                target_counts.layer_counts.insert(layer, count);
+            }
         }
     }
 }
@@ -408,13 +423,6 @@ impl AntennaOverlay {
 
     pub(super) fn total_count(&self) -> usize {
         self.type_states.iter().map(|state| state.total_count).sum()
-    }
-
-    pub(super) fn selected_type_count(&self) -> usize {
-        self.type_states
-            .iter()
-            .filter(|state| state.visible)
-            .count()
     }
 
     pub(super) fn set_all_visible(&mut self, visible: bool) {
@@ -578,7 +586,13 @@ fn merge_antenna_counts(
             target_counts.total_count = source_counts.total_count;
         }
         for (layer, count) in source_counts.layer_counts {
-            target_counts.layer_counts.entry(layer).or_insert(count);
+            if !target_counts
+                .layer_counts
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case(&layer))
+            {
+                target_counts.layer_counts.insert(layer, count);
+            }
         }
     }
 }

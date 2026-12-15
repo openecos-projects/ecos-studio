@@ -31,6 +31,7 @@ runs:
           libxcursor-dev
           libxi-dev
           libxkbcommon-dev
+          libxkbcommon-x11-0
           libxrandr-dev
           libxss1
           libxtst-dev

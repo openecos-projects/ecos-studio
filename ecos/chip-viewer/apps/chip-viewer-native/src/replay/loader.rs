@@ -11,7 +11,16 @@ use std::sync::{
     mpsc, Arc,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogSource {
+    pub geometry: PathBuf,
+    pub recording: PathBuf,
+}
+
+type CatalogCache = std::collections::HashMap<PathBuf, Arc<super::macro_io::MacroIoCatalog>>;
+
 pub struct Request {
+    pub catalog_source: Option<CatalogSource>,
     pub step: usize,
     pub workspace: PathBuf,
     pub manifest: PathBuf,
@@ -33,6 +42,10 @@ pub struct ResultAssets {
 }
 
 pub struct FrameAssets {
+    pub sampling: super::large_frame::SamplingSummary,
+    pub macro_io: std::sync::Arc<super::macro_io::MacroIoCatalog>,
+    pub clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
+
     pub scene: Scene,
     pub three_d: Option<Result<crate::replay::scene3d::Scene3d, String>>,
     pub route_overlay: crate::replay::route::RouteOverlay,
@@ -58,6 +71,7 @@ pub struct Loaded {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrefetchKey {
+    catalog_source: Option<CatalogSource>,
     manifest: PathBuf,
     attempt: String,
     frame: usize,
@@ -70,6 +84,7 @@ pub struct PrefetchKey {
 impl Request {
     pub fn prefetch_key(&self) -> PrefetchKey {
         PrefetchKey {
+            catalog_source: self.catalog_source.clone(),
             manifest: self.manifest.clone(),
             attempt: self.attempt.clone(),
             frame: self.frame,
@@ -139,6 +154,7 @@ fn run_worker(
     current: &AtomicU64,
     #[cfg(test)] probe: WorkerProbe,
 ) {
+    let mut catalogs = CatalogCache::new();
     let mut recordings = Vec::<(PathBuf, Recording)>::with_capacity(2);
     let mut prefetched: Option<(PrefetchKey, Prepared)> = None;
     while let Ok(first) = requests.recv() {
@@ -192,7 +208,7 @@ fn run_worker(
             if speculative {
                 prefetched = None;
             }
-            prepare(record, &request, &alive)
+            prepare(record, &request, &alive, &mut catalogs)
         })();
         if !alive() {
             continue;
@@ -248,9 +264,15 @@ fn prepare(
     record: &mut Recording,
     request: &Request,
     alive: &impl Fn() -> bool,
+    catalogs: &mut CatalogCache,
 ) -> anyhow::Result<Prepared> {
     #[cfg(test)]
     let started = std::time::Instant::now();
+    // Hydrate the shared object table and special-cell catalog from one verified open.
+    if !request.reuse_frame && record.manifest.geometry_detail.as_deref() == Some("shared_geometry")
+    {
+        load_catalog(record, request, catalogs, alive)?;
+    }
     let mut motion = Motion::default();
     let mut reveal = Reveal::default();
     if request.animate && request.kind != Kind::Hold {
@@ -297,6 +319,7 @@ fn prepare(
             motion,
             reveal,
             &mut metadata3d,
+            catalogs,
         )?)
     };
     #[cfg(test)]
@@ -360,6 +383,38 @@ fn prepare(
     })
 }
 
+fn load_catalog(
+    record: &Recording,
+    request: &Request,
+    catalogs: &mut CatalogCache,
+    alive: &impl Fn() -> bool,
+) -> anyhow::Result<Arc<super::macro_io::MacroIoCatalog>> {
+    let Some(source) = &request.catalog_source else {
+        return Ok(record.macro_io_catalog(alive)?.unwrap_or_default());
+    };
+    if let Some(catalog) = catalogs.get(&source.geometry) {
+        return Ok(Arc::clone(catalog));
+    }
+    let sibling;
+    let donor = if source.recording == request.manifest {
+        record
+    } else {
+        sibling = Recording::open(&request.workspace, &source.recording)?;
+        &sibling
+    };
+    anyhow::ensure!(
+        donor.final_geometry_path()?.as_ref() == Some(&source.geometry),
+        "Replay geometry source changed"
+    );
+    let catalog = donor.load_macro_io_catalog(
+        &source.geometry,
+        alive,
+        source.recording == request.manifest,
+    )?;
+    catalogs.insert(source.geometry.clone(), Arc::clone(&catalog));
+    Ok(catalog)
+}
+
 fn prepare_frame(
     record: &Recording,
     request: &Request,
@@ -367,18 +422,39 @@ fn prepare_frame(
     motion: Motion,
     reveal: Reveal,
     metadata3d: &mut Option<Arc<super::scene3d::Metadata>>,
+    catalogs: &mut CatalogCache,
 ) -> anyhow::Result<FrameAssets> {
+    let logic = super::logic::load(record)?;
+    // Empty logical snapshots have no instances to render. Opening a sibling
+    // physical database here would decode a later step's checkpoint for nothing.
+    let macro_io = if logic.is_some()
+        && record.scene.objects.is_empty()
+        && record.scene.deleted.is_empty()
+        && !motion.active()
+        && !reveal.active()
+        && request
+            .catalog_source
+            .as_ref()
+            .is_some_and(|source| source.recording != request.manifest)
+    {
+        Arc::default()
+    } else {
+        load_catalog(record, request, catalogs, alive)?
+    };
+    let clock_instances = record.clock_driver_instances();
     let three_d = request.three_d_budget.map(|budget| {
         (|| -> anyhow::Result<_> {
             if metadata3d.is_none() {
                 *metadata3d = Some(Arc::new(super::scene3d::Metadata::open(record, alive)?));
             }
-            super::scene3d::Scene3d::build(
+            super::scene3d::Scene3d::build_with_details(
                 &record.scene,
                 &motion,
                 &reveal,
                 metadata3d.as_ref().unwrap().clone(),
                 budget,
+                &macro_io,
+                clock_instances.clone(),
                 alive,
             )
         })()
@@ -387,10 +463,13 @@ fn prepare_frame(
     anyhow::ensure!(alive(), "Seek superseded");
     let scene = record.scene.clone();
     Ok(FrameAssets {
+        sampling: record.sampling_summary(),
+        macro_io,
+        clock_instances,
         three_d,
         route_overlay: super::route::RouteOverlay::from_scene(&scene),
         index: SceneIndex::build(&scene, &motion),
-        logic: super::logic::load(record)?,
+        logic,
         scene,
         motion,
         reveal,
@@ -433,6 +512,7 @@ mod tests {
     fn request(fixture: &Fixture) -> Request {
         Request {
             step: 0,
+            catalog_source: None,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
@@ -443,6 +523,80 @@ mod tests {
             reuse_frame: false,
             three_d_budget: Some(250_000),
         }
+    }
+
+    #[test]
+    fn direct_seek_inherits_nearest_snapshot_and_reuses_its_catalog() {
+        use super::super::{
+            data::{Catalog, Step},
+            plan::StepPlan,
+            playback::catalog_source,
+        };
+        let (shared, attempt, donor) =
+            crate::replay::analysis::shared_scene_tests::shared_recording(Default::default());
+        let source_path = attempt.join("manifest.json");
+        let target = Fixture::new();
+        let target_dir = shared.0.join("preplace");
+        std::fs::create_dir(&target_dir).unwrap();
+        for item in ["attempts", "manifest.json"] {
+            std::fs::rename(target.0.join(item), target_dir.join(item)).unwrap();
+        }
+        let target_path = target_dir.join("attempts/a/manifest.json");
+        let paths = [&source_path, &target_path, &source_path];
+        let catalog = Catalog {
+            schema: String::new(),
+            workspace: shared.0.clone(),
+            steps: paths
+                .into_iter()
+                .map(|path| Step {
+                    manifest: Some(path.clone()),
+                    name: String::new(),
+                    reason: String::new(),
+                    seconds: 1.,
+                    metrics: vec![],
+                    nodes: vec![],
+                })
+                .collect(),
+        };
+        let mut plans: Vec<_> = (0..3)
+            .map(|_| StepPlan::unavailable(String::new()))
+            .collect();
+        plans[0].geometry_manifest = donor.final_geometry_path().unwrap();
+        plans[2].geometry_manifest = Some(shared.0.join("later/geometry.manifest"));
+        let source = catalog_source(&catalog, &plans, 1).unwrap();
+        assert_eq!(Some(&source.geometry), plans[0].geometry_manifest.as_ref());
+        plans[0].geometry_manifest = None;
+        assert_eq!(
+            catalog_source(&catalog, &plans, 1).unwrap().geometry,
+            plans[2].geometry_manifest.clone().unwrap()
+        );
+        let loader = Loader::default();
+        let seek = |frame| {
+            loader
+                .submit(Request {
+                    step: 1,
+                    frame,
+                    workspace: shared.0.clone(),
+                    manifest: target_path.clone(),
+                    catalog_source: Some(source.clone()),
+                    results: false,
+                    three_d_budget: None,
+                    ..request(&target)
+                })
+                .unwrap();
+            loader
+                .receiver
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .result
+                .unwrap()
+                .frame
+                .unwrap()
+        };
+        let first = seek(0);
+        assert!(first.macro_io.instances.contains_key("U1"));
+        assert!(first.clock_instances.is_empty());
+        assert!(Arc::ptr_eq(&first.macro_io, &seek(1).macro_io));
     }
 
     #[test]
@@ -589,6 +743,7 @@ mod tests {
         let loader = Loader::default();
         let request = |frame| Request {
             step: 0,
+            catalog_source: None,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
@@ -627,6 +782,7 @@ mod tests {
         let loader = Loader::default();
         let request = |frame| Request {
             step: 0,
+            catalog_source: None,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
@@ -651,5 +807,43 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn logical_only_frame_defers_the_donor_until_objects_are_present() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        fixture.write(
+            "attempts/a/frames/0.json",
+            json!({
+                "sequence":0, "base_revision":-1, "checkpoint":true, "upsert":{}, "remove":[]
+            }),
+        );
+        fixture.write(
+            "attempts/a/logic.json",
+            json!({
+                "cell_count":1, "net_count":2, "cell_types":{}, "connections":[]
+            }),
+        );
+        let mut recording = fixture.open();
+        recording.manifest.frames[0].logical = Some("logic.json".into());
+        let mut request = Request {
+            catalog_source: Some(CatalogSource {
+                geometry: fixture.0.join("missing/geometry.manifest"),
+                recording: fixture.0.join("missing/manifest.json"),
+            }),
+            results: false,
+            three_d_budget: None,
+            ..request(&fixture)
+        };
+        let mut catalogs = CatalogCache::new();
+        let frame = prepare(&mut recording, &request, &|| true, &mut catalogs)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert!(frame.logic.is_some() && frame.scene.objects.is_empty());
+        assert!(catalogs.is_empty());
+        request.frame = 1;
+        assert!(prepare(&mut recording, &request, &|| true, &mut catalogs).is_err());
     }
 }

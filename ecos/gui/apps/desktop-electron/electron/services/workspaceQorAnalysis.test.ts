@@ -225,7 +225,15 @@ describe('analyzeWorkspaceQor', () => {
       qor_baseline: null,
     } as ProjectManifest
     const snapshot = engineeringSnapshot(5000)
-    const extension = qorSnapshotExtension()
+    const extension: EccQorSnapshotExtension = {
+      ...qorSnapshotExtension(),
+      scoringEngine: 'qor-v4',
+      score: null,
+      scalarStatus: 'NOT_RATED',
+      interimScore: 84.5,
+      interimStatus: 'YELLOW',
+      calibrationPreset: 'default',
+    }
     snapshot.qorSnapshotExtension = extension
 
     const input = projectQorInputForWorkspace(manifest, 'current', snapshot)
@@ -233,6 +241,7 @@ describe('analyzeWorkspaceQor', () => {
 
     expect(input?.qorSnapshotExtension).toBe(extension)
     expect(summary?.qorSnapshotExtension).toBe(extension)
+    expect(summary).toMatchObject({ overallScore: null, scalarStatus: 'NOT_RATED' })
   })
 
   it('uses the artifact index and loaded summaries for overview step status', () => {
@@ -317,6 +326,49 @@ describe('analyzeWorkspaceQor', () => {
     expect(
       projectQorInputForWorkspace(manifest, 'current', snapshot)?.qorSnapshotExtension,
     ).toEqual(snapshot.qorSnapshotExtension)
+  })
+
+  it('shows clean advisory completion as passed in comparison reports', () => {
+    const manifest = {
+      project_id: 'project-1',
+      name: 'demo',
+      design_name: 'gcd',
+      workspaces: [workspace('current', 'Current')],
+      qor_baseline: null,
+    } as ProjectManifest
+    const snapshot = engineeringSnapshot(5000)
+    snapshot.flow.steps = [
+      { name: 'antennaCheck', state: 'Success' },
+      { name: 'emir', state: 'Success' },
+      { name: 'drc', state: 'Success' },
+    ]
+    snapshot.checklist.items = ['antenna_check', 'emir', 'drc'].map((step) => ({
+      step,
+      id: `flow.${step}.completed`,
+      category: 'flow',
+      state: 'warning',
+      blocked: false,
+      title: `${step} flow completed`,
+      summary: 'Review report',
+    }))
+    snapshot.checklist.items.push({
+      step: 'emir',
+      id: 'artifact.emir.report',
+      category: 'report',
+      state: 'unavailable',
+      blocked: false,
+      title: 'EMIR report',
+      summary: 'Report missing',
+    })
+
+    const reports = projectQorInputForWorkspace(
+      manifest,
+      'current',
+      snapshot,
+    )?.stepReportItems
+    expect(reports?.['Antenna Check']).toMatchObject([{ state: 'pass' }])
+    expect(reports?.EMIR).toMatchObject([{ state: 'warning' }, { state: 'unavailable' }])
+    expect(reports?.DRC).toMatchObject([{ state: 'warning' }])
   })
 
   it('attributes flat v6 metrics to their producing step', () => {

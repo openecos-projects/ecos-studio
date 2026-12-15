@@ -27,7 +27,11 @@ pub(crate) struct MacroToolboxPreferences {
     pub array_columns: usize,
     pub array_x_gap_um: f64,
     pub array_y_gap_um: f64,
+    #[serde(default = "default_smart_guides")]
+    pub smart_guides: bool,
     pub snap_enabled: bool,
+    #[serde(default)]
+    pub snap_to_site: bool,
     pub snap_x_um: f64,
     pub snap_y_um: f64,
     pub keep_relative: bool,
@@ -37,6 +41,10 @@ pub(crate) struct MacroToolboxPreferences {
     pub align_reference: AlignReference,
     pub pack_direction: PackDirection,
     pub placement_status: PlacementStatus,
+}
+
+fn default_smart_guides() -> bool {
+    true
 }
 
 impl MacroToolboxPreferences {
@@ -101,7 +109,9 @@ impl Default for MacroToolboxPreferences {
             array_columns: 2,
             array_x_gap_um: 1.0,
             array_y_gap_um: 1.0,
+            smart_guides: true,
             snap_enabled: false,
+            snap_to_site: false,
             snap_x_um: 1.0,
             snap_y_um: 1.0,
             keep_relative: true,
@@ -401,7 +411,6 @@ fn move_tools(
                     .speed(0.1)
                     .suffix(" µm"),
             );
-            ui.checkbox(&mut preferences.one_by_one, "Per item");
         });
     });
     ui.add_space(6.0);
@@ -445,7 +454,6 @@ fn move_tools(
                     request_op(MacroOp::Shift {
                         direction,
                         distance_dbu: distance,
-                        per_item: preferences.one_by_one,
                     });
                 }
             }
@@ -462,6 +470,7 @@ fn move_tools(
     .default_open(false)
     .show(ui, |ui| {
         ensure_available_boundary_target(state, &mut preferences.shift_target);
+        ui.checkbox(&mut preferences.one_by_one, "Per item");
         settings_panel(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Target");
@@ -613,6 +622,7 @@ fn space_tools(
                     .suffix(" µm"),
             );
             boundary_target_segments(ui, &mut preferences.space_target, state);
+            ui.checkbox(&mut preferences.one_by_one, "Per item");
         });
     });
     ui.add_space(6.0);
@@ -943,20 +953,7 @@ fn transform_tools(
     tool_group_heading(ui, "Options");
     settings_panel(ui, |ui| {
         ui.horizontal(|ui| {
-            if ui
-                .checkbox(&mut preferences.keep_relative, "Keep relative")
-                .changed()
-                && preferences.keep_relative
-            {
-                preferences.one_by_one = false;
-            }
-            if ui
-                .checkbox(&mut preferences.one_by_one, "Per item")
-                .changed()
-                && preferences.one_by_one
-            {
-                preferences.keep_relative = false;
-            }
+            ui.checkbox(&mut preferences.keep_relative, "Keep relative");
         });
     });
     ui.add_space(6.0);
@@ -1273,7 +1270,11 @@ fn more_tools(
     ui.add_space(10.0);
     tool_group_heading(ui, "Grid snap");
     settings_panel(ui, |ui| {
+        ui.checkbox(&mut preferences.smart_guides, "Smart Guides")
+            .on_hover_text("Hold Alt to place freely");
         ui.checkbox(&mut preferences.snap_enabled, "Snap dragging and placement");
+        ui.add_enabled(preferences.snap_enabled, egui::Checkbox::new(&mut preferences.snap_to_site, "Use site / row grid"))
+            .on_hover_text("Snap X to site width and Y to row height. Manual steps apply when site dimensions are unavailable.");
         ui.horizontal(|ui| {
             ui.label("X step");
             ui.add(
@@ -2576,6 +2577,12 @@ mod tests {
         let decoded: MacroToolboxPreferences =
             serde_json::from_str(&encoded).expect("deserialize preferences");
         assert_eq!(decoded, prefs);
+        let mut legacy = serde_json::to_value(&prefs).unwrap();
+        legacy.as_object_mut().unwrap().remove("snap_to_site");
+        assert_eq!(
+            serde_json::from_value::<MacroToolboxPreferences>(legacy).unwrap(),
+            prefs
+        );
     }
 
     #[test]

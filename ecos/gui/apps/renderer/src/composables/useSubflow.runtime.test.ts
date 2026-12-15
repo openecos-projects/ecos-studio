@@ -42,8 +42,8 @@ const testState = vi.hoisted(() => ({
     | null,
 }))
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 import { StepEnum } from '@/api/type'
 
 vi.mock('vue-router', () => ({
@@ -112,7 +112,10 @@ function backendRuntimeEvent(
 }
 
 describe('useSubflow runtime refresh', () => {
+  let scope: EffectScope
+  const startSubflow = () => scope.run(useSubflow)!
   beforeEach(() => {
+    scope = effectScope()
     const lifecycle = useWorkspaceLifecycle()
     lifecycle.closeSession()
     const session = lifecycle.beginSession({
@@ -188,6 +191,8 @@ describe('useSubflow runtime refresh', () => {
     )
   })
 
+  afterEach(() => scope.stop())
+
   it('loads the Harden subflow for the canonical Harden route', async () => {
     testState.route.path = '/workspace/Harden'
     testState.resolveWorkspaceStepInfoApi.mockResolvedValue({
@@ -215,7 +220,7 @@ describe('useSubflow runtime refresh', () => {
       }),
     )
 
-    const subflow = useSubflow()
+    const subflow = startSubflow()
 
     await vi.waitFor(() => {
       expect(testState.getStepDetail).toHaveBeenCalledWith({
@@ -230,7 +235,7 @@ describe('useSubflow runtime refresh', () => {
   })
 
   it('reloads the current subflow when committed facts are invalidated', async () => {
-    useSubflow()
+    startSubflow()
 
     await vi.waitFor(() => {
       expect(testState.getStepDetail).toHaveBeenCalledTimes(1)
@@ -248,7 +253,7 @@ describe('useSubflow runtime refresh', () => {
   })
 
   it('keeps the rerun skeleton and applies live subflow-stage events', async () => {
-    const subflow = useSubflow()
+    const subflow = startSubflow()
 
     await vi.waitFor(() => {
       expect(subflow.subflowSteps.value).toHaveLength(1)
@@ -281,7 +286,7 @@ describe('useSubflow runtime refresh', () => {
   })
 
   it('resets the rerun skeleton for legacy ecc-fe step-start events', async () => {
-    const subflow = useSubflow()
+    const subflow = startSubflow()
 
     await vi.waitFor(() => {
       expect(subflow.subflowSteps.value[0]?.status).toBe('completed')
@@ -318,7 +323,7 @@ describe('useSubflow runtime refresh', () => {
         steps: [],
       }),
     )
-    const subflow = useSubflow()
+    const subflow = startSubflow()
 
     await vi.waitFor(() => {
       expect(testState.readProjectTextFile).toHaveBeenCalled()
@@ -398,7 +403,7 @@ describe('useSubflow runtime refresh', () => {
         }),
       )
 
-    const subflow = useSubflow()
+    const subflow = startSubflow()
 
     await vi.waitFor(() => {
       expect(testState.readProjectTextFile).toHaveBeenCalledTimes(1)

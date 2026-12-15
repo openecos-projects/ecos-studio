@@ -46,13 +46,15 @@ describe('AgentProfileManagerDialog', () => {
     })
     const body = new DOMWrapper(document.body)
 
-    expect(body.text()).toContain('GLM（智谱）')
-    expect(body.text()).toContain('使用中')
+    expect(body.text()).toContain('GLM (Z.ai)')
+    expect(body.text()).toContain('In use')
     const nameInput = body.find<HTMLInputElement>('.profile-manager__form input')
-    expect(nameInput.element.value).toBe('GLM（智谱）')
+    expect(nameInput.element.value).toBe('GLM (Z.ai)')
     expect(nameInput.element.disabled).toBe(false)
     await nameInput.setValue('My GLM')
-    const defaultModel = body.find<HTMLSelectElement>('select[aria-label="默认模型"]')
+    const defaultModel = body.find<HTMLSelectElement>(
+      'select[aria-label="Default model"]',
+    )
     expect(defaultModel.element.disabled).toBe(false)
     await defaultModel.setValue('glm-5.3')
     await body.find('form').trigger('submit')
@@ -92,7 +94,7 @@ describe('AgentProfileManagerDialog', () => {
     })
     const body = new DOMWrapper(document.body)
     await body.find('input[type="password"]').setValue('replacement-key')
-    await body.find('[aria-label="恢复默认配置"]').trigger('click')
+    await body.find('[aria-label="Restore profile defaults"]').trigger('click')
     expect(wrapper.emitted('delete')).toEqual([['glm']])
     const reset = {
       ...state,
@@ -157,7 +159,7 @@ describe('AgentProfileManagerDialog', () => {
 
     const addButton = body
       .findAll('button')
-      .find((button) => button.text().includes('新增配置'))
+      .find((button) => button.text().includes('Add profile'))
     await addButton!.trigger('click')
 
     const inputs = body.findAll('.profile-manager__form input')

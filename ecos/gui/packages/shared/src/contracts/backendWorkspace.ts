@@ -1,3 +1,8 @@
+import type {
+  EngineeringAnalysisRequest,
+  WorkspaceEngineeringAnalysisSnapshot,
+} from './engineeringAnalysis.ts'
+import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
 import type { DesktopEventUnsubscribe } from './desktopEvents.ts'
 import type {
   EccEngineeringMetric,
@@ -31,6 +36,7 @@ export interface WorkspaceConfigurationSummary {
   topModule: string
   dieArea: number | null
   coreUtilization: number | null
+  siteWidthDbu?: number
   maxFanout: number | null
   clock: string
   frequencyMaxMhz: number | null
@@ -61,6 +67,8 @@ export type FlowStepState =
   | 'unknown'
 
 export interface FlowStepSummary {
+  failure?: PersistedStepFailure
+  notices?: PersistedStepNotice[]
   stepId: string
   order: number
   name: string
@@ -214,9 +222,9 @@ export interface WorkspaceCongestionStatistic {
   stepId: string
   mapKind: 'egr' | 'rudy' | 'lut_rudy' | 'density'
   direction: 'horizontal' | 'vertical' | 'union' | ''
-  max: number
-  total: number
-  hotspotCount: number
+  max: number | null
+  total: number | null
+  hotspotCount: number | null
 }
 
 export interface WorkspaceStaCornerSummary {
@@ -351,7 +359,7 @@ export interface WorkspaceChecklistSummary {
   findings: ChecklistFinding[]
 }
 
-/** qor-v3 scalar score from the Snapshot extension; the only score source. */
+/** qor-v3/qor-v4 scalar score from the Snapshot extension; the only score source. */
 export interface QorScore {
   value: number | null
   scalarStatus: EccQorSnapshotExtension['scalarStatus']
@@ -563,6 +571,9 @@ export interface BackendWorkspaceInvalidatedEvent {
 }
 
 export interface BackendWorkspaceApi {
+  readEngineeringAnalysis(
+    request: EngineeringAnalysisRequest,
+  ): Promise<WorkspaceEngineeringAnalysisSnapshot>
   getArtifact(
     request: BackendWorkspaceArtifactRequest,
   ): Promise<BackendWorkspaceArtifactResult>

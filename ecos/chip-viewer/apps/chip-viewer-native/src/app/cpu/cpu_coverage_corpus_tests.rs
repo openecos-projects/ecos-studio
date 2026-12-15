@@ -86,7 +86,8 @@ fn coverage_real_design_command_domain_profile() {
             {
                 continue;
             }
-            let Some(style) = visible_style_for_shape_fast(shape, owner, owner_type, &layer_index)
+            let Some(style) =
+                visible_style_for_shape_fast(shape, owner, owner_type, category, &layer_index)
             else {
                 continue;
             };

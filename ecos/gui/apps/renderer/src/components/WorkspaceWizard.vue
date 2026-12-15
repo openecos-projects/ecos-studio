@@ -5,7 +5,7 @@
     :lock-project-context="frontendConfig.lockProjectContext"
     :lock-workspace-directory="frontendConfig.lockWorkspaceDirectory"
     @close="emit('close')"
-    @create="emit('create', $event)"
+    @create="emit('create', $event, false)"
   />
   <NewProjectWizard
     v-else
@@ -13,7 +13,7 @@
     :title="title"
     @select-frontend-project="frontendConfig = $event"
     @close="emit('close')"
-    @create="emit('create', $event)"
+    @create="(config, openStepConfig) => emit('create', config, openStepConfig)"
   />
 </template>
 
@@ -30,7 +30,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   close: []
-  create: [config: WorkspaceConfig]
+  create: [config: WorkspaceConfig, openStepConfig: boolean]
 }>()
 const frontendConfig = ref<WorkspaceWizardInitialConfig>()
 

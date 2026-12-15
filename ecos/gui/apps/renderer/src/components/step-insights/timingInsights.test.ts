@@ -40,6 +40,7 @@ describe('timing format helpers', () => {
     expect(slackClass(null)).toEqual(['is-missing'])
     expect(countClass(0)).toEqual(['is-good'])
     expect(countClass(3)).toEqual(['is-bad'])
+    expect(countClass(-1)).toEqual(['is-missing'])
   })
 
   it('sorts corner rows worst-slack-first only on request', () => {

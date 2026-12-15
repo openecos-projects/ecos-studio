@@ -1,4 +1,5 @@
 //! Read existing ECC report fields without invoking tools or changing a workspace.
+use crate::replay::checklist::unblocked_display_state;
 use serde_json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,6 +52,24 @@ pub struct Check {
     pub summary: String,
     pub evidence: Vec<String>,
 }
+impl Check {
+    pub fn is_blocked(&self) -> bool {
+        self.blocked || self.state.trim().eq_ignore_ascii_case("blocked")
+    }
+
+    pub fn display_state(&self) -> &'static str {
+        if self.is_blocked() {
+            "failed"
+        } else {
+            unblocked_display_state(&self.state)
+        }
+    }
+
+    pub fn needs_review(&self) -> bool {
+        self.is_blocked() || !matches!(self.display_state(), "pass" | "skipped")
+    }
+}
+
 pub fn string(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or_default().to_owned()
 }

@@ -1,7 +1,7 @@
 <template>
   <div>
     <label class="mb-2 block text-sm font-semibold text-(--text-primary)"
-      >Top Module Name <span class="text-red-500">*</span></label
+      >{{ t('topModuleName') }} <span v-if="required" class="text-red-500">*</span></label
     >
     <p
       v-if="readonly"
@@ -13,7 +13,7 @@
       v-else-if="readonlyInput"
       :value="modelValue"
       type="text"
-      aria-label="Top Module Name"
+      :aria-label="t('topModuleName')"
       readonly
       class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-3 py-2.5 text-sm text-(--text-secondary) outline-none"
     />
@@ -21,7 +21,7 @@
       v-else-if="allowFreeText"
       :value="modelValue"
       type="text"
-      aria-label="Top Module Name"
+      :aria-label="t('topModuleName')"
       placeholder="top"
       class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
@@ -31,9 +31,9 @@
       :model-value="modelValue || null"
       :options="orderedCandidates"
       filter
-      filter-placeholder="Filter modules"
-      placeholder="Select a module"
-      aria-label="Top Module Name"
+      :filter-placeholder="t('filterModules')"
+      :placeholder="t('selectModule')"
+      :aria-label="t('topModuleName')"
       fluid
       append-to="body"
       overlay-class="top-module-select-overlay"
@@ -53,9 +53,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed } from 'vue'
 import Select from 'primevue/select'
 import { orderTopModuleCandidates } from './topModuleConfirmation'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -65,6 +68,7 @@ const props = withDefaults(
     modelValue: string
     readonly?: boolean
     readonlyInput?: boolean
+    required?: boolean
     suggested?: string
   }>(),
   {
@@ -73,6 +77,7 @@ const props = withDefaults(
     message: '',
     readonly: false,
     readonlyInput: false,
+    required: true,
     suggested: '',
   },
 )

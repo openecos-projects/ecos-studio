@@ -1,6 +1,10 @@
 <template>
-  <div v-if="modelValue" class="design-files-dialog-overlay" @click.self="handleCancel">
-    <div class="design-files-dialog">
+  <div
+    v-if="modelValue"
+    :class="inline ? 'design-files-inline' : 'design-files-dialog-overlay'"
+    @click.self="handleCancel"
+  >
+    <div :class="inline ? 'tech-card wb-card' : 'design-files-dialog'">
       <div class="design-files-dialog-header">
         <div>
           <h3 class="text-lg font-semibold text-(--text-primary)">
@@ -11,7 +15,13 @@
             this workspace.
           </p>
         </div>
-        <button type="button" class="dialog-close" @click="handleCancel">
+        <button
+          type="button"
+          class="dialog-close"
+          aria-label="Close"
+          title="Close"
+          @click="handleCancel"
+        >
           <i class="ri-close-line"></i>
         </button>
       </div>
@@ -51,7 +61,7 @@
               <div class="relative">
                 <button
                   type="button"
-                  class="inline-flex items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-white hover:opacity-90"
+                  class="inline-flex items-center gap-2 rounded-md bg-(--accent-action) px-6 py-2.5 font-medium text-(--accent-text) hover:bg-(--accent-action-hover)"
                   @click="toggleBrowseMenu"
                 >
                   Browse
@@ -153,7 +163,7 @@
                 </div>
                 <button
                   type="button"
-                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500"
+                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
                   title="Remove from workspace"
                   @click="removeWorkspaceFile(file)"
                 >
@@ -186,8 +196,11 @@
       </div>
     </div>
 
-    <div v-if="showRunResultsConfirm" class="design-files-confirm-overlay">
-      <div class="design-files-confirm-dialog">
+    <div
+      v-if="showRunResultsConfirm"
+      :class="inline ? 'tech-card wb-card' : 'design-files-confirm-overlay'"
+    >
+      <div :class="inline ? undefined : 'design-files-confirm-dialog'">
         <h4 class="text-base font-semibold text-(--text-primary)">
           Keep Current Run Results?
         </h4>
@@ -232,6 +245,7 @@ import {
   type PickedRtlSources,
   type WorkspaceDesignFileEntry,
 } from '@ecos-studio/shared'
+import { droppedFilePaths } from '@/utils/droppedFilePaths'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { resetFlowApi } from '@/api/flow'
@@ -241,6 +255,7 @@ import DesignFileTransfer from './DesignFileTransfer.vue'
 
 const props = defineProps<{
   modelValue: boolean
+  inline?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -323,6 +338,7 @@ watch(
       void loadWorkspaceFiles()
     }
   },
+  { immediate: true },
 )
 
 function closeBrowseMenu() {
@@ -375,7 +391,7 @@ async function browseRtlFiles() {
   let picked: PickedRtlSources | null = null
   try {
     picked = await getDesktopApi().dialog.pickRtlSources({
-      multiple: false,
+      multiple: true,
       title: 'Add RTL Design Files',
     })
   } catch (error) {
@@ -453,10 +469,13 @@ function handleFileDrop(event: DragEvent) {
     return
   }
 
-  const paths = Array.from(files)
-    .map((file) => (file as File & { path?: string }).path ?? file.name)
-    .filter((path): path is string => Boolean(path))
-    .filter((path) => isHdlFilePath(path))
+  const resolved = droppedFilePaths(files)
+  if (!resolved) {
+    manualFilePickError.value =
+      'Could not resolve the dropped file path. Use Browse to select RTL files.'
+    return
+  }
+  const paths = resolved.filter(isHdlFilePath)
 
   if (paths.length === 0) {
     manualFilePickError.value =
@@ -690,8 +709,8 @@ onUnmounted(() => {
 
 .dialog-btn-primary {
   border: none;
-  background: var(--accent-color);
-  color: white;
+  background: var(--accent-action);
+  color: var(--accent-text);
 }
 
 .dialog-btn-danger {

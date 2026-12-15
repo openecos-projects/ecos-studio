@@ -348,9 +348,9 @@ function handleVisibilityChange(nextVisible: boolean): void {
 }
 
 .format-tab-btn.active {
-  background: var(--accent-color);
+  background: var(--accent-action);
   border-color: var(--accent-color);
-  color: #ffffff;
+  color: var(--accent-text);
   font-weight: 500;
 }
 
@@ -568,9 +568,9 @@ function handleVisibilityChange(nextVisible: boolean): void {
 }
 
 .dialog-btn-primary {
-  background: var(--accent-color);
+  background: var(--accent-action);
   border: 1px solid var(--accent-color);
-  color: #ffffff;
+  color: var(--accent-text);
   font-weight: 500;
 }
 

@@ -51,8 +51,21 @@ fn initial_progress_expired_budget_keeps_first_chunk_of_every_layer_in_exact_ord
             let shape = request.db.find_shape(id).unwrap();
             let owner = request.db.owner_for_shape(shape);
             let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-            let style =
-                visible_style_for_shape_fast(shape, owner, owner_type, &request.layers).unwrap();
+            let style = visible_style_for_shape_fast(
+                shape,
+                owner,
+                owner_type,
+                owner.and_then(|o| {
+                    drawing_category_for_owner_with_context(
+                        &request.db,
+                        o,
+                        None,
+                        &request.special_paths,
+                    )
+                }),
+                &request.layers,
+            )
+            .unwrap();
             pass.draw(request.db.shape_geometry(shape), &style, &mut expected);
         }
     }
@@ -138,7 +151,21 @@ fn attach_priority_cache(request: &mut SceneRequest) {
             let shape = request.db.find_shape(id).unwrap();
             let owner = request.db.owner_for_shape(shape);
             let kind = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-            let style = visible_style_for_shape_fast(shape, owner, kind, &request.layers).unwrap();
+            let style = visible_style_for_shape_fast(
+                shape,
+                owner,
+                kind,
+                owner.and_then(|o| {
+                    drawing_category_for_owner_with_context(
+                        &request.db,
+                        o,
+                        None,
+                        &request.special_paths,
+                    )
+                }),
+                &request.layers,
+            )
+            .unwrap();
             capture.observe(id, shape.bbox, style);
         }
     }
@@ -196,7 +223,21 @@ fn initial_progress_cached_priority_uses_512_records_and_real_source_order() {
             }
             let owner = request.db.owner_for_shape(shape);
             let kind = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-            let style = visible_style_for_shape_fast(shape, owner, kind, &request.layers).unwrap();
+            let style = visible_style_for_shape_fast(
+                shape,
+                owner,
+                kind,
+                owner.and_then(|o| {
+                    drawing_category_for_owner_with_context(
+                        &request.db,
+                        o,
+                        None,
+                        &request.special_paths,
+                    )
+                }),
+                &request.layers,
+            )
+            .unwrap();
             pass.draw(request.db.shape_geometry(shape), &style, &mut expected);
         }
     }

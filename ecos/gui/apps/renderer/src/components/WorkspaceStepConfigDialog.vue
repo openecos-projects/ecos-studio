@@ -1,175 +1,440 @@
 <template>
-  <div class="workspace-step-config-dialog">
-    <aside class="workspace-step-config-nav" aria-label="Flow step configuration">
+  <div class="workspace-step-config-dialog" :class="{ 'is-inline': inline }">
+    <aside class="workspace-step-config-nav" :aria-label="t('stepConfigFlowSteps')">
       <header class="workspace-step-config-heading">
-        <span>Flow steps</span>
-        <small>{{ configurableSteps.length }}</small>
+        <span>{{ t('stepConfigFlowSteps') }}</span>
+        <small>{{ configurableSteps.length + 1 }}</small>
       </header>
 
+      <label class="p-2">
+        <input
+          v-model="globalQuery"
+          type="search"
+          class="w-full rounded-md border border-(--border-color) bg-(--bg-primary) px-2 py-1.5 text-[11px] text-(--text-primary)"
+          :placeholder="t('stepConfigSearchAll')"
+          :aria-label="t('stepConfigSearchAll')"
+        />
+      </label>
       <div v-if="loading" class="workspace-step-config-state">
         <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
       </div>
-      <p v-else-if="error" class="workspace-step-config-state is-error">{{ error }}</p>
-      <p v-else-if="configurableSteps.length === 0" class="workspace-step-config-state">
-        No flow steps
+      <p v-if="error" class="workspace-step-config-state is-error">{{ error }}</p>
+      <p
+        v-if="!loading && !dbMatches && listedSteps.length === 0"
+        class="workspace-step-config-state"
+      >
+        {{ t(globalQuery.trim() ? 'stepConfigNoMatches' : 'stepConfigNoFlowSteps') }}
       </p>
-      <div v-else class="workspace-step-config-list">
+      <div v-else-if="!loading" class="workspace-step-config-list">
         <button
-          v-for="item in configurableSteps"
+          v-if="dbMatches"
+          type="button"
+          :class="{ active: dbSelected }"
+          :aria-pressed="dbSelected"
+          @click="selectDb"
+        >
+          <i class="ri-database-2-line" aria-hidden="true" />
+          <span class="workspace-step-config-step"
+            ><span>{{ t('eccDbTitle') }}</span
+            ><small>db_ecc.json</small></span
+          >
+          <span
+            v-if="dbEditor?.dirty"
+            class="text-(--warning-color)"
+            :title="t('stepConfigDiscardChanges')"
+            >●</span
+          >
+        </button>
+        <button
+          v-for="item in listedSteps"
           :key="item.step"
           type="button"
           :class="{ active: selectedStep === item.step }"
           :aria-pressed="selectedStep === item.step"
-          @click="selectStep(item.step)"
+          @click="selectFromList(item.step, item.persistedStepId)"
         >
           <i :class="item.icon" aria-hidden="true" />
           <span class="workspace-step-config-step">
             <span>{{ item.label }}</span>
             <small>
-              <template v-if="item.tool">{{ item.tool }} · </template
-              >{{ item.parameterCount }}
-              {{ item.parameterCount === 1 ? 'param' : 'params' }}
+              <template v-if="item.tool">{{ item.tool }} ·</template>
+              {{
+                t(item.parameterCount === 1 ? 'stepConfigParam' : 'stepConfigParams', {
+                  count: item.parameterCount,
+                })
+              }}
             </small>
+          </span>
+          <span
+            v-if="globalQuery.trim()"
+            class="rounded-full bg-(--bg-primary) px-1.5"
+            :title="
+              t('stepConfigMatchesStep', {
+                count: filteredEntries.get(item.step)?.length ?? 0,
+              })
+            "
+          >
+            {{ filteredEntries.get(item.step)?.length }}
+          </span>
+          <span
+            v-if="session.changesFor(item.step).length"
+            class="rounded-full bg-(--bg-primary) px-1.5 font-semibold text-(--warning-color)"
+            :title="
+              t('stepConfigPendingStep', {
+                count: session.changesFor(item.step).length ?? 0,
+              })
+            "
+          >
+            <i class="ri-circle-fill text-[6px]" aria-hidden="true" />{{
+              session.changesFor(item.step).length
+            }}
           </span>
         </button>
       </div>
     </aside>
 
     <section class="workspace-step-config-editor">
+      <slot
+        name="toolbar"
+        :session="session"
+        :locked="locked || saving || dbEditor?.saving"
+      />
+      <EccDbConfigPanel
+        v-if="dbVisited"
+        v-show="dbSelected"
+        ref="dbEditor"
+        :catalog="parameterCatalog"
+        :disabled="locked || saving || !!catalogError"
+        @saved="emit('saved', $event)"
+      />
       <StepConfigPanel
         v-if="selectedStep"
-        ref="stepConfigPanel"
         :key="selectedStep"
         :step="selectedStep"
-        :tool="selectedTool"
+        :tool="selectedConfig?.tool"
+        :persisted-step-id="selectedConfig?.persistedStepId"
+        :site-width-dbu="siteWidthDbu ?? null"
+        :global-query="globalQuery"
+        :global-matches="
+          globalQuery.trim() ? filteredEntries.get(selectedStep) : undefined
+        "
+        :knob-to-param-index="knobToParamIndex"
+        :requested-knob="requestedKnob"
+        :staged-saving="saving"
+        @save-staged="requestSave"
+        @navigate-knob="navigateKnob"
       />
-      <div v-else class="workspace-step-config-empty">
-        Select a step to edit its parameters.
+      <div
+        v-else-if="!dbSelected && !loading && !error"
+        class="workspace-step-config-empty"
+        role="status"
+      >
+        {{
+          unavailableStep
+            ? t('flowNoStepParameters', {
+                step: getStepMetadata(unavailableStep)?.label ?? unavailableStep,
+              })
+            : t('flowSelectConfigStep')
+        }}
+      </div>
+      <p
+        v-if="saveError"
+        role="alert"
+        class="shrink-0 border-t border-(--border-color) p-2 text-xs text-(--error-color)"
+      >
+        {{ saveError }}
+      </p>
+      <div
+        v-if="pendingCount"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--border-color) bg-(--bg-secondary) px-3 py-2"
+      >
+        <span class="text-xs text-(--text-primary)" role="status">
+          {{ t('stepConfigPending', { count: pendingCount, steps: pending.size }) }}
+        </span>
+        <div class="flex gap-2">
+          <button
+            type="button"
+            class="button button-secondary"
+            :disabled="saving"
+            @click="discardAll"
+          >
+            {{ t('stepConfigDiscardAll') }}
+          </button>
+          <button
+            type="button"
+            class="button button-primary"
+            :disabled="saving || locked || dbEditor?.saving"
+            @click="requestSave"
+          >
+            {{ t('stepConfigSaveAll', { count: pendingCount }) }}
+          </button>
+        </div>
       </div>
     </section>
+    <DownstreamInvalidationDialog
+      v-if="preview"
+      :inline="inline"
+      :preview="preview"
+      :saving="saving"
+      :disabled="locked"
+      @cancel="previewOpen = false"
+      @save="save"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { catalogAppliesToFlowStep, formatStepToolName, StepEnum } from '@/api/type'
+import { computed, provide, ref, watch } from 'vue'
+import { getStepMetadata, type StepEnum } from '@/api/type'
 import StepConfigPanel from '@/components/StepConfigPanel.vue'
+import EccDbConfigPanel from './step-config/EccDbConfigPanel.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
-import { getDesktopApi } from '@/platform/desktop'
-import { isWorkspaceFlowSetupParameter } from '@/utils/stepConfigParameterVisibility'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
+import { useConfigurableFlowSteps } from '@/composables/useConfigurableFlowSteps'
+import { configurableFlowStep } from '@/composables/stepConfigDialogState'
+import DownstreamInvalidationDialog from './step-config/DownstreamInvalidationDialog.vue'
+import { resolveParameterKnowledge } from './step-config/parameterKnowledge'
+import { useParameterKnowledgeCopy } from './step-config/parameterKnowledgeCopy'
+import { matchesParameterQuery } from './step-config/stepConfigMetadata'
+import {
+  createStepConfigSession,
+  stepConfigSessionKey,
+} from './step-config/stepConfigSession'
+import { useStagedStepConfigSave } from './step-config/useStagedStepConfigSave'
 
+const props = defineProps<{
+  configKey?: string
+  initialStep?: StepEnum
+  initialStepRequest?: number
+  inline?: boolean
+}>()
+const emit = defineEmits<{
+  close: []
+  select: [step: string]
+  saved: [parameters: Map<string, unknown>]
+}>()
+const { t } = useI18n()
+const knowledgeCopy = useParameterKnowledgeCopy()
 const {
   dynamicFlowStages,
+  flowProjectionAvailable,
+  siteWidthDbu,
   error: flowError,
   isLoading: flowLoading,
 } = useBackendFlowStages()
-const catalogApplies = ref<string[] | null>(null)
-const catalogError = ref<string | null>(null)
-const loading = computed(() => flowLoading.value || catalogApplies.value === null)
+const { requestConfirmation } = useConfirmDialog()
+const {
+  configurableSteps,
+  catalogLoading,
+  catalogError,
+  knobToParamIndex,
+  parameterCatalog,
+} = useConfigurableFlowSteps(dynamicFlowStages)
+const loading = computed(() => flowLoading.value || catalogLoading.value)
 const error = computed(() => flowError.value ?? catalogError.value)
-const selectedStep = ref<StepEnum | undefined>()
-const stepConfigPanel = ref<{ hasUnsavedChanges: boolean } | null>(null)
-const hasUnsavedChanges = computed(
-  () => stepConfigPanel.value?.hasUnsavedChanges ?? false,
+
+const session = createStepConfigSession()
+provide(stepConfigSessionKey, session)
+const { pending } = session
+const {
+  clearSaveError,
+  locked,
+  preview,
+  previewOpen,
+  requestSave,
+  save,
+  saveError,
+  saving,
+} = useStagedStepConfigSave(
+  session,
+  dynamicFlowStages,
+  flowProjectionAvailable,
+  () => {
+    if (!props.inline && !dbEditor.value?.dirty) emit('close')
+  },
+  props.inline ? (parameters) => emit('saved', parameters) : undefined,
+)
+const pendingCount = computed(() =>
+  [...pending.value.values()].reduce((total, changes) => total + changes.length, 0),
+)
+const selectedStep = ref<StepEnum>()
+const dbEditor = ref<InstanceType<typeof EccDbConfigPanel>>()
+const dbVisited = ref(false)
+const dbSelected = ref(false)
+const unavailableStep = ref<StepEnum>()
+const globalQuery = ref('')
+const dbMatches = computed(() =>
+  matchesParameterQuery(
+    'ecc_db',
+    globalQuery.value,
+    `${t('eccDbTitle')} db_ecc.json db.thread_number LayerSettings.routing_layer_1st route.bottom_layer tech_lef_path lef_paths lib_path sdc_path db.spef_path db.vcd_path def_path verilog_path output_dir_path`,
+  ),
+)
+watch(
+  () => props.configKey,
+  (key) => {
+    globalQuery.value = key ?? ''
+  },
+  { immediate: true },
+)
+const requestedKnob = ref<{ id: string }>()
+let discardPending = false
+
+const filteredEntries = computed(
+  () =>
+    new Map(
+      configurableSteps.value.map(({ step, entries }) => [
+        step,
+        entries.flatMap((entry) => {
+          const key = entry.id
+          if (!key) return []
+          const card = resolveParameterKnowledge(key, knobToParamIndex.value)
+          return matchesParameterQuery(
+            key,
+            globalQuery.value,
+            entry.description,
+            card,
+            card && knowledgeCopy(card).mechanism,
+          )
+            ? [key]
+            : []
+        }),
+      ]),
+    ),
 )
 
-const configurableSteps = computed(() => {
-  const seen = new Set<StepEnum>()
-  let floorplanAdded = false
-  return dynamicFlowStages.value.flatMap((stage, index) => {
-    const step = Object.values(StepEnum).find(
-      (candidate) => candidate.toLowerCase() === stage.path.toLowerCase(),
-    )
-    const applies = catalogApplies.value ?? []
-    const isFloorplanStage = [
-      StepEnum.FLOORPLAN,
-      StepEnum.PRE_FLOORPLAN,
-      StepEnum.MACRO_PLACEMENT,
-      StepEnum.POST_FLOORPLAN,
-    ].some((candidate) => candidate.toLowerCase() === stage.path.toLowerCase())
-    if (isFloorplanStage) {
-      if (floorplanAdded) return []
-      floorplanAdded = true
-      const parameterCount = applies.filter((target) =>
-        target === 'all'
-          ? index === 0
-          : catalogAppliesToFlowStep(target, StepEnum.FLOORPLAN),
-      ).length
-      return [
-        {
-          step: StepEnum.FLOORPLAN,
-          label: 'Floorplan',
-          icon: 'ri-layout-4-line',
-          tool: 'ECC',
-          parameterCount,
-        },
-      ]
-    }
-    const parameterCount = applies.filter((target) =>
-      target === 'all' ? index === 0 : catalogAppliesToFlowStep(target, stage.path),
-    ).length
-    if (!step || seen.has(step) || parameterCount === 0) return []
-    seen.add(step)
-    return [
-      {
-        step,
-        label: stage.label,
-        icon: stage.icon,
-        tool: formatStepToolName(stage.tool),
-        parameterCount,
-      },
-    ]
-  })
-})
-
-onMounted(async () => {
-  try {
-    const model = await getDesktopApi().workspaceCreationModel.get()
-    const catalog = Array.isArray(model.discovery.parameterCatalog)
-      ? model.discovery.parameterCatalog
-      : []
-    catalogApplies.value = catalog.flatMap((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
-      const record = entry as Record<string, unknown>
-      if (isWorkspaceFlowSetupParameter(record.id)) return []
-      const appliesTo = record.appliesTo
-      return typeof appliesTo === 'string' ? [appliesTo] : []
-    })
-  } catch (cause) {
-    catalogError.value = cause instanceof Error ? cause.message : String(cause)
-    catalogApplies.value = []
-  }
-})
-
-const selectedTool = computed(
-  () =>
-    configurableSteps.value.find((item) => item.step === selectedStep.value)?.tool ?? '',
+const listedSteps = computed(() =>
+  !globalQuery.value.trim()
+    ? configurableSteps.value
+    : configurableSteps.value.filter(
+        (item) => filteredEntries.value.get(item.step)?.length,
+      ),
+)
+const selectedConfig = computed(() =>
+  configurableSteps.value.find((item) => item.step === selectedStep.value),
 )
 
 watch(
-  configurableSteps,
-  (steps) => {
-    if (steps.some((item) => item.step === selectedStep.value)) return
-    if (selectedStep.value && !confirmDiscardChanges()) return
-    selectedStep.value = steps[0]?.step
+  [configurableSteps, () => props.initialStep, () => props.initialStepRequest, loading],
+  (
+    [steps, initial, request, isLoading],
+    [previousSteps, previousInitial, previousRequest, wasLoading],
+  ) => {
+    if (isLoading) return
+    const requested = initial && configurableFlowStep(initial)
+    const target = steps.find((item) => item.step === requested)?.step
+    const newRequest =
+      initial !== previousInitial || request !== previousRequest || wasLoading
+    if (initial && (newRequest || unavailableStep.value)) {
+      dbSelected.value = false
+      if (target) selectStep(target)
+      else {
+        selectedStep.value = undefined
+        unavailableStep.value = initial
+      }
+      return
+    }
+    if (dbSelected.value || steps.some((item) => item.step === selectedStep.value)) return
+    if (initial && !target && previousSteps?.some((item) => item.step === requested)) {
+      selectedStep.value = undefined
+      unavailableStep.value = initial
+    } else {
+      selectedStep.value = target ?? steps[0]?.step
+      if (!selectedStep.value && !initial) selectDb()
+    }
   },
   { immediate: true },
 )
 
-function selectStep(step: StepEnum): void {
-  if (step === selectedStep.value) return
-  if (!confirmDiscardChanges()) return
+watch([globalQuery, listedSteps, loading], ([query, steps, isLoading]) => {
+  if (!query.trim() || isLoading) return
+  if (
+    dbMatches.value &&
+    (dbSelected.value || !steps.some((item) => item.step === selectedStep.value))
+  )
+    return selectDb()
+  if (steps.some((item) => item.step === selectedStep.value)) return
+  const first = steps[0]
+  if (first) selectStep(first.step)
+})
+
+function selectDb() {
+  dbVisited.value = true
+  dbSelected.value = true
+  selectedStep.value = undefined
+  unavailableStep.value = undefined
+  requestedKnob.value = undefined
+}
+
+function selectFromList(step: StepEnum, persistedStepId?: string) {
+  selectStep(step)
+  emit('select', persistedStepId ?? step)
+}
+
+function selectStep(step: StepEnum) {
+  dbSelected.value = false
   selectedStep.value = step
+  unavailableStep.value = undefined
+  requestedKnob.value = undefined
 }
 
-function confirmDiscardChanges(): boolean {
-  return !hasUnsavedChanges.value || confirm('Discard unsaved configuration changes?')
+function navigateKnob(id: string) {
+  const target = configurableSteps.value.find(({ entries }) =>
+    entries.some(
+      ({ id: key }) =>
+        key && resolveParameterKnowledge(key, knobToParamIndex.value)?.knobId === id,
+    ),
+  )
+  if (!target) return
+  globalQuery.value = ''
+  selectStep(target.step)
+  requestedKnob.value = { id }
 }
 
-defineExpose({ hasUnsavedChanges })
+async function confirmDiscardChanges(): Promise<boolean> {
+  if (saving.value || dbEditor.value?.saving || discardPending) return false
+  if (!pendingCount.value && !dbEditor.value?.dirty) return true
+  discardPending = true
+  try {
+    return await requestConfirmation({
+      title: t('stepConfigDiscardTitle'),
+      message: t('stepConfigDiscardMessage'),
+      confirmLabel: t('stepConfigDiscardChanges'),
+      cancelLabel: t('stepConfigKeepEditing'),
+      tone: 'warn',
+    })
+  } finally {
+    discardPending = false
+  }
+}
+
+async function discardAll() {
+  if ((props.inline && !saving.value) || (await confirmDiscardChanges())) {
+    session.discardAll()
+    clearSaveError()
+  }
+}
+
+defineExpose({ confirmDiscardChanges, requestSave })
 </script>
 
 <style scoped>
+.workspace-step-config-dialog.is-inline {
+  height: auto;
+  min-height: 400px;
+}
+.is-inline .workspace-step-config-editor {
+  overflow: visible;
+}
+.is-inline .workspace-step-config-editor > :deep(.tech-card) {
+  flex-shrink: 0;
+}
+.is-inline > :deep(section.tech-card) {
+  flex: 0 1 32%;
+  overflow: auto;
+}
+
 .workspace-step-config-dialog {
   display: flex;
   height: 100%;
@@ -286,12 +551,14 @@ defineExpose({ hasUnsavedChanges })
 }
 
 .workspace-step-config-state.is-error {
-  color: #dc2626;
+  color: var(--danger-color);
 }
 
 .workspace-step-config-editor {
+  display: flex;
   min-width: 0;
   flex: 1;
+  flex-direction: column;
 }
 
 .workspace-step-config-empty {

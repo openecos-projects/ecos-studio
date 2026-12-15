@@ -62,16 +62,16 @@
         <EmirPanel v-else-if="activeTab === 'emir'" :summary="emirSummary" />
         <StepDetailsPanel
           v-else-if="activeTab === 'lvs'"
-          title="LVS Results"
-          source="lvs.step.json"
+          :title="t('analysisLvsTitle')"
+          :source="t('lvsVerificationStep')"
           :summary="lvsSummary"
           :loading="lvsSummaryLoading"
           :error="lvsSummaryError"
         />
         <StepDetailsPanel
           v-else-if="activeTab === 'antenna'"
-          title="Antenna Check"
-          source="ECC antenna results"
+          :title="t('analysisAntennaTitle')"
+          :source="t('antennaVerificationStep')"
           :summary="antennaSummary"
           :loading="antennaSummaryLoading"
           :error="antennaSummaryError"
@@ -85,10 +85,18 @@
           :model="dbTrends"
           :composition="instanceComposition"
         />
-        <DrcPanel v-else-if="activeTab === 'drc'" :model="drc" :related="drcRelated" />
+        <DrcPanel
+          v-else-if="activeTab === 'drc'"
+          :model="drc"
+          :related="drcRelated"
+          :workspace-path="workspacePath"
+          @chip-viewer-error="emit('chip-viewer-error')"
+        />
         <StaPanel
           v-else-if="activeTab === 'timing'"
           :model="sta"
+          :workspace-path="workspacePath"
+          @chip-viewer-error="emit('chip-viewer-error')"
           :critical-paths="staCriticalPaths"
           :timing-artifacts="timingArtifacts"
           :timing-issues-artifact="timingIssuesArtifact"
@@ -99,6 +107,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import type { WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
@@ -109,7 +118,10 @@ import EmirPanel from './EmirPanel.vue'
 import PowerSummaryPanel from './PowerSummaryPanel.vue'
 import StaPanel from './StaPanel.vue'
 import StepDetailsPanel from './StepDetailsPanel.vue'
-import { resolveFlowInsightModules } from './flowInsightsModule'
+import {
+  resolveFlowInsightModules,
+  type FlowInsightsModuleId,
+} from './flowInsightsModule'
 import type { EmirSummaryModel } from './emirSummary'
 import type { PowerSummaryModel } from './powerSummary'
 import type { StepDetailsModel } from './stepDetails'
@@ -124,8 +136,11 @@ import type {
   StepResourcesModel,
 } from './flowInsightsData'
 
+const { t } = useI18n()
+
 const props = defineProps<{
   steps: FlowInsightStep[]
+  workspacePath?: string
   stepResources: StepResourcesModel | null
   dbTrends: DbTrendModel | null
   instanceComposition?: {
@@ -150,16 +165,16 @@ const props = defineProps<{
   timingIssuesArtifact?: WorkspaceArtifactDescriptor | null
   loading?: boolean
   dialogOnly?: boolean
-  selectedModule?: string | null
+  selectedModule?: FlowInsightsModuleId | null
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; 'chip-viewer-error': [] }>()
 
 const DATA_SNAPSHOT_ROWS = 3
 const DATA_SNAPSHOT_COLUMNS = 3
 const DATA_SNAPSHOT_CELL_COUNT = DATA_SNAPSHOT_ROWS * DATA_SNAPSHOT_COLUMNS
 
-const activeTab = ref<string | null>(null)
+const activeTab = ref<FlowInsightsModuleId | null>(null)
 const dialogVisible = ref(false)
 const dialogMaximized = ref(false)
 
@@ -187,7 +202,7 @@ const activeModule = computed(
   () => modules.value.find((module) => module.id === activeTab.value) ?? null,
 )
 
-function openModule(moduleId: string): void {
+function openModule(moduleId: FlowInsightsModuleId): void {
   activeTab.value = moduleId
   dialogMaximized.value = false
   dialogVisible.value = true

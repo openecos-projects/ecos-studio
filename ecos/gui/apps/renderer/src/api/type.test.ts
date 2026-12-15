@@ -102,11 +102,11 @@ describe('step metadata ↔ flow step registry consistency', () => {
       StepEnum.SIGNOFF,
       StepEnum.ABSTRACT_LEF,
     ])
-    // StepEnum holds the pre-rename spellings and eccNames the persisted ones;
-    // matching accepts both.
+    // StepEnum holds the pre-rename spellings, eccNames the persisted ones,
+    // and aliases extra ECC steps not in the pre-rename contract (e.g. diff_opt).
     const registryNames = new Set(
       flowStepRegistry.flatMap((step) =>
-        step.eccNames.map((name) => eccFlowStepKey(name)),
+        [...step.eccNames, ...step.aliases].map((name) => eccFlowStepKey(name)),
       ),
     )
     for (const value of Object.values(StepEnum)) {

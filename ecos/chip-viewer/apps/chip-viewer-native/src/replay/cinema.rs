@@ -430,8 +430,8 @@ fn no_hard_macros(record: &Recording) -> bool {
     for index in 0..record.manifest.frames.len() {
         let before = scene.objects.clone();
         if record
-            .scene_delta(index)
-            .and_then(|delta| scene.apply(delta).map_err(anyhow::Error::msg))
+            .scene_delta(index, &|| true)
+            .and_then(|(delta, _)| scene.apply(delta).map_err(anyhow::Error::msg))
             .is_err()
             || (index > 0 && scene.objects != before)
             || scene.objects.values().any(|object| object.kind == "macro")

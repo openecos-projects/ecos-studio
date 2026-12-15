@@ -21,7 +21,7 @@ impl PendingReload {
     pub(super) fn start(manifest_path: PathBuf, completion: ReloadCompletion) -> Self {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let result = ChipViewDb::open(&manifest_path)
+            let result = ChipViewDb::open_allow_empty_view(&manifest_path)
                 .map(PreparedViewer::from)
                 .map_err(|err| err.to_string());
             let _ = sender.send(result);
@@ -42,6 +42,12 @@ impl PendingReload {
 /// swapped in; success and failure outcomes both run on the UI thread once
 /// the background open resolves.
 pub(super) enum ReloadCompletion {
+    SwitchStep(
+        String,
+        Box<analysis_loader::SnapshotSidecars>,
+        crate::EditDomain,
+    ),
+    Refresh(Box<analysis_loader::SnapshotSidecars>),
     /// Report the outcome through `last_edit_result` (toolbar / external
     /// file-watch refresh).
     Notify {
@@ -53,12 +59,14 @@ pub(super) enum ReloadCompletion {
         result: GeometryEditResult,
         message: String,
     },
-    /// Finish a save/discard session action and optionally close the window.
+    /// Finish a save/discard session action and optionally close the window or
+    /// signal ECOS Studio to resume the flow.
     SessionAction {
         result: SessionActionResult,
         expected_action: SessionActionKind,
-        expected_command_id: u64,
+        expected_command_id: SessionCommandId,
         close_after: bool,
+        resume_flow_after: bool,
     },
 }
 
@@ -70,13 +78,24 @@ impl ReloadCompletion {
         }
     }
 
-    fn apply_success(self, viewer: &mut LoadedViewer) -> bool {
+    fn apply_success(self, viewer: &mut LoadedViewer) -> ReloadOutcome {
         match self {
+            ReloadCompletion::SwitchStep(..) => ReloadOutcome {
+                refresh: Some(Ok(())),
+                ..Default::default()
+            },
+            ReloadCompletion::Refresh(_) => {
+                viewer.last_edit_result = Some("Geometry snapshot reloaded".into());
+                ReloadOutcome {
+                    refresh: Some(Ok(())),
+                    ..Default::default()
+                }
+            }
             ReloadCompletion::Notify {
                 success_message, ..
             } => {
                 viewer.last_edit_result = Some(success_message);
-                false
+                ReloadOutcome::default()
             }
             ReloadCompletion::EditResult { result, message } => {
                 viewer.finish_macro_edit_result(&result);
@@ -86,17 +105,28 @@ impl ReloadCompletion {
                 ) {
                     viewer.session_dirty = true;
                 }
+                viewer.complete_macro_history();
                 viewer.last_edit_result = Some(message);
                 viewer.pending_edit = None;
-                false
+                ReloadOutcome::default()
             }
             ReloadCompletion::SessionAction {
                 result,
                 expected_action,
                 expected_command_id,
                 close_after,
+                resume_flow_after,
             } => {
+                if expected_action == SessionActionKind::Save {
+                    if let Some(staging) = viewer.macro_staging.as_mut() {
+                        staging.remember_saved();
+                    }
+                    if resume_flow_after {
+                        viewer.pending_resume_flow = true;
+                    }
+                }
                 viewer.session_dirty = false;
+                viewer.macro_history = Default::default();
                 viewer.close_confirmation_visible = false;
                 let message = session_action_result_message(&result);
                 viewer.last_edit_result = Some(message.clone());
@@ -107,17 +137,35 @@ impl ReloadCompletion {
                     100,
                     message,
                 ));
-                close_after
+                ReloadOutcome {
+                    close_window: close_after && !resume_flow_after,
+                    ..Default::default()
+                }
             }
         }
     }
 
-    fn apply_failure(self, viewer: &mut LoadedViewer, err: String) {
+    fn apply_failure(self, viewer: &mut LoadedViewer, err: String) -> ReloadOutcome {
         match self {
+            ReloadCompletion::SwitchStep(name, _, _) => {
+                viewer.step_switch_failed(format!("Could not load {name}: {err}"));
+                return ReloadOutcome {
+                    refresh: Some(Err(err)),
+                    ..Default::default()
+                };
+            }
+            ReloadCompletion::Refresh(_) => {
+                viewer.last_edit_result = Some(format!("Failed to reload geometry: {err}"));
+                return ReloadOutcome {
+                    refresh: Some(Err(err)),
+                    ..Default::default()
+                };
+            }
             ReloadCompletion::Notify { failure_prefix, .. } => {
                 viewer.last_edit_result = Some(format!("{failure_prefix}: {err}"));
             }
             ReloadCompletion::EditResult { .. } => {
+                viewer.abort_macro_queue("geometry reload failed");
                 viewer.last_edit_result = Some(format!("failed to reload geometry: {err}"));
                 viewer.pending_edit = None;
             }
@@ -141,21 +189,27 @@ impl ReloadCompletion {
                 ));
             }
         }
+        ReloadOutcome::default()
     }
+}
+
+#[derive(Default)]
+pub(super) struct ReloadOutcome {
+    pub(super) close_window: bool,
+    pub(super) refresh: Option<Result<(), String>>,
 }
 
 impl LoadedViewer {
     /// Completes an in-flight background reload when the worker has finished:
     /// swaps the prepared snapshot in atomically and runs the follow-up the
-    /// trigger requested. Returns true only when a completed save/discard
-    /// asked the window to close.
-    pub(super) fn poll_reload(&mut self) -> bool {
+    /// trigger requested, including a refresh result or a request to close.
+    pub(super) fn poll_reload(&mut self) -> ReloadOutcome {
         let Some(pending) = self.pending_reload.as_ref() else {
-            return false;
+            return ReloadOutcome::default();
         };
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Empty) => return ReloadOutcome::default(),
             Err(mpsc::TryRecvError::Disconnected) => {
                 Err("geometry reload stopped before returning a result".to_string())
             }
@@ -166,13 +220,47 @@ impl LoadedViewer {
             .expect("pending reload presence checked above");
         match result {
             Ok(prepared) => {
-                self.replace_db(prepared);
-                pending.completion.apply_success(self)
+                let mut completion = pending.completion;
+                if let ReloadCompletion::Refresh(paths) = &mut completion {
+                    self.apply_snapshot_sidecars(std::mem::take(paths.as_mut()));
+                }
+                if matches!(
+                    completion,
+                    ReloadCompletion::SessionAction {
+                        expected_action: SessionActionKind::Discard,
+                        ..
+                    }
+                ) {
+                    if let Some(staging) = self.macro_staging.as_mut() {
+                        staging.restore_saved();
+                    }
+                }
+                if let ReloadCompletion::SwitchStep(name, paths, domain) = &mut completion {
+                    self.macro_staging = None;
+                    self.macro_history = Default::default();
+                    self.manifest_macro_mode = false;
+                    self.wires = Default::default();
+                    self.wire_tools = Default::default();
+                    self.wire_diagnostics.clear();
+                    self.replace_step(prepared, name, std::mem::take(paths.as_mut()));
+                    self.configure_domain(*domain);
+                    if *domain == crate::EditDomain::Macro {
+                        let staging = self
+                            .launch_macro_staging
+                            .as_ref()
+                            .filter(|(manifest, _)| manifest == &self.db.snapshot().manifest().path)
+                            .and_then(|(_, file)| MacroStagingState::load(file, &self.db));
+                        self.manifest_macro_mode = staging.is_some();
+                        self.macro_staging =
+                            staging.or_else(|| MacroStagingState::snapshot_inventory(&self.db));
+                        self.left_dock_tab = Some(LeftDockTab::Macros);
+                    }
+                } else {
+                    self.replace_db(prepared);
+                }
+                completion.apply_success(self)
             }
-            Err(err) => {
-                pending.completion.apply_failure(self, err);
-                false
-            }
+            Err(err) => pending.completion.apply_failure(self, err),
         }
     }
 

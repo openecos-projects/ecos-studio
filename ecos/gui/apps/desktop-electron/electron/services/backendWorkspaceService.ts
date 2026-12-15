@@ -1,3 +1,8 @@
+import {
+  readEngineeringAnalysis,
+  enrichLecResources,
+} from './engineering-analysis/engineeringAnalysisService'
+import { latestStages } from './eccCli/runTelemetry'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -49,7 +54,7 @@ import {
   identityFromManifest,
   pathsEqual,
 } from './backendWorkspaceOverviewProjection'
-import { flowInsightsSection } from './backendWorkspaceFlowInsights'
+import { missingTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
 import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
 import { readWorkspaceFlowFile } from './eccCli/persistedState'
@@ -167,6 +172,13 @@ export class BackendWorkspaceService {
 
   constructor(private readonly options: BackendWorkspaceServiceOptions) {}
 
+  async readEngineeringAnalysis(request: unknown) {
+    return readEngineeringAnalysis(
+      request,
+      await this.options.workspaceRootProvider.getProjectRoot(),
+    )
+  }
+
   async getOverview(): Promise<BackendWorkspaceOverviewResult> {
     const windowId = requireWindowScopeId()
     const context = this.contextForWindow(windowId)
@@ -267,6 +279,9 @@ export class BackendWorkspaceService {
     const flow = flowSection(snapshot)
     const checklist = checklistSection(snapshot, flow)
     const insights = context.flowInsights
+    const stages = context.workspaceRoot
+      ? await latestStages(context.workspaceRoot, request.stepId).catch(() => [])
+      : []
     const detail = workspaceStepDetail(
       snapshot,
       request.stepId,
@@ -276,6 +291,7 @@ export class BackendWorkspaceService {
         ? insights.data
         : null,
       snapshot.staleSnapshot,
+      stages,
     )
     if (
       (detail.status === 'ready' || detail.status === 'partial') &&
@@ -287,12 +303,13 @@ export class BackendWorkspaceService {
               artifactRequest,
             )
         : undefined
-      detail.data.subflow = await readWorkspaceSubflow(
-        snapshot,
-        context.workspaceRoot,
-        request.stepId,
-        reader,
-      )
+      if (detail.data.subflow.status === 'missing')
+        detail.data.subflow = await readWorkspaceSubflow(
+          snapshot,
+          context.workspaceRoot,
+          request.stepId,
+          reader,
+        )
       const analysis = detail.data.analysis
       if (!analysis.lec) {
         analysis.lec = await readWorkspaceLecResult(
@@ -620,10 +637,22 @@ export class BackendWorkspaceService {
     const resultProjection = snapshot?.ok ? projectWorkspaceResults(snapshot) : null
     const displaySnapshot = resultProjection?.snapshot ?? snapshot
     const flow = flowSection(snapshot, liveFlow ?? undefined)
+    await enrichLecResources(workspaceRoot, flow)
     const checklist = checklistSection(displaySnapshot, flow)
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
-    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor)
-    const displayFlowInsights = flowInsightsSection(displaySnapshot, flow, qor.qor)
+    const readService = this.options.projectManagementReadService
+    const missingCorners = await missingTimingCorners(
+      snapshot,
+      workspaceRoot,
+      readService.readVerifiedArtifact?.bind(readService),
+    )
+    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor, missingCorners)
+    const displayFlowInsights = flowInsightsSection(
+      displaySnapshot,
+      flow,
+      qor.qor,
+      missingCorners,
+    )
     const displayArtifacts = artifactSection(
       displaySnapshot,
       resultProjection?.staleArtifactIds,

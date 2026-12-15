@@ -1,5 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import {
+  access,
+  realpath,
+  lstat,
+  mkdtemp,
+  writeFile,
+  rm,
+  symlink,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -7,16 +15,20 @@ import {
   desktopApiIpcChannels,
   desktopMenuEventIds,
   type ChipViewerOpenStatus,
+  type ChipViewerStateEvent,
+  type ChipViewerSelectionEvent,
   type EccRuntimeEvent,
   type EccBackgroundOperationProjection,
   type DesktopShutdownStatus,
   type EccWorkspaceCreateRequest,
 } from '@ecos-studio/shared'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 interface MockBrowserWindow {
   isDestroyed(): boolean
   webContents: {
+    id?: number
+    isDestroyed?(): boolean
     send(...args: unknown[]): void
   }
 }
@@ -27,10 +39,12 @@ const {
   openExternal,
   openPath,
   showMessageBox,
+  showItemInFolder,
   showOpenDialog,
   showSaveDialog,
   mkdirMock,
   realpathMock,
+  renameMock,
   statMock,
 } = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
@@ -39,7 +53,9 @@ const {
   openExternal: vi.fn(),
   openPath: vi.fn(),
   realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
+  renameMock: vi.fn<typeof import('node:fs/promises').rename>(),
   showMessageBox: vi.fn(),
+  showItemInFolder: vi.fn(),
   showOpenDialog: vi.fn(),
   showSaveDialog: vi.fn(),
   statMock: vi.fn(),
@@ -51,6 +67,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...actual,
     mkdir: mkdirMock,
     realpath: realpathMock.mockImplementation(actual.realpath),
+    rename: renameMock.mockImplementation(actual.rename),
     stat: statMock,
   }
 })
@@ -71,6 +88,7 @@ vi.mock('electron', () => ({
   shell: {
     openExternal,
     openPath,
+    showItemInFolder,
   },
 }))
 
@@ -104,16 +122,21 @@ vi.mock('../services/workspaceRerun', () => ({
 
 import { registerIpc, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
+import { ProjectScopeService } from '../services/projectScopeService'
+import { runWithWindowScope } from '../services/windowScopeContext'
 import { getAgentOperationAssociation } from '../services/agent/agentOperationAssociations'
 
 type RegisteredHandler = (event: { sender: unknown }, ...args: unknown[]) => unknown
 
 function registerHandlers(
   agentRuntimeService?: DesktopBridgeServices['agentRuntimeService'],
+  agentQuickRunRoot?: string,
 ) {
   const handlers = new Map<string, RegisteredHandler>()
   const services = {
     agentRuntimeService,
+    agentQuickRunRoot,
+    getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
     settingsStore: {
       delete: vi.fn(),
       get: vi.fn(),
@@ -121,6 +144,14 @@ function registerHandlers(
     },
     projectManifestService: {
       mutate: vi.fn(),
+    },
+    workspaceDiagnostics: {
+      previewWorkspaceRepair: vi.fn(),
+      applyWorkspaceRepair: vi.fn(),
+      exportDiagnosticBundle: vi.fn(),
+      checkWorkspaceReadiness: vi.fn(),
+      inspectProjectDoctor: vi.fn(),
+      repairProjectDoctor: vi.fn(),
     },
     projectDoctorService: {
       check: vi.fn(),
@@ -137,6 +168,7 @@ function registerHandlers(
       onChanged: vi.fn(),
     },
     backendWorkspaceService: {
+      readEngineeringAnalysis: vi.fn(),
       clearWindow: vi.fn(),
       getArtifact: vi.fn(),
       getChecklistEvidence: vi.fn(),
@@ -210,6 +242,10 @@ function registerHandlers(
       resolveStepInfo: vi.fn(),
     },
     resourceManagerService: {
+      getMirrorPreference: vi.fn(async () => 'auto' as const),
+      setMirrorPreference: vi.fn<
+        DesktopBridgeServices['resourceManagerService']['setMirrorPreference']
+      >(async (mode) => mode),
       cancelResource: vi.fn(),
       getResource: vi.fn(),
       readMpcSpec: vi.fn(),
@@ -290,6 +326,7 @@ function registerHandlers(
       readWorkspaceConfiguration: vi.fn().mockResolvedValue({}),
       refreshConfig: vi.fn(),
       releaseWorkspace: vi.fn().mockResolvedValue({ ok: true }),
+      resetLayoutWireEdits: vi.fn(),
       retryFinalSnapshot: vi.fn(),
       resetFlow: vi.fn(),
       runFlow: vi.fn(),
@@ -371,6 +408,24 @@ function registerHandlers(
       write: vi.fn(),
     },
     chipViewerService: {
+      focusTarget: vi.fn(),
+      setTheme: vi.fn(),
+      notifySnapshotUpdating: vi.fn(),
+      reloadSnapshot: vi.fn(),
+      onStateChanged: undefined as ((event: ChipViewerStateEvent) => void) | undefined,
+      onSelectionChanged: undefined as
+        | ((event: ChipViewerSelectionEvent) => void)
+        | undefined,
+      onResumeFlow:
+        undefined as DesktopBridgeServices['chipViewerService']['onResumeFlow'],
+      isLayoutEditActive: vi.fn<(workspacePath: string) => boolean>(),
+      isWorkspaceMutationBusy: vi.fn<(workspaceHandle: string) => boolean>(),
+      beginWorkspaceRun: vi.fn<
+        DesktopBridgeServices['chipViewerService']['beginWorkspaceRun']
+      >(async (_request, guard) => {
+        guard()
+        return async () => undefined
+      }),
       isOpen: vi.fn<DesktopBridgeServices['chipViewerService']['isOpen']>(),
       onWorkspaceRevisionChanged:
         undefined as DesktopBridgeServices['chipViewerService']['onWorkspaceRevisionChanged'],
@@ -513,6 +568,179 @@ describe('registerIpc', () => {
     expect(Array.from(handlers.keys()).sort()).toEqual(
       Object.values(desktopApiIpcChannels).sort(),
     )
+  })
+
+  it('scans Studio storage and scopes folder access to the inspecting window', async () => {
+    const { handlers } = registerHandlers()
+    const root = await mkdtemp(join(tmpdir(), 'ecos-studio-storage-ipc-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    await writeFile(
+      join(root, 'project.json'),
+      JSON.stringify({
+        project_id: 'storage-project',
+        name: 'Storage Project',
+        workspaces: [],
+      }),
+    )
+    openPath.mockResolvedValue('')
+    const sender = { id: 7 }
+    const inspect = handlers.get(desktopApiIpcChannels.studioStorageInspect)!
+    const openFolder = handlers.get(desktopApiIpcChannels.studioStorageOpenInFolder)!
+    await expect(inspect({ sender }, root)).resolves.toMatchObject({ ok: false })
+    await expect(openFolder({ sender }, root)).resolves.toBe(false)
+    await expect(inspect({ sender }, [root])).resolves.toMatchObject({
+      projects: [{ projectRoot: root, name: 'Storage Project' }],
+    })
+    await expect(openFolder({ sender: { id: 8 } }, root)).resolves.toBe(false)
+    await expect(openFolder({ sender }, root)).resolves.toBe(true)
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(root)
+    const manifest = join(root, 'project.json')
+    await expect(openFolder({ sender }, manifest)).resolves.toBe(true)
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(manifest)
+  })
+
+  it('jails Studio source handlers to an existing project', async () => {
+    const { handlers } = registerHandlers()
+    const root = await mkdtemp(join(tmpdir(), 'ecos-studio-sources-ipc-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const sender = { id: 7 }
+    const list = handlers.get(desktopApiIpcChannels.studioSourcesListFiles)!
+    const read = handlers.get(desktopApiIpcChannels.studioSourcesReadFile)!
+    const write = handlers.get(desktopApiIpcChannels.studioSourcesWriteFile)!
+    const search = handlers.get(desktopApiIpcChannels.studioSourcesSearchFiles)!
+    await expect(list({ sender }, root)).resolves.toMatchObject({ ok: false })
+    await writeFile(join(root, 'project.json'), '{"project_id":"demo","workspaces":[]}')
+    await writeFile(join(root, 'top.v'), 'module demo; endmodule')
+    await expect(list({ sender }, root)).resolves.toMatchObject({
+      files: expect.arrayContaining([expect.objectContaining({ relativePath: 'top.v' })]),
+    })
+    await expect(read({ sender }, root, '../top.v')).resolves.toMatchObject({ ok: false })
+    await expect(write({ sender }, root, 'project.json', '{}')).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(
+      write({ sender }, root, 'top.v', 'module changed; endmodule'),
+    ).resolves.toMatchObject({ relativePath: 'top.v' })
+    await expect(search({ sender }, root, 'changed')).resolves.toMatchObject({
+      hits: [
+        {
+          relativePath: 'top.v',
+          line: 1,
+          column: 8,
+          preview: 'module changed; endmodule',
+        },
+      ],
+    })
+  })
+
+  it('scaffolds a built-in template before the project manifest exists', async () => {
+    const { handlers, services } = registerHandlers()
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const root = await fs.realpath(await mkdtemp(join(tmpdir(), 'ecos-template-ipc-')))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    mkdirMock.mockImplementation(fs.mkdir)
+    const scaffold = handlers.get(desktopApiIpcChannels.studioSourcesScaffoldTemplate)!
+    const sender = { id: 7 }
+    await expect(scaffold({ sender }, null)).resolves.toMatchObject({ ok: false })
+    services.shutdownCoordinator.isMutationBlocked.mockReturnValueOnce(true)
+    await expect(
+      scaffold({ sender }, { targetDir: root, templateId: 'gcd' }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'SHUTDOWN_IN_PROGRESS' },
+    })
+    await expect(
+      scaffold({ sender }, { targetDir: root, templateId: 'gcd' }),
+    ).resolves.toMatchObject({
+      targetDir: root,
+      templateId: 'gcd',
+      rtlFiles: [join(root, 'rtl', 'gcd.v')],
+      sdcFile: join(root, 'constraints', 'design.sdc'),
+    })
+  })
+
+  it('reads and writes Studio metadata only for existing projects', async () => {
+    const { handlers, services } = registerHandlers()
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const root = await fs.mkdtemp(join(tmpdir(), 'ecos-studio-meta-ipc-'))
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+    statMock.mockImplementation(fs.stat)
+    mkdirMock.mockImplementation(fs.mkdir)
+    const sender = { id: 7 }
+    const read = handlers.get(desktopApiIpcChannels.studioMetaRead)!
+    const update = handlers.get(desktopApiIpcChannels.studioMetaUpdate)!
+    services.projectManagementReadService.readManifest.mockResolvedValueOnce(null)
+    await expect(read({ sender }, root)).resolves.toMatchObject({ ok: false })
+    services.projectManagementReadService.readManifest.mockResolvedValue({
+      project_id: 'demo',
+    })
+    const patch = {
+      workspaceAnnotations: { a: { pinned: true, tags: ['fast'], note: '' } },
+    }
+    await expect(update({ sender }, root, patch)).resolves.toMatchObject(patch)
+    await expect(read({ sender }, root)).resolves.toMatchObject(patch)
+    expect((await lstat(join(root, '.ecos', 'studio_meta.json'))).isFile()).toBe(true)
+  })
+
+  it('validates diagnostic IPC and gates repair during shutdown', async () => {
+    const { handlers, services } = registerHandlers()
+    const event = { sender: { id: 7 } },
+      projectPath = '/project'
+    const invoke = (key: keyof typeof services.workspaceDiagnostics, input: unknown) =>
+      handlers.get(desktopApiIpcChannels[key])!(event, input)
+    const request = {
+      projectPath,
+      workspacePath: '/project/ws',
+      action: 'refresh_workspace',
+    }
+    for (const method of ['previewWorkspaceRepair', 'exportDiagnosticBundle'] as const) {
+      await invoke(method, request)
+      expect(services.workspaceDiagnostics[method]).toHaveBeenCalledOnce()
+    }
+    await expect(
+      invoke('applyWorkspaceRepair', { ...request, targetWorkspace: '../other' }),
+    ).resolves.toMatchObject({ ok: false })
+    expect(services.workspaceDiagnostics.applyWorkspaceRepair).not.toHaveBeenCalled()
+    services.workspaceDiagnostics.applyWorkspaceRepair.mockResolvedValue({
+      availability: 'available',
+      status: 'applied',
+    })
+    await invoke('applyWorkspaceRepair', request)
+    expect(services.workspaceDiagnostics.applyWorkspaceRepair).toHaveBeenCalledOnce()
+    await invoke('checkWorkspaceReadiness', {
+      projectPath,
+      workspacePath: '/project/ws',
+      mode: 'deep',
+    })
+    expect(services.workspaceDiagnostics.checkWorkspaceReadiness).toHaveBeenCalledOnce()
+    await expect(
+      invoke('checkWorkspaceReadiness', {
+        projectPath,
+        workspacePath: 'ws',
+        mode: 'other',
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid workspace check request.' },
+    })
+    await invoke('inspectProjectDoctor', { projectPath })
+    expect(services.workspaceDiagnostics.inspectProjectDoctor).toHaveBeenCalledWith({
+      projectPath,
+    })
+    await expect(
+      invoke('repairProjectDoctor', { projectPath, action: 'other' }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid project repair request.' },
+    })
+    await invoke('repairProjectDoctor', { projectPath, action: 'reconcile' })
+    services.shutdownCoordinator.isMutationBlocked.mockReturnValue(true)
+    await expect(
+      invoke('repairProjectDoctor', { projectPath, action: 'fix' }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'SHUTDOWN_IN_PROGRESS' } })
+    expect(services.workspaceDiagnostics.repairProjectDoctor).toHaveBeenCalledTimes(1)
   })
 
   it('validates Workspace creation without binding the PDK or registering the root', async () => {
@@ -2016,6 +2244,127 @@ describe('registerIpc', () => {
     },
   )
 
+  it.each([false, true])(
+    'checks edit protection before executing a prepared Agent rerun (editor open: %s)',
+    async (editorOpen) => {
+      let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
+      const agentRuntimeService = {
+        onEvent: vi.fn((listener) => {
+          emitAgentEvent = listener
+          return () => undefined
+        }),
+        sendMessage: vi.fn(),
+        start: vi.fn(),
+        startSession: vi.fn(async (request) => ({ sessionId: request.sessionId })),
+      } as unknown as DesktopBridgeServices['agentRuntimeService']
+      const { handlers, services } = registerHandlers(agentRuntimeService)
+      const window = {
+        focus: vi.fn(),
+        isDestroyed: vi.fn(() => false),
+        isMinimized: vi.fn(() => false),
+        restore: vi.fn(),
+        show: vi.fn(),
+      }
+      const owner = {
+        id: 101,
+        isDestroyed: vi.fn(() => false),
+        once: vi.fn(),
+        send: vi.fn(),
+      }
+      const session = { providerId: 'ecos_agent', sessionId: 'gui-session-1' }
+      const contract = {
+        design_id: 'gcd',
+        end_step: 'Harden',
+        execution_scope: 'full_flow' as const,
+        parameter_patch: [{ knob_id: 'place.target_density', value: 0.55 }],
+        requires_gui_review: true as const,
+        rerun_id: 'gcd_rerun_place',
+        schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
+        source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
+        source_flow_json_sha256: 'a'.repeat(64),
+        source_stage_artifact_sha256: 'b'.repeat(64),
+        source_workspace: '/runs/gcd',
+        target_step: 'place',
+        target_workspace: '/runs/gcd_rerun_place',
+      }
+      fromWebContents.mockReturnValue(window)
+      workspaceWindowRegistry.register(contract.source_workspace, window)
+      mockAgentWorkspaceContext(services)
+      services.eccRuntimeService.deriveWorkspace.mockResolvedValue({
+        directory: contract.target_workspace,
+        workspaceHandle: 'target-gui-handle',
+        workspaceId: contract.rerun_id,
+        workspaceRevision: 1,
+      })
+      const preparation = {
+        directory: contract.target_workspace,
+        stepName: 'placement',
+      }
+      prepareWorkspaceRerunMock.mockImplementation(async (_contract, derive) => {
+        await derive({
+          directory: contract.source_workspace,
+          resetFromStep: 'placement',
+          targetDirectory: contract.target_workspace,
+        })
+        return preparation
+      })
+      await openBackendWorkspace(
+        handlers,
+        { sender: owner },
+        { directory: contract.source_workspace },
+      )
+      await handlers.get(desktopApiIpcChannels.agentStartSession)?.(
+        { sender: owner },
+        session,
+      )
+      emitAgentEvent?.({ ...session, type: 'workspace_rerun', workspaceRerun: contract })
+
+      const forwarded = owner.send.mock.calls[0]?.[1]
+      if (!forwarded || typeof forwarded !== 'object') {
+        throw new Error('Workspace rerun event was not forwarded.')
+      }
+      const rerunToken = (forwarded as { workspaceRerunToken: string })
+        .workspaceRerunToken
+      const prepared = (await handlers.get(
+        desktopApiIpcChannels.workspacePrepareFlowAgentRerun,
+      )?.({ sender: owner }, { token: rerunToken })) as { executionToken: string }
+
+      workspaceWindowRegistry.register(contract.target_workspace, window)
+      services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
+        engineeringSnapshot: {
+          workspaceRevision: 1,
+          workspaceId: contract.rerun_id,
+          cause: 'workspace.derived',
+        },
+      })
+      services.chipViewerService.isLayoutEditActive.mockReturnValue(editorOpen)
+      const execution = handlers.get(
+        desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
+      )?.({ sender: owner }, { token: prepared.executionToken })
+      await vi.waitFor(() =>
+        expect(services.chipViewerService.isLayoutEditActive).toHaveBeenCalledWith(
+          contract.target_workspace,
+        ),
+      )
+      if (editorOpen) {
+        await expect(execution).resolves.toMatchObject({
+          ok: false,
+          error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' },
+        })
+        expect(executeWorkspaceRerunMock).not.toHaveBeenCalled()
+        return
+      }
+      await expect(execution).resolves.toBeUndefined()
+      expect(executeWorkspaceRerunMock).toHaveBeenCalledWith(
+        contract,
+        services.eccRuntimeService,
+        'target-gui-handle',
+        1,
+        preparation,
+      )
+    },
+  )
+
   it('executes a rerun when ECC opens the target under a canonical path alias', async () => {
     let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
     const agentRuntimeService = {
@@ -2716,6 +3065,37 @@ describe('registerIpc', () => {
     })
   })
 
+  it('validates persisted mirror modes and individual overrides at the bridge', async () => {
+    const { handlers, services } = registerHandlers()
+    const get = handlers.get(desktopApiIpcChannels.resourcesGetMirrorPreference)!
+    const set = handlers.get(desktopApiIpcChannels.resourcesSetMirrorPreference)!
+    const install = handlers.get(desktopApiIpcChannels.resourcesInstall)!
+    const event = { sender: { send: vi.fn() } }
+
+    await expect(get(event)).resolves.toBe('auto')
+    await expect(set(event, 'github')).resolves.toBe('github')
+    await expect(set(event, 'cnb')).resolves.toBe('cnb')
+    await expect(set(event, { mode: 'auto' })).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid resource mirror mode' },
+    })
+    await expect(
+      install(event, { resourceId: 'tool:yosys', mirrorMode: null }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid resource mirror mode' },
+    })
+    expect(services.resourceManagerService.installResource).not.toHaveBeenCalled()
+
+    await install(event, { resourceId: 'tool:yosys', mirrorMode: 'cnb' })
+    expect(services.resourceManagerService.installResource).toHaveBeenCalledWith(
+      'tool:yosys',
+      undefined,
+      expect.any(Function),
+      'cnb',
+    )
+  })
+
   it('broadcasts registry changes to all live windows after a background refresh', () => {
     const { services } = registerHandlers()
     const send = vi.fn()
@@ -3382,6 +3762,143 @@ describe('registerIpc', () => {
     },
   )
 
+  it('validates and forwards Chip Viewer commands in the active workspace', async () => {
+    const { handlers, services } = registerHandlers()
+    const api = services.chipViewerService
+    const workspacePath = await mkdtemp(join(tmpdir(), 'ecos-viewer-ipc-'))
+    onTestFinished(() => rm(workspacePath, { recursive: true, force: true }))
+    services.workspaceService.getProjectRoot.mockResolvedValue(workspacePath)
+    const invoke = (channel: string, request: unknown) =>
+      handlers.get(channel)?.({ sender: {} }, request)
+    const focus = {
+      workspacePath,
+      step: 'STA',
+      kind: 'timing_path',
+      bbox: [0, -5, 10, 20],
+      highlightNet: 'clk',
+    }
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerFocusTarget, focus),
+    ).resolves.toBeUndefined()
+    expect(api.focusTarget).toHaveBeenCalledWith(expect.objectContaining(focus))
+    for (const invalid of [
+      { ...focus, workspacePath: '/work/other' },
+      { ...focus, step: '../route' },
+      { ...focus, kind: 'invalid' },
+      { ...focus, bbox: [0.1, 1, 2, 3] },
+      { ...focus, bbox: [0, 1, 2, Infinity] },
+      { ...focus, bbox: Array.from({ length: 4 }) },
+      { ...focus, bbox: [0, 1, 2] },
+      { ...focus, raiseWindow: 'yes' },
+    ]) {
+      await expect(
+        invoke(desktopApiIpcChannels.chipViewerFocusTarget, invalid),
+      ).resolves.toMatchObject({ ok: false })
+    }
+    expect(api.focusTarget).toHaveBeenCalledTimes(1)
+    for (const request of [
+      { workspacePath, step: 'CTS', kind: 'clock_tree' },
+      { ...focus, kind: 'lvs', name: 'clk' },
+      { ...focus, kind: 'drc', layer: 'M1' },
+      { ...focus, kind: 'bbox', overlay: 'density', overlayName: 'place_density' },
+    ]) {
+      await invoke(desktopApiIpcChannels.chipViewerFocusTarget, request)
+      expect(api.focusTarget).toHaveBeenLastCalledWith(expect.objectContaining(request))
+    }
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerSetTheme, { theme: 'blue' }),
+    ).resolves.toMatchObject({ ok: false })
+    await invoke(desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' })
+    expect(api.setTheme).toHaveBeenCalledExactlyOnceWith('light')
+
+    const updating = { workspacePath, step: 'Route', message: 'Routing' }
+    await invoke(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating)
+    expect(api.notifySnapshotUpdating).toHaveBeenCalledExactlyOnceWith(updating)
+    await invoke(desktopApiIpcChannels.chipViewerReloadSnapshot, { workspacePath })
+    expect(api.reloadSnapshot).toHaveBeenCalledExactlyOnceWith({ workspacePath })
+    const open = {
+      projectPath: workspacePath,
+      step: 'Route',
+      theme: 'light',
+      mode: 'edit',
+    }
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'unknown' }),
+    ).resolves.toMatchObject({ ok: false })
+    await invoke(desktopApiIpcChannels.chipViewerOpen, open)
+    expect(api.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(open))
+  })
+
+  it('routes viewer state and selection only to live web contents authorized for the workspace', async () => {
+    const { services } = registerHandlers()
+    const rootA = await mkdtemp(join(tmpdir(), 'ecos-viewer-window-a-'))
+    const rootB = await mkdtemp(join(tmpdir(), 'ecos-viewer-window-b-'))
+    onTestFinished(async () => {
+      await Promise.all([rm(rootA, { recursive: true }), rm(rootB, { recursive: true })])
+    })
+    statMock.mockResolvedValue({ isDirectory: () => true })
+    const scope = new ProjectScopeService()
+    const workspaceA = await runWithWindowScope(1, () => scope.registerProjectRoot(rootA))
+    await runWithWindowScope(2, () => scope.registerProjectRoot(rootB))
+    const send = vi.fn()
+    const sendB = vi.fn()
+    const deadSend = vi.fn()
+    services.getAuthorizedWorkspaceRoot.mockImplementation((id) =>
+      scope.getRegisteredProjectRoot(id),
+    )
+    getAllWindows.mockReturnValue([
+      {
+        isDestroyed: () => false,
+        webContents: { id: 1, send, isDestroyed: () => false },
+      },
+      {
+        isDestroyed: () => false,
+        webContents: { id: 2, send: sendB, isDestroyed: () => false },
+      },
+      { isDestroyed: () => true, webContents: { id: 3, send: deadSend } },
+      {
+        isDestroyed: () => false,
+        webContents: { id: 4, send: deadSend, isDestroyed: () => true },
+      },
+    ])
+    const state: ChipViewerStateEvent = {
+      workspacePath: workspaceA,
+      step: 'Route',
+      mode: 'view',
+      theme: 'light',
+      open: true,
+      dirty: false,
+      saving: false,
+      busy: false,
+      editOpen: false,
+      snapshotUpdating: false,
+      snapshotEpoch: 1,
+    }
+    const selection: ChipViewerSelectionEvent = {
+      workspacePath: state.workspacePath,
+      step: state.step,
+      mode: state.mode,
+      shapeId: 1,
+      layerId: 2,
+      layerName: 'met1',
+      netName: 'clk',
+      bbox: null,
+      pinName: null,
+      instanceName: null,
+    }
+    services.chipViewerService.onStateChanged?.(state)
+    services.chipViewerService.onSelectionChanged?.(selection)
+    const resumeFlow = { workspacePath: state.workspacePath, step: 'preFloorplan' }
+    services.chipViewerService.onResumeFlow?.(resumeFlow)
+    expect(send.mock.calls).toEqual([
+      [desktopApiEventChannels.chipViewerStateChanged, state],
+      [desktopApiEventChannels.chipViewerSelectionChanged, selection],
+      [desktopApiEventChannels.chipViewerResumeFlow, resumeFlow],
+    ])
+    expect(sendB).not.toHaveBeenCalled()
+    expect(deadSend).not.toHaveBeenCalled()
+  })
+
   it.each(['ENOENT', 'EACCES'])(
     'uses a uniform viewer authorization error for %s',
     async (code) => {
@@ -3612,6 +4129,61 @@ describe('registerIpc', () => {
     })
   })
 
+  it('scopes layout edit history and reset to the owner and publishes the resulting revision', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), {
+      id: 14,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    })
+    const event = { sender }
+    const scope = { workspaceHandle: 'handle-1', step: 'routing' }
+    const mutation = { ...scope, commandId: 'reset-1', expectedWorkspaceRevision: 4 }
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'handle-1',
+    })
+    await openBackendWorkspace(handlers, event, { directory: '/work/demo' })
+    const read = handlers.get(desktopApiIpcChannels.workspaceReadLayoutEditSummary)!
+    const reset = handlers.get(desktopApiIpcChannels.workspaceResetLayoutEdits)!
+    await expect(read({ sender: { id: 17 } }, scope)).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(read(event, { ...scope, step: '../routing' })).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(reset({ sender: { id: 17 } }, mutation)).resolves.toMatchObject({
+      ok: false,
+    })
+    expect(services.eccRuntimeService.resetLayoutWireEdits).not.toHaveBeenCalled()
+    services.workspaceService.readOptionalProjectTextFile
+      .mockResolvedValueOnce('{"ops":[{},{}]}')
+      .mockResolvedValueOnce('ecc edit')
+    await expect(read(event, scope)).resolves.toEqual({ count: 2, tcl: 'ecc edit' })
+    expect(services.workspaceService.readOptionalProjectTextFile).toHaveBeenCalledWith(
+      '/work/demo/config/edit_routing.json',
+    )
+    services.eccRuntimeService.resetLayoutWireEdits.mockResolvedValue({
+      workspace_revision: 5,
+      geometry_manifest_path: 'manifest',
+    })
+    await expect(reset(event, mutation)).resolves.toMatchObject({ ok: false })
+    services.getAuthorizedWorkspaceRoot.mockReturnValue('/work/demo')
+    services.chipViewerService.isLayoutEditActive.mockReturnValueOnce(true)
+    await expect(reset(event, mutation)).resolves.toMatchObject({ ok: false })
+    expect(services.eccRuntimeService.resetLayoutWireEdits).not.toHaveBeenCalled()
+    await expect(reset(event, mutation)).resolves.toMatchObject({ workspace_revision: 5 })
+    expect(sender.send).toHaveBeenCalledWith(
+      desktopApiEventChannels.designRuntimeEvent,
+      expect.objectContaining({
+        event: expect.objectContaining({
+          type: 'workspace.committed',
+          workspaceRevision: 5,
+        }),
+      }),
+    )
+  })
+
   it('reads Backend Step Options from the owned ECC Workspace Session', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 42 } }
@@ -3741,6 +4313,22 @@ describe('registerIpc', () => {
       ok: false,
     })
     expect(services.eccRuntimeService.workspaceStepOutputs).not.toHaveBeenCalled()
+  })
+
+  it('delegates Engineering Analysis to the window-scoped backend', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { workspacePath: '/project/ws-a', domain: 'power' }
+    const snapshot = { workspacePath: request.workspacePath, power: {} }
+    services.backendWorkspaceService.readEngineeringAnalysis.mockResolvedValue(snapshot)
+    await expect(
+      handlers.get(desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis)?.(
+        { sender: { id: 41 } },
+        request,
+      ),
+    ).resolves.toEqual(snapshot)
+    expect(services.backendWorkspaceService.readEngineeringAnalysis).toHaveBeenCalledWith(
+      request,
+    )
   })
 
   it('delegates Backend Workspace queries to the scenario service', async () => {
@@ -3964,6 +4552,107 @@ describe('registerIpc', () => {
     })
     expect(services.eccRuntimeService.startFlowOperation).not.toHaveBeenCalled()
   })
+
+  it.each(['workspace.run', 'workspace.runStep'])(
+    'blocks %s while the workspace has an editable viewer',
+    async (command) => {
+      const { handlers, services } = registerHandlers()
+      const event = { sender: { id: 'owner' } }
+      services.eccRuntimeService.openWorkspace.mockResolvedValue({
+        directory: '/work/demo',
+        workspaceHandle: 'workspace-handle-1',
+      })
+      await openBackendWorkspace(handlers, event, { directory: '/work/demo' })
+      services.chipViewerService.isLayoutEditActive.mockReturnValue(true)
+      await expect(
+        handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
+          command,
+          payload: {
+            expectedWorkspaceRevision: 1,
+            idempotencyKey: 'command-1',
+            workspaceHandle: 'workspace-handle-1',
+            ...(command === 'workspace.runStep' ? { step: 'place' } : {}),
+          },
+        }),
+      ).resolves.toMatchObject({ error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' }, ok: false })
+      expect(
+        services.chipViewerService.isLayoutEditActive,
+      ).toHaveBeenCalledExactlyOnceWith('/work/demo')
+      expect(services.eccRuntimeService.startFlowOperation).not.toHaveBeenCalled()
+      expect(services.eccRuntimeService.startStepOperation).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['succeeded', 'failed', 'cancelled', 'wait rejected'])(
+    'runs viewer completion for workspace A after the window switches to B (%s)',
+    async (state) => {
+      const { handlers, services } = registerHandlers()
+      const event = { sender: { id: 71 } }
+      const workspaceA = '/work/a'
+      const workspaceB = '/work/b'
+      const workspaceHandle = 'handle-a'
+      const operationId = 'operation-a'
+      services.workspaceService.getProjectRoot.mockResolvedValue(workspaceA)
+      services.eccRuntimeService.openWorkspace.mockResolvedValue({
+        directory: workspaceA,
+        workspaceHandle,
+      })
+      const finish = vi.fn(async () => undefined)
+      services.chipViewerService.beginWorkspaceRun.mockImplementationOnce(
+        async (_request, guard) => {
+          guard()
+          return finish
+        },
+      )
+      await openBackendWorkspace(handlers, event, { directory: workspaceA })
+      services.eccRuntimeService.startStepOperation.mockResolvedValue({
+        operationId,
+        state: 'running',
+      })
+      let settle!: () => void
+      services.eccRuntimeService.waitForOperation.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = () => {
+              if (state === 'wait rejected') reject(new Error('Runtime stopped'))
+              else resolve({ operationId, state })
+            }
+          }),
+      )
+      await expect(
+        handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
+          command: 'workspace.runStep',
+          payload: {
+            workspaceHandle,
+            step: 'place',
+            idempotencyKey: 'run-a',
+            expectedWorkspaceRevision: 1,
+          },
+        }),
+      ).resolves.toMatchObject({ operationId })
+      expect(
+        services.chipViewerService.beginWorkspaceRun,
+      ).toHaveBeenCalledExactlyOnceWith(
+        { workspacePath: workspaceA, step: 'place' },
+        expect.any(Function),
+      )
+      expect(services.eccRuntimeService.waitForOperation).toHaveBeenCalledExactlyOnceWith(
+        { workspaceHandle, operationId },
+      )
+      services.workspaceService.getProjectRoot.mockResolvedValue(workspaceB)
+      await expect(
+        handlers.get(desktopApiIpcChannels.chipViewerReloadSnapshot)?.(event, {
+          workspacePath: workspaceA,
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: 'Chip Viewer requires the active workspace' },
+      })
+      expect(finish).not.toHaveBeenCalled()
+      settle()
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce())
+    },
+  )
 
   it('preserves the Optimization Parent Guard domain error across IPC', async () => {
     const agentRuntimeService = {
@@ -4787,6 +5476,40 @@ describe('registerIpc', () => {
     ).toBeLessThan(send.mock.invocationCallOrder[0]!)
   })
 
+  it('invalidates workspace and comparison facts only on settled CLI progress', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), {
+      id: 11,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    })
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'handle',
+    })
+    await openBackendWorkspace(handlers, { sender }, { directory: '/work/demo' })
+    const listener = services.eccRuntimeService.onEvent.mock.calls[0]?.[0]
+    const progress = {
+      type: 'operation.progress',
+      phase: 'running',
+      method: 'flow.run',
+      workspaceDirectory: '/work/demo',
+      workspaceHandle: 'handle',
+    } as const
+    listener?.(progress)
+    expect(services.backendWorkspaceService.invalidateWindow).not.toHaveBeenCalled()
+    expect(
+      services.backendProjectComparisonService.invalidateWorkspace,
+    ).not.toHaveBeenCalled()
+    listener?.({ ...progress, data: { stepCommitted: true, committedSteps: ['place'] } })
+    expect(
+      services.backendWorkspaceService.invalidateWindow,
+    ).toHaveBeenCalledExactlyOnceWith(11)
+    expect(
+      services.backendProjectComparisonService.invalidateWorkspace,
+    ).toHaveBeenCalledExactlyOnceWith('/work/demo')
+  })
+
   it('streams frontend subflow progress to its subscribed workspace window', async () => {
     const { handlers, services } = registerHandlers()
     const ownerSend = vi.fn()
@@ -5385,6 +6108,43 @@ describe('registerIpc', () => {
     expect(sender.send).not.toHaveBeenCalled()
   })
 
+  it('protects PTY range runs before shell creation and refreshes on exit', async () => {
+    const { services, handlers } = registerHandlers()
+    const cwd = await realpath(tmpdir())
+    services.getAuthorizedWorkspaceRoot.mockReturnValue(cwd)
+    const sender = Object.assign(new EventEmitter(), { id: 1, send: vi.fn() })
+    const create = () =>
+      handlers.get(desktopApiIpcChannels.shellCreateSession)!(
+        { sender },
+        { cwd, cols: 80, rows: 24, workspaceRun: true },
+      )
+    services.chipViewerService.isLayoutEditActive.mockReturnValueOnce(true)
+    await expect(create()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' },
+    })
+    expect(services.shellService.createSession).not.toHaveBeenCalled()
+    const finish = vi.fn(async () => {})
+    services.chipViewerService.beginWorkspaceRun.mockImplementationOnce(
+      async (_, guard) => {
+        guard()
+        return finish
+      },
+    )
+    services.shellService.createSession.mockResolvedValue({
+      sessionId: 'range',
+      pid: 22,
+      shell: 'sh',
+    })
+    await create()
+    expect(finish).not.toHaveBeenCalled()
+    services.shellService.createSession.mock.calls[0][1]({
+      exitCode: 1,
+      sessionId: 'range',
+    })
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(1))
+  })
+
   it('kills shell sessions when the renderer is destroyed or closes them explicitly', async () => {
     const { handlers, services } = registerHandlers()
     const sender = Object.assign(new EventEmitter(), {
@@ -5613,4 +6373,273 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).not.toHaveBeenCalled()
   })
+})
+
+it('allocates Quick Start projects exclusively and cleans up only owned pending attempts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-ipc-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  mkdirMock.mockImplementation(fs.mkdir)
+  const { handlers } = registerHandlers(undefined, root)
+  const event = { sender: { id: 7 } }
+  const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+  const finalize = handlers.get(desktopApiIpcChannels.appFinalizeQuickStartProject)!
+  const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+  const project = join(root, 'gcd')
+
+  const userProject = join(root, 'existing')
+  await fs.mkdir(userProject)
+  const fakeMarker = join(userProject, '.ecos-quick-start-pending')
+  await fs.writeFile(fakeMarker, 'attempt')
+  await expect(prepare(event, 'existing', 'attempt')).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'EEXIST' },
+  })
+  await expect(cleanup(event, userProject, 'attempt')).resolves.toBe(false)
+  await expect(fs.readFile(fakeMarker, 'utf8')).resolves.toBe('attempt')
+
+  const allocations = await Promise.all([
+    prepare(event, 'gcd', 'attempt'),
+    prepare(event, 'gcd', 'other'),
+  ])
+  expect(allocations).toContain(project)
+  expect(allocations).toContainEqual(expect.objectContaining({ ok: false }))
+  await expect(fs.readdir(project)).resolves.toEqual([])
+  const token = typeof allocations[0] === 'string' ? 'attempt' : 'other'
+  await writeFile(join(project, 'partial-rtl.v'), 'module gcd; endmodule')
+  const alias = join(root, 'alias')
+  await symlink(project, alias)
+  await expect(cleanup(event, alias, token)).resolves.toBe(false)
+  await expect(cleanup(event, project, 'wrong-token')).resolves.toBe(false)
+  await expect(cleanup(event, join(project, 'nested'), token)).resolves.toBe(false)
+  await expect(cleanup(event, project, token)).resolves.toBe(true)
+  await expect(access(project)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  await expect(prepare(event, 'gcd', 'retry')).resolves.toBe(project)
+  await expect(finalize(event, project, 'retry')).resolves.toBeUndefined()
+  await expect(cleanup(event, project, 'retry')).resolves.toBe(false)
+  await expect(access(project)).resolves.toBeUndefined()
+  await expect(fs.readdir(project)).resolves.toEqual([])
+
+  const replaced = join(root, 'replaced')
+  await expect(prepare(event, 'replaced', 'valid-token')).resolves.toBe(replaced)
+  await fs.rename(replaced, join(root, 'moved'))
+  await fs.mkdir(replaced)
+  await fs.writeFile(join(replaced, '.ecos-quick-start-pending'), 'valid-token')
+  await expect(cleanup(event, replaced, 'valid-token')).resolves.toBe(false)
+  await expect(fs.readdir(replaced)).resolves.toEqual(['.ecos-quick-start-pending'])
+})
+
+it.each(['RTL import failed', 'Post-exchange fsync failed'])(
+  'keeps Quick Start ownership across an ECC init directory exchange when %s',
+  async (failure) => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-init-ipc-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    mkdirMock.mockImplementation(fs.mkdir)
+    const { handlers, services } = registerHandlers(undefined, root)
+    const event = { sender: { id: 7 } }
+    const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+    const mutate = handlers.get(desktopApiIpcChannels.projectManifestMutate)!
+    const finalize = handlers.get(desktopApiIpcChannels.appFinalizeQuickStartProject)!
+    const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+    const project = join(root, 'gcd')
+    const request = {
+      projectRoot: project,
+      mutation: { type: 'create', name: 'gcd', designName: 'gcd' },
+    }
+    let originalDirectory = 0
+    let failing = true
+    services.projectManifestService.mutate.mockImplementation(
+      async (
+        input: typeof request,
+        initialize: import('../services/projectManifestService').ProjectInitializer,
+      ) => {
+        await initialize(async () => {
+          expect(input.projectRoot).toBe(project)
+          await expect(
+            cleanup(event, project, failing ? 'first' : 'retry'),
+          ).resolves.toBe(false)
+          await expect(fs.readdir(project)).resolves.toEqual([])
+          await fs.rename(project, join(root, 'old-' + originalDirectory++))
+          await fs.mkdir(project)
+          await fs.writeFile(
+            join(project, 'project.json'),
+            JSON.stringify({
+              schema_version: 1,
+              project_id: 'project',
+              name: 'gcd',
+              design_name: 'gcd',
+              root_path: project,
+              base_design: {},
+              objectives: {},
+              workspaces: [],
+            }),
+          )
+          if (failing && failure === 'Post-exchange fsync failed')
+            throw new Error(failure)
+        })
+        if (failing) throw new Error(failure)
+        return { manifest: { project_id: 'gcd' } }
+      },
+    )
+
+    await expect(prepare(event, 'gcd', 'first')).resolves.toBe(project)
+    await expect(mutate(event, request)).resolves.toMatchObject({
+      ok: false,
+      error: { message: failure },
+    })
+    await expect(cleanup(event, project, 'first')).resolves.toBe(true)
+    await expect(access(project)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    failing = false
+    await expect(prepare(event, 'gcd', 'retry')).resolves.toBe(project)
+    await expect(mutate(event, request)).resolves.toEqual({
+      manifest: { project_id: 'gcd' },
+    })
+    await expect(finalize(event, project, 'retry')).resolves.toBeUndefined()
+    await expect(cleanup(event, project, 'retry')).resolves.toBe(false)
+    await expect(fs.readdir(project)).resolves.toEqual(['project.json'])
+  },
+)
+
+it('restores a foreign directory swapped in just before Quick Start cleanup stages it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-cleanup-ipc-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  mkdirMock.mockImplementation(fs.mkdir)
+  const { handlers } = registerHandlers(undefined, root)
+  const event = { sender: { id: 7 } }
+  const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+  const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+  const project = join(root, 'gcd')
+  const original = join(root, 'original')
+  await expect(prepare(event, 'gcd', 'attempt')).resolves.toBe(project)
+  renameMock.mockImplementationOnce(async (source, staged) => {
+    expect(source).toBe(project)
+    expect(staged).toMatch(/\/\.gcd\.qs-cleanup-[\w-]+$/)
+    await fs.rename(project, original)
+    await fs.mkdir(project)
+    await fs.writeFile(join(project, 'foreign.txt'), 'keep')
+    await fs.rename(source, staged)
+  })
+  await expect(cleanup(event, project, 'attempt')).resolves.toBe(false)
+  await expect(fs.readFile(join(project, 'foreign.txt'), 'utf8')).resolves.toBe('keep')
+  await expect(fs.readdir(root)).resolves.toEqual(['gcd', 'original'])
+})
+
+it.each([
+  {
+    label: 'already_exists error',
+    error: () =>
+      Object.assign(new Error('Project directory is not empty'), {
+        code: 'already_exists',
+      }),
+  },
+  {
+    label: 'non-already_exists fsync error',
+    error: () => new Error('Post-exchange fsync failed'),
+  },
+])(
+  'does not adopt or delete a foreign directory swapped in during a failed Quick Start init ($label)',
+  async ({ error }) => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-foreign-init-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    mkdirMock.mockImplementation(fs.mkdir)
+    const { handlers, services } = registerHandlers(undefined, root)
+    const event = { sender: { id: 7 } }
+    const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+    const mutate = handlers.get(desktopApiIpcChannels.projectManifestMutate)!
+    const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+    const project = join(root, 'gcd')
+    const request = {
+      projectRoot: project,
+      mutation: { type: 'create', name: 'gcd', designName: 'gcd' },
+    }
+    services.projectManifestService.mutate.mockImplementationOnce(
+      async (
+        _input: typeof request,
+        initialize: import('../services/projectManifestService').ProjectInitializer,
+      ) => {
+        await initialize(async () => {
+          await fs.rename(project, join(root, 'original-empty'))
+          await fs.mkdir(project)
+          await fs.writeFile(join(project, 'foreign.txt'), 'keep-me')
+          throw error()
+        })
+      },
+    )
+
+    await expect(prepare(event, 'gcd', 'attempt')).resolves.toBe(project)
+    await expect(mutate(event, request)).resolves.toMatchObject({ ok: false })
+    await expect(cleanup(event, project, 'attempt')).resolves.toBe(false)
+    await expect(fs.readFile(join(project, 'foreign.txt'), 'utf8')).resolves.toBe(
+      'keep-me',
+    )
+  },
+)
+
+it('surfaces an explicit error when restoring a swapped foreign directory collides or restore rename fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-restore-collision-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  mkdirMock.mockImplementation(fs.mkdir)
+  const { handlers } = registerHandlers(undefined, root)
+  const event = { sender: { id: 7 } }
+  const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+  const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+
+  // Branch 1: destination is occupied before restore rename runs.
+  const project = join(root, 'gcd')
+  const original = join(root, 'original')
+  await expect(prepare(event, 'gcd', 'attempt')).resolves.toBe(project)
+  let stagedPath = ''
+  renameMock.mockImplementationOnce(async (source, staged) => {
+    stagedPath = String(staged)
+    await fs.rename(project, original)
+    await fs.mkdir(project)
+    await fs.writeFile(join(project, 'foreign.txt'), 'keep')
+    await fs.rename(source, staged)
+    await fs.mkdir(project)
+    await fs.writeFile(join(project, 'colliding.txt'), 'newer')
+  })
+  const occupiedResult = await cleanup(event, project, 'attempt')
+  expect(stagedPath).toMatch(/\/\.gcd\.qs-cleanup-[\w-]+$/)
+  expect(occupiedResult).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining(stagedPath) },
+  })
+  await expect(fs.readFile(join(stagedPath, 'foreign.txt'), 'utf8')).resolves.toBe('keep')
+  await expect(fs.readFile(join(project, 'colliding.txt'), 'utf8')).resolves.toBe('newer')
+
+  // Branch 2: destination is initially absent, then restore rename itself rejects.
+  const project2 = join(root, 'gcd_2')
+  const original2 = join(root, 'original_2')
+  await expect(prepare(event, 'gcd_2', 'attempt-2')).resolves.toBe(project2)
+  let stagedPath2 = ''
+  renameMock
+    .mockImplementationOnce(async (source, staged) => {
+      stagedPath2 = String(staged)
+      await fs.rename(project2, original2)
+      await fs.mkdir(project2)
+      await fs.writeFile(join(project2, 'foreign-2.txt'), 'keep-2')
+      await fs.rename(source, staged)
+    })
+    .mockRejectedValueOnce(Object.assign(new Error('restore denied'), { code: 'EACCES' }))
+  const renameFailureResult = await cleanup(event, project2, 'attempt-2')
+  expect(stagedPath2).toMatch(/\/\.gcd_2\.qs-cleanup-[\w-]+$/)
+  expect(renameFailureResult).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining(
+        `failed to restore foreign directory from ${stagedPath2}: restore denied`,
+      ),
+    },
+  })
+  await expect(fs.readFile(join(stagedPath2, 'foreign-2.txt'), 'utf8')).resolves.toBe(
+    'keep-2',
+  )
 })

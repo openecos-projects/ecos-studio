@@ -43,11 +43,11 @@ describe('AgentCodexSetupCard', () => {
     }
     const wrapper = mount(AgentCodexSetupCard, { props: { status, profiles } })
 
-    expect(wrapper.text()).toContain('需要 Codex CLI')
-    expect(wrapper.text()).toContain('未安装')
+    expect(wrapper.text()).toContain('Codex CLI required')
+    expect(wrapper.text()).toContain('Not installed')
     const install = wrapper
       .findAll('button')
-      .find((button) => button.text() === '一键安装')
+      .find((button) => button.text() === 'Install Codex CLI')
     expect(install).toBeTruthy()
     await install!.trigger('click')
     expect(wrapper.emitted('install')).toHaveLength(1)
@@ -64,12 +64,12 @@ describe('AgentCodexSetupCard', () => {
     }
     const wrapper = mount(AgentCodexSetupCard, { props: { status, profiles } })
 
-    expect(wrapper.text()).toContain('待配置')
+    expect(wrapper.text()).toContain('Needs configuration')
     expect(wrapper.text()).toContain('/managed/bin/codex')
     expect(wrapper.find('#codex-setup-api-key').exists()).toBe(true)
-    expect(wrapper.findAll('button').some((button) => button.text() === '打开登录')).toBe(
-      false,
-    )
+    expect(
+      wrapper.findAll('button').some((button) => button.text() === 'Open login'),
+    ).toBe(false)
   })
 
   it('hides install on platforms without one-click support', () => {
@@ -80,11 +80,13 @@ describe('AgentCodexSetupCard', () => {
     }
     const wrapper = mount(AgentCodexSetupCard, { props: { status, profiles } })
 
-    expect(wrapper.findAll('button').some((button) => button.text() === '一键安装')).toBe(
-      false,
-    )
     expect(
-      wrapper.findAll('button').some((button) => button.text() === '选择本地 codex'),
+      wrapper.findAll('button').some((button) => button.text() === 'Install Codex CLI'),
+    ).toBe(false)
+    expect(
+      wrapper
+        .findAll('button')
+        .some((button) => button.text() === 'Select local Codex CLI'),
     ).toBe(true)
   })
 
@@ -100,14 +102,16 @@ describe('AgentCodexSetupCard', () => {
     }
     const wrapper = mount(AgentCodexSetupCard, { props: { status, profiles } })
 
-    expect(wrapper.text()).toContain('待配置')
+    expect(wrapper.text()).toContain('Needs configuration')
     expect(
-      wrapper.findAll('button').some((button) => button.text() === '选择本地 codex'),
+      wrapper
+        .findAll('button')
+        .some((button) => button.text() === 'Select local Codex CLI'),
     ).toBe(false)
 
     const glmButton = wrapper
       .findAll('button')
-      .find((button) => button.text() === 'GLM（智谱）')
+      .find((button) => button.text() === 'GLM (Z.ai)')
     expect(glmButton).toBeTruthy()
     await glmButton!.trigger('click')
     expect(wrapper.emitted('select-profile')).toEqual([['glm']])
@@ -117,7 +121,7 @@ describe('AgentCodexSetupCard', () => {
     await input.setValue(' test-key ')
     const save = wrapper
       .findAll('button')
-      .find((button) => button.text() === '保存并使用')
+      .find((button) => button.text() === 'Save and use')
     expect(save).toBeTruthy()
     expect(save!.attributes('disabled')).toBeUndefined()
     await wrapper.find('form.codex-setup__key-form').trigger('submit')
@@ -137,7 +141,7 @@ describe('AgentCodexSetupCard', () => {
 
     const codexButton = wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Codex（GPT）')
+      .find((button) => button.text() === 'Codex (GPT)')
     expect(codexButton).toBeTruthy()
     await codexButton!.trigger('click')
     expect(wrapper.emitted('select-profile')).toEqual([['codex']])
@@ -155,10 +159,10 @@ describe('AgentCodexSetupCard', () => {
     }
     const wrapper = mount(AgentCodexSetupCard, { props: { status, profiles } })
 
-    expect(wrapper.text()).toContain('待配置')
+    expect(wrapper.text()).toContain('Needs configuration')
 
     const input = wrapper.find('#codex-setup-api-key')
-    expect(input.attributes('placeholder')).toBe('粘贴 API Key')
+    expect(input.attributes('placeholder')).toBe('Paste API key')
     await input.setValue(' sk-test ')
     await wrapper.find('form.codex-setup__key-form').trigger('submit')
     expect(wrapper.emitted('set-api-key')).toEqual([['codex', 'sk-test']])
@@ -177,7 +181,7 @@ describe('AgentCodexSetupCard', () => {
     const wrapper = mount(AgentCodexSetupCard, { props: { status, profiles } })
 
     expect(wrapper.find('#codex-setup-api-key').attributes('placeholder')).toContain(
-      '已配置（输入可更换）',
+      'Configured (enter a new key to replace)',
     )
   })
 })

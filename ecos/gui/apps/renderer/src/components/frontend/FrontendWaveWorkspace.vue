@@ -1,6 +1,5 @@
 <template>
   <div class="frontend-workspace wave-workspace-clean">
-    <FrontendExperimentalBanner class="m-3" />
     <section class="wave-workspace-layout">
       <aside class="wave-list">
         <button
@@ -25,8 +24,8 @@
       </aside>
 
       <section class="wave-viewer-panel">
-        <div v-if="activeWaveform" class="wave-header">
-          <div class="wave-title">
+        <div class="wave-header">
+          <div v-if="activeWaveform" class="wave-title">
             <i class="ri-pulse-line"></i>
             <div>
               <strong>{{
@@ -35,18 +34,40 @@
               <span :title="activeWaveform.path">{{ activeWaveform.path }}</span>
             </div>
           </div>
-          <button
-            type="button"
-            class="text-action"
-            @click="$emit('open-wave-external', activeWaveform.path)"
-          >
-            <i class="ri-external-link-line"></i>
-            Open
-          </button>
+          <div class="wave-actions">
+            <button
+              type="button"
+              class="text-action"
+              :aria-pressed="split"
+              @click="$emit('toggle-split')"
+            >
+              <i class="ri-layout-column-line" aria-hidden="true" />
+              {{ t('frontendSrcWaveSplit') }}
+            </button>
+            <button
+              type="button"
+              class="text-action"
+              :disabled="!activeWaveform"
+              :title="t('frontendReloadWaveViewer')"
+              :aria-label="t('frontendReloadWaveViewer')"
+              @click="manualReloadKey++"
+            >
+              <i class="ri-refresh-line" aria-hidden="true" />
+            </button>
+            <button
+              v-if="activeWaveform"
+              type="button"
+              class="text-action"
+              @click="$emit('open-wave-external', activeWaveform.path)"
+            >
+              <i class="ri-external-link-line"></i>
+              Open
+            </button>
+          </div>
         </div>
         <div v-if="activeWaveform" class="surfer-shell wave-surfer-shell">
           <iframe
-            :key="activeWaveform.path"
+            :key="`${props.viewerReloadKey ?? 0}:${manualReloadKey}`"
             ref="frameRef"
             class="surfer-frame"
             title="Surfer waveform viewer"
@@ -76,8 +97,8 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
 
 interface WaveSelection {
   path: string
@@ -87,20 +108,25 @@ interface WaveSelection {
 const props = defineProps<{
   activeWaveform: WaveSelection | null
   surferViewerUrl: string
+  viewerReloadKey?: number
   waveItems: WaveSelection[]
   waveStatusMessage: string
   waveformError: string
   fileName: (path: string) => string
   shortPath: (path: string) => string
+  split?: boolean
 }>()
 
 const emit = defineEmits<{
   (event: 'frame-load'): void
+  (event: 'toggle-split'): void
   (event: 'frame-change', frame: HTMLIFrameElement | null): void
   (event: 'open-wave-external', path: string): void
   (event: 'select-waveform', item: WaveSelection): void
 }>()
 
+const { t } = useI18n()
+const manualReloadKey = ref(0)
 const frameRef = ref<HTMLIFrameElement | null>(null)
 const waveformError = computed(() => Boolean(props.waveformError))
 
@@ -114,7 +140,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.frontend-workspace {
+.wave-workspace-clean {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -122,13 +148,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  color: var(--text-primary);
-  background: var(--bg-primary);
-}
-
-.wave-workspace-clean {
   gap: 0;
   padding: 0;
+  color: var(--text-primary);
+  background: var(--bg-primary);
 }
 
 .wave-workspace-layout {
@@ -227,6 +250,12 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
+.wave-actions {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
 .wave-title {
   display: flex;
   align-items: center;
@@ -284,7 +313,7 @@ onBeforeUnmount(() => {
   flex: 1;
   width: 100%;
   min-height: 0;
-  background: #111827;
+  background: var(--bg-primary);
 }
 
 .wave-surfer-shell {
@@ -295,7 +324,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #111827;
+  background: var(--bg-primary);
 }
 
 .wave-status {
@@ -315,7 +344,7 @@ onBeforeUnmount(() => {
 }
 
 .wave-status.error {
-  color: #ef4444;
+  color: var(--danger-color);
   border-color: rgba(239, 68, 68, 0.35);
 }
 
@@ -342,7 +371,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1180px) {
   .wave-workspace-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(6rem, 23%) minmax(0, 1fr);
   }
 }
 </style>

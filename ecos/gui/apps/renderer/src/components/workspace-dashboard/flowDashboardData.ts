@@ -1,7 +1,14 @@
-import type { ChecklistFinding, FlowStepSummary } from '@ecos-studio/shared'
+import {
+  advisoryStepHasAnomaly,
+  checklistDisplayState,
+  isAdvisoryChecklistStep,
+  reconcileAdvisoryChecklistFindings,
+  reconcileAdvisoryStepChecklistStatus,
+  type ChecklistFinding,
+  type FlowStepSummary,
+} from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
-import { checklistStatusSummary } from '@/components/home/dashboardData'
 import { macroPlacementSourceThumbnail } from './layoutThumbnail'
 import {
   flowNodeStatus,
@@ -12,6 +19,8 @@ import {
 export type StepCheckState = 'passed' | 'blocked' | 'warning' | 'unavailable'
 
 export interface DashboardFlowStep extends FlowStatusNode {
+  notices?: FlowStepSummary['notices']
+  failure?: FlowStepSummary['failure']
   path: string
   checklist: ChecklistFinding[]
   checkState: StepCheckState
@@ -20,16 +29,12 @@ export interface DashboardFlowStep extends FlowStatusNode {
 }
 
 export function stepCheckState(findings: ChecklistFinding[]): StepCheckState {
-  const summary = checklistStatusSummary(findings)
-  if (summary.blocked || findings.some((finding) => finding.blocked)) return 'blocked'
-  if (
-    findings.some(
-      (finding) => !['pass', 'warning'].includes(finding.state.trim().toLowerCase()),
-    )
+  const states = findings.map(({ state, blocked }) =>
+    checklistDisplayState(state, blocked),
   )
-    return 'unavailable'
-  if (!summary.total || summary.unavailable) return 'unavailable'
-  if (summary.warning) return 'warning'
+  if (states.includes('failed')) return 'blocked'
+  if (!states.length || states.includes('unavailable')) return 'unavailable'
+  if (states.includes('warning')) return 'warning'
   return 'passed'
 }
 
@@ -38,14 +43,22 @@ export function dashboardFlowSteps(
   findings: ChecklistFinding[],
   thumbnails: readonly HomeLayoutThumbnail[],
 ): DashboardFlowStep[] {
+  const reconciledFindings = reconcileAdvisoryChecklistFindings(
+    findings,
+    new Set(
+      steps.filter((step) => step.state === 'succeeded').map((step) => step.stepId),
+    ),
+  )
   return [...steps]
     .sort((left, right) => left.order - right.order)
     .map((step) => {
-      const checklist = findings.filter((finding) =>
+      const checklist = reconciledFindings.filter((finding) =>
         sameFlowStepName(finding.step, step.stepId),
       )
       const metadata = getStepMetadata(step.stepId)
       return {
+        notices: step.notices?.filter((notice) => notice.level !== 'info'),
+        failure: step.failure,
         id: step.stepId,
         path: metadata?.path ?? step.stepId,
         label: metadata?.label ?? step.name,
@@ -53,18 +66,39 @@ export function dashboardFlowSteps(
         runtime: formatRuntime(step.runtimeSeconds),
         peakMemoryMb: step.peakMemoryMb ?? null,
         checklist,
-        checkState:
-          step.checklistStatus === 'blocked'
-            ? 'blocked'
-            : step.checklistStatus === 'attention'
-              ? 'warning'
-              : step.checklistStatus === 'passed'
-                ? 'passed'
-                : stepCheckState(checklist),
+        checkState: dashboardStepCheckState(step, checklist),
         thumbnail:
           thumbnails.find((thumbnail) => sameFlowStepName(thumbnail.step, step.stepId)) ??
           null,
         macroPlacementSource: macroPlacementSourceThumbnail(step.stepId, thumbnails),
       }
     })
+}
+
+function dashboardStepCheckState(
+  step: FlowStepSummary,
+  checklist: ChecklistFinding[],
+): StepCheckState {
+  const status = reconcileAdvisoryStepChecklistStatus(
+    step.stepId,
+    step.state,
+    step.checklistStatus,
+    checklist,
+  )
+  const itemState = stepCheckState(checklist)
+  if (status === 'blocked' || itemState === 'blocked') return 'blocked'
+  if (isAdvisoryChecklistStep(step.stepId)) {
+    if (step.state === 'blocked') {
+      return 'blocked'
+    }
+    if (
+      ['failed', 'cancelled', 'warning'].includes(step.state) ||
+      advisoryStepHasAnomaly(step.stepId, true, checklist)
+    ) {
+      return 'warning'
+    }
+  }
+  if (status === 'attention' || itemState === 'warning') return 'warning'
+  if (status === 'passed') return 'passed'
+  return itemState
 }

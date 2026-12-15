@@ -5,7 +5,61 @@ use std::sync::Condvar;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
 pub(super) const SEARCH_RESULT_LIMIT: usize = 1_000;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SearchPatternMode {
+    Literal,
+    #[default]
+    Glob,
+    Regex,
+}
+
+impl SearchPatternMode {
+    pub(super) const ALL: [Self; 3] = [Self::Literal, Self::Glob, Self::Regex];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Literal => "Literal",
+            Self::Glob => "Glob",
+            Self::Regex => "Regex",
+        }
+    }
+
+    fn compile(self, query: &str) -> Result<Regex, regex::Error> {
+        let expression = match self {
+            Self::Literal => regex::escape(query),
+            Self::Glob => {
+                let mut expression = String::new();
+                let mut literal_start = 0;
+                for (index, ch) in query.char_indices() {
+                    let wildcard = match ch {
+                        '*' => ".*",
+                        '?' => ".",
+                        _ => continue,
+                    };
+                    expression.push_str(&regex::escape(&query[literal_start..index]));
+                    expression.push_str(wildcard);
+                    literal_start = index + ch.len_utf8();
+                }
+                expression.push_str(&regex::escape(&query[literal_start..]));
+                expression
+            }
+            Self::Regex => return Regex::new(query),
+        };
+        regex::RegexBuilder::new(&expression)
+            .case_insensitive(true)
+            .build()
+    }
+}
+
+pub(super) struct SearchMatchItem {
+    pub(super) label: String,
+    pub(super) kind: &'static str,
+    pub(super) shape_id: ShapeId,
+    pub(super) bbox: Rect32,
+}
+
 pub(super) struct SearchResult {
+    pub(super) matches: Vec<SearchMatchItem>,
     pub(super) shape_ids: BTreeSet<ShapeId>,
     pub(super) truncated: bool,
     pub(super) error: Option<String>,
@@ -14,6 +68,7 @@ pub(super) struct SearchResult {
 struct ScheduledSearch {
     query: String,
     mode: SearchMode,
+    pattern_mode: SearchPatternMode,
     ready_at: Instant,
 }
 
@@ -21,6 +76,7 @@ struct SearchRequest {
     generation: u64,
     query: String,
     mode: SearchMode,
+    pattern_mode: SearchPatternMode,
     db: Arc<ChipViewDb>,
 }
 
@@ -93,12 +149,18 @@ impl SearchWorker {
         }
     }
 
-    pub(super) fn schedule(&mut self, query: String, mode: SearchMode) {
+    pub(super) fn schedule(
+        &mut self,
+        query: String,
+        mode: SearchMode,
+        pattern_mode: SearchPatternMode,
+    ) {
         self.cancel();
         if !query.trim().is_empty() {
             self.scheduled = Some(ScheduledSearch {
                 query,
                 mode,
+                pattern_mode,
                 ready_at: Instant::now() + SEARCH_DEBOUNCE,
             });
         }
@@ -116,13 +178,20 @@ impl SearchWorker {
     }
 
     pub(super) fn start_now(&mut self, db: &Arc<ChipViewDb>) {
-        let Some(ScheduledSearch { query, mode, .. }) = self.scheduled.take() else {
+        let Some(ScheduledSearch {
+            query,
+            mode,
+            pattern_mode,
+            ..
+        }) = self.scheduled.take()
+        else {
             return;
         };
         let request = SearchRequest {
             generation: self.shared.generation.load(Ordering::Acquire),
             query,
             mode,
+            pattern_mode,
             db: Arc::clone(db),
         };
         self.shared.mailbox.lock().unwrap().request = Some(request);
@@ -177,26 +246,77 @@ fn run_search(
     request: &SearchRequest,
     is_current: &(dyn Fn() -> bool + Sync),
 ) -> Option<SearchResult> {
-    match Regex::new(&request.query) {
-        Ok(pattern) => request
-            .mode
-            .query_shape_ids_bounded(&request.db, &pattern, &is_current)
-            .map(|bounded| SearchResult {
-                shape_ids: bounded.shape_ids.into_iter().collect(),
-                truncated: bounded.truncated,
-                error: None,
+    let pattern = match request.pattern_mode.compile(&request.query) {
+        Ok(pattern) => pattern,
+        Err(error) => {
+            return Some(SearchResult {
+                matches: Vec::new(),
+                shape_ids: BTreeSet::new(),
+                truncated: false,
+                error: Some(format!(
+                    "Invalid {} pattern: {error}",
+                    request.pattern_mode.label()
+                )),
+            })
+        }
+    };
+    let bounded = request
+        .mode
+        .query_shape_ids_bounded(&request.db, &pattern, &is_current)?;
+    let mut matches = Vec::with_capacity(bounded.shape_ids.len());
+    for shape_id in bounded.shape_ids.iter().copied() {
+        if !is_current() {
+            return None;
+        }
+        let Some(shape) = request.db.find_shape(shape_id) else {
+            continue;
+        };
+        let owner = request.db.owner_for_shape(shape);
+        matches.push(SearchMatchItem {
+            shape_id,
+            bbox: shape.bbox,
+            kind: owner.map_or("shape", |owner| {
+                ChipViewDb::owner_type_label(owner.owner_type)
             }),
-        Err(error) => Some(SearchResult {
-            shape_ids: BTreeSet::new(),
-            truncated: false,
-            error: Some(format!("Invalid search pattern: {error}")),
-        }),
+            label: owner
+                .and_then(|owner| request.db.owner_name(owner))
+                .map_or_else(|| format!("Shape {shape_id}"), str::to_owned),
+        });
     }
+    Some(SearchResult {
+        matches,
+        shape_ids: bounded.shape_ids.into_iter().collect(),
+        truncated: bounded.truncated,
+        error: None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glob_is_case_insensitive_and_preserves_bus_brackets() {
+        let glob = |query: &str| SearchPatternMode::Glob.compile(query).unwrap();
+        assert!(glob("u_alu/data[0]").is_match("top/U_ALU/data[0]"));
+        assert!(!glob("u_alu/data[0]").is_match("u_alu/data0"));
+        assert!(glob("u_alu/*[0]").is_match("u_alu/data[0]"));
+        assert!(!glob("u_alu/*[0]").is_match("u_alu/data[1]"));
+        assert!(glob("d?ta.()+$^").is_match("data.()+$^"));
+    }
+
+    #[test]
+    fn literal_preserves_wildcards_and_regex_validates_syntax() {
+        let literal = SearchPatternMode::Literal.compile("data[*]").unwrap();
+        assert!(literal.is_match("u_alu/DATA[*]"));
+        assert!(!literal.is_match("u_alu/data[0]"));
+        let regex = SearchPatternMode::Regex
+            .compile(r"^u_alu/data\[[01]\]$")
+            .unwrap();
+        assert!(regex.is_match("u_alu/data[0]"));
+        assert!(!regex.is_match("u_alu/data[2]"));
+        assert!(SearchPatternMode::Regex.compile("[").is_err());
+    }
 
     fn take_result(worker: &mut SearchWorker) -> SearchResult {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -218,14 +338,15 @@ mod tests {
         let mut worker = SearchWorker::spawn(move |request, _| {
             sender.send(request.query.clone()).unwrap();
             Some(SearchResult {
+                matches: Vec::new(),
                 shape_ids: BTreeSet::new(),
                 truncated: false,
                 error: None,
             })
         });
 
-        worker.schedule("old".into(), SearchMode::All);
-        worker.schedule("latest".into(), SearchMode::All);
+        worker.schedule("old".into(), SearchMode::All, SearchPatternMode::Glob);
+        worker.schedule("latest".into(), SearchMode::All, SearchPatternMode::Glob);
         let scheduled = worker.scheduled.as_mut().unwrap();
         scheduled.ready_at = Instant::now() + Duration::from_secs(60);
         worker.poll_start(&db);
@@ -264,20 +385,21 @@ mod tests {
                 _ => panic!("replaced search reached worker"),
             };
             Some(SearchResult {
+                matches: Vec::new(),
                 shape_ids: BTreeSet::from([id]),
                 truncated: false,
                 error: None,
             })
         });
 
-        worker.schedule("active".into(), SearchMode::All);
+        worker.schedule("active".into(), SearchMode::All, SearchPatternMode::Glob);
         worker.start_now(&db);
         assert_eq!(
             started.recv_timeout(Duration::from_secs(5)).unwrap(),
             "active"
         );
         for query in ["replaced", "latest"] {
-            worker.schedule(query.into(), SearchMode::All);
+            worker.schedule(query.into(), SearchMode::All, SearchPatternMode::Glob);
             worker.start_now(&db);
         }
         assert!(worker.is_pending());

@@ -47,7 +47,7 @@ describe('StepDataSummaryDialog', () => {
   })
 
   it('re-renders charts when the theme switches and cleans up on unmount', () => {
-    expect(barsSource).toContain('watch(themeName')
+    expect(barsSource).toContain('watch([themeName, themePreset]')
     expect(barsSource).toContain('onBeforeUnmount(disposeChart)')
     expect(barsSource).toContain('ResizeObserver')
   })

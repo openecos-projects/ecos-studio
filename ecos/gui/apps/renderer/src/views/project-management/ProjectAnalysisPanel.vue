@@ -11,7 +11,7 @@
       </div>
       <div
         v-if="hasProjectData"
-        class="analysis-tabs"
+        class="analysis-tabs tab-strip"
         role="tablist"
         aria-label="Analysis views"
       >
@@ -194,6 +194,7 @@
         <ProjectQorSnapshotPanel
           v-if="hasProjectData"
           :insights="recommendedQorInsights"
+          :workspace-name="recommendation?.workspaceId || selectedWorkspaceId"
         />
 
         <ProjectQorScoreChart

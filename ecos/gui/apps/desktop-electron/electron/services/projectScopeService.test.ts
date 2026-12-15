@@ -756,7 +756,10 @@ describe('ProjectScopeService', () => {
       await expect(service.getProjectRoot()).resolves.toBe(rootA)
     })
 
+    expect(service.getRegisteredProjectRoot(11)).toBe(rootA)
+    expect(service.getRegisteredProjectRoot(22)).toBe(rootB)
     service.clearWindow(11)
+    expect(service.getRegisteredProjectRoot(11)).toBeUndefined()
     await runWithWindowScope(11, async () => {
       await expect(service.getProjectRoot()).rejects.toThrow(
         'Project root is not registered',

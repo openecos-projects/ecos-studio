@@ -2,6 +2,7 @@ import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
   desktopMenuEventIds,
+  type DesktopApi,
 } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,6 +17,7 @@ const { contextBridgeExposeInMainWorld, ipcRenderer } = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
+  webUtils: { getPathForFile: (file: File) => '/rtl/' + file.name },
   contextBridge: {
     exposeInMainWorld: contextBridgeExposeInMainWorld,
   },
@@ -29,15 +31,22 @@ async function loadDesktopBridge() {
     'ecosDesktop',
     expect.any(Object),
   )
-  return contextBridgeExposeInMainWorld.mock.calls.at(-1)?.[1] as {
-    chipViewer: {
-      replaySettings(): Promise<{ enabled: boolean }>
-      open(request: unknown): Promise<unknown>
-    }
+  return contextBridgeExposeInMainWorld.mock.calls
+    .filter(([key]) => key === 'ecosDesktop')
+    .at(-1)?.[1] as {
+    getPathForFile: NonNullable<DesktopApi['getPathForFile']>
+    chipViewer: DesktopApi['chipViewer']
+    gdsViewer: NonNullable<DesktopApi['gdsViewer']>
+    studioMeta: NonNullable<DesktopApi['studioMeta']>
+    studioSources: NonNullable<DesktopApi['studioSources']>
+    studioStorage: NonNullable<DesktopApi['studioStorage']>
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
       getQuickStartResources(): Promise<unknown>
+      prepareQuickStartProject(name: string, token?: string): Promise<string>
+      finalizeQuickStartProject(root: string, token: string): Promise<void>
+      cleanupQuickStartProject(root: string, token: string): Promise<boolean>
     }
     shutdown: {
       cancel(): Promise<void>
@@ -48,6 +57,7 @@ async function loadDesktopBridge() {
       reviewOptions(): Promise<void>
     }
     backendWorkspace: {
+      readEngineeringAnalysis(request: unknown): Promise<unknown>
       getArtifact(request: unknown): Promise<unknown>
       getChecklistEvidence(request: unknown): Promise<unknown>
       getOverview(): Promise<unknown>
@@ -106,6 +116,9 @@ async function loadDesktopBridge() {
       setActionEnabled(action: string, enabled: boolean): Promise<void>
     }
     resources: {
+      getMirrorPreference(): Promise<unknown>
+      setMirrorPreference(mode: string): Promise<unknown>
+      install(request: unknown): Promise<unknown>
       onChanged(listener: () => void): () => void
       onUpdatesDetected(listener: (event: unknown) => void): () => void
     }
@@ -117,6 +130,8 @@ async function loadDesktopBridge() {
       repairConsistency(projectRoot: string): Promise<unknown>
     }
     workspace: {
+      resetLayoutEdits(request: unknown): Promise<unknown>
+      readLayoutEditSummary(request: unknown): Promise<unknown>
       openWaveformExternal(path: string): Promise<void>
       readProjectTextFile(path: string): Promise<unknown>
       listProjectDirectory(path: string): Promise<unknown>
@@ -125,6 +140,7 @@ async function loadDesktopBridge() {
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
     }
+    diagnostics: import('@ecos-studio/shared').WorkspaceDiagnosticsApi
     workspaceCreationModel: {
       validate(request: unknown): Promise<unknown>
     }
@@ -132,6 +148,98 @@ async function loadDesktopBridge() {
 }
 
 describe('preload desktop bridge contract', () => {
+  it('forwards manual layout history and reset to workspace IPC', async () => {
+    const api = await loadDesktopBridge()
+    const scope = { workspaceHandle: 'handle-1', step: 'routing' }
+    ipcRenderer.invoke.mockResolvedValue(null)
+    await api.workspace.readLayoutEditSummary(scope)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceReadLayoutEditSummary,
+      scope,
+    )
+    const reset = { ...scope, commandId: 'reset', expectedWorkspaceRevision: 3 }
+    await api.workspace.resetLayoutEdits(reset)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceResetLayoutEdits,
+      reset,
+    )
+  })
+
+  it('resolves a dropped file through Electron webUtils', async () => {
+    expect((await loadDesktopBridge()).getPathForFile(new File([], 'top.v'))).toBe(
+      '/rtl/top.v',
+    )
+  })
+  it('exposes mirror preferences and forwards an install override', async () => {
+    const api = await loadDesktopBridge()
+    ipcRenderer.invoke.mockResolvedValue(undefined)
+    await api.resources.getMirrorPreference()
+    await api.resources.setMirrorPreference('github')
+    const request = { resourceId: 'tool:ecc', mirrorMode: 'cnb' }
+    await api.resources.install(request)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.resourcesGetMirrorPreference,
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.resourcesSetMirrorPreference,
+      'github',
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.resourcesInstall,
+      request,
+    )
+  })
+
+  it('forwards Studio storage through its dedicated channels', async () => {
+    const bridge = await loadDesktopBridge()
+    const roots = ['/work/demo']
+    await bridge.studioStorage.inspect(roots)
+    await bridge.studioStorage.openInFolder(roots[0]!)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.studioStorageInspect, roots],
+      [desktopApiIpcChannels.studioStorageOpenInFolder, roots[0]],
+    ])
+  })
+
+  it('forwards source listing, editing, search, and comparison through dedicated channels', async () => {
+    const { studioSources } = await loadDesktopBridge()
+    const root = '/work/demo'
+    const path = 'rtl/top.v'
+    const workspace = '/work/demo/ws_01'
+    const content = 'module test; endmodule'
+    await studioSources.listFiles(root)
+    await studioSources.readFile(root, path)
+    await studioSources.writeFile(root, path, content)
+    await studioSources.writeFile(root, path, content, 123)
+    await studioSources.scaffoldTemplate(root, 'gcd')
+    await studioSources.searchFiles(root, 'test')
+    await studioSources.diffWorkspace(root, workspace)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.studioSourcesListFiles, root],
+      [desktopApiIpcChannels.studioSourcesReadFile, root, path],
+      [desktopApiIpcChannels.studioSourcesWriteFile, root, path, content],
+      [desktopApiIpcChannels.studioSourcesWriteFile, root, path, content, 123],
+      [
+        desktopApiIpcChannels.studioSourcesScaffoldTemplate,
+        { targetDir: root, templateId: 'gcd' },
+      ],
+      [desktopApiIpcChannels.studioSourcesSearchFiles, root, 'test'],
+      [desktopApiIpcChannels.studioSourcesDiffWorkspace, root, workspace],
+    ])
+  })
+
+  it('forwards Studio metadata via the typed bridge', async () => {
+    const bridge = await loadDesktopBridge()
+    const root = '/work/demo'
+    const patch = { specTargets: { maxDrcCount: 0 } }
+    await bridge.studioMeta.read(root)
+    await bridge.studioMeta.update(root, patch)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.studioMetaRead, root],
+      [desktopApiIpcChannels.studioMetaUpdate, root, patch],
+    ])
+  })
+
   it('exposes read-only Replay settings and launches through the viewer channel', async () => {
     const bridge = await loadDesktopBridge()
     ipcRenderer.invoke.mockResolvedValue({ enabled: true })
@@ -139,13 +247,57 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.chipViewerReplaySettings,
     )
-    const request = { projectPath: '/work/design/ws', step: 'replay', mode: 'replay' }
+    const request = {
+      projectPath: '/work/design/ws',
+      step: 'replay',
+      mode: 'replay',
+    } as const
     await bridge.chipViewer.open(request)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.chipViewerOpen,
       request,
     )
   })
+  it('forwards commands and removes viewer event subscriptions', async () => {
+    const { chipViewer } = await loadDesktopBridge()
+    const workspacePath = '/work/demo'
+    const focus = {
+      workspacePath,
+      step: 'lvs',
+      kind: 'lvs',
+      name: 'clk',
+      layer: 'M1',
+    } as const
+    const updating = { workspacePath, step: 'Route' }
+    const reload = { workspacePath }
+    await chipViewer.focusTarget(focus)
+    await chipViewer.setTheme({ theme: 'light' })
+    await chipViewer.notifySnapshotUpdating(updating)
+    await chipViewer.reloadSnapshot(reload)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.chipViewerFocusTarget, focus],
+      [desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' }],
+      [desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating],
+      [desktopApiIpcChannels.chipViewerReloadSnapshot, reload],
+    ])
+
+    for (const [subscribe, channel] of [
+      [chipViewer.onStateChanged, desktopApiEventChannels.chipViewerStateChanged],
+      [chipViewer.onSelectionChanged, desktopApiEventChannels.chipViewerSelectionChanged],
+      [chipViewer.onResumeFlow!, desktopApiEventChannels.chipViewerResumeFlow],
+    ] as const) {
+      const listener = vi.fn()
+      const unsubscribe = subscribe(listener)
+      const [subscribedChannel, eventHandler] = ipcRenderer.on.mock.calls.at(-1)!
+      expect(subscribedChannel).toBe(channel)
+      const payload = { workspacePath, step: 'Route', mode: 'view' }
+      eventHandler({ sender: 'private' }, payload)
+      expect(listener).toHaveBeenCalledExactlyOnceWith(payload)
+      unsubscribe()
+      expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, eventHandler)
+    }
+  })
+
   beforeEach(() => {
     contextBridgeExposeInMainWorld.mockReset()
     ipcRenderer.invoke.mockReset()
@@ -194,6 +346,42 @@ describe('preload desktop bridge contract', () => {
       desktopApiIpcChannels.backendProjectComparisonCloseProject,
       request,
     )
+  })
+
+  it('forwards all diagnostic requests through the typed bridge', async () => {
+    const { diagnostics } = await loadDesktopBridge()
+    const projectPath = '/project'
+    const request = {
+      projectPath,
+      workspacePath: '/project/ws',
+      action: 'refresh_workspace',
+    }
+    for (const method of [
+      'previewWorkspaceRepair',
+      'applyWorkspaceRepair',
+      'exportDiagnosticBundle',
+    ] as const) {
+      await diagnostics[method](request)
+      expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+        desktopApiIpcChannels[method],
+        request,
+      )
+    }
+    await diagnostics.checkWorkspaceReadiness({
+      projectPath,
+      workspacePath: '/project/ws',
+      mode: 'deep',
+    })
+    await diagnostics.inspectProjectDoctor({ projectPath })
+    await diagnostics.repairProjectDoctor({ projectPath, action: 'fix' })
+    expect(ipcRenderer.invoke.mock.calls.slice(-3)).toEqual([
+      [
+        desktopApiIpcChannels.checkWorkspaceReadiness,
+        { projectPath, workspacePath: '/project/ws', mode: 'deep' },
+      ],
+      [desktopApiIpcChannels.inspectProjectDoctor, { projectPath }],
+      [desktopApiIpcChannels.repairProjectDoctor, { projectPath, action: 'fix' }],
+    ])
   })
 
   it('routes Workspace creation validation through its typed IPC channel', async () => {
@@ -426,6 +614,14 @@ describe('preload desktop bridge contract', () => {
       }),
     ).resolves.toEqual(overview)
     await expect(bridge.backendWorkspace.refreshOverview()).resolves.toEqual(overview)
+    const analysis = { workspacePath: '/project/ws-a', domain: 'physical' }
+    await expect(
+      bridge.backendWorkspace.readEngineeringAnalysis(analysis),
+    ).resolves.toEqual(overview)
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
+      analysis,
+    )
 
     const listener = vi.fn()
     const unsubscribe = bridge.backendWorkspace.onInvalidated(listener)
@@ -538,6 +734,30 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.workspaceOpenWaveformExternal,
       waveformPath,
+    )
+  })
+
+  it('forwards GDS viewer discovery and KLayout launch requests through IPC', async () => {
+    const bridge = await loadDesktopBridge()
+    const findReq = { workspacePath: '/work/ws', step: 'harden' }
+    const openReq = { gdsPath: '/work/ws/21_harden_ecc/output/gcd_harden.gds' }
+    ipcRenderer.invoke
+      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, stepDirectory: '21_harden_ecc' })
+      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, executable: '/usr/bin/klayout' })
+
+    await expect(bridge.gdsViewer.findStepGds(findReq)).resolves.toMatchObject({
+      gdsPath: openReq.gdsPath,
+    })
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.gdsViewerFindStepGds,
+      findReq,
+    )
+    await expect(bridge.gdsViewer.open(openReq)).resolves.toMatchObject({
+      executable: '/usr/bin/klayout',
+    })
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.gdsViewerOpen,
+      openReq,
     )
   })
 
@@ -950,4 +1170,26 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:complete')
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:failed', 'missing bridge')
   })
+})
+
+it('forwards the Quick Start allocation token to the three storage IPC handlers', async () => {
+  const bridge = await loadDesktopBridge()
+  await bridge.app.prepareQuickStartProject('gcd', 'token')
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+    desktopApiIpcChannels.appPrepareQuickStartProject,
+    'gcd',
+    'token',
+  )
+  await bridge.app.finalizeQuickStartProject('/runs/gcd', 'token')
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+    desktopApiIpcChannels.appFinalizeQuickStartProject,
+    '/runs/gcd',
+    'token',
+  )
+  await bridge.app.cleanupQuickStartProject('/runs/gcd', 'token')
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+    desktopApiIpcChannels.appCleanupQuickStartProject,
+    '/runs/gcd',
+    'token',
+  )
 })

@@ -1,6 +1,6 @@
 //! Decode extensible geometry without serde flatten's intermediate value tree.
 use crate::replay::{Object, Orientation};
-use serde::de::{self, MapAccess, Visitor};
+use serde::de::{self, DeserializeSeed, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
@@ -18,42 +18,75 @@ enum Key {
 
 impl<'de> Deserialize<'de> for Object {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ObjectVisitor;
-        impl<'de> Visitor<'de> for ObjectVisitor {
-            type Value = Object;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a Replay geometry object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Object, A::Error> {
-                let (mut kind, mut bbox, mut name, mut layer, mut master) =
-                    (None, None, None, None, None);
-                let mut orient: Option<Option<Orientation>> = None;
-                let mut attributes = BTreeMap::new();
-                while let Some(key) = map.next_key::<Key>()? {
-                    match key {
-                        Key::Kind => field(&mut map, &mut kind, "kind")?,
-                        Key::Bbox => field(&mut map, &mut bbox, "bbox")?,
-                        Key::Name => field(&mut map, &mut name, "name")?,
-                        Key::Layer => field(&mut map, &mut layer, "layer")?,
-                        Key::Master => field(&mut map, &mut master, "master")?,
-                        Key::Orient => field(&mut map, &mut orient, "orient")?,
-                        Key::Attribute(key) => {
-                            attributes.insert(key, map.next_value()?);
-                        }
-                    }
+        ObjectSeed {
+            strip_instance_pins: false,
+        }
+        .deserialize(deserializer)
+        .map(|(object, _)| object)
+    }
+}
+
+/// Decode one object and report whether its instance pin payload was omitted.
+pub struct ObjectSeed {
+    pub strip_instance_pins: bool,
+}
+
+impl<'de> DeserializeSeed<'de> for ObjectSeed {
+    type Value = (Object, bool);
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ObjectSeed {
+    type Value = (Object, bool);
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a Replay geometry object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let (mut kind, mut bbox, mut name, mut layer, mut master) = (None, None, None, None, None);
+        let mut orient: Option<Option<Orientation>> = None;
+        let mut stripped = false;
+        let mut attributes = BTreeMap::new();
+        while let Some(key) = map.next_key::<Key>()? {
+            match key {
+                Key::Kind => field(&mut map, &mut kind, "kind")?,
+                Key::Bbox => field(&mut map, &mut bbox, "bbox")?,
+                Key::Name => field(&mut map, &mut name, "name")?,
+                Key::Layer => field(&mut map, &mut layer, "layer")?,
+                Key::Master => field(&mut map, &mut master, "master")?,
+                Key::Orient => field(&mut map, &mut orient, "orient")?,
+                Key::Attribute(key)
+                    if self.strip_instance_pins
+                        && key == "pins"
+                        && kind.as_deref() == Some("instance") =>
+                {
+                    map.next_value::<de::IgnoredAny>()?;
+                    stripped = true;
                 }
-                Ok(Object {
-                    kind: kind.ok_or_else(|| de::Error::missing_field("kind"))?,
-                    bbox: bbox.ok_or_else(|| de::Error::missing_field("bbox"))?,
-                    name: name.unwrap_or_default(),
-                    layer: layer.unwrap_or_default(),
-                    master: master.unwrap_or_default(),
-                    orient: orient.unwrap_or_default(),
-                    attributes,
-                })
+                Key::Attribute(key) => {
+                    attributes.insert(key, map.next_value()?);
+                }
             }
         }
-        deserializer.deserialize_map(ObjectVisitor)
+        if self.strip_instance_pins
+            && kind.as_deref() == Some("instance")
+            && attributes.remove("pins").is_some()
+        {
+            stripped = true;
+        }
+        Ok((
+            Object {
+                kind: kind.ok_or_else(|| de::Error::missing_field("kind"))?,
+                bbox: bbox.ok_or_else(|| de::Error::missing_field("bbox"))?,
+                name: name.unwrap_or_default(),
+                layer: layer.unwrap_or_default(),
+                master: master.unwrap_or_default(),
+                orient: orient.unwrap_or_default(),
+                attributes,
+            },
+            stripped,
+        ))
     }
 }
 

@@ -84,9 +84,7 @@ describe('menuService', () => {
     const exportDesignSummary = fileMenu?.submenu?.find(
       (item) => item.label === 'Export Design Summary...',
     )
-    const documentation = helpMenu?.submenu?.find(
-      (item) => item.label === 'Documentation',
-    )
+    const userGuide = helpMenu?.submenu?.find((item) => item.label === 'User Guide')
     const about = helpMenu?.submenu?.find((item) => item.label === 'About')
 
     expect(setApplicationMenu).toHaveBeenCalledTimes(1)
@@ -118,7 +116,7 @@ describe('menuService', () => {
       enabled: false,
       id: desktopMenuEventIds.manageDesignFiles,
     })
-    expect(documentation).toBeDefined()
+    expect(userGuide).toBeDefined()
     expect(about).toBeDefined()
 
     for (const menu of capturedTemplate) {
@@ -134,7 +132,7 @@ describe('menuService', () => {
     reconfigureWorkspace?.click?.()
     exportSignoffPackage?.click?.()
     exportDesignSummary?.click?.()
-    documentation?.click?.()
+    userGuide?.click?.()
     about?.click?.()
 
     expect(onNewWindow).toHaveBeenCalledTimes(1)

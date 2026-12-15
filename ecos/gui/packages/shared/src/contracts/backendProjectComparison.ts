@@ -17,7 +17,7 @@ export type ProjectStepStatus =
 
 /**
  * Metric-level grouping reported by per-step analysis artifacts. Distinct from the
- * qor-v3 scalar dimensions (timing/interconnect/area/power/robustness), which live
+ * qor-v3/qor-v4 scalar dimensions (timing/interconnect/area/power/robustness), which live
  * only inside the Snapshot extension's qphys.
  */
 export type QorMetricCategory =
@@ -215,7 +215,7 @@ export interface ProjectQorTrendWorkspaceSummary {
   workspaceName: string
   status: QorStatus
   overallScore: number | null
-  /** qor-v3 scalar status from the Snapshot extension; NOT_RATED when no score exists. */
+  /** qor-v3/qor-v4 scalar status from the Snapshot extension; NOT_RATED when no score exists. */
   scalarStatus: EccQorSnapshotExtension['scalarStatus']
   signoffReadiness: ProjectQorSignoffReadiness
   signoffComparison: ProjectQorSignoffComparisonContext
@@ -245,6 +245,7 @@ export interface ProjectQorTrendSummary {
 }
 
 export interface ProjectQorTrendPoint {
+  scalarStatus?: EccQorSnapshotExtension['scalarStatus']
   workspaceId: string
   label: string
   score: number | null

@@ -130,7 +130,8 @@ fn real_ir_standalone_screenshots() {
             let format = cc.wgpu_render_state.as_ref().unwrap().target_format;
             let app = ChipViewerApp::open(
                 manifest,
-                "view".into(),
+                crate::EditDomain::None,
+                false,
                 None,
                 None,
                 false,

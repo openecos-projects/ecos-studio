@@ -14,7 +14,85 @@ function finding(state: string, blocked = false): ChecklistFinding {
   }
 }
 
+function completion(step: string): ChecklistFinding {
+  return { ...finding('warning'), id: `flow.${step}.completed`, step, category: 'flow' }
+}
+
 describe('dashboard flow data', () => {
+  it('passes clean advisory checks with or without a projected checklist status', () => {
+    const steps = dashboardFlowSteps(
+      [
+        {
+          stepId: 'antennaCheck',
+          name: 'Antenna Check',
+          order: 0,
+          state: 'succeeded',
+          checklistStatus: 'attention',
+        },
+        { stepId: 'emir', name: 'EMIR', order: 1, state: 'succeeded' },
+        {
+          stepId: 'drc',
+          name: 'DRC',
+          order: 2,
+          state: 'succeeded',
+          checklistStatus: 'attention',
+        },
+      ],
+      [
+        completion('antenna_check'),
+        completion('emir'),
+        completion('drc'),
+        { ...finding(' success '), id: 'emir.report', step: 'emir' },
+        { ...finding('ignored'), id: 'emir.optional', step: 'emir' },
+      ],
+      [],
+    )
+    expect(steps.map(({ checkState }) => checkState)).toEqual([
+      'passed',
+      'passed',
+      'warning',
+    ])
+    expect(steps.map(({ checklist }) => checklist[0]?.state)).toEqual([
+      'pass',
+      'pass',
+      'warning',
+    ])
+  })
+
+  it.each(['antenna_check', 'emir'])('keeps anomalies visible on %s', (stepId) => {
+    const step = {
+      stepId,
+      name: stepId,
+      order: 0,
+      state: 'succeeded',
+      checklistStatus: 'attention',
+    } as const
+    const report = {
+      ...completion(stepId),
+      id: `artifact.${stepId}.report`,
+      category: 'report',
+      state: 'unavailable',
+    }
+    expect(dashboardFlowSteps([step], [completion(stepId), report], [])[0]).toMatchObject(
+      { checkState: 'warning', checklist: [completion(stepId), report] },
+    )
+    expect(
+      dashboardFlowSteps([step], [{ ...report, state: 'failed', blocked: true }], [])[0]
+        ?.checkState,
+    ).toBe('blocked')
+    expect(
+      dashboardFlowSteps([{ ...step, state: 'failed' }], [completion(stepId)], [])[0]
+        ?.checkState,
+    ).toBe('warning')
+    expect(
+      dashboardFlowSteps(
+        [{ ...step, state: 'cancelled', checklistStatus: undefined }],
+        [],
+        [],
+      )[0]?.checkState,
+    ).toBe('warning')
+  })
+
   it('keeps execution, checklist and missing resource states independent', () => {
     const steps = dashboardFlowSteps(
       [
@@ -91,7 +169,11 @@ describe('dashboard flow data', () => {
     [[], 'unavailable'],
     [[finding('pass')], 'passed'],
     [[finding('warning')], 'warning'],
-    [[finding('failed')], 'blocked'],
+    [[finding('failed', false)], 'warning'],
+    [[finding('failed', true)], 'blocked'],
+    [[finding(' BLOCKED ')], 'blocked'],
+    [[finding('success'), finding('ignored')], 'passed'],
+    [[finding('error'), finding('unknown')], 'unavailable'],
     [[finding('pass', true)], 'blocked'],
     [[finding('pass'), finding('unknown')], 'unavailable'],
   ])(

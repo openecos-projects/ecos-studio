@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
+import type { PendingAskAgentRequest } from '@/composables/useAskAgent'
 import {
   clampAgentPanelWidth,
   persistAgentPanelWidth,
@@ -46,6 +47,8 @@ export const useAgentShellStore = defineStore('agentShell', () => {
   const pendingPostCreateFlow = ref<AgentPostCreateFlowHandoff | null>(null)
   const panelWidthPx = ref(readStoredAgentPanelWidth())
   const workspaceAgentOpen = ref(false)
+  const pendingWorkspaceAgentOpenSessionId = ref<string | null>(null)
+  const pendingAskAgentBySession = reactive(new Map<string, PendingAskAgentRequest[]>())
   const hiddenOptimizationSessionIds = new Set<string>()
 
   const activeTab = computed(
@@ -134,9 +137,24 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     })
   }
 
+  function enqueueAskAgent(request: PendingAskAgentRequest): void {
+    const previous = pendingAskAgentBySession.get(request.targetSessionId) ?? []
+    pendingAskAgentBySession.set(request.targetSessionId, [...previous, request])
+  }
+
+  function takeAskAgentRequests(sessionId: string): PendingAskAgentRequest[] {
+    const requests = pendingAskAgentBySession.get(sessionId) ?? []
+    pendingAskAgentBySession.delete(sessionId)
+    return requests
+  }
+
   function removeTab(id: string): AgentChatTab | null {
     const index = tabs.value.findIndex((tab) => tab.id === id)
     if (index < 0) return null
+    pendingAskAgentBySession.delete(id)
+    if (pendingWorkspaceAgentOpenSessionId.value === id) {
+      pendingWorkspaceAgentOpenSessionId.value = null
+    }
     const [removed] = tabs.value.splice(index, 1)
     tabs.value = [...tabs.value]
     if (activeTabId.value === id) {
@@ -198,6 +216,7 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     preserveMessagesOnWorkspaceSwitch.value = false
     preserveSessionOnWorkspaceSwitch.value = false
     pendingPostCreateFlow.value = null
+    pendingWorkspaceAgentOpenSessionId.value = null
     if (!options.keepHomeOpen) {
       homeAgentOpen.value = false
     }
@@ -205,6 +224,8 @@ export const useAgentShellStore = defineStore('agentShell', () => {
   }
 
   function clearTabs(): void {
+    pendingAskAgentBySession.clear()
+    pendingWorkspaceAgentOpenSessionId.value = null
     tabs.value = []
     activeTabId.value = null
   }
@@ -213,6 +234,16 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     const next = clampAgentPanelWidth(width)
     panelWidthPx.value = next
     persistAgentPanelWidth(next)
+  }
+
+  function requestWorkspaceAgentOpenOnMount(sessionId: string): void {
+    pendingWorkspaceAgentOpenSessionId.value = sessionId
+  }
+
+  function consumeWorkspaceAgentOpenOnMount(): string | null {
+    const sessionId = pendingWorkspaceAgentOpenSessionId.value
+    pendingWorkspaceAgentOpenSessionId.value = null
+    return sessionId
   }
 
   function openWorkspaceAgent(): void {
@@ -246,6 +277,8 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     setSessionId,
     setMode,
     setPanelWidthPx,
+    requestWorkspaceAgentOpenOnMount,
+    consumeWorkspaceAgentOpenOnMount,
     openWorkspaceAgent,
     closeWorkspaceAgent,
     toggleWorkspaceAgent,
@@ -254,6 +287,9 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     markTabStarted,
     bindTabToWorkspace,
     removeTab,
+    pendingAskAgentBySession,
+    enqueueAskAgent,
+    takeAskAgentRequests,
     hideOptimizationSession,
     revealOptimizationSession,
     isOptimizationSessionHidden,

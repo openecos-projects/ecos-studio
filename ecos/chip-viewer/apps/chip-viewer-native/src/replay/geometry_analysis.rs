@@ -188,12 +188,9 @@ fn strings(value: &Value) -> Vec<String> {
 pub(super) fn catalog(
     record: &Recording,
     inline: &[View],
+    geometry: &super::data::CatalogGeometry,
 ) -> Result<Vec<super::analysis_data::ViewClip>> {
     use super::analysis_data::ViewClip;
-    let path = record
-        .final_geometry_path()?
-        .context("Missing analysis geometry")?;
-    let manifest = chipgeom_reader::read_manifest(&path)?;
     let step = &record.manifest.step;
     let mut corners = std::collections::BTreeSet::new();
     let layers = std::cell::OnceCell::new();
@@ -205,8 +202,7 @@ pub(super) fn catalog(
             return;
         }
         let routing_layers = if kind == "drc" {
-            *layers
-                .get_or_init(|| super::layer_focus::routing_layers(record).map_or(0, |v| v.len()))
+            *layers.get_or_init(|| geometry.routing_layer_count())
         } else {
             0
         };
@@ -225,14 +221,20 @@ pub(super) fn catalog(
             view.summary["status"] == "proven",
         );
     }
-    let mut assets = crate::geometry_maps::assets(&path)?;
-    if let Some(drc) = manifest.drc.filter(|p| {
-        step.eq_ignore_ascii_case("drc") && p.extension().is_some_and(|ext| ext == "gdisplay")
-    }) {
-        let asset = DisplayAsset::open(&drc)?;
-        assets.push((drc, asset));
-    }
-    for (_, asset) in assets {
+    let drc = geometry
+        .drc
+        .as_deref()
+        .filter(|p| {
+            step.eq_ignore_ascii_case("drc") && p.extension().is_some_and(|ext| ext == "gdisplay")
+        })
+        .map(DisplayAsset::open)
+        .transpose()?;
+    for asset in geometry
+        .assets
+        .iter()
+        .map(|(_, asset)| asset)
+        .chain(drc.as_ref())
+    {
         let meta = &asset.metadata;
         let kind = meta["kind"].as_str().unwrap_or("");
         let label = meta["label"].as_str().unwrap_or(kind);

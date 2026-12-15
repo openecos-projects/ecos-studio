@@ -491,6 +491,82 @@ describe('QoR Snapshot extension section', () => {
     return snapshot
   }
 
+  it('requires every base key even when an allowed optional key is present', () => {
+    const { score: _score, ...partial } = qorSnapshotExtension()
+    const snapshot = {
+      ...fixtureSnapshot(),
+      qorSnapshotExtension: { ...partial, scoringEngine: 'qor-v4', interimScore: 84.5 },
+    }
+    expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
+      ok: true,
+      sections: { qorSnapshotExtension: { status: 'unavailable' } },
+    })
+  })
+
+  it('preserves an unavailable V4 extension with a producer reason', () => {
+    const fields = {
+      scoringEngine: 'qor-v4',
+      status: 'unavailable',
+      reason: 'missing_report',
+    }
+    const snapshot = snapshotWithExtension((extension) =>
+      Object.assign(extension, fields),
+    )
+    expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
+      ok: true,
+      sections: { qorSnapshotExtension: { status: 'ready', data: fields } },
+    })
+  })
+
+  it.each([null, 0, 84.5, 100])('preserves V4 interim score %s', (interimScore) => {
+    const fields = {
+      scoringEngine: 'qor-v4',
+      score: null,
+      scalarStatus: 'NOT_RATED',
+      interimScore,
+      interimStatus: 'YELLOW',
+      calibrationPreset: 'default',
+    }
+    const snapshot = snapshotWithExtension((extension) =>
+      Object.assign(extension, fields),
+    )
+    expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
+      ok: true,
+      sections: {
+        qorSnapshotExtension: { status: 'ready', data: fields },
+      },
+    })
+  })
+
+  it.each([
+    { interimScore: 105 },
+    { interimScore: -1 },
+    { interimScore: NaN },
+    { interimStatus: 'BLUE' },
+    { calibrationPreset: '' },
+    { scoringEngine: 'qor-v5' },
+    { reason: 'available' },
+    { extra: 1 },
+    ...[
+      { interimScore: null },
+      { interimStatus: 'NOT_RATED' },
+      { calibrationPreset: 'default' },
+    ].map((fields) => ({ status: 'unavailable', reason: 'missing', ...fields })),
+  ])('rejects invalid V4 extension fields %j', (fields) => {
+    const snapshot = snapshotWithExtension((extension) =>
+      Object.assign(extension, { scoringEngine: 'qor-v4' }, fields),
+    )
+    expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
+      ok: true,
+      sections: {
+        qorSnapshotExtension: {
+          status: 'unavailable',
+          issues: [{ code: 'ENGINEERING_QOR_SNAPSHOT_EXTENSION_INVALID' }],
+        },
+      },
+    })
+  })
+
   it('exposes a valid extension and degrades a malformed one', () => {
     const valid = validateEngineeringSnapshot(snapshotWithExtension())
     expect(valid.ok).toBe(true)

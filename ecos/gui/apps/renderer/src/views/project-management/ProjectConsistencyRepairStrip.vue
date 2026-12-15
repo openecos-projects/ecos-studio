@@ -38,8 +38,16 @@ const summary = computed(() =>
 async function repair(): Promise<void> {
   if (busy.value) return
   busy.value = true
+  const projectRoot = props.projectRoot
+  let notified = false
+  function notifyRepaired() {
+    if (notified) return
+    notified = true
+    emit('repaired', projectRoot)
+  }
   try {
-    const result = await store.repair(props.projectRoot)
+    const result = await store.repair(projectRoot, notifyRepaired)
+    notifyRepaired()
     if (result.status === 'failed') {
       notifications.addNotification({
         message: consistencyRepairFailureMessage(result),
@@ -47,7 +55,6 @@ async function repair(): Promise<void> {
         title: 'Project consistency repair incomplete',
       })
     }
-    emit('repaired', props.projectRoot)
   } catch (error) {
     notifications.addNotification({
       message: error instanceof Error ? error.message : String(error),

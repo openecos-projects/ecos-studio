@@ -12,7 +12,9 @@
   >
     <TimingAnalysisPanel
       v-if="visible"
+      :focus-path="focusPath"
       :overview="overview"
+      :workspace-path="workspacePath"
       :paths-by-corner="pathsByCorner ?? null"
       :run-info="runInfo ?? []"
       :selected-corner="selectedCorner ?? null"
@@ -30,8 +32,10 @@ import type { StaCriticalPath, StaOverviewModel } from '../flow-insights/flowIns
 import TimingAnalysisPanel from './TimingAnalysisPanel.vue'
 
 defineProps<{
+  focusPath?: (path: StaCriticalPath) => void
   visible: boolean
   header: string
+  workspacePath?: string
   overview: StaOverviewModel | null
   pathsByCorner?: Array<{ corner: string; paths: StaCriticalPath[] }> | null
   runInfo?: Array<{ id: string; label: string; value: string }>

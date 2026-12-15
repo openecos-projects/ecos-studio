@@ -42,14 +42,16 @@ function cloneQuery(query: LocationQuery): LocationQueryRaw {
   )
 }
 
+export function isActiveWorkspaceRoute(path: string): boolean {
+  return /^\/workspace(?:\/|$)/i.test(path) && !/^\/workspace\/projects\/?$/i.test(path)
+}
+
 export function rememberWorkspaceManagementReturnRoute(route: {
   path: string
   query?: LocationQuery
   params?: Record<string, string | string[]>
 }): void {
-  if (!route.path.startsWith('/workspace/') || route.path === '/workspace/projects') {
-    return
-  }
+  if (!isActiveWorkspaceRoute(route.path)) return
   managementReturnRoute.value = {
     path: route.path,
     query: route.query ? cloneQuery(route.query) : undefined,
@@ -67,10 +69,8 @@ export function clearWorkspaceManagementReturnRoute(): void {
   managementReturnRoute.value = null
 }
 
-export function requestWorkspaceWizard(
-  initialConfig?: WorkspaceWizardInitialConfig,
-): void {
-  pendingWorkspaceWizard.value = { initialConfig }
+export function requestWorkspaceWizard(request: WorkspaceWizardRequest = {}): void {
+  pendingWorkspaceWizard.value = request
 }
 
 export function consumeWorkspaceWizardRequest(): WorkspaceWizardRequest | null {

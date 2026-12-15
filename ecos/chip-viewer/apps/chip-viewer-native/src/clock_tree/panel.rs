@@ -15,7 +15,25 @@ impl ClockTreePanel {
     }
 
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) -> Option<LayoutTarget> {
-        self.poll(ui.ctx());
+        ui.horizontal(|ui| {
+            ui.strong("CLOCK TREE");
+            self.poll(ui.ctx());
+            if let Some(data) = self.data.clone().filter(|d| !d.view.clocks.is_empty()) {
+                let previous = self.clock;
+                egui::ComboBox::from_id_salt("clock_tree_clock")
+                    .width(ui.available_width())
+                    .truncate()
+                    .selected_text(&data.view.clocks[self.clock].info.name)
+                    .show_ui(ui, |ui| {
+                        for (index, clock) in data.view.clocks.iter().enumerate() {
+                            ui.selectable_value(&mut self.clock, index, &clock.info.name);
+                        }
+                    });
+                if previous != self.clock {
+                    self.reset_clock();
+                }
+            }
+        });
         if let Some(error) = &self.error {
             ui.colored_label(egui::Color32::LIGHT_RED, "Clock tree unavailable");
             ui.label(error);
@@ -31,12 +49,6 @@ impl ClockTreePanel {
             ui.label("Loading clock tree…");
             return None;
         };
-        ui.label(format!(
-            "{} · {} · {}",
-            stage_label(data.view.stage),
-            status_label(data.view.status),
-            analysis_label(data.view.analysis_source)
-        ));
         let unavailable = "unavailable";
         let rc_corner = if data.view.rc_corner.is_empty() {
             unavailable
@@ -57,62 +69,103 @@ impl ClockTreePanel {
             }
             _ => "Hierarchy only; insertion timing is not available.".to_string(),
         };
-        ui.label(model).on_hover_text(&data.view.diagnostics);
-        ui.label(format!(
-            "Source model: RC {} · Liberty {} · {:.1}°C",
-            rc_corner, liberty_corner, data.view.meta.temperature_c
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!(
+                    "{} · {} · {}",
+                    stage_label(data.view.stage),
+                    status_label(data.view.status),
+                    analysis_label(data.view.analysis_source)
+                ))
+                .small(),
+            )
+            .truncate(),
+        )
+        .on_hover_text(format!(
+            "{model}\nRC {rc_corner} · Liberty {liberty_corner} · {:.1}°C\n{}",
+            data.view.meta.temperature_c, data.view.diagnostics
         ));
         if data.view.clocks.is_empty() {
             ui.label("No clocks in this snapshot.");
             return None;
         }
-        self.layout_match_picker(ui, &data.view);
-        let previous = self.clock.min(data.view.clocks.len() - 1);
-        self.clock = previous;
-        egui::ComboBox::from_id_salt("clock_tree_clock")
-            .selected_text(&data.view.clocks[self.clock].info.name)
-            .show_ui(ui, |ui| {
-                for (index, clock) in data.view.clocks.iter().enumerate() {
-                    ui.selectable_value(&mut self.clock, index, &clock.info.name);
-                }
-            });
-        if previous != self.clock {
-            self.reset_clock();
+        let summary = &data.view.clocks[self.clock].summary;
+        let ns = |value: Option<f64>| value.map_or_else(|| "—".into(), |v| format!("{v:.3} ns"));
+        ui.horizontal_wrapped(|ui| {
+            for metric in [
+                format!("Skew {}", ns(summary.skew_ns())),
+                format!("Min {}", ns(summary.earliest.map(|v| v.0))),
+                format!("Max {}", ns(summary.latest.map(|v| v.0))),
+                format!("{} sinks", summary.sink_count),
+                format!("{}–{} buffers", summary.min_buffers, summary.max_buffers),
+            ] {
+                ui.add(
+                    egui::Button::new(egui::RichText::new(metric).size(11.0))
+                        .wrap_mode(egui::TextWrapMode::Extend)
+                        .fill(ui.visuals().faint_bg_color)
+                        .stroke(egui::Stroke::NONE)
+                        .sense(egui::Sense::hover()),
+                );
+            }
+        });
+        let id = ui.make_persistent_id("clock_drawer");
+        let expanded = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+        if expanded {
+            let (mut graph, mut details) =
+                crate::app::split_panes(ui, "clock_split", 0.70, [220.0, 90.0]);
+            let action = self.draw_graph(&mut graph, super::graph::GraphHost::LeftDock);
+            let details_action = self.details(&mut details, &data.view, id, expanded);
+            return details_action.or(action);
         }
-        let index = &data.view.clocks[self.clock];
-        ui.label(format!(
-            "{} nodes · {} sinks · {} sinks with timing",
-            index.nodes.len(),
-            index.summary.sink_count,
-            index.summary.valid_sink_count
-        ));
-        ui.label(format!(
-            "Insertion spread: {}",
-            measurement(index.summary.skew_ns(), "ns")
-        ));
-        ui.label(format!(
-            "Buffer depth: {}–{}",
-            index.summary.min_buffers, index.summary.max_buffers
-        ));
-        if ui.button("Open clock graph").clicked() {
-            self.open_graph();
+        let graph = {
+            let bounds = ui.available_rect_before_wrap();
+            let mut graph = ui.new_child(
+                egui::UiBuilder::new().max_rect(bounds.with_max_y(bounds.bottom() - 24.0)),
+            );
+            graph.set_clip_rect(graph.max_rect().intersect(ui.clip_rect()));
+            ui.advance_cursor_after_rect(graph.max_rect());
+            self.draw_graph(&mut graph, super::graph::GraphHost::LeftDock)
+        };
+        self.details(ui, &data.view, id, expanded).or(graph)
+    }
+
+    fn details(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &chip_view_db::clock_tree::ClockTreeView,
+        id: egui::Id,
+        expanded: bool,
+    ) -> Option<LayoutTarget> {
+        let heading = ui.horizontal(|ui| {
+            let (_, arrow) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+            egui::collapsing_header::paint_default_icon(
+                ui,
+                if expanded { 1.0 } else { 0.0 },
+                &arrow,
+            );
+            arrow.union(ui.add(egui::Label::new("Selected Node").sense(egui::Sense::click())))
+        });
+        if heading.inner.clicked() {
+            ui.data_mut(|d| d.insert_temp(id, !expanded));
+            ui.ctx().request_repaint();
         }
-        if self.open && ui.button("Close clock graph").clicked() {
-            self.open = false;
+        if !expanded {
+            return None;
         }
-        let issue_nodes = index
-            .issues
-            .iter()
-            .filter(|issues| !issues.is_empty())
-            .count();
-        ui.label(format!("{issue_nodes} nodes with diagnostics"));
         let mut action = None;
-        if let Some(status) = &self.location_status {
-            ui.colored_label(egui::Color32::YELLOW, status);
-        }
         egui::ScrollArea::vertical()
             .id_salt("clock_tree_details")
             .show(ui, |ui| {
+                self.layout_match_picker(ui, view);
+                let index = &view.clocks[self.clock];
+                if let Some(status) = &self.location_status {
+                    ui.colored_label(egui::Color32::YELLOW, status);
+                }
+                if self.selected.is_none() {
+                    ui.small("Click a node to inspect it and locate it in the layout.");
+                }
+                ui.small(format!("{} nodes · {} timed sinks · {} issues", index.nodes.len(),
+                    index.summary.valid_sink_count, index.summary.issue_count));
                 for diagnostic in &index.diagnostics {
                     ui.colored_label(egui::Color32::YELLOW, diagnostic);
                 }
@@ -216,6 +269,8 @@ impl ClockTreePanel {
         let choice = self.pending_layout_choice.min(labels.len() - 1);
         self.pending_layout_choice = choice;
         egui::ComboBox::from_id_salt("clock_tree_layout_match")
+            .width(ui.available_width())
+            .truncate()
             .selected_text(&labels[choice])
             .show_ui(ui, |ui| {
                 for (index, label) in labels.iter().enumerate() {

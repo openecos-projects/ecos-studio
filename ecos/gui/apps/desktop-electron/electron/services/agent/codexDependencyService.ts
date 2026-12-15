@@ -96,9 +96,10 @@ export class CodexDependencyService {
     if (this.installPromise) {
       return {
         authState: 'unknown',
-        message: this.lastProgress?.message ?? '正在安装 Codex CLI…',
+        message: this.lastProgress?.message ?? 'Installing Codex CLI…',
         platformSupportsInstall: this.platformSupportsInstall(),
         progressMessage: this.lastProgress?.message,
+        progressPhase: this.lastProgress?.phase,
         progressRatio: this.lastProgress?.progress,
         state: 'installing',
       }
@@ -114,8 +115,8 @@ export class CodexDependencyService {
         authState: 'unknown',
         activeProfileId: profile.id,
         message: this.platformSupportsInstall()
-          ? '未检测到 Codex CLI。可一键安装到 Studio 托管目录，或选择本机已有二进制。'
-          : '未检测到 Codex CLI。请先安装 Codex CLI，再选择本机二进制路径。',
+          ? 'Codex CLI was not found. Install it in the managed directory or select a local executable.'
+          : 'Codex CLI was not found. Install it, then select the local executable.',
         platformSupportsInstall: this.platformSupportsInstall(),
         state: 'missing',
       }
@@ -127,7 +128,8 @@ export class CodexDependencyService {
         authState: 'unknown',
         activeProfileId: profile.id,
         binPath: resolved,
-        message: '已找到 Codex 路径，但无法执行。请重新安装或选择其他二进制。',
+        message:
+          'The Codex executable could not run. Reinstall Codex CLI or select a different executable.',
         platformSupportsInstall: this.platformSupportsInstall(),
         state: 'error',
       }
@@ -141,8 +143,8 @@ export class CodexDependencyService {
       authState,
       binPath: resolved,
       message: apiKey
-        ? `${profile.name} API Key 已配置，Codex CLI 已就绪。`
-        : `已选择 ${profile.name}。请填入 API Key 后使用 Agent。`,
+        ? `The API key is configured and Codex CLI is ready.`
+        : `Enter the active profile’s API key to use Agent.`,
       platformSupportsInstall: this.platformSupportsInstall(),
       state: authState === 'authenticated' ? 'ready' : 'needs_api_key',
       version,
@@ -156,13 +158,13 @@ export class CodexDependencyService {
   async setBinPath(pathValue: string): Promise<DesktopCodexDependencyStatus> {
     const trimmed = pathValue.trim()
     if (!trimmed) {
-      throw new Error('Codex 路径不能为空')
+      throw new Error('Enter the Codex CLI path')
     }
     const resolved = await this.validateExecutable(
       expandUserPath(trimmed, this.resolveHomedir),
     )
     if (!resolved) {
-      throw new Error('所选路径不是可执行的 Codex CLI')
+      throw new Error('The selected path is not an executable Codex CLI')
     }
     await this.settingsStore.set(DESKTOP_CODEX_BIN_SETTING_KEY, resolved)
     return await this.getStatus()
@@ -197,7 +199,7 @@ export class CodexDependencyService {
 
   async install(): Promise<DesktopCodexDependencyStatus> {
     if (!this.platformSupportsInstall()) {
-      throw new Error('当前平台暂不支持一键安装 Codex CLI')
+      throw new Error('This platform does not support installing Codex CLI from Studio')
     }
     if (this.installPromise) {
       return await this.installPromise
@@ -211,7 +213,7 @@ export class CodexDependencyService {
   async login(): Promise<DesktopCodexDependencyStatus> {
     const bin = await this.resolveBinPath()
     if (!bin) {
-      throw new Error('请先安装或选择 Codex CLI')
+      throw new Error('Install or select Codex CLI first')
     }
     await this.runCommand(bin, ['login'], {
       env: this.commandEnv(bin),
@@ -228,7 +230,7 @@ export class CodexDependencyService {
   private async runInstall(): Promise<DesktopCodexDependencyStatus> {
     const assetName = linuxAssetName(this.arch)
     if (!assetName) {
-      throw new Error(`不支持的 Linux 架构: ${this.arch}`)
+      throw new Error(`Unsupported Linux architecture: ${this.arch}`)
     }
 
     const downloadsDir = join(this.installRoot, 'downloads')
@@ -241,7 +243,7 @@ export class CodexDependencyService {
 
     this.emitProgress({
       phase: 'downloading',
-      message: '正在下载 Codex CLI…',
+      message: 'Downloading Codex CLI…',
       progress: 0,
     })
 
@@ -249,7 +251,7 @@ export class CodexDependencyService {
       await this.downloadCodexArchive(assetName, archivePath, (progress) => {
         this.emitProgress({
           phase: 'downloading',
-          message: `正在下载 Codex CLI… ${Math.round(progress * 100)}%`,
+          message: `Downloading Codex CLI… ${Math.round(progress * 100)}%`,
           progress,
         })
       })
@@ -263,7 +265,7 @@ export class CodexDependencyService {
 
     this.emitProgress({
       phase: 'extracting',
-      message: '正在解压 Codex CLI…',
+      message: 'Extracting Codex CLI…',
       progress: 0.9,
     })
 
@@ -272,7 +274,7 @@ export class CodexDependencyService {
       await this.runTarExtract(archivePath, extractDir)
       const extractedBinary = await findExtractedCodexBinary(extractDir)
       if (!extractedBinary) {
-        throw new Error('压缩包中未找到 Codex 可执行文件')
+        throw new Error('The archive does not contain a Codex executable')
       }
       await mkdir(dirname(targetBin), { recursive: true })
       await rm(targetBin, { force: true })
@@ -284,13 +286,13 @@ export class CodexDependencyService {
 
     this.emitProgress({
       phase: 'verifying',
-      message: '正在验证 Codex CLI…',
+      message: 'Verifying Codex CLI…',
       progress: 0.97,
     })
 
     const version = await this.readVersion(targetBin)
     if (!version) {
-      const error = new Error('安装完成但 Codex CLI 无法执行')
+      const error = new Error('Installed Codex CLI could not run')
       this.emitProgress({ phase: 'error', message: error.message })
       throw error
     }
@@ -298,7 +300,7 @@ export class CodexDependencyService {
     await this.settingsStore.set(DESKTOP_CODEX_BIN_SETTING_KEY, targetBin)
     this.emitProgress({
       phase: 'done',
-      message: `Codex CLI ${version} 已安装`,
+      message: `Codex CLI ${version} installed`,
       progress: 1,
     })
     // Avoid getStatus()'s in-flight install short-circuit while installPromise is set.
@@ -324,7 +326,7 @@ export class CodexDependencyService {
       }
     }
     throw new Error(
-      `下载 Codex CLI 失败: ${
+      `Could not download Codex CLI: ${
         lastError instanceof Error ? lastError.message : String(lastError)
       }`,
     )

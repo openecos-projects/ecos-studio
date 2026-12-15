@@ -35,12 +35,12 @@ impl Chapter {
 
     pub(super) fn color(self) -> Color32 {
         match self {
-            Self::Rtl => Color32::from_rgb(56, 189, 248),
-            Self::Floorplan => Color32::from_rgb(245, 158, 11),
-            Self::Placement => Color32::from_rgb(167, 139, 250),
-            Self::Clock => Color32::from_rgb(34, 211, 238),
-            Self::Routing => Color32::from_rgb(52, 211, 153),
-            Self::Signoff => Color32::from_rgb(251, 113, 133),
+            Self::Rtl => themed(Color32::from_rgb(56, 189, 248), cyan()),
+            Self::Floorplan => themed(Color32::from_rgb(245, 158, 11), amber()),
+            Self::Placement => themed(Color32::from_rgb(167, 139, 250), violet()),
+            Self::Clock => themed(Color32::from_rgb(34, 211, 238), teal()),
+            Self::Routing => themed(Color32::from_rgb(52, 211, 153), emerald()),
+            Self::Signoff => themed(Color32::from_rgb(251, 113, 133), rose()),
         }
     }
 
@@ -99,7 +99,7 @@ pub(super) fn stage_name(name: &str) -> String {
 }
 
 const DESIGN_BADGES_WIDTH: f32 = 420.0;
-const COMMAND_CONTROLS_WIDTH: f32 = 425.0;
+const COMMAND_CONTROLS_WIDTH: f32 = 485.0;
 const HEADER_GAP: f32 = 10.0;
 
 impl ReplayApp {
@@ -110,7 +110,7 @@ impl ReplayApp {
 
     pub(super) fn command_header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("replay_console")
-            .frame(panel().stroke(egui::Stroke::new(1.0, BORDER)))
+            .frame(panel().stroke(egui::Stroke::new(1.0, border())))
             .show(ctx, |ui| {
                 style(ui);
                 let stage = format!(
@@ -196,7 +196,7 @@ impl ReplayApp {
                         if pill(
                             ui,
                             &label,
-                            if active { chapter.color() } else { MUTED },
+                            if active { chapter.color() } else { muted() },
                             active,
                         )
                         .on_hover_text(if no_change && !entry.reason.is_empty() {
@@ -214,7 +214,7 @@ impl ReplayApp {
     }
 
     fn design_badges(&self, ui: &mut Ui, stage: &str, accent: Color32) {
-        badge(ui, "ECOS REPLAY", CYAN);
+        badge(ui, "ECOS REPLAY", cyan());
         let design = self
             .dashboard
             .as_ref()
@@ -224,7 +224,7 @@ impl ReplayApp {
             .unwrap_or("Design");
         ui.allocate_ui(vec2(0.0, 22.0), |ui| {
             ui.set_max_width(138.0);
-            badge(ui, design, TEXT);
+            badge(ui, design, text());
         })
         .response
         .on_hover_text(design);
@@ -246,7 +246,7 @@ impl ReplayApp {
                     .layout_no_wrap(
                         chapter_label(index, chapter),
                         egui::FontId::proportional(12.0),
-                        TEXT,
+                        text(),
                     )
                     .size()
                     .x
@@ -275,14 +275,14 @@ impl ReplayApp {
             let accent = if active {
                 chapter.color()
             } else if done {
-                EMERALD
+                emerald()
             } else {
-                MUTED
+                muted()
             };
             if previous {
                 let (r, _) = ui.allocate_exact_size(vec2(7.0, 22.0), egui::Sense::hover());
                 ui.painter()
-                    .hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, BORDER));
+                    .hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, border()));
             }
             previous = true;
             let response = pill(ui, &chapter_label(index, chapter), accent, active || done);
@@ -291,7 +291,7 @@ impl ReplayApp {
                 super::report_stage::paint_check(
                     ui.painter(),
                     Rect::from_center_size(center, vec2(11.0, 11.0)),
-                    EMERALD,
+                    emerald(),
                 );
             } else {
                 ui.painter().circle_filled(center, 2.3, accent);
@@ -307,13 +307,14 @@ impl ReplayApp {
     }
 
     fn command_controls(&mut self, ui: &mut Ui) {
+        self.export_menu(ui);
         ui.spacing_mut().item_spacing.x = 4.0;
         for (mode, name) in [
             (PlaybackMode::Cinema, "Cinema"),
             (PlaybackMode::Inspect, "Inspect"),
         ] {
             let selected = self.playback_mode == mode;
-            if pill(ui, name, if selected { CYAN } else { MUTED }, selected)
+            if pill(ui, name, if selected { cyan() } else { muted() }, selected)
                 .on_hover_text("Switch playback mode (C)")
                 .clicked()
             {
@@ -329,7 +330,7 @@ impl ReplayApp {
             let selected = self.effective_view_mode() == mode;
             let response = ui
                 .add_enabled_ui(mode == ViewMode::TwoD || self.three_d_supported(), |ui| {
-                    pill(ui, name, if selected { CYAN } else { MUTED }, selected)
+                    pill(ui, name, if selected { cyan() } else { muted() }, selected)
                 })
                 .inner;
             if response
@@ -341,7 +342,7 @@ impl ReplayApp {
             }
         }
         ui.separator();
-        if pill(ui, "Fit", TEXT, false)
+        if pill(ui, "Fit", text(), false)
             .on_hover_text("Fit viewports (F)")
             .clicked()
         {
@@ -349,7 +350,7 @@ impl ReplayApp {
         }
         if ui
             .add_enabled_ui(!self.show_harden_signoff(), |ui| {
-                pill(ui, "Panel", TEXT, self.drawer_open)
+                pill(ui, "Panel", text(), self.drawer_open)
             })
             .inner
             .on_hover_text("Toggle Live Telemetry (P)")

@@ -1,3 +1,15 @@
+import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
+import type {
+  ChipViewerEditDomain,
+  ChipViewerFocusTargetRequest,
+  ChipViewerNotifyUpdatingRequest,
+  ChipViewerReloadSnapshotRequest,
+  ChipViewerResumeFlowEvent,
+  ChipViewerSelectionEvent,
+  ChipViewerStateEvent,
+  ChipViewerTheme,
+  ChipViewerThemeRequest,
+} from './chipViewerIpc.ts'
 import type { DesignRuntimeApi } from './designRuntime.ts'
 import type { ProductCommandApi } from './productCommands.ts'
 import type { WorkspaceCreationModelApi } from './workspaceCreationModel.ts'
@@ -21,6 +33,7 @@ import type {
   ResourceImportLocalRequest,
   ResourceInfo,
   ResourceInstallRequest,
+  ResourceMirrorMode,
   ResourceJob,
   ResourceList,
   MpcSpecReadResult,
@@ -29,6 +42,8 @@ import type {
   ResourceUpdatesDetectedEvent,
 } from './resources.ts'
 import type {
+  EccLayoutEditResetRequest,
+  EccLayoutEditResetResult,
   EccRuntimeApi,
   EccWorkspaceStepConfigurationReadResult,
 } from './eccRuntime.ts'
@@ -258,10 +273,35 @@ export type DesktopProjectManagementWorkspaceImportResult =
       message: string
     }
 
+export interface GdsViewerFindStepRequest {
+  workspacePath: string
+  step: string
+}
+
+export interface GdsViewerFindStepResult {
+  gdsPath: string | null
+  stepDirectory: string | null
+}
+
+export interface GdsViewerOpenRequest {
+  gdsPath?: string
+  workspacePath?: string
+  step?: string
+}
+
+export interface GdsViewerOpenResult {
+  gdsPath: string
+  executable: string
+}
+
 export interface ChipViewerOpenRequest {
+  editDomain?: ChipViewerEditDomain
   projectPath: string
   step: string
   mode?: 'view' | 'edit' | 'replay'
+  theme?: ChipViewerTheme
+  /** Include live session state for this step, or a workspace summary for Home. */
+  includeWorkspaceState?: boolean
 }
 
 export interface ChipViewerOpenResult {
@@ -278,7 +318,10 @@ export interface ChipViewerOpenResult {
 
 export interface ChipViewerOpenStatus {
   open: boolean
+  workspacePath?: string
   saving?: boolean
+  state?: ChipViewerStateEvent
+  selection?: ChipViewerSelectionEvent
   replayLoading?: ReplayLoadingProgress
 }
 
@@ -309,15 +352,31 @@ export type WorkspaceOpenOrFocusResult =
       previousPath?: string
     }
 
+import type { StudioSourcesApi } from './studioSources.ts'
+import type { StudioStorageApi } from './studioStorage.ts'
+import type { StudioMetaApi } from './studioMeta.ts'
+export type {
+  EngineeringAnalysisRequest,
+  WorkspaceEngineeringAnalysisSnapshot,
+} from './engineeringAnalysis.ts'
+export type { StudioMetaApi } from './studioMeta.ts'
+
 export interface DesktopApi {
+  getPathForFile?(file: File): string
+  studioMeta?: StudioMetaApi
+  studioStorage?: StudioStorageApi
+  studioSources?: StudioSourcesApi
   app: {
     getVersions(): Promise<VersionInfo>
     getEnvironmentDoctor(): Promise<EnvironmentDoctorResult>
     getQuickStartResources?(): Promise<QuickStartBuiltinResources>
     getQuickStartRoot?(): Promise<string>
-    prepareQuickStartProject?(name: string): Promise<string>
+    prepareQuickStartProject?(name: string, attemptToken?: string): Promise<string>
+    finalizeQuickStartProject?(projectRoot: string, attemptToken: string): Promise<void>
+    cleanupQuickStartProject?(projectRoot: string, attemptToken: string): Promise<boolean>
   }
   productCommands: ProductCommandApi
+  diagnostics: WorkspaceDiagnosticsApi
   workspaceCreationModel: WorkspaceCreationModelApi
   window: {
     minimize(): Promise<void>
@@ -380,6 +439,12 @@ export interface DesktopApi {
     ): Promise<PickedRtlSources | null>
   }
   workspace: {
+    resetLayoutEdits(
+      request: EccLayoutEditResetRequest,
+    ): Promise<EccLayoutEditResetResult>
+    readLayoutEditSummary(
+      request: Pick<EccLayoutEditResetRequest, 'workspaceHandle' | 'step'>,
+    ): Promise<{ count: number; tcl: string } | null>
     isProjectDirectory(path: string): Promise<boolean>
     openOrFocus(path: string): Promise<WorkspaceOpenOrFocusResult>
     prepareFlowAgentRerun?(
@@ -435,6 +500,17 @@ export interface DesktopApi {
     replaySettings(): Promise<{ enabled: boolean }>
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
+    focusTarget(request: ChipViewerFocusTargetRequest): Promise<void>
+    setTheme(request: ChipViewerThemeRequest): Promise<void>
+    notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void>
+    reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void>
+    onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
+    onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void
+    onResumeFlow?(listener: (event: ChipViewerResumeFlowEvent) => void): () => void
+  }
+  gdsViewer?: {
+    findStepGds(request: GdsViewerFindStepRequest): Promise<GdsViewerFindStepResult>
+    open(request: GdsViewerOpenRequest): Promise<GdsViewerOpenResult>
   }
   workspaceResources: {
     getIndex(): Promise<WorkspaceResourceIndex>
@@ -443,6 +519,8 @@ export interface DesktopApi {
     resolveStepInfo(request: WorkspaceStepInfoRequest): Promise<WorkspaceStepInfoResult>
   }
   resources: {
+    getMirrorPreference(): Promise<ResourceMirrorMode>
+    setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     list(): Promise<ResourceList>
     get(resourceId: string): Promise<ResourceInfo>
     readMpcSpec(resourceId: string): Promise<MpcSpecReadResult>

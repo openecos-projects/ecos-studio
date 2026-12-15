@@ -11,6 +11,14 @@
         <slot name="tab-actions" />
       </template>
     </AgentChatTabStrip>
+    <QuickStartProgressCard
+      v-if="quickStartRunning"
+      :steps="activeUi.quickStartSteps"
+      :narration="activeUi.quickStartNarration"
+      :stopping="activeUi.quickStartStopping"
+      :stop-error="activeUi.quickStartStopError"
+      @stop="stopQuickStart"
+    />
     <div
       ref="scrollContainerRef"
       class="custom-scrollbar agent-chat__scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3"
@@ -59,15 +67,6 @@
         </div>
       </div>
       <div v-else class="messages-container w-full max-w-full min-w-0 py-2">
-        <button
-          v-if="quickStartRunning"
-          type="button"
-          class="quick-start-stop"
-          @click="stopQuickStart"
-        >
-          <i class="ri-stop-fill" aria-hidden="true"></i>
-          <span>Stop Quick Start</span>
-        </button>
         <section
           v-for="(turn, turnIndex) in conversationTurns"
           :key="turn.id"
@@ -207,6 +206,7 @@
       </div>
       <div class="composer-shell">
         <textarea
+          ref="composerInput"
           v-model="inputValue"
           :disabled="composerLocked"
           :placeholder="composerPlaceholder"
@@ -310,10 +310,34 @@
         </div>
       </div>
     </Dialog>
+    <Dialog
+      :visible="Boolean(pendingQuickStartCloseId)"
+      modal
+      :header="t('quickStartCloseTitle')"
+      :draggable="false"
+      @update:visible="!$event && (pendingQuickStartCloseId = null)"
+    >
+      <div class="agent-close-dialog__actions">
+        <button type="button" autofocus @click="pendingQuickStartCloseId = null">
+          {{ t('cancel') }}
+        </button>
+        <button type="button" class="is-danger" @click="confirmQuickStartClose">
+          {{ t('quickStartStopAndClose') }}
+        </button>
+      </div>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import QuickStartProgressCard from './QuickStartProgressCard.vue'
+import {
+  QuickStartUnsettledFlowError,
+  retryQuickStartStop,
+  type QuickStartFlowResult,
+} from '@/composables/quickStartFlow'
+import { normalizeAskAgentWorkspacePath } from '@/composables/useAskAgent'
+import { useI18n } from '@/i18n'
 import {
   computed,
   ref,
@@ -371,7 +395,7 @@ import type { Message } from '../types'
 import { useMessageStore } from '../stores/messageStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { resolveAgentTabContext } from '@/stores/agentTabContext'
-import { getOptionalDesktopApi } from '@/platform/desktop'
+import { getDesktopApi, getOptionalDesktopApi } from '@/platform/desktop'
 import { agentWorkspaceSetupKey } from '@/composables/agentWorkspaceSetup'
 import { useOptimizationEpisodeTabs } from '@/composables/useOptimizationEpisodeTabs'
 import {
@@ -394,6 +418,8 @@ import { canExportSignoffPackage } from '@/composables/useSignoffPackageExport'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { loadAgentPdkInstallations } from '@/utils/agentPdkInstallations'
 import { resolveManagedProjectContext } from '@/utils/projectManifestRegistration'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -437,7 +463,11 @@ const interactionCompanionIds = computed(
     ),
 )
 const createAgentWorkspace = inject(agentWorkspaceSetupKey)
+const pendingQuickStartCloseId = ref<string | null>(null)
+const composerInput = ref<HTMLTextAreaElement | null>(null)
+const agentConnectionReady = ref(false)
 const quickStartRunner = inject<QuickStartRunner>(quickStartRunnerKey)
+const QUICK_START_STOP_TIMEOUT_MS = 15_000
 const quickStartRunning = computed(() => activeUi.value.isQuickStartRunning)
 const router = useRouter()
 const route = useRoute()
@@ -460,7 +490,7 @@ const agentSessionId = computed({
 const {
   activeOptimizationEpisode,
   cancelTabClose,
-  closeChatTab,
+  closeChatTab: closeOptimizationTab,
   handleOptimizationControl,
   handleTabCloseDialogVisibility,
   keepRunningAndCloseChatTab,
@@ -837,6 +867,7 @@ let postCreateFlowRunning = false
 onMounted(() => {
   void refreshProfiles()
   void connectAgent().then(() => {
+    agentConnectionReady.value = true
     void maybeRunPostCreateFlow()
     void flushPendingGuiActionForActiveTab()
   })
@@ -864,7 +895,18 @@ watch(
   () => agentSessionId.value,
   (sessionId) => {
     messageStore.setActiveSessionId(sessionId)
-    if (sessionId) void flushPendingGuiActionForActiveTab()
+    if (sessionId) {
+      const tab = agentShell.activeTab
+      if (
+        unsubscribeAgentEvents &&
+        tab &&
+        !tab.started &&
+        agentShell.pendingAskAgentBySession.has(sessionId)
+      ) {
+        void startProviderSession(sessionId)
+      }
+      void flushPendingGuiActionForActiveTab()
+    }
   },
   { immediate: true },
 )
@@ -909,11 +951,16 @@ async function connectAgent(): Promise<void> {
     props.shell === 'workspace' &&
     workspacePath &&
     active &&
-    active.workspacePath !== workspacePath
+    !activeAskAgentRequests.value?.length &&
+    normalizeAskAgentWorkspacePath(active.workspacePath) !==
+      normalizeAskAgentWorkspacePath(workspacePath)
   ) {
     // Each workspace owns a session: reactivate its tab or start a fresh one.
     const existing = agentShell.tabs.find(
-      (tab) => tab.id !== active.id && tab.workspacePath === workspacePath,
+      (tab) =>
+        tab.id !== active.id &&
+        normalizeAskAgentWorkspacePath(tab.workspacePath) ===
+          normalizeAskAgentWorkspacePath(workspacePath),
     )
     if (existing) {
       agentShell.activateTab(existing.id)
@@ -956,10 +1003,26 @@ function selectChatTab(id: string): void {
   void loadAgentModelSettings(id)
 }
 
+function closeChatTab(id: string): void {
+  if (sessionUi(id).isQuickStartRunning) {
+    if (!sessionUi(id).quickStartStopping) pendingQuickStartCloseId.value = id
+    return
+  }
+  void closeOptimizationTab(id)
+}
+
+async function confirmQuickStartClose(): Promise<void> {
+  const id = pendingQuickStartCloseId.value
+  pendingQuickStartCloseId.value = null
+  if (!id) return
+  if (await stopQuickStartForSession(id)) await closeOptimizationTab(id)
+}
+
 async function removeChatTab(
   id: string,
   options: { interrupt: boolean; preserveSession: boolean },
 ): Promise<void> {
+  if (sessionUi(id).isQuickStartRunning) return
   const agent = getOptionalDesktopApi()?.agent
   if (agent && options.interrupt) {
     try {
@@ -1159,6 +1222,7 @@ function bindCodexProgress(): void {
       codexSetupStatus.value = {
         ...codexSetupStatus.value,
         progressMessage: event.message,
+        progressPhase: event.phase,
         progressRatio: event.progress,
         state: event.phase === 'error' ? 'error' : 'installing',
       }
@@ -1348,7 +1412,7 @@ async function pickCodexBin(): Promise<void> {
   const codex = desktopApi?.agent?.codex
   if (!desktopApi || !codex) return
   const files = await desktopApi.dialog.pickFiles({
-    title: '选择 Codex CLI 可执行文件',
+    title: t('chooseCodexExecutable'),
   })
   const selected = files?.[0]
   if (!selected) return
@@ -2007,34 +2071,76 @@ function sendSuggestion(suggestion: { label: string; value: string }): void {
   void sendAgentMessage(suggestion.value, false)
 }
 
+const activeAskAgentRequests = computed(() => {
+  const tab = agentShell.activeTab
+  if (!tab || tab.id !== agentSessionId.value) return null
+  const requests = agentShell.pendingAskAgentBySession.get(tab.id)
+  const workspacePath = normalizeAskAgentWorkspacePath(tab.workspacePath)
+  if (
+    requests?.every(
+      (request) =>
+        request.targetSessionId === tab.id &&
+        (request.targetWorkspacePath ?? '') === workspacePath,
+    )
+  )
+    return requests
+  return null
+})
+
+watch(
+  [activeAskAgentRequests, composerInput, composerLocked, agentConnectionReady],
+  async ([requests, input, locked, ready]) => {
+    const sessionId = agentSessionId.value
+    if (!ready || !requests?.length || !sessionId || !input || locked) return
+    const prompts = agentShell.takeAskAgentRequests(sessionId)
+    const separator = inputValue.value.trim() ? '\n\n' : ''
+    const insertion = inputValue.value.length + separator.length
+    inputValue.value += separator + prompts.map(({ prompt }) => prompt).join('\n\n')
+    resetInputHistory()
+    await nextTick()
+    if (agentSessionId.value !== sessionId || composerInput.value !== input) return
+    input.focus()
+    input.setSelectionRange(insertion, inputValue.value.length)
+  },
+  { immediate: true, flush: 'post' },
+)
+
 async function startQuickStart(sessionId: string): Promise<void> {
   if (!quickStartRunner || !isActiveGuiOwner(sessionId)) return
   const ownerUi = sessionUi(sessionId)
   if (ownerUi.isQuickStartRunning) return
+  const completion = runQuickStart(sessionId, quickStartRunner)
+  ownerUi.quickStartCompletion = completion
+  await completion
+}
+
+async function runQuickStart(
+  sessionId: string,
+  runner: QuickStartRunner,
+): Promise<boolean> {
+  const ownerUi = sessionUi(sessionId)
+  ownerUi.quickStartStopError = ''
+  ownerUi.quickStartSteps = {}
+  ownerUi.quickStartNarration = t('quickStartIntro')
   ownerUi.isQuickStartRunning = true
   const quickStartAbortController = new AbortController()
   ownerUi.quickStartAbortController = quickStartAbortController
-  if (sessionId) messageStore.addMessage('Quick Start · GCD 示例流程')
+  if (sessionId) messageStore.addMessage(t('quickStartGcdTitle'))
   const narrationMessageId = sessionId
-    ? messageStore.addAssistantMessage(
-        '我会一步一步带你完成 Quick Start。\n\n',
-        'loading',
-        sessionId,
-      )
+    ? messageStore.addAssistantMessage(t('quickStartIntro'), 'loading', sessionId)
     : null
   const appendNarration = (message: string): void => {
+    ownerUi.quickStartNarration = message
     if (!narrationMessageId) return
     messageStore.appendToMessage(narrationMessageId, `${message}\n\n`)
   }
   const startedAtByStep = new Map<string, number>()
   const turnId = `quick-start-${Date.now()}`
+  let reachedTerminal = false
   try {
-    const result = await quickStartRunner(
+    const result = await runner(
       (event) => {
         if (!sessionId) return
-        if (event.status === 'running' && event.stepId === 'preflight') {
-          appendNarration('我先检查 GCD 示例、ICS55 PDK 和 MPC 资源。')
-        }
         const now = Date.now()
         const output = event.output as { state?: string } | undefined
         const status =
@@ -2043,6 +2149,14 @@ async function startQuickStart(sessionId: string): Promise<void> {
           (output?.state === 'failed' || output?.state === 'cancelled')
             ? 'failed'
             : event.status
+        if (event.stepId === 'project-management') {
+          if (status !== 'pending') {
+            ownerUi.quickStartSteps['create-project'] =
+              status === 'failed' ? 'failed' : 'running'
+          }
+        } else {
+          ownerUi.quickStartSteps[event.stepId] = status
+        }
         const startedAt = startedAtByStep.get(event.stepId) ?? now
         if (event.status === 'running') startedAtByStep.set(event.stepId, startedAt)
         messageStore.upsertAgentEvent({
@@ -2072,15 +2186,17 @@ async function startQuickStart(sessionId: string): Promise<void> {
       },
       quickStartAbortController.signal,
       appendNarration,
+      (stop) => {
+        ownerUi.quickStartRequestStop = stop
+      },
     )
-    appendNarration(
-      result.state === 'succeeded'
-        ? 'Quick Start 的完整 RTL 到 GDS 流程已执行完成。检查结果与时序指标请以实际报告为准。'
-        : result.state === 'cancelled'
-          ? 'Quick Start 流程已取消。'
-          : `Quick Start 流程未完成：${result.error ?? '请查看失败阶段的日志。'}`,
-    )
-    if (sessionId && agentShell.tabs.some((tab) => tab.id === sessionId)) {
+    reachedTerminal = true
+    appendNarration(quickStartTerminalNarration(result))
+    if (
+      !quickStartAbortController.signal.aborted &&
+      !ownerUi.quickStartStopping &&
+      agentShell.tabs.some((tab) => tab.id === sessionId)
+    ) {
       const agent = getOptionalDesktopApi()?.agent
       if (!agent) throw new Error('ECOS Agent is unavailable for the next-step guide.')
       await agent.sendMessage({
@@ -2095,21 +2211,80 @@ async function startQuickStart(sessionId: string): Promise<void> {
       agentShell.bindTabToWorkspace(sessionId, result.workspacePath)
     }
   } catch (error) {
-    if (!sessionId) return
-    if (quickStartAbortController.signal.aborted || isQuickStartAbort(error)) {
-      appendNarration('Quick Start 已停止。')
+    const cause = error instanceof Error && 'cause' in error ? error.cause : error
+    const unsettled = cause instanceof QuickStartUnsettledFlowError ? cause : undefined
+    if (unsettled) {
+      ownerUi.unsettledQuickStartOperation = unsettled.operation
+      ownerUi.quickStartStopError = agentErrorMessage(error)
+    } else if (quickStartAbortController.signal.aborted || isQuickStartAbort(error)) {
+      appendNarration(t('quickStartStopped'))
+      reachedTerminal ||= !ownerUi.quickStartRequestStop
     } else {
       messageStore.addAssistantMessage(agentErrorMessage(error), 'error', sessionId)
     }
   } finally {
-    messageStore.finishStreamingMessages(sessionId ?? undefined)
-    ownerUi.isQuickStartRunning = false
+    messageStore.finishStreamingMessages(sessionId)
+    if (!ownerUi.unsettledQuickStartOperation) {
+      ownerUi.isQuickStartRunning = false
+      ownerUi.quickStartRequestStop = undefined
+    }
     ownerUi.quickStartAbortController = undefined
+  }
+  return reachedTerminal
+}
+
+function quickStartTerminalNarration(result: QuickStartFlowResult): string {
+  if (result.state === 'succeeded') return t('quickStartCompleted')
+  if (result.state === 'cancelled') return t('quickStartCancelled')
+  return t('quickStartFailed', { error: result.error ?? t('quickStartFailureLogs') })
+}
+
+async function stopQuickStartForSession(id: string): Promise<boolean> {
+  const ui = sessionUi(id)
+  if (!ui.isQuickStartRunning) return true
+  if (ui.quickStartStopping || !ui.quickStartCompletion) return false
+
+  ui.quickStartStopping = true
+  ui.quickStartStopError = ''
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const completion = ui.quickStartCompletion
+    const requestStop = ui.quickStartRequestStop
+    const unsettled = ui.unsettledQuickStartOperation
+    if (!requestStop && !unsettled) ui.quickStartAbortController?.abort()
+    const stop = unsettled
+      ? retryQuickStartStop(getDesktopApi(), unsettled)
+      : Promise.race([completion, requestStop?.().then(() => completion) ?? completion])
+    const stopped = await Promise.race([
+      stop,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(t('quickStartStopTimeout'))),
+          QUICK_START_STOP_TIMEOUT_MS,
+        )
+      }),
+    ])
+    if (!stopped) throw new Error(t('missingTerminalExecution'))
+    if (typeof stopped !== 'boolean') {
+      ui.unsettledQuickStartOperation = undefined
+      ui.isQuickStartRunning = false
+      ui.quickStartRequestStop = undefined
+      ui.quickStartSteps['run-flow'] =
+        stopped.state === 'succeeded' ? 'completed' : 'failed'
+      ui.quickStartNarration = quickStartTerminalNarration(stopped)
+    }
+    return true
+  } catch (error) {
+    ui.quickStartStopError = t('stageCancelFailed', { error: agentErrorMessage(error) })
+    return false
+  } finally {
+    clearTimeout(timer)
+    ui.quickStartStopping = false
   }
 }
 
 function stopQuickStart(): void {
-  activeUi.value.quickStartAbortController?.abort()
+  if (agentSessionId.value) void stopQuickStartForSession(agentSessionId.value)
 }
 
 function isQuickStartAbort(error: unknown): boolean {
@@ -2775,8 +2950,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
   justify-content: flex-end;
   margin: 0;
   padding: 0.625rem 0 0.375rem;
-  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--bg-primary);
 }
 
 .chat-turn__user-inner {
@@ -2901,26 +3075,6 @@ const handleKeyDown = (e: KeyboardEvent) => {
 .empty-suggestion:disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-
-.quick-start-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin: 0.25rem 0 0.75rem;
-  padding: 0.35rem 0.6rem;
-  border: 1px solid var(--border-color);
-  border-radius: 0.4rem;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  cursor: pointer;
-}
-
-.quick-start-stop:hover,
-.quick-start-stop:focus-visible {
-  border-color: var(--accent-color);
-  color: var(--text-primary);
 }
 
 .empty-suggestion:focus-visible,
@@ -3249,13 +3403,13 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .send-btn-active {
   color: var(--accent-text);
-  background: var(--accent-color);
+  background: var(--accent-action);
   cursor: pointer;
 }
 
 .send-btn-active:hover {
   color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent-color) 88%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-action) 88%, var(--text-primary));
 }
 
 .send-btn-active:active {
@@ -3304,7 +3458,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .agent-close-dialog__actions button.is-primary {
   border-color: var(--accent-color);
-  background: var(--accent-color);
+  background: var(--accent-action);
   color: var(--accent-text);
 }
 
@@ -3316,7 +3470,6 @@ const handleKeyDown = (e: KeyboardEvent) => {
 @media (prefers-reduced-motion: reduce) {
   .composer-shell,
   .empty-suggestion,
-  .quick-start-stop,
   .stop-btn,
   .send-btn {
     transition: none;

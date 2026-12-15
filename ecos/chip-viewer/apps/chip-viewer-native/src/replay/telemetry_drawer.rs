@@ -16,8 +16,78 @@ pub(super) enum DrawerTab {
 }
 
 impl ReplayApp {
+    fn inspector(&mut self, ui: &mut Ui) {
+        let Some(id) = self.selected_objects.iter().next() else {
+            return;
+        };
+        let Some(object) = self
+            .displayed_scene()
+            .and_then(|s| s.objects.get(id))
+            .cloned()
+        else {
+            return;
+        };
+        let clear = card()
+            .show(ui, |ui| {
+                heading(ui, "SELECTED OBJECT");
+                ui.strong(&object.name);
+                ui.label(id);
+                let class = if matches!(object.kind.as_str(), "instance" | "macro") {
+                    super::cell_style::CellClassifier::new(
+                        self.macro_io.macro_masters.clone(),
+                        self.macro_io.io_masters.clone(),
+                        self.clock_instances.clone(),
+                    )
+                    .classify(&object)
+                    .label()
+                } else {
+                    &object.kind
+                };
+                ui.label(class);
+                for (key, value) in [
+                    ("Master", object.master.as_str()),
+                    ("Layer", object.layer.as_str()),
+                    (
+                        "Net",
+                        object
+                            .attributes
+                            .get("net")
+                            .and_then(Value::as_str)
+                            .unwrap_or_else(|| {
+                                if object.kind == "wire" {
+                                    &object.name
+                                } else {
+                                    ""
+                                }
+                            }),
+                    ),
+                ] {
+                    if !value.is_empty() {
+                        ui.label(format!("{key}  {value}"));
+                    }
+                }
+                let (unit, scale) = self
+                    .macro_io
+                    .dbu_per_micron
+                    .or_else(|| self.view3d.scene.as_ref()?.metadata.units)
+                    .filter(|&u| u > 0)
+                    .map_or(("DBU", 1.0), |u| ("µm", f64::from(u)));
+                let [lx, ly, hx, hy] = object.bbox.map(|v| v as f64 / scale);
+                ui.label(format!("({lx:.3}, {ly:.3}) – ({hx:.3}, {hy:.3}) {unit}"));
+                ui.small_button("Clear").clicked()
+            })
+            .inner;
+        if clear {
+            self.selected_objects.clear();
+        }
+    }
     pub(super) fn telemetry_drawer(&mut self, ctx: &egui::Context) {
         if !self.drawer_open || self.show_harden_signoff() {
+            if !self.selected_objects.is_empty() {
+                egui::Area::new("replay_selection".into())
+                    .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(12.0, -140.0))
+                    .show(ctx, |ui| self.inspector(ui));
+            }
             return;
         }
         let width = (ctx.screen_rect().width() * 0.20).clamp(260.0, 360.0);
@@ -25,15 +95,16 @@ impl ReplayApp {
             .default_width(width)
             .width_range(260.0..=360.0)
             .resizable(true)
-            .frame(panel().stroke(egui::Stroke::new(1.0, BORDER)))
+            .frame(panel().stroke(egui::Stroke::new(1.0, border())))
             .show(ctx, |ui| {
                 style(ui);
                 ui.add_space(5.0);
+                self.inspector(ui);
                 heading(ui, "LIVE TELEMETRY");
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let live = !self.analysis_open && self.drawer_tab == DrawerTab::Live;
-                    if pill(ui, "Live", if live { CYAN } else { MUTED }, live).clicked() {
+                    if pill(ui, "Live", if live { cyan() } else { muted() }, live).clicked() {
                         self.analysis_open = false;
                         self.drawer_tab = DrawerTab::Live;
                     }
@@ -42,14 +113,14 @@ impl ReplayApp {
                     let response = pill(
                         ui,
                         if available { "Views ·" } else { "Views" },
-                        if views || available { CYAN } else { MUTED },
+                        if views || available { cyan() } else { muted() },
                         views,
                     );
                     if response.clicked() {
                         self.analysis_open = true;
                     }
                     let checks = !self.analysis_open && self.drawer_tab == DrawerTab::Checks;
-                    if pill(ui, "Checks", if checks { CYAN } else { MUTED }, checks).clicked() {
+                    if pill(ui, "Checks", if checks { cyan() } else { muted() }, checks).clicked() {
                         self.analysis_open = false;
                         self.drawer_tab = DrawerTab::Checks;
                     }
@@ -106,7 +177,7 @@ impl ReplayApp {
             if let Some(summary) = self.analysis.ir_summary() {
                 ui.label(summary);
             }
-            if self.focus.is_some() && pill(ui, "Show full layout", CYAN, false).clicked() {
+            if self.focus.is_some() && pill(ui, "Show full layout", cyan(), false).clicked() {
                 self.fit_2d();
             }
             ui.collapsing("Performance metrics", |ui| self.result_metrics(ui));
@@ -114,7 +185,7 @@ impl ReplayApp {
         ui.add_space(5.0);
         heading(ui, "PROCESS OBSERVATIONS");
         if self.pending.is_some() {
-            ui.weak("Preparing recorded view…");
+            muted_label(ui, "Preparing recorded view…");
             return;
         }
         if let Some(record) = &self.recording {
@@ -151,7 +222,7 @@ impl ReplayApp {
                         RichText::new(format!("exec {:.1}s", step.seconds))
                             .monospace()
                             .size(11.0)
-                            .color(MUTED),
+                            .color(muted()),
                     );
                 });
             });
@@ -159,7 +230,7 @@ impl ReplayApp {
                 RichText::new(stage_name(&step.name))
                     .size(24.0)
                     .strong()
-                    .color(TEXT),
+                    .color(text()),
             );
             if has_views {
                 let count = self.stage_view_count();
@@ -167,7 +238,7 @@ impl ReplayApp {
                 ui.label(
                     RichText::new(format!("Completed · {count} recorded {noun}"))
                         .size(11.0)
-                        .color(MUTED),
+                        .color(muted()),
                 );
             }
         });
@@ -185,7 +256,7 @@ impl ReplayApp {
                 heading(ui, "CURRENT STAGE");
                 ui.add_space(3.0);
                 if let Some(summary) = summary {
-                    badge(ui, &summary, CYAN);
+                    badge(ui, &summary, cyan());
                     ui.add_space(4.0);
                 }
                 for metric in metrics {
@@ -204,7 +275,7 @@ impl ReplayApp {
                 }
             }
         }
-        if has_views && pill(ui, "Open recorded views", CYAN, false).clicked() {
+        if has_views && pill(ui, "Open recorded views", cyan(), false).clicked() {
             self.analysis_open = true;
         }
 
@@ -233,7 +304,7 @@ impl ReplayApp {
             self.metric_card(ui, label, stage, metric);
         }
         if !current && !cumulative {
-            ui.weak("Awaiting recorded stage results");
+            muted_label(ui, "Awaiting recorded stage results");
         }
     }
 
@@ -259,10 +330,10 @@ impl ReplayApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).size(12.0).strong().color(MUTED));
+                    ui.label(RichText::new(label).size(12.0).strong().color(muted()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add(
-                            egui::Label::new(RichText::new(&source).size(10.0).color(MUTED))
+                            egui::Label::new(RichText::new(&source).size(10.0).color(muted()))
                                 .truncate(),
                         );
                     });
@@ -272,13 +343,13 @@ impl ReplayApp {
                         RichText::new(value(metric))
                             .monospace()
                             .size(16.0)
-                            .color(TEXT),
+                            .color(text()),
                     );
                     if let Some((delta, baseline)) = super::metrics::comparison(metric) {
                         let response = ui.label(
                             RichText::new(format!("Δ {delta:+.3}"))
                                 .size(11.0)
-                                .color(CYAN),
+                                .color(cyan()),
                         );
                         response.on_hover_text(format!("Compared with {baseline}"));
                     }
@@ -296,7 +367,7 @@ impl ReplayApp {
     fn final_score(&self, ui: &mut Ui) {
         if let Some(data) = self.dashboard.as_ref().filter(|d| !d.stale) {
             if let Some(score) = data.score {
-                badge(ui, &format!("Final QoR: {score:.1}"), EMERALD);
+                badge(ui, &format!("Final QoR: {score:.1}"), emerald());
             }
             if !data.score_status.is_empty() {
                 ui.small(&data.score_status);
@@ -308,7 +379,7 @@ impl ReplayApp {
         self.final_score(ui);
         let Some(data) = &self.dashboard else {
             ui.spinner();
-            ui.weak("Loading recorded results…");
+            muted_label(ui, "Loading recorded results…");
             return;
         };
         let complete = self.stage_complete();
@@ -325,14 +396,14 @@ impl ReplayApp {
             .count();
         heading(ui, "SIGNOFF CHECKLIST");
         if data.stale {
-            ui.colored_label(AMBER, "Results changed. Reopen Replay.");
+            ui.colored_label(amber(), "Results changed. Reopen Replay.");
         }
         if total == 0 {
-            ui.weak("No checklist items recorded");
+            muted_label(ui, "No checklist items recorded");
         } else {
             ui.add(
                 egui::ProgressBar::new(passed as f32 / total as f32)
-                    .fill(EMERALD.gamma_multiply(0.55))
+                    .fill(emerald().gamma_multiply(0.55))
                     .text(format!("{passed} / {total} passed")),
             );
         }
@@ -352,28 +423,31 @@ impl ReplayApp {
             let ready = ready(group);
             egui::CollapsingHeader::new(RichText::new(&group.name).color(
                 if group.step == Some(self.step) {
-                    CYAN
+                    cyan()
                 } else {
-                    TEXT
+                    text()
                 },
             ))
             .id_salt(("check_module", i))
             .default_open(true)
             .show(ui, |ui| {
                 if !ready {
-                    ui.weak(if data.stale {
-                        "Result no longer current"
-                    } else if complete || group.step != Some(self.step) {
-                        "Result unavailable"
-                    } else {
-                        "Awaiting completion"
-                    });
+                    muted_label(
+                        ui,
+                        if data.stale {
+                            "Result no longer current"
+                        } else if complete || group.step != Some(self.step) {
+                            "Result unavailable"
+                        } else {
+                            "Awaiting completion"
+                        },
+                    );
                 }
                 for item in &group.items {
                     let mark = CheckMark::for_item(item, ready);
                     ui.horizontal_top(|ui| {
                         if mark == CheckMark::Advisory {
-                            ui.colored_label(AMBER, "!");
+                            ui.colored_label(mark.color(), "!");
                         } else {
                             mark.paint(ui);
                         }
@@ -381,7 +455,7 @@ impl ReplayApp {
                     })
                     .response
                     .on_hover_text(if ready {
-                        format!("{} · {}", item.state, item.summary)
+                        format!("{} · {}", item.display_state(), item.summary)
                     } else {
                         item.title.clone()
                     });
@@ -396,7 +470,7 @@ impl ReplayApp {
                     format!(" (stages {first}–{last})")
                 }
             });
-            ui.weak(format!("{upcoming} upcoming signoff gates{stages}"));
+            muted_label(ui, format!("{upcoming} upcoming signoff gates{stages}"));
         }
         if !data.errors.is_empty() {
             ui.collapsing("Unavailable reports", |ui| {

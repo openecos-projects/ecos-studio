@@ -1,21 +1,34 @@
 mod app;
+mod edit_domain;
+mod wires;
+use edit_domain::EditDomain;
 #[path = "render/camera3d.rs"]
 mod camera3d;
 #[path = "render/canvas_gpu.rs"]
 mod canvas_gpu;
 #[path = "render/canvas_gpu3d.rs"]
 mod canvas_gpu3d;
+mod cell_style;
 mod clock_tree;
 mod controls3d;
 mod geometry_maps;
 mod instance_visibility;
+mod ipc;
 mod ir_drop;
+#[path = "macros/macro_flylines.rs"]
+mod macro_flylines;
+#[path = "macros/macro_history.rs"]
+mod macro_history;
 #[path = "macros/macro_interaction.rs"]
 mod macro_interaction;
+#[path = "macros/macro_keepouts.rs"]
+mod macro_keepouts;
 #[path = "macros/macro_ops.rs"]
 mod macro_ops;
 #[path = "macros/macro_orient.rs"]
 mod macro_orient;
+#[path = "macros/macro_snap.rs"]
+mod macro_snap;
 #[path = "macros/macro_staging.rs"]
 mod macro_staging;
 #[path = "macros/macro_toolbar.rs"]
@@ -26,6 +39,8 @@ mod map_source;
 mod nav3d;
 mod power_map;
 mod replay;
+#[path = "render/slice3d.rs"]
+mod slice3d;
 mod timing;
 mod timing_route;
 
@@ -34,6 +49,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use app::ChipViewerApp;
 use clap::{Parser, ValueEnum};
+
+const IPC_TOKEN_ENV: &str = "ECOS_CHIP_VIEWER_IPC_TOKEN";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum RenderMode {
@@ -49,9 +66,25 @@ pub enum RenderMode {
 struct Args {
     #[arg(long)]
     manifest: PathBuf,
+    /// Studio-owned TCP port on 127.0.0.1 for view and edit sessions.
+    #[arg(long)]
+    ipc_port: Option<u16>,
+
+    /// Session token echoed in the Studio IPC hello event. Defaults to ECOS_CHIP_VIEWER_IPC_TOKEN.
+    #[arg(long)]
+    ipc_token: Option<String>,
+
+    #[arg(long, value_enum, default_value = "dark")]
+    theme: app::UiTheme,
 
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
+
+    #[arg(long, value_enum)]
+    edit_domain: Option<EditDomain>,
+
+    #[arg(long)]
+    readonly_while_running: bool,
 
     /// App-owned startup status file for the unified Studio loading dialog.
     #[arg(long)]
@@ -473,8 +506,16 @@ fn env_flag_requested(value: Option<&str>) -> bool {
     )
 }
 
+fn take_ipc_token(cli_token: Option<String>) -> Option<String> {
+    let env_token = std::env::var(IPC_TOKEN_ENV).ok();
+    std::env::remove_var(IPC_TOKEN_ENV);
+    cli_token.or_else(|| env_token.filter(|token| !token.is_empty()))
+}
+
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    // Remove the token while startup is still single-threaded and before any child can inherit it.
+    let ipc_token = take_ipc_token(args.ipc_token.take());
 
     let env = GraphicsEnvironment::detect();
     configure_linux_window_backend(&args, &env)?;
@@ -547,15 +588,18 @@ fn main() -> Result<()> {
             "Chip Viewer · Replay",
             native_options,
             Box::new(move |cc| {
+                app::install_cjk_fonts(&cc.egui_ctx);
+                replay.configure_theme(&cc.egui_ctx, args.theme);
                 replay.configure_renderer(cc);
                 Ok(Box::new(replay))
             }),
         );
-        return finish_native(result, render_mode);
+        return finish_native(result, render_mode, None);
     }
 
+    let ipc_token_for_fallback = ipc_token.clone();
     let manifest = args.manifest.clone();
-    let mode = args.mode.clone();
+    let edit_domain = EditDomain::launch(&args.mode, args.edit_domain);
     let edit_command_dir = args.edit_command_dir.clone();
     let edit_result_dir = args.edit_result_dir.clone();
     let edit_dirty = args.edit_dirty;
@@ -590,33 +634,114 @@ fn main() -> Result<()> {
                 RenderMode::EguiOnly => RenderMode::EguiOnly,
             };
 
-            Ok(Box::new(ChipViewerApp::open(
-                manifest,
-                mode,
-                edit_command_dir,
-                edit_result_dir,
-                edit_dirty,
-                macro_staging_file,
-                drc_data,
-                drc_statis,
-                antenna_data,
-                antenna_statis,
-                lvs_data,
-                map_root,
-                sta_feature_dir,
-                _cc.wgpu_render_state
-                    .as_ref()
-                    .map(|s| s.target_format)
-                    .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
-                actual_render_mode,
-            )))
+            app::install_cjk_fonts(&_cc.egui_ctx);
+            Ok(Box::new(
+                ChipViewerApp::open(
+                    manifest,
+                    edit_domain,
+                    args.readonly_while_running,
+                    edit_command_dir,
+                    edit_result_dir,
+                    edit_dirty,
+                    macro_staging_file,
+                    drc_data,
+                    drc_statis,
+                    antenna_data,
+                    antenna_statis,
+                    lvs_data,
+                    map_root,
+                    sta_feature_dir,
+                    _cc.wgpu_render_state
+                        .as_ref()
+                        .map(|s| s.target_format)
+                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
+                    actual_render_mode,
+                )
+                .with_theme(args.theme)
+                .with_studio_ipc(args.ipc_port, ipc_token, &_cc.egui_ctx),
+            ))
         }),
     );
 
-    finish_native(run_result, render_mode)
+    finish_native(run_result, render_mode, ipc_token_for_fallback.as_deref())
 }
 
-fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> anyhow::Result<()> {
+fn strip_ipc_token_args<I, S>(args: I) -> Vec<std::ffi::OsString>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString>,
+{
+    let mut filtered = Vec::new();
+    let mut skip_next = false;
+    let mut after_double_dash = false;
+    for raw in args {
+        let arg = raw.into();
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if !after_double_dash {
+            if arg == "--" {
+                after_double_dash = true;
+            } else if arg == "--ipc-token" {
+                skip_next = true;
+                continue;
+            } else if arg.as_encoded_bytes().starts_with(b"--ipc-token=") {
+                continue;
+            }
+        }
+        filtered.push(arg);
+    }
+    filtered
+}
+
+fn build_safe_mode_restart_command<I, S>(
+    current_exe: &Path,
+    original_args: I,
+    ipc_token: Option<&str>,
+) -> std::process::Command
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString>,
+{
+    let mut cmd = std::process::Command::new(current_exe);
+    cmd.args(strip_ipc_token_args(original_args));
+    cmd.arg("--egui-only");
+    cmd.env("ECOS_RENDER_MODE", "egui-only");
+    cmd.env("ECOS_RESTARTED_WITH_SAFE_MODE", "1");
+    if let Some(token) = ipc_token {
+        cmd.env(IPC_TOKEN_ENV, token);
+    }
+    cmd
+}
+
+fn build_x11_restart_command<I, S>(
+    current_exe: &Path,
+    original_args: I,
+    ipc_token: Option<&str>,
+) -> std::process::Command
+where
+    I: IntoIterator<Item = S>,
+    S: Into<std::ffi::OsString>,
+{
+    let mut cmd = std::process::Command::new(current_exe);
+    cmd.args(strip_ipc_token_args(original_args));
+    cmd.arg("--x11");
+    cmd.env_remove("WAYLAND_DISPLAY");
+    cmd.env_remove("WAYLAND_SOCKET");
+    cmd.env("ECOS_WINDOW_BACKEND", "x11");
+    cmd.env("ECOS_RESTARTED_WITH_X11", "1");
+    if let Some(token) = ipc_token {
+        cmd.env(IPC_TOKEN_ENV, token);
+    }
+    cmd
+}
+
+fn finish_native(
+    run_result: eframe::Result<()>,
+    render_mode: RenderMode,
+    ipc_token: Option<&str>,
+) -> anyhow::Result<()> {
     match run_result {
         Ok(()) => Ok(()),
         Err(err) => {
@@ -631,11 +756,11 @@ fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> any
                     "ECOS: GPU mode initialization failed ({err}). Restarting process in EguiOnly safe mode (Glow)..."
                 );
                 let current_exe = std::env::current_exe()?;
-                let mut cmd = std::process::Command::new(current_exe);
-                cmd.args(std::env::args_os().skip(1));
-                cmd.arg("--egui-only");
-                cmd.env("ECOS_RENDER_MODE", "egui-only");
-                cmd.env("ECOS_RESTARTED_WITH_SAFE_MODE", "1");
+                let mut cmd = build_safe_mode_restart_command(
+                    &current_exe,
+                    std::env::args_os().skip(1),
+                    ipc_token,
+                );
                 let status = cmd.status()?;
                 std::process::exit(status.code().unwrap_or(1));
             }
@@ -659,13 +784,8 @@ fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> any
                     "ECOS: Wayland windowing failed ({err}). Restarting process with X11 window backend..."
                 );
                 let current_exe = std::env::current_exe()?;
-                let mut cmd = std::process::Command::new(current_exe);
-                cmd.args(std::env::args_os().skip(1));
-                cmd.arg("--x11");
-                cmd.env_remove("WAYLAND_DISPLAY");
-                cmd.env_remove("WAYLAND_SOCKET");
-                cmd.env("ECOS_WINDOW_BACKEND", "x11");
-                cmd.env("ECOS_RESTARTED_WITH_X11", "1");
+                let mut cmd =
+                    build_x11_restart_command(&current_exe, std::env::args_os().skip(1), ipc_token);
                 let status = cmd.status()?;
                 std::process::exit(status.code().unwrap_or(1));
             }
@@ -679,6 +799,143 @@ fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> any
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_flag_accepts_values_and_defaults_to_dark() {
+        let args = ["chip-viewer-native", "--manifest", "geometry.manifest"];
+        assert_eq!(
+            Args::try_parse_from(args).unwrap().theme,
+            app::UiTheme::Dark
+        );
+        assert_eq!(
+            Args::try_parse_from(args.into_iter().chain(["--theme", "light"]))
+                .unwrap()
+                .theme,
+            app::UiTheme::Light
+        );
+        assert!(Args::try_parse_from(args.into_iter().chain(["--theme", "blue"])).is_err());
+    }
+
+    #[test]
+    fn studio_flags_are_optional() {
+        let standalone = ["chip-viewer-native", "--manifest", "geometry.manifest"];
+        let args = Args::try_parse_from(standalone).unwrap();
+        assert_eq!((args.ipc_port, args.ipc_token), (None, None));
+        let args = Args::try_parse_from(standalone.into_iter().chain([
+            "--ipc-port",
+            "45000",
+            "--ipc-token",
+            "session",
+        ]))
+        .unwrap();
+        assert_eq!(
+            (args.ipc_port, args.ipc_token.as_deref()),
+            (Some(45000), Some("session"))
+        );
+        assert!(
+            Args::try_parse_from(standalone.into_iter().chain(["--ipc-port", "65536"])).is_err()
+        );
+    }
+
+    #[test]
+    fn ipc_token_prefers_cli_and_clears_environment() {
+        const TEST_CASE: &str = "ECOS_TEST_IPC_TOKEN_CASE";
+        // Exercise environment removal in subprocesses isolated from other tests.
+        if let Ok(case) = std::env::var(TEST_CASE) {
+            let (cli_token, expected) = match case.as_str() {
+                "cli" => (Some("cli-token".into()), Some("cli-token")),
+                "env" => (None, Some("env-token")),
+                "empty" => (None, None),
+                _ => panic!("unknown IPC token test case: {case}"),
+            };
+            assert_eq!(take_ipc_token(cli_token).as_deref(), expected);
+            assert!(std::env::var_os(IPC_TOKEN_ENV).is_none());
+            return;
+        }
+
+        for (case, env_token) in [("cli", "env-token"), ("env", "env-token"), ("empty", "")] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::ipc_token_prefers_cli_and_clears_environment",
+                    "--test-threads=1",
+                ])
+                .env(TEST_CASE, case)
+                .env(IPC_TOKEN_ENV, env_token)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}"
+            );
+        }
+    }
+
+    #[test]
+    fn fallback_restart_commands_strip_cli_ipc_token_and_forward_in_env_only() {
+        let exe = Path::new("/tmp/chip-viewer-native");
+        let separate = [
+            "--manifest",
+            "geometry.manifest",
+            "--ipc-port",
+            "45000",
+            "--ipc-token",
+            "secret-separate",
+            "--theme",
+            "light",
+        ];
+        let safe_cmd = build_safe_mode_restart_command(exe, separate, Some("secret-separate"));
+        let safe_args: Vec<_> = safe_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            safe_args,
+            vec![
+                "--manifest",
+                "geometry.manifest",
+                "--ipc-port",
+                "45000",
+                "--theme",
+                "light",
+                "--egui-only",
+            ]
+        );
+        assert!(safe_cmd.get_envs().any(|(k, v)| {
+            k == IPC_TOKEN_ENV && v == Some(std::ffi::OsStr::new("secret-separate"))
+        }));
+
+        let equals = [
+            "--manifest",
+            "geometry.manifest",
+            "--ipc-token=secret-equals",
+            "--ipc-port",
+            "45000",
+        ];
+        let x11_cmd = build_x11_restart_command(exe, equals, Some("secret-equals"));
+        let x11_args: Vec<_> = x11_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            x11_args,
+            vec![
+                "--manifest",
+                "geometry.manifest",
+                "--ipc-port",
+                "45000",
+                "--x11",
+            ]
+        );
+        assert!(x11_cmd.get_envs().any(|(k, v)| {
+            k == IPC_TOKEN_ENV && v == Some(std::ffi::OsStr::new("secret-equals"))
+        }));
+
+        let no_token_cmd =
+            build_safe_mode_restart_command(exe, ["--manifest", "geometry.manifest"], None);
+        assert!(!no_token_cmd.get_envs().any(|(k, _)| k == IPC_TOKEN_ENV));
+    }
 
     #[test]
     fn test_egui_only_explicitly_selects_glow_renderer() {

@@ -1,44 +1,82 @@
 <template>
-  <FrontendSrcWorkspace
-    v-if="isGlobalSrcView"
-    :active-source="activeSource"
-    :file-icon="fileIcon"
-    :short-path="shortPath"
-    :source-artifacts="sourceArtifacts"
-    :source-diagnostic-label="sourceDiagnosticLabel"
-    :source-display-name="sourceDisplayName"
-    :source-focus-target="sourceFocusTarget"
-    :source-items="sourceItems"
-    @open-source="openSource"
-    @refresh="refresh"
-  />
+  <div v-if="isGlobalSrcView || isGlobalWaveView" class="frontend-inspection-host">
+    <div
+      class="frontend-inspection"
+      :class="{ 'frontend-inspection--split': isGlobalWaveView && sourceWaveSplit }"
+    >
+      <FrontendSrcWorkspace
+        v-show="isGlobalSrcView || sourceWaveSplit"
+        :key="sourceDraftScope"
+        :project-path="currentProject?.path"
+        :active-source="activeSource"
+        :file-icon="fileIcon"
+        :short-path="shortPath"
+        :source-artifacts="sourceArtifacts"
+        :source-diagnostic-label="sourceDiagnosticLabel"
+        :source-display-name="sourceDisplayName"
+        :source-focus-target="sourceFocusTarget"
+        :source-items="sourceItems"
+        @open-source="openSource"
+        @select-source="activeSource = $event"
+        @refresh="refresh"
+      />
 
-  <FrontendWaveWorkspace
-    v-if="isGlobalWaveView"
-    :active-waveform="activeWaveform"
-    :file-name="fileName"
-    :short-path="shortPath"
-    :surfer-viewer-url="surferViewerUrl"
-    :wave-items="waveItems"
-    :wave-status-message="waveStatusMessage"
-    :waveform-error="waveformError"
-    @frame-change="handleSurferFrameChange"
-    @frame-load="handleSurferFrameLoad"
-    @open-wave-external="openWaveExternal"
-    @select-waveform="selectWaveform"
-  />
+      <FrontendWaveWorkspace
+        v-if="isGlobalWaveView"
+        :split="sourceWaveSplit"
+        @toggle-split="sourceWaveSplit = !sourceWaveSplit"
+        :active-waveform="activeWaveform"
+        :file-name="fileName"
+        :short-path="shortPath"
+        :surfer-viewer-url="surferViewerUrl"
+        :viewer-reload-key="viewerReloadKey"
+        :wave-items="waveItems"
+        :wave-status-message="waveStatusMessage"
+        :waveform-error="waveformError"
+        @frame-change="handleSurferFrameChange"
+        @frame-load="handleSurferFrameLoad"
+        @open-wave-external="openWaveExternal"
+        @select-waveform="selectWaveform"
+      />
+    </div>
+  </div>
 
   <div v-show="!isGlobalSrcView && !isGlobalWaveView" class="frontend-workspace">
-    <FrontendExperimentalBanner />
-
-    <div class="frontend-header">
-      <div>
-        <p class="frontend-kicker">
-          {{ isHomeView ? 'Frontend Workspace' : 'Frontend Flow' }}
-        </p>
-        <h1>{{ stepTitle }}</h1>
+    <header class="frontend-header">
+      <div class="frontend-header-title">
+        <h1 :title="stepTitle">{{ stepTitle }}</h1>
+        <span class="frontend-context-pill" :title="frontendHeaderContext">
+          {{ frontendHeaderContext }}
+        </span>
+        <span
+          class="frontend-experimental-pill"
+          title="Chip frontend design is under rapid iteration and may be unstable."
+          >Experimental</span
+        >
       </div>
-      <div v-if="!isHomeView" class="header-actions">
+      <div v-if="isHomeView" class="header-actions">
+        <button type="button" class="run-btn" @click="continueFrontendFlow">
+          {{
+            nextPendingStep
+              ? `Continue: ${labelForStep(nextPendingStep.name)}`
+              : 'Review Flow'
+          }}
+        </button>
+        <button type="button" class="workbench-action" @click="openWorkspaceStep('src')">
+          <i class="ri-code-s-slash-line" aria-hidden="true" />
+          Sources
+        </button>
+        <button
+          v-if="!isGenericRtl"
+          type="button"
+          class="workbench-action"
+          @click="openWorkspaceStep('wave')"
+        >
+          <i class="ri-pulse-line" aria-hidden="true" />
+          Waveforms
+        </button>
+      </div>
+      <div v-else class="header-actions">
         <button
           v-if="!isSimStep && !isGlobalSrcView"
           type="button"
@@ -54,160 +92,163 @@
           <i :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"></i>
         </button>
       </div>
-    </div>
+    </header>
 
     <div v-if="error" class="state-panel error">
       <i class="ri-error-warning-line"></i>
       <span>{{ error }}</span>
     </div>
 
+    <div v-else-if="isHomeView" class="home-overview-scroll">
+      <section class="home-summary-grid" aria-label="Frontend workspace summary">
+        <div class="summary-tile">
+          <span>Workspace</span>
+          <strong :title="stepTitle">{{ stepTitle }}</strong>
+        </div>
+        <div class="summary-tile">
+          <span>Progress</span>
+          <strong class="tabular-nums">{{ completedCount }}/{{ steps.length }}</strong>
+        </div>
+        <div class="summary-tile">
+          <span>Status</span>
+          <strong>{{ currentOverallState }}</strong>
+        </div>
+        <div class="summary-tile">
+          <span>Next Step</span>
+          <button
+            v-if="nextPendingStep"
+            type="button"
+            class="home-next-step"
+            @click="openWorkspaceStep(nextPendingStep.name)"
+          >
+            {{ labelForStep(nextPendingStep.name) }}
+            <i class="ri-arrow-right-s-line" aria-hidden="true" />
+          </button>
+          <strong v-else>{{ steps.length ? 'Complete' : '—' }}</strong>
+        </div>
+      </section>
+
+      <section
+        ref="flowPipeline"
+        class="home-card"
+        aria-label="Frontend flow pipeline"
+        tabindex="-1"
+      >
+        <h2 class="home-card-heading">Flow Pipeline</h2>
+        <div v-if="steps.length" class="home-flow-steps">
+          <button
+            v-for="step in steps"
+            :key="step.name"
+            type="button"
+            class="home-flow-step"
+            @click="openWorkspaceStep(step.name)"
+          >
+            <span class="home-flow-step-title">
+              <i
+                :class="[statusIcon(flowNodeStatus(step.state)), stateClass(step.state)]"
+                role="img"
+                :aria-label="step.state"
+                :title="step.state"
+              />
+              <strong>{{ labelForStep(step.name) }}</strong>
+            </span>
+            <span class="home-flow-step-meta">
+              <span :title="step.tool">{{ step.tool || '—' }}</span>
+              <span class="tabular-nums">{{ step.runtime || '—' }}</span>
+            </span>
+          </button>
+        </div>
+        <p v-else class="home-flow-state" role="status">
+          {{ loading ? 'Loading flow…' : 'No flow steps available.' }}
+        </p>
+      </section>
+
+      <div class="home-details-grid">
+        <section class="home-card">
+          <h2 class="home-card-heading">Frontend Configuration</h2>
+          <div v-if="parametersLoaded" class="frontend-config-grid">
+            <div
+              v-for="item in frontendConfigItems"
+              :key="item.label"
+              class="frontend-config-item"
+              :class="{ wide: item.wide }"
+            >
+              <span>{{ item.label }}</span>
+              <strong
+                class="frontend-config-value"
+                :title="item.value"
+                :class="{ highlight: item.highlight }"
+              >
+                {{ item.value }}
+              </strong>
+            </div>
+          </div>
+          <div v-else class="frontend-config-state" role="status">
+            <i
+              :class="
+                parametersLoading ? 'ri-loader-4-line spin' : 'ri-error-warning-line'
+              "
+              aria-hidden="true"
+            />
+            <span>{{
+              parametersLoading
+                ? 'Loading configuration...'
+                : 'Configuration unavailable.'
+            }}</span>
+          </div>
+        </section>
+
+        <section class="home-card">
+          <h2 class="home-card-heading">Quick Inspection &amp; Runtime</h2>
+          <div class="home-inspection-metrics">
+            <div class="frontend-config-item">
+              <span>Latest Tool</span>
+              <strong class="frontend-config-value" :title="latestActiveTool">{{
+                latestActiveTool
+              }}</strong>
+            </div>
+            <div class="frontend-config-item">
+              <span>{{ isGenericRtl ? 'Design Type' : 'Simulation' }}</span>
+              <strong class="frontend-config-value">{{
+                isGenericRtl ? 'General RTL' : simStepState
+              }}</strong>
+            </div>
+          </div>
+          <div class="home-inspection-actions">
+            <button
+              type="button"
+              class="workbench-action"
+              @click="openWorkspaceStep('src')"
+            >
+              <i class="ri-code-s-slash-line" aria-hidden="true" />
+              Open RTL Sources
+            </button>
+            <button
+              v-if="!isGenericRtl"
+              type="button"
+              class="workbench-action"
+              @click="openWorkspaceStep('wave')"
+            >
+              <i class="ri-pulse-line" aria-hidden="true" />
+              Open Waveforms
+            </button>
+            <button
+              type="button"
+              class="workbench-action"
+              @click="router.push('/projects')"
+            >
+              <i class="ri-folder-line" aria-hidden="true" />
+              Project Hub
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+
     <div v-else class="frontend-grid">
       <section class="panel detail-panel detail-panel-full">
-        <div class="panel-header">
-          <h2>
-            {{
-              isHomeView
-                ? 'Workspace Summary'
-                : isGlobalSrcView
-                  ? 'Source Workspace'
-                  : 'Step Detail'
-            }}
-          </h2>
-          <span>{{
-            isHomeView
-              ? 'frontend'
-              : isGlobalSrcView
-                ? primaryRtlLabel
-                : currentStep?.tool || '--'
-          }}</span>
-        </div>
-
-        <div v-if="isHomeView" class="detail-content home-detail-content">
-          <Splitter layout="vertical" class="home-splitter frontend-resizable-splitter">
-            <SplitterPanel :size="20" :minSize="12" class="home-pane">
-              <section class="summary-grid home-summary-grid">
-                <div class="summary-tile">
-                  <span>Workspace</span>
-                  <strong :title="currentProject?.name || ''">{{
-                    currentProject?.name || 'Frontend Workspace'
-                  }}</strong>
-                </div>
-                <div class="summary-tile">
-                  <span>Flow Steps</span>
-                  <strong>{{ steps.length }}</strong>
-                </div>
-                <div class="summary-tile">
-                  <span>Completed</span>
-                  <strong>{{ completedCount }}/{{ steps.length }}</strong>
-                </div>
-                <div
-                  class="summary-tile"
-                  :class="nextPendingStep ? stateClass(nextPendingStep.state) : ''"
-                >
-                  <span>Next Step</span>
-                  <strong>{{
-                    nextPendingStep ? labelForStep(nextPendingStep.name) : 'Complete'
-                  }}</strong>
-                </div>
-              </section>
-            </SplitterPanel>
-
-            <SplitterPanel :size="42" :minSize="18" class="home-pane">
-              <section class="frontend-config-card home-fill-card">
-                <div class="frontend-config-card__head">
-                  <div>
-                    <strong>Frontend Configuration</strong>
-                    <span>Read-only selections from this workspace.</span>
-                  </div>
-                  <span class="frontend-config-card__badge">Read only</span>
-                </div>
-                <div v-if="parametersLoaded" class="frontend-config-grid">
-                  <div
-                    v-for="item in frontendConfigItems"
-                    :key="item.label"
-                    class="frontend-config-item"
-                    :class="{ wide: item.wide }"
-                  >
-                    <span>{{ item.label }}</span>
-                    <strong
-                      class="frontend-config-value"
-                      :title="item.value"
-                      :class="{ highlight: item.highlight }"
-                    >
-                      {{ item.value }}
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  v-else
-                  class="frontend-config-state"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <i
-                    :class="
-                      parametersLoading
-                        ? 'ri-loader-4-line spin'
-                        : 'ri-error-warning-line'
-                    "
-                    aria-hidden="true"
-                  ></i>
-                  <span>{{
-                    parametersLoading
-                      ? 'Loading configuration...'
-                      : 'Configuration unavailable.'
-                  }}</span>
-                </div>
-              </section>
-            </SplitterPanel>
-
-            <SplitterPanel :size="38" :minSize="20" class="home-pane">
-              <section class="home-lower-grid">
-                <section class="workspace-home-card home-fill-card">
-                  <div class="workspace-home-card__head">
-                    <strong>Workspace Home</strong>
-                    <span>{{
-                      isGenericRtl
-                        ? 'Choose a step to inspect logs, reports, and RTL sources.'
-                        : 'Choose a step from the left sidebar to inspect logs, reports, source, and waveforms.'
-                    }}</span>
-                  </div>
-                  <div class="workspace-home-card__body">
-                    <div class="workspace-home-metric">
-                      <span>Current Status</span>
-                      <strong>{{ currentOverallState }}</strong>
-                    </div>
-                    <div class="workspace-home-metric">
-                      <span>Latest Tool</span>
-                      <strong>{{ latestActiveTool }}</strong>
-                    </div>
-                    <div class="workspace-home-metric">
-                      <span>{{ isGenericRtl ? 'Design Type' : 'Simulation' }}</span>
-                      <strong>{{ isGenericRtl ? 'General RTL' : simStepState }}</strong>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="workspace-guide-card home-fill-card">
-                  <div
-                    v-for="item in workspaceGuideItems"
-                    :key="item.title"
-                    class="workspace-guide-item"
-                  >
-                    <i :class="item.icon"></i>
-                    <div>
-                      <strong>{{ item.title }}</strong>
-                      <span>{{ item.text }}</span>
-                    </div>
-                  </div>
-                </section>
-              </section>
-            </SplitterPanel>
-          </Splitter>
-        </div>
-
         <div
-          v-else-if="!currentStep && !isGlobalSrcView && !isGlobalWaveView"
+          v-if="!currentStep && !isGlobalSrcView && !isGlobalWaveView"
           class="state-panel"
         >
           <i class="ri-file-list-3-line"></i>
@@ -327,9 +368,11 @@
                     runBusy ? `Cancel ${runningSimSuiteLabel}` : `Run ${simSuiteLabel}`
                   }}
                 </span>
-                <span v-if="runBusy" class="run-timer-badge">{{
-                  runElapsedSecondsLabel
-                }}</span>
+                <span
+                  v-if="runBusy"
+                  class="run-timer-badge font-mono-tech tabular-nums"
+                  >{{ runElapsedSecondsLabel }}</span
+                >
               </button>
             </div>
             <div v-if="simSuite === 'coremark'" class="coremark-compile-panel">
@@ -1193,10 +1236,12 @@
                         <em>{{ reviewRiskyModules.length }}</em>
                       </header>
                       <div class="review-module-grid">
-                        <button
+                        <component
+                          :is="module.source ? 'button' : 'article'"
                           v-for="module in reviewRiskyModules"
                           :key="String(module.module)"
-                          type="button"
+                          :type="module.source ? 'button' : undefined"
+                          @click="module.source && openElabModule(module.source)"
                           class="review-module-card"
                           :class="String(module.risk || 'low')"
                         >
@@ -1245,7 +1290,7 @@
                               <strong>{{ numberLabel(module.score) }}</strong></span
                             >
                           </div>
-                        </button>
+                        </component>
                         <div
                           v-if="reviewRiskyModules.length === 0"
                           class="empty-panel compact"
@@ -1918,7 +1963,6 @@
 <script setup lang="ts">
 import {
   genericRtlConfigItems,
-  genericRtlGuideItems,
   preparedFrontendSourceItems,
 } from '@/utils/frontendDesignPresentation'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -1969,15 +2013,20 @@ import {
 } from '@/utils/simRunContext'
 import { getDesktopApi } from '@/platform/desktop'
 import FrontendDisassemblyViewer from '@/components/frontend/FrontendDisassemblyViewer.vue'
-import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
+import {
+  frontendSourceDraftScope,
+  frontendSourceDraftSession,
+} from '@/components/frontendSourceDraftStore'
 import FrontendSrcWorkspace from '@/components/frontend/FrontendSrcWorkspace.vue'
 import FrontendWaveWorkspace from '@/components/frontend/FrontendWaveWorkspace.vue'
 import FrontendWorkspaceQorPanel from '@/components/frontend/FrontendWorkspaceQorPanel.vue'
 import MonacoLogViewer from '@/components/MonacoLogViewer.vue'
 import FlowStatusStrip from '@/components/workbench/FlowStatusStrip.vue'
-import { flowNodeStatus, type FlowStatusNode } from '@/components/workbench/flowStatus'
-import Splitter from 'primevue/splitter'
-import SplitterPanel from 'primevue/splitterpanel'
+import {
+  flowNodeStatus,
+  statusIcon,
+  type FlowStatusNode,
+} from '@/components/workbench/flowStatus'
 import {
   diagnosticMatchesPath,
   fileName as diagnosticFileName,
@@ -2456,6 +2505,10 @@ const disassemblyReloadToken = ref(0)
 const disassemblyTarget = ref({ address: '', token: 0 })
 const selectedLogPath = ref('')
 const logContent = ref('')
+const sourceWaveSplit = ref(false)
+const sourceDraftScope = computed(() =>
+  frontendSourceDraftScope(currentProject.value?.path, workspaceSession.value.sessionId),
+)
 const activeSource = ref<FrontendSourceSelection | null>(null)
 const activeWaveform = ref<WaveSelection | null>(null)
 const cachedWaveItems = ref<WaveSelection[]>([])
@@ -2509,11 +2562,14 @@ const surferReady = ref(false)
 const waveformLoading = ref(false)
 const waveformError = ref('')
 let waveformLoadToken = 0
+let activeWaveformLoadId = ''
+const viewerReloadKey = ref(0)
+let reloadedWaveformKey = ''
+let pendingWaveformKey = ''
 let loadedWaveformKey = ''
 let unsubscribeRuntimeEvents: (() => void) | null = null
 let consoleResizeStartY = 0
 let consoleResizeStartHeight = 0
-let splitterResizing = false
 let runClockTimer: number | null = null
 let refreshGeneration = 0
 let detailLoadGeneration = 0
@@ -2574,6 +2630,12 @@ const stepTitle = computed(() => {
   if (isGlobalWaveView.value) return 'Waveform Workspace'
   return labelForStep(currentStepName.value || 'Step')
 })
+const frontendHeaderContext = computed(() =>
+  isHomeView.value
+    ? 'Frontend'
+    : detail.value?.tool || currentStep.value?.tool || 'Frontend',
+)
+const flowPipeline = ref<HTMLElement | null>(null)
 const currentOverallState = computed(() => {
   if (steps.value.some((step) => step.state === 'Ongoing')) return 'Running'
   if (steps.value.some((step) => step.state === 'Invalid' || step.state === 'Incomplete'))
@@ -2788,27 +2850,6 @@ const frontendConfigItems = computed<FrontendConfigItem[]>(() =>
               ? config.frontend.simProgramNames.join(', ')
               : '--',
           wide: true,
-        },
-      ],
-)
-const workspaceGuideItems = computed(() =>
-  isGenericRtl.value
-    ? genericRtlGuideItems
-    : [
-        {
-          icon: 'ri-cpu-line',
-          title: 'CPU and SoC contract',
-          text: `${displayCatalogId(config.frontend.coreId || 'Custom CPU')} runs through ${displayCatalogId(config.frontend.socHarnessId || config.frontend.socVariant || 'Selected harness')}.`,
-        },
-        {
-          icon: 'ri-play-list-2-line',
-          title: 'Simulation workflow',
-          text: 'Run prepare first, then choose CPU Tests or CoreMark in Sim. Changed selections are marked stale until rerun.',
-        },
-        {
-          icon: 'ri-bug-line',
-          title: 'Debug loop',
-          text: 'Use Problems for diagnostics, Src for editable RTL, and Wave for waveform inspection.',
         },
       ],
 )
@@ -3288,12 +3329,18 @@ const reviewYosysDiagnostics = computed<YosysDiagnostic[]>(() => {
       )
     : []
 })
-const reviewRiskyModules = computed<ModuleRisk[]>(() => {
+const reviewRiskyModules = computed(() => {
   const risks = reviewStructuralProbe.value?.module_risks
   return Array.isArray(risks)
     ? risks
         .filter((item): item is ModuleRisk => Boolean(item && typeof item === 'object'))
         .slice(0, 8)
+        .map((risk) => ({
+          ...risk,
+          source: elabModules.value.find(
+            (item) => item.module === risk.module && item.path?.trim(),
+          ),
+        }))
     : []
 })
 const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
@@ -4010,7 +4057,9 @@ async function loadDetail(context?: DetailLoadContext): Promise<void> {
     selectedLogPath.value = preferredLogPath()
     syncDefaultCpuSelection()
     if (!activeSource.value && sourceArtifacts.value.length) {
-      activeSource.value = toSourceSelection(sourceArtifacts.value[0])
+      activeSource.value =
+        frontendSourceDraftSession(sourceDraftScope.value).sourceTabs.activeTab.value ??
+        toSourceSelection(sourceArtifacts.value[0])
     }
     await loadSelectedLog()
   } catch (err) {
@@ -4418,7 +4467,7 @@ function syncWaveSelectionFromRoute(): void {
     normalizeWorkspacePath(previousPath) !==
       normalizeWorkspacePath(activeWaveform.value.path)
   ) {
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   }
   waveformError.value = ''
 }
@@ -4596,9 +4645,15 @@ function isReadableReportPath(path: string): boolean {
   return /\.(log|txt|rpt|md|csv|html?)$/i.test(path)
 }
 
-async function openSource(item: PathItem): Promise<void> {
+async function openSource(
+  item: PathItem,
+  position?: { line: number; column: number },
+): Promise<void> {
   activeSource.value = toSourceSelection(item)
-  await openGlobalSrcView()
+  sourceFocusTarget.value = position
+    ? { path: item.path, ...position, token: ++sourceFocusToken }
+    : null
+  if (!isGlobalWaveView.value || !sourceWaveSplit.value) await openGlobalSrcView()
 }
 
 function toSourceSelection(item: PathItem): FrontendSourceSelection {
@@ -4613,7 +4668,7 @@ async function openWaveform(path: string, caseName?: string): Promise<void> {
     normalizeWorkspacePath(activeWaveform.value?.path || '') !==
     normalizeWorkspacePath(path)
   ) {
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   }
   activeWaveform.value = { path, caseName }
   waveformError.value = ''
@@ -4625,7 +4680,7 @@ async function selectWaveform(item: WaveSelection): Promise<void> {
     normalizeWorkspacePath(activeWaveform.value?.path || '') !==
     normalizeWorkspacePath(item.path)
   ) {
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   }
   activeWaveform.value = { path: item.path, caseName: item.caseName }
   waveformError.value = ''
@@ -4672,8 +4727,7 @@ function handleSurferFrameChange(frame: HTMLIFrameElement | null): void {
   surferReady.value = false
   waveformLoading.value = false
   waveformError.value = ''
-  loadedWaveformKey = ''
-  waveformLoadToken += 1
+  resetWaveformLoad()
   if (frame) {
     requestSurferReady(frame)
     void loadCurrentWaveform()
@@ -4681,7 +4735,8 @@ function handleSurferFrameChange(frame: HTMLIFrameElement | null): void {
 }
 
 function handleSurferFrameLoad(): void {
-  loadedWaveformKey = ''
+  if (surferReady.value) return
+  resetWaveformLoad()
   waveformError.value = ''
   requestSurferReady(surferFrame.value)
   void loadCurrentWaveform()
@@ -4703,22 +4758,52 @@ function handleSurferMessage(event: MessageEvent): void {
     return
   }
 
+  if (!activeWaveformLoadId || data.loadId !== activeWaveformLoadId) return
+
+  if (data.command === 'SurferReloadRequired') {
+    const waveKey = pendingWaveformKey
+    resetWaveformLoad()
+    if (reloadedWaveformKey === waveKey) {
+      waveformLoading.value = false
+      waveformError.value =
+        'Surfer could not load this waveform after reloading the viewer.'
+      return
+    }
+    reloadedWaveformKey = waveKey
+    surferReady.value = false
+    surferFrame.value = null
+    viewerReloadKey.value += 1
+    return
+  }
+
   if (data.command === 'SurferWaveformLoaded') {
-    const activeWaveKey = normalizeWorkspacePath(activeWaveform.value?.path || '')
-    if (!data.loadId || data.loadId !== activeWaveKey) return
-    loadedWaveformKey = activeWaveKey
+    loadedWaveformKey = pendingWaveformKey
+    pendingWaveformKey = ''
+    activeWaveformLoadId = ''
     waveformLoading.value = false
     waveformError.value = ''
     return
   }
 
   if (data.command === 'SurferError') {
-    const activeWaveKey = normalizeWorkspacePath(activeWaveform.value?.path || '')
-    if (data.loadId && data.loadId !== activeWaveKey) return
+    resetWaveformLoad()
     waveformLoading.value = false
-    loadedWaveformKey = ''
     waveformError.value = data.message || 'Surfer viewer failed to initialize.'
   }
+}
+
+watch(
+  () => normalizeWorkspacePath(activeWaveform.value?.path || ''),
+  () => {
+    reloadedWaveformKey = ''
+  },
+)
+
+function resetWaveformLoad(): void {
+  waveformLoadToken += 1
+  loadedWaveformKey = ''
+  pendingWaveformKey = ''
+  activeWaveformLoadId = ''
 }
 
 async function loadCurrentWaveform(): Promise<void> {
@@ -4726,9 +4811,15 @@ async function loadCurrentWaveform(): Promise<void> {
   const frame = surferFrame.value
   if (!wave || !frame?.contentWindow) return
   const waveKey = normalizeWorkspacePath(wave.path)
-  if (surferReady.value && loadedWaveformKey === waveKey) return
+  if (
+    surferReady.value &&
+    (loadedWaveformKey === waveKey || pendingWaveformKey === waveKey)
+  )
+    return
 
-  const token = ++waveformLoadToken
+  resetWaveformLoad()
+
+  const token = waveformLoadToken
   waveformLoading.value = true
   waveformError.value = ''
 
@@ -4749,6 +4840,7 @@ async function loadCurrentWaveform(): Promise<void> {
     return
   }
 
+  pendingWaveformKey = waveKey
   try {
     const waveformUrl = await getDesktopApi().workspace.authorizeWaveform(wave.path)
     const response = await fetch(waveformUrl, { method: 'HEAD' })
@@ -4756,11 +4848,12 @@ async function loadCurrentWaveform(): Promise<void> {
     if (!response.ok) {
       throw new Error(`Cannot load waveform: ${response.status} ${response.statusText}`)
     }
+    activeWaveformLoadId = `${waveKey}#${token}`
     frame.contentWindow.postMessage(
       {
         command: 'LoadUrl',
         initialScope: 'ecos_sim_top',
-        loadId: waveKey,
+        loadId: activeWaveformLoadId,
         name: fileName(wave.path),
         url: waveformUrl,
       },
@@ -4768,7 +4861,7 @@ async function loadCurrentWaveform(): Promise<void> {
     )
   } catch (err) {
     if (token === waveformLoadToken) {
-      loadedWaveformKey = ''
+      resetWaveformLoad()
       waveformLoading.value = false
       waveformError.value = err instanceof Error ? err.message : String(err)
     }
@@ -4777,6 +4870,18 @@ async function loadCurrentWaveform(): Promise<void> {
 
 function requestSurferReady(frame: HTMLIFrameElement | null): void {
   frame?.contentWindow?.postMessage({ command: 'Ping' }, '*')
+}
+
+function openWorkspaceStep(step: string): void {
+  void router.push({ path: `/workspace/${encodeURIComponent(step)}`, query: route.query })
+}
+
+function continueFrontendFlow(): void {
+  if (nextPendingStep.value) {
+    openWorkspaceStep(nextPendingStep.value.name)
+  } else {
+    flowPipeline.value?.focus()
+  }
 }
 
 function labelForStep(step: string): string {
@@ -5497,36 +5602,6 @@ function clampConsoleHeight(value: number): number {
   return Math.min(CONSOLE_MAX_HEIGHT, Math.max(CONSOLE_MIN_HEIGHT, Math.round(value)))
 }
 
-function startSplitterResize(event: MouseEvent): void {
-  const target = event.target as HTMLElement | null
-  const gutter = target?.closest('.frontend-workspace .p-splitter-gutter')
-  if (!gutter) return
-
-  splitterResizing = true
-  document.body.classList.add('splitter-resizing')
-
-  const splitter = gutter.closest('.p-splitter')
-  if (splitter?.classList.contains('p-splitter-vertical')) {
-    document.body.classList.add('splitter-resizing-vertical')
-  }
-
-  window.getSelection()?.removeAllRanges()
-}
-
-function stopSplitterResize(): void {
-  if (splitterResizing) {
-    splitterResizing = false
-  }
-  document.body.classList.remove('splitter-resizing')
-  document.body.classList.remove('splitter-resizing-vertical')
-}
-
-function handleSplitterVisibilityChange(): void {
-  if (document.visibilityState !== 'visible') {
-    stopSplitterResize()
-  }
-}
-
 function uniquePathItems(items: PathItem[]): PathItem[] {
   const seen = new Set<string>()
   const result: PathItem[] = []
@@ -5553,23 +5628,10 @@ onMounted(refresh)
 onMounted(() => {
   unsubscribeRuntimeEvents = getDesktopApi().runtime.events.onEvent(handleRuntimeEvent)
   window.addEventListener('message', handleSurferMessage)
-  document.addEventListener('mousedown', startSplitterResize)
-  document.addEventListener('mouseup', stopSplitterResize)
-  document.addEventListener('pointerup', stopSplitterResize)
-  document.addEventListener('dragend', stopSplitterResize)
-  window.addEventListener('blur', stopSplitterResize)
-  document.addEventListener('visibilitychange', handleSplitterVisibilityChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleSurferMessage)
-  document.removeEventListener('mousedown', startSplitterResize)
-  document.removeEventListener('mouseup', stopSplitterResize)
-  document.removeEventListener('pointerup', stopSplitterResize)
-  document.removeEventListener('dragend', stopSplitterResize)
-  window.removeEventListener('blur', stopSplitterResize)
-  document.removeEventListener('visibilitychange', handleSplitterVisibilityChange)
-  stopSplitterResize()
   stopConsoleResize()
   stopRunClock()
   unsubscribeRuntimeEvents?.()
@@ -5604,14 +5666,17 @@ watch(
 )
 
 watch(
-  () => currentProject.value?.path || '',
-  () => {
+  sourceDraftScope,
+  (scope) => {
+    activeSource.value = frontendSourceDraftSession(scope).sourceTabs.activeTab.value
+    sourceFocusTarget.value = null
     activeWaveform.value = null
     cachedWaveItems.value = []
     waveformError.value = ''
     waveformLoading.value = false
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   },
+  { immediate: true },
 )
 
 watch(
@@ -5628,8 +5693,10 @@ watch(
       consoleCollapsed.value = false
       consoleTab.value = 'log'
     }
-    if (!isGlobalSrcView.value) {
-      activeSource.value = null
+    if (!isGlobalSrcView.value && !isGlobalWaveView.value) {
+      activeSource.value = frontendSourceDraftSession(
+        sourceDraftScope.value,
+      ).sourceTabs.activeTab.value
     }
     if (!isHomeView.value) {
       void loadDetail()
@@ -5671,15 +5738,55 @@ watch(visibleTabs, () => {
 </script>
 
 <style scoped>
-.frontend-workspace {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.frontend-inspection-host {
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 18px;
+}
+
+.frontend-inspection {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.frontend-inspection--split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.frontend-inspection--split > :first-child {
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+@container (max-width: 960px) {
+  .frontend-inspection--split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .frontend-inspection--split > :first-child {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .frontend-inspection :deep(.source-layout),
+  .frontend-inspection :deep(.wave-workspace-layout) {
+    grid-template-columns: minmax(6rem, 25%) minmax(0, 1fr);
+  }
+}
+
+.frontend-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 16px;
   overflow: hidden;
   color: var(--text-primary);
   background: var(--bg-primary);
@@ -5687,7 +5794,6 @@ watch(visibleTabs, () => {
 
 .frontend-header,
 .header-actions,
-.panel-header,
 .step-title,
 .step-meta,
 .summary-grid,
@@ -5712,35 +5818,61 @@ watch(visibleTabs, () => {
 .frontend-header {
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.frontend-kicker,
-.panel-header span,
+.frontend-header-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.frontend-header h1 {
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frontend-context-pill,
+.frontend-experimental-pill {
+  padding: 2px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.frontend-context-pill {
+  max-width: 100px;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frontend-experimental-pill {
+  flex-shrink: 0;
+  background: var(--warn-bg);
+  color: var(--warn-color);
+  text-transform: uppercase;
+}
+
 .step-meta,
 .tool,
-.summary-tile span,
 .empty-panel,
 .source-list-head span {
   color: var(--text-secondary);
 }
 
-.frontend-kicker {
-  margin: 0 0 4px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
 h1,
 h2 {
   margin: 0;
-}
-
-h1 {
-  font-size: 22px;
-  line-height: 1.2;
 }
 
 h2 {
@@ -5749,7 +5881,9 @@ h2 {
 
 .header-actions {
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .refresh-btn,
@@ -5775,7 +5909,7 @@ h2 {
   justify-content: center;
   gap: 7px;
   height: 34px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -5791,34 +5925,68 @@ h2 {
 
 .run-btn {
   padding: 0 12px;
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.12);
-  color: var(--accent-color);
+  background: var(--accent-solid);
+  color: var(--accent-text);
+  border-color: var(--border-color);
   font-weight: 700;
 }
 
+.run-btn:hover:not(:disabled, .running, .danger, .subtle) {
+  background: color-mix(in srgb, var(--accent-solid) 88%, var(--bg-primary));
+}
+
 .run-btn.running {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.35);
-  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.16);
+  color: var(--accent-color);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-color) 35%, transparent);
 }
 
 .run-btn.running:hover {
-  background: rgba(16, 185, 129, 0.2);
+  background: color-mix(in srgb, var(--accent-color) 20%, transparent);
 }
 
 .run-btn.danger {
-  background: #b91c1c;
-  box-shadow: 0 10px 24px rgba(185, 28, 28, 0.2);
+  color: var(--danger-color);
+  border-color: color-mix(in srgb, var(--danger-color) 28%, transparent);
+  background: var(--danger-bg);
 }
 
 .run-btn.danger:hover {
-  background: #991b1b;
+  background: color-mix(in srgb, var(--danger-color) 20%, transparent);
 }
 
 .run-btn.subtle {
   background: var(--bg-secondary);
   color: var(--text-primary);
+}
+
+.header-actions :is(.run-btn, .refresh-btn),
+.workbench-action {
+  height: 28px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.header-actions .refresh-btn {
+  width: 28px;
+}
+
+.workbench-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.workbench-action:hover {
+  border-color: var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--accent-color);
 }
 
 button:disabled {
@@ -5840,9 +6008,9 @@ button:disabled {
 
 .panel,
 .state-panel {
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
 }
 
 .panel {
@@ -5853,25 +6021,16 @@ button:disabled {
   overflow: hidden;
 }
 
-.panel-header {
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-color);
-  flex-shrink: 0;
-}
-
 .success {
-  color: #10b981;
+  color: var(--success-color);
 }
 
 .running {
-  color: #10b981;
+  color: var(--accent-color);
 }
 
 .failed {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .pending {
@@ -5889,7 +6048,8 @@ button:disabled {
 
 .tool,
 .console-log {
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .detail-content {
@@ -5901,107 +6061,139 @@ button:disabled {
   padding: 14px;
 }
 
-.home-detail-content {
-  padding: 10px;
-}
-
-.summary-grid {
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.home-splitter,
-.frontend-resizable-splitter {
+.home-overview-scroll {
   display: flex;
   flex: 1;
-  min-width: 0;
-  min-height: 0;
-  border: 0;
-  background: transparent;
-}
-
-.home-splitter {
   flex-direction: column;
-}
-
-.frontend-resizable-splitter :deep(.p-splitterpanel) {
-  display: flex;
-  min-width: 0;
+  gap: 10px;
   min-height: 0;
-  overflow: hidden;
-  contain: style;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
-.frontend-resizable-splitter :deep(.p-splitter-gutter) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 6px !important;
-  cursor: row-resize;
-  background: transparent;
-  transition: background-color 0.14s ease;
-}
-
-.frontend-resizable-splitter :deep(.p-splitter-gutter)::after {
-  width: 54px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--border-color);
-  content: '';
-  transition:
-    background 0.14s ease,
-    opacity 0.14s ease;
-}
-
-.frontend-resizable-splitter :deep(.p-splitter-gutter:hover)::after,
-.frontend-resizable-splitter
-  :deep(.p-splitter-gutter[data-p-gutter-resizing='true'])::after {
-  background: var(--accent-color);
-  opacity: 0.9;
-}
-
-.frontend-resizable-splitter :deep(.p-splitter-gutter-handle) {
-  display: none;
-}
-
-.home-pane {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.home-pane > * {
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
+.home-summary-grid,
+.home-details-grid {
+  display: grid;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .home-summary-grid {
-  flex: 1;
-  align-content: start;
-  overflow: auto;
-  padding: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.summary-tile {
-  min-width: 130px;
+.summary-tile,
+.home-card {
+  min-width: 0;
   padding: 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
   background: var(--bg-primary);
 }
 
-.summary-tile span,
-.summary-tile strong {
+.summary-tile > span,
+.summary-tile > strong {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.summary-tile span {
+.summary-tile > span {
   margin-bottom: 4px;
+  color: var(--text-secondary);
   font-size: 10px;
   text-transform: uppercase;
+}
+
+.summary-tile > strong,
+.home-next-step {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.home-next-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+.home-next-step:hover {
+  text-decoration: underline;
+}
+
+.home-card {
+  flex-shrink: 0;
+}
+
+.home-card-heading {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.home-flow-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(126px, 1fr);
+  gap: 6px;
+  padding: 2px;
+  overflow-x: auto;
+}
+
+.home-flow-step {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.home-flow-step:hover {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
+}
+
+.home-flow-step-title,
+.home-flow-step-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.home-flow-step-title {
+  font-size: 12px;
+}
+
+.home-flow-step-meta {
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.home-flow-step-title strong,
+.home-flow-step-meta span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-flow-step-meta span:last-child {
+  flex-shrink: 0;
+}
+
+.home-details-grid {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
 
 .step-compact-meta {
@@ -6011,7 +6203,7 @@ button:disabled {
   flex-wrap: wrap;
   flex-shrink: 0;
   padding: 6px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -6047,7 +6239,8 @@ button:disabled {
 .step-compact-meta .runtime-value {
   display: inline-block;
   width: 16ch;
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-variant-numeric: tabular-nums;
 }
 
@@ -6057,7 +6250,7 @@ button:disabled {
   gap: 5px;
   height: 24px;
   padding: 0 8px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
@@ -6068,7 +6261,7 @@ button:disabled {
 
 .step-meta-action:hover {
   color: var(--accent-color);
-  border-color: rgba(var(--accent-rgb, 59, 130, 246), 0.28);
+  border-color: rgba(var(--accent-rgb), 0.28);
 }
 
 .step-meta-action.qor-pass {
@@ -6083,252 +6276,70 @@ button:disabled {
   color: var(--warn-color);
 }
 
-.frontend-config-card {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-
-.frontend-config-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-shrink: 0;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.frontend-config-card__head div {
-  min-width: 0;
-}
-
-.frontend-config-card__head div > strong,
-.frontend-config-card__head div > span {
-  display: block;
-}
-
-.frontend-config-card__head div > span {
-  margin-top: 4px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.frontend-config-card__badge {
-  flex-shrink: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  background: var(--bg-secondary);
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.frontend-config-grid {
+.frontend-config-grid,
+.home-inspection-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-content: start;
-  gap: 10px;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px;
+  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.home-flow-state,
 .frontend-config-state {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex: 1;
-  min-height: 120px;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 0;
   color: var(--text-secondary);
   font-size: 12px;
 }
 
-.frontend-config-state i {
-  font-size: 16px;
-}
-
 .frontend-config-item {
   min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
   background: var(--bg-secondary);
-  cursor: default;
 }
 
 .frontend-config-item.wide {
-  grid-column: span 2;
+  grid-column: 1 / -1;
 }
 
 .frontend-config-item span,
 .frontend-config-value {
   display: block;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .frontend-config-item span {
-  margin-bottom: 6px;
+  margin-bottom: 2px;
   color: var(--text-secondary);
   font-size: 10px;
   text-transform: uppercase;
 }
 
 .frontend-config-value {
-  font-family: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0;
 }
 
 .frontend-config-value.highlight {
   color: var(--accent-color);
 }
 
-.home-fill-card {
-  flex: 1;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-
-.workspace-home-card {
+.home-inspection-actions {
   display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-primary);
-  padding: 14px;
-}
-
-.workspace-home-card__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.workspace-home-card__head span {
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.workspace-home-card__body {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-content: start;
-  gap: 12px;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding-top: 14px;
-}
-
-.workspace-home-metric {
-  padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-secondary);
-}
-
-.workspace-home-metric span,
-.workspace-home-metric strong {
-  display: block;
-}
-
-.workspace-home-metric span {
-  color: var(--text-secondary);
-  font-size: 10px;
-  text-transform: uppercase;
-}
-
-.workspace-home-metric strong {
-  margin-top: 6px;
-  font-size: 15px;
-}
-
-.workspace-guide-card {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  align-content: start;
-  gap: 12px;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: 2px;
-}
-
-.home-lower-grid {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.9fr) minmax(320px, 1.4fr);
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-.workspace-guide-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-
-.workspace-guide-item > i {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border-radius: 7px;
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.1);
-  color: var(--accent-color);
-}
-
-.workspace-guide-item div {
-  min-width: 0;
-}
-
-.workspace-guide-item strong,
-.workspace-guide-item span {
-  display: block;
-}
-
-.workspace-guide-item strong {
-  margin-bottom: 4px;
-  font-size: 12px;
-}
-
-.workspace-guide-item span {
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.45;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .sim-run-card {
   padding: 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -6382,7 +6393,7 @@ button:disabled {
 .sim-select-field input,
 .cpu-case-dropdown {
   min-height: 32px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -6434,7 +6445,8 @@ button:disabled {
   display: inline-flex;
   justify-content: center;
   flex: 0 0 6ch;
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
@@ -6445,30 +6457,30 @@ button:disabled {
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sim-run-context div {
   min-width: 0;
   padding: 8px 9px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
 
 .sim-run-context.stale div:last-child {
-  border-color: rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.08);
+  border-color: color-mix(in srgb, var(--warn-color) 35%, transparent);
+  background: color-mix(in srgb, var(--warn-color) 8%, transparent);
 }
 
 .sim-run-context.fresh div:last-child {
-  border-color: rgba(16, 185, 129, 0.28);
-  background: rgba(16, 185, 129, 0.07);
+  border-color: color-mix(in srgb, var(--success-color) 28%, transparent);
+  background: color-mix(in srgb, var(--success-color) 7%, transparent);
 }
 
 .sim-run-context.running div:last-child {
-  border-color: rgba(59, 130, 246, 0.28);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  border-color: color-mix(in srgb, var(--accent-color) 28%, transparent);
+  background: var(--accent-soft);
 }
 
 .sim-run-context span,
@@ -6498,9 +6510,9 @@ button:disabled {
 }
 
 .case-chip.active {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.13);
+  background: var(--accent-soft);
   color: var(--accent-color);
-  border-color: rgba(var(--accent-rgb, 59, 130, 246), 0.28);
+  border-color: rgba(var(--accent-rgb), 0.28);
 }
 
 .case-picker {
@@ -6510,7 +6522,7 @@ button:disabled {
   max-height: min(260px, 42vh);
   overflow: auto;
   padding: 8px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -6521,13 +6533,14 @@ button:disabled {
   top: calc(100% + 6px);
   left: 0;
   width: min(520px, calc(100vw - 96px));
-  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.2);
+  box-shadow: var(--shadow-popover);
 }
 
 .case-chip {
   padding: 5px 8px;
-  border: 1px solid var(--border-color);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -6541,7 +6554,7 @@ button:disabled {
   gap: 8px;
   margin-top: 10px;
   padding: 9px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -6573,11 +6586,12 @@ button:disabled {
 .coremark-extra-flags input {
   min-height: 32px;
   padding: 0 9px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 
@@ -6589,7 +6603,8 @@ button:disabled {
 
 .coremark-compile-summary {
   overflow: hidden;
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6597,7 +6612,8 @@ button:disabled {
 .frontend-step-tabs {
   align-items: center;
   gap: 5px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
 }
 
 .frontend-step-tab {
@@ -6613,7 +6629,7 @@ button:disabled {
 
 .frontend-step-tab.active {
   color: var(--accent-color);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.09);
+  background: var(--accent-soft);
   box-shadow: inset 0 -2px 0 var(--accent-color);
 }
 
@@ -6650,7 +6666,7 @@ button:disabled {
 .summary-card {
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -6704,7 +6720,7 @@ button:disabled {
   gap: 2px;
   min-width: 0;
   padding: 7px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
@@ -6713,7 +6729,8 @@ button:disabled {
 
 .summary-metrics strong {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
@@ -6747,7 +6764,7 @@ button:disabled {
   gap: 10px;
   min-width: 0;
   padding: 8px 9px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   background: var(--bg-secondary);
 }
@@ -6771,7 +6788,8 @@ button:disabled {
 }
 
 .prepare-kv.mono strong {
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 
@@ -6824,7 +6842,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   padding: 4px 7px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
@@ -6833,7 +6851,8 @@ button:disabled {
 
 .ownership-strip strong {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .summary-issue-list {
@@ -6864,11 +6883,12 @@ button:disabled {
   max-width: 100%;
   overflow: hidden;
   padding: 5px 8px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 999px;
   background: var(--bg-secondary);
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6890,7 +6910,7 @@ button:disabled {
   min-width: 220px;
   max-width: 100%;
   height: 30px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   background: var(--bg-primary);
   color: var(--text-primary);
@@ -6898,12 +6918,13 @@ button:disabled {
 
 .source-row:hover,
 .source-row.active {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  background: var(--accent-soft);
 }
 
 .source-row small {
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 9px;
 }
 
@@ -6925,7 +6946,7 @@ button:disabled {
 .review-tile {
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -6951,15 +6972,15 @@ button:disabled {
 }
 
 .review-tile.error strong {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .review-tile.warning strong {
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 
 .review-tile.ok strong {
-  color: #10b981;
+  color: var(--success-color);
 }
 
 .review-main {
@@ -6975,7 +6996,7 @@ button:disabled {
 .review-sidebar,
 .review-layer {
   min-height: 0;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -7012,7 +7033,7 @@ button:disabled {
   width: 100%;
   min-height: 42px;
   padding: 8px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -7021,8 +7042,8 @@ button:disabled {
 }
 
 .review-mode-button.active {
-  border-color: rgba(var(--accent-rgb, 59, 130, 246), 0.5);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.1);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: var(--accent-soft);
 }
 
 .review-mode-button i {
@@ -7074,7 +7095,7 @@ button:disabled {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 10px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
 }
 
@@ -7137,7 +7158,7 @@ button:disabled {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -7167,7 +7188,7 @@ button:disabled {
   grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
   flex-shrink: 0;
   min-height: 82px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-left: 3px solid var(--text-secondary);
   border-radius: 8px;
   background: var(--bg-primary);
@@ -7175,11 +7196,11 @@ button:disabled {
 }
 
 .review-structural-overview.ok {
-  border-left-color: #10b981;
+  border-left-color: var(--success-color);
 }
 
 .review-structural-overview.warning {
-  border-left-color: #f59e0b;
+  border-left-color: var(--warn-color);
 }
 
 .review-structural-overview.muted {
@@ -7193,7 +7214,7 @@ button:disabled {
   gap: 6px;
   min-width: 0;
   padding: 10px 12px;
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
 }
 
@@ -7254,7 +7275,7 @@ button:disabled {
   min-width: 0;
   min-height: 37px;
   padding: 2px 10px;
-  border-left: 1px solid var(--border-color);
+  border-left: 1px solid var(--border-subtle);
   background: transparent;
 }
 
@@ -7280,7 +7301,8 @@ button:disabled {
 
 .review-overview-metric-grid dd {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 600;
 }
@@ -7291,7 +7313,7 @@ button:disabled {
   gap: 10px;
   width: 100%;
   padding: 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -7300,15 +7322,15 @@ button:disabled {
 }
 
 .review-issue:hover {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.07);
+  background: var(--accent-soft);
 }
 
 .review-issue.error {
-  border-left: 3px solid #ef4444;
+  border-left: 3px solid var(--danger-color);
 }
 
 .review-issue.warning {
-  border-left: 3px solid #f59e0b;
+  border-left: 3px solid var(--warn-color);
 }
 
 .review-issue.info {
@@ -7331,11 +7353,11 @@ button:disabled {
 }
 
 .review-issue.error .review-issue-icon {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .review-issue.warning .review-issue-icon {
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 
 .review-issue.info .review-issue-icon {
@@ -7347,7 +7369,7 @@ button:disabled {
   flex-direction: column;
   gap: 7px;
   padding: 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-left: 3px solid var(--text-secondary);
   border-radius: 8px;
   background: var(--bg-primary);
@@ -7369,15 +7391,15 @@ button:disabled {
 }
 
 .review-module-card.high {
-  border-left-color: #ef4444;
+  border-left-color: var(--danger-color);
 }
 
 .review-module-card.medium {
-  border-left-color: #f59e0b;
+  border-left-color: var(--warn-color);
 }
 
 .review-module-card.low {
-  border-left-color: #10b981;
+  border-left-color: var(--success-color);
 }
 
 .review-module-title {
@@ -7415,18 +7437,18 @@ button:disabled {
   flex-direction: column;
   gap: 6px;
   padding: 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-left: 3px solid var(--accent-color);
   border-radius: 8px;
   background: var(--bg-primary);
 }
 
 .review-hotspot-card.warning {
-  border-left-color: #f59e0b;
+  border-left-color: var(--warn-color);
 }
 
 .review-hotspot-card.error {
-  border-left-color: #ef4444;
+  border-left-color: var(--danger-color);
 }
 
 .review-hotspot-title {
@@ -7448,7 +7470,8 @@ button:disabled {
 .review-hotspot-title em {
   flex-shrink: 0;
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-style: normal;
 }
@@ -7472,7 +7495,7 @@ button:disabled {
   gap: 2px;
   min-width: 0;
   padding: 5px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
@@ -7481,7 +7504,8 @@ button:disabled {
 
 .review-module-metrics strong {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 
@@ -7534,7 +7558,8 @@ button:disabled {
 
 .review-issue em {
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   font-style: normal;
 }
@@ -7564,7 +7589,7 @@ button:disabled {
   align-items: center;
   flex-shrink: 0;
   padding: 2px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-secondary);
 }
@@ -7580,7 +7605,7 @@ button:disabled {
 .lint-scope-control button.active {
   background: var(--bg-primary);
   color: var(--accent-color);
-  box-shadow: 0 0 0 1px rgba(var(--accent-rgb, 59, 130, 246), 0.2);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.2);
 }
 
 .lint-main {
@@ -7597,7 +7622,7 @@ button:disabled {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -7618,22 +7643,22 @@ button:disabled {
 }
 
 .review-layer-head.secondary {
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .lint-rule-row,
 .lint-file-row {
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--border-color);
-  border-left: 3px solid #f59e0b;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--warn-color);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
 
 .lint-rule-row.error,
 .lint-file-row.error {
-  border-left-color: #ef4444;
+  border-left-color: var(--danger-color);
 }
 
 .lint-rule-row {
@@ -7647,7 +7672,7 @@ button:disabled {
 }
 
 .lint-rule-row:hover {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.07);
+  background: var(--accent-soft);
 }
 
 .lint-rule-row div,
@@ -7694,7 +7719,8 @@ button:disabled {
   border-radius: 999px;
   background: var(--bg-primary);
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   font-style: normal;
 }
@@ -7711,7 +7737,7 @@ button:disabled {
 }
 
 .lint-file-row:hover {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.07);
+  background: var(--accent-soft);
 }
 
 .elab-main {
@@ -7728,7 +7754,7 @@ button:disabled {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -7746,7 +7772,7 @@ button:disabled {
 
 .elab-unresolved,
 .elab-module-row {
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -7756,12 +7782,12 @@ button:disabled {
   align-items: flex-start;
   gap: 9px;
   padding: 10px;
-  border-left: 3px solid #f59e0b;
+  border-left: 3px solid var(--warn-color);
 }
 
 .elab-unresolved i {
   flex-shrink: 0;
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 
 .elab-unresolved.informational {
@@ -7795,7 +7821,8 @@ button:disabled {
   min-width: 0;
   overflow: hidden;
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7813,11 +7840,11 @@ button:disabled {
 }
 
 .elab-module-row:hover {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.07);
+  background: var(--accent-soft);
 }
 
 .elab-module-row.top {
-  border-left: 3px solid #10b981;
+  border-left: 3px solid var(--success-color);
 }
 
 .elab-module-row em {
@@ -7844,7 +7871,7 @@ button:disabled {
   gap: 2px;
   min-width: 0;
   padding: 5px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-primary);
   color: var(--text-secondary);
@@ -7853,7 +7880,8 @@ button:disabled {
 
 .elab-module-meta strong {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
 }
 
@@ -7904,7 +7932,7 @@ button:disabled {
   min-height: 0;
   overflow: auto;
   padding: 10px;
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
 }
 
@@ -7924,8 +7952,8 @@ button:disabled {
 
 .wave-row:hover,
 .wave-row.active {
-  border-color: rgba(var(--accent-rgb, 59, 130, 246), 0.3);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  border-color: rgba(var(--accent-rgb), 0.3);
+  background: var(--accent-soft);
 }
 
 .wave-row i {
@@ -7955,7 +7983,8 @@ button:disabled {
 
 .wave-row small {
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -7984,7 +8013,7 @@ button:disabled {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -7996,8 +8025,8 @@ button:disabled {
   gap: 8px;
   flex-shrink: 0;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border-color);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.04);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--accent-soft);
 }
 
 .source-list-body {
@@ -8020,11 +8049,11 @@ button:disabled {
 }
 
 .source-row.diagnostic {
-  border-left-color: rgba(245, 158, 11, 0.75);
+  border-left-color: color-mix(in srgb, var(--warn-color) 75%, transparent);
 }
 
 .source-row.diagnostic.error {
-  border-left-color: rgba(239, 68, 68, 0.85);
+  border-left-color: color-mix(in srgb, var(--danger-color) 85%, transparent);
 }
 
 .source-row span {
@@ -8053,8 +8082,8 @@ button:disabled {
   min-width: 28px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.12);
-  color: #f59e0b;
+  background: var(--warn-bg);
+  color: var(--warn-color);
   font-size: 10px;
   font-style: normal;
   font-weight: 800;
@@ -8062,15 +8091,15 @@ button:disabled {
 }
 
 .source-diagnostic-badge.error {
-  background: rgba(239, 68, 68, 0.12);
-  color: #ef4444;
+  background: var(--danger-bg);
+  color: var(--danger-color);
 }
 
 .cases-table-wrap {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -8106,7 +8135,7 @@ button:disabled {
   min-height: 0;
   flex: 0 1 auto;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-primary);
 }
@@ -8123,7 +8152,7 @@ button:disabled {
   min-width: 0;
   overflow: auto;
   padding: 9px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -8151,7 +8180,8 @@ button:disabled {
 }
 
 .sim-insight-card > header strong {
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -8164,7 +8194,7 @@ button:disabled {
 .sim-regression-grid > div {
   min-width: 0;
   padding: 6px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--bg-secondary);
 }
@@ -8190,17 +8220,17 @@ button:disabled {
 
 .sim-regression-grid .error strong,
 .sim-cycle-changes em.slower {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .sim-regression-grid .warning strong {
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 
 .sim-regression-grid .ok strong,
 .sim-cycle-changes em.faster,
 .sim-history-list i.ok {
-  color: #10b981;
+  color: var(--success-color);
 }
 
 .sim-cycle-changes {
@@ -8235,7 +8265,7 @@ button:disabled {
 }
 
 .sim-history-list i.failed {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .sim-history-list span {
@@ -8252,7 +8282,8 @@ button:disabled {
 }
 
 .sim-history-list strong {
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -8269,10 +8300,10 @@ button:disabled {
   gap: 8px;
   flex-shrink: 0;
   padding: 8px 10px;
-  border: 1px solid rgba(245, 158, 11, 0.32);
+  border: 1px solid color-mix(in srgb, var(--warn-color) 32%, transparent);
   border-radius: 8px;
-  background: rgba(245, 158, 11, 0.08);
-  color: #f59e0b;
+  background: color-mix(in srgb, var(--warn-color) 8%, transparent);
+  color: var(--warn-color);
   font-size: 11px;
 }
 
@@ -8296,7 +8327,7 @@ button:disabled {
 .cases-table th,
 .cases-table td {
   padding: 9px 10px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   text-align: left;
 }
 
@@ -8314,7 +8345,7 @@ button:disabled {
 }
 
 .cases-table tr.selected {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  background: var(--accent-soft);
 }
 
 .case-name {
@@ -8338,7 +8369,7 @@ button:disabled {
 
 .case-name small {
   max-width: 420px;
-  color: #ef4444;
+  color: var(--danger-color);
   font-size: 10px;
 }
 
@@ -8351,13 +8382,13 @@ button:disabled {
 }
 
 .case-status.ok {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.1);
+  color: var(--success-color);
+  background: color-mix(in srgb, var(--success-color) 10%, transparent);
 }
 
 .case-status.failed {
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger-color);
+  background: color-mix(in srgb, var(--danger-color) 10%, transparent);
 }
 
 .path-pill {
@@ -8367,7 +8398,8 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -8375,7 +8407,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   padding: 4px 7px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 999px;
   background: var(--bg-secondary);
   color: var(--accent-color);
@@ -8405,7 +8437,7 @@ button:disabled {
   justify-content: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
   background: var(--bg-secondary);
   color: var(--accent-color);
@@ -8415,7 +8447,7 @@ button:disabled {
 .case-icon-action:hover,
 .case-icon-action.active {
   border-color: var(--accent-color);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.1);
+  background: var(--accent-soft);
 }
 
 .case-icon-action.active {
@@ -8429,7 +8461,7 @@ button:disabled {
   width: 100%;
   min-width: 0;
   padding: 9px 10px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
   flex-shrink: 0;
 }
@@ -8459,7 +8491,8 @@ button:disabled {
 
 .wave-title span {
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -8468,14 +8501,14 @@ button:disabled {
   flex: 1;
   width: 100%;
   min-height: 0;
-  background: #111827;
+  background: var(--bg-secondary);
 }
 
 .surfer-frame {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #111827;
+  background: var(--bg-secondary);
 }
 
 .wave-status {
@@ -8486,24 +8519,23 @@ button:disabled {
   gap: 7px;
   max-width: min(520px, calc(100% - 24px));
   padding: 8px 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 11px;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
 }
 
 .wave-status.error {
-  color: #ef4444;
-  border-color: rgba(239, 68, 68, 0.35);
+  color: var(--danger-color);
+  border-color: color-mix(in srgb, var(--danger-color) 35%, transparent);
 }
 
 .frontend-console {
   position: relative;
   flex-shrink: 0;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-primary);
 }
@@ -8556,7 +8588,7 @@ button:disabled {
   justify-content: space-between;
   gap: 10px;
   padding: 7px 9px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
 }
 
@@ -8578,7 +8610,7 @@ button:disabled {
 }
 
 .console-tab.active {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.1);
+  background: var(--accent-soft);
   color: var(--accent-color);
 }
 
@@ -8586,8 +8618,8 @@ button:disabled {
   min-width: 18px;
   padding: 1px 5px;
   border-radius: 999px;
-  background: rgba(239, 68, 68, 0.14);
-  color: #ef4444;
+  background: color-mix(in srgb, var(--danger-color) 14%, transparent);
+  color: var(--danger-color);
   font-size: 10px;
   font-style: normal;
   text-align: center;
@@ -8631,18 +8663,18 @@ button:disabled {
   gap: 9px;
   width: 100%;
   padding: 8px 9px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
   text-align: left;
 }
 
 .problem-row.error {
-  border-color: rgba(239, 68, 68, 0.3);
+  border-color: color-mix(in srgb, var(--danger-color) 30%, transparent);
 }
 
 .problem-row.warning {
-  border-color: rgba(245, 158, 11, 0.3);
+  border-color: color-mix(in srgb, var(--warn-color) 30%, transparent);
 }
 
 .problem-row > i {
@@ -8650,11 +8682,11 @@ button:disabled {
 }
 
 .problem-row.error > i {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .problem-row.warning > i {
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 
 .problem-row span {
@@ -8678,7 +8710,8 @@ button:disabled {
 
 .problem-row small {
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
 }
 
@@ -8687,7 +8720,7 @@ button:disabled {
   min-width: 32px;
   margin-top: 1px;
   padding: 2px 6px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 999px;
   color: var(--text-secondary);
   background: var(--bg-primary);
@@ -8699,11 +8732,11 @@ button:disabled {
 }
 
 .problem-row.error .problem-target {
-  border-color: rgba(239, 68, 68, 0.28);
+  border-color: color-mix(in srgb, var(--danger-color) 28%, transparent);
 }
 
 .problem-row.warning .problem-target {
-  border-color: rgba(245, 158, 11, 0.28);
+  border-color: color-mix(in srgb, var(--warn-color) 28%, transparent);
 }
 
 .console-empty {
@@ -8725,7 +8758,7 @@ button:disabled {
   align-items: center;
   gap: 8px;
   padding: 8px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .log-select.compact {
@@ -8747,7 +8780,7 @@ button:disabled {
   gap: 6px;
   padding: 7px 10px;
   border-radius: 7px;
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.1);
+  background: var(--accent-soft);
   color: var(--accent-color);
 }
 
@@ -8767,7 +8800,7 @@ button:disabled {
 }
 
 .state-panel.error {
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 @media (max-width: 1180px) {
@@ -8786,7 +8819,6 @@ button:disabled {
     max-height: 280px;
   }
 
-  .frontend-config-grid,
   .review-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -8797,7 +8829,7 @@ button:disabled {
 
   .review-structural-summary {
     border-right: 0;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .review-overview-metric-grid {
@@ -8814,20 +8846,9 @@ button:disabled {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .workspace-home-card__head,
-  .workspace-home-card__body,
   .sim-run-context,
   .coremark-compile-grid {
     grid-template-columns: 1fr;
-  }
-
-  .home-lower-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .workspace-home-card__head {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .sim-run-head {
@@ -8840,14 +8861,19 @@ button:disabled {
   }
 }
 
+@media (max-width: 960px) {
+  .home-details-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 720px) {
-  .frontend-config-card__head {
-    align-items: flex-start;
-    flex-direction: column;
+  .frontend-header {
+    flex-wrap: wrap;
   }
 
-  .frontend-config-grid {
-    grid-template-columns: 1fr;
+  .home-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .review-overview {
@@ -8883,18 +8909,6 @@ button:disabled {
     align-items: flex-start;
     flex-direction: column;
     gap: 4px;
-  }
-
-  .frontend-config-item.wide {
-    grid-column: auto;
-  }
-
-  .home-detail-content {
-    padding: 8px;
-  }
-
-  .home-summary-grid {
-    gap: 8px;
   }
 }
 </style>

@@ -9,6 +9,7 @@ import {
   startStepOperationApi,
   type RunStepResponse,
 } from '@/api/flow'
+import { useI18n } from '@/i18n'
 import type { DesignTool } from '@ecos-studio/shared'
 import {
   captureResourceStalenessContext,
@@ -36,6 +37,9 @@ import {
 /** 任意流程命令执行中为 true，供 Home flow log 等订阅，避免多实例 composable 状态不一致 */
 export interface FlowRunOptions {
   step?: string
+  resume?: boolean
+  fromStep?: string
+  toStep?: string
   rerun?: boolean
   resetDependents?: boolean
   /** Bypasses the pre-run stale-resource guard after explicit user confirmation. */
@@ -89,6 +93,24 @@ export function useFlowRunner() {
     workspaceSession,
   } = useWorkspace()
   const route = useRoute()
+  const { t } = useI18n()
+
+  function showLayoutEditGuard(reason: unknown): boolean {
+    if (
+      !reason ||
+      typeof reason !== 'object' ||
+      !('code' in reason) ||
+      reason.code !== 'CHIP_VIEWER_EDIT_ACTIVE'
+    )
+      return false
+    showToast({
+      severity: 'warn',
+      summary: t('chipViewerCloseFirst'),
+      detail: t('chipViewerProtectEdits'),
+      life: 15000,
+    })
+    return true
+  }
 
   /**
    * Converts a RESOURCE_UPDATE_AVAILABLE failure into the confirmation
@@ -248,6 +270,11 @@ export function useFlowRunner() {
     state.value = StateEnum.Ongoing
     error.value = null
     try {
+      if (!isCurrentContext()) {
+        clearFlowExecutionActiveForWorkspace(directory)
+        state.value = StateEnum.Invalid
+        return null
+      }
       console.log('handleRunFlow', step)
       const versionsBeforeRunStep = { ...resourceVersions.value }
       const runSessionId = workspaceSession.value.sessionId
@@ -318,8 +345,12 @@ export function useFlowRunner() {
         state.value = StateEnum.Invalid
         return null
       }
-      console.error('Single-step run failed:', err)
       clearFlowExecutionActiveForWorkspace(directory)
+      if (showLayoutEditGuard(err)) {
+        state.value = StateEnum.Invalid
+        return null
+      }
+      console.error('Single-step run failed:', err)
       showToast({
         severity: 'error',
         summary: 'Step Error',
@@ -373,13 +404,25 @@ export function useFlowRunner() {
     // rerun-prepared boundary. The awaiting marker is only meaningful for the
     // asynchronous ECC operation, where a stale Home snapshot can arrive
     // before the first authoritative step event.
-    if (options.rerun && designTool !== 'frontend') {
+    if (
+      options.rerun &&
+      !options.resume &&
+      !options.fromStep &&
+      !options.toStep &&
+      designTool !== 'frontend'
+    ) {
       markHomeRunArtifactResetAwaitingBackendStart(directory)
     }
     markFlowExecutionActiveForWorkspace(directory)
     state.value = StateEnum.Ongoing
     error.value = null
     try {
+      if (!isCurrentContext()) {
+        clearFlowExecutionActiveForWorkspace(directory)
+        state.value = StateEnum.Invalid
+        clearHomeRunArtifactResetAwaitingBackendStart(directory)
+        return null
+      }
       const flowLabel = designTool === 'frontend' ? 'Frontend Flow' : 'RTL2GDS'
       console.log(`Starting ${flowLabel}...`)
       const runSessionId = workspaceSession.value.sessionId
@@ -419,6 +462,9 @@ export function useFlowRunner() {
       }
 
       const operation = await startFlowOperationApi({
+        ...(options.resume !== undefined ? { resume: options.resume } : {}),
+        ...(options.fromStep !== undefined ? { fromStep: options.fromStep } : {}),
+        ...(options.toStep !== undefined ? { toStep: options.toStep } : {}),
         expectedWorkspaceRevision: currentWorkspaceRevision(),
         idempotencyKey: crypto.randomUUID(),
         rerun: Boolean(options.rerun),
@@ -434,7 +480,11 @@ export function useFlowRunner() {
       )
       showToast({
         severity: 'info',
-        summary: 'RTL2GDS Started',
+        summary: options.resume
+          ? 'Flow Resumed'
+          : options.fromStep || options.toStep
+            ? 'Flow Range Started'
+            : 'RTL2GDS Started',
         detail: 'Flow is running in ECC.',
         life: 3000,
       })
@@ -448,9 +498,13 @@ export function useFlowRunner() {
         state.value = StateEnum.Invalid
         return null
       }
-      console.error('Run-all flow failed:', err)
       clearFlowExecutionActiveForWorkspace(directory)
       clearHomeRunArtifactResetAwaitingBackendStart(directory)
+      if (showLayoutEditGuard(err)) {
+        state.value = StateEnum.Invalid
+        return null
+      }
+      console.error('Run-all flow failed:', err)
       error.value = err instanceof Error ? err.message : String(err)
       state.value = StateEnum.Imcomplete
       showToast({

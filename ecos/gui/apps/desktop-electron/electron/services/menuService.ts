@@ -21,6 +21,8 @@ export interface ApplicationMenuOptions {
 export const workspaceDependentMenuActions: DesktopMenuEventId[] = [
   appMenuActionIds.reconfigureWorkspace,
   appMenuActionIds.manageDesignFiles,
+  appMenuActionIds.viewDef,
+  appMenuActionIds.viewGds,
   appMenuActionIds.exportSignoffPackage,
   appMenuActionIds.exportDesignSummary,
 ]
@@ -128,7 +130,8 @@ export function registerApplicationMenu(options: ApplicationMenuOptions = {}): v
   template.push({
     label: 'View',
     submenu: [
-      createMenuAction('DEF Layout', appMenuActionIds.viewDef),
+      createMenuAction('DEF Layout', appMenuActionIds.viewDef, undefined, false),
+      createMenuAction('GDS Layout', appMenuActionIds.viewGds, undefined, false),
       { type: 'separator' },
       createMenuAction('Zoom In', appMenuActionIds.zoomIn, 'CmdOrCtrl+='),
       createMenuAction('Zoom Out', appMenuActionIds.zoomOut, 'CmdOrCtrl+-'),
@@ -185,7 +188,7 @@ export function registerApplicationMenu(options: ApplicationMenuOptions = {}): v
     {
       label: 'Help',
       submenu: [
-        createMenuAction('Documentation', appMenuActionIds.documentation),
+        createMenuAction('User Guide', appMenuActionIds.documentation),
         { type: 'separator' },
         createMenuAction('About', appMenuActionIds.about),
       ],

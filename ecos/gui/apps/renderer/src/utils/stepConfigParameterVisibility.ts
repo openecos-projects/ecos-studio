@@ -1,8 +1,10 @@
-const WORKSPACE_FLOW_SETUP_PARAMETER_IDS = new Set(['geometry.clock_tree'])
+const WORKSPACE_PARAMETER_IDS = new Set([
+  'geometry.clock_tree',
+  'db.thread_number',
+  'db.spef_path',
+  'db.vcd_path',
+])
 
-/** Workspace-level controls with a dedicated New Workspace Flow Setup editor. */
-export function isWorkspaceFlowSetupParameter(parameterId: unknown): boolean {
-  return (
-    typeof parameterId === 'string' && WORKSPACE_FLOW_SETUP_PARAMETER_IDS.has(parameterId)
-  )
+export function hasDedicatedWorkspaceEditor(parameterId: unknown): boolean {
+  return typeof parameterId === 'string' && WORKSPACE_PARAMETER_IDS.has(parameterId)
 }

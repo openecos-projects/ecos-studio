@@ -158,8 +158,12 @@ async function createRequirement(
   if (request.pdkRequirement) return request.pdkRequirement
   const projectRoot = request.projectRoot ?? ''
   if (!projectRoot || !dependencies.projectManagementReadService) return undefined
-  return (await dependencies.projectManagementReadService.readManifest(projectRoot))
-    ?.base_design.pdk_requirement
+  const manifest =
+    await dependencies.projectManagementReadService.readManifest(projectRoot)
+  const requirement = manifest?.base_design.pdk_requirement
+  if (requirement || !request.deriveFrom) return requirement
+  const family = manifest?.base_design.pdk?.trim()
+  return family ? { familyId: family, version: null, manualConfig: null } : undefined
 }
 
 function boundCreateRequest(

@@ -42,13 +42,17 @@ pub(in crate::app::cpu_scene) fn promoted(request: &SceneRequest) -> ShapeLabelC
         request.key.zoom,
         request.key.pan,
     );
-    let mut categories = OwnerCategoryCache::default();
+    let mut categories = OwnerCategoryCache::new(
+        Arc::clone(&request.clock_drivers),
+        Arc::clone(&request.special_paths),
+    );
     let mut sink = LabelsOnly;
     for id in ids {
         let Some(shape) = request.db.find_shape(id) else {
             continue;
         };
-        if !is_renderable_shape(shape)
+        if request.special_paths.suppressed(&request.db, shape)
+            || !is_renderable_shape(shape)
             || !shape.bbox.intersects(request.key.viewport)
             || !request.layer_ids.contains(&shape.layer_id)
         {
@@ -58,7 +62,8 @@ pub(in crate::app::cpu_scene) fn promoted(request: &SceneRequest) -> ShapeLabelC
         let kind = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
         let category =
             owner.and_then(|owner| categories.get(request.key.epoch, &request.db, owner));
-        if !request.zoom_rules.is_drawn_at_zoom(kind, request.key.zoom)
+        if (special_detail_pin(kind, category).is_none()
+            && !request.zoom_rules.is_drawn_at_zoom(kind, request.key.zoom))
             || !shape_is_visible_fast(
                 shape,
                 kind,
@@ -69,7 +74,9 @@ pub(in crate::app::cpu_scene) fn promoted(request: &SceneRequest) -> ShapeLabelC
         {
             continue;
         }
-        let Some(style) = visible_style_for_shape_fast(shape, owner, kind, &request.layers) else {
+        let Some(style) =
+            visible_style_for_shape_fast(shape, owner, kind, category, &request.layers)
+        else {
             continue;
         };
         let geometry = request.db.shape_geometry(shape);
@@ -172,7 +179,10 @@ fn collect_chunk(
     current: &(impl Fn() -> bool + Sync),
 ) -> Option<ShapeLabelCollector> {
     let mut collector = super::label_collection::Collector::for_compact();
-    let mut categories = OwnerCategoryCache::default();
+    let mut categories = OwnerCategoryCache::new(
+        Arc::clone(&request.clock_drivers),
+        Arc::clone(&request.special_paths),
+    );
     for (index, id) in ids.iter().enumerate() {
         if index % 1024 == 0 && !current() {
             return None;
@@ -180,7 +190,7 @@ fn collect_chunk(
         let Some(shape) = request.db.find_shape(*id) else {
             continue;
         };
-        if !is_renderable_shape(shape) {
+        if request.special_paths.suppressed(&request.db, shape) || !is_renderable_shape(shape) {
             continue;
         }
         let geometry = request.db.shape_geometry(shape);
@@ -191,7 +201,8 @@ fn collect_chunk(
         let kind = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
         let category =
             owner.and_then(|owner| categories.get(request.key.epoch, &request.db, owner));
-        if !request.zoom_rules.is_drawn_at_zoom(kind, request.key.zoom)
+        if (special_detail_pin(kind, category).is_none()
+            && !request.zoom_rules.is_drawn_at_zoom(kind, request.key.zoom))
             || !shape_is_visible_fast(
                 shape,
                 kind,
@@ -199,7 +210,7 @@ fn collect_chunk(
                 &request.layers,
                 &request.key.visibility,
             )
-            || visible_style_for_shape_fast(shape, owner, kind, &request.layers).is_none()
+            || visible_style_for_shape_fast(shape, owner, kind, category, &request.layers).is_none()
         {
             continue;
         }

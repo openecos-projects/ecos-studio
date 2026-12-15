@@ -67,6 +67,75 @@ describe('readPersistedEngineeringSnapshot', () => {
     expect(snapshot.signoffAssessment.status).toBe('blocked')
   })
 
+  it.each(['Success', 'Failed'])('projects signoff risk for EMIR %s', async (state) => {
+    const snapshot = JSON.parse(fixtureText('v6-valid.json'))
+    const steps = ['antenna_check', 'emir']
+    const path = join(directory, 'home', 'engineering-snapshot.json')
+    snapshot.flow.steps = [
+      { name: 'antennaCheck', state: 'Success' },
+      { name: 'emir', state },
+    ]
+    snapshot.checklist.items = steps.map((step) => ({
+      id: `flow.${step}.completed`,
+      step,
+      category: 'flow',
+      state: 'warning',
+      blocked: false,
+      title: `${step} flow completed`,
+      summary: 'Review its report and coverage.',
+    }))
+    snapshot.signoffAssessment = {
+      status: 'attention',
+      groups: [
+        {
+          id: 'reports',
+          label: 'Reports',
+          status: 'attention',
+          available: 26,
+          expected: 28,
+          summary: '2 attention-only checklist requirements',
+        },
+      ],
+      risks: [
+        {
+          severity: 'warning',
+          title: 'Reports signoff attention',
+          summary: '2 attention-only checklist requirements',
+          details: snapshot.checklist.items.map(
+            (item: { title: string; summary: string }) => ({
+              kind: 'flow',
+              label: item.title,
+              state: 'warning',
+              policy: 'warn',
+              owner: 'checklist',
+              location: 'home/flow.json',
+              reason: item.summary,
+              evidence: [],
+            }),
+          ),
+        },
+      ],
+    }
+    const raw = JSON.stringify(snapshot)
+    writeFileSync(path, raw)
+
+    const result = await readPersistedEngineeringSnapshot(directory)
+    if (state === 'Success') {
+      expect(result.signoffAssessment).toMatchObject({
+        status: 'ready',
+        groups: [{ status: 'ready', available: 28 }],
+        risks: [],
+      })
+    } else {
+      expect(result.signoffAssessment).toMatchObject({
+        status: 'attention',
+        groups: [{ status: 'attention', available: 27 }],
+        risks: [{ details: [{ label: 'emir flow completed' }] }],
+      })
+    }
+    expect(readFileSync(path, 'utf8')).toBe(raw)
+  })
+
   it.each([6, 7])(
     'preserves v%s workspace configuration and bindings',
     async (schemaVersion) => {

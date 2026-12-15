@@ -3,6 +3,7 @@ import type {
   EccCandidateCapabilitiesRequest,
   EccCandidateResumeRequest,
   EccCandidateRerunRequest,
+  EccRuntimeOperation,
   EccRuntimeOperationRequest,
   EccRuntimeStartFlowRequest,
   EccRuntimeStartStepRequest,
@@ -33,8 +34,8 @@ interface ProductCommandRuntime {
   openWorkspace(request: EccWorkspaceOpenRequest): Promise<unknown>
   releaseWorkspace(request: EccWorkspaceHandleRequest): Promise<unknown>
   resetFlow(request: EccWorkspaceHandleRequest): Promise<unknown>
-  startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<unknown>
-  startStepOperation(request: EccRuntimeStartStepRequest): Promise<unknown>
+  startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<EccRuntimeOperation>
+  startStepOperation(request: EccRuntimeStartStepRequest): Promise<EccRuntimeOperation>
   updateWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<unknown>
@@ -70,7 +71,11 @@ interface ProductCommandContext {
   ): Promise<void>
   registerCreateWorkspace?(creationId: string): Promise<void>
   ownsWorkspaceHandle(workspaceHandle: string): boolean
-  isWorkspaceMutationBusy?(workspaceHandle: string): boolean
+  executeWorkspaceRun(
+    workspaceHandle: string,
+    step: string | undefined,
+    execute: () => Promise<EccRuntimeOperation>,
+  ): Promise<EccRuntimeOperation>
   /** Called after a successful in-place workspace update commits new facts. */
   invalidateWorkspace?(workspaceDirectory: string): void
   prepareCreate(request: EccWorkspaceCreateRequest): Promise<EccWorkspaceCreateRequest>
@@ -170,26 +175,18 @@ export async function executeProductCommand(
   }
 
   switch (request.command) {
-    case 'workspace.run':
-      if (context.isWorkspaceMutationBusy?.(workspaceHandle)) {
-        throw Object.assign(
-          new Error(
-            'Chip Viewer is saving layout edits. Run will be available when the save completes.',
-          ),
-          { code: 'WORKSPACE_MUTATION_BUSY' },
-        )
-      }
-      return await context.runtime.startFlowOperation(request.payload)
-    case 'workspace.runStep':
-      if (context.isWorkspaceMutationBusy?.(workspaceHandle)) {
-        throw Object.assign(
-          new Error(
-            'Chip Viewer is saving layout edits. Run will be available when the save completes.',
-          ),
-          { code: 'WORKSPACE_MUTATION_BUSY' },
-        )
-      }
-      return await context.runtime.startStepOperation(request.payload)
+    case 'workspace.run': {
+      const start = () => context.runtime.startFlowOperation(request.payload)
+      return await context.executeWorkspaceRun(workspaceHandle, undefined, start)
+    }
+    case 'workspace.runStep': {
+      const start = () => context.runtime.startStepOperation(request.payload)
+      return await context.executeWorkspaceRun(
+        workspaceHandle,
+        request.payload.step,
+        start,
+      )
+    }
     case 'workspace.update': {
       const draft = await context.prepareCreate({
         ...request.payload.draft,
@@ -290,6 +287,20 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
       }
       break
     case 'workspace.run':
+      for (const key of ['rerun', 'resume']) {
+        if (payload[key] !== undefined && typeof payload[key] !== 'boolean') {
+          throw new Error(`workspace.run ${key} must be a boolean`)
+        }
+      }
+      for (const key of ['fromStep', 'toStep']) {
+        if (payload[key] !== undefined) requireString(payload, key)
+      }
+      if (payload.resume && payload.rerun)
+        throw new Error('resume and rerun are mutually exclusive')
+      if (payload.resume && payload.fromStep)
+        throw new Error('resume and fromStep are mutually exclusive')
+      if (payload.rerun && (payload.fromStep || payload.toStep))
+        throw new Error('rerun cannot include fromStep or toStep')
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'idempotencyKey')
       validateRevision(payload.expectedWorkspaceRevision)
@@ -324,7 +335,7 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
       requireString(payload, 'commandId')
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'stepId')
-      requireRecord(payload, 'parameters')
+      validateStepParameterPatch(payload)
       validateRevision(payload.expectedWorkspaceRevision)
       break
     case 'workspace.cancel':
@@ -462,6 +473,27 @@ function requireString(payload: Record<string, unknown>, key: string): void {
 
 function requireRecord(payload: Record<string, unknown>, key: string): void {
   if (!isRecord(payload[key])) throw new Error(`Product Command requires ${key}`)
+}
+
+function validateStepParameterPatch(payload: Record<string, unknown>): void {
+  const { parameters, unsetParameters = [] } = payload
+  if (!isRecord(parameters)) throw new Error('Product Command requires parameters')
+  if (
+    !Array.isArray(unsetParameters) ||
+    ![...unsetParameters].every((key) => typeof key === 'string' && key.trim())
+  ) {
+    throw new Error('Product Command unsetParameters must be an array of non-empty keys')
+  }
+  const keys = Object.keys(parameters)
+  if (!keys.length && !unsetParameters.length) {
+    throw new Error('Product Command requires at least one parameter to set or unset')
+  }
+  if (
+    new Set([...keys, ...unsetParameters]).size !==
+    keys.length + unsetParameters.length
+  ) {
+    throw new Error('Product Command parameters cannot be repeated or both set and unset')
+  }
 }
 
 function requireOptionalString(payload: Record<string, unknown>, key: string): void {

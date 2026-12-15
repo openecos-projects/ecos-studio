@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/launch'
 import { prepareGcdProject } from './support/design'
 import { setupBackendWorkspace } from './support/journey'
 import { createMilestoneShots } from './support/screenshots'
+import { selectAppearance } from './support/appearance'
 
 async function readLayout(page: Page) {
   return page.evaluate(() => {
@@ -26,17 +28,19 @@ async function readLayout(page: Page) {
         height,
       }
     }
+    const viewport = rect('.flow-scroll')
     return {
       flow: rect('.workspace-flow-dashboard'),
-      overview: rect('.flow-overview'),
-      qor: rect('.qor-card'),
-      viewport: rect('.flow-scroll'),
+      header: rect('.workbench-header.flow-header'),
+      commandRow: rect('.workbench-command-bar'),
+      metricsRow: rect('.workbench-metrics'),
+      tabs: rect('.workspace-tabs'),
+      viewport,
       canvas: rect('.flow-canvas'),
       visibleStepCount: Array.from(
         document.querySelectorAll<HTMLElement>('.flow-step-card'),
       ).filter((card) => {
         const bounds = card.getBoundingClientRect()
-        const viewport = rect('.flow-scroll')
         return (
           bounds.left < viewport.right &&
           bounds.right > viewport.left &&
@@ -45,7 +49,9 @@ async function readLayout(page: Page) {
         )
       }).length,
       overflowing: Array.from(
-        document.querySelectorAll<HTMLElement>('.qor-card, .flow-status-card'),
+        document.querySelectorAll<HTMLElement>(
+          '.workbench-header, .workbench-command-bar, .workbench-command-actions, .workbench-metrics, .workbench-metric-items, .flow-kpi, .workbench-header .wb-pill',
+        ),
       )
         .filter(
           (element) =>
@@ -71,6 +77,7 @@ function insideViewport(
 
 describe('workspace dashboard layout', () => {
   let launched: E2EApp | undefined
+  let workspaceDir: string
   let shot: ReturnType<typeof createMilestoneShots>
 
   beforeAll(async () => {
@@ -78,10 +85,11 @@ describe('workspace dashboard layout', () => {
     const design = await prepareGcdProject(join(outDir, 'work'))
     launched = await launchE2EApp(outDir)
     shot = createMilestoneShots(launched.page, outDir)
-    await setupBackendWorkspace(launched.page, {
+    const workspace = await setupBackendWorkspace(launched.page, {
       ...design,
       pdkRoot: process.env.ECOS_E2E_PDK_ROOT ?? join(repoRoot, 'pdk/icsprout55-pdk'),
     })
+    workspaceDir = workspace.workspaceDir
     await launched.page.locator('.flow-step-card').first().waitFor({ state: 'attached' })
   }, 180_000)
 
@@ -96,7 +104,9 @@ describe('workspace dashboard layout', () => {
       },
       { width, height },
     )
-    await expect.poll(() => launched!.page.evaluate(() => window.innerWidth)).toBe(width)
+    await expect
+      .poll(() => launched!.page.evaluate(() => [window.innerWidth, window.innerHeight]))
+      .toEqual([width, height])
   }
 
   async function assertClearLayout() {
@@ -104,64 +114,40 @@ describe('workspace dashboard layout', () => {
       .poll(async () => {
         const layout = await readLayout(launched!.page)
         return {
-          qorInViewport: insideViewport(layout.qor, layout.viewport),
+          headerInsideDashboard: insideViewport(layout.header, layout.flow),
+          commandInsideHeader: insideViewport(layout.commandRow, layout.header),
+          metricsInsideHeader: insideViewport(layout.metricsRow, layout.header),
+          rowsStacked: layout.commandRow.bottom <= layout.metricsRow.top + 1,
+          tabsAboveViewport:
+            layout.header.bottom <= layout.tabs.top + 1 &&
+            layout.tabs.bottom <= layout.viewport.top + 1,
+          compactHeader: layout.header.height <= (layout.flow.width >= 900 ? 110 : 160),
+          generousViewport:
+            insideViewport(layout.viewport, layout.flow) &&
+            layout.viewport.height >= layout.flow.height * 0.65 &&
+            layout.viewport.width >= layout.flow.width * 0.9,
           overflowing: layout.overflowing,
         }
       })
       .toEqual({
-        qorInViewport: true,
+        headerInsideDashboard: true,
+        commandInsideHeader: true,
+        metricsInsideHeader: true,
+        rowsStacked: true,
+        tabsAboveViewport: true,
+        compactHeader: true,
+        generousViewport: true,
         overflowing: [],
       })
   }
 
-  it.each([
-    [1440, 1000],
-    [1280, 800],
-    [1024, 768],
-  ])('keeps cards readable and clear of steps at %s × %s', async (width, height) => {
-    await resize(width, height)
-    try {
-      await assertClearLayout()
-      const layout = await readLayout(launched!.page)
-      expect(layout.visibleStepCount).toBeGreaterThan(0)
-      expect(layout.qor.width).toBeLessThan(layout.flow.width)
-      if (width >= 1280) {
-        // The top overlay cards share one stretched height.
-        expect(layout.qor.height).toBeGreaterThan(0)
-      }
-      await expect
-        .poll(async () => {
-          const { canvas, viewport } = await readLayout(launched!.page)
-          return Math.max(
-            Math.abs(canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2),
-            Math.abs(canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2),
-          )
-        })
-        // Chromium reserves a few pixels for the stable scrollbar gutters; keep
-        // the assertion focused on meaningful drift rather than subpixel layout.
-        .toBeLessThan(12)
-    } finally {
-      await shot(`dashboard-${width}x${height}`)
-    }
-  })
-
-  it('keeps the same cards outside the canvas during zoom, pan, and fit', async () => {
-    const page = launched!.page
-    await resize(1440, 1000)
-    const qorCard = await page.locator('.qor-card').elementHandle()
-    await page.getByRole('slider', { name: 'Flow diagram zoom' }).fill('1')
-    await page.locator('.flow-scroll').evaluate((element) => {
-      element.scrollLeft += 100
-      element.scrollTop += 100
-    })
-    await assertClearLayout()
-    await page.getByRole('button', { name: 'Fit flow diagram', exact: true }).click()
+  async function assertFittedDiagram() {
     await expect
       .poll(async () => {
-        const { canvas, viewport } = await readLayout(page)
+        const { canvas, viewport, visibleStepCount } = await readLayout(launched!.page)
         return {
-          fits:
-            canvas.width <= viewport.width + 1 && canvas.height <= viewport.height + 1,
+          fits: insideViewport(canvas, viewport),
+          // Allow for Chromium's stable scrollbar gutters and subpixel rounding.
           centered:
             Math.abs(
               canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
@@ -169,44 +155,201 @@ describe('workspace dashboard layout', () => {
             Math.abs(
               canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
             ) < 12,
+          showsSteps: visibleStepCount > 0,
         }
       })
-      .toEqual({ fits: true, centered: true })
-    expect(
-      await qorCard!.evaluate(
-        (element) => element === document.querySelector('.qor-card'),
-      ),
-    ).toBe(true)
-    await shot('dashboard-fit')
-    await assertClearLayout()
-  })
+      .toEqual({ fits: true, centered: true, showsSteps: true })
+  }
+
+  it.each([
+    [1440, 1000],
+    [1280, 800],
+    [1024, 768],
+  ])(
+    'keeps the two-row header clear of the DAG during zoom, pan, and fit at %s × %s',
+    async (width, height) => {
+      const page = launched!.page
+      await resize(width, height)
+      try {
+        await assertClearLayout()
+        await assertFittedDiagram()
+      } finally {
+        await shot(`dashboard-${width}x${height}`)
+      }
+
+      const header = await page.locator('.workbench-header.flow-header').elementHandle()
+      const zoom = page.getByRole('slider', { name: 'Flow diagram zoom' })
+      await page.getByRole('button', { name: 'Zoom to 100%' }).click()
+      expect(await zoom.inputValue()).toBe('1')
+      await assertClearLayout()
+
+      // Zoom fully so the graph has scrollable room even at the largest size.
+      await zoom.press('End')
+      await expect.poll(() => zoom.inputValue()).toBe('1.5')
+      const scroll = page.locator('.flow-scroll')
+      const position = () =>
+        scroll.evaluate((element) => [element.scrollLeft, element.scrollTop] as const)
+      await scroll.hover()
+      const beforePan = await position()
+      const [left, top] = beforePan
+      await page.mouse.wheel(left > 50 ? -100 : 100, top > 50 ? -100 : 100)
+      await expect.poll(position).not.toEqual(beforePan)
+      await assertClearLayout()
+      expect((await readLayout(page)).visibleStepCount).toBeGreaterThan(0)
+
+      await page.getByRole('button', { name: 'Fit flow diagram', exact: true }).click()
+      await assertFittedDiagram()
+      expect(
+        await header!.evaluate(
+          (element) =>
+            element === document.querySelector('.workbench-header.flow-header'),
+        ),
+      ).toBe(true)
+      if (width === 1440) await shot('dashboard-fit')
+      await assertClearLayout()
+    },
+  )
 
   it('preserves card readability and clear steps in the alternate theme', async () => {
     const page = launched!.page
-    await page.locator('button[title="Switch to dark theme"]').click()
+    await selectAppearance(page, 'Dark', 'Graphite Dark')
+    await page.keyboard.press('Escape')
     expect(await page.locator('html').getAttribute('class')).toContain('dark')
     await assertClearLayout()
     await shot('dashboard-dark')
-    await page.locator('button[title="Switch to light theme"]').click()
+    await selectAppearance(page, 'Light', 'Studio Light')
+    await page.keyboard.press('Escape')
   })
 
-  it('keeps cards clear when the Agent panel reduces the available width', async () => {
+  it('refits after the Agent panel opens and preserves manual zoom when it closes', async () => {
     const page = launched!.page
     await resize(1024, 768)
-    await page.getByRole('button', { name: 'ECOS Agent', exact: true }).click()
+    const agent = page.getByRole('button', { name: 'ECOS Agent', exact: true })
+    const previous = await readLayout(page)
+    await agent.click()
     try {
-      await page.getByRole('slider', { name: 'Flow diagram zoom' }).fill('0.75')
-      await page.locator('.flow-scroll').evaluate((element) => {
-        element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2
-        element.scrollTop = (element.scrollHeight - element.clientHeight) / 2
-      })
+      await expect
+        .poll(async () => {
+          const { canvas, viewport } = await readLayout(page)
+          return (
+            viewport.width < previous.viewport.width &&
+            canvas.width <= viewport.width + 1 &&
+            canvas.height <= viewport.height + 1 &&
+            Math.abs(
+              canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
+            ) < 12 &&
+            Math.abs(
+              canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
+            ) < 12
+          )
+        })
+        .toBe(true)
       await assertClearLayout()
-      const layout = await readLayout(page)
-      expect(layout.qor.width).toBeLessThan(layout.flow.width)
-      expect(layout.visibleStepCount).toBeGreaterThan(0)
       await shot('dashboard-with-agent')
+      await page.getByRole('button', { name: 'Zoom to 100%' }).click()
     } finally {
-      await page.getByRole('button', { name: 'ECOS Agent', exact: true }).click()
+      await agent.click()
+    }
+    await expect
+      .poll(async () => (await readLayout(page)).viewport.width)
+      .toBe(previous.viewport.width)
+    expect(
+      await page.getByRole('slider', { name: 'Flow diagram zoom' }).inputValue(),
+    ).toBe('1')
+  })
+  it('opens resolved ECC DB inputs from Parameters & Recipes', async () => {
+    const page = launched!.page
+    await resize(1280, 800)
+    await page.locator('.workspace-tabs').getByText('Parameters & Recipes').click()
+    await page
+      .locator('.workspace-step-config-nav')
+      .getByText('ECC DB', { exact: true })
+      .click()
+    const threads = page.locator('.ecc-db input[name=thread_number]')
+    await threads.waitFor()
+    expect(await page.locator('.ecc-db dt').count()).toBe(7)
+    await shot('ecc-db')
+    const count = (await threads.inputValue()) === '8' ? '4' : '8'
+    await threads.fill(count)
+    await page.locator('.ecc-db button[type=submit]').click()
+    await expect
+      .poll(
+        async () => {
+          const text = await readFile(join(workspaceDir, 'config', 'db_ecc.json'), 'utf8')
+          return JSON.parse(text).INPUT.thread_number
+        },
+        { timeout: 30000 },
+      )
+      .toBe(Number(count))
+    await page.locator('.ecc-db .reload').click()
+    await expect.poll(() => threads.inputValue()).toBe(count)
+    await page.locator('.workspace-tabs').getByText('Flow DAG').click()
+  })
+
+  it('restores the root failure, downstream badges and notices from a CLI ledger', async () => {
+    const path = join(workspaceDir, 'home', 'flow.json')
+    const original = await readFile(path, 'utf8')
+    const flow = JSON.parse(original)
+    const [root, dependent] = flow.steps
+    const summary = 'Synthesis worker received SIGKILL'
+    root.state = 'Incomplete'
+    root.failure = {
+      kind: 'tool_crash',
+      code: 'step.killed',
+      confidence: 'likely',
+      summary,
+      message: summary,
+    }
+    root.notices = [
+      {
+        code: 'resource.parallelism',
+        level: 'warning',
+        message: 'Parallelism was limited',
+      },
+    ]
+    dependent.failure = {
+      kind: 'gate_blocked',
+      code: 'checklist.prerequisite_blocked',
+      cause_step: root.name,
+      summary: 'Blocked',
+      message: 'Blocked',
+    }
+    const page = launched!.page
+    try {
+      await writeFile(path, JSON.stringify(flow))
+      await page.reload()
+      const header = page.locator('.workbench-header')
+      await header.getByRole('button', { name: /Run failed/ }).click()
+      await page.locator('.step-inspector-drawer').waitFor()
+      await page.locator('.step-diag-raw summary').click()
+      await page
+        .locator('.step-inspector-drawer')
+        .getByText(summary, { exact: true })
+        .waitFor()
+      await page.locator('.workbench-header + .workspace-tabs').waitFor()
+      const card = page.locator(`.flow-step-card[data-step="${root.name}"]`)
+      expect(await card.getAttribute('data-status')).toBe('failed')
+      expect(await card.getByTitle('Parallelism was limited').count()).toBe(1)
+      expect(
+        await page
+          .locator(`.flow-step-card[data-step="${dependent.name}"]`)
+          .getAttribute('aria-label'),
+      ).toContain('Blocked by ' + root.name)
+      await resize(1280, 800)
+      await shot('persisted-failure')
+      await header.locator('.workbench-more summary').click()
+      await header.getByRole('button', { name: 'Run diagnosis' }).click()
+      const diagnosis = page.getByRole('dialog', { name: 'Run diagnosis' })
+      await diagnosis
+        .getByText('The step process terminated unexpectedly with SIGKILL.', {
+          exact: true,
+        })
+        .waitFor()
+      await diagnosis
+        .getByText(`Affected steps · ${dependent.name}`, { exact: true })
+        .waitFor()
+    } finally {
+      await writeFile(path, original)
     }
   })
 })

@@ -23,7 +23,7 @@ function insights(overrides: Partial<DashboardQorInsights> = {}): DashboardQorIn
     ],
     diagnoses: [
       {
-        id: 'timing-watch',
+        id: 'diag.timing.over_provisioned',
         state: 'WATCH',
         tone: 'warn',
         severity: 0.4,
@@ -47,6 +47,20 @@ function insights(overrides: Partial<DashboardQorInsights> = {}): DashboardQorIn
 }
 
 describe('ProjectQorSnapshotPanel', () => {
+  it('labels interim progress only while the primary score is unrated', async () => {
+    const partial = insights({
+      scoringEngine: 'qor-v4',
+      score: null,
+      scalarStatus: 'NOT_RATED',
+      interimScore: 84.5,
+    })
+    const wrapper = mount(ProjectQorSnapshotPanel, { props: { insights: partial } })
+    expect(wrapper.get('.dash-section-head small').text()).toBe('NR · QoR')
+    expect(wrapper.text()).toContain('Interim 84.5 (unverified)')
+    await wrapper.setProps({ insights: { ...partial, score: 90, scalarStatus: 'GREEN' } })
+    expect(wrapper.text()).not.toContain('Interim')
+  })
+
   it('renders typed Qphys and diagnosis facts without recomputing them', () => {
     const wrapper = mount(ProjectQorSnapshotPanel, {
       props: { insights: insights() },
@@ -55,14 +69,17 @@ describe('ProjectQorSnapshotPanel', () => {
     expect(wrapper.get('.dash-qphys-value').text()).toBe('74.2')
     expect(wrapper.get('.dash-qphys-state').text()).toBe('PASS')
     expect(wrapper.get('.dash-qphys-bar i').attributes('style')).toContain('74.2%')
-    expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · YELLOW · QoR v3')
-    expect(wrapper.get('summary').text()).toContain('timing-watch')
+    expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · Yellow · QoR')
+    const diagnosis = wrapper.get('.dash-diagnoses summary')
+    expect(diagnosis.text()).toContain('Timing · Over-provisioned')
+    expect(diagnosis.text()).toContain('WATCH · HIGH')
+    expect(diagnosis.text()).not.toContain('diag.')
     expect(wrapper.get('.dash-diagnosis-evidence').text()).toContain('timing.setup')
     expect(wrapper.get('.dash-diagnosis-hypothesis').text()).toBe(
       'Review clock uncertainty',
     )
     expect(wrapper.get('.dash-diagnosis-validation').text()).toContain('Run STA')
-    expect(wrapper.get('.dash-qor-facts').text()).toContain('12.5 uW')
+    expect(wrapper.get('.dash-qor-facts').text()).toContain('12.5 µW')
     expect(wrapper.get('.dash-qor-facts').text()).toContain('Coverage 100%')
   })
 
@@ -83,8 +100,8 @@ describe('ProjectQorSnapshotPanel', () => {
       },
     })
 
-    expect(wrapper.get('.dash-qphys-empty').text()).toBe('QoR v3 Snapshot unavailable')
-    expect(wrapper.get('.dash-section-head small').text()).toBe('QoR v3')
+    expect(wrapper.get('.dash-qphys-empty').text()).toBe('QoR Snapshot unavailable')
+    expect(wrapper.get('.dash-section-head small').text()).toBe('QoR')
   })
 
   it('shows measured power and explains that an undeclared budget is not scored', () => {
@@ -96,7 +113,7 @@ describe('ProjectQorSnapshotPanel', () => {
               key: 'power',
               label: 'Power',
               value: null,
-              display: '61.3 uW',
+              display: '61.3 µW',
               state: 'NO BUDGET',
               tone: 'neutral',
               percent: null,
@@ -113,14 +130,14 @@ describe('ProjectQorSnapshotPanel', () => {
       },
     })
 
-    expect(wrapper.get('.dash-qphys-value').text()).toBe('61.3 uW')
+    expect(wrapper.get('.dash-qphys-value').text()).toBe('61.3 µW')
     expect(wrapper.get('.dash-qphys-state').text()).toBe('NO BUDGET')
     expect(wrapper.get('.dash-qphys-row').attributes('title')).toContain(
       'qor_power_budget_w',
     )
-    expect(wrapper.get('.dash-qphys-bar').attributes('aria-label')).toBe('Power 61.3 uW')
+    expect(wrapper.get('.dash-qphys-bar').attributes('aria-label')).toBe('Power 61.3 µW')
     expect(wrapper.get('.dash-qor-facts').text()).toContain(
-      '61.3 uW · no budget declared',
+      '61.3 µW · no budget declared',
     )
   })
 })

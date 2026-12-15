@@ -1,3 +1,5 @@
+import type { FlowStepState } from '../contracts/backendWorkspace.ts'
+
 /**
  * Single source of truth for backend (RTL-to-GDS) flow-step identity.
  *
@@ -120,7 +122,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
     id: 'Place',
     eccNames: ['preplace', 'placement', 'diff_sizing'],
     label: 'Place',
-    aliases: ['placement', 'place'],
+    aliases: ['placement', 'place', 'diff_opt'],
     metricScopes: ['placement'],
     metricIdPrefixes: ['place'],
     qorProducerEccNames: ['placement', 'preplace', 'diff_sizing'],
@@ -294,6 +296,44 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
 /** Steps ECC once persisted but the GUI no longer surfaces (removed from flows). */
 const OBSOLETE_FLOW_STEP_NAMES = ['fixfanout'] as const
 
+export function normalizeFlowState(value: string): FlowStepState {
+  switch (value.trim().toLowerCase()) {
+    case 'success':
+    case 'succeeded':
+    case 'completed':
+    case 'complete':
+      return 'succeeded'
+    case 'warning':
+      return 'warning'
+    case 'ongoing':
+    case 'running':
+      return 'running'
+    case 'incomplete':
+    case 'invalid':
+    case 'failed':
+    case 'failure':
+    case 'error':
+      return 'failed'
+    case 'blocked':
+      return 'blocked'
+    case 'pending':
+    case 'unstart':
+    case 'unstarted':
+    case 'not_started':
+    case 'not-started':
+    case 'not started':
+      return 'not-started'
+    case 'skipped':
+      return 'skipped'
+    case 'cancelled':
+    case 'canceled':
+    case 'interrupted':
+      return 'cancelled'
+    default:
+      return value.trim() ? 'unknown' : 'not-started'
+  }
+}
+
 export function normalizeFlowStepName(value: string): string {
   return String(value)
     .trim()
@@ -304,9 +344,29 @@ export function normalizeFlowStepName(value: string): string {
 /** Match persisted ECC step names across versions without grouping substages. */
 export function eccFlowStepKey(value: string): string {
   const key = normalizeFlowStepName(value)
+  if (key === 'sizer') return 'timingoptimization'
   if (key === 'place') return 'placement'
   if (key === 'route') return 'routing'
   return key
+}
+
+// CLI range selectors retain word boundaries that comparison keys discard.
+const cliStepIds = new Map<string, string>()
+for (const { eccNames } of flowStepRegistry) {
+  for (const name of eccNames) {
+    const key = eccFlowStepKey(name)
+    const snakeCase = name
+      .replace(/([a-z])([A-Z])/g, '$1_$2')
+      .replace(/\s+/g, '_')
+      .toLowerCase()
+    // The comparison key also expands the legacy names place and route.
+    cliStepIds.set(key, key === normalizeFlowStepName(name) ? snakeCase : key)
+  }
+}
+
+/** Resolve known ECC step names while preserving runtime-specific selectors verbatim. */
+export function eccCliFlowStepId(value: string): string {
+  return cliStepIds.get(eccFlowStepKey(value)) ?? value
 }
 
 /** Normalized-name → canonical id index built from id, label, eccNames, aliases. */

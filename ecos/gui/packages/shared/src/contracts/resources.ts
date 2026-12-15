@@ -1,3 +1,5 @@
+export type ResourceMirrorMode = 'auto' | 'cnb' | 'github'
+
 export type ResourceType = 'tool' | 'pdk' | 'mpc'
 
 export type ResourceStatus =
@@ -36,12 +38,20 @@ export interface ResourceInfo {
   status: ResourceStatus
   installed_version: string | null
   available_versions: string[]
+  available_version_sizes?: Record<string, number | null>
+  /** Versions whose known download bytes are only a lower bound. */
+  partial_size_versions?: string[]
+  mirror_available_versions?: string[]
+  /** Whether the default download has a CNB mirror for any of its assets. */
+  has_mirror?: boolean
   active_version: string | null
   active: boolean
   path: string | null
   managed_root: string | null
   platform: string | null
   size: number | null
+  /** True when size contains only the known portion of the download. */
+  size_partial?: boolean
   source: string
   homepage: string
   actions: ResourceAction[]
@@ -146,6 +156,7 @@ export interface ResourceImportLocalRequest {
 }
 
 export interface ResourceInstallRequest {
+  mirrorMode?: ResourceMirrorMode
   resourceId: string
   version?: string
 }

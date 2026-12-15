@@ -3,9 +3,12 @@ import type {
   EccWorkspaceUpdateRequest,
 } from '@ecos-studio/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import {
   assertEccCliPlatformSupported,
   projectInitArgs,
@@ -23,6 +26,8 @@ import {
 } from './runtimeService'
 import { EccCliCommandError, EccCliProcess } from './cliProcess'
 import { readProjectManifest } from './persistedState'
+import { workspaceLockPaths } from './workspaceReadLock'
+import { withExclusiveFlock } from './workspaceReadLock.testUtils'
 
 const temporaryDirectories: string[] = []
 
@@ -339,6 +344,28 @@ describe('ECC CLI workspace command planning', () => {
     expect(workspaceCreateCommands(input, '/projects/demo')).toHaveLength(2)
   })
 
+  it('keeps the Project frequency and other Workspace parameters with explicit timing', () => {
+    const input = request({ projectMode: 'select' })
+    const [apply, create] = workspaceCreateCommands(input, '/projects/demo', {
+      existingProjectTiming: 'placeholder',
+    })
+    expect(apply).toContain('design.sdc=/inputs/design.sdc')
+    expect(apply).toContain('design.frequency_mhz=500')
+    expect(apply).not.toContain('--unset')
+    expect(create).toContain('place.density=0.63')
+    expect(create).not.toContain('design.frequency_mhz=500')
+  })
+
+  it('uses the new Project defaults when called without timing options', () => {
+    const input = request()
+    input.workspaceBindings.inputs = {}
+    expect(projectSettingsArgs(input)).toContain('--unset')
+    expect(projectSettingsArgs(input)).toContain('design.sdc')
+    expect(workspaceCreateCommands(input, '/projects/demo')[1]).toContain(
+      'design.frequency_mhz=500',
+    )
+  })
+
   it('derives without applying Project settings or creating a blank Workspace', () => {
     const input = request({
       deriveFrom: { sourceStep: 'placement', workspaceId: 'ws_source' },
@@ -360,7 +387,7 @@ describe('ECC CLI workspace command planning', () => {
         '--from',
         'diff_sizing',
         '--to',
-        'Harden',
+        'harden',
         '--command-id',
         'command-1',
         '--no-wait',
@@ -700,12 +727,22 @@ describe('ECC CLI RTL import planning', () => {
       return { exitCode: 0, stderr: '', stdout: '' }
     })
     const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
-    await service.mutateProjectManifest(root, {
-      type: 'create',
-      name: 'Demo',
-      designName: 'gcd',
-      rtlImport: { verilog: ['/inputs/design.v'] },
+    const initialize = vi.fn(async (init: () => Promise<void>) => {
+      expect(commands).toEqual([])
+      await init()
+      expect(commands.map(([command]) => command)).toEqual(['init'])
     })
+    await service.mutateProjectManifest(
+      root,
+      {
+        type: 'create',
+        name: 'Demo',
+        designName: 'gcd',
+        rtlImport: { verilog: ['/inputs/design.v'] },
+      },
+      initialize,
+    )
+    expect(initialize).toHaveBeenCalledOnce()
 
     expect(commands).toEqual([
       ['init', root, '--project-name', 'Demo', '--design-name', 'gcd'],
@@ -714,15 +751,244 @@ describe('ECC CLI RTL import planning', () => {
   })
 })
 
+describe.skipIf(process.platform !== 'linux')(
+  'ECC CLI parameter read lock integration',
+  () => {
+    async function createWorkspace(readLockTimeoutSeconds?: number) {
+      const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-param-lock-'))
+      temporaryDirectories.push(projectRoot)
+      const directory = join(projectRoot, 'ws_1')
+      const home = join(directory, 'home')
+      await mkdir(home, { recursive: true })
+      const parameterFile = join(home, 'target-density')
+      const publishRevision = (workspaceRevision: number) =>
+        writeFile(
+          join(home, 'engineering-snapshot.json'),
+          JSON.stringify({
+            schemaVersion: 6,
+            workspaceId: 'ws_1',
+            workspaceRevision,
+            cause: 'workspace.updated',
+            flow: { steps: [{ name: 'placement', state: 'Pending' }] },
+            parameters: {},
+            metrics: [],
+            artifacts: [],
+            checklist: { items: [] },
+            signoffAssessment: { status: 'ready', groups: [], risks: [] },
+            timingPreview: { issues: [], issueCount: 0, issuesTruncated: false },
+            hotspotPreview: { hotspots: [], hotspotCount: 0, hotspotsTruncated: false },
+          }),
+        )
+      await publishRevision(11)
+      await writeFile(parameterFile, '0.5')
+
+      const service = new EccCliRuntimeService({
+        resolveLaunch: vi.fn(),
+        readLockTimeoutSeconds,
+      })
+      ;(service as any).sessions.set('handle-1', {
+        directory,
+        handle: 'handle-1',
+        projectRoot,
+        workspaceId: 'ws_1',
+        workspaceRevision: 11,
+      })
+      const read = () =>
+        service.readWorkspaceStepConfiguration({
+          workspaceHandle: 'handle-1',
+          step: 'place',
+        })
+      const listParameters = async () => ({
+        exitCode: 0,
+        stderr: '',
+        stdout: `record=parameter step_id=placement id=place.target_density type=float applies_to=placement value_literal=${await readFile(parameterFile, 'utf8')} default_literal=0.5`,
+      })
+      const run = vi
+        .spyOn(EccCliProcess.prototype, 'run')
+        .mockImplementation(listParameters)
+      return {
+        listParameters,
+        parameterFile,
+        paths: workspaceLockPaths(directory),
+        projectRoot,
+        publishRevision,
+        read,
+        run,
+        service,
+      }
+    }
+
+    it('saves the next recipe step while the previous revision is being read back', async () => {
+      const {
+        listParameters,
+        parameterFile,
+        paths,
+        publishRevision,
+        read,
+        run,
+        service,
+      } = await createWorkspace()
+      let releaseRead!: () => void
+      const readGate = new Promise<void>((resolve) => {
+        releaseRead = resolve
+      })
+      run.mockImplementationOnce(async () => {
+        await readGate
+        return await listParameters()
+      })
+      run.mockImplementationOnce(async (args) => {
+        expect(args).toContain('--no-wait')
+        expect(
+          args.slice(
+            args.indexOf('--expected-revision'),
+            args.indexOf('--expected-revision') + 2,
+          ),
+        ).toEqual(['--expected-revision', '11'])
+        expect(args.slice(-4)).toEqual([
+          '--step',
+          'placement',
+          '--set',
+          'place.target_density=0.55',
+        ])
+        await promisify(execFile)('flock', [
+          '--exclusive',
+          '--nonblock',
+          paths.workspaceLock,
+          '/bin/true',
+        ])
+        await writeFile(parameterFile, '0.55')
+        await publishRevision(12)
+        return { exitCode: 0, stderr: '', stdout: 'status=applied workspace_revision=12' }
+      })
+
+      const reading = read()
+      try {
+        await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+        const saving = service.updateWorkspaceStepConfiguration({
+          workspaceHandle: 'handle-1',
+          commandId: 'placement-recipe',
+          expectedWorkspaceRevision: 11,
+          stepId: 'placement',
+          parameters: { 'place.target_density': 0.55 },
+        })
+        const refreshed = read()
+        const callsWhileReadLocked = run.mock.calls.length
+        releaseRead()
+        await expect(Promise.all([reading, saving, refreshed])).resolves.toMatchObject([
+          { workspaceRevision: 11, parameters: [{ value: 0.5 }] },
+          { workspaceRevision: 12 },
+          { workspaceRevision: 12, parameters: [{ value: 0.55 }] },
+        ])
+        expect(callsWhileReadLocked).toBe(1)
+      } finally {
+        releaseRead()
+        await reading
+      }
+    })
+
+    it('waits for a paused writer to publish the revision for its persisted parameter', async () => {
+      const { parameterFile, paths, projectRoot, publishRevision, read, run } =
+        await createWorkspace(2)
+      let reader: ReturnType<typeof read> | undefined
+      try {
+        await withExclusiveFlock(paths.configurationLock, async () => {
+          await mkdir(paths.transactionBackupDir)
+          await writeFile(parameterFile, '0.8')
+          reader = read()
+          const pending = Promise.race([reader, delay(100, 'pending')])
+          await expect(pending).resolves.toBe('pending')
+          // The reader acquired the outer lock and is waiting at the inner lock.
+          await vi.waitFor(() =>
+            expect(
+              promisify(execFile)('flock', [
+                '--exclusive',
+                '--nonblock',
+                paths.workspaceLock,
+                '/bin/true',
+              ]),
+            ).rejects.toMatchObject({ code: 1 }),
+          )
+          expect(run).not.toHaveBeenCalled()
+
+          await publishRevision(12)
+          await rm(paths.transactionBackupDir, { recursive: true })
+        })
+        await expect(reader).resolves.toMatchObject({
+          workspaceRevision: 12,
+          parameters: [{ param: 'place.target_density', value: 0.8 }],
+        })
+        expect(run).toHaveBeenCalledExactlyOnceWith(
+          [
+            'param',
+            'list',
+            '--project',
+            projectRoot,
+            '--workspace',
+            'ws_1',
+            '--step',
+            'placement',
+            '--all',
+            '--plain',
+          ],
+          { cwd: projectRoot },
+        )
+      } finally {
+        await reader
+      }
+    })
+
+    it('rejects when a paused writer holds the configuration lock past the read timeout', async () => {
+      const { parameterFile, paths, read, run } = await createWorkspace(1)
+      await withExclusiveFlock(paths.configurationLock, async () => {
+        await mkdir(paths.transactionBackupDir)
+        await writeFile(parameterFile, '0.8')
+        await expect(read()).rejects.toThrow('lock wait timed out')
+        expect(run).not.toHaveBeenCalled()
+      })
+    })
+
+    it.each(['transactionBackupDir', 'transactionDiscardDir'] as const)(
+      'releases both shared locks before ECC recovers an orphaned %s',
+      async (marker) => {
+        const { parameterFile, paths, publishRevision, read, run } =
+          await createWorkspace()
+        const orphan = paths[marker]
+        const isBackup = marker === 'transactionBackupDir'
+        await mkdir(orphan)
+        await writeFile(parameterFile, '0.8')
+        if (!isBackup) await publishRevision(12)
+        run.mockImplementationOnce(async () => {
+          await withExclusiveFlock(paths.workspaceLock, async () => {
+            await withExclusiveFlock(paths.configurationLock, async () => {
+              if (isBackup) await writeFile(parameterFile, '0.5')
+              await rm(orphan, { recursive: true })
+            })
+          })
+          return { exitCode: 0, stderr: '', stdout: '' }
+        })
+
+        await expect(read()).resolves.toMatchObject({
+          workspaceRevision: isBackup ? 11 : 12,
+          parameters: [{ param: 'place.target_density', value: isBackup ? 0.5 : 0.8 }],
+        })
+        expect(run).toHaveBeenCalledTimes(2)
+      },
+    )
+  },
+)
+
 describe('ECC CLI Workspace configuration boundary', () => {
-  function serviceWithSession() {
-    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+  function serviceWithSession(workspaceRevision = 4) {
+    const service = new EccCliRuntimeService({
+      resolveLaunch: vi.fn(),
+      withWorkspaceReadLock: (directory, read) => read(directory),
+    })
     ;(service as any).sessions.set('handle-1', {
       directory: '/projects/demo/ws_1',
       handle: 'handle-1',
       projectRoot: '/projects/demo',
       workspaceId: 'ws_1',
-      workspaceRevision: 4,
+      workspaceRevision,
     })
     return service
   }
@@ -759,6 +1025,374 @@ describe('ECC CLI Workspace configuration boundary', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it.each([null, 0.05])(
+    'reads back the effective value %s after a set and unset',
+    async (inherited) => {
+      const service = serviceWithSession()
+      const key = 'place.placement_initial_learning_rate_max'
+      let revision = 4
+      let value: number | null = inherited
+      vi.spyOn(
+        await import('./engineeringSnapshotReader'),
+        'readPersistedEngineeringSnapshot',
+      ).mockImplementation(
+        async () =>
+          ({
+            workspaceId: 'ws_1',
+            workspaceRevision: revision,
+            flow: { steps: [{ name: 'pre_floorplan' }, { name: 'placement' }] },
+          }) as never,
+      )
+      const run = vi
+        .spyOn(EccCliProcess.prototype, 'run')
+        .mockImplementation(async (args) => {
+          if (args[1] === 'apply') {
+            expect(args[args.indexOf('--expected-revision') + 1]).toBe(String(revision++))
+            if (args.includes(`${key}=0.125`)) value = 0.125
+            if (args.includes('--unset') && args[args.indexOf('--unset') + 1] === key)
+              value = inherited
+            return {
+              exitCode: 0,
+              stderr: '',
+              stdout: `status=applied workspace_revision=${revision}\n`,
+            }
+          }
+          expect(args.slice(0, 2)).toEqual(['param', 'list'])
+          expect(args.slice(args.indexOf('--step'), args.indexOf('--step') + 2)).toEqual([
+            '--step',
+            'placement',
+          ])
+          return {
+            exitCode: 0,
+            stderr: '',
+            stdout: `record=parameter step_id=placement id=${key} type="optional[float]" applies_to=placement source=${value === 0.125 ? 'workspace' : 'base'} value_literal=${value} default_literal=null
+`,
+          }
+        })
+      const scope = { workspaceHandle: 'handle-1' }
+
+      await expect(
+        service.updateWorkspaceStepConfiguration({
+          ...scope,
+          commandId: 'floorplan',
+          expectedWorkspaceRevision: 4,
+          stepId: 'pre_floorplan',
+          parameters: { 'floorplan.ifp.thread_number': 8 },
+        }),
+      ).resolves.toMatchObject({ workspaceRevision: 5 })
+      await expect(
+        service.updateWorkspaceStepConfiguration({
+          ...scope,
+          commandId: 'set',
+          expectedWorkspaceRevision: 5,
+          stepId: 'placement',
+          parameters: { [key]: 0.125 },
+        }),
+      ).resolves.toMatchObject({ workspaceRevision: 6 })
+      await expect(
+        service.readWorkspaceStepConfiguration({ ...scope, step: 'place' }),
+      ).resolves.toMatchObject({
+        stepId: 'placement',
+        workspaceRevision: 6,
+        parameters: [{ param: key, value: 0.125 }],
+      })
+      await expect(
+        service.updateWorkspaceStepConfiguration({
+          ...scope,
+          commandId: 'clear',
+          expectedWorkspaceRevision: 6,
+          stepId: 'placement',
+          parameters: { 'place.target_density': 0.6 },
+          unsetParameters: [key],
+        }),
+      ).resolves.toMatchObject({ workspaceRevision: 7 })
+      await expect(
+        service.readWorkspaceStepConfiguration({ ...scope, step: 'placement' }),
+      ).resolves.toMatchObject({
+        stepId: 'placement',
+        workspaceRevision: 7,
+        parameters: [
+          {
+            param: key,
+            value: inherited,
+            source: 'base',
+          },
+        ],
+      })
+      const calls = run.mock.calls.map(([args]) => args)
+      expect(calls[0]?.slice(-4)).toEqual([
+        '--step',
+        'pre_floorplan',
+        '--set',
+        'floorplan.ifp.thread_number=8',
+      ])
+      expect(calls[1]?.slice(-4)).toEqual([
+        '--step',
+        'placement',
+        '--set',
+        `${key}=0.125`,
+      ])
+      expect(calls[3]?.slice(-6)).toEqual([
+        '--step',
+        'placement',
+        '--unset',
+        key,
+        '--set',
+        'place.target_density=0.6',
+      ])
+    },
+  )
+
+  it('retries parameter readback and returns values from the verified revision', async () => {
+    const service = serviceWithSession(11)
+    let revision = 11
+    const snapshot = vi
+      .spyOn(
+        await import('./engineeringSnapshotReader'),
+        'readPersistedEngineeringSnapshot',
+      )
+      .mockImplementation(
+        async () =>
+          ({
+            workspaceId: 'ws_1',
+            workspaceRevision: revision,
+            flow: { steps: [{ name: 'placement' }] },
+          }) as never,
+      )
+    const run = vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async () => {
+      const density = revision === 11 ? 0.5 : 0.6
+      revision = 12
+      return {
+        exitCode: 0,
+        stderr: '',
+        stdout: `record=parameter step_id=placement id=place.target_density type=float applies_to=placement value_literal=${density} default_literal=0.5`,
+      }
+    })
+
+    await expect(
+      service.readWorkspaceStepConfiguration({
+        workspaceHandle: 'handle-1',
+        step: 'placement',
+      }),
+    ).resolves.toMatchObject({
+      workspaceRevision: 12,
+      parameters: [{ param: 'place.target_density', value: 0.6 }],
+    })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(snapshot).toHaveBeenCalledTimes(4)
+  })
+
+  it.skipIf(process.platform !== 'linux')(
+    'rejects directory readback if every parameter list races a revision change',
+    async () => {
+      const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+      const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-param-read-'))
+      temporaryDirectories.push(projectRoot)
+      const directory = join(projectRoot, 'ws_1')
+      await mkdir(directory)
+      await writeFile(
+        join(projectRoot, 'project.json'),
+        JSON.stringify({
+          schema_version: 1,
+          project_id: 'project',
+          name: 'demo',
+          design_name: 'gcd',
+          root_path: projectRoot,
+          base_design: {},
+          objectives: {},
+          workspaces: [
+            { workspace_id: 'ws_1', workspace_path: 'ws_1', status: 'running' },
+          ],
+        }),
+      )
+      let revision = 11
+      const snapshot = vi
+        .spyOn(
+          await import('./engineeringSnapshotReader'),
+          'readPersistedEngineeringSnapshot',
+        )
+        .mockImplementation(
+          async () =>
+            ({
+              workspaceId: 'ws_1',
+              workspaceRevision: revision,
+              flow: { steps: [{ name: 'placement' }] },
+            }) as never,
+        )
+      const run = vi
+        .spyOn(EccCliProcess.prototype, 'run')
+        .mockImplementation(async () => {
+          revision++
+          return {
+            exitCode: 0,
+            stderr: '',
+            stdout:
+              'record=parameter step_id=placement id=place.target_density type=float applies_to=placement value_literal=0.6 default_literal=0.5',
+          }
+        })
+
+      await expect(
+        service.readWorkspaceStepConfigurationForDirectory(directory, 'placement'),
+      ).rejects.toThrow('Workspace revision changed while reading step parameters.')
+      expect(run).toHaveBeenCalledTimes(3)
+      expect(snapshot).toHaveBeenCalledTimes(6)
+    },
+  )
+
+  it('rejects a copied workspace directory whose manifest binding does not match before invoking ECC CLI', async () => {
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-copied-workspace-'))
+    temporaryDirectories.push(projectRoot)
+    const liveDir = join(projectRoot, 'ws_a')
+    const copiedUndeclaredDir = join(projectRoot, 'ws_a_copy')
+    const declaredOtherDir = join(projectRoot, 'ws_b')
+    await mkdir(join(projectRoot, 'home'), { recursive: true })
+    await mkdir(join(liveDir, 'home'), { recursive: true })
+    await mkdir(join(copiedUndeclaredDir, 'home'), { recursive: true })
+    await mkdir(join(declaredOtherDir, 'home'), { recursive: true })
+    await writeFile(
+      join(projectRoot, 'project.json'),
+      JSON.stringify({
+        schema_version: 1,
+        project_id: 'project',
+        name: 'demo',
+        design_name: 'gcd',
+        root_path: projectRoot,
+        base_design: {},
+        objectives: {},
+        workspaces: [
+          { workspace_id: 'ws_a', workspace_path: 'ws_a', status: 'running' },
+          { workspace_id: 'ws_b', workspace_path: 'ws_b', status: 'running' },
+        ],
+      }),
+    )
+    const copiedSnapshot = JSON.stringify({
+      schemaVersion: 6,
+      workspaceId: 'ws_a',
+      workspaceRevision: 11,
+      cause: 'workspace.updated',
+      flow: { steps: [{ name: 'placement', state: 'Pending' }] },
+      parameters: {},
+      metrics: [],
+      artifacts: [],
+      checklist: { items: [] },
+      signoffAssessment: { status: 'ready', groups: [], risks: [] },
+      timingPreview: { issues: [], issueCount: 0, issuesTruncated: false },
+      hotspotPreview: { hotspots: [], hotspotCount: 0, hotspotsTruncated: false },
+    })
+    await writeFile(
+      join(projectRoot, 'home', 'engineering-snapshot.json'),
+      copiedSnapshot,
+    )
+    await writeFile(
+      join(copiedUndeclaredDir, 'home', 'engineering-snapshot.json'),
+      copiedSnapshot,
+    )
+    await writeFile(
+      join(declaredOtherDir, 'home', 'engineering-snapshot.json'),
+      copiedSnapshot,
+    )
+    const run = vi.spyOn(EccCliProcess.prototype, 'run')
+
+    await expect(
+      service.readWorkspaceStepConfigurationForDirectory(
+        copiedUndeclaredDir,
+        'placement',
+      ),
+    ).rejects.toThrow('Workspace project could not be discovered.')
+    await expect(
+      service.readWorkspaceStepConfigurationForDirectory(projectRoot, 'placement'),
+    ).rejects.toThrow('Project Manifest does not declare this Workspace.')
+    await expect(
+      service.readWorkspaceStepConfigurationForDirectory(declaredOtherDir, 'placement'),
+    ).rejects.toThrow('ENGINEERING_WORKSPACE_ID_MISMATCH')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'status=applied\n'])(
+    'rejects a missing param apply revision receipt (%j) without adopting the disk revision',
+    async (stdout) => {
+      const service = serviceWithSession(10)
+      let diskRevision = 10
+      const snapshot = vi
+        .spyOn(
+          await import('./engineeringSnapshotReader'),
+          'readPersistedEngineeringSnapshot',
+        )
+        .mockImplementation(async () => ({ workspaceRevision: diskRevision }) as never)
+      vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async () => {
+        // The requested commit is followed by another writer before ECC exits.
+        diskRevision = 12
+        return { exitCode: 0, stderr: '', stdout }
+      })
+
+      await expect(
+        service.updateWorkspaceStepConfiguration({
+          commandId: 'first-batch',
+          expectedWorkspaceRevision: 10,
+          workspaceHandle: 'handle-1',
+          stepId: 'placement',
+          parameters: { 'place.target_density': 0.6 },
+        }),
+      ).rejects.toThrow(
+        'ECC param apply did not return a committed Workspace Revision receipt.',
+      )
+      expect(diskRevision).toBe(12)
+      expect(snapshot).not.toHaveBeenCalled()
+      await expect(
+        service.updateWorkspaceConfiguration({
+          commandId: 'check-session',
+          expectedWorkspaceRevision: 10,
+          workspaceHandle: 'handle-1',
+          configuration: { design: {}, parameters: {}, pdk: {} },
+        }),
+      ).resolves.toMatchObject({ workspaceRevision: 10 })
+    },
+  )
+
+  it.each([
+    'status=applied workspace="/projects/demo workspace_revision=999" workspace_revision=11',
+    '[{"status":"applied","workspace_revision":11}]',
+  ])('returns the revision committed under the workspace lock (%s)', async (stdout) => {
+    const service = serviceWithSession()
+    let diskRevision = 10
+    const snapshot = vi
+      .spyOn(
+        await import('./engineeringSnapshotReader'),
+        'readPersistedEngineeringSnapshot',
+      )
+      .mockImplementation(async () => ({ workspaceRevision: diskRevision }) as never)
+    vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
+      const expectedRevision = Number(args[args.indexOf('--expected-revision') + 1])
+      if (expectedRevision !== diskRevision) {
+        throw new EccCliCommandError(21, '', 'kind=error error=revision_conflict')
+      }
+      expect(expectedRevision).toBe(10)
+      // ECC committed 11, released the lock, and another writer committed 12
+      // before the process returned its receipt.
+      diskRevision = 12
+      return { exitCode: 0, stderr: '', stdout }
+    })
+    const request = {
+      workspaceHandle: 'handle-1',
+      stepId: 'placement',
+      parameters: { 'place.target_density': 0.6 },
+      commandId: 'first-batch',
+      expectedWorkspaceRevision: 10,
+    }
+    const first = await service.updateWorkspaceStepConfiguration(request)
+    expect(first.workspaceRevision).toBe(11)
+    expect(snapshot).not.toHaveBeenCalled()
+    await expect(
+      service.updateWorkspaceStepConfiguration({
+        ...request,
+        commandId: 'second-batch',
+        expectedWorkspaceRevision: first.workspaceRevision,
+      }),
+    ).rejects.toMatchObject({ code: 'revision_conflict', exitCode: 21 })
+    expect(diskRevision).toBe(12)
+  })
+
   it('forwards committed step output semantics to param apply', async () => {
     const service = serviceWithSession()
     const runWorkspaceMutation = vi
@@ -770,7 +1404,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
       commitStepOutput: true,
       expectedWorkspaceRevision: 4,
       parameters: { 'macro.placements': [] },
-      stepId: 'macroPlacement',
+      stepId: 'macro_placement',
       workspaceHandle: 'handle-1',
     })
 
@@ -778,7 +1412,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
       expect.anything(),
       expect.arrayContaining([
         '--step',
-        'macroPlacement',
+        'macro_placement',
         '--commit-step-output',
         '--set',
         'macro.placements=[]',
@@ -786,7 +1420,170 @@ describe('ECC CLI Workspace configuration boundary', () => {
     )
   })
 
-  it('commits published macro placement output during viewer Tcl import', async () => {
+  it('passes wire patches on stdin, verifies without mutation, and adopts committed revisions', async () => {
+    const service = serviceWithSession()
+    const directory = await mkdtemp(join(tmpdir(), 'ecc-wire-edit-'))
+    temporaryDirectories.push(directory)
+    ;(service as any).sessions.get('handle-1').directory = directory
+    const manifest = join(directory, 'geometry.manifest')
+    await writeFile(manifest, '')
+    const result = {
+      applied_count: 1,
+      diagnostics: [],
+      summary: { wires_added: 1 },
+      geometry_manifest_path: manifest,
+      workspace_revision: 5,
+    }
+    const run = vi
+      .spyOn(EccCliProcess.prototype, 'run')
+      .mockResolvedValue({ exitCode: 0, stderr: '', stdout: JSON.stringify([result]) })
+    const scope = { workspaceHandle: 'handle-1', step: 'routing' }
+    const patch = {
+      schema_version: 1,
+      units: 'dbu',
+      ops: [
+        {
+          op: 'add_wire',
+          domain: 'net',
+          net: 'clk',
+          layer: 'M1',
+          points: [
+            [10, 20],
+            [30, 20],
+          ],
+        },
+      ],
+    } satisfies import('@ecos-studio/shared').EccLayoutEditPatch
+    const mutation = { ...scope, expectedWorkspaceRevision: 4, commandId: 'wire-1' }
+    const args = [
+      '--project',
+      '/projects/demo',
+      '--workspace',
+      'ws_1',
+      '--step',
+      'routing',
+    ]
+    const options = { cwd: '/projects/demo', stdin: JSON.stringify(patch) }
+    await expect(
+      service.verifyLayoutWireEdits({ ...scope, patch }),
+    ).resolves.toMatchObject({ ok: true, summary: { wires_added: 1 } })
+    expect(run).toHaveBeenLastCalledWith(
+      ['edit', 'verify', '-', ...args, '--json'],
+      options,
+    )
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(4)
+    await expect(
+      service.applyLayoutWireEdits({ ...mutation, patch }),
+    ).resolves.toMatchObject(result)
+    expect(run).toHaveBeenLastCalledWith(
+      [
+        'edit',
+        'apply',
+        '-',
+        ...args,
+        '--commit-step-output',
+        '--expected-revision',
+        '4',
+        '--command-id',
+        'wire-1',
+        '--no-wait',
+        '--json',
+      ],
+      options,
+    )
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(5)
+    run.mockResolvedValueOnce({
+      exitCode: 0,
+      stderr: '',
+      stdout: JSON.stringify({ ...result, workspace_revision: 6 }),
+    })
+    await expect(
+      service.resetLayoutWireEdits({
+        ...mutation,
+        expectedWorkspaceRevision: 5,
+        commandId: 'reset-1',
+      }),
+    ).resolves.toMatchObject({ workspace_revision: 6 })
+    expect(run).toHaveBeenLastCalledWith(
+      [
+        'edit',
+        'reset',
+        ...args,
+        '--expected-revision',
+        '5',
+        '--command-id',
+        'reset-1',
+        '--no-wait',
+        '--json',
+      ],
+      { cwd: '/projects/demo' },
+    )
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(6)
+  })
+
+  it('preserves structured verification failures from ECC', async () => {
+    const service = serviceWithSession()
+    const result = {
+      kind: 'error',
+      ok: false,
+      diagnostics: [
+        { severity: 'error', code: 'target_not_found', message: 'Unknown target' },
+      ],
+      summary: {},
+    }
+    vi.spyOn(EccCliProcess.prototype, 'run').mockRejectedValue(
+      new EccCliCommandError(1, '', JSON.stringify([result])),
+    )
+    const request = {
+      workspaceHandle: 'handle-1',
+      step: 'routing',
+      patch: { schema_version: 1 as const, units: 'dbu' as const, ops: [] },
+    }
+    await expect(service.verifyLayoutWireEdits(request)).resolves.toMatchObject({
+      ok: false,
+      diagnostics: result.diagnostics,
+    })
+    await expect(
+      service.applyLayoutWireEdits({
+        ...request,
+        commandId: 'bad',
+        expectedWorkspaceRevision: 4,
+      }),
+    ).resolves.toMatchObject({ ok: false, diagnostics: result.diagnostics })
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(4)
+  })
+
+  it.each([20, 21, 2])(
+    'preserves ECC edit failure %s and the previous revision',
+    async (code) => {
+      const service = serviceWithSession()
+      const label =
+        code === 20 ? 'workspace_busy' : code === 21 ? 'revision_conflict' : 'invalid'
+      const error = new EccCliCommandError(
+        code,
+        'loader warning',
+        JSON.stringify([{ kind: 'error', error: label, reason: 'layout edit failed' }]),
+      )
+      expect(error).toMatchObject({
+        code: label,
+        exitCode: code,
+        message: label + ': layout edit failed',
+      })
+      vi.spyOn(EccCliProcess.prototype, 'run').mockRejectedValue(error)
+      await expect(
+        service.applyLayoutWireEdits({
+          workspaceHandle: 'handle-1',
+          step: 'routing',
+          patch: { schema_version: 1, units: 'dbu', ops: [] },
+          expectedWorkspaceRevision: 4,
+          commandId: 'wire-1',
+        }),
+      ).rejects.toBe(error)
+      expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(4)
+    },
+  )
+
+  it('imports viewer macro placements without requiring a previously published macro_placement step output', async () => {
     const service = serviceWithSession()
     const run = vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
       exitCode: 0,
@@ -816,7 +1613,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
         '--command-id',
         'viewer-save-1',
         '--no-wait',
-        '--commit-step-output',
+        '--plain',
       ],
       {
         cwd: '/projects/demo',
@@ -990,7 +1787,14 @@ describe('ECC CLI Workspace update transaction', () => {
         .mockImplementation(async (args) => {
           if (args[0] === 'version') return contract
           expect(args[args.indexOf('--expected-revision') + 1]).toBe(String(revision++))
-          return { exitCode: 0, stderr: '', stdout: '' }
+          return {
+            exitCode: 0,
+            stderr: '',
+            stdout:
+              args[0] === 'param' && args[1] === 'apply'
+                ? `status=applied workspace_revision=${revision}\n`
+                : '',
+          }
         })
       vi.spyOn(
         await import('./engineeringSnapshotReader'),
@@ -1063,6 +1867,13 @@ describe('ECC CLI Workspace update transaction', () => {
             'workspace_id=ws_1 status=refreshed workspace=/projects/demo/ws_1 workspace_revision=5 backup=/projects/demo/.ws_1.replace-backup-1\n',
         }
       }
+      if (args[0] === 'param' && args[1] === 'apply') {
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: 'status=applied workspace_revision=6\n',
+        }
+      }
       return { exitCode: 0, stderr: '', stdout: '' }
     })
     const readSnapshot = vi.spyOn(
@@ -1077,7 +1888,6 @@ describe('ECC CLI Workspace update transaction', () => {
         workspaceSpec: input.workspaceSpec,
       } as never)
       .mockResolvedValueOnce({ workspaceRevision: 5 } as never)
-      .mockResolvedValueOnce({ workspaceRevision: 6 } as never)
     const update: EccWorkspaceUpdateRequest = {
       commandId: 'update-1',
       expectedWorkspaceRevision: 4,
@@ -1113,6 +1923,7 @@ describe('ECC CLI Workspace update transaction', () => {
       '--command-id',
       'update-1:parameters',
       '--no-wait',
+      '--plain',
       '--set',
       'design.frequency_mhz=500',
       '--set',
@@ -1250,6 +2061,243 @@ describe('ECC CLI run registration handshake', () => {
     pid: 222,
   } as import('@ecos-studio/shared').ProjectRuntimeProcessEntry
 
+  it.each([
+    ['Synthesis', 'synthesis'],
+    ['MacroPlacement', 'macro_placement'],
+    ['Route', 'routing'],
+    ['Sizer', 'timing_optimization'],
+    ['custom', 'custom'],
+  ])(
+    'passes the workspace step for %s to --only and reports early CLI stderr',
+    async (requested, expected) => {
+      const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-step-launch-'))
+      temporaryDirectories.push(projectRoot)
+      const directory = join(projectRoot, 'ws_1')
+      await mkdir(join(directory, 'home'), { recursive: true })
+      await writeFile(
+        join(projectRoot, 'project.json'),
+        JSON.stringify({
+          schema_version: 1,
+          project_id: 'project',
+          name: 'demo',
+          design_name: 'demo',
+          root_path: projectRoot,
+          base_design: {},
+          objectives: {},
+          workspaces: [],
+        }),
+      )
+      await writeFile(
+        join(directory, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 1,
+          steps: [
+            'pre_floorplan',
+            'macro_placement',
+            'synthesis',
+            'routing',
+            'timing_optimization',
+          ].map((name) => ({ name, state: 'Pending' })),
+        }),
+      )
+      vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({
+          schema_version: 2,
+          runtime: 'ECC CLI',
+          cli_contract: 1,
+        }),
+      })
+      const service = new EccCliRuntimeService({
+        resolveLaunch: async () => ({
+          command: process.execPath,
+          args: [
+            '-e',
+            "console.error('Cannot run', process.argv[process.argv.indexOf('--only') + 1]); process.exitCode = 2",
+            '--',
+          ],
+        }),
+      })
+      service['sessions'].set('handle', {
+        handle: 'handle',
+        projectId: 'project-1',
+        workspaceId: 'ws_1',
+        workspaceRevision: 1,
+        projectRoot,
+        directory,
+      })
+      await expect(
+        service.startStepOperation({
+          workspaceHandle: 'handle',
+          step: requested,
+          expectedWorkspaceRevision: 1,
+          idempotencyKey: 'test',
+        }),
+      ).rejects.toMatchObject({
+        code: 'ECC_RUN_START_FAILED',
+        message: `ECC CLI exited before registering the run (status 2): Cannot run ${expected}`,
+      })
+    },
+  )
+
+  it.each([
+    [{ resume: true }, ['--resume']],
+    [
+      { fromStep: 'preFloorplan', toStep: 'route' },
+      ['--from', 'pre_floorplan', '--to', 'routing'],
+    ],
+    [{ toStep: 'drc' }, ['--resume', '--to', 'drc']],
+  ] as const)('launches managed flow with selectors %j', async (options, selector) => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-selectors-'))
+    temporaryDirectories.push(projectRoot)
+    const directory = join(projectRoot, 'ws_1')
+    await mkdir(join(directory, 'home'), { recursive: true })
+    await writeFile(
+      join(directory, 'home', 'flow.json'),
+      JSON.stringify({
+        schema_version: 1,
+        steps: ['pre_floorplan', 'routing', 'drc'].map((name) => ({
+          name,
+          state: 'Unstart',
+        })),
+      }),
+    )
+    const service = new EccCliRuntimeService({
+      resolveLaunch: vi.fn(),
+      runtimeId: 'test-runtime',
+    })
+    vi.spyOn(service as any, 'ensureContract').mockResolvedValue(undefined)
+    service['sessions'].set('handle', {
+      directory,
+      projectId: 'project-1',
+      projectRoot,
+      workspaceId: 'ws_1',
+      workspaceRevision: 1,
+      handle: 'handle',
+    })
+    const spawn = vi
+      .spyOn(EccCliProcess.prototype, 'spawnDetached')
+      .mockRejectedValue(new Error('captured launch'))
+    await expect(
+      service.startFlowOperation({
+        workspaceHandle: 'handle',
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: 'test',
+        ...options,
+      }),
+    ).rejects.toThrow('captured launch')
+    expect(service.isWorkspaceRuntimeActive(directory)).toBe(false)
+    const args = spawn.mock.calls[0]![0]
+    const runId = args[args.indexOf('--run-id') + 1]
+    expect(runId).toBeTruthy()
+    expect(args).toEqual([
+      'run',
+      '--project',
+      projectRoot,
+      '--workspace',
+      'ws_1',
+      '--expected-revision',
+      '1',
+      '--no-wait',
+      '--run-id',
+      runId,
+      '--runtime-id',
+      'test-runtime',
+      '--log-file',
+      `log/${runId}.log`,
+      '--command-id',
+      'test',
+      ...selector,
+    ])
+  })
+
+  it('deduplicates project reconcile and waits for it before starting a run', async () => {
+    const projectRoot = await realpath(await mkdtemp(join(tmpdir(), 'ecc-reconcile-')))
+    temporaryDirectories.push(projectRoot)
+    const directory = join(projectRoot, 'ws_1')
+    await mkdir(join(directory, 'home'), { recursive: true })
+    await writeFile(
+      join(projectRoot, 'project.json'),
+      JSON.stringify({
+        schema_version: 1,
+        project_id: 'project-1',
+        name: 'demo',
+        design_name: 'gcd',
+        root_path: projectRoot,
+        base_design: {},
+        objectives: {},
+        workspaces: [{ workspace_id: 'ws_1', workspace_path: directory }],
+      }),
+    )
+    await writeFile(
+      join(directory, 'home', 'flow.json'),
+      JSON.stringify({ steps: [{ name: 'macro_placement', state: 'Unstart' }] }),
+    )
+    const service = new EccCliRuntimeService({
+      resolveLaunch: vi.fn(),
+      runtimeId: 'test-runtime',
+    })
+    vi.spyOn(service as any, 'ensureContract').mockResolvedValue(undefined)
+    service['sessions'].set('handle', {
+      directory,
+      projectId: 'project-1',
+      projectRoot,
+      workspaceId: 'ws_1',
+      workspaceRevision: 1,
+      handle: 'handle',
+    })
+    let finishReconcile!: () => void
+    const reconcileGate = new Promise<void>((resolve) => {
+      finishReconcile = resolve
+    })
+    const events: string[] = []
+    const runSpy = vi
+      .spyOn(EccCliProcess.prototype, 'run')
+      .mockImplementation(async (args) => {
+        if (args[0] === 'project' && args[1] === 'reconcile') {
+          events.push('reconcile:start')
+          await reconcileGate
+          events.push('reconcile:end')
+        }
+        return { exitCode: 0, stdout: '', stderr: '' }
+      })
+    const spawnSpy = vi
+      .spyOn(EccCliProcess.prototype, 'spawnDetached')
+      .mockImplementation(async () => {
+        events.push('run:spawn')
+        throw new Error('captured launch')
+      })
+
+    const loadA = service.loadProjectManifest(projectRoot)
+    const loadB = service.loadProjectManifest(projectRoot)
+    await vi.waitFor(() => expect(events).toEqual(['reconcile:start']))
+    const runPromise = service
+      .startStepOperation({
+        workspaceHandle: 'handle',
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: 'step-1',
+        step: 'macro_placement',
+      })
+      .catch((error: Error) => error)
+
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(spawnSpy).not.toHaveBeenCalled()
+    expect(
+      runSpy.mock.calls.filter(
+        ([args]) => args[0] === 'project' && args[1] === 'reconcile',
+      ),
+    ).toHaveLength(1)
+
+    finishReconcile()
+    const [manifestA, manifestB, runError] = await Promise.all([loadA, loadB, runPromise])
+    expect(manifestA.project_id).toBe('project-1')
+    expect(manifestB.project_id).toBe('project-1')
+    expect(runError).toBeInstanceOf(Error)
+    expect((runError as Error).message).toBe('captured launch')
+    expect(events).toEqual(['reconcile:start', 'reconcile:end', 'run:spawn'])
+  })
+
   it('accepts the registered ECC child when a launcher owns a different PID', () => {
     expect(registeredRunMatches(entry, 'run-1', 'runtime-1')).toBe(true)
   })
@@ -1382,6 +2430,8 @@ describe('ECC CLI live flow projection', () => {
       workspaceRevision: 1,
     }
 
+    const events = vi.fn()
+    service.onEvent(events)
     await (service as any).restoreRegisteredOperation(
       session,
       await readProjectManifest(projectRoot),
@@ -1404,6 +2454,33 @@ describe('ECC CLI live flow projection', () => {
     const tracked = (service as any).operations.get(runId)
     await tracked.watcher.close()
     tracked.watcher = null
+    expect(events).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'operation.progress',
+        data: expect.not.objectContaining({ stepCommitted: true }),
+      }),
+    )
+    events.mockClear()
+    await mkdir(join(workspaceDirectory, 'log'), { recursive: true })
+    await writeFile(
+      join(workspaceDirectory, 'log', runId + '.events.jsonl'),
+      JSON.stringify({
+        schema_version: 1,
+        run_id: runId,
+        event: 'stage.updated',
+        step: 'Synthesis',
+        message: 'mapping',
+        data: { name: 'map', state: 'Ongoing' },
+      }) + '\n',
+    )
+    await (service as any).refreshOperation(tracked)
+    expect(events).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'stage.updated' }),
+    )
+    expect(events).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ stepCommitted: true }) }),
+    )
+    events.mockClear()
     await writeFlow([
       {
         name: 'Synthesis',
@@ -1419,12 +2496,14 @@ describe('ECC CLI live flow projection', () => {
         runtime: '',
         'peak memory (mb)': 120,
       },
+      { name: 'drc', state: 'Ongoing', tool: 'ecc' },
     ])
 
     await (service as any).inspectTrackedProcess(tracked)
     expect(service.operationProjection().operations).toEqual([
       expect.objectContaining({
         currentStep: 'place',
+        ongoingSteps: ['place', 'drc'],
         flow: {
           steps: [
             expect.objectContaining({ name: 'Synthesis', state: 'Success' }),
@@ -1433,10 +2512,24 @@ describe('ECC CLI live flow projection', () => {
               peakMemory: 120,
               state: 'Ongoing',
             }),
+            expect.objectContaining({ name: 'drc', state: 'Ongoing' }),
           ],
         },
       }),
     ])
+    expect(events).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: 'operation.progress',
+        data: expect.objectContaining({
+          stepCommitted: true,
+          committedSteps: ['Synthesis'],
+          workspaceRevision: expect.any(Number),
+        }),
+      }),
+    )
+    events.mockClear()
+    await (service as any).refreshOperation(tracked)
+    expect(events).not.toHaveBeenCalled()
     await service.shutdown()
   })
 

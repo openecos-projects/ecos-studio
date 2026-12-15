@@ -43,27 +43,35 @@ describe('stepAnalysisAvailability', () => {
     ).toBe('incomplete')
   })
 
-  it('keeps advisory report warnings out of the incomplete state', () => {
-    expect(
-      stepAnalysisAvailability(
-        snapshot({
-          step: 'EMIR',
-          reportOnly: true,
-          analysisRequirement: 'advisory',
-          reportItems: [
-            {
-              id: 'flow.emir.completed',
-              title: 'emir flow completed',
-              state: 'warning',
-              blocked: false,
-              summary: 'Review the advisory report.',
-              source: 'home/flow.json',
-            },
-          ],
-        }),
-      ),
-    ).toBe('available')
-  })
+  it.each([
+    ['warning', false, 'available'],
+    ['failed', false, 'available'],
+    ['failed', true, 'incomplete'],
+    ['blocked', false, 'incomplete'],
+  ])(
+    'classifies advisory report state %s (blocked=%s) as %s',
+    (state, blocked, expected) => {
+      expect(
+        stepAnalysisAvailability(
+          snapshot({
+            step: 'EMIR',
+            reportOnly: true,
+            analysisRequirement: 'advisory',
+            reportItems: [
+              {
+                id: 'flow.emir.completed',
+                title: 'emir flow completed',
+                state,
+                blocked,
+                summary: 'Review the advisory report.',
+                source: 'home/flow.json',
+              },
+            ],
+          }),
+        ),
+      ).toBe(expected)
+    },
+  )
 
   it('marks required report warnings incomplete', () => {
     expect(

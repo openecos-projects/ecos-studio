@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol } from 'electron'
+import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runAfterAppReady } from './appReady'
@@ -14,7 +14,10 @@ import { CodexDependencyService } from '../services/agent/codexDependencyService
 import { ModelProfileService } from '../services/agent/modelProfileService'
 import { AppInfoService } from '../services/appInfoService'
 import { EccCliCommandError, EccCliProcess } from '../services/eccCli/cliProcess'
-import { verifyIcs55PdkRoot } from '../services/eccCli/verifyPdkRoot'
+import {
+  createCachedPdkVerifier,
+  verifyIcs55PdkRoot,
+} from '../services/eccCli/verifyPdkRoot'
 import {
   EnvironmentDoctorService,
   environmentDoctorLimits,
@@ -41,6 +44,7 @@ import {
 } from '../services/frontendRpcRuntime'
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
+import { startChipViewerProtectedFlow } from '../services/chipViewer/chipViewerRunExecution'
 import { CliInstallerService } from '../services/cliInstallerService'
 import { desktopApiEventChannels, type DesignTool } from '@ecos-studio/shared'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
@@ -52,6 +56,7 @@ import {
 import { ProjectScopeService } from '../services/projectScopeService'
 import { ProjectReadGrantStore } from '../services/projectReadGrantStore'
 import { ProjectManifestService } from '../services/projectManifestService'
+import { WorkspaceDiagnosticsService } from '../services/eccCli/workspaceDiagnosticsService'
 import { ProjectDoctorService } from '../services/projectDoctorService'
 import { FrontendProjectManifestService } from '../services/frontendProjectManifestService'
 import {
@@ -113,6 +118,7 @@ let services: {
   projectWorkspaceImportService: ProjectWorkspaceImportService
   projectManifestService: ProjectManifestService
   quickStartResourceService: QuickStartResourceService
+  workspaceDiagnostics: WorkspaceDiagnosticsService
   projectDoctorService: ProjectDoctorService
   settingsStore: SettingsStore
   resourceManagerService: ResourceManagerService
@@ -202,7 +208,17 @@ function getDesktopServices() {
   const runtimeInUse = () =>
     eccRuntimeService?.isRuntimeResourceInUse('tool:ecc') ?? false
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
-    verifyIcs55Root: (root) => verifyIcs55PdkRoot(eccCliProcess, root),
+    verifyIcs55Root: createCachedPdkVerifier(
+      () => resolveDurableEccExecutable(eccRuntimeOptions),
+      (root, command) =>
+        verifyIcs55PdkRoot(
+          new EccCliProcess({
+            resolveLaunch: () => ({ command }),
+            envProvider: () => runtimeEnvProvider(),
+          }),
+          root,
+        ),
+    ),
     resourceInUse: (resourceId) =>
       eccRuntimeService?.isRuntimeResourceInUse(resourceId) ?? false,
   })
@@ -329,6 +345,8 @@ function getDesktopServices() {
     projectScopeProvider: projectScopeService,
     replacementJournalDirectory: join(app.getPath('userData'), 'workspace-replacements'),
     runtimeMutationGuard: {
+      writeLegacyEccDb: (directory, content) =>
+        eccRuntimeService.writeLegacyEccDb(directory, content),
       isWorkspaceRuntimeActive: async (directory) =>
         eccRuntimeService.isWorkspaceRuntimeActive(directory) ||
         frontendRpcRuntimeService.isWorkspaceRuntimeActive(directory),
@@ -458,6 +476,15 @@ function getDesktopServices() {
     projectWorkspaceImportService,
     projectManifestService,
     quickStartResourceService,
+    workspaceDiagnostics: new WorkspaceDiagnosticsService(
+      eccCliProcess,
+      (path) => workspaceService.authorizeProjectManagementReadRoot(path),
+      (defaultPath) =>
+        dialog.showSaveDialog({
+          defaultPath,
+          filters: [{ name: 'JSON', extensions: ['json'] }],
+        }),
+    ),
     projectDoctorService,
     pdkInventoryService,
     projectEccConfigService,
@@ -512,8 +539,12 @@ async function ensureDesktopBridgeReady(): Promise<void> {
           desktopServices.eccRuntimeService.openWorkspace(request),
         operationStatus: (request) =>
           desktopServices.eccRuntimeService.operationStatus(request),
-        startFlowOperation: (request) =>
-          desktopServices.eccRuntimeService.startFlowOperation(request),
+        runWorkspaceFlow: (request) =>
+          startChipViewerProtectedFlow(
+            desktopServices.chipViewerService,
+            desktopServices.eccRuntimeService,
+            request,
+          ),
         waitForOperation: (request) =>
           desktopServices.eccRuntimeService.waitForOperation(request),
         workspaceSession: async (workspaceHandle) => {
@@ -540,6 +571,8 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       })
     }
     registerIpc(undefined, {
+      getAuthorizedWorkspaceRoot: (windowId) =>
+        projectScopeService?.getRegisteredProjectRoot(windowId),
       agentQuickRunRoot: join(app.getPath('userData'), 'quick-runs'),
       agentRuntimeService: agentRuntimeService ?? undefined,
       appInfoService: desktopServices.appInfoService,
@@ -562,6 +595,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       projectWorkspaceImportService: desktopServices.projectWorkspaceImportService,
       projectManifestService: desktopServices.projectManifestService,
       quickStartResourceService: desktopServices.quickStartResourceService,
+      workspaceDiagnostics: desktopServices.workspaceDiagnostics,
       projectDoctorService: desktopServices.projectDoctorService,
       resourceManagerService: desktopServices.resourceManagerService,
       pdkInventoryService: desktopServices.pdkInventoryService,

@@ -1,188 +1,251 @@
-<template>
-  <div
-    class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden text-(--text-primary)"
-  >
-    <div class="relative z-10 flex w-full max-w-4xl flex-col items-center px-8">
-      <!-- Logo + Title -->
-      <div class="mb-10 flex items-center justify-center">
-        <div class="relative">
-          <div
-            class="absolute -inset-4 rounded-full bg-(--accent-color)/10 blur-xl"
-          ></div>
-          <i class="ri-cpu-line relative text-6xl text-(--accent-color)"></i>
-        </div>
-        <div class="ml-5 flex flex-col">
-          <h1 class="text-4xl font-bold tracking-tight text-(--text-primary)">
-            ECOS Studio
-          </h1>
-        </div>
-      </div>
-
-      <!-- Design Tools -->
-      <div class="mb-8 w-full max-w-2xl">
-        <h3
-          class="mb-3 px-1 text-xs font-semibold tracking-wider text-(--text-secondary) uppercase"
-        >
-          Design Tools
-        </h3>
-        <div class="grid grid-cols-2 gap-4">
-          <!-- Frontend Design -->
-          <button
-            @click="navigateToFE"
-            class="group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-all duration-200 hover:scale-[1.02] hover:border-(--accent-color) hover:shadow-(--accent-color)/5 hover:shadow-lg"
-          >
-            <div
-              class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-(--bg-primary)"
-            >
-              <i
-                class="ri-code-s-slash-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-              ></i>
-            </div>
-            <span class="mb-1 text-sm font-medium text-(--text-primary)"
-              >Frontend Design</span
-            >
-            <span class="text-xs text-(--text-secondary)"
-              >RTL / Verilog / SystemVerilog</span
-            >
-          </button>
-          <!-- Backend Design -->
-          <button
-            @click="navigateToECC"
-            class="group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-all duration-200 hover:scale-[1.02] hover:border-(--accent-color) hover:shadow-(--accent-color)/5 hover:shadow-lg"
-          >
-            <div
-              class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
-            >
-              <i
-                class="ri-cpu-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-              ></i>
-            </div>
-            <span class="mb-1 text-sm font-medium text-(--text-primary)"
-              >Backend Design</span
-            >
-            <span class="text-xs text-(--text-secondary)">Synthesis → P&R → GDS</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Quick links -->
-      <div class="mb-8 w-full max-w-2xl">
-        <div class="grid grid-cols-2 gap-4">
-          <div>
-            <div class="space-y-2">
-              <button
-                @click="navigateToTools"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-tools-line text-lg text-(--accent-color)"></i>
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium text-(--text-primary)"
-                    >Resource Manager</span
-                  >
-                  <span class="block truncate text-xs text-(--text-secondary)"
-                    >EDA tools and PDKs</span
-                  >
-                </span>
-                <span
-                  v-if="resourceUpdateCount > 0"
-                  class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-400"
-                  title="Updates available"
-                >
-                  {{ resourceUpdateCount }}
-                </span>
-                <i
-                  class="ri-arrow-right-s-line text-lg text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-                ></i>
-              </button>
-
-              <button
-                @click="handleNotReady"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left opacity-50 transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-puzzle-line text-lg text-(--text-secondary)"></i>
-                <span class="text-sm text-(--text-primary)">IP Catalog</span>
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div class="space-y-2">
-              <button
-                @click="navigateToMpcResources"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-layout-grid-line text-lg text-(--accent-color)"></i>
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium text-(--text-primary)"
-                    >MPC Resources</span
-                  >
-                  <span class="block truncate text-xs text-(--text-secondary)"
-                    >Templates and core constraints</span
-                  >
-                </span>
-                <i
-                  class="ri-arrow-right-s-line text-lg text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-                ></i>
-              </button>
-
-              <button
-                @click="handleNotReady"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left opacity-50 transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-bar-chart-box-line text-lg text-(--text-secondary)"></i>
-                <span class="text-sm text-(--text-primary)">Benchmarks</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-      <!-- ECC command line tools: install, reinstall, and uninstall -->
-      <CliInstallerCard class="mb-8 w-full max-w-2xl" />
-
-      <!-- Project Management entry -->
-      <button
-        @click="navigateToProjects"
-        class="project-management-entry group flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-(--border-color) px-6 py-3 text-(--text-secondary) transition-all duration-200 hover:border-(--accent-color) hover:text-(--accent-color)"
-      >
-        <i
-          class="ri-folder-settings-line text-lg transition-colors group-hover:text-(--accent-color)"
-        ></i>
-        <span class="text-sm font-medium">Project Management</span>
-        <i
-          class="ri-arrow-right-s-line text-lg transition-transform group-hover:translate-x-0.5"
-        ></i>
-      </button>
-    </div>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { normalizeLocalPath } from '@ecos-studio/shared'
+import { getActivePinia } from 'pinia'
+import { computed, inject, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
+import DashboardActivityPanel from '@/components/dashboard/DashboardActivityPanel.vue'
+import DashboardProjectGrid from '@/components/dashboard/DashboardProjectGrid.vue'
+import DashboardQuickStartGrid from '@/components/dashboard/DashboardQuickStartGrid.vue'
+import DashboardReadinessStrip from '@/components/dashboard/DashboardReadinessStrip.vue'
+import DashboardResumeHero from '@/components/dashboard/DashboardResumeHero.vue'
+import {
+  buildDashboardAttentionQueue,
+  dashboardHistory,
+  groupDashboardProjects,
+  resolveResumeHero,
+  summarizeDashboardOverview,
+  summarizeResourceReadiness,
+  type DashboardProjectAction,
+} from '@/components/dashboard/dashboardModel'
+import { readDashboardLiveSnapshot } from '@/components/dashboard/dashboardLiveSnapshot'
+import { useDashboardProjectContexts } from '@/components/dashboard/useDashboardProjectContexts'
+import { recentProjectSnapshot } from '@/composables/recentProjectSnapshot'
+import { useWorkspace } from '@/composables/useWorkspace'
+import { useI18n } from '@/i18n'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { useShellWorkspaceNavigation } from '@/shell/useShellWorkspaceNavigation'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { usePluginStore } from '@/stores/pluginStore'
+import type { Project } from '@/types'
+import '@/components/dashboard/dashboard.css'
 
 const router = useRouter()
+const { t, locale } = useI18n()
+const shell = inject(SHELL_ACTIONS_KEY, null)
 const pluginStore = usePluginStore()
+const background = useBackgroundOperationStore()
+const session = getActivePinia() ? useBackendWorkspaceSession() : null
+const { currentProject, recentProjects } = useWorkspace()
+const { openWorkspace, openingWorkspace } = useShellWorkspaceNavigation()
+const resourcesReady = ref(false)
 
-const resourceUpdateCount = computed(
+function enrichProject(project: Project): Project {
+  const committed = session?.committedOverview?.(project.path)
+  if (!committed) return project
+  const snapshot = recentProjectSnapshot(committed)
+  return {
+    ...project,
+    status: snapshot.status ?? project.status,
+    totalSteps: snapshot.totalSteps ?? project.totalSteps,
+    completedSteps: snapshot.completedSteps ?? project.completedSteps,
+    currentStep: snapshot.currentStep ?? project.currentStep,
+    totalRuntime: snapshot.totalRuntime ?? project.totalRuntime,
+    pdk: snapshot.pdk ?? project.pdk,
+    topModule: snapshot.topModule ?? project.topModule,
+    frequencyTarget: snapshot.frequencyTarget ?? project.frequencyTarget,
+    coreUtilization: snapshot.coreUtilization ?? project.coreUtilization,
+  }
+}
+
+const resume = computed(() => {
+  const resolved = resolveResumeHero({
+    activeOperations: background.operations,
+    currentProject: currentProject.value,
+    recentProjects: recentProjects.value,
+  })
+  if (!resolved) return null
+  const project = enrichProject(resolved.project)
+  return resolved.kind === 'running'
+    ? { ...resolved, project, stepLabel: resolved.stepLabel || project.currentStep || '' }
+    : { ...resolved, project }
+})
+const history = computed(() =>
+  dashboardHistory(recentProjects.value.map(enrichProject), resume.value),
+)
+const runningPaths = computed(
   () =>
-    pluginStore.resources.filter((resource) => resource.status === 'update_available')
-      .length,
+    new Set(
+      background.operations
+        .filter(({ state }) => state === 'running')
+        .map(({ workspaceDirectory }) => workspaceDirectory),
+    ),
+)
+const projectContexts = useDashboardProjectContexts(() => history.value)
+const focusContext = computed(() =>
+  resume.value
+    ? projectContexts.get(normalizeLocalPath(resume.value.project.path))
+    : undefined,
+)
+const projectGroups = computed(() =>
+  groupDashboardProjects(history.value, {
+    runningPaths: runningPaths.value,
+    projectContexts,
+  }),
+)
+const activity = computed(() => ({
+  activeOperations: [...background.operations, ...background.outcomes],
+  recentProjects: history.value,
+  runningPaths: runningPaths.value,
+}))
+const attentionItems = computed(() => buildDashboardAttentionQueue(activity.value))
+const overview = computed(() =>
+  summarizeDashboardOverview({
+    ...activity.value,
+    totalProjects: projectGroups.value.totalProjects,
+  }),
+)
+const liveSnapshot = computed(() =>
+  readDashboardLiveSnapshot(
+    session,
+    currentProject.value?.path,
+    resume.value?.project.path,
+  ),
+)
+const readiness = computed(() =>
+  summarizeResourceReadiness(
+    resourcesReady.value || pluginStore.resources.length
+      ? pluginStore.resources
+      : undefined,
+    pluginStore.error,
+  ),
 )
 
-onMounted(() => {
-  // Home is the landing view: a silent fetch registers the push subscriptions
-  // (resources-changed / updates-detected) and feeds the update badge.
-  void pluginStore.fetchTools({ silent: true })
+onMounted(async () => {
+  await pluginStore.fetchTools({ silent: true })
+  resourcesReady.value = true
 })
 
-const navigateToECC = () => router.push('/ecc')
-const navigateToFE = () => router.push('/fe')
-const navigateToProjects = () => router.push('/projects')
-const navigateToTools = () => router.push('/tools')
-const navigateToMpcResources = () => router.push('/mpc')
-const handleNotReady = () => {
-  /* placeholder */
+function openProjectRow(project: Project, action: DashboardProjectAction): void {
+  void openWorkspace(project, {
+    debug: action === 'debug_failed',
+    tab: action === 'debug_failed' ? 'logs' : undefined,
+  })
+}
+
+function openFocusWorkspace(project: Project): void {
+  const debug =
+    resume.value?.kind !== 'running' &&
+    project.status !== 'running' &&
+    (project.status === 'failed' || project.status === 'warning')
+  openProjectRow(project, debug ? 'debug_failed' : 'open')
+}
+
+function openProjectHub(projectRoot: string): void {
+  void router.push({ path: '/projects', query: { projectRoot } })
+}
+
+function navigate(path: string): void {
+  void router.push(path)
 }
 </script>
+
+<template>
+  <main class="studio-dashboard">
+    <div class="dashboard-layout">
+      <header class="dashboard-heading-row">
+        <div class="dashboard-heading-title">
+          <h1>ECOS Studio</h1>
+          <div
+            v-if="overview.projectCount || overview.runningCount"
+            class="dashboard-overview"
+          >
+            <span v-if="overview.runningCount" class="dashboard-chip" data-tone="running">
+              {{
+                locale === 'zh-CN'
+                  ? `${overview.runningCount} 项运行中`
+                  : `${overview.runningCount} running`
+              }}
+            </span>
+            <span
+              v-if="overview.attentionCount"
+              class="dashboard-chip"
+              data-tone="warning"
+            >
+              {{
+                locale === 'zh-CN'
+                  ? `${overview.attentionCount} 项需关注`
+                  : `${overview.attentionCount} need attention`
+              }}
+            </span>
+            <span v-if="overview.projectCount" class="dashboard-chip">
+              {{
+                locale === 'zh-CN'
+                  ? `${overview.projectCount} 个项目`
+                  : `${overview.projectCount} ${overview.projectCount === 1 ? 'project' : 'projects'}`
+              }}
+            </span>
+          </div>
+        </div>
+        <div class="dashboard-actions">
+          <button
+            class="dashboard-button"
+            type="button"
+            @click="shell?.openNewBackendWizard()"
+          >
+            <i class="ri-add-line" aria-hidden="true" />{{ t('shellNewBackend') }}
+          </button>
+          <button class="dashboard-button" type="button" @click="navigate('/projects')">
+            <i class="ri-folder-open-line" aria-hidden="true" />
+            {{ locale === 'zh-CN' ? '打开 / 导入项目' : 'Open / Import Project' }}
+          </button>
+        </div>
+      </header>
+      <template v-if="resume || projectGroups.groups.length">
+        <div class="dashboard-bento" :class="{ 'dashboard-bento--single': !resume }">
+          <DashboardResumeHero
+            :resume="resume"
+            :busy="openingWorkspace"
+            :project-name="focusContext?.projectName"
+            :project-root="focusContext?.projectRoot"
+            :live-snapshot="liveSnapshot"
+            @open-workspace="openFocusWorkspace"
+            @open-logs="openWorkspace($event, { tab: 'logs' })"
+            @open-analysis="openWorkspace($event, { tab: 'analysis' })"
+            @open-project="openProjectHub"
+          />
+          <DashboardActivityPanel
+            :attention-items="attentionItems"
+            :busy="openingWorkspace"
+            @open-workspace="openProjectRow"
+            @new-backend="shell?.openNewBackendWizard()"
+            @open-frontend="navigate('/fe')"
+            @open-templates="navigate('/mpc')"
+          />
+        </div>
+        <DashboardProjectGrid
+          :groups="projectGroups.groups"
+          :total-projects="projectGroups.totalProjects"
+          :busy="openingWorkspace"
+          @open-workspace="openProjectRow"
+          @open-project="openProjectHub"
+          @open-projects="navigate('/projects')"
+        />
+      </template>
+      <DashboardQuickStartGrid
+        v-else
+        @open-frontend="navigate('/fe')"
+        @new-backend="shell?.openNewBackendWizard()"
+      />
+      <footer class="dashboard-footer">
+        <DashboardReadinessStrip
+          :readiness="readiness"
+          @open-resources="navigate('/tools')"
+          @open-doctor="shell?.openDoctor()"
+        />
+        <CliInstallerCard compact />
+      </footer>
+    </div>
+  </main>
+</template>

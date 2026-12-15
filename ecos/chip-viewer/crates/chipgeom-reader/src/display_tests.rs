@@ -82,6 +82,46 @@ fn records_are_indexed_and_bad_offsets_or_truncation_are_rejected() {
 }
 
 #[test]
+fn connectivity_records_accept_legacy_and_explicit_directions() {
+    let legacy = json!({
+        "net_name": "clk",
+        "net_kind": "clock",
+        "endpoint_type": "instance",
+        "instance_name": "u0",
+        "pin_name": "A",
+        "master_name": "INVX1",
+    });
+    let mut directed = legacy.clone();
+    directed["pin_direction"] = json!("input");
+    let mut records = rmp_serde::to_vec_named(&legacy).unwrap();
+    let split = records.len() as u64;
+    records.extend(rmp_serde::to_vec_named(&directed).unwrap());
+    let file = file(RECORDS, 2, &records, &[0, split, records.len() as u64]);
+    let data = DisplayAsset::open(file.path()).unwrap();
+
+    let expected = crate::ConnectivityMetadata {
+        net_name: "clk".into(),
+        net_kind: "clock".into(),
+        endpoint_type: "instance".into(),
+        instance_name: "u0".into(),
+        pin_name: "A".into(),
+        master_name: "INVX1".into(),
+        pin_direction: String::new(),
+    };
+    assert_eq!(
+        data.record::<crate::ConnectivityMetadata>(0).unwrap(),
+        expected
+    );
+    assert_eq!(
+        data.record::<crate::ConnectivityMetadata>(1).unwrap(),
+        crate::ConnectivityMetadata {
+            pin_direction: "input".into(),
+            ..expected
+        },
+    );
+}
+
+#[test]
 #[ignore = "one-million-cell I/O benchmark; run in release with --nocapture"]
 fn million_display_cells_benchmark() {
     use std::time::Instant;

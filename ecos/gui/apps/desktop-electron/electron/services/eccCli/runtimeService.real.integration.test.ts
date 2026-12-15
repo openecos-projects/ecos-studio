@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -16,6 +17,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { EccCliRuntimeService } from './runtimeService'
 import { projectNeedsCliMigration } from './legacyMigration'
 import { readWorkspaceFlow } from './persistedState'
+import { scaffoldDesignTemplate } from '../studioSourcesService'
 
 const enabled = process.env.ECOS_REAL_ECC_INTEGRATION === '1'
 const describeReal = enabled ? describe : describe.skip
@@ -31,7 +33,54 @@ describeReal('ECC CLI runtime real integration', () => {
     }
   })
 
-  it('checks Workspace creation on a copy without changing the Project', async () => {
+  it('creates a Workspace from a scaffolded design and its clock constraint', async () => {
+    const root = await realpath(
+      await mkdtemp(join(requiredPath('ECOS_REAL_TEST_PARENT'), 'ecos-gui-scaffold.')),
+    )
+    const service = createService(requiredPath('ECOS_REAL_ECC_WRAPPER'))
+    services.push(service)
+    try {
+      const scaffold = await scaffoldDesignTemplate(root, 'gcd')
+      const rtl = scaffold.rtlFiles[0]!
+      const workspace = join(root, 'ws_0001')
+      const request = workspaceRequest(
+        root,
+        workspace,
+        requiredPath('ECOS_REAL_PDK_ROOT'),
+        rtl,
+      )
+      request.projectMode = 'create'
+      request.workspaceSpec.inputs = [
+        { inputId: 'rtl', role: 'rtl' },
+        { inputId: 'sdc', role: 'sdc' },
+      ]
+      request.workspaceBindings.inputs = { rtl, sdc: scaffold.sdcFile }
+      const { commandId: _commandId, ...check } = request
+
+      const before = await treeContents(root)
+      const checked = await service.validateWorkspaceCreate(check)
+      expect(checked.availability).toBe('checked')
+      expect(checked.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+      expect(await treeContents(root)).toEqual(before)
+
+      const created = await service.createWorkspace(request)
+      expect(created.directory).toBe(workspace)
+      expect(
+        JSON.parse(await readFile(join(root, 'project.json'), 'utf8')),
+      ).toMatchObject({
+        root_path: root,
+        base_design: { top_module: 'gcd', frequency_mhz: 100 },
+      })
+      expect(await readFile(scaffold.sdcFile, 'utf8')).toBe(
+        'create_clock -name clk -period 10 [get_ports {clk}]\n',
+      )
+    } finally {
+      await service.shutdown()
+      await rm(root, { force: true, recursive: true })
+    }
+  }, 120_000)
+
+  it('checks Workspace creation without changing the Project', async () => {
     const wrapper = requiredPath('ECOS_REAL_ECC_WRAPPER')
     const pdkRoot = requiredPath('ECOS_REAL_PDK_ROOT')
     const rtl = requiredPath('ECOS_REAL_RTL')
@@ -54,14 +103,27 @@ describeReal('ECC CLI runtime real integration', () => {
         pdkRoot,
         rtl,
       )
+      request.workspaceSpec.parameters = { 'design.frequency_mhz': 50 }
       const before = await treeContents(projectRoot)
 
       const result = await service.validateWorkspaceCreate(request)
-      expect(result).toMatchObject({
-        availability: 'checked',
-        plan: { steps: ['synthesis'] },
-      })
-      expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+      // Older ECC rehearses the whole import/apply/create sequence. Native
+      // preview inspects the saved project, which does not yet declare RTL.
+      if (result.pendingProjectChanges) {
+        expect(result).toMatchObject({
+          availability: 'unavailable',
+          plan: { steps: ['synthesis'] },
+        })
+        expect(result.issues).toContainEqual(
+          expect.objectContaining({ code: 'config.invalid', severity: 'error' }),
+        )
+      } else {
+        expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+        expect(result).toMatchObject({
+          availability: 'checked',
+          plan: { steps: ['synthesis'] },
+        })
+      }
 
       const invalid = await service.validateWorkspaceCreate({
         ...request,
@@ -71,12 +133,15 @@ describeReal('ECC CLI runtime real integration', () => {
         },
       })
       expect(invalid.issues).toContainEqual(
-        expect.objectContaining({
-          code: 'invalid_project_value',
-          path: 'project apply',
-          severity: 'error',
-        }),
+        expect.objectContaining({ severity: 'error' }),
       )
+      if (!result.pendingProjectChanges)
+        expect(invalid.issues).toContainEqual(
+          expect.objectContaining({
+            code: 'invalid_project_value',
+            path: 'project apply',
+          }),
+        )
 
       const missing = await service.validateWorkspaceCreate({
         ...request,
@@ -85,13 +150,19 @@ describeReal('ECC CLI runtime real integration', () => {
           inputs: { rtl: join(root, 'missing.v') },
         },
       })
-      expect(missing.issues).toContainEqual(
-        expect.objectContaining({
-          code: 'rtl_source_not_found',
-          path: 'rtl import',
-          severity: 'error',
-        }),
-      )
+      if (result.pendingProjectChanges)
+        expect(missing).toMatchObject({
+          availability: 'unavailable',
+          pendingProjectChanges: true,
+        })
+      else
+        expect(missing.issues).toContainEqual(
+          expect.objectContaining({
+            code: 'rtl_source_not_found',
+            path: 'rtl import',
+            severity: 'error',
+          }),
+        )
       expect(await treeContents(projectRoot)).toEqual(before)
 
       const newProjectRoot = join(root, 'new-project')
@@ -101,11 +172,11 @@ describeReal('ECC CLI runtime real integration', () => {
         projectRoot: newProjectRoot,
         targetDirectory: join(newProjectRoot, 'ws_0001'),
       })
+      expect(newProject.issues.filter((issue) => issue.severity === 'error')).toEqual([])
       expect(newProject).toMatchObject({
         availability: 'checked',
         plan: { steps: ['synthesis'] },
       })
-      expect(newProject.issues.filter((issue) => issue.severity === 'error')).toEqual([])
       await expect(access(newProjectRoot)).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await createCheckCopies()).toEqual(copiesBefore)
     } finally {

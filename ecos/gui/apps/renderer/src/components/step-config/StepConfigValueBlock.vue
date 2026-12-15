@@ -1,13 +1,12 @@
 <script setup lang="ts">
-/**
- * Non-tree UI: sub-cards / tables / rows; nested blocks use sc-pro-subpanel to avoid infinite tree indent.
- */
-import { computed, ref, watch } from 'vue'
-import InputText from 'primevue/inputtext'
-import InputNumber from 'primevue/inputnumber'
-import Checkbox from 'primevue/checkbox'
-import Textarea from 'primevue/textarea'
+import { computed } from 'vue'
 import StepConfigValueBlock from './StepConfigValueBlock.vue'
+import StepConfigSchemaField from './StepConfigSchemaField.vue'
+import StepConfigParameterHeader from './StepConfigParameterHeader.vue'
+import { useI18n } from '@/i18n'
+import { resolveParameterKnowledge } from './parameterKnowledge'
+import type { StepParameterMeta } from './stepConfigMetadata'
+import { enumChoices, isNullable, pairControlSpec } from './stepConfigControlSpecs'
 
 const model = defineModel<unknown>({ required: true })
 
@@ -15,15 +14,53 @@ const props = withDefaults(
   defineProps<{
     depth?: number
     maxDepth?: number
-    accent?: 'indigo' | 'violet' | 'emerald' | 'amber' | 'cyan'
     readonly?: boolean
     parameterDescriptions?: Record<string, string>
     parameterTypes?: Record<string, string>
+    parameterMeta?: Record<string, StepParameterMeta>
+    knobToParamIndex?: Record<string, string>
+    siteWidthDbu?: number | null
+    visibleKeys?: ReadonlySet<string> | null
+    highlightedKey?: string | null
     /** Parameter path used to resolve descriptions and numeric types. */
     path?: string
   }>(),
-  { depth: 0, maxDepth: 5, accent: 'indigo', readonly: false, path: '' },
+  { depth: 0, maxDepth: 5, readonly: false, path: '' },
 )
+
+const emit = defineEmits<{ navigateKnob: [knobId: string] }>()
+const { t } = useI18n()
+const meta = computed(() => props.parameterMeta?.[props.path])
+const pendingUnset = computed(
+  () =>
+    model.value === null && isNullable(meta.value) && meta.value?.committedValue != null,
+)
+const knowledge = computed(() =>
+  resolveParameterKnowledge(props.path, props.knobToParamIndex),
+)
+const schemaField = computed(() => {
+  const value = model.value
+  return (
+    value === null ||
+    typeof value !== 'object' ||
+    !!enumChoices(meta.value) ||
+    !!pairControlSpec(props.path, value, meta.value)
+  )
+})
+
+function parameterType(path: string) {
+  return props.parameterMeta?.[path]?.type ?? props.parameterTypes?.[path]
+}
+
+const childProps = computed(() => ({
+  depth: props.depth + 1,
+  maxDepth: props.maxDepth,
+  readonly: props.readonly,
+  parameterDescriptions: props.parameterDescriptions,
+  parameterTypes: props.parameterTypes,
+  parameterMeta: props.parameterMeta,
+  knobToParamIndex: props.knobToParamIndex,
+}))
 
 function childPath(key: string): string {
   return props.path ? `${props.path}.${key}` : key
@@ -38,31 +75,10 @@ function cellPath(rowIndex: number, key: string): string {
 }
 
 function descriptionFor(path: string): string | undefined {
-  const description = props.parameterDescriptions?.[path]?.trim()
+  const description = (
+    props.parameterMeta?.[path]?.description ?? props.parameterDescriptions?.[path]
+  )?.trim()
   return description || undefined
-}
-
-function numberType(path: string): string | undefined {
-  const type = props.parameterTypes?.[path]
-  if (type) return type
-  const parameterPath = path.replace(/\[\d+\].*$/, '')
-  const listType = props.parameterTypes?.[parameterPath]
-  return listType?.match(/^list\[(.+)\]$/)?.[1]
-}
-
-function numberFractionDigits(path: string, value: number): number {
-  const type = numberType(path)
-  if (type === 'int' || (type !== 'float' && Number.isInteger(value))) return 0
-
-  const text = String(value).toLowerCase()
-  const [coefficient, exponentText] = text.split('e')
-  const decimalPlaces = coefficient.split('.')[1]?.length ?? 0
-  const exponent = exponentText ? Number(exponentText) : 0
-  return Math.max(2, decimalPlaces - exponent)
-}
-
-function numberStep(path: string, value: number): number {
-  return 10 ** -numberFractionDigits(path, value)
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -83,140 +99,54 @@ const uniformTable = computed(() => {
 const objectKeys = computed(() => {
   const v = model.value
   if (!isObj(v)) return []
-  return Object.keys(v).sort((a, b) => a.localeCompare(b))
+  return Object.keys(v)
+    .filter(
+      (key) => props.depth !== 0 || !props.visibleKeys || props.visibleKeys.has(key),
+    )
+    .sort((a, b) => a.localeCompare(b))
 })
 
-function setKey(k: string, val: unknown): void {
-  if (props.readonly) return
-  if (!isObj(model.value)) return
-  ;(model.value as Record<string, unknown>)[k] = val
+function setKey(key: string, value: unknown) {
+  if (!props.readonly && isObj(model.value))
+    model.value = { ...model.value, [key]: value }
 }
 
-function setCell(ri: number, k: string, val: unknown): void {
-  if (props.readonly) return
-  const m = model.value
-  if (!Array.isArray(m) || !isObj(m[ri])) return
-  ;(m[ri] as Record<string, unknown>)[k] = val
+function setCell(index: number, key: string, value: unknown) {
+  const row = uniformTable.value?.rows[index]
+  if (row) setPrim(index, { ...row, [key]: value })
 }
 
-function removeAt(i: number): void {
-  if (props.readonly) return
-  const m = model.value
-  if (!Array.isArray(m)) return
-  m.splice(i, 1)
-}
-
-function addPrimitive(): void {
-  if (props.readonly) return
-  const m = model.value
-  if (!Array.isArray(m)) return
-  m.push('')
-}
-
-function addRow(keys: string[]): void {
-  if (props.readonly) return
-  const m = model.value
-  if (!Array.isArray(m)) return
-  const row: Record<string, unknown> = {}
-  for (const k of keys) row[k] = ''
-  m.push(row)
-}
-
-function setScalar(v: unknown): void {
-  if (props.readonly) return
-  model.value = v
-}
-
-function formatFallback(v: unknown): string {
-  try {
-    return JSON.stringify(v, null, 2)
-  } catch {
-    return String(v)
+function removeAt(index: number) {
+  if (!props.readonly && Array.isArray(model.value)) {
+    model.value = model.value.filter((_, position) => position !== index)
   }
 }
 
-const jsonEdit = ref(formatFallback(model.value))
-
-watch(
-  () => model.value,
-  (v) => {
-    jsonEdit.value = formatFallback(v)
-  },
-  { deep: true },
-)
-
-function applyJsonEdit(): void {
-  if (props.readonly) return
-  try {
-    model.value = JSON.parse(jsonEdit.value)
-  } catch {
-    /* Keep editor text on invalid JSON */
-  }
+function append(value: unknown) {
+  if (!props.readonly && Array.isArray(model.value)) model.value = [...model.value, value]
 }
 
-function setPrim(i: number, v: unknown): void {
-  if (props.readonly) return
-  const m = model.value
-  if (!Array.isArray(m)) return
-  m[i] = v
+function setPrim(index: number, value: unknown) {
+  if (!props.readonly && Array.isArray(model.value)) {
+    model.value = model.value.map((item, position) => (position === index ? value : item))
+  }
 }
 </script>
 
 <template>
-  <div class="sc-pro-value" :data-depth="depth">
-    <!-- Scalar -->
-    <div
-      v-if="model === null || model === undefined || typeof model !== 'object'"
-      class="sc-field w-full min-w-0"
-    >
-      <InputText
-        v-if="typeof model === 'string'"
-        :model-value="model"
-        size="small"
-        fluid
-        class="w-full min-w-0"
-        @update:model-value="setScalar($event)"
-      />
-      <InputNumber
-        v-else-if="typeof model === 'number'"
-        :model-value="model"
-        size="small"
-        fluid
-        class="w-full min-w-0"
-        :max-fraction-digits="numberFractionDigits(path, model as number)"
-        :use-grouping="false"
-        :step="numberStep(path, model as number)"
-        @update:model-value="setScalar($event ?? 0)"
-      />
-      <div v-else-if="typeof model === 'boolean'" class="flex items-center gap-2">
-        <Checkbox :model-value="model" binary @update:model-value="setScalar($event)" />
-        <span class="text-[11px] text-(--text-secondary)">{{
-          model ? 'true' : 'false'
-        }}</span>
-      </div>
-      <InputText
-        v-else
-        :model-value="String(model)"
-        size="small"
-        fluid
-        class="w-full min-w-0"
-        readonly
-      />
-    </div>
-
-    <!-- Max depth exceeded: JSON -->
-    <div v-else-if="depth >= maxDepth" class="field">
-      <label>JSON</label>
-      <Textarea
-        v-model="jsonEdit"
-        auto-resize
-        rows="6"
-        fluid
-        class="w-full min-w-0 font-mono text-[11px]"
-        :readonly="readonly"
-        @blur="applyJsonEdit"
-      />
-    </div>
+  <div class="sc-pro-value">
+    <StepConfigSchemaField
+      v-if="schemaField || depth >= maxDepth"
+      :json="!schemaField"
+      v-model="model"
+      :path="path"
+      :type="parameterType(path)"
+      :parent-type="parameterType(path.replace(/\[\d+\].*$/, ''))"
+      :meta="meta"
+      :pending-unset="pendingUnset"
+      :knowledge="knowledge"
+      :readonly="readonly"
+    />
 
     <!-- Uniform table -->
     <div v-else-if="uniformTable" class="sc-pro-table-wrap">
@@ -231,58 +161,17 @@ function setPrim(i: number, v: unknown): void {
           <tr v-for="(row, ri) in uniformTable.rows" :key="ri">
             <td v-for="k in uniformTable.keys" :key="k" class="align-top">
               <StepConfigValueBlock
-                v-if="isObj(row[k]) || Array.isArray(row[k])"
+                v-bind="childProps"
                 :model-value="row[k]"
-                :depth="depth + 1"
-                :max-depth="maxDepth"
-                :accent="accent"
-                :readonly="readonly"
-                :parameter-descriptions="parameterDescriptions"
-                :parameter-types="parameterTypes"
                 :path="cellPath(ri, k)"
                 @update:model-value="setCell(ri, k, $event)"
-              />
-              <InputText
-                v-else-if="typeof row[k] === 'string'"
-                :model-value="row[k] as string"
-                size="small"
-                fluid
-                class="w-full min-w-0"
-                @update:model-value="setCell(ri, k, $event)"
-              />
-              <InputNumber
-                v-else-if="typeof row[k] === 'number'"
-                :model-value="row[k] as number"
-                size="small"
-                fluid
-                class="w-full min-w-0"
-                :max-fraction-digits="
-                  numberFractionDigits(cellPath(ri, k), row[k] as number)
-                "
-                :use-grouping="false"
-                :step="numberStep(cellPath(ri, k), row[k] as number)"
-                @update:model-value="setCell(ri, k, $event ?? 0)"
-              />
-              <Checkbox
-                v-else-if="typeof row[k] === 'boolean'"
-                :model-value="row[k] as boolean"
-                binary
-                @update:model-value="setCell(ri, k, $event)"
-              />
-              <InputText
-                v-else
-                :model-value="formatFallback(row[k])"
-                size="small"
-                fluid
-                class="w-full min-w-0"
-                readonly
               />
             </td>
             <td v-if="!readonly">
               <button
                 type="button"
                 class="sc-pro-btn sc-pro-btn--danger"
-                title="Remove row"
+                :title="t('stepConfigRemoveRow')"
                 @click="removeAt(ri)"
               >
                 <i class="ri-delete-bin-line"></i>
@@ -295,98 +184,76 @@ function setPrim(i: number, v: unknown): void {
         v-if="!readonly"
         class="border-t border-(--border-color) bg-(--bg-secondary)/40 px-2 py-2"
       >
-        <button type="button" class="sc-pro-btn" @click="addRow(uniformTable.keys)">
+        <button
+          type="button"
+          class="sc-pro-btn"
+          @click="append(Object.fromEntries(uniformTable.keys.map((key) => [key, ''])))"
+        >
           <i class="ri-add-line"></i>
-          Add row
+          {{ t('stepConfigAddRow') }}
         </button>
       </div>
     </div>
 
-    <!-- Primitive array: input must shrink (fluid) or delete button is clipped in narrow panels -->
+    <!-- List items -->
     <div v-else-if="Array.isArray(model)" class="min-w-0 space-y-1">
       <div
-        v-for="(_x, i) in model as unknown[]"
+        v-for="(item, i) in model"
         :key="i"
         class="flex w-full min-w-0 items-center gap-2"
       >
-        <InputText
-          v-if="typeof (model as unknown[])[i] === 'string'"
-          :model-value="(model as string[])[i]"
-          size="small"
-          fluid
+        <StepConfigValueBlock
+          v-bind="childProps"
           class="min-w-0 flex-1"
+          :model-value="item"
+          :path="itemPath(i)"
           @update:model-value="setPrim(i, $event)"
-        />
-        <InputNumber
-          v-else-if="typeof (model as unknown[])[i] === 'number'"
-          :model-value="(model as number[])[i]"
-          size="small"
-          fluid
-          class="min-w-0 flex-1"
-          :max-fraction-digits="numberFractionDigits(itemPath(i), (model as number[])[i])"
-          :use-grouping="false"
-          :step="numberStep(itemPath(i), (model as number[])[i])"
-          @update:model-value="setPrim(i, $event ?? 0)"
-        />
-        <div
-          v-else-if="
-            isObj((model as unknown[])[i]) || Array.isArray((model as unknown[])[i])
-          "
-          class="min-w-0 flex-1"
-        >
-          <StepConfigValueBlock
-            :model-value="(model as unknown[])[i]"
-            :depth="depth + 1"
-            :max-depth="maxDepth"
-            :accent="accent"
-            :readonly="readonly"
-            :parameter-descriptions="parameterDescriptions"
-            :parameter-types="parameterTypes"
-            :path="itemPath(i)"
-            @update:model-value="setPrim(i, $event)"
-          />
-        </div>
-        <InputText
-          v-else
-          :model-value="formatFallback((model as unknown[])[i])"
-          size="small"
-          fluid
-          class="min-w-0 flex-1"
-          readonly
         />
         <button
           v-if="!readonly"
           type="button"
           class="sc-pro-btn sc-pro-btn--danger shrink-0"
-          title="Remove"
+          :title="t('stepConfigRemoveItem')"
           @click="removeAt(i)"
         >
           <i class="ri-close-line"></i>
         </button>
       </div>
-      <button v-if="!readonly" type="button" class="sc-pro-btn" @click="addPrimitive">
+      <button v-if="!readonly" type="button" class="sc-pro-btn" @click="append('')">
         <i class="ri-add-line"></i>
-        Add item
+        {{ t('stepConfigAddItem') }}
       </button>
     </div>
 
-    <!-- Object → sub-panels -->
+    <!-- Object fields -->
     <div v-else class="space-y-2">
-      <div v-for="k in objectKeys" :key="k" class="sc-pro-subpanel">
-        <div class="sc-pro-subpanel__title">
+      <div
+        v-for="k in objectKeys"
+        :key="k"
+        class="sc-pro-subpanel"
+        :class="{ 'ring-1 ring-(--accent-color)': depth === 0 && k === highlightedKey }"
+        :data-parameter-key="depth === 0 ? k : undefined"
+      >
+        <StepConfigParameterHeader
+          v-if="depth === 0"
+          :param="k"
+          :value="(model as Record<string, unknown>)[k]"
+          :meta="parameterMeta?.[k]"
+          :knowledge="resolveParameterKnowledge(k, knobToParamIndex)"
+          :site-width-dbu="siteWidthDbu"
+          :readonly="readonly"
+          @apply="setKey(k, $event)"
+          @navigate-knob="emit('navigateKnob', $event)"
+        />
+        <div v-else class="sc-pro-subpanel__title">
           {{ k }}
         </div>
         <div v-if="descriptionFor(childPath(k))" class="sc-pro-subpanel__description">
           {{ descriptionFor(childPath(k)) }}
         </div>
         <StepConfigValueBlock
+          v-bind="childProps"
           :model-value="(model as Record<string, unknown>)[k]"
-          :depth="depth + 1"
-          :max-depth="maxDepth"
-          :accent="accent"
-          :readonly="readonly"
-          :parameter-descriptions="parameterDescriptions"
-          :parameter-types="parameterTypes"
           :path="childPath(k)"
           @update:model-value="setKey(k, $event)"
         />

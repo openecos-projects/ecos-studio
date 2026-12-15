@@ -1,3 +1,4 @@
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import type {
   DesignRuntimeEvent,
   EccRuntimeStepSnapshot,
@@ -25,6 +26,8 @@ function normalizeState(value: unknown, fallback: FlowStepState): FlowStepState 
     case 'failure':
     case 'error':
       return 'failed'
+    case 'blocked':
+      return 'blocked'
     case 'pending':
     case 'unstart':
     case 'unstarted':
@@ -40,10 +43,6 @@ function normalizeState(value: unknown, fallback: FlowStepState): FlowStepState 
     default:
       return fallback
   }
-}
-
-function stepKey(value: string): string {
-  return value.trim().toLowerCase()
 }
 
 function checklistStatusValue(
@@ -68,6 +67,8 @@ export function projectRuntimeFlowSteps(
     const runtimeSeconds = parseRuntimeSeconds(step.runtime)
     return [
       {
+        ...(step.failure && { failure: step.failure }),
+        ...(step.notices && { notices: step.notices }),
         name: step.name,
         order,
         peakMemoryMb: step.peakMemory,
@@ -155,9 +156,11 @@ export function projectBackendFlowSteps(
         if (step.state === 'running') step.state = 'not-started'
       }
     }
-    const key = stepKey(stepName)
+    const key = eccFlowStepKey(stepName)
     let step = steps.find(
-      (candidate) => stepKey(candidate.stepId) === key || stepKey(candidate.name) === key,
+      (candidate) =>
+        eccFlowStepKey(candidate.stepId) === key ||
+        eccFlowStepKey(candidate.name) === key,
     )
     if (!step) {
       step = {

@@ -1,536 +1,446 @@
-/// <reference types="node" />
+// @vitest-environment happy-dom
 
-import { createRequire } from 'node:module'
-import { parse, compileScript } from 'vue/compiler-sfc'
-import * as ts from 'typescript'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import ecosViewSource from './ECOSView.vue?raw'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import type { WorkspaceOverviewCore } from '@ecos-studio/shared'
+import type { ResourceItem } from '@/api/plugin'
+import type { Project } from '@/types'
+import ECOSView from './ECOSView.vue'
 
-type VueRuntime = typeof import('vue')
+const { fetchTools, openProject, push, resolveProjectContext } = vi.hoisted(() => ({
+  fetchTools: vi.fn(),
+  openProject: vi.fn(),
+  push: vi.fn(),
+  resolveProjectContext: vi.fn(),
+}))
+const resources = ref<Pick<ResourceItem, 'status'>[]>([])
+const error = ref<string | null>(null)
+const recentProjects = ref<Project[]>([])
+const currentProject = ref<Project>()
 
-type GlobalKey =
-  | 'document'
-  | 'window'
-  | 'Node'
-  | 'Element'
-  | 'HTMLElement'
-  | 'SVGElement'
-  | 'DocumentFragment'
-
-const { push, loadRecentProjects, openProject, recentProjectFixtures } = vi.hoisted(
-  () => ({
-    push: vi.fn(),
-    loadRecentProjects: vi.fn(async () => {}),
-    openProject: vi.fn(async () => true),
-    recentProjectFixtures: [] as Array<Record<string, unknown>>,
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+vi.mock('@/stores/pluginStore', () => ({
+  usePluginStore: () => ({
+    get resources() {
+      return resources.value
+    },
+    get error() {
+      return error.value
+    },
+    fetchTools,
   }),
-)
-
-const { fetchTools, pluginResourceFixtures } = vi.hoisted(() => ({
-  fetchTools: vi.fn(async (_options?: { silent?: boolean }) => {}),
-  pluginResourceFixtures: [] as Array<Record<string, unknown>>,
+}))
+vi.mock('@/composables/useWorkspace', () => ({
+  useWorkspace: () => ({ currentProject, openProject, recentProjects }),
+}))
+vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/projectManifestRegistration')>()),
+  resolveProjectRouteContextForWorkspace: resolveProjectContext,
 }))
 
-const originalGlobals = {
-  document: globalThis.document,
-  window: globalThis.window,
-  Node: globalThis.Node,
-  Element: globalThis.Element,
-  HTMLElement: globalThis.HTMLElement,
-  SVGElement: globalThis.SVGElement,
-  DocumentFragment: globalThis.DocumentFragment,
-} as const
+enableAutoUnmount(afterEach)
+afterEach(() => vi.unstubAllGlobals())
 
-let domInstalled = false
-
-class FakeNode {
-  parentNode: FakeElement | null = null
-
-  childNodes: FakeNode[] = []
-
-  constructor(public readonly nodeType: number) {}
-
-  get nextSibling(): FakeNode | null {
-    if (!this.parentNode) return null
-    const index = this.parentNode.childNodes.indexOf(this)
-    return this.parentNode.childNodes[index + 1] ?? null
+function mountHome() {
+  const shell = {
+    openDoctor: vi.fn(),
+    openNewBackendWizard: vi.fn(),
   }
-
-  appendChild(node: FakeNode) {
-    return this.insertBefore(node, null)
-  }
-
-  insertBefore(node: FakeNode, anchor: FakeNode | null) {
-    if (node.parentNode) {
-      node.parentNode.removeChild(node)
-    }
-
-    node.parentNode = this as unknown as FakeElement
-
-    if (!anchor) {
-      this.childNodes.push(node)
-      return node
-    }
-
-    const index = this.childNodes.indexOf(anchor)
-    if (index === -1) {
-      this.childNodes.push(node)
-      return node
-    }
-
-    this.childNodes.splice(index, 0, node)
-    return node
-  }
-
-  removeChild(node: FakeNode) {
-    const index = this.childNodes.indexOf(node)
-    if (index !== -1) {
-      this.childNodes.splice(index, 1)
-      node.parentNode = null
-    }
-    return node
-  }
-
-  get textContent(): string {
-    return this.childNodes.map((child) => child.textContent).join('')
-  }
-
-  set textContent(value: string) {
-    this.childNodes = value ? [new FakeText(value)] : []
-  }
-}
-
-class FakeText extends FakeNode {
-  constructor(public data: string) {
-    super(3)
-  }
-
-  get textContent(): string {
-    return this.data
-  }
-
-  set textContent(value: string) {
-    this.data = value
-  }
-}
-
-class FakeComment extends FakeNode {
-  constructor(public data: string) {
-    super(8)
-  }
-
-  get textContent(): string {
-    return this.data
-  }
-
-  set textContent(value: string) {
-    this.data = value
-  }
-}
-
-class FakeElement extends FakeNode {
-  readonly tagName: string
-
-  readonly attributes = new Map<string, string>()
-
-  readonly listeners = new Map<string, Set<(event: unknown) => void>>()
-
-  readonly style: Record<string, string> = {}
-
-  private _className = ''
-
-  constructor(tagName: string) {
-    super(1)
-    this.tagName = tagName.toUpperCase()
-  }
-
-  get className(): string {
-    return this._className
-  }
-
-  set className(value: string) {
-    this._className = value
-    if (value) {
-      this.attributes.set('class', value)
-    } else {
-      this.attributes.delete('class')
-    }
-  }
-
-  get classList() {
-    const read = () => this.className.split(/\s+/).filter(Boolean)
-    return {
-      contains: (token: string) => read().includes(token),
-    }
-  }
-
-  get innerHTML(): string {
-    return this.textContent
-  }
-
-  set innerHTML(value: string) {
-    this.childNodes = value ? [new FakeText(value)] : []
-  }
-
-  setAttribute(name: string, value: string) {
-    if (name === 'class') {
-      this.className = value
-      return
-    }
-    this.attributes.set(name, value)
-  }
-
-  getAttribute(name: string) {
-    return this.attributes.get(name) ?? null
-  }
-
-  removeAttribute(name: string) {
-    if (name === 'class') {
-      this.className = ''
-      return
-    }
-    this.attributes.delete(name)
-  }
-
-  addEventListener(type: string, listener: (event: unknown) => void) {
-    const listeners = this.listeners.get(type) ?? new Set()
-    listeners.add(listener)
-    this.listeners.set(type, listeners)
-  }
-
-  removeEventListener(type: string, listener: (event: unknown) => void) {
-    this.listeners.get(type)?.delete(listener)
-  }
-
-  dispatchEvent(event: { type: string }) {
-    this.listeners.get(event.type)?.forEach((listener) => listener(event))
-    return true
-  }
-
-  click() {
-    this.dispatchEvent({ type: 'click' })
-  }
-
-  querySelectorAll(selector: string): FakeElement[] {
-    const results: FakeElement[] = []
-    const matches = (element: FakeElement) => {
-      return element.tagName.toLowerCase() === selector.toLowerCase()
-    }
-
-    const walk = (node: FakeNode) => {
-      if (node instanceof FakeElement) {
-        if (matches(node)) {
-          results.push(node)
-        }
-        node.childNodes.forEach(walk)
-      }
-    }
-
-    this.childNodes.forEach(walk)
-    return results
-  }
-}
-
-function ensureDom() {
-  if ((globalThis as typeof globalThis & { document?: unknown }).document) return
-
-  const body = new FakeElement('body')
-  const documentElement = new FakeElement('html')
-  const fakeDocument = {
-    body,
-    documentElement,
-    createElement: (tagName: string) => new FakeElement(tagName),
-    createElementNS: (_namespace: string, tagName: string) => new FakeElement(tagName),
-    createTextNode: (text: string) => new FakeText(text),
-    createComment: (text: string) => new FakeComment(text),
-  }
-
-  Object.defineProperty(globalThis, 'document', {
-    value: fakeDocument,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'window', {
-    value: globalThis,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'Node', {
-    value: FakeNode,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'Element', {
-    value: FakeElement,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'HTMLElement', {
-    value: FakeElement,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'SVGElement', {
-    value: FakeElement,
-    configurable: true,
-  })
-  Object.defineProperty(globalThis, 'DocumentFragment', {
-    value: FakeElement,
-    configurable: true,
-  })
-
-  domInstalled = true
-}
-
-function restoreDomGlobals() {
-  if (!domInstalled) return
-
-  const keys: GlobalKey[] = [
-    'document',
-    'window',
-    'Node',
-    'Element',
-    'HTMLElement',
-    'SVGElement',
-    'DocumentFragment',
-  ]
-
-  for (const key of keys) {
-    const value = originalGlobals[key]
-    if (value === undefined) {
-      delete (globalThis as Record<GlobalKey, unknown>)[key]
-    } else {
-      Object.defineProperty(globalThis, key, {
-        value,
-        configurable: true,
-        writable: true,
-      })
-    }
-  }
-
-  domInstalled = false
-}
-
-const require = createRequire(import.meta.url)
-let vueRuntime: VueRuntime | null = null
-
-async function loadVueRuntime() {
-  vueRuntime ??= await import('vue')
-  return vueRuntime
-}
-
-function loadECOSViewComponent(vue: VueRuntime) {
-  const { descriptor } = parse(ecosViewSource, {
-    filename: 'ECOSView.vue',
-  })
-
-  const script = compileScript(descriptor, {
-    id: 'ecos-view',
-    inlineTemplate: true,
-    templateOptions: {
-      compilerOptions: {
-        hoistStatic: false,
-      },
+  const pinia = createPinia()
+  const wrapper = mount(ECOSView, {
+    global: {
+      plugins: [pinia],
+      stubs: { CliInstallerCard: true },
+      provide: { [SHELL_ACTIONS_KEY]: shell },
     },
   })
-
-  const transpiled = ts.transpileModule(script.content, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2019,
-      esModuleInterop: true,
-    },
-    fileName: 'ECOSView.ts',
+  return Object.assign(wrapper, {
+    shell,
+    background: useBackgroundOperationStore(pinia),
+    session: useBackendWorkspaceSession(pinia),
   })
-
-  const moduleExports: { default?: any } = {}
-  const customRequire = (id: string) => {
-    if (id === 'vue') return vue
-    if (id === 'vue-router') {
-      return {
-        useRouter: () => ({
-          push,
-        }),
-      }
-    }
-    if (id === '@/components/CliInstallerCard.vue') {
-      // The CLI tools card is irrelevant to the home layout assertions. The
-      // transpiled import applies CJS interop itself, so return the
-      // component (not a nested default export).
-      return {
-        name: 'CliInstallerCard',
-        render: () => null,
-      }
-    }
-    if (id === '@/stores/pluginStore') {
-      return {
-        usePluginStore: () => ({
-          get resources() {
-            return pluginResourceFixtures
-          },
-          fetchTools,
-        }),
-      }
-    }
-    if (id === '../composables/useWorkspace') {
-      return {
-        useWorkspace: () => ({
-          recentProjects: vue.ref(recentProjectFixtures),
-          openProject,
-          loadRecentProjects,
-        }),
-      }
-    }
-    return require(id)
-  }
-
-  const evaluator = new Function('require', 'exports', 'module', transpiled.outputText)
-  evaluator(customRequire, moduleExports, { exports: moduleExports })
-
-  return moduleExports.default
 }
 
-describe('ECOSView home', () => {
+function project(name: string, overrides: Partial<Project> = {}): Project {
+  return {
+    id: name,
+    name,
+    path: `/projects/demo/${name}`,
+    lastOpened: new Date(),
+    status: 'not_started',
+    ...overrides,
+  }
+}
+
+describe('ECOSView', () => {
   beforeEach(() => {
-    ensureDom()
-    push.mockReset()
-    loadRecentProjects.mockClear()
-    openProject.mockClear()
-    fetchTools.mockClear()
-    recentProjectFixtures.splice(0)
-    pluginResourceFixtures.splice(0)
-    document.body.innerHTML = ''
+    vi.resetAllMocks()
+    fetchTools.mockResolvedValue(undefined)
+    resources.value = []
+    error.value = null
+    recentProjects.value = []
+    currentProject.value = undefined
   })
 
-  afterEach(() => {
-    restoreDomGlobals()
-  })
-
-  it('keeps the home resources compact without duplicate documentation or PDK manager entries', async () => {
-    const vue = await loadVueRuntime()
-    const ECOSView = loadECOSViewComponent(vue)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-
-    const app = vue.createApp(ECOSView)
-    app.mount(container as never)
-    await vue.nextTick()
-
-    expect(container.textContent).toContain('Resource Manager')
-    expect(container.textContent).toContain('MPC Resources')
-    expect(container.textContent).toContain('Templates and core constraints')
-    expect(container.textContent).toContain('IP Catalog')
-    expect(container.textContent).toContain('Benchmarks')
-    expect(container.textContent.indexOf('Resource Manager')).toBeLessThan(
-      container.textContent.indexOf('IP Catalog'),
-    )
-    expect(container.textContent).not.toContain('Explore')
-    expect(container.textContent).not.toContain('Documentation')
-    expect(container.textContent).not.toContain('PDK Manager')
-    expect(container.textContent).not.toContain('Remote template catalog')
-    expect(container.textContent).not.toContain('SoC')
-
-    app.unmount()
-  })
-
-  it('opens the dedicated MPC resources page from its home card', async () => {
-    const vue = await loadVueRuntime()
-    const ECOSView = loadECOSViewComponent(vue)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-
-    const app = vue.createApp(ECOSView)
-    app.mount(container as never)
-    await vue.nextTick()
-
-    const mpcButton = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent.includes('MPC Resources'),
-    )
-    expect(mpcButton).toBeDefined()
-    mpcButton?.click()
-    expect(push).toHaveBeenCalledWith('/mpc')
-
-    app.unmount()
-  })
-
-  it('keeps the home page clear of workspace history', async () => {
-    recentProjectFixtures.push({
-      id: 'recent-ws',
-      name: 'recent_workspace',
-      path: '/tmp/recent_workspace',
-      lastOpened: new Date(),
-      workspaceRecognized: true,
-    })
-
-    const vue = await loadVueRuntime()
-    const ECOSView = loadECOSViewComponent(vue)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-
-    const app = vue.createApp(ECOSView)
-    app.mount(container as never)
-    await vue.nextTick()
-
-    expect(loadRecentProjects).not.toHaveBeenCalled()
-    expect(container.textContent).not.toContain('Continue Working')
-    expect(container.textContent).not.toContain('Resume')
-    expect(container.textContent).not.toContain('recent_workspace')
-
-    app.unmount()
-  })
-
-  it('fetches resources silently on mount so push subscriptions register', async () => {
-    const vue = await loadVueRuntime()
-    const ECOSView = loadECOSViewComponent(vue)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-
-    const app = vue.createApp(ECOSView)
-    app.mount(container as never)
-    await vue.nextTick()
-
+  it('fetches silently, shows readiness counts and links to Resource Manager', async () => {
+    const wrapper = mountHome()
     expect(fetchTools).toHaveBeenCalledWith({ silent: true })
 
-    app.unmount()
+    resources.value = [
+      { status: 'installed' },
+      { status: 'available' },
+      { status: 'missing' },
+      { status: 'update_available' },
+      { status: 'invalid' },
+    ]
+    await flushPromises()
+    const strip = wrapper.get('section[aria-labelledby="environment-readiness-heading"]')
+    expect(strip.text()).toContain('1 installed')
+    expect(strip.text()).toContain('2 missing')
+    expect(strip.text()).toContain('1 with updates')
+    expect(strip.text()).toContain('1 need attention')
+    await strip.get('button').trigger('click')
+    expect(push).toHaveBeenCalledWith('/tools')
   })
 
-  it('shows an update count badge on the Resource Manager card', async () => {
-    pluginResourceFixtures.push(
-      { id: 'tool:yosys', status: 'update_available' },
-      { id: 'pdk:ics55', status: 'update_available' },
-      { id: 'tool:openroad', status: 'installed' },
-    )
-
-    const vue = await loadVueRuntime()
-    const ECOSView = loadECOSViewComponent(vue)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-
-    const app = vue.createApp(ECOSView)
-    app.mount(container as never)
-    await vue.nextTick()
-
-    const toolsButton = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent.includes('Resource Manager'),
-    )
-    expect(toolsButton).toBeDefined()
-    expect(toolsButton?.textContent).toContain('2')
-
-    app.unmount()
+  it('reports an unavailable resource inventory', async () => {
+    fetchTools.mockImplementation(async () => {
+      error.value = 'Resource query failed'
+    })
+    const wrapper = mountHome()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Resource status unavailable')
+    expect(wrapper.text()).not.toContain('0 installed')
   })
 
-  it('hides the update badge when no updates are available', async () => {
-    pluginResourceFixtures.push({ id: 'tool:yosys', status: 'installed' })
+  it('shows the first-run design actions when workspace history is empty', async () => {
+    const wrapper = mountHome()
+    const starters = wrapper.get('section[aria-label="Design tools"]').findAll('button')
+    expect(starters.map((button) => button.text())).toEqual([
+      'New Backend RTL-to-GDS Workspace',
+      'Frontend RTL Design',
+    ])
+    expect(
+      wrapper.find('section[aria-labelledby="recent-projects-heading"]').exists(),
+    ).toBe(false)
+    const [newBackend, openFrontend] = starters
+    await newBackend.trigger('click')
+    expect(wrapper.shell.openNewBackendWizard).toHaveBeenCalledOnce()
+    await openFrontend.trigger('click')
+    expect(push).toHaveBeenCalledWith('/fe')
+  })
 
-    const vue = await loadVueRuntime()
-    const ECOSView = loadECOSViewComponent(vue)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-
-    const app = vue.createApp(ECOSView)
-    app.mount(container as never)
-    await vue.nextTick()
-
-    const toolsButton = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent.includes('Resource Manager'),
+  it('opens a recent backend workspace with its project context', async () => {
+    const backend = project('gcd_run')
+    openProject.mockResolvedValue(true)
+    resolveProjectContext.mockImplementation(async (path) =>
+      path === backend.path
+        ? { projectRoot: '/projects/demo', projectName: 'Demo' }
+        : null,
     )
-    expect(toolsButton?.textContent).not.toMatch(/\d/)
+    const wrapper = mountHome()
+    recentProjects.value = [backend, project('missing', { workspaceRecognized: false })]
+    await flushPromises()
 
-    app.unmount()
+    const recent = wrapper.get('section[aria-labelledby="recent-projects-heading"]')
+    expect(recent.text()).toContain('gcd_run')
+    expect(
+      recent.get('button[title="/projects/demo/missing"]').attributes('disabled'),
+    ).toBeDefined()
+    await recent.get('button[title="/projects/demo/gcd_run"]').trigger('click')
+    await flushPromises()
+    expect(openProject).toHaveBeenCalledWith(backend)
+    expect(push).toHaveBeenCalledWith({
+      path: '/workspace/home',
+      query: {
+        projectRoot: '/projects/demo',
+        projectName: 'Demo',
+        workspaceId: 'gcd_run',
+      },
+    })
+  })
+
+  it('wires the dashboard header actions and Environment Doctor', async () => {
+    const wrapper = mountHome()
+    const headerActions = wrapper.get('header.dashboard-heading-row').findAll('button')
+    expect(headerActions.map((button) => button.text())).toEqual([
+      'New Backend Workspace',
+      'Open / Import Project',
+    ])
+    expect(wrapper.text()).not.toContain('Command Palette')
+    const [newBackend, openProject] = headerActions
+    await newBackend.trigger('click')
+    expect(wrapper.shell.openNewBackendWizard).toHaveBeenCalledOnce()
+    await openProject.trigger('click')
+    expect(push).toHaveBeenCalledWith('/projects')
+    const strip = wrapper.get('section[aria-labelledby="environment-readiness-heading"]')
+    const doctor = strip.get('button:last-child')
+    expect(doctor.text()).toBe('Environment Doctor')
+    await doctor.trigger('click')
+    expect(wrapper.shell.openDoctor).toHaveBeenCalledOnce()
+  })
+
+  it('takes the focus CTA to the failed step with project context', async () => {
+    const backend = project('gcd_run', { status: 'failed', currentStep: 'sta' })
+    recentProjects.value = [backend, project('frontend', { designTool: 'frontend' })]
+    openProject.mockResolvedValue(true)
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+    const wrapper = mountHome()
+    const debug = wrapper.get('.dashboard-resume .dashboard-button--primary')
+    expect(debug.text()).toBe('Inspect Failure')
+    await debug.trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({
+      name: ':step',
+      params: { step: 'sta' },
+      query: {
+        projectRoot: '/projects/demo',
+        projectName: 'Demo',
+        workspaceId: 'gcd_run',
+      },
+    })
+  })
+
+  it('renders history immediately and merges sibling workspaces after discovery', async () => {
+    const first = project('ws_base')
+    const sibling = project('ws_next')
+    recentProjects.value = [first, sibling, { ...sibling, path: sibling.path + '/' }]
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+
+    const wrapper = mountHome()
+    expect(wrapper.findAll('article.project-card')).toHaveLength(2)
+    await flushPromises()
+    expect(resolveProjectContext).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('article.project-card')).toHaveLength(1)
+    expect(wrapper.get('article.project-card h3').text()).toBe('Demo')
+    expect(wrapper.text()).toContain('2 workspaces · ws_base')
+    expect(wrapper.find('input[type="search"]').exists()).toBe(false)
+    await wrapper.get('article.project-card button:last-child').trigger('click')
+    expect(push).toHaveBeenLastCalledWith({
+      path: '/projects',
+      query: { projectRoot: '/projects/demo' },
+    })
+    await wrapper.get('.dashboard-recent header button').trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/projects')
+    await wrapper.get('.dashboard-launch button:last-child').trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/mpc')
+  })
+
+  it('adds a workbench tab for the focus shortcuts and falls back to Logs without a failed step', async () => {
+    const backend = project('ws_base', { status: 'warning' })
+    currentProject.value = backend
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+    const wrapper = mountHome()
+    await flushPromises()
+    const [inspect, logs, analysis] = wrapper.findAll('.dashboard-focus-actions button')
+    for (const [button, tab] of [
+      [inspect, 'logs'],
+      [logs, 'logs'],
+      [analysis, 'analysis'],
+    ] as const) {
+      await button.trigger('click')
+      await flushPromises()
+      expect(push).toHaveBeenLastCalledWith({
+        path: '/workspace/home',
+        query: {
+          projectRoot: '/projects/demo',
+          projectName: 'Demo',
+          workspaceId: 'ws_base',
+          tab,
+        },
+      })
+    }
+    expect(openProject).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a recently completed operation even when its workspace is outside history', async () => {
+    recentProjects.value = [project('ws_base')]
+    const wrapper = mountHome()
+    wrapper.background.outcomes = [
+      {
+        operationId: 'flow-1',
+        workspaceId: 'external-run',
+        workspaceHandle: 'external-run',
+        workspaceDirectory: '/work/external-run',
+        kind: 'flow',
+        state: 'succeeded',
+        createdAt: 1,
+        updatedAt: 2,
+        origin: 'cli',
+        currentStep: 'sta',
+        currentTool: '',
+        step: '',
+        rerun: false,
+        error: null,
+        result: null,
+      },
+    ]
+    await flushPromises()
+    const row = wrapper.get('.dashboard-activity-row')
+    expect(row.text()).toContain('external-run')
+    expect(row.get('button').text()).toBe('Open')
+  })
+
+  it('shows an in-memory snapshot only when the ready projection belongs to the focused workspace', async () => {
+    const workspace = project('ws_base')
+    currentProject.value = workspace
+    const wrapper = mountHome()
+    const unavailable = { status: 'unavailable' as const, issues: [] }
+    const overview: WorkspaceOverviewCore = {
+      identity: { workspaceName: workspace.name },
+      configuration: unavailable,
+      flow: unavailable,
+      checklist: unavailable,
+      keyMetrics: unavailable,
+      baselineComparison: unavailable,
+      qor: {
+        status: 'ready',
+        data: { score: { value: 87, scalarStatus: 'GREEN' }, metrics: [], steps: [] },
+        issues: [],
+      },
+    }
+    wrapper.session.workspacePath = workspace.path
+    wrapper.session.projection = { status: 'ready', data: overview }
+    await flushPromises()
+    expect(wrapper.get('.dashboard-live-snapshot').text()).toContain('87')
+    wrapper.session.workspacePath = '/work/other'
+    await flushPromises()
+    expect(wrapper.find('.dashboard-live-snapshot').exists()).toBe(false)
+  })
+
+  it('hydrates focus and recent cards from committed data after the workspace session is disposed', async () => {
+    const workspace = project('GCD_Showcase/ws_base', {
+      frequencyTarget: 50,
+      pdk: 'old-pdk',
+    })
+    recentProjects.value = [workspace]
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo/GCD_Showcase',
+      projectName: 'GCD_Showcase',
+    })
+    const unavailable = { status: 'unavailable' as const, issues: [] }
+    const overview: WorkspaceOverviewCore = {
+      identity: { workspaceName: 'ws_base' },
+      configuration: {
+        status: 'ready',
+        issues: [],
+        data: {
+          clock: 'clk',
+          coreUtilization: 0.6,
+          design: 'gcd_showcase',
+          dieArea: null,
+          frequencyMaxMhz: 100,
+          maxFanout: null,
+          mpcConstraints: null,
+          mpcDisplayName: null,
+          pdk: 'ics55',
+          topModule: 'gcd_showcase',
+        },
+      },
+      flow: {
+        status: 'ready',
+        issues: [],
+        data: {
+          steps: Array.from({ length: 21 }, (_, order) => ({
+            name: `Step ${order}`,
+            order,
+            runtimeSeconds: 2,
+            state: 'succeeded',
+            stepId: `step-${order}`,
+          })),
+        },
+      },
+      checklist: unavailable,
+      keyMetrics: unavailable,
+      baselineComparison: unavailable,
+      qor: unavailable,
+    }
+    vi.stubGlobal('ecosDesktop', {
+      backendWorkspace: {
+        getOverview: async () => ({ overview, workspaceContextId: 'gcd', generation: 0 }),
+        onInvalidated: () => () => undefined,
+      },
+    })
+    const wrapper = mountHome()
+    expect(wrapper.get('.dashboard-focus-status').text()).toBe('Ready')
+
+    await wrapper.session.start(workspace.path)
+    wrapper.session.dispose()
+    await flushPromises()
+
+    const focusCard = wrapper.get('.dashboard-resume')
+    const recentCard = wrapper.get('article.project-card')
+    for (const card of [focusCard, recentCard]) {
+      for (const value of [
+        'ics55',
+        'gcd_showcase',
+        '100 MHz',
+        '21 / 21',
+        'Total Runtime 42s',
+      ]) {
+        expect(card.text()).toContain(value)
+      }
+    }
+    expect(focusCard.get('.dashboard-focus-status').text()).toBe('Completed')
+    expect(recentCard.get('.dashboard-project-status').attributes('aria-label')).toBe(
+      'Completed',
+    )
+    expect(recentProjects.value).toEqual([workspace])
+
+    wrapper.session.clearWorkspace(workspace.path)
+    await flushPromises()
+    expect(focusCard.get('.dashboard-focus-status').text()).toBe('Ready')
+    expect(recentCard.text()).toContain('old-pdk')
+  })
+
+  it('preserves the project context when opening a managed frontend workspace', async () => {
+    const frontend = project('rtl', { designTool: 'frontend' })
+    recentProjects.value = [frontend]
+    openProject.mockResolvedValue(true)
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+    const wrapper = mountHome()
+    await wrapper.get('button[title="/projects/demo/rtl"]').trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({
+      path: '/workspace/home',
+      query: { projectRoot: '/projects/demo', projectName: 'Demo', workspaceId: 'rtl' },
+    })
+  })
+
+  it('navigates to the frontend workspace only when opening succeeds', async () => {
+    const frontend = project('frontend', { designTool: 'frontend' })
+    recentProjects.value = [frontend]
+    openProject.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mountHome()
+    const button = wrapper.get('button[title="/projects/demo/frontend"]')
+
+    await button.trigger('click')
+    await flushPromises()
+    expect(push).not.toHaveBeenCalled()
+    await button.trigger('click')
+    await flushPromises()
+    expect(openProject).toHaveBeenLastCalledWith(frontend)
+    expect(push).toHaveBeenCalledWith('/workspace')
+    currentProject.value = frontend
+    await wrapper.get('.dashboard-focus-actions button:nth-child(2)').trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenLastCalledWith('/workspace')
   })
 })

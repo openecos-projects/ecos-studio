@@ -1,4 +1,4 @@
-import type { WorkspaceResultFreshness } from '@ecos-studio/shared'
+import { checklistDisplayState, type WorkspaceResultFreshness } from '@ecos-studio/shared'
 
 export type DashboardTone = 'good' | 'warn' | 'bad' | 'neutral'
 
@@ -35,11 +35,11 @@ export interface DashboardMetric {
 }
 
 export function checklistPieSlices(
-  items: readonly { state: string }[],
+  items: readonly { state: string; blocked?: boolean }[],
 ): DashboardPieSlice[] {
   const counts = new Map<string, number>()
   for (const item of items) {
-    const state = item.state.trim().toLowerCase() || 'unavailable'
+    const state = checklistDisplayState(item.state, item.blocked)
     counts.set(state, (counts.get(state) ?? 0) + 1)
   }
   const slices: DashboardPieSlice[] = [
@@ -57,7 +57,7 @@ export function checklistPieSlices(
 }
 
 export function checklistStatusSummary(
-  items: readonly { state: string }[],
+  items: readonly { state: string; blocked?: boolean }[],
 ): DashboardStatusSummary {
   return summaryFromSlices(checklistPieSlices(items), {
     blocked: 'failed',

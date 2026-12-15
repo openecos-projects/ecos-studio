@@ -40,6 +40,14 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
     productCommands: {
       execute: async () => ({ accepted: false, operationId: '', state: '' }),
     },
+    diagnostics: {
+      previewWorkspaceRepair: vi.fn(),
+      applyWorkspaceRepair: vi.fn(),
+      exportDiagnosticBundle: vi.fn(),
+      checkWorkspaceReadiness: vi.fn(),
+      inspectProjectDoctor: vi.fn(),
+      repairProjectDoctor: vi.fn(),
+    },
     workspaceCreationModel: {
       get: async () => ({
         context: {},
@@ -90,6 +98,11 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       saveFile: async () => null,
     },
     workspace: {
+      readLayoutEditSummary: async () => null,
+      resetLayoutEdits: async () => ({
+        workspace_revision: 1,
+        geometry_manifest_path: '',
+      }),
       openOrFocus: async () => ({ action: 'proceed' as const }),
       bindWindow: async (path: string) => path,
       unbindWindow: async () => undefined,
@@ -167,6 +180,8 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       }),
     },
     resources: {
+      getMirrorPreference: async () => 'auto',
+      setMirrorPreference: async (mode) => mode,
       list: async () => ({ diagnostics: [], resources: [] }),
       get: async () => {
         throw new Error('not found')
@@ -228,6 +243,12 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       onExit: () => () => undefined,
     },
     chipViewer: {
+      focusTarget: async () => undefined,
+      setTheme: async () => undefined,
+      notifySnapshotUpdating: async () => undefined,
+      reloadSnapshot: async () => undefined,
+      onStateChanged: () => () => undefined,
+      onSelectionChanged: () => () => undefined,
       replaySettings: async () => ({ enabled: false }),
       isOpen: async () => ({ open: false }),
       open: async () => ({

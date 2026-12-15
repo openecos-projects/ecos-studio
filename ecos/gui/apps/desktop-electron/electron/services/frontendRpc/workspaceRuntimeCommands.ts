@@ -3,8 +3,8 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
-  EccLayoutEditApplyRequest,
-  EccLayoutEditApplyResult,
+  EccMacroLayoutEditApplyRequest,
+  EccMacroLayoutEditApplyResult,
   EccLayoutEditBeginRequest,
   EccLayoutEditBeginResult,
   EccLayoutEditDiscardRequest,
@@ -237,6 +237,9 @@ export class WorkspaceRuntimeCommands {
   async updateWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
+    if (request.unsetParameters?.length) {
+      throw new Error('Clearing parameter overrides requires the ECC CLI runtime.')
+    }
     const result = await this.workspaceCall<EccWorkspaceUpdateResult>(
       'workspace.step_configuration.update',
       request,
@@ -365,14 +368,16 @@ export class WorkspaceRuntimeCommands {
     }))
   }
 
-  layoutEditApply(request: EccLayoutEditApplyRequest): Promise<EccLayoutEditApplyResult> {
+  layoutEditApply(
+    request: EccMacroLayoutEditApplyRequest,
+  ): Promise<EccMacroLayoutEditApplyResult> {
     return this.context.enqueue(
       'layout.edit.apply',
       request.workspaceHandle,
       async () => {
         const client = await this.context.ensureStarted()
         await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccLayoutEditApplyResult>('layout.edit.apply', {
+        return await client.call<EccMacroLayoutEditApplyResult>('layout.edit.apply', {
           baseRevision: request.baseRevision,
           commandId: request.commandId,
           editSessionId: request.editSessionId,

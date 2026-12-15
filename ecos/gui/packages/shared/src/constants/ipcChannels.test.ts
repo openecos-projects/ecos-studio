@@ -29,6 +29,44 @@ describe('desktop IPC channel constants', () => {
     }
   })
 
+  it('defines the read-only engineering analysis channel', () => {
+    expect(desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis).toBe(
+      'backend-workspace:read-engineering-analysis',
+    )
+  })
+
+  it('defines the read-only workspace step log channel', () => {
+    expect(desktopApiIpcChannels.studioSourcesReadWorkspaceStepLog).toBe(
+      'studio-sources:read-workspace-step-log',
+    )
+  })
+
+  it('defines the built-in design scaffold channel', () => {
+    expect(desktopApiIpcChannels.studioSourcesScaffoldTemplate).toBe(
+      'studio-sources:scaffold-template',
+    )
+  })
+
+  it('exposes reset and saved edit history as workspace commands', () => {
+    expect(desktopApiIpcChannels.workspaceResetLayoutEdits).toBe(
+      'workspace:reset-layout-edits',
+    )
+    expect(desktopApiIpcChannels.workspaceReadLayoutEditSummary).toBe(
+      'workspace:read-layout-edit-summary',
+    )
+  })
+
+  it('defines readiness and project doctor channels', () => {
+    expect(desktopApiIpcChannels).toMatchObject({
+      previewWorkspaceRepair: 'workspace:preview-repair',
+      applyWorkspaceRepair: 'workspace:apply-repair',
+      exportDiagnosticBundle: 'diagnostics:export-bundle',
+      checkWorkspaceReadiness: 'workspace:check-readiness',
+      inspectProjectDoctor: 'project:inspect-doctor',
+      repairProjectDoctor: 'project:repair-doctor',
+    })
+  })
+
   it('defines a chip viewer launch channel', () => {
     expect(desktopApiIpcChannels.chipViewerOpen).toBe('chip-viewer:open')
   })

@@ -1349,3 +1349,31 @@ fn playback_controls_stay_paused_after_failed_restart() {
     assert_eq!(app.error, "Recording unavailable");
     assert!(!app.playing);
 }
+
+#[test]
+fn paused_frame_steps_seek_by_identity_and_loop_restarts_the_workspace() {
+    let fixture = Fixture::new();
+    let mut replay = app(&fixture);
+    replay.step_frame(-1);
+    replay.finish_loading_for_test();
+    let before = replay.recording.as_ref().unwrap().scene.revision.unwrap();
+    replay.step_frame(1);
+    replay.finish_loading_for_test();
+    assert_eq!(
+        replay.recording.as_ref().unwrap().scene.revision,
+        Some(before + 1)
+    );
+    assert!(!replay.playing);
+    replay.step_frame(-1);
+    replay.finish_loading_for_test();
+    assert_eq!(
+        replay.recording.as_ref().unwrap().scene.revision,
+        Some(before)
+    );
+    replay.position = replay.total;
+    replay.looping = true;
+    replay.playing = true;
+    replay.advance_playback(0.1);
+    assert_eq!(replay.position, 0.0);
+    assert!(replay.playing);
+}

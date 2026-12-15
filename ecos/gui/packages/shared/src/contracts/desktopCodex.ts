@@ -47,6 +47,7 @@ export interface DesktopCodexDependencyStatus {
   message?: string
   platformSupportsInstall: boolean
   progressMessage?: string
+  progressPhase?: DesktopCodexInstallProgressEvent['phase']
   progressRatio?: number
   state: DesktopCodexDependencyState
   version?: string

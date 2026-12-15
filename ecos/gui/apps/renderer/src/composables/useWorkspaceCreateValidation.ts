@@ -12,12 +12,11 @@ import { normalizePath } from './workspaceReplacement'
 
 export type WorkspaceCreateValidationState = 'idle' | 'checking' | 'checked' | 'failed'
 
-// Each check copies the Project and runs ECC, so wait for edits to settle.
+// Wait for wizard edits to settle before starting ECC.
 const DEFAULT_DEBOUNCE_MS = 800
 
 /**
- * Check the Workspace a wizard would create by running Create's ECC commands
- * on a temporary copy of the Project in Electron main, debounced
+ * Check the Workspace a wizard would create through ECC in Electron main, debounced
  * on config changes. Results for an outdated config are discarded. Only
  * `error` issues block Create; warnings and an unavailable check do not.
  */
@@ -82,7 +81,7 @@ export function useWorkspaceCreateValidation(
     () => result.value?.issues.filter((issue) => issue.severity === 'warning') ?? [],
   )
   const blocksCreate = computed(
-    () => state.value === 'checked' && errors.value.length > 0,
+    () => result.value?.availability === 'checked' && errors.value.length > 0,
   )
 
   return { blocksCreate, errors, result, state, warnings }

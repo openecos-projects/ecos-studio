@@ -1,5 +1,5 @@
 <template>
-  <aside class="manager-sidebar" aria-label="Resource categories">
+  <aside class="manager-sidebar" :aria-label="t('resourceCategories')">
     <nav class="resource-nav">
       <button
         v-for="item in items"
@@ -20,11 +20,11 @@
         <i class="ri-question-line" aria-hidden="true"></i>
       </div>
       <div>
-        <strong>Need help?</strong>
-        <p>Learn how to add and manage resources.</p>
+        <strong>{{ t('needHelp') }}</strong>
+        <p>{{ t('learnResources') }}</p>
       </div>
       <button type="button" @click="emit('docs')">
-        View Documentation
+        {{ t('viewDocumentation') }}
         <i class="ri-external-link-line" aria-hidden="true"></i>
       </button>
     </div>
@@ -32,7 +32,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import type { CategoryFilter, SidebarItem } from '@/views/pluginManagerFilters'
+
+const { t } = useI18n()
 
 defineProps<{
   items: SidebarItem[]
@@ -51,7 +54,9 @@ const emit = defineEmits<{
   flex-direction: column;
   justify-content: space-between;
   min-height: 0;
-  padding: 16px;
+  overflow-y: auto;
+  gap: 12px;
+  padding: 12px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
@@ -60,7 +65,7 @@ const emit = defineEmits<{
 
 .resource-nav {
   display: grid;
-  gap: 10px;
+  gap: 4px;
 }
 
 .resource-nav-item {
@@ -111,8 +116,8 @@ const emit = defineEmits<{
 .manager-help {
   display: grid;
   grid-template-columns: 24px 1fr;
-  gap: 10px;
-  padding: 16px;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
@@ -136,7 +141,7 @@ const emit = defineEmits<{
 }
 
 .manager-help p {
-  margin: 3px 0 12px;
+  margin: 3px 0 6px;
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.45;

@@ -103,7 +103,9 @@ chmod +x ./ECOS-Studio*.AppImage
 ./ECOS-Studio*.AppImage
 ```
 
-Use the exact filename if several AppImages are present.
+Use the exact filename if several AppImages are present. The dashboard and
+workbench screenshots below show the Studio redesign. Earlier AppImages may
+have different navigation and workspace setup screens.
 
 For source development, including the optional Nix development shell, follow
 the [development instructions](https://github.com/openecos-projects/ecos-studio/blob/main/ecos/README.md#development).
@@ -111,60 +113,31 @@ Use the AppImage instructions above for the supported release installation.
 
 ### Home Screen
 
-When you launch ECOS Studio, the home screen provides the main entry points.
-The screenshots in this guide were captured from the current desktop app using
-the GCD design. Paths, installed resources, and measured results will differ
-on your machine.
+The **Design Dashboard** opens at launch. Choose **New Backend Workspace** to
+start an RTL-to-GDS design, or **Open / Import Project** to open the Project
+Hub. On a fresh installation, **Frontend RTL Design** opens the experimental
+verification environment.
 
 ![Home screen with design tools, resources, and Project Management](asset/home-light.png)
 
-It contains:
-
-**Design Tools** — two entry cards:
-
-- **Frontend Design** — RTL / Verilog / SystemVerilog verification environment
-  (review, elaboration, lint, simulation, waveforms). This feature is
-  **experimental**: it works, but is under rapid development and may change or
-  break between releases.
-- **Backend Design** — the main chip implementation tool covering
-  **Synthesis → P&R → GDS**. Click this card to enter the backend design
-  environment.
-
-**Quick links:**
-
-- **Resource Manager** — install and manage EDA tools, compilers, PDKs, and MPC
-  templates.
-- **MPC Resources** — browse installed MPC (template and core constraint)
-  packages.
-- **IP Catalog** / **Benchmarks** — placeholder entries; not yet available.
-
-**Command line tools** — shows the install status of the `ecos-ecc` host CLI
-with **Install / Reinstall** and **Uninstall** buttons (see
-[Command Line Tools](#command-line-tools)).
-
-**Project Management** — a dashed-outline button at the bottom that opens the
-project manager (see [Project Management](#project-management)).
+Once you have workspace history, the dashboard offers a workspace to resume,
+recent projects, and activity that needs attention. Open a running workspace
+to follow the flow, or jump to logs or analysis when those actions appear.
+The footer shows environment readiness and the host CLI installation status.
 
 ### Application Shell
 
-The application window is organized as follows:
-
-- **Top Bar** — application menu (File / Edit / View / Help), current project
-  name, quick actions, notifications, theme toggle, and window controls.
-- **Page Content** — the current screen (welcome pages, workspace pages, …).
-- **Status Bar** — version text on the left; a **Terminal** toggle button on
-  the right that shows or hides the built-in terminal panel.
-- **ECOS Agent** — the top bar button shows or hides the Agent. On home
-  screens it opens a drawer, initially 280 px wide; drag its left edge to
-  resize (280–720 px). On the backend workspace dashboard it opens the right
-  panel. The Agent starts hidden when you enter a workspace.
-- **User Guide** — the book button in the top bar opens this guide inside the
-  application. Drag its right edge to resize it; the main work area uses the
-  remaining space. Opening, resizing, and closing the guide keep the application
-  window size unchanged. Studio remembers your preferred panel width and caps
-  it to leave room for the main work area in smaller windows.
-- **Terminal Panel** — a bottom panel with one or more shell sessions (see
-  [Terminal Panel](#terminal-panel)).
+- **Activity rail** (left) — switch between **Design Dashboard**, **Projects**,
+  **Active Workspace**, **Resources & PDK**, and **MPC Templates**. Use the
+  lower buttons for **Environment Doctor**, **Keyboard Shortcuts**, and
+  **Local Storage & Cleanup**.
+- **Top bar** — use the menus, the search icon for the **Command Palette**,
+  the **ECOS Agent** button where available, background tasks, notifications,
+  and **Appearance**.
+- **Help → User Guide** opens this guide alongside your work. Drag the guide's
+  right edge to resize it. Studio remembers the width.
+- **Status bar** — view the version, open active jobs or a parameter sweep
+  when shown, toggle the terminal, and switch between English and Chinese.
 
 ### Menus and Shortcuts
 
@@ -178,17 +151,17 @@ it; while a menu is open, hovering another menu name switches to it. Press
   - **Open Workspace** (`Ctrl+O`) — pick a directory and open that workspace.
   - **Update Workspace** — reopen the creation wizard with the open workspace's settings. See
     [Updating a Workspace](#updating-a-workspace). Disabled while a flow is running.
-  - **Export Signoff Package** _(workspace screens only)_ — review and export
+  - **Export Signoff Package** _(backend workspaces)_ — review and export
     the sign-off package. Disabled while a flow is running.
-  - **Export Design Summary** — export a design summary report.
-- **Edit → Config** _(workspace screens only)_ — open the
+  - **Export Design Summary** _(backend workspaces)_ — export a design summary report.
+- **Edit → Config** _(backend workspaces)_ — open the
   [Step Configuration](#configuring-the-flow) dialog.
 - **View**
   - **Zoom In** (`Ctrl++`) / **Zoom Out** (`Ctrl+-`) / **Reset Zoom**
     (`Ctrl+0`) — scale the whole UI between 80% and 140%. The setting persists
     across launches.
 - **Help**
-  - **Documentation** — open this user guide in a browser.
+  - **User Guide** — open the guide inside Studio.
   - **About** — show version information for all components, with a **Copy
     version info** button for pasting into bug reports.
 
@@ -196,6 +169,8 @@ Global shortcuts on Linux:
 
 | Shortcut                       | Action                                        |
 | ------------------------------ | --------------------------------------------- |
+| `Ctrl+K`                       | Search commands and recent workspaces         |
+| `?`                            | Show keyboard shortcuts                       |
 | `Ctrl+N`                       | New Workspace (open wizard)                   |
 | `Ctrl+Shift+N`                 | New Window                                    |
 | `Ctrl+O`                       | Open Workspace                                |
@@ -226,8 +201,7 @@ CLI as `ecos-ecc` from a separate system terminal.
 
 ### Resource Manager
 
-Open it from the home screen's **Resource Manager** quick link (route
-`/tools`). It manages frontend resources, EDA tools, compiler toolchains, PDKs,
+Choose **Resources & PDK** on the activity rail. It manages frontend resources, EDA tools, compiler toolchains, PDKs,
 and MPC projects.
 
 **Layout:**
@@ -258,6 +232,13 @@ actions depend on the resource and its state:
 - **Uninstall / Remove** — uninstalling asks for confirmation because it cannot
   be undone; _Remove reference_ only unlinks a PDK without touching its files.
 
+For a new installation, use a quick setup suite to select related resources.
+The toolbar lets you choose the download source. Use **Environment Doctor**
+to check required tools and see which components need attention. Open a
+workspace to include its PDK in the check. **Local Storage & Cleanup** shows
+usage by project and managed resource and links back to Project Hub to review
+workspace cleanup candidates.
+
 Use **Install** on a resource card to install it and its required dependencies.
 The dependency tags show which additional resources that action will install.
 
@@ -273,7 +254,7 @@ using `ecc gdsview`.
 
 ### MPC Resources
 
-Open it from the home screen's **MPC Resources** quick link (route `/mpc`).
+Choose **MPC Templates** on the activity rail.
 
 - **Manage** jumps to Resource Manager; **Refresh** reloads the list.
 - **Left** — installed MPC resources (name + version); click to select.
@@ -290,7 +271,7 @@ Open it from the home screen's **MPC Resources** quick link (route `/mpc`).
 
 ### Backend Design Landing Page
 
-Click the **Backend Design** card on the home screen. The landing page offers:
+Search for **Backend Design** in the Command Palette to open the ECC landing page. It offers:
 
 - **Back to ECOS** — return to the home screen.
 - **Open Workspace** — pick a directory; the workspace is registered in the
@@ -309,118 +290,32 @@ Click the **Backend Design** card on the home screen. The landing page offers:
 
 ### Creating a New Workspace
 
-Click **New Workspace** to open the wizard. The dialog can be maximized, and
-its left step strip lets you jump back to any step you have already reached.
-The wizard has seven steps. The example below starts from a project created
-in Project Management, so its project directory and imported RTL are already
-available:
+Choose **New Backend Workspace** on the dashboard, or select a backend project
+in **Project Hub** and click **New Workspace** to reuse its project settings.
 
-**Step 1 — Project Setup.** Choose how to anchor the workspace:
+1. **Project & RTL** — select an existing project or create one under a parent
+   directory. Name the workspace and check the path preview. For synthesis,
+   reuse the project RTL, import files or a filelist, or drop source files into
+   the import area. When creating a project, **Use Template** can populate a
+   GCD, UART, or ALU/register-file starter design. An optional MPC template wraps the imported design.
+   For a post-synthesis starting stage the page is called **Project & Inputs**.
+2. **Design & PDK** — review the design name, top module, clock port, target
+   frequency (MHz), fanout, and die sizing. Select an eligible PDK. Use its
+   default configuration or select the technology LEF, cell LEFs, and Liberty
+   files under advanced PDK settings. Review the design files for the selected
+   starting stage. Synthesis uses RTL, preFloorplan needs a netlist, and later
+   entry points also need a DEF. Add a timing constraint file if applicable.
+3. **Flow & Create** — select **Full RTL-to-GDS**, **Quick Prototype** (through
+   routing), or **Custom Step Range**. Review the start and end steps and any
+   skipped or reused stages. Enable Replay capture here to record subsequent
+   runs. Eligible steps offer their own settings, including manual macro
+   placement, CTS clock tree capture and STA parallel corners. Review the
+   creation checks, then click **Create Workspace**.
 
-- **Select Project** mode — pick an existing **Project Root** (read-only field,
-  click it or **Browse** to choose a directory), optionally pick from the
-  **Recent Projects** list, and set the **Project Name**.
-- **Create Project** mode — enter a **Project Name** and a **Project Parent
-  Path** (click or **Browse** to choose).
-- A preview card shows the resulting project path and the location of
-  `project.json`.
+![Backend workspace wizard showing project selection and the three setup steps](asset/backend-wizard.png)
 
-Names must not contain spaces or Chinese characters.
-
-![Project Setup selects the project that owns the workspace](asset/wizard-01-project.png)
-
-**Step 2 — Import RTL.** Select RTL files or a filelist. ECC copies the selected
-sources into the project's `rtl/` directory and records the design inputs at
-creation. You can reuse an existing project's imported sources; selecting new
-sources replaces that selection. A managed MPC wraps the imported design in its
-frame template; it does not replace the design source. Complete this phase
-before choosing the remaining workspace settings.
-
-![Import RTL reuses project sources or selects replacement sources](asset/wizard-02-rtl.png)
-
-When you create another workspace from the same project, the project's imported
-RTL or filelist remains selected and Spec Setting keeps the project's top module
-instead of requiring another HDL discovery pass. See the
-[RTL-backed example](asset/workspace-reuse-rtl.png) and
-[filelist-backed example](asset/workspace-reuse-filelist.png).
-
-![Repeated workspace setup retains the project RTL and top module](asset/workspace-reuse-rtl.png)
-
-**Step 3 — Basic Info.**
-
-- **Workspace Name** (required; must not contain spaces or Chinese characters;
-  is proposed automatically, such as `ws_0001`).
-- **Description** — optional free text, stored in `params.toml`.
-- **Workspace Location** — read-only preview of where the workspace will be
-  created (`<project root>/<workspace name>`).
-
-![Basic Info names the workspace and previews its directory](asset/wizard-03-basics.png)
-
-**Step 4 — Flow Setup.** Define the execution range of the RTL-to-GDS flow:
-
-When the range includes STA, **STA maximum parallel corners** selects an integer
-from 1 to the configured signoff corner combination count (default 1, serial;
-13 combinations for the standard ICS55 configuration). The choices also respect
-the installed ECC runtime's supported range. ECC stores `sta.max_parallel_corners` in
-`home/params.toml`. The runtime may use fewer workers when CPU or memory is
-limited. Keep the setting at 1 for large designs or constrained hosts.
-
-- A summary strip shows the selected **Start Step**, **End Step**, and step
-  count.
-- Click a step card to set the range. Steps are marked _Reused from source_
-  (locked, when deriving from another workspace), _Skipped by default_, and
-  _Skippable_.
-
-![Flow Setup chooses the execution range and skipped steps](asset/wizard-04-flow.png)
-
-**Step 5 — Design Files.** The inputs depend on the start step (the left rail
-lists what is required and what is complete):
-
-- Start at **Synthesis** — review the sources from **Import RTL** and add an
-  optional **SDC**. Use **Change in Import RTL** to change the source selection.
-- Start at **preFloorplan** — **Verilog** netlist (required) + optional SDC.
-- Start later — **DEF** (required) + **Verilog** (required) + optional SDC.
-  Each single-file input has an **Import …** button that opens a filtered file
-  dialog.
-
-![Design Files reviews imported RTL and adds an optional SDC](asset/wizard-05-files.png)
-
-**Step 6 — PDK Config.**
-
-- Pick a **Process Design Kit** from the imported PDK cards (name, node,
-  source, version, and a readiness badge: ready / unverified / missing /
-  invalid; unqualified PDKs cannot be selected). Card actions: **Re-check
-  PDK**, **Locate** (when files are missing), **Remove PDK** (hover, when not
-  selected), and **Import PDK** at the top.
-- **PDK Path** shows the PDK declared in the project `ecc.toml`; a mismatch
-  raises an amber warning.
-- **External PDK Paths** lets you add project-level extra macro LEF / liberty
-  pools that take part in manual resource picking.
-- **Config Mode** — **Default Config** (ECC's default layout; requires a ready
-  PDK that supports ECC defaults) or **Manual Config** (pick your own Tech LEF,
-  Cell LEF, and Liberty files via the resource picker). Three requirement
-  indicators show whether PDK selection, PDK eligibility, and the chosen config
-  mode are satisfied.
-
-![PDK Config selects a validated PDK and its resources](asset/wizard-06-pdk.png)
-
-**Step 7 — Spec Setting.** Stored in the workspace `home/params.toml`:
-
-- **Design Name** (required; read-only if the project already declares one),
-  **Top Module** (discovers candidate modules from your imported RTL/netlist and
-  suggests them; a **Return to Design Files** shortcut appears when discovery
-  finds nothing), **Clock Signal Name** (required), **Frequency max [MHz]**.
-- **Max Fanout** and the applicable design constraints. After creation, use
-  **Edit → Config** to change step-specific parameters such as placement density.
-- **Die Area** — either explicit **Width × Height**, or **Core Utilization**.
-  With an MPC template, die-area limits are validated live.
-
-![Spec Setting configures the top module, clock, frequency, and die sizing](asset/wizard-07-spec.png)
-
-Click **Create Workspace**. ECOS Studio creates the directory structure,
-generates configuration files, initializes the workspace database, and
-registers the workspace in the project `project.json`. The Step Configuration
-dialog may open automatically afterwards so you can fine-tune parameters.
+Studio registers the new workspace in the project. Open it to inspect the
+configuration or start a run.
 
 ### Creating a Workspace From a Step Output
 
@@ -430,12 +325,12 @@ the wizard is prefilled:
 
 - A **Created from** card on the left shows the source project, workspace, and
   step.
-- **Flow Setup** starts at the next runnable step; earlier steps are shown as
+- **Flow & Create** starts at the next runnable step; earlier steps are shown as
   reused and cannot be selected, and the start step is pinned to that next
   runnable step.
-- **Design Files** reuses the source: DEF comes from the selected step output;
+- **Design & PDK** reuses the source: DEF comes from the selected step output;
   Verilog and SDC default to the source workspace configuration.
-- **PDK Config** and **Spec Setting** default to the source workspace's
+- The PDK and design settings default to the source workspace's
   selection and parameters.
 
 Creation uses `ecc workspace derive SOURCE TARGET --from NEXT_STEP --to END_STEP`, followed by
@@ -448,7 +343,7 @@ start as unstarted, and the target is registered with its own identity and range
 
 For a backend ECC workspace, **File → Update Workspace** opens the same wizard
 as **New Workspace**, filled with the current workspace's inputs and parameters.
-The workspace name and directory stay fixed. On **Design Files**, leave the timing
+The workspace name and directory stay fixed. Under **Design & PDK**, leave the timing
 input unchanged to keep the saved constraints, or import a replacement ECC template.
 Use **Edit → Config** to edit individual stage parameters without rebuilding.
 
@@ -471,57 +366,33 @@ Frontend update is also disabled while a flow is running.
 
 ## Project Management
 
-Click **Project Management** on the home screen, or **Back to Project
-Management** in the workspace shortcuts menu `⋯`. The manager has a
-project/workspace tree on the left and an analysis panel on the right. Returning
-to it from a workspace keeps that workspace's execution running.
+Choose **Projects** on the activity rail or **Open / Import Project** on the
+dashboard to open **Project Hub**. Select a project on the left. Its workspaces
+and project tabs appear on the right. Switching to the Hub while a backend
+flow is running lets you manage another project and keep the run in progress.
 
-![Project Management lists projects and workspaces alongside QoR analysis](asset/project-management.png)
+![Project Hub showing the selected GCD project and its workspace](asset/project-management.png)
 
 ### Projects and Workspace List
 
-**Toolbar:**
+Use the project list to search, import a directory containing `project.json`,
+or create a project. The project menu offers **Check project** for backend
+projects and **Remove project** to unregister one. Use the selected project's
+header to create or import a workspace.
 
-- **Search** — matches project and workspace names, paths, top module, PDK,
-  workspace IDs, steps, and statuses. Searching automatically expands matches.
-- **Import** — pick a directory containing a `project.json` to register an
-  existing project (a toast explains if the directory is not a valid project).
-- **New project** — create a project (disabled while the app is shutting down).
+On **Overview**, select a workspace row to inspect it or use **Open** to enter
+it. Rows show progress and the current step when available. Open a backend
+workspace's **⋯** menu to act on that workspace directly:
 
-**Project rows** (sorted by last opened, 20 shown by default with **Show all /
-Show fewer**):
-
-- Click the **▸/▾** arrow to expand/collapse the workspace tree.
-- **New** — create a workspace under this project (opens the wizard with the
-  directory locked to the project).
-- **⋯** — **Import workspace** (register an on-disk workspace into the
-  project's `project.json`; already-registered workspaces are reported),
-  **Check project** (backend projects only; explicitly run the full consistency
-  check and show repair actions for any findings), or
-  **Remove project** (removes the project from the list only — files stay on
-  disk and can be re-imported).
-
-**Workspace rows** show the workspace ID, its step range
-(`startStep -> endStep`), provenance (`from <workspace> / <step>` when derived),
-and status: while executing, the current operation and a running/queued/
-cancelling badge; otherwise the current flow status.
-Running backend rows name the actual executing flow step, for example
-**Synthesis running** or **macroPlacement running**, and update as the flow advances.
-
-Backend flow status is loaded only for displayed workspace rows. Collapsed
-projects and rows hidden by the preview limit do not load their flow files;
-expanding them loads their current state. Displayed rows update when their flow
-files change. Unreadable or missing state shows **Status unavailable**, while
-an unfinished execution whose process is gone shows **Interrupted**. Browsing
-the list does not run a full consistency scan or repair workspace state.
-
-- **Open** — open the workspace.
-- **⋯** — **Create from output** or **Delete workspace** (red).
-- **Create from output** opens a popover listing all committed steps and their
-  status. Steps that completed with a Verilog output can be clicked; a
-  confirmation dialog shows the target path and the input artifacts (source
-  output, DEF, Verilog, SDC). **Continue** opens the prefilled wizard (see
-  [Creating a Workspace From a Step Output](#creating-a-workspace-from-a-step-output)).
+- **Execution** offers run or restart, resume, and **Run Range / Step…**.
+  Choose a range or one step, check the command preview, and confirm. **Stop
+  Flow** is available for a cancellable managed run.
+- **Branch & Compare** includes **Fork Workspace…**. To start at the step
+  after a saved result, choose **Create from output**, select an eligible
+  output, and continue into the prefilled wizard.
+- **Maintenance & Signoff** includes configuration refresh, flow reset,
+  signoff export and archiving. **Reset Flow** clears flow state. Read the
+  confirmation and check the workspace ID before proceeding.
 
 ### Creating a Project
 
@@ -549,14 +420,14 @@ The dialog previews the manifest path (`<location>/project.json`) and validates
 the inputs inline (missing directory, unloaded MPC spec, …). **Create** writes
 the backend project's `ecc.toml` and `project.json`, imports its RTL, and
 registers the project. Creating a project does not run its flow; use the
-project row's **New** action to create a workspace next.
+project header's **New Workspace** action to create a workspace next.
 
 ![New Project selects Backend or Frontend and imports backend RTL](asset/new-project-dialog.png)
 
 ### Importing Projects and Workspaces
 
 - **Import project** (toolbar) — register an existing project directory.
-- **Import workspace** (project row `⋯`) — register a workspace directory into
+- **Import workspace** (selected project header) — register a workspace directory into
   a project.
 
 ### Removing and Deleting
@@ -571,47 +442,33 @@ project row's **New** action to create a workspace next.
 
 ### Project Analysis
 
-The right panel analyzes the selected project or workspace. It has two tabs
-(**Dashboard** / **Step Analysis**; `←`/`→` and `Home`/`End` switch tabs).
+For backend projects, use the selected project's tabs:
 
-**Dashboard tab:**
-
-- **Project health** — flow progress bar with per-status counts, sign-off
-  readiness cards, and a **Set baseline** button that marks the selected
-  workspace as the QoR baseline (two-click Confirm/Cancel because it writes
-  `project.json`).
-- **Recommended workspace** — the best candidate with its QoR score, sign-off
-  label, rationale, and PPA metrics; click its ID to select it or **Open in
-  Step Analysis** to drill down.
-- **QoR record breakdown** — per-dimension scores with expandable diagnostics
-  (status, confidence, severity, evidence, suggested intervention, validation
-  requirement) and record details (evidence completeness, feasibility gates,
-  power).
-- **QoR trend chart** — a lollipop chart of QoR scores across workspaces with
-  the baseline highlighted; click a point to select that workspace.
-- **Workspace comparison** — a sortable table (click any column header to
-  toggle ascending/descending) with a search box, an **Attention only** filter,
-  and **Reset**. Columns include workspace (with best/baseline badges),
-  progress, QoR score, blocking issue counts, sign-off readiness, and per-metric
-  columns. **Debug** jumps to Step Analysis.
-- **Needs attention** — project-level risks and regressions (severity tags such
-  as CRIT/WARN, workspace/step, title, details). Click a row to drill into the
-  corresponding step/metric. Shows 6 by default with **Show all / Show fewer**.
-
-**Step Analysis tab** — step-level comparison across workspaces: step
-comparison charts, per-workspace summaries, QoR trends, and selectable issue
-metrics.
+- **Overview** lists the workspaces, their lineage where branches exist, and
+  sweep batches. Expand **Design Spec** to compare measured results against
+  project targets, or **Flow Analysis** for additional project metrics.
+  Under **Flow Analysis**, use **Dashboard** to inspect project health, QoR
+  trends and the recommended workspace. Select **Step Analysis** to compare
+  a specific step or investigate a flagged metric across workspaces.
+  Start a parameter sweep from a selected workspace to create
+  variants. Use the batch controls to queue runs and inspect their progress.
+- **Compare** lets you select two workspaces and inspect differences against
+  a baseline. For a sweep, review the available PPA trade-offs and parameter
+  sensitivity before choosing a candidate. Export a comparison as Markdown
+  to share the measured results.
+- **Sources** opens the project's design files. Follow HDL diagnostics to the
+  relevant line or edit timing constraints. When Studio detects changed
+  sources, review the diff and create a verification branch to test them.
+- **Config** groups project settings and physical constraints. Use **Fork
+  with Constraints** to try changed values in a new workspace. The selected
+  workspace also has controls for annotations and locking.
 
 ### Recovery and Background Operations
 
-Conditional panels above the analysis view:
-
-- **ProjectComparisonRefreshStatus** — when automatic refresh is unavailable, a
-  warning with a manual **Refresh** button.
-- **Project Background Operation** — when the selected workspace has a queued,
-  running, or cancelling background operation (step run or full flow), with
-  **Cancel**, **Retry Snapshot** (on snapshot failure), and **Open Workspace**
-  actions.
+A project consistency warning provides a way to inspect registration problems.
+Use **Check project** in the backend project menu to see findings before
+choosing a repair. Use **Background Tasks** to inspect a running operation
+or retry a failed final snapshot save.
 
 ---
 
@@ -622,63 +479,43 @@ main place to run steps and inspect their results.
 
 ### Navigation Sidebar
 
-The left rail contains **Dashboard**, **Metrics**, **Step Trends**, **DB
-Trends**, **DRC**, **Timing**, **Power**, **LVS**, and **Antenna**. **Metrics**
-opens a dialog with **Chip Basic Info** and **Key Metrics**. The remaining
-analysis entries open dialogs over the Flow dashboard. Select individual flow
-steps through the diagram's cards.
+The global rail's **Projects** button returns to Project Hub. **Active
+Workspace** takes you back to the open design. Inside a backend workspace,
+use the tabs below the command header to move between flow, logs, analysis,
+parameters, iterations and signoff.
 
 ### Workbench Layout
 
-The dashboard fills the workspace while Agent is hidden. Use **ECOS Agent** in
-the top bar to show its panel on the right; the initial split gives it 25% of
-the workbench width. Drag the divider to adjust it. Hiding Agent removes that
-panel and divider so the dashboard fills the available width again.
-
-The separate **Show/Hide information panel** top-bar control also affects the
-right panel. If Agent is enabled but its panel is not visible, check that
-**Show information panel** is selected.
+The header identifies the workspace and its PDK. With multiple workspaces in
+the project, use the selector to switch between them. Click the frequency
+badge to inspect the configured target and the primary clock constraint. If
+the timing file defines the primary clock period, open the SDC in **Sources**
+to inspect the effective constraint. Open **Spec & Notes** to compare project
+targets with measured results where available.
 
 ### Home Dashboard
 
-- **Flow diagram** — each card shows the step's execution state, elapsed
-  runtime, peak memory, checklist state, and layout thumbnail when available.
-  The status icon opens a step-run dialog; **Details**, **Reports**, and
-  **Log** open that step's results. The mainline is `Synthesis → Pre Floorplan
-  → Macro Placement → Post Floorplan → preplace → Place → diff_sizing → CTS →
-  Legalization → Sizer → Route → Filler`. After Filler, `LVS`, `DRC`,
-  `Antenna Check`, `Post-Route LEC`, `RCX → STA`, and `Power Analysis → EMIR`
-  appear as dependency branches that converge on Harden. Use the zoom slider,
-  wheel, or drag to navigate, and the expand button to view the diagram full
-  screen. Branches describe the displayed dependencies; they do not promise
-  that the checks execute in parallel.
-- **Quality of Results** — the current QoR v3 score out of 100, or **NR** when
-  the design is not rated. **QoR details** opens the full assessment and any
-  available baseline comparison.
-- **Signoff Checklist** — pass rate and passing, blocked, warning, and
-  unavailable counts. **Sign-off details** lists the findings and evidence.
-- **Signoff card** — after Harden, **Review & export** becomes available when
-  mandatory verification steps and their checklists pass. Review the package
-  before exporting; a completed runtime step alone does not certify signoff.
-- **Stale-result notice** — identifies results from an earlier configuration.
-  They remain available for inspection but do not count as current signoff
-  evidence.
+![Backend workspace with its six tabs and the four-stage Flow DAG](asset/backend-workbench.png)
 
-Use the sidebar analysis dialogs for runtime and peak-memory trends, database
-metrics across steps, DRC statistics, timing details, power summaries, LVS
-connectivity, and Antenna Check coverage. Open **Metrics** for chip
-configuration, die and cell counts, and available timing metrics. Missing
-results show their availability instead of a fabricated zero.
+| Workspace tab | What to do there |
+| --- | --- |
+| **Flow DAG** | Follow the four-stage flow diagram. Select a step card to open its inspector. Running cards show elapsed time and available progress or memory readings. Open a saved layout from the inspector. |
+| **Live Logs** | Follow the run across tools, filter by step or search across steps, and compare against baseline logs when available. Follow a recognized source location into the editor. |
+| **Engineering Analysis** | Open QoR, timing, DRC, LVS, antenna, RCX/power/EMIR, checklists, or step and database trends. In **QoR Overview**, compare the current workspace with the baseline. QoR v4 can show an **Interim (unverified)** score while final evidence is incomplete. Check the signoff gates before using a result for delivery. |
+| **Parameters & Recipes** | Inspect step parameters, review a PPA recipe’s proposed values and earliest affected steps, then choose **Fill Draft**, **Fork Experiment**, or **A/B Sweep** when available. |
+| **Iterations** | Inspect run history, open an earlier run's logs, and apply or fork from an available parameter snapshot. |
+| **Signoff** | Inspect the gates, open their underlying analyses, and review the delivery package before exporting it. |
 
-![Workspace Flow dashboard with mainline and post-route branches, QoR, and Signoff Checklist](asset/overview-light.png)
+The graph groups steps into **Synthesis & Floorplan**, **Placement & Clock**,
+**Optimization & Routing**, and **Verification & Signoff**. Use its zoom and
+fit controls to follow the connections to Harden and the signoff review.
 
-In this example, Harden succeeded while EMIR remains incomplete because no
-process technology file was configured. The warning remains visible in the
-checklist; see [Advisory Checks](#advisory-checks).
+A stale-result notice identifies evidence produced with an earlier
+configuration. Rerun the affected steps before using it for signoff.
 
 ### Timing
 
-Open **Timing** from the left rail to inspect the current workspace’s STA
+Open **Engineering Analysis → Timing** to inspect the current workspace’s STA
 results by corner and path group.
 
 - **Overview / Summary** — separate worst setup/hold WNS and TNS KPIs (also
@@ -711,7 +548,7 @@ results by corner and path group.
   or updating the workspace refreshes these results automatically. Missing
   or changed artifacts remain unavailable until current results can be read.
 
-![Timing analysis with setup and hold results across corners](asset/timing-analysis.png)
+When CTS tree data is available, use the clock topology panel to locate a clock in Chip Viewer.
 
 ---
 
@@ -726,15 +563,16 @@ Existing workspaces retain their stored sequence.
 
 ### Starting and Re-running
 
-- Use **▶ Run** in the Flow diagram header to run the full flow.
-- Click a step card's execution-state icon to open its run dialog and run
-  that step.
-- Finished flows and steps ask for confirmation before rerunning. A rerun can
-  invalidate dependent downstream results; read the confirmation first.
-- The Run control shows a spinner while that workspace is busy. Runs started
-  through the built-in terminal update the same control.
-- Close an open Chip Viewer for the affected step before rerunning it. Run
-  stays disabled while the Viewer is saving edits.
+- Click **Run Full Flow** in the workspace header, or **Resume** to continue
+  an unfinished flow. Choose **More → Run Range** to set the start and end.
+  **More → Preflight Check** lets you inspect readiness before execution.
+- To run one step, click its card in **Flow DAG**, open **Step actions** (⋯)
+  in the inspector, and choose **Run Step (--only)**. The same menu offers
+  **Run From Here (--from)**, **Run To Here (--to)** and **Force Rerun
+  (--force)**. Rerunning can invalidate downstream results.
+- Watch the running banner for progress. Use **Logs** to follow output or
+  **Stop** when cancellation is available. Wait for layout edits to finish
+  saving before rerunning a step.
 
 Separate workspaces can run concurrently, including workspaces within one
 project. Use **Background Tasks** to track them. Each flow uses its own
@@ -756,7 +594,7 @@ because it failed as a nonblocking advisory check. Antenna Check can execute
 successfully and still require coverage review.
 
 The dashboard, **Background Tasks**, and visible workspace rows in **Project
-Management** follow the current execution. You can return to Project Management
+Hub** follow the current execution. You can return to Project Management
 without stopping the flow. CLI runs against that workspace also update these
 surfaces; you do not need to reopen the workspace to see progress.
 
@@ -771,13 +609,11 @@ terminal state when you want execution to stop.
 
 ### Viewing Logs
 
-Click **Log** on a flow step card to open its log dialog. The viewer groups
-output by step and tool and supports copying, expanding, and following the
-latest output. It follows the tail only while you are near the bottom, so you
-can scroll up to read earlier messages. Errors and warnings have distinct
-colors; the editor's context menu provides Copy and search actions.
-
-![Step Log shows the real EMIR configuration error](asset/step-log.png)
+Select the card in **Flow DAG** to see its **Log** tab. Filter the preview by
+keyword or errors, or copy the displayed lines. For the complete run, open
+**Live Logs** and select a step or **All / Live Stream**. Use cross-step search
+to find which step first reported an error. A baseline log comparison is
+available when the project has a baseline with logs.
 
 ### Advisory Checks
 
@@ -827,13 +663,17 @@ ecc project set design.top gcd
 ecc project set design.clock_port clk
 ecc param set design.frequency_mhz 100
 ecc param set floorplan.core_util 0.6
-ecc param set place.target_density 0.2
+ecc param set placement:place.target_density 0.2
 # Configure this before creating the workspace if you will run EMIR.
 ecc param set emir.technology_file_path /path/to/process.tech
 ecc workspace create ws_0001
 ```
 
-In Studio, import the project through **Project Management**, then open
+The `placement:` prefix scopes density to the placement step. If the timing
+input defines a primary clock, its period determines the effective frequency.
+Check the MHz badge in the workspace header to inspect the constraint.
+
+In Studio, choose **Projects → Import**, select the project directory, and open
 `ws_0001`. Keep the dashboard visible and start its flow from the terminal:
 
 ```bash
@@ -870,32 +710,28 @@ another terminal session and run a different workspace.
 
 ## Inspecting Flow Steps
 
-Use the actions on a step's Flow diagram card to inspect it without leaving
-the workspace dashboard.
+Select a **Flow DAG** card to open its inspector alongside the diagram. Use
+the previous and next arrows to inspect adjacent steps. **Step actions** (⋯)
+contains execution, configuration and eligible fork, comparison and viewer
+actions.
+
+![Synthesis inspector with the Step actions menu open](asset/step-actions.png)
 
 ### Checklist Details
 
-**Details** opens the step's checklist findings, including state, summary, and
-source. Expand the available evidence to inspect its content. Use the overall
-**Sign-off details** link to review findings across the whole workspace.
-
-![Checklist Details expands the evidence behind a step result](asset/step-checklist.png)
+Open **Checklist** in the inspector and expand a finding to read its evidence.
+Use **Engineering Analysis → Checklist** for findings across the workspace.
 
 ### Reports
 
-**Reports** opens a file list and text preview. Select a report, use **Refresh
-reports** to reload the list, or maximize the dialog. Large reports show a
-truncation notice when the preview reaches its limit.
-
-![Reports displays a selected STA report beside the report list](asset/step-reports.png)
+Open **Reports** in the inspector and select a file to preview its text. Check
+the displayed path and truncation notice when inspecting a large report.
 
 ### Layout
 
-Click an available thumbnail to open the saved step geometry in Chip Viewer.
-A step may legitimately have no layout, for example a report-only check.
-Missing or stale geometry has an explanatory tooltip and cannot be opened as
-current layout data. Use **Edit → Config** for step parameter changes and the
-sidebar analysis dialogs for cross-step results.
+Click an available layout preview **in the inspector** to open that step's saved geometry in Chip
+Viewer. Report-only steps may have no geometry. When comparison data is
+available, **Step actions → Compare** opens a geometry comparison.
 
 ---
 
@@ -932,7 +768,8 @@ layouts — large layout data stays out of the Electron renderer.
 
 ### Opening the Chip Viewer
 
-To preview a standalone DEF layout, choose **View → DEF Layout** and select a
+To preview a standalone layout from a backend workspace, choose
+**View → DEF Layout** and select a
 `.def` or `.def.gz` file. Studio uses an available PDK installation to create a
 new workspace beside the file, runs its `defview` step, and opens the resulting
 layout in Chip Viewer. Install a PDK through Resource Manager before using this
@@ -940,12 +777,11 @@ action.
 
 ![View menu with the standalone DEF Layout action](asset/def-layout-menu.png)
 
-Click a step card's layout thumbnail in the Flow diagram. The viewer opens the
-saved geometry snapshot for that step. For **preFloorplan** and
-**macroPlacement**, choose **View layout** or **Enter edit mode** in the
-confirmation dialog. Before **macroPlacement** has its own output, its card
-shows **Place macros** and uses the latest **preFloorplan** geometry to start
-the editable session.
+In **Flow DAG**, select a card, then click the saved layout preview in its
+inspector. When geometry is available without a preview image, use **Step
+actions → Open Chip Viewer**. The workspace header also offers **Open Chip
+Viewer** when a layout is available. For an editable macro session, see
+[Macro Placement Editing](#macro-placement-editing).
 
 You can also use the built-in terminal:
 
@@ -958,14 +794,15 @@ ecc gdsview --project /path/to/project --workspace ws_0001 --step Harden
 available GDS in KLayout and requires the KLayout GUI. A step needs the
 corresponding output files before either command can open it.
 
-![Fullscreen Chip Viewer showing GCD routing and physical-layer controls](asset/chip-viewer.png)
-
-The screenshot uses the software renderer in a virtual machine. Hardware GPU
-availability determines whether 3D mode is offered.
+The viewer's workspace step selector lets you switch between saved layouts.
+In **Engineering Analysis**, use a **Locate** or inspection action on a
+supported result (for example a DRC rule/layer finding or a CTS clock) to
+focus the corresponding layout. Selecting an object in the connected viewer
+shows its available instance, net, and layer information back in Studio.
 
 ### Layout Replay
 
-To record a flow, enable **Capture Replay data** in **Flow Setup** when creating
+To record a flow, enable **Capture Replay data** in **Flow & Create** when creating
 the workspace, then run the desired steps. For an existing workspace, enable
 capture in the terminal before rerunning those steps:
 
@@ -973,7 +810,7 @@ capture in the terminal before rerunning those steps:
 ecc param set replay.enabled true --project /path/to/project --workspace ws_0001 --plain
 ```
 
-After execution finishes, click **Replay** beside **Run Flow**. This opens a
+After execution finishes, click **Replay** in the workspace header. This opens a
 separate native viewer. The button appears when capture is enabled; enabling
 capture does not create recordings for earlier runs.
 
@@ -987,6 +824,10 @@ Replay can show synchronized 2D and 3D layouts on supported GPUs. Movement and
 spatial reveal animations help inspect recorded changes; they do not represent
 additional solver samples. Steps without recordings remain visible with an
 unavailable indication. Rerun a step with capture enabled to record it.
+
+Drag the divider to resize the synchronized 2D and 3D views. Use the export
+controls to save a PNG of a frame or record an animation as GIF or MP4.
+Animation export requires `ffmpeg` on the viewer's PATH.
 
 ### EMIR IR Drop Heatmap
 
@@ -1021,7 +862,7 @@ parsed for this visualization.
   pans. **Arrow keys** — pan by 10%.
 - **`F` / `Home`** — fit the whole layout.
 - **`Q`** — toggle 2D / 3D. In 3D: `1`/`T` top, `2`/`I` isometric, `3` front,
-  `G` grid, wheel dollies the camera. 3D presets (Iso / Top / Front), shading,
+  `Shift+G` grid, wheel dollies the camera. 3D presets (Iso / Top / Front), shading,
   lighting, and theme (Engineering / EDA Classic / Diorama / Cyber, …) are in
   the sidebar. If no supported hardware GPU is available, the Viewer uses
   software rendering for 2D and disables 3D.
@@ -1033,39 +874,51 @@ parsed for this visualization.
 
 ### Sidebar Panels
 
-- **VIEW** — Save / Discard (edit mode), diagnostics and selection panels,
-  2D/3D toggle, **Fit layout to view**, **Reload geometry snapshot**, ruler,
-  unit toggle, and `?` shortcut help.
-- **PHYSICAL LAYERS** — per-layer visibility checkboxes.
-- **DRAWING DATA** — a tri-state tree of object categories (instances: macro /
-  standard cell / filler; nets: signal / clock / other) to show or hide.
-- **QUERY / SELECTION / DIAGNOSTICS** — search (`Ctrl+F` or `/`), selected
-  object properties, and diagnostics. Search hits are highlighted with a
-  two-color outline.
+Use the left dock's **Query** tab to search and **Inspect** to read the
+selected object's properties or design diagnostics. **Analysis** appears when
+the snapshot contains analysis results. An editable macro session adds a
+**Macros** tab.
+
+On the right, use the layer and drawing-data controls to hide geometry or
+isolate a layer or object class. Highlight a net and dim surrounding geometry
+to follow its route. Save layer visibility settings under **Profiles**, or
+press **B** in 2D to bookmark a view. The status bar shows the current step,
+rendering mode and cursor coordinates.
 
 ### Analysis Tabs
 
-When data exists, tabs appear at the top:
+In the **Analysis** dock, choose a result available for this snapshot:
 
 - **DRC** — violation list; jump between violations.
 - **ANTENNA** — antenna violations.
+- **Timing**, **Clock Tree**, **LVS**, and **Report** expose additional
+  results when the selected snapshot includes them.
 - **MAP** — heat-map data with transparency slider, `H` to hide, `N` /
   `Shift+N` to jump to the next / previous hotspot, `Space` to switch between
   the current and previously selected map.
 
 ### Macro Placement Editing
 
+If manual macro placement is enabled and the flow reaches **Awaiting manual
+macro placement**, choose **Launch Native Chip Viewer · Edit Macros** in the
+banner. Select a macro in the browser, drag it with the alignment guides or
+enter X/Y coordinates. Inspect the live `macro_location.tcl` preview. Use
+**Save & Resume Flow** when ready to commit the placement and continue.
+
 Open **Edit → Config → Floorplan** to inspect `config/macro_location.tcl`.
 **Update** imports a prepared Tcl placement file. ECC's `macro` commands also
 manage manual placements; use `ecc macro --help` for the available operations.
 After changing placements, rerun the affected floorplan stages and their
-dependents to regenerate results. Opening the **preFloorplan** or
-**macroPlacement** thumbnail offers view and edit choices; other thumbnails and
-`ecc chipview` open a viewing session.
+dependents to regenerate results. To reopen the editor, select **preFloorplan** or **macroPlacement** in the
+Flow DAG and choose **Step actions → Launch Native Chip Viewer · Edit Macros**
+when geometry is available.
 
 ### Keyboard Shortcuts
 
-Press **`?` or `F1`** inside the viewer for the full shortcut overlay.
+Press **`?` or `F1`** inside the viewer for its shortcut overlay. Use
+`Alt+PageUp` / `Alt+PageDown` to switch workspace steps, `G` to go to a
+coordinate, `C` to copy the cursor coordinate, and `Ctrl+Shift+S` to export
+the viewport as a PNG.
 
 ---
 
@@ -1091,13 +944,8 @@ default width of 280 px, which you can resize by dragging its left edge.
   you can also describe parameter changes in chat.
 - Replies render Markdown. **Choices** collect answers, **Tool progress**
   shows execution details, and optimization cards show the active episode.
-  Inspect layout and report artifacts through the dashboard's step cards.
-
-The Agent below is connected to the open workspace. Its operation choices
-include rerunning a stage, continuing a flow, creating a workspace, and
-starting optimization.
-
-![Workspace Agent ready with operation choices beside the Flow dashboard](asset/workspace-agent.png)
+  Expand a step’s result group in the conversation to view its reports and
+  layouts. The Flow DAG inspector also provides access to the saved outputs.
 
 ### Guided Setup and Quick Start
 
@@ -1186,12 +1034,11 @@ frontend screens display a warning that behavior may change between releases.
 
 ### Frontend Landing Page
 
-Reaches via the **Frontend Design** card. Mirrors the backend landing page:
-
-- **Back to ECOS**, **Open Workspace**, **New Workspace** (opens the frontend
-  wizard), and a **Recent Workspaces** list filtered to frontend projects —
-  same badges, _View All / Collapse_, remove-from-list, and
-  unrecognized-state behavior as the backend page.
+Choose **Frontend RTL Design** on the dashboard or find **Frontend Design**
+in the Command Palette. Use **New Workspace** to start the frontend wizard,
+**Open Workspace** to select a directory, or **Projects** to open Project Hub.
+Use the search field and **All / Running / Failed** filters to find a recent
+frontend workspace.
 
 ### Frontend Workspace Wizard
 
@@ -1232,18 +1079,19 @@ Three steps (the left step strip allows going back):
 - **Left icon rail** — Home, Prepare, Src, Review, Elab, Lint, Sim, Wave (Src
   and Wave are fullscreen views; the others are flow steps). Status badges as in
   the flow overview. General RTL omits the CPU simulation and waveform steps.
-- **Flow panel** (240 px) — Done / Run / Fail / Wait counters, a total progress
+- **Flow Overview** (collapsible) — Done / Run / Fail / Wait counters, a total progress
   bar, the step list with per-step peak memory and runtime, and (on Home) the
   run-mode dropdown (**Run Frontend Flow** / **ReRun Frontend Flow**) plus the
-  **▶ Run** button.
-- **Step header** — status, runtime, tool, case counts (sim), **Log** button,
-  **Run / Cancel** (not on sim; running shows a timer), and **Refresh**.
+  **Run** button.
+- **Step header** — workspace context,
+  **Run / Cancel** for eligible steps, and **Refresh**. The simulation suite
+  has its own run controls.
 - **Bottom console** — a draggable height panel with **Problems** (issues in
   the current log; click to open) and **Log** (log-file selector + viewer)
   tabs.
-- **Home view** — summary tiles (workspace name, step count, completed x/y,
-  next step), the read-only **Frontend Configuration** card, a **Workspace
-  Home** status card, and a **Workspace Guide**.
+- **Home view** — check workspace progress, then use **Continue** or select a
+  stage in **Flow Pipeline**. **Sources** opens the editor and **Waveforms**
+  opens the CPU profile’s waveform view.
 
 ### Step QoR
 
@@ -1319,7 +1167,8 @@ The **Cases** tab lists regression results:
 
 The **Src** view is a fullscreen source workspace:
 
-- Left — file list with per-file diagnostic badges (red errors, amber
+- Left — search by filename or enable content search to jump to a matching
+  line. The file list shows per-file diagnostic badges (red errors, amber
   warnings).
 - Right — a Monaco editor toolbar with status (Saved / Unsaved / Saving /
   Loading), **Reload**, **Save** (only with unsaved changes; files over 4 MB
@@ -1393,17 +1242,20 @@ and workspace-selection examples.
 
 ### Theme, Zoom, and About
 
-- **Theme toggle** (sun/moon) in the top bar switches light/dark; the choice
-  persists and editor colors follow.
+- **Appearance** (palette icon) lets you choose Light or Dark and a color preset. Studio remembers the selection.
 - **View menu** zoom (80–140%, persisted).
 - **Help → About** shows component versions with **Copy version info**.
 
 ### Exporting Results
 
-**Signoff delivery:** **File → Export Signoff Package** opens the review
+**Signoff delivery:** **Signoff → Review Signoff Package** opens the inline review.
+**File → Export Signoff Package** opens the review
 dialog. Check its resource summary and risks. **Ready to Export** or **Export
 With Attention** permits export; **Export Blocked** requires resolving the
 listed blockers. This action is disabled while a flow runs.
+
+For a Markdown copy or a printable report, open **Signoff → Export Report**
+and choose **Export Markdown** or **Print Report**.
 
 **Design summary:** **File → Export Design Summary** previews LaTeX, Markdown,
 Typst, CSV, or text. Copy the current format, save it, or use **Export All
@@ -1431,8 +1283,8 @@ that every external input can be replayed on another machine.
 
 **A flow step failed**
 
-1. Click **Log** on the failed step's Flow diagram card.
-2. Open **Details** for its checklist and inspect the relevant evidence.
+1. Select the failed **Flow DAG** card and read its **Log** tab.
+2. Open **Checklist** in the same inspector and expand the relevant finding.
 3. Verify the project's design inputs, PDK, and workspace parameters.
 4. Fix configuration via **Edit → Config**, then re-run the step.
 
@@ -1469,9 +1321,9 @@ branch instead of deleting identity data to force it open.
 
 **The Run button is disabled**
 
-- A flow is already running, or
-- the Chip Viewer is saving layout edits (tooltip explains), or
-- the app is finalizing a background operation.
+Check **Background Tasks** for an active run or a pending save. Finish saving
+any open layout edits, then use **More → Preflight Check** in the workspace
+header to inspect readiness.
 
 **"Stale" badges and warning bars**
 
@@ -1480,8 +1332,8 @@ branch instead of deleting identity data to force it open.
 
 **Layout thumbnail cannot be opened**
 
-- The tooltip on the step card's thumbnail names the reason: too large, invalid,
-  changed externally, stale, or missing.
+- Select the step and check its inspector for a saved layout. A step with no
+  captured geometry or only a text report has no layout to open.
 
 **Performance**
 
@@ -1491,7 +1343,7 @@ branch instead of deleting identity data to force it open.
 
 **Getting help**
 
-- **Help → Documentation** opens this guide.
+- **Help → User Guide** opens this guide.
 - Report bugs or request features: [GitHub Issues](https://github.com/openecos-projects/ecos-studio/issues).
 - Ask questions: [GitHub Discussions](https://github.com/openecos-projects/ecos-studio/discussions).
 - **Help → About → Copy version info** pastes versions into your report.

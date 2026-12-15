@@ -9,14 +9,17 @@
           <select
             v-if="versions.length > 1"
             v-model="selectedVersion"
-            :aria-label="`${row.name} download version`"
+            :aria-label="t('downloadVersion', { name: row.name })"
             :disabled="row.statusKind === 'installing'"
           >
             <option v-for="version in versions" :key="version" :value="version">
               v{{ version }}
             </option>
           </select>
-          <small v-else :title="metaText">{{ metaText }}</small>
+          <small v-if="versions.length <= 1" :title="metaText">{{ metaText }}</small>
+          <small v-else-if="selectedSize !== '-'" :title="t('downloadSize')">{{
+            selectedSize
+          }}</small>
         </span>
         <p
           v-if="row.progressMessage || row.description"
@@ -70,7 +73,7 @@
             :aria-valuenow="row.progressPercent"
             aria-valuemin="0"
             aria-valuemax="100"
-            :aria-label="`${row.name} installation progress`"
+            :aria-label="t('installProgress', { name: row.name })"
           >
             <span></span>
           </span>
@@ -79,8 +82,8 @@
               v-if="homepageUrl"
               type="button"
               class="row-action-btn icon-only info"
-              data-title="Homepage"
-              aria-label="Open homepage"
+              :data-title="t('homepage')"
+              :aria-label="t('openHomepage')"
               @click.stop="emit('homepage')"
             >
               <i class="ri-external-link-line" aria-hidden="true"></i>
@@ -104,20 +107,47 @@
       </div>
     </div>
 
-    <!-- Slot for future notices (e.g. dependency conflicts). -->
+    <div v-if="row.statusKind === 'error' && row.errorDetail" class="card-diagnostics">
+      <button
+        type="button"
+        class="row-action-btn"
+        :aria-expanded="detailsOpen"
+        @click="detailsOpen = !detailsOpen"
+      >
+        {{ t('details') }}
+      </button>
+      <button
+        v-if="canRetryWithCnb"
+        type="button"
+        class="row-action-btn info"
+        @click="emit('retryWithCnb', selectedVersion || undefined)"
+      >
+        {{ t('retryWithCnb') }}
+      </button>
+      <div v-if="detailsOpen">
+        <pre tabindex="0">{{ row.errorDetail }}</pre>
+        <button type="button" class="row-action-btn" @click="copyDetails">
+          {{ t(copyState) }}
+        </button>
+      </div>
+    </div>
+
     <slot name="notice"></slot>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { ResourceRow } from '@/views/pluginToolsRows'
+import { useI18n } from '@/i18n'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { formatResourceSize, type ResourceRow } from '@/views/pluginToolsRows'
 import {
   cardActionsForRow,
   cardMetaText,
   homepageUrlFor,
 } from '@/views/pluginResourceCards'
 import type { PluginCardActionId } from '@/views/pluginResourceCards'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   row: ResourceRow
@@ -128,7 +158,38 @@ const emit = defineEmits<{
   action: [id: PluginCardActionId]
   installVersion: [version: string]
   homepage: []
+  retryWithCnb: [version: string | undefined]
 }>()
+
+const detailsOpen = ref(false)
+const copyState = ref<'copy' | 'copied' | 'copyFailed'>('copy')
+let copyFeedbackTimer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => props.row.errorDetail,
+  () => {
+    detailsOpen.value = false
+    copyState.value = 'copy'
+    clearTimeout(copyFeedbackTimer)
+  },
+)
+onBeforeUnmount(() => clearTimeout(copyFeedbackTimer))
+
+async function copyDetails(): Promise<void> {
+  const detail = props.row.errorDetail
+  if (!detail) return
+  try {
+    await navigator.clipboard.writeText(detail)
+    if (props.row.errorDetail !== detail) return
+    copyState.value = 'copied'
+  } catch {
+    if (props.row.errorDetail !== detail) return
+    copyState.value = 'copyFailed'
+  }
+  clearTimeout(copyFeedbackTimer)
+  copyFeedbackTimer = setTimeout(() => {
+    copyState.value = 'copy'
+  }, 1500)
+}
 
 const actions = computed(() =>
   cardActionsForRow(props.row, { importing: props.importing }),
@@ -141,6 +202,24 @@ const versions = computed(() =>
     : [],
 )
 const selectedVersion = ref('')
+const canRetryWithCnb = computed(() => {
+  const resource = props.row.resource
+  const hasMirror =
+    selectedVersion.value && resource.mirror_available_versions
+      ? resource.mirror_available_versions.includes(selectedVersion.value)
+      : resource.has_mirror
+  return props.row.hasDownloadError && hasMirror
+})
+const selectedSize = computed(() => {
+  const sizes = props.row.resource.available_version_sizes
+  if (sizes) {
+    return formatResourceSize(
+      sizes[selectedVersion.value] ?? null,
+      props.row.resource.partial_size_versions?.includes(selectedVersion.value),
+    ).sizeLabel
+  }
+  return selectedVersion.value === versions.value[0] ? props.row.sizeLabel : '-'
+})
 watch(
   versions,
   (available) => {
@@ -168,6 +247,28 @@ function onAction(id: PluginCardActionId): void {
   transition: border-color 0.15s ease;
 }
 
+.card-diagnostics {
+  min-width: 0;
+  padding: 0 12px 10px;
+}
+
+.card-diagnostics button {
+  margin: 4px 6px 0 0;
+}
+
+.card-diagnostics pre {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  font-size: 12px;
+}
+
 .plugin-card:hover {
   border-color: color-mix(in srgb, var(--accent-color) 36%, var(--border-color));
 }
@@ -185,15 +286,9 @@ function onAction(id: PluginCardActionId): void {
   height: 32px;
   place-items: center;
   border-radius: 8px;
-  color: #fff;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--row-accent) 92%, white),
-    color-mix(in srgb, var(--row-accent) 76%, black)
-  );
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.35),
-    0 6px 14px rgba(15, 23, 42, 0.12);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0;
@@ -408,16 +503,9 @@ function onAction(id: PluginCardActionId): void {
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(
-    90deg,
-    var(--info-color),
-    color-mix(in srgb, var(--info-color) 70%, var(--accent-text))
-  );
-  box-shadow: 0 0 10px color-mix(in srgb, var(--info-color) 34%, transparent);
+  background: var(--info-color);
   transform: scaleX(var(--progress, 0));
   transform-origin: left center;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 /* ---- Card actions ---- */
@@ -508,11 +596,11 @@ function onAction(id: PluginCardActionId): void {
 
 .row-action-btn.primary {
   color: var(--accent-text);
-  background: var(--accent-color);
+  background: var(--accent-action);
 }
 
 .row-action-btn.primary:not(:disabled):hover {
-  opacity: 0.9;
+  background: var(--accent-action-hover);
 }
 
 .row-action-btn.danger-outlined {

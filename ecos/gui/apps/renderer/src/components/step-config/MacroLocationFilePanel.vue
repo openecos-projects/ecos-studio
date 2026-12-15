@@ -8,21 +8,35 @@
           <p>config/macro_location.tcl</p>
         </div>
       </div>
-      <button
-        type="button"
-        class="btn-text macro-location-update"
-        :disabled="disabled || loading || updating"
-        title="Replace macro_location.tcl"
-        @click="updateFile"
-      >
-        <i
-          :class="updating ? 'ri-loader-4-line spin' : 'ri-upload-2-line'"
-          aria-hidden="true"
-        />
-        {{ updating ? 'Updating…' : 'Update' }}
-      </button>
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          class="btn-text"
+          :disabled="!canOpenViewer"
+          @click="openViewer"
+        >
+          <i class="ri-drag-move-2-line" aria-hidden="true" />
+          {{ t('chipViewerOpen') }}
+        </button>
+        <button
+          type="button"
+          class="btn-text macro-location-update"
+          :disabled="disabled || loading || updating"
+          title="Replace macro_location.tcl"
+          @click="updateFile"
+        >
+          <i
+            :class="updating ? 'ri-loader-4-line spin' : 'ri-upload-2-line'"
+            aria-hidden="true"
+          />
+          {{ updating ? 'Updating…' : 'Update' }}
+        </button>
+      </div>
     </header>
 
+    <p v-if="stagingWarning" class="text-(--warning-color)" role="status">
+      {{ stagingWarning }}
+    </p>
     <p v-if="error" class="macro-location-error" role="alert">
       <i class="ri-error-warning-line" aria-hidden="true" />
       {{ error }}
@@ -49,7 +63,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from '@/i18n'
+import { buildChipViewerOpenRequest } from '@/components/drawingAreaChipViewer'
 import Textarea from 'primevue/textarea'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
@@ -65,6 +81,44 @@ withDefaults(
 )
 
 const workspaceLifecycle = useWorkspaceLifecycle()
+const { t } = useI18n()
+const opening = ref(false)
+const stagingWarning = ref('')
+watch(workspaceLifecycle.currentSessionId, () => {
+  stagingWarning.value = ''
+})
+const canOpenViewer = computed(() => {
+  const session = workspaceLifecycle.session.value
+  return !opening.value && session.state === 'active' && !!session.projectRoot
+})
+
+async function openViewer(): Promise<void> {
+  const { projectRoot, sessionId } = workspaceLifecycle.session.value
+  if (!projectRoot || !canOpenViewer.value) return
+  error.value = null
+  stagingWarning.value = ''
+  opening.value = true
+  try {
+    const result = await getDesktopApi().chipViewer.open(
+      buildChipViewerOpenRequest(projectRoot, 'preFloorplan'),
+    )
+    if (
+      workspaceLifecycle.isCurrentSession(sessionId) &&
+      result?.macroStaging?.enabled === false
+    ) {
+      stagingWarning.value = result.macroStaging.warning ?? ''
+    }
+  } catch (cause) {
+    if (workspaceLifecycle.isCurrentSession(sessionId)) {
+      error.value = t('stepConfigOpenViewerError', {
+        detail: cause instanceof Error ? cause.message : String(cause),
+      })
+    }
+  } finally {
+    opening.value = false
+  }
+}
+
 const content = ref<string | null>(null)
 const loading = ref(true)
 const updating = ref(false)

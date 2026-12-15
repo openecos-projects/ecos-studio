@@ -7,9 +7,12 @@ pub const GEOMETRY_FILE_MAGIC: u64 = 0x4543_4745_4f4d_3031;
 pub const GEOMETRY_FILE_HEADER_SIZE: usize = core::mem::size_of::<GeometryFileHeader>();
 
 mod clock_tree;
+mod route_flags;
+pub use route_flags::{is_manual_edit, RouteStatus, SpecialShapeKind};
 pub mod display;
 pub mod replay;
 pub mod replay_analysis;
+pub mod replay_binary;
 mod replay_object;
 pub use clock_tree::*;
 

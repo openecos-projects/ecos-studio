@@ -13,18 +13,29 @@
         aria-hidden="true"
       />
     </button>
+    <button
+      v-if="cancelableOperation"
+      type="button"
+      class="flow-run-stop-button"
+      :aria-label="t('flowStopLabel')"
+      :title="t('flowStopLabel')"
+      :disabled="canceling || cancelableOperation.cancelRequested"
+      @click="void stopFlow()"
+    >
+      <i class="ri-stop-fill" aria-hidden="true" />
+      {{ t('flowStop') }}
+    </button>
   </div>
 
   <Dialog
     v-model:visible="rerunConfirmationVisible"
     modal
-    :header="`Run ${runTargetLabel} again?`"
+    :header="t('flowRerunHeader', { target: runTargetLabel })"
     :style="{ width: 'min(420px, calc(100vw - 32px))' }"
     :draggable="false"
   >
     <p class="flow-run-dialog-copy">
-      {{ runTargetLabel }} has already finished. Running it again will replace its current
-      execution results.
+      {{ t('flowRerunMessage', { target: runTargetLabel }) }}
     </p>
     <div class="flow-run-dialog-actions">
       <button
@@ -32,28 +43,32 @@
         class="flow-run-dialog-button"
         @click="rerunConfirmationVisible = false"
       >
-        Cancel
+        {{ t('cancel') }}
       </button>
       <button
         type="button"
         class="flow-run-dialog-button is-primary"
         @click="confirmRerun"
       >
-        Run again
+        {{ t('flowRerunConfirm') }}
       </button>
     </div>
   </Dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { normalizeLocalPath } from '@ecos-studio/shared'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { StateEnum } from '@/api/type'
 import { useCurrentStage } from '@/composables/useCurrentStage'
 import { useFlowRunner } from '@/composables/useFlowRunner'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import { useSubflow } from '@/composables/useSubflow'
 import { useWorkspace } from '@/composables/useWorkspace'
-import { getDesktopApi } from '@/platform/desktop'
+import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
+import { useI18n } from '@/i18n'
 import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
 import { flowNodeStatus, type FlowNodeStatus } from './flowStatus'
 
@@ -70,10 +85,61 @@ const {
   setRunStepOngoingByPath,
 } = useBackendFlowStages()
 const { overallStatus } = useSubflow()
-const { currentProject, ensureApiReady, showToast, workspaceSession } = useWorkspace()
+const {
+  backendRuntimeEvents,
+  currentProject,
+  ensureApiReady,
+  showToast,
+  workspaceSession,
+} = useWorkspace()
 const optimizationEpisodes = useOptimizationEpisodeStore()
-const chipViewerSaving = ref(false)
-let chipViewerSavingTimer: ReturnType<typeof setInterval> | undefined
+const { t } = useI18n()
+const backgroundOperations = useBackgroundOperationStore()
+const canceling = ref(false)
+const cancelableOperation = computed(() => {
+  // The session's workspaceId is the ECC runtime handle. workspace.cancel requires
+  // both a non-empty operationId and workspaceHandle, so ignore handleless records.
+  const handle = workspaceSession.value.workspaceId?.trim() ?? ''
+  const directory = normalizeLocalPath(currentProject.value?.path ?? '')
+  const active = backgroundOperations.operations.filter(
+    ({ state, workspaceHandle, operationId }) =>
+      (state === 'running' || state === 'queued') &&
+      Boolean(workspaceHandle?.trim()) &&
+      Boolean(operationId?.trim()),
+  )
+  const candidates = handle
+    ? active.filter((operation) => operation.workspaceHandle?.trim() === handle)
+    : active.filter(
+        (operation) =>
+          Boolean(directory) &&
+          normalizeLocalPath(operation.workspaceDirectory) === directory,
+      )
+  return candidates.find((operation) => operation.interruptibility !== 'forbidden')
+})
+
+async function stopFlow(): Promise<void> {
+  const operation = cancelableOperation.value
+  if (!operation || operation.cancelRequested || canceling.value) return
+  canceling.value = true
+  try {
+    await backgroundOperations.cancelOperation(operation)
+  } catch (error) {
+    showToast({
+      severity: 'error',
+      summary: t('flowStopFailed'),
+      detail: error instanceof Error ? error.message : String(error),
+      life: 6000,
+    })
+  } finally {
+    canceling.value = false
+  }
+}
+
+const viewer = useChipViewerBridge(() => currentProject.value?.path)
+const chipViewerSaving = viewer.saving
+const latestRuntimeEvent = computed(
+  () => backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1],
+)
 
 const flowRunControlBusy = computed(
   () =>
@@ -96,13 +162,13 @@ const flowRunControlDisabled = computed(
 const targetStep = computed(() => props.step ?? currentStage.value)
 const isHomeStage = computed(() => !props.step && currentStage.value === 'home')
 const runTargetLabel = computed(
-  () => props.step ?? (isHomeStage.value ? 'the full flow' : 'this step'),
+  () => props.step ?? t(isHomeStage.value ? 'flowRerunFullFlow' : 'flowRerunThisStep'),
 )
 const runButtonLabel = computed(() =>
   parentRunGuarded.value
     ? 'Optimization is running in the background.'
     : chipViewerSaving.value
-      ? 'Chip Viewer is saving layout edits'
+      ? t('chipViewerSavingEdits')
       : isHomeStage.value
         ? 'Run full flow'
         : 'Run current step',
@@ -129,35 +195,40 @@ const needsRerunConfirmation = computed(() =>
   isHomeStage.value ? hasFinishedFlow.value : hasFinishedStep.value,
 )
 
-async function refreshChipViewerSaving(): Promise<void> {
-  const projectPath = currentProject.value?.path
-  if (!projectPath) {
-    chipViewerSaving.value = false
-    return
-  }
-  try {
-    const status = await getDesktopApi().chipViewer.isOpen({
-      projectPath,
-      step: targetStep.value || 'Home',
-    })
-    chipViewerSaving.value = status.saving === true
-  } catch {
-    chipViewerSaving.value = false
-  }
+const runTarget = computed(() => ({
+  workspacePath: currentProject.value?.path,
+  sessionId: workspaceSession.value.sessionId,
+  step: targetStep.value,
+  fullFlow: isHomeStage.value,
+}))
+type RunTarget = typeof runTarget.value
+const rerunTarget = ref<RunTarget | null>(null)
+
+function isCurrentRunTarget(target: RunTarget): boolean {
+  const current = runTarget.value
+  return (
+    target.workspacePath === current.workspacePath &&
+    target.sessionId === current.sessionId &&
+    target.step === current.step &&
+    target.fullFlow === current.fullFlow
+  )
 }
 
-onMounted(() => {
-  void refreshChipViewerSaving()
-  chipViewerSavingTimer = setInterval(() => void refreshChipViewerSaving(), 500)
-})
-
-onBeforeUnmount(() => {
-  if (chipViewerSavingTimer) clearInterval(chipViewerSavingTimer)
-})
+watch(
+  runTarget,
+  () => {
+    if (rerunTarget.value && !isCurrentRunTarget(rerunTarget.value)) {
+      rerunConfirmationVisible.value = false
+      rerunTarget.value = null
+    }
+  },
+  { flush: 'sync' },
+)
 
 async function handleRunRequest(): Promise<void> {
   if (flowRunControlDisabled.value) return
   if (needsRerunConfirmation.value) {
+    rerunTarget.value = runTarget.value
     rerunConfirmationVisible.value = true
     return
   }
@@ -165,65 +236,58 @@ async function handleRunRequest(): Promise<void> {
 }
 
 async function confirmRerun(): Promise<void> {
+  const target = rerunTarget.value
+  const visible = rerunConfirmationVisible.value
   rerunConfirmationVisible.value = false
-  await executeRun(true)
+  rerunTarget.value = null
+  if (visible && target && isCurrentRunTarget(target)) await executeRun(true, target)
 }
 
-async function executeRun(rerun: boolean): Promise<void> {
+async function executeRun(rerun: boolean, target = runTarget.value): Promise<void> {
   if (flowRunControlDisabled.value) return
 
-  if (!(await ensureApiReady())) {
-    await refreshFlowStages()
-    return
-  }
-
-  if (rerun) {
-    preparingRerun.value = true
-    try {
-      if (!isHomeStage.value && !(await canRerunCurrentStep())) {
-        return
-      }
-    } catch (error) {
-      showToast({
-        severity: 'error',
-        summary: 'Unable to Prepare Rerun',
-        detail: error instanceof Error ? error.message : String(error),
-        life: 15000,
-      })
+  preparingRerun.value = true
+  const { step, fullFlow } = target
+  try {
+    if (!(await ensureApiReady())) {
+      if (isCurrentRunTarget(target)) await refreshFlowStages()
       return
-    } finally {
-      preparingRerun.value = false
     }
-  }
+    await viewer.whenHydrated()
+    if (!isCurrentRunTarget(target) || !canRunWithViewer()) return
 
-  if (isHomeStage.value) {
-    setFirstRunStepOngoing({ resetAll: rerun })
-    await runAllFlow({ rerun })
-    return
-  }
+    const eventBeforeStart = latestRuntimeEvent.value
+    const result = fullFlow
+      ? await runAllFlow({ rerun })
+      : await runFlow({
+          rerun,
+          resetDependents: rerun,
+          ...(props.step ? { step } : {}),
+        })
+    const started = fullFlow
+      ? result?.state === 'queued' || result?.state === 'running'
+      : result?.state === StateEnum.Ongoing
+    if (
+      !started ||
+      !isCurrentRunTarget(target) ||
+      eventBeforeStart !== latestRuntimeEvent.value
+    )
+      return
 
-  setRunStepOngoingByPath(targetStep.value)
-  await runFlow({
-    rerun,
-    resetDependents: rerun,
-    ...(props.step ? { step: props.step } : {}),
-  })
+    if (fullFlow) setFirstRunStepOngoing({ resetAll: rerun })
+    else setRunStepOngoingByPath(step)
+  } finally {
+    preparingRerun.value = false
+  }
 }
 
-async function canRerunCurrentStep(): Promise<boolean> {
-  const projectPath = currentProject.value?.path
-  if (!projectPath) return true
-
-  const viewer = await getDesktopApi().chipViewer.isOpen({
-    projectPath,
-    step: targetStep.value,
-  })
-  if (!viewer.open) return true
+function canRunWithViewer(): boolean {
+  if (!viewer.dirty.value && !viewer.saving.value) return true
 
   showToast({
     severity: 'warn',
-    summary: 'Close Chip Viewer First',
-    detail: 'Close the rendered layout for this step before rerunning it.',
+    summary: t('chipViewerCloseFirst'),
+    detail: t('chipViewerProtectEdits'),
     life: 15000,
   })
   return false
@@ -232,10 +296,17 @@ async function canRerunCurrentStep(): Promise<boolean> {
 
 <style scoped>
 .flow-run-control {
-  display: flex;
+  display: inline-flex;
+  gap: 4px;
+}
+.flow-run-control .flow-run-stop-button {
+  width: auto;
+  padding-inline: 6px;
+  color: var(--danger-color);
 }
 
-.flow-run-icon-button {
+.flow-run-icon-button,
+.flow-run-stop-button {
   align-items: center;
   background: transparent;
   border: 1px solid var(--border-color);
@@ -249,23 +320,25 @@ async function canRerunCurrentStep(): Promise<boolean> {
   width: 25px;
 }
 
-.flow-run-icon-button:hover:not(:disabled) {
+.flow-run-icon-button:hover:not(:disabled),
+.flow-run-stop-button:hover:not(:disabled) {
   border-color: var(--accent-color);
   color: var(--accent-color);
 }
 
 .flow-run-start-button {
-  background: var(--accent-color);
+  background: var(--accent-action);
   border-color: var(--accent-color);
-  color: #fff;
+  color: var(--accent-text);
 }
 
 .flow-run-start-button:hover:not(:disabled) {
-  color: #fff;
-  opacity: 0.85;
+  background: var(--accent-action-hover);
+  color: var(--accent-text);
 }
 
-.flow-run-icon-button:disabled {
+.flow-run-icon-button:disabled,
+.flow-run-stop-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -301,8 +374,12 @@ async function canRerunCurrentStep(): Promise<boolean> {
 }
 
 .flow-run-dialog-button.is-primary {
-  background: var(--accent-color);
+  background: var(--accent-action);
   border-color: var(--accent-color);
-  color: #fff;
+  color: var(--accent-text);
+}
+
+.flow-run-dialog-button.is-primary:hover {
+  background: var(--accent-action-hover);
 }
 </style>
