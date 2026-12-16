@@ -26,6 +26,9 @@ import {
   type StaOverviewModel,
 } from '@/components/flow-insights/flowInsightsData'
 
+import { isPhaseResult, metricEvidence, metricPriority } from './qorMetricPresentation'
+export { formatDashboardValue } from './qorMetricPresentation'
+
 export type StepDashboardTone = 'good' | 'warn' | 'bad' | 'neutral'
 
 export interface StepDashboardMetric {
@@ -1747,19 +1750,8 @@ export function qorSummary(
     )
     if (!item) return []
     const rule = gateRuleByMetricId.get(id)
-    const pointer = record(source.source)
-    const evidence =
-      pointer && typeof pointer.path === 'string' && typeof pointer.selector === 'string'
-        ? pointer.path +
-          '#' +
-          pointer.selector +
-          (pointer.selection === 'legacy_max_iteration'
-            ? ' (inferred from iteration numbers)'
-            : '')
-        : ''
-    const phaseResult =
-      typeof source.analysis_group === 'string' &&
-      source.analysis_group.endsWith('_phase_results')
+    const evidence = metricEvidence(record(source.source))
+    const phaseResult = isPhaseResult(source.analysis_group)
     return [
       {
         ...item,
@@ -1859,14 +1851,9 @@ export function prioritizeQorMetricComparisons(
           : 1
       const changeDelta = changePriority(left) - changePriority(right)
       if (changeDelta) return changeDelta
-      const priority = (metric: StepDashboardQorMetricComparison): number => {
-        if (metric.rating.gate) return 0
-        if (metric.phaseResult) return 1
-        if (metric.rating.score) return 2
-        if (metric.rating.trend) return 3
-        return 4
-      }
-      const priorityDelta = priority(left) - priority(right)
+      const priorityDelta =
+        metricPriority(left.rating, left.phaseResult) -
+        metricPriority(right.rating, right.phaseResult)
       return priorityDelta || left.index - right.index
     })
     .slice(0, maximum)
@@ -1920,26 +1907,6 @@ export function checklistSummary(value: unknown): StepDashboardChecklist {
     passingPercent: summary.passingPercent,
     items,
   }
-}
-
-export function formatDashboardValue(value: number, unit: string): string {
-  if (!Number.isFinite(value)) return '--'
-  if (unit === 'bool') return value === 1 ? 'Yes' : value === 0 ? 'No' : '--'
-  if (unit === 'um^2')
-    return value.toLocaleString('en-US', { maximumFractionDigits: 4 }) + ' µm²'
-  if (['uW', 'V', 'A', '%', 'mV', 'DBU'].includes(unit))
-    return (
-      value.toLocaleString('en-US', { maximumSignificantDigits: 6 }) +
-      ' ' +
-      (unit === 'uW' ? 'µW' : unit)
-    )
-  if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`
-  if (unit === 'um2') return `${value.toFixed(value >= 100 ? 0 : 2)} um2`
-  if (unit === 'um') return `${value.toFixed(value >= 1000 ? 0 : 2)} um`
-  if (unit === 'count') return Math.round(value).toLocaleString()
-  if (unit === 'ns') return `${value.toFixed(3)} ns`
-  if (unit === 'MHz') return `${value.toFixed(0)} MHz`
-  return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(3)
 }
 
 export function formatRuntime(seconds: number | null): string {

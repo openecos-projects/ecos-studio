@@ -270,7 +270,7 @@ describe('snapshotStepDashboardData', () => {
 
     const stale = snapshotStepDashboardData(source)
 
-    expect(stale.keyMetrics).toEqual([
+    expect(stale.measurements.metrics).toEqual([
       expect.objectContaining({ id: 'place_hpwl', value: 1234 }),
     ])
     expect(stale.run.state).not.toBe('Success')

@@ -717,6 +717,20 @@ actions.
 
 ![Synthesis inspector with the Step actions menu open](asset/step-actions.png)
 
+### Step metrics
+
+Open **Metrics** in the inspector. The first group focuses on the selected
+step. For example, STA starts with frequency and setup and hold timing.
+Expand **Area & design size** for utilization, occupancy and cell counts.
+Run resources appear last. The badge counts visible measurements, with equivalent names
+for the same measurement counted once.
+
+Use **Expand all** or search by metric name, group or corner. Tables such
+as clock results for CTS and corner coverage for STA follow their group.
+Each table shows the number of matching rows and the reported total.
+Search covers up to 32 preview rows per table. A stale label identifies
+the previous revision if the step needs a rerun.
+
 ### Checklist Details
 
 Open **Checklist** in the inspector and expand a finding to read its evidence.
@@ -729,7 +743,7 @@ the displayed path and truncation notice when inspecting a large report.
 
 ### Reading layout metrics
 
-In **Analysis → Physical**, compare five percentages from the same saved step.
+In **Engineering Analysis → Physical & Routing**, compare five percentages from the same saved step.
 
 | Metric | Calculation |
 | --- | --- |
@@ -755,8 +769,8 @@ Regenerate the step to recalculate historical results. ECC stores these values
 as ratios. Density and occupancy track trends and do not affect the QoR score.
 
 Select **Filler** to inspect the area snapshot after filling. Wire and routing
-statistics keep their original source. In the step dashboard, open **QoR**
-for the source file and field behind each measurement. The step results are
+statistics keep their original source. The separate step dashboard opens the same
+measurement list from **Quality of Results → QoR details**. The step results are
 trend indicators and do not change existing gates or weights.
 
 - **Legalization** reports uncovered cell area outside rows, overlaps and

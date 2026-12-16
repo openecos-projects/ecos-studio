@@ -43,6 +43,8 @@ import StepDiagnosticPanel, {
   type BlockedStepCause,
   type RepairAndRunPayload,
 } from './StepDiagnosticPanel.vue'
+import { measurementCount } from '../step-dashboard/qorMetricPresentation'
+import StepMetricsPanel from '../step-dashboard/StepMetricsPanel.vue'
 import { useWorkbenchStepMetrics } from './useWorkbenchStepMetrics'
 import { copyText } from './workbenchExport'
 import type { StepGdsUnavailableReason } from '@/composables/useGdsViewLaunch'
@@ -88,12 +90,21 @@ const emit = defineEmits<{
   bundle: []
 }>()
 const { w, label } = useWorkbenchI18n()
-const { t } = useI18n()
-const metrics = useWorkbenchStepMetrics(() => props.step.id)
+const { t, locale } = useI18n()
+const { measurements, stale, retry, contextId } = useWorkbenchStepMetrics(
+  () => props.step.id,
+)
 const root = ref<HTMLElement>()
 const tabId = useId()
-const tabs = ['log', 'reports', 'checklist'] as const
+const tabs = ['log', 'metrics', 'reports', 'checklist'] as const
 const activeTab = ref<(typeof tabs)[number]>('log')
+function shownInMetrics(id: string) {
+  return (
+    activeTab.value === 'metrics' &&
+    stale.value == null &&
+    measurements.value.metrics.some((metric) => metric.id === id)
+  )
+}
 const query = ref('')
 const errorsOnly = ref(false)
 const copyStatus = ref('')
@@ -129,6 +140,13 @@ const structuredEvidence = computed(() => {
 })
 const tabsView = computed(() => ({
   log: { label: t('flowStepLog'), badge: '' },
+  metrics: {
+    label: label('Metrics', '指标'),
+    badge:
+      measurements.value.metrics.length || measurements.value.tables.length
+        ? measurementCount(measurements.value, locale.value === 'zh-CN')
+        : '',
+  },
   reports: {
     label: t('flowStepReports'),
     badge: reportsLoading.value || reportError.value ? '' : String(files.value.length),
@@ -376,10 +394,14 @@ async function copy(value: string) {
         <span class="wb-pill" :data-status="step.status">{{
           statusLabel(step.status)
         }}</span>
-        <span v-if="step.runtime" class="wb-pill"
+        <span v-if="step.runtime && !shownInMetrics('runtime_seconds')" class="wb-pill"
           >{{ w('duration') }} {{ step.runtime }}</span
         >
-        <span v-if="step.peakMemoryMb != null" class="wb-pill" :title="t('flowStepPeak')">
+        <span
+          v-if="step.peakMemoryMb != null && !shownInMetrics('peak_memory_mb')"
+          class="wb-pill"
+          :title="t('flowStepPeak')"
+        >
           {{ formatPeakMemory(step.peakMemoryMb) }}
         </span>
       </div>
@@ -418,12 +440,7 @@ async function copy(value: string) {
       </button>
     </div>
     <section
-      v-if="
-        step.thumbnail?.url ||
-        isHardenStep ||
-        metrics.length ||
-        (!diagnosis && !blockedBy)
-      "
+      v-if="step.thumbnail?.url || isHardenStep"
       class="step-snapshot wb-divider"
       :aria-label="label('Current step snapshot', '当前步骤快照')"
     >
@@ -452,19 +469,6 @@ async function copy(value: string) {
         <i class="ri-stack-line" aria-hidden="true" />
         {{ label('Open GDS (KLayout)', '打开 GDS 版图') }}
       </button>
-      <dl
-        v-if="metrics.length"
-        class="snapshot-metrics tabular-nums"
-        :aria-label="label('Current metrics', '当前指标')"
-      >
-        <div v-for="metric in metrics" :key="`${metric.id}:${metric.corner}`">
-          <dt>{{ metric.display_name }}</dt>
-          <dd>{{ Number(metric.value.toPrecision(5)) }} {{ metric.unit }}</dd>
-        </div>
-      </dl>
-      <p v-else-if="!step.thumbnail?.url && !isHardenStep" class="wb-muted">
-        {{ label('No saved layout preview or metrics.', '暂无已保存的版图预览或指标。') }}
-      </p>
     </section>
     <div
       class="workspace-tabs"
@@ -520,6 +524,17 @@ async function copy(value: string) {
         <span v-if="copyStatus" role="status">{{ copyStatus }}</span>
         <pre v-if="text" class="wb-log font-mono-tech" tabindex="0">{{ text }}</pre>
         <p v-else class="wb-muted">{{ w('empty') }}</p>
+      </template>
+      <template v-else-if="activeTab === tab && tab === 'metrics'">
+        <div v-if="stale != null" role="status" class="wb-muted">
+          {{ w('stale') }} · {{ w('revision') }} {{ stale }}
+        </div>
+        <StepMetricsPanel
+          :step="step.id"
+          :key="contextId + ':' + step.id"
+          :data="measurements"
+          @retry="retry"
+        />
       </template>
       <template v-else-if="activeTab === tab && tab === 'reports'">
         <div class="wb-row detail-tools">
@@ -774,28 +789,8 @@ async function copy(value: string) {
   object-fit: contain;
   transform: scale(1.13);
 }
-.snapshot-metrics {
-  display: grid;
-  flex: 1;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
-  gap: 4px;
-  min-width: 0;
-  margin: 0;
-}
-.snapshot-metrics > div {
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  padding: 3px 6px;
-  background: var(--bg-secondary);
-}
-.snapshot-metrics dt {
-  color: var(--text-secondary);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.snapshot-metrics dd {
-  margin: 0;
-  font-weight: 600;
+.workspace-tabs > button {
+  padding-inline: 7px;
 }
 .workspace-tabs > [aria-selected='true'] {
   border-bottom-color: var(--accent-color);

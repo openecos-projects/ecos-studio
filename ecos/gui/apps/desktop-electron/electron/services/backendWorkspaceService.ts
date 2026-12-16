@@ -369,6 +369,8 @@ export class BackendWorkspaceService {
             request.stepId,
             reader,
           )
+          if (staleFacts.phaseTables?.length)
+            stale.analysis.phaseTables = staleFacts.phaseTables
           if (!stale.analysis.database) stale.analysis.database = staleFacts.database
           if (!stale.analysis.lvs) stale.analysis.lvs = staleFacts.lvs
         }

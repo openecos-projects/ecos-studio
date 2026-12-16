@@ -1,3 +1,4 @@
+import { staleStepEvidence } from '@/components/step-dashboard/qorMetricPresentation'
 import type {
   BackendWorkspaceArtifactContent,
   BackendWorkspaceStepDetailResult,
@@ -249,10 +250,7 @@ export function useStepDashboardData() {
         if (!cached && viewChanged) data.value = null
         return
       }
-      const stale =
-        detail.step.state !== 'succeeded' && detail.step.state !== 'skipped'
-          ? detail.staleEvidence
-          : undefined
+      const stale = staleStepEvidence(detail)
       const artifacts = stale ? stale.artifacts : detail.artifacts
       const artifactRevision = stale ? stale.workspaceRevision : revision
       resetTimingArtifacts(contextId, artifactRevision, artifacts)

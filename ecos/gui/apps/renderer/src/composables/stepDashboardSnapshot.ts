@@ -1,4 +1,9 @@
 import {
+  staleStepEvidence,
+  stepMeasurements,
+  type StepMeasurements,
+} from '@/components/step-dashboard/qorMetricPresentation'
+import {
   parseProjectManifestFlowStep,
   type WorkspaceDrcInsights,
   type WorkspaceStaInsights,
@@ -21,11 +26,9 @@ import {
   type StepDashboardHardenInsights,
   type StepDashboardLvsInsights,
   type StepDashboardLecInsights,
-  type StepDashboardMetric,
   type StepDashboardQor,
   type StepDashboardRcxInsights,
   type StepDashboardStaInsights,
-  type StepDashboardSynthesisInsights,
   type StepDashboardTimingAnalysis,
   type StepDesignStatis,
 } from '@/components/step-dashboard/stepDashboardData'
@@ -49,24 +52,21 @@ export interface StepDashboardData {
   step: string
   tool: string
   run: ReturnType<typeof runSummary>
-  keyMetrics: StepDashboardMetric[]
   stepChartTitle: string
   stepChartUnit: string
   stepBars: StepDashboardBar[]
   checklist: StepDashboardChecklist
-  phaseTables?: WorkspaceStepDetail['analysis']['phaseTables']
+  measurements: StepMeasurements
   qor: StepDashboardQor
-  dataHighlights: StepDashboardMetric[]
   dataCharts: StepDashboardDistribution[]
   drcInsights: StepDashboardDrcInsights | null
-  floorplanInsights: StepDashboardFloorplanInsights | null
+  floorplanInsights: Pick<StepDashboardFloorplanInsights, 'snapshots'> | null
   hardenInsights: StepDashboardHardenInsights | null
   lvsInsights: StepDashboardLvsInsights | null
   lecInsights: StepDashboardLecInsights | null
   rcxInsights: StepDashboardRcxInsights | null
   staInsights: StepDashboardStaInsights | null
-  stepInsights: StepDashboardFloorplanInsights | null
-  synthesisInsights: StepDashboardSynthesisInsights | null
+  stepInsights: Pick<StepDashboardFloorplanInsights, 'snapshots'> | null
   timingAnalysis: StepDashboardTimingAnalysis | null
   layoutUrl: string | null
   layoutAvailability: 'available' | 'missing' | 'stale' | null
@@ -76,17 +76,6 @@ export interface StepDashboardData {
   staleRevision: number | null
 }
 
-function dashboardMetric(
-  metric: WorkspaceStepDetail['analysis']['metrics'][number],
-): StepDashboardMetric {
-  return {
-    id: metric.id,
-    label: metric.display_name,
-    value: metric.value,
-    unit: metric.unit ?? '',
-  }
-}
-
 function displayMetric(value: number, unit?: string | null): string {
   if (unit && ['bool', 'um^2', 'A', 'V', 'uW', 'mV', '%'].includes(unit))
     return formatDashboardValue(value, unit)
@@ -94,14 +83,6 @@ function displayMetric(value: number, unit?: string | null): string {
     ? String(value)
     : String(Number(value.toFixed(3)))
   return unit ? `${formatted} ${unit}` : formatted
-}
-
-function metricValues(detail: WorkspaceStepDetail) {
-  return detail.analysis.metrics.map((metric) => ({
-    id: metric.id,
-    label: metric.display_name,
-    value: displayMetric(metric.value, metric.unit),
-  }))
 }
 
 function metricDistributions(detail: WorkspaceStepDetail): StepDashboardDistribution[] {
@@ -129,7 +110,7 @@ function metricDistributions(detail: WorkspaceStepDetail): StepDashboardDistribu
   const groups = new Map<string, StepDashboardDistribution>()
   for (const metric of detail.analysis.metrics) {
     const unit = metric.unit ?? ''
-    if (unit === 'bool') continue
+    if (unit === 'bool' || unit === 'boolean') continue
     const title = metric.category.replace(/_/g, ' ')
     const key = JSON.stringify([title, unit])
     const group = groups.get(key) ?? { title, unit, bars: [] as StepDashboardBar[] }
@@ -236,10 +217,7 @@ export function snapshotStepDashboardData(
   detail: WorkspaceStepDetail,
 ): StepDashboardData {
   const currentStep = detail.step
-  const staleEvidence =
-    currentStep.state !== 'succeeded' && currentStep.state !== 'skipped'
-      ? detail.staleEvidence
-      : undefined
+  const staleEvidence = staleStepEvidence(detail)
   if (staleEvidence) {
     detail = {
       ...detail,
@@ -250,12 +228,12 @@ export function snapshotStepDashboardData(
       subflow: staleEvidence.subflow,
     }
   }
-  const keyMetrics = detail.analysis.metrics.map(dashboardMetric)
+  const measurements = stepMeasurements(detail.analysis)
+  detail = { ...detail, analysis: { ...detail.analysis, metrics: measurements.metrics } }
   const normalizedStep = detail.step.name.trim().toLowerCase()
   const distributions = metricDistributions(detail)
   const sta = staDashboardInsights(detail.analysis.sta ?? null)
   const physical = physicalInsights(detail)
-  const values = metricValues(detail)
   const hardenArtifacts = detail.artifacts.filter(
     (artifact) => artifact.kind === 'harden_output',
   )
@@ -269,8 +247,7 @@ export function snapshotStepDashboardData(
         peak_memory_mb: detail.step.peakMemoryMb,
       },
     }),
-    keyMetrics,
-    phaseTables: detail.analysis.phaseTables,
+    measurements,
     stepChartTitle: distributions[0]?.title ?? '',
     stepChartUnit: distributions[0]?.unit ?? '',
     stepBars: distributions[0]?.bars ?? [],
@@ -280,7 +257,6 @@ export function snapshotStepDashboardData(
       { metrics: detail.analysis.metrics },
       { hotspots: detail.analysis.hotspots },
     ),
-    dataHighlights: keyMetrics,
     dataCharts: distributions,
     drcInsights: drcDashboardInsights(
       detail.analysis.drc ?? {
@@ -317,22 +293,13 @@ export function snapshotStepDashboardData(
         ? detail.analysis.lec.freshness_status
         : undefined,
     ),
-    rcxInsights:
-      normalizedStep === 'rcx'
-        ? (detail.analysis.rcx ?? {
-            electricalMetrics: values,
-            electricalCorners: [],
-            signoffMetrics: values.filter((metric) => metric.id.includes('corner')),
-            signoffCorners: [],
-          })
-        : null,
+    rcxInsights: normalizedStep === 'rcx' ? (detail.analysis.rcx ?? null) : null,
     staInsights: sta.insights,
     stepInsights: ['place', 'cts', 'legalization', 'route', 'filler'].includes(
       normalizedStep,
     )
       ? physical
       : null,
-    synthesisInsights: normalizedStep === 'synthesis' ? { metrics: values } : null,
     timingAnalysis: sta.timing,
     layoutUrl: null,
     layoutAvailability:

@@ -1404,9 +1404,33 @@ describe('BackendWorkspaceService', () => {
       steps: [{ name: 'Place', tool: 'ecc', state: 'Unstart', runtime: '0:0:2' }],
     }
     current.metrics = []
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({
+        details: [
+          {
+            id: 'place_rows',
+            presentation: 'phase_table',
+            summary: { rows: [{ fields: { count: 3 } }], total: 1 },
+            feature_source: { path: 'feature/place.step.json', selector: '/rows' },
+          },
+        ],
+      }),
+    )
+    stale.artifacts = [
+      {
+        artifactId: 'qor-metrics-place',
+        availability: 'available',
+        kind: 'qor_metrics',
+        name: 'qor_metrics.json',
+        reference: 'Place_ecc/analysis/qor_metrics.json',
+        stepId: 'Place',
+        sizeBytes: bytes.byteLength,
+      },
+    ] as never
     const readResult = persistedSnapshotResult(current)
     const service = new BackendWorkspaceService({
       projectManagementReadService: {
+        readVerifiedArtifact: vi.fn().mockResolvedValue({ ok: true, bytes }),
         readEngineeringSnapshot: vi.fn().mockResolvedValue({
           ...readResult,
           staleSnapshot: persistedSnapshotResult(stale),
@@ -1436,7 +1460,10 @@ describe('BackendWorkspaceService', () => {
           // channel.
           staleEvidence: {
             workspaceRevision: 1,
-            analysis: { metrics: [] },
+            analysis: {
+              metrics: [],
+              phaseTables: [{ id: 'place_rows', rows: [{ count: 3 }] }],
+            },
           },
         },
       },

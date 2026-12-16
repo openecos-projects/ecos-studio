@@ -2,7 +2,6 @@ import type { WorkspaceDatabaseFacts, WorkspaceStepDetail } from '@ecos-studio/s
 import type {
   StepDashboardFloorplanInsights,
   StepDashboardFloorplanSnapshot,
-  StepDashboardSynthesisValue,
   StepDesignStatis,
 } from '@/components/step-dashboard/stepDashboardData'
 
@@ -11,14 +10,6 @@ function displayMetric(value: number, unit?: string | null): string {
     ? String(value)
     : String(Number(value.toFixed(3)))
   return unit ? `${formatted} ${unit}` : formatted
-}
-
-function metricValues(detail: WorkspaceStepDetail): StepDashboardSynthesisValue[] {
-  return detail.analysis.metrics.map((metric) => ({
-    id: metric.id,
-    label: metric.display_name,
-    value: displayMetric(metric.value, metric.unit),
-  }))
 }
 
 function sliceColor(index: number, count: number): string {
@@ -159,11 +150,10 @@ function databaseSnapshots(
 
 export function physicalInsights(
   detail: WorkspaceStepDetail,
-): StepDashboardFloorplanInsights | null {
-  const metrics = metricValues(detail)
+): Pick<StepDashboardFloorplanInsights, 'snapshots'> | null {
   const database = detail.analysis.database
-  if (!metrics.length && !database) return null
-  return { metrics, snapshots: database ? databaseSnapshots(database) : [] }
+  if (!database && !detail.analysis.metrics.length) return null
+  return { snapshots: database ? databaseSnapshots(database) : [] }
 }
 
 export function designStatistics(detail: WorkspaceStepDetail): StepDesignStatis | null {

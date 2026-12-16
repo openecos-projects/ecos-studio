@@ -197,7 +197,7 @@
                 </div>
                 <div>
                   <dt>Metrics</dt>
-                  <dd>{{ data.qor.metrics.length }}</dd>
+                  <dd>{{ measurementCount(data.measurements, locale === 'zh-CN') }}</dd>
                 </div>
               </dl>
               <button
@@ -208,42 +208,6 @@
               >
                 QoR details <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
-            </div>
-            <div v-if="visibleQorMetrics.length" class="qor-step-list">
-              <section
-                v-for="metric in visibleQorMetrics"
-                :key="metric.id"
-                class="qor-step-row"
-              >
-                <div class="qor-step-link">
-                  <span
-                    class="qor-step-status"
-                    :class="`is-${qorMetricTone(metric)}`"
-                    aria-hidden="true"
-                  />
-                  <strong :title="metric.label">{{ metric.label }}</strong>
-                </div>
-                <div class="qor-step-trend" :aria-label="qorMetricAriaLabel(metric)">
-                  <div class="qor-metric-comparison">
-                    <div class="qor-step-trend-bar" aria-hidden="true">
-                      <span
-                        class="qor-metric-current"
-                        :class="`is-${qorMetricComparisonState(metric)}`"
-                        style="width: 100%"
-                      />
-                    </div>
-                    <div class="qor-metric-values">
-                      <span>{{
-                        formatDashboardValue(metric.currentValue, metric.unit)
-                      }}</span>
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </div>
-            <div v-else class="card-empty compact">
-              <i class="ri-line-chart-line" aria-hidden="true" />
-              <span>No QoR metrics available</span>
             </div>
           </div>
         </section>
@@ -307,29 +271,6 @@
             </div>
           </header>
           <div v-if="isSynthesisStep" class="data-body synthesis-data-body">
-            <section class="synthesis-insight-column">
-              <header class="synthesis-insight-header">
-                <div>
-                  <i class="ri-stack-line" aria-hidden="true" />
-                  <h3>Metrics</h3>
-                </div>
-                <span>{{ data.synthesisInsights?.metrics.length ?? 0 }} values</span>
-              </header>
-              <dl
-                v-if="data.synthesisInsights?.metrics.length"
-                class="synthesis-value-grid"
-              >
-                <div v-for="metric in data.synthesisInsights?.metrics" :key="metric.id">
-                  <dt>{{ metric.label }}</dt>
-                  <dd :title="metric.value">{{ metric.value }}</dd>
-                </div>
-              </dl>
-              <div v-else class="synthesis-empty-state">
-                <i class="ri-bar-chart-grouped-line" aria-hidden="true" />
-                <span>No synthesis statistics</span>
-              </div>
-            </section>
-
             <section class="synthesis-insight-column synthesis-timing-column">
               <header class="synthesis-insight-header">
                 <div>
@@ -815,31 +756,7 @@
               </p>
             </section>
           </div>
-          <div v-else-if="insightData" class="data-body floorplan-data-body">
-            <section class="floorplan-insight-column">
-              <header class="floorplan-insight-header">
-                <div>
-                  <i class="ri-stack-line" aria-hidden="true" />
-                  <h3>Metrics</h3>
-                </div>
-                <span>{{ insightData.metrics.length }} values</span>
-              </header>
-              <dl
-                v-if="insightData.metrics.length"
-                class="synthesis-value-grid floorplan-metrics-grid"
-              >
-                <div v-for="metric in insightData.metrics" :key="metric.id">
-                  <dt class="floorplan-metric-label">{{ metric.label }}</dt>
-                  <dd :title="metric.value">{{ metric.value }}</dd>
-                </div>
-              </dl>
-              <div v-else class="synthesis-empty-state">
-                <i class="ri-bar-chart-grouped-line" aria-hidden="true" />
-                <span>No floorplan metrics</span>
-              </div>
-            </section>
-          </div>
-          <div v-else class="data-body">
+          <div v-else class="data-body distributions">
             <figure v-if="selectedDataChart" class="distribution-chart">
               <figcaption>{{ selectedDataChart.title }}</figcaption>
               <div
@@ -878,16 +795,6 @@
               <i class="ri-bar-chart-grouped-line" aria-hidden="true" />
               <span>No distribution data</span>
             </div>
-            <dl v-if="data.dataHighlights.length" class="data-highlights">
-              <div
-                v-for="metric in data.dataHighlights"
-                :key="metric.id"
-                :class="metricTone(metric)"
-              >
-                <dt>{{ metric.label }}</dt>
-                <dd>{{ formatDashboardValue(metric.value, metric.unit) }}</dd>
-              </div>
-            </dl>
           </div>
         </section>
 
@@ -986,24 +893,6 @@
     :draggable="false"
   >
     <div v-if="data" class="qor-detail-content">
-      <section v-for="table in data.phaseTables" :key="table.id" class="phase-results">
-        <strong
-          >{{ humanize(table.id) }} · {{ table.rows.length }} / {{ table.total }}</strong
-        >
-        <small>{{ table.source }}</small>
-        <dl v-for="(row, index) in table.rows" :key="index">
-          <div v-for="(value, key) in row" :key="key">
-            <dt>{{ humanize(String(key)) }}</dt>
-            <dd>
-              {{
-                typeof value === 'number' && !Number.isInteger(value)
-                  ? Number(value.toPrecision(6))
-                  : value
-              }}
-            </dd>
-          </div>
-        </dl>
-      </section>
       <div v-if="data.qor.gates.length" class="qor-gate-list">
         <section
           v-for="gate in data.qor.gates"
@@ -1015,34 +904,7 @@
           <small>{{ gate.metricCount }} linked metrics</small>
         </section>
       </div>
-      <div v-if="allQorMetrics.length" class="qor-detail-metric-list">
-        <section v-for="metric in allQorMetrics" :key="metric.id">
-          <div>
-            <span
-              class="qor-step-status"
-              :class="`is-${qorMetricTone(metric)}`"
-              aria-hidden="true"
-            />
-            <strong>{{ metric.label }}</strong>
-          </div>
-          <small v-if="metric.evidence">{{ metric.evidence }}</small>
-          <div class="qor-step-trend" :aria-label="qorMetricAriaLabel(metric)">
-            <div class="qor-metric-comparison">
-              <div class="qor-step-trend-bar" aria-hidden="true">
-                <span
-                  class="qor-metric-current"
-                  :class="`is-${qorMetricComparisonState(metric)}`"
-                  style="width: 100%"
-                />
-              </div>
-              <div class="qor-metric-values">
-                <span>{{ formatDashboardValue(metric.currentValue, metric.unit) }}</span>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-      <p v-else class="dialog-empty">No QoR metrics are available for this step.</p>
+      <StepMetricsPanel :step="data.step" :key="data.step" :data="data.measurements" />
     </div>
   </Dialog>
 
@@ -1155,21 +1017,19 @@ import StepConfigPanel from './StepConfigPanel.vue'
 import TimingAnalysisDialog from './step-insights/TimingAnalysisDialog.vue'
 import TimingCornerTable from './step-insights/TimingCornerTable.vue'
 import TimingKpis from './step-insights/TimingKpis.vue'
+import { measurementCount } from './step-dashboard/qorMetricPresentation'
+import StepMetricsPanel from './step-dashboard/StepMetricsPanel.vue'
 import StepDataSummaryDialog from './step-dashboard/StepDataSummaryDialog.vue'
 import StepSnapshotPanel, {
   type StepSnapshotAction,
 } from './step-dashboard/StepSnapshotPanel.vue'
 import {
   formatDashboardValue,
-  humanize,
   formatRuntime,
-  prioritizeQorMetricComparisons,
   statusLabel,
   statusTone,
   type StepDashboardChecklist,
-  type StepDashboardMetric,
   type StepDashboardQor,
-  type StepDashboardQorMetricComparison,
   type StepDashboardStaCorner,
 } from './step-dashboard/stepDashboardData'
 
@@ -1208,7 +1068,7 @@ async function focusTimingPath(
   }
 }
 const { currentProject, showToast } = useWorkspace()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { flowStages } = useBackendFlowStages()
 const {
   loading: configLoading,
@@ -1279,15 +1139,6 @@ const configDialogTitle = computed(() => {
   const tool = formatStepToolName(currentFlowStage.value?.tool)
   return tool ? `${stepName} · ${tool} Configuration` : `${stepName} Configuration`
 })
-const allQorMetrics = computed(() =>
-  prioritizeQorMetricComparisons(
-    data.value?.qor.metrics ?? [],
-    null,
-    [],
-    Number.MAX_SAFE_INTEGER,
-  ),
-)
-const visibleQorMetrics = computed(() => allQorMetrics.value.slice(0, 12))
 const selectedDataChart = computed(() => {
   const charts = data.value?.dataCharts ?? []
   return charts[dataChartIndex.value] ?? charts[0] ?? null
@@ -1411,10 +1262,6 @@ function selectTimingCorner(corner: string | null): void {
   if (corner) void loadTimingCorner(corner)
 }
 
-function metricTone(metric: StepDashboardMetric): string {
-  return metric.tone ? `is-${metric.tone}` : ''
-}
-
 function checklistTone(checklist: StepDashboardChecklist): string {
   if (!checklist.total || checklist.unavailable) return 'unavailable'
   if (checklist.blocked) return 'blocked'
@@ -1476,18 +1323,6 @@ function qorCenterPrimary(qor: StepDashboardQor): string {
 
 function qorCenterSecondary(qor: StepDashboardQor): string {
   return qor.gateCount ? 'gates' : 'overall'
-}
-
-function qorMetricTone(metric: StepDashboardQorMetricComparison): string {
-  return Number.isFinite(metric.currentValue) ? 'neutral' : 'unavailable'
-}
-
-function qorMetricComparisonState(metric: StepDashboardQorMetricComparison): string {
-  return Number.isFinite(metric.currentValue) ? 'neutral' : 'unavailable'
-}
-
-function qorMetricAriaLabel(metric: StepDashboardQorMetricComparison): string {
-  return `${metric.label}: current ${formatDashboardValue(metric.currentValue, metric.unit)}`
 }
 
 function chartTabLabel(title: string): string {
@@ -1778,10 +1613,6 @@ function fileName(path: string): string {
   grid-template-columns: minmax(138px, 0.85fr) minmax(0, 1.15fr);
 }
 
-.data-highlights {
-  margin: 0;
-}
-
 .step-summary-body {
   gap: 8px;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
@@ -1860,8 +1691,7 @@ function fileName(path: string): string {
 }
 
 .basic-info-list dt,
-.config-preview-grid dt,
-.data-highlights dt {
+.config-preview-grid dt {
   color: var(--text-secondary);
   font-size: 12px;
   margin: 0;
@@ -1871,8 +1701,7 @@ function fileName(path: string): string {
 }
 
 .basic-info-list dd,
-.config-preview-grid dd,
-.data-highlights dd {
+.config-preview-grid dd {
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
@@ -1962,10 +1791,6 @@ function fileName(path: string): string {
   align-self: flex-end;
   flex: 0 0 auto;
   margin: 0 7px 6px;
-}
-
-.data-highlights div {
-  min-width: 0;
 }
 
 .step-status-card-content {
@@ -2068,7 +1893,7 @@ function fileName(path: string): string {
 
 .step-qor-overview {
   display: grid;
-  grid-template-columns: minmax(104px, 0.32fr) minmax(148px, 0.56fr) minmax(0, 1fr);
+  grid-template-columns: minmax(104px, 0.4fr) minmax(148px, 0.6fr);
 }
 .qor-visual-column {
   display: grid;
@@ -2082,144 +1907,6 @@ function fileName(path: string): string {
   font-size: 12px;
   font-weight: 650;
 }
-.qor-summary-content {
-  border-right: 1px solid var(--border-color);
-}
-.qor-step-list {
-  align-content: start;
-  display: grid;
-  gap: 4px 6px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(6, minmax(54px, 1fr));
-  min-width: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 5px 6px;
-}
-.qor-step-row {
-  border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  justify-content: center;
-  min-height: min-content;
-  min-width: 0;
-  overflow: hidden;
-  padding: 2px 4px;
-}
-.qor-step-link {
-  align-items: center;
-  display: grid;
-  flex: 0 0 auto;
-  gap: 4px;
-  grid-template-columns: auto minmax(0, 1fr);
-  min-width: 0;
-  overflow: hidden;
-}
-.qor-step-link strong {
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.qor-step-status {
-  background: var(--text-secondary);
-  border-radius: 50%;
-  flex: 0 0 auto;
-  height: 6px;
-  width: 6px;
-}
-.qor-step-status.is-good {
-  background: var(--success-color);
-}
-.qor-step-status.is-bad {
-  background: var(--danger-color);
-}
-.qor-step-status.is-warn {
-  background: var(--warn-color);
-}
-.qor-step-status.is-unavailable {
-  background: color-mix(in srgb, var(--text-secondary) 45%, transparent);
-}
-.qor-metric-comparison {
-  min-width: 0;
-  width: 100%;
-}
-.qor-metric-values {
-  display: flex;
-  justify-content: space-between;
-  margin: 1px 0 0;
-  min-width: 0;
-  width: 100%;
-}
-.qor-metric-values span {
-  color: var(--text-primary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  line-height: 1.2;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.qor-metric-values span:last-child {
-  text-align: right;
-}
-.qor-step-trend {
-  align-items: center;
-  display: grid;
-  flex: 0 0 auto;
-  gap: 6px;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
-  min-width: 0;
-}
-.qor-step-trend-bar {
-  background: color-mix(in srgb, var(--border-color) 80%, transparent);
-  border-radius: 2px;
-  display: flex;
-  height: 4px;
-  min-width: 0;
-  overflow: hidden;
-  width: 100%;
-}
-.qor-step-trend-bar > span {
-  flex: 0 0 auto;
-  min-width: 0;
-}
-.qor-metric-current.is-improved {
-  background: var(--success-color);
-}
-.qor-metric-current.is-regressed {
-  background: var(--danger-color);
-}
-.qor-metric-current.is-neutral {
-  background: var(--accent-color);
-}
-.qor-metric-current.is-unavailable {
-  background: color-mix(in srgb, var(--text-secondary) 45%, transparent);
-}
-.qor-step-total {
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  line-height: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: right;
-  white-space: nowrap;
-}
-.qor-step-total.is-improvement {
-  color: var(--success-color);
-}
-.qor-step-total.is-regression {
-  color: var(--danger-color);
-}
-
 .layout-preview {
   background: var(--bg-secondary);
   border: 0;
@@ -2236,12 +1923,6 @@ function fileName(path: string): string {
   width: 100%;
 }
 
-.synthesis-data-body {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.floorplan-data-body {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
 .rcx-data-body,
 .drc-data-body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2250,6 +1931,8 @@ function fileName(path: string): string {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr) auto;
 }
+.data-body.distributions,
+.data-body.synthesis-data-body,
 .data-body.harden-data-body {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -2387,27 +2070,6 @@ function fileName(path: string): string {
 .synthesis-timing-table {
   flex: 1;
   min-height: 0;
-}
-.floorplan-metrics-grid {
-  grid-auto-rows: minmax(min-content, 1fr);
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.floorplan-metrics-grid > div {
-  gap: 4px;
-  justify-content: flex-start;
-  min-height: min-content;
-  padding: 6px 7px;
-}
-.floorplan-metric-label {
-  display: block;
-  line-height: 1.15;
-  min-height: 18px;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-.floorplan-metrics-grid dd {
-  font-size: 12px;
-  line-height: 1.2;
 }
 .rcx-summary-grid {
   flex: 0 0 auto;
@@ -2606,7 +2268,6 @@ function fileName(path: string): string {
   grid-template-columns: minmax(0, 1.1fr) minmax(150px, 0.9fr);
 }
 .distribution-chart {
-  border-right: 1px solid var(--border-color);
   margin: 0;
   min-height: 0;
   overflow: auto;
@@ -2670,13 +2331,6 @@ function fileName(path: string): string {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-.data-highlights {
-  align-content: start;
-  display: grid;
-  gap: 7px;
-  overflow: auto;
-  padding: 9px;
 }
 .data-chart-empty {
   align-items: center;
@@ -2860,8 +2514,7 @@ function fileName(path: string): string {
   margin: 0;
 }
 .checklist-detail-list,
-.qor-detail-content,
-.qor-detail-metric-list {
+.qor-detail-content {
   display: grid;
   gap: 8px;
 }
@@ -2980,53 +2633,6 @@ function fileName(path: string): string {
   gap: 6px;
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
-.qor-detail-metric-list {
-  border-top: 1px solid var(--border-color);
-  padding-top: 8px;
-}
-.qor-detail-metric-list section {
-  display: grid;
-  gap: 4px;
-}
-.qor-detail-metric-list section > div:first-child {
-  align-items: center;
-  display: grid;
-  gap: 6px;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-.qor-detail-metric-list strong {
-  color: var(--text-primary);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.phase-results {
-  display: grid;
-  gap: 6px;
-  font-size: 12px;
-}
-.phase-results dl {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border-color);
-  margin: 0;
-}
-.phase-results dd {
-  margin: 3px 0 0;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-.phase-results dt,
-.phase-results small,
-.qor-detail-metric-list small {
-  overflow-wrap: anywhere;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
 @media (max-width: 880px) {
   .step-dashboard {
     grid-template-rows: repeat(3, minmax(232px, auto));
@@ -3046,30 +2652,6 @@ function fileName(path: string): string {
   }
   .step-summary-body {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 1100px) {
-  .step-qor-overview {
-    grid-template-columns: 96px minmax(132px, 0.5fr) minmax(220px, 1.5fr);
-  }
-
-  .qor-step-row {
-    padding: 4px 6px;
-  }
-}
-
-@media (max-width: 640px) {
-  .step-qor-overview {
-    grid-template-columns: minmax(96px, 0.36fr) minmax(0, 0.64fr);
-  }
-  .qor-step-list,
-  .step-qor-overview > .card-empty {
-    border-top: 1px solid var(--border-color);
-    grid-column: 1 / -1;
-  }
-  .qor-step-list {
-    max-height: 220px;
   }
 }
 </style>

@@ -146,7 +146,7 @@ describe('useStepDashboardData', () => {
     })
     expect(dashboard.data.value).toMatchObject({
       checklist: { passed: 1, total: 1 },
-      keyMetrics: [{ id: 'core_area', value: 1200 }],
+      measurements: { metrics: [{ id: 'core_area', value: 1200 }] },
       stepBars: [{ id: 'core_area', value: 1200 }],
       dataCharts: [{ bars: [{ id: 'core_area', value: 1200 }] }],
       qor: { status: 'pass' },
@@ -522,7 +522,7 @@ describe('useStepDashboardData', () => {
 
       expect(dashboard.data.value).toMatchObject({
         checklist: { passed: 1, total: 1 },
-        keyMetrics: [{ id: 'core_area', value: 1200 }],
+        measurements: { metrics: [{ id: 'core_area', value: 1200 }] },
         layoutAvailability: 'available',
         layoutUrl: 'blob:layout-place',
         timingAnalysis: {
