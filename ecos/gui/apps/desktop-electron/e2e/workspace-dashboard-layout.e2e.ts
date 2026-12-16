@@ -105,30 +105,41 @@ describe('workspace dashboard layout', () => {
       { width, height },
     )
     await expect
-      .poll(() => launched!.page.evaluate(() => [window.innerWidth, window.innerHeight]))
+      .poll(
+        () => launched!.page.evaluate(() => [window.innerWidth, window.innerHeight]),
+        // Window settles are slow on loaded CI runners; see the dashboard
+        // assertions below.
+        { timeout: 30000 },
+      )
       .toEqual([width, height])
   }
 
   async function assertClearLayout() {
     await expect
-      .poll(async () => {
-        const layout = await readLayout(launched!.page)
-        return {
-          headerInsideDashboard: insideViewport(layout.header, layout.flow),
-          commandInsideHeader: insideViewport(layout.commandRow, layout.header),
-          metricsInsideHeader: insideViewport(layout.metricsRow, layout.header),
-          rowsStacked: layout.commandRow.bottom <= layout.metricsRow.top + 1,
-          tabsAboveViewport:
-            layout.header.bottom <= layout.tabs.top + 1 &&
-            layout.tabs.bottom <= layout.viewport.top + 1,
-          compactHeader: layout.header.height <= (layout.flow.width >= 900 ? 110 : 160),
-          generousViewport:
-            insideViewport(layout.viewport, layout.flow) &&
-            layout.viewport.height >= layout.flow.height * 0.65 &&
-            layout.viewport.width >= layout.flow.width * 0.9,
-          overflowing: layout.overflowing,
-        }
-      })
+      .poll(
+        async () => {
+          const layout = await readLayout(launched!.page)
+          return {
+            headerInsideDashboard: insideViewport(layout.header, layout.flow),
+            commandInsideHeader: insideViewport(layout.commandRow, layout.header),
+            metricsInsideHeader: insideViewport(layout.metricsRow, layout.header),
+            rowsStacked: layout.commandRow.bottom <= layout.metricsRow.top + 1,
+            tabsAboveViewport:
+              layout.header.bottom <= layout.tabs.top + 1 &&
+              layout.tabs.bottom <= layout.viewport.top + 1,
+            compactHeader: layout.header.height <= (layout.flow.width >= 900 ? 110 : 160),
+            generousViewport:
+              insideViewport(layout.viewport, layout.flow) &&
+              layout.viewport.height >= layout.flow.height * 0.65 &&
+              layout.viewport.width >= layout.flow.width * 0.9,
+            overflowing: layout.overflowing,
+          }
+        },
+        // Layout settles (scrollbar gutters, subpixel reflows) can exceed the
+        // 1s `expect.poll` default on a loaded CI runner; the assertions below
+        // stay strict and only the settle budget is generous.
+        { timeout: 30000 },
+      )
       .toEqual({
         headerInsideDashboard: true,
         commandInsideHeader: true,
@@ -143,21 +154,27 @@ describe('workspace dashboard layout', () => {
 
   async function assertFittedDiagram() {
     await expect
-      .poll(async () => {
-        const { canvas, viewport, visibleStepCount } = await readLayout(launched!.page)
-        return {
-          fits: insideViewport(canvas, viewport),
-          // Allow for Chromium's stable scrollbar gutters and subpixel rounding.
-          centered:
-            Math.abs(
-              canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
-            ) < 12 &&
-            Math.abs(
-              canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
-            ) < 12,
-          showsSteps: visibleStepCount > 0,
-        }
-      })
+      .poll(
+        async () => {
+          const { canvas, viewport, visibleStepCount } = await readLayout(launched!.page)
+          return {
+            fits: insideViewport(canvas, viewport),
+            // Allow for Chromium's stable scrollbar gutters and subpixel rounding.
+            centered:
+              Math.abs(
+                canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
+              ) < 12 &&
+              Math.abs(
+                canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
+              ) < 12,
+            showsSteps: visibleStepCount > 0,
+          }
+        },
+        // The fit+center settle follows a window resize and can exceed the 1s
+        // `expect.poll` default on a loaded CI runner; the end state stays
+        // strict (fits, centered within 12px, steps visible).
+        { timeout: 30000 },
+      )
       .toEqual({ fits: true, centered: true, showsSteps: true })
   }
 

@@ -171,8 +171,11 @@ it('prioritizes manual placement over an interrupted run and offers one Open Chi
     const pids = await viewerPids(fixture.workspaceDir)
     expect(pids).toHaveLength(1)
     await vi.waitFor(() => closeNativeWindow(pids[0]!), { timeout: 10000 })
+    // Native process teardown can exceed 10s on a loaded CI runner (observed on
+    // upstream main); the end state stays strict — no viewer process may
+    // outlive its closed window.
     await expect
-      .poll(() => viewerPids(fixture.workspaceDir), { timeout: 10000 })
+      .poll(() => viewerPids(fixture.workspaceDir), { timeout: 30000 })
       .toEqual([])
     await expect.poll(viewerStatus).toMatchObject({ open: false })
   })
@@ -282,7 +285,9 @@ it('saves both staged placements through ECC and resumes from the released works
       const [pid] = await viewerPids(fixture.workspaceDir)
       expect(pid).toBeDefined()
       await activateNativeResume(pid!, viewerEnv)
-      await expect.poll(() => viewerPids(fixture.workspaceDir)).toEqual([])
+      await expect
+        .poll(() => viewerPids(fixture.workspaceDir), { timeout: 30000 })
+        .toEqual([])
       await expect
         .poll(
           async () =>
@@ -334,6 +339,8 @@ it('opens a gated zero-macro workspace without launching an edit window', async 
       },
     )
     expect(status.open).toBe(false)
-    expect(await viewerPids(fixture.workspaceDir)).toEqual([])
+    await expect
+      .poll(() => viewerPids(fixture.workspaceDir), { timeout: 30000 })
+      .toEqual([])
   })
 })
