@@ -764,8 +764,12 @@ trend indicators and do not change existing gates or weights.
   orientation legality. Displacement uses matched movable instances with
   coordinates in both DEF files. The 95th percentile uses the nearest rank.
 - **Filler** shows the last iMJ insertion before antenna repair. Remaining
-  sites include gaps shorter than the smallest available filler. The database
-  reports the union of placed core spacers after the step.
+  sites include gaps shorter than the smallest available filler. **Inserted
+  fillers (iMJ)** counts instances added by the tool. **Placed core spacers**
+  counts instances that iDB classifies as spacers after the step, and **Core
+  spacer union area** counts their combined footprint within the core once.
+  Some libraries declare power-only cells as plain `CORE`. In those libraries
+  iMJ can fill every remaining site while the spacer count stays at zero.
 - **Routing** reports the connected DR result separately from the later VR
   checks and independent DRC. Older DR reports require unique iteration
   numbers. A missing result cannot establish a clean route.
