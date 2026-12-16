@@ -181,6 +181,9 @@ it('uses only executed STA corners for timing and RCX even in a power-only reque
 
 it('converts placement DBU once, preserves routed microns, iDB subsets and the overflow bin', async (ctx) => {
   const { put, read } = await fixture(ctx)
+  await put('06_placement_dreamplace/feature/placement.db.json', {
+    'Design Layout': { design_dbu: 1000 },
+  })
   await put('06_placement_dreamplace/feature/placement.map.json', {
     Wirelength: { HPWL: 3463477784, FLUTE: 4153567628, GRWL: 4150125000 },
   })
@@ -189,7 +192,7 @@ it('converts placement DBU once, preserves routed microns, iDB subsets and the o
   })
   await put('11_routing_ecc/feature/routing.db.json', {
     'Design Layout': {
-      design_dbu: 1000,
+      design_dbu: 2000,
       core_usage: 0.3,
       core_area: 1000,
       die_usage: 0.21,
@@ -328,5 +331,68 @@ it('keeps completed routing iterations and VR values when only the placement DB 
     sourceStepId: 'placement_dreamplace',
     wirelength: { placementHpwlUm: 10, routedTotalUm: 23, detourRatio: 2.3 },
     drConvergence: [{ iter: 1, wireLengthUm: 22, violations: 4 }],
+  })
+})
+
+it('keeps filler and routed evidence separate and rejects ambiguous placement units', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('placement_dreamplace/feature/placement.map.json', {
+    Wirelength: { HPWL: 20000 },
+  })
+  await put('routing_ecc/feature/routing.db.json', {
+    'Design Layout': { design_dbu: 1000, core_usage: 0.4 },
+    Nets: { wire_len: 90 },
+  })
+  await put('routing_ecc/feature/routing.step.json', {
+    routing: {
+      committed_dr_iter: 5,
+      DR: [{ iter: 5, total_violation_num: 7 }, { total_violation_num: 0 }, { iter: 6 }],
+    },
+  })
+  await put('filler_ecc/feature/filler.db.json', {
+    'Design Layout': { core_physical_occupancy: 1 },
+  })
+  expect((await read('physical')).physical).toMatchObject({
+    wirelength: { placementHpwlUm: null, routedTotalUm: 90 },
+    fillerSnapshot: { area: { corePhysicalOccupancyPct: 100 } },
+    committedDrIteration: 5,
+    drConvergence: [
+      { iter: 5, violations: 7 },
+      { iter: 6, violations: null },
+    ],
+  })
+  await put('placement_dreamplace/feature/placement.map.json', {
+    Wirelength: { HPWL: 20000, unit: 'dbu', dbu_per_micron: 2000 },
+  })
+  expect((await read('physical')).physical?.wirelength.placementHpwlUm).toBe(10)
+  await put('placement_dreamplace/feature/placement.db.json', {
+    'Design Layout': { design_dbu: 1000 },
+  })
+  expect((await read('physical')).physical?.wirelength.placementHpwlUm).toBeNull()
+  await put('placement_dreamplace/feature/placement.map.json', {
+    Wirelength: { unit: 'um', HPWL: 12 },
+  })
+  expect((await read('physical')).physical?.wirelength.placementHpwlUm).toBe(12)
+})
+
+it('does not turn skipped routing stages and unknown layer counts into clean zeros', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('routing_ecc/feature/routing.step.json', {
+    routing: {
+      stage_measured: { DR: false, VR: false },
+      DR: [{ iter: 1 }],
+      VR: { total_wire_length: 0 },
+    },
+  })
+  expect((await read('physical')).physical?.available).toBe(false)
+  await put('routing_ecc/feature/routing.db.json', {
+    Layers: {
+      cut_layers: [{ layer_name: 'V1' }],
+      routing_layers: [{ layer_name: 'M1' }],
+    },
+  })
+  expect((await read('physical')).physical).toMatchObject({
+    cutLayers: [{ viaNum: null, viaRatioPct: null }],
+    routingLayers: [{ wireLenUm: null, patchNum: null }],
   })
 })

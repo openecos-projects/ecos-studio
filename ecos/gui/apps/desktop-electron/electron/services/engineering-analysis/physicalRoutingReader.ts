@@ -1,4 +1,4 @@
-import type { EngineeringPhysicalRouting } from '@ecos-studio/shared'
+import { wirelengthDivisor, type EngineeringPhysicalRouting } from '@ecos-studio/shared'
 import type { StepLookup } from './stepDirectoryLookup'
 import {
   fields,
@@ -19,8 +19,8 @@ async function physicalDb(lookup: StepLookup) {
     if (!step.id) continue
     const [db, data] = await Promise.all([step.feature('db'), step.feature()])
     const state = step.state ?? label(fields(data.run).state)
-    if (state && !/^(success|succeeded|completed|warning)$/i.test(state)) continue
-    if (name === 'routing') routing = fields(data.routing)
+    if (state && !/^(success|succeeded|completed)$/i.test(state)) continue
+    if (name === 'routing') routing = fields(data.routing ?? data.route)
     if (
       ['Design Layout', 'Design Statis', 'Nets', 'Pins', 'Layers', 'Instances'].some(
         (key) => isRecord(db[key]) && Object.keys(db[key]).length,
@@ -96,15 +96,38 @@ function fanout(pins: Fields): EngineeringPhysicalRouting['fanout'] {
   }
 }
 
+async function successful(lookup: StepLookup, name: string) {
+  const step = lookup.step(name)
+  if (!step.id) return null
+  const state = step.state ?? label(fields((await step.feature()).run).state)
+  return state && !/^(success|succeeded|completed)$/i.test(state) ? null : step
+}
+
+async function fillerSnapshot(lookup: StepLookup) {
+  const filler = await successful(lookup, 'filler')
+  if (!filler?.id) return
+  const db = await filler.feature('db')
+  if (isRecord(db['Design Layout'])) return { stepId: filler.id, area: area(db) }
+}
+
+function count(value: unknown) {
+  const n = finite(value)
+  return n !== null && Number.isSafeInteger(n) && n >= 0 ? n : null
+}
+
 async function congestion(lookup: StepLookup) {
   const steps = [
     { stepId: 'placement', stepLabel: 'Placement' },
     { stepId: 'diff_sizing', stepLabel: 'Diff sizing' },
     { stepId: 'cts', stepLabel: 'CTS' },
   ]
-  const maps = await Promise.all(
-    steps.map(({ stepId }) => lookup.step(stepId).feature('map')),
+  const available = await Promise.all(
+    steps.map(({ stepId }) => successful(lookup, stepId)),
   )
+  const maps = await Promise.all(
+    available.map(async (step) => (step ? step.feature('map') : fields(null))),
+  )
+  const placementDb = (await available[0]?.feature('db')) ?? fields(null)
   const congestionByStep = maps.flatMap((map, index) => {
     if (!Object.keys(map).length) return []
     const overflow = fields(fields(map.Congestion).overflow)
@@ -127,35 +150,59 @@ async function congestion(lookup: StepLookup) {
       },
     ]
   })
-  return { congestionByStep, placement: fields(maps[0].Wirelength) }
+  return { congestionByStep, placement: fields(maps[0].Wirelength), placementDb }
 }
 
 export async function readPhysicalRouting(
   lookup: StepLookup,
 ): Promise<EngineeringPhysicalRouting> {
-  const [{ id, db, routed, routing }, { congestionByStep, placement }] =
-    await Promise.all([physicalDb(lookup), congestion(lookup)])
-  const dbu = finite(fields(db['Design Layout']).design_dbu)
+  const [
+    { id, db, routed, routing },
+    { congestionByStep, placement, placementDb },
+    filler,
+  ] = await Promise.all([physicalDb(lookup), congestion(lookup), fillerSnapshot(lookup)])
+  const dbu = wirelengthDivisor(
+    placement,
+    fields(placementDb['Design Layout']).design_dbu,
+  )
   // Only the placement map is in DBU. iDB Nets, Layers and routing iterations are in µm.
-  const placementHpwlUm = ratio(finite(placement.HPWL), dbu)
-  const placementGrwlUm = ratio(finite(placement.GRWL), dbu)
+  const placementLength = (raw: unknown) => {
+    const n = finite(raw)
+    return n !== null && n >= 0 ? ratio(n, dbu) : null
+  }
+  const placementHpwlUm = placementLength(placement.HPWL)
+  const placementGrwlUm = placementLength(placement.GRWL)
   const nets = fields(routed ? db.Nets : null)
   const layers = fields(routed ? db.Layers : null)
-  const vr = fields(routing.VR)
-  const routedTotalUm = finite(nets.wire_len) ?? finite(vr.total_wire_length)
+  const status = fields(routing.stage_measured)
+  const vr = fields('stage_measured' in routing && status.VR !== true ? null : routing.VR)
+  const dr = rows('stage_measured' in routing && status.DR !== true ? null : routing.DR)
+  const committed = count(routing.committed_dr_iter)
+  const isUm = !('wirelength_unit' in routing) || routing.wirelength_unit === 'um'
+  const routedTotalUm =
+    finite(nets.wire_len) ?? (isUm ? finite(vr.total_wire_length) : null)
   const routedClockUm = finite(nets.wire_len_clock)
   const detourRatio = ratio(routedTotalUm, placementHpwlUm)
   const grRatio = ratio(placementGrwlUm, placementHpwlUm)
   return {
     available:
-      id !== null || congestionByStep.length > 0 || Object.keys(routing).length > 0,
+      id !== null ||
+      !!filler ||
+      congestionByStep.length > 0 ||
+      dr.some((row) => count(row.iter) !== null) ||
+      Object.keys(vr).length > 0,
     sourceStepId: id,
+    ...(filler ? { fillerSnapshot: filler } : {}),
+    committedDrIteration:
+      committed !== null && dr.filter((row) => row.iter === committed).length === 1
+        ? committed
+        : null,
     area: area(db),
     fanout: fanout(fields(db.Pins)),
     congestionByStep,
     wirelength: {
       placementHpwlUm,
-      placementFluteUm: ratio(finite(placement.FLUTE), dbu),
+      placementFluteUm: placementLength(placement.FLUTE),
       placementGrwlUm,
       routedTotalUm,
       routedSignalUm: finite(nets.wire_len_signal),
@@ -172,23 +219,30 @@ export async function readPhysicalRouting(
     routingLayers: rows(layers.routing_layers).map((row) => ({
       layerName: label(row.layer_name) ?? '',
       layerOrder: finite(row.layer_order) ?? 0,
-      wireLenUm: finite(row.wire_len) ?? 0,
-      wireRatioPct: percent(finite(row.wire_ratio)) ?? 0,
-      wireNum: finite(row.wire_num) ?? 0,
-      patchNum: finite(row.patch_num) ?? 0,
+      wireLenUm: finite(row.wire_len),
+      wireRatioPct: percent(finite(row.wire_ratio)),
+      wireNum: finite(row.wire_num),
+      patchNum: finite(row.patch_num),
     })),
     cutLayers: rows(layers.cut_layers).map((row) => ({
       layerName: label(row.layer_name) ?? '',
       layerOrder: finite(row.layer_order) ?? 0,
-      viaNum: finite(row.via_num) ?? 0,
-      viaRatioPct: percent(finite(row.via_ratio)) ?? 0,
+      viaNum: finite(row.via_num),
+      viaRatioPct: percent(finite(row.via_ratio)),
     })),
-    drConvergence: rows(routing.DR).map((row) => ({
-      iter: finite(row.iter) ?? 0,
-      violations: finite(row.total_violation_num) ?? 0,
-      wireLengthUm: finite(row.total_wire_length) ?? 0,
-      viaCount: finite(row.total_via_num) ?? 0,
-      patchCount: finite(row.total_patch_num) ?? 0,
-    })),
+    drConvergence: dr.flatMap((row) => {
+      const iter = count(row.iter)
+      return iter === null
+        ? []
+        : [
+            {
+              iter,
+              violations: count(row.total_violation_num),
+              wireLengthUm: isUm ? finite(row.total_wire_length) : null,
+              viaCount: count(row.total_via_num),
+              patchCount: count(row.total_patch_num),
+            },
+          ]
+    }),
   }
 }

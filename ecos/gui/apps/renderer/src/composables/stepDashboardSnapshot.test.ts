@@ -46,6 +46,22 @@ function detail(step: string): WorkspaceStepDetail {
 }
 
 describe('snapshotStepDashboardData', () => {
+  it('separates counts from areas and excludes status flags from numeric distributions', () => {
+    const source = detail('filler')
+    source.analysis.metrics = [
+      metric('inserted', 3),
+      { ...metric('area', 4), unit: 'um^2' },
+      { ...metric('verified', 1), unit: 'bool' },
+    ]
+    const dashboard = snapshotStepDashboardData(source)
+    expect(dashboard.dataCharts.map((c) => [c.unit, c.bars.map((b) => b.value)])).toEqual(
+      [
+        ['count', [3]],
+        ['um^2', [4]],
+      ],
+    )
+  })
+
   it('keeps normalized DRC rule/layer detail visible', () => {
     const source = detail('DRC')
     source.analysis.metrics = [metric('drc_count', 12)]

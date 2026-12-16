@@ -744,7 +744,8 @@ I/O pads and physical-only cells. The core follows the core bounds clipped to
 the rectilinear die outline. Without rows, iDB can use the die as the core.
 
 Usable area counts row sites once and excludes hard placement blockages, macros
-with their hard halos, and fixed physical-only cells. Soft and partial blockages
+with their hard halos, and fixed physical-only cells other than removable core
+spacers. Soft and partial blockages
 do not reduce this area. Density is unavailable without usable rows or if a macro
 has no placement. Occupancy counts overlapping footprints once and includes I/O
 pads, fillers and other placed physical cells. It excludes halos and blockages.
@@ -752,6 +753,27 @@ pads, fillers and other placed physical cells. It excludes halos and blockages.
 An em dash indicates unavailable data, including missing metrics in older runs.
 Regenerate the step to recalculate historical results. ECC stores these values
 as ratios. Density and occupancy track trends and do not affect the QoR score.
+
+Select **Filler** to inspect the area snapshot after filling. Wire and routing
+statistics keep their original source. In the step dashboard, open **QoR**
+for the source file and field behind each measurement. The step results are
+trend indicators and do not change existing gates or weights.
+
+- **Legalization** reports uncovered cell area outside rows, overlaps and
+  blocked cell area within the core. These area checks cannot prove site or
+  orientation legality. Displacement uses matched movable instances with
+  coordinates in both DEF files. The 95th percentile uses the nearest rank.
+- **Filler** shows the last iMJ insertion before antenna repair. Remaining
+  sites include gaps shorter than the smallest available filler. The database
+  reports the union of placed core spacers after the step.
+- **Routing** reports the connected DR result separately from the later VR
+  checks and independent DRC. Older DR reports require unique iteration
+  numbers. A missing result cannot establish a clean route.
+- **EMIR** distinguishes synthetic technology and exploratory runs. The rail
+  table lists up to 32 nets by worst absolute deviation in mV. Ground bounce
+  percentages use the lowest positive supply voltage in the report.
+- **Harden** checks that each view can be opened and has data. Verify top
+  names, interfaces and signoff provenance separately.
 
 ### Layout
 

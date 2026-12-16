@@ -125,6 +125,8 @@ export interface EngineeringTimingEnrichment {
 }
 
 export interface EngineeringPhysicalRouting {
+  fillerSnapshot?: { stepId: string; area: EngineeringPhysicalRouting['area'] }
+  committedDrIteration?: number | null
   available: boolean
   sourceStepId: string | null
   area: {
@@ -198,23 +200,23 @@ export interface EngineeringPhysicalRouting {
   routingLayers: Array<{
     layerName: string
     layerOrder: number
-    wireLenUm: number
-    wireRatioPct: number
-    wireNum: number
-    patchNum: number
+    wireLenUm: number | null
+    wireRatioPct: number | null
+    wireNum: number | null
+    patchNum: number | null
   }>
   cutLayers: Array<{
     layerName: string
     layerOrder: number
-    viaNum: number
-    viaRatioPct: number
+    viaNum: number | null
+    viaRatioPct: number | null
   }>
   drConvergence: Array<{
     iter: number
-    violations: number
-    wireLengthUm: number
-    viaCount: number
-    patchCount: number
+    violations: number | null
+    wireLengthUm: number | null
+    viaCount: number | null
+    patchCount: number | null
   }>
 }
 

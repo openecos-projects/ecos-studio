@@ -13,7 +13,13 @@ import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
 const props = defineProps<PhysicalProps>()
 const emit = defineEmits<AnalysisEvents>()
 const { t, label, locale } = useAnalysisI18n()
-const a = computed(() => props.physical?.area)
+const snapshot = ref<'base' | 'filler'>('base')
+const filled = computed(() =>
+  snapshot.value === 'filler' || !props.physical?.sourceStepId
+    ? props.physical?.fillerSnapshot
+    : undefined,
+)
+const a = computed(() => filled.value?.area ?? props.physical?.area)
 const w = computed(() => props.physical?.wirelength)
 const insights = computed(() => buildPhysicalInsights(props.physical, locale.value))
 const selected = ref('')
@@ -96,11 +102,11 @@ const items = computed(() => [
     detail:
       t('nets') +
       ' ' +
-      num(a.value?.totalNets) +
+      num(props.physical?.area.totalNets) +
       ' · ' +
       t('instances') +
       ' ' +
-      num(a.value?.totalInstances),
+      num(props.physical?.area.totalInstances),
   },
 ])
 const funnel = computed(() => [
@@ -153,10 +159,21 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
     <template v-else>
       <header class="ea-toolbar">
         <h3>{{ t('physical') }}</h3>
+        <AnalysisSubTabs
+          v-if="physical.fillerSnapshot && physical.sourceStepId"
+          v-model="snapshot"
+          :options="[
+            { id: 'base', label: label(physical.sourceStepId) },
+            { id: 'filler', label: t('filler') },
+          ]"
+        />
+        <span v-if="filled" class="ea-muted">{{ t('fillerSnapshotNote') }}</span>
         <button
           class="ea-btn"
           type="button"
-          @click="emit('open-layout', physical.sourceStepId ?? 'routing')"
+          @click="
+            emit('open-layout', filled?.stepId ?? physical.sourceStepId ?? 'routing')
+          "
         >
           {{ t('layout') }} ↗
         </button>
@@ -331,6 +348,9 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
         <section class="ea-card">
           <header class="ea-toolbar">
             <h3>{{ t('dr') }}</h3>
+            <span v-if="physical.committedDrIteration != null" class="ea-muted"
+              >{{ t('committedDr') }} #{{ physical.committedDrIteration }}</span
+            >
             <AnalysisSubTabs
               v-model="drView"
               :options="(['vias', 'wire'] as const).map((id) => ({ id, label: t(id) }))"

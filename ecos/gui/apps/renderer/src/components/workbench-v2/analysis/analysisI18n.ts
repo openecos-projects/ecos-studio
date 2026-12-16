@@ -40,6 +40,11 @@ const labels = {
   macros: ['Macros', '宏单元'],
   iopads: ['I/O pads', 'I/O 焊盘'],
   filler: ['Filler', '填充单元'],
+  fillerSnapshotNote: [
+    'Area after fill · Routing data from the routing step',
+    '面积取自填充后快照，布线数据取自布线步骤',
+  ],
+  committedDr: ['Committed DR iteration', '详细布线提交轮次'],
   synthesis: ['Synthesis', '综合'],
   floorplan: ['Floorplan', '布图规划'],
   prefloorplan: ['Pre-floorplan', '前期布图'],

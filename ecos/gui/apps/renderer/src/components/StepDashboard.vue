@@ -986,6 +986,24 @@
     :draggable="false"
   >
     <div v-if="data" class="qor-detail-content">
+      <section v-for="table in data.phaseTables" :key="table.id" class="phase-results">
+        <strong
+          >{{ humanize(table.id) }} · {{ table.rows.length }} / {{ table.total }}</strong
+        >
+        <small>{{ table.source }}</small>
+        <dl v-for="(row, index) in table.rows" :key="index">
+          <div v-for="(value, key) in row" :key="key">
+            <dt>{{ humanize(String(key)) }}</dt>
+            <dd>
+              {{
+                typeof value === 'number' && !Number.isInteger(value)
+                  ? Number(value.toPrecision(6))
+                  : value
+              }}
+            </dd>
+          </div>
+        </dl>
+      </section>
       <div v-if="data.qor.gates.length" class="qor-gate-list">
         <section
           v-for="gate in data.qor.gates"
@@ -997,8 +1015,8 @@
           <small>{{ gate.metricCount }} linked metrics</small>
         </section>
       </div>
-      <div v-if="visibleQorMetrics.length" class="qor-detail-metric-list">
-        <section v-for="metric in visibleQorMetrics" :key="metric.id">
+      <div v-if="allQorMetrics.length" class="qor-detail-metric-list">
+        <section v-for="metric in allQorMetrics" :key="metric.id">
           <div>
             <span
               class="qor-step-status"
@@ -1007,6 +1025,7 @@
             />
             <strong>{{ metric.label }}</strong>
           </div>
+          <small v-if="metric.evidence">{{ metric.evidence }}</small>
           <div class="qor-step-trend" :aria-label="qorMetricAriaLabel(metric)">
             <div class="qor-metric-comparison">
               <div class="qor-step-trend-bar" aria-hidden="true">
@@ -1142,6 +1161,7 @@ import StepSnapshotPanel, {
 } from './step-dashboard/StepSnapshotPanel.vue'
 import {
   formatDashboardValue,
+  humanize,
   formatRuntime,
   prioritizeQorMetricComparisons,
   statusLabel,
@@ -1259,9 +1279,15 @@ const configDialogTitle = computed(() => {
   const tool = formatStepToolName(currentFlowStage.value?.tool)
   return tool ? `${stepName} · ${tool} Configuration` : `${stepName} Configuration`
 })
-const visibleQorMetrics = computed(() =>
-  prioritizeQorMetricComparisons(data.value?.qor.metrics ?? [], null, []),
+const allQorMetrics = computed(() =>
+  prioritizeQorMetricComparisons(
+    data.value?.qor.metrics ?? [],
+    null,
+    [],
+    Number.MAX_SAFE_INTEGER,
+  ),
 )
+const visibleQorMetrics = computed(() => allQorMetrics.value.slice(0, 12))
 const selectedDataChart = computed(() => {
   const charts = data.value?.dataCharts ?? []
   return charts[dataChartIndex.value] ?? charts[0] ?? null
@@ -2975,7 +3001,28 @@ function fileName(path: string): string {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.phase-results {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.phase-results dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color);
+  margin: 0;
+}
+.phase-results dd {
+  margin: 3px 0 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.phase-results dt,
+.phase-results small,
 .qor-detail-metric-list small {
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-size: 12px;
 }

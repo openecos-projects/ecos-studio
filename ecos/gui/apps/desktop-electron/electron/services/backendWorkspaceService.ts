@@ -334,6 +334,7 @@ export class BackendWorkspaceService {
           request.stepId,
           reader,
         )
+        if (facts.phaseTables) analysis.phaseTables = facts.phaseTables
         if (!analysis.database) analysis.database = facts.database
         if (!analysis.lvs) analysis.lvs = facts.lvs
       }

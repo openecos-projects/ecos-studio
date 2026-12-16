@@ -2695,6 +2695,26 @@ describe('BackendWorkspaceService', () => {
         metrics: [],
         details: [
           {
+            id: 'lvs_entity_counts',
+            presentation: 'phase_table',
+            summary: {
+              total: 1,
+              rows: [
+                {
+                  index: 0,
+                  fields: { entity: 'I/O', difference: 0, nested: { ignored: true } },
+                },
+              ],
+            },
+            feature_source: { path: 'feature/lvs.step.json', selector: '/entity' },
+          },
+          {
+            id: 'external',
+            presentation: 'phase_table',
+            summary: { rows: [{ fields: { entity: 'unsafe' } }] },
+            feature_source: { path: 'feature/../../foo.json', selector: '/entity' },
+          },
+          {
             id: 'database_facts',
             presentation: 'database_facts',
             summary: {
@@ -2800,6 +2820,14 @@ describe('BackendWorkspaceService', () => {
       status: 'ready',
       data: {
         analysis: {
+          phaseTables: [
+            {
+              id: 'lvs_entity_counts',
+              source: 'feature/lvs.step.json#/entity',
+              total: 1,
+              rows: [{ entity: 'I/O', difference: 0 }],
+            },
+          ],
           database: {
             layout: { dieArea: 2724.2, coreUsage: 0.2975, dbu: 1000 },
             statistics: { ioPins: 54, instances: 1064, nets: 337, pdn: 2 },

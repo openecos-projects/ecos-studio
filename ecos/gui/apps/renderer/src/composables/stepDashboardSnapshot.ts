@@ -9,6 +9,7 @@ import {
 import { type StaOverviewModel } from '@/components/flow-insights/flowInsightsData'
 import {
   checklistSummary,
+  formatDashboardValue,
   lecInsights,
   qorSummary,
   runSummary,
@@ -53,6 +54,7 @@ export interface StepDashboardData {
   stepChartUnit: string
   stepBars: StepDashboardBar[]
   checklist: StepDashboardChecklist
+  phaseTables?: WorkspaceStepDetail['analysis']['phaseTables']
   qor: StepDashboardQor
   dataHighlights: StepDashboardMetric[]
   dataCharts: StepDashboardDistribution[]
@@ -86,6 +88,8 @@ function dashboardMetric(
 }
 
 function displayMetric(value: number, unit?: string | null): string {
+  if (unit && ['bool', 'um^2', 'A', 'V', 'uW', 'mV', '%'].includes(unit))
+    return formatDashboardValue(value, unit)
   const formatted = Number.isInteger(value)
     ? String(value)
     : String(Number(value.toFixed(3)))
@@ -122,17 +126,17 @@ function metricDistributions(detail: WorkspaceStepDetail): StepDashboardDistribu
     })
     if (distributions.length) return distributions
   }
-  const groups = new Map<string, StepDashboardBar[]>()
+  const groups = new Map<string, StepDashboardDistribution>()
   for (const metric of detail.analysis.metrics) {
-    const bars = groups.get(metric.category) ?? []
-    bars.push({ id: metric.id, label: metric.display_name, value: metric.value })
-    groups.set(metric.category, bars)
+    const unit = metric.unit ?? ''
+    if (unit === 'bool') continue
+    const title = metric.category.replace(/_/g, ' ')
+    const key = JSON.stringify([title, unit])
+    const group = groups.get(key) ?? { title, unit, bars: [] as StepDashboardBar[] }
+    group.bars.push({ id: metric.id, label: metric.display_name, value: metric.value })
+    groups.set(key, group)
   }
-  return [...groups].map(([category, bars]) => ({
-    title: category.replace(/_/g, ' '),
-    unit: '',
-    bars,
-  }))
+  return [...groups.values()]
 }
 
 function drcDashboardInsights(
@@ -266,6 +270,7 @@ export function snapshotStepDashboardData(
       },
     }),
     keyMetrics,
+    phaseTables: detail.analysis.phaseTables,
     stepChartTitle: distributions[0]?.title ?? '',
     stepChartUnit: distributions[0]?.unit ?? '',
     stepBars: distributions[0]?.bars ?? [],
