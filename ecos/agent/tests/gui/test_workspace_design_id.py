@@ -1,15 +1,17 @@
-"""``_design_id_for_workspace`` resolves design ids in either naming era.
+"""Design names ride the workspace context; they are never inferred.
 
-The fallback reads the placement outputs (``<design>_<step>.<ext>``: post-rename
-``gcd_placement.gds``, pre-rename ``gcd_place.gds``) through the workspace's own
-``home/flow.json`` ledger instead of a hardcoded directory stem.
+``workspaceDesignId`` arrives from the ECC workspace snapshot through the Agent
+request (``provider_lifecycle._sync_workspace_context``) and stays in sync on
+every request. Artifact file names and workspace directory names are not
+parsed: ``gcd_macro_placement.def.gz`` is as consistent with a ``gcd_macro``
+design as it is with a ``gcd`` design behind a ``macro_placement`` step.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from ecos_agent.gui.provider import EcosAgentProvider
 from ecos_agent.gui.provider_common import _design_id_for_workspace
 
 
@@ -21,66 +23,93 @@ def _write_placement_output(root: Path, directory: str, artifact: str) -> Path:
     return path
 
 
-def _write_flow(root: Path, records: list[dict[str, str]]) -> None:
-    home = root / "home"
-    home.mkdir(parents=True, exist_ok=True)
-    (home / "flow.json").write_text(
-        json.dumps({"schema_version": 3, "steps": records}), encoding="utf-8"
-    )
-
-
-def test_design_id_reads_post_rename_placement_output(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_placement_output(workspace, "placement_dreamplace", "gcd_placement.gds")
-
-    assert _design_id_for_workspace(str(workspace)) == "gcd"
-
-
-def test_design_id_reads_legacy_placement_output(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_placement_output(workspace, "place_dreamplace", "gcd_place.gds")
-
-    assert _design_id_for_workspace(str(workspace)) == "gcd"
-
-
-def test_design_id_resolves_recorded_directory_first(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_flow(
-        workspace,
-        [{"name": "placement", "tool": "dreamplace", "state": "completed",
-          "directory": "06_placement_dreamplace", "category": "PNR"}],
-    )
-    _write_placement_output(workspace, "06_placement_dreamplace", "gcd_placement.gds")
-
-    assert _design_id_for_workspace(str(workspace)) == "gcd"
-
-
-def test_design_id_inherits_indexed_directory_without_ledger(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_placement_output(workspace, "07_placement_dreamplace", "gcd_placement.gds")
-
-    assert _design_id_for_workspace(str(workspace)) == "gcd"
-
-
-def test_design_id_scans_step_outputs_as_last_resort(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_placement_output(workspace, "custom_stage", "gcd_placement.gds")
-
-    assert _design_id_for_workspace(str(workspace)) == "gcd"
-
-
-def test_design_id_falls_back_to_workspace_name(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-
-    assert _design_id_for_workspace(str(workspace)) == "workspace"
-
-
-def test_design_id_prefers_params_over_artifacts(tmp_path: Path) -> None:
+def test_design_id_reads_workspace_parameters(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     home = workspace / "home"
     home.mkdir(parents=True)
     (home / "params.toml").write_text('[design]\nname = "gcd"\n', encoding="utf-8")
-    _write_placement_output(workspace, "placement_dreamplace", "other_placement.gds")
 
     assert _design_id_for_workspace(str(workspace)) == "gcd"
+
+
+def test_design_id_is_not_inferred_from_artifact_names(tmp_path: Path) -> None:
+    """Regression: `gcd_macro_placement.def.gz` must never read as `gcd_macro`."""
+    workspace = tmp_path / "workspace"
+    _write_placement_output(
+        workspace, "06_placement_dreamplace", "gcd_macro_placement.def.gz"
+    )
+    _write_placement_output(workspace, "place_dreamplace", "gcd_macro_place.gds")
+
+    assert _design_id_for_workspace(str(workspace)) is None
+
+
+def test_design_id_is_not_inferred_from_directory_name(tmp_path: Path) -> None:
+    workspace = tmp_path / "gcd_macro"
+    workspace.mkdir()
+
+    assert _design_id_for_workspace(str(workspace)) is None
+
+
+def test_workspace_context_design_id_overrides_misleading_artifacts(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    _write_placement_output(
+        workspace, "06_placement_dreamplace", "gcd_macro_placement.def.gz"
+    )
+    provider = EcosAgentProvider(emit=lambda _event: None)
+
+    session_id = provider.start_session(
+        {
+            "directory": str(workspace),
+            "mode": "workspace",
+            "workspaceDesignId": "gcd",
+        }
+    )["sessionId"]
+
+    session = provider.sessions[session_id]
+    assert session.workspace_design_id == "gcd"
+    assert session.inherited_design_name == "gcd"
+
+
+def test_start_session_does_not_infer_design_name_from_workspace(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "gcd_macro"
+    _write_placement_output(workspace, "06_placement_dreamplace", "gcd_placement.gds")
+    provider = EcosAgentProvider(emit=lambda _event: None)
+
+    session_id = provider.start_session(
+        {"directory": str(workspace), "mode": "workspace"}
+    )["sessionId"]
+
+    session = provider.sessions[session_id]
+    assert session.workspace_design_id is None
+    assert session.inherited_design_name is None
+
+
+def test_workspace_context_design_id_stays_in_sync_on_changes(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    provider = EcosAgentProvider(emit=lambda _event: None)
+    session_id = provider.start_session(
+        {
+            "directory": str(workspace),
+            "mode": "workspace",
+            "workspaceDesignId": "gcd",
+        }
+    )["sessionId"]
+
+    # The workspace changes hands; every request re-syncs the canonical name.
+    provider.start_session(
+        {
+            "sessionId": session_id,
+            "directory": str(workspace),
+            "mode": "workspace",
+            "reconnect": True,
+            "workspaceDesignId": "gcd_macro",
+        }
+    )
+
+    assert provider.sessions[session_id].workspace_design_id == "gcd_macro"
+    assert provider.sessions[session_id].inherited_design_name == "gcd_macro"

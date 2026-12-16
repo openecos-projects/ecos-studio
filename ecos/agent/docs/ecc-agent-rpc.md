@@ -276,10 +276,14 @@ Retired (verified already resolved):
   `engine/flow/runner.py`).
 
 Migrated (step-stem aliases): the last two stem-matching holdouts resolve
-through the shared vocabulary now. `agent/src/ecos_agent/gui/provider_common.py`
-finds the design id from the placement outputs (`<design>_<step>.<ext>` in both
-naming eras) with their directory resolved through `StepDirectoryLayout`
-instead of a `place_dreamplace` glob, and
+through the shared vocabulary now. Design names are never inferred from
+artifact file names or workspace directory names (`gcd_macro_placement.def.gz`
+is ambiguous between a `gcd_macro` design and a `gcd` design behind a
+`macro_placement` step): Electron passes `workspaceDesignId` from the ECC
+workspace snapshot through the workspace context — refreshed on every
+request so it stays in sync with workspace changes — and
+`agent/src/ecos_agent/gui/provider_common.py` keeps only the workspace's own
+parameter evidence as fallback for requests that predate the field. And
 `gui/.../utils/designReportExtract.ts` `STAGE_CANONICAL_NAMES` is pinned to the
 vocabulary by `designReportExtract.test.ts`: every key resolves through the
 registry/directory spellings or an explicit `STAGE_CANONICAL_FUZZY_ALIASES`

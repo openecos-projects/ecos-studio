@@ -368,7 +368,8 @@ class ProviderWorkspaceLifecycleMixin:
             return
         self._progress(session, "Preparing stage rerun…")
         design = (
-            session.inherited_design_name
+            session.workspace_design_id
+            or session.inherited_design_name
             or session.design_id
             or _design_id_for_workspace(workspace)
         )
@@ -560,9 +561,14 @@ class ProviderWorkspaceLifecycleMixin:
                 workspace_parameter_request_prompt(session.language),
             )
             return
-        design = _design_id_for_workspace(workspace)
+        design = (
+            session.workspace_design_id
+            or session.inherited_design_name
+            or session.design_id
+            or _design_id_for_workspace(workspace)
+        )
         if design is None:
-            self._emit(session, "error", "Unable to infer the design name for parameter updates.")
+            self._emit(session, "error", "Unable to determine the design name for parameter updates.")
             session.phase = "operation"
             self._emit_phase_choice(session)
             return

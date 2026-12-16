@@ -199,11 +199,11 @@ export class AgentProviderProcessRuntime implements AgentProviderRuntime {
     if (request.workspaceRevision !== undefined) {
       this.workspaceRevisions.set(request.sessionId ?? '', request.workspaceRevision)
     }
-    const {
-      workspaceDesignId: _workspaceDesignId,
-      workspaceParameterValues: _workspaceParameterValues,
-      ...providerRequest
-    } = request
+    // `workspaceDesignId` is the Agent's canonical design name and is
+    // forwarded; `workspaceParameterValues` is Electron-side context only (the
+    // provider reads canonical values from the workspace's parameter files).
+    const { workspaceParameterValues: _workspaceParameterValues, ...providerRequest } =
+      request
     return (await this.sendRequest(
       'startSession',
       providerRequest,

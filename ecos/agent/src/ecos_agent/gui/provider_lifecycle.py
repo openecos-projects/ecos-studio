@@ -210,6 +210,12 @@ class ProviderLifecycleMixin(ProviderTurnMixin):
             session.rerun_workspace_path = directory
         if workspace_handle:
             session.workspace_handle = workspace_handle
+        # The canonical design name rides the workspace context and is kept in
+        # sync on every request; it is never inferred from artifact or
+        # directory names.
+        workspace_design_id = _optional_text(request.get("workspaceDesignId"))
+        if workspace_design_id:
+            session.workspace_design_id = workspace_design_id
         workspace_revision = request.get("workspaceRevision")
         if type(workspace_revision) is int and workspace_revision >= 1:
             session.workspace_revision = workspace_revision
@@ -229,7 +235,9 @@ class ProviderLifecycleMixin(ProviderTurnMixin):
             session.mode = mode
         session.known_projects = _known_projects(request.get("knownProjects"))
         session.pdk_installations = _pdk_installations(request.get("pdkInstallations"))
-        if directory:
+        if session.workspace_design_id:
+            session.inherited_design_name = session.workspace_design_id
+        elif directory:
             session.inherited_design_name = _design_id_for_workspace(directory)
         if self._optimization_thread_active(session):
             status = (

@@ -62,6 +62,7 @@ export interface DesktopAgentSendMessageRequest extends DesktopAgentProviderRequ
   sessionId: string
   /** Electron-populated canonical context; renderer values are ignored. */
   workspaceId?: string
+  workspaceDesignId?: string
   workspaceRevision?: number
 }
 

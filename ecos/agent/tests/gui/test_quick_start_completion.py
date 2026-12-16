@@ -106,7 +106,7 @@ def test_completed_choices_reuse_existing_wizards(tmp_path: Path, action: str, p
     session_id = provider.start_session({"mode": "home"})["sessionId"]
     _, message = receipt(tmp_path)
     provider.send_message({"sessionId": session_id, "message": message})
-    send_session_input(provider, session_id, action)
+    send_session_input(provider, session_id, action, workspaceDesignId="gcd")
     assert provider.sessions[session_id].phase == phase
     assert provider.sessions[session_id].workspace_setup_id is None
 
@@ -140,7 +140,7 @@ def test_stable_next_action_ids_do_not_allow_old_request_replay(tmp_path: Path, 
     assert current["interaction"]["options"] == previous["interaction"]["options"]
     answer = {
         "sessionId": session_id, "requestId": previous["requestId"],
-        "kind": "choice", "optionId": "manual_rerun",
+        "kind": "choice", "optionId": "manual_rerun", "workspaceDesignId": "gcd",
     }
     with pytest.raises(ValueError, match="superseded"):
         provider.answer_interaction(answer)
@@ -162,7 +162,7 @@ def test_next_action_natural_language_matches_card(tmp_path: Path, message: str,
     session_id = provider.start_session({"mode": "home"})["sessionId"]
     _, result = receipt(tmp_path)
     provider.send_message({"sessionId": session_id, "message": result})
-    send_session_input(provider, session_id, message)
+    send_session_input(provider, session_id, message, workspaceDesignId="gcd")
     assert provider.sessions[session_id].phase == phase
 
 
@@ -177,7 +177,10 @@ def test_natural_language_parser_receives_only_completion_actions(tmp_path: Path
     session_id = provider.start_session({"mode": "home"})["sessionId"]
     _, message = receipt(tmp_path)
     provider.send_message({"sessionId": session_id, "message": message})
-    send_session_input(provider, session_id, "Rerun placement with a different density")
+    send_session_input(
+        provider, session_id, "Rerun placement with a different density",
+        workspaceDesignId="gcd",
+    )
     assert contexts[-1]["phase"] == "quick_start_completed"
     assert [option["id"] for option in contexts[-1]["allowed_operations"]] == [
         "optimize_current", "manual_rerun", "create_flow",
