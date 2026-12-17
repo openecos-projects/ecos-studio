@@ -1,0 +1,429 @@
+import { describe, expect, it } from 'vitest'
+import {
+  AI_CONTRACT_VERSION,
+  AI_KIT_VERSION,
+  DEFAULT_AGENT_PRIORS_DOCUMENT,
+  DEFAULT_RESOLVED_AGENT_PRIORS,
+  analyzeRtlDesignability,
+  classifyToolProposalPolicy as classify,
+  mapAutoClosureWorkspacePrefix,
+  normalizeAiEvent,
+  normalizeExperienceMode,
+  resolveAgentPriors,
+  selectBestAgentPriors,
+  type AiEventInput,
+} from './index.js'
+
+describe('kit and priors versions', () => {
+  it('maps legacy tapeout mode and preserves both explicit modes', () => {
+    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.1.0', 1])
+    expect(
+      (['tapeout', 'beginner', 'expert'] as const).map(normalizeExperienceMode),
+    ).toEqual(['beginner', 'beginner', 'expert'])
+  })
+
+  const runtime = {
+    eccVersion: '1.4.2',
+    buildCommit: 'abc',
+    pdkId: 'ics55',
+    pdkVersion: 'v2',
+  }
+  const release = {
+    ...DEFAULT_AGENT_PRIORS_DOCUMENT,
+    release_id: 'golden',
+    fingerprint: {
+      ecc_version: 'v1.4.2',
+      build_commit: 'abc',
+      pdk_id: 'ics-55',
+      pdk_version: '2.0',
+    },
+    confidence: { inflation_model: 'high' },
+    inflation_model: {
+      base_growth_factor: 9,
+      min_growth_factor: 10,
+      cliff_std_ut: 0,
+      watch_std_ut: 2,
+      sample_count: 6,
+    },
+    pre_route_prune_gates: { sample_count: 4, std_ut_guard: 0, congestion_limit: 5 },
+  }
+  it('clamps dependent limits, falls back for weak evidence and rejects unknown schemas', () => {
+    const result = resolveAgentPriors(release, runtime)
+    expect(result).toMatchObject({
+      matchLevel: 'exact',
+      active: true,
+      inflationModel: {
+        baseGrowthFactor: 1.6,
+        minGrowthFactor: 1.6,
+        cliffStdUt: 0.78,
+        watchStdUt: 0.76,
+      },
+      preRoutePruneGates: { stdUtGuard: 0.72, congestionLimit: 0.8 },
+    })
+    expect(result.clampedFields).toContain('inflation_model.base_growth_factor')
+    expect(
+      resolveAgentPriors(release, { ...runtime, minSamples: 7 }).inflationModel
+        .baseGrowthFactor,
+    ).toBe(1.16)
+    expect(resolveAgentPriors({ ...release, schema_version: 2 }).matchLevel).toBe(
+      'default',
+    )
+  })
+  it('ranks a matching commit above a newer compatible release and rejects a different PDK major', () => {
+    const newer = {
+      ...release,
+      release_id: 'new',
+      generated_at: '2026-12-10',
+      fingerprint: { ecc_version: '1.4.3' },
+    }
+    expect(resolveAgentPriors(newer, runtime).matchLevel).toBe('compatible')
+    expect(selectBestAgentPriors([newer, release], runtime).sourceReleaseId).toBe(
+      'golden',
+    )
+    expect(resolveAgentPriors(release, { ...runtime, pdkVersion: 'v3' })).toMatchObject({
+      matchLevel: 'mismatched',
+      active: false,
+      inflationModel: DEFAULT_RESOLVED_AGENT_PRIORS.inflationModel,
+    })
+  })
+})
+
+describe('proposal policy', () => {
+  const read = { minPolicy: 'read-only', requiresProposal: false }
+  it.each([
+    'ecc_capabilities',
+    'ecc_list_projects',
+    'ecc_project_info',
+    'ecc_workspace_status',
+    'ecc_diagnose',
+    'ecc_read_report',
+    'ecc_read_log',
+    'ecc_param_list',
+    'ecc_param_diff',
+    'ecc_mpc_validate',
+    'ecc_compare_workspaces',
+    'ecc_sweep_compare',
+    'ecc_job_status',
+    'ecc_file_list',
+    'ecc_file_read',
+    'ecc_waveform_inspect',
+    'ecc_geometry_probe',
+    'ecc_fastcheck',
+    'ecc_geom_probe',
+    'ecc_fe_check',
+  ])('allows %s for readers', (name) => {
+    expect(classify(name)).toEqual(read)
+  })
+  it.each([
+    ['ecc_tune_session', 'status'],
+    ['ecc_tune_session', 'list'],
+    ['ecc_sim_run', 'list'],
+    ['ecc_sim_run', 'detail'],
+    ['ecc_project_configure', 'discover'],
+    ['ecc_macro_manage', 'show'],
+    ['ecc_macro_manage', 'list'],
+    ['ecc_macro_manage', 'read'],
+  ])('allows %s %s for readers', (name, action) => {
+    expect(classify(name, { action })).toEqual(read)
+  })
+  it.each([
+    ['ecc_file_patch', 'rtl_diff', 'sha256'],
+    ['ecc_macro_manage', 'macro_placement', 'revision'],
+    ['ecc_param_apply', 'param_apply', 'revision'],
+    ['ecc_project_configure', 'project_config', 'confirm'],
+    ['ecc_candidate_adopt', 'candidate_adopt', 'dry_run_and_revision'],
+  ])('guards %s', (name, proposalKind, guard) => {
+    expect(classify(name)).toEqual({
+      requiresProposal: true,
+      minPolicy: 'workspace-write',
+      proposalKind,
+      guard,
+    })
+  })
+  it('distinguishes writes from previews, launch from cancel, and rejects unregistered tools', () => {
+    for (const action of ['import', 'set', 'remove']) {
+      expect(classify('ecc_macro_manage', { action })).toEqual(
+        classify('ecc_macro_manage'),
+      )
+    }
+    expect(classify('ecc_project_configure', { action: 'configure' })).toEqual(
+      classify('ecc_project_configure'),
+    )
+    expect(classify('ecc_candidate_adopt', { dryRun: true }).requiresProposal).toBe(false)
+    expect(classify('ecc_candidate_adopt', { dryRun: 'true' }).requiresProposal).toBe(
+      true,
+    )
+    expect(classify('ecc_tune_session')).toEqual({
+      requiresProposal: true,
+      minPolicy: 'candidate',
+      proposalKind: 'tuning_launch',
+      guard: 'budget_confirm',
+    })
+    expect(classify('ecc_tune_session', { action: 'start' })).toEqual(
+      classify('ecc_tune_session'),
+    )
+    expect(classify('ecc_tune_session', { action: 'cancel' })).toEqual({
+      minPolicy: 'candidate',
+      requiresProposal: false,
+    })
+    expect(() => classify('ecc_unknown')).toThrow('Unknown MCP tool')
+  })
+  it.each([
+    'ecc_sweep_create',
+    'ecc_candidate_create',
+    'ecc_candidate_run',
+    'ecc_sim_run',
+    'ecc_fe_check',
+  ])('budgets %s', (name) => {
+    expect(classify(name, { action: 'run' })).toEqual({
+      requiresProposal: false,
+      budgetControlled: true,
+      minPolicy: 'candidate',
+    })
+  })
+  it('maps auto-closure names once and leaves writable workspace names intact', () => {
+    expect(mapAutoClosureWorkspacePrefix('closure_9t', 'candidate')).toBe(
+      'cand_closure_9t',
+    )
+    expect(mapAutoClosureWorkspacePrefix('closure_9t', 'workspace-write')).toBe(
+      'closure_9t',
+    )
+    for (const prefix of ['cand_9t', 'ecc_cand_9t'])
+      expect(mapAutoClosureWorkspacePrefix(prefix, 'candidate')).toBe(prefix)
+  })
+})
+
+describe('Web SSE and Studio IPC', () => {
+  const meta = {
+    scope: { projectId: 'p', workspaceId: 'base', contextGeneration: 4 },
+    runId: 'r',
+    seq: 0,
+    timestamp: '2026-12-01T00:00:00Z',
+  }
+  const rtl = {
+    id: 'p1',
+    path: 'a.v',
+    baseSha256: 'sha',
+    proposedContent: 'module a; endmodule',
+  }
+  const macro = { id: 'p2', workspaceId: 'base', expectedRevision: 42, placements: [] }
+  const args = { workspaceId: 'base' }
+  const diff = { sets: ['x=1'], unsets: ['y'] }
+  const web: AiEventInput[] = [
+    { event: 'text_delta', data: { text: 'Review' } },
+    { event: 'tool_start', data: { callId: '1', name: 'ecc_diagnose', args } },
+    {
+      event: 'tool_result',
+      data: {
+        callId: '1',
+        name: 'ecc_diagnose',
+        ok: true,
+        durationMs: 3,
+        result: { findings: [] },
+      },
+    },
+    { event: 'rtl_diff_proposal', data: { proposal: rtl } },
+    { event: 'macro_placement_proposal', data: { proposal: macro } },
+    {
+      event: 'candidate_preview',
+      data: { sourceWorkspaceId: 'base', candidateId: 'cand_a', ...diff },
+    },
+    { event: 'done', data: { turns: 1, toolCalls: 1 } },
+  ]
+  const studio: AiEventInput[] = [
+    { type: 'text.delta', text: 'Review' },
+    { type: 'tool.call', id: '1', name: 'ecc_diagnose', source: 'ecc-mcp', args },
+    {
+      type: 'tool.result',
+      id: '1',
+      ok: true,
+      durationMs: 3,
+      result: { structuredContent: { findings: [] } },
+    },
+    {
+      type: 'rtl.proposal',
+      proposal: { ...rtl, status: 'pending', projectRoot: '/local/project' },
+    },
+    { type: 'macro.proposal', proposal: { ...macro, status: 'pending' } },
+    {
+      type: 'candidate.summary',
+      candidate: {
+        workspaceId: 'base',
+        candidateId: 'cand_a',
+        diffPreview: diff,
+        requiresConfirmation: true,
+      },
+    },
+    { type: 'turn.completed' },
+  ]
+  function transcript(events: AiEventInput[]) {
+    const names = new Map<string, string>()
+    return events.map((input, seq) => {
+      const envelope = normalizeAiEvent(input, { ...meta, seq })
+      expect(envelope).toMatchObject({ ...meta, seq, schemaVersion: 1 })
+      const event = envelope.payload
+      if (event.type === 'tool_start') names.set(event.callId, event.name)
+      if (event.type === 'tool_result')
+        return { ...event, name: event.name ?? names.get(event.callId) }
+      if (event.type === 'done') return { type: 'done', stopReason: event.stopReason }
+      return event
+    })
+  }
+  it('builds the same transcript, tool trace and proposal cards', () => {
+    const state = transcript(web)
+    expect(transcript(studio)).toStrictEqual(state)
+    expect(state[5]).toEqual({
+      type: 'candidate_preview',
+      candidateId: 'cand_a',
+      sourceWorkspaceId: 'base',
+      ...diff,
+      requiresConfirmation: true,
+      adopted: false,
+    })
+    expect(state[3]).toEqual({ type: 'rtl_diff_proposal', proposal: rtl })
+  })
+  it('unwraps MCP JSON text without losing native output or applied status', () => {
+    const result = (text: string) =>
+      normalizeAiEvent(
+        {
+          type: 'tool.result',
+          id: '1',
+          ok: true,
+          durationMs: 1,
+          result: { content: [{ type: 'text', text }] },
+        },
+        meta,
+      ).payload
+    expect(result('{"value":1}')).toMatchObject({ result: { value: 1 } })
+    expect(result('native output')).toMatchObject({
+      result: { content: [{ text: 'native output' }] },
+    })
+    const proposal = { ...rtl, status: 'applied' as const, projectRoot: '/local/project' }
+    expect(
+      normalizeAiEvent({ type: 'rtl.proposal', proposal }, meta).payload,
+    ).toStrictEqual({
+      type: 'rtl_diff_proposal',
+      proposal: { ...rtl, status: 'applied' },
+    })
+    expect(proposal.projectRoot).toBe('/local/project')
+  })
+  it('normalizes navigation and preserves native visual operations and captures', () => {
+    const action = {
+      id: 'a',
+      label: 'Focus',
+      step: 'drc',
+      kind: 'focusTarget' as const,
+      args: { kind: 'net', target: 'clk' },
+    }
+    const actions = [
+      {
+        id: 'a',
+        label: 'Focus',
+        kind: 'jump_layout' as const,
+        stepId: 'drc',
+        layoutTarget: { kind: 'net' as const, name: 'clk', stepId: 'drc' },
+      },
+    ]
+    expect(normalizeAiEvent({ type: 'visual.action', action }, meta)).toEqual(
+      normalizeAiEvent({ event: 'action_suggestions', data: { actions } }, meta),
+    )
+    expect(
+      normalizeAiEvent(
+        { type: 'visual.action', action: { ...action, executed: true } },
+        meta,
+      ).payload.type,
+    ).toBe('visual_action')
+    const capture = { id: 'a', step: 'drc', dataUrl: 'data:...' }
+    expect(normalizeAiEvent({ type: 'visual.capture', capture }, meta).payload).toEqual({
+      type: 'visual_capture',
+      capture,
+    })
+    const base = { id: 'x', label: 'Go', description: 'detail' }
+    expect(
+      normalizeAiEvent(
+        {
+          type: 'action_suggestions',
+          actions: [
+            { ...base, kind: 'jump_layout', xUm: 0, yUm: 1 },
+            { ...base, kind: 'jump_source', file: 'a.v' },
+            { ...base, kind: 'sandbox_params', sets: ['a=b'], fromStep: 'sta' },
+            { ...base, kind: 'open_analysis', analysisTab: 'timing' },
+          ],
+        },
+        meta,
+      ).payload,
+    ).toMatchObject({
+      actions: [
+        { layoutTarget: { kind: 'point', xUm: 0, yUm: 1 } },
+        { kind: 'open_file', filePath: 'a.v' },
+        { kind: 'fork_and_run', requiresConfirmation: true },
+        { kind: 'jump_step', stepId: 'timing' },
+      ],
+    })
+  })
+  it('preserves Web-only cards and terminal states, including the originating run', () => {
+    const events: AiEventInput[] = [
+      { type: 'project_config_proposal', proposal: { id: 'config' } },
+      { type: 'tuning_launch_proposal', proposal: { id: 'tune' } },
+      { type: 'tuning_session', session: { id: 'session' } },
+      { type: 'job_tracker', jobs: [{ jobId: 'j' }] },
+      { type: 'thread', threadId: 't', title: 'thread' },
+    ]
+    for (const event of events)
+      expect(normalizeAiEvent(event, meta).payload).toStrictEqual(event)
+    expect(
+      normalizeAiEvent({ type: 'turn.started', runId: 'old', context: {} }, meta),
+    ).toMatchObject({ runId: 'old', payload: { type: 'started' } })
+    expect(normalizeAiEvent({ type: 'turn.aborted' }, meta).payload).toEqual({
+      type: 'done',
+      stopReason: 'aborted',
+    })
+    expect(normalizeAiEvent({ type: 'turn.error', message: 'offline' }, meta)).toEqual(
+      normalizeAiEvent({ event: 'error', data: { message: 'offline' } }, meta),
+    )
+  })
+})
+
+describe('synthesis designability', () => {
+  const scan = (content: string) => analyzeRtlDesignability([{ path: 'top.sv', content }])
+  it('preserves line numbers and isolates procedures', () => {
+    const findings = scan(
+      [
+        '/* #1 */',
+        'assign q = a % b;',
+        'real gain;',
+        'always_comb if (en) q = d;',
+        'always_ff @(posedge clk) q <= d;',
+      ].join('\r\n'),
+    )
+    expect(findings.map((f) => f.line)).toEqual([2, 3, 4, 5])
+    expect(findings.map((f) => f.message)).toEqual(
+      ['取模', 'real', '锁存器', '复位'].map((word) => expect.stringContaining(word)),
+    )
+  })
+  it.each([
+    'assign q = a / b;',
+    'initial #10 q = 0;',
+    'initial $finish;',
+    'always @(negedge clk) q <= d;',
+  ])('flags %s', (source) => {
+    expect(scan(source)).toMatchObject([
+      { line: 1, severity: 'warning', file: 'top.sv', autoFixable: false },
+    ])
+  })
+  it('ignores strings, comments, constant divisors and complete branches', () => {
+    expect(
+      scan(
+        [
+          '// a / b',
+          '/* real x; */',
+          'initial $display("#5 %d");',
+          'localparam N = 2;',
+          'assign q = a / N;',
+          'always_comb if (en) q = d; else q = 0;',
+          'always_ff @(posedge clk) if (rst) q <= 0; else q <= d;',
+        ].join('\n'),
+      ),
+    ).toEqual([])
+  })
+})

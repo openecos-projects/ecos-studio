@@ -103,6 +103,9 @@ export class LocalCliCopilotAdapter {
     const prompt = history.length
       ? `Conversation history (JSON):\n${JSON.stringify(history)}\n\nCurrent user request:\n${turn.request.prompt}`
       : turn.request.prompt
+    const input = tool === 'claude' ? prompt : `${instructions}\n\n${prompt}`
+    if (Buffer.byteLength(input, 'utf8') > 4 * 1024 * 1024)
+      throw new Error('Copilot CLI input exceeds 4 MiB. Shorten the prompt or history.')
     let configDir: string | undefined
     let bridge: Awaited<ReturnType<typeof startChipViewerMcpBridge>> | undefined
     try {
@@ -146,8 +149,8 @@ export class LocalCliCopilotAdapter {
           'mcp__ecc__ecc_candidate_adopt',
           '--append-system-prompt',
           instructions,
-          '--',
-          prompt,
+          '--input-format',
+          'text',
         ]
       } else {
         args = [
@@ -178,8 +181,7 @@ export class LocalCliCopilotAdapter {
                 'mcp_servers.chip_viewer.env.ELECTRON_RUN_AS_NODE="1"',
               ]
             : []),
-          '--',
-          `${instructions}\n\n${prompt}`,
+          '-',
         ]
       }
       turn.signal.throwIfAborted()
@@ -193,11 +195,14 @@ export class LocalCliCopilotAdapter {
       })
       const exited = childExit(child)
       void exited.catch(() => undefined)
-      child.stdin.end()
+      const written = new Promise<void>((resolve, reject) => {
+        child.stdin.on('error', reject)
+        child.stdin.end(input, 'utf8', resolve)
+      })
       child.stderr.resume()
       const consume = this.consume(child.stdout, turn, Boolean(bridge))
       try {
-        await abortable(consume, turn.signal)
+        await abortable(Promise.all([written, consume]), turn.signal)
         if ((await abortable(exited, turn.signal)) !== 0)
           throw new Error(
             `${tool} exited unsuccessfully. Check the CLI login and runtime availability.`,

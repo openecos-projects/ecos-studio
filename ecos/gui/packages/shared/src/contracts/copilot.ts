@@ -112,7 +112,18 @@ export interface CopilotWindowContext {
   workspaceId: string | null
 }
 
+export interface DiscoveredLocalModel {
+  providerLabel: string
+  baseUrl: string
+  model: string
+  transport: 'openai-compatible'
+  requiresApiKey: false
+  networkScope: 'loopback'
+  status: 'ready' | 'daemon_stopped'
+}
+
 export interface CopilotStatus {
+  localModels?: DiscoveredLocalModel[]
   config: CopilotPublicConfig
   eccMcp: DesktopEccMcpStatus
   localClis: Record<CopilotLocalCliTool, CopilotLocalCliAvailability>

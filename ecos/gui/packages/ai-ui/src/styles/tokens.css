@@ -1,0 +1,14 @@
+.ecos-ai {
+  --ecos-ai-surface: var(--surface-solid, var(--bg-primary, #fff));
+  --ecos-ai-surface-alt: var(--surface-alt, var(--bg-secondary, #f4f5f7));
+  --ecos-ai-text: var(--ink, var(--text-primary, #181c24));
+  --ecos-ai-text-muted: var(--muted, var(--text-secondary, #525c6c));
+  --ecos-ai-border: var(--line, var(--border-color, #d5dae2));
+  --ecos-ai-accent: var(--accent, var(--ai-accent, var(--accent-color, #1d5fd6)));
+  --ecos-ai-accent-soft: var(--accent-soft, #e6f0ff);
+  --ecos-ai-success: var(--good, var(--success-color, #176348));
+  --ecos-ai-warn: var(--warn, var(--warn-color, #89490d));
+  --ecos-ai-danger: var(--bad, var(--danger-color, #a82742));
+  --ecos-ai-radius: 0.5rem;
+  --ecos-ai-font-mono: var(--font-mono, ui-monospace, monospace);
+}

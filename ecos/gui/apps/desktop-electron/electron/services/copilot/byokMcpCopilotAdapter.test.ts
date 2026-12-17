@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { samplePng } from './chipViewerMcpBridge.test-helper'
 import { createInterface } from 'node:readline'
+import { AI_CONTRACT_VERSION } from '@ecos/ai-core'
 import type { CopilotStreamPayload } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
@@ -94,6 +95,73 @@ function tool(name: string, args: unknown, id = 'call') {
 }
 
 describe('BYOK MCP adapter', () => {
+  it('allows keyless HTTPS intranet use only with explicit authorization', async () => {
+    const { adapter, turn, request } = setup()
+    const intranet = { ...config, baseUrl: 'https://192.168.10.2/v1' }
+    await expect(adapter.run(turn, intranet, null)).rejects.toThrow('API key')
+    await expect(
+      adapter.run(turn, { ...config, authorizedIntranet: true }, null),
+    ).rejects.toThrow('API key')
+    request.mockResolvedValueOnce(sse(openAi({ content: 'ready' }, 'stop')))
+    await adapter.run(turn, { ...intranet, authorizedIntranet: true }, null)
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Authorization')
+  })
+
+  it.each([
+    ['ecc_tune_session', 'start', 'tuning_launch', 'budget_confirm'],
+    ['ecc_project_configure', 'configure', 'project_config', 'confirm'],
+    ['ecc_param_apply', 'apply', 'param_apply', 'revision'],
+  ])(
+    'blocks %s without a Studio confirmation card',
+    async (name, action, proposalKind, guard) => {
+      const { adapter, mcp, turn, request, events } = setup()
+      mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+      request
+        .mockResolvedValueOnce(sse(tool(name, { action, confirmed: true })))
+        .mockResolvedValueOnce(sse(openAi({ content: 'Stopped' }, 'stop')))
+
+      await adapter.run(turn, config, 'key')
+
+      expect(mcp.callTool).not.toHaveBeenCalled()
+      const error = {
+        code: 'PROPOSAL_REQUIRED',
+        schemaVersion: AI_CONTRACT_VERSION,
+        requiresConfirmation: true,
+        proposalKind,
+        guard,
+      }
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool.result',
+          ok: false,
+          result: expect.objectContaining(error),
+        }),
+      )
+      const { messages } = JSON.parse(String(request.mock.calls[1]?.[1]?.body))
+      expect(JSON.parse(messages.at(-1).content)).toMatchObject(error)
+    },
+  )
+
+  it.each([
+    ['ecc_tune_session', 'status'],
+    ['ecc_tune_session', 'list'],
+    ['ecc_project_configure', 'discover'],
+  ])('allows read-only %s %s', async (name, action) => {
+    const { adapter, mcp, turn, request, events } = setup({ policy: 'read-only' })
+    mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+    request
+      .mockResolvedValueOnce(sse(tool(name, { action })))
+      .mockResolvedValueOnce(sse(openAi({ content: 'Done' }, 'stop')))
+
+    await adapter.run(turn, config, 'key')
+
+    expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith(name, { action })
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'tool.result', ok: true }),
+    )
+  })
+
   it('forces RTL dry run and emits a locally prechecked immutable preview', async () => {
     const root = await mkdtemp(join(tmpdir(), 'rtl-preview-'))
     const content = 'module top; endmodule'

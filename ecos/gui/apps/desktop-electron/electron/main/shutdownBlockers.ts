@@ -10,6 +10,8 @@ export interface ShutdownScope {
 }
 
 export interface ShutdownBlockerSummary {
+  /** Informational only. Runner work has its own lifetime and cannot block Electron. */
+  detachedBackgroundSessions?: number
   activeFlows: number
   details: string[]
   finalizations: number

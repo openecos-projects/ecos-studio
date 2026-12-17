@@ -1,6 +1,9 @@
 packages:
   - apps/*
   - packages/*
+# The mirrored ai-core typecheck uses the workspace compiler.
+publicHoistPattern:
+  - typescript
 allowBuilds:
   electron: true
   electron-winstaller: true

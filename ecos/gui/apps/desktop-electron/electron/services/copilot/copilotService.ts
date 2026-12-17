@@ -29,10 +29,20 @@ import {
 import { CopilotTextRedactor, redactSecrets, redactValue } from './copilotRedaction'
 import type { CopilotHistoryStore } from './copilotHistoryStore'
 import { CopilotHistoryRecorder } from './copilotHistoryRecorder'
+import {
+  CredentialResolver,
+  isCredentialVariable,
+  type CredentialReference,
+} from './credentialResolver'
+import type { DiscoveredLocalModel } from './localModelDiscovery'
 import type { CopilotSecretStore } from './copilotSecretStore'
 import type { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
 import type { LocalCliCopilotAdapter } from './localCliCopilotAdapter'
-import { isLoopback, validateCopilotEndpoint } from './copilotProviderStream'
+import {
+  allowsNoAuth,
+  isLoopback,
+  validateCopilotEndpoint,
+} from './copilotProviderStream'
 import { abortable, object, type CopilotTurn } from './copilotRuntime'
 
 const CONFIG_KEY = 'copilot.config'
@@ -56,6 +66,7 @@ export interface CopilotCaller {
 }
 
 interface Options {
+  discoverLocalModels?(): Promise<DiscoveredLocalModel[]>
   applyRtlPatch?: typeof applyRtlPatch
   importMacro?(path: string, proposal: CopilotMacroPlacementProposal): Promise<void>
   settings: Pick<SettingsStore, 'get' | 'set'>
@@ -102,18 +113,71 @@ export class CopilotService {
   private writes: Promise<unknown> = Promise.resolve()
   private disposed = false
 
-  constructor(private readonly options: Options) {}
+  private readonly credentials: CredentialResolver
+  private profile?: { endpoint: string; reference: CredentialReference }
+
+  constructor(private readonly options: Options) {
+    this.credentials = new CredentialResolver((id) =>
+      id === 'default' ? options.secrets : undefined,
+    )
+  }
+
+  // Trusted main-process profiles only. Never accept file or environment references over renderer IPC.
+  useCredential(
+    endpoint: string,
+    reference: CredentialReference,
+    sessionValue?: string,
+  ): Promise<void> {
+    return this.write(async () => {
+      const config = await this.readConfig()
+      if (this.disposed || config.baseUrl !== endpoint)
+        throw new Error('Copilot endpoint changed.')
+      validateCopilotEndpoint(endpoint)
+      this.clearProfile()
+      if (reference.kind === 'session_memory')
+        this.credentials.setSessionSecret(
+          reference.profileId,
+          endpoint,
+          sessionValue ?? '',
+        )
+      this.profile = { endpoint, reference: { ...reference } }
+    })
+  }
+
+  private clearProfile() {
+    this.profile = undefined
+    this.credentials.dispose()
+  }
+
+  private async resolveKey(config: Config) {
+    if (config.mode === 'byok' && this.profile) {
+      if (this.profile.endpoint === config.baseUrl)
+        return this.credentials.resolve(this.profile.reference, config.baseUrl)
+      this.clearProfile()
+    }
+    if (
+      config.mode === 'byok' &&
+      isLoopback(validateCopilotEndpoint(config.baseUrl)) &&
+      !(await this.options.secrets.hasApiKey())
+    )
+      return null
+    return this.options.secrets.getApiKey()
+  }
 
   async getStatus(caller: CopilotCaller): Promise<CopilotStatus> {
-    const [config, eccMcp, claude, codex, activeContext] = await Promise.all([
-      this.writes.then(async () => this.publicConfig(await this.readConfig())),
-      this.options.getEccStatus(),
-      this.options.local.probe('claude'),
-      this.options.local.probe('codex'),
-      this.context(caller),
-    ])
+    const [config, eccMcp, claude, codex, activeContext, localModels] = await Promise.all(
+      [
+        this.writes.then(async () => this.publicConfig(await this.readConfig())),
+        this.options.getEccStatus(),
+        this.options.local.probe('claude'),
+        this.options.local.probe('codex'),
+        this.context(caller),
+        this.options.discoverLocalModels?.().catch(() => []),
+      ],
+    )
     return {
       config,
+      ...(localModels ? { localModels } : {}),
       eccMcp: {
         ...eccMcp,
         detail: eccMcp.detail === null ? null : redactSecrets(eccMcp.detail, null),
@@ -148,6 +212,8 @@ export class CopilotService {
       } else if (apiKey === '' || newDestination) {
         await this.options.secrets.clearApiKey()
       }
+      if (apiKey !== undefined || next.baseUrl !== previous.baseUrl || newDestination)
+        this.clearProfile()
       await this.options.settings.set(CONFIG_KEY, next)
       if (apiKey) await this.options.secrets.setApiKey(apiKey)
       return this.publicConfig(next)
@@ -156,6 +222,7 @@ export class CopilotService {
 
   clearApiKey(): Promise<CopilotPublicConfig> {
     return this.write(async () => {
+      this.clearProfile()
       await this.options.secrets.clearApiKey()
       return this.publicConfig(await this.readConfig())
     })
@@ -303,6 +370,7 @@ export class CopilotService {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.clearProfile()
     const turns = [...this.active.values()]
     this.proposals.clear()
     this.pending.clear()
@@ -340,10 +408,17 @@ export class CopilotService {
     try {
       const configuration = this.write(async () => {
         const config = await this.readConfig()
-        const key = await this.options.secrets.getApiKey()
-        return { config, key }
+        const key = await this.resolveKey(config)
+        const authorizedIntranet =
+          this.profile?.reference.kind === 'none' &&
+          this.profile.endpoint === config.baseUrl
+        return { config, key, authorizedIntranet }
       })
-      const { config, key: activeKey } = await abortable(configuration, signal)
+      const {
+        config,
+        key: activeKey,
+        authorizedIntranet,
+      } = await abortable(configuration, signal)
       key = activeKey
       redactor = new CopilotTextRedactor(key)
       const context = await abortable(this.context(caller), signal)
@@ -397,7 +472,8 @@ export class CopilotService {
       const childEnv = Object.fromEntries(
         Object.entries(env).filter(
           ([name, value]) =>
-            !/^(OPENAI_API_KEY|ANTHROPIC_API_KEY|CODEX_API_KEY)$/i.test(name) &&
+            !isCredentialVariable(name.toUpperCase()) &&
+            !/^CODEX_API_KEY$/i.test(name) &&
             !(key && value?.includes(key)),
         ),
       )
@@ -483,11 +559,15 @@ export class CopilotService {
           !confirmation &&
           !preview &&
           !key &&
-          !isLoopback(validateCopilotEndpoint(config.baseUrl))
+          !allowsNoAuth(validateCopilotEndpoint(config.baseUrl), authorizedIntranet)
         ) {
           throw new Error('An encrypted API key is required for this Copilot endpoint.')
         }
-        await this.options.byok.run(turn, config, confirmation || preview ? null : key)
+        await this.options.byok.run(
+          turn,
+          authorizedIntranet ? { ...config, authorizedIntranet } : config,
+          confirmation || preview ? null : key,
+        )
       } else {
         await this.options.local.run(config.localCliTool, turn)
       }
