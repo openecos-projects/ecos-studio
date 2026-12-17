@@ -205,6 +205,8 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.aiWorkspaceInspectLocalRtl, input),
     createProjectFromIntake: (input) =>
       invokeDesktop(desktopApiIpcChannels.aiWorkspaceCreateProjectFromIntake, input),
+    createDemoProject: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceCreateDemoProject, input),
     generateDraft: (input) =>
       invokeDesktop(desktopApiIpcChannels.aiWorkspaceGenerateDraft, input),
     simulateDraft: (input) =>

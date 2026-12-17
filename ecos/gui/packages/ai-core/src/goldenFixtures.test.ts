@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   AI_CONTRACT_VERSION,
   AI_KIT_VERSION,
+  BUILTIN_DEMO_TEMPLATES,
+  filterBuiltinDemoTemplates,
+  getBuiltinDemoTemplate,
+  summarizeDemoTemplateSpecs,
   buildPpaObjectiveContract,
   estimateBackendInflationSafetyWindow,
   evaluatePreRouteCongestionGate,
@@ -57,7 +61,7 @@ import {
 
 describe('kit and priors versions', () => {
   it('maps legacy tapeout mode and preserves both explicit modes', () => {
-    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.4.0', 1])
+    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.5.0', 1])
     expect(
       (['tapeout', 'beginner', 'expert'] as const).map(normalizeExperienceMode),
     ).toEqual(['beginner', 'beginner', 'expert'])
@@ -1356,5 +1360,89 @@ describe('tuning decisions and receipts', () => {
       goalCheck: { satisfied: true },
       adoptRequiresConfirmation: true,
     })
+  })
+})
+
+describe('portable engineering demos', () => {
+  it('keeps the curated order when filtering and looking up projects', () => {
+    expect(BUILTIN_DEMO_TEMPLATES.map(({ id }) => id)).toEqual([
+      'gcd',
+      'mpc66_blink',
+      'uart_tx',
+      'alu_regfile',
+      'comb_alu_no_clock',
+      'mpc66_tiny_soc',
+      'dual_pll_ctrl',
+    ])
+    expect(filterBuiltinDemoTemplates()).toEqual(BUILTIN_DEMO_TEMPLATES)
+    expect(filterBuiltinDemoTemplates('all')).toEqual(BUILTIN_DEMO_TEMPLATES)
+    expect(filterBuiltinDemoTemplates('peripheral').map(({ id }) => id)).toEqual([
+      'uart_tx',
+      'alu_regfile',
+    ])
+    expect(getBuiltinDemoTemplate('unknown')).toBeUndefined()
+  })
+
+  it.each(BUILTIN_DEMO_TEMPLATES)('provides complete project inputs for $id', (demo) => {
+    const rtl = demo.files.filter((file) => file.kind === 'rtl')
+    const benches = demo.files.filter((file) => file.kind === 'testbench')
+    const list = demo.files.find((file) => file.path === 'filelist.f')
+    expect(rtl.length).toBeGreaterThan(0)
+    expect(benches.length).toBeGreaterThan(0)
+    expect(list?.kind).toBe('aux')
+    expect(new Set(demo.files.map((file) => file.path)).size).toBe(demo.files.length)
+    for (const file of demo.files) expect(file.content.trim()).not.toBe('')
+    expect(rtl.map((file) => file.path)).toEqual(
+      list?.content
+        .trim()
+        .split(/\s+/)
+        .map((name) => 'rtl/' + name),
+    )
+    for (const file of benches) expect(file.path).toMatch(/^(tb\/|tb_).*\.v$/)
+    expect(demo.topModule).toMatch(/^[a-zA-Z_]\w*$/)
+    const top = new RegExp('^module\\s+' + demo.topModule + '\\b', 'm')
+    expect(rtl.some((file) => top.test(file.content))).toBe(true)
+    expect(demo.defaultWorkspace.workspaceId).toMatch(/^ws_/)
+  })
+
+  it('distinguishes clock constraints and counts only synthesizable files', () => {
+    const comb = getBuiltinDemoTemplate('comb_alu_no_clock')!
+    expect(comb).toMatchObject({ noClock: true, clockPort: null, frequencyMhz: null })
+    expect(summarizeDemoTemplateSpecs(comb)).toEqual(['无时钟', '1 个 RTL 文件'])
+    expect(summarizeDemoTemplateSpecs(getBuiltinDemoTemplate('alu_regfile')!)).toEqual([
+      '100 MHz',
+      '3 个 RTL 文件',
+    ])
+  })
+
+  it.each(['mpc66_blink', 'mpc66_tiny_soc'])(
+    'includes the MPC66 contract for %s',
+    (id) => {
+      const demo = getBuiltinDemoTemplate(id)!
+      expect(demo.mpcContractVersion).toBe('mpc66_v1')
+      const macro = demo.files.find((file) => file.path === 'macro.json')!
+      expect(macro.kind).toBe('aux')
+      expect(JSON.parse(macro.content)).toMatchObject({
+        interface: 'mpc66-v1',
+        top: demo.topModule,
+        rtl: {
+          sources: demo.files
+            .filter((file) => file.kind === 'rtl')
+            .map((file) => file.path),
+        },
+      })
+      expect(summarizeDemoTemplateSpecs(demo)).toContain('MPC66 五端口')
+    },
+  )
+
+  it('preserves manual placement, PLL black box and library paths', () => {
+    const demo = getBuiltinDemoTemplate('dual_pll_ctrl')!
+    expect(demo.defaultWorkspace).toMatchObject({ from: 'synthesis', to: 'rcx' })
+    expect(demo.defaultWorkspace.sets).toContain('macro.manual_placement=true')
+    expect(
+      demo.files.find((file) => file.path === 'rtl/pll_top_bb.v')?.content,
+    ).toContain('module PLL_TOP')
+    expect(demo.params.join('\n')).toContain('PLL_TOP.lef')
+    expect(summarizeDemoTemplateSpecs(demo)).toContain('含硬核 Macro')
   })
 })

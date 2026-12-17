@@ -13,3 +13,16 @@ it('reports a missing desktop namespace', () => {
   vi.stubGlobal('window', { ecosDesktop: {} })
   expect(() => aiWorkspaceApi.pickLocalRtl({ kind: 'files' })).toThrow(/desktop/)
 })
+
+it('passes demo options and returns the new workspace location', async () => {
+  const result = {
+    projectPath: '/demo/gcd',
+    workspaceId: 'ws_gcd',
+    workspacePath: '/demo/gcd/ws_gcd',
+  }
+  const createDemoProject = vi.fn().mockResolvedValue(result)
+  vi.stubGlobal('window', { ecosDesktop: { aiWorkspace: { createDemoProject } } })
+  const request = { templateId: 'gcd', targetDirectory: '/demo' }
+  await expect(aiWorkspaceApi.createDemoProject(request)).resolves.toEqual(result)
+  expect(createDemoProject).toHaveBeenCalledWith(request)
+})

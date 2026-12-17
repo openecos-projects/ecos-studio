@@ -27,6 +27,9 @@ export const aiKitAliases = {
   '@ecos/ai-core/tuning': fileURLToPath(
     new URL('../packages/ai-core/src/tuning.ts', import.meta.url),
   ),
+  '@ecos/ai-core/demos': fileURLToPath(
+    new URL('../packages/ai-core/src/demoTemplates.ts', import.meta.url),
+  ),
   '@ecos/ai-core': fileURLToPath(
     new URL('../packages/ai-core/src/index.ts', import.meta.url),
   ),
