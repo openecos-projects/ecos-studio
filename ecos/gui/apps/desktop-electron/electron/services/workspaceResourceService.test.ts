@@ -230,6 +230,25 @@ describe('WorkspaceResourceService', () => {
     })
   })
 
+  it('indexes timing JSON and reports in legacy data/sta workspaces', async () => {
+    const root = await tempWorkspace()
+    await writeWorkspace(root, [{ name: 'sta', tool: 'ecc' }])
+    const dir = join(root, 'sta_ecc/data/sta')
+    await mkdir(dir, { recursive: true })
+    await writeJson(join(dir, 'gcd.rpt.json'), { wns: -0.1 })
+    await writeFile(join(dir, 'gcd.rpt'), 'Timing report')
+
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+    const { resources } = (await service.getIndex()).flow.steps[0]
+    expect(resources.feature.timing).toMatchObject({
+      path: join(dir, 'gcd.rpt.json'),
+      exists: true,
+    })
+    expect(resources.report.sta).toMatchObject({
+      timing: { path: join(dir, 'gcd.rpt'), exists: true },
+    })
+  })
+
   it('keeps resolving legacy uncompressed Verilog outputs', async () => {
     const root = await tempWorkspace()
     await writeWorkspace(root, [{ name: 'place', tool: 'ecc' }])

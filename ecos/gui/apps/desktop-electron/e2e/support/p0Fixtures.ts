@@ -157,9 +157,10 @@ timing_exceptions = ""
   }
 }
 
-async function writeJson(path: string, data: unknown) {
+export async function writeJson(path: string, data: unknown) {
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, JSON.stringify(data))
+  const text = JSON.stringify(data)
+  await writeFile(path, path.endsWith('.gz') ? gzipSync(text) : text)
 }
 
 interface LedgerStep {
@@ -606,7 +607,7 @@ export async function seedLargeDataEngineeringArtifacts(workspaceDir: string) {
       })),
     ),
   )
-  await writeJson(join(drc, 'data/drc/violation_map.json'), details)
+  await writeJson(join(drc, 'feature/drc_violations.json.gz'), details)
   const violations = rows(10000, (i) => ({
     type: i % 2 ? 'SignalOpen' : 'PowerOpenVDD',
     net: i % 2 ? 'net_' + i : 'VDD',
@@ -614,7 +615,7 @@ export async function seedLargeDataEngineeringArtifacts(workspaceDir: string) {
     terminals: [`u_${i}/${i % 2 ? 'A' : 'VDD'}`],
     shapes: [{ rect: [i, 100, i + 10, 110] }],
   }))
-  const detailArtifact = 'data/lvs/lvs_reporter/ilvs.json'
+  const detailArtifact = 'feature/lvs_detail.json.gz'
   await writeJson(join(stepDir('lvs'), detailArtifact), {
     violation_count: violations.length,
     violations,
@@ -622,7 +623,7 @@ export async function seedLargeDataEngineeringArtifacts(workspaceDir: string) {
   await writeJson(join(stepDir('lvs'), 'feature/lvs.step.json'), {
     violation_count: violations.length,
     violation_summary: { SignalOpen: 5000, PowerOpenVDD: 5000 },
-    detail_artifact: '../' + detailArtifact,
+    detail_artifact: detailArtifact,
     run: { state: 'Success' },
     entity: [],
     connectivity: [
@@ -633,7 +634,8 @@ export async function seedLargeDataEngineeringArtifacts(workspaceDir: string) {
         short: { count: 0, percentage: 0 },
       },
     ],
-    violations,
+    violations: violations.slice(0, 100),
+    violations_truncated: true,
   })
   await writeTimingArtifacts(stepDir('sta'), snapshot)
   await writeJson(join(stepDir('cts'), 'feature/cts.step.json'), {
@@ -655,7 +657,14 @@ export async function seedLargeDataEngineeringArtifacts(workspaceDir: string) {
     layer: 'MET1',
     location: { lx: i * 10, ly: 500, hx: i * 10 + 20, hy: 530 },
   }))
+  const antennaFile = 'feature/antenna_violations.json.gz'
+  await writeJson(join(stepDir('antenna_check'), antennaFile), {
+    schema_version: 1,
+    violation_count: antenna.length,
+    violations: antenna,
+  })
   await writeJson(join(stepDir('antenna_check'), 'feature/antenna_check.step.json'), {
+    detail_artifact: antennaFile,
     schema_version: 1,
     step: 'antenna_check',
     antenna_check: { violation_count: antenna.length },

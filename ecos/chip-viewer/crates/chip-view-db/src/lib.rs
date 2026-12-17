@@ -2468,13 +2468,6 @@ mod tests {
     }
 
     fn write_open_fixture_with_names(names: &[(OwnerType, &str)]) -> PathBuf {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("chip-view-db-open-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
         let owner = OwnerRef {
             owner_type: OwnerType::NetWireSegment as u8,
             owner_id: 7,
@@ -2531,6 +2524,22 @@ mod tests {
                 record
             })
             .collect();
+        write_two_shape_snapshot(shapes, owners, &records, &payload)
+    }
+
+    fn write_two_shape_snapshot(
+        shapes: [ShapeRecord; 2],
+        owners: [OwnerRef; 2],
+        records: &[GeometryNameRecord],
+        payload: &[u8],
+    ) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("chip-view-db-open-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
         let meta = GeometryMetaRecord {
             shape_count: shapes.len() as u64,
             owner_count: owners.len() as u64,
@@ -2577,22 +2586,25 @@ mod tests {
             bytemuck::cast_slice(&owners),
         );
         write_file("geometry.payload.bin", GeometryFileKind::Payload, 1, &[]);
-        write_file("geometry.names.bin", GeometryFileKind::Names, 1, &payload);
+        write_file("geometry.names.bin", GeometryFileKind::Names, 1, payload);
         write_file(
             "geometry.name_index.bin",
             GeometryFileKind::NameIndex,
             size_of::<GeometryNameRecord>() as u32,
-            bytemuck::cast_slice(&records),
+            bytemuck::cast_slice(records),
         );
         write_file(
             "geometry.sidmap.bin",
             GeometryFileKind::SidMap,
             size_of::<GeometrySidMapRecord>() as u32,
             bytemuck::cast_slice(&[
-                GeometrySidMapRecord { shape_id: 1, owner },
+                GeometrySidMapRecord {
+                    shape_id: 1,
+                    owner: owners[0],
+                },
                 GeometrySidMapRecord {
                     shape_id: 2,
-                    owner: deleted_owner,
+                    owner: owners[1],
                 },
             ]),
         );
@@ -2602,8 +2614,11 @@ mod tests {
             size_of::<GeometryViewTileRecord>() as u32,
             bytemuck::bytes_of(&GeometryViewTileRecord {
                 layer_id: 1,
-                shape_count: 1,
-                bbox: shape.bbox,
+                shape_count: shapes
+                    .iter()
+                    .filter(|s| s.state == ShapeState::Alive as u8)
+                    .count() as u32,
+                bbox: shapes[0].bbox,
                 ..GeometryViewTileRecord::default()
             }),
         );
@@ -3535,6 +3550,62 @@ mod tests {
         assert!(db.name_index.get().is_none());
         assert_eq!(db.query_owner_name("netA"), vec![1]);
         assert_eq!(query(None, 1), expected);
+        drop(db);
+        std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn owner_name_index_searches_deduplicated_snapshot_without_local_names() {
+        let owners = [7, 8].map(|owner_id| OwnerRef {
+            owner_type: OwnerType::Via as u8,
+            owner_id,
+            name_id: 2,
+            ..OwnerRef::default()
+        });
+        let shapes = [
+            shape(1, 1),
+            ShapeRecord {
+                owner_index: 1,
+                ..shape(2, 1)
+            },
+        ];
+        let net = GeometryNameRecord {
+            owner_type: OwnerType::Via as u8,
+            owner_id: 7,
+            name_offset: 0,
+            name_size: 3,
+            ..GeometryNameRecord::default()
+        };
+        let local = GeometryNameRecord {
+            owner_type: OwnerType::None as u8,
+            owner_id: 0,
+            name_offset: 3,
+            name_size: 9,
+            ..GeometryNameRecord::default()
+        };
+        let records = [
+            net,
+            local,
+            GeometryNameRecord { owner_id: 8, ..net },
+            GeometryNameRecord {
+                name_offset: 0,
+                name_size: 3,
+                ..local
+            },
+        ];
+        let manifest = write_two_shape_snapshot(shapes, owners, &records, b"clkvia:VIA12");
+        let db = ChipViewDb::open(&manifest).unwrap();
+
+        assert_eq!(db.query_owner_name("clk"), vec![1, 2]);
+        assert!(db.query_owner_name("via:VIA12").is_empty());
+        assert_eq!(
+            db.name_index().name_for_owner(OwnerType::None as u8, 0),
+            None
+        );
+        for owner in db.snapshot().owners() {
+            assert_eq!(db.owner_name(owner), Some("clk"));
+            assert_eq!(db.owner_local_name(owner), Some("via:VIA12"));
+        }
         drop(db);
         std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
     }

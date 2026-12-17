@@ -289,6 +289,119 @@ describe('useDesignReportExport', () => {
     expect(composable.generatedContent.value).toContain('ECOS STUDIO — DESIGN SUMMARY')
   })
 
+  async function loadStepReports(name: string, files: Record<string, string>) {
+    const path = '/projects/gcd/ws_001'
+    const directory = '17_custom'
+    const prefix = path + '/' + directory + '/'
+    currentProject.value = { path, designTool: 'backend' }
+    mockReadOptionalProjectTextFile.mockImplementation(async (file: string) => {
+      if (file === path + '/home/flow.json') {
+        return JSON.stringify({ steps: [{ name, directory, state: 'Success' }] })
+      }
+      return file.startsWith(prefix) ? (files[file.slice(prefix.length)] ?? null) : null
+    })
+    const report = mountReportExport({ currentProject, showToast })
+    report.openDesignReportExport('text')
+    await vi.waitFor(() => expect(report.loading.value).toBe(false))
+    expect(report.error.value).toBe('')
+    const reads = mockReadOptionalProjectTextFile.mock.calls
+      .map(([file]) => file as string)
+      .filter((file) => file.startsWith(prefix))
+      .map((file) => file.slice(prefix.length))
+    return { data: report.reportData.value, reads }
+  }
+
+  const legacyQor = 'data/sta/timing_reporter/qor_summary.rpt'
+  const legacyPower = 'data/sta/power_reporter/power.rpt'
+  const legacyFiles = {
+    [legacyQor]: 'Summary -9 -10 1 100 0 0 0',
+    [legacyPower]: 'Total Dynamic Power = 9 mW',
+  }
+
+  it('prefers post-synthesis reports and reads each only once', async () => {
+    const qor = 'report/post_synthesis/qor_summary.rpt'
+    const power = 'report/post_synthesis/power.rpt'
+    const { data, reads } = await loadStepReports('synthesis', {
+      ...legacyFiles,
+      [qor]: 'Summary -0.2 -1 2 100 0 0 0',
+      [power]: 'Total Dynamic Power = 2 mW',
+    })
+    expect(data?.timing.setupWnsNs).toBe(-0.2)
+    expect(data?.multiCornerTiming).toContainEqual(
+      expect.objectContaining({ corner: 'post_synthesis', setupWnsNs: -0.2 }),
+    )
+    expect(reads.filter((file) => file.startsWith('data/'))).toEqual([])
+    expect(reads.filter((file) => file === qor)).toHaveLength(1)
+    expect(reads.filter((file) => file === power)).toHaveLength(1)
+  })
+
+  const powerPaths = [
+    'report/power_analysis.rpt',
+    'report/powerAnalysis.rpt',
+    'data/pw/power_reporter/power.rpt',
+    legacyPower,
+  ]
+  it.each(powerPaths)('uses %s in power report priority order', async (file) => {
+    const index = powerPaths.indexOf(file)
+    const files = Object.fromEntries(
+      powerPaths
+        .slice(index)
+        .map((path, i) => [path, 'Total Dynamic Power = ' + (i + 3) + ' mW']),
+    )
+    const { data, reads } = await loadStepReports(
+      index === 0 ? 'power_analysis' : 'PowerAnalysis',
+      files,
+    )
+    expect(data?.power.totalPowerMw).toBe(3)
+    expect(reads.filter((path) => path.endsWith('.rpt'))).toEqual(
+      powerPaths.slice(0, index + 1),
+    )
+  })
+
+  it('uses STA corner QoR without probing stale legacy or synthesis reports', async () => {
+    const { data, reads } = await loadStepReports('sta', {
+      ...legacyFiles,
+      'report/MAX_125/Cworst/qor_summary.rpt': 'Summary -0.3 -1 1 100 0 0 0',
+    })
+    expect(data?.timing.setupWnsNs).toBe(-0.3)
+    expect(
+      reads.some((file) => file.startsWith('data/') || file.includes('post_synthesis')),
+    ).toBe(false)
+  })
+
+  it('treats zero slack in a corner JSON summary as populated STA QoR', async () => {
+    const { data, reads } = await loadStepReports('STA', {
+      ...legacyFiles,
+      'feature/TYP_25/TYPICAL/qor_summary.json': JSON.stringify({
+        summary: { setup: { wns: 0, tns: 0 } },
+      }),
+    })
+    expect(data?.timing.setupWnsNs).toBe(0)
+    expect(reads).not.toContain(legacyQor)
+    expect(reads).not.toContain(legacyPower)
+  })
+
+  it.each(['Synth', 'STA'])(
+    'falls back to legacy %s reports without corner QoR',
+    async (step) => {
+      const { data, reads } = await loadStepReports(step, {
+        ...legacyFiles,
+        'feature/MAX_125/Cworst/timing_paths.json': '{"paths":[]}',
+        'feature/MAX_125/Cworst/qor_summary.json': '{"schema_version":1,"summary":{}}',
+        'report/MAX_125/Cworst/qor_summary.rpt': 'No paths found',
+      })
+      expect(data?.timing.setupWnsNs).toBe(-9)
+      expect(reads).toContain(legacyPower)
+      expect(reads).toContain(legacyQor)
+      if (step === 'STA') {
+        expect(data?.power.totalPowerMw).toBe(9)
+        expect(reads.indexOf(legacyQor)).toBeGreaterThan(
+          reads.indexOf('report/default/qor_summary.rpt'),
+        )
+      }
+    },
+  )
+
   it('loads PDK metadata from its explicit project file', async () => {
     currentProject.value = {
       path: '/projects/gcd/ws_001',

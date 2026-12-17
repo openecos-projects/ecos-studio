@@ -333,6 +333,8 @@ mod tests {
         assert_eq!(core::mem::size_of::<GeometryFileHeader>(), 56);
         assert_eq!(core::mem::size_of::<ShapeRecord>(), 56);
         assert_eq!(core::mem::size_of::<OwnerRef>(), 40);
+        // C++ OwnerRef::mask occupies the final int32_t, zero in older snapshots.
+        assert_eq!(core::mem::offset_of!(OwnerRef, reserved_padding1), 36);
         assert_eq!(core::mem::size_of::<GeometryNameRecord>(), 32);
         assert_eq!(core::mem::size_of::<GeometryMetaRecord>(), 64);
         assert_eq!(core::mem::size_of::<GeometrySidMapRecord>(), 48);
