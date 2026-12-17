@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { ics55V2Corners } from '../../../fixtures/ics55V2Corners'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
@@ -289,12 +290,17 @@ describe('useDesignReportExport', () => {
     expect(composable.generatedContent.value).toContain('ECOS STUDIO — DESIGN SUMMARY')
   })
 
-  async function loadStepReports(name: string, files: Record<string, string>) {
+  async function loadStepReports(
+    name: string,
+    files: Record<string, string>,
+    parameters = {},
+  ) {
     const path = '/projects/gcd/ws_001'
     const directory = '17_custom'
     const prefix = path + '/' + directory + '/'
     currentProject.value = { path, designTool: 'backend' }
     mockReadOptionalProjectTextFile.mockImplementation(async (file: string) => {
+      if (file === path + '/home/parameters.json') return JSON.stringify(parameters)
       if (file === path + '/home/flow.json') {
         return JSON.stringify({ steps: [{ name, directory, state: 'Success' }] })
       }
@@ -358,6 +364,76 @@ describe('useDesignReportExport', () => {
     )
   })
 
+  it('exports every ics55-v2 corner and rolls up hold failures from text reports', async () => {
+    const files = Object.fromEntries(
+      ics55V2Corners.map((corner, i) => [
+        `report/${corner}/qor_summary.rpt`,
+        i === 12 ? 'Summary 1 0 0 100 -0.5 -1 2' : 'Summary 1 0 0 100 1 0 0',
+      ]),
+    )
+    const { data, reads } = await loadStepReports('sta', files)
+    expect(data?.multiCornerTiming.map((row) => row.corner)).toEqual(
+      [...ics55V2Corners].sort(),
+    )
+    expect(
+      data?.multiCornerTiming.find((row) => row.corner === 'ML_125/RCbest'),
+    ).toMatchObject({
+      holdWnsNs: -0.5,
+      holdTnsNs: -1,
+      violatingEndpointsHold: 2,
+      status: 'fail',
+    })
+    expect(data?.timing.holdWnsNs).toBe(-0.5)
+    expect(reads.some((path) => path.endsWith('timing_paths.json'))).toBe(false)
+  })
+
+  it('uses a single highest-total power corner across nested JSON and text outputs', async () => {
+    const files = Object.fromEntries(
+      ics55V2Corners.map((corner, i) => [
+        `feature/${corner}/power_summary.json`,
+        JSON.stringify({ dynamic_uw: i * 100, leakage_uw: 50 }),
+      ]),
+    )
+    const { data } = await loadStepReports('power_analysis', files)
+    expect(data?.power).toMatchObject({
+      corner: 'ML_125/RCbest',
+      totalPowerMw: 1.25,
+      dynamicPowerMw: 1.2,
+      leakagePowerMw: 0.05,
+    })
+    expect(data?.multiCornerTiming).toEqual([])
+    delete files['feature/WCL_m40/RCworst/power_summary.json']
+    files['report/WCL_m40/RCworst/power.rpt'] =
+      'Total Dynamic Power = 2000 µW\nCell Leakage Power = 0 μW'
+    const report = await loadStepReports('power_analysis', files)
+    expect(report.data?.power).toMatchObject({
+      corner: 'WCL_m40/RCworst',
+      totalPowerMw: 2,
+      dynamicPowerMw: 2,
+      leakagePowerMw: 0,
+    })
+  })
+
+  it('respects configured and aggregate power even when another corner is higher', async () => {
+    const files = {
+      'feature/TYP_25/TYPICAL/power_summary.json': '{"total_uw":0}',
+      'feature/ML_125/RCbest/power_summary.json': '{"total_uw":9000}',
+    }
+    const configured = await loadStepReports('power_analysis', files, {
+      POWER_CORNER: 'TYP_25/TYPICAL',
+    })
+    expect(configured.data?.power).toMatchObject({
+      corner: 'TYP_25/TYPICAL',
+      totalPowerMw: 0,
+    })
+    const aggregate = await loadStepReports('power_analysis', {
+      ...files,
+      'feature/power_analysis.step.json':
+        '{"power_summary":{"dynamic_uw":400,"leakage_uw":100}}',
+    })
+    expect(aggregate.data?.power).toMatchObject({ corner: null, totalPowerMw: 0.5 })
+  })
+
   it('uses STA corner QoR without probing stale legacy or synthesis reports', async () => {
     const { data, reads } = await loadStepReports('sta', {
       ...legacyFiles,
@@ -391,6 +467,7 @@ describe('useDesignReportExport', () => {
         'report/MAX_125/Cworst/qor_summary.rpt': 'No paths found',
       })
       expect(data?.timing.setupWnsNs).toBe(-9)
+      expect(data?.multiCornerTiming).toEqual([])
       expect(reads).toContain(legacyPower)
       expect(reads).toContain(legacyQor)
       if (step === 'STA') {

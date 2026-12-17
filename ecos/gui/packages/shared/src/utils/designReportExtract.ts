@@ -212,6 +212,8 @@ export function parsePowerRpt(text: string | null | undefined): ParsedPowerMetri
     }
   }
 
+  // iPW can spell microwatts using either Unicode micro character.
+  text = text.replace(/[µμ]W/gi, 'uW')
   let totalPowerMw: number | null = null
   let dynamicPowerMw: number | null = null
   let leakagePowerMw: number | null = null
@@ -1196,8 +1198,12 @@ export function extractDesignReportData(
     const cSetupTns = parseNumber(
       cVal.setup_tns ?? cVal.tns ?? setupObj?.tns ?? summarySetup?.tns,
     )
-    const cHoldWns = parseNumber(cVal.hold_wns ?? holdObj?.wns ?? summaryHold?.wns)
-    const cHoldTns = parseNumber(cVal.hold_tns ?? holdObj?.tns ?? summaryHold?.tns)
+    const cHoldWns = parseNumber(
+      cVal.hold_wns ?? cVal.holdWns ?? holdObj?.wns ?? summaryHold?.wns,
+    )
+    const cHoldTns = parseNumber(
+      cVal.hold_tns ?? cVal.holdTns ?? holdObj?.tns ?? summaryHold?.tns,
+    )
     const cVoltage = parseNumber(cVal.voltage ?? cVal.voltage_v ?? inferred.voltageV)
     const cTemp = parseNumber(
       cVal.temperature ?? cVal.temperature_c ?? inferred.temperatureC,
@@ -1206,10 +1212,10 @@ export function extractDesignReportData(
       (typeof cVal.process === 'string' && cVal.process) || inferred.process
     const cRc = (typeof cVal.rc === 'string' && cVal.rc) || inferred.rcCorner
     const cEndpSetup = parseNumber(
-      cVal.violating_endpoints_setup ?? setupObj?.nvp ?? summarySetup?.nvp,
+      cVal.violating_endpoints_setup ?? cVal.nvp ?? setupObj?.nvp ?? summarySetup?.nvp,
     )
     const cEndpHold = parseNumber(
-      cVal.violating_endpoints_hold ?? holdObj?.nvp ?? summaryHold?.nvp,
+      cVal.violating_endpoints_hold ?? cVal.holdNvp ?? holdObj?.nvp ?? summaryHold?.nvp,
     )
 
     const pass =
@@ -1902,7 +1908,12 @@ export function extractDesignReportData(
     leakagePowerMw,
     voltageV,
     temperatureC,
-    corner: typeof params.POWER_CORNER === 'string' ? params.POWER_CORNER : null,
+    corner:
+      typeof params.POWER_CORNER === 'string'
+        ? params.POWER_CORNER
+        : typeof normalizedStepMetrics.Power?.power_corner === 'string'
+          ? normalizedStepMetrics.Power.power_corner
+          : null,
     activityMethod:
       typeof params.POWER_ACTIVITY === 'string' ? params.POWER_ACTIVITY : null,
   }

@@ -6,7 +6,15 @@ import FlowTrendChart, {
 } from '@/components/flow-insights/FlowTrendChart.vue'
 import { useAnalysisI18n } from './analysisI18n'
 import { num, ns, pct, width } from './analysisFormat'
-import { modes, slackText, slackTone, drvCounts, drvTone, worst } from './timingModel'
+import {
+  cornersBySlack,
+  modes,
+  slackText,
+  slackTone,
+  drvCounts,
+  drvTone,
+  worst,
+} from './timingModel'
 import AnalysisSubTabs from './AnalysisSubTabs.vue'
 import AnalysisCopyText from './AnalysisCopyText.vue'
 const props = defineProps<{ timing: EngineeringTimingEnrichment }>()
@@ -19,11 +27,9 @@ const group = ref('')
 const keyword = ref('')
 const violations = ref(false)
 const expanded = ref<number | null>(null)
-const corners = computed(() => props.timing.corners)
+const corners = computed(() => cornersBySlack(props.timing, mode.value))
 const current = computed(
-  () =>
-    corners.value.find((c) => c.corner === selected.value) ??
-    worst(props.timing, mode.value),
+  () => corners.value.find((c) => c.corner === selected.value) ?? corners.value[0],
 )
 watch(
   () => props.timing,
@@ -99,9 +105,9 @@ const series = computed<FlowTrendSeries[]>(() =>
             :aria-selected="current?.corner === c.corner"
             @click="selected = c.corner"
           >
-            <td>
+            <th scope="row">
               <button type="button" class="ea-link">{{ c.corner }}</button>
-            </td>
+            </th>
             <td>{{ c.rcCorner ?? '—' }}</td>
             <td
               v-for="key in modes"
