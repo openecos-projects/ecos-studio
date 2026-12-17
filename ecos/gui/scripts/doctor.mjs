@@ -1,3 +1,4 @@
+import { discoverAgent } from '../apps/desktop-electron/electron/services/agentDiscovery.ts'
 import { access as fsAccess } from 'node:fs/promises'
 import { execFile as execFileCallback } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -50,6 +51,28 @@ async function checkPath(access, path, name, missingMessage) {
     return createCheck(name, 'ok', path)
   } catch (error) {
     return createCheck(name, 'error', missingMessage, error.message)
+  }
+}
+
+async function checkAgent(cwd, discover) {
+  try {
+    const found = await discover({ devRoot: join(cwd, '../../ecos-agent') })
+    if (found) {
+      const { version, source, contractMajor } = found.launch
+      return createCheck(
+        'ecos-agent',
+        'ok',
+        `${version} (${source}), compatible contract v${contractMajor}`,
+        found.detail,
+      )
+    }
+    return createCheck(
+      'ecos-agent',
+      'warning',
+      'Initialize the ecos-agent submodule or set ECOS_AGENT_BIN.',
+    )
+  } catch (error) {
+    return createCheck('ecos-agent', 'warning', error.message)
   }
 }
 
@@ -122,6 +145,7 @@ export async function runGuiDoctor(options = {}) {
       'warning',
       'ecc CLI is not available on PATH',
     ),
+    await checkAgent(cwd, options.discoverAgent ?? discoverAgent),
     await checkNativeResources(access, cwd),
     await checkCommand(
       execFile,

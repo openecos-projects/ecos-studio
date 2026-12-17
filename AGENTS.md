@@ -12,8 +12,8 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 - The parent repository owns product integration, packaging, and release
   validation.
 - `ecos/` owns the desktop product and native Chip Viewer.
-- ECC and ECC-FE remain independent repositories so their source, tests, and
-  releases are maintained by the toolchain owners.
+- ECC, ECC-FE, and the headless MCP server in `ecos-agent/` remain independent
+  repositories. The toolchain owners maintain their source, tests, and releases.
 - IP and PDK repositories remain pinned inputs rather than parent-repository
   source trees.
 
@@ -47,7 +47,8 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   for the local environment requirements. GUI, terminal, and concurrency
   journeys run on separate runners; `Product E2E` requires all three to pass
   and matches the required main-branch check. PR title or description edits only run PR Metadata and
-  do not replace or cancel product CI results.
+  do not replace or cancel product CI results. GUI integration tests exercise
+  the pinned `ecos-agent/` submodule. Its Python test suite runs upstream.
 - Resolve third-party E2E inputs from a successful packaged-design job in the
   pinned ECC CI run. Keep PDK and Sizer artifacts in that same run, and reuse
   its OSS CAD Suite release and Kepler artifact run. The original ECC

@@ -126,7 +126,11 @@ export class ByokMcpCopilotAdapter {
     ) {
       throw new Error('Configure a Copilot model and API key before sending a message.')
     }
-    const mcp = selection || config.toolsEnabled !== false ? this.connect(turn) : null
+    if (selection && !turn.launch) throw Error('ecos-agent is unavailable.')
+    const mcp =
+      turn.launch && (selection || config.toolsEnabled !== false)
+        ? this.connect(turn)
+        : null
     try {
       const eccTools = ((await mcp?.initialize()) ?? []).filter(
         (tool) => !visualTools.some((visual) => visual.name === tool.name),

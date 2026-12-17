@@ -10549,3 +10549,37 @@ describe('ResourceManagerService external bundle download', () => {
     expect(siblings.filter((entry) => entry.includes('.archive-'))).toEqual([])
   })
 })
+
+it('resolves only active managed ecos-agent executables and keeps them off tool PATH', async () => {
+  const root = await createTempDir('agent-runtime-')
+  const toolsDir = join(root, 'tools')
+  const path = join(toolsDir, 'ecos-agent', '0.1.0')
+  await mkdir(path, { recursive: true })
+  const command = join(path, 'ecos-agent')
+  await writeFile(command, '#!/bin/sh\n', { mode: 0o755 })
+  const service = new ResourceManagerService({ resourcesDir: root, toolsDir })
+  const entry = {
+    type: 'tool',
+    name: 'ecos-agent',
+    version: '0.1.0',
+    path,
+    executable: 'ecos-agent',
+    managed: true,
+    active: true,
+  }
+  for (const active of [true, false]) {
+    await writeFile(
+      join(root, 'manifest.json'),
+      JSON.stringify({
+        schema_version: 3,
+        installed: { 'tool:ecos-agent': { ...entry, active } },
+      }),
+    )
+    expect(await service.resolveAgentExecutable()).toBe(active ? command : null)
+    const env = await service.createRuntimeEnv(
+      { PATH: '/bin' },
+      { platform: 'linux', designTool: 'backend' },
+    )
+    expect(env.PATH).toBe('/bin')
+  }
+})

@@ -10,3 +10,6 @@
 [submodule "ecc-fe"]
 	path = ecc-fe
 	url = https://github.com/openecos-projects/ecc-fe.git
+[submodule "ecos-agent"]
+	path = ecos-agent
+	url = https://github.com/openecos-projects/ecos-agent.git

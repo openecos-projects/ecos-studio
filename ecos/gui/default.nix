@@ -3,6 +3,7 @@
   stdenv,
   fetchPnpmDeps,
   chipcompiler-cli,
+  ecos-agent,
   electron,
   makeWrapper,
   nodejs,
@@ -79,9 +80,11 @@ stdenv.mkDerivation (finalAttrs: {
 
     makeWrapper ${electron}/bin/electron "$out/bin/ecos-studio" \
       --add-flags "$app_root/apps/desktop-electron" \
+      --set ECOS_AGENT_BIN "${ecos-agent}/bin/ecos-agent" \
       --prefix PATH : ${
         lib.makeBinPath [
           chipcompiler-cli
+          ecos-agent
           yosysWithSlang
         ]
       }

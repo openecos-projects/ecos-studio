@@ -16,8 +16,22 @@ const context = {
 function turn(overrides: Partial<CopilotTurn> = {}): CopilotTurn {
   return {
     context,
-    command: '/runtime with spaces/ecc',
-    env: { PATH: process.env.PATH, OPENAI_API_KEY: 'secret' },
+    launch: {
+      command: '/runtime with spaces/python3',
+      prefixArgs: ['-I', '/data/agent.pyz', 'mcp'],
+      source: 'path',
+      version: '0.1.0',
+      contractMajor: 1,
+      contractDigest: 'a'.repeat(64),
+    },
+    env: {
+      PATH: process.env.PATH,
+      ECOS_ECC_BIN: '/tools/ecc',
+      ECOS_FE_CLI: '/tools/fe',
+      ECOS_SLANG: '/tools/slang',
+      CHIPCOMPILER_OSS_CAD_DIR: '/tools/oss',
+      OPENAI_API_KEY: 'secret',
+    },
     signal: new AbortController().signal,
     policy: 'candidate',
     request: { prompt: '--literal', activeStep: 'route' },
@@ -174,8 +188,10 @@ describe('subscription CLI adapter', () => {
         config = args[args.indexOf('--mcp-config') + 1]!
         const parsed = JSON.parse(readFileSync(config, 'utf8'))
         expect(parsed.mcpServers.ecc).toMatchObject({
-          command: '/runtime with spaces/ecc',
+          command: '/runtime with spaces/python3',
           args: [
+            '-I',
+            '/data/agent.pyz',
             'mcp',
             '--mode',
             'local',
@@ -185,7 +201,14 @@ describe('subscription CLI adapter', () => {
             context.projectRoot,
             '--max-output-bytes',
             '16384',
+            '--ecc-bin',
+            '/tools/ecc',
           ],
+          env: {
+            ECOS_FE_CLI: '/tools/fe',
+            ECOS_SLANG: '/tools/slang',
+            CHIPCOMPILER_OSS_CAD_DIR: '/tools/oss',
+          },
         })
         if (process.platform !== 'win32') {
           expect(statSync(config).mode & 0o777).toBe(0o600)
@@ -253,7 +276,7 @@ describe('subscription CLI adapter', () => {
         '--json',
         '--sandbox',
         'workspace-write',
-        'mcp_servers.ecc.command="/runtime with spaces/ecc"',
+        'mcp_servers.ecc.command="/runtime with spaces/python3"',
         'mcp_servers.ecc.disabled_tools=["ecc_candidate_adopt","ecc_project_configure","ecc_tune_session"]',
       ]),
       expect.objectContaining({ shell: false }),
@@ -304,12 +327,12 @@ it.each(['claude', 'codex'] as const)(
           readFileSync(args[args.indexOf('--mcp-config') + 1]!, 'utf8'),
         )
         expect(args).toContain('mcp__ecc__*,mcp__chip_viewer__*')
-        expect(mcpServers.ecc.command).toBe(active.command)
+        expect(mcpServers.ecc.command).toBe(active.launch!.command)
         chip = mcpServers.chip_viewer
         expect(chip.env).toEqual({ ELECTRON_RUN_AS_NODE: '1' })
       } else {
         expect(args).toContain(
-          `mcp_servers.ecc.command=${JSON.stringify(active.command)}`,
+          `mcp_servers.ecc.command=${JSON.stringify(active.launch!.command)}`,
         )
         expect(args).toContain('mcp_servers.chip_viewer.env.ELECTRON_RUN_AS_NODE="1"')
         const config = (key: string) =>

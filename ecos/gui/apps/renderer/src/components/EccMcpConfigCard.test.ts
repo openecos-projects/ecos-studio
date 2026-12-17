@@ -7,7 +7,19 @@ import EccMcpConfigCard from './EccMcpConfigCard.vue'
 
 const ready: DesktopEccMcpStatus = {
   availability: 'ready',
-  command: '/home/demo/.local/bin/ecos-ecc',
+  launch: {
+    command: '/bin/python3',
+    prefixArgs: ['-I', '/data/agent.pyz', 'mcp'],
+    source: 'zipapp',
+    version: '0.1.0',
+    contractMajor: 1,
+    contractDigest: 'a'.repeat(64),
+  },
+  command: '/bin/python3',
+  agentVersion: '0.1.0',
+  contractMajor: 1,
+  backendAvailable: false,
+  cloudProxyAvailable: true,
   commandSource: 'shim',
   eccVersion: '1.2.3',
   mcpSupported: true,
@@ -51,12 +63,12 @@ describe('ECC MCP config card', () => {
         ...ready,
         availability: 'unsupported_cli',
         mcpSupported: false,
-        detail: 'This ECC CLI does not support the mcp command.',
+        detail: 'Unsupported contract major 2.',
       })
       .mockResolvedValue(ready)
     const wrapper = mountCard({ getStatus })
     await flushPromises()
-    expect(wrapper.text()).toContain('Unsupported CLI')
+    expect(wrapper.text()).toContain('Unsupported contract')
     expect(
       wrapper.get<HTMLButtonElement>('.ecc-mcp-card__primary').element.disabled,
     ).toBe(true)
@@ -64,6 +76,9 @@ describe('ECC MCP config card', () => {
     await flushPromises()
     expect(getStatus).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain(ready.command)
+    expect(wrapper.text()).toContain('ecos-agent 0.1.0 (zipapp)')
+    expect(wrapper.text()).toContain('ECC backend unavailable')
+    expect(wrapper.text()).toContain('Cloud proxy available')
     expect(
       wrapper.get<HTMLButtonElement>('.ecc-mcp-card__primary').element.disabled,
     ).toBe(false)
@@ -79,6 +94,8 @@ describe('ECC MCP config card', () => {
     await flushPromises()
     await wrapper.get('.ecc-mcp-card__primary').trigger('click')
     expect(JSON.parse(wrapper.get('pre').text()).mcpServers['ecos-ecc'].args).toEqual([
+      '-I',
+      '/data/agent.pyz',
       'mcp',
       '--mode',
       'local',
@@ -98,6 +115,7 @@ describe('ECC MCP config card', () => {
     await tabs[1]!.trigger('click')
     const toml = wrapper.get('pre').element.textContent
     expect(toml).toContain('[mcp_servers.ecos_ecc]')
+    expect(toml).toContain('"/data/agent.pyz", "mcp", "--mode"')
     expect(toml).toContain('https://factory.example.com/eda')
     expect(toml).toContain('workspace-write')
     expect(toml).toContain('env_vars = ["ECC_API_TOKEN"]')

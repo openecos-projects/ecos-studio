@@ -49,6 +49,8 @@ jobs:
               - 'ecos/gui/packages/*/package.json'
               - 'ecc'
             gui:
+              - 'ecos-agent'
+              - 'ecos/gui/scripts/**'
               - 'ecos/gui/apps/**'
               - 'ecos/gui/packages/**'
               - 'ecos/gui/.oxfmtrc.json'
@@ -60,6 +62,9 @@ jobs:
             chip_viewer:
               - 'ecos/chip-viewer/**'
             build:
+              - 'ecos-agent'
+              - 'flake.nix'
+              - 'ecos/gui/default.nix'
               - 'Makefile'
               - 'ecos/scripts/**'
               - '.github/scripts/**'
@@ -69,6 +74,7 @@ jobs:
               - '.github/workflows/**'
               - '.github/ecc-ci-toolchain.json'
             e2e:
+              - 'ecos-agent'
               - 'ecos/gui/apps/desktop-electron/e2e/**'
               - 'ecos/gui/apps/desktop-electron/vitest.e2e.config.ts'
             docs_only:
@@ -117,10 +123,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Checkout ECC Submodule
+      - name: Checkout ECC and ecos-agent Submodules
         # packages/shared snapshot contract tests read the canonical fixtures
-        # from ecc/test/formal/fixtures/snapshot (ADR-0005); only ecc is needed.
-        run: git -C "${{ github.workspace }}" submodule update --init ecc
+        # from ecc/test/formal/fixtures/snapshot (ADR-0005). Discovery tests use the agent submodule.
+        run: git -C "${{ github.workspace }}" submodule update --init ecc ecos-agent
 
       - name: Install Linux GUI Dependencies
         uses: ./.github/actions/install-gui-linux-deps
@@ -132,6 +138,11 @@ jobs:
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Set Up Python for Agent Integration Tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Run GUI Typecheck
         run: pnpm run typecheck
@@ -261,8 +272,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Checkout ECC Submodule
-        run: git -C "${{ github.workspace }}" submodule update --init ecc
+      - name: Checkout ECC and ecos-agent Submodules
+        run: git -C "${{ github.workspace }}" submodule update --init ecc ecos-agent
 
       - name: Configure E2E Environment
         run: echo "ECOS_E2E_OUT=$RUNNER_TEMP/e2e-out" >> "$GITHUB_ENV"
@@ -554,6 +565,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Checkout and stage ecos-agent
+        shell: bash
+        env:
+          PYTHON: python
+        run: |
+          git submodule update --init ecos-agent
+          bash ecos/scripts/stage-ecos-agent.sh
+
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer
         run: cargo build --release -p chip-viewer-native
@@ -620,6 +639,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Checkout and stage ecos-agent
+        shell: bash
+        env:
+          PYTHON: python
+        run: |
+          git submodule update --init ecos-agent
+          bash ecos/scripts/stage-ecos-agent.sh
 
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer
