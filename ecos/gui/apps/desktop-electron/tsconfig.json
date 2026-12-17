@@ -3,6 +3,9 @@
     "target": "ES2022",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "paths": {
+      "@ecos/ai-core/rtl-studio": ["../../packages/ai-core/src/rtlStudio.ts"],
+      "@ecos/ai-core/closure": ["../../packages/ai-core/src/closureRecipes.ts"],
+      "@ecos/ai-core/intake": ["../../packages/ai-core/src/intake.ts"],
       "@ecos/ai-core/diagnosis": ["../../packages/ai-core/src/diagnosis.ts"],
       "@ecos/ai-core/playbook": ["../../packages/ai-core/src/playbook.ts"],
       "@ecos/ai-core": ["../../packages/ai-core/src/index.ts"],

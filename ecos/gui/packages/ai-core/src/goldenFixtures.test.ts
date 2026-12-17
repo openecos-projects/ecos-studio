@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   AI_CONTRACT_VERSION,
   AI_KIT_VERSION,
+  RTL_STUDIO_PRESETS,
+  RTL_STUDIO_OFFLINE_TEMPLATES,
+  checkMpc66PortContract,
+  classifySimulationOutput,
+  inferRtlStructure,
+  buildPhasedIntakeReport,
+  buildIcs55_9tClosureRecipes,
+  buildIcs55_9tSweepRequest,
+  pickBestClosureCandidate,
   GUIDED_REPAIR_KNOBS,
   inspectStepFailureEvidence,
   matchKnownCase,
@@ -24,7 +33,7 @@ import {
 
 describe('kit and priors versions', () => {
   it('maps legacy tapeout mode and preserves both explicit modes', () => {
-    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.2.0', 1])
+    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.3.0', 1])
     expect(
       (['tapeout', 'beginner', 'expert'] as const).map(normalizeExperienceMode),
     ).toEqual(['beginner', 'beginner', 'expert'])
@@ -776,5 +785,211 @@ describe('calibrated playbook and quick prompts', () => {
       autoSend: true,
       label: '帮我选最合适的方案',
     })
+  })
+})
+
+describe('offline RTL Studio', () => {
+  it.each(['sync_counter_8bit', 'comb_priority_enc_4bit', 'mpc66_pwm_breather'])(
+    'includes self-checking sources for %s',
+    (id) => {
+      expect(RTL_STUDIO_PRESETS.map((p) => p.id)).toContain(id)
+      const draft = RTL_STUDIO_OFFLINE_TEMPLATES[id]!
+      expect(draft.topModule).toBe(id)
+      const [rtl, tb] = draft.files
+      expect(rtl.path).toBe('rtl/' + id + '.v')
+      expect(rtl.kind).toBe('rtl')
+      expect(rtl.content).not.toMatch(/\$(?:finish|display|fatal)|#\d/)
+      expect(tb.kind).toBe('testbench')
+      expect(tb.content).toContain(id + ' dut(')
+      expect(tb.content).toContain('$fatal(1, "FAIL')
+      expect(tb.content).toContain('$display("PASS")')
+      expect(buildPhasedIntakeReport({ files: draft.files })).toMatchObject({
+        structure: {
+          state: 'pass',
+          topCandidates: [id],
+          clockPort: draft.clockPort,
+          noClockRecommended: draft.noClock,
+          mpc66Detected: draft.targetContract === 'mpc66_v1',
+        },
+        designability: { state: 'pass', findings: [] },
+        verification: { state: 'pending' },
+      })
+    },
+  )
+
+  const mpc = RTL_STUDIO_OFFLINE_TEMPLATES.mpc66_pwm_breather!
+  const [source, bench] = mpc.files
+  it('requires a unique top and recognizes clock edges after asynchronous resets', () => {
+    expect(checkMpc66PortContract([source, source]).passed).toBe(false)
+    const content = source.content.replace(
+      'always @(posedge clock)',
+      'always_ff @(posedge reset or posedge clock)',
+    )
+    expect(checkMpc66PortContract([{ ...source, content }]).passed).toBe(true)
+  })
+  it('checks the selected module alone and accepts non-ANSI declarations', () => {
+    expect(checkMpc66PortContract([bench, source])).toMatchObject({
+      passed: true,
+      checked: true,
+      issues: [],
+    })
+    expect(checkMpc66PortContract([bench, source], 'missing').passed).toBe(false)
+    expect(
+      checkMpc66PortContract([
+        {
+          path: 'chip.v',
+          content:
+            'module chip(clock,reset,io_in,io_out,io_oe); input clock,reset; input [65:0] io_in; output [65:0] io_out,io_oe; always @(posedge clock) q<=reset; assign io_oe=0; endmodule',
+        },
+      ]).passed,
+    ).toBe(true)
+  })
+  it.each([
+    ['[65:0] io_in', '[64:0] io_in', 'MPC66_PORT_WIDTH_MISMATCH'],
+    ['[65:0] io_out', '[0:65] io_out', 'MPC66_PORT_WIDTH_MISMATCH'],
+    ['io_out, io_oe', 'io_out', 'MPC66_MISSING_PORT'],
+    ['input wire [65:0]', 'output wire [65:0]', 'MPC66_PORT_DIRECTION_MISMATCH'],
+    [
+      'always @(posedge clock)',
+      '/* always @(posedge clock) */ always @*',
+      'MPC66_MISSING_CLOCK_BLOCK',
+    ],
+  ])('rejects contract defects such as %s → %s', (from, to, code) => {
+    const files = [{ ...source, content: source.content.replace(from, to) }, bench]
+    const result = checkMpc66PortContract(files, mpc.topModule)
+    expect(result.passed).toBe(false)
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({ code, file: source.path }),
+    )
+    expect(
+      buildPhasedIntakeReport({
+        files,
+        mpcContract: 'mpc66_v1',
+        fastcheck: { available: true, executed: true, passed: true },
+      }).verification.state,
+    ).toBe('fail')
+  })
+
+  it.each([
+    [{ compiled: false, stderr: 'syntax error', stdout: 'TIMEOUT' }, 'compile'],
+    [{ compiled: true, timedOut: true }, 'timeout'],
+    [{ compiled: true, stderr: 'FATAL: TIMEOUT' }, 'timeout'],
+    [{ compiled: true, exitCode: 2 }, 'assertion'],
+    [{ compiled: true, stdout: 'FAIL: expected 3 got 1', exitCode: 0 }, 'assertion'],
+    [{ compiled: true, stdout: 'FAIL: got=x', xzSignals: ['dut.q'] }, 'xz_unknown'],
+    [{ compiled: true, xzSignals: ['dut.q'] }, 'xz_unknown'],
+    [{ compiled: true, stdout: 'no errors\nPASS', exitCode: 0 }, 'none'],
+  ] as const)('classifies %j as %s', (input, kind) => {
+    const result = classifySimulationOutput({
+      ...input,
+      xzSignals: 'xzSignals' in input ? [...input.xzSignals] : [],
+    })
+    expect(result.failureKind).toBe(kind)
+    expect(result.summary).toBeTruthy()
+  })
+  it('normalizes duplicate terminal diagnostics', () => {
+    expect(
+      classifySimulationOutput({
+        compiled: true,
+        stdout: 'FAIL: q',
+        stderr: '\u001b[31mFAIL: q\u001b[0m',
+      }).failedChecks,
+    ).toEqual(['FAIL: q'])
+  })
+})
+
+describe('phased intake', () => {
+  const files = [
+    {
+      path: 'leaf.sv',
+      content: 'module leaf #(parameter N=1)(input logic clk); endmodule',
+    },
+    {
+      path: 'core.sv',
+      content:
+        '/* module bogus; endmodule */ module shell(input logic sys_clk, rst_n, input logic [7:0] a,b,output logic [7:0] q);\n leaf #(.N(2)) sub(sys_clk);\n always_ff @(posedge sys_clk) if (!rst_n) q <= 0; else q <= a/b; endmodule',
+    },
+    { path: 'tb_shell.sv', content: 'module tb_shell; initial #2 $finish; endmodule' },
+  ]
+  it('ranks hierarchy roots over instantiated children and isolates testbench warnings', () => {
+    expect(inferRtlStructure(files)).toMatchObject({
+      modules: ['leaf', 'shell', 'tb_shell'],
+      topCandidates: ['shell', 'leaf'],
+      recommendedTop: 'shell',
+      testbenchFiles: ['tb_shell.sv'],
+      clockPort: 'sys_clk',
+      resetPort: 'rst_n',
+    })
+    const report = buildPhasedIntakeReport({ files, topModule: 'leaf' })
+    expect(report.structure.clockPort).toBe('clk')
+    expect(report.designability.state).toBe('warn')
+    expect(report.designability.findings).toMatchObject([{ file: 'core.sv', line: 3 }])
+  })
+  it('preserves source lines for testbench and design in one file', () => {
+    const report = buildPhasedIntakeReport({
+      files: [
+        {
+          path: 'combined.v',
+          content:
+            'module tb; initial #1 $finish; endmodule\nmodule chip(input a,b,output q);\nassign q=a/b; endmodule',
+        },
+      ],
+    })
+    expect(report.structure.topCandidates).toEqual(['chip'])
+    expect(report.designability.findings).toMatchObject([{ line: 3 }])
+  })
+  it('never selects a testbench as a top or passes a missing design', () => {
+    for (const topModule of ['tb_shell', 'absent'])
+      expect(buildPhasedIntakeReport({ files, topModule }).structure.state).toBe('fail')
+    expect(buildPhasedIntakeReport({ files: [] })).toMatchObject({
+      structure: { state: 'fail' },
+      designability: { state: 'pending' },
+    })
+  })
+  it.each([
+    [null, 'pending'],
+    [{ available: false, executed: false, passed: true }, 'unavailable'],
+    [{ available: true, executed: false, passed: true }, 'pending'],
+    [{ available: true, executed: true, passed: false }, 'fail'],
+    [{ available: true, executed: true, passed: true, errorCount: 1 }, 'fail'],
+    [{ available: true, executed: true, passed: true, warningCount: 2 }, 'warn'],
+    [{ available: true, executed: true, passed: true }, 'pass'],
+  ] as const)('reports %j as %s', (fastcheck, state) => {
+    const report = buildPhasedIntakeReport({ files, fastcheck })
+    expect(report.verification.state).toBe(state)
+    expect(report.verification.summary).toContain('Fastcheck')
+  })
+})
+
+describe('ICS55 9T recipes', () => {
+  it('selects congestion relief, preserves Web defaults and maps candidate prefixes once', () => {
+    const recipes = buildIcs55_9tClosureRecipes({ coreUtil: 0.33 }, { drcCount: 2 })
+    expect(recipes.map((r) => r.id)).toEqual([
+      'balanced_9t',
+      'timing_9t',
+      'congestion_9t',
+    ])
+    expect(recipes[2].recommended).toBe(true)
+    expect(recipes[2].sets).toContain('floorplan.core_util=0.28')
+    const request = buildIcs55_9tSweepRequest(recipes)
+    expect(request).toMatchObject({ from: 'Floorplan', prefix: 'closure_9t' })
+    expect(buildIcs55_9tSweepRequest(recipes, { policy: 'candidate' })).toEqual({
+      ...request,
+      prefix: 'cand_closure_9t',
+    })
+    expect(
+      buildIcs55_9tSweepRequest(recipes, { prefix: 'cand_custom' }, 'candidate').prefix,
+    ).toBe('cand_custom')
+    expect(
+      buildIcs55_9tSweepRequest(recipes, { prefix: 'custom' }, 'workspace-write').prefix,
+    ).toBe('custom')
+  })
+  it('prioritizes completed signoff over higher QoR', () => {
+    expect(
+      pickBestClosureCandidate([
+        { workspaceId: 'a', qorScore: 99 },
+        { workspaceId: 'b', signoffPassed: true },
+      ])?.winner.workspaceId,
+    ).toBe('b')
   })
 })

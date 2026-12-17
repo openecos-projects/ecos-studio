@@ -81,3 +81,22 @@ describe('desktop IPC channel constants', () => {
     expect(desktopApiIpcChannels.chipViewerIsOpen).toBe('chip-viewer:is-open')
   })
 })
+
+it('namespaces the complete AI workspace contract', () => {
+  expect(
+    Object.values(desktopApiIpcChannels).filter((name) =>
+      name.startsWith('ai-workspace:'),
+    ),
+  ).toEqual([
+    'ai-workspace:pick-local-rtl',
+    'ai-workspace:inspect-local-rtl',
+    'ai-workspace:create-project-from-intake',
+    'ai-workspace:generate-draft',
+    'ai-workspace:simulate-draft',
+    'ai-workspace:apply-draft',
+    'ai-workspace:launch-auto-closure',
+    'ai-workspace:auto-closure-status',
+    'ai-workspace:select-baseline',
+    'ai-workspace:open-candidate',
+  ])
+})

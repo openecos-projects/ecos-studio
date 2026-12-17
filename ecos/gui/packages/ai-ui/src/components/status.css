@@ -1,0 +1,22 @@
+.pill {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  color: var(--ecos-ai-text-muted);
+  border: 1px solid var(--ecos-ai-border);
+  background: var(--ecos-ai-surface-alt);
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 1rem;
+  padding: 0.15rem 0.55rem;
+}
+[data-state='pass'] {
+  color: var(--ecos-ai-success);
+}
+[data-state='warn'],
+[data-state='unavailable'] {
+  color: var(--ecos-ai-warn);
+}
+[data-state='fail'] {
+  color: var(--ecos-ai-danger);
+}

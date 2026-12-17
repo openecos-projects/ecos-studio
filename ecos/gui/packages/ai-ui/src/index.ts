@@ -23,3 +23,7 @@ export type {
   AiStepDiagnosticData,
   AiActionSuggestion,
 } from '@ecos/ai-core'
+export { default as AiStartHub, type AiStartHubCard } from './components/AiStartHub.vue'
+export { default as AiRtlIntakeReport } from './components/AiRtlIntakeReport.vue'
+export { default as AiRtlDraftPreview } from './components/AiRtlDraftPreview.vue'
+export { default as AiAutoClosurePanel } from './components/AiAutoClosurePanel.vue'

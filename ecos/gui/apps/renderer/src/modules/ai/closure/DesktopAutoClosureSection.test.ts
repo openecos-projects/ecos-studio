@@ -1,0 +1,110 @@
+// @vitest-environment happy-dom
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import DesktopAutoClosureSection from './DesktopAutoClosureSection.vue'
+const { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate, store } =
+  vi.hoisted(() => ({
+    autoClosureStatus: vi.fn(),
+    launchAutoClosure: vi.fn(),
+    selectBaseline: vi.fn(),
+    openCandidate: vi.fn(),
+    store: { experienceMode: 'beginner', status: { config: { policy: 'candidate' } } },
+  }))
+vi.mock('@/api/aiWorkspace', () => ({
+  aiWorkspaceApi: { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate },
+}))
+vi.mock('@/stores/copilotStore', () => ({ useCopilotStore: () => store }))
+enableAutoUnmount(afterEach)
+const winner = {
+  workspaceId: 'cand_closure_9t_timing_9t',
+  recipe: 'timing_9t',
+  status: 'success',
+  score: 85,
+  feasibility: 'PASS',
+  wns: 0.1,
+}
+const status = {
+  bestWorkspaceId: winner.workspaceId,
+  candidates: [winner, { ...winner, workspaceId: 'bad', status: 'failed', score: 100 }],
+}
+const props = { projectRoot: '/project', metrics: { setupWnsNs: -0.1 } }
+beforeEach(() => {
+  vi.resetAllMocks()
+  store.experienceMode = 'beginner'
+  store.status.config.policy = 'candidate'
+  autoClosureStatus.mockResolvedValue(status)
+  launchAutoClosure.mockResolvedValue(status)
+  selectBaseline.mockResolvedValue({ ...status, baselineWorkspaceId: winner.workspaceId })
+})
+it('launches only selected mirrored recipes with the candidate prefix and no cloud quota', async () => {
+  autoClosureStatus.mockResolvedValue({ candidates: [] })
+  const section = mount(DesktopAutoClosureSection, { props })
+  await flushPromises()
+  expect(section.text()).not.toMatch(/配额|额度/)
+  await section.get('.launch-btn').trigger('click')
+  await flushPromises()
+  expect(launchAutoClosure).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectRoot: '/project',
+      policy: 'candidate',
+      prefix: 'cand_closure_9t',
+      recipes: ['balanced_9t', 'timing_9t', 'congestion_9t'],
+    }),
+  )
+  expect(section.emitted('refresh')).toHaveLength(1)
+  expect(section.get('.winner-banner').text()).toContain(winner.workspaceId)
+  await section.get('.winner-banner button').trigger('click')
+  expect(selectBaseline).not.toHaveBeenCalled()
+  expect(section.text()).toContain('workspace-write')
+})
+it('keeps expert workbench compact and delegates promotion, switching and native viewer', async () => {
+  store.experienceMode = 'expert'
+  store.status.config.policy = 'workspace-write'
+  const section = mount(DesktopAutoClosureSection, { props })
+  expect(autoClosureStatus).not.toHaveBeenCalled()
+  await section.get('button[aria-expanded=false]').trigger('click')
+  await flushPromises()
+  const request = { projectRoot: '/project', workspaceId: winner.workspaceId }
+  await section.get('.winner-banner button').trigger('click')
+  await flushPromises()
+  expect(selectBaseline).toHaveBeenCalledWith(request)
+  expect(section.text()).toContain('当前基线')
+  const buttons = section.findAll('.row-actions button')
+  await buttons[1].trigger('click')
+  expect(section.emitted('openWorkspace')).toEqual([[winner.workspaceId]])
+  await buttons[2].trigger('click')
+  expect(openCandidate).toHaveBeenCalledWith(request)
+})
+it('disables launches for read-only policy and discards responses after project changes', async () => {
+  store.status.config.policy = 'read-only'
+  const delayed = Promise.withResolvers<typeof status>()
+  autoClosureStatus
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValue({ candidates: [] })
+  const section = mount(DesktopAutoClosureSection, { props })
+  expect(section.get('.launch-btn').attributes('disabled')).toBeDefined()
+  await section.setProps({ projectRoot: '/other' })
+  delayed.resolve(status)
+  await flushPromises()
+  expect(section.text()).not.toContain(winner.workspaceId)
+  expect(autoClosureStatus).toHaveBeenLastCalledWith({ projectRoot: '/other' })
+})
+
+it('polls active candidates until completion and stops when collapsed', async () => {
+  vi.useFakeTimers()
+  try {
+    autoClosureStatus.mockResolvedValueOnce({
+      candidates: [{ ...winner, status: 'running' }],
+    })
+    const section = mount(DesktopAutoClosureSection, { props })
+    await flushPromises()
+    expect(section.find('.winner-banner').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(section.get('.winner-banner').text()).toContain(winner.workspaceId)
+    await section.get('[aria-expanded=true]').trigger('click')
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(autoClosureStatus).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
