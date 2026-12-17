@@ -1,3 +1,4 @@
+import type { AiWorkspaceApi } from './aiWorkspace.ts'
 import type {
   ChipViewerCaptureViewportRequest,
   ChipViewerCaptureViewportResult,
@@ -340,6 +341,7 @@ export interface DesktopApi {
   getPathForFile?(file: File): string
   studioMeta?: StudioMetaApi
   studioStorage?: StudioStorageApi
+  aiWorkspace?: AiWorkspaceApi
   studioSources?: StudioSourcesApi
   app: {
     getVersions(): Promise<VersionInfo>

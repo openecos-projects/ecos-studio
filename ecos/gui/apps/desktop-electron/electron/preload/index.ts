@@ -176,6 +176,28 @@ const desktopApi: DesktopApi = {
     openInFolder: (path) =>
       invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
   },
+  aiWorkspace: {
+    pickLocalRtl: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspacePickLocalRtl, input),
+    inspectLocalRtl: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceInspectLocalRtl, input),
+    createProjectFromIntake: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceCreateProjectFromIntake, input),
+    generateDraft: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceGenerateDraft, input),
+    simulateDraft: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceSimulateDraft, input),
+    applyDraft: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceApplyDraft, input),
+    launchAutoClosure: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceLaunchAutoClosure, input),
+    autoClosureStatus: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceAutoClosureStatus, input),
+    selectBaseline: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceSelectBaseline, input),
+    openCandidate: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceOpenCandidate, input),
+  },
   studioSources: {
     scaffoldTemplate: (targetDir, templateId) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesScaffoldTemplate, {

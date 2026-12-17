@@ -140,14 +140,27 @@ export class WorkspaceResourceService {
     request: WorkspaceStepInfoRequest,
     workspacePath: string,
   ): Promise<WorkspaceStepInfoResult> {
-    const scopedResources = new WorkspaceResourceService({
+    return this.forWorkspace(workspacePath).resolveStepInfo(request)
+  }
+
+  /** Only for a canonical candidate that main has already authorized. */
+  async latestLayoutStepForWorkspace(workspacePath: string): Promise<string> {
+    const index = await this.forWorkspace(workspacePath).getIndex()
+    const step = index.flow.steps.findLast(
+      (s) => s.resources.output.geometryManifest?.exists,
+    )
+    if (!step) throw Error('候选工作区暂无已保存的版图')
+    return step.name
+  }
+
+  private forWorkspace(workspacePath: string) {
+    return new WorkspaceResourceService({
       projectScopeProvider: {
         getProjectRoot: async () => workspacePath,
         requestProjectPathAccess: (path) =>
           authorizePathWithinProjectRoot(path, workspacePath),
       },
     })
-    return scopedResources.resolveStepInfo(request)
   }
 
   async resolveStepInfo(

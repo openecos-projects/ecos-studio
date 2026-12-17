@@ -44,6 +44,7 @@ interface SessionOptions extends Omit<
   launch(
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
+    fixedScope?: boolean,
   ): Promise<ChipViewerOpenResult>
 }
 
@@ -85,6 +86,7 @@ export class ChipViewerSessions {
   async open(
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
+    fixedScope?: boolean,
   ): Promise<ChipViewerOpenResult> {
     const { projectPath, step } = request
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
@@ -93,10 +95,10 @@ export class ChipViewerSessions {
       mode,
       mode === 'edit' ? step : undefined,
     )
-    if (!session) return this.options.launch(request, mode)
+    if (!session) return this.options.launch(request, mode, fixedScope)
 
     await this.processes.waitForConnection(session)
-    if (mode === 'view') await this.switchSnapshot(session, step)
+    if (mode === 'view') await this.switchSnapshot(session, step, fixedScope)
     await this.raise(session, request.theme)
     return { ...session.result, spawned: false }
   }
@@ -428,11 +430,19 @@ export class ChipViewerSessions {
     }
   }
 
-  private async switchSnapshot(session: ViewerSession, step: string): Promise<void> {
+  private async switchSnapshot(
+    session: ViewerSession,
+    step: string,
+    fixedScope?: boolean,
+  ): Promise<void> {
     const changedStep = step !== session.state.step
     if (!changedStep && !session.needsSnapshotResolution) return
     if (changedStep) this.assertCanChangeLayout(session.workspacePath)
-    const snapshot = await this.options.resolveSnapshot(session.workspacePath, step)
+    const snapshot = await this.options.resolveSnapshot(
+      session.workspacePath,
+      step,
+      fixedScope,
+    )
     await this.reload(session, step, snapshot)
   }
 

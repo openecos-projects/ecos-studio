@@ -1,3 +1,5 @@
+import { maskVerilogTrivia, blank } from './verilog.js'
+
 export interface DesignabilityFinding {
   severity: 'warning'
   source: 'designability'
@@ -18,16 +20,8 @@ const messages = {
     '部分时序逻辑未检测到复位分支，上电初始态不确定，建议为控制寄存器添加同步或异步复位。',
 }
 
-// Consume comments and strings in lexical order. Keep offsets and newlines intact, even in unfinished files.
-function blank(value: string) {
-  return value.replace(/[^\r\n]+/g, (part) => ' '.repeat(part.length))
-}
-
 function maskTrivia(source: string) {
-  const masked = source.replace(
-    /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\r\n])*"?/g,
-    blank,
-  )
+  const masked = maskVerilogTrivia(source)
   // Ignore package/test program declarations outside modules. Still allow isolated RTL snippets.
   if (!/\bmodule\b/.test(masked)) return masked
   return masked.replace(/(?:^|\bendmodule\b)[\s\S]*?(?=\bmodule\b|$)/g, blank)

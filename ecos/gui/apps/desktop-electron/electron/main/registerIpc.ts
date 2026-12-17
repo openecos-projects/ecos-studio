@@ -1,3 +1,8 @@
+import {
+  registerAiWorkspaceIpc,
+  aiWorkspaceWrites,
+  type AiWorkspaceServices,
+} from './registerAiWorkspaceIpc'
 import { diagnosticInput, repairInput } from '../services/eccCli/workspaceRepairInput'
 import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
 import {
@@ -194,6 +199,7 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
 }
 
 const proposalWriteChannels = new Set<string>([
+  ...aiWorkspaceWrites,
   desktopApiIpcChannels.workspaceApplyRtlPatch,
   desktopApiIpcChannels.applyRtlProposal,
   desktopApiIpcChannels.applyMacroProposal,
@@ -224,6 +230,7 @@ const acceptedWorkChannels = new Set<string>([
 ])
 
 export interface DesktopBridgeServices {
+  aiWorkspace?: AiWorkspaceServices
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
   copilotService: CopilotIpcService
   eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
@@ -1082,7 +1089,7 @@ export function registerIpc(
     })
   }
 
-  registerCopilotIpc((channel, listener) => {
+  const registerWorkspaceHandler = (channel: string, listener: IpcHandler) => {
     if (!proposalWriteChannels.has(channel)) return handle(channel, listener)
     handle(channel, async (event, input) => {
       requireBackendMutationAllowed(event)
@@ -1090,7 +1097,9 @@ export function registerIpc(
       invalidateBackendWorkspaceForSender(event.sender)
       return result
     })
-  }, services.copilotService)
+  }
+  registerCopilotIpc(registerWorkspaceHandler, services.copilotService)
+  registerAiWorkspaceIpc(registerWorkspaceHandler, services.aiWorkspace)
 
   const requireCreationCleanupAllowed = async (
     event: IpcMainInvokeEvent,
