@@ -84,6 +84,31 @@ describe('parseCliInvocation', () => {
     ).toBeNull()
   })
 
+  it('skips leading --no-sandbox flags injected by AppImage AppRun', () => {
+    expect(
+      parseCliInvocation(['/opt/AppImage', '--no-sandbox', '--cli', 'ecc', '--version']),
+    ).toEqual({ command: 'ecc', args: ['--version'] })
+    expect(
+      parseCliInvocation(['/usr/bin/electron', '--no-sandbox', '.', '--cli', 'ecc']),
+    ).toEqual({ command: 'ecc', args: [] })
+    expect(
+      parseCliInvocation(['/usr/bin/electron', '.', '--no-sandbox', '--cli', 'ecc']),
+    ).toEqual({ command: 'ecc', args: [] })
+    expect(parseCliInvocation(['/opt/AppImage', '--no-sandbox'])).toBeNull()
+    expect(
+      parseCliInvocation([
+        '/opt/AppImage',
+        '--no-sandbox',
+        '/home/user/proj',
+        '--cli',
+        'ecc',
+      ]),
+    ).toBeNull()
+    expect(parseCliInvocation(['/opt/AppImage', '--cli', 'ecc', '--no-sandbox'])).toEqual(
+      { command: 'ecc', args: ['--no-sandbox'] },
+    )
+  })
+
   it('treats bare --cli as an invalid empty command for usage handling', () => {
     expect(parseCliInvocation(['/opt/AppImage', '--cli'])).toEqual({
       command: '',

@@ -50,7 +50,7 @@ chmod +x ECOS-Studio_*.AppImage
 ./ECOS-Studio_*.AppImage
 ```
 
-The AppImage runtime requires FUSE 2 (`libfuse2`), which most distributions ship by default. On FUSE-3-only systems such as Ubuntu 24.04, see the Troubleshooting section below if the app fails to launch.
+The AppImage uses the static FUSE 3 runtime and runs directly on modern distributions (including Ubuntu 24.04) without requiring FUSE 2 (`libfuse2`). In environments where FUSE is unavailable (such as unprivileged containers), see the Troubleshooting section below.
 
 ## Usage
 
@@ -58,19 +58,15 @@ See the [User Guide](user-guide.md) for detailed instructions on creating worksp
 
 ## Troubleshooting
 
-**Q: AppImage fails to launch with `dlopen(): error loading libfuse.so.2`**
+**Q: AppImage fails to launch without FUSE (or with `dlopen(): error loading libfuse.so.2` on older releases)**
 
-The AppImage runtime requires FUSE 2. On Ubuntu 24.04, install it with
-`sudo apt install libfuse2t64`; Ubuntu 22.04 uses `sudo apt install libfuse2`.
-Other distributions may use a different package name.
-
-You can also run the AppImage without FUSE by extracting and running it directly:
+Current AppImage builds use the static FUSE 3 runtime and no longer require FUSE 2 (`libfuse2`). If you are running in an environment where FUSE is unavailable (such as an unprivileged Docker container), extract and run the AppImage directly:
 
 ```bash
 ./ECOS-Studio_*.AppImage --appimage-extract-and-run
 ```
 
-See [#173](https://github.com/openecos-projects/ecos-studio/issues/173) for details.
+If you are using an older release that still requires FUSE 2, either upgrade to the latest release or install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04; `sudo apt install libfuse2` on Ubuntu 22.04). See [#173](https://github.com/openecos-projects/ecos-studio/issues/173) for details.
 
 **Q: AppImage fails to launch on a virtual machine (GL / GVFS / ATK errors)**
 

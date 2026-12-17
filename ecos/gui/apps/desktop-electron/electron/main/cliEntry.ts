@@ -15,10 +15,14 @@ export interface CliCommand {
   args: string[]
 }
 
+const LAUNCHER_PREFIX_FLAGS = new Set(['--no-sandbox'])
+
 /**
  * Recognize a `--cli` invocation. `--cli` must be the first user argument;
  * unpackaged (electron default-app) launches prefix argv with the entry
- * script ('.', or a *.js/*.mjs/*.cjs/*.asar file), which is skipped.
+ * script ('.', or a *.js/*.mjs/*.cjs/*.asar file), and AppImage's static
+ * AppRun prepends `--no-sandbox` when unprivileged user namespaces are
+ * unavailable (e.g. Ubuntu 24.04 AppArmor), both of which are skipped.
  * Anything else in that position (e.g. a workspace directory) means this is
  * not a CLI launch.
  *
@@ -27,9 +31,19 @@ export interface CliCommand {
  * invalid by runCliCommand).
  */
 export function parseCliInvocation(argv: readonly string[]): CliCommand | null {
-  const hasDefaultAppPrefix =
-    argv.length > 2 && (argv[1] === '.' || isEntryScriptFile(argv[1]))
-  const cliIndex = hasDefaultAppPrefix ? 2 : 1
+  let cliIndex = 1
+  while (cliIndex < argv.length && LAUNCHER_PREFIX_FLAGS.has(argv[cliIndex])) {
+    cliIndex += 1
+  }
+  if (
+    cliIndex < argv.length - 1 &&
+    (argv[cliIndex] === '.' || isEntryScriptFile(argv[cliIndex]))
+  ) {
+    cliIndex += 1
+    while (cliIndex < argv.length && LAUNCHER_PREFIX_FLAGS.has(argv[cliIndex])) {
+      cliIndex += 1
+    }
+  }
   if (argv[cliIndex] !== '--cli') return null
   const [command = '', ...args] = argv.slice(cliIndex + 1)
   return { command, args }
