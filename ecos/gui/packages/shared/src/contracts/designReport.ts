@@ -29,6 +29,10 @@ export interface PhysicalMetrics {
   coreAreaUm2: number | null
   coreAreaMm2: number | null
   coreUtilizationPct: number | null
+  dieUtilizationPct: number | null
+  effectiveStdCellUtilizationPct: number | null
+  corePhysicalOccupancyPct: number | null
+  diePhysicalOccupancyPct: number | null
   stdCellAreaUm2: number | null
   macroAreaUm2: number | null
   macroCount: number | null

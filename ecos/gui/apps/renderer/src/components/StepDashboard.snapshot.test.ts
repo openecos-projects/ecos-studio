@@ -155,7 +155,10 @@ describe('StepDashboard committed Snapshot rendering', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('Core Area')
+    expect(wrapper.findAll('.step-metrics')).toHaveLength(1)
+    expect(wrapper.get('.step-metrics .metric-row').text()).toMatch(/Core area/i)
+    expect(wrapper.get('.step-metrics .metric-row').text()).toContain('6,400 µm²')
+    expect(wrapper.find('.data-highlights, .qor-step-list').exists()).toBe(false)
     expect(wrapper.text()).toContain('Layout preview is missing')
     expect(wrapper.text()).toContain('timing_max.rpt')
     expect(wrapper.text()).toContain('MAX_125 / RCworst')
@@ -200,10 +203,6 @@ describe('StepDashboard committed Snapshot rendering', () => {
     await flushPromises()
     expect(testState.openingStatusHandle.complete).toHaveBeenCalledOnce()
     wrapper.unmount()
-  })
-
-  it('keeps scrollable data highlights aligned to the top', () => {
-    expect(dashboardSource).toMatch(/\.data-highlights\s*{[^}]*align-content: start/s)
   })
 
   it.each(['preFloorplan', 'macroPlacement'])(

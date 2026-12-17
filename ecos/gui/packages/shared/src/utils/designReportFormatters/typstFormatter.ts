@@ -1,3 +1,4 @@
+import { layoutRatios } from './layoutRatios.ts'
 import type {
   DesignReportData,
   DesignReportExportOptions,
@@ -115,9 +116,9 @@ export function formatTypstReport(
     `    [], [Die Area], [${fmtVal(data.physical.dieAreaUm2, '$mu"m"^2$')}${data.physical.dieAreaMm2 !== null ? ` (${fmtVal(data.physical.dieAreaMm2, '$"mm"^2$', 4)})` : ''}],`,
   )
   lines.push(`    [], [Core Area], [${fmtVal(data.physical.coreAreaUm2, '$mu"m"^2$')}],`)
-  lines.push(
-    `    [], [Core Utilization], [${fmtVal(data.physical.coreUtilizationPct, '%')}],`,
-  )
+  for (const [key, label] of layoutRatios) {
+    lines.push(`    [], [${label}], [${fmtVal(data.physical[key], '%')}],`)
+  }
   lines.push(
     `    [], [Standard Cell Area], [${fmtVal(data.physical.stdCellAreaUm2, '$mu"m"^2$')}],`,
   )

@@ -13,7 +13,13 @@ import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
 const props = defineProps<PhysicalProps>()
 const emit = defineEmits<AnalysisEvents>()
 const { t, label, locale } = useAnalysisI18n()
-const a = computed(() => props.physical?.area)
+const snapshot = ref<'base' | 'filler'>('base')
+const filled = computed(() =>
+  snapshot.value === 'filler' || !props.physical?.sourceStepId
+    ? props.physical?.fillerSnapshot
+    : undefined,
+)
+const a = computed(() => filled.value?.area ?? props.physical?.area)
 const w = computed(() => props.physical?.wirelength)
 const insights = computed(() => buildPhysicalInsights(props.physical, locale.value))
 const selected = ref('')
@@ -40,12 +46,34 @@ const sizes = computed(() => {
     size(m?.coreWidthUm, m?.coreHeightUm, m?.coreAreaUm2)
   )
 })
-const items = computed(() => [
+const utilization = computed(() => [
   {
     label: t('coreUtil'),
     value: pct(a.value?.coreUtilizationPct),
-    detail: t('sizes') + ' · ' + sizes.value,
+    detail: t('coreDemand'),
   },
+  {
+    label: t('die_utilization'),
+    value: pct(a.value?.dieUtilizationPct),
+    detail: t('dieDemand'),
+  },
+  {
+    label: t('effective_std_cell_utilization'),
+    value: pct(a.value?.effectiveStdCellUtilizationPct),
+    detail: t('cellDemand'),
+  },
+  {
+    label: t('core_physical_occupancy'),
+    value: pct(a.value?.corePhysicalOccupancyPct),
+    detail: t('coreFootprint'),
+  },
+  {
+    label: t('die_physical_occupancy'),
+    value: pct(a.value?.diePhysicalOccupancyPct),
+    detail: t('dieFootprint'),
+  },
+])
+const items = computed(() => [
   {
     label: t('routed'),
     value: wire(w.value?.routedTotalUm),
@@ -74,11 +102,11 @@ const items = computed(() => [
     detail:
       t('nets') +
       ' ' +
-      num(a.value?.totalNets) +
+      num(props.physical?.area.totalNets) +
       ' · ' +
       t('instances') +
       ' ' +
-      num(a.value?.totalInstances),
+      num(props.physical?.area.totalInstances),
   },
 ])
 const funnel = computed(() => [
@@ -131,14 +159,26 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
     <template v-else>
       <header class="ea-toolbar">
         <h3>{{ t('physical') }}</h3>
+        <AnalysisSubTabs
+          v-if="physical.fillerSnapshot && physical.sourceStepId"
+          v-model="snapshot"
+          :options="[
+            { id: 'base', label: label(physical.sourceStepId) },
+            { id: 'filler', label: t('filler') },
+          ]"
+        />
+        <span v-if="filled" class="ea-muted">{{ t('fillerSnapshotNote') }}</span>
         <button
           class="ea-btn"
           type="button"
-          @click="emit('open-layout', physical.sourceStepId ?? 'routing')"
+          @click="
+            emit('open-layout', filled?.stepId ?? physical.sourceStepId ?? 'routing')
+          "
         >
           {{ t('layout') }} ↗
         </button>
       </header>
+      <AnalysisKpiStrip :items="utilization" />
       <AnalysisKpiStrip :items="items" />
       <div v-if="insights.length" class="ea-note ea-stack" data-tone="warn">
         <div v-for="item in insights" :key="item.id" class="ea-toolbar">
@@ -234,7 +274,7 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
             </div>
           </template>
           <div class="ea-row">
-            {{ t('coreUtil') }} {{ pct(a.coreUtilizationPct) }} · {{ t('logicClock') }}
+            {{ t('sizes') }} {{ sizes }} · {{ t('logicClock') }}
             {{ area(a.logicAreaUm2) }} · {{ t('macros') }} {{ area(a.macroAreaUm2) }}
           </div>
           <span v-if="a.clockSubsetAreaPctOfTotal != null" class="ea-muted">{{
@@ -308,6 +348,9 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
         <section class="ea-card">
           <header class="ea-toolbar">
             <h3>{{ t('dr') }}</h3>
+            <span v-if="physical.committedDrIteration != null" class="ea-muted"
+              >{{ t('committedDr') }} #{{ physical.committedDrIteration }}</span
+            >
             <AnalysisSubTabs
               v-model="drView"
               :options="(['vias', 'wire'] as const).map((id) => ({ id, label: t(id) }))"

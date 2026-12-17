@@ -6,6 +6,7 @@
  * contract until a structured-QoR RPC replaces file parsing.
  */
 import {
+  wirelengthDivisor,
   checklistDisplayState,
   isChecklistItemBlocked,
   type ChecklistDisplayState,
@@ -24,6 +25,9 @@ import {
   type StaCriticalPath,
   type StaOverviewModel,
 } from '@/components/flow-insights/flowInsightsData'
+
+import { isPhaseResult, metricEvidence, metricPriority } from './qorMetricPresentation'
+export { formatDashboardValue } from './qorMetricPresentation'
 
 export type StepDashboardTone = 'good' | 'warn' | 'bad' | 'neutral'
 
@@ -213,6 +217,8 @@ export interface StepDashboardQorMetric extends StepDashboardMetric {
   expected: number | null
   operator: string | null
   tone: StepDashboardTone
+  phaseResult?: boolean
+  evidence?: string
   rating: StepDashboardQorMetricRating
 }
 
@@ -344,13 +350,57 @@ function appendMetric(
   if (item) output.push(item)
 }
 
-function lastRecord(value: unknown): Record<string, unknown> | null {
-  if (!Array.isArray(value) || value.length === 0) return null
-  for (let index = value.length - 1; index >= 0; index -= 1) {
-    const candidate = record(value[index])
-    if (candidate) return candidate
+function reportCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null
+}
+
+function finalRoute(section: Record<string, unknown>) {
+  if (!Array.isArray(section.DR) || !section.DR.length) return null
+  const rows = section.DR.map(record)
+  if ('stage_measured' in section && record(section.stage_measured)?.DR !== true)
+    return null
+  if ('committed_dr_iter' in section) {
+    const target = reportCount(section.committed_dr_iter)
+    const matches = rows.filter((row) => row?.iter === target)
+    return target !== null && matches.length === 1 ? matches[0] : null
   }
-  return null
+  if ('stage_measured' in section) return null
+  const seen = new Set<number>()
+  let maximum = -1
+  let result = null
+  for (const row of rows) {
+    const iter = reportCount(row?.iter)
+    if (iter === null || seen.has(iter)) return null
+    seen.add(iter)
+    if (iter > maximum) {
+      result = row
+      maximum = iter
+    }
+  }
+  return result
+}
+
+function lvsTotal(section: Record<string, unknown>, source: Record<string, unknown>) {
+  for (const owner of [source, section]) {
+    for (const key of ['violation_count', 'lvs_count']) {
+      if (key in owner) return reportCount(owner[key])
+    }
+  }
+  const owner = Array.isArray(source.violations) ? source : section
+  if (
+    [source, section].some(
+      (item) =>
+        item.truncated ||
+        item.violations_truncated ||
+        item.is_truncated ||
+        item.sampled ||
+        ('violations_complete' in item && item.violations_complete !== true),
+    )
+  )
+    return null
+  return Array.isArray(owner.violations) ? owner.violations.length : null
 }
 
 function barsFromNumberMap(value: unknown, prefix = ''): StepDashboardBar[] {
@@ -402,6 +452,8 @@ function stepSection(
     'timing optimization': 'Timing optimization',
   }
   const directKey = keyByStep[canonical]
+  if (canonical === 'route') return record(value.routing) ?? record(value.route)
+  if (canonical === 'cts') return record(value.cts) ?? record(value.CTS)
   if (directKey) return record(value[directKey])
 
   for (const [key, section] of Object.entries(value)) {
@@ -462,8 +514,11 @@ export function stepKeyMetrics(step: string, value: unknown): StepDashboardMetri
       'count',
     )
   } else if (canonical === 'route') {
-    const finalDr = lastRecord(section.DR)
-    const finalVr = record(section.VR)
+    const finalDr = finalRoute(section)
+    const finalVr =
+      !('stage_measured' in section) || record(section.stage_measured)?.VR === true
+        ? record(section.VR)
+        : null
     appendMetric(
       output,
       'route-violations',
@@ -476,7 +531,9 @@ export function stepKeyMetrics(step: string, value: unknown): StepDashboardMetri
       output,
       'route-wirelength',
       'Total wirelength',
-      finalDr?.total_wire_length,
+      !('wirelength_unit' in section) || section.wirelength_unit === 'um'
+        ? finalDr?.total_wire_length
+        : null,
       'um',
     )
     appendMetric(output, 'route-vias', 'Via count', finalDr?.total_via_num, 'count')
@@ -489,8 +546,16 @@ export function stepKeyMetrics(step: string, value: unknown): StepDashboardMetri
     )
     appendMetric(
       output,
+      'route-among-violations',
+      'VR among-net violations',
+      finalVr?.among_net_total_violation_num,
+      'count',
+      'bad',
+    )
+    appendMetric(
+      output,
       'route-final-violations',
-      'Final violations',
+      'VR within-net violations',
       finalVr?.within_net_total_violation_num,
       'count',
       'bad',
@@ -498,16 +563,11 @@ export function stepKeyMetrics(step: string, value: unknown): StepDashboardMetri
   } else if (canonical === 'drc') {
     appendMetric(output, 'drc-count', 'DRC count', section.number, 'count', 'bad')
   } else if (canonical === 'lvs') {
-    const violations = Array.isArray(source?.violations)
-      ? source.violations
-      : Array.isArray(section.violations)
-        ? section.violations
-        : null
     appendMetric(
       output,
       'lvs-count',
       'LVS count',
-      violations ? violations.length : section.lvs_count,
+      lvsTotal(section, source),
       'count',
       'bad',
     )
@@ -565,6 +625,7 @@ export function stepKeyMetrics(step: string, value: unknown): StepDashboardMetri
     )
   }
 
+  if (canonical === 'route' || canonical === 'lvs') return output
   if (output.length > 0) return output.slice(0, 4)
 
   for (const [key, field] of Object.entries(section)) {
@@ -591,7 +652,8 @@ export function stepDistribution(
   }
 
   if (canonical === 'route') {
-    const finalDr = lastRecord(section.DR)
+    const finalDr = finalRoute(section)
+    if ('wirelength_unit' in section && section.wirelength_unit !== 'um') return null
     const bars = barsFromNumberMap(finalDr?.routing_wire_length_map, 'route-layer-').map(
       (bar) => ({
         ...bar,
@@ -1167,7 +1229,7 @@ function selectedFloorplanValues(
 ): StepDashboardSynthesisValue[] {
   return fields.map((field) => ({
     id: `${idPrefix}-${field}`,
-    label: humanize(field),
+    label: field === 'std_cell_utilization' ? 'Effective Cell Density' : humanize(field),
     value: insightMetricValue(source?.[field]),
   }))
 }
@@ -1361,6 +1423,9 @@ function floorplanMetrics(value: unknown): StepDashboardSynthesisValue[] {
         'die_bounding_height',
         'core_area',
         'core_usage',
+        'std_cell_utilization',
+        'core_physical_occupancy',
+        'die_physical_occupancy',
         'core_bounding_width',
         'core_bounding_height',
         'design_dbu',
@@ -1387,7 +1452,7 @@ function floorplanMetrics(value: unknown): StepDashboardSynthesisValue[] {
   return metrics
 }
 
-function placeMetrics(value: unknown): StepDashboardSynthesisValue[] {
+function placeMetrics(value: unknown, database: unknown): StepDashboardSynthesisValue[] {
   const source = record(value)
   const wirelength = record(source?.Wirelength)
   const congestion = record(source?.Congestion)
@@ -1395,12 +1460,28 @@ function placeMetrics(value: unknown): StepDashboardSynthesisValue[] {
   const overflowTotal = record(overflow?.total)
   const metrics: StepDashboardSynthesisValue[] = []
 
+  const scale = wirelengthDivisor(
+    wirelength,
+    record(record(database)?.['Design Layout'])?.design_dbu,
+  )
   for (const [key, item] of Object.entries(wirelength ?? {})) {
-    if (item === null || typeof item === 'object') continue
+    if (
+      key === 'unit' ||
+      key === 'dbu_per_micron' ||
+      scale === null ||
+      typeof item !== 'number' ||
+      !Number.isFinite(item) ||
+      item < 0
+    )
+      continue
     metrics.push({
       id: `place-wirelength-${key}`,
       label: humanize(key),
-      value: insightMetricValue(item),
+      value:
+        (item / scale).toLocaleString('en-US', {
+          useGrouping: false,
+          maximumSignificantDigits: 12,
+        }) + ' µm',
     })
   }
   for (const [key, item] of Object.entries(overflowTotal ?? {})) {
@@ -1483,7 +1564,7 @@ export function stepFeatureInsights(
   const normalizedStep = step.trim().toLowerCase()
   const metrics =
     normalizedStep === 'place'
-      ? placeMetrics(mapValue)
+      ? placeMetrics(mapValue, databaseValue)
       : normalizedStep === 'legalization' || normalizedStep === 'filler'
         ? floorplanMetrics(databaseValue)
         : stepFeatureMetrics(stepValue)
@@ -1571,7 +1652,7 @@ export function dataChartTitle(value: unknown): string {
   return dbDistributions(value)[0]?.title ?? 'Data distribution'
 }
 
-export function mapHighlights(value: unknown): StepDashboardMetric[] {
+export function mapHighlights(value: unknown, database?: unknown): StepDashboardMetric[] {
   const congestion = record(record(value)?.Congestion)
   const overflow = record(congestion?.overflow)
   const maximum = record(overflow?.max)
@@ -1594,8 +1675,15 @@ export function mapHighlights(value: unknown): StepDashboardMetric[] {
     'count',
     'warn',
   )
-  appendMetric(output, 'wirelength-hpwl', 'HPWL', wirelength?.HPWL, 'um')
-  appendMetric(output, 'wirelength-grwl', 'GRWL', wirelength?.GRWL, 'um')
+  const scale = wirelengthDivisor(
+    wirelength,
+    record(record(database)?.['Design Layout'])?.design_dbu,
+  )
+  for (const key of ['HPWL', 'GRWL', 'FLUTE']) {
+    const raw = wirelength?.[key]
+    if (scale !== null && typeof raw === 'number' && raw >= 0)
+      appendMetric(output, 'wirelength-' + key.toLowerCase(), key, raw / scale, 'um')
+  }
   return output
 }
 
@@ -1662,12 +1750,16 @@ export function qorSummary(
     )
     if (!item) return []
     const rule = gateRuleByMetricId.get(id)
+    const evidence = metricEvidence(record(source.source))
+    const phaseResult = isPhaseResult(source.analysis_group)
     return [
       {
         ...item,
         expected: rule?.expected ?? null,
         operator: rule?.operator ?? null,
         tone: rule?.state ?? 'neutral',
+        ...(evidence ? { evidence } : {}),
+        ...(phaseResult ? { phaseResult } : {}),
         rating: qorMetricRating(source.rating),
       },
     ]
@@ -1759,13 +1851,9 @@ export function prioritizeQorMetricComparisons(
           : 1
       const changeDelta = changePriority(left) - changePriority(right)
       if (changeDelta) return changeDelta
-      const priority = (metric: StepDashboardQorMetricComparison): number => {
-        if (metric.rating.gate) return 0
-        if (metric.rating.score) return 1
-        if (metric.rating.trend) return 2
-        return 3
-      }
-      const priorityDelta = priority(left) - priority(right)
+      const priorityDelta =
+        metricPriority(left.rating, left.phaseResult) -
+        metricPriority(right.rating, right.phaseResult)
       return priorityDelta || left.index - right.index
     })
     .slice(0, maximum)
@@ -1819,17 +1907,6 @@ export function checklistSummary(value: unknown): StepDashboardChecklist {
     passingPercent: summary.passingPercent,
     items,
   }
-}
-
-export function formatDashboardValue(value: number, unit: string): string {
-  if (!Number.isFinite(value)) return '--'
-  if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`
-  if (unit === 'um2') return `${value.toFixed(value >= 100 ? 0 : 2)} um2`
-  if (unit === 'um') return `${value.toFixed(value >= 1000 ? 0 : 2)} um`
-  if (unit === 'count') return Math.round(value).toLocaleString()
-  if (unit === 'ns') return `${value.toFixed(3)} ns`
-  if (unit === 'MHz') return `${value.toFixed(0)} MHz`
-  return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(3)
 }
 
 export function formatRuntime(seconds: number | null): string {

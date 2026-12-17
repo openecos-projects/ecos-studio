@@ -83,6 +83,7 @@ export type {
   WorkspaceFlowTrendVerdict,
   WorkspaceInstanceCompositionPoint,
   WorkspaceLvsInsights,
+  WorkspacePhaseTable,
   WorkspaceOverviewCore,
   WorkspaceOverviewIdentity,
   WorkspaceQorSummary,
@@ -784,3 +785,4 @@ export {
   validRepairWorkspaceId,
   isJsonValue,
 } from './contracts/workspaceRepair.ts'
+export { wirelengthDivisor } from './wirelength.ts'

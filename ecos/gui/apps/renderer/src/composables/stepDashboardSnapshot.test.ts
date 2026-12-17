@@ -46,6 +46,22 @@ function detail(step: string): WorkspaceStepDetail {
 }
 
 describe('snapshotStepDashboardData', () => {
+  it('separates counts from areas and excludes status flags from numeric distributions', () => {
+    const source = detail('filler')
+    source.analysis.metrics = [
+      metric('inserted', 3),
+      { ...metric('area', 4), unit: 'um^2' },
+      { ...metric('verified', 1), unit: 'bool' },
+    ]
+    const dashboard = snapshotStepDashboardData(source)
+    expect(dashboard.dataCharts.map((c) => [c.unit, c.bars.map((b) => b.value)])).toEqual(
+      [
+        ['count', [3]],
+        ['um^2', [4]],
+      ],
+    )
+  })
+
   it('keeps normalized DRC rule/layer detail visible', () => {
     const source = detail('DRC')
     source.analysis.metrics = [metric('drc_count', 12)]
@@ -181,6 +197,9 @@ describe('snapshotStepDashboardData', () => {
         dieHeight: 100,
         coreArea: 6400,
         coreUsage: 0.5,
+        effectiveStdCellUtilization: null,
+        corePhysicalOccupancy: null,
+        diePhysicalOccupancy: null,
         coreWidth: 80,
         coreHeight: 80,
         dbu: 1000,
@@ -251,7 +270,7 @@ describe('snapshotStepDashboardData', () => {
 
     const stale = snapshotStepDashboardData(source)
 
-    expect(stale.keyMetrics).toEqual([
+    expect(stale.measurements.metrics).toEqual([
       expect.objectContaining({ id: 'place_hpwl', value: 1234 }),
     ])
     expect(stale.run.state).not.toBe('Success')

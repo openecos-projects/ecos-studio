@@ -1404,9 +1404,33 @@ describe('BackendWorkspaceService', () => {
       steps: [{ name: 'Place', tool: 'ecc', state: 'Unstart', runtime: '0:0:2' }],
     }
     current.metrics = []
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({
+        details: [
+          {
+            id: 'place_rows',
+            presentation: 'phase_table',
+            summary: { rows: [{ fields: { count: 3 } }], total: 1 },
+            feature_source: { path: 'feature/place.step.json', selector: '/rows' },
+          },
+        ],
+      }),
+    )
+    stale.artifacts = [
+      {
+        artifactId: 'qor-metrics-place',
+        availability: 'available',
+        kind: 'qor_metrics',
+        name: 'qor_metrics.json',
+        reference: 'Place_ecc/analysis/qor_metrics.json',
+        stepId: 'Place',
+        sizeBytes: bytes.byteLength,
+      },
+    ] as never
     const readResult = persistedSnapshotResult(current)
     const service = new BackendWorkspaceService({
       projectManagementReadService: {
+        readVerifiedArtifact: vi.fn().mockResolvedValue({ ok: true, bytes }),
         readEngineeringSnapshot: vi.fn().mockResolvedValue({
           ...readResult,
           staleSnapshot: persistedSnapshotResult(stale),
@@ -1436,7 +1460,10 @@ describe('BackendWorkspaceService', () => {
           // channel.
           staleEvidence: {
             workspaceRevision: 1,
-            analysis: { metrics: [] },
+            analysis: {
+              metrics: [],
+              phaseTables: [{ id: 'place_rows', rows: [{ count: 3 }] }],
+            },
           },
         },
       },
@@ -2695,6 +2722,26 @@ describe('BackendWorkspaceService', () => {
         metrics: [],
         details: [
           {
+            id: 'lvs_entity_counts',
+            presentation: 'phase_table',
+            summary: {
+              total: 1,
+              rows: [
+                {
+                  index: 0,
+                  fields: { entity: 'I/O', difference: 0, nested: { ignored: true } },
+                },
+              ],
+            },
+            feature_source: { path: 'feature/lvs.step.json', selector: '/entity' },
+          },
+          {
+            id: 'external',
+            presentation: 'phase_table',
+            summary: { rows: [{ fields: { entity: 'unsafe' } }] },
+            feature_source: { path: 'feature/../../foo.json', selector: '/entity' },
+          },
+          {
             id: 'database_facts',
             presentation: 'database_facts',
             summary: {
@@ -2800,6 +2847,14 @@ describe('BackendWorkspaceService', () => {
       status: 'ready',
       data: {
         analysis: {
+          phaseTables: [
+            {
+              id: 'lvs_entity_counts',
+              source: 'feature/lvs.step.json#/entity',
+              total: 1,
+              rows: [{ entity: 'I/O', difference: 0 }],
+            },
+          ],
           database: {
             layout: { dieArea: 2724.2, coreUsage: 0.2975, dbu: 1000 },
             statistics: { ioPins: 54, instances: 1064, nets: 337, pdn: 2 },

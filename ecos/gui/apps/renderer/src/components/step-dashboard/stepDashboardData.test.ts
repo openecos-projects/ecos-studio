@@ -15,6 +15,7 @@ import {
   POST_SYNTHESIS_TIMING_CORNER,
   prioritizeQorMetricComparisons,
   qorSummary,
+  formatDashboardValue,
   rcxInsights,
   runSummary,
   staInsights,
@@ -41,6 +42,57 @@ describe('step dashboard data', () => {
       { label: 'Buffer area', value: 8.4 },
       { label: 'Clock wirelength', value: 266102 },
     ])
+  })
+
+  it('checks the source of a zero before displaying it', () => {
+    const DR = [{ iter: 5, total_violation_num: 7 }, { total_violation_num: 0 }]
+    expect(stepKeyMetrics('route', { routing: { DR } })).toEqual([])
+    expect(
+      stepKeyMetrics('route', { routing: { DR, committed_dr_iter: 5 } }),
+    ).toMatchObject([{ value: 7 }])
+    expect(
+      stepKeyMetrics('route', {
+        routing: { DR, committed_dr_iter: 5, stage_measured: { DR: false } },
+      }),
+    ).toEqual([])
+    expect(stepKeyMetrics('lvs', { violation_count: 12, violations: [] })).toMatchObject([
+      { value: 12 },
+    ])
+    expect(stepKeyMetrics('lvs', { violations_truncated: true, violations: [] })).toEqual(
+      [],
+    )
+    expect(mapHighlights({ Wirelength: { HPWL: 20000 } })).toEqual([])
+    expect(
+      mapHighlights(
+        { Wirelength: { HPWL: 20000 } },
+        { 'Design Layout': { design_dbu: 2000 } },
+      ),
+    ).toMatchObject([{ value: 10, unit: 'um' }])
+  })
+
+  it('keeps gates visible ahead of measured phase results and generic statistics', () => {
+    const metrics = qorSummary(
+      { gates: [{ metrics: [{ id: 'g' }] }] },
+      {
+        metrics: [
+          { id: 'a', value: 1, rating: { score: true } },
+          {
+            id: 'b',
+            value: 0,
+            analysis_group: 'filler_phase_results',
+            rating: { trend: true },
+            source: { path: 'feature/filler.step.json', selector: '/filler/short_gaps' },
+          },
+          { id: 'g', value: 2, rating: { gate: true } },
+        ],
+      },
+      {},
+    ).metrics
+    const rows = prioritizeQorMetricComparisons(metrics, null, [])
+    expect(rows.map((m) => m.id)).toEqual(['g', 'b', 'a'])
+    expect(rows[1].evidence).toBe('feature/filler.step.json#/filler/short_gaps')
+    expect(formatDashboardValue(0, 'bool')).toBe('No')
+    expect(formatDashboardValue(0.00001, 'A')).toBe('0.00001 A')
   })
 
   it('reads published LVS count from the feature section or violation list', () => {
@@ -249,8 +301,18 @@ describe('step dashboard data', () => {
       stepKeyMetrics('route', {
         route: {
           DR: [
-            { total_violation_num: 5, total_wire_length: 5171, total_via_num: 1484 },
-            { total_violation_num: 0, total_wire_length: 5168, total_via_num: 1477 },
+            {
+              iter: 1,
+              total_violation_num: 5,
+              total_wire_length: 5171,
+              total_via_num: 1484,
+            },
+            {
+              iter: 2,
+              total_violation_num: 0,
+              total_wire_length: 5168,
+              total_via_num: 1477,
+            },
           ],
         },
       }),
@@ -266,8 +328,8 @@ describe('step dashboard data', () => {
       stepDistribution('route', {
         route: {
           DR: [
-            { routing_wire_length_map: { MET2: 200 } },
-            { routing_wire_length_map: { MET2: 180, MET3: 60 } },
+            { iter: 1, routing_wire_length_map: { MET2: 200 } },
+            { iter: 2, routing_wire_length_map: { MET2: 180, MET3: 60 } },
           ],
         },
       }),
@@ -966,6 +1028,9 @@ describe('step dashboard data', () => {
         die_bounding_height: 48.098,
         core_area: 1848,
         core_usage: 0.4204545319,
+        std_cell_utilization: 1.25,
+        core_physical_occupancy: 0.625,
+        die_physical_occupancy: 0.5,
         core_bounding_width: 44,
         core_bounding_height: 42,
         design_dbu: 1000,
@@ -1003,11 +1068,14 @@ describe('step dashboard data', () => {
       },
     })
 
-    expect(insights?.metrics).toHaveLength(19)
+    expect(insights?.metrics).toHaveLength(22)
     expect(insights?.metrics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ label: 'Die Area', value: '2313.418' }),
         expect.objectContaining({ label: 'Die Usage', value: '0.336' }),
+        expect.objectContaining({ label: 'Effective Cell Density', value: '1.25' }),
+        expect.objectContaining({ label: 'Core Physical Occupancy', value: '0.625' }),
+        expect.objectContaining({ label: 'Die Physical Occupancy', value: '0.5' }),
         expect.objectContaining({ label: 'Num Iopins', value: '54' }),
         expect.objectContaining({ label: 'Wire Len', value: '5168' }),
       ]),
@@ -1136,6 +1204,8 @@ describe('step dashboard data', () => {
       {},
       {
         Wirelength: {
+          unit: 'dbu',
+          dbu_per_micron: 1000,
           FLUTE: 4668417,
           GRWL: 4646000,
           HPWL: 4066430,
@@ -1149,14 +1219,27 @@ describe('step dashboard data', () => {
     )
 
     expect(insights?.metrics).toEqual([
-      { id: 'place-wirelength-FLUTE', label: 'FLUTE', value: '4668417' },
-      { id: 'place-wirelength-GRWL', label: 'GRWL', value: '4646000' },
-      { id: 'place-wirelength-HPWL', label: 'HPWL', value: '4066430' },
-      { id: 'place-wirelength-HTree', label: 'HTree', value: '6262962' },
-      { id: 'place-wirelength-VTree', label: 'VTree', value: '5772490' },
+      { id: 'place-wirelength-FLUTE', label: 'FLUTE', value: '4668.417 µm' },
+      { id: 'place-wirelength-GRWL', label: 'GRWL', value: '4646 µm' },
+      { id: 'place-wirelength-HPWL', label: 'HPWL', value: '4066.43 µm' },
+      { id: 'place-wirelength-HTree', label: 'HTree', value: '6262.962 µm' },
+      { id: 'place-wirelength-VTree', label: 'VTree', value: '5772.49 µm' },
       { id: 'place-overflow-horizontal', label: 'overflow-horizontal', value: '0' },
       { id: 'place-overflow-union', label: 'overflow-union', value: '10' },
       { id: 'place-overflow-vertical', label: 'overflow-vertical', value: '10' },
+    ])
+  })
+
+  it('keeps sub-nanometer precision without exposing conversion noise', () => {
+    const placement = stepFeatureInsights(
+      'place',
+      { run: { state: 'Success' } },
+      {},
+      { Wirelength: { unit: 'dbu', dbu_per_micron: 2000, HPWL: 20001, GRWL: 0.1 + 0.2 } },
+    )
+    expect(placement?.metrics.map((item) => item.value)).toEqual([
+      '10.0005 µm',
+      '0.00015 µm',
     ])
   })
 

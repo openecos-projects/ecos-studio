@@ -370,7 +370,7 @@ function findMetricInRecord(
           item.value !== null
         ) {
           return {
-            value: item.value,
+            value: item,
             sourceKey: typeof item.id === 'string' ? item.id : alias,
             stage: stageName,
           }
@@ -457,6 +457,50 @@ function parseNumber(val: unknown): number | null {
     if (Number.isFinite(parsed)) return parsed
   }
   return null
+}
+
+// Match ECC signoff units before saving the value and its provenance.
+function reportNumber(
+  raw: unknown,
+  key: string,
+  metric: string,
+  schemaVersion?: unknown,
+): number | null {
+  const value = parseNumber(raw)
+  if (value === null) return null
+  const unit = isRecord(raw) && typeof raw.unit === 'string' ? raw.unit.toLowerCase() : ''
+  // Historical unversioned arrays used display units even for iDB keys.
+  const legacy = !unit && schemaVersion == null && isRecord(raw) && 'id' in raw
+  if (
+    [
+      'Core Utilization',
+      'Die Utilization',
+      'Effective Cell Density',
+      'Core Physical Occupancy',
+      'Die Physical Occupancy',
+    ].includes(metric)
+  ) {
+    if (['%', 'percent', 'pct'].includes(unit) || (!unit && key.endsWith('_pct')))
+      return value
+    if (
+      unit === 'ratio' ||
+      (!legacy &&
+        (metric !== 'Core Utilization' ||
+          key === 'Design Layout.core_usage' ||
+          key === 'core_utilization'))
+    )
+      return +(value * 100).toFixed(2)
+    // Legacy aliases without units carried either percentages or fractions.
+    return value > 0 && value <= 1 ? +(value * 100).toFixed(2) : value
+  }
+  if (metric === 'Die Area' || metric === 'Core Area') {
+    if (['mm2', 'mm^2', 'mm²'].includes(unit) || (!unit && key.endsWith('_mm2')))
+      return value * 1e6
+    if (unit || /_um2?$/.test(key) || (!legacy && key.startsWith('Design Layout.')))
+      return value
+    return value < 100 ? value * 1e6 : value
+  }
+  return value
 }
 
 export function extractDesignReportData(
@@ -635,7 +679,12 @@ export function extractDesignReportData(
 
       const finding = findMetricInRecord(stepData, aliases, stage)
       if (finding) {
-        const num = parseNumber(finding.value)
+        const num = reportNumber(
+          finding.value,
+          finding.sourceKey,
+          metricDisplayName,
+          stepData.schema_version,
+        )
         if (num !== null) {
           provenance.push({
             category,
@@ -655,10 +704,14 @@ export function extractDesignReportData(
       }
     }
 
+    // Floorplan targets are not measured layout percentages.
+    if (category === 'Physical' && unit === '%')
+      return { value: null, stage: '', sourceKey: '' }
+
     // Check parameters as fallback for design-wide settings
     for (const alias of aliases) {
       if (alias in params && params[alias] !== undefined && params[alias] !== null) {
-        const num = parseNumber(params[alias])
+        const num = reportNumber(params[alias], alias, metricDisplayName)
         if (num !== null) {
           provenance.push({
             category,
@@ -696,23 +749,24 @@ export function extractDesignReportData(
     ],
     'um2',
   )
-  let dieAreaUm2 = dieAreaRes.value
-  if (dieAreaUm2 !== null && dieAreaUm2 < 100) {
-    dieAreaUm2 = dieAreaUm2 * 1e6
-  }
+  const dieAreaUm2 = dieAreaRes.value
   const dieAreaMm2 = dieAreaUm2 !== null ? +(dieAreaUm2 / 1e6).toFixed(4) : null
 
   const coreAreaRes = queryMetric(
     'Physical',
     'Core Area',
     ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
-    ['Design Layout.core_area', 'core_area_um2', 'core_area', 'coreArea', 'core_area_um'],
+    [
+      'Design Layout.core_area',
+      'core_area_um2',
+      'core_area',
+      'coreArea',
+      'core_area_um',
+      'core_area_mm2',
+    ],
     'um2',
   )
-  let coreAreaUm2 = coreAreaRes.value
-  if (coreAreaUm2 !== null && coreAreaUm2 < 100) {
-    coreAreaUm2 = coreAreaUm2 * 1e6
-  }
+  const coreAreaUm2 = coreAreaRes.value
   const coreAreaMm2 = coreAreaUm2 !== null ? +(coreAreaUm2 / 1e6).toFixed(4) : null
 
   const utilRes = queryMetric(
@@ -721,7 +775,6 @@ export function extractDesignReportData(
     ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
     [
       'Design Layout.core_usage',
-      'Design Layout.die_usage',
       'core_utilization',
       'utilization',
       'core_utilization_pct',
@@ -730,13 +783,15 @@ export function extractDesignReportData(
     ],
     '%',
   )
-  let coreUtilizationPct = utilRes.value
-  if (
-    coreUtilizationPct !== null &&
-    coreUtilizationPct > 0 &&
-    coreUtilizationPct <= 1.0
-  ) {
-    coreUtilizationPct = +(coreUtilizationPct * 100).toFixed(2)
+  const coreUtilizationPct = utilRes.value
+  function layoutPercent(label: string, key: string, id: string) {
+    return queryMetric(
+      'Physical',
+      label,
+      ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
+      ['Design Layout.' + key, id, id + '_pct'],
+      '%',
+    ).value
   }
 
   if (
@@ -755,8 +810,8 @@ export function extractDesignReportData(
     'Standard Cell Area',
     ['Harden', 'Route', 'Legal', 'Place', 'Floor', 'Synth'],
     [
-      'Instances.total.area',
       'Instances.logic.area',
+      'Instances.total.area',
       'design.area',
       'stdcell_area',
       'std_cell_area',
@@ -875,6 +930,22 @@ export function extractDesignReportData(
     coreAreaUm2,
     coreAreaMm2,
     coreUtilizationPct,
+    dieUtilizationPct: layoutPercent('Die Utilization', 'die_usage', 'die_utilization'),
+    effectiveStdCellUtilizationPct: layoutPercent(
+      'Effective Cell Density',
+      'std_cell_utilization',
+      'effective_std_cell_utilization',
+    ),
+    corePhysicalOccupancyPct: layoutPercent(
+      'Core Physical Occupancy',
+      'core_physical_occupancy',
+      'core_physical_occupancy',
+    ),
+    diePhysicalOccupancyPct: layoutPercent(
+      'Die Physical Occupancy',
+      'die_physical_occupancy',
+      'die_physical_occupancy',
+    ),
     stdCellAreaUm2,
     macroAreaUm2,
     macroCount,

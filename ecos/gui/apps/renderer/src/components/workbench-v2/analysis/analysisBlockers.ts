@@ -49,9 +49,12 @@ export function buildPhysicalInsights(
       'placement',
     )
   const layers = [...physical.routingLayers].sort((a, b) => a.layerOrder - b.layerOrder)
-  const lower = layers.slice(0, 2).reduce((sum, l) => sum + l.wireRatioPct, 0)
+  const lower =
+    layers[0]?.wireRatioPct != null && layers[1]?.wireRatioPct != null
+      ? layers[0].wireRatioPct + layers[1].wireRatioPct
+      : null
   const idle = layers.slice(2).filter((l) => l.wireLenUm === 0 && l.wireRatioPct === 0)
-  if (lower >= 70 && idle.length)
+  if (lower !== null && lower >= 70 && idle.length)
     add(
       'metal',
       translate(locale, 'concentrated', pct(lower)),

@@ -10,9 +10,7 @@ describe('workspace step baseline display', () => {
     expect(stepDashboardSource).not.toContain('metric.comparisonState')
     expect(stepDashboardSource).not.toContain('qorMetricBaselineValue')
     expect(stepDashboardSource).not.toContain('qorMetricDeltaValue')
-    expect(stepDashboardSource).toContain(
-      'formatDashboardValue(metric.currentValue, metric.unit)',
-    )
+    expect(stepDashboardSource).toContain('<StepMetricsPanel')
   })
 
   it('does not show baseline labels in frontend steps', () => {

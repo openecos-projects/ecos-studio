@@ -407,6 +407,71 @@ Summary                  16.882        0.0       0     321MHz      0.256        
       expect(result.physical.dieAreaUm2).toBeNull()
     })
 
+    it.each([
+      [{ 'Design Layout': { die_usage: 0.5 } }, null],
+      [{ 'Design Layout': { core_usage: 1.2 } }, 120],
+      [{ core_utilization: 0.41321044546851 }, 41.32],
+      [{ core_utilization_pct: 0.5 }, 0.5],
+      [{ metrics: [{ id: 'core_utilization', unit: '%', value: 0.25 }] }, 0.25],
+      [{ metrics: [{ id: 'utilization', unit: 'ratio', value: 1.2 }] }, 120],
+    ] as const)('uses the core metric unit for %j', (Harden, expected) => {
+      const report = extractDesignReportData({ stepMetrics: { Harden } })
+      expect(report.physical.coreUtilizationPct).toBe(expected)
+      expect(report.warnings.some((w) => w.code === 'PHYS_UTIL_OUT_OF_RANGE')).toBe(
+        expected === 120,
+      )
+    })
+
+    it('distinguishes historical die percentages from schema 3 ratios', () => {
+      const legacy = extractDesignReportData({
+        stepMetrics: { Harden: { metrics: [{ id: 'die_utilization', value: 45 }] } },
+      })
+      const current = extractDesignReportData({
+        stepMetrics: {
+          Harden: { schema_version: 3, metrics: [{ id: 'die_utilization', value: 1.2 }] },
+        },
+      })
+      expect(legacy.physical.dieUtilizationPct).toBe(45)
+      expect(current.physical.dieUtilizationPct).toBe(120)
+    })
+
+    it('keeps configured floorplan targets out of measured utilization', () => {
+      const report = extractDesignReportData({
+        parameters: { core_utilization: 0.6, die_utilization: 0.5 },
+      })
+      expect(report.physical.coreUtilizationPct).toBeNull()
+      expect(report.physical.dieUtilizationPct).toBeNull()
+    })
+
+    it('retains small layout areas and uses an earlier core measurement when needed', () => {
+      const report = extractDesignReportData({
+        stepMetrics: {
+          Harden: {
+            'Design Layout': {
+              die_area: 80,
+              core_area: 60,
+              die_usage: 0.2,
+              std_cell_utilization: 1.23,
+              core_physical_occupancy: 0.98,
+              die_physical_occupancy: null,
+            },
+            Instances: { total: { area: 60 }, logic: { area: 15 } },
+          },
+          Place: { 'Design Layout': { core_usage: 0.25 } },
+        },
+      })
+      expect(report.physical).toMatchObject({
+        dieAreaUm2: 80,
+        coreAreaUm2: 60,
+        stdCellAreaUm2: 15,
+        coreUtilizationPct: 25,
+        dieUtilizationPct: 20,
+        effectiveStdCellUtilizationPct: 123,
+        corePhysicalOccupancyPct: 98,
+        diePhysicalOccupancyPct: null,
+      })
+    })
+
     it('flags warnings on abnormal values like out of range utilization', () => {
       const result = extractDesignReportData({
         workspacePath: '/projects/bad_util',

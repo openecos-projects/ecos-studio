@@ -186,6 +186,9 @@ export interface WorkspaceDatabaseFacts {
     dieHeight: number | null
     coreArea: number | null
     coreUsage: number | null
+    effectiveStdCellUtilization: number | null
+    corePhysicalOccupancy: number | null
+    diePhysicalOccupancy: number | null
     coreWidth: number | null
     coreHeight: number | null
     dbu: number | null
@@ -461,7 +464,15 @@ export interface WorkspaceArtifactDescriptor {
   timingCorner?: string
 }
 
+export interface WorkspacePhaseTable {
+  id: string
+  source: string
+  total: number
+  rows: Array<Record<string, string | number | boolean>>
+}
+
 export interface WorkspaceStepAnalysis {
+  phaseTables?: WorkspacePhaseTable[]
   metrics: EccEngineeringMetric[]
   summary: Record<string, unknown> | null
   hotspots: Array<Record<string, unknown>>

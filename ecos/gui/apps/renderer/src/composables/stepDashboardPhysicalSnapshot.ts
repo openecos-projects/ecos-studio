@@ -2,7 +2,6 @@ import type { WorkspaceDatabaseFacts, WorkspaceStepDetail } from '@ecos-studio/s
 import type {
   StepDashboardFloorplanInsights,
   StepDashboardFloorplanSnapshot,
-  StepDashboardSynthesisValue,
   StepDesignStatis,
 } from '@/components/step-dashboard/stepDashboardData'
 
@@ -11,14 +10,6 @@ function displayMetric(value: number, unit?: string | null): string {
     ? String(value)
     : String(Number(value.toFixed(3)))
   return unit ? `${formatted} ${unit}` : formatted
-}
-
-function metricValues(detail: WorkspaceStepDetail): StepDashboardSynthesisValue[] {
-  return detail.analysis.metrics.map((metric) => ({
-    id: metric.id,
-    label: metric.display_name,
-    value: displayMetric(metric.value, metric.unit),
-  }))
 }
 
 function sliceColor(index: number, count: number): string {
@@ -159,11 +150,10 @@ function databaseSnapshots(
 
 export function physicalInsights(
   detail: WorkspaceStepDetail,
-): StepDashboardFloorplanInsights | null {
-  const metrics = metricValues(detail)
+): Pick<StepDashboardFloorplanInsights, 'snapshots'> | null {
   const database = detail.analysis.database
-  if (!metrics.length && !database) return null
-  return { metrics, snapshots: database ? databaseSnapshots(database) : [] }
+  if (!database && !detail.analysis.metrics.length) return null
+  return { snapshots: database ? databaseSnapshots(database) : [] }
 }
 
 export function designStatistics(detail: WorkspaceStepDetail): StepDesignStatis | null {
@@ -174,6 +164,24 @@ export function designStatistics(detail: WorkspaceStepDetail): StepDesignStatis 
       ['die-usage', 'Die Usage', database.layout.dieUsage, 'ratio'],
       ['core-area', 'Core Area', database.layout.coreArea, 'um2'],
       ['core-usage', 'Core Usage', database.layout.coreUsage, 'ratio'],
+      [
+        'effective-std-cell-utilization',
+        'Effective Cell Density',
+        database.layout.effectiveStdCellUtilization,
+        'ratio',
+      ],
+      [
+        'core-physical-occupancy',
+        'Core Physical Occupancy',
+        database.layout.corePhysicalOccupancy,
+        'ratio',
+      ],
+      [
+        'die-physical-occupancy',
+        'Die Physical Occupancy',
+        database.layout.diePhysicalOccupancy,
+        'ratio',
+      ],
       ['io-pins', 'IO Pins', database.statistics.ioPins, 'count'],
       ['instances', 'Instances', database.statistics.instances, 'count'],
       ['nets', 'Nets', database.statistics.nets, 'count'],
@@ -201,6 +209,10 @@ export function designStatistics(detail: WorkspaceStepDetail): StepDesignStatis 
         'die_area',
         'core_area',
         'core_utilization',
+        'die_utilization',
+        'effective_std_cell_utilization',
+        'core_physical_occupancy',
+        'die_physical_occupancy',
         'instance_count',
         'net_count',
         'io_pin_count',

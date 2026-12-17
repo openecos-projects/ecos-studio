@@ -1,3 +1,4 @@
+import { layoutRatios } from './layoutRatios.ts'
 import type {
   DesignReportData,
   DesignReportExportOptions,
@@ -62,7 +63,9 @@ export function formatCsvReport(
   // 2. Physical & Area
   pushRow('Physical & Area', 'Die Area', data.physical.dieAreaUm2, 'um2')
   pushRow('Physical & Area', 'Core Area', data.physical.coreAreaUm2, 'um2')
-  pushRow('Physical & Area', 'Core Utilization', data.physical.coreUtilizationPct, '%')
+  for (const [key, label] of layoutRatios) {
+    pushRow('Physical & Area', label, data.physical[key], '%')
+  }
   pushRow('Physical & Area', 'Standard Cell Area', data.physical.stdCellAreaUm2, 'um2')
   pushRow('Physical & Area', 'Macro Area', data.physical.macroAreaUm2, 'um2')
   pushRow('Physical & Area', 'Macro Count', data.physical.macroCount, 'count')

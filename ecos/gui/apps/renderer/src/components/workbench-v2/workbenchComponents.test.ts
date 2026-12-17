@@ -6,6 +6,8 @@ import { expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useI18n } from '@/i18n'
+import type { StepMeasurements } from '../step-dashboard/qorMetricPresentation'
+import * as stepMetrics from './useWorkbenchStepMetrics'
 import * as reportsBrowser from '@/composables/useStepReportsBrowser'
 import * as checklistEvidence from '@/composables/useChecklistEvidence'
 import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
@@ -748,6 +750,58 @@ it('normalizes step log text before rendering and keyword filtering', async () =
   }
 })
 
+it('keeps saved values in Metrics and resets its search when switching nodes', async () => {
+  const { locale, setLocale } = useI18n()
+  const saved = locale.value
+  const measurements: StepMeasurements = {
+    metrics: ['runtime_seconds', 'peak_memory_mb'].map((id, index) => ({
+      id,
+      display_name: id,
+      value: index ? 128 : 2,
+      unit: index ? 'MB' : 's',
+      analysis_group: 'runtime',
+      category: 'runtime',
+      confidence: 'high',
+      corner: null,
+      direction: 'lower_is_better',
+      project_role: 'trend',
+      rating: { gate: false, score: false, trend: true },
+      scope: 'place_execution',
+      step_role: 'secondary',
+      source: {},
+    })),
+    tables: [],
+    status: 'ready',
+  }
+  const mock = vi.spyOn(stepMetrics, 'useWorkbenchStepMetrics').mockReturnValue({
+    measurements: ref(measurements),
+    stale: computed(() => undefined),
+    retry: vi.fn(),
+    contextId: computed(() => 'a'),
+  })
+  const { wrapper } = renderStepDrawer()
+  try {
+    expect(wrapper.find('.snapshot-metrics').exists()).toBe(false)
+    expect(wrapper.get('.inspector-header').text()).toContain('Duration')
+    setLocale('zh-CN')
+    await nextTick()
+    const tab = wrapper.findAll('[role=tab]')[1]!
+    expect(tab.text()).toContain('指标')
+    expect(tab.text()).toContain('2')
+    await tab.trigger('click')
+    expect(wrapper.get('.inspector-header').text()).not.toContain('耗时')
+    expect(wrapper.get('.step-metrics').text()).toContain('峰值内存')
+    await wrapper.get('.step-metrics input').setValue('runtime')
+    expect(wrapper.findAll('.step-metrics .metric-row')).toHaveLength(1)
+    await wrapper.setProps({ step: { ...wrapper.props('step'), id: 'sta' } })
+    expect(wrapper.findAll('.step-metrics .metric-row')).toHaveLength(2)
+  } finally {
+    wrapper.unmount()
+    mock.mockRestore()
+    setLocale(saved)
+  }
+})
+
 it('switches inspector tabs and browses, filters and refreshes reports for the selected step', async () => {
   const selectedPath = ref('')
   const content = ref('')
@@ -774,8 +828,9 @@ it('switches inspector tabs and browses, filters and refreshes reports for the s
     }))
   const { wrapper } = renderStepDrawer()
   try {
-    const [log, reportsTab, checklist] = wrapper.findAll('[role="tab"]')
+    const [log, metricsTab, reportsTab, checklist] = wrapper.findAll('[role="tab"]')
     expect(log!.attributes('aria-selected')).toBe('true')
+    expect(metricsTab!.text()).toBe('Metrics')
     expect(reportsTab!.text()).toContain('1')
     await reportsTab!.trigger('click')
     expect(reportsTab!.attributes('aria-selected')).toBe('true')

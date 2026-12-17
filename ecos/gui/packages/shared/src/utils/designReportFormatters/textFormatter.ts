@@ -1,3 +1,4 @@
+import { layoutRatios } from './layoutRatios.ts'
 import type {
   DesignReportData,
   DesignReportExportOptions,
@@ -87,13 +88,9 @@ export function formatTextReport(
   lines.push(
     row('Core Area', fmt(data.physical.coreAreaUm2, 'um²'), 'Placement boundary'),
   )
-  lines.push(
-    row(
-      'Core Utilization',
-      fmt(data.physical.coreUtilizationPct, '%'),
-      'Placed cell density',
-    ),
-  )
+  for (const [key, label, note] of layoutRatios) {
+    lines.push(row(label, fmt(data.physical[key], '%'), note))
+  }
   lines.push(
     row(
       'Standard Cell Area',

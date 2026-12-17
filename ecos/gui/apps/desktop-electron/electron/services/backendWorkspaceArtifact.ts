@@ -6,6 +6,7 @@ import type {
   WorkspaceChecklistEvidence,
   WorkspaceDatabaseFacts,
   WorkspaceLvsInsights,
+  WorkspacePhaseTable,
   WorkspaceRcxInsights,
   WorkspaceStaTimingIssuesDetail,
   WorkspaceStepDetail,
@@ -587,6 +588,9 @@ function databaseFactsFromSummary(value: unknown): WorkspaceDatabaseFacts | null
       dieHeight: finiteNumber(layout?.die_height),
       coreArea: finiteNumber(layout?.core_area),
       coreUsage: finiteNumber(layout?.core_usage),
+      effectiveStdCellUtilization: finiteNumber(layout?.std_cell_utilization),
+      corePhysicalOccupancy: finiteNumber(layout?.core_physical_occupancy),
+      diePhysicalOccupancy: finiteNumber(layout?.die_physical_occupancy),
       coreWidth: finiteNumber(layout?.core_width),
       coreHeight: finiteNumber(layout?.core_height),
       dbu: finiteNumber(layout?.dbu),
@@ -715,6 +719,46 @@ function lvsInsightsFromSummary(value: unknown): WorkspaceLvsInsights | null {
   }
 }
 
+function phaseTable(detail: Record<string, unknown>): WorkspacePhaseTable | null {
+  const source = record(detail.feature_source)
+  const summary = record(detail.summary)
+  if (
+    detail.presentation !== 'phase_table' ||
+    typeof detail.id !== 'string' ||
+    !summary ||
+    !Array.isArray(summary.rows) ||
+    summary.rows.length > 32 ||
+    typeof source?.path !== 'string' ||
+    !/^feature\/[\w.-]+\.json$/.test(source.path) ||
+    typeof source.selector !== 'string' ||
+    !source.selector.startsWith('/')
+  )
+    return null
+  const rows = summary.rows.flatMap((row) => {
+    const fields = record(record(row)?.fields)
+    if (!fields) return []
+    const cells: Record<string, string | number | boolean> = {}
+    for (const [key, value] of Object.entries(fields).slice(0, 12)) {
+      if (!/^[a-z][a-z0-9_]{0,63}$/.test(key)) continue
+      if (typeof value === 'string') cells[key] = value.slice(0, 160)
+      if (
+        typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value))
+      )
+        cells[key] = value
+    }
+    return Object.keys(cells).length ? [cells] : []
+  })
+  return rows.length
+    ? {
+        id: detail.id.slice(0, 96),
+        source: source.path + '#' + source.selector.slice(0, 256),
+        total: finiteNumber(summary.total) ?? rows.length,
+        rows,
+      }
+    : null
+}
+
 // Bounded dashboard facts (database statistics, LVS connectivity) committed as
 // detail records inside the step's analysis/qor_metrics.json; the bounded
 // snapshot carries only the metric projection.
@@ -724,6 +768,7 @@ export async function readWorkspaceStepFacts(
   stepId: string,
   reader: WorkspaceArtifactReader | undefined,
 ): Promise<{
+  phaseTables?: WorkspacePhaseTable[]
   database: WorkspaceDatabaseFacts | null
   lvs: WorkspaceLvsInsights | null
 }> {
@@ -738,11 +783,14 @@ export async function readWorkspaceStepFacts(
   if (!source || !Array.isArray(source.details)) return empty
   const details = source.details
   if (details.length > QOR_DETAIL_LIST_LIMIT) return empty
+  const phaseTables: WorkspacePhaseTable[] = []
   let database: WorkspaceDatabaseFacts | null = null
   let lvs: WorkspaceLvsInsights | null = null
   for (const value of details) {
     const detail = record(value)
     if (!detail) continue
+    const table = phaseTable(detail)
+    if (table && phaseTables.length < 4) phaseTables.push(table)
     if (detail.id === 'database_facts' && !database) {
       database = databaseFactsFromSummary(detail.summary)
     }
@@ -750,7 +798,7 @@ export async function readWorkspaceStepFacts(
       lvs = lvsInsightsFromSummary(detail.summary)
     }
   }
-  return { database, lvs }
+  return { database, lvs, ...(phaseTables.length ? { phaseTables } : {}) }
 }
 
 export async function readWorkspaceArtifact(

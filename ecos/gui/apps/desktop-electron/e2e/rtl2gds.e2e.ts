@@ -354,6 +354,49 @@ describe('product e2e: backend rtl2gds journey', () => {
     await shot('flow-success', '#/workspace/home')
   }, 120_000)
 
+  it('opens full stage metrics and corner tables from the flow drawer', async () => {
+    const { page, app } = launched!
+    await showFlowDag(page)
+    const drawer = page.locator('.step-inspector-drawer')
+    for (const { step, width, height } of [
+      { step: 'legalization', width: 1280, height: 800 },
+      { step: 'sta', width: 1024, height: 768 },
+    ]) {
+      await app.evaluate(
+        ({ BrowserWindow }, size) => {
+          BrowserWindow.getAllWindows()[0]!.setSize(size.width, size.height)
+        },
+        { width, height },
+      )
+      await page.locator(`.flow-step-card[data-step="${step}"]`).press('Enter')
+      await drawer.getByRole('tab', { name: /^Metrics/ }).click()
+      const metrics = drawer.locator('.step-metrics')
+      await metrics.waitFor()
+      if (step === 'legalization') {
+        await expect
+          .poll(() => metrics.locator('.metric-row').count())
+          .toBeGreaterThan(10)
+        await metrics.getByRole('searchbox').fill('legalization_unplaced_std_cells')
+        expect(await metrics.locator('.metric-row').count()).toBe(1)
+        expect(await metrics.innerText()).toContain('Unplaced std cells')
+        expect(await metrics.innerText()).not.toContain('feature/')
+      } else {
+        await metrics.locator('.phase-table tbody tr').first().waitFor()
+        expect(
+          await metrics
+            .getByRole('button', { name: /^Timing/ })
+            .getAttribute('aria-expanded'),
+        ).toBe('true')
+      }
+      expect(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(
+        true,
+      )
+      await shot(`step-metrics-${step}`)
+      await drawer.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+    }
+  }, 120_000)
+
   it.skipIf(!process.env.ECOS_E2E_LIT_SUITE)(
     'passes the signoff-lit artifact gate',
     () => {
