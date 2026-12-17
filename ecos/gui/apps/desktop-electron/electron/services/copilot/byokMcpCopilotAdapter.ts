@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { AI_CONTRACT_VERSION, classifyToolProposalPolicy } from '@ecos/ai-core'
 import type { CopilotCandidateAdopt, CopilotPublicConfig } from '@ecos-studio/shared'
 import { redactValue } from './copilotRedaction'
 import { CopilotMcpClient, type McpTool } from './copilotMcpClient'
 import {
-  isLoopback,
+  allowsNoAuth,
   rejectsVisionContent,
   providerUrl,
   readProviderTurn,
@@ -21,7 +22,9 @@ import { rtlProposal, macroProposal, type MacroGeometry } from './copilotProposa
 const ADOPT = 'ecc_candidate_adopt'
 const MAX_TOOL_ROUNDS = 8
 
-type ByokConfig = Pick<CopilotPublicConfig, 'baseUrl' | 'byokProvider' | 'model'>
+type ByokConfig = Pick<CopilotPublicConfig, 'baseUrl' | 'byokProvider' | 'model'> & {
+  authorizedIntranet?: boolean
+}
 type Confirmation = CopilotCandidateAdopt
 type McpClient = Pick<CopilotMcpClient, 'initialize' | 'callTool' | 'close'>
 
@@ -101,7 +104,10 @@ export class ByokMcpCopilotAdapter {
     const preview = turn.request.previewCandidateAdopt
     const selection = confirmed ?? preview
     const url = selection ? null : providerUrl(config.baseUrl, config.byokProvider)
-    if (url && (!config.model || (!apiKey && !isLoopback(url)))) {
+    if (
+      url &&
+      (!config.model || (!apiKey && !allowsNoAuth(url, config.authorizedIntranet)))
+    ) {
       throw new Error('Configure a Copilot model and API key before sending a message.')
     }
     const mcp = this.connect(turn)
@@ -363,6 +369,7 @@ export class ByokMcpCopilotAdapter {
       })
       turn.signal.throwIfAborted()
       let result: Record<string, unknown>
+      const policy = classifyToolProposalPolicy(name, args)
       if (name === 'ecc_file_patch') {
         if (turn.policy !== 'workspace-write')
           throw Error('Workspace write access required')
@@ -389,7 +396,7 @@ export class ByokMcpCopilotAdapter {
           removedLines,
           fastcheck,
         }
-      } else if (name === 'ecc_macro_manage' && args.action !== 'show') {
+      } else if (name === 'ecc_macro_manage' && policy.requiresProposal) {
         if (
           turn.policy !== 'workspace-write' ||
           !['set', 'import', 'remove'].includes(String(args.action)) ||
@@ -427,6 +434,17 @@ export class ByokMcpCopilotAdapter {
           requiresConfirmation: true,
           workspaceId: proposal.workspaceId,
           validation: proposal.validation,
+        }
+      } else if (policy.requiresProposal && !candidate) {
+        // Adoption already has a forced preview or an explicit desktop confirmation.
+        result = {
+          isError: true,
+          code: 'PROPOSAL_REQUIRED',
+          schemaVersion: AI_CONTRACT_VERSION,
+          requiresConfirmation: true,
+          proposalKind: policy.proposalKind,
+          guard: policy.guard,
+          message: `${name} requires a confirmation card that Studio does not yet support.`,
         }
       } else result = await mcp.callTool(name, args)
       isError = result.isError === true

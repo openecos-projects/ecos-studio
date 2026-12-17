@@ -35,6 +35,16 @@ export function isLoopback(url: URL): boolean {
   return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
 }
 
+// Only trusted main-process profiles may opt in. Require an unambiguous private IP literal.
+export function allowsNoAuth(url: URL, authorizedIntranet = false): boolean {
+  return (
+    isLoopback(url) ||
+    (authorizedIntranet &&
+      url.protocol === 'https:' &&
+      /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(url.hostname))
+  )
+}
+
 export function providerUrl(baseUrl: string, kind: CopilotByokProviderKind): URL {
   const url = validateCopilotEndpoint(baseUrl)
   const path = url.pathname.replace(/\/+$/, '')
