@@ -1,3 +1,4 @@
+import { createRunnerExecutor, type ExecutionOptions } from './orchestration'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, rmSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
@@ -24,12 +25,12 @@ import { RunnerSessions, type RunnerTaskExecutor } from './runnerSessions'
 
 export type { RunnerTaskExecutor } from './runnerSessions'
 
-interface RunnerOptions extends RunnerPaths {
+interface RunnerOptions extends RunnerPaths, ExecutionOptions {
   executor?: RunnerTaskExecutor
   persistenceMode?: PersistenceMode
 }
 
-const prototypeExecutor: RunnerTaskExecutor = async ({
+const testExecutor: RunnerTaskExecutor = async ({
   session,
   progress,
   requestDecision,
@@ -90,14 +91,32 @@ export async function startRunnerServer(options: RunnerOptions) {
   function dispatch(request: RunnerRequest, socket: Socket, subscriptions: Set<string>) {
     const { method, params } = request
     switch (method) {
+      case 'getStatus':
       case 'handshake':
         return meta
       case 'ping':
         return 'pong' as const
       case 'listSessions':
         return sessions.list()
-      case 'startSession':
-        return sessions.start(params)
+      case 'startSession': {
+        const { ephemeralKey, ...intent } = params
+        return sessions.start(intent, ephemeralKey)
+      }
+      case 'getAutopilot':
+      case 'getTuning': {
+        const job = sessions.snapshot(params.sessionId).job
+        const snapshot = method === 'getAutopilot' ? job?.autopilot : job?.tuning
+        if (!snapshot) throw Error('Unknown job')
+        return snapshot
+      }
+      case 'resumeWithCredentials':
+        return sessions.resumeWithCredentials(params.sessionId, params.ephemeralKey)
+      case 'approveTuningRound':
+        return sessions.approveTuningRound(params.sessionId, params.proposals)
+      case 'hardenTuningCandidate':
+        return sessions.harden(params.sessionId, params.candidateWorkspaceId)
+      case 'reconcileSessions':
+        return sessions.reconcile(params.projectRoot)
       case 'getSnapshot':
         return sessions.snapshot(params.sessionId)
       case 'cancelSession':
@@ -131,7 +150,7 @@ export async function startRunnerServer(options: RunnerOptions) {
     socket.once('close', () => clients.delete(socket))
     socket.setTimeout(3000, () => socket.destroy())
     let authenticated = false
-    receiveLines(socket, 64 * 1024, (line) => {
+    receiveLines(socket, 4 * 1024 * 1024, (line) => {
       const request = parseRequest(line)
       if (request.method === 'handshake') {
         if (
@@ -174,10 +193,12 @@ export async function startRunnerServer(options: RunnerOptions) {
       checkOwnedSocket(socketPath)
       rmSync(socketPath)
     }
+    const execute = createRunnerExecutor(options)
     sessions = new RunnerSessions(
       new RunnerStorage(options),
       meta.persistenceMode,
-      options.executor ?? prototypeExecutor,
+      options.executor ??
+        ((task) => (task.session.job ? execute(task) : testExecutor(task))),
       (event) => {
         for (const [socket, subscriptions] of clients) {
           if (subscriptions.has(event.sessionId)) send(socket, { event })
@@ -194,6 +215,7 @@ export async function startRunnerServer(options: RunnerOptions) {
     chmodSync(socketPath, 0o600)
     checkOwnedSocket(socketPath)
     writeAtomic(metaPath, meta)
+    sessions.reconcile()
     return { meta, close }
   } catch (error) {
     if (server.listening) await close()

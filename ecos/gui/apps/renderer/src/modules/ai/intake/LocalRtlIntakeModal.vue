@@ -78,15 +78,15 @@ function pick(kind: 'files' | 'directory') {
     await inspect('source')
   })
 }
-function create() {
+function create(autopilot = false) {
   return perform(async () => {
-    if (created.value) return open(created.value)
+    if (created.value) return open(created.value, autopilot)
     if (!valid.value || (!target.value && !(await pickTarget(suggestedParent.value))))
       return
     const result = await aiWorkspaceApi.createProjectFromIntake({
       projectName: name.value.trim(),
       targetDirectory: target.value,
-      importMode: mode.value,
+      importMode: autopilot ? 'copy' : mode.value,
       sourcePaths: paths.value,
       topModule: top.value,
       noClock: noClock.value,
@@ -95,7 +95,8 @@ function create() {
         : {}),
       mpcContract: mpc.value ? 'mpc66_v1' : 'generic',
     })
-    await open(result)
+    if (autopilot) mode.value = 'copy'
+    await open(result, autopilot)
   })
 }
 </script>
@@ -225,9 +226,19 @@ function create() {
         }}</span
       >
       <button
+        class="ai-btn"
+        :disabled="busy || (!valid && !created)"
+        v-if="!created || mode === 'copy'"
+        @click="create(true)"
+      >
+        启动 AI Autopilot 全自动流片<span v-if="mode === 'reference' && !created"
+          >（复制源码到新工程）</span
+        >
+      </button>
+      <button
         class="ai-btn primary"
         :disabled="busy || (!valid && !created)"
-        @click="create"
+        @click="create()"
       >
         {{ created ? '重试打开工作区' : '创建工程并进入工作区' }}
       </button>

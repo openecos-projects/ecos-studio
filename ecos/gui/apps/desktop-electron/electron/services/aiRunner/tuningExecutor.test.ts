@@ -1,0 +1,214 @@
+import * as transport from '../copilot/providerTransport'
+import { beforeEach, afterEach, it, vi, expect } from 'vitest'
+import { TestRunner, outcome } from './runnerTestKit'
+import { selectParetoFrontier } from '@ecos/ai-core/ppa'
+
+let h: TestRunner
+beforeEach(() => {
+  h = new TestRunner()
+})
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await h.dispose()
+})
+
+it('screens synthesis, prunes congestion, stops on stagnation and hardens a retained candidate', async () => {
+  await h.start()
+  h.respond = (s) =>
+    s.workspaceId.endsWith('_2') && s.toStep === 'timing_optimization'
+      ? { ...outcome, metrics: { ...outcome.metrics, congestionSeverity: 0.95 } }
+      : outcome
+  const input = h.tune({
+    budget: {
+      mode: 'deep_pareto',
+      maxRounds: 4,
+      candidatesPerRound: 2,
+      stagnationLimit: 2,
+    },
+  })
+  await h.client.startSession(input)
+  await h.client.reconcileSessions(h.root)
+  await h.client.startSession(input)
+  const t = (await h.wait('completed', 'tune')).tuning!
+  expect(t.orchestratorBackend).toBe('ecc_cli')
+  expect(t.budget.maxWallSec).toBe(14400)
+  expect(t.status).toBe('stopped_stagnation')
+  expect(t.rounds).toHaveLength(3)
+  expect(t.rounds[0].proposedCandidates[1]).toMatchObject({
+    pruneDetails: { reason: 'pruned_pre_route_congestion' },
+    cleanedUp: true,
+  })
+  expect(h.launched.filter((s) => s.toStep === 'synthesis')).toHaveLength(6)
+  expect(h.launched.filter((s) => s.toStep === 'sta')).toHaveLength(3)
+  expect(
+    h.launched.every((s) => /^cand_tune_[a-f0-9]+_r\d+_\d+$/.test(s.workspaceId)),
+  ).toBe(true)
+  expect(t.rtlRecommendations?.[0].readOnly).toBe(true)
+  expect(t.paretoFrontier?.[0].workspaceId).toBe(t.bestCandidateWorkspaceId)
+  await expect(h.client.hardenTuningCandidate('tune', 'main')).rejects.toThrow('Pareto')
+  await h.client.hardenTuningCandidate('tune', t.bestCandidateWorkspaceId!)
+  await h.wait('completed', 'tune')
+  expect(h.launched.at(-1)).toMatchObject({
+    toStep: 'harden',
+    workspaceId: t.bestCandidateWorkspaceId,
+  })
+  await expect(h.client.hardenTuningCandidate('tune')).rejects.toThrow('Pareto')
+})
+it('persists editable approvals across restart, rejects unsafe knobs and applies the edited round once', async () => {
+  await h.start()
+  await h.client.startSession(
+    h.tune({
+      plannerMode: 'step_approval',
+      budget: { maxRounds: 1, enableStagePruning: false },
+    }),
+  )
+  const t = (await h.wait('awaiting_approval', 'tune')).tuning!
+  expect(t.rounds[0].pendingProposals).toHaveLength(2)
+  expect(h.launched).toHaveLength(0)
+  await h.server!.close()
+  await h.start()
+  const proposal = {
+    label: 'test',
+    rationale: 'smaller',
+    sets: ['floorplan.core_util=0.42'],
+  }
+  await expect(
+    h.client.approveTuningRound('tune', [{ ...proposal, sets: ['design.rtl=../../x'] }]),
+  ).rejects.toThrow('Invalid runner input')
+  await h.client.approveTuningRound('tune', [proposal])
+  await expect(h.client.approveTuningRound('tune', [proposal])).rejects.toThrow(
+    'No pending approval',
+  )
+  const done = (await h.wait('completed', 'tune')).tuning!
+  expect(done.rounds[0].plannerUsed).toBe('user_approved')
+  expect(h.launched).toHaveLength(1)
+  expect(h.launched[0].sets).toEqual(proposal.sets)
+})
+it('stops at L1 for an impossible area goal', async () => {
+  await h.start()
+  await h.client.startSession(
+    h.tune({
+      targets: {
+        objective: 'area',
+        fromStep: 'synthesis',
+        toStep: 'sta',
+        maxDieAreaUm2: 1,
+      },
+      budget: { maxRounds: 1 },
+    }),
+  )
+  const t = (await h.wait('completed', 'tune')).tuning!
+  expect(t.rounds[0].proposedCandidates[0].pruneDetails?.reason).toBe(
+    'synthesis_screen_eliminated',
+  )
+  expect(h.launched.map((s) => s.toStep)).toEqual(['synthesis', 'synthesis'])
+})
+it('cancels the exact in-flight run and starts no further candidates', async () => {
+  await h.start()
+  h.respond = () => 'running'
+  await h.client.startSession(h.tune())
+  await vi.waitFor(() => expect(h.launched).toHaveLength(1))
+  await h.client.cancelSession('tune')
+  const t = (await h.wait('cancelled', 'tune')).tuning!
+  expect(t.status).toBe('cancelled')
+  expect(h.ecc.cancel).toHaveBeenCalledWith(h.launched[0])
+  expect(h.launched).toHaveLength(1)
+})
+it('pins delegation to one orchestrator and never enters the CLI loop', async () => {
+  const agent = { available: vi.fn(async () => true), runOrAttach: vi.fn(async () => {}) }
+  await h.start({ agent })
+  await h.client.startSession(h.tune())
+  await h.client.startSession(h.tune())
+  const t = (await h.wait('completed', 'tune')).tuning!
+  expect(t.orchestratorBackend).toBe('ecc_agent_tuning')
+  expect(agent.runOrAttach).toHaveBeenCalledOnce()
+  expect(h.launched).toHaveLength(0)
+})
+it('excludes dominated results and distinguishes four Pareto tradeoffs', () => {
+  const candidates = [
+    [200, 12, 12],
+    [100, 8, 12],
+    [100, 12, 8],
+    [130, 10, 10],
+    [99, 16, 16],
+  ].map(([frequencyMaxMhz, dieArea, powerTotalUw], i) => ({
+    workspaceId: String(i),
+    sets: [],
+    label: String(i),
+    score: 1,
+    goalSatisfied: true,
+    metrics: { ...outcome.metrics, frequencyMaxMhz, dieArea, powerTotalUw },
+  }))
+  expect(selectParetoFrontier(candidates, 4).map((p) => p.tradeoffTag)).toEqual([
+    'max_frequency',
+    'min_area',
+    'min_power',
+    'balanced',
+  ])
+})
+
+it('adopts a completed synthesis screen after restart without forking again', async () => {
+  await h.start()
+  h.respond = (s) => (s.toStep === 'synthesis' ? 'running' : outcome)
+  await h.client.startSession(h.tune({ budget: { maxRounds: 1, candidatesPerRound: 1 } }))
+  await vi.waitFor(() => expect(h.launched).toHaveLength(1))
+  await h.server!.close()
+  const first = h.launched[0]
+  h.completeFlow(first)
+  await h.start()
+  await h.client.reconcileSessions(h.root)
+  const t = (await h.wait('completed', 'tune')).tuning!
+  expect(t.bestCandidateWorkspaceId).toBe(first.workspaceId)
+  expect(h.launched.map((s) => s.toStep)).toEqual([
+    'synthesis',
+    'timing_optimization',
+    'sta',
+  ])
+  expect(h.ecc.prepare.mock.calls.filter(([s]) => s.fromStep)).toHaveLength(1)
+})
+it('accepts an unedited deterministic proposal after approval', async () => {
+  await h.start()
+  await h.client.startSession(
+    h.tune({
+      plannerMode: 'step_approval',
+      budget: { maxRounds: 1, candidatesPerRound: 4 },
+    }),
+  )
+  const t = (await h.wait('awaiting_approval', 'tune')).tuning!
+  await h.client.approveTuningRound('tune')
+  await h.wait('completed', 'tune')
+  expect(h.launched.filter((s) => s.toStep === 'synthesis').map((s) => s.sets)).toEqual(
+    t.rounds[0].pendingProposals?.map((p) => p.sets),
+  )
+})
+
+it.each([true, false])(
+  'only accepts schema-checked, bounded model knobs (valid %s)',
+  async (valid) => {
+    const sets = [valid ? 'floorplan.core_util=0.53' : 'floorplan.core_util=800']
+    const content = JSON.stringify([{ label: 'test', rationale: 'spacing', sets }])
+    const request = vi
+      .spyOn(transport, 'providerRequest')
+      .mockResolvedValue(Response.json({ choices: [{ message: { content } }] }))
+    await h.start()
+    const input = h.tune({
+      plannerMode: 'managed_llm',
+      budget: { maxRounds: 1, candidatesPerRound: 1, enableStagePruning: false },
+    })
+    input.profile = {
+      baseUrl: 'http://127.0.0.1:8000/v1',
+      model: 'local',
+      sourceKind: 'local-discovered',
+      egressPolicy: 'local_only',
+      byokProvider: 'openai-compatible',
+      localCliTool: 'codex',
+      credentialKind: 'none',
+    }
+    await h.client.startSession(input)
+    const round = (await h.wait('completed', 'tune')).tuning!.rounds[0]
+    expect(request).toHaveBeenCalledOnce()
+    expect(round.plannerUsed).toBe(valid ? 'managed_llm' : 'deterministic')
+    expect(h.launched[0].sets.includes(sets[0])).toBe(valid)
+    expect(request.mock.calls[0][2].body).not.toContain(h.root)
+  },
+)

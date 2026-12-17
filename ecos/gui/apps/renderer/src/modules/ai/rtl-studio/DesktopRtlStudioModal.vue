@@ -22,7 +22,11 @@ import { aiWorkspaceApi } from '@/api/aiWorkspace'
 import DesktopAiDialog from '../DesktopAiDialog.vue'
 import { useLocalProject } from '../useLocalProject'
 
-const props = defineProps<{ projectRoot?: string; example?: boolean }>()
+const props = defineProps<{
+  projectRoot?: string
+  initialPrompt?: string
+  example?: boolean
+}>()
 const emit = defineEmits<{ close: [] }>()
 const store = useCopilotStore()
 const { busy, error, target, name, created, suggestName, perform, pickTarget, open } =
@@ -36,7 +40,7 @@ const model = computed(() => {
 const source = ref<DesktopRtlStudioGenerateRequest['source']>('offline-template')
 const offline = computed(() => source.value === 'offline-template')
 const preset = shallowRef(RTL_STUDIO_PRESETS[0])
-const prompt = ref('')
+const prompt = ref(props.initialPrompt ?? '')
 const contract = ref<DesktopRtlContract>('generic')
 const clockMode = ref<DesktopRtlStudioGenerateRequest['clockMode']>('auto')
 const draft = shallowRef<DesktopRtlStudioDraft>()
@@ -73,7 +77,7 @@ onMounted(async () => {
   if (!store.status) await store.refresh()
   if (!draft.value && !busy.value) {
     if (model.value) source.value = 'llm'
-    else select(preset.value)
+    else if (!props.initialPrompt) select(preset.value)
   }
 })
 const report = computed(() =>
@@ -179,11 +183,11 @@ function simulate() {
     simulated.value = true
   })
 }
-function apply(current = false) {
+function apply(current = false, autopilot = false) {
   return perform(async () => {
     const d = draft.value
     if (!d) return
-    if (created.value) return open(created.value)
+    if (created.value) return open(created.value, autopilot)
     if (
       report.value?.structure.state !== 'pass' ||
       report.value.mpc66Check?.passed === false
@@ -216,7 +220,7 @@ function apply(current = false) {
       },
     })
     if (!result.project) throw Error('未返回新建工程路径')
-    await open(result.project)
+    await open(result.project, autopilot)
   })
 }
 </script>
@@ -236,6 +240,9 @@ function apply(current = false) {
     </template>
     <template v-else-if="created">
       <button class="ai-btn" :disabled="busy" @click="apply()">重试打开工作区</button>
+      <button class="ai-btn" :disabled="busy" @click="apply(false, true)">
+        交给 Autopilot 全自动流片
+      </button>
     </template>
     <template v-else>
       <div class="ai-row">
@@ -290,7 +297,12 @@ function apply(current = false) {
           aria-label="芯片需求"
           placeholder="描述模块端口、时序行为和仿真检查点…"
         />
-        <p v-else class="ai-note">{{ preset.prompt }}</p>
+        <template v-else>
+          <p v-if="initialPrompt" class="ai-note">
+            RTL 归因建议 · {{ initialPrompt }}（配置模型后可使用此提示）
+          </p>
+          <p class="ai-note">{{ preset.prompt }}</p>
+        </template>
         <div class="ai-row">
           <label
             >时钟
@@ -370,6 +382,9 @@ function apply(current = false) {
             @apply-primary="apply()"
             @apply-secondary="apply(true)"
           />
+          <button class="ai-btn" :disabled="busy" @click="apply(false, true)">
+            交给 Autopilot 全自动流片
+          </button>
           <strong>新工程配置</strong>
           <div class="ai-fields">
             <label

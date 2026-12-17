@@ -1,6 +1,6 @@
 {
   "name": "@ecos/ai-core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "exports": {
     ".": {
@@ -26,6 +26,18 @@
     "./intake": {
       "types": "./dist/intake.d.ts",
       "default": "./dist/intake.js"
+    },
+    "./ppa": {
+      "types": "./dist/ppaSolver.d.ts",
+      "default": "./dist/ppaSolver.js"
+    },
+    "./autopilot": {
+      "types": "./dist/autopilot.d.ts",
+      "default": "./dist/autopilot.js"
+    },
+    "./tuning": {
+      "types": "./dist/tuning.d.ts",
+      "default": "./dist/tuning.js"
     }
   },
   "scripts": {

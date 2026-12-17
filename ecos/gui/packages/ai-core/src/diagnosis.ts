@@ -7,18 +7,9 @@ import type {
   AiRepairFieldSpec,
 } from './contracts.js'
 import { sanitizePriorText } from './playbook.js'
+import { parsePlacementFailure } from './ppaSolver.js'
 
-export function parsePlacementFailure(log: string) {
-  const pct = log.match(/utilization\s+(\d+(?:\.\d+)?)%\s+is\s+larger\s+than/i)?.[1]
-  return {
-    areaInfeasible:
-      pct !== undefined ||
-      /placement\.area_or_density_infeasible|ordinary\s+(?:legality|legalization|row-segment\s+repair)[^\n]*failed|Greedy\s+legalization[^\n]*failed/i.test(
-        log,
-      ),
-    observedUtilizationRatio: pct === undefined ? undefined : Number(pct) / 100,
-  }
-}
+export { parsePlacementFailure }
 
 // Only these ECC parameters can become editable fields. Never forward arbitrary
 // parameter keys, commands, or values from a log, notice or suggested action.

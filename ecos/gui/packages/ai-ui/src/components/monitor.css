@@ -1,0 +1,59 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.stack,
+.inset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.inset {
+  background: var(--ecos-ai-surface-alt);
+  border-radius: var(--ecos-ai-radius);
+  padding: 0.75rem;
+}
+.inset + .inset {
+  margin-top: 0.5rem;
+}
+summary {
+  cursor: pointer;
+  color: var(--ecos-ai-accent);
+  font-weight: 600;
+}
+summary + * {
+  margin-top: 0.5rem;
+}
+input,
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--ecos-ai-text);
+  background: var(--ecos-ai-surface);
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--ecos-ai-border);
+  border-radius: var(--ecos-ai-radius);
+}
+textarea,
+pre {
+  font-family: var(--ecos-ai-font-mono);
+  font-size: 0.8125rem;
+}
+pre {
+  white-space: pre-wrap;
+  margin: 0;
+  max-height: 18rem;
+  overflow: auto;
+}
+dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+[data-state='active'] {
+  color: var(--ecos-ai-accent);
+}

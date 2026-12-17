@@ -18,6 +18,15 @@ export const aiKitAliases = {
   '@ecos/ai-core/playbook': fileURLToPath(
     new URL('../packages/ai-core/src/playbook.ts', import.meta.url),
   ),
+  '@ecos/ai-core/ppa': fileURLToPath(
+    new URL('../packages/ai-core/src/ppaSolver.ts', import.meta.url),
+  ),
+  '@ecos/ai-core/autopilot': fileURLToPath(
+    new URL('../packages/ai-core/src/autopilot.ts', import.meta.url),
+  ),
+  '@ecos/ai-core/tuning': fileURLToPath(
+    new URL('../packages/ai-core/src/tuning.ts', import.meta.url),
+  ),
   '@ecos/ai-core': fileURLToPath(
     new URL('../packages/ai-core/src/index.ts', import.meta.url),
   ),

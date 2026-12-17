@@ -17,6 +17,7 @@ const DesktopRtlStudioModal = defineAsyncComponent(
     v-else-if="activeEntry"
     :example="activeEntry.id === 'local_example'"
     :project-root="activeEntry.projectRoot"
+    :initial-prompt="activeEntry.initialPrompt"
     @close="activeEntry = undefined"
   />
 </template>

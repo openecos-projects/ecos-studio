@@ -691,3 +691,42 @@ it('keeps calibrated guidance available offline and passes the same mode, priors
   expect(turn.snapshot).not.toContain('<workspace_snapshot>')
   expect(JSON.stringify(turn.request)).not.toMatch(/private-secret-123|hidden/)
 })
+
+it('launches a confirmed desktop tuning proposal once without a second MCP run', async () => {
+  const { service, options, first } = setup()
+  await service.saveConfig({ policy: 'candidate', mode: 'byok' })
+  const launch = vi.fn(async () => 'tune-1')
+  options.launchTuning = launch
+  const callTool = vi.fn()
+  options.connectProposal = () => ({
+    initialize: async () => [{ name: 'ecc_tune_session', inputSchema: {} }],
+    callTool,
+    close: vi.fn(),
+  })
+  vi.mocked(options.byok.run).mockImplementation(async (turn) => {
+    turn.emit({
+      type: 'tuning_launch.proposal',
+      proposal: {
+        id: 'p',
+        tool: 'ecc_tune_session',
+        status: 'pending',
+        summary: 'tune',
+        args: { workspaceId: 'ws', action: 'start' },
+      },
+    })
+  })
+  service.sendMessage(first.caller, { prompt: 'preview' })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+  await expect(service.confirmTuningLaunchProposal(first.caller, 'p')).resolves.toBe(
+    'tune-1',
+  )
+  await expect(service.confirmTuningLaunchProposal(first.caller, 'p')).rejects.toThrow(
+    'Proposal unavailable',
+  )
+  expect(launch).toHaveBeenCalledExactlyOnceWith(
+    1,
+    '/project',
+    expect.objectContaining({ id: 'p' }),
+  )
+  expect(callTool).not.toHaveBeenCalled()
+})

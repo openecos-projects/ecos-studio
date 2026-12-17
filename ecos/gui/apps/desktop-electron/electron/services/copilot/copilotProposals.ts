@@ -1,3 +1,4 @@
+import { LOCAL_SERVER_AUTOPILOT_BUDGET } from '@ecos/ai-core/autopilot'
 import { replacementDiff } from './rtlDiff'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -221,6 +222,7 @@ export async function eccProposal(
   delete input.confirmed
   if (tuning) {
     // ECC enforces the full input schema. Show effective defaults before the user commits resources.
+    input.maxWallSec ??= LOCAL_SERVER_AUTOPILOT_BUDGET.maxWallSec
     input.maxRounds ??= 3
     input.candidatesPerRound ??= 2
     input.plannerMode = 'deterministic'

@@ -62,6 +62,7 @@ function errorMessage(error: unknown): string {
 
 export const useCopilotStore = defineStore('copilot', () => {
   const open = ref(false)
+  const launchedTuningId = ref<string>()
   const draft = ref('')
   const role = ref<'chat' | 'coding_repair'>('chat')
   const threads = ref<CopilotThread[]>([])
@@ -125,7 +126,9 @@ export const useCopilotStore = defineStore('copilot', () => {
     const source = workspace
     error.value = ''
     try {
-      await api()[method](p.id)
+      const sessionId = await api()[method](p.id)
+      if (method === 'confirmTuningLaunchProposal' && sessionId && source === workspace)
+        launchedTuningId.value = sessionId
       p.status = method === 'dismissProposal' ? 'dismissed' : 'applied'
     } catch (cause) {
       if (source === workspace) error.value = errorMessage(cause)
@@ -623,6 +626,7 @@ export const useCopilotStore = defineStore('copilot', () => {
 
   return {
     open,
+    launchedTuningId,
     draft,
     openWithPrompt,
     role,

@@ -212,7 +212,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { routerKey } from 'vue-router'
+import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import type { AiQuickChip } from '@ecos/ai-core'
 import { buildQuickPromptChips } from '@ecos/ai-core/playbook'
@@ -238,6 +239,7 @@ import { copilotDiagnosticMarkdown } from './copilotDiagnosticMarkdown'
 import { renderCopilotMarkdown } from './copilotMarkdown'
 
 const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
+const router = inject(routerKey, null)
 const store = useCopilotStore()
 const showConfig = ref(false)
 const { draft } = storeToRefs(store)
@@ -379,6 +381,19 @@ watch(
     area.scrollTop = area.scrollHeight
   },
   { deep: true },
+)
+watch(
+  () => store.launchedTuningId,
+  async (id) => {
+    if (!id) return
+    if (router) await router.push({ path: '/workspace/home', query: { tuning: id } })
+  },
+)
+watch(
+  () => store.draft,
+  (value) => {
+    if (value) showConfig.value = false
+  },
 )
 onMounted(() => store.connect())
 onUnmounted(() => {

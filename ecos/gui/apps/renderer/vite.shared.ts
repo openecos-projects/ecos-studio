@@ -68,6 +68,7 @@ export function createRendererViteConfig({
   const config: RendererUserConfig = {
     base: './',
     resolve: {
+      ...(includeTestConfig && { dedupe: ['@vue/test-utils', 'vue'] }),
       alias: {
         '@': aliasTarget,
         ...aiKitAliases,
@@ -111,6 +112,11 @@ export function createRendererViteConfig({
 
   if (includeTestConfig) {
     config.test = {
+      // The source mirror shares the renderer's Vue plugin and test dependencies.
+      include: [
+        '**/*.{test,spec}.?(c|m)[jt]s?(x)',
+        '../../packages/ai-ui/src/**/*.test.ts',
+      ],
       environment: 'node',
       globals: true,
       css: { include: [/ai-ui\/src\/styles\/tokens\.css/] },

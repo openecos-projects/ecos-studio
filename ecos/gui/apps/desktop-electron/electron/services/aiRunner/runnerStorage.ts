@@ -83,8 +83,9 @@ export function resolveRunnerPaths(
     'ecos-ai-runner',
   )
   const explicit = env.ECOS_AI_RUNNER_STATE_DIR
-  const fallback = !explicit && detect(preferred).isNetworkFs
-  const stateDir = explicit ? resolve(explicit) : fallback ? local : preferred
+  const requested = explicit ? resolve(explicit) : preferred
+  const fallback = detect(requested).isNetworkFs
+  const stateDir = fallback ? local : requested
   const runtime =
     env.XDG_RUNTIME_DIR && !detect(env.XDG_RUNTIME_DIR).isNetworkFs
       ? join(env.XDG_RUNTIME_DIR, 'ecos-ai-runner')
@@ -97,7 +98,7 @@ export function resolveRunnerPaths(
   return {
     stateDir,
     socketPath: join(runtime, 'runner.sock'),
-    ...(fallback ? { receiptDir: join(preferred, 'receipts') } : {}),
+    ...(fallback ? { receiptDir: join(requested, 'receipts') } : {}),
   }
 }
 
@@ -207,7 +208,19 @@ export class RunnerStorage {
       })
   }
 
-  save(session: RunnerSession) {
+  save(session: RunnerSession, ephemeralKey?: string) {
+    // Fail closed on a future executor accidentally attaching a credential
+    // to a checkpoint, including model output and edited proposals.
+    JSON.stringify(session, (field, value) => {
+      if (
+        /^(?:api[_-]?key|ephemeralKey|authorization|accessToken|sessionKey|secret)$/i.test(
+          field,
+        ) ||
+        (ephemeralKey && typeof value === 'string' && value.includes(ephemeralKey))
+      )
+        throw Error('Credential in runner receipt')
+      return value
+    })
     const name = createHash('sha256').update(session.sessionId).digest('hex') + '.json'
     writeAtomic(join(this.durable, name), session)
     if (this.durable !== this.local) {

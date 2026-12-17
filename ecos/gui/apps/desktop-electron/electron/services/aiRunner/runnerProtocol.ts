@@ -1,3 +1,13 @@
+import type {
+  AutopilotStartRequest,
+  TuningStartRequest,
+  AutopilotSessionSnapshot,
+  TuningSessionSnapshot,
+  TuningCandidateProposal,
+} from '@ecos-studio/shared'
+import type { RunnerJob, RunnerProfile } from './runnerJobs'
+import { validateStart, safeText, fields } from './runnerValidation'
+import { parseEndpoint } from '../copilot/networkPolicy'
 import type { Socket } from 'node:net'
 import { isAbsolute } from 'node:path'
 
@@ -19,6 +29,9 @@ export interface SessionIntent {
   idempotencyKey: string
   projectRoot: string
   workspaceId: string
+  autopilot?: AutopilotStartRequest
+  tuning?: TuningStartRequest
+  profile?: RunnerProfile
   kind: 'autopilot' | 'tuning' | 'test_job'
 }
 
@@ -27,6 +40,7 @@ const statuses = [
   'running',
   'awaiting_decision',
   'awaiting_credentials',
+  'awaiting_approval',
   'recovering',
   'cancelling',
   'cancelled',
@@ -44,6 +58,7 @@ export interface RunnerEvent {
 }
 
 export interface RunnerSession extends SessionIntent {
+  job?: RunnerJob
   status: SessionStatus
   seq: number
   events: RunnerEvent[]
@@ -60,7 +75,20 @@ interface Rpc<Params, Result> {
 export interface RunnerRpc {
   handshake: Rpc<Pick<RunnerMeta, 'protocolVersion' | 'instanceId'>, RunnerMeta>
   ping: Rpc<null, 'pong'>
-  startSession: Rpc<SessionIntent, RunnerSession>
+  startSession: Rpc<SessionIntent & { ephemeralKey?: string }, RunnerSession>
+  getStatus: Rpc<null, RunnerMeta>
+  getAutopilot: Rpc<SessionRef, AutopilotSessionSnapshot>
+  getTuning: Rpc<SessionRef, TuningSessionSnapshot>
+  resumeWithCredentials: Rpc<SessionRef & { ephemeralKey: string }, RunnerSession>
+  approveTuningRound: Rpc<
+    SessionRef & { proposals?: TuningCandidateProposal[] },
+    RunnerSession
+  >
+  hardenTuningCandidate: Rpc<
+    SessionRef & { candidateWorkspaceId?: string },
+    RunnerSession
+  >
+  reconcileSessions: Rpc<{ projectRoot: string }, boolean>
   getSnapshot: Rpc<SessionRef, RunnerSession>
   listSessions: Rpc<null, Omit<RunnerSession, 'events'>[]>
   subscribe: Rpc<SessionRef & { afterSeq: number }, number>
@@ -94,11 +122,55 @@ export function validateIntent(input: SessionIntent): SessionIntent {
     !['autopilot', 'tuning', 'test_job'].includes(kind)
   )
     throw new Error('Invalid session intent')
-  return { sessionId, idempotencyKey, projectRoot, workspaceId, kind }
+  if (kind !== 'test_job') {
+    safeText(sessionId)
+    safeText(idempotencyKey)
+  }
+  const base = { sessionId, idempotencyKey, projectRoot, workspaceId, kind }
+  if (kind === 'test_job' || (!input.autopilot && !input.tuning)) return base
+  const request = kind === 'autopilot' ? input.autopilot : input.tuning
+  if (
+    !request ||
+    request.projectRoot !== projectRoot ||
+    ('workspaceId' in request ? request.workspaceId : request.sourceWorkspaceId) !==
+      workspaceId
+  )
+    throw Error('Invalid runner scope')
+  validateStart(request, kind)
+  const profile = input.profile
+  if (profile) {
+    fields(
+      profile,
+      'sourceKind model egressPolicy localCliTool byokProvider baseUrl allowPlaintextHttp customCaCertPath proxyUrl agentPriorsPath credentialKind',
+    )
+    for (const [k, v] of Object.entries(profile))
+      if (v !== undefined && v !== '') {
+        if (k === 'allowPlaintextHttp') {
+          if (typeof v !== 'boolean') throw Error('Invalid profile')
+        } else safeText(v, 4096)
+      }
+    if (profile.baseUrl) parseEndpoint(profile.baseUrl)
+    if (profile.proxyUrl) parseEndpoint(profile.proxyUrl)
+  }
+  return { ...base, profile, [kind]: request }
 }
 
 export function validateReceipt(session: RunnerSession): RunnerSession {
   validateIntent(session)
+  if (session.job) {
+    const { job } = session
+    const record = job.autopilot ?? job.tuning
+    if (
+      !record ||
+      record.sessionId !== session.sessionId ||
+      record.projectRoot !== session.projectRoot ||
+      !Number.isSafeInteger(job.deadline) ||
+      Boolean(job.autopilot) !== (session.kind === 'autopilot') ||
+      Boolean(job.tuning) !== (session.kind === 'tuning') ||
+      (job.step && job.step.projectRoot !== session.projectRoot)
+    )
+      throw Error('Invalid job checkpoint')
+  }
   if (
     !Number.isFinite(session.createdAt) ||
     !Number.isFinite(session.updatedAt) ||
@@ -131,12 +203,29 @@ export function parseRequest(line: string): RunnerRequest {
         return request
       break
     case 'shutdown':
+    case 'getStatus':
     case 'ping':
     case 'listSessions':
       if (params === null) return request
       break
     case 'startSession':
-      return { ...request, params: validateIntent(params) }
+      if (params.ephemeralKey !== undefined && !validText(params.ephemeralKey)) break
+      return {
+        ...request,
+        params: { ...validateIntent(params), ephemeralKey: params.ephemeralKey },
+      }
+    case 'reconcileSessions':
+      if (validText(params?.projectRoot)) return request
+      break
+    case 'resumeWithCredentials':
+      if (validText(params?.sessionId) && validText(params.ephemeralKey)) return request
+      break
+    case 'getAutopilot':
+    case 'getTuning':
+    case 'approveTuningRound':
+    case 'hardenTuningCandidate':
+      if (validText(params?.sessionId)) return request
+      break
     case 'subscribe':
       if (!Number.isSafeInteger(params.afterSeq) || params.afterSeq < 0) break
       if (validText(params.sessionId)) return request

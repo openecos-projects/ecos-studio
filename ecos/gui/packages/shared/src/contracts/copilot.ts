@@ -538,7 +538,7 @@ export interface DesktopCopilotApi {
   deleteThread(threadId: string): Promise<void>
   confirmProposal(proposalId: string): Promise<void>
   confirmProjectConfigProposal(proposalId: string): Promise<void>
-  confirmTuningLaunchProposal(proposalId: string): Promise<void>
+  confirmTuningLaunchProposal(proposalId: string): Promise<string | void>
   dismissProposal(proposalId: string): Promise<void>
   focusLayoutTarget(target: LayoutTarget, options?: CopilotFocusOptions): Promise<void>
   getPriorsStatus(): Promise<CopilotPriorsStatus>

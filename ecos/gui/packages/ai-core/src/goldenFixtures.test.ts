@@ -2,6 +2,30 @@ import { describe, expect, it } from 'vitest'
 import {
   AI_CONTRACT_VERSION,
   AI_KIT_VERSION,
+  buildPpaObjectiveContract,
+  estimateBackendInflationSafetyWindow,
+  evaluatePreRouteCongestionGate,
+  diagnosePpaSymptoms,
+  buildReadOnlyRtlRecommendations,
+  selectParetoFrontier,
+  parsePlacementFailure,
+  resolveDefaultAutopilotBudget,
+  isActiveAutopilotStatus,
+  autopilotStatusLabel,
+  computeAutopilotStageProgress,
+  estimateScoutFrequency,
+  buildAutopilotDecisionCopilotPrompt,
+  describePersistenceMode,
+  mergeTuningTargets,
+  isForbiddenTuningParam,
+  evaluateTuningGoal,
+  rankTuningCandidates,
+  buildTuningSessionReceipt,
+  buildLocalServerTuningBudget,
+  buildTuningApprovalCopilotPrompt,
+  type TuningSessionRecord,
+  type TuningCandidateRecord,
+  type AutopilotPendingDecision,
   RTL_STUDIO_PRESETS,
   RTL_STUDIO_OFFLINE_TEMPLATES,
   checkMpc66PortContract,
@@ -33,7 +57,7 @@ import {
 
 describe('kit and priors versions', () => {
   it('maps legacy tapeout mode and preserves both explicit modes', () => {
-    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.3.0', 1])
+    expect([AI_KIT_VERSION, AI_CONTRACT_VERSION]).toEqual(['0.4.0', 1])
     expect(
       (['tapeout', 'beginner', 'expert'] as const).map(normalizeExperienceMode),
     ).toEqual(['beginner', 'beginner', 'expert'])
@@ -64,6 +88,34 @@ describe('kit and priors versions', () => {
     },
     pre_route_prune_gates: { sample_count: 4, std_ut_guard: 0, congestion_limit: 5 },
   }
+  it('uses calibrated growth limits only when evidence qualifies', () => {
+    const input = { plannedCoreUtil: 70, cellCount: 5000 }
+    expect(estimateBackendInflationSafetyWindow(input)).toMatchObject({
+      plannedCoreUtil: 0.7,
+      estimatedGrowthFactor: 1.24,
+      predictedFinalStdUt: 0.868,
+      riskLevel: 'watch',
+      recommendedCoreUtil: 0.65,
+      shouldAdjust: true,
+    })
+    const priors = resolveAgentPriors(release, runtime)
+    expect(estimateBackendInflationSafetyWindow({ ...input, priors })).toMatchObject({
+      estimatedGrowthFactor: 1.6,
+      predictedFinalStdUt: 1.12,
+      riskLevel: 'cliff',
+      recommendedCoreUtil: 0.48,
+      shouldAdjust: true,
+    })
+    const gate = {
+      completedSteps: ['08_Timing optimization_sizer'],
+      stdCellUtilization: 0.8,
+    }
+    expect(evaluatePreRouteCongestionGate(gate)).toBeNull()
+    expect(evaluatePreRouteCongestionGate({ ...gate, priors })).toMatchObject({
+      stage: 'timing_optimization',
+      thresholdDetail: 'stdUt 0.8 > 0.72',
+    })
+  })
   it('clamps dependent limits, falls back for weak evidence and rejects unknown schemas', () => {
     const result = resolveAgentPriors(release, runtime)
     expect(result).toMatchObject({
@@ -991,5 +1043,318 @@ describe('ICS55 9T recipes', () => {
         { workspaceId: 'b', signoffPassed: true },
       ])?.winner.workspaceId,
     ).toBe('b')
+  })
+})
+
+const metrics = {
+  setupWns: 0.1,
+  holdWns: 0,
+  drcCount: 0,
+  lvsCount: 0,
+  coreUtilization: 0.65,
+  dieArea: 5000,
+  powerTotalUw: 1500,
+  frequencyMaxMhz: 120,
+}
+
+describe('PPA solver contracts', () => {
+  it('respects slot and power limits and converts µW, mW and W', () => {
+    expect(
+      buildPpaObjectiveContract({
+        goalMode: 'target_frequency',
+        hardTargets: { maxPowerMw: 2, maxDieAreaUm2: 6000 },
+        mpcSlotAreaUm2: 5500,
+      }),
+    ).toEqual({
+      preference: 'max_frequency',
+      searchMode: 'quick_converge',
+      qorProfile: 'timing_critical',
+      hardTargets: { maxPowerMw: 2, maxDieAreaUm2: 5500 },
+      powerBudgetW: 0.002,
+    })
+    expect(
+      buildPpaObjectiveContract({ objective: 'power', baselinePowerUw: 10000 })
+        .powerBudgetW,
+    ).toBeCloseTo(0.0085)
+  })
+  it('only prunes before routing on completed trigger stages above the guard', () => {
+    const input = { completedSteps: ['05_place_dreamplace'], stdCellUtilization: 0.86 }
+    expect(evaluatePreRouteCongestionGate(input)).toBeNull()
+    expect(
+      evaluatePreRouteCongestionGate({ ...input, congestionSeverity: 0.4 }),
+    ).toMatchObject({
+      stage: 'placement',
+      reason: 'pruned_pre_route_congestion',
+      thresholdDetail: '拥塞严重度 0.4 > 0.35',
+    })
+    expect(
+      evaluatePreRouteCongestionGate({
+        completedSteps: ['Timing Opt', '12_route_ecc'],
+        stdCellUtilization: 1,
+      }),
+    ).toBeNull()
+    expect(parsePlacementFailure('utilization 107% is larger than')).toEqual({
+      areaInfeasible: true,
+      observedUtilizationRatio: 1.07,
+    })
+  })
+  it('prioritizes critical violations and preserves RTL path evidence', () => {
+    const input = {
+      metrics: { ...metrics, setupWns: -1, holdWns: -0.2, drcCount: 2, tdrcCount: 1 },
+      targets: { maxPowerMw: 1 },
+    }
+    expect(diagnosePpaSymptoms(input).map((s) => s.kind)).toEqual([
+      'congestion_cliff',
+      'residual_hold',
+      'setup_shortfall',
+      'tdrc_violations',
+      'power_over_target',
+    ])
+    const advice = buildReadOnlyRtlRecommendations({
+      ...input,
+      stagnationCount: 2,
+      staPaths: [
+        {
+          startpoint: 'a',
+          endpoint: 'b',
+          attribution: { logicLevels: 14, maxFanout: 40 },
+        },
+      ],
+    })
+    expect(advice.map((r) => r.category)).toEqual([
+      'pipeline_depth',
+      'fanout_or_structure',
+      'clock_gating_power',
+    ])
+    expect(advice.every((r) => r.readOnly)).toBe(true)
+    expect(advice[0].studioPromptHint).toContain('a → b')
+  })
+  it('removes dominated solutions even when scored higher', () => {
+    const a = {
+      workspaceId: 'a',
+      label: 'A',
+      metrics,
+      goalSatisfied: true,
+      score: 10,
+      sets: [],
+    }
+    expect(
+      selectParetoFrontier([
+        a,
+        { ...a, workspaceId: 'b', metrics: { ...metrics, dieArea: 5100 }, score: 100 },
+      ]).map((s) => s.workspaceId),
+    ).toEqual(['a'])
+  })
+})
+
+describe('Autopilot deployments', () => {
+  it('keeps separate immutable cloud and server budgets', () => {
+    expect(resolveDefaultAutopilotBudget('cloud')).toEqual({
+      maxRepairRounds: 3,
+      maxWallSec: 3600,
+    })
+    expect(resolveDefaultAutopilotBudget('local_server')).toEqual({
+      maxRepairRounds: 5,
+      maxWallSec: 14400,
+    })
+    expect(Object.isFrozen(resolveDefaultAutopilotBudget('local_server'))).toBe(true)
+    for (const mode of [
+      'cloud',
+      'systemd_user',
+      'detached_daemon',
+      'window_bound',
+    ] as const) {
+      const info = describePersistenceMode(mode)
+      expect(info.survivesWindowClose).toBe(mode !== 'window_bound')
+      expect(info.detail.length).toBeGreaterThan(0)
+    }
+  })
+  it('keeps pauses active while marking only the current stage waiting', () => {
+    expect(isActiveAutopilotStatus('awaiting_credentials')).toBe(true)
+    expect(autopilotStatusLabel('awaiting_credentials')).toBe('等待模型凭据')
+    for (const [status, current] of [
+      ['repairing', 'active'],
+      ['awaiting_decision', 'waiting'],
+      ['awaiting_credentials', 'waiting'],
+      ['failed', 'failed'],
+    ] as const) {
+      const progress = computeAutopilotStageProgress({ status, currentStage: 'repair' })
+      expect(progress.map((p) => p.status)).toEqual([
+        'done',
+        'done',
+        'done',
+        current,
+        'pending',
+        'pending',
+      ])
+      expect(progress[3].label).toBe('智能签核修复')
+    }
+    expect(
+      computeAutopilotStageProgress({
+        status: 'succeeded',
+        currentStage: 'harden',
+      }).every((p) => p.status === 'done'),
+    ).toBe(true)
+  })
+  it('prefers measured speed and derives a fallback from slack', () => {
+    const clock = { clockPeriodNs: 8, setupWnsNs: -2 }
+    expect(estimateScoutFrequency({ ...clock, measuredFrequencyMaxMhz: null })).toEqual({
+      estimatedFmaxMhz: 100,
+      recommendedSafeMhz: 85,
+      recommendedBalancedMhz: 95,
+    })
+    expect(
+      estimateScoutFrequency({ ...clock, measuredFrequencyMaxMhz: 200 })
+        .recommendedSafeMhz,
+    ).toBe(170)
+    expect(
+      estimateScoutFrequency({
+        ...clock,
+        clockPeriodNs: null,
+        measuredFrequencyMaxMhz: 0,
+      }).estimatedFmaxMhz,
+    ).toBeNull()
+  })
+  it('includes recommendations and redacts secrets from advice requests', () => {
+    const decision: AutopilotPendingDecision = {
+      id: 'd',
+      title: '调整主频',
+      kind: 'frequency_compromise',
+      summary: '时序紧张',
+      reason: 'WNS',
+      createdAt: '',
+      recommendedOptionId: 'a',
+      options: [
+        {
+          id: 'a',
+          kind: 'relax_frequency',
+          label: '降频',
+          description: '留出余量',
+          proposedFrequencyMhz: 80,
+        },
+      ],
+    }
+    const prompt = buildAutopilotDecisionCopilotPrompt(decision, '第二轮 token=private')
+    for (const word of ['调整主频', '降频', '推荐', '80 MHz', '第二轮'])
+      expect(prompt).toContain(word)
+    expect(prompt).not.toContain('private')
+    expect(
+      buildAutopilotDecisionCopilotPrompt(
+        { ...decision, kind: 'credentials_needed' },
+        'private',
+      ),
+    ).not.toContain('private')
+  })
+})
+
+describe('tuning decisions and receipts', () => {
+  const targets = mergeTuningTargets(
+    { maxPowerMw: 2, maxDrcCount: 1 },
+    { maxPowerMw: undefined, maxDrcCount: 0 },
+  )
+  const best: TuningCandidateRecord = {
+    label: 'A',
+    rationale: 'reduce density',
+    sets: ['floorplan.core_util=0.65'],
+    workspaceId: 'a',
+    status: 'succeeded',
+    jobId: null,
+    metrics,
+  }
+  const other = { ...best, workspaceId: 'b', metrics: { ...metrics, powerTotalUw: 2500 } }
+  it('preserves project targets and rejects protected or display-only overrides', () => {
+    expect(targets).toEqual({
+      maxPowerMw: 2,
+      maxDrcCount: 0,
+      objective: 'balanced',
+      fromStep: 'synthesis',
+      toStep: 'sta',
+    })
+    expect(mergeTuningTargets()).toMatchObject({
+      minSetupWnsNs: 0,
+      minHoldWnsNs: 0,
+      maxDrcCount: 0,
+    })
+    for (const key of [
+      'foo:PDK.path',
+      'geometry.snapshot',
+      'flow.skip_display_plots',
+      'design.frequency_mhz',
+      'macro.file',
+      'replay.enabled',
+      'run.command',
+    ])
+      expect(isForbiddenTuningParam(key)).toBe(true)
+    expect(isForbiddenTuningParam('place:place.target_density')).toBe(false)
+  })
+  it('ranks passing constraints ahead of missing evidence and normalizes power', () => {
+    expect(evaluateTuningGoal(metrics, targets)).toMatchObject({
+      satisfied: true,
+      passedCount: 2,
+      checks: expect.arrayContaining([
+        { metric: 'maxPowerMw', target: 2, actual: 1.5, margin: 0.5, passed: true },
+      ]),
+    })
+    expect(evaluateTuningGoal(null, targets).missingMetrics).toEqual([
+      'maxDrcCount',
+      'maxPowerMw',
+    ])
+    expect(rankTuningCandidates([other, best], targets)).toEqual([best, other])
+  })
+  it('preserves mode, approval context and evaluated counts', () => {
+    const createdAt = '2026-01-01T00:00:00Z'
+    const session: TuningSessionRecord = {
+      id: 's',
+      projectId: 'p',
+      ownerId: 'u',
+      sourceWorkspaceId: 'base',
+      status: 'awaiting_approval',
+      plannerMode: 'step_approval',
+      targets,
+      budget: buildLocalServerTuningBudget('deep_pareto'),
+      currentRound: 1,
+      stagnationCount: 0,
+      bestCandidateWorkspaceId: 'a',
+      bestScore: 200,
+      bestGoalSatisfied: true,
+      bestMetrics: metrics,
+      adoptRequiresConfirmation: true,
+      createdAt,
+      updatedAt: '2026-01-01T00:00:12Z',
+      finishedAt: null,
+      rounds: [
+        {
+          roundIndex: 1,
+          plannerUsed: 'deterministic',
+          analysisSummary: 'ok',
+          improved: true,
+          createdAt,
+          proposedCandidates: [
+            best,
+            other,
+            { ...best, workspaceId: 'c', status: 'pending' },
+          ],
+          pendingProposals: [
+            { label: best.label, rationale: best.rationale, sets: best.sets },
+          ],
+        },
+      ],
+    }
+    expect(session.budget).toMatchObject({ maxRounds: 4, maxWallSec: 14400 })
+    expect(buildLocalServerTuningBudget('quick_converge')).toMatchObject({
+      maxRounds: 2,
+      maxWallSec: 14400,
+    })
+    expect(buildTuningApprovalCopilotPrompt(session)).toContain(
+      'floorplan.core_util=0.65',
+    )
+    expect(buildTuningSessionReceipt(session)).toMatchObject({
+      sessionId: 's',
+      wallSec: 12,
+      candidatesEvaluated: 2,
+      roundsCount: 1,
+      goalCheck: { satisfied: true },
+      adoptRequiresConfirmation: true,
+    })
   })
 })

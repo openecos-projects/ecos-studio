@@ -39,7 +39,7 @@ export function useLocalProject(close: () => void) {
     target.value = selection.paths[0]
     return true
   }
-  async function open(result: LocalRtlCreateProjectResult) {
+  async function open(result: LocalRtlCreateProjectResult, autopilot = false) {
     created.value = result
     const path = joinLocalPath(result.projectPath, result.workspaceId)
     const projectContext = { projectRoot: result.projectPath, projectName: name.value }
@@ -49,8 +49,10 @@ export function useLocalProject(close: () => void) {
     )
     if (!opened) throw Error('工程已创建，请重试打开工作区 · ' + path)
     await router.push({
-      path: '/workspace/home',
-      query: workspaceRouteQueryFromProjectContext(path, projectContext),
+      path: autopilot ? '/workspace/autopilot' : '/workspace/home',
+      query: autopilot
+        ? { launch: '1' }
+        : workspaceRouteQueryFromProjectContext(path, projectContext),
     })
     close()
   }
