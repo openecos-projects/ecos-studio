@@ -6,6 +6,10 @@
     parts.url = "github:hercules-ci/flake-parts";
     treefmt-nix.url = "github:numtide/treefmt-nix";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
+    ecos-agent = {
+      url = "github:openecos-projects/ecos-agent/f6cd774b56899039895e10ac579a60e7c6f72b21";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     ecc.url = "git+https://github.com/openecos-projects/ecc.git";
   };
 
@@ -33,7 +37,9 @@
           ...
         }:
         {
+          packages.ecos-agent = inputs'.ecos-agent.packages.default;
           packages.default = pkgs.callPackage ./ecos/gui {
+            inherit (self'.packages) ecos-agent;
             chipcompiler-cli = ecc.packages.${system}.default;
             inherit (ecc.inputs.infra.packages.${system}) yosysWithSlang;
           };
@@ -52,6 +58,7 @@
             );
             nativeBuildInputs = with pkgs; [
               ecc.inputs.infra.packages.${system}.yosysWithSlang
+              self'.packages.ecos-agent
               nodejs
               pnpm
               uv

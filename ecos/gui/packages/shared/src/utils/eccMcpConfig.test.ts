@@ -4,7 +4,7 @@ import { buildEccMcpClientSnippet } from './eccMcpConfig.ts'
 const local = {
   mode: 'local',
   policy: 'candidate',
-  command: "/home/designer's tools/ecos-ecc",
+  command: "/home/designer's tools/ecos-agent",
   projectPath: '/workspace/chip design',
 } as const
 
@@ -30,7 +30,7 @@ describe('buildEccMcpClientSnippet', () => {
       },
     })
     expect(snippet.installCommand).toBe(
-      "claude mcp add --transport stdio --scope project ecos-ecc -- '/home/designer'\\''s tools/ecos-ecc' 'mcp' '--mode' 'local' '--policy' 'candidate' '--project' '/workspace/chip design'",
+      "claude mcp add --transport stdio --scope project ecos-ecc -- '/home/designer'\\''s tools/ecos-agent' 'mcp' '--mode' 'local' '--policy' 'candidate' '--project' '/workspace/chip design'",
     )
   })
 
@@ -40,13 +40,13 @@ describe('buildEccMcpClientSnippet', () => {
       client: 'codex',
       mode: 'cloud',
       policy: 'workspace-write',
-      command: 'C:\\Program Files\\ECC\\ecc.exe',
+      command: 'C:\\Program Files\\ECC\\ecos-agent.exe',
     })
     expect(snippet).toEqual({
       filename: '~/.codex/config.toml',
       config: [
         '[mcp_servers.ecos_ecc]',
-        'command = "C:\\\\Program Files\\\\ECC\\\\ecc.exe"',
+        'command = "C:\\\\Program Files\\\\ECC\\\\ecos-agent.exe"',
         'args = ["mcp", "--mode", "cloud", "--cloud-url", "https://factory.openecos.com/eda", "--token-env", "ECC_API_TOKEN", "--policy", "workspace-write"]',
         'env_vars = ["ECC_API_TOKEN"]',
         '',
@@ -89,6 +89,39 @@ describe('buildEccMcpClientSnippet', () => {
       })
       if (client === 'claude-code') {
         expect(snippet.installCommand).toContain("--env 'FACTORY_TOKEN=${FACTORY_TOKEN}'")
+      }
+    },
+  )
+
+  it('accepts direct aliases and isolated Python launch prefixes', () => {
+    const alias = buildEccMcpClientSnippet({
+      ...local,
+      client: 'cursor',
+      command: '/bin/ecc-mcp',
+    })
+    expect(JSON.parse(alias.config).mcpServers['ecos-ecc'].args[0]).toBe('--mode')
+    const python = buildEccMcpClientSnippet({
+      ...local,
+      client: 'codex',
+      command: 'python3',
+      prefixArgs: ['-I', '/user data/agent.pyz', 'mcp'],
+    })
+    expect(python.config).toContain(
+      'args = ["-I", "/user data/agent.pyz", "mcp", "--mode"',
+    )
+  })
+
+  it.each(['claude-code', 'codex', 'cursor'] as const)(
+    'rejects ephemeral paths and ECC commands for %s',
+    (client) => {
+      for (const override of [
+        { command: '/tmp/.mount_ECOS/bin/agent' },
+        { prefixArgs: ['-I', '/tmp/.mount_ECOS/agent.pyz', 'mcp'] },
+        { command: '/bin/ecc' },
+      ]) {
+        expect(() => buildEccMcpClientSnippet({ ...local, client, ...override })).toThrow(
+          /Choose a/,
+        )
       }
     },
   )

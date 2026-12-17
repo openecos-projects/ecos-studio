@@ -14,6 +14,21 @@
         {{ status ? availabilityLabels[status.availability] : 'Check failed' }}
       </span>
     </div>
+    <p v-if="status?.launch" class="ecc-mcp-card__detail">
+      ecos-agent {{ status.agentVersion }} ({{ status.launch.source }}) · Contract v{{
+        status.contractMajor
+      }}
+      <br />
+      ECC backend
+      {{
+        status.backendAvailable
+          ? status.eccVersion || 'detected (version unknown)'
+          : 'unavailable'
+      }}
+      · Frontend {{ status.frontendAvailable ? 'available' : 'unavailable' }} · Cloud
+      proxy
+      {{ status.cloudProxyAvailable ? 'available' : 'unavailable' }}
+    </p>
     <code v-if="status?.command" class="ecc-mcp-card__command">{{ status.command }}</code>
     <p v-if="status?.detail || checkFailed" class="ecc-mcp-card__detail">
       {{ checkFailed ? 'Could not check ECC MCP availability.' : status?.detail }}
@@ -25,7 +40,7 @@
       <button
         type="button"
         class="ecc-mcp-card__primary"
-        :disabled="checking || status?.availability !== 'ready' || !status.command"
+        :disabled="checking || status?.availability !== 'ready' || !status.launch"
         @click="open = true"
       >
         Configure MCP…
@@ -47,7 +62,13 @@
             Local</label
           >
           <label
-            ><input v-model="mode" type="radio" name="ecc-mcp-mode" value="cloud" />
+            ><input
+              v-model="mode"
+              type="radio"
+              name="ecc-mcp-mode"
+              value="cloud"
+              :disabled="!status?.cloudProxyAvailable"
+            />
             Cloud</label
           >
         </fieldset>
@@ -131,8 +152,8 @@ import { fetchEccMcpStatus } from '@/api/eccMcp'
 
 const availabilityLabels: Record<DesktopEccMcpAvailability, string> = {
   ready: 'Ready',
-  unsupported_cli: 'Unsupported CLI',
-  missing_cli: 'CLI missing',
+  unsupported_cli: 'Unsupported contract',
+  missing_cli: 'Agent missing',
   error: 'Check failed',
 }
 
@@ -152,14 +173,15 @@ const client = ref<DesktopEccMcpClientId>('claude-code')
 const copyMessage = ref('')
 
 const preview = computed(() => {
-  if (status.value?.availability !== 'ready' || !status.value.command) return null
+  if (status.value?.availability !== 'ready' || !status.value.launch) return null
   try {
     return {
       snippet: buildEccMcpClientSnippet({
         client: client.value,
         mode: mode.value,
         policy: policy.value,
-        command: status.value.command,
+        command: status.value.launch.command,
+        prefixArgs: status.value.launch.prefixArgs,
         cloudUrl: cloudUrl.value,
         tokenEnv: status.value.defaultTokenEnv,
       }),
@@ -184,6 +206,7 @@ async function refreshStatus(): Promise<void> {
   checkFailed.value = false
   try {
     status.value = await fetchEccMcpStatus()
+    if (!status.value?.cloudProxyAvailable) mode.value = 'local'
   } catch {
     status.value = null
     checkFailed.value = true
@@ -281,6 +304,7 @@ onMounted(refreshStatus)
 
 .ecc-mcp-config {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 
@@ -315,6 +339,8 @@ onMounted(refreshStatus)
 }
 
 .ecc-mcp-config__preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 16rem;
   margin: 0.375rem 0 0.75rem;
   overflow: auto;

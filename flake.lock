@@ -63,6 +63,27 @@
         "ecc"
       ]
     },
+    "ecos-agent": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797511741,
+        "narHash": "sha256-WbUCbCmoox9rFcL3Hn777othY9qAAkpr+VIP7mpCtpA=",
+        "owner": "openecos-projects",
+        "repo": "ecos-agent",
+        "rev": "f6cd774b56899039895e10ac579a60e7c6f72b21",
+        "type": "github"
+      },
+      "original": {
+        "owner": "openecos-projects",
+        "repo": "ecos-agent",
+        "rev": "f6cd774b56899039895e10ac579a60e7c6f72b21",
+        "type": "github"
+      }
+    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": "nixpkgs-lib"
@@ -296,6 +317,7 @@
     "root": {
       "inputs": {
         "ecc": "ecc",
+        "ecos-agent": "ecos-agent",
         "nixpkgs": "nixpkgs_3",
         "parts": "parts_2",
         "treefmt-nix": "treefmt-nix_2"

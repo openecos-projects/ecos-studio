@@ -23,7 +23,7 @@ async function setup() {
   const events: CopilotStreamPayload[] = []
   const workspaceStillActive = vi.fn().mockResolvedValue(true)
   const turn: CopilotTurn = {
-    command: 'ecc',
+    launch: null,
     env: {},
     policy: 'read-only',
     signal: controller.signal,

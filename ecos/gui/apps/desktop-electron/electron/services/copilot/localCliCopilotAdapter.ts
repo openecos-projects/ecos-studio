@@ -10,7 +10,7 @@ import type {
 import {
   abortable,
   childExit,
-  eccMcpArgs,
+  agentMcpArgs,
   lines,
   object,
   stopChild,
@@ -83,8 +83,9 @@ export class LocalCliCopilotAdapter {
 
   async run(tool: CopilotLocalCliTool, turn: CopilotTurn): Promise<void> {
     assertLocalCliAllowedByEgress(tool, turn.egressPolicy ?? 'external_allowed')
+    if (!turn.launch) throw Error('ecos-agent is unavailable.')
     const env = cliEnvironment(turn.env)
-    const mcpArgs = eccMcpArgs(turn)
+    const mcpArgs = agentMcpArgs(turn)
     const runtimeEnv = Object.fromEntries(
       Object.entries(env).filter(
         ([name, value]) =>
@@ -125,7 +126,7 @@ export class LocalCliCopilotAdapter {
           config,
           JSON.stringify({
             mcpServers: {
-              ecc: { command: turn.command, args: mcpArgs, env: runtimeEnv },
+              ecc: { command: turn.launch.command, args: mcpArgs, env: runtimeEnv },
               ...(bridge ? { chip_viewer: bridge.config } : {}),
             },
           }),
@@ -164,7 +165,7 @@ export class LocalCliCopilotAdapter {
           '-C',
           turn.context.projectRoot,
           '-c',
-          `mcp_servers.ecc.command=${JSON.stringify(turn.command)}`,
+          `mcp_servers.ecc.command=${JSON.stringify(turn.launch.command)}`,
           '-c',
           `mcp_servers.ecc.args=${JSON.stringify(mcpArgs)}`,
           '-c',

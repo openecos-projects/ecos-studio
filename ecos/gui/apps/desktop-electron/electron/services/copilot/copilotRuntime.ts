@@ -9,6 +9,7 @@ import type {
 import { setTimeout as delay } from 'node:timers/promises'
 import { StringDecoder } from 'node:string_decoder'
 import type {
+  AgentLaunch,
   CopilotPolicy,
   CopilotSendMessageRequest,
   CopilotStreamPayload,
@@ -23,7 +24,7 @@ export type CopilotSpawn = (
 
 export interface CopilotTurn {
   context: CopilotWindowContext & { projectRoot: string; workspacePath: string }
-  command: string
+  launch: AgentLaunch | null
   env: NodeJS.ProcessEnv
   policy: CopilotPolicy
   egressPolicy?: import('@ecos/ai-core').AiEgressPolicy
@@ -38,9 +39,11 @@ export interface CopilotTurn {
   readWorkspaceRevision?(): Promise<number>
 }
 
-export function eccMcpArgs(turn: CopilotTurn): string[] {
+export function agentMcpArgs(turn: CopilotTurn): string[] {
+  if (!turn.launch) throw Error('ecos-agent is unavailable.')
+  const ecc = turn.env.ECOS_ECC_BIN
   return [
-    'mcp',
+    ...turn.launch.prefixArgs,
     '--mode',
     'local',
     '--policy',
@@ -49,6 +52,7 @@ export function eccMcpArgs(turn: CopilotTurn): string[] {
     turn.context.projectRoot,
     '--max-output-bytes',
     '16384',
+    ...(ecc ? ['--ecc-bin', ecc] : []),
   ]
 }
 

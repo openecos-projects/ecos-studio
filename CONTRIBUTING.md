@@ -9,6 +9,7 @@ toolchain integration used by the release build.
 - `ecos/` - ECOS Studio desktop application and packaging scripts.
 - `ecos/gui/` - Electron, Vue, TypeScript, and pnpm workspace.
 - `ecc/` - ECC submodule.
+- `ecos-agent/` - Independent MCP server for Copilot and external coding clients.
 - `ip/` - IP submodules and local templates.
 - `pdk/` - PDK submodules.
 - `.github/` - CI, release, version checks, and shared GitHub Actions.
@@ -27,10 +28,11 @@ build.
 The main tools are:
 
 - Node.js LTS and pnpm for `ecos/gui`.
-- Python 3.11 and uv for ECC CLI packaging inputs.
+- Python 3.11+ for ecos-agent integration tests and zipapp packaging, and uv
+  for ECC CLI packaging inputs.
 - Nix is optional, but recommended for entering a development shell before ECC
   dependency sync.
-- Git submodules for `ecc`, `ip/retroSoC`, and `pdk/icsprout55-pdk`.
+- Git submodules for `ecc`, `ecos-agent`, `ip/retroSoC`, and `pdk/icsprout55-pdk`.
 
 From the repository root:
 

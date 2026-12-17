@@ -131,6 +131,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Checkout and stage ecos-agent
+        shell: bash
+        env:
+          PYTHON: python
+        run: |
+          git submodule update --init ecos-agent
+          bash ecos/scripts/stage-ecos-agent.sh
+
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer
         run: cargo build --release -p chip-viewer-native
@@ -186,6 +194,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Checkout and stage ecos-agent
+        shell: bash
+        env:
+          PYTHON: python
+        run: |
+          git submodule update --init ecos-agent
+          bash ecos/scripts/stage-ecos-agent.sh
 
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer

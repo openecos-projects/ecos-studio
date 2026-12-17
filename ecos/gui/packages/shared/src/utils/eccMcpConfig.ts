@@ -11,6 +11,7 @@ interface EccMcpClientOptions {
   mode: DesktopEccMcpMode
   policy: DesktopEccMcpPolicy
   command: string
+  prefixArgs?: readonly string[]
   cloudUrl?: string
   tokenEnv?: string
   projectPath?: string
@@ -52,12 +53,13 @@ export function buildEccMcpClientSnippet({
   mode,
   policy,
   command,
+  prefixArgs = /(?:^|[\\/])ecc-mcp(?:\.exe)?$/i.test(command) ? [] : ['mcp'],
   cloudUrl = ECC_MCP_DEFAULT_CLOUD_URL,
   tokenEnv = ECC_MCP_DEFAULT_TOKEN_ENV,
   projectPath,
 }: EccMcpClientOptions): EccMcpClientSnippet {
   const cloud = mode === 'cloud'
-  const args = ['mcp', '--mode', mode]
+  const args = [...prefixArgs, '--mode', mode]
   if (cloud) {
     validateCloudUrl(cloudUrl)
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tokenEnv)) {
@@ -67,6 +69,13 @@ export function buildEccMcpClientSnippet({
   }
   args.push('--policy', policy)
   if (!cloud && projectPath) args.push('--project', projectPath)
+
+  if ([command, ...args].some((arg) => arg.includes('/tmp/.mount_'))) {
+    throw new Error('Choose a persistent path outside the AppImage mount.')
+  }
+  if (/(?:^|[\\/])(?:ecos-)?ecc(?:\.(?:exe|cmd))?$/i.test(command)) {
+    throw new Error('Choose an ecos-agent executable.')
+  }
 
   if (client === 'codex') {
     const lines = [

@@ -2,13 +2,25 @@ import { spawn } from 'node:child_process'
 import {
   abortable,
   childExit,
-  eccMcpArgs,
+  agentMcpArgs,
   lines,
   object,
   stopChild,
   type CopilotTurn,
   type CopilotSpawn,
 } from './copilotRuntime'
+
+// Execution may block for an hour in the backend. Allow time for the
+// agent to return the final diagnostics and keep user cancellation active.
+const executionTools = new Set([
+  'ecc_candidate_run',
+  'ecc_project_configure',
+  'ecc_sim_run',
+  'ecc_fastcheck',
+  'ecc_fe_check',
+  'ecc_sweep_create',
+  'ecc_tune_session',
+])
 
 export interface McpTool {
   name: string
@@ -28,7 +40,8 @@ export class CopilotMcpClient {
     launch: CopilotSpawn = spawn,
   ) {
     turn.signal.throwIfAborted()
-    this.child = launch(turn.command, eccMcpArgs(turn), {
+    if (!turn.launch) throw Error('ecos-agent is unavailable.')
+    this.child = launch(turn.launch.command, agentMcpArgs(turn), {
       cwd: turn.context.projectRoot,
       env: turn.env,
       shell: false,
@@ -102,7 +115,13 @@ export class CopilotMcpClient {
     params: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     if (this.closing) throw new Error('The Copilot ECC MCP session is closed.')
-    const signal = AbortSignal.any([this.turn.signal, AbortSignal.timeout(30_000)])
+    const timeout =
+      method !== 'tools/call'
+        ? 30_000
+        : executionTools.has(String(params.name))
+          ? 3_660_000
+          : 330_000
+    const signal = AbortSignal.any([this.turn.signal, AbortSignal.timeout(timeout)])
     const id = ++this.id
     signal.throwIfAborted()
     this.write({ id, method, params })
@@ -111,7 +130,8 @@ export class CopilotMcpClient {
         async (error: unknown) => {
           await this.close()
           if (this.turn.signal.aborted) throw this.turn.signal.reason
-          if (signal.aborted) throw new Error('ECC MCP did not reply within 30 seconds.')
+          if (signal.aborted)
+            throw new Error(`ECC MCP did not reply within ${timeout / 1000} seconds.`)
           throw error
         },
       )

@@ -984,7 +984,7 @@ the viewport as a PNG.
 
 ## ECC MCP (External Coding Agents)
 
-Open **Resource Manager → ECC MCP** to check whether Studio found an ECC CLI with headless MCP support. Choose your coding client and copy the configuration shown in the card into that client’s MCP settings. The client starts the installed ECC CLI with `ecc mcp` and communicates with it over standard input and output.
+Open **Resource Manager → ECC MCP** to see the detected ecos-agent version, launch source, ECC backend, frontend, and cloud proxy availability. Choose a client and copy its configuration into the client’s MCP settings. The client launches `ecos-agent mcp` over standard input and output. Cloud proxy mode and standalone RTL tools work without a local ECC installation. To use a specific installation, set `ECOS_AGENT_BIN` to the absolute path of its executable before starting Studio.
 
 ## Frontend Design (Experimental)
 
