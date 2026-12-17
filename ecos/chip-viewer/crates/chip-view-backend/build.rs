@@ -32,6 +32,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/viewport_query_cache.h");
     println!("cargo:rerun-if-changed=cpp/overview_disk_cache.h");
     println!("cargo:rerun-if-changed=cpp/chip_view_backend.cpp");
+    println!("cargo:rerun-if-changed=cpp/route_contacts.h");
     println!("cargo:rerun-if-changed=cpp/ThumbnailRenderer.cpp");
     println!("cargo:rerun-if-changed=cpp/ThumbnailRenderer.h");
     println!("cargo:rerun-if-changed=cpp/pin_projection.h");

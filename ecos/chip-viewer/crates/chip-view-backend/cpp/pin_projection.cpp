@@ -1,4 +1,5 @@
 #include "pin_projection.h"
+#include <utility>
 
 #include "context/DatabaseContext.h"
 #include "design/DesignStore.h"
@@ -10,7 +11,7 @@ void PinProjection::append(const eccdb::DatabaseContext& context, const eccdb::P
                            eccdb::DesignInstanceTermId id)
 {
   using namespace eccdb;
-  const auto& term = context.design().netlistStorage().instanceTerm(id);
+  const auto& term = std::as_const(context.design()).netlistStorage().instanceTerm(id);
   const auto& master_term = context.library()->masterTermStorage().masterTerm(term.master_term);
   for (const auto port : master_term.ports) {
     uint32_t rectangle_ordinal = 0;
@@ -71,7 +72,7 @@ PinProjection project_instance_pins(const eccdb::DatabaseContext& context,
                                     std::span<const eccdb::DesignInstanceId> instances)
 {
   PinProjection result;
-  const auto& netlist = context.design().netlistStorage();
+  const auto& netlist = std::as_const(context.design()).netlistStorage();
   const auto physical = eccdb::PhysicalDesignService{context};
   for (const auto instance : instances) {
     for (const auto term : netlist.instanceTerms(instance)) result.append(context, physical, term);

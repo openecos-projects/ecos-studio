@@ -47,6 +47,12 @@ impl LoadedViewer {
                 .then(|| canvas.source().primary_path().clone())
         });
 
+        let route_edit = if edit_enabled && edit_command_dir.is_some() && edit_result_dir.is_some()
+        {
+            route_edit::NativeRouteEdit::for_step(analysis_paths.step.as_deref())
+        } else {
+            Default::default()
+        };
         let all_visible = env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref());
         let initial_zoom = std::env::var(PERF_INITIAL_ZOOM_ENV)
             .ok()
@@ -68,7 +74,7 @@ impl LoadedViewer {
             for layer in &mut layers {
                 layer.visible = step_view.physical_layers.contains(&layer.layer_id);
             }
-        } else if !edit_enabled || all_visible {
+        } else if !edit_enabled || all_visible || route_edit.workspace {
             set_layer_visibility(&mut layers, true);
             object_visibility.set_all_visible(true);
         }
@@ -82,7 +88,7 @@ impl LoadedViewer {
         } else {
             AnalysisTab::Map
         };
-        let macro_staging = if edit_enabled {
+        let macro_staging = if edit_enabled && !route_edit.workspace {
             native_macro_staging
         } else {
             None
@@ -144,7 +150,7 @@ impl LoadedViewer {
             selected: None,
             pending_focus: None,
             macro_interaction: None,
-            route_edit: route_edit::NativeRouteEdit::default(),
+            route_edit,
             pending_session_action: None,
             workspace_sync_id: None,
             confirm_workspace_sync: false,
@@ -4890,6 +4896,7 @@ impl LoadedViewer {
 
     fn can_sync_workspace(&self) -> bool {
         self.native_canvas.is_some()
+            && !self.route_edit.workspace
             && self.native_save_snapshot.is_none()
             && self.edit_command_dir.is_some()
             && self.edit_result_dir.is_some()
@@ -4933,6 +4940,12 @@ impl LoadedViewer {
                 }
                 return;
             }
+            if self.route_edit.workspace {
+                if let Some(dir) = self.edit_command_dir.clone() {
+                    self.start_native_save(session, dir, close_after);
+                }
+                return;
+            }
             if let Some(output) = self.native_save_snapshot.clone() {
                 if canvas.source().is_native_save_target(&output) {
                     self.start_native_save(session, output, close_after);
@@ -4970,16 +4983,8 @@ impl LoadedViewer {
         } else {
             None
         };
-        let Some(command_dir) = self.edit_command_dir.clone() else {
-            self.last_edit_result = Some("edit command directory is missing".to_string());
-            return;
-        };
-        let Some(result_dir) = self.edit_result_dir.clone() else {
-            self.last_edit_result = Some("edit result directory is missing".to_string());
-            return;
-        };
-
         let command = SessionActionCommand {
+            native_routes: None,
             command_id: self.allocate_command_id(),
             action,
             native_dbu_per_micron: native_placements
@@ -4990,6 +4995,25 @@ impl LoadedViewer {
                 .workspace_sync_id
                 .filter(|_| action == SessionActionKind::Save),
         };
+        self.submit_session_action(command, native_save_revision, close_after);
+    }
+
+    fn submit_session_action(
+        &mut self,
+        command: SessionActionCommand,
+        native_save_revision: Option<u64>,
+        close_after: bool,
+    ) {
+        let action = command.action;
+        let Some(command_dir) = self.edit_command_dir.clone() else {
+            self.last_edit_result = Some("edit command directory is missing".to_string());
+            return;
+        };
+        let Some(result_dir) = self.edit_result_dir.clone() else {
+            self.last_edit_result = Some("edit result directory is missing".to_string());
+            return;
+        };
+
         let command_path = command_dir.join(format!(
             "control-{}-{}.json",
             action.label(),
@@ -5199,7 +5223,12 @@ impl LoadedViewer {
                 });
             let message = match confirmed {
                 Ok(()) => {
-                    if let Some(path) = &self.macro_staging_path {
+                    if self.route_edit.workspace {
+                        if let Some(canvas) = &self.native_canvas {
+                            self.snapshot_signature =
+                                snapshot_file_signature(canvas.source().paths());
+                        }
+                    } else if let Some(path) = &self.macro_staging_path {
                         // The host publishes the updated staging input before
                         // acknowledging the save.
                         self.snapshot_signature
@@ -5211,7 +5240,7 @@ impl LoadedViewer {
                     session_action_result_message(&result)
                 }
                 Err(error) => {
-                    let message = format!("Failed to confirm placement save: {error}");
+                    let message = format!("Failed to confirm layout save: {error}");
                     self.session_action_progress = Some(SessionActionProgress::new(
                         expected_action,
                         expected_command_id,
@@ -5465,7 +5494,7 @@ impl LoadedViewer {
                 .as_ref()
                 .map(|canvas| canvas.source().clone()),
             completion,
-            self.edit_enabled,
+            self.edit_enabled && !self.route_edit.workspace,
             self.macro_staging_path.clone(),
         ));
         Ok(())

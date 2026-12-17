@@ -162,7 +162,14 @@ impl ChipViewerApp {
     ) -> Self {
         let geometry_companion_for_loader = geometry_companion.clone();
         let edit_enabled = mode == "edit";
-        let staging_for_loader = edit_enabled.then(|| macro_staging_path.clone()).flatten();
+        let macro_edit = edit_enabled
+            && !(edit_command_dir.is_some()
+                && edit_result_dir.is_some()
+                && viewer::route_edit::NativeRouteEdit::for_step(
+                    std::env::var(CHIP_VIEWER_STEP_ENV).ok().as_deref(),
+                )
+                .is_workspace());
+        let staging_for_loader = macro_edit.then(|| macro_staging_path.clone()).flatten();
         let (sender, receiver) = mpsc::channel();
         let load_manifest = manifest.clone();
         thread::spawn(move || {
@@ -189,7 +196,7 @@ impl ChipViewerApp {
                     return PreparedViewer::prepare_native(
                         source,
                         step.as_deref(),
-                        edit_enabled,
+                        macro_edit,
                         staging_for_loader.as_deref(),
                     );
                 }

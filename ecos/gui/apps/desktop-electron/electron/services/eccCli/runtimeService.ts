@@ -1,6 +1,11 @@
 import { isDeepStrictEqual } from 'node:util'
 import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
-import { runLayoutEdit, verificationReceipt } from './layoutEdits'
+import {
+  publishRouteSnapshot,
+  type RouteSnapshotRequest,
+  runLayoutEdit,
+  verificationReceipt,
+} from './layoutEdits'
 import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -1271,6 +1276,19 @@ export class EccCliRuntimeService {
       geometry_manifest_path: geometryManifest,
       workspace_revision: revision ?? session.workspaceRevision,
     }
+  }
+
+  async publishRouteSnapshot(request: RouteSnapshotRequest) {
+    const session = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(session.projectRoot)
+    return this.parameterAccess.run(session.directory, 'write', async () => {
+      const receipt = await publishRouteSnapshot(this.cli, session, request)
+      session.workspaceRevision = Math.max(
+        session.workspaceRevision,
+        receipt.workspaceRevision,
+      )
+      return receipt
+    })
   }
 
   async importMacroPlacements(request: {

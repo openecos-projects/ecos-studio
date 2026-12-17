@@ -274,7 +274,7 @@ describe('useHomeSnapshots', () => {
         step: stepId,
         hasGeometry: true,
         availability: 'available',
-        url: expectedImage ? 'blob:layout-place' : null,
+        url: expectedImage ? 'blob:layout-1' : null,
       })
       expect(
         testState.getArtifact.mock.calls.map(([request]) => request.artifactId),

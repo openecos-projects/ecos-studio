@@ -107,7 +107,7 @@ describe('flow step cards', () => {
     if (url) {
       expect(button.get('img').attributes('src')).toBe(url)
     } else {
-      expect(button.text()).toBe('Open layout')
+      expect(button.text()).toBe('Open Chip Viewer')
     }
     await button.trigger('click')
     expect(wrapper.emitted('layout')).toEqual([[filler]])

@@ -55,7 +55,7 @@ fn route_edit_preview_commit_and_native_save_reopen_use_selected_source() {
     let id = select(&mut viewer, "signal", 1);
     let before = bounds(&viewer, id);
     let revision = viewer.native_canvas.as_ref().unwrap().session().revision();
-    viewer.preview_route_move([1000, 500]).unwrap();
+    viewer.preview_route_move([1000, 0]).unwrap();
     assert_eq!(bounds(&viewer, id), before);
     assert!(!viewer.session_dirty);
     assert_eq!(
@@ -64,12 +64,7 @@ fn route_edit_preview_commit_and_native_save_reopen_use_selected_source() {
     );
     viewer.apply_route_move().unwrap();
     assert!(viewer.session_dirty);
-    let moved = [
-        before[0] + 1000,
-        before[1] + 500,
-        before[2] + 1000,
-        before[3] + 500,
-    ];
+    let moved = [before[0] + 1000, before[1], before[2] + 1000, before[3]];
     assert_eq!(bounds(&viewer, id), moved);
     let selected = viewer
         .native_canvas
@@ -111,7 +106,7 @@ fn route_edit_rejects_protected_and_stale_previews_and_discard_restores_source()
     let fixed = select(&mut viewer, "protected", 1);
     let before = bounds(&viewer, fixed);
     assert!(viewer
-        .preview_route_move([1000, 500])
+        .preview_route_move([1000, 0])
         .unwrap_err()
         .to_lowercase()
         .contains("fixed"));
@@ -119,7 +114,7 @@ fn route_edit_rejects_protected_and_stale_previews_and_discard_restores_source()
     assert!(!viewer.session_dirty);
     let id = select(&mut viewer, "signal", 1);
     let original = bounds(&viewer, id);
-    viewer.preview_route_move([1000, 500]).unwrap();
+    viewer.preview_route_move([1000, 0]).unwrap();
     let session = viewer.native_canvas.as_ref().unwrap().session().clone();
     session
         .apply_route_translation(session.revision(), id, 100, 0)
@@ -139,7 +134,7 @@ fn route_edit_requires_a_save_path_that_persists_routing() {
     let id = select(&mut viewer, "signal", 1);
     let before = bounds(&viewer, id);
     viewer.native_save_snapshot = None;
-    assert!(viewer.preview_route_move([1000, 500]).is_err());
+    assert!(viewer.preview_route_move([1000, 0]).is_err());
     assert_eq!(bounds(&viewer, id), before);
     assert!(!viewer.session_dirty);
 }
@@ -168,15 +163,10 @@ fn route_drag_requires_visible_selected_source_and_uses_release_position() {
     viewer.update_route_drag(id, revision, [100, 100], false);
     assert_eq!(bounds(&viewer, id), before);
     assert_eq!(session.revision(), revision);
-    viewer.update_route_drag(id, revision, [200, 300], true);
+    viewer.update_route_drag(id, revision, [200, 0], true);
     assert_eq!(
         bounds(&viewer, id),
-        [
-            before[0] + 200,
-            before[1] + 300,
-            before[2] + 200,
-            before[3] + 300
-        ]
+        [before[0] + 200, before[1], before[2] + 200, before[3]]
     );
     assert_eq!(session.revision(), revision + 1);
 }
@@ -196,4 +186,90 @@ fn route_drag_cannot_overwrite_an_intervening_edit() {
     assert_eq!(bounds(&viewer, id), moved);
     assert_eq!(session.revision(), revision + 1);
     assert!(!viewer.session_dirty);
+}
+
+#[test]
+fn detached_wire_or_via_never_becomes_a_dirty_edit() {
+    let mut viewer = viewer();
+    for (net, kind, delta) in [
+        ("signal", 1, [1056, 704]),
+        ("signal", 2, [352, 1572]),
+        ("VDD", 1, [-375, 1243]),
+        ("VDD", 2, [493, 1923]),
+    ] {
+        let id = select(&mut viewer, net, kind);
+        let before = bounds(&viewer, id);
+        let revision = viewer.native_canvas.as_ref().unwrap().session().revision();
+        viewer.update_route_drag(id, revision, delta, true);
+        assert!(viewer
+            .last_edit_result
+            .as_deref()
+            .unwrap()
+            .contains("disconnect"));
+        assert!(!viewer.session_dirty);
+        assert_eq!(bounds(&viewer, id), before);
+        assert_eq!(
+            viewer.native_canvas.as_ref().unwrap().session().revision(),
+            revision
+        );
+    }
+}
+
+#[test]
+fn workspace_route_save_waits_for_ack_and_preserves_history_on_rejection() {
+    let mut viewer = viewer();
+    let dir = viewer.native_save_snapshot.take().unwrap();
+    fs::create_dir(&dir).unwrap();
+    viewer.edit_command_dir = Some(dir.clone());
+    viewer.edit_result_dir = Some(dir.clone());
+    viewer.route_edit = route_edit::NativeRouteEdit::for_step(Some("post_floorplan"));
+    assert!(!viewer.can_sync_workspace());
+    select(&mut viewer, "signal", 1);
+    assert!(viewer.preview_route_move([30, 0]).is_err());
+    let id = select(&mut viewer, "VDD", 1);
+    let original = bounds(&viewer, id);
+    viewer.preview_route_move([30, 0]).unwrap();
+    viewer.apply_route_move().unwrap();
+    let moved = bounds(&viewer, id);
+    assert_ne!(moved, original);
+    for accepted in [false, true] {
+        viewer.request_session_action(SessionActionKind::Save, false);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while viewer.pending_native_save.is_some() {
+            viewer.poll_native_save();
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(viewer.session_dirty, "{:?}", viewer.last_edit_result);
+        let pending = viewer.pending_session_action.as_ref().unwrap();
+        let command_id = pending.command_id;
+        let command: serde_json::Value = serde_json::from_slice(
+            &fs::read(dir.join(format!("control-save-{command_id}.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            command,
+            serde_json::json!({"command_id":command_id,"action":"save","native_routes":true})
+        );
+        assert!(dir.join(format!("routes-{command_id}.edb")).is_file());
+        fs::write(
+            &pending.result_path,
+            serde_json::json!({
+                "command_id":command_id, "action":"save", "accepted":accepted
+            })
+            .to_string(),
+        )
+        .unwrap();
+        viewer.poll_session_action_result();
+        assert_eq!(viewer.session_dirty, !accepted);
+        viewer.step_native_placement_history(false);
+        if !accepted {
+            assert_eq!(bounds(&viewer, id), original);
+            assert!(!viewer.session_dirty);
+            viewer.step_native_placement_history(true);
+            assert!(viewer.session_dirty);
+        }
+        assert_eq!(bounds(&viewer, id), moved);
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

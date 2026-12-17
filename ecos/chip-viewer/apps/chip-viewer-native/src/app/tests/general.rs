@@ -4112,6 +4112,7 @@ fn session_action_command_is_written_atomically_with_action_and_id() {
     let directory = temp_snapshot_dir("session-action-command");
     let path = directory.join("control-save-42.json");
     let command = SessionActionCommand {
+        native_routes: None,
         action: SessionActionKind::Save,
         command_id: 42,
         native_placements: None,

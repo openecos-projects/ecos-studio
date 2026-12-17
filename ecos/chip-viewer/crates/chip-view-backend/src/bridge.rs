@@ -665,6 +665,9 @@ mod ffi {
         ) -> Result<u64>;
         fn discard_placements(self: Pin<&mut Session>, revision: u64) -> Result<u64>;
         fn mark_placements_saved(self: Pin<&mut Session>, revision: u64) -> Result<()>;
+        fn is_special_route(self: &Session, shape: u64) -> Result<bool>;
+        fn has_route_changes(self: &Session) -> bool;
+        fn stage_route_snapshot(self: &Session, revision: u64, path: &str) -> Result<()>;
         fn save_placement_snapshot(
             self: Pin<&mut Session>,
             revision: u64,
@@ -1115,6 +1118,20 @@ impl BackendSession {
             .mark_placements_saved(revision)
     }
 
+    pub fn is_special_route(&self, shape: u64) -> Result<bool, cxx::Exception> {
+        self.read_native().is_special_route(shape)
+    }
+
+    pub fn has_route_changes(&self) -> bool {
+        self.read_native().has_route_changes()
+    }
+
+    pub fn stage_route_snapshot(&self, revision: u64, path: &str) -> Result<(), cxx::Exception> {
+        // BinaryV3Archive freezes the design. Even const viewport queries can
+        // materialize native caches, which must not overlap that freeze.
+        self.write_native().stage_route_snapshot(revision, path)
+    }
+
     pub fn save_placement_snapshot(&self, revision: u64, path: &str) -> Result<(), cxx::Exception> {
         self.write_native()
             .pin_mut()
@@ -1176,7 +1193,8 @@ impl BackendSession {
         dx: i32,
         dy: i32,
     ) -> Result<QueryRect, cxx::Exception> {
-        self.read_native()
+        // The C++ preview also freezes the design while resolving contacts.
+        self.write_native()
             .preview_route_translation(revision, shape, dx, dy)
     }
 

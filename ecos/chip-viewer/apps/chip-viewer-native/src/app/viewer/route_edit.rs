@@ -10,10 +10,26 @@ struct RouteMovePreview {
 
 #[derive(Default)]
 pub(in crate::app) struct NativeRouteEdit {
+    pub(super) workspace: bool,
+    pub(super) pdn_only: bool,
     selected: Option<u64>,
     delta: [i32; 2],
     preview: Option<RouteMovePreview>,
     error: Option<String>,
+}
+
+impl NativeRouteEdit {
+    pub(in crate::app) fn for_step(step: Option<&str>) -> Self {
+        Self {
+            workspace: matches!(step, Some("post_floorplan" | "routing" | "filler")),
+            pdn_only: step == Some("post_floorplan"),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::app) fn is_workspace(&self) -> bool {
+        self.workspace
+    }
 }
 
 impl LoadedViewer {
@@ -25,7 +41,14 @@ impl LoadedViewer {
             && detail.entity_id >> 60 == 1
             && detail.owner_domain == 1
             && detail.wire != u64::MAX
-            && matches!(detail.kind, 1 | 2))
+            && matches!(detail.kind, 1 | 2)
+            && (!self.route_edit.pdn_only
+                || self
+                    .native_canvas
+                    .as_ref()?
+                    .session()
+                    .is_special_route(detail.entity_id)
+                    .ok()?))
         .then_some(detail.entity_id)
     }
 
@@ -37,13 +60,16 @@ impl LoadedViewer {
             .native_canvas
             .as_ref()
             .ok_or("No native layout is open")?;
-        let output = self.native_save_snapshot.as_ref().ok_or(
-            "Wire moves require a standalone ECCDB save destination (--native-save-snapshot)",
-        )?;
-        if !canvas.source().is_native_save_target(output) {
-            return Err(
-                "Choose an ECCDB output different from the LEF, DEF, or three-domain input".into(),
-            );
+        if !self.route_edit.workspace {
+            let output = self.native_save_snapshot.as_ref().ok_or(
+                "Wire moves require a standalone ECCDB save destination (--native-save-snapshot)",
+            )?;
+            if !canvas.source().is_native_save_target(output) {
+                return Err(
+                    "Choose an ECCDB output different from the LEF, DEF, or three-domain input"
+                        .into(),
+                );
+            }
         }
         if self.layout_operation_pending() {
             return Err("Wait for the current edit to finish".into());
@@ -161,7 +187,7 @@ impl LoadedViewer {
             .map_err(|error| error.to_string())?;
         self.route_edit.error = None;
         if revision != preview.revision {
-            self.session_dirty = true;
+            self.session_dirty = !self.route_edit.workspace || session.has_route_changes();
             self.refresh_native_placement();
             if let Some(canvas) = &mut self.native_canvas {
                 canvas.select_entity(Some(preview.source), None);
@@ -192,7 +218,7 @@ impl LoadedViewer {
         }
         let Some(source) = source else { return };
         ui.label(egui::RichText::new("Move Wire").strong());
-        if self.native_save_snapshot.is_none() {
+        if !self.route_edit.workspace && self.native_save_snapshot.is_none() {
             info_panel_label(
                 ui,
                 "Wire moves require a standalone ECCDB save destination.",

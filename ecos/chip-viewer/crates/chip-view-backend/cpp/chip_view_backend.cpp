@@ -53,6 +53,7 @@
 #include "design/netlist/storage/DesignInstanceSpatialIndex.h"
 #include "design/netlist/model/NetlistComponents.h"
 #include "geometry_projection.h"
+#include "route_contacts.h"
 #include "geometry/PhysicalDesignService.h"
 #include "instance/InstanceService.h"
 #include "design/floorplan/model/FloorplanComponents.h"
@@ -997,11 +998,21 @@ class Session::Impl
     });
   }
 
+  void check_route_obstructions(uint64_t layer, const eccdb::Rect& box) const
+  {
+    for (const auto id : context.design().instanceIndex().queryInstances(box)) {
+      visit_placed_obstructions(context, id, [&](auto, auto obs_layer, auto, auto bounds, auto) {
+        if (layer == obs_layer && bounds.intersects(box))
+          throw std::invalid_argument("Move would touch a placed instance obstruction");
+      });
+    }
+  }
+
   template <typename Visit>
   void visit_viewport_pins(const QueryRect& rect, ::rust::Slice<const uint64_t> layers, Visit visit) const
   {
     const auto instances = context.design().instanceIndex().queryInstances({rect.ll_x, rect.ll_y, rect.ur_x, rect.ur_y});
-    const auto& netlist = context.design().netlistStorage();
+    const auto& netlist = std::as_const(context.design()).netlistStorage();
     project_instance_pins(context, instances).visit(
         [&](const PinKey& key, uint64_t instance, uint64_t layer, uint32_t flags, eccdb::Rect bounds,
             std::span<const eccdb::Point> points, std::optional<std::size_t>) {
@@ -1105,6 +1116,7 @@ class Session::Impl
     std::vector<eccdb::InstancePlacement> after;
     std::optional<StageSlots> staged_before;
     std::optional<StageSlots> staged_after;
+    std::optional<eccdb::RouteTranslation> route;
   };
   StageSlots stage_slots;
   StageSlots saved_stage_slots;
@@ -1605,7 +1617,7 @@ QueryRect Session::preview_route_translation(uint64_t expected, uint64_t shape, 
 {
   const auto freeze = impl_->context.freezeReads();
   if (expected != revision()) throw std::runtime_error("layout changed since the edit began");
-  const auto bounds = eccdb::RoutingService{impl_->context}.previewTranslation({eccdb::ShapeHandle{shape}, dx, dy});
+  const auto bounds = route_contacts::validate(*impl_, {eccdb::ShapeHandle{shape}, dx, dy});
   return {bounds.ll_x, bounds.ll_y, bounds.ur_x, bounds.ur_y};
 }
 
@@ -1614,6 +1626,9 @@ uint64_t Session::apply_route_translation(uint64_t expected, uint64_t shape, int
   const auto write = impl_->context.writeGuard();
   if (expected != revision()) throw std::runtime_error("layout changed since the edit began");
   const eccdb::RouteTranslation move{eccdb::ShapeHandle{shape}, dx, dy};
+  route_contacts::validate(*impl_, move);
+  if (!dx && !dy) return revision();
+  impl_->undo_placements.reserve(impl_->undo_placements.size() + 1);
   auto& undo = impl_->route_undo;
   const auto [entry, inserted] = undo.try_emplace(shape, eccdb::RouteTranslation{move.shape, 0, 0});
   try {
@@ -1625,7 +1640,9 @@ uint64_t Session::apply_route_translation(uint64_t expected, uint64_t shape, int
   entry->second.dx -= move.dx;
   entry->second.dy -= move.dy;
   if (!entry->second.dx && !entry->second.dy) undo.erase(entry);
-  if (dx || dy) impl_->overview.reset();
+  impl_->undo_placements.emplace_back().route = move;
+  impl_->redo_placements.clear();
+  impl_->overview.reset();
   return revision();
 }
 
@@ -1670,7 +1687,28 @@ uint64_t Session::step_placement_history(uint64_t expected, bool redo)
   destination.reserve(destination.size() + 1);
   const auto& transaction = source.back();
   auto slots = redo ? transaction.staged_after : transaction.staged_before;
-  eccdb::InstanceService{impl_->context}.placeBatch(redo ? transaction.after : transaction.before);
+  if (transaction.route) {
+    // Undo the accepted operation exactly, even if it created a new contact.
+    const auto write = impl_->context.writeGuard();
+    auto move = *transaction.route;
+    if (!redo) {
+      move.dx = -move.dx;
+      move.dy = -move.dy;
+    }
+    const auto [entry, inserted] = impl_->route_undo.try_emplace(
+        move.shape.raw, eccdb::RouteTranslation{move.shape, 0, 0});
+    try {
+      eccdb::RoutingService{impl_->context}.translateRoutes({&move, 1});
+    } catch (...) {
+      if (inserted) impl_->route_undo.erase(entry);
+      throw;
+    }
+    entry->second.dx -= move.dx;
+    entry->second.dy -= move.dy;
+    if (!entry->second.dx && !entry->second.dy) impl_->route_undo.erase(entry);
+  } else {
+    eccdb::InstanceService{impl_->context}.placeBatch(redo ? transaction.after : transaction.before);
+  }
   const bool eccdb_changed = revision() != expected;
   if (slots) {
     impl_->stage_slots.swap(*slots);
@@ -1723,6 +1761,29 @@ void Session::mark_placements_saved(uint64_t expected)
   impl_->route_undo.clear();
   impl_->undo_placements.clear();
   impl_->redo_placements.clear();
+}
+
+bool Session::is_special_route(uint64_t shape) const
+{
+  const auto& design = impl_->context.design();
+  const auto& storage = design.routingStorage();
+  return design.netlistStorage().isSpecialNet(storage.wire(storage.shape(eccdb::ShapeHandle{shape}).wire).net);
+}
+
+bool Session::has_route_changes() const { return !impl_->route_undo.empty(); }
+
+void Session::stage_route_snapshot(uint64_t expected, ::rust::Str path) const
+{
+  using namespace eccdb::binary_v3;
+  if (expected != revision()) throw std::runtime_error("layout changed during save");
+  if (!has_route_changes() || !impl_->saved_placements.empty())
+    throw std::invalid_argument("A workspace route save requires only routing edits");
+  const std::filesystem::path output{std::string(path.data(), path.size())};
+  if (output.empty() || std::filesystem::exists(std::filesystem::symlink_status(output)))
+    throw std::invalid_argument("Invalid or occupied route staging path");
+  // BinaryV3Archive freezes reads and atomically renames its pending file.
+  // Only ECC's successful publication receipt may clear undo/dirty state.
+  BinaryV3Archive::save(output, *impl_->source, BinaryDomainKind::kBundle, {.codec = BinaryCodec::kNone});
 }
 
 void Session::save_placement_snapshot(uint64_t expected, ::rust::Str path)

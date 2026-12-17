@@ -118,6 +118,9 @@ class Session
   [[nodiscard]] uint64_t step_placement_history(uint64_t revision, bool redo);
   [[nodiscard]] uint64_t discard_placements(uint64_t revision);
   void mark_placements_saved(uint64_t revision);
+  bool is_special_route(uint64_t shape) const;
+  bool has_route_changes() const;
+  void stage_route_snapshot(uint64_t revision, ::rust::Str path) const;
   void save_placement_snapshot(uint64_t revision, ::rust::Str path);
   Session(const Session&) = delete;
   Session& operator=(const Session&) = delete;

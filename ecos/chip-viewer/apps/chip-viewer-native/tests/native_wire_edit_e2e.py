@@ -179,6 +179,9 @@ class Viewer:
         self.capture.capture(self.window).save(self.output / f"{name}.png")
 
     def move(self, name, point, kind, delta):
+        if kind == 2:
+            self.click(self.latest("canvas")["canvas"][2] + 23, 169)
+            time.sleep(0.4)
         before = self.select(point, kind)
         self.screenshot(f"{name}-selected")
         controls = self.wait("controls", lambda event: event["source"] == before["source"], "Wire controls")
@@ -198,6 +201,9 @@ class Viewer:
         assert after["source"] == before["source"] and after["preview"] is None
         assert after["geometry_epoch"] > before["geometry_epoch"]
         self.screenshot(f"{name}-applied")
+        if kind == 2:
+            self.click(self.latest("canvas")["canvas"][2] + 23, 169)
+            time.sleep(0.4)
         return {"name": name, "before": before, "preview": preview, "after": after,
                 "point": [point[axis] + delta[axis] for axis in range(2)], "kind": kind}
 
@@ -244,10 +250,10 @@ def main():
         viewer = Viewer(args, "edit", ["--native-canvas-def", str(args.def_file),
                                        "--native-canvas-lef", str(args.lef)], True)
         viewer.screenshot("initial")
-        moved = [viewer.move("signal-segment", [2000, 1000], 1, [1000, 500]),
-                 viewer.move("signal-via", [4000, 1000], 2, [1000, 500]),
-                 viewer.move("pdn-segment", [7000, 1000], 1, [-500, 1000]),
-                 viewer.move("pdn-via", [8000, 1000], 2, [-500, 1000])]
+        moved = [viewer.move("signal-segment", [2000, 1000], 1, [1000, 0]),
+                 viewer.move("signal-via", [4000, 1000], 2, [1000, 0]),
+                 viewer.move("pdn-segment", [7000, 1000], 1, [500, 0]),
+                 viewer.move("pdn-via", [8000, 1000], 2, [500, 0])]
         fixed = viewer.select([2000, 3000], 1)
         controls = viewer.wait("controls", lambda event: event["source"] == fixed["source"], "fixed Wire controls")
         viewer.click_rect(controls["actions"][0])

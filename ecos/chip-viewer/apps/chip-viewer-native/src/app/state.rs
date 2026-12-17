@@ -254,7 +254,7 @@ struct LoadedViewer {
     workspace_sync_id: Option<u64>,
     confirm_workspace_sync: bool,
     native_save_snapshot: Option<PathBuf>,
-    pending_native_save: Option<Receiver<Result<PathBuf, String>>>,
+    pending_native_save: Option<Receiver<Result<StagedSave, String>>>,
     pending_reload: Option<PendingReload>,
     reload_error: Option<String>,
     session_action_progress: Option<SessionActionProgress>,
@@ -525,8 +525,16 @@ impl SessionActionKind {
     }
 }
 
+struct StagedSave {
+    output: PathBuf,
+    revision: u64,
+    command_id: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct SessionActionCommand {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_routes: Option<bool>,
     command_id: u64,
     action: SessionActionKind,
     #[serde(skip_serializing_if = "Option::is_none")]

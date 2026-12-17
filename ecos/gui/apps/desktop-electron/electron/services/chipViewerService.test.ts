@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, realpathSync, writeFileSync, mkdirSync } from 'node:fs'
 import {
   access,
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -365,7 +367,7 @@ describe('ChipViewerService', () => {
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
-  it('rejects non-macro edit sessions before launching the native viewer', async () => {
+  it('rejects unsupported edit sessions before launching the native viewer', async () => {
     const devBinaries = devChipViewerPaths()
     const { service, spawnProcess } = createService({
       existingPaths: [devBinaries.cargoManifest, devBinaries.viewer],
@@ -377,7 +379,9 @@ describe('ChipViewerService', () => {
         projectPath: PROJECT_ROOT,
         step: STEP_NAME,
       }),
-    ).rejects.toThrow('CLI-backed layout editing is available for macro placement only')
+    ).rejects.toThrow(
+      'Layout editing requires macro placement, post_floorplan, routing or filler',
+    )
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
@@ -1427,6 +1431,106 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       )
     })
   })
+
+  it('cleans interrupted route writes after native exit without deleting unrelated files', async () => {
+    const { projectPath, service, spawnedProcess, snapshotPath } = await prepareWorkspace(
+      eccdbSnapshot(),
+      'routing',
+    )
+    await link(snapshotPath, join(projectPath, 'parent.edb'))
+    const edit = await service.open({ projectPath, step: 'routing', mode: 'edit' })
+    const dir = edit.editCommandDirectory!
+    const partial = join(dir, 'routes-8.edb.partial-100-1')
+    await mkdir(partial, { recursive: true })
+    await writeFile(join(partial, 'archive'), 'partial')
+    await writeFile(join(dir, 'routes-9.edb'), 'staged')
+    await writeFile(join(dir, 'preserve.edb'), 'unrelated')
+    spawnedProcess.emit('exit', null, 'SIGKILL')
+    await vi.waitFor(() => {
+      expect(existsSync(partial)).toBe(false)
+      expect(existsSync(join(dir, 'routes-9.edb'))).toBe(false)
+    })
+    expect(existsSync(join(dir, 'preserve.edb'))).toBe(true)
+  })
+
+  it.each(['routing', 'post_floorplan', 'filler'])(
+    'publishes staged %s snapshots only after ECC confirmation',
+    async (step) => {
+      const original = eccdbSnapshot()
+      const {
+        projectPath,
+        service,
+        watchDirectory,
+        writeTextFile,
+        spawnProcess,
+        layoutEditRuntime,
+      } = await prepareWorkspace(original, step)
+      const publish = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('workspace busy'))
+        .mockResolvedValueOnce({ workspaceRevision: 2, sha256: 'a'.repeat(64) })
+        .mockResolvedValueOnce({ workspaceRevision: 3, sha256: 'b'.repeat(64) })
+      Object.assign(layoutEditRuntime, { publishRouteSnapshot: publish })
+      const edit = await service.open({ projectPath, step, mode: 'edit' })
+      expect(edit.macroStaging).toBeUndefined()
+      expect(spawnProcess).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Array),
+        expect.objectContaining({
+          env: expect.objectContaining({ ECOS_CHIP_VIEWER_STEP: step }),
+        }),
+      )
+      const dir = edit.editCommandDirectory!
+      await mkdir(dir, { recursive: true })
+      const dispatch = async (id: number, accepted: boolean, extra = {}) => {
+        const command = `control-save-${id}.json`
+        const path = join(dir, `routes-${id}.edb`)
+        await writeFile(path, 'staged')
+        await writeFile(
+          join(dir, command),
+          JSON.stringify({
+            action: 'save',
+            command_id: id,
+            native_routes: true,
+            ...extra,
+          }),
+        )
+        watchDirectory.mock.calls[0]![1](command)
+        await vi.waitFor(() => {
+          expect(writeTextFile).toHaveBeenCalledWith(
+            join(edit.editResultDirectory!, `control-result-save-${id}.json.tmp`),
+            expect.stringContaining(`"accepted": ${accepted}`),
+          )
+        })
+        if (!Object.keys(extra).length) expect(existsSync(path)).toBe(false)
+      }
+      await dispatch(1, false, { native_placements: [] })
+      expect(publish).not.toHaveBeenCalled()
+      await dispatch(2, false)
+      await dispatch(3, true)
+      await dispatch(4, true)
+      const sourceSha256 = createHash('sha256').update(original).digest('hex')
+      expect(
+        publish.mock.calls.map(([r]) => [
+          r.commandId,
+          r.expectedWorkspaceRevision,
+          r.sourceSha256,
+        ]),
+      ).toEqual([
+        [2, 1, sourceSha256],
+        [3, 1, sourceSha256],
+        [4, 2, 'a'.repeat(64)],
+      ])
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          step,
+          bridgeId: expect.stringMatching(/^bridge-/),
+          workspaceHandle: 'workspace-1',
+          stagedSha256: createHash('sha256').update('staged').digest('hex'),
+        }),
+      )
+    },
+  )
 
   it('ignores retired per-shape commands and refuses to publish missing native data', async () => {
     const publish = vi.fn(async () => ({

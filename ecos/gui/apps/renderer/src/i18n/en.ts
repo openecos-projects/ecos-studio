@@ -706,6 +706,9 @@ export default {
   manualLayoutReset: 'Reset Manual Edits',
   manualLayoutResetPrompt:
     'Restore the original layout and invalidate downstream results?',
+  chipViewerPlaceMacros: 'Place Macros',
+  chipViewerEditPdn: 'Edit PDN',
+  chipViewerEditRoutes: 'Edit routes',
   chipViewerOpen: 'Open Chip Viewer',
   chipViewerHighlight: 'Highlight in Chip Viewer',
   chipViewerHighlightFailed: 'Unable to highlight in Chip Viewer',

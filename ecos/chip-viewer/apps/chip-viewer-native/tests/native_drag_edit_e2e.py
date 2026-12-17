@@ -187,9 +187,9 @@ def wires(v):
     v.pick((2000, 3000), 1, fixed["bounds"])
     v.pick((2000, 1000), 1)
     v.drag("outside-canvas", (2000, 1000), (-155, -30), outside=True)
-    v.drag("cancel", (2000, 1000), (45, -30), cancel=True)
+    v.drag("cancel", (2000, 1000), (45, 0), cancel=True)
     original = v.pick((2000, 1000), 1, keep_panel=True)
-    v.drag("temporary", (2000, 1000), (22, -44))
+    v.drag("temporary", (2000, 1000), (22, 0))
     v.discard()
     v.pick((2000, 1000), 1, original["bounds"])
     moved = []
@@ -199,12 +199,22 @@ def wires(v):
         ("special-segment", (7000, 1000), 1, (-16, -53)),
         ("special-via", (8000, 1000), 2, (21, -82)),
     ]:
+        if kind == 2:
+            # Hide M1 to select V1/M2 while the via still overlaps the segment.
+            v.click(v.latest("canvas")["canvas"][2] + 23, 169)
+            time.sleep(0.4)
         before = v.pick(point, kind)
-        delta = v.drag(name, point, pixels)
+        v.drag(name + "-disconnect", point, pixels, reject=True)
+        assert "disconnect" in v.latest("canvas")["status"].lower()
+        v.pick(point, kind, before["bounds"])
+        delta = v.drag(name, point, (22 if name.startswith("signal") else 15, 0))
         bounds = translated(before["bounds"], delta)
         assert v.latest("canvas")["source"] == before["source"]
         v.pick(center(bounds), kind, bounds)
         moved.append((kind, bounds))
+        if kind == 2:
+            v.click(v.latest("canvas")["canvas"][2] + 23, 169)
+            time.sleep(0.4)
     return moved
 
 
@@ -241,8 +251,14 @@ def main():
         for index, (kind, bounds) in enumerate(targets):
             # A macro's center is within pick tolerance of the A port VIA.
             point = (bounds[2] - 180, bounds[1] + 180) if kind == 5 else center(bounds)
+            if kind == 2:
+                editor.click(editor.latest("canvas")["canvas"][2] + 23, 169)
+                time.sleep(0.4)
             editor.pick(point, kind, bounds)
             editor.screenshot(f"target-{index}")
+            if kind == 2:
+                editor.click(editor.latest("canvas")["canvas"][2] + 23, 169)
+                time.sleep(0.4)
         result = dict(targets=targets, edit=edit, reopen=editor.close())
         (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result))

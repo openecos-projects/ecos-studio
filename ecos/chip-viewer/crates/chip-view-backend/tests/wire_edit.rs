@@ -20,6 +20,8 @@ impl Fixture {
         std::fs::create_dir(&directory).unwrap();
         let source = std::fs::read_to_string(fixtures.join("bus_search.def"))
             .unwrap()
+            .replace("PINS 2 ;", "COMPONENTS 1 ;\n - U_PIN CELL + PLACED ( 500 3700 ) N ;\nEND COMPONENTS\nPINS 2 ;")
+            .replace("NETS 6 ;", "NETS 7 ;\n - ELBOW ( U_PIN A ) + USE SIGNAL + ROUTED M1 ( 700 4000 ) ( 1800 4000 ) ( 1800 4500 ) ;")
             .replace("- other + USE SIGNAL + ROUTED", "- other + USE SIGNAL + FIXED")
             .replace(
                 "- u/LOCAL[0] + USE SIGNAL + ROUTED",
@@ -29,6 +31,11 @@ impl Fixture {
                 "END DESIGN",
                 "SPECIALNETS 2 ;\n - VDD + USE POWER + ROUTED M1 20 + SHAPE STRIPE ( 7000 7000 ) ( 7500 7000 ) MASK 123 V12 W DO 2 BY 3 STEP 200 300 ;\n - VSS_EDGE + USE GROUND + ROUTED M1 20 ( 7000 8000 ) VNEG N DO 2 BY 1 STEP 200 0 ;\nEND SPECIALNETS\nEND DESIGN",
             );
+        let source = if name == "obstructions" {
+            source.replace("NETS 7 ;", "BLOCKAGES 1 ;\n - LAYER M1 RECT ( 4000 6450 ) ( 5000 6550 ) ;\nEND BLOCKAGES\nNETS 7 ;")
+        } else {
+            source
+        };
         let def = directory.join("source.def");
         std::fs::write(&def, source).unwrap();
         let lef = directory.join("source.lef");
@@ -38,6 +45,14 @@ impl Fixture {
                 "MACRO CELL",
                 "VIA VNEG DEFAULT\n LAYER M1 ;\n RECT -1.0 -1.0 -0.8 -0.8 ;\n LAYER V1 ;\n RECT -0.98 -0.98 -0.82 -0.82 ;\n LAYER M2 ;\n RECT -1.0 -1.0 -0.8 -0.8 ;\nEND VNEG\nMACRO CELL",
             );
+        let library = if name == "obstructions" {
+            library.replace(
+                "END CELL",
+                "OBS\n LAYER M1 ;\n RECT 0.8 0.8 1.0 0.9 ;\nEND\nEND CELL",
+            )
+        } else {
+            library
+        };
         std::fs::write(&lef, library).unwrap();
         let session = BackendSession::open_lef_def(
             &[lef.to_string_lossy().into_owned()],
@@ -107,16 +122,16 @@ fn metadata(detail: &EntityDetail) -> serde_json::Value {
 fn segment_preview_is_read_only_and_discard_restores_the_source_and_index() {
     let fixture = Fixture::new("discard");
     let session = &fixture.session;
-    let id = source(session, "BUS[0]", 1);
+    let id = source(session, "FALLBACK", 1);
     let before = session.entity_detail(id);
     let initial = bounds(&before);
-    assert_eq!(initial, [450, 950, 2550, 1050]);
+    assert_eq!(initial, [3950, 5950, 6050, 6050]);
     let revision = session.revision();
     let epoch = session.geometry_epoch();
     let preview = session
-        .preview_route_translation(revision, id, 5000, 1000)
+        .preview_route_translation(revision, id, -3000, 500)
         .unwrap();
-    assert_eq!(rect_bounds(&preview), [5450, 1950, 7550, 2050]);
+    assert_eq!(rect_bounds(&preview), [950, 6450, 3050, 6550]);
     assert_eq!(session.revision(), revision);
     assert_eq!(session.geometry_epoch(), epoch);
     assert_eq!(bounds(&session.entity_detail(id)), initial);
@@ -128,10 +143,10 @@ fn segment_preview_is_read_only_and_discard_restores_the_source_and_index() {
         .map(|l| l.id)
         .collect();
     let old_area = QueryRect {
-        ll_x: 400,
-        ll_y: 900,
-        ur_x: 2600,
-        ur_y: 1100,
+        ll_x: 3900,
+        ll_y: 5900,
+        ur_x: 6100,
+        ur_y: 6100,
     };
     assert!(session
         .query_refs(&old_area, &layers)
@@ -139,12 +154,12 @@ fn segment_preview_is_read_only_and_discard_restores_the_source_and_index() {
         .iter()
         .any(|s| s.id == id));
     let changed = session
-        .apply_route_translation(revision, id, 5000, 1000)
+        .apply_route_translation(revision, id, -3000, 500)
         .unwrap();
     assert!(changed > revision);
     assert!(session.geometry_epoch() > epoch);
     let after = session.entity_detail(id);
-    assert_eq!(bounds(&after), [5450, 1950, 7550, 2050]);
+    assert_eq!(bounds(&after), [950, 6450, 3050, 6550]);
     assert_eq!(metadata(&after), metadata(&before));
     assert!(!session
         .query_refs(&old_area, &layers)
@@ -181,10 +196,10 @@ fn regular_and_pdn_segments_and_vias_keep_metadata_and_survive_save_reopen() {
         let id = source(session, name, kind);
         let before = session.entity_detail(id);
         let preview = session
-            .preview_route_translation(session.revision(), id, 1000, -500)
+            .preview_route_translation(session.revision(), id, 20, 0)
             .unwrap();
         session
-            .apply_route_translation(session.revision(), id, 1000, -500)
+            .apply_route_translation(session.revision(), id, 20, 0)
             .unwrap();
         let after = session.entity_detail(id);
         assert_eq!(metadata(&after), metadata(&before));
@@ -206,7 +221,7 @@ fn regular_and_pdn_segments_and_vias_keep_metadata_and_survive_save_reopen() {
         assert_eq!(bounds(&reopened.entity_detail(id)), saved_bounds);
         assert_eq!(metadata(&reopened.entity_detail(id)), saved_metadata);
         session
-            .apply_route_translation(session.revision(), id, 200, 300)
+            .apply_route_translation(session.revision(), id, -10, 0)
             .unwrap();
         session.discard_placements(session.revision()).unwrap();
         assert_eq!(bounds(&session.entity_detail(id)), saved_bounds);
@@ -275,4 +290,119 @@ fn via_array_origins_must_fit_even_when_the_offset_geometry_bounds_fit() {
     assert_eq!(session.revision(), revision);
     assert_eq!(session.geometry_epoch(), epoch);
     assert_eq!(bounds(&session.entity_detail(id)), bounds(&before));
+}
+
+#[test]
+fn contact_guard_preserves_pins_routes_and_vias_without_publishing_rejections() {
+    let fixture = Fixture::new("contacts");
+    let session = &fixture.session;
+    let revision = session.revision();
+    let epoch = session.geometry_epoch();
+    for (net, kind, dx, dy, reason) in [
+        ("BUS[1]", 1, 100, 100, "disconnect"), // touching a corner is insufficient
+        ("BUS[1]", 1, 300, 0, "disconnect"),   // block pin only
+        ("BUS[0]", 1, 0, 500, "disconnect"),   // block pin and via
+        ("BUS[0]", 2, -1000, 0, "disconnect"), // upper metal
+        ("VDD", 1, 0, 500, "disconnect"),
+        ("VDD", 2, 900, 500, "disconnect"), // via array
+        ("FALLBACK", 1, 0, -1000, "short"),
+    ] {
+        let id = source(session, net, kind);
+        let before = bounds(&session.entity_detail(id));
+        let err = session
+            .preview_route_translation(revision, id, dx, dy)
+            .err()
+            .expect("unsafe preview");
+        assert!(err.to_string().contains(reason), "{net}: {err}");
+        let err = session
+            .apply_route_translation(revision, id, dx, dy)
+            .unwrap_err();
+        assert!(err.to_string().contains(reason), "{net}: {err}");
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.geometry_epoch(), epoch);
+        assert_eq!(bounds(&session.entity_detail(id)), before);
+    }
+    assert_eq!(session.discard_placements(revision).unwrap(), revision);
+}
+
+#[test]
+fn elbow_keeps_both_instance_pin_and_adjacent_segment() {
+    let fixture = Fixture::new("elbow");
+    let session = &fixture.session;
+    let revision = session.revision();
+    let shapes = session.clock_net_shapes("ELBOW", 8).unwrap();
+    let horizontal = shapes
+        .into_iter()
+        .find(|id| {
+            let shape = session.entity_detail(*id);
+            let b = bounds(&shape);
+            shape.kind == 1 && b[2] - b[0] > b[3] - b[1]
+        })
+        .unwrap();
+    for dx in [300, -300] {
+        // Moving right loses the cell pin; moving left loses the vertical leg.
+        let err = session
+            .apply_route_translation(revision, horizontal, dx, 0)
+            .unwrap_err();
+        assert!(err.to_string().contains("disconnect"), "{err}");
+        assert_eq!(session.revision(), revision);
+    }
+    session
+        .apply_route_translation(revision, horizontal, 20, 0)
+        .unwrap();
+}
+
+#[test]
+fn routing_blockages_and_placed_obstructions_reject_moves_before_mutation() {
+    let fixture = Fixture::new("obstructions");
+    let session = &fixture.session;
+    let id = source(session, "FALLBACK", 1);
+    let revision = session.revision();
+    for (x, y, message) in [(0, 500, "blockage"), (-3500, -1400, "obstruction")] {
+        let error = session
+            .apply_route_translation(revision, id, x, y)
+            .unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+        assert!(!session.has_route_changes());
+        assert_eq!(session.revision(), revision);
+    }
+}
+
+#[test]
+fn workspace_staging_serializes_with_viewport_reads() {
+    let fixture = Fixture::new("stage-read");
+    let session = &fixture.session;
+    let id = source(session, "FALLBACK", 1);
+    let revision = session
+        .apply_route_translation(session.revision(), id, 20, 0)
+        .unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            barrier.wait();
+            for i in 0..32 {
+                session
+                    .preview_route_translation(revision, id, 1, 0)
+                    .unwrap();
+                let path = fixture.directory.join(format!("routes-{i}.edb"));
+                session
+                    .stage_route_snapshot(revision, path.to_str().unwrap())
+                    .unwrap();
+            }
+        });
+        barrier.wait();
+        let viewport = QueryRect {
+            ll_x: 0,
+            ll_y: 0,
+            ur_x: 10000,
+            ur_y: 10000,
+        };
+        for _ in 0..1000 {
+            let _ = session.query_render(&viewport, &[]);
+            assert!(!session.is_special_route(id).unwrap());
+            assert_eq!(bounds(&session.entity_detail(id)), [3970, 5950, 6070, 6050]);
+        }
+    });
+    assert!(session.has_route_changes());
+    assert_eq!(session.revision(), revision);
 }

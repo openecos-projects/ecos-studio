@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { routeEditLabel } from '@/components/drawingAreaChipViewer'
 import { checklistProbe } from '../layoutProbe'
 import ManualLayoutEdits from './ManualLayoutEdits.vue'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
@@ -78,6 +79,7 @@ const emit = defineEmits<{
   fork: []
   params: []
   viewer: []
+  editRoutes: [step: string]
   openGds: []
   logs: []
   analysis: []
@@ -93,6 +95,7 @@ const { t, locale } = useI18n()
 const { measurements, stale, retry, contextId } = useWorkbenchStepMetrics(
   () => props.step.id,
 )
+const routeAction = computed(() => routeEditLabel(props.step.id))
 const root = ref<HTMLElement>()
 const tabId = useId()
 const tabs = ['log', 'metrics', 'reports', 'checklist'] as const
@@ -351,6 +354,15 @@ async function copy(value: string) {
               @click="selectAction(() => emit('viewer'))"
             >
               {{ w('viewer') }}
+            </button>
+            <button
+              v-if="step.status === 'succeeded' && routeAction"
+              type="button"
+              class="wb-button"
+              :disabled="busy"
+              @click="selectAction(() => emit('editRoutes', step.id))"
+            >
+              {{ t(routeAction) }}
             </button>
             <button
               v-if="isHardenStep"

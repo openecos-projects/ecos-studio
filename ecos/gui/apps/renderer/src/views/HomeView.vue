@@ -109,6 +109,7 @@
                 @fork="forkSelected"
                 @params="navigate('params', undefined, selectedNode.id)"
                 @viewer="openSelectedLayout"
+                @edit-routes="openLayoutStep($event, { routeEdit: true })"
                 @open-gds="openSelectedHardenGds"
                 @logs="navigate('logs', undefined, selectedNode.id)"
                 @analysis="navigate('analysis', analysisForStep(selectedNode.id))"

@@ -17,6 +17,12 @@ impl LoadedViewer {
         let (sender, receiver) = mpsc::channel();
         let message = format!("Saving {}", output.display());
         let command_id = self.allocate_command_id();
+        let workspace = self.route_edit.workspace;
+        let output = if workspace {
+            output.join(format!("routes-{command_id}.edb"))
+        } else {
+            output
+        };
         let worker = thread::Builder::new()
             .name("chip-viewer-native-save".into())
             .spawn(move || {
@@ -24,11 +30,18 @@ impl LoadedViewer {
                     .to_str()
                     .ok_or_else(|| "snapshot output path must be UTF-8".to_string())
                     .and_then(|path| {
-                        session
-                            .save_placement_snapshot(revision, path)
-                            .map_err(|error| error.to_string())
+                        if workspace {
+                            session.stage_route_snapshot(revision, path)
+                        } else {
+                            session.save_placement_snapshot(revision, path)
+                        }
+                        .map_err(|error| error.to_string())
                     })
-                    .map(|()| output);
+                    .map(|()| StagedSave {
+                        output,
+                        revision,
+                        command_id,
+                    });
                 let _ = sender.send(result);
             });
         match worker {
@@ -63,7 +76,29 @@ impl LoadedViewer {
         self.pending_native_save = None;
         let close_after = std::mem::take(&mut self.close_after_session_action);
         let (phase, message) = match result {
-            Ok(output) => {
+            Ok(StagedSave {
+                output,
+                revision,
+                command_id,
+            }) if self.route_edit.workspace => {
+                self.submit_session_action(
+                    SessionActionCommand {
+                        command_id,
+                        action: SessionActionKind::Save,
+                        native_routes: Some(true),
+                        native_placements: None,
+                        native_dbu_per_micron: None,
+                        workspace_sync_id: None,
+                    },
+                    Some(revision),
+                    close_after,
+                );
+                if self.pending_session_action.is_none() {
+                    let _ = std::fs::remove_file(output);
+                }
+                return false;
+            }
+            Ok(StagedSave { output, .. }) => {
                 self.session_dirty = false;
                 self.close_confirmation_visible = false;
                 self.source_path = output.clone();
@@ -215,10 +250,16 @@ impl LoadedViewer {
         canvas.cancel_exact_viewport();
         match session.step_placement_history(revision, redo) {
             Ok(next) if next != revision => {
-                self.session_dirty = true;
+                self.session_dirty = !self.route_edit.workspace || session.has_route_changes();
                 self.refresh_native_placement();
                 self.last_edit_result = Some(
-                    if redo {
+                    if self.route_edit.workspace {
+                        if redo {
+                            "Wire redone"
+                        } else {
+                            "Wire undone"
+                        }
+                    } else if redo {
                         "Placement redone"
                     } else {
                         "Placement undone"

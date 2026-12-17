@@ -128,3 +128,80 @@ function parseReceipt(stdout: string): unknown {
   const parsed: unknown = JSON.parse(stdout)
   return Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed
 }
+
+export interface RouteSnapshotRequest {
+  step: string
+  bridgeId: string
+  commandId: number
+  sourceSha256: string
+  stagedSha256: string
+  expectedWorkspaceRevision: number
+  workspaceHandle: string
+}
+
+export async function publishRouteSnapshot(
+  cli: Pick<EccCliProcess, 'run'>,
+  session: { projectRoot: string; workspaceId: string },
+  request: RouteSnapshotRequest,
+) {
+  assertLayoutWireStep(request.step)
+  const publish = async () => {
+    const { stdout } = await cli.run(
+      [
+        'edit',
+        'publish-routes',
+        '--project',
+        session.projectRoot,
+        '--workspace',
+        session.workspaceId,
+        '--step',
+        request.step,
+        '--expected-revision',
+        String(request.expectedWorkspaceRevision),
+        '--command-id',
+        `${request.bridgeId}:${request.commandId}`,
+        '--no-wait',
+        '--json',
+      ],
+      {
+        cwd: session.projectRoot,
+        stdin: JSON.stringify({
+          bridge_id: request.bridgeId,
+          command_id: request.commandId,
+          source_sha256: request.sourceSha256,
+          staged_sha256: request.stagedSha256,
+        }),
+      },
+    )
+    return parseReceipt(stdout)
+  }
+  let receipt: unknown
+  try {
+    receipt = await publish()
+  } catch (error) {
+    // The process may have committed before the IPC stream was interrupted.
+    // Retry only ambiguous transport failures with the exact same command ID.
+    const interrupted =
+      error instanceof SyntaxError ||
+      (error instanceof Error &&
+        !(error instanceof EccCliCommandError) &&
+        (error.message.startsWith('ECC CLI terminated by ') ||
+          ('code' in error &&
+            ['ETIMEDOUT', 'ECONNRESET', 'EPIPE'].includes(String(error.code)))))
+    if (!interrupted) throw error
+    receipt = await publish()
+  }
+  if (
+    !object(receipt) ||
+    receipt.ok !== true ||
+    receipt.step !== request.step ||
+    typeof receipt.sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
+    typeof receipt.workspace_revision !== 'number' ||
+    !Number.isSafeInteger(receipt.workspace_revision) ||
+    receipt.workspace_revision !== request.expectedWorkspaceRevision + 1
+  ) {
+    throw new Error('Invalid ECC route publication receipt')
+  }
+  return { workspaceRevision: receipt.workspace_revision, sha256: receipt.sha256 }
+}

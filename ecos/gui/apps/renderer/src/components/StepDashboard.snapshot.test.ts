@@ -216,6 +216,9 @@ describe('StepDashboard committed Snapshot rendering', () => {
     ['diff_sizing', 'diff_sizing', 'Open Chip Viewer', 'view'],
     ['cts', 'CTS', 'Open Chip Viewer', 'view'],
     ['routing', 'route', 'Open Chip Viewer', 'view'],
+    ['routing', 'route', 'Edit routes', 'edit'],
+    ['post_floorplan', 'postFloorplan', 'Edit PDN', 'edit'],
+    ['filler', 'filler', 'Edit routes', 'edit'],
     ['filler', 'filler', 'Open Chip Viewer', 'view'],
     ['drc', 'drc', 'Open Chip Viewer', 'view'],
   ])(

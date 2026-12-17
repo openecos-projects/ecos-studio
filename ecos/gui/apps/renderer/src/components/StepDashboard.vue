@@ -233,6 +233,17 @@
                   aria-hidden="true"
                 />
               </button>
+              <button
+                v-if="layoutEditLabel"
+                type="button"
+                class="dashboard-icon-button"
+                :disabled="!chipViewerAvailable || chipViewerBusy"
+                :title="t(layoutEditLabel)"
+                :aria-label="t(layoutEditLabel)"
+                @click="void openChipViewer('edit')"
+              >
+                <i class="ri-edit-line" aria-hidden="true" />
+              </button>
               <ChipViewerLayoutActions
                 v-if="currentProject?.path && chipViewerStep"
                 :workspace-path="currentProject.path"
@@ -997,6 +1008,7 @@ import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { isMacroPlacementLayoutStep } from '@/components/workspace-dashboard/layoutThumbnail'
 import { useI18n } from '@/i18n'
 import ChipViewerLayoutActions from './step-dashboard/ChipViewerLayoutActions.vue'
 import { formatStepToolName, getStepMetadata } from '@/api/type'
@@ -1008,6 +1020,7 @@ import { useWorkspace } from '@/composables/useWorkspace'
 import { getDesktopApi } from '@/platform/desktop'
 import {
   buildChipViewerOpenRequest,
+  routeEditLabel,
   canOpenChipViewer,
   CHIP_VIEWER_LOADING_MESSAGE,
 } from './drawingAreaChipViewer'
@@ -1088,6 +1101,11 @@ const dataSummaryFocusId = ref<string | null>(null)
 const imagePreview = ref({ label: '', url: '', visible: false })
 
 const chipViewerStep = computed(() => getStepMetadata(currentStep.value)?.path)
+const layoutEditLabel = computed(() => {
+  const step = chipViewerStep.value
+  if (!step || !data.value?.hasGeometry) return undefined
+  return isMacroPlacementLayoutStep(step) ? 'chipViewerPlaceMacros' : routeEditLabel(step)
+})
 const chipViewerAvailable = computed(() =>
   canOpenChipViewer({
     chipViewerBusy: chipViewerBusy.value,
@@ -1349,7 +1367,7 @@ function onSnapshotAction(actionId: string): void {
   if (actionId === 'drc') openDataSummary()
 }
 
-async function openChipViewer(): Promise<void> {
+async function openChipViewer(mode: 'edit' | 'view' = 'view'): Promise<void> {
   const projectPath = currentProject.value?.path
   const step = chipViewerStep.value
   if (!projectPath || !step || !chipViewerAvailable.value) return
@@ -1358,9 +1376,10 @@ async function openChipViewer(): Promise<void> {
   let started = false
   chipViewerBusy.value = true
   try {
-    const result = await getDesktopApi().chipViewer.open(
-      buildChipViewerOpenRequest(projectPath, step),
-    )
+    const result = await getDesktopApi().chipViewer.open({
+      ...buildChipViewerOpenRequest(projectPath, step),
+      mode,
+    })
     openingStatus.complete()
     started = true
     if (result?.macroStaging && !result.macroStaging.enabled) {
