@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "aiKitVersion": "0.1.0",
+  "aiContractVersion": 1,
+  "sourceRepo": "ecc_web",
+  "sourceCommit": "75ab4cde6d20848c7aa029d59baeba8b8aa97faf",
+  "files": [
+    {
+      "path": "ai-core/package.json",
+      "sha256": "f0460f63e1c6404bd452cc282fa56889cb9f5e8d330a4203ea1cc2d66acd00ad"
+    },
+    {
+      "path": "ai-core/src/agentPriors.ts",
+      "sha256": "2e3b847d42ebc5192c2d0a3b5f26c744f31beec7e1c401044ca31dca3174e1fc"
+    },
+    {
+      "path": "ai-core/src/contracts.ts",
+      "sha256": "b4c46d3dda0ae7ea0d87b23ee808343dfe2649d2ef6586366cb81d6abbdddfdd"
+    },
+    {
+      "path": "ai-core/src/designability.ts",
+      "sha256": "8a503d017670c612519765157577948f6c9e5c51776b6a7047e5db1ee4118c62"
+    },
+    {
+      "path": "ai-core/src/eventNormalizer.ts",
+      "sha256": "683c57907efe8bde8dfef6fa3ac98f2bc7fc48b61c4d188670f1c8c9dafe2a56"
+    },
+    {
+      "path": "ai-core/src/goldenFixtures.test.ts",
+      "sha256": "6e7ec2ee04eeb73f7820caa8a05284d1a3cc28822f47c35dcb1ad13cd45dea7f"
+    },
+    {
+      "path": "ai-core/src/index.ts",
+      "sha256": "ba1ce2358a875dcd77c099db64d5acbb5a23bf02b8fa52e121c753311876955a"
+    },
+    {
+      "path": "ai-core/src/proposalPolicy.ts",
+      "sha256": "3a9e42af74faef9bad36ea3aa9acd2c82c16650cb13fee91b3b2eab86953090a"
+    },
+    {
+      "path": "ai-core/tsconfig.json",
+      "sha256": "c05d071ce559d49f9193ce0cdb6acf15b67e2c63a2b6d78f8871519dfa747040"
+    },
+    {
+      "path": "ai-ui/package.json",
+      "sha256": "9efb11b786d45c39eb426a90147c8e13b2de3ad6f683f9e61f16de2d71bbd6a6"
+    },
+    {
+      "path": "ai-ui/src/components/AiActionChips.test.ts",
+      "sha256": "a6e7876139febd58d9a06a292238a6529fdff796d0e5953c67f335352f1f5258"
+    },
+    {
+      "path": "ai-ui/src/components/AiActionChips.vue",
+      "sha256": "1a21696e73d0bdc175cac788ed4130591f8abb2bce9348be2d7d0df66c67c0ab"
+    },
+    {
+      "path": "ai-ui/src/components/AiIcon.vue",
+      "sha256": "0dc6be4e09dcc84294b1291f0fc5b987f40ee0e5c5d63758f499cf39137f85b0"
+    },
+    {
+      "path": "ai-ui/src/components/AiProposalGuardBanner.vue",
+      "sha256": "08a887c61e893adc759add95a0dc0c061f0af548bcb6083b004f369360b228bc"
+    },
+    {
+      "path": "ai-ui/src/hostContext.ts",
+      "sha256": "3e73ce45000416ac14e66637fbfd36730ef2277841155bdfec6eff3ce7c92af8"
+    },
+    {
+      "path": "ai-ui/src/index.ts",
+      "sha256": "dec56d9bc600e3cb929e12bbdb2ef5e33fa0218e85e6b0352cf74f1297f29727"
+    },
+    {
+      "path": "ai-ui/src/styles/tokens.css",
+      "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
+    }
+  ],
+  "bundleSha256": "9dd759c7f2ef4e5c89115b2ec92995e1893e8a163b62064f039095d82efd094f"
+}

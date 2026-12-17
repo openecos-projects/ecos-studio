@@ -1,0 +1,221 @@
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir, hostname } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { validateReceipt, type RunnerSession } from './runnerProtocol'
+
+export function filesystemFromMounts(path: string, mounts: string) {
+  let fsType = 'unknown'
+  let longest = 0
+  const target = resolve(path)
+  for (const line of mounts.split('\n')) {
+    const [, raw, type] = line.trim().split(/\s+/)
+    if (!raw || !type) continue
+    const mount = raw.replace(/\\([0-7]{3})/g, (_, octal) =>
+      String.fromCharCode(parseInt(octal, 8)),
+    )
+    if (
+      mount.length >= longest &&
+      (mount === '/' || target === mount || target.startsWith(mount + '/'))
+    ) {
+      longest = mount.length
+      fsType = type
+    }
+  }
+  return {
+    fsType,
+    isNetworkFs:
+      /^(?:nfs\d*|cifs|smb\d*|smbfs|ceph|lustre|gpfs|afs|9p|(?:fuse\.)?(?:sshfs|glusterfs))$/i.test(
+        fsType,
+      ),
+  }
+}
+
+export function detectFilesystemType(dirPath: string) {
+  if (process.platform === 'linux') {
+    try {
+      let parent = resolve(dirPath)
+      while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
+      return filesystemFromMounts(
+        realpathSync(parent),
+        readFileSync('/proc/mounts', 'utf8'),
+      )
+    } catch {
+      // Containers may not mount procfs. Atomic JSON works on both local and network storage.
+    }
+  }
+  return { isNetworkFs: false, fsType: 'unknown' }
+}
+
+export interface RunnerPaths {
+  stateDir: string
+  receiptDir?: string
+  socketPath: string
+}
+
+export function runnerUid(): number {
+  if (!process.getuid) throw new Error('The user runner requires Unix file ownership')
+  return process.getuid()
+}
+
+export function resolveRunnerPaths(
+  env: NodeJS.ProcessEnv = process.env,
+  detect = detectFilesystemType,
+): RunnerPaths {
+  const local = `/tmp/ecos-ai-runner-${runnerUid()}`
+  const preferred = resolve(
+    env.XDG_STATE_HOME || join(env.HOME || homedir(), '.local', 'state'),
+    'ecos-ai-runner',
+  )
+  const explicit = env.ECOS_AI_RUNNER_STATE_DIR
+  const fallback = !explicit && detect(preferred).isNetworkFs
+  const stateDir = explicit ? resolve(explicit) : fallback ? local : preferred
+  const runtime =
+    env.XDG_RUNTIME_DIR && !detect(env.XDG_RUNTIME_DIR).isNetworkFs
+      ? join(env.XDG_RUNTIME_DIR, 'ecos-ai-runner')
+      : local
+  if (fallback) {
+    process.emitWarning(
+      'Network home detected. Using local /tmp runner state and durable atomic JSON receipts in the user state directory.',
+    )
+  }
+  return {
+    stateDir,
+    socketPath: join(runtime, 'runner.sock'),
+    ...(fallback ? { receiptDir: join(preferred, 'receipts') } : {}),
+  }
+}
+
+export function privateDirectory(path: string) {
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  checkDirectory(path)
+}
+
+function checkDirectory(path: string) {
+  const info = lstatSync(path)
+  if (!info.isDirectory() || info.uid !== runnerUid() || info.mode & 0o077)
+    throw new Error('Runner requires a private, owner-only directory (0700)')
+}
+
+export function checkOwnedSocket(path: string) {
+  checkDirectory(dirname(path))
+  const info = lstatSync(path)
+  if (!info.isSocket() || info.uid !== runnerUid() || (info.mode & 0o777) !== 0o600)
+    throw new Error('Unsafe runner socket')
+}
+
+export function writeAtomic(path: string, data: unknown) {
+  const temp = path + '.' + randomUUID() + '.tmp'
+  const fd = openSync(temp, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify(data))
+      chmodSync(temp, 0o600)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(temp, path)
+    const directory = openSync(dirname(path), 'r')
+    try {
+      fsyncSync(directory)
+    } finally {
+      closeSync(directory)
+    }
+  } finally {
+    rmSync(temp, { force: true })
+  }
+}
+
+function exclusive(path: string) {
+  const fd = openSync(
+    path,
+    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+    0o600,
+  )
+  try {
+    writeFileSync(fd, JSON.stringify({ pid: process.pid, host: hostname() }))
+  } finally {
+    closeSync(fd)
+  }
+  return () => rmSync(path, { force: true })
+}
+
+export function acquireRunnerLock(directory: string) {
+  const path = join(directory, 'runner.lock')
+  try {
+    return exclusive(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  // Serialize reclamation and re-read the owner after winning the race.
+  const release = exclusive(path + '.reclaim')
+  try {
+    if (existsSync(path)) {
+      const { pid, host } = JSON.parse(readFileSync(path, 'utf8'))
+      if (!Number.isSafeInteger(pid) || pid <= 0 || (host && host !== hostname()))
+        throw new Error('Unknown runner lock owner')
+      try {
+        process.kill(pid, 0)
+        throw new Error('Runner already active')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      }
+      rmSync(path)
+    }
+    return exclusive(path)
+  } finally {
+    release()
+  }
+}
+
+// The durable receipt is authoritative if /tmp is cleared. Never derive paths from raw RPC IDs.
+export class RunnerStorage {
+  private readonly local: string
+  private readonly durable: string
+  constructor(paths: RunnerPaths) {
+    this.local = join(paths.stateDir, 'receipts')
+    this.durable = paths.receiptDir ?? this.local
+    privateDirectory(this.local)
+    privateDirectory(this.durable)
+  }
+
+  load(): RunnerSession[] {
+    return readdirSync(this.durable)
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => {
+        const path = join(this.durable, name)
+        const info = lstatSync(path)
+        if (!info.isFile() || info.uid !== runnerUid() || info.mode & 0o077)
+          throw new Error('Unsafe runner receipt')
+        return validateReceipt(JSON.parse(readFileSync(path, 'utf8')))
+      })
+  }
+
+  save(session: RunnerSession) {
+    const name = createHash('sha256').update(session.sessionId).digest('hex') + '.json'
+    writeAtomic(join(this.durable, name), session)
+    if (this.durable !== this.local) {
+      try {
+        writeAtomic(join(this.local, name), session)
+      } catch {
+        process.emitWarning('Could not mirror durable runner receipt to local state.')
+      }
+    }
+  }
+}

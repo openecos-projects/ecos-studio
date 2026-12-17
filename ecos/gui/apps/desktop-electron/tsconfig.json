@@ -1,6 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@ecos/ai-core": ["../../packages/ai-core/src/index.ts"],
+      "@ecos/ai-ui": ["../../packages/ai-ui/src/index.ts"]
+    },
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
@@ -14,6 +19,7 @@
   "include": [
     "electron/**/*.ts",
     "electron.vite.config.ts",
+    "vitest.config.ts",
     "vitest.e2e.config.ts",
     "e2e/**/*.ts"
   ]

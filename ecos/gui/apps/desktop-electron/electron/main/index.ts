@@ -45,6 +45,7 @@ import { CopilotHistoryStore } from '../services/copilot/copilotHistoryStore'
 import { executeChipViewerProtectedRun } from '../services/chipViewer/chipViewerRunExecution'
 import { CopilotService } from '../services/copilot/copilotService'
 import { CopilotSecretStore } from '../services/copilot/copilotSecretStore'
+import { discoverLocalModels } from '../services/copilot/localModelDiscovery'
 import { LocalCliCopilotAdapter } from '../services/copilot/localCliCopilotAdapter'
 import {
   createFrontendRpcLaunchResolver,
@@ -465,6 +466,7 @@ function getDesktopServices() {
   })
 
   const copilotService = new CopilotService({
+    discoverLocalModels,
     settings: settingsStore,
     secrets: new CopilotSecretStore(app.getPath('userData')),
     history: new CopilotHistoryStore(app.getPath('userData')),

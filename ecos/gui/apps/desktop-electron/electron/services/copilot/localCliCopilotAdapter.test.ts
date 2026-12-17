@@ -76,6 +76,10 @@ describe('subscription CLI adapter', () => {
       const pending = new LocalCliCopilotAdapter(launch).run(tool, turn())
       await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
       const child = launch.mock.results[0]!.value
+      const args = launch.mock.calls[0]![1]
+      expect(args.join(' ')).not.toContain('--literal')
+      if (tool === 'codex') expect(args.at(-1)).toBe('-')
+      expect(child.stdin.read().toString('utf8')).toMatch(/--literal$/)
       const stdinEnded = child.stdin.writableEnded
       child.stdout.end()
       child.emit('close', 0)
@@ -83,6 +87,42 @@ describe('subscription CLI adapter', () => {
       expect(stdinEnded).toBe(true)
     },
   )
+
+  it.each(['claude', 'codex'] as const)(
+    'streams large UTF-8 prompts and history to %s privately',
+    async (tool) => {
+      const prompt = '秘密RTL'.repeat(30000)
+      const history = [{ role: 'user' as const, content: 'private history' }]
+      const child = copilotProcessFixture()
+      let input = ''
+      child.stdin.setEncoding('utf8').on('data', (chunk) => {
+        input += chunk
+      })
+      child.stdin.on('end', () => {
+        child.stdout.end()
+        child.emit('close', 0)
+      })
+      const launch = vi.fn<CopilotSpawn>(() => child)
+      await new LocalCliCopilotAdapter(launch).run(
+        tool,
+        turn({ request: { prompt, history } }),
+      )
+      expect(launch.mock.calls[0]![1].join(' ')).not.toMatch(/秘密|private history/)
+      expect(input).toContain(JSON.stringify(history))
+      expect(input.endsWith(prompt)).toBe(true)
+    },
+  )
+
+  it('rejects oversized input before spawning', async () => {
+    const launch = spawnOutput(null)
+    await expect(
+      new LocalCliCopilotAdapter(launch).run(
+        'codex',
+        turn({ request: { prompt: '密'.repeat(1500000) } }),
+      ),
+    ).rejects.toThrow('4 MiB')
+    expect(launch).not.toHaveBeenCalled()
+  })
 
   it('mounts private Claude MCP config, parses partial text and tool results, and removes config', async () => {
     const execute = spawnOutput(
@@ -154,7 +194,8 @@ describe('subscription CLI adapter', () => {
         '--allowedTools',
         'mcp__ecc__*',
         'mcp__ecc__ecc_candidate_adopt',
-        '--literal',
+        '--input-format',
+        'text',
       ]),
     )
     expect(launch.mock.calls[0]?.[2]).toMatchObject({

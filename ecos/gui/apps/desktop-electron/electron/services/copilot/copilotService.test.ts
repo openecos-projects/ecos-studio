@@ -71,6 +71,8 @@ function setup() {
       BYOK_FROM_PARENT: 'private-secret-123',
       PATH: '/bin',
       ANTHROPIC_API_KEY: 'different',
+      DEEPSEEK_API_KEY: 'another-key',
+      ECOS_AI_PRIVATE: 'headless-only',
     }),
   }
   const makeCaller = (id: number) => {
@@ -105,6 +107,69 @@ function setup() {
 }
 
 describe('Copilot main service', () => {
+  it('exposes discovered models and runs loopback without reading a keyring', async () => {
+    const { service, options, secrets, first } = setup()
+    const baseUrl = 'http://127.0.0.1:11434/v1'
+    const model = 'local'
+    options.discoverLocalModels = async () => [
+      {
+        providerLabel: 'Ollama',
+        baseUrl,
+        model,
+        transport: 'openai-compatible',
+        requiresApiKey: false,
+        networkScope: 'loopback',
+        status: 'ready',
+      },
+    ]
+    secrets.encryptionAvailable.mockReturnValue(false)
+    expect((await service.getStatus(first.caller)).localModels?.[0]).toMatchObject({
+      baseUrl,
+      model,
+    })
+    await service.saveConfig({ mode: 'byok', baseUrl, model })
+    service.sendMessage(first.caller, { prompt: 'hello' })
+    await vi.waitFor(() =>
+      expect(options.byok.run).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ baseUrl }),
+        null,
+      ),
+    )
+    expect(secrets.getApiKey).not.toHaveBeenCalled()
+  })
+
+  it('keeps main-only credentials out of status and drops them on an endpoint change', async () => {
+    const { service, options, first, settings } = setup()
+    const baseUrl = 'http://127.0.0.1:11434/v1'
+    await service.saveConfig({ mode: 'byok', baseUrl, model: 'local' })
+    await service.useCredential(
+      baseUrl,
+      { kind: 'session_memory', profileId: 'test' },
+      'private-session-value',
+    )
+    service.sendMessage(first.caller, { prompt: 'hello' })
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+    expect(options.byok.run).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      'private-session-value',
+    )
+    expect(
+      JSON.stringify([await service.getStatus(first.caller), settings.set.mock.calls]),
+    ).not.toContain('private-session-value')
+    await service.saveConfig({ baseUrl: baseUrl + '/other' })
+    await service.saveConfig({ baseUrl })
+    service.sendMessage(first.caller, { prompt: 'hello' })
+    await vi.waitFor(() =>
+      expect(options.byok.run).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        null,
+      ),
+    )
+  })
+
   it('binds RTL and macro confirms to the window and original revision and only records summaries', async () => {
     const { service, options, first, second } = setup()
     await service.saveConfig({

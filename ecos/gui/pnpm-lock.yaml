@@ -167,6 +167,17 @@ importers:
         specifier: ^2.0.6
         version: 2.2.12(typescript@5.9.3)
 
+  packages/ai-core: {}
+
+  packages/ai-ui:
+    dependencies:
+      '@ecos/ai-core':
+        specifier: workspace:*
+        version: link:../ai-core
+      vue:
+        specifier: '>=3.5.0'
+        version: 3.5.26(typescript@5.9.3)
+
   packages/shared:
     devDependencies:
       '@types/node':

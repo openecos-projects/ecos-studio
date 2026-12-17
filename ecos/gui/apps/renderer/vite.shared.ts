@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { aiKitAliases } from '../aiKitAliases'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import type { UserConfig } from 'vite'
@@ -69,6 +70,7 @@ export function createRendererViteConfig({
     resolve: {
       alias: {
         '@': aliasTarget,
+        ...aiKitAliases,
       },
     },
     plugins: [
@@ -111,6 +113,7 @@ export function createRendererViteConfig({
     config.test = {
       environment: 'node',
       globals: true,
+      css: { include: [/ai-ui\/src\/styles\/tokens\.css/] },
     }
   }
 

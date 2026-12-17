@@ -61,12 +61,43 @@ def iter_workspace_package_manifests() -> list[Path]:
     return manifests
 
 
+def check_ai_kit_versions() -> set[Path]:
+    sync_path = Path("ecos/gui/packages/.ai-kit-sync.json")
+    if not sync_path.exists():
+        return set()
+
+    sync = read_json(sync_path)
+    expected = sync.get("aiKitVersion")
+    if not isinstance(expected, str) or not expected:
+        raise SystemExit(f"ERROR: missing or invalid aiKitVersion in {sync_path}")
+
+    manifests = set()
+    for entry in sync["files"]:
+        package, separator, _ = entry["path"].partition("/")
+        if separator and package not in ("", ".", ".."):
+            manifests.add(sync_path.parent / package / "package.json")
+
+    for manifest in sorted(manifests):
+        if not manifest.is_file():
+            raise SystemExit(f"ERROR: missing AI kit package manifest: {manifest}")
+        version = read_json(manifest).get("version")
+        if version != expected:
+            raise SystemExit(
+                f"ERROR: AI kit version mismatch. {manifest} ({version}) must match "
+                f"{sync_path} aiKitVersion ({expected})."
+            )
+    return manifests
+
+
 versions: list[tuple[str, str]] = []
 
 gui_package = read_json("ecos/gui/package.json")["version"]
 versions.append(("ecos/gui/package.json", gui_package))
 
+ai_kit_manifests = check_ai_kit_versions()
 for manifest in iter_workspace_package_manifests():
+    if manifest in ai_kit_manifests:
+        continue
     package_json = read_json(manifest)
     version = package_json.get("version")
     if version is None:

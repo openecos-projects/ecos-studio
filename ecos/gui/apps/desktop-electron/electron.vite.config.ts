@@ -2,15 +2,17 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'electron-vite'
+import { aiKitAliases } from '../aiKitAliases'
 import { createRendererViteConfig } from '../renderer/vite.shared'
 
 const packageRoot = fileURLToPath(new URL('.', import.meta.url))
 const guiRoot = resolve(packageRoot, '../..')
 const rendererRoot = resolve(packageRoot, '../renderer')
 const workspaceRoot = resolve(guiRoot, '..')
-const bundledMainDeps = ['@ecos-studio/shared']
-const bundledPreloadDeps = ['@ecos-studio/shared']
+const bundledMainDeps = ['@ecos-studio/shared', '@ecos/ai-core']
+const bundledPreloadDeps = ['@ecos-studio/shared', '@ecos/ai-core']
 const workspacePackageAliases = {
+  ...aiKitAliases,
   '@ecos-studio/shared': resolve(guiRoot, 'packages/shared/src/index.ts'),
 }
 
@@ -27,7 +29,13 @@ export default defineConfig(({ command, mode }) => {
         outDir: resolve(packageRoot, 'dist/main'),
         emptyOutDir: true,
         lib: {
-          entry: resolve(packageRoot, 'electron/main/index.ts'),
+          entry: {
+            index: resolve(packageRoot, 'electron/main/index.ts'),
+            runnerEntry: resolve(
+              packageRoot,
+              'electron/services/aiRunner/runnerEntry.ts',
+            ),
+          },
           formats: ['es'],
         },
         rollupOptions: {
