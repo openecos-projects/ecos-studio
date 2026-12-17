@@ -748,7 +748,6 @@ class ProviderEmissionMixin:
         project_root = session.project_root
         known_projects = session.known_projects
         pdk_installations = session.pdk_installations
-        inherited_design_name = session.inherited_design_name
         session.phase = "home_ready" if mode == "home" else "operation"
         session.language = language
         session.language_locked = language_locked
@@ -757,7 +756,6 @@ class ProviderEmissionMixin:
         session.project_root = project_root
         session.known_projects = known_projects
         session.pdk_installations = pdk_installations
-        session.inherited_design_name = inherited_design_name
         session.creating_project = False
         session.design_id = None
         session.rerun_stage = None

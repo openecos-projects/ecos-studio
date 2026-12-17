@@ -280,10 +280,11 @@ through the shared vocabulary now. Design names are never inferred from
 artifact file names or workspace directory names (`gcd_macro_placement.def.gz`
 is ambiguous between a `gcd_macro` design and a `gcd` design behind a
 `macro_placement` step): Electron passes `workspaceDesignId` from the ECC
-workspace snapshot through the workspace context — refreshed on every
-request so it stays in sync with workspace changes — and
-`agent/src/ecos_agent/gui/provider_common.py` keeps only the workspace's own
-parameter evidence as fallback for requests that predate the field. And
+workspace snapshot through the workspace context. A context refresh replaces
+the previous name, even when the new snapshot omits it. In that case the
+Agent reads the current workspace's parameters when it needs the design name.
+Requests without workspace context preserve the existing binding.
+
 `gui/.../utils/designReportExtract.ts` `STAGE_CANONICAL_NAMES` is pinned to the
 vocabulary by `designReportExtract.test.ts`: every key resolves through the
 registry/directory spellings or an explicit `STAGE_CANONICAL_FUZZY_ALIASES`

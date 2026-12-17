@@ -387,7 +387,6 @@ _INTERACTION_UNDO_FIELDS = (
     "project_root",
     "creating_project",
     "design_id",
-    "inherited_design_name",
     "rerun_stage",
     "rerun_resolver",
     "rerun_workspace_path",

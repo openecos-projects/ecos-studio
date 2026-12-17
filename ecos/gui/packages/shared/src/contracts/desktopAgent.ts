@@ -223,6 +223,7 @@ export type DesktopAgentInteractionAnswerRequest = DesktopAgentProviderRequest &
   /** Electron-populated canonical context; renderer values are ignored. */
   directory?: string
   workspaceId?: string
+  workspaceDesignId?: string
   workspaceRevision?: number
   /** Electron-issued only; never accepted from renderer IPC. */
   episodeId?: string

@@ -1616,6 +1616,7 @@ describe('registerIpc', () => {
         sessionId: 'home-chat',
         directory: '/runs/forged',
         workspaceId: 'forged',
+        workspaceDesignId: 'forged',
         workspaceRevision: 999,
       },
     )
@@ -1623,6 +1624,7 @@ describe('registerIpc', () => {
       expect.objectContaining({
         directory: '/runs/created',
         workspaceId: 'workspace-1',
+        workspaceDesignId: 'gcd',
         workspaceRevision: 9,
       }),
     )
