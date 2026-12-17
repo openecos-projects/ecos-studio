@@ -13,6 +13,8 @@ import {
   type DesignReportExportOptions,
   type DesignReportFormat,
   type EccFlowStepDirectoryRecord,
+  type ParsedPowerMetrics,
+  type ParsedQorSummaryMetrics,
   type WorkspaceResourceIndex,
 } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
@@ -105,6 +107,25 @@ async function readOptionalTextFrom(
   }
 }
 
+// An empty summary or a corner label alone cannot replace a legacy timing report.
+function hasCornerQor(data: Record<string, unknown> | null): boolean {
+  if (!data) return false
+  const summary = data.summary as Record<string, unknown> | undefined
+  return [data, data.setup, data.hold, summary, summary?.setup, summary?.hold].some(
+    (section) =>
+      section &&
+      typeof section === 'object' &&
+      Object.entries(section).some(
+        ([key, value]) =>
+          /^(?:setup_|hold_)?(?:wns|tns|nvp|frequency_mhz)$/.test(key) &&
+          (typeof value === 'number' ||
+            (typeof value === 'string' &&
+              value.trim() !== '' &&
+              Number.isFinite(Number(value)))),
+      ),
+  )
+}
+
 const COMMON_CORNER_CANDIDATES = [
   'MAX_125/Cworst',
   'MAX_125/RCworst',
@@ -122,7 +143,6 @@ const COMMON_CORNER_CANDIDATES = [
   'nom_tt_025C_1v80',
   'slow_ss_125C_1v60',
   'fast_ff_m40C_1v95',
-  'post_synthesis',
   'default',
 ]
 
@@ -309,7 +329,11 @@ export function useDesignReportExport({
               : stepName
           if (!stepName) return
 
-          const canonical = canonicalizeStageName(stepName)
+          // ECC persists power_analysis (formerly powerAnalysis). The report
+          // extractor groups power metrics under Power.
+          const canonical = /^power[ _]?analysis$/i.test(stepName.trim())
+            ? 'Power'
+            : canonicalizeStageName(stepName)
           const resources =
             typeof stepObj.resources === 'object' && stepObj.resources !== null
               ? (stepObj.resources as Record<
@@ -491,109 +515,107 @@ export function useDesignReportExport({
             }
           }
 
-          // 4.7 Scan for power.rpt and qor_summary.rpt only on STA / Synth / PowerAnalysis steps
-          const isTimingOrPowerStep =
-            canonical === 'STA' || canonical === 'Synth' || canonical === 'PowerAnalysis'
-          if (isTimingOrPowerStep) {
-            const directPowerRpt =
-              (await readWorkspaceText(`${stepDir}/data/sta/power_reporter/power.rpt`)) ||
-              (await readWorkspaceText(`${stepDir}/report/post_synthesis/power.rpt`))
-            if (directPowerRpt) {
-              const parsed = parsePowerRpt(directPowerRpt)
-              stepMetrics[stepName] = {
-                ...(stepMetrics[stepName] as Record<string, unknown>),
-                ...parsed,
-              }
-              stepMetrics[canonical] = {
-                ...(stepMetrics[canonical] as Record<string, unknown>),
-                ...parsed,
-              }
-            }
-
-            const directQorRpt =
-              (await readWorkspaceText(
-                `${stepDir}/data/sta/timing_reporter/qor_summary.rpt`,
-              )) ||
-              (await readWorkspaceText(
-                `${stepDir}/report/post_synthesis/qor_summary.rpt`,
-              ))
-            if (directQorRpt) {
-              const parsed = parseQorSummaryRpt(directQorRpt)
-              stepMetrics[stepName] = {
-                ...(stepMetrics[stepName] as Record<string, unknown>),
-                ...parsed,
-              }
-              stepMetrics[canonical] = {
-                ...(stepMetrics[canonical] as Record<string, unknown>),
-                ...parsed,
+          // 4.7 Direct reports are specific to the producing step.
+          if (canonical !== 'Power' && canonical !== 'Synth' && canonical !== 'STA')
+            return
+          const mergeReport = (metrics: ParsedPowerMetrics | ParsedQorSummaryMetrics) => {
+            for (const key of new Set([stepName, canonical])) {
+              stepMetrics[key] = {
+                ...(stepMetrics[key] as Record<string, unknown>),
+                ...metrics,
               }
             }
           }
-
-          // 4.8 Scan for Multi-Corner reports only on STA / Synth steps
-          if (canonical === 'STA' || canonical === 'Synth') {
-            const cornersMap: Record<string, Record<string, unknown>> = {}
-
-            await Promise.all(
-              COMMON_CORNER_CANDIDATES.map(async (corner) => {
-                const qorJson = await readWorkspaceJson(
-                  `${stepDir}/feature/${corner}/qor_summary.json`,
-                )
-                const powerJson = await readWorkspaceJson(
-                  `${stepDir}/feature/${corner}/power_summary.json`,
-                )
-                const pathsJson = await readWorkspaceJson(
-                  `${stepDir}/feature/${corner}/timing_paths.json`,
-                )
-                const powerRptText = await readWorkspaceText(
-                  `${stepDir}/report/${corner}/power.rpt`,
-                )
-                const qorRptText = await readWorkspaceText(
-                  `${stepDir}/report/${corner}/qor_summary.rpt`,
-                )
-
-                let cornerData: Record<string, unknown> = {}
-                let hasCornerData = false
-
-                if (qorJson) {
-                  cornerData = { ...cornerData, ...qorJson }
-                  hasCornerData = true
-                }
-                if (powerJson) {
-                  cornerData = { ...cornerData, ...powerJson }
-                  hasCornerData = true
-                }
-                if (pathsJson) {
-                  cornerData = { ...cornerData, ...pathsJson }
-                  hasCornerData = true
-                }
-                if (powerRptText) {
-                  const parsedPower = parsePowerRpt(powerRptText)
-                  cornerData = { ...cornerData, ...parsedPower }
-                  hasCornerData = true
-                }
-                if (qorRptText) {
-                  const parsedQor = parseQorSummaryRpt(qorRptText)
-                  cornerData = { ...cornerData, ...parsedQor }
-                  hasCornerData = true
-                }
-
-                if (hasCornerData) {
-                  cornersMap[corner] = cornerData
-                }
-              }),
-            )
-
-            if (Object.keys(cornersMap).length > 0) {
-              const targetKey = canonical === 'Synth' ? 'Synth' : 'STA'
-              const existing = (stepMetrics[targetKey] as Record<string, unknown>) || {}
-              stepMetrics[targetKey] = {
-                ...existing,
-                corners: {
-                  ...(existing.corners as Record<string, unknown>),
-                  ...cornersMap,
-                },
+          const legacyPower = 'data/sta/power_reporter/power.rpt'
+          const legacyQor = 'data/sta/timing_reporter/qor_summary.rpt'
+          if (canonical === 'Power') {
+            for (const path of [
+              'report/power_analysis.rpt',
+              'report/powerAnalysis.rpt',
+              'data/pw/power_reporter/power.rpt',
+              legacyPower,
+            ]) {
+              const power = await readWorkspaceText(`${stepDir}/${path}`)
+              if (power) {
+                mergeReport(parsePowerRpt(power))
+                break
               }
+            }
+            return
+          }
+
+          const mergeTimingReports = async (
+            power: ParsedPowerMetrics | null = null,
+            qor: ParsedQorSummaryMetrics | null = null,
+          ) => {
+            if (!power) {
+              const text = await readWorkspaceText(`${stepDir}/${legacyPower}`)
+              if (text) power = parsePowerRpt(text)
+            }
+            if (!qor) {
+              const text = await readWorkspaceText(`${stepDir}/${legacyQor}`)
+              if (text) qor = parseQorSummaryRpt(text)
+            }
+            if (power) mergeReport(power)
+            if (qor) mergeReport(qor)
+          }
+
+          // 4.8 Reuse post_synthesis as both the direct Synth report and a corner.
+          const cornersMap: Record<string, Record<string, unknown>> = {}
+          const candidates =
+            canonical === 'Synth'
+              ? ['post_synthesis', ...COMMON_CORNER_CANDIDATES]
+              : COMMON_CORNER_CANDIDATES
+          const cornerHasQor = await Promise.all(
+            candidates.map(async (corner) => {
+              const qorJson = await readWorkspaceJson(
+                `${stepDir}/feature/${corner}/qor_summary.json`,
+              )
+              const powerJson = await readWorkspaceJson(
+                `${stepDir}/feature/${corner}/power_summary.json`,
+              )
+              const pathsJson = await readWorkspaceJson(
+                `${stepDir}/feature/${corner}/timing_paths.json`,
+              )
+              const powerRptText = await readWorkspaceText(
+                `${stepDir}/report/${corner}/power.rpt`,
+              )
+              const qorRptText = await readWorkspaceText(
+                `${stepDir}/report/${corner}/qor_summary.rpt`,
+              )
+
+              const power = powerRptText ? parsePowerRpt(powerRptText) : null
+              const qor = qorRptText ? parseQorSummaryRpt(qorRptText) : null
+              const validQor =
+                qor && Object.values(qor).some((value) => value !== null) ? qor : null
+              if (qorJson || powerJson || pathsJson || power || validQor) {
+                cornersMap[corner] = {
+                  ...qorJson,
+                  ...powerJson,
+                  ...pathsJson,
+                  ...power,
+                  ...validQor,
+                }
+              }
+
+              if (corner === 'post_synthesis') {
+                await mergeTimingReports(power, validQor)
+              }
+              return validQor !== null || hasCornerQor(qorJson)
+            }),
+          )
+
+          if (canonical === 'STA' && !cornerHasQor.some(Boolean)) {
+            await mergeTimingReports()
+          }
+          if (Object.keys(cornersMap).length > 0) {
+            const existing = stepMetrics[canonical] as Record<string, unknown> | undefined
+            stepMetrics[canonical] = {
+              ...existing,
+              corners: {
+                ...(existing?.corners as Record<string, unknown>),
+                ...cornersMap,
+              },
             }
           }
         }),

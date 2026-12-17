@@ -1466,7 +1466,9 @@ fn payload_bytes(mmap: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chipgeom_format::{ClockTreeStage, ClockTreeStatus, CLOCK_TIMING_PREDECESSOR_VALID};
+    use chipgeom_format::{
+        ClockTreeStage, ClockTreeStatus, OwnerType, CLOCK_TIMING_PREDECESSOR_VALID,
+    };
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2145,23 +2147,21 @@ mod tests {
         std::fs::remove_dir_all(snapshot_dir).unwrap();
     }
 
-    #[test]
-    fn resolves_one_based_local_name_ids() {
-        let snapshot_dir = temp_snapshot_dir("local-name-id");
-        let local_name = b"via:VIA12";
-        let name_record = GeometryNameRecord {
-            name_offset: 0,
-            name_size: local_name.len() as u32,
-            ..GeometryNameRecord::default()
-        };
+    fn write_name_snapshot(
+        snapshot_dir: &Path,
+        owners: &[OwnerRef],
+        records: &[GeometryNameRecord],
+        names: &[u8],
+    ) {
         write_geometry_file(
             &snapshot_dir.join("geometry.meta.bin"),
             GeometryFileKind::Meta,
             core::mem::size_of::<GeometryMetaRecord>() as u32,
             bytemuck::bytes_of(&GeometryMetaRecord {
                 next_shape_id: 1,
-                name_record_count: 1,
-                name_payload_size: local_name.len() as u64,
+                owner_count: owners.len() as u64,
+                name_record_count: records.len() as u64,
+                name_payload_size: names.len() as u64,
                 ..GeometryMetaRecord::default()
             }),
         );
@@ -2175,7 +2175,7 @@ mod tests {
             &snapshot_dir.join("geometry.owners.bin"),
             GeometryFileKind::Owners,
             core::mem::size_of::<OwnerRef>() as u32,
-            &[],
+            bytemuck::cast_slice(owners),
         );
         write_geometry_file(
             &snapshot_dir.join("geometry.payload.bin"),
@@ -2187,13 +2187,13 @@ mod tests {
             &snapshot_dir.join("geometry.names.bin"),
             GeometryFileKind::Names,
             1,
-            local_name,
+            names,
         );
         write_geometry_file(
             &snapshot_dir.join("geometry.name_index.bin"),
             GeometryFileKind::NameIndex,
             core::mem::size_of::<GeometryNameRecord>() as u32,
-            bytemuck::bytes_of(&name_record),
+            bytemuck::cast_slice(records),
         );
         write_geometry_file(
             &snapshot_dir.join("geometry.sidmap.bin"),
@@ -2209,9 +2209,10 @@ mod tests {
         );
         std::fs::write(
             snapshot_dir.join("geometry.manifest"),
-            "schema_version=1\n\
+            format!(
+                "schema_version=1\n\
              shape_count=0\n\
-             owner_count=0\n\
+             owner_count={}\n\
              payload_size=0\n\
              meta=geometry.meta.bin\n\
              shapes=geometry.shapes.bin\n\
@@ -2221,16 +2222,85 @@ mod tests {
              name_index=geometry.name_index.bin\n\
              sidmap=geometry.sidmap.bin\n\
              view=geometry.view.bin\n",
+                owners.len()
+            ),
         )
         .unwrap();
+    }
 
-        let snapshot = GeometrySnapshot::open(snapshot_dir.join("geometry.manifest")).unwrap();
+    #[test]
+    fn resolves_deduplicated_owner_slices_and_one_based_local_name_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let owners = [7, 8].map(|owner_id| OwnerRef {
+            owner_type: OwnerType::Via as u8,
+            owner_id,
+            name_id: 2,
+            ..OwnerRef::default()
+        });
+        let net = GeometryNameRecord {
+            owner_type: OwnerType::Via as u8,
+            owner_id: 7,
+            name_offset: 0,
+            name_size: 3,
+            ..GeometryNameRecord::default()
+        };
+        let local = GeometryNameRecord {
+            owner_type: OwnerType::None as u8,
+            owner_id: 0,
+            name_offset: 3,
+            name_size: 9,
+            ..GeometryNameRecord::default()
+        };
+        // Offset 0 is reused after the via name, including by a local record.
+        let records = [
+            net,
+            local,
+            GeometryNameRecord { owner_id: 8, ..net },
+            GeometryNameRecord {
+                name_offset: 0,
+                name_size: 3,
+                ..local
+            },
+        ];
+        write_name_snapshot(dir.path(), &owners, &records, b"clkvia:VIA12");
+        let snapshot = GeometrySnapshot::open(dir.path().join("geometry.manifest")).unwrap();
 
-        assert_eq!(snapshot.name_by_id(1), Some("via:VIA12"));
+        assert_eq!(snapshot.owners().len(), 2);
+        for owner in snapshot.owners() {
+            assert_eq!(owner.name_id, 2);
+            assert_eq!(snapshot.name_by_id(owner.name_id), Some("via:VIA12"));
+        }
+        for (i, expected) in ["clk", "via:VIA12", "clk", "clk"].into_iter().enumerate() {
+            assert_eq!(
+                snapshot.owner_name(&snapshot.name_records()[i]),
+                Some(expected)
+            );
+            assert_eq!(snapshot.name_by_id(i as NameId + 1), Some(expected));
+        }
         assert_eq!(snapshot.name_by_id(0), None);
-        assert_eq!(snapshot.name_by_id(2), None);
+        assert_eq!(snapshot.name_by_id(5), None);
+    }
 
-        std::fs::remove_dir_all(snapshot_dir).unwrap();
+    #[test]
+    fn preserves_cpp_owner_mask_bytes_and_legacy_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut owners = [7, 8].map(|owner_id| OwnerRef {
+            owner_type: OwnerType::Via as u8,
+            owner_id,
+            ..OwnerRef::default()
+        });
+        // Write the C++ field by byte position, independently of the Rust field name.
+        let mask = -0x1234_5678_i32;
+        bytemuck::bytes_of_mut(&mut owners[1])[36..40].copy_from_slice(&mask.to_le_bytes());
+        write_name_snapshot(dir.path(), &owners, &[], &[]);
+        let snapshot = GeometrySnapshot::open(dir.path().join("geometry.manifest")).unwrap();
+
+        let [legacy, masked] = snapshot.owners() else {
+            panic!("expected two owners")
+        };
+        assert_eq!(legacy.reserved_padding1, 0);
+        assert_eq!(masked.reserved_padding1 as i32, mask);
+        assert_eq!(&bytemuck::bytes_of(masked)[36..40], &mask.to_le_bytes());
     }
 
     fn write_clock_tree_fixture(snapshot_dir: &Path) -> PathBuf {

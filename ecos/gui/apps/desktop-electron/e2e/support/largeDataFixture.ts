@@ -7,12 +7,7 @@ import type {
   EccPersistedEngineeringSnapshot,
 } from '@ecos-studio/shared'
 import { readPersistedEngineeringSnapshot } from '../../electron/services/eccCli/engineeringSnapshotReader'
-import { createSeededBackendWorkspace } from './p0Fixtures'
-
-async function json(path: string, data: unknown) {
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, JSON.stringify(data))
-}
+import { createSeededBackendWorkspace, writeJson as json } from './p0Fixtures'
 
 function bounds(i: number) {
   const x = (i % 150) * 20
@@ -122,7 +117,7 @@ async function populate(root: string) {
     net: ['bus_' + i],
     shape: [...bounds(i), layers[i % 6]],
   }))
-  await json(file('drc', 'data/drc/violation_map.json'), drc)
+  await json(file('drc', 'feature/drc_violations.json.gz'), drc)
   const hotspots = rules.map((rule, i) => ({
     stepId: 'drc',
     kind: 'drc_rule_layer',
@@ -163,7 +158,7 @@ async function populate(root: string) {
     instance: 'u_reg_' + i,
     shapes: [{ layer: 'M1', rect: bounds(i) }],
   }))
-  const detail = 'data/lvs/lvs_reporter/ilvs.json'
+  const detail = 'feature/lvs_detail.json.gz'
   await json(file('lvs', detail), {
     violations: findings,
     violation_count: findings.length,
@@ -198,7 +193,7 @@ async function populate(root: string) {
       location: { lx, ly, hx, hy },
     }
   })
-  const antennaFile = 'data/mj/antenna_checker/antenna_violations.json'
+  const antennaFile = 'feature/antenna_violations.json.gz'
   await json(file('antenna_check', antennaFile), {
     schema_version: 1,
     violation_count: antenna.length,
@@ -221,7 +216,7 @@ async function populate(root: string) {
     },
     violations: antenna.slice(0, 100),
     violations_truncated: true,
-    detail_artifact: '../' + antennaFile,
+    detail_artifact: antennaFile,
   })
 
   const metrics = [
@@ -338,7 +333,7 @@ async function populate(root: string) {
       },
     ],
   }
-  await json(file('emir', 'data/emir/emir_reporter/ir_drop.json'), ir)
+  await json(file('emir', 'output/geometry/ir/ir_drop.json'), ir)
   await indexed('emir', 'report_text', 'report/ir_drop.json', ir)
   const ctsNetlist = snapshot.stepOutputs?.steps.find(
     (step) => step.step === 'cts',

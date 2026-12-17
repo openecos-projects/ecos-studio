@@ -1,5 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import type { Locator, Page } from 'playwright-core'
 import { beforeAll, expect, it } from 'vitest'
 import { openWorkspaceInUi, registerWorkspaceRoot } from './support/journey'
@@ -56,21 +57,31 @@ beforeAll(async () => {
 })
 
 it('persists full spatial reports and 5000 corner-indexed timing paths', async () => {
-  const load = async (relative: string) =>
-    JSON.parse(await readFile(join(ws.workspaceDir, relative), 'utf8'))
+  const load = async (relative: string) => {
+    const bytes = await readFile(join(ws.workspaceDir, relative))
+    const json = relative.endsWith('.gz') ? gunzipSync(bytes) : bytes
+    return JSON.parse(json.toString('utf8'))
+  }
   const flow: { steps: { name: string; directory: string; state: string }[] } =
     await load('home/flow.json')
   expect(flow.steps.every((step) => step.state === 'Success')).toBe(true)
   const dirs = Object.fromEntries(flow.steps.map((step) => [step.name, step.directory]))
-  const drc = await load(join(dirs.drc, 'data/drc/violation_map.json'))
+  const drc = await load(join(dirs.drc, 'feature/drc_violations.json.gz'))
   expect(drc).toHaveLength(15000)
   expect(new Set(drc.map((v: { type: string }) => v.type)).size).toBe(30)
-  const lvs = await load(join(dirs.lvs, 'data/lvs/lvs_reporter/ilvs.json'))
-  expect(lvs.violations).toHaveLength(10000)
-  const antenna = await load(
-    join(dirs.antenna_check, 'data/mj/antenna_checker/antenna_violations.json'),
-  )
-  expect(antenna.violations).toHaveLength(1000)
+  for (const [step, detail, count] of [
+    ['lvs', 'feature/lvs_detail.json.gz', 10000],
+    ['antenna_check', 'feature/antenna_violations.json.gz', 1000],
+  ] as const) {
+    const preview = await load(join(dirs[step], 'feature', step + '.step.json'))
+    expect(preview.detail_artifact).toBe(detail)
+    expect(preview.violations).toHaveLength(100)
+    const full = await load(join(dirs[step], detail))
+    expect(full.violations).toHaveLength(count)
+  }
+  const ir = await load(join(dirs.emir, 'report/ir_drop.json'))
+  expect(ir.views[0].items).toHaveLength(8)
+  expect(await load(join(dirs.emir, 'output/geometry/ir/ir_drop.json'))).toEqual(ir)
   const snapshot = await load('home/engineering-snapshot.json')
   const reports: { reference: string }[] = snapshot.artifacts.filter(
     (a: { stepId: string; kind: string; availability: string }) =>
