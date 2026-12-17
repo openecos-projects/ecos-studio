@@ -704,6 +704,11 @@ export default {
   quickStartStatusCompleted: 'Completed',
   manualLayoutEditCount: 'Manual Edits ({count})',
   manualLayoutReset: 'Reset Manual Edits',
+  manualLayoutUndo: 'Undo last save',
+  manualLayoutUndoPrompt:
+    'Restore the layout before the last save and invalidate downstream results?',
+  manualLayoutStale:
+    'Restorable workspace revisions include {versions}. Recompute reports and heatmaps for the edited layout.',
   manualLayoutResetPrompt:
     'Restore the original layout and invalidate downstream results?',
   chipViewerPlaceMacros: 'Place Macros',

@@ -675,6 +675,10 @@ export default {
   quickStartStatusCompleted: '已完成',
   manualLayoutEditCount: '已手动修改 ({count})',
   manualLayoutReset: '重置手动修改',
+  manualLayoutUndo: '撤销上次保存',
+  manualLayoutUndoPrompt: '恢复到上次保存前的版图并使后续结果失效？',
+  manualLayoutStale:
+    '可恢复的工作区版本为 {versions}。版图已改变，分析报告和热图需重新计算。',
   manualLayoutResetPrompt: '恢复原始版图并使后续步骤的结果失效？',
   chipViewerPlaceMacros: '摆放宏单元',
   chipViewerEditPdn: '编辑电源网络',

@@ -12,8 +12,9 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const step = computed(() => eccCliFlowStepId(props.step))
-const summary = ref<{ count: number; tcl: string } | null>(null)
+const summary = ref<{ count: number; tcl: string; revisions?: number[] } | null>(null)
 const confirming = ref(false)
+const previous = ref(false)
 const pending = ref(false)
 const error = ref('')
 watch(
@@ -24,6 +25,7 @@ watch(
       current = false
     })
     confirming.value = false
+    previous.value = false
     summary.value = null
     error.value = ''
     if (!workspaceHandle || !['post_floorplan', 'routing', 'filler'].includes(step))
@@ -40,6 +42,11 @@ watch(
   },
   { immediate: true },
 )
+function confirmRestore(lastSave: boolean) {
+  previous.value = lastSave
+  confirming.value = true
+}
+
 async function reset() {
   const { workspaceHandle, revision } = props
   if (
@@ -50,6 +57,11 @@ async function reset() {
     !confirming.value
   )
     return
+  const activeStep = step.value
+  const isCurrent = () =>
+    props.workspaceHandle === workspaceHandle &&
+    props.revision === revision &&
+    step.value === activeStep
   pending.value = true
   confirming.value = false
   error.value = ''
@@ -57,12 +69,13 @@ async function reset() {
     await getDesktopApi().workspace.resetLayoutEdits({
       workspaceHandle,
       expectedWorkspaceRevision: revision,
-      step: step.value,
+      step: activeStep,
       commandId: crypto.randomUUID(),
+      ...(previous.value ? { previous: true } : {}),
     })
-    summary.value = null
+    if (isCurrent()) summary.value = null
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    if (isCurrent()) error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     pending.value = false
   }
@@ -81,13 +94,25 @@ async function reset() {
           type="button"
           class="wb-button"
           :disabled="busy || pending || revision === undefined"
-          @click="confirming = true"
+          @click="confirmRestore(false)"
         >
           {{ t('manualLayoutReset') }}
         </button>
+        <button
+          v-if="summary.revisions && !confirming"
+          type="button"
+          class="wb-button"
+          :disabled="busy || pending || revision === undefined"
+          @click="confirmRestore(true)"
+        >
+          {{ t('manualLayoutUndo') }}
+        </button>
       </div>
+      <p v-if="summary.revisions" role="status">
+        {{ t('manualLayoutStale', { versions: summary.revisions.join(', ') }) }}
+      </p>
       <div v-if="confirming" class="wb-stack">
-        <p>{{ t('manualLayoutResetPrompt') }}</p>
+        <p>{{ t(previous ? 'manualLayoutUndoPrompt' : 'manualLayoutResetPrompt') }}</p>
         <div class="wb-row">
           <button
             type="button"
@@ -95,7 +120,7 @@ async function reset() {
             :disabled="busy || pending"
             @click="reset"
           >
-            {{ t('manualLayoutReset') }}
+            {{ t(previous ? 'manualLayoutUndo' : 'manualLayoutReset') }}
           </button>
           <button type="button" class="wb-button" @click="confirming = false">
             {{ t('cancel') }}

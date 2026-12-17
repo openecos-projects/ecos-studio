@@ -47,6 +47,7 @@ export async function runLayoutEdit(
   const args = [
     'edit',
     action,
+    ...(action === 'reset' && mutation?.previous ? ['--previous'] : []),
     ...(patch ? ['-'] : []),
     '--project',
     session.projectRoot,
@@ -204,4 +205,50 @@ export async function publishRouteSnapshot(
     throw new Error('Invalid ECC route publication receipt')
   }
   return { workspaceRevision: receipt.workspace_revision, sha256: receipt.sha256 }
+}
+
+export async function readEditHistory(
+  cli: Pick<EccCliProcess, 'run'>,
+  session: { projectRoot: string; workspaceId: string },
+  step: string,
+) {
+  assertLayoutWireStep(step)
+  const { stdout } = await cli.run(
+    [
+      'edit',
+      'show',
+      '--project',
+      session.projectRoot,
+      '--workspace',
+      session.workspaceId,
+      '--step',
+      step,
+      '--format',
+      'json',
+      '--json',
+    ],
+    { cwd: session.projectRoot },
+  )
+  const record = parseReceipt(stdout)
+  if (!object(record) || record.step !== step || !Array.isArray(record.ops))
+    throw new Error('Invalid ECC layout edit history.')
+  if (record.schema_version === 1) return { count: record.ops.length }
+  if (record.backend !== 'eccdb' || record.schema_version !== 2)
+    throw new Error('Unsupported layout edit history.')
+  let count = 0
+  const revisions = record.ops.map((op: unknown) => {
+    if (
+      !object(op) ||
+      typeof op.revision !== 'number' ||
+      !Number.isSafeInteger(op.revision) ||
+      op.revision < 1 ||
+      typeof op.applied_count !== 'number' ||
+      !Number.isSafeInteger(op.applied_count) ||
+      op.applied_count < 1
+    )
+      throw new Error('Invalid ECCDB route save.')
+    count += op.applied_count
+    return op.revision
+  })
+  return { count, revisions }
 }

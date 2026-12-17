@@ -99,6 +99,7 @@ export interface EccLayoutEditVerifyRequest extends EccWorkspaceHandleRequest {
   patch: EccLayoutEditPatch
 }
 export interface EccLayoutEditResetRequest extends EccWorkspaceMutationRequest {
+  previous?: boolean
   commandId: string
   step: string
 }
@@ -112,7 +113,8 @@ export interface EccLayoutEditVerifyResult {
 }
 export interface EccLayoutEditResetResult {
   workspace_revision: number
-  geometry_manifest_path: string
+  geometry_manifest_path?: string
+  database_path?: string
 }
 export type EccLayoutEditApplyResult = EccLayoutEditVerifyResult &
   (({ ok: true; applied_count: number } & EccLayoutEditResetResult) | { ok: false })

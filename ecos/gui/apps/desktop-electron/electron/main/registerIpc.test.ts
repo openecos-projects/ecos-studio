@@ -296,6 +296,7 @@ function registerHandlers() {
       readWorkspaceConfiguration: vi.fn().mockResolvedValue({}),
       refreshConfig: vi.fn(),
       releaseWorkspace: vi.fn().mockResolvedValue({ ok: true }),
+      readLayoutEditHistory: vi.fn(),
       resetLayoutWireEdits: vi.fn(),
       retryFinalSnapshot: vi.fn(),
       resetFlow: vi.fn(),
@@ -2938,13 +2939,25 @@ describe('registerIpc', () => {
       ok: false,
     })
     expect(services.eccRuntimeService.resetLayoutWireEdits).not.toHaveBeenCalled()
-    services.workspaceService.readOptionalProjectTextFile
-      .mockResolvedValueOnce('{"ops":[{},{}]}')
-      .mockResolvedValueOnce('ecc edit')
-    await expect(read(event, scope)).resolves.toEqual({ count: 2, tcl: 'ecc edit' })
-    expect(services.workspaceService.readOptionalProjectTextFile).toHaveBeenCalledWith(
-      '/work/demo/config/edit_routing.json',
+    services.eccRuntimeService.readLayoutEditHistory
+      .mockResolvedValueOnce({ count: 3, revisions: [1, 2] })
+      .mockResolvedValueOnce({ count: 2 })
+    await expect(read(event, scope)).resolves.toEqual({
+      count: 3,
+      revisions: [1, 2],
+      tcl: '',
+    })
+    expect(services.eccRuntimeService.readLayoutEditHistory).toHaveBeenCalledWith(
+      'handle-1',
+      'routing',
     )
+    services.workspaceService.readOptionalProjectTextFile.mockResolvedValueOnce(
+      'ecc edit',
+    )
+    await expect(read(event, scope)).resolves.toEqual({ count: 2, tcl: 'ecc edit' })
+    await expect(reset(event, { ...mutation, previous: 'yes' })).resolves.toMatchObject({
+      ok: false,
+    })
     services.eccRuntimeService.resetLayoutWireEdits.mockResolvedValue({
       workspace_revision: 5,
       geometry_manifest_path: 'manifest',

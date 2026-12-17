@@ -1420,6 +1420,47 @@ describe('ECC CLI Workspace configuration boundary', () => {
     )
   })
 
+  it('reads ECCDB history and adopts a restored database without a legacy manifest', async () => {
+    const service = serviceWithSession()
+    const directory = await mkdtemp(join(tmpdir(), 'ecc-route-restore-'))
+    temporaryDirectories.push(directory)
+    ;(service as any).sessions.get('handle-1').directory = directory
+    const db = join(directory, 'design.edb')
+    await writeFile(db, 'EDB')
+    const result = { database_path: db, workspace_revision: 5, ok: true }
+    const history = {
+      schema_version: 2,
+      step: 'routing',
+      backend: 'eccdb',
+      ops: [
+        { revision: 1, applied_count: 2 },
+        { revision: 3, applied_count: 1 },
+      ],
+    }
+    const run = vi
+      .spyOn(EccCliProcess.prototype, 'run')
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify([history]),
+      })
+      .mockResolvedValue({ exitCode: 0, stderr: '', stdout: JSON.stringify([result]) })
+    await expect(service.readLayoutEditHistory('handle-1', 'routing')).resolves.toEqual({
+      count: 3,
+      revisions: [1, 3],
+    })
+    await expect(
+      service.resetLayoutWireEdits({
+        workspaceHandle: 'handle-1',
+        step: 'routing',
+        commandId: 'undo-1',
+        expectedWorkspaceRevision: 4,
+        previous: true,
+      }),
+    ).resolves.toMatchObject({ database_path: db, workspace_revision: 5 })
+    expect(run.mock.calls[1]?.[0].slice(0, 3)).toEqual(['edit', 'reset', '--previous'])
+  })
+
   it('passes wire patches on stdin, verifies without mutation, and adopts committed revisions', async () => {
     const service = serviceWithSession()
     const directory = await mkdtemp(join(tmpdir(), 'ecc-wire-edit-'))

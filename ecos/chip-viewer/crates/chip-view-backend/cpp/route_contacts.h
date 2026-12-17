@@ -5,6 +5,7 @@
 #include "design/routing/RouteViaArray.h"
 #include "geometry/PhysicalDesignService.h"
 #include "routing/RoutingService.h"
+#include "routing/RouteContacts.h"
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -12,46 +13,8 @@
 
 namespace chip_view_backend::route_contacts {
 
-struct Footprint {
-  uint64_t layer;
-  eccdb::Rect bounds;
-  bool polygon = false;
-};
-
-// Keep each via layer and array element separate. The envelope spans empty space.
-template <class Visit>
-void visit_metal(const eccdb::DesignRoutingStorage& storage, const eccdb::PhysicalDesignService& physical,
-                 eccdb::ShapeHandle id, Visit visit)
-{
-  const auto shape = storage.shape(id);
-  if (const auto* route = std::get_if<eccdb::DesignRouteVia>(&shape.geometry)) {
-    const auto& via = route->via;
-    bool emitted = false;
-    const eccdb::PhysicalGeometryVisitor geometry{
-        .rectangle = [&](const eccdb::PhysicalLayerRect& rect) {
-          emitted = true;
-          visit(Footprint{rect.layer.packed(), rect.rectangle});
-        },
-        .polygon = [](const eccdb::PhysicalLayerPolygon&) {
-          throw std::invalid_argument("Cannot validate a polygonal via contact");
-        },
-        .via = {}};
-    eccdb::forEachRouteViaOrigin(*route, [&](eccdb::Point origin) {
-      if (via.tech_via) physical.forEachTechViaGeometry(via.tech_via, origin, via.orientation, geometry);
-      else if (via.design_via) physical.forEachDesignViaGeometry(via.design_via, origin, via.orientation, geometry);
-    });
-    if (!emitted) throw std::invalid_argument("Cannot validate route contacts without via geometry");
-  } else {
-    if (const auto* segment = std::get_if<eccdb::DesignRouteSegment>(&shape.geometry)) {
-      const auto a = segment->begin.position;
-      const auto b = segment->end.position;
-      if (a.x != b.x && a.y != b.y)
-        throw std::invalid_argument("Cannot validate contacts on a diagonal wire");
-    }
-    if (!shape.layer) throw std::invalid_argument("Missing route layer");
-    visit(Footprint{shape.layer.packed(), storage.shapeBoundingBox(id)});
-  }
-}
+using eccdb::route_contacts::Footprint;
+using eccdb::route_contacts::visit_metal;
 
 // Called with the session read or write guard held. No edit, undo record or
 // observer notification is published until every contact has been checked.
@@ -69,22 +32,11 @@ eccdb::Rect validate(SessionState& state, const eccdb::RouteTranslation& move)
   const bool power = use == eccdb::DesignSignalUse::kPower || use == eccdb::DesignSignalUse::kGround;
   visit_metal(storage, physical, move.shape, [&](Footprint source) {
     const auto& before = source.bounds;
-    const eccdb::Rect after{static_cast<int32_t>(before.ll_x + move.dx), static_cast<int32_t>(before.ll_y + move.dy),
-                            static_cast<int32_t>(before.ur_x + move.dx), static_cast<int32_t>(before.ur_y + move.dy)};
+    const auto after = eccdb::route_contacts::translated(before, move.dx, move.dy);
+    eccdb::route_contacts::requireInsideDie(physical, after);
     const auto check = [&](uint64_t other_net, Footprint other) {
-      if (other.layer != source.layer) return;
-      if (other_net == net) {
-        if (!before.intersects(other.bounds)) return;
-        // A polygon's bounding box cannot prove that the new contact is real.
-        if (other.polygon) throw std::invalid_argument("Cannot validate a polygon contact");
-        const auto& b = other.bounds;
-        const bool point_only = std::max(after.ll_x, b.ll_x) == std::min(after.ur_x, b.ur_x)
-                                && std::max(after.ll_y, b.ll_y) == std::min(after.ur_y, b.ur_y);
-        if (!after.intersects(b) || point_only)
-          throw std::invalid_argument("Move would disconnect a wire, via or pin on the same net");
-      } else if (after.intersects(other.bounds)) {
-        throw std::invalid_argument("Move would short another net or touch an unconnected pin");
-      }
+      if (other.layer == source.layer)
+        eccdb::route_contacts::checkContact(other_net == net, before, after, other, other.bounds);
     };
     state.check_route_obstructions(source.layer, after);
     for (const auto box : {before, after}) {

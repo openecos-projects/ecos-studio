@@ -1424,6 +1424,9 @@ function floorplanMetrics(value: unknown): StepDashboardSynthesisValue[] {
         'std_cell_utilization',
         'core_physical_occupancy',
         'die_physical_occupancy',
+        ...(layout?.utilization_schema_version === 1
+          ? ['row_area', 'usable_row_area', 'filler_area', 'overlap_excess_area']
+          : []),
         'core_bounding_width',
         'core_bounding_height',
         'design_dbu',
