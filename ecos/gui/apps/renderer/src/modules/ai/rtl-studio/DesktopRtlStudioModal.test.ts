@@ -1,0 +1,166 @@
+// @vitest-environment happy-dom
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { RTL_STUDIO_OFFLINE_TEMPLATES } from '@ecos/ai-core/rtl-studio'
+import DesktopRtlStudioModal from './DesktopRtlStudioModal.vue'
+const {
+  generateDraft,
+  simulateDraft,
+  applyDraft,
+  pickLocalRtl,
+  openProject,
+  push,
+  config,
+} = vi.hoisted(() => ({
+  generateDraft: vi.fn(),
+  simulateDraft: vi.fn(),
+  applyDraft: vi.fn(),
+  pickLocalRtl: vi.fn(),
+  openProject: vi.fn(),
+  push: vi.fn(),
+  config: { mode: 'byok', sourceKind: 'offline', model: 'rtl' },
+}))
+vi.mock('@/api/aiWorkspace', () => ({
+  aiWorkspaceApi: { generateDraft, simulateDraft, applyDraft, pickLocalRtl },
+}))
+vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
+vi.mock('@/stores/copilotStore', () => ({
+  useCopilotStore: () => ({ status: { config } }),
+}))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+enableAutoUnmount(afterEach)
+const template = RTL_STUDIO_OFFLINE_TEMPLATES.sync_counter_8bit!
+const [rtl, tb] = template.files.map(({ path, content }) => ({ path, content }))
+const simulation = { simulatorAvailable: true, passed: true, summary: 'PASS' }
+const draft = {
+  topModule: template.topModule,
+  testbenchTop: 'tb_' + template.topModule,
+  files: [rtl],
+  testbench: tb,
+  source: 'offline-template',
+  fastcheck: { available: true, passed: true },
+  simulation,
+}
+beforeEach(() => {
+  vi.resetAllMocks()
+  config.sourceKind = 'offline'
+  generateDraft.mockResolvedValue(draft)
+  simulateDraft.mockResolvedValue({
+    ...simulation,
+    passed: false,
+    summary: '自检失败',
+    output: 'FAIL expected pulse',
+  })
+  pickLocalRtl.mockResolvedValue({ paths: ['/work'] })
+  openProject.mockResolvedValue(true)
+  applyDraft.mockResolvedValue({
+    project: { projectPath: '/work/chip', workspaceId: 'main' },
+  })
+})
+it('uses offline templates, offers model settings and reports missing tools honestly', async () => {
+  generateDraft.mockResolvedValue({
+    ...draft,
+    simulation: { simulatorAvailable: false, passed: false },
+  })
+  const modal = mount(DesktopRtlStudioModal, {
+    global: { stubs: { CopilotConfigPopover: true } },
+  })
+  expect(modal.get('input[value=llm]').attributes('disabled')).toBeDefined()
+  await modal.get('.ai-btn.primary').trigger('click')
+  await flushPromises()
+  expect(generateDraft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      source: 'offline-template',
+      template: 'sync_counter_8bit',
+    }),
+  )
+  expect(modal.text()).toContain('本机未安装 iverilog / vvp · 未验证')
+  expect(modal.get('footer button').attributes('disabled')).toBeDefined()
+  await modal
+    .findAll('button')
+    .find((b) => b.text() === '模型设置')!
+    .trigger('click')
+  expect(modal.find('copilot-config-popover-stub').exists()).toBe(true)
+})
+it('auto-loads a local example, re-simulates edited testbench and applies all files to a new project', async () => {
+  const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
+  await flushPromises()
+  await modal.findAll('[role=tab]')[1].trigger('click')
+  const content = tb.content + '\n// changed'
+  await modal.get('[role=tabpanel] textarea').setValue(content)
+  expect(modal.text()).not.toContain('仿真 通过')
+  await modal.get('footer button').trigger('click')
+  await flushPromises()
+  expect(simulateDraft.mock.calls[0][0].testbench.content).toBe(content)
+  expect(modal.text()).toContain('FAIL expected pulse')
+  await modal.get('footer .primary').trigger('click')
+  await flushPromises()
+  expect(applyDraft).toHaveBeenCalledWith({
+    projectRoot: '/work',
+    files: [rtl, { ...tb, content }],
+    newProject: expect.objectContaining({ clockPort: 'clk', testbenchPath: tb.path }),
+  })
+  expect(openProject.mock.calls[0][0].path).toBe('/work/chip/main')
+  expect(modal.emitted('close')).toHaveLength(1)
+})
+it('sends refinement with current edits to a configured model and adds files to the current project', async () => {
+  config.sourceKind = 'local-discovered'
+  const modal = mount(DesktopRtlStudioModal, { props: { projectRoot: '/existing' } })
+  await flushPromises()
+  await modal.get('[aria-label=芯片需求]').setValue('write a counter')
+  await modal.get('.ai-btn.primary').trigger('click')
+  await flushPromises()
+  expect(generateDraft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      source: 'llm',
+      prompt: 'write a counter',
+      clockMode: 'auto',
+    }),
+  )
+  await modal.get('[role=tabpanel] textarea').setValue(rtl.content + '\n// edit')
+  await modal.get('[aria-label=修改要求]').setValue('improve reset')
+  await modal.get('form').trigger('submit')
+  await flushPromises()
+  expect(generateDraft.mock.calls[1][0]).toMatchObject({
+    mode: 'refine',
+    prompt: 'improve reset',
+    draft: { files: [{ content: rtl.content + '\n// edit' }] },
+  })
+  await modal
+    .findAll('button')
+    .find((b) => b.text() === '添加到当前工程')!
+    .trigger('click')
+  await flushPromises()
+  expect(applyDraft).toHaveBeenCalledWith({ projectRoot: '/existing', files: [rtl, tb] })
+  expect(pickLocalRtl).not.toHaveBeenCalled()
+})
+
+it('rechecks local edits without a model and keeps the draft after a write conflict', async () => {
+  const modal = mount(DesktopRtlStudioModal, {
+    props: { example: true, projectRoot: '/existing' },
+  })
+  await flushPromises()
+  const content = rtl.content + '\n// locally edited'
+  await modal.get('[role=tabpanel] textarea').setValue(content)
+  await modal
+    .findAll('button')
+    .find((b) => b.text() === '重新体检')!
+    .trigger('click')
+  await flushPromises()
+  expect(generateDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      mode: 'refine',
+      source: 'offline-template',
+      draft: expect.objectContaining({ files: [{ path: rtl.path, content }] }),
+    }),
+  )
+  applyDraft.mockRejectedValueOnce(Error('FILE_CONTENT_CHANGED'))
+  await modal
+    .findAll('button')
+    .find((b) => b.text() === '添加到当前工程')!
+    .trigger('click')
+  await flushPromises()
+  expect(modal.get('[role=alert]').text()).toContain('FILE_CONTENT_CHANGED')
+  expect(modal.find('[role=tabpanel] textarea').exists()).toBe(true)
+  expect(modal.emitted('close')).toBeUndefined()
+})

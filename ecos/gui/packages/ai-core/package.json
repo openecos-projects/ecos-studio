@@ -1,6 +1,6 @@
 {
   "name": "@ecos/ai-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "exports": {
     ".": {
@@ -14,6 +14,18 @@
     "./playbook": {
       "types": "./dist/playbook.d.ts",
       "default": "./dist/playbook.js"
+    },
+    "./rtl-studio": {
+      "types": "./dist/rtlStudio.d.ts",
+      "default": "./dist/rtlStudio.js"
+    },
+    "./closure": {
+      "types": "./dist/closureRecipes.d.ts",
+      "default": "./dist/closureRecipes.js"
+    },
+    "./intake": {
+      "types": "./dist/intake.d.ts",
+      "default": "./dist/intake.js"
     }
   },
   "scripts": {

@@ -1,0 +1,211 @@
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { AutoClosureService } from './autoClosureService'
+
+let root: string
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'closure-'))
+  await writeFile(join(root, 'VERSION'), 'ics55-v2')
+})
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+function report(workspace: string, score: number, status = 'PASS') {
+  return JSON.stringify({
+    schema_version: 3,
+    scoring_engine: 'qor-v3',
+    design: 'test',
+    workspace,
+    timestamp: 'now',
+    profile: 'balanced',
+    tclk_ns: 20,
+    feasibility: { status, gates: [] },
+    evidence: { index: 100, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
+    qor_record: Object.fromEntries(
+      ['timing', 'area', 'interconnect', 'power', 'robustness'].map((key) => [
+        key,
+        { key, value: 80, state: 'PASS', features: [] },
+      ]),
+    ),
+    scalar_summary: { score, status: 'GREEN', profile: 'balanced', weights: {} },
+    diagnoses: [],
+    inflation: {
+      i_place: null,
+      i_route: null,
+      i_total: null,
+      congestion_severity: null,
+      compatibility_status: 'INCOMPATIBLE',
+    },
+    flow_steps: {},
+    config_warnings: [],
+  })
+}
+async function setup() {
+  const workspaces: {
+    workspace_id: string
+    workspace_path: string
+    status: string
+    metrics_summary: { wns: number }
+  }[] = []
+  const manifest = {
+    schema_version: 1,
+    project_id: 'test',
+    name: 'test',
+    design_name: 'test',
+    root_path: root,
+    base_design: { pdk: 'ics55', pdk_root: root },
+    objectives: {},
+    workspaces,
+    qor_baseline: null as { workspace_id: string } | null,
+  }
+  const save = () => writeFile(join(root, 'project.json'), JSON.stringify(manifest))
+  await save()
+  const runner = {
+    create: vi.fn(async (_root: string, id: string) => {
+      const path = join(root, id)
+      await mkdir(join(path, 'home'), { recursive: true })
+      workspaces.push({
+        workspace_id: id,
+        workspace_path: path,
+        status: 'running',
+        metrics_summary: { wns: 1 },
+      })
+      await save()
+    }),
+    start: vi.fn(async () => {}),
+    open: vi.fn(async () => ({
+      geometryManifestPath: 'layout',
+      workspaceStepDirectory: 'home',
+      spawned: true,
+    })),
+    baseline: vi.fn(async (_root: string, id: string) => {
+      manifest.qor_baseline = { workspace_id: id }
+      await save()
+    }),
+  }
+  return { runner, service: new AutoClosureService(runner), workspaces, save }
+}
+it.each(['candidate', 'workspace-write'] as const)(
+  'persists %s recipe mappings across reload and ranks feasible reports',
+  async (policy) => {
+    const { service, runner, workspaces, save } = await setup()
+    const prefix = policy === 'candidate' ? 'cand_closure_9t' : 'closure_9t'
+    const launched = await service.launch({
+      projectRoot: root,
+      policy,
+      prefix: 'closure_9t',
+    })
+    expect(launched.bestWorkspaceId).toBeNull()
+    expect(runner.start).toHaveBeenCalledTimes(3)
+    expect(runner.create).toHaveBeenCalledWith(root, prefix + '_balanced', [
+      'floorplan.core_util=0.5',
+    ])
+    expect(await readFile(join(root, '.ecos', 'auto-closure.json'), 'utf8')).toContain(
+      prefix + '_relaxed',
+    )
+    for (const [i, w] of workspaces.entries()) {
+      w.status = 'success'
+      await writeFile(
+        join(w.workspace_path, 'home/qor_report.json'),
+        report(w.workspace_path, 80 + i, i === 2 ? 'PHYSICAL_FAIL' : 'PASS'),
+      )
+    }
+    await save()
+    const reload = new AutoClosureService(runner)
+    const status = await reload.status(root)
+    expect(status.candidates[0]).toMatchObject({ wns: 1, score: 80, recipe: 'balanced' })
+    const best = prefix + '_relaxed'
+    expect(status.bestWorkspaceId).toBe(best)
+    expect((await reload.selectBaseline(root, best)).baselineWorkspaceId).toBe(best)
+    await reload.openCandidate(root, best)
+    expect(runner.open).toHaveBeenCalledWith(join(root, best))
+    await expect(reload.selectBaseline(root, prefix + '_compact')).rejects.toThrow(
+      /passing/,
+    )
+    await expect(reload.openCandidate(root, '../x')).rejects.toThrow(/Unknown/)
+    await expect(
+      reload.launch({ projectRoot: root, policy, prefix: 'closure_9t' }),
+    ).rejects.toThrow(/already exists/)
+  },
+)
+it('supports two variants and leaves absent or corrupt QoR unranked', async () => {
+  const { service, workspaces } = await setup()
+  await service.launch({
+    projectRoot: root,
+    prefix: 'cand_test',
+    policy: 'candidate',
+    recipes: ['balanced', 'compact'],
+  })
+  expect(workspaces).toHaveLength(2)
+  expect(workspaces[0].workspace_id).toBe('cand_test_balanced')
+  await writeFile(join(workspaces[0].workspace_path, 'home/qor_report.json'), '{')
+  expect((await service.status(root)).bestWorkspaceId).toBeNull()
+})
+it('rejects path traversal, non-9T projects and redirected metadata', async () => {
+  const { service, runner } = await setup()
+  const input = { projectRoot: root, prefix: 'closure', policy: 'candidate' } as const
+  await expect(service.launch({ ...input, prefix: '../danger' })).rejects.toThrow(
+    /prefix/,
+  )
+  await symlink(root, join(root, '.ecos'))
+  await expect(service.launch(input)).rejects.toThrow(/ENOTDIR|ELOOP|symlink/i)
+  await writeFile(join(root, 'VERSION'), 'ics55-v1')
+  await expect(service.launch(input)).rejects.toThrow(/9T/)
+  expect(runner.create).not.toHaveBeenCalled()
+})
+
+it('rebuilds the exact 9T presets in main with an already-mapped candidate prefix', async () => {
+  const { service, runner } = await setup()
+  await service.launch({
+    projectRoot: root,
+    policy: 'candidate',
+    prefix: 'cand_closure_9t',
+    recipes: ['timing_9t', 'congestion_9t'],
+    coreUtil: 0.3,
+  })
+  expect(runner.create).toHaveBeenCalledWith(root, 'cand_closure_9t_timing_9t', [
+    'floorplan.core_util=0.42',
+    'placement:place.target_density=0.5',
+    'cts.max_fanout=6',
+    'placement:place.stop_overflow=0.06',
+  ])
+  expect(runner.create).toHaveBeenCalledWith(
+    root,
+    'cand_closure_9t_congestion_9t',
+    expect.arrayContaining(['floorplan.core_util=0.25']),
+  )
+  expect(runner.start).toHaveBeenCalledTimes(2)
+})
+
+it('uses completed ECC steps when project.json is stale and rejects stale passing reports on failure or rerun', async () => {
+  const { service, workspaces, save } = await setup()
+  await service.launch({ projectRoot: root, prefix: 'closure', policy: 'candidate' })
+  for (const [i, w] of workspaces.entries()) {
+    w.status = i ? 'success' : 'not_started'
+    const home = join(w.workspace_path, 'home')
+    await writeFile(join(home, 'qor_report.json'), report(w.workspace_path, 80 + i))
+    await writeFile(
+      join(home, 'flow.json'),
+      JSON.stringify({
+        schema_version: 1,
+        steps: [
+          { name: 'synthesis', state: 'Success' },
+          { name: 'harden', state: ['Success', 'Failed', 'Ongoing'][i] },
+        ],
+      }),
+    )
+  }
+  await save()
+  const status = await service.status(root)
+  expect(status.candidates.map((row) => row.status)).toEqual([
+    'success',
+    'failed',
+    'running',
+  ])
+  expect(status.bestWorkspaceId).toBe(workspaces[0].workspace_id)
+  await expect(service.selectBaseline(root, workspaces[1].workspace_id)).rejects.toThrow(
+    /passing/,
+  )
+})

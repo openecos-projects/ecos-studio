@@ -87,6 +87,38 @@ describe('ECOSView', () => {
     currentProject.value = undefined
   })
 
+  it('places the hub first when idle and gives an active operation priority', async () => {
+    const workspace = project('main')
+    currentProject.value = workspace
+    const wrapper = mountHome()
+    const order = () =>
+      wrapper
+        .findAll('.hub, .dashboard-resume')
+        .map((el) => (el.classes().includes('hub') ? 'hub' : 'resume'))
+    expect(order()).toEqual(['hub', 'resume'])
+    wrapper.background.operations = [
+      {
+        operationId: 'flow-1',
+        workspaceId: 'main',
+        workspaceHandle: 'main',
+        workspaceDirectory: workspace.path,
+        kind: 'flow',
+        state: 'running',
+        createdAt: 1,
+        updatedAt: 2,
+        origin: 'gui',
+        currentStep: 'sta',
+        currentTool: '',
+        step: '',
+        rerun: false,
+        error: null,
+        result: null,
+      },
+    ]
+    await flushPromises()
+    expect(order()).toEqual(['resume', 'hub'])
+  })
+
   it('fetches silently, shows readiness counts and links to Resource Manager', async () => {
     const wrapper = mountHome()
     expect(fetchTools).toHaveBeenCalledWith({ silent: true })

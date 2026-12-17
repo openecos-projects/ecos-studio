@@ -254,3 +254,27 @@ export async function probeProviderCapabilities(
     ...(error ? { error } : {}),
   }
 }
+
+/** Non-streaming completions share the probe's pinned transport and body limits. */
+export async function requestProviderCompletion(
+  input: ProviderInput & { model: string },
+  prompt: string,
+) {
+  return bounded(60000, async (signal) => {
+    const url = providerUrl(input.baseUrl, input.provider)
+    const raw = await request(input, url, signal, undefined, {
+      model: input.model,
+      stream: false,
+      max_tokens: 8192,
+      messages: [{ role: 'user', content: prompt }],
+    })
+    const response = JSON.parse(raw)
+    const content: unknown =
+      input.provider === 'anthropic'
+        ? response?.content?.[0]?.text
+        : response?.choices?.[0]?.message?.content
+    if (response?.error || typeof content !== 'string')
+      throw Error('Invalid model response')
+    return content
+  })
+}

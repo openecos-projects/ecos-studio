@@ -706,3 +706,4 @@ export type * from './contracts/chipViewerIpc.ts'
 
 export * from './contracts/copilot.ts'
 export * from './utils/macroValidation.ts'
+export type * from './contracts/aiWorkspace.ts'

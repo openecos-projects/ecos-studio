@@ -701,9 +701,18 @@ export class ChipViewerService {
           },
         }
       },
-      launch: (request, mode) =>
-        this.openOnce(request.step, request.projectPath, mode, request),
+      launch: (request, mode, fixedScope) =>
+        this.openOnce(request.step, request.projectPath, mode, request, fixedScope),
     })
+  }
+
+  // AutoClosureService has checked the canonical path against its project mapping.
+  // Use view-only mode even for routing snapshots and keep the window's active scope.
+  openCandidateLayout(projectPath: string, step: string) {
+    if (this.disposed) throw Error('Chip Viewer is shutting down.')
+    return this.nativeViewers.run(projectPath, () =>
+      this.nativeViewers.open({ projectPath, step, mode: 'view' }, 'view', true),
+    )
   }
 
   async open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult> {
@@ -752,6 +761,7 @@ export class ChipViewerService {
     projectPath: string,
     mode: ChipViewerMode,
     request: ChipViewerOpenRequest,
+    fixedScope = false,
   ): Promise<ChipViewerOpenResult> {
     if (mode === 'replay') {
       const manifestPath = await buildReplayCatalog(projectPath)
@@ -816,6 +826,7 @@ export class ChipViewerService {
       projectPath,
       step,
       'view',
+      fixedScope,
     )
     const { viewerPath, env, repoRoot } = await this.prepareViewer()
 

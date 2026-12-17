@@ -5,3 +5,14 @@ export * from './agentPriors.js'
 export * from './designability.js'
 export * from './diagnosis.js'
 export * from './playbook.js'
+export * from './rtlStudio.js'
+export * from './closureRecipes.js'
+export * from './intake.js'
+export {
+  MPC66_V1_DEFAULT_TOP,
+  MPC66_V1_PORTS,
+  validateMpc66RtlStatic,
+  type ParsedRtlPort,
+  type MpcPortSpec,
+  type MpcValidationIssue,
+} from './verilog.js'

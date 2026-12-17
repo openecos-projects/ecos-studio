@@ -66,6 +66,23 @@ async function writeWorkspace(
 }
 
 describe('WorkspaceResourceService', () => {
+  it('uses the latest available candidate geometry without changing the active scope', async () => {
+    const root = await tempWorkspace()
+    const active = provider(await tempWorkspace())
+    const service = new WorkspaceResourceService({ projectScopeProvider: active })
+    await writeWorkspace(
+      root,
+      ['floorplan', 'route', 'harden'].map((name) => ({ name, tool: 'ecc' })),
+    )
+    await expect(service.latestLayoutStepForWorkspace(root)).rejects.toThrow(/版图/)
+    for (const step of ['floorplan', 'route']) {
+      const geometry = join(root, step + '_ecc/output/geometry')
+      await mkdir(geometry, { recursive: true })
+      await writeFile(join(geometry, 'geometry.manifest'), 'schema_version=1')
+    }
+    expect(await service.latestLayoutStepForWorkspace(root)).toBe('route')
+    expect(active.getProjectRoot).not.toHaveBeenCalled()
+  })
   it('resolves terminal refresh inputs from the captured workspace after the window root changes', async () => {
     const workspaceA = await tempWorkspace()
     const workspaceB = await tempWorkspace()

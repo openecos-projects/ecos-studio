@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto'
+import type { AiWorkspaceServices } from './registerAiWorkspaceIpc'
+import { createIntakeWorkspace } from '../services/ai/localRtlIntakeService'
+import { DesktopRtlStudioService } from '../services/ai/rtlStudioService'
+import { AutoClosureService } from '../services/ai/autoClosureService'
 import { DesktopAgentPriorsLoader } from '../services/aiRunner/agentPriorsLoader'
 import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
@@ -119,6 +124,7 @@ let workspaceReplacementRecoveryComplete = false
 let workspaceReplacementRecovery: Promise<void> | null = null
 let projectScopeService: ProjectScopeService | null = null
 let services: {
+  aiWorkspace: AiWorkspaceServices
   appInfoService: AppInfoService
   environmentDoctorService: EnvironmentDoctorService
   backendWorkspaceService: BackendWorkspaceService
@@ -525,6 +531,44 @@ function getDesktopServices() {
   )
 
   services = {
+    aiWorkspace: {
+      cli: eccCliProcess,
+      studio: new DesktopRtlStudioService(copilotService.rtlProvider()),
+      policy: () => copilotService.workspacePolicy(),
+      authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
+      register: (root) => workspaceService.registerProjectManagementReadRoot(root),
+      defaultPdk: async () =>
+        (await pdkInventoryService.listInstallations()).find(
+          (p) =>
+            p.familyId === 'ics55' && p.readiness === 'ready' && p.supportsEccDefaults,
+        )?.root,
+      closure: new AutoClosureService({
+        create: (root, id, settings) =>
+          createIntakeWorkspace(eccCliProcess, root, id, settings),
+        start: async (directory) => {
+          const { workspaceHandle, workspaceRevision } =
+            await eccRuntimeService.openWorkspace({ directory })
+          if (workspaceRevision === undefined) throw Error('Missing workspace revision')
+          await eccRuntimeService.startFlowOperation({
+            workspaceHandle,
+            expectedWorkspaceRevision: workspaceRevision,
+            idempotencyKey: randomUUID(),
+          })
+        },
+        baseline: async (root, workspaceId) => {
+          await eccRuntimeService.mutateProjectManifest(root, {
+            type: 'select-qor-baseline',
+            workspaceId,
+            reason: 'ICS55 9T auto-closure',
+          })
+        },
+        open: async (projectPath) =>
+          chipViewerService.openCandidateLayout(
+            projectPath,
+            await workspaceResourceService.latestLayoutStepForWorkspace(projectPath),
+          ),
+      }),
+    },
     appInfoService,
     environmentDoctorService,
     backendWorkspaceService,
@@ -592,6 +636,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
       eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
+      aiWorkspace: desktopServices.aiWorkspace,
       copilotService: desktopServices.copilotService,
       createWindow: async (options) => {
         await launchWindow({

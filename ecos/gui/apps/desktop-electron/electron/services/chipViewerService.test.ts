@@ -454,6 +454,22 @@ function createIpcViewerFixture(
 }
 
 describe('ChipViewerService', () => {
+  it('resolves an authorized closure candidate in its own scope and never starts an edit', async () => {
+    const fixture = createIpcViewerFixture({
+      readTextFile: vi.fn(async () => geometryManifest()),
+    })
+    try {
+      const result = await fixture.service.openCandidateLayout(PROJECT_ROOT, 'routing')
+      expect(
+        fixture.workspaceResourceService.resolveStepInfoForWorkspace,
+      ).toHaveBeenCalledWith({ id: 'layout', step: 'routing' }, PROJECT_ROOT)
+      expect(result.geometryManifestPath).toBe(GEOMETRY_MANIFEST)
+      const argv = vi.mocked(fixture.spawnProcess).mock.calls[0][1] ?? []
+      expect(argv).not.toContain('--edit-command-dir')
+    } finally {
+      await fixture.close()
+    }
+  })
   it.each([
     ['post_floorplan', 'pdn'],
     ['routing', 'routing'],

@@ -42,6 +42,7 @@ const props = defineProps<{
   opening?: boolean
   issues?: WorkspaceCheckResult['checks']
   busy: boolean
+  guided?: boolean
   resumable: boolean
   rangeAvailable: boolean
   viewerAvailable: boolean
@@ -185,7 +186,8 @@ function switchWorkspace(event: Event, selectedId?: string) {
         </template>
         <button
           v-show="status !== 'running'"
-          class="wb-button wb-primary flow-run-start-button"
+          class="wb-button flow-run-start-button"
+          :class="{ 'wb-primary': !guided }"
           :aria-busy="status === 'running'"
           :disabled="busy"
           @click="emit('action', 'run')"

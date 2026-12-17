@@ -12,7 +12,30 @@
           :class="{ 'workspace-flow-dashboard': tab === 'flow' }"
           :aria-label="w('workspace')"
         >
+          <BeginnerWorkspaceGuide
+            v-if="copilot.experienceMode === 'beginner'"
+            :state="journey.state"
+            :workspace-path="workspacePath"
+            :busy="busy"
+            :layout="Boolean(latestLayout)"
+            :stale="headerStatus === 'stale'"
+            @run="action('run')"
+            @inspect="inspectStatus"
+            @viewer="action('viewer')"
+            @signoff="reviewSignoff"
+          />
+          <DesktopAutoClosureSection
+            :key="workspacePath"
+            :project-root="projectRoot"
+            :workspace-id="studioWorkspaceId"
+            :metrics="specMetrics"
+            :core-util="recipeMetrics.utilization"
+            :overflow="recipeMetrics.overflow"
+            @refresh="action('refresh')"
+            @open-workspace="openRepairedWorkspace"
+          />
           <WorkspaceWorkbenchHeader
+            :guided="copilot.experienceMode === 'beginner'"
             :name="name"
             :pdk="configuration?.pdk"
             :frequency="clockFrequency"
@@ -223,6 +246,7 @@
           </section>
           <section v-if="tab === 'signoff'" class="workbench-body">
             <InlineSignoffPanel
+              ref="signoffPanel"
               :gates="gates"
               :workspace-path="workspacePath"
               :findings="findings"
@@ -469,6 +493,9 @@ import {
 import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogView'
 import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
+import { useCopilotStore } from '@/stores/copilotStore'
+import BeginnerWorkspaceGuide from '@/modules/ai/experience/BeginnerWorkspaceGuide.vue'
+import DesktopAutoClosureSection from '@/modules/ai/closure/DesktopAutoClosureSection.vue'
 import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
 import WorkspaceAnnotationEditor from '@/components/project-hub/WorkspaceAnnotationEditor.vue'
@@ -486,6 +513,20 @@ const { currentProject, workspaceSession, invalidateWorkspaceResources, showToas
   useWorkspace()
 const session = useBackendWorkspaceSession()
 const workspacePath = computed(() => currentProject.value?.path)
+const copilot = useCopilotStore()
+watch(
+  workspacePath,
+  () => {
+    if (!copilot.status && !copilot.refreshing) void copilot.refresh()
+  },
+  { immediate: true, flush: 'post' },
+)
+const signoffPanel = ref<InstanceType<typeof InlineSignoffPanel>>()
+async function reviewSignoff() {
+  await navigate('signoff')
+  await nextTick()
+  await signoffPanel.value?.exportSignoffPackage()
+}
 const overview = computed(() => session.projection.data)
 const configuration = computed(() => sectionData(overview.value?.configuration))
 const revision = computed(
@@ -1462,10 +1503,12 @@ async function refreshRepair() {
     report,
   )
 }
-async function openRepairedWorkspace(id: string) {
+async function openRepairedWorkspace(id: string, signoff = false) {
   const original = workspacePath.value
   await readPreflight()
-  if (original === workspacePath.value) await switchWorkspace(id)
+  if (original !== workspacePath.value) return
+  await switchWorkspace(id)
+  if (signoff && studioWorkspaceId.value === id) await navigate('signoff')
 }
 function openCustomizedRepair(action: RemediationAction) {
   if (!diagnosticContext.value) return

@@ -1,0 +1,81 @@
+<script setup lang="ts">
+import { ref, inject } from 'vue'
+import { AiStartHub, type AiStartHubCard } from '@ecos/ai-ui'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { openDesktopEntry, type DesktopEntry } from './desktopAiActions'
+
+const shell = inject(SHELL_ACTIONS_KEY, null)
+const cards = [
+  {
+    id: 'rtl_studio',
+    icon: 'spark',
+    title: 'AI 一句话写芯片',
+    description:
+      '描述需求，生成可综合 RTL 与仿真。支持本机模型或离线参考模板，一键进入工作区。',
+    ctaLabel: '打开 RTL Studio',
+    primary: true,
+  },
+  {
+    id: 'local_intake',
+    icon: 'file',
+    title: '本地 RTL 自动流片',
+    description:
+      '直选本地 Verilog / SV 目录，原位引用或复制隔离。5 秒分阶段体检，随后校验工具链。',
+    ctaLabel: '选择本地源码',
+  },
+  {
+    id: 'local_example',
+    icon: 'settings',
+    title: '内置示例极速体验',
+    description: '无需自备代码，用本地内置参考设计体验完整 55nm 流程。',
+    ctaLabel: '试用离线计数器',
+  },
+] satisfies (AiStartHubCard & { id: DesktopEntry })[]
+const key = 'ecos.desktop.startHub.collapsed'
+const collapsed = ref(localStorage.getItem(key) === 'true')
+function collapse(value: boolean) {
+  collapsed.value = value
+  localStorage.setItem(key, String(value))
+}
+function select(id: string) {
+  const card = cards.find((c) => c.id === id)
+  if (card) openDesktopEntry(card.id)
+}
+</script>
+<template>
+  <AiStartHub
+    title="开始设计"
+    :cards="cards"
+    collapsible
+    :collapsed="collapsed"
+    :secondary-action="{ label: '专家模式创建 Workspace' }"
+    @update:collapsed="collapse"
+    @select="select"
+    @secondary="shell?.openNewBackendWizard()"
+  />
+</template>
+<style scoped>
+.hub {
+  --accent-soft: color-mix(in srgb, var(--accent-color) 10%, var(--bg-secondary));
+  --surface-solid: var(--bg-secondary);
+  padding: 14px 16px;
+  gap: 10px;
+}
+.hub :deep(.choice) {
+  gap: 8px;
+  padding: 13px;
+  background: var(--bg-primary);
+}
+.hub :deep(.choice.primary) {
+  background: var(--accent-soft);
+}
+.hub :deep(h2) {
+  font-size: 16px;
+  font-weight: 650;
+}
+.hub :deep(footer button) {
+  border: 0;
+  padding: 0;
+  color: var(--text-secondary);
+}
+</style>

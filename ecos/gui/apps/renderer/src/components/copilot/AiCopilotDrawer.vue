@@ -116,6 +116,13 @@
     <div class="context" :title="context?.workspacePath ?? undefined">
       <i class="ri-folder-3-line" aria-hidden="true"></i>
       <span>{{ workspaceLabel }}</span>
+      <button
+        type="button"
+        @click="openDesktopEntry('rtl_studio', context?.projectRoot ?? undefined)"
+      >
+        RTL Studio
+      </button>
+      <button type="button" @click="openDesktopEntry('local_intake')">本地 RTL</button>
       <span v-if="activeStep && context?.workspacePath" class="tag">{{
         activeStep
       }}</span>
@@ -213,6 +220,7 @@ import { AiQuickChips, AiProposalGuardBanner, AiJobTrackerCard } from '@ecos/ai-
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { workspaceHealth } from '../flow-insights/stepAiDiagnosis'
+import { openDesktopEntry } from '@/modules/ai/entry/desktopAiActions'
 import CopilotModelBar from './CopilotModelBar.vue'
 import CopilotTurnCards from './CopilotTurnCards.vue'
 import { workspaceJobs } from './copilotCards'

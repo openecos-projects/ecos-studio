@@ -3,6 +3,7 @@ import { normalizeLocalPath } from '@ecos-studio/shared'
 import { getActivePinia } from 'pinia'
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import DesktopStartHub from '@/modules/ai/entry/DesktopStartHub.vue'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import DashboardActivityPanel from '@/components/dashboard/DashboardActivityPanel.vue'
 import DashboardProjectGrid from '@/components/dashboard/DashboardProjectGrid.vue'
@@ -202,6 +203,7 @@ function navigate(path: string): void {
           </button>
         </div>
       </header>
+      <DesktopStartHub v-if="resume?.kind !== 'running'" />
       <template v-if="resume || projectGroups.groups.length">
         <div class="dashboard-bento" :class="{ 'dashboard-bento--single': !resume }">
           <DashboardResumeHero
@@ -224,6 +226,7 @@ function navigate(path: string): void {
             @open-templates="navigate('/mpc')"
           />
         </div>
+        <DesktopStartHub v-if="resume?.kind === 'running'" />
         <DashboardProjectGrid
           :groups="projectGroups.groups"
           :total-projects="projectGroups.totalProjects"

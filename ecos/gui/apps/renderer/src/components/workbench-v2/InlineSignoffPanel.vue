@@ -149,6 +149,7 @@ const provenanceSummary = computed(() => {
       return { badge: prov.packageScope, detail: origin }
   }
 })
+defineExpose({ exportSignoffPackage })
 </script>
 <template>
   <section class="wb-stack">

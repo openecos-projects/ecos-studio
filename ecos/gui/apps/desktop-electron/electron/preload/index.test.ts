@@ -41,6 +41,7 @@ async function loadDesktopBridge() {
     chipViewer: DesktopApi['chipViewer']
     gdsViewer: NonNullable<DesktopApi['gdsViewer']>
     studioMeta: NonNullable<DesktopApi['studioMeta']>
+    aiWorkspace: NonNullable<DesktopApi['aiWorkspace']>
     studioSources: NonNullable<DesktopApi['studioSources']>
     studioStorage: NonNullable<DesktopApi['studioStorage']>
     runtime: { flow: { runStep(request: unknown): Promise<unknown> } }
@@ -1091,4 +1092,35 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:complete')
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:failed', 'missing bridge')
   })
+})
+
+it('exposes only typed AI workspace methods and routes each request', async () => {
+  const { aiWorkspace } = await loadDesktopBridge()
+  ipcRenderer.invoke.mockClear()
+  const channels = [
+    desktopApiIpcChannels.aiWorkspacePickLocalRtl,
+    desktopApiIpcChannels.aiWorkspaceInspectLocalRtl,
+    desktopApiIpcChannels.aiWorkspaceCreateProjectFromIntake,
+    desktopApiIpcChannels.aiWorkspaceGenerateDraft,
+    desktopApiIpcChannels.aiWorkspaceSimulateDraft,
+    desktopApiIpcChannels.aiWorkspaceApplyDraft,
+    desktopApiIpcChannels.aiWorkspaceLaunchAutoClosure,
+    desktopApiIpcChannels.aiWorkspaceAutoClosureStatus,
+    desktopApiIpcChannels.aiWorkspaceSelectBaseline,
+    desktopApiIpcChannels.aiWorkspaceOpenCandidate,
+  ]
+  expect(Object.keys(aiWorkspace)).toEqual([
+    'pickLocalRtl',
+    'inspectLocalRtl',
+    'createProjectFromIntake',
+    'generateDraft',
+    'simulateDraft',
+    'applyDraft',
+    'launchAutoClosure',
+    'autoClosureStatus',
+    'selectBaseline',
+    'openCandidate',
+  ])
+  for (const invoke of Object.values(aiWorkspace)) await invoke({} as never)
+  expect(ipcRenderer.invoke.mock.calls).toEqual(channels.map((channel) => [channel, {}]))
 })

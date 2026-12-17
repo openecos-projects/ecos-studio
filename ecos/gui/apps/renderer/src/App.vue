@@ -60,6 +60,7 @@
     <!-- 全局 Toast 通知 -->
     <Toast position="top-right" class="app-toast" />
     <AppConfirmDialog />
+    <DesktopAiModals />
     <ChipViewerOpeningStatus />
 
     <!-- 全局新建工程向导 -->
@@ -319,6 +320,7 @@ import ShortcutsDialog from '@/shell/ShortcutsDialog.vue'
 import { useShellController } from '@/shell/useShellController'
 import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
 import '@/shell/shell.css'
+import DesktopAiModals from '@/modules/ai/entry/DesktopAiModals.vue'
 import AiCopilotDrawer from '@/components/copilot/AiCopilotDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'

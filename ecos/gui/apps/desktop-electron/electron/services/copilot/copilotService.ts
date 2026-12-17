@@ -1,3 +1,4 @@
+import { AiProviderGateway } from '../ai/aiProviderGateway'
 import { redactCopilotText, sanitizePriorText } from '@ecos/ai-core/playbook'
 import { runFastcheck } from '../fastcheckService'
 import { applyRtlPatch } from '../rtlPatch'
@@ -117,6 +118,12 @@ export class CopilotService {
   constructor(private readonly options: Options) {
     this.profiles = new CopilotProfiles(options.settings, options.secrets)
     this.priors = options.priors ?? new DesktopAgentPriorsLoader()
+  }
+  rtlProvider() {
+    return new AiProviderGateway(this.profiles)
+  }
+  async workspacePolicy() {
+    return (await this.profiles.current()).policy
   }
   useCredential(endpoint: string, reference: CredentialReference, sessionValue?: string) {
     return this.profiles.useCredential(endpoint, reference, sessionValue)

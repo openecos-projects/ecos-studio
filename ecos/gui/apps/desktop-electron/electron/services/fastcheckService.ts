@@ -22,7 +22,10 @@ import type {
 import { containedFile, checkRtlPath } from './rtlPatch'
 const execute = promisify(execFile)
 
-async function discover(tool: FastcheckEngine, env: NodeJS.ProcessEnv) {
+export async function discoverRtlTool(
+  tool: FastcheckEngine | 'iverilog' | 'vvp',
+  env: NodeJS.ProcessEnv,
+) {
   const suite = join(homedir(), '.local/share/ecc/tools/oss-cad-suite')
   const versions = (await readdir(suite).catch(() => [])).sort().reverse()
   const candidates = [
@@ -98,7 +101,7 @@ export async function runFastcheck(
   const tools = await Promise.all(
     (['slang', 'verilator'] as const).map(async (engine) => ({
       engine,
-      bin: await discover(engine, env),
+      bin: await discoverRtlTool(engine, env),
     })),
   )
   const engines = tools.map(({ engine, bin }) => ({
