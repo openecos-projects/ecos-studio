@@ -55,7 +55,15 @@ function setup() {
     byok: { run: vi.fn() },
     getEccStatus: async () => ({
       availability: 'ready',
-      command: '/ecc',
+      command: '/bin/ecos-agent',
+      launch: {
+        command: '/bin/ecos-agent',
+        prefixArgs: ['mcp'],
+        source: 'path',
+        version: '0.1.0',
+        contractMajor: 1,
+        contractDigest: 'a'.repeat(64),
+      },
       commandSource: 'shim',
       eccVersion: '1',
       mcpSupported: true,
@@ -304,6 +312,7 @@ describe('Copilot main service', () => {
     await service.saveConfig({ mode: 'byok', apiKey: 'private-secret-123' })
     vi.mocked(options.byok.run).mockImplementation(async (turn, _config, key) => {
       expect(key).toBe('private-secret-123')
+      expect(turn.launch?.command).toBe('/bin/ecos-agent')
       expect(turn.env).toEqual({ PATH: '/bin' })
       for (const text of [
         'a private-sec',
@@ -551,10 +560,15 @@ it.each(['ecc_tune_session', 'ecc_project_configure'] as const)(
       service.confirmProposal(first.caller, 'p'),
       service.confirmProposal(first.caller, 'p'),
     ])
-    expect(client.callTool).toHaveBeenCalledExactlyOnceWith(
-      tool,
-      expect.objectContaining({ workspaceId: 'ws' }),
-    )
+    if (tuning) {
+      // Missing runner must never delegate a desktop job to standalone MCP.
+      expect(client.callTool).not.toHaveBeenCalled()
+    } else {
+      expect(client.callTool).toHaveBeenCalledExactlyOnceWith(
+        tool,
+        expect.objectContaining({ workspaceId: 'ws' }),
+      )
+    }
   },
 )
 it('keeps selected history per workspace and confirms the active native layout target', async () => {

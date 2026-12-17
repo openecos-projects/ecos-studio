@@ -46,7 +46,8 @@ import {
   EccCliRuntimeService,
 } from '../services/eccCli/runtimeService'
 import { readPersistedEngineeringSnapshot } from '../services/eccCli/engineeringSnapshotReader'
-import { readProjectManifest } from '../services/eccCli/persistedState'
+import { discoverProject, readProjectManifest } from '../services/eccCli/persistedState'
+import { trustedAgentPath } from '../services/agentDiscovery'
 import { ByokMcpCopilotAdapter } from '../services/copilot/byokMcpCopilotAdapter'
 import { CopilotHistoryStore } from '../services/copilot/copilotHistoryStore'
 import { executeChipViewerProtectedRun } from '../services/chipViewer/chipViewerRunExecution'
@@ -61,7 +62,7 @@ import {
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
 import { CliInstallerService } from '../services/cliInstallerService'
-import { EccMcpDiscoveryService } from '../services/eccMcpDiscoveryService'
+import { EcosAgentDiscoveryService } from '../services/eccMcpDiscoveryService'
 import { desktopApiEventChannels, type DesignTool } from '@ecos-studio/shared'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
 import {
@@ -128,7 +129,7 @@ let services: {
   cliInstallerService: CliInstallerService
   aiRunner: AiRunnerService
   copilotService: CopilotService
-  eccMcpDiscoveryService: EccMcpDiscoveryService
+  eccMcpDiscoveryService: EcosAgentDiscoveryService
   eccRuntimeService: EccCliRuntimeService
   frontendRpcRuntimeService: FrontendRpcRuntimeService
   projectManagementReadService: ProjectManagementReadService
@@ -266,11 +267,6 @@ function getDesktopServices() {
     userDataPath: app.getPath('userData'),
     externalBinDir: resolveExternalEccOverride(),
     runtimeInUse,
-  })
-  const eccMcpDiscoveryService = new EccMcpDiscoveryService({
-    cliInstallerService,
-    resolveDurableEccExecutable: () => resolveDurableEccExecutable(eccRuntimeOptions),
-    resolveEccExecutable: () => resolveEccExecutable(eccRuntimeOptions),
   })
   const runtimeEnvProvider = (designTool: DesignTool = 'backend') => {
     // Rebuild the base env on every resolution so a bundle acquired (or
@@ -458,6 +454,30 @@ function getDesktopServices() {
     workspaceResourceService,
   })
 
+  const agentProjectRoot = async () => {
+    const workspace = await workspaceService.getProjectRoot().catch(() => undefined)
+    if (!workspace) return undefined
+    const project = await discoverProject(workspace).catch(() => null)
+    return project?.projectRoot ?? workspace
+  }
+  const agentEnvironment = async () => {
+    // Resource Manager exports the managed FE CLI, Slang and OSS CAD directory
+    // in both profiles. Do not merge the frontend sidecar's Python environment.
+    const env = await runtimeEnvProvider('backend')
+    const backend = resolveEccExecutable(eccRuntimeOptions)
+    if (backend) env.ECOS_ECC_BIN = backend
+    return env
+  }
+  const eccMcpDiscoveryService = new EcosAgentDiscoveryService({
+    devRoot: app.isPackaged
+      ? undefined
+      : join(app.getAppPath(), '../../../../ecos-agent'),
+    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+    userDataPath: app.getPath('userData'),
+    managedExecutable: () => resourceManagerService.resolveAgentExecutable(),
+    getEnv: agentEnvironment,
+    getProjectRoot: agentProjectRoot,
+  })
   const copilotService = new CopilotService({
     launchTuning: async (id, root, proposal) => {
       if (!services) throw Error('AI runner unavailable')
@@ -508,7 +528,11 @@ function getDesktopServices() {
         (await declaredWorkspaceForDirectory(manifest, path))?.entry.workspace_id ?? null
       )
     },
-    getEnv: () => runtimeEnvProvider('backend'),
+    getEnv: async () => {
+      const env = await agentEnvironment()
+      env.PATH = await trustedAgentPath(env.PATH ?? '', await agentProjectRoot())
+      return env
+    },
     readWorkspaceRevision: async (path, id) =>
       (await readPersistedEngineeringSnapshot(path, id)).workspaceRevision,
   })

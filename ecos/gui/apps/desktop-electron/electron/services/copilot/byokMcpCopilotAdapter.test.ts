@@ -45,7 +45,14 @@ function setup(
   const events: CopilotStreamPayload[] = []
   const turn: CopilotTurn = {
     context,
-    command: '/bin/ecc',
+    launch: {
+      command: '/bin/ecos-agent',
+      prefixArgs: ['mcp'],
+      source: 'path',
+      version: '0.1.0',
+      contractMajor: 1,
+      contractDigest: 'a'.repeat(64),
+    },
     env: {},
     policy: 'workspace-write',
     signal: new AbortController().signal,
@@ -641,7 +648,7 @@ describe('BYOK MCP adapter', () => {
         echoed: { name: 'ecc_diagnose', arguments: { workspaceId: 'ws' } },
       })
       expect(launch).toHaveBeenCalledWith(
-        '/bin/ecc',
+        '/bin/ecos-agent',
         expect.arrayContaining(['mcp', '--project', context.projectRoot]),
         expect.objectContaining({ shell: false, env: {} }),
       )
@@ -844,3 +851,21 @@ it.each(['expert', 'beginner'] as const)(
     expect(system).not.toMatch(/opaque|secret123/)
   },
 )
+
+it('keeps execution tools alive beyond the handshake deadline and cancels the process on abort', async () => {
+  const controller = new AbortController()
+  const { turn } = setup({ signal: controller.signal })
+  const child = copilotProcessFixture()
+  const kill = vi.spyOn(child, 'kill')
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  try {
+    const client = new CopilotMcpClient(turn, () => child)
+    const pending = client.callTool('ecc_candidate_run', {})
+    expect(timeout).toHaveBeenCalledWith(3_660_000)
+    controller.abort(Error('cancelled by user'))
+    await expect(pending).rejects.toThrow('cancelled by user')
+    expect(kill).toHaveBeenCalledWith('SIGTERM')
+  } finally {
+    timeout.mockRestore()
+  }
+})

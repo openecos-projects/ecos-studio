@@ -1,6 +1,6 @@
 # ECOS Studio Context
 
-External coding agents connect to the headless `ecc mcp` server. Studio discovers the installed ECC CLI and exports client configuration through the Resource Manager ECC MCP card. See `ecos-docs/ecos-agent/` for the integration documentation.
+External coding agents connect to the headless `ecos-agent mcp` server. Studio discovers the agent independently of ECC and exports client configuration through the Resource Manager ECC MCP card. See [ecos-agent](ecos-agent/README.md) for integration details.
 
 ## Language
 

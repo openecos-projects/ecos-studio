@@ -689,12 +689,15 @@ export {
 } from './contracts/workspaceRepair.ts'
 export { wirelengthDivisor } from './wirelength.ts'
 export {
+  ECOS_AGENT_RESOURCE_ID,
   ECC_MCP_DEFAULT_CLOUD_URL,
   ECC_MCP_DEFAULT_TOKEN_ENV,
   type DesktopEccMcpAvailability,
   type DesktopEccMcpMode,
   type DesktopEccMcpPolicy,
   type DesktopEccMcpClientId,
+  type AgentLaunch,
+  type AgentLaunchSource,
   type DesktopEccMcpStatus,
 } from './contracts/eccMcp.ts'
 export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'

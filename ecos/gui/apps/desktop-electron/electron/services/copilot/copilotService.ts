@@ -436,13 +436,13 @@ export class CopilotService {
       this.options.getEccStatus(),
       this.options.getEnv(),
     ])
-    if (!ecc.command || !ecc.mcpSupported) throw Error('ECC MCP is unavailable.')
+    if (!ecc.launch || !ecc.mcpSupported) throw Error('ecos-agent is unavailable.')
     const turn: CopilotTurn = {
       context: { ...context, workspacePath, projectRoot },
-      command: ecc.command,
+      launch: ecc.launch,
       env: childEnvironment(env, null),
       policy: config.policy,
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(3_660_000),
       request: { prompt: '' },
       emit: () => {},
       canAdopt: async () => false,
@@ -459,11 +459,11 @@ export class CopilotService {
         throw Error('Workspace revision changed.')
       if ((await this.proposalFor(caller, id)) !== p || !this.proposals.delete(id))
         throw Error('Proposal unavailable')
-      if (p.tool === 'ecc_tune_session' && this.options.launchTuning)
+      if (p.tool === 'ecc_tune_session') {
+        if (!this.options.launchTuning) throw Error('ecos-ai-runner is unavailable.')
         return this.options.launchTuning(caller.sender.id, projectRoot, p)
-      const args = { ...p.args }
-      if (p.tool === 'ecc_tune_session') args.plannerMode = 'deterministic'
-      const result = await mcp.callTool(p.tool, args)
+      }
+      const result = await mcp.callTool(p.tool, { ...p.args })
       if (result.isError || result.is_error)
         throw Error('ECC rejected the proposal. Check project settings and budget.')
     } finally {
@@ -633,13 +633,13 @@ export class CopilotService {
           ]),
           signal,
         )
-        const mcpAvailable = Boolean(ecc.mcpSupported && ecc.command)
+        const mcpAvailable = Boolean(ecc.mcpSupported && ecc.launch)
         if (!mcpAvailable && (config.mode === 'local-cli' || confirmation || preview))
-          throw new Error('ECC MCP is unavailable. Check the ECC runtime installation.')
+          throw new Error('MCP is unavailable. Check the ecos-agent installation.')
         // Preserve the configured runtime environment while keeping the provider credential in main.
         const childEnv = childEnvironment(env, key)
         const turn: CopilotTurn = {
-          command: ecc.command ?? '',
+          launch: ecc.mcpSupported ? (ecc.launch ?? null) : null,
           env: childEnv,
           snapshot: situation.snapshot,
           priors,

@@ -142,4 +142,5 @@ rm -rf ecos/gui/apps/desktop-electron/resources
 mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
 cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
 stage_sizer_runtime
+bash ecos/scripts/stage-ecos-agent.sh
 validate_packaged_binaries

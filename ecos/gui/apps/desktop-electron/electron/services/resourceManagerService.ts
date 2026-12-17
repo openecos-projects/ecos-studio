@@ -61,6 +61,7 @@ import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHeal
 import {
   DEFAULT_ICS55_FAMILY_ID,
   DEFAULT_ICS55_VERSION,
+  ECOS_AGENT_RESOURCE_ID,
   MPC_SPEC_PATHS,
   validateMpcManifest,
   type MpcContractVersion,
@@ -697,6 +698,31 @@ export class ResourceManagerService {
     return mpcPath
   }
 
+  async resolveAgentExecutable(): Promise<string | null> {
+    const entry = (await this.readRuntimeManifest()).installed[ECOS_AGENT_RESOURCE_ID]
+    if (
+      !isToolEntry(entry) ||
+      !entry.managed ||
+      !entry.active ||
+      entry.name !== 'ecos-agent'
+    )
+      return null
+    const expected = join(this.toolsDir, 'ecos-agent', entry.version)
+    if (
+      dirname(expected) !== join(this.toolsDir, 'ecos-agent') ||
+      resolve(entry.path) !== expected
+    )
+      return null
+    if ((await checkToolEntryHealth(entry)).status !== 'ok') return null
+    const command = await resolveRuntimeExecutable(entry, process.platform, 'ecos-agent')
+    if (!command) return null
+    const root = await realpath(entry.path)
+    if (root !== join(await realpath(this.toolsDir), 'ecos-agent', entry.version))
+      return null
+    const path = relative(root, await realpath(command))
+    return isAbsolute(path) || path.startsWith('..' + sep) ? null : command
+  }
+
   async createRuntimeEnv(
     baseEnv: NodeJS.ProcessEnv,
     options: RuntimeEnvOptions,
@@ -715,6 +741,8 @@ export class ResourceManagerService {
     for (const entry of Object.values(manifest.installed)) {
       if (!isToolEntry(entry) || !entry.active) continue
       const toolKind = normalizeToolName(entry.name)
+      // Discovery controls managed-vs-PATH precedence independently of other tools.
+      if (toolKind === 'ecos-agent') continue
       const health = await checkToolEntryHealth(entry)
       if (health.status !== 'ok') {
         electronLogger.debug(
@@ -4858,6 +4886,10 @@ async function resolveRuntimeExecutable(
 }
 
 function preferredExecutableNames(normalizedName: string): string[] {
+  if (normalizedName === 'ecos-agent') {
+    const name = process.platform === 'win32' ? 'ecos-agent.exe' : 'ecos-agent'
+    return [name, 'bin/' + name]
+  }
   if (normalizedName === 'kepler-formal') {
     return ['kepler-formal', 'bin/kepler-formal']
   }
