@@ -86,7 +86,17 @@ export function formatDuration(seconds: number | null): string | null {
   return `${secs}s`
 }
 
-const STAGE_CANONICAL_NAMES: Record<string, string> = {
+/**
+ * Stage display names keyed by every spelling seen in reports.
+ *
+ * Pinned to the shared step vocabulary (registry `id`/`label`/`eccNames`/
+ * `aliases` and the `eccStepDirectories` stems, both naming eras) by
+ * `designReportExtract.test.ts`: a vocabulary spelling can't silently miss its
+ * display name, and the two eras of a step directory can't drift apart. Keys
+ * outside that vocabulary are report shorthand collected in
+ * `STAGE_CANONICAL_FUZZY_ALIASES`.
+ */
+export const STAGE_CANONICAL_NAMES: Record<string, string> = {
   synthesis: 'Synth',
   synth: 'Synth',
   synthesis_yosys: 'Synth',
@@ -98,6 +108,7 @@ const STAGE_CANONICAL_NAMES: Record<string, string> = {
   placement: 'Place',
   place: 'Place',
   place_dreamplace: 'Place',
+  placement_dreamplace: 'Place',
   dreamplace: 'Place',
   global_placement: 'Place',
   detailed_placement: 'Place',
@@ -113,6 +124,7 @@ const STAGE_CANONICAL_NAMES: Record<string, string> = {
   routing: 'Route',
   route: 'Route',
   route_ecc: 'Route',
+  routing_ecc: 'Route',
   global_route: 'Route',
   detail_route: 'Route',
   drc: 'DRC',
@@ -131,10 +143,37 @@ const STAGE_CANONICAL_NAMES: Record<string, string> = {
   sta_corner: 'STA',
   power: 'Power',
   power_ecc: 'Power',
+  power_analysis: 'Power',
   sta_power: 'Power',
   harden: 'Harden',
   harden_ecc: 'Harden',
 }
+
+/**
+ * `STAGE_CANONICAL_NAMES` keys that are not spellings from the shared step
+ * vocabulary (registry `id`/`label`/`eccNames`, `eccStepDirectories` stems and
+ * persisted names, `ECCStepName` contract ids): tool engine names, report
+ * shorthand, and partial stage names. Kept explicit so
+ * `designReportExtract.test.ts` can tell report shorthand apart from
+ * vocabulary drift.
+ */
+export const STAGE_CANONICAL_FUZZY_ALIASES: readonly string[] = [
+  'floorplan_ecc',
+  'yosys',
+  'dreamplace',
+  'global_placement',
+  'detailed_placement',
+  'sizer',
+  'global_route',
+  'detail_route',
+  'sta_signoff',
+  'signoff',
+  'post_route_sta',
+  'sta_corner',
+  'sta_power',
+  'power',
+  'power_ecc',
+]
 
 export function canonicalizeStageName(name: string): string {
   const normalized = name.trim().toLowerCase()

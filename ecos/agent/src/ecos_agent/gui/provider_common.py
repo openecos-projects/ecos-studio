@@ -311,26 +311,25 @@ def _pdk_installations(value: object) -> list[tuple[str, str, str]]:
 
 
 def _design_id_for_workspace(workspace: str) -> str | None:
+    """The design name recorded by the workspace's own parameter evidence.
+
+    Design names are deliberately not inferred from artifact file names or
+    workspace directory names: ``<design>_<step>`` artifact names are ambiguous
+    (``gcd_macro_placement.def.gz`` reads as ``gcd_macro`` as often as ``gcd``)
+    and inferring from them couples the Agent to ECC's naming conventions. The
+    canonical name arrives as ``workspaceDesignId`` through the workspace
+    context instead (``provider_lifecycle._sync_workspace_context``); this
+    function remains as evidence for requests that predate the field.
+    """
     root = Path(workspace)
     try:
         _parameters_ref, payload = read_workspace_parameters(root)
     except WorkspaceParametersError:
-        payload = {}
+        return None
     design = payload.get("design")
     if isinstance(design, str) and design.strip():
         return design.strip()
-    # Prefer known ECC output locations; avoid full-tree rglob on large workspaces.
-    for pattern in (
-        "place_dreamplace/output/*_place.*",
-        "*/output/*_place.*",
-    ):
-        for path in root.glob(pattern):
-            name = path.name
-            marker = "_place."
-            if marker in name:
-                return name.split(marker, 1)[0]
-    dirname = root.name.strip()
-    return dirname or None
+    return None
 
 
 def _validate_interaction_budget(request: dict[str, Any]) -> None:
@@ -388,7 +387,6 @@ _INTERACTION_UNDO_FIELDS = (
     "project_root",
     "creating_project",
     "design_id",
-    "inherited_design_name",
     "rerun_stage",
     "rerun_resolver",
     "rerun_workspace_path",

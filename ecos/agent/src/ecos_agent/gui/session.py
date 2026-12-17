@@ -99,11 +99,11 @@ class ProviderSession:
     pdk_installations: list[tuple[str, str, str]] = field(default_factory=list)
     creating_project: bool = False
     design_id: str | None = None
-    inherited_design_name: str | None = None
     rerun_stage: str | None = None
     rerun_resolver: GuiWorkspaceRerunResolver | None = None
     rerun_workspace_path: str | None = None
     workspace_handle: str | None = None
+    workspace_design_id: str | None = None
     workspace_revision: int | None = None
     quick_start_results: set[tuple[str, str]] = field(default_factory=set)
     rerun_discovery: GuiWorkspaceRerunDiscovery | None = None

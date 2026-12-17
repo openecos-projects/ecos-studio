@@ -46,11 +46,13 @@ def chat_response(**overrides: object) -> dict[str, object]:
     return payload
 
 
-def send_session_input(provider: EcosAgentProvider, session_id: str, message: str) -> None:
+def send_session_input(
+    provider: EcosAgentProvider, session_id: str, message: str, **context: object
+) -> None:
     session = provider.sessions[session_id]
     pending = session.pending_interaction
     if pending is None:
-        provider.send_message({"sessionId": session_id, "message": message})
+        provider.send_message({"sessionId": session_id, "message": message, **context})
         return
     request = pending["request"]
     if request["kind"] == "form":
@@ -65,6 +67,7 @@ def send_session_input(provider: EcosAgentProvider, session_id: str, message: st
                 "requestId": request["requestId"],
                 "kind": "form",
                 "values": {"value": form_value},
+                **context,
             }
         )
         return
@@ -76,11 +79,12 @@ def send_session_input(provider: EcosAgentProvider, session_id: str, message: st
                     "requestId": request["requestId"],
                     "kind": request["kind"],
                     "optionId": option_id,
+                    **context,
                 }
             )
             return
     session.pending_interaction = None
-    provider.send_message({"sessionId": session_id, "message": message})
+    provider.send_message({"sessionId": session_id, "message": message, **context})
 
 
 def last_event(events: list[dict[str, object]], event_type: str) -> dict[str, object]:

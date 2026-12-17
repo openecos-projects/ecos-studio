@@ -343,6 +343,58 @@ describe('AgentProviderProcessRuntime', () => {
     })
   })
 
+  it('forwards the canonical workspaceDesignId and keeps parameter values Electron-side', async () => {
+    const harness = createSpawnHarness()
+    const runtime = new AgentProviderProcessRuntime({
+      manifest: {
+        args: ['--stdio'],
+        command: 'codex-provider',
+        manifestPath: '/plugins/codex/agent-provider.json',
+        pluginRoot: '/plugins/codex',
+        providerId: 'codex',
+        protocolVersion: supportedAgentProviderProtocolVersion,
+      },
+      spawn: harness.spawn,
+    })
+
+    const response = runtime.startSession({
+      directory: '/work/demo',
+      providerId: 'codex',
+      sessionId: 'session-1',
+      workspaceDesignId: 'gcd',
+      workspaceParameterValues: {
+        'place.target_density': 0.55,
+      },
+    })
+    const child = harness.children[0]
+    const request = readProtocolRequest(child)
+
+    expect(request).toEqual({
+      id: expect.any(String),
+      method: 'startSession',
+      params: {
+        directory: '/work/demo',
+        providerId: 'codex',
+        sessionId: 'session-1',
+        // The Agent's design name comes from the workspace context, never
+        // from artifact inference; the parameter map stays Electron-side.
+        workspaceDesignId: 'gcd',
+      },
+    })
+
+    child.stdout.emit(
+      'data',
+      `${JSON.stringify({
+        id: request.id,
+        result: { sessionId: 'session-1' },
+      })}\n`,
+    )
+
+    await expect(response).resolves.toEqual({
+      sessionId: 'session-1',
+    })
+  })
+
   it('sends Optimization Episode lifecycle requests through the provider protocol', async () => {
     const harness = createSpawnHarness()
     const runtime = new AgentProviderProcessRuntime({

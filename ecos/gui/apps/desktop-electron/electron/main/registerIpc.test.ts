@@ -1464,6 +1464,7 @@ describe('registerIpc', () => {
     const { handlers, services } = registerHandlers(agentRuntimeService)
     let currentHandle = 'workspace-1'
     let currentRevision = 4
+    let currentDesign = 'gcd'
     services.eccRuntimeService.openWorkspace.mockImplementation(
       async (request: { directory: string }) => ({
         directory: request.directory,
@@ -1473,7 +1474,7 @@ describe('registerIpc', () => {
     services.eccRuntimeService.workspaceSnapshot.mockImplementation(async () => ({
       configuration: {
         workspaceSpec: {
-          design: { name: 'gcd' },
+          design: { name: currentDesign },
           parameters: {
             'place.target_density': 0.4,
             'cts.skew_bound': '0.08',
@@ -1543,12 +1544,18 @@ describe('registerIpc', () => {
       },
     )
     expect(agentRuntimeService?.sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceRevision: 5 }),
+      expect.objectContaining({
+        workspaceRevision: 5,
+        // The canonical design name rides the workspace context on every
+        // request; the Agent never infers it from artifact names.
+        workspaceDesignId: 'gcd',
+      }),
     )
 
     // An idle-released handle is reopened and the session rebinds to it.
     currentHandle = 'workspace-2'
     currentRevision = 6
+    currentDesign = 'gcd_macro'
     await handlers.get(desktopApiIpcChannels.agentSendMessage)?.(
       { sender },
       {
@@ -1562,6 +1569,8 @@ describe('registerIpc', () => {
         directory: '/runs/gcd',
         workspaceId: 'workspace-2',
         workspaceRevision: 6,
+        // Renamed or replaced workspaces re-sync the design name too.
+        workspaceDesignId: 'gcd_macro',
       }),
     )
     expect(services.eccRuntimeService.workspaceSnapshot).toHaveBeenLastCalledWith({
@@ -1607,6 +1616,7 @@ describe('registerIpc', () => {
         sessionId: 'home-chat',
         directory: '/runs/forged',
         workspaceId: 'forged',
+        workspaceDesignId: 'forged',
         workspaceRevision: 999,
       },
     )
@@ -1614,6 +1624,7 @@ describe('registerIpc', () => {
       expect.objectContaining({
         directory: '/runs/created',
         workspaceId: 'workspace-1',
+        workspaceDesignId: 'gcd',
         workspaceRevision: 9,
       }),
     )
@@ -1637,6 +1648,7 @@ describe('registerIpc', () => {
         message: 'workspace result',
         providerId: 'ecos_agent',
         sessionId,
+        workspaceDesignId: 'gcd',
         workspaceId: 'workspace-1',
         workspaceRevision: 9,
       })

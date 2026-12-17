@@ -1370,7 +1370,7 @@ export function registerIpc(
     sender: IpcMainInvokeEvent['sender'],
     request: Pick<
       DesktopAgentSendMessageRequest,
-      'directory' | 'workspaceId' | 'workspaceRevision'
+      'directory' | 'workspaceId' | 'workspaceDesignId' | 'workspaceRevision'
     >,
     subscription: ReturnType<typeof requireAgentSessionOwner>,
   ): Promise<void> => {
@@ -1392,6 +1392,9 @@ export function registerIpc(
       request.directory = directory
       request.workspaceId = context.workspaceHandle
       request.workspaceRevision = context.workspaceRevision
+      if (context.workspaceDesignId) {
+        request.workspaceDesignId = context.workspaceDesignId
+      }
       subscription.directory = directory
       subscription.workspaceId = context.workspaceHandle
     } else if (subscription.workspaceId) {
@@ -1408,6 +1411,19 @@ export function registerIpc(
       }
       request.workspaceRevision = Number(revision)
       request.workspaceId = subscription.workspaceId
+      // Keep the canonical design name in sync with the workspace snapshot on
+      // every refresh; the Agent must never infer it from artifact names.
+      const configuration =
+        isRecord(snapshot) && isRecord(snapshot.configuration)
+          ? snapshot.configuration
+          : null
+      const workspaceSpec = isRecord(configuration?.workspaceSpec)
+        ? configuration.workspaceSpec
+        : null
+      const design = isRecord(workspaceSpec?.design) ? workspaceSpec.design : null
+      if (typeof design?.name === 'string' && design.name) {
+        request.workspaceDesignId = design.name
+      }
     }
   }
 
