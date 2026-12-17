@@ -1,4 +1,20 @@
 export const desktopApiIpcChannels = {
+  aiRunnerOpenLayout: 'ai-runner:open-layout',
+  aiRunnerGetStatus: 'ai-runner:get-status',
+  aiRunnerStartAutopilot: 'ai-runner:start-autopilot',
+  aiRunnerGetAutopilot: 'ai-runner:get-autopilot',
+  aiRunnerSubmitDecision: 'ai-runner:submit-decision',
+  aiRunnerResumeWithCredentials: 'ai-runner:resume-with-credentials',
+  aiRunnerStartTuning: 'ai-runner:start-tuning',
+  aiRunnerGetTuning: 'ai-runner:get-tuning',
+  aiRunnerApproveTuningRound: 'ai-runner:approve-tuning-round',
+  aiRunnerHardenTuningCandidate: 'ai-runner:harden-tuning-candidate',
+  aiRunnerCancelSession: 'ai-runner:cancel-session',
+  aiRunnerListSessions: 'ai-runner:list-sessions',
+  aiRunnerReconcileSessions: 'ai-runner:reconcile-sessions',
+  aiRunnerGetActiveOperationSummaries: 'ai-runner:get-active-operation-summaries',
+  aiRunnerSubscribe: 'ai-runner:subscribe',
+  aiRunnerUnsubscribe: 'ai-runner:unsubscribe',
   aiWorkspacePickLocalRtl: 'ai-workspace:pick-local-rtl',
   aiWorkspaceInspectLocalRtl: 'ai-workspace:inspect-local-rtl',
   aiWorkspaceCreateProjectFromIntake: 'ai-workspace:create-project-from-intake',
@@ -215,6 +231,7 @@ export const desktopApiIpcChannels = {
 } as const
 
 export const desktopApiEventChannels = {
+  aiRunnerEvent: 'ai-runner:event',
   chipViewerStateChanged: 'chip-viewer:state-changed',
   chipViewerSelectionChanged: 'chip-viewer:selection-changed',
   chipViewerResumeFlow: 'chip-viewer:resume-flow',

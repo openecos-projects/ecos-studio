@@ -16,3 +16,6 @@ export {
   type MpcPortSpec,
   type MpcValidationIssue,
 } from './verilog.js'
+export * from './ppaSolver.js'
+export * from './autopilot.js'
+export * from './tuning.js'

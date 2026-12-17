@@ -1,3 +1,4 @@
+import type { AiRunnerApi } from './aiRunner.ts'
 import type { AiWorkspaceApi } from './aiWorkspace.ts'
 import type {
   ChipViewerCaptureViewportRequest,
@@ -545,6 +546,7 @@ export interface DesktopApi {
   runtime: DesignRuntimeApi
   ecc: EccRuntimeApi
   shutdown?: DesktopShutdownApi
+  aiRunner?: AiRunnerApi
   copilot?: DesktopCopilotApi
   eccMcp?: {
     getStatus(): Promise<DesktopEccMcpStatus>

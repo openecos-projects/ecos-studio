@@ -1,9 +1,15 @@
 import { execFile, spawn } from 'node:child_process'
-import { userInfo } from 'node:os'
+import type { RunnerPersistenceInfo } from '@ecos-studio/shared'
+import type { RunnerMeta } from './runnerProtocol'
+import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { RunnerClient } from './runnerClient'
 import type { PersistenceMode } from './runnerProtocol'
-import { resolveRunnerPaths, type RunnerPaths } from './runnerStorage'
+import {
+  detectFilesystemType,
+  resolveRunnerPaths,
+  type RunnerPaths,
+} from './runnerStorage'
 
 function query(command: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
@@ -19,20 +25,11 @@ function query(command: string, args: string[]): Promise<string | null> {
 }
 
 export async function detectPersistenceCapability(): Promise<PersistenceMode> {
-  if (process.platform !== 'linux' || !process.getuid) return 'window_bound'
-  try {
-    const [manager, linger] = await Promise.all([
-      query('systemctl', ['--user', 'is-system-running']),
-      query('loginctl', ['show-user', userInfo().username, '-p', 'Linger']),
-    ])
-    if (manager === 'running' && linger === 'Linger=yes') return 'systemd_user'
-  } catch {
-    // A missing user bus or login record does not prevent a detached process.
-  }
-  return 'detached_daemon'
+  return (await inspectRunnerPersistence()).persistenceMode
 }
 
 interface LaunchOptions {
+  env?: NodeJS.ProcessEnv
   paths?: RunnerPaths
   entry?: string
   windowId?: number
@@ -61,7 +58,11 @@ export async function ensureRunnerRunning(
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
-    env: { ...process.env, INVOCATION_ID: undefined, ELECTRON_RUN_AS_NODE: '1' },
+    env: {
+      ...(options.env ?? process.env),
+      INVOCATION_ID: undefined,
+      ELECTRON_RUN_AS_NODE: '1',
+    },
   })
   let failure: Error | undefined
   child.once('error', (error) => {
@@ -78,4 +79,76 @@ export async function ensureRunnerRunning(
   throw new Error(
     'Runner did not become ready. Check the private socket and state directories.',
   )
+}
+
+export async function inspectRunnerPersistence(
+  paths = process.getuid
+    ? resolveRunnerPaths()
+    : { stateDir: '', socketPath: '', receiptDir: undefined },
+  meta?: RunnerMeta,
+): Promise<RunnerPersistenceInfo> {
+  const linux = process.platform === 'linux'
+  const [manager, linger] = linux
+    ? await Promise.all([
+        query('systemctl', ['--user', 'is-system-running']),
+        query('loginctl', ['show-user', userInfo().username, '-p', 'Linger']),
+      ])
+    : [null, null]
+  const lingerEnabled =
+    linger === 'Linger=yes' ? true : linger === 'Linger=no' ? false : null
+  const persistenceMode =
+    meta?.persistenceMode ??
+    (!linux
+      ? 'window_bound'
+      : manager === 'running' && lingerEnabled
+        ? 'systemd_user'
+        : 'detached_daemon')
+  return {
+    ...paths,
+    persistenceMode,
+    lingerEnabled,
+    isNetworkFs: [homedir(), paths.stateDir, paths.receiptDir].some(
+      (p) => p && detectFilesystemType(p).isNetworkFs,
+    ),
+    pid: meta?.pid,
+    instanceId: meta?.instanceId,
+    guidance:
+      linux && (!lingerEnabled || persistenceMode === 'detached_daemon')
+        ? '关闭窗口后任务仍会继续。若需退出登录后继续运行，请启用用户服务并执行 loginctl enable-linger $USER。'
+        : undefined,
+  }
+}
+
+export function systemdUserUnitText(options: {
+  executable: string
+  entry: string
+  paths?: RunnerPaths
+}) {
+  const quote = (path: string) => {
+    if (!path.startsWith('/') || /\p{Cc}/u.test(path))
+      throw Error('Expected absolute unit path')
+    return JSON.stringify(path.replaceAll('%', '%%'))
+  }
+  const paths = options.paths
+  const args = [quote(options.executable), quote(options.entry)]
+  if (paths) {
+    args.push('--socket', quote(paths.socketPath), '--state-dir', quote(paths.stateDir))
+    if (paths.receiptDir) args.push('--receipt-dir', quote(paths.receiptDir))
+  }
+  return [
+    '[Unit]',
+    'Description=ECOS AI runner',
+    '',
+    '[Service]',
+    'Type=simple',
+    'Environment=ELECTRON_RUN_AS_NODE=1',
+    'UMask=0077',
+    'ExecStart=:' + args.join(' '),
+    'Restart=on-failure',
+    'RestartSec=3',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    '',
+  ].join('\n')
 }

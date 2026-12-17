@@ -131,3 +131,20 @@ it('retries navigation without creating the same project twice', async () => {
   expect(openProject).toHaveBeenCalledTimes(2)
   expect(modal.emitted('close')).toHaveLength(1)
 })
+
+it('offers Autopilot setup after a successful import', async () => {
+  const modal = mount(LocalRtlIntakeModal)
+  await modal.findAll('button')[1].trigger('click')
+  await flushPromises()
+  await modal
+    .findAll('button')
+    .find((b) => b.text().includes('启动 AI Autopilot'))!
+    .trigger('click')
+  await flushPromises()
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ importMode: 'copy' }))
+  expect(openProject.mock.calls[0][0].path).toBe('/projects/chip/main')
+  expect(push).toHaveBeenCalledWith({
+    path: '/workspace/autopilot',
+    query: { launch: '1' },
+  })
+})

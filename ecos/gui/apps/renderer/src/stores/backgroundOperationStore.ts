@@ -1,4 +1,5 @@
 import type {
+  RunnerActiveOperationSummary,
   EccBackgroundFinalization,
   EccBackgroundOperation,
   EccBackgroundOperationRecovery,
@@ -8,6 +9,7 @@ import type {
 } from '@ecos-studio/shared'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { aiRunnerApi } from '@/api/aiRunner'
 import { getDesktopApi } from '@/platform/desktop'
 import { useNotificationStore } from '@/stores/notificationStore'
 import {
@@ -43,6 +45,21 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
   const seenRecoveryFailures = new Set<string>()
   const seenCreationRecoveries = new Set<string>()
   const notifications = useNotificationStore()
+
+  // The detached runner owns these jobs. Never include them in ECC or shutdown counts.
+  const runnerSessions = ref<RunnerActiveOperationSummary[]>([])
+  let runnerTimer: ReturnType<typeof setInterval> | undefined
+  let runnerSequence = 0
+  async function refreshRunnerSessions() {
+    const version = ++runnerSequence
+    try {
+      const sessions = await aiRunnerApi.getActiveOperationSummaries()
+      if (version === runnerSequence)
+        runnerSessions.value = sessions.filter((s) => !belongsToHiddenProject(s))
+    } catch {
+      // Keep the last projection during a temporary daemon disconnect.
+    }
+  }
 
   const activeCount = computed(() => operations.value.length)
 
@@ -106,6 +123,10 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
 
   function start(): Promise<void> {
     const desktopApi = getDesktopApi()
+    if (desktopApi.aiRunner && !runnerTimer) {
+      void refreshRunnerSessions()
+      runnerTimer = setInterval(refreshRunnerSessions, 10000)
+    }
     const runtime = desktopApi.ecc?.runtime
     if (runtime) {
       unsubscribe ??= runtime.onOperationProjectionInvalidated((event) => {
@@ -128,6 +149,10 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
   }
 
   function dispose(): void {
+    runnerSequence++
+    clearInterval(runnerTimer)
+    runnerTimer = undefined
+    runnerSessions.value = []
     requestSequence += 1
     unsubscribe?.()
     unsubscribe = null
@@ -161,6 +186,7 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     if (!hiddenProjectRoots.value.includes(normalized)) {
       hiddenProjectRoots.value = [...hiddenProjectRoots.value, normalized]
     }
+    runnerSessions.value = runnerSessions.value.filter((s) => !belongsToHiddenProject(s))
     operations.value = operations.value.filter(
       (operation) => !belongsToHiddenProject(operation),
     )
@@ -353,6 +379,8 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
 
   return {
     activeCount,
+    runnerSessions,
+    refreshRunnerSessions,
     abandonCreation,
     cancelOperation,
     cancelShutdown,

@@ -80,6 +80,40 @@ describe('backgroundOperationStore', () => {
     })
   })
 
+  it('projects runner tasks separately without increasing blocking shutdown counts', async () => {
+    const session = {
+      kind: 'autopilot',
+      projectRoot: '/gcd',
+      sessionId: 'ap-1',
+      blocksWindowClose: false,
+    }
+    const get = vi.spyOn(
+      (await import('@/api/aiRunner')).aiRunnerApi,
+      'getActiveOperationSummaries',
+    )
+    get.mockResolvedValueOnce([
+      {
+        ...session,
+        kind: 'autopilot',
+        blocksWindowClose: false,
+        status: 'awaiting_decision',
+        workspaceId: 'main',
+        stage: 'repair',
+        round: 1,
+        seq: 1,
+        persistenceMode: 'systemd_user',
+        updatedAt: '',
+      },
+    ])
+    const store = useBackgroundOperationStore()
+    await store.refreshRunnerSessions()
+    expect(store.runnerSessions).toMatchObject([session])
+    expect(store.activeCount).toBe(0)
+    expect(store.shutdownStatus.activeFlows).toBe(0)
+    store.dispose()
+    expect(store.runnerSessions).toEqual([])
+    get.mockRestore()
+  })
   it('keeps authoritative shutdown status at App lifetime', async () => {
     let update!: (status: DesktopShutdownStatus) => void
     shutdown.onStatusChanged.mockImplementation((listener) => {

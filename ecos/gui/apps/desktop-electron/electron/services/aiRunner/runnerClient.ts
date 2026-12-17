@@ -149,8 +149,35 @@ export class RunnerClient {
   ping() {
     return this.call('ping', null)
   }
-  startSession(intent: SessionIntent) {
-    return this.call('startSession', intent)
+  get connected() {
+    return !!this.socket && !this.socket.destroyed
+  }
+  getStatus() {
+    return this.call('getStatus', null)
+  }
+  getAutopilot(sessionId: string) {
+    return this.call('getAutopilot', { sessionId })
+  }
+  getTuning(sessionId: string) {
+    return this.call('getTuning', { sessionId })
+  }
+  resumeWithCredentials(sessionId: string, ephemeralKey: string) {
+    return this.call('resumeWithCredentials', { sessionId, ephemeralKey })
+  }
+  approveTuningRound(
+    sessionId: string,
+    proposals?: RunnerRpc['approveTuningRound']['params']['proposals'],
+  ) {
+    return this.call('approveTuningRound', { sessionId, proposals })
+  }
+  hardenTuningCandidate(sessionId: string, candidateWorkspaceId?: string) {
+    return this.call('hardenTuningCandidate', { sessionId, candidateWorkspaceId })
+  }
+  reconcileSessions(projectRoot: string) {
+    return this.call('reconcileSessions', { projectRoot })
+  }
+  startSession(intent: SessionIntent, ephemeralKey?: string) {
+    return this.call('startSession', { ...intent, ephemeralKey })
   }
   getSnapshot(sessionId: string) {
     return this.call('getSnapshot', { sessionId })

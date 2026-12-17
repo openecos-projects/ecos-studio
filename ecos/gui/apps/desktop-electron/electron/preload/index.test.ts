@@ -35,6 +35,7 @@ async function loadDesktopBridge() {
   return contextBridgeExposeInMainWorld.mock.calls
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
+    aiRunner: NonNullable<DesktopApi['aiRunner']>
     copilot: DesktopCopilotApi
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
     eccMcp: { getStatus(): Promise<unknown> }
@@ -1055,4 +1056,34 @@ it('exposes only typed AI workspace methods and routes each request', async () =
   ])
   for (const invoke of Object.values(aiWorkspace)) await invoke({} as never)
   expect(ipcRenderer.invoke.mock.calls).toEqual(channels.map((channel) => [channel, {}]))
+})
+
+it('exposes typed runner requests and removes the exact event wrapper', async () => {
+  const { aiRunner } = await loadDesktopBridge()
+  const input = { projectRoot: '/project', sessionId: 's' }
+  await aiRunner.getAutopilot(input)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.aiRunnerGetAutopilot,
+    input,
+  )
+  const receive = vi.fn()
+  const candidate = { ...input, workspaceId: 'winner' }
+  await aiRunner.openLayout(candidate)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.aiRunnerOpenLayout,
+    candidate,
+  )
+  const resume = { ...input, ephemeralKey: 'temporary' }
+  await aiRunner.resumeWithCredentials(resume)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.aiRunnerResumeWithCredentials,
+    resume,
+  )
+  const stop = aiRunner.onEvent(receive)
+  const [channel, listener] = ipcRenderer.on.mock.calls.at(-1)!
+  expect(channel).toBe(desktopApiEventChannels.aiRunnerEvent)
+  listener({}, input)
+  expect(receive).toHaveBeenCalledWith(input)
+  stop()
+  expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener)
 })

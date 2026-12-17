@@ -19,22 +19,50 @@
             :busy="busy"
             :layout="Boolean(latestLayout)"
             :stale="headerStatus === 'stale'"
+            @autopilot="router.push('/workspace/autopilot')"
             @run="action('run')"
             @inspect="inspectStatus"
             @viewer="action('viewer')"
             @signoff="reviewSignoff"
           />
-          <DesktopAutoClosureSection
-            :key="workspacePath"
-            :project-root="projectRoot"
-            :workspace-id="studioWorkspaceId"
-            :metrics="specMetrics"
-            :core-util="recipeMetrics.utilization"
-            :overflow="recipeMetrics.overflow"
-            @refresh="action('refresh')"
-            @open-workspace="openRepairedWorkspace"
-          />
+          <div class="ai-workspace-tools">
+            <DesktopAutoTuningSection
+              :key="'tuning-' + workspacePath"
+              :project-root="projectRoot"
+              :workspace-id="studioWorkspaceId"
+              :requested-id="
+                typeof route.query.tuning === 'string' ? route.query.tuning : undefined
+              "
+              @open-workspace="openRepairedWorkspace"
+            >
+              <button
+                v-if="activeAutopilot"
+                class="wb-button wb-pill"
+                @click="
+                  router.push({
+                    path: '/workspace/autopilot',
+                    query: { session: activeAutopilot.sessionId },
+                  })
+                "
+              >
+                <i class="ri-rocket-line" />Autopilot ·
+                {{ activeAutopilot.workspaceId }} ·
+                {{ autopilotStatusLabel(activeAutopilot.status) }}
+              </button>
+            </DesktopAutoTuningSection>
+            <DesktopAutoClosureSection
+              :key="workspacePath"
+              :project-root="projectRoot"
+              :workspace-id="studioWorkspaceId"
+              :metrics="specMetrics"
+              :core-util="recipeMetrics.utilization"
+              :overflow="recipeMetrics.overflow"
+              @refresh="action('refresh')"
+              @open-workspace="openRepairedWorkspace"
+            />
+          </div>
           <WorkspaceWorkbenchHeader
+            @autopilot="router.push('/workspace/autopilot')"
             :guided="copilot.experienceMode === 'beginner'"
             :name="name"
             :pdk="configuration?.pdk"
@@ -494,6 +522,9 @@ import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogVi
 import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
 import { useCopilotStore } from '@/stores/copilotStore'
+import DesktopAutoTuningSection from '@/modules/ai/tuning/DesktopAutoTuningSection.vue'
+import { autopilotStatusLabel, type AutopilotStatus } from '@ecos/ai-core/autopilot'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import BeginnerWorkspaceGuide from '@/modules/ai/experience/BeginnerWorkspaceGuide.vue'
 import DesktopAutoClosureSection from '@/modules/ai/closure/DesktopAutoClosureSection.vue'
 import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
@@ -845,6 +876,13 @@ const baselineWorkspacePath = computed(
       ({ workspace_id }) => workspace_id === baselineId.value,
     )?.workspace_path,
 )
+const background = useBackgroundOperationStore()
+const activeAutopilot = computed(() => {
+  const s = background.runnerSessions?.find(
+    (s) => s.kind === 'autopilot' && s.projectRoot === projectRoot.value,
+  )
+  return s && { ...s, status: s.status as AutopilotStatus }
+})
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
 )
@@ -1762,6 +1800,17 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 </script>
 
 <style scoped>
+.ai-workspace-tools {
+  display: flex;
+  align-items: center;
+  gap: 0 8px;
+  flex-wrap: wrap;
+  flex: none;
+  min-width: 0;
+}
+.ai-workspace-tools > :has([aria-expanded='true']) {
+  width: 100%;
+}
 .workbench-v2-shell {
   position: relative;
   height: 100%;
