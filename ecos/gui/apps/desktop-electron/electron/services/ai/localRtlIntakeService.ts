@@ -170,7 +170,8 @@ export async function createIntakeWorkspace(
   cli: EccRunner,
   root: string,
   id: string,
-  sets: string[] = [],
+  sets: readonly string[] = [],
+  range?: { from?: string; to?: string },
 ) {
   await cli.run(
     [
@@ -184,6 +185,8 @@ export async function createIntakeWorkspace(
       '--command-id',
       randomUUID(),
       '--no-wait',
+      ...(range?.from ? ['--from', range.from] : []),
+      ...(range?.to ? ['--to', range.to] : []),
       ...sets.flatMap((s) => ['--set', s]),
     ],
     { cwd: root },

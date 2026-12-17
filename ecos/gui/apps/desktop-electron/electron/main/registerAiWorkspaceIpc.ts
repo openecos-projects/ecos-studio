@@ -16,6 +16,7 @@ import {
   runIsolatedSimulation,
   type DesktopRtlStudioService,
 } from '../services/ai/rtlStudioService'
+import { createDemoProject } from '../services/ai/demoTemplateService'
 import type { AutoClosureService } from '../services/ai/autoClosureService'
 import { readProjectManifest } from '../services/eccCli/persistedState'
 import { sourceRoot } from '../services/studioSourcesJail'
@@ -36,6 +37,7 @@ export interface AiWorkspaceServices {
 type Handler = (event: IpcMainInvokeEvent, value?: unknown) => unknown
 export const aiWorkspaceWrites = new Set<string>([
   channels.aiWorkspaceCreateProjectFromIntake,
+  channels.aiWorkspaceCreateDemoProject,
   channels.aiWorkspaceApplyDraft,
   channels.aiWorkspaceLaunchAutoClosure,
   channels.aiWorkspaceSelectBaseline,
@@ -117,15 +119,33 @@ export function registerAiWorkspaceIpc(
       throw Error('Invalid verification flag')
     return inspectLocalRtl(input)
   })
+  function requireDestination(
+    input: { targetDirectory: string; pdkRoot?: string },
+    allowed: Grants,
+  ) {
+    if (
+      !allowed.get(input.targetDirectory)?.has('target') ||
+      (input.pdkRoot !== undefined && !allowed.get(input.pdkRoot)?.has('pdk'))
+    )
+      throw Error('Select project destination and PDK via the dialog')
+  }
+  on<'createDemoProject'>(
+    channels.aiWorkspaceCreateDemoProject,
+    async (input, s, allowed) => {
+      requireDestination(input, allowed)
+      const result = await createDemoProject(
+        { ...input, pdkRoot: input.pdkRoot ?? (await s.defaultPdk()) },
+        s.cli,
+      )
+      await s.register(result.projectPath)
+      return result
+    },
+  )
   on<'createProjectFromIntake'>(
     channels.aiWorkspaceCreateProjectFromIntake,
     async (input, s, allowed) => {
       sources(input.sourcePaths, allowed)
-      if (
-        !allowed.get(input.targetDirectory)?.has('target') ||
-        (input.pdkRoot !== undefined && !allowed.get(input.pdkRoot)?.has('pdk'))
-      )
-        throw Error('Select project destination and PDK via the dialog')
+      requireDestination(input, allowed)
       const result = await createProjectFromIntake(
         { ...input, pdkRoot: input.pdkRoot ?? (await s.defaultPdk()) },
         s.cli,

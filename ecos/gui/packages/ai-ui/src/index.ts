@@ -34,3 +34,4 @@ export { default as AiParetoFrontierCard } from './components/AiParetoFrontierCa
 export { default as AiRtlAttributionCard } from './components/AiRtlAttributionCard.vue'
 export { default as AiDeliveryScorecard } from './components/AiDeliveryScorecard.vue'
 export { default as AiAutoTuningPanel } from './components/AiAutoTuningPanel.vue'
+export { default as AiDemoGallery } from './components/AiDemoGallery.vue'

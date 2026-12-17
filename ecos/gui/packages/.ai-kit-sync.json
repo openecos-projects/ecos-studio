@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "aiKitVersion": "0.4.0",
+  "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "f725e3ce9460805370afd83aa2afa0e2235061b8",
+  "sourceCommit": "a81077d2baabec0a217e525615c2c14839ce76ad",
   "files": [
     {
       "path": "ai-core/package.json",
-      "sha256": "2903d828274882653778b2b43536f2a3122aabd164b1439a313f1d7e14485f8b"
+      "sha256": "5c15351e6e40baece766fae09e4b86d2814cd0a21c8d3be70a45464c087b8ef6"
     },
     {
       "path": "ai-core/src/agentPriors.ts",
@@ -23,7 +23,11 @@
     },
     {
       "path": "ai-core/src/contracts.ts",
-      "sha256": "f76fa7beae6e99fcd5b671e852b691d7f7746a765f027cdaec5273f964267292"
+      "sha256": "03fad94bd7636952c5a7d9a2498196db590c637b49257e28a5fa4b1a32dc86dd"
+    },
+    {
+      "path": "ai-core/src/demoTemplates.ts",
+      "sha256": "69fd92e3c752656d6b5f2a60eeb3551eb99d8141af1f35f5d0f7de1038d0977f"
     },
     {
       "path": "ai-core/src/designability.ts",
@@ -39,11 +43,11 @@
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "896f651c14cb23510f28e354eeacb11cf15e1634b4de2361098597f294c6906f"
+      "sha256": "e01f350f0ba9e0aebbad7f7a52b4e4218936f3f08c6c95e1f13c0e9b3feccb30"
     },
     {
       "path": "ai-core/src/index.ts",
-      "sha256": "500edf2a06ad114e1d6255d811cc7d44fb7d922d1cfdda6cad64f0664007ef03"
+      "sha256": "774890890070478e56b954d4cc5261220d633a99611f66b124324ebd71ef2506"
     },
     {
       "path": "ai-core/src/intake.ts",
@@ -79,7 +83,7 @@
     },
     {
       "path": "ai-ui/package.json",
-      "sha256": "69a4b08b894d7e29784c45baf89820a8d14789beb6ea3e5587c426fdfc329fc3"
+      "sha256": "c2be25bd82b0e3c424444bce6eb8646a1b00dfa57841f56b8b8a6bbaa7e0edfa"
     },
     {
       "path": "ai-ui/src/components/AiActionChips.test.ts",
@@ -112,6 +116,18 @@
     {
       "path": "ai-ui/src/components/AiDeliveryScorecard.vue",
       "sha256": "5a72cf61a08e50c8d21e471aaa9a510227cc962c3ecbdf0ebd01246ffcd86e7b"
+    },
+    {
+      "path": "ai-ui/src/components/AiDemoGallery.test.ts",
+      "sha256": "d2ef80b72dfe2a980da325cabf04d7840508c710fc8fb1c99a38fd201429c187"
+    },
+    {
+      "path": "ai-ui/src/components/AiDemoGallery.vue",
+      "sha256": "3dfae8ace77fc116fb1111ccf08d9b71d9fe1c0be53a88d003e7b759c8ee1222"
+    },
+    {
+      "path": "ai-ui/src/components/AiDemoPreview.vue",
+      "sha256": "7e15c1903140d627c36113a48661b538a50531c2a768e2f6c2cbd5d0f18929e1"
     },
     {
       "path": "ai-ui/src/components/AiDiagnosticActions.vue",
@@ -211,12 +227,12 @@
     },
     {
       "path": "ai-ui/src/index.ts",
-      "sha256": "63907780732ceb240ad77998ca707c5ed4c91d78f982235b19c4b60e2e58cd66"
+      "sha256": "3fb939ce43b0e3b50d545702b5753cff9d804628bcce3078bc73eefc31d41c3b"
     },
     {
       "path": "ai-ui/src/styles/tokens.css",
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "84fcbb0d65ccb5e98638d04828731fa7293023ec0b5120562929ac7c8365edf5"
+  "bundleSha256": "f0b193022dac3e5a63ae772df0e36486adb9efedb98dcb7b552cdce7847a4e50"
 }

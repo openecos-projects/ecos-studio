@@ -60,6 +60,17 @@ export interface LocalRtlCreateProjectResult {
   projectPath: string
   workspaceId: string
 }
+export interface DesktopDemoCreateProjectRequest {
+  templateId: string
+  targetDirectory: string
+  projectName?: string
+  pdkRoot?: string
+}
+export interface DesktopDemoCreateProjectResult {
+  projectPath: string
+  workspaceId: string
+  workspacePath: string
+}
 export type DesktopRtlTemplate =
   | 'sync_counter_8bit'
   | 'pwm_generator_8bit'
@@ -155,6 +166,9 @@ export interface AiWorkspaceApi {
   createProjectFromIntake(
     input: LocalRtlCreateProjectRequest,
   ): Promise<LocalRtlCreateProjectResult>
+  createDemoProject(
+    input: DesktopDemoCreateProjectRequest,
+  ): Promise<DesktopDemoCreateProjectResult>
   generateDraft(input: DesktopRtlStudioGenerateRequest): Promise<DesktopRtlStudioDraft>
   simulateDraft(
     input: DesktopRtlStudioSimulateRequest,

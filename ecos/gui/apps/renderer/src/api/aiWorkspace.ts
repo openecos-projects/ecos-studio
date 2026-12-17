@@ -10,6 +10,7 @@ export const aiWorkspaceApi: AiWorkspaceApi = {
   pickLocalRtl: (input) => workspace().pickLocalRtl(input),
   inspectLocalRtl: (input) => workspace().inspectLocalRtl(input),
   createProjectFromIntake: (input) => workspace().createProjectFromIntake(input),
+  createDemoProject: (input) => workspace().createDemoProject(input),
   generateDraft: (input) => workspace().generateDraft(input),
   simulateDraft: (input) => workspace().simulateDraft(input),
   applyDraft: (input) => workspace().applyDraft(input),
