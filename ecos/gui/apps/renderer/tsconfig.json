@@ -27,6 +27,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/*"],
+      "@ecos/ai-core/diagnosis": ["../../packages/ai-core/src/diagnosis.ts"],
+      "@ecos/ai-core/playbook": ["../../packages/ai-core/src/playbook.ts"],
       "@ecos/ai-core": ["../../packages/ai-core/src/index.ts"],
       "@ecos/ai-ui": ["../../packages/ai-ui/src/index.ts"],
       "@ecos/ai-ui/styles/tokens.css": ["../../packages/ai-ui/src/styles/tokens.css"]

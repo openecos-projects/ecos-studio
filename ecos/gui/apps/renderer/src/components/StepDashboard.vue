@@ -1,10 +1,20 @@
 <template>
   <main
     class="step-dashboard"
-    :class="{ 'has-stale': data?.staleRevision }"
+    :class="{ 'has-stale': data?.staleRevision, 'has-diagnosis': aiState }"
     aria-label="Step dashboard"
     :aria-busy="loading"
   >
+    <StepAiDiagnosis
+      v-if="aiState"
+      :key="currentStep"
+      :step-id="liveStep?.stepId ?? currentStep"
+      :state="aiState"
+      :workspace-path="currentProject?.path"
+      :step="liveStep"
+      :data="data"
+      :params="stepConfigParsed"
+    />
     <div v-if="loading && !data" class="step-dashboard-state">
       <i class="ri-loader-4-line spin" aria-hidden="true" />
       <span>Loading step results</span>
@@ -992,6 +1002,8 @@
 </template>
 
 <script setup lang="ts">
+import StepAiDiagnosis from './flow-insights/StepAiDiagnosis.vue'
+import { diagnosisState } from './flow-insights/stepAiDiagnosis'
 import { timingTargetId } from './layoutProbe'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
@@ -999,7 +1011,7 @@ import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
 import ChipViewerLayoutActions from './step-dashboard/ChipViewerLayoutActions.vue'
-import { formatStepToolName, StepEnum } from '@/api/type'
+import { formatStepToolName, StepEnum, sameFlowStepName } from '@/api/type'
 import { useStepDashboardData } from '@/composables/useStepDashboardData'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
 import { useStepReportDialog } from '@/composables/useStepReportDialog'
@@ -1069,7 +1081,15 @@ async function focusTimingPath(
 }
 const { currentProject, showToast } = useWorkspace()
 const { t, locale } = useI18n()
-const { flowStages } = useBackendFlowStages()
+const { flowStages, projectedSteps } = useBackendFlowStages()
+const liveStep = computed(() =>
+  projectedSteps?.value.find(
+    (s) =>
+      sameFlowStepName(s.stepId, currentStep.value) ||
+      sameFlowStepName(s.name, currentStep.value),
+  ),
+)
+const aiState = computed(() => diagnosisState(liveStep.value, data.value))
 const {
   loading: configLoading,
   stepConfigParsed,
@@ -1462,6 +1482,13 @@ function fileName(path: string): string {
   grid-template-rows: auto minmax(0, 2fr) minmax(0, 3fr) minmax(0, 3fr);
 }
 
+.step-dashboard.has-diagnosis {
+  overflow: auto;
+  grid-template-rows: auto repeat(3, minmax(235px, auto));
+}
+.step-dashboard.has-diagnosis.has-stale {
+  grid-template-rows: auto auto repeat(3, minmax(235px, auto));
+}
 .step-dashboard-stale {
   align-items: center;
   background: var(--bg-secondary);

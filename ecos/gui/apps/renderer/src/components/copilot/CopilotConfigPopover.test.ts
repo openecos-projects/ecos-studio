@@ -1,0 +1,147 @@
+// @vitest-environment happy-dom
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { describe, expect, it, vi } from 'vitest'
+import type { CopilotStatus } from '@ecos-studio/shared'
+import CopilotConfigPopover from './CopilotConfigPopover.vue'
+
+const { bridge } = vi.hoisted(() => ({ bridge: vi.fn() }))
+vi.mock('@/platform/desktop', () => ({ getOptionalDesktopApi: bridge }))
+function setup() {
+  const model = {
+    providerLabel: 'vLLM',
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    model: 'qwen',
+    transport: 'openai-compatible',
+    status: 'ready',
+    networkScope: 'loopback',
+    requiresApiKey: false,
+  } as const
+  const status = {
+    config: {
+      mode: 'byok',
+      sourceKind: 'local-discovered',
+      localCliTool: 'claude',
+      egressPolicy: 'local_only',
+      policy: 'read-only',
+      baseUrl: model.baseUrl,
+      model: '',
+      byokProvider: 'openai-compatible',
+      credentialMode: 'none',
+      encryptionAvailable: false,
+      hasApiKey: false,
+    },
+    localModels: [model],
+    localClis: { claude: { availability: 'ready' } },
+  } as CopilotStatus
+  const copilot = {
+    saveConfig: vi.fn(async (input) => input),
+    getStatus: vi.fn(async () => status),
+    fetchModels: vi.fn(async () => ({ models: ['llama'] })),
+    probeCapabilities: vi.fn(async () => ({
+      ok: true,
+      latencyMs: 100,
+      capabilities: {
+        streaming: true,
+        toolCalling: false,
+        structuredOutput: true,
+        vision: false,
+      },
+      hints: ['请添加 --enable-auto-tool-choice'],
+    })),
+  }
+  bridge.mockReturnValue({ copilot })
+  const wrapper = mount(CopilotConfigPopover, {
+    props: { status },
+    global: { plugins: [createPinia()] },
+  })
+  return {
+    wrapper,
+    copilot,
+    source: wrapper.get('select[aria-label="模型来源"]'),
+    button: (name: string) =>
+      wrapper.findAll('button').find((b) => b.text().includes(name))!,
+  }
+}
+describe('self-hosted model settings', () => {
+  it('reuses a discovered model with one click and no key, displays capability hints', async () => {
+    const { wrapper, copilot, button } = setup()
+    await button('qwen').trigger('click')
+    await flushPromises()
+    expect(copilot.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseUrl: 'http://127.0.0.1:8000/v1',
+        model: 'qwen',
+        egressPolicy: 'local_only',
+        credentialMode: 'none',
+      }),
+    )
+    expect(wrapper.find('input[type=password]').exists()).toBe(false)
+    await button('自检').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('--enable-auto-tool-choice')
+    expect(wrapper.text()).toContain('✓ JSON')
+    expect(wrapper.text()).toContain('× 工具')
+  })
+  it('requires LAN plaintext consent and fetches the list without a key', async () => {
+    const { source, wrapper, button, copilot } = setup()
+    await source.setValue('intranet-server')
+    await wrapper.get('[aria-label="服务地址"]').setValue('http://10.0.0.2:8000/v1')
+    expect(button('拉取').attributes('disabled')).toBeDefined()
+    await wrapper.get('[type=checkbox]').setValue(true)
+    await button('拉取').trigger('click')
+    await flushPromises()
+    expect(copilot.fetchModels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialMode: 'none',
+        allowPlaintextHttp: true,
+        egressPolicy: 'intranet_only',
+      }),
+    )
+    expect(wrapper.get('[aria-label="模型列表"]').text()).toContain('llama')
+  })
+  it.each(['env', 'file', 'session_memory'])(
+    'supports %s without system encryption and keeps ECC policy independent',
+    async (credentialMode) => {
+      const { wrapper, source, copilot, button } = setup()
+      await source.setValue('cloud-byok')
+      expect(button('自检').attributes('disabled')).toBeDefined()
+      await wrapper.get('[aria-label="数据安全"]').setValue('external_allowed')
+      await wrapper.get('[aria-label="凭据方式"]').setValue(credentialMode)
+      const field =
+        credentialMode === 'env'
+          ? '[placeholder=ECOS_AI_API_KEY]'
+          : credentialMode === 'file'
+            ? '[placeholder="/home/user/.config/ecos/key"]'
+            : '[type=password]'
+      await wrapper
+        .get(field)
+        .setValue(
+          credentialMode === 'env'
+            ? 'ECOS_AI_TEST'
+            : credentialMode === 'file'
+              ? '/home/key'
+              : 'temporary',
+        )
+      await wrapper.trigger('submit')
+      await flushPromises()
+      expect(copilot.saveConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          policy: 'read-only',
+          credentialMode,
+          egressPolicy: 'external_allowed',
+        }),
+      )
+      expect(wrapper.text()).toContain('系统加密不可用')
+      if (credentialMode === 'session_memory')
+        expect(wrapper.get<HTMLInputElement>(field).element.value).toBe('')
+    },
+  )
+  it('warns about blocked cloud CLI and keeps offline local', async () => {
+    const { source, wrapper } = setup()
+    await source.setValue('local-cli')
+    expect(wrapper.text()).toContain('已阻止')
+    await source.setValue('offline')
+    expect(wrapper.get('[aria-label="数据安全"]').attributes('disabled')).toBeDefined()
+  })
+})

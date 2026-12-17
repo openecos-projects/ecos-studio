@@ -63,8 +63,15 @@
       </button>
     </details>
     <div v-if="actions.length" class="actions">
+      <AiActionChips
+        v-if="chips.length"
+        :actions="chips"
+        :disabled="!!store.visualBusy"
+        @select="jump"
+      />
+      <p v-if="actionError" role="alert">{{ actionError }}</p>
       <button
-        v-for="action in actions"
+        v-for="action in otherActions"
         :key="action.id"
         type="button"
         :disabled="Boolean(store.visualBusy) || action.executed"
@@ -117,6 +124,9 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { normalizeAiEvent, type AiActionSuggestion } from '@ecos/ai-core'
+import { AiActionChips } from '@ecos/ai-ui'
+import '@ecos/ai-ui/styles/tokens.css'
 import type {
   CopilotCandidateCard,
   CopilotSweepComparison,
@@ -125,6 +135,7 @@ import type {
   CopilotWindowContext,
 } from '@ecos-studio/shared'
 import { useCopilotStore, type CopilotTurnView } from '@/stores/copilotStore'
+import { useCopilotActions } from './useCopilotActions'
 import CopilotParetoPanel from './CopilotParetoPanel.vue'
 
 const props = defineProps<{
@@ -137,11 +148,49 @@ const props = defineProps<{
   activeStep?: string | null
 }>()
 const store = useCopilotStore()
+const chips = computed(() =>
+  props.actions.flatMap((action, seq) => {
+    if (
+      action.kind !== 'focusTarget' ||
+      action.args.zoomPadding !== undefined ||
+      !props.context?.projectId
+    )
+      return []
+    const { payload } = normalizeAiEvent(
+      { type: 'visual.action', action },
+      {
+        scope: { projectId: props.context.projectId, contextGeneration: 0 },
+        runId: action.id,
+        seq,
+        timestamp: '',
+      },
+    )
+    return payload.type === 'action_suggestions' ? [...payload.actions] : []
+  }),
+)
+const otherActions = computed(() =>
+  props.actions.filter((a) => !chips.value.some((chip) => chip.id === a.id)),
+)
+const { dispatch, actionError } = useCopilotActions(
+  () => store.status?.activeContext.workspacePath,
+)
+async function jump(chip: AiActionSuggestion) {
+  const action = props.actions.find((a) => a.id === chip.id)
+  if (
+    action &&
+    chip.layoutTarget &&
+    (await dispatch(chip, props.context?.workspacePath))
+  ) {
+    action.executed = true
+    action.needsViewerOpen = false
+  }
+}
 const confirming = ref<number | null>(null)
 const canAdopt = computed(
   () =>
     !store.busy &&
     store.status?.config.mode === 'byok' &&
+    store.status.config.sourceKind !== 'offline' &&
     store.status.config.policy === 'workspace-write',
 )
 

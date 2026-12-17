@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 
 import { mount, flushPromises } from '@vue/test-utils'
+import { routerKey } from 'vue-router'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { createPinia } from 'pinia'
 import type {
   CopilotStoredTurn,
@@ -53,8 +56,31 @@ const comparison: CopilotSweepComparison = {
 
 function setup() {
   let listener: ((payload: CopilotStreamEvent) => void) | undefined
+  let selectedThreadId = 'default'
+  const threads = [
+    { id: 'default', title: '默认' },
+    { id: 'second', title: '第二个' },
+  ]
   const copilot = {
+    listThreads: vi.fn(async () => [...threads]),
+    selectThread: vi.fn(async (id: string) => {
+      selectedThreadId = id
+    }),
+    createThread: vi.fn(async (title: string) => {
+      threads.push({ id: 'third', title })
+      selectedThreadId = 'third'
+    }),
+    deleteThread: vi.fn(async () => {
+      threads.pop()
+      selectedThreadId = 'default'
+    }),
+    confirmProjectConfigProposal: vi.fn(),
+    confirmTuningLaunchProposal: vi.fn(),
+    focusLayoutTarget: vi.fn(),
+    confirmProposal: vi.fn(),
+    dismissProposal: vi.fn(),
     getStatus: vi.fn(async () => ({
+      selectedThreadId,
       config: {
         mode: 'byok',
         policy: 'workspace-write',
@@ -93,8 +119,17 @@ function setup() {
   bridge.mockReturnValue({ copilot, chipViewer })
   const pinia = createPinia()
   const store = useCopilotStore(pinia)
+  const push = vi.fn()
   const wrapper = mount(AiCopilotDrawer, {
-    global: { plugins: [pinia] },
+    global: {
+      plugins: [pinia],
+      provide: {
+        [routerKey as symbol]: {
+          push,
+          currentRoute: { value: { path: '/workspace/route', query: {} } },
+        },
+      },
+    },
     props: { workspacePath: context.workspacePath, activeStep: 'route' },
   })
   return {
@@ -102,6 +137,8 @@ function setup() {
     wrapper,
     copilot,
     chipViewer,
+    push,
+    pinia,
     dispatch: (event: CopilotStreamEvent) => listener?.(event),
   }
 }
@@ -113,11 +150,11 @@ describe('EDA Copilot drawer', () => {
     store.open = true
     await flushPromises()
     expect(wrapper.get('aside').text()).toContain('route')
-    await wrapper.findAll('.quick-actions button')[0]!.trigger('click')
+    await wrapper.get('[aria-label="快捷提问"] button').trigger('click')
     expect(copilot.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         activeStep: 'route',
-        prompt: expect.stringContaining('诊断'),
+        prompt: '检查代码和配置能不能直接跑',
       }),
     )
     dispatch({
@@ -206,14 +243,14 @@ it('renders a completed sweep tool trace and previews adoption before offering c
   const { store, wrapper, copilot, dispatch } = setup()
   store.open = true
   await flushPromises()
-  await wrapper
-    .findAll('.quick-actions button')
-    .find((button) => button.text().includes('多候选 Sweep Pareto 寻优'))!
-    .trigger('click')
+  await wrapper.findAll('.modes button')[1]!.trigger('click')
   await flushPromises()
-  expect(copilot.sendMessage.mock.calls[0]?.[0].prompt).toMatch(
-    /ecc_sweep_create.*ecc_sweep_compare/,
-  )
+  await wrapper.get('button[aria-label^="多候选 Sweep"]').trigger('click')
+  expect(store.draft).toContain('Pareto')
+  expect(copilot.sendMessage).not.toHaveBeenCalled()
+  await wrapper.get('.composer').trigger('submit')
+  await flushPromises()
+  expect(copilot.sendMessage.mock.calls[0]?.[0].prompt).toContain('预览采纳')
   dispatch({ runId: 'run', type: 'turn.started', context })
   dispatch({
     runId: 'run',
@@ -276,11 +313,11 @@ it('renders a completed sweep tool trace and previews adoption before offering c
   wrapper.unmount()
 })
 
-it('captures a viewport from the visual shortcut and opens the same step in Chip Viewer', async () => {
+it('captures a viewport from the visual request and opens the same step in Chip Viewer', async () => {
   const { store, wrapper, copilot, chipViewer, dispatch } = setup()
   store.open = true
   await flushPromises()
-  await wrapper.findAll('.quick-actions button')[4]!.trigger('click')
+  await store.sendMessage('请用 Chip Viewer 分析宏单元布局', 'route')
   expect(copilot.sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       prompt: expect.stringContaining('宏单元布局'),
@@ -407,5 +444,261 @@ it('loads workspace history, exports Markdown tool findings and clears only the 
   expect(copilot.clearHistory).toHaveBeenCalledWith(other.workspacePath)
   expect(wrapper.text()).not.toContain('Other workspace question')
   expect(wrapper.get('.notice').text()).toContain('已清空')
+  wrapper.unmount()
+})
+it('dispatches a shared layout chip and only submits saved proposal IDs on confirmation', async () => {
+  const { wrapper, store, copilot, dispatch } = setup()
+  store.open = true
+  await flushPromises()
+  await store.sendMessage('diagnose')
+  dispatch({ type: 'turn.started', runId: 'run', context })
+  dispatch({
+    type: 'visual.action',
+    runId: 'run',
+    action: {
+      id: 'layout',
+      step: 'route',
+      label: 'Locate net',
+      kind: 'focusTarget',
+      args: { kind: 'net', target: 'clk' },
+    },
+  })
+  dispatch({
+    type: 'project_config.proposal',
+    runId: 'run',
+    proposal: {
+      id: 'configure',
+      summary: 'Configure top',
+      tool: 'ecc_project_configure',
+      args: { topModule: 'gcd' },
+      status: 'pending',
+    },
+  })
+  dispatch({ type: 'turn.completed', runId: 'run' })
+  await flushPromises()
+  expect(copilot.confirmProposal).not.toHaveBeenCalled()
+  await wrapper.get('.ai-chips button').trigger('click')
+  await flushPromises()
+  expect(copilot.focusLayoutTarget).toHaveBeenCalledWith(
+    { kind: 'net', name: 'clk', stepId: 'route' },
+    { step: 'route' },
+  )
+  await wrapper.get('[aria-label="项目配置建议"] button').trigger('click')
+  await flushPromises()
+  expect(copilot.confirmProjectConfigProposal).toHaveBeenCalledExactlyOnceWith(
+    'configure',
+  )
+  expect(wrapper.get('[aria-label="项目配置建议"]').text()).toContain('已应用')
+  wrapper.unmount()
+})
+
+it('shows model capabilities, warning, egress and toggles settings from the badge', async () => {
+  const { wrapper, store } = setup()
+  store.open = true
+  await flushPromises()
+  const status = store.status!
+  status.config.egressPolicy = 'intranet_only'
+  status.config.sourceKind = 'intranet-server'
+  status.config.roleBindings = { chat: 'LAN-7B' }
+  status.capabilities = {
+    streaming: true,
+    toolCalling: false,
+    structuredOutput: true,
+    vision: false,
+    unattended: false,
+  }
+  status.hints = ['工具不可用']
+  await flushPromises()
+  const badge = wrapper.get('button.model')
+  expect(badge.text()).toContain('LAN-7B')
+  expect(badge.text()).toContain('工具不可用')
+  expect(badge.attributes('data-scope')).toBe('intranet')
+  expect(wrapper.get('.features').text()).toContain('intranet_only')
+  expect(wrapper.findAll('.features .enabled')).toHaveLength(2)
+  await badge.trigger('click')
+  expect(wrapper.find('form.config').exists()).toBe(true)
+  await badge.trigger('click')
+  expect(wrapper.find('form.config').exists()).toBe(false)
+  status.config.experienceMode = 'expert'
+  status.config.sourceKind = 'offline'
+  await flushPromises()
+  expect(badge.attributes('data-scope')).toBe('offline')
+  expect(wrapper.get('.ai-guard').text()).toContain('安全副本')
+  wrapper.unmount()
+})
+
+it('persists only presentation mode, responds to live health, and never increases permissions', async () => {
+  const { wrapper, store, copilot, pinia } = setup()
+  store.open = true
+  await flushPromises()
+  store.status!.config.policy = 'read-only'
+  const session = useBackendWorkspaceSession(pinia)
+  session.workspacePath = context.workspacePath
+  session.projection = {
+    status: 'ready',
+    data: {
+      flow: { status: 'ready', data: { steps: [{ stepId: 'place', state: 'failed' }] } },
+      qor: {
+        status: 'ready',
+        data: {
+          metrics: [
+            { id: 'sta_setup_wns', value: -0.1 },
+            { id: 'route_drc_count', value: 2 },
+          ],
+        },
+      },
+    },
+  } as typeof session.projection
+  await flushPromises()
+  expect(wrapper.get('.ai-chips button').attributes('data-tone')).toBe('rescue')
+  await wrapper.findAll('.modes button')[1]!.trigger('click')
+  await flushPromises()
+  expect(copilot.saveConfig).toHaveBeenCalledExactlyOnceWith({ experienceMode: 'expert' })
+  expect(store.status!.config.policy).toBe('read-only')
+  expect(wrapper.get('.ai-chips').text()).toContain('分析时序违例')
+  expect(wrapper.get('.ai-chips').text()).toContain('定位 DRC 违例')
+  await wrapper.get('.ai-chips button').trigger('click')
+  expect(store.draft).toContain('place')
+  expect(copilot.sendMessage).not.toHaveBeenCalled()
+  await wrapper.findAll('.modes button')[0]!.trigger('click')
+  await flushPromises()
+  expect(copilot.saveConfig).toHaveBeenLastCalledWith({ experienceMode: 'beginner' })
+  expect(store.status!.config.policy).toBe('read-only')
+  await wrapper.get('.ai-chips button').trigger('click')
+  expect(copilot.sendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ prompt: '排查失败原因并给修复方案' }),
+  )
+  wrapper.unmount()
+})
+
+it('selects, creates and deletes workspace conversations and clears the previous draft', async () => {
+  const { wrapper, store, copilot } = setup()
+  store.open = true
+  await flushPromises()
+  store.draft = 'draft'
+  await wrapper.get('.threads select').setValue('second')
+  await flushPromises()
+  expect(copilot.selectThread).toHaveBeenCalledWith('second')
+  expect(store.draft).toBe('')
+  await wrapper.get('.threads button').trigger('click')
+  await flushPromises()
+  expect(store.status?.selectedThreadId).toBe('third')
+  vi.stubGlobal(
+    'confirm',
+    vi.fn(() => true),
+  )
+  await wrapper.findAll('.threads button')[1]!.trigger('click')
+  await flushPromises()
+  vi.unstubAllGlobals()
+  expect(copilot.deleteThread).toHaveBeenCalledExactlyOnceWith('third')
+  expect(store.status?.selectedThreadId).toBe('default')
+  expect(copilot.getHistory).toHaveBeenCalledTimes(4)
+  wrapper.unmount()
+})
+
+it('previews tuning budgets, confirms by ID and dismisses either proposal without executing it', async () => {
+  const { wrapper, store, copilot, dispatch } = setup()
+  store.open = true
+  await flushPromises()
+  await store.sendMessage('tune')
+  for (const id of ['launch', 'reject', 'config']) {
+    const tune = id !== 'config'
+    dispatch({
+      runId: 'run',
+      type: tune ? 'tuning_launch.proposal' : 'project_config.proposal',
+      proposal: {
+        id,
+        tool: tune ? 'ecc_tune_session' : 'ecc_project_configure',
+        summary: id,
+        status: 'pending',
+        args: tune
+          ? { maxRounds: 2, candidatesPerRound: 3, maxWallSec: 600 }
+          : { topModule: 'mux', clockPort: 'clk', frequencyMhz: 80 },
+      },
+    })
+  }
+  dispatch({ runId: 'run', type: 'turn.completed' })
+  await flushPromises()
+  const [launch, reject] = wrapper.findAll('[aria-label="自动调优"]')
+  expect(launch!.text()).toContain('候选上限6')
+  expect(launch!.text()).toContain('600 秒')
+  await launch!.get('button').trigger('click')
+  await flushPromises()
+  expect(copilot.confirmTuningLaunchProposal).toHaveBeenCalledExactlyOnceWith('launch')
+  expect(launch!.text()).toContain('已启动')
+  const config = wrapper.get('[aria-label="项目配置建议"]')
+  expect(config.text()).toContain('80 MHz')
+  for (const card of [reject!, config]) {
+    await card.findAll('button')[1]!.trigger('click')
+    await flushPromises()
+    expect(card.text()).toContain('已忽略')
+  }
+  expect(copilot.dismissProposal.mock.calls).toEqual([['reject'], ['config']])
+  expect(copilot.confirmProjectConfigProposal).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('scopes running jobs to the workspace and routes suggested actions to Studio', async () => {
+  const { wrapper, store, pinia, push, dispatch } = setup()
+  store.open = true
+  await flushPromises()
+  const background = useBackgroundOperationStore(pinia)
+  background.operations = [context.workspacePath, '/other'].map(
+    (workspaceDirectory, i) => ({
+      workspaceDirectory,
+      operationId: String(i),
+      currentStep: i ? 'other' : 'route',
+      state: 'running',
+      kind: 'flow',
+    }),
+  ) as typeof background.operations
+  await store.sendMessage('navigate')
+  dispatch({ runId: 'run', type: 'turn.started', context })
+  dispatch({ runId: 'run', type: 'text.delta', text: 'rtl/gcd.sv:12' })
+  dispatch({
+    runId: 'run',
+    type: 'tool.call',
+    source: 'ecc-mcp',
+    id: 'a',
+    name: 'ecc_report',
+    args: { step: 'place' },
+  })
+  dispatch({
+    runId: 'run',
+    type: 'tool.result',
+    id: 'a',
+    ok: false,
+    durationMs: 1,
+    result: 'missing',
+  })
+  dispatch({ runId: 'run', type: 'turn.completed' })
+  const focus = vi.spyOn(store, 'focusLayoutTarget')
+  store.turns[0]!.suggestedActions = [
+    {
+      kind: 'jump_layout',
+      id: 'layout',
+      label: '定位',
+      layoutTarget: { kind: 'net', name: 'reset', stepId: 'place' },
+    },
+  ]
+  await flushPromises()
+  expect(wrapper.findAll('[aria-label="任务进度"] article')).toHaveLength(1)
+  await wrapper.get('[aria-label="任务进度"] button').trigger('click')
+  expect(push).toHaveBeenCalledWith({
+    path: '/workspace/home',
+    query: { tab: 'logs', step: 'route' },
+  })
+  for (const button of wrapper.findAll('.turn .ai-chips button'))
+    await button.trigger('click')
+  await flushPromises()
+  expect(focus).toHaveBeenCalledWith({ kind: 'net', name: 'reset', stepId: 'place' })
+  expect(push).toHaveBeenCalledWith({ path: '/workspace/place', query: {} })
+  expect(push).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: '/workspace/projects',
+      query: expect.objectContaining({ file: 'rtl/gcd.sv', line: '12' }),
+    }),
+  )
+  expect(store.draft).toContain('失败')
   wrapper.unmount()
 })

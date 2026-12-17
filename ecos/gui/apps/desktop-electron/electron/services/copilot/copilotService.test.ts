@@ -1,4 +1,6 @@
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { DEFAULT_AGENT_PRIORS_DOCUMENT } from '@ecos/ai-core'
+import { focusLayoutTarget } from './copilotVisualActions'
+import { writeFile, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CopilotStreamEvent } from '@ecos-studio/shared'
@@ -338,6 +340,10 @@ describe('Copilot main service', () => {
 
   it('holds one turn per window, ignores foreign aborts, then cancels on window close', async () => {
     const { service, options, first, second } = setup()
+    await service.saveConfig({
+      sourceKind: 'local-cli',
+      egressPolicy: 'external_allowed',
+    })
     vi.mocked(options.local.run).mockImplementation(
       async (_tool, turn) =>
         new Promise((_resolve, reject) => {
@@ -412,9 +418,10 @@ describe('Copilot main service', () => {
 })
 
 it('persists sanitized completed and errored turns and authorizes history against the active workspace', async () => {
-  const { service, options, first, second } = setup()
+  const { service, options, first, second, settings, secrets } = setup()
   const key = 'opaque-current-key'
-  await service.saveConfig({ apiKey: key })
+  await settings.set('copilot.config', { mode: 'local-cli' })
+  await secrets.setApiKey(key)
   vi.mocked(options.local.run)
     .mockImplementationOnce(async (_tool, turn) => {
       turn.emit({ type: 'text.delta', text: `Found ${key} and Bearer another-secret` })
@@ -456,4 +463,231 @@ it('persists sanitized completed and errored turns and authorizes history agains
   )
   await service.clearHistory(first.caller, path)
   await expect(service.getHistory(first.caller)).resolves.toEqual([])
+})
+
+it('defaults to local-only, handles session secrets without keyring, and enforces offline and CLI restrictions', async () => {
+  const {
+    service,
+    options,
+    settings,
+    secrets,
+    first: { caller, events },
+  } = setup()
+  secrets.encryptionAvailable.mockReturnValue(false)
+  const status = await service.getStatus(caller)
+  expect(status.config.egressPolicy).toBe('local_only')
+  await service.setSessionApiKey('temp-private')
+  service.sendMessage(caller, { prompt: 'test' })
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe('turn.completed'))
+  expect(options.byok.run).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    'temp-private',
+  )
+  expect(JSON.stringify(settings.set.mock.calls)).not.toContain('temp-private')
+  expect(secrets.getApiKey).not.toHaveBeenCalled()
+  await service.clearSessionApiKey()
+  await service.saveConfig({
+    sourceKind: 'local-cli',
+    egressPolicy: 'intranet_only',
+    experienceMode: 'expert',
+  })
+  service.sendMessage(caller, { prompt: 'blocked' })
+  await vi.waitFor(() =>
+    expect(events.at(-1)).toMatchObject({
+      type: 'turn.error',
+      message: expect.stringContaining('公网'),
+    }),
+  )
+  expect(options.local.run).not.toHaveBeenCalled()
+  await service.saveConfig({ sourceKind: 'offline' })
+  service.sendMessage(caller, { prompt: 'diagnosis' })
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe('turn.completed'))
+  expect(options.byok.run).toHaveBeenCalledTimes(1)
+  expect((await service.getStatus(caller)).config.policy).toBe('read-only')
+})
+it.each(['ecc_tune_session', 'ecc_project_configure'] as const)(
+  'rechecks permissions and consumes %s confirmations only once',
+  async (tool) => {
+    const { service, options, first, second } = setup()
+    const tuning = tool === 'ecc_tune_session'
+    const policy = tuning ? 'candidate' : 'workspace-write'
+    await service.saveConfig({ policy, mode: 'byok' })
+    const client = {
+      initialize: vi.fn(async () => [{ name: tool, inputSchema: {} }]),
+      callTool: vi.fn(async () => ({})),
+      close: vi.fn(async () => {}),
+    }
+    options.connectProposal = () => client
+    vi.mocked(options.byok.run).mockImplementation(async (turn) => {
+      for (const id of ['p', 'd'])
+        turn.emit({
+          type: tuning ? 'tuning_launch.proposal' : 'project_config.proposal',
+          proposal: {
+            id,
+            tool,
+            args: { workspaceId: 'ws', action: tuning ? 'start' : 'configure' },
+            status: 'pending',
+            summary: 'change',
+          },
+        })
+    })
+    service.sendMessage(first.caller, { prompt: 'preview' })
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+    await expect(service.confirmProposal(second.caller, 'p')).rejects.toThrow(
+      /Proposal unavailable/,
+    )
+    service.dismissProposal(first.caller, 'd')
+    await expect(service.confirmProposal(first.caller, 'd')).rejects.toThrow(
+      /Proposal unavailable/,
+    )
+    await service.saveConfig({ policy: 'read-only' })
+    await expect(service.confirmProposal(first.caller, 'p')).rejects.toThrow(
+      /Proposal unavailable/,
+    )
+    expect(client.callTool).not.toHaveBeenCalled()
+    await service.saveConfig({ policy })
+    await Promise.allSettled([
+      service.confirmProposal(first.caller, 'p'),
+      service.confirmProposal(first.caller, 'p'),
+    ])
+    expect(client.callTool).toHaveBeenCalledExactlyOnceWith(
+      tool,
+      expect.objectContaining({ workspaceId: 'ws' }),
+    )
+  },
+)
+it('keeps selected history per workspace and confirms the active native layout target', async () => {
+  const {
+    service,
+    options,
+    first: { caller, events },
+  } = setup()
+  const thread = await service.createThread(caller, 'RTL')
+  await service.saveConfig({ sourceKind: 'offline' })
+  service.sendMessage(caller, { prompt: 'review' })
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe('turn.completed'))
+  expect(await service.getHistory(caller)).toHaveLength(1)
+  await service.selectThread(caller, 'default')
+  expect(await service.getHistory(caller)).toHaveLength(0)
+  await service.deleteThread(caller, thread.id)
+  expect(await service.listThreads(caller)).toHaveLength(1)
+  options.viewer = {
+    isOpen: vi.fn().mockResolvedValue({ open: false }),
+    open: vi.fn(),
+    visualFocusTarget: vi.fn().mockResolvedValue({ focused: true }),
+  }
+  await service.focusLayoutTarget(
+    caller,
+    { kind: 'point', xUm: 2, yUm: 3 },
+    { dbuPerMicron: 2000, step: 'route' },
+  )
+  expect(options.viewer.visualFocusTarget).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectPath: path,
+      kind: 'bbox',
+      target: '2000 4000 6000 8000',
+    }),
+  )
+})
+it('resolves headless credentials only in main and uses the selected role', async () => {
+  const { service, options, first, settings, secrets } = setup()
+  secrets.encryptionAvailable.mockReturnValue(false)
+  vi.stubEnv('ECOS_AI_TEST', 'value-from-env')
+  try {
+    const credentialFilePath = join(path, 'private')
+    await writeFile(credentialFilePath, 'value-from-file', { mode: 0o600 })
+    for (const credentialMode of ['env', 'file'] as const) {
+      await service.saveConfig({
+        sourceKind: 'intranet-server',
+        baseUrl: 'https://10.0.0.1/v1',
+        egressPolicy: 'intranet_only',
+        credentialMode,
+        credentialEnvVar: 'ECOS_AI_TEST',
+        credentialFilePath,
+        model: 'chat',
+        roleBindings: { coding_repair: 'coder' },
+      })
+      first.events.length = 0
+      service.sendMessage(first.caller, { prompt: 'review', role: 'coding_repair' })
+      await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+      expect(options.byok.run).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ model: 'coder' }),
+        'value-from-' + credentialMode,
+      )
+    }
+    expect(secrets.getApiKey).not.toHaveBeenCalled()
+    expect(
+      JSON.stringify([settings.set.mock.calls, await service.getStatus(first.caller)]),
+    ).not.toContain('value-from-')
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+it('preserves native bbox units and validates canonical target kinds', () => {
+  expect(
+    focusLayoutTarget({ kind: 'bbox', x1: 0, y1: 3, x2: 100, y2: 230 }),
+  ).toMatchObject({ target: '0 3 100 230' })
+  for (const kind of ['net', 'instance'] as const)
+    expect(focusLayoutTarget({ kind, name: 'clk', stepId: 'cts' })).toMatchObject({
+      step: 'cts',
+      kind,
+      target: 'clk',
+    })
+  expect(focusLayoutTarget({ kind: 'drc', rule: 'M1', index: 0 })).toMatchObject({
+    kind: 'drc',
+    target: '#0',
+  })
+  expect(() => focusLayoutTarget({ kind: 'point', xUm: Infinity, yUm: 2 })).toThrow(
+    'Invalid Chip Viewer',
+  )
+})
+
+it('keeps calibrated guidance available offline and passes the same mode, priors and redacted snapshot into BYOK', async () => {
+  const { service, options, first, secrets } = setup()
+  const file = join(path, 'priors.json')
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...DEFAULT_AGENT_PRIORS_DOCUMENT,
+      release_id: 'lab',
+      playbook_hints: {
+        ...DEFAULT_AGENT_PRIORS_DOCUMENT.playbook_hints,
+        hold_bloat_advice: 'custom hint password=hidden',
+      },
+      extensions: { privateNotes: 'main-only' },
+    }),
+  )
+  await service.saveConfig({
+    sourceKind: 'offline',
+    agentPriorsPath: file,
+    experienceMode: 'expert',
+  })
+  const status = await service.getPriorsStatus(first.caller)
+  expect(status.experienceMode).toBe('expert')
+  expect(status.diagnosis?.hints.holdBloatAdvice).toContain('custom hint')
+  expect(JSON.stringify(status)).not.toMatch(/hidden|main-only/)
+  expect(secrets.getApiKey).not.toHaveBeenCalled()
+  await service.saveConfig({
+    sourceKind: 'local-discovered',
+    model: 'local',
+    apiKey: 'private-secret-123',
+  })
+  const result = await service.saveConfig({ experienceMode: 'beginner' })
+  expect(result.policy).toBe('read-only')
+  service.sendMessage(first.caller, {
+    prompt: 'private-secret-123',
+    history: [{ role: 'assistant', content: 'password=hidden' }],
+  })
+  await vi.waitFor(() => expect(options.byok.run).toHaveBeenCalledOnce())
+  const [turn] = vi.mocked(options.byok.run).mock.calls[0]
+  expect(turn).toMatchObject({
+    experienceMode: 'beginner',
+    policy: 'read-only',
+    priors: { sourceReleaseId: 'lab', active: true },
+  })
+  expect(turn.snapshot).toContain('manifest=')
+  expect(turn.snapshot).not.toContain('<workspace_snapshot>')
+  expect(JSON.stringify(turn.request)).not.toMatch(/private-secret-123|hidden/)
 })

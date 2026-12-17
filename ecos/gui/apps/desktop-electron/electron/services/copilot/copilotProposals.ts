@@ -197,3 +197,61 @@ export async function macroProposal(
     status: 'pending',
   }
 }
+
+export async function eccProposal(
+  turn: CopilotTurn,
+  tool: 'ecc_project_configure' | 'ecc_tune_session',
+  args: Record<string, unknown>,
+): Promise<import('@ecos-studio/shared').CopilotEccProposal> {
+  const tuning = tool === 'ecc_tune_session'
+  const { workspaceId, projectId } = turn.context
+  if (turn.policy === 'read-only' || (!tuning && turn.policy !== 'workspace-write'))
+    throw Error('Insufficient ECC permissions for proposal.')
+  if (
+    !workspaceId ||
+    args.action !== (tuning ? 'start' : 'configure') ||
+    (args.projectId !== undefined &&
+      args.projectId !== '.' &&
+      args.projectId !== projectId) ||
+    (args.workspaceId !== undefined && args.workspaceId !== workspaceId) ||
+    JSON.stringify(args).length > 16384
+  )
+    throw Error('Proposal requires the active workspace and project.')
+  const input: Record<string, unknown> = { ...args, workspaceId, projectId: '.' }
+  delete input.confirmed
+  if (tuning) {
+    // ECC enforces the full input schema. Show effective defaults before the user commits resources.
+    input.maxRounds ??= 3
+    input.candidatesPerRound ??= 2
+    input.plannerMode = 'deterministic'
+    for (const [field, max] of [
+      ['maxRounds', 5],
+      ['candidatesPerRound', 4],
+      ['maxWallSec', 172800],
+    ] as const) {
+      const value = input[field]
+      if (
+        value !== undefined &&
+        (typeof value !== 'number' ||
+          !Number.isInteger(value) ||
+          value < (field === 'maxWallSec' ? 60 : 1) ||
+          value > max)
+      )
+        throw Error('Invalid ECC tuning budget.')
+    }
+  }
+  return {
+    id: randomUUID(),
+    tool,
+    args: input,
+    expectedRevision: await turn.readWorkspaceRevision?.(),
+    status: 'pending',
+    summary: tuning
+      ? '启动调优 · ' +
+        input.maxRounds +
+        ' 轮，每轮 ' +
+        input.candidatesPerRound +
+        ' 个候选'
+      : '修改项目配置' + (input.runFlow ? '并运行流程' : ''),
+  }
+}

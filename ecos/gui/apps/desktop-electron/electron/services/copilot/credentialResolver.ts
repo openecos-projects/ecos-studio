@@ -16,7 +16,7 @@ const maxBytes = 4096
 export function isCredentialVariable(name: string): boolean {
   return (
     /^[A-Z][A-Z0-9_]{1,63}$/.test(name) &&
-    /^(?:ECOS_AI_[A-Z0-9_]+|(?:OPENAI|ANTHROPIC|DEEPSEEK|DASHSCOPE|GEMINI|MISTRAL|OLLAMA|VLLM|SGLANG|LOCALAI|XINFERENCE|AZURE_OPENAI)_(?:API_KEY|TOKEN))$/.test(
+    /^(?:ECOS_AI_[A-Z0-9_]+|(?:OPENAI|ANTHROPIC|DEEPSEEK|OPENROUTER|QWEN|DASHSCOPE|GEMINI|MISTRAL|OLLAMA|VLLM|SGLANG|LOCALAI|XINFERENCE|AZURE_OPENAI)_(?:API_KEY|TOKEN))$/.test(
       name,
     )
   )

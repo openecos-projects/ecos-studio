@@ -30,9 +30,7 @@
           class="icon-button"
           aria-label="清空对话"
           title="清空对话"
-          :disabled="
-            !store.turns.length || store.busy || store.clearing || store.refreshing
-          "
+          :disabled="!store.turns.length || !canSend"
           @click="clearConversation"
         >
           <i class="ri-delete-bin-line" aria-hidden="true"></i>
@@ -69,8 +67,13 @@
         </button>
       </div>
     </header>
+    <CopilotModelBar
+      v-if="store.status"
+      :status="store.status"
+      :expanded="showConfig"
+      @configure="showConfig = !showConfig"
+    />
     <div v-if="store.status" class="status">
-      <span class="mode">{{ modeLabel }}</span>
       <span class="tag">{{ store.status.config.policy }}</span>
       <span
         v-if="!store.status.eccMcp.mcpSupported"
@@ -81,6 +84,35 @@
     </div>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
+    <div v-if="store.threads.length && !showConfig" class="threads">
+      <select
+        aria-label="当前对话"
+        :value="store.status?.selectedThreadId"
+        :disabled="!canSend"
+        @change="store.selectThread(($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="item in store.threads" :key="item.id" :value="item.id">
+          {{ item.title }}
+        </option>
+      </select>
+      <button
+        type="button"
+        :disabled="!canSend"
+        @click="store.createThread('对话 ' + (store.threads.length + 1))"
+      >
+        ＋ 新对话
+      </button>
+      <button
+        v-if="
+          store.status?.selectedThreadId && store.status.selectedThreadId !== 'default'
+        "
+        type="button"
+        :disabled="!canSend"
+        @click="removeThread"
+      >
+        删除
+      </button>
+    </div>
     <div class="context" :title="context?.workspacePath ?? undefined">
       <i class="ri-folder-3-line" aria-hidden="true"></i>
       <span>{{ workspaceLabel }}</span>
@@ -90,17 +122,24 @@
     </div>
 
     <div ref="scrollArea" class="conversation" role="log" aria-label="Copilot 对话">
-      <div v-if="!store.turns.length" class="quick-actions">
-        <button
-          v-for="item in shortcuts"
-          :key="item.label"
-          type="button"
-          :disabled="!canSend"
-          @click="send(item.prompt)"
-        >
-          <i :class="item.icon" aria-hidden="true"></i>{{ item.label }}
-        </button>
-      </div>
+      <AiProposalGuardBanner
+        v-if="guardTone"
+        :tone="guardTone"
+        :mode="store.experienceMode"
+      >
+        修改前会先展示预览卡片，确认后才会生效。探索性调参默认在安全副本中运行。
+      </AiProposalGuardBanner>
+      <AiJobTrackerCard
+        v-if="jobs.length"
+        :jobs="jobs"
+        @open-log="(id) => openLog(jobs.find((j) => j.jobId === id)?.currentStep)"
+      />
+      <AiQuickChips
+        v-if="!store.turns.length"
+        :chips="chips"
+        :disabled="!canSend"
+        @select="selectChip"
+      />
       <div v-for="(turn, index) in store.turns" :key="turn.runId ?? index" class="turn">
         <p class="user-message">{{ turn.prompt }}</p>
         <div
@@ -108,6 +147,7 @@
           class="markdown"
           v-html="renderCopilotMarkdown(turn.text)"
         ></div>
+        <CopilotTurnCards :turn="turn" />
         <CopilotRtlDiffCard v-for="p in turn.rtlProposals" :key="p.id" :proposal="p" />
         <CopilotMacroPreviewCard
           v-for="p in turn.macroProposals"
@@ -145,6 +185,14 @@
         @keydown.enter.exact="submitOnEnter"
       />
       <div class="composer-actions">
+        <select
+          v-if="store.status?.config.roleBindings?.coding_repair"
+          v-model="store.role"
+          aria-label="模型角色"
+        >
+          <option value="chat">对话</option>
+          <option value="coding_repair">代码修复</option>
+        </select>
         <button v-if="store.busy" type="button" class="send" @click="store.stop()">
           <i class="ri-stop-circle-line" aria-hidden="true"></i> 停止
         </button>
@@ -159,6 +207,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import type { AiQuickChip } from '@ecos/ai-core'
+import { buildQuickPromptChips } from '@ecos/ai-core/playbook'
+import { AiQuickChips, AiProposalGuardBanner, AiJobTrackerCard } from '@ecos/ai-ui'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { workspaceHealth } from '../flow-insights/stepAiDiagnosis'
+import CopilotModelBar from './CopilotModelBar.vue'
+import CopilotTurnCards from './CopilotTurnCards.vue'
+import { workspaceJobs } from './copilotCards'
+import { useCopilotActions } from './useCopilotActions'
 import {
   COPILOT_MAX_WIDTH,
   COPILOT_MIN_WIDTH,
@@ -183,6 +241,8 @@ const canSend = computed(
     !store.busy &&
     !store.refreshing &&
     !store.clearing &&
+    !store.resolvingProposal &&
+    !store.switchingMode &&
     Boolean(context.value?.workspacePath),
 )
 const workspaceLabel = computed(() => {
@@ -190,50 +250,41 @@ const workspaceLabel = computed(() => {
   if (path) return context.value?.workspaceId ?? path.split(/[\\/]/).filter(Boolean).pop()
   return store.refreshing ? '正在检查 Workspace…' : '未打开 Workspace'
 })
-const modeLabel = computed(() => {
+const session = useBackendWorkspaceSession()
+const background = useBackgroundOperationStore()
+const jobs = computed(() =>
+  workspaceJobs(background.operations, context.value?.workspacePath),
+)
+const { openLog } = useCopilotActions(() => props.workspacePath)
+const guardTone = computed(() => {
   const config = store.status?.config
-  if (config?.mode === 'byok')
-    return config.byokProvider === 'anthropic' ? 'Anthropic API' : 'BYOK'
-  return config?.localCliTool === 'codex' ? 'Codex' : 'Claude Code'
+  if (config?.sourceKind === 'offline') return 'offline'
+  if (
+    config?.sourceKind === 'local-discovered' ||
+    config?.mode === 'local-cli' ||
+    config?.egressPolicy === 'local_only'
+  )
+    return 'local'
+  return store.experienceMode === 'beginner' ? 'info' : null
 })
+const chips = computed(() =>
+  buildQuickPromptChips({
+    experienceMode: store.experienceMode,
+    stepId: props.activeStep,
+    status: workspaceHealth(
+      session.workspacePath === props.workspacePath ? session.projection.data : null,
+    ),
+  }),
+)
+function selectChip(chip: AiQuickChip) {
+  if (chip.autoSend && store.experienceMode === 'beginner') send(chip.prompt)
+  else draft.value = chip.prompt
+}
 
-const shortcuts = [
-  {
-    label: '诊断当前 Workspace',
-    icon: 'ri-stethoscope-line',
-    prompt: '用 ECC MCP 诊断当前 Workspace，按影响排序总结发现和可执行的下一步。',
-  },
-  {
-    label: '时序违例排查',
-    icon: 'ri-timer-flash-line',
-    prompt:
-      '检查当前 Workspace 的时序违例。列出关键路径和最差 slack，并提供可定位的问题目标。',
-  },
-  {
-    label: 'DRC & LVS 热点',
-    icon: 'ri-focus-3-line',
-    prompt:
-      '检查当前 Workspace 的 DRC 与 LVS 报告，归纳问题热点并提供 Chip Viewer 定位目标。',
-  },
-  {
-    label: '候选参数探索',
-    icon: 'ri-git-branch-line',
-    prompt: '基于当前 Workspace 的指标探索候选参数，给出候选变更和风险，并预览差异。',
-  },
-  {
-    label: '版图视觉诊断',
-    icon: 'ri-image-line',
-    prompt:
-      '用 Chip Viewer 截取当前步骤的版图视口，观察拥塞与宏单元布局，并给出具体修复建议。',
-  },
-  {
-    label: '多候选 Sweep Pareto 寻优',
-    icon: 'ri-line-chart-line',
-    prompt:
-      '为当前 Workspace 设计多组参数变体。权限允许时用 ecc_sweep_create 创建候选，再用 ecc_sweep_compare 比较 QoR 和 Pareto 前沿。只读模式下比较已有候选。若指标尚未生成，说明哪些候选需要运行。采纳前必须由用户确认。',
-  },
-]
-
+function removeThread() {
+  const id = store.status?.selectedThreadId
+  if (id && window.confirm('删除该对话及其历史记录？')) void store.deleteThread(id)
+}
 async function clearConversation(): Promise<void> {
   notice.value = ''
   if (await store.clearHistory()) notice.value = '已清空当前 Workspace 的对话。'
@@ -329,6 +380,24 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.threads {
+  display: flex;
+  gap: 8px;
+  padding: 6px 14px;
+}
+.threads select {
+  flex: 1;
+  min-width: 0;
+}
+.threads button,
+select {
+  background: var(--bg-secondary);
+  color: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+}
 .copilot {
   position: relative;
   display: flex;
@@ -341,6 +410,7 @@ onUnmounted(() => {
   background: var(--bg-primary);
   font-size: 13px;
   padding-bottom: var(--terminal-panel-height, 0px);
+  overflow-y: auto;
 }
 .resize {
   position: absolute;
@@ -397,12 +467,10 @@ button:disabled {
   background: var(--bg-secondary);
 }
 .status {
-  padding: 0 16px 8px;
+  padding: 0 14px;
+  flex-wrap: wrap;
 }
-.mode {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
+
 .tag {
   font-size: 11px;
   border: 1px solid var(--border-color);
@@ -429,26 +497,15 @@ button:disabled {
 }
 .conversation {
   flex: 1;
-  min-height: 0;
+  min-height: 96px;
   overflow: auto;
   padding: 14px;
 }
-.quick-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-}
-.quick-actions button {
-  text-align: start;
-  padding: 7px;
-  border-radius: 6px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-}
-.quick-actions i {
-  margin-inline-end: 5px;
+.conversation > .ecos-ai {
+  margin-bottom: 12px;
 }
 .turn {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 8px;
   margin-bottom: 14px;

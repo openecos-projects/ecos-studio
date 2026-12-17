@@ -1,11 +1,19 @@
 {
   "name": "@ecos/ai-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./diagnosis": {
+      "types": "./dist/diagnosis.d.ts",
+      "default": "./dist/diagnosis.js"
+    },
+    "./playbook": {
+      "types": "./dist/playbook.d.ts",
+      "default": "./dist/playbook.js"
     }
   },
   "scripts": {

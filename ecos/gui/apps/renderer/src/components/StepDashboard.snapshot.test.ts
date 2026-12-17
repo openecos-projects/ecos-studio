@@ -2,10 +2,14 @@
 
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { useCopilotStore } from '@/stores/copilotStore'
+import { buildStepAiDiagnosis } from './flow-insights/stepAiDiagnosis'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceStepDetail } from '@ecos-studio/shared'
 
 const testState = vi.hoisted(() => ({
+  projected: [] as WorkspaceStepDetail['step'][],
   dashboard: null as Record<string, unknown> | null,
   openReport: vi.fn(),
   chipViewerOpen: vi.fn(),
@@ -41,10 +45,20 @@ vi.mock('@/composables/useStepConfigInfo', () => ({
   }),
 }))
 vi.mock('@/composables/useBackendFlowStages', () => ({
-  useBackendFlowStages: () => ({ flowStages: ref([]) }),
+  useBackendFlowStages: () => ({
+    flowStages: ref([]),
+    projectedSteps: ref(testState.projected),
+  }),
 }))
 vi.mock('@/composables/useBackendWorkspaceQor', () => ({
   useBackendWorkspaceQor: () => ({ state: ref({ comparison: null }) }),
+}))
+vi.mock('./workbench-v2/useWorkbenchLogView', () => ({
+  useWorkbenchLogView: () => ({
+    flowLogView: ref({ segments: [] }),
+    logText: () => 'DPL-001 legalization failed',
+    loadFailedLog: vi.fn(),
+  }),
 }))
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
@@ -127,6 +141,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
     testState.openingStatusHandle.finish.mockReset()
     testState.openingStatusHandle.update.mockReset()
     testState.showToast.mockReset()
+    testState.projected = []
     testState.dashboard = {
       currentStep: ref('Place'),
       data: ref(snapshotStepDashboardData(detail())),
@@ -138,6 +153,50 @@ describe('StepDashboard committed Snapshot rendering', () => {
       timingDetailLoading: ref([]),
     }
   })
+
+  it.each(['blocked', 'failed', 'warning'] as const)(
+    'shows offline %s evidence and hands an editable prompt to the drawer',
+    async (state) => {
+      const pinia = createPinia()
+      const store = useCopilotStore(pinia)
+      store.setWorkspace('/project/ws-a')
+      const step = { ...detail().step, state }
+      testState.projected = [step]
+      testState.dashboard!.data = ref(null)
+      const wrapper = mount(StepDashboard, {
+        global: { plugins: [pinia], stubs: { Dialog: true, StepConfigPanel: true } },
+      })
+      const card = wrapper.get(
+        state === 'warning' ? '[aria-label="步骤诊断"]' : '[aria-label="失败诊断"]',
+      )
+      expect(card.get('[aria-label="已知案例"]').text()).toContain('标准单元密度过高')
+      expect(card.text()).toContain('floorplan.core_util')
+      await card
+        .findAll('button')
+        .find((b) => b.text().includes('问问 AI 排查'))!
+        .trigger('click')
+      expect(store.open).toBe(true)
+      expect(store.draft).toContain('Place')
+      if (state !== 'warning')
+        expect(store.draft).toBe(
+          buildStepAiDiagnosis({
+            stepId: 'Place',
+            state,
+            step,
+            logExcerpt: 'DPL-001 legalization failed',
+          }).triage!.quickPrompt,
+        )
+      expect(store.turns).toHaveLength(0)
+      await card
+        .findAll('button')
+        .find((b) => b.text().includes('应用修复'))!
+        .trigger('click')
+      expect(store.draft).toContain('floorplan.core_util')
+      expect(store.draft).toContain('等待确认')
+      wrapper.unmount()
+      setActivePinia(undefined)
+    },
+  )
 
   it('preserves metrics, preview availability, and report interaction', async () => {
     const wrapper = mount(StepDashboard, {
@@ -222,6 +281,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
         name: `gcd_${step}`,
         stepId: step,
       })
+      testState.projected = []
       testState.dashboard = {
         currentStep: ref(step),
         data: ref(snapshotStepDashboardData(layoutDetail)),
@@ -274,6 +334,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
       name: 'gcd_preFloorplan',
       stepId: 'preFloorplan',
     })
+    testState.projected = []
     testState.dashboard = {
       currentStep: ref('preFloorplan'),
       data: ref(snapshotStepDashboardData(preFloorplanDetail)),

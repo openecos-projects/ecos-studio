@@ -105,9 +105,18 @@ describe('subscription CLI adapter', () => {
       const launch = vi.fn<CopilotSpawn>(() => child)
       await new LocalCliCopilotAdapter(launch).run(
         tool,
-        turn({ request: { prompt, history } }),
+        turn({
+          snapshot: 'logExcerpt=private-workspace password=hidden',
+          experienceMode: 'expert',
+          request: { prompt, history },
+        }),
       )
-      expect(launch.mock.calls[0]![1].join(' ')).not.toMatch(/秘密|private history/)
+      expect(launch.mock.calls[0]![1].join(' ')).not.toMatch(
+        /秘密|private history|private-workspace|hidden/,
+      )
+      expect(input).toContain('Expert mode')
+      expect(input).toContain('private-workspace')
+      expect(input).not.toContain('hidden')
       expect(input).toContain(JSON.stringify(history))
       expect(input.endsWith(prompt)).toBe(true)
     },
@@ -245,7 +254,7 @@ describe('subscription CLI adapter', () => {
         '--sandbox',
         'workspace-write',
         'mcp_servers.ecc.command="/runtime with spaces/ecc"',
-        'mcp_servers.ecc.disabled_tools=["ecc_candidate_adopt"]',
+        'mcp_servers.ecc.disabled_tools=["ecc_candidate_adopt","ecc_project_configure","ecc_tune_session"]',
       ]),
       expect.objectContaining({ shell: false }),
     )
@@ -365,3 +374,10 @@ it.each(['claude', 'codex'] as const)(
     expect(existsSync(configDir)).toBe(false)
   },
 )
+it('never launches a cloud CLI in restricted mode', async () => {
+  const launch = vi.fn<CopilotSpawn>()
+  const adapter = new LocalCliCopilotAdapter(launch)
+  for (const egressPolicy of ['local_only', 'intranet_only'] as const)
+    await expect(adapter.run('claude', turn({ egressPolicy }))).rejects.toThrow('已阻止')
+  expect(launch).not.toHaveBeenCalled()
+})

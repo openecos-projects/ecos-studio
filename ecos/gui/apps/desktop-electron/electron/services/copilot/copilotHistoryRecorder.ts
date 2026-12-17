@@ -28,6 +28,8 @@ export class CopilotHistoryRecorder {
     const turn = this.turn
     const event = { ...payload, runId: turn.runId } as CopilotStreamEvent
     switch (event.type) {
+      case 'tuning_launch.proposal':
+      case 'project_config.proposal':
       case 'rtl.proposal':
       case 'macro.proposal':
         ;(turn.proposalSummaries ??= []).push({

@@ -201,3 +201,20 @@ describe('Copilot history store', () => {
     expect(await store.get(workspace)).toMatchObject([{ runId: 'new' }])
   })
 })
+it('migrates legacy records and isolates appends, clearing, and deletion', async () => {
+  await store.append(workspace, turn('first'))
+  const path = join(dir, 'copilot-history.json')
+  const [[key, data]] = JSON.parse(await readFile(path, 'utf8'))
+  await writeFile(path, JSON.stringify([[key, data.threads[0].turns]]))
+  const { id } = await store.createThread(workspace, 'repair')
+  await store.append(workspace, turn('second'), id)
+  expect(await store.get(workspace)).toMatchObject([{ runId: 'first' }])
+  expect(await store.getThread(workspace, id)).toMatchObject([{ runId: 'second' }])
+  await store.clear(workspace, id)
+  expect(await store.getThread(workspace, id)).toEqual([])
+  expect(await store.get(workspace)).toHaveLength(1)
+  await store.deleteThread(workspace, id)
+  expect(await store.listThreads(workspace)).toEqual([
+    { id: 'default', title: '默认对话' },
+  ])
+})

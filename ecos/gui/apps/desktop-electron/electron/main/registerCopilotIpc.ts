@@ -14,6 +14,21 @@ export type CopilotIpcService = Pick<
   | 'runWorkspaceFastcheck'
   | 'applyRtlProposal'
   | 'runFastcheck'
+  | 'discoverLocalModels'
+  | 'fetchModels'
+  | 'probeCapabilities'
+  | 'setSessionApiKey'
+  | 'clearSessionApiKey'
+  | 'listThreads'
+  | 'createThread'
+  | 'selectThread'
+  | 'deleteThread'
+  | 'confirmProposal'
+  | 'confirmProjectConfigProposal'
+  | 'confirmTuningLaunchProposal'
+  | 'dismissProposal'
+  | 'focusLayoutTarget'
+  | 'getPriorsStatus'
   | 'getStatus'
   | 'saveConfig'
   | 'clearApiKey'
@@ -52,6 +67,17 @@ function option<const T extends string>(value: unknown, options: readonly T[]): 
 
 function readConfig(value: unknown): CopilotConfigSaveInput {
   const data = record(value, [
+    'sourceKind',
+    'egressPolicy',
+    'experienceMode',
+    'credentialMode',
+    'credentialFilePath',
+    'credentialEnvVar',
+    'customCaCertPath',
+    'proxyUrl',
+    'agentPriorsPath',
+    'roleBindings',
+    'allowPlaintextHttp',
     'mode',
     'localCliTool',
     'policy',
@@ -61,6 +87,53 @@ function readConfig(value: unknown): CopilotConfigSaveInput {
     'apiKey',
   ])
   const config: CopilotConfigSaveInput = {}
+  if (data.sourceKind !== undefined)
+    config.sourceKind = option(data.sourceKind, [
+      'local-discovered',
+      'intranet-server',
+      'local-cli',
+      'cloud-byok',
+      'offline',
+    ])
+  if (data.egressPolicy !== undefined)
+    config.egressPolicy = option(data.egressPolicy, [
+      'local_only',
+      'intranet_only',
+      'external_allowed',
+    ])
+  if (data.credentialMode !== undefined)
+    config.credentialMode = option(data.credentialMode, [
+      'none',
+      'env',
+      'file',
+      'keyring',
+      'session_memory',
+    ])
+  if (data.experienceMode !== undefined)
+    config.experienceMode = option(data.experienceMode, ['beginner', 'expert'])
+  if (data.allowPlaintextHttp !== undefined) {
+    if (typeof data.allowPlaintextHttp !== 'boolean') return invalid()
+    config.allowPlaintextHttp = data.allowPlaintextHttp
+  }
+  for (const name of [
+    'credentialFilePath',
+    'credentialEnvVar',
+    'customCaCertPath',
+    'proxyUrl',
+    'agentPriorsPath',
+  ] as const) {
+    if (data[name] === undefined) continue
+    const value = text(data[name], 4096, true)
+    if (/\p{Cc}/u.test(value)) return invalid()
+    config[name] = value
+  }
+  if (data.roleBindings !== undefined) {
+    const roles = record(data.roleBindings, ['chat', 'coding_repair'])
+    config.roleBindings = {}
+    for (const name of ['chat', 'coding_repair'] as const)
+      if (roles[name] !== undefined)
+        config.roleBindings[name] = text(roles[name], 256, true)
+  }
   if (data.mode !== undefined) config.mode = option(data.mode, ['local-cli', 'byok'])
   if (data.localCliTool !== undefined)
     config.localCliTool = option(data.localCliTool, ['claude', 'codex'])
@@ -110,15 +183,23 @@ function readAdoption(value: unknown): CopilotCandidateAdopt {
 }
 
 function readMessage(value: unknown): CopilotSendMessageRequest {
-  const { prompt, history, activeStep, previewCandidateAdopt, confirmedCandidateAdopt } =
-    record(value, [
-      'prompt',
-      'history',
-      'activeStep',
-      'previewCandidateAdopt',
-      'confirmedCandidateAdopt',
-    ])
+  const {
+    prompt,
+    role,
+    history,
+    activeStep,
+    previewCandidateAdopt,
+    confirmedCandidateAdopt,
+  } = record(value, [
+    'prompt',
+    'role',
+    'history',
+    'activeStep',
+    'previewCandidateAdopt',
+    'confirmedCandidateAdopt',
+  ])
   const request: CopilotSendMessageRequest = { prompt: text(prompt, 16_384) }
+  if (role !== undefined) request.role = option(role, ['chat', 'coding_repair'])
   if (activeStep === null) request.activeStep = null
   else if (activeStep !== undefined) {
     request.activeStep = text(activeStep, 64)
@@ -214,6 +295,83 @@ export function registerCopilotIpc(
       caller(event),
       value === undefined ? undefined : text(value, 4096),
     ),
+  )
+  handle(channels.copilotSetSessionApiKey, (event, value) => {
+    caller(event)
+    const { key, endpoint } = record(value, ['key', 'endpoint'])
+    const secret = text(key, 4096)
+    if (/[^!-~]/.test(secret)) return invalid()
+    return service.setSessionApiKey(
+      secret,
+      endpoint === undefined ? undefined : text(endpoint, 2048),
+    )
+  })
+  handle(channels.copilotFocusLayoutTarget, (event, value) => {
+    const { target, options } = record(value, ['target', 'options'])
+    const fields = record(target, [
+      'kind',
+      'xUm',
+      'yUm',
+      'x1',
+      'x2',
+      'y1',
+      'y2',
+      'rule',
+      'index',
+      'name',
+      'stepId',
+    ])
+    const opts = options === undefined ? {} : record(options, ['step', 'dbuPerMicron'])
+    // The converter checks concrete kinds, numeric ranges and step names before native dispatch.
+    return service.focusLayoutTarget(
+      caller(event),
+      fields as import('@ecos/ai-core').LayoutTarget,
+      opts,
+    )
+  })
+  handle(channels.copilotDiscoverLocalModels, (event) => {
+    caller(event)
+    return service.discoverLocalModels()
+  })
+  handle(channels.copilotFetchModels, (event, value) => {
+    caller(event)
+    return service.fetchModels(value === undefined ? undefined : readConfig(value))
+  })
+  handle(channels.copilotProbeCapabilities, (event, value) => {
+    caller(event)
+    return service.probeCapabilities(value === undefined ? undefined : readConfig(value))
+  })
+  handle(channels.copilotClearSessionApiKey, (event) => {
+    caller(event)
+    return service.clearSessionApiKey()
+  })
+  handle(channels.copilotListThreads, (event) => service.listThreads(caller(event)))
+  handle(channels.copilotCreateThread, (event, value) =>
+    service.createThread(
+      caller(event),
+      value === undefined ? undefined : text(value, 120, true),
+    ),
+  )
+  handle(channels.copilotSelectThread, (event, value) =>
+    service.selectThread(caller(event), text(value, 64)),
+  )
+  handle(channels.copilotDeleteThread, (event, value) =>
+    service.deleteThread(caller(event), text(value, 64)),
+  )
+  handle(channels.copilotConfirmProposal, (event, value) =>
+    service.confirmProposal(caller(event), text(value, 64)),
+  )
+  handle(channels.copilotConfirmProjectConfigProposal, (event, value) =>
+    service.confirmProjectConfigProposal(caller(event), text(value, 64)),
+  )
+  handle(channels.copilotConfirmTuningLaunchProposal, (event, value) =>
+    service.confirmTuningLaunchProposal(caller(event), text(value, 64)),
+  )
+  handle(channels.copilotDismissProposal, (event, value) =>
+    service.dismissProposal(caller(event), text(value, 64)),
+  )
+  handle(channels.copilotGetPriorsStatus, (event) =>
+    service.getPriorsStatus(caller(event)),
   )
   handle(channels.copilotGetStatus, (event) => service.getStatus(caller(event)))
   handle(channels.copilotSaveConfig, (event, value) => {
