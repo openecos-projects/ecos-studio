@@ -1,15 +1,22 @@
 import { describe, it, expect } from 'vitest'
 import { DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
+import type { EccEngineeringMetric } from '@ecos-studio/shared'
 import type { StepDashboardData } from '@/composables/stepDashboardSnapshot'
 import { buildStepAiDiagnosis, diagnosisState } from './stepAiDiagnosis'
 
+function dashboard(metrics: Pick<EccEngineeringMetric, 'id' | 'value' | 'unit'>[]) {
+  return {
+    measurements: { status: 'ready', metrics, tables: [] },
+    checklist: { items: [] },
+    qor: { gates: [] },
+  } as unknown as StepDashboardData
+}
+
 describe('offline step diagnosis', () => {
   it('offers a bounded repair, fallback and log navigation from a measured failure', () => {
-    const data = {
-      keyMetrics: [{ id: 'stdCellUtilization', value: 91, unit: '%' }],
-      checklist: { items: [] },
-      qor: { gates: [] },
-    } as unknown as StepDashboardData
+    const data = dashboard([
+      { id: 'effective_std_cell_utilization', value: 91, unit: 'percent' },
+    ])
     const { triage } = buildStepAiDiagnosis({
       stepId: 'place',
       state: 'failed',
@@ -34,6 +41,32 @@ describe('offline step diagnosis', () => {
       }).triage?.knownCase,
     ).toBeNull()
   })
+  it.each([
+    { id: 'stdCellUtilization', value: 91, unit: '%' },
+    { id: 'std_cell_utilization', value: 0.91, unit: 'ratio' },
+    { id: 'effective_std_cell_utilization', value: 2.1, unit: 'ratio' },
+    { id: 'core_utilization', value: 91, unit: 'percent' },
+  ])('recognizes high $id in $unit', (metric) => {
+    const { triage } = buildStepAiDiagnosis({
+      stepId: 'place',
+      state: 'failed',
+      data: dashboard([metric]),
+    })
+    expect(triage?.knownCase?.caseId).toBe('ics55_density_cliff')
+  })
+  it.each([
+    { id: 'effective_std_cell_utilization', value: 1, unit: 'percent' },
+    { id: 'core_utilization', value: 1, unit: 'percent' },
+    { id: 'core_physical_occupancy', value: 0.97, unit: 'ratio' },
+    { id: 'die_physical_occupancy', value: 97, unit: 'percent' },
+  ])('does not infer high cell density from $id of $value $unit', (metric) => {
+    const { triage } = buildStepAiDiagnosis({
+      stepId: 'place',
+      state: 'failed',
+      data: dashboard([metric]),
+    })
+    expect(triage?.knownCase).toBeNull()
+  })
   it('uses calibrated hold advice across corners and normalizes the Studio STA step', () => {
     const defaults = DEFAULT_RESOLVED_AGENT_PRIORS
     const { diagnostic } = buildStepAiDiagnosis({
@@ -44,14 +77,10 @@ describe('offline step diagnosis', () => {
         active: true,
         playbookHints: { ...defaults.playbookHints, holdBloatAdvice: '校准建议' },
       },
-      data: {
-        keyMetrics: [
-          { id: 'sta_hold_wns', value: -25, unit: 'ps' },
-          { id: 'sta_hold_wns', value: 1, unit: 'ps' },
-        ],
-        checklist: { items: [] },
-        qor: { gates: [] },
-      } as unknown as StepDashboardData,
+      data: dashboard([
+        { id: 'sta_hold_wns', value: -25, unit: 'ps' },
+        { id: 'sta_hold_wns', value: 1, unit: 'ps' },
+      ]),
     })
     expect(diagnostic?.knownCase).toMatchObject({ calibrated: true, advice: '校准建议' })
     expect(diagnostic?.repairFields?.[0].key).toBe('timing_opt.hold_margin')
@@ -88,11 +117,7 @@ describe('offline step diagnosis', () => {
     expect(JSON.stringify(triage)).not.toContain('private')
   })
   it('identifies DRC evidence but does not override explicit OOM evidence', () => {
-    const data = {
-      keyMetrics: [{ id: 'route_drc_count', value: 55 }],
-      checklist: { items: [] },
-      qor: { gates: [] },
-    } as unknown as StepDashboardData
+    const data = dashboard([{ id: 'route_drc_count', value: 55 }])
     expect(
       buildStepAiDiagnosis({ stepId: 'route', state: 'failed', data }).triage?.category,
     ).toBe('drc')

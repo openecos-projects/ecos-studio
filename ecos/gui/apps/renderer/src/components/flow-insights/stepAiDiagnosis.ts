@@ -21,7 +21,14 @@ import { extractLogSourceLinks } from '../workbench-v2/logSourceLinks'
 interface Metric {
   id: string
   value: number | null
-  unit?: string
+  unit?: string | null
+}
+
+function utilizationRatio(value: number, unit: Metric['unit']) {
+  if (unit === 'ratio') return value
+  if (unit === '%' || unit === 'percent') return value / 100
+  // Legacy metrics may omit the unit.
+  return value > 2 ? value / 100 : value
 }
 
 function measurements(metrics: Metric[]): CaseEvidence {
@@ -39,9 +46,9 @@ function measurements(metrics: Metric[]): CaseEvidence {
     } else if (/drc(count|violations|violationcount|errors)$/.test(key)) {
       result.drcCount = Math.max(result.drcCount ?? 0, value)
     } else if (key === 'coreutilization') {
-      coreUtilization = unit === '%' ? value / 100 : value
+      coreUtilization = utilizationRatio(value, unit)
     } else if (/(std(cell)?ut(il(ization)?)?|^utilization)(pct|percent)?$/.test(key)) {
-      result.stdCellUtilization = unit === '%' || value > 2 ? value / 100 : value
+      result.stdCellUtilization = utilizationRatio(value, unit)
     }
   }
   result.stdCellUtilization ??= coreUtilization
@@ -181,7 +188,7 @@ export function buildStepAiDiagnosis(input: {
       '\n' +
       (input.logExcerpt ?? '').slice(-8192),
   )
-  const metrics = measurements(data?.keyMetrics ?? [])
+  const metrics = measurements(data?.measurements?.metrics ?? [])
   const timing = data?.timingAnalysis?.overview
   const evidence = {
     ...metrics,
