@@ -10,7 +10,13 @@ const props = defineProps<{
   workspacePath?: string
   stale?: boolean
 }>()
-const emit = defineEmits<{ run: []; inspect: []; viewer: []; signoff: [] }>()
+const emit = defineEmits<{
+  autopilot: []
+  run: []
+  inspect: []
+  viewer: []
+  signoff: []
+}>()
 const store = useCopilotStore()
 const viewed = ref(false)
 watch(
@@ -66,6 +72,7 @@ const action = computed(() => {
     >
       {{ action.label }}
     </button>
+    <button class="wb-button" @click="emit('autopilot')">AI Autopilot 托管流片</button>
     <button
       class="wb-button"
       :disabled="store.switchingMode || !store.status"

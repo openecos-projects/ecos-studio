@@ -128,6 +128,8 @@ import {
   type ChipViewerRunProtection,
 } from '../services/chipViewer/chipViewerRunExecution'
 import type { ChipViewerWorkspaceRevisionNotification } from '../services/chipViewerService'
+import { registerAiRunnerIpc } from './registerAiRunnerIpc'
+import type { AiRunnerService } from '../services/aiRunner/runnerService'
 import { registerCopilotIpc, type CopilotIpcService } from './registerCopilotIpc'
 import type { ProjectWorkspaceConfiguration } from '../services/projectManagementReadService'
 import {
@@ -241,6 +243,7 @@ const acceptedWorkChannels = new Set<string>([
 export interface DesktopBridgeServices {
   aiWorkspace?: AiWorkspaceServices
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
+  aiRunner?: AiRunnerService
   copilotService: CopilotIpcService
   eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
   cliInstallerService?: {
@@ -1134,6 +1137,7 @@ export function registerIpc(
       return result
     })
   }
+  registerAiRunnerIpc(handle, services.aiRunner)
   registerCopilotIpc(registerWorkspaceHandler, services.copilotService)
   registerAiWorkspaceIpc(registerWorkspaceHandler, services.aiWorkspace)
 

@@ -636,6 +636,40 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeWaitForOperation, request),
     },
   },
+  aiRunner: {
+    getStatus: () => invokeDesktop(desktopApiIpcChannels.aiRunnerGetStatus),
+    startAutopilot: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerStartAutopilot, input),
+    getAutopilot: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerGetAutopilot, input),
+    submitDecision: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerSubmitDecision, input),
+    resumeWithCredentials: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerResumeWithCredentials, input),
+    startTuning: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerStartTuning, input),
+    getTuning: (input) => invokeDesktop(desktopApiIpcChannels.aiRunnerGetTuning, input),
+    approveTuningRound: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerApproveTuningRound, input),
+    hardenTuningCandidate: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerHardenTuningCandidate, input),
+    cancelSession: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerCancelSession, input),
+    listSessions: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerListSessions, input),
+    reconcileSessions: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerReconcileSessions, input),
+    openLayout: (input) => invokeDesktop(desktopApiIpcChannels.aiRunnerOpenLayout, input),
+    getActiveOperationSummaries: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerGetActiveOperationSummaries, input),
+    subscribe: (input) => invokeDesktop(desktopApiIpcChannels.aiRunnerSubscribe, input),
+    unsubscribe: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerUnsubscribe, input),
+    onEvent: (listener) =>
+      subscribeToDesktopEvent(desktopApiEventChannels.aiRunnerEvent, (_, event) =>
+        listener(event as import('@ecos-studio/shared').AiRunnerEvent),
+      ),
+  },
   copilot: {
     runFastcheck: (id) => invokeDesktop(desktopApiIpcChannels.runFastcheck, id),
     applyRtlProposal: (id) => invokeDesktop(desktopApiIpcChannels.applyRtlProposal, id),

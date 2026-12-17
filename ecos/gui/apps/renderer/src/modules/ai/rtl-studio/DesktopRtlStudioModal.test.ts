@@ -164,3 +164,30 @@ it('rechecks local edits without a model and keeps the draft after a write confl
   expect(modal.find('[role=tabpanel] textarea').exists()).toBe(true)
   expect(modal.emitted('close')).toBeUndefined()
 })
+
+it('hands the imported project to launch setup without starting a session', async () => {
+  const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
+  await flushPromises()
+  await modal
+    .findAll('button')
+    .find((b) => b.text().includes('交给 Autopilot'))!
+    .trigger('click')
+  await flushPromises()
+  expect(openProject.mock.calls[0][0].path).toBe('/work/chip/main')
+  expect(push).toHaveBeenCalledWith({
+    path: '/workspace/autopilot',
+    query: { launch: '1' },
+  })
+})
+it('keeps attribution guidance in the model prompt without submitting it', async () => {
+  config.sourceKind = 'local-discovered'
+  const modal = mount(DesktopRtlStudioModal, {
+    props: { projectRoot: '/work/chip', initialPrompt: '检查关键路径' },
+  })
+  await flushPromises()
+  expect(modal.get('textarea[aria-label=芯片需求]').element).toHaveProperty(
+    'value',
+    '检查关键路径',
+  )
+  expect(generateDraft).not.toHaveBeenCalled()
+})

@@ -3,6 +3,7 @@ import type { AiWorkspaceServices } from './registerAiWorkspaceIpc'
 import { createIntakeWorkspace } from '../services/ai/localRtlIntakeService'
 import { DesktopRtlStudioService } from '../services/ai/rtlStudioService'
 import { AutoClosureService } from '../services/ai/autoClosureService'
+import { AiRunnerService } from '../services/aiRunner/runnerService'
 import { DesktopAgentPriorsLoader } from '../services/aiRunner/agentPriorsLoader'
 import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
@@ -131,6 +132,7 @@ let services: {
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
   cliInstallerService: CliInstallerService
+  aiRunner: AiRunnerService
   copilotService: CopilotService
   eccMcpDiscoveryService: EccMcpDiscoveryService
   eccRuntimeService: EccCliRuntimeService
@@ -473,6 +475,10 @@ function getDesktopServices() {
   })
 
   const copilotService = new CopilotService({
+    launchTuning: async (id, root, proposal) => {
+      if (!services) throw Error('AI runner unavailable')
+      return services.aiRunner.launchConfirmedTuning(id, root, proposal)
+    },
     discoverLocalModels,
     viewer: chipViewerService,
     priors: new DesktopAgentPriorsLoader({
@@ -531,6 +537,38 @@ function getDesktopServices() {
   )
 
   services = {
+    aiRunner: new AiRunnerService({
+      recentPaths: async () => {
+        const lists = await Promise.all(
+          ['recent_projects', 'project_history'].map((key) => settingsStore.get(key)),
+        )
+        return lists.flatMap((list) =>
+          Array.isArray(list)
+            ? list.flatMap((item) =>
+                item &&
+                typeof item === 'object' &&
+                'path' in item &&
+                typeof item.path === 'string'
+                  ? [item.path]
+                  : [],
+              )
+            : [],
+        )
+      },
+      openLayout: async (projectPath) => {
+        await chipViewerService.openCandidateLayout(
+          projectPath,
+          await workspaceResourceService.latestLayoutStepForWorkspace(projectPath),
+        )
+      },
+      authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
+      profiles: { turn: (skip) => copilotService.runnerProfile(skip) },
+      entry: join(import.meta.dirname, 'runnerEntry.js'),
+      env: async () => ({
+        ...(await runtimeEnvProvider('backend')),
+        ECOS_RUNNER_ECC: resolveDurableEccExecutable(eccRuntimeOptions) ?? undefined,
+      }),
+    }),
     aiWorkspace: {
       cli: eccCliProcess,
       studio: new DesktopRtlStudioService(copilotService.rtlProvider()),
@@ -636,6 +674,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
       eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
+      aiRunner: desktopServices.aiRunner,
       aiWorkspace: desktopServices.aiWorkspace,
       copilotService: desktopServices.copilotService,
       createWindow: async (options) => {
@@ -691,6 +730,7 @@ async function launchWindow(
   mainWindow.on('closed', () => {
     services?.shutdownCoordinator.windowClosed(windowId)
     workspaceWindowRegistry.unregisterByWindow(mainWindow as WorkspaceWindowLike)
+    services?.aiRunner.clearWindow(windowId)
     services?.copilotService.clearWindow(windowId)
     services?.backendWorkspaceService.clearWindow(windowId)
     services?.backendProjectComparisonService.disposeWindow(windowId)

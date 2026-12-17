@@ -62,6 +62,7 @@ const emit = defineEmits<{
   inspectStatus: []
   diagnosis: []
   readiness: []
+  autopilot: []
   stop: []
   tune: []
   compare: []
@@ -140,6 +141,9 @@ function switchWorkspace(event: Event, selectedId?: string) {
         >
           <span v-if="frequency" :title="`${frequency} MHz`">{{ mhz(frequency) }}</span>
           <template v-else>{{ w('tuneClock') }}</template>
+        </button>
+        <button v-if="!guided" class="wb-button" @click="emit('autopilot')">
+          <i class="ri-rocket-line" />AI Autopilot 托管流片
         </button>
         <WorkspaceRunProgress
           v-if="status === 'running' && journey"

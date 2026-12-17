@@ -3,6 +3,8 @@ import { normalizeLocalPath } from '@ecos-studio/shared'
 import { getActivePinia } from 'pinia'
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useRunnerWorkspace } from '@/modules/ai/runnerWorkspace'
+import type { RunnerActiveOperationSummary } from '@ecos-studio/shared'
 import DesktopStartHub from '@/modules/ai/entry/DesktopStartHub.vue'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import DashboardActivityPanel from '@/components/dashboard/DashboardActivityPanel.vue'
@@ -40,6 +42,21 @@ const background = useBackgroundOperationStore()
 const session = getActivePinia() ? useBackendWorkspaceSession() : null
 const { currentProject, recentProjects } = useWorkspace()
 const { openWorkspace, openingWorkspace } = useShellWorkspaceNavigation()
+const openRunnerWorkspace = useRunnerWorkspace()
+const resumeError = ref('')
+async function resumeRunner(s: RunnerActiveOperationSummary) {
+  resumeError.value = ''
+  try {
+    await openRunnerWorkspace(
+      s.projectRoot,
+      s.workspaceId,
+      { session: s.sessionId },
+      true,
+    )
+  } catch (e) {
+    resumeError.value = String(e)
+  }
+}
 const resourcesReady = ref(false)
 
 function enrichProject(project: Project): Project {
@@ -203,6 +220,24 @@ function navigate(path: string): void {
           </button>
         </div>
       </header>
+      <section v-if="background.runnerSessions?.length" class="dashboard-actions">
+        <strong>{{
+          background.runnerSessions.every((s) => s.persistenceMode !== 'window_bound')
+            ? '后台 AI 托管任务（关窗不中断）'
+            : 'AI 托管任务'
+        }}</strong>
+        <button
+          v-for="s in background.runnerSessions"
+          :key="s.sessionId"
+          class="dashboard-button"
+          :title="s.projectRoot"
+          @click="resumeRunner(s)"
+        >
+          {{ s.kind === 'autopilot' ? 'Autopilot' : '自动调参' }} ·
+          {{ s.projectRoot.split('/').pop() }} / {{ s.workspaceId }} · 继续查看
+        </button>
+        <span v-if="resumeError" role="alert">{{ resumeError }}</span>
+      </section>
       <DesktopStartHub v-if="resume?.kind !== 'running'" />
       <template v-if="resume || projectGroups.groups.length">
         <div class="dashboard-bento" :class="{ 'dashboard-bento--single': !resume }">

@@ -1,0 +1,155 @@
+import { basename, dirname, join } from 'node:path'
+import {
+  ECC_FLOW_STEPS,
+  parseQorReport,
+  persistedStepName,
+  type WorkspaceMetricsSummary,
+} from '@ecos-studio/shared'
+import { inspectStepFailureEvidence } from '@ecos/ai-core'
+import { withSourceDirectory, missing, readSourceText } from '../studioSourcesJail'
+import type { EccOutcome } from './eccExecutionAdapter'
+import { identifier } from './runnerValidation'
+
+export async function readEvidence(path: string, max = 16 * 1024 * 1024) {
+  try {
+    const text = await withSourceDirectory(
+      dirname(path),
+      async (dir, verify) =>
+        (await readSourceText(join(dir, basename(path)), max, verify)).content,
+    )
+    return JSON.parse(text)
+  } catch (error) {
+    if (!missing(error)) throw error
+  }
+}
+export async function engineering(dir: string, id: string) {
+  const snapshot = await readEvidence(
+    join(dir, 'home', 'engineering-snapshot.json'),
+    64 * 1024 * 1024,
+  )
+  if (snapshot && snapshot.workspaceId !== id) throw Error('Workspace identity mismatch')
+  return snapshot
+}
+export async function readMetrics(dir: string, id: string) {
+  const snap = await engineering(dir, id)
+  const raw = await readEvidence(join(dir, 'home', 'qor_report.json'))
+  const report = parseQorReport(JSON.stringify(raw))
+  const readings: { id: string; value: number }[] = snap?.metrics ?? []
+  const metric = (extreme: 'max' | 'min', ...ids: string[]) => {
+    const values = readings
+      .filter((m) => ids.includes(m.id) && Number.isFinite(m.value))
+      .map((m) => m.value)
+    return values.length ? Math[extreme](...values) : null
+  }
+  const max = (...ids: string[]) => metric('max', ...ids)
+  const ratio = (value: number | null) => (value && value > 1.5 ? value / 100 : value)
+  const dynamic = max('power_analysis_dynamic_uw') ?? max('synthesis_power_dynamic_uw')
+  const leakage = max('power_analysis_leakage_uw') ?? max('synthesis_power_leakage_uw')
+  const assessment = snap?.signoffAssessment?.status
+  const util = max('std_cell_utilization', 'final_std_util', 'final_utilization')
+  const metrics: WorkspaceMetricsSummary = {
+    setupWns: metric('min', 'sta_setup_wns', 'setup_wns'),
+    holdWns: metric('min', 'sta_hold_wns', 'hold_wns'),
+    drcCount: max('drc_count'),
+    lvsCount: max('lvs_count'),
+    tdrcCount: max('max_tdrc', 'tdrc_count'),
+    coreUtilization: ratio(max('core_utilization')),
+    stdCellUtilization: ratio(util),
+    congestionSeverity:
+      report?.inflation.congestion_severity ?? max('congestion_severity'),
+    dieArea: max('die_area', 'die_area_um2'),
+    frequencyMaxMhz: metric('min', 'frequency_max_mhz', 'sta_frequency_mhz'),
+    powerTotalUw:
+      report?.power?.total_uw ??
+      max('power_total_uw') ??
+      (dynamic != null && leakage != null ? dynamic + leakage : null),
+    irDropMv: max('ir_drop_mv'),
+  }
+  return {
+    metrics,
+    revision:
+      Number.isSafeInteger(snap?.workspaceRevision) && snap.workspaceRevision > 0
+        ? Number(snap.workspaceRevision)
+        : undefined,
+    irDropRatio: max('emir_ir_drop_ratio'),
+    emViolations: max('emir_em_violation_count'),
+    antennaViolations: max('antenna_violation_count'),
+    cellArea: max('synthesis_cell_area', 'std_cell_area'),
+    cellCount: max('cell_count', 'synthesis_cell_count', 'std_cell_count'),
+    clockPeriodNs: report?.tclk_ns ?? null,
+    signoff:
+      assessment === 'blocked'
+        ? 'PHYSICAL_FAIL'
+        : assessment != null && assessment !== 'ready'
+          ? undefined
+          : report?.feasibility.status,
+  }
+}
+interface Step {
+  name: string
+  state: string
+  failure?: unknown
+  checklist_status?: { blocked?: boolean; status?: string }
+}
+export async function flowOutcome(
+  dir: string,
+  runId: string,
+  toStep: string,
+  workspaceId = basename(dir),
+): Promise<EccOutcome | undefined> {
+  identifier(runId)
+  const result = await readEvidence(join(dir, 'log', runId + '.run.json'), 65536)
+  const flow = await readEvidence(join(dir, 'home', 'flow.json'))
+  if (result && (result.run_id !== runId || result.workspace_id !== workspaceId))
+    throw Error('ECC result identity mismatch')
+  if (!result && flow?.run_id !== runId) return
+  const steps: Step[] = flow?.steps ?? []
+  const end = steps.findIndex((s) => persistedStepName(s.name) === toStep)
+  const selected = steps.slice(0, end + 1)
+  const failed = selected.find(
+    (s) =>
+      /fail|error|interrupt|cancel/i.test(s.state) ||
+      s.checklist_status?.blocked ||
+      s.checklist_status?.status === 'blocked',
+  )
+  if (!result && !failed && (end < 0 || /running|ongoing|unstart/.test(steps[end].state)))
+    return
+  const success = (s: Step) =>
+    /^(success|succeeded|completed?|reused|warning)$/i.test(s.state)
+  const known = ECC_FLOW_STEPS.map(persistedStepName)
+  const completed = selected
+    .filter(success)
+    .map((s) => persistedStepName(s.name))
+    .filter(
+      (name) =>
+        known.includes(name) ||
+        (name.startsWith('lec@') && known.includes(name.slice(4))),
+    )
+  const ok =
+    (!result || result.state === 'succeeded') &&
+    end >= 0 &&
+    !failed &&
+    completed.includes(toStep) &&
+    selected.every((s) => success(s) || s.state === 'skipped')
+  const details = await readMetrics(dir, workspaceId)
+  const step = failed ? persistedStepName(failed.name) : toStep
+  const evidence = JSON.stringify(failed?.failure ?? result?.error ?? {}).slice(0, 4096)
+  const diagnosis = inspectStepFailureEvidence(step, evidence)
+  const syntax =
+    diagnosis?.kind === 'sources' || /syntax error|unknown port/i.test(evidence)
+  return {
+    ...details,
+    ok,
+    completed,
+    failedStep: ok ? undefined : step.replace(/[^a-zA-Z_@]/g, '').slice(0, 64),
+    category: syntax
+      ? 'rtl_syntax_or_port'
+      : /hold/i.test(evidence)
+        ? 'hold_timing'
+        : /setup/i.test(evidence)
+          ? 'setup_timing'
+          : /congestion|drc/i.test(evidence)
+            ? 'drc_or_congestion'
+            : undefined,
+  }
+}

@@ -69,6 +69,11 @@ interface Options {
   history?: CopilotHistoryStore
   viewer?: Pick<ChipViewerService, 'isOpen' | 'open' | 'visualFocusTarget'>
   priors?: DesktopAgentPriorsLoader
+  launchTuning?: (
+    windowId: number,
+    root: string,
+    proposal: CopilotEccProposal,
+  ) => Promise<string>
   connectProposal?(
     turn: CopilotTurn,
   ): Pick<CopilotMcpClient, 'initialize' | 'callTool' | 'close'>
@@ -118,6 +123,9 @@ export class CopilotService {
   constructor(private readonly options: Options) {
     this.profiles = new CopilotProfiles(options.settings, options.secrets)
     this.priors = options.priors ?? new DesktopAgentPriorsLoader()
+  }
+  runnerProfile(skipKey = false) {
+    return this.profiles.turn(skipKey)
   }
   rtlProvider() {
     return new AiProviderGateway(this.profiles)
@@ -451,6 +459,8 @@ export class CopilotService {
         throw Error('Workspace revision changed.')
       if ((await this.proposalFor(caller, id)) !== p || !this.proposals.delete(id))
         throw Error('Proposal unavailable')
+      if (p.tool === 'ecc_tune_session' && this.options.launchTuning)
+        return this.options.launchTuning(caller.sender.id, projectRoot, p)
       const args = { ...p.args }
       if (p.tool === 'ecc_tune_session') args.plannerMode = 'deterministic'
       const result = await mcp.callTool(p.tool, args)
