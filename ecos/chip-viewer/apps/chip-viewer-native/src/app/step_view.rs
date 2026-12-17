@@ -8,10 +8,6 @@ pub(super) struct StepView {
     pub(super) physical_layers: BTreeSet<LayerId>,
 }
 
-pub(super) fn is_cts(step: &str) -> bool {
-    normalize_step(step) == "cts"
-}
-
 fn normalize_step(step: &str) -> String {
     let step = step.to_ascii_lowercase();
     let step = step
@@ -27,42 +23,17 @@ fn normalize_step(step: &str) -> String {
 fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
     use DrawingCategory::*;
     Some(match step {
-        "prefloorplan" | "floorplan" => &[
-            Boundaries,
-            Placement,
-            IoPins,
-            InstanceMacro,
-            InstanceIo,
-            Halo,
-            Regions,
-        ],
-        "macroplacement" => &[
-            Boundaries,
-            InstanceMacro,
-            InstanceIo,
-            Halo,
-            Regions,
-            Obstructions,
-        ],
-        "postfloorplan" => &[
-            Boundaries,
-            InstanceMacro,
-            InstanceIo,
-            IoPins,
-            PdnPower,
-            PdnGround,
-        ],
+        "prefloorplan" | "floorplan" => {
+            &[Boundaries, Placement, IoPins, InstanceMacro, Halo, Regions]
+        }
+        "macroplacement" => &[Boundaries, InstanceMacro, Halo, Regions, Obstructions],
+        "postfloorplan" => &[Boundaries, InstanceMacro, IoPins, PdnPower, PdnGround],
         "preplace" | "place" | "placement" | "diffopt" | "diffsizing" | "legalization"
         | "timingoptimization" => &[
             Boundaries,
             Placement,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
+            InstanceStdCell,
             Halo,
             Obstructions,
             IoPins,
@@ -71,12 +42,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         "cts" => &[
             Boundaries,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
+            InstanceStdCell,
             NetClock,
             Placement,
             Obstructions,
@@ -85,13 +51,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
             Boundaries,
             Placement,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
+            InstanceStdCell,
             InstanceFiller,
         ],
         "drc" => &[Boundaries, NetSignal, NetClock, Vias],
@@ -99,13 +59,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         | "harden" => &[
             Boundaries,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
+            InstanceStdCell,
             InstanceFiller,
             IoPins,
             NetSignal,
@@ -115,13 +69,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         "poweranalysis" | "emir" => &[
             Boundaries,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
+            InstanceStdCell,
             InstanceFiller,
             IoPins,
             PdnPower,
@@ -175,13 +123,7 @@ mod tests {
                 &[
                     Boundaries,
                     InstanceMacro,
-                    InstanceIo,
-                    InstanceClock,
-                    InstanceBuffer,
-                    InstanceSequential,
-                    InstanceLogic,
-                    InstanceTapTie,
-                    InstanceDecap,
+                    InstanceStdCell,
                     InstanceFiller,
                     IoPins,
                     PdnPower,

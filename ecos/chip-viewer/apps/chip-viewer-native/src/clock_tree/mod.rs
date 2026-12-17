@@ -269,13 +269,6 @@ impl ClockTreePanel {
         self.open
     }
 
-    #[cfg(test)]
-    pub(crate) fn uses_database(&self, db: &Arc<ChipViewDb>) -> bool {
-        self.db
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, db))
-    }
-
     pub(crate) fn selection_key(&self) -> ClockTreeSelection {
         ClockTreeSelection {
             clock: self.clock,
@@ -459,12 +452,12 @@ fn layout_candidates_for_clock(
 fn layout_matches_from_candidates(
     per_clock: impl IntoIterator<Item = (usize, Vec<usize>)>,
 ) -> Vec<LayoutMatch> {
-    let mut seen = HashSet::new();
     let mut matches = Vec::new();
     for (clock, nodes) in per_clock {
         for node in nodes {
-            if seen.insert((clock, node)) {
-                matches.push(LayoutMatch { clock, node });
+            let matched = LayoutMatch { clock, node };
+            if !matches.contains(&matched) {
+                matches.push(matched);
             }
         }
     }

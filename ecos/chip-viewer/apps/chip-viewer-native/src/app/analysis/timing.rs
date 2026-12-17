@@ -17,11 +17,6 @@ use super::{
     LoadedViewer, PendingFocus,
 };
 
-#[path = "timing_detail.rs"]
-mod timing_detail;
-#[path = "timing_labels.rs"]
-mod timing_labels;
-
 const MAX_ROUTED_TIMING_SHAPES: usize = 20_000;
 const MAX_ROUTED_TIMING_SHAPES_PER_NET: usize = 4_096;
 const MAX_START_END_PREVIEW_CHARS: usize = 64;
@@ -150,8 +145,6 @@ pub(super) struct TimingPanelState {
     source: TimingSource,
     analysis: TimingAnalysis,
     corner: String,
-    query: String,
-    group: Option<String>,
     filter: TimingViewFilter,
     violations_only: bool,
     path_page: usize,
@@ -159,17 +152,6 @@ pub(super) struct TimingPanelState {
     selected_stage: Option<usize>,
     overlay_mode: TimingOverlayMode,
     geometry: Option<TimingPathGeometry>,
-    cached_groups_corner: Option<String>,
-    cached_corner_groups: Vec<String>,
-    sampled_tns: f64,
-    cached_visible_key: Option<(String, String, Option<String>, TimingViewFilter, bool)>,
-    cached_visible_paths: Vec<usize>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum TimingSource {
-    Discover,
-    Directory,
 }
 
 impl TimingPanelState {
@@ -199,9 +181,6 @@ impl TimingPanelState {
                 fallback
             }
         };
-        if !analysis.paths.is_empty() {
-            db.prewarm_timing_endpoints();
-        }
         let corner = analysis
             .paths
             .first()
@@ -212,8 +191,6 @@ impl TimingPanelState {
             source,
             analysis,
             corner,
-            query: String::new(),
-            group: None,
             filter: TimingViewFilter::All,
             violations_only: false,
             path_page: 0,
@@ -221,22 +198,17 @@ impl TimingPanelState {
             selected_stage: None,
             overlay_mode: TimingOverlayMode::Both,
             geometry: None,
-            cached_groups_corner: None,
-            cached_corner_groups: Vec::new(),
-            sampled_tns: 0.0,
-            cached_visible_key: None,
-            cached_visible_paths: Vec::new(),
         };
         state.ensure_selection();
         state
     }
 
-    pub(super) fn analysis(&self) -> &TimingAnalysis {
-        &self.analysis
-    }
-
     pub(super) fn has_paths(&self) -> bool {
         !self.analysis.paths.is_empty()
+    }
+
+    pub(super) fn has_selected_path(&self) -> bool {
+        self.selected_path.is_some()
     }
 
     pub(super) fn selected_bbox(&self) -> Option<Rect32> {
@@ -281,8 +253,7 @@ impl TimingPanelState {
                 } else {
                     next_corner.as_str()
                 })
-                .width(ui.available_width())
-                .truncate()
+                .width((ui.available_width() - 8.0).max(120.0))
                 .show_ui(ui, |ui| {
                     for corner in &self.analysis.corners {
                         let status = if corner.violation_count > 0 {
@@ -303,8 +274,7 @@ impl TimingPanelState {
         });
 
         let mut next_filter = self.filter;
-        let mut next_violations_only = self.violations_only;
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             for filter in [
                 TimingViewFilter::All,
                 TimingViewFilter::Setup,
@@ -317,70 +287,36 @@ impl TimingPanelState {
                     next_filter = filter;
                 }
             }
-            ui.checkbox(&mut next_violations_only, "Violations only");
         });
-        let mut changed = super::filter_input(ui, &mut self.query, "Filter start, end, or group");
-        if next_corner != self.corner {
-            self.group = None;
-        }
-        if self.cached_groups_corner.as_deref() != Some(next_corner.as_str()) {
-            self.cached_corner_groups = self
-                .analysis
-                .paths
-                .iter()
-                .filter(|p| p.corner == next_corner)
-                .map(|p| p.path_group.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            // The export may be limited. Count each endpoint once per check type.
-            let mut worst = std::collections::BTreeMap::new();
-            for path in self
-                .analysis
-                .paths
-                .iter()
-                .filter(|p| p.corner == next_corner && p.is_violation())
-            {
-                let slack = worst
-                    .entry((path.analysis_type.label(), &path.end_point))
-                    .or_insert(0.0_f64);
-                *slack = slack.min(path.slack_ns);
-            }
-            self.sampled_tns = worst.values().sum();
-            self.cached_groups_corner = Some(next_corner.clone());
-        }
-        if self.cached_corner_groups.len() > 1 {
-            egui::ComboBox::from_id_salt("path-group")
-                .width(ui.available_width())
-                .truncate()
-                .selected_text(self.group.as_deref().unwrap_or("All path groups"))
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.group, None, "All path groups")
-                        .changed();
-                    for group in &self.cached_corner_groups {
-                        changed |= ui
-                            .selectable_value(&mut self.group, Some(group.clone()), group)
-                            .changed();
-                    }
-                });
-        }
-        if let Some(summary) = self.analysis.corners.iter().find(|c| c.name == next_corner) {
+
+        let mut next_violations_only = self.violations_only;
+        let corner_summary = self
+            .analysis
+            .corners
+            .iter()
+            .find(|corner| corner.name == next_corner);
+        if let Some(summary) = corner_summary {
             ui.horizontal_wrapped(|ui| {
-                for (label, ns) in [("WNS", summary.worst_slack_ns), ("TNS*", self.sampled_tns)] {
-                    let color = if ns < 0.0 {
-                        super::theme_fonts::palette([255, 133, 146], [163, 31, 55])
-                    } else {
-                        super::success_color(ui)
-                    };
-                    timing_badge(ui, &format!("{label} {ns:+.4} ns"), color);
-                }
-            }).response.on_hover_text(format!(
-                "{} setup · {} hold · {} violations\n*TNS uses the worst negative slack per endpoint and check type in the exported paths only.",
-                summary.setup_count, summary.hold_count, summary.violation_count));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} setup · {} hold · {} viol · worst {:+.4} ns",
+                        summary.setup_count,
+                        summary.hold_count,
+                        summary.violation_count,
+                        summary.worst_slack_ns
+                    ))
+                    .small()
+                    .color(ecos_text_secondary()),
+                );
+            });
+            if summary.violation_count > 0 {
+                ui.checkbox(&mut next_violations_only, "Violations only");
+            } else {
+                next_violations_only = false;
+            }
         }
-        let selection_changed = changed
-            || next_corner != self.corner
+
+        let selection_changed = next_corner != self.corner
             || next_filter != self.filter
             || next_violations_only != self.violations_only;
         if selection_changed {
@@ -1002,7 +938,6 @@ impl TimingPanelState {
             }
         }
 
-        let mut labels = Vec::with_capacity(6);
         let stage_count = path.stages.len();
         for (stage_index, stage_geometry) in geometry.stages.iter().enumerate() {
             let Some(bbox) = stage_geometry.anchor_bbox else {
@@ -1041,12 +976,6 @@ impl TimingPanelState {
                     egui::Stroke::new(2.2_f32, SELECTED_PIN_RING_COLOR),
                 );
             }
-            if stage_index == 0 {
-                labels.push((center, "Start".to_owned(), START_PIN_COLOR));
-            }
-            if stage_index + 1 == stage_count {
-                labels.push((center, "End".to_owned(), END_PIN_COLOR));
-            }
             drawn += 1;
         }
         for (endpoint, color, is_launch, label) in [
@@ -1073,12 +1002,16 @@ impl TimingPanelState {
                 if !canvas.expand(18.0).contains(center) {
                     continue;
                 }
-                paint_timing_clock_endpoint_marker(painter, center, color, is_launch);
-                labels.push((center, format!("{label}{suffix}"), color));
+                paint_timing_clock_endpoint_marker(
+                    painter,
+                    center,
+                    color,
+                    is_launch,
+                    &format!("{label}{suffix}"),
+                );
                 drawn += 1;
             }
         }
-        timing_labels::endpoints(painter, canvas, &labels);
         drawn
     }
 
@@ -1126,44 +1059,10 @@ impl TimingPanelState {
         let mut paths = self
             .analysis
             .paths_for(&self.corner, self.filter.analysis_type());
-        let query = self.query.trim().to_lowercase();
-        paths.retain(|&i| {
-            let p = &self.analysis.paths[i];
-            self.group.as_ref().is_none_or(|g| g == &p.path_group)
-                && (query.is_empty()
-                    || [&p.start_point, &p.end_point, &p.path_group]
-                        .into_iter()
-                        .any(|s| s.to_lowercase().contains(&query)))
-        });
         if self.violations_only {
             paths.retain(|&index| self.analysis.paths[index].is_violation());
         }
         paths
-    }
-}
-
-fn load_discovered_timing(feature_dir: &Path, db: &ChipViewDb) -> TimingAnalysis {
-    match crate::geometry_maps::assets(&db.snapshot().manifest().path) {
-        Ok(assets) => {
-            let files: Vec<_> = assets
-                .into_iter()
-                .filter(|(_, asset)| asset.metadata["kind"] == "timing")
-                .map(|(path, _)| path)
-                .collect();
-            if files.is_empty() {
-                TimingAnalysis::load(feature_dir)
-            } else {
-                TimingAnalysis::load_files(feature_dir, files)
-            }
-        }
-        Err(error) => {
-            let mut fallback = TimingAnalysis::load(feature_dir);
-            if fallback.paths.is_empty() {
-                fallback.load_errors.push(error.to_string());
-                fallback.load_error = Some(error.to_string());
-            }
-            fallback
-        }
     }
 }
 
@@ -1217,9 +1116,7 @@ impl LoadedViewer {
                         && timing_may_take_focus(self.analysis_tab, self.analysis_tab_user_selected)
                     {
                         self.analysis_tab = super::AnalysisTab::Timing;
-                        if let Some(bbox) =
-                            timing.selected_bbox().filter(|_| !self.switching_analysis)
-                        {
+                        if let Some(bbox) = timing.selected_bbox() {
                             self.pending_focus = Some(PendingFocus {
                                 bbox: contextual_map_focus_bbox(bbox),
                                 select_shape_id: None,
@@ -1234,7 +1131,6 @@ impl LoadedViewer {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.timing_loading = None,
             }
-            self.update_step_dock();
         }
     }
 
@@ -1247,6 +1143,23 @@ impl LoadedViewer {
                 transition: FocusTransition::Animated,
             });
             ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn has_selected_timing_path(&self) -> bool {
+        self.timing
+            .as_ref()
+            .is_some_and(TimingPanelState::has_selected_path)
+    }
+
+    pub(super) fn timing_timeline(&mut self, ui: &mut egui::Ui) {
+        let action = self.timing.as_mut().and_then(|timing| timing.timeline(ui));
+        if let Some(bbox) = action {
+            self.pending_focus = Some(PendingFocus {
+                bbox,
+                select_shape_id: None,
+                transition: FocusTransition::Animated,
+            });
         }
     }
 }
@@ -2045,6 +1958,7 @@ fn paint_timing_clock_endpoint_marker(
     center: egui::Pos2,
     color: egui::Color32,
     is_launch: bool,
+    label: &str,
 ) {
     let radius = 9.0;
     painter.circle_filled(
@@ -2078,29 +1992,22 @@ fn paint_timing_clock_endpoint_marker(
         egui::FontId::monospace(9.0),
         egui::Color32::from_rgb(8, 12, 18),
     );
-}
-
-fn timing_badge(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
-    egui::Frame::NONE
-        .fill(color.gamma_multiply(0.10))
-        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.55)))
-        .corner_radius(4)
-        .inner_margin(egui::Margin::symmetric(4, 1))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(label).small().strong().color(color));
-        });
+    painter.text(
+        center + egui::vec2(13.0, -11.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::monospace(9.0),
+        color,
+    );
 }
 
 fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
     let (status, color) = if path.is_violation() {
-        (
-            "VIOL",
-            super::theme_fonts::palette([255, 133, 146], [163, 31, 55]),
-        )
+        ("VIOL", egui::Color32::from_rgb(255, 92, 110))
     } else {
-        ("MET", super::success_color(ui))
+        ("MET", egui::Color32::from_rgb(74, 222, 128))
     };
-    timing_badge(ui, status, color);
+    ui.label(egui::RichText::new(status).small().strong().color(color));
     ui.label(
         egui::RichText::new(format!("{:+.precision$} ns", path.slack_ns))
             .strong()
@@ -2111,9 +2018,9 @@ fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
 fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> bool {
     let color = timing_path_color(path.analysis_type);
     let response = egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
+        .fill(egui::Color32::from_rgb(30, 30, 34))
         .stroke(if selected {
-            egui::Stroke::new(1.5_f32, super::ecos_accent())
+            egui::Stroke::new(1.5_f32, egui::Color32::WHITE)
         } else {
             egui::Stroke::new(1.0_f32, ecos_border())
         })
@@ -2121,7 +2028,6 @@ fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> boo
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(path.analysis_type.label().to_ascii_uppercase())
@@ -2168,6 +2074,28 @@ fn timing_color_legend(ui: &mut egui::Ui, color: egui::Color32, label: &str) {
             .small()
             .color(color),
     );
+}
+
+fn timing_clock_endpoint_label(
+    ui: &mut egui::Ui,
+    color: egui::Color32,
+    role: &str,
+    pin_label: &str,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new(format!("◆ {role} endpoint"))
+                .small()
+                .strong()
+                .color(color),
+        );
+        ui.label(
+            egui::RichText::new(abbreviate_timing_name(pin_label, 56))
+                .small()
+                .color(ecos_text_secondary()),
+        )
+        .on_hover_text(pin_label);
+    });
 }
 
 fn timing_clock_labels(
@@ -2401,9 +2329,9 @@ mod tests {
             serde_json::json!({
                 "path_id": id,
                 "analysis_type": "setup",
-                "path_group": id,
+                "path_group": "clk",
                 "start_point": "in",
-                "end_point": format!("out_{id}"),
+                "end_point": "out",
                 "launch_clock": "clk",
                 "capture_clock": "clk",
                 "check_type": "setup",

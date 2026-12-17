@@ -29,7 +29,6 @@ pub struct StepPlan {
     pub clips: Vec<Clip>,
     pub process_seconds: f64,
     pub seconds: f64,
-    pub geometry_manifest: Option<std::path::PathBuf>,
     pub attempt_id: Option<String>,
     pub(super) publication: Option<chip_view_backend::replay_frames::ReplayPublication>,
     pub error: String,
@@ -46,7 +45,6 @@ impl StepPlan {
             clips: Vec::new(),
             process_seconds: 0.0,
             seconds: RESULT_SECONDS,
-            geometry_manifest: None,
             attempt_id: None,
             publication: None,
             error,
@@ -103,7 +101,7 @@ impl StepPlan {
             let (mut kind, mut seconds) = if let Some(items) = &summaries {
                 items[i]
             } else {
-                let (delta, _) = recording.scene_delta(i, &|| true)?;
+                let delta = recording.scene_delta(i)?;
                 let clip = classify(&scene, &delta, frames, i);
                 chip_view_backend::replay_frames::apply_delta(&mut scene, delta)?;
                 clip
@@ -197,7 +195,6 @@ impl StepPlan {
             clips,
             process_seconds: duration,
             seconds,
-            geometry_manifest: None,
             attempt_id: Some(attempt),
             publication: None,
             error: String::new(),
@@ -325,61 +322,7 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
         .collect::<Vec<_>>();
     std::thread::spawn(move || {
         let count = paths.len();
-        let prepare_step = |index: usize| {
-            let (name, path) = &paths[index];
-            let progress = progress.preparing(index, count, name);
-            let Some(path) = path else {
-                return StepPlan::unavailable(String::new());
-            };
-            let result = (|| -> Result<StepPlan> {
-                let recording = Recording::open(&workspace, path)?;
-                let _verification = recording.cache_verified_geometry();
-                progress.phase("Reading layer and map catalogs");
-                let geometry = recording.catalog_geometry()?;
-                let mut maps = ReplayMaps::from_catalog(&recording, geometry.as_ref())?;
-                if matches!(
-                    super::step_kind(&recording.manifest.step).as_str(),
-                    "placement" | "diffsizing" | "cts"
-                ) {
-                    maps.preload(|| true);
-                }
-                let mut plan =
-                    StepPlan::build_with_progress(&recording, maps.len(), |frame, frames| {
-                        progress.frame(frame, frames)
-                    })?;
-                progress.phase("Preparing result views");
-                let views = super::analysis_data::catalog(&recording, geometry.as_ref())?;
-                plan.seconds += views.iter().map(|view| view.seconds).sum::<f64>();
-                plan.alternate = Some(Box::new(super::cinema::curate_step(
-                    &recording, &plan, &maps, &views,
-                )));
-                recording.check_current()?;
-                plan.geometry_manifest = geometry.map(|catalog| catalog.path);
-                if let Some(alternate) = &mut plan.alternate {
-                    alternate.geometry_manifest = plan.geometry_manifest.clone();
-                }
-                Ok(plan)
-            })();
-            result.unwrap_or_else(|error| StepPlan::unavailable(error.to_string()))
-        };
-        let workers = std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(16)
-            .min(count);
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let plans = (0..count)
-            .map(|_| std::sync::OnceLock::new())
-            .collect::<Vec<_>>();
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| loop {
-                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(slot) = plans.get(index) else { break };
-                    slot.get_or_init(|| prepare_step(index));
-                });
-            }
-        });
-        let plans = plans
+        let plans = paths
             .into_iter()
             .enumerate()
             .map(|(index, (name, path))| {
@@ -627,46 +570,5 @@ mod tests {
         );
         let plan = StepPlan::build(&fixture.open(), 0).unwrap();
         assert_eq!(plan.clips[1].kind, Kind::Reveal);
-    }
-
-    #[test]
-    fn preparation_preserves_catalog_order_including_missing_and_invalid_steps() {
-        use crate::replay::data::Step;
-        let fixture = Fixture::new();
-        let catalog = Catalog {
-            schema: String::new(),
-            workspace: fixture.0.clone(),
-            steps: (0..35)
-                .map(|index| Step {
-                    name: index.to_string(),
-                    seconds: 0.0,
-                    manifest: match index % 3 {
-                        0 => Some(fixture.0.join("attempts/a/manifest.json")),
-                        1 => None,
-                        _ => Some(fixture.0.join("absent")),
-                    },
-                    reason: String::new(),
-                    metrics: vec![],
-                    nodes: vec![],
-                })
-                .collect(),
-        };
-        let plans = prepare(&catalog, Default::default()).recv().unwrap();
-        assert_eq!(plans.len(), catalog.steps.len());
-        for (index, plan) in plans.iter().enumerate() {
-            let expected = match index % 3 {
-                0 => (Some("a"), true, true),
-                1 => (None, true, false),
-                _ => (None, false, false),
-            };
-            assert_eq!(
-                (
-                    plan.attempt_id.as_deref(),
-                    plan.error.is_empty(),
-                    plan.alternate.is_some()
-                ),
-                expected
-            );
-        }
     }
 }

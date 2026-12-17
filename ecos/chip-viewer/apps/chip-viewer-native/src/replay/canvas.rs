@@ -37,11 +37,8 @@ impl ReplayApp {
             );
             return;
         };
-        let old_zoom = self.zoom;
         if response.hovered() && !self.is_step_transition_pending() {
-            self.zoom = (self.zoom
-                * ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta.y * 0.002).exp()))
-            .clamp(0.2, 256.0);
+            self.zoom = (self.zoom * ui.input(|i| i.zoom_delta())).clamp(0.2, 8.0);
         }
         let (focus, held_pan, zoom) = self
             .retained_display()
@@ -49,29 +46,14 @@ impl ReplayApp {
                 (frame.focus, Some(frame.pan_2d), frame.zoom)
             });
         let [lx, ly, hx, hy] = focus.unwrap_or(die.bbox);
-        let base_scale = ((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
-            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32);
-        let scale = (base_scale * zoom).max(1e-6);
-        if held_pan.is_none() && zoom != old_zoom {
-            Viewport2d::anchor_zoom(
-                &mut self.pan_2d,
-                response.hover_pos().unwrap_or(rect.center()) - rect.center(),
-                old_zoom,
-                zoom,
-                scale,
-            );
-        }
+        let scale = (((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
+            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
+            * zoom)
+            .max(1e-6);
         if response.dragged() && held_pan.is_none() {
             Viewport2d::pan(&mut self.pan_2d, response.drag_delta(), scale);
         }
         let pan = held_pan.unwrap_or(self.pan_2d);
-        self.camera_sync.viewport = Some(super::camera_sync::Viewport {
-            bounds: [lx, ly, hx, hy],
-            size: rect.size(),
-            base_scale: scale / zoom,
-            pan,
-            zoom,
-        });
         let transform = Viewport2d::new(rect, [lx, ly, hx, hy], pan, scale);
         let project = |x, y| transform.project(x, y);
         let viewport = transform.bounds();
@@ -104,13 +86,7 @@ impl ReplayApp {
             },
         );
         if self.canvas_cache.key.as_ref() != Some(&key) {
-            let (cat, clocks) = self
-                .retained_display()
-                .map(|f| (&f.macro_io, &f.clock_instances))
-                .unwrap_or((&self.macro_io, &self.clock_instances));
-            let cat = cat.clone();
-            let clocks = clocks.clone();
-            self.canvas_cache.prepare_with_style(
+            self.canvas_cache.prepare(
                 key,
                 scene,
                 &self.scene_index,
@@ -120,22 +96,8 @@ impl ReplayApp {
                 focus.is_some(),
                 &project,
                 scale,
-                &cat,
-                clocks,
             );
             if self.gpu_format.is_some() {
-                let cache = &mut self.canvas_cache;
-                cache.static_truncated = false;
-                for slot in [
-                    &mut cache.base,
-                    &mut cache.macro_io,
-                    &mut cache.ghosts,
-                    &mut cache.deleted,
-                    &mut cache.highlights,
-                ] {
-                    cache.static_truncated |=
-                        super::gpu_mesh::fit_static(slot, self.gpu_max_buffer_size);
-                }
                 self.canvas_cache.animation = crate::replay::gpu_animation::Animation::build(
                     &self.canvas_cache.dynamic,
                     &self.motion,
@@ -187,26 +149,6 @@ impl ReplayApp {
                 super::route::REROUTE_CONTEXT_OPACITY
             } else {
                 self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
-            },
-        );
-        let scanning = drc_scan.is_some_and(|scan| !scan.restoring);
-        if scanning {
-            painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
-        }
-        let reroute = self
-            .retained_display()
-            .map_or_else(|| self.reroute_spotlight(), |f| f.reroute_spotlight);
-        paint(
-            &painter,
-            self.canvas_cache.macro_io.clone(),
-            Slot::MacroIo,
-            self.gpu_format,
-            if scanning {
-                0.70
-            } else if spotlight || reroute {
-                0.80
-            } else {
-                1.
             },
         );
         let mut moving = egui::Mesh::default();
@@ -311,35 +253,13 @@ impl ReplayApp {
         self.paint_clock_evolution(&painter, |x, y, _| Some(project(x, y)));
         if let Some(scan) = drc_scan {
             if !scan.restoring {
+                painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
                 self.analysis
                     .drc
                     .paint_2d(&painter, transform, &self.scene_index, scan);
             }
             self.analysis
                 .paint(&painter, hud, transform.padded_bounds(2.0), project);
-        }
-        if let Some(text) = self.displayed_sampling().hud_text() {
-            let offset = if self.canvas_cache.static_truncated {
-                26.
-            } else {
-                8.
-            };
-            painter.text(
-                rect.left_bottom() + egui::vec2(8., -offset),
-                egui::Align2::LEFT_BOTTOM,
-                text,
-                egui::FontId::proportional(13.),
-                Color32::YELLOW,
-            );
-        }
-        if self.canvas_cache.static_truncated {
-            painter.text(
-                rect.left_bottom() + egui::vec2(8., -8.),
-                egui::Align2::LEFT_BOTTOM,
-                "Geometry sampled to fit GPU buffer limit",
-                egui::FontId::proportional(13.),
-                Color32::YELLOW,
-            );
         }
         for id in &self.selected_objects {
             if let Some(obj) = scene.objects.get(id) {

@@ -50,12 +50,6 @@ mod clock_tree;
 mod coordinate_rulers_tests;
 
 mod display_data;
-#[path = "app/render/gpu3d_instances.rs"]
-mod gpu3d_instances;
-#[path = "app/render/gpu3d_worker.rs"]
-mod gpu3d_worker;
-#[path = "app/render/gpu_layers.rs"]
-mod gpu_layers;
 #[path = "app/render/gpu_overview.rs"]
 mod gpu_overview;
 
@@ -75,11 +69,7 @@ mod search_worker;
 mod session_close;
 #[path = "app/session/snapshot_reload.rs"]
 mod snapshot_reload;
-#[path = "app/analysis/step_report.rs"]
-mod step_report;
 mod step_view;
-mod theme_fonts;
-pub(crate) use theme_fonts::{install_cjk_fonts, UiTheme};
 #[path = "app/analysis/timing.rs"]
 mod timing;
 #[path = "app/viewer/mod.rs"]
@@ -102,7 +92,6 @@ use label_layout::{
 use native_canvas::{NativeCanvasScene, NativeCanvasSource};
 pub(crate) use render_support::*;
 use snapshot_reload::{PendingReload, ReloadCompletion};
-pub(crate) use viewer::split_panes;
 use viewer_support::*;
 
 const SNAPSHOT_REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -121,6 +110,7 @@ const HOVER_NEAREST_RADIUS_PX: f32 = 8.0;
 const EDIT_PICK_TOLERANCE_PX: f32 = 6.0;
 const MAX_PARAMETERIZED_GRID_LINES_PER_GRID: usize = 4096;
 const MAX_JAVASCRIPT_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const SIDEBAR_SECTION_RESERVE_HEIGHT: f32 = 34.0;
 const CLOCK_TREE_NODE_MARKER_RADIUS_PX: f32 = 7.0;
 const CLOCK_TREE_SELECTED_MARKER_RADIUS_PX: f32 = 10.0;
 const MAP_HEATMAP_WIDTH_FRACTION: f32 = 0.46;
@@ -145,8 +135,6 @@ static RENDER_STATS_LOGGER: OnceLock<Option<Mutex<LineWriter<std::fs::File>>>> =
 static LAST_RENDER_STATS_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 // Keep the state definitions in a focused file while retaining app-module privacy.
-mod special_instances;
-use special_instances::{special_detail_pin, SpecialInstancePaths};
 include!("app/state.rs");
 
 impl ChipViewerApp {
@@ -215,8 +203,7 @@ impl ChipViewerApp {
                 manifest,
                 started_at: Instant::now(),
                 receiver,
-                edit_domain,
-                readonly_while_running,
+                edit_enabled,
                 initial_session_dirty,
                 edit_command_dir,
                 edit_result_dir,
@@ -233,18 +220,10 @@ impl ChipViewerApp {
                 target_format,
                 render_mode,
             }),
-            ipc: None,
             theme_initialized: false,
-            ui_theme: UiTheme::default(),
-            panels: viewer::SidePanels::default(),
             startup_focus_requested: false,
             benchmark_started_at: Instant::now(),
         }
-    }
-
-    pub(crate) fn with_theme(mut self, theme: UiTheme) -> Self {
-        self.ui_theme = theme;
-        self
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -307,15 +286,11 @@ impl ChipViewerApp {
                     let mut loaded = LoadedViewer::new(
                         chip_display::ColorTheme::Vivid,
                         prepared,
-                        loading.edit_domain == crate::EditDomain::Macro,
-                        loading.initial_session_dirty
-                            && loading.edit_domain == crate::EditDomain::Macro,
+                        loading.edit_enabled,
+                        loading.initial_session_dirty,
                         loading.edit_command_dir.clone(),
                         loading.edit_result_dir.clone(),
-                        loading
-                            .macro_staging_path
-                            .clone()
-                            .filter(|_| loading.edit_domain == crate::EditDomain::Macro),
+                        loading.macro_staging_path.clone(),
                         analysis_loader::AnalysisPaths {
                             drc_data: loading.drc_data_path.take(),
                             drc_stats: loading.drc_statis_path.take(),

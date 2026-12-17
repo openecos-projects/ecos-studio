@@ -9,9 +9,7 @@ use chipgeom_format::replay::Object;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
-    /// Brightness multiplier for solid IO and macro layers.
-    pub full_layers: f32,
-    /// Coverage for other, cell, signal, and power geometry.
+    /// Other, cells, signal geometry, power geometry.
     pub classes: [f32; 4],
     /// Focus lower/upper Z and context coverage below/above it.
     pub band: [f32; 4],
@@ -19,7 +17,6 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Self {
-            full_layers: 1.,
             classes: [1.0; 4],
             band: [-f32::MAX, f32::MAX, 1.0, 1.0],
         }
@@ -54,8 +51,6 @@ impl Transition {
         }
     }
     pub fn apply(self, uniform: &mut CanvasUniform3d) {
-        uniform.replay_full_layers_from = self.from.full_layers;
-        uniform.replay_full_layers_to = self.to.full_layers;
         uniform.replay_classes_from = self.from.classes;
         uniform.replay_classes_to = self.to.classes;
         uniform.replay_band_from = self.from.band;
@@ -64,24 +59,6 @@ impl Transition {
     }
     #[cfg(test)]
     pub fn coverage(self, instance: &GpuShapeInstance3d) -> f32 {
-        if instance.flags & crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS != 0 {
-            1.0
-        } else {
-            self.band_coverage(instance)
-        }
-    }
-    pub fn coverage_with_policy(
-        self,
-        instance: &GpuShapeInstance3d,
-        keep_full_layers: bool,
-    ) -> f32 {
-        if keep_full_layers {
-            self.coverage(instance)
-        } else {
-            self.band_coverage(instance)
-        }
-    }
-    fn band_coverage(self, instance: &GpuShapeInstance3d) -> f32 {
         let z = (instance.z0 + instance.z1) * 0.5;
         let a = self.from.coverage(instance._pad[1], z);
         let b = self.to.coverage(instance._pad[1], z);
@@ -153,7 +130,6 @@ pub fn for_result_overlay(view_kind: Option<&str>, has_map: bool, has_clock: boo
         _ => return Style::default(),
     };
     Style {
-        full_layers: 0.70,
         classes,
         ..Style::default()
     }
@@ -272,7 +248,6 @@ impl ReplayApp {
         }
         if self.reroute_spotlight() {
             let style = Style {
-                full_layers: 0.70,
                 classes: [1.0, 0.25, 1.0, 0.0],
                 ..Style::default()
             };

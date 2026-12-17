@@ -29,11 +29,9 @@ pub struct View3d {
     pub z_cut: f32,
     pub z_scale: f32,
     pub hidden_layers: std::collections::BTreeSet<u16>,
-    pub io_macro_always_all_layers: bool,
     pub auto_layers: bool,
     pub filtered: Option<std::sync::Arc<Vec<crate::canvas_gpu3d::GpuShapeInstance3d>>>,
     pub epoch: u64,
-    base_generation: u64,
 }
 impl Default for View3d {
     fn default() -> Self {
@@ -55,25 +53,13 @@ impl Default for View3d {
             z_cut: 1.0,
             z_scale: DEFAULT_Z_SCALE,
             hidden_layers: Default::default(),
-            io_macro_always_all_layers: true,
             auto_layers: true,
             filtered: None,
             epoch: 0,
-            base_generation: 0,
         }
     }
 }
 impl View3d {
-    pub(super) fn set_full_layers(&mut self, enabled: bool) {
-        if self.io_macro_always_all_layers != enabled {
-            self.io_macro_always_all_layers = enabled;
-            self.filtered = None;
-            self.epoch = self.epoch.wrapping_add(1);
-        }
-    }
-    fn exempt(&self, flags: u32) -> bool {
-        self.io_macro_always_all_layers && flags & crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS != 0
-    }
     pub fn configure(&mut self, cc: &eframe::CreationContext<'_>) {
         self.state = cc.wgpu_render_state.clone();
         if let Some(state) = &self.state {
@@ -84,7 +70,6 @@ impl View3d {
     }
     pub fn accept(&mut self, value: Option<Result<Scene3d, String>>) {
         self.needs_prepare = false;
-        self.base_generation = self.epoch.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
         self.filtered = None;
         self.scene = None;
@@ -191,12 +176,7 @@ impl crate::replay::ReplayApp {
         let reroute_spotlight = self.view3d.auto_layers
             && retained.map_or_else(|| self.reroute_spotlight(), |frame| frame.reroute_spotlight);
         let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
-        let recording_video = self.export.recording();
-        let ease = if recording_video {
-            1.0
-        } else {
-            1.0 - (-9.0 * dt).exp()
-        };
+        let ease = 1.0 - (-9.0 * dt).exp();
         if !self.view3d.z_scale_manual {
             let goal = retained_scale.unwrap_or_else(|| {
                 super::camera_plan::stage_scale(
@@ -267,18 +247,6 @@ impl crate::replay::ReplayApp {
             Color32::GRAY,
         );
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
-        let sync = self.sync_2d_3d_camera
-            && self.effective_view_mode() == super::layout::ViewMode::Split
-            && self.retained_display().is_none();
-        let mapping = super::camera_sync::Mapping {
-            aspect,
-            origin: scene.metadata.origin,
-            divisor: scene.metadata.divisor,
-        };
-        if sync {
-            self.view3d.automatic = false;
-            self.view3d.auto_spin = false;
-        }
         let fit = if self.view3d.automatic {
             let pose = if self.camera_exact {
                 preset
@@ -298,11 +266,7 @@ impl crate::replay::ReplayApp {
                     (self.view3d.yaw_drift + dt * AUTO_SPIN_DEGREES_PER_SECOND).rem_euclid(360.0);
             }
             preset = pose;
-            preset.yaw += if recording_video && self.view3d.auto_spin {
-                (self.position as f32 * AUTO_SPIN_DEGREES_PER_SECOND).rem_euclid(360.0)
-            } else {
-                self.view3d.yaw_drift
-            };
+            preset.yaw += self.view3d.yaw_drift;
             if self.view3d.auto_spin && self.show_harden_signoff() {
                 let elapsed = super::signoff_cards::animation_elapsed(ui.ctx());
                 preset.yaw += (elapsed * 2.0).rem_euclid(360.0) as f32;
@@ -329,7 +293,7 @@ impl crate::replay::ReplayApp {
             self.view3d.fit_requested = false;
             self.view3d.camera_fitted = true;
         }
-        if locate && !sync {
+        if locate {
             if self.effective_view_mode() == super::layout::ViewMode::ThreeD {
                 self.view_mode = super::layout::ViewMode::Split;
             }
@@ -355,14 +319,6 @@ impl crate::replay::ReplayApp {
                 self.view3d.yaw_drift = 0.0;
             }
         }
-        if sync {
-            if fit.is_some() {
-                self.camera_sync.invalidate();
-            }
-            self.camera_sync
-                .apply_viewport(mapping, &mut self.view3d.camera.current);
-        }
-        let before_input = self.view3d.camera.current;
         if response.dragged() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
@@ -391,24 +347,6 @@ impl crate::replay::ReplayApp {
                     (self.view3d.camera.current.distance / zoom).clamp(1.0, 1.0e12);
             }
         }
-        if sync {
-            if self.view3d.camera.current.target != before_input.target
-                || self.view3d.camera.current.distance != before_input.distance
-            {
-                if let Some((pan, zoom)) = self
-                    .camera_sync
-                    .apply_orbit(mapping, &mut self.view3d.camera.current)
-                {
-                    self.pan_2d = pan;
-                    self.zoom = zoom;
-                    ui.ctx().request_repaint();
-                }
-            }
-            // Orbit-only gestures keep the linked 2D region and refit it at the new angle.
-            self.camera_sync
-                .apply_viewport(mapping, &mut self.view3d.camera.current);
-            self.view3d.camera.target = self.view3d.camera.current;
-        }
         let mut camera = self.view3d.camera.current;
         camera.z_scale = self.view3d.z_scale;
         let progress = self
@@ -418,18 +356,18 @@ impl crate::replay::ReplayApp {
         let Some(state) = &self.view3d.state else {
             return;
         };
-        let mut slice = crate::slice3d::Slice3d::default();
-        if !self.view3d.auto_layers {
-            slice.z.set_max(self.view3d.z_cut);
-        }
-        let slice = slice.bounds(Default::default(), scene.metadata.height() * camera.z_scale);
         let mut uniform = CanvasUniform3d::from_camera(
             camera,
             aspect,
             [0.047, 0.07, 0.094, 1.0],
             false,
             false,
-            slice,
+            scene.metadata.height()
+                * if self.view3d.auto_layers {
+                    1.0
+                } else {
+                    self.view3d.z_cut
+                },
             if self.show_harden_signoff() {
                 ShadingStyle::Iridescent
             } else {
@@ -438,9 +376,6 @@ impl crate::replay::ReplayApp {
             chip_display::LightingPreset::Studio,
             progress,
         );
-        if self.view3d.io_macro_always_all_layers {
-            uniform.render_flags |= crate::canvas_gpu3d::RENDER_FLAG_IO_MACRO_EXEMPT_SLICE;
-        }
         layer_transition.apply(&mut uniform);
         if spotlight {
             uniform.replay_blend[2] = 0.68;
@@ -450,32 +385,15 @@ impl crate::replay::ReplayApp {
         if let Some(scan) = self.drc_scan_3d() {
             uniform.replay_blend[1] = scan.glare_reduction();
         }
-        uniform.render_flags |= crate::canvas_gpu3d::REPLAY_LAYER_SLOTS;
-        let mut has_hidden_overflow = false;
-        if !self.view3d.auto_layers {
-            for slot in self
-                .view3d
-                .hidden_layers
-                .iter()
-                .filter_map(|id| scene.layer_slots.get(id).copied())
-            {
-                if slot < 128 {
-                    uniform.layer_visibility_mask[usize::from(slot / 32)] &= !(1 << (slot % 32));
-                } else {
-                    has_hidden_overflow = true;
-                }
-            }
-        }
-        if has_hidden_overflow && self.view3d.filtered.is_none() {
+        if !self.view3d.auto_layers
+            && self.view3d.filtered.is_none()
+            && !self.view3d.hidden_layers.is_empty()
+        {
             self.view3d.filtered = Some(std::sync::Arc::new(
                 scene
                     .instances
                     .iter()
-                    .filter(|i| {
-                        (i._pad[0] >> 16) < 128
-                            || self.view3d.exempt(i.flags)
-                            || !self.view3d.hidden_layers.contains(&(i._pad[0] as u16))
-                    })
+                    .filter(|i| !self.view3d.hidden_layers.contains(&(i._pad[0] as u16)))
                     .copied()
                     .collect(),
             ));
@@ -492,12 +410,7 @@ impl crate::replay::ReplayApp {
                         .clone()
                         .unwrap_or_else(|| scene.instances.clone())
                 },
-                instances_key: if self.view3d.auto_layers || self.view3d.filtered.is_none() {
-                    self.view3d.base_generation
-                } else {
-                    self.view3d.epoch
-                },
-                overlay: None,
+                instances_key: self.view3d.epoch,
                 target_pixels: [
                     (rect.width() * ui.ctx().pixels_per_point()).max(1.0) as u32,
                     (rect.height() * ui.ctx().pixels_per_point()).max(1.0) as u32,

@@ -72,10 +72,7 @@ pub(super) fn catalog(record: &Recording) -> Result<Vec<ViewClip>> {
 
 #[cfg(test)]
 pub fn duration(record: &Recording) -> Result<f64> {
-    Ok(catalog(record, record.catalog_geometry()?.as_ref())?
-        .iter()
-        .map(|view| view.seconds)
-        .sum())
+    Ok(catalog(record)?.iter().map(|view| view.seconds).sum())
 }
 
 #[cfg(test)]

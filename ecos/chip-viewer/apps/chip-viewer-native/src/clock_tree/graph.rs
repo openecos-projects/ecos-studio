@@ -213,17 +213,15 @@ fn row_at_position(
         return None;
     }
     let world = (pointer - origin) / zoom;
-    let pixel_margin = MIN_NODE_HIT_SIZE * 0.5 / zoom;
-    let y_margin = (NODE_HEIGHT.max(LEAF_ROW_SPACING) * 0.5 + 2.0).max(pixel_margin);
-    let x_margin = NODE_WIDTH.max(pixel_margin);
+    let y_margin = NODE_HEIGHT.max(LEAF_ROW_SPACING) * 0.5 + 2.0;
     let first_band = y_bands.partition_point(|band| band.y < f64::from(world.y - y_margin));
     let end_band = y_bands.partition_point(|band| band.y <= f64::from(world.y + y_margin));
     for band in &y_bands[first_band..end_band] {
         let order = &render_rows[band.rows.clone()];
         let first =
-            order.partition_point(|&ordinal| rows[ordinal].x < f64::from(world.x - x_margin));
+            order.partition_point(|&ordinal| rows[ordinal].x < f64::from(world.x - NODE_WIDTH));
         let end =
-            order.partition_point(|&ordinal| rows[ordinal].x <= f64::from(world.x + x_margin));
+            order.partition_point(|&ordinal| rows[ordinal].x <= f64::from(world.x + NODE_WIDTH));
         for &ordinal in &order[first..end] {
             let row = &rows[ordinal];
             let point = origin + egui::vec2(row.x as f32, row.y as f32) * zoom;
@@ -238,7 +236,7 @@ fn row_at_position(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GraphHost {
-    LeftDock,
+    Window,
     Embedded,
 }
 
@@ -298,7 +296,6 @@ impl ClockTreePanel {
         origin: egui::Pos2,
         zoom: f32,
         axis: TreeAxis,
-        axis_width: f32,
     ) {
         let top_y = origin.y + axis.top_y as f32 * zoom;
         let bottom_y = origin.y + axis.bottom_y as f32 * zoom;
@@ -308,7 +305,7 @@ impl ClockTreePanel {
 
         let gutter = egui::Rect::from_min_max(
             rect.min,
-            egui::pos2(rect.left() + axis_width, rect.bottom()),
+            egui::pos2(rect.left() + TREE_AXIS_WIDTH, rect.bottom()),
         );
         painter.rect_filled(
             gutter,
@@ -317,7 +314,6 @@ impl ClockTreePanel {
         );
         let axis_label = match axis.kind {
             TreeAxisKind::Level => "LEVEL",
-            TreeAxisKind::DelayNs if axis_width < TREE_AXIS_WIDTH => "ns",
             TreeAxisKind::DelayNs => "DELAY (ns)",
         };
         painter.text(
@@ -328,7 +324,7 @@ impl ClockTreePanel {
             egui::Color32::from_gray(185),
         );
 
-        let axis_x = rect.left() + axis_width - 10.0;
+        let axis_x = rect.left() + TREE_AXIS_WIDTH - 10.0;
         let line_top = top_y.max(rect.top() + 28.0);
         let line_bottom = bottom_y.min(rect.bottom() - 8.0);
         if line_bottom <= line_top {
@@ -434,6 +430,10 @@ impl ClockTreePanel {
         }
     }
 
+    pub(crate) fn graph_ui(&mut self, ui: &mut egui::Ui) -> Option<LayoutTarget> {
+        self.draw_graph(ui, GraphHost::Window)
+    }
+
     pub(super) fn draw_graph(
         &mut self,
         ui: &mut egui::Ui,
@@ -459,77 +459,56 @@ impl ClockTreePanel {
             self.view_mode = TreeViewMode::UnitDelay;
             self.rows_dirty = true;
         }
-        let dock = host == GraphHost::LeftDock;
-        let compact = dock && ui.available_width() < 360.0;
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
             self.rows_dirty |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Find pin")
-                        .desired_width(if compact { 72.0 } else { 130.0 }),
-                )
+                .add(egui::TextEdit::singleline(&mut self.search).desired_width(130.0))
                 .on_hover_text("Search instance or qualified pin name")
                 .changed();
             self.rows_dirty |= ui
-                .checkbox(
-                    &mut self.only_issues,
-                    if dock { "Attention" } else { "Attention paths" },
-                )
+                .checkbox(&mut self.only_issues, "Attention paths")
                 .changed();
             self.rows_dirty |= ui
-                .selectable_value(
-                    &mut self.view_mode,
-                    TreeViewMode::UnitDelay,
-                    if dock { "Unit" } else { "Unit delay" },
-                )
+                .selectable_value(&mut self.view_mode, TreeViewMode::UnitDelay, "Unit delay")
                 .changed();
             ui.add_enabled_ui(has_timing, |ui| {
                 self.rows_dirty |= ui
-                    .selectable_value(
-                        &mut self.view_mode,
-                        TreeViewMode::RealDelay,
-                        if dock { "Real" } else { "Real delay" },
-                    )
+                    .selectable_value(&mut self.view_mode, TreeViewMode::RealDelay, "Real delay")
                     .changed();
             });
+            if host == GraphHost::Window && ui.button("Close").clicked() {
+                self.open = false;
+            }
         });
-        if dock {
-            if !complete_timing {
-                ui.small(format!(
-                    "Timing available for {timed_nodes}/{} nodes",
+        if !has_timing {
+            ui.colored_label(
+                egui::Color32::YELLOW,
+                "Unit delay view · insertion timing is unavailable for this clock.",
+            );
+        } else if self.view_mode == TreeViewMode::RealDelay && !complete_timing {
+            ui.colored_label(
+                egui::Color32::YELLOW,
+                format!(
+                    "Partial timing: {timed_nodes}/{} nodes have an arrival; untimed nodes stay at their unit-delay level.",
                     index.nodes.len()
-                ));
-            }
-        } else {
-            if !has_timing {
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    "Unit delay view · insertion timing is unavailable for this clock.",
-                );
-            } else if self.view_mode == TreeViewMode::RealDelay && !complete_timing {
-                let total = index.nodes.len();
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    format!("Partial timing: {timed_nodes}/{total} nodes have an arrival. Untimed nodes stay at their unit-delay level."),
-                );
-            }
-            if self.view_mode == TreeViewMode::UnitDelay {
-                ui.label(
-                    egui::RichText::new("Unit delay view · node height follows topology level")
-                        .small()
-                        .color(egui::Color32::from_gray(170)),
-                );
-            } else if let Some(axis) = self.tree_axis {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Node Y = insertion delay from root (0 → late ↓) · {:.4}–{:.4} ns",
-                        axis.minimum, axis.maximum
-                    ))
+                ),
+            );
+        }
+        if self.view_mode == TreeViewMode::UnitDelay {
+            ui.label(
+                egui::RichText::new("Unit delay view · node height follows topology level")
                     .small()
                     .color(egui::Color32::from_gray(170)),
-                );
-            }
+            );
+        } else if let Some(axis) = self.tree_axis {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Node Y = insertion delay from root (0 → late ↓) · {:.4}–{:.4} ns",
+                    axis.minimum, axis.maximum
+                ))
+                .small()
+                .color(egui::Color32::from_gray(170)),
+            );
         }
         ui.horizontal_wrapped(|ui| {
             if ui.small_button("Collapse").clicked() {
@@ -544,21 +523,13 @@ impl ClockTreePanel {
                 }
                 self.rows_dirty = true;
             }
-            if ui
-                .small_button(if dock { "+level" } else { "Expand level" })
-                .on_hover_text("Expand level")
-                .clicked()
-            {
+            if ui.small_button("Expand level").clicked() {
                 for row in &self.rows {
                     self.collapsed.remove(&row.node);
                 }
                 self.rows_dirty = true;
             }
-            if ui
-                .small_button(if dock { "All" } else { "Expand all" })
-                .on_hover_text("Expand all")
-                .clicked()
-            {
+            if ui.small_button("Expand all").clicked() {
                 self.collapsed.clear();
                 self.rows_dirty = true;
             }
@@ -568,25 +539,20 @@ impl ClockTreePanel {
             if ui.small_button("+").on_hover_text("Zoom in").clicked() {
                 self.zoom_step += 1;
             }
-            if ui
-                .small_button(if dock { "Root" } else { "Center root" })
-                .on_hover_text("Center root")
-                .clicked()
-            {
+            if ui.small_button("Center root").clicked() {
                 self.center_root_view = true;
                 self.fit_tree_view = false;
             }
-            if ui
-                .small_button(if dock { "Fit" } else { "Fit tree" })
-                .on_hover_text("Fit tree")
-                .clicked()
-            {
+            if ui.small_button("Fit tree").clicked() {
                 self.fit_tree_view = true;
                 self.center_root_view = false;
             }
-            if !dock {
-                ui.label("Scroll: zoom · Drag: pan · Double-click: fold · Click: select");
-            }
+            let interaction = if host == GraphHost::Embedded {
+                "Scroll: zoom · Drag: pan · Double-click: fold · Click: select"
+            } else {
+                "Scroll: zoom · Drag: pan · Double-click: fold · Click: locate"
+            };
+            ui.label(interaction);
         });
         if self.rows_dirty {
             let layout_mode = match self.view_mode {
@@ -601,15 +567,6 @@ impl ClockTreePanel {
                 layout_mode,
             );
             self.rows = layout.rows;
-            // A real-delay scale can be thousands of units taller than a
-            // small tree is wide. Spread branches without changing delays
-            // or the ordering used by the hit-test index.
-            if let Some(bounds) = dock.then(|| self.tree_bounds()).flatten() {
-                let scale = (bounds.height() * 0.5 / bounds.width().max(1.0)).clamp(1.0, 12.0);
-                for row in &mut self.rows {
-                    row.x *= f64::from(scale);
-                }
-            }
             self.render_rows = layout.render_rows;
             self.y_bands = layout.y_bands;
             self.tree_axis = layout.axis;
@@ -618,45 +575,23 @@ impl ClockTreePanel {
                 .filter(|axis| axis.kind == TreeAxisKind::DelayNs)
                 .map_or((0.0, 1.0), |axis| (axis.minimum, axis.maximum));
             self.rows_dirty = false;
-            if dock && !self.focus_selected {
-                self.fit_tree_view = true;
-            }
         }
         if self.rows.is_empty() {
             ui.label("No matching clock nodes.");
             return None;
         }
-        if !dock && !index.diagnostics.is_empty() {
+        if !index.diagnostics.is_empty() {
             ui.colored_label(egui::Color32::YELLOW, index.diagnostics.join(" · "));
         }
         let (rect, response) = ui.allocate_exact_size(
-            ui.available_size().max(egui::vec2(1.0, 1.0)),
+            ui.available_size().max(egui::vec2(100.0, 100.0)),
             egui::Sense::click_and_drag(),
         );
-        let axis_width = if compact { 52.0 } else { TREE_AXIS_WIDTH };
-        let gutter = if dock && self.tree_axis.is_some() {
-            axis_width
-        } else {
-            0.0
-        };
-        let plot = rect.with_min_x(rect.left() + gutter);
-        if dock {
-            let id = response.id.with("plot_size");
-            if let Some(previous) = ui.data_mut(|data| {
-                let previous = data.get_temp::<egui::Vec2>(id);
-                data.insert_temp(id, plot.size());
-                previous
-            }) {
-                self.pan += (plot.size() - previous) * 0.5;
-            }
-        }
         if self.fit_tree_view {
-            self.fit_tree_to_rect(plot);
-            self.pan.x += gutter;
+            self.fit_tree_to_rect(rect);
             self.fit_tree_view = false;
         } else if self.center_root_view {
-            self.center_tree_on_root(plot);
-            self.pan.x += gutter;
+            self.center_tree_on_root(rect);
             self.center_root_view = false;
         }
         if self.zoom_step != 0 {
@@ -680,7 +615,7 @@ impl ClockTreePanel {
         }
         if self.focus_selected {
             if let Some(row) = self.rows.iter().find(|row| Some(row.node) == self.selected) {
-                self.pan.x = gutter + plot.width() * 0.5 - row.x as f32 * self.zoom;
+                self.pan.x = rect.width() * 0.5 - row.x as f32 * self.zoom;
                 self.pan.y = rect.height() * 0.45 - row.y as f32 * self.zoom;
             }
             self.focus_selected = false;
@@ -880,13 +815,15 @@ impl ClockTreePanel {
         }
 
         if let Some(axis) = self.tree_axis {
-            self.paint_tree_axis(&painter, rect, origin, zoom, axis, axis_width);
+            self.paint_tree_axis(&painter, rect, origin, zoom, axis);
         }
 
         let pointer = response
             .hover_pos()
             .or_else(|| response.interact_pointer_pos())
-            .filter(|pointer| self.tree_axis.is_none() || pointer.x >= rect.left() + axis_width);
+            .filter(|pointer| {
+                self.tree_axis.is_none() || pointer.x >= rect.left() + TREE_AXIS_WIDTH
+            });
         let hovered = pointer.and_then(|pointer| {
             row_at_position(
                 index,

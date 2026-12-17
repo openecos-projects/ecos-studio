@@ -1275,33 +1275,36 @@ export class EccCliRuntimeService {
 
   async importMacroPlacements(request: {
     commandId: string
-    commitStepOutput: boolean
+    commitStepOutput?: boolean
     expectedWorkspaceRevision: number
     tcl: string
     workspaceHandle: string
   }): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
-    await this.cli.run(
-      [
-        'macro',
-        'import',
-        '-',
-        '--project',
-        session.projectRoot,
-        '--workspace',
-        session.workspaceId,
-        '--expected-revision',
-        String(request.expectedWorkspaceRevision),
-        '--command-id',
-        request.commandId,
-        '--no-wait',
-        ...(request.commitStepOutput ? ['--commit-step-output'] : []),
-      ],
-      { cwd: session.projectRoot, stdin: request.tcl },
-    )
-    await this.refreshSessionRevision(session)
-    return updateResult(session)
+    return await this.parameterAccess.run(session.directory, 'write', async () => {
+      await this.cli.run(
+        [
+          'macro',
+          'import',
+          '-',
+          '--project',
+          session.projectRoot,
+          '--workspace',
+          session.workspaceId,
+          '--expected-revision',
+          String(request.expectedWorkspaceRevision),
+          '--command-id',
+          request.commandId,
+          '--no-wait',
+          ...(request.commitStepOutput ? ['--commit-step-output'] : []),
+          '--plain',
+        ],
+        { cwd: session.projectRoot, stdin: request.tcl },
+      )
+      await this.refreshSessionRevision(session)
+      return updateResult(session)
+    })
   }
 
   async readWorkspaceStepConfiguration(

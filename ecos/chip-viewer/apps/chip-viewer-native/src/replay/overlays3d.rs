@@ -10,7 +10,6 @@ impl ReplayApp {
         &self,
         painter: &egui::Painter,
         canvas: egui::Rect,
-        camera: crate::camera3d::OrbitCamera,
         hud: Option<egui::Rect>,
         project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
         viewport_on_plane: &mut impl FnMut(f32) -> Option<[i64; 4]>,
@@ -173,8 +172,8 @@ impl ReplayApp {
                     Color32::from_rgba_unmultiplied(r, g, blue, 195),
                 );
             }
-            if let Some((_, mesh)) = cached.as_ref().filter(|(_, m)| !m.is_empty()) {
-                painter.add(egui::Shape::Mesh(mesh.clone()));
+            if !mesh.is_empty() {
+                painter.add(mesh);
             }
             self.paint_clock_evolution(painter, |x, y, layer| {
                 let z = layer

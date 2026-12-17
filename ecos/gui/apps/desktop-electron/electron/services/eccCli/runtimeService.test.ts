@@ -1614,6 +1614,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
         '--command-id',
         'viewer-save-1',
         '--no-wait',
+        '--commit-step-output',
         '--plain',
       ],
       {

@@ -338,6 +338,18 @@ fn screen_to_world_delta_flips_y() {
 }
 
 #[test]
+fn orthogonal_ruler_commits_points_and_calculates_distances() {
+    let mut ruler = OrthogonalRuler::default();
+    ruler.start(Point32 { x: 100, y: 200 });
+    ruler.commit(Point32 { x: 400, y: 200 });
+    ruler.finish();
+
+    let (dx, dy) = ruler_distances(&ruler.points, None);
+    assert_eq!(dx, 300);
+    assert_eq!(dy, 0);
+}
+
+#[test]
 fn format_distance_i64_handles_dbu_and_microns() {
     assert_eq!(
         format_distance_i64(2500, CoordinateUnit::Dbu, Some(2000)),
@@ -345,7 +357,7 @@ fn format_distance_i64_handles_dbu_and_microns() {
     );
     assert_eq!(
         format_distance_i64(2500, CoordinateUnit::Micron, Some(2000)),
-        "1.250 µm"
+        "1.250 um"
     );
 }
 
@@ -397,7 +409,7 @@ fn cursor_status_line_uses_selected_coordinate_unit() {
     );
     assert_eq!(
         cursor_status_line(point, CoordinateUnit::Micron, Some(2000)),
-        "cursor: 1.500 -0.250 µm"
+        "cursor: 1.500 -0.250 um"
     );
 }
 
@@ -419,7 +431,7 @@ fn hover_status_line_appends_nearest_shape_when_available() {
     );
     assert_eq!(
         hover_status_line(point, CoordinateUnit::Micron, Some(2000), None),
-        "cursor: 1.500 -0.250 µm"
+        "cursor: 1.500 -0.250 um"
     );
 }
 
@@ -843,7 +855,9 @@ fn selection_detail_lines_include_shape_bbox_and_owner_context() {
             "kind: line",
             "state: alive",
             "version: 3",
+            "layer: 7",
             "flags: 0x0010",
+            "bbox: 10 20 30 40",
             "owner: net_wire_segment 123",
             "owner flags: 0x0020",
             "name: clk",
@@ -1045,7 +1059,7 @@ fn selection_connectivity_lines_report_endpoint_context() {
             instance_name: "u0".to_string(),
             pin_name: "A".to_string(),
             master_name: "INVX1".to_string(),
-            ..chip_view_db::ConnectivityMetadata::default()
+            pin_direction: String::new(),
         },
         chip_model::ConnectivityMetadata {
             net_name: "clk".to_string(),
@@ -1078,7 +1092,7 @@ fn selection_connectivity_lines_limit_verbose_endpoint_lists() {
             instance_name: format!("u{index}"),
             pin_name: "A".to_string(),
             master_name: "INVX1".to_string(),
-            ..chip_view_db::ConnectivityMetadata::default()
+            pin_direction: String::new(),
         })
         .collect::<Vec<_>>();
     let endpoint_refs = endpoints.iter().collect::<Vec<_>>();
@@ -1657,48 +1671,15 @@ fn object_visibility_default_matches_startup_drawing_data() {
         enabled,
         vec![
             DrawingCategory::InstanceMacro,
-            DrawingCategory::InstanceIo,
-            DrawingCategory::InstanceClock,
-            DrawingCategory::InstanceBuffer,
-            DrawingCategory::InstanceSequential,
-            DrawingCategory::InstanceLogic,
-            DrawingCategory::InstanceTapTie,
-            DrawingCategory::InstanceDecap,
+            DrawingCategory::InstanceStdCell,
             DrawingCategory::InstanceFiller,
             DrawingCategory::Halo,
-            DrawingCategory::NetSignal,
-            DrawingCategory::NetClock,
-            DrawingCategory::NetOther,
             DrawingCategory::Placement,
             DrawingCategory::Boundaries,
             DrawingCategory::Fill,
-            DrawingCategory::PdnPower,
-            DrawingCategory::PdnGround,
         ]
     );
     assert!(!visibility.is_all_visible());
-}
-
-#[test]
-fn default_object_visibility_allows_view_tiles_until_a_category_is_hidden() {
-    let default = ObjectVisibility::default();
-    assert!(default.allows_view_tiles());
-    assert!(!ObjectVisibility {
-        net_signal: false,
-        ..default
-    }
-    .allows_view_tiles());
-    let mut without_std_cells = default;
-    without_std_cells.instances.logic = false;
-    assert!(!without_std_cells.allows_view_tiles());
-
-    let mut visibility = default;
-    visibility.set_category_visible(DrawingCategory::Vias, true);
-    assert!(visibility.allows_view_tiles());
-    visibility.set_category_visible(DrawingCategory::Vias, false);
-    assert!(!visibility.allows_view_tiles());
-    visibility.set_category_visible(DrawingCategory::Vias, true);
-    assert!(visibility.allows_view_tiles());
 }
 
 #[test]
@@ -1706,13 +1687,7 @@ fn object_visibility_hides_only_the_requested_owner_categories() {
     let visibility = ObjectVisibility {
         instances: crate::instance_visibility::InstanceClassVisibility {
             macro_: false,
-            io_cell: false,
-            clock: false,
-            buffer: false,
-            sequential: false,
-            logic: false,
-            tap_tie: false,
-            decap: false,
+            stdcell: false,
             filler: false,
         },
         fill: false,
@@ -1761,8 +1736,8 @@ fn instance_class_categories_toggle_independently() {
         crate::instance_visibility::TriState::All
     );
 
-    visibility.set_category_visible(DrawingCategory::InstanceLogic, false);
-    assert!(!visibility.is_category_visible(DrawingCategory::InstanceLogic));
+    visibility.set_category_visible(DrawingCategory::InstanceStdCell, false);
+    assert!(!visibility.is_category_visible(DrawingCategory::InstanceStdCell));
     assert!(visibility.is_category_visible(DrawingCategory::InstanceMacro));
     assert!(visibility.is_category_visible(DrawingCategory::InstanceFiller));
     assert_eq!(
@@ -1771,7 +1746,8 @@ fn instance_class_categories_toggle_independently() {
     );
     assert!(visibility.includes_owner_type(OwnerType::InstanceBBox as u8));
 
-    visibility.instances.set_all(false);
+    visibility.set_category_visible(DrawingCategory::InstanceMacro, false);
+    visibility.set_category_visible(DrawingCategory::InstanceFiller, false);
     assert!(!visibility.includes_owner_type(OwnerType::InstanceBBox as u8));
     assert_eq!(
         visibility.instances.tri_state(),
@@ -1906,46 +1882,46 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         ..OwnerRef::default()
     };
 
-    let track_style = style_for_shape(base, Some(&track), None);
+    let track_style = style_for_shape(base, Some(&track));
     assert_layer_color(track_style);
     assert_eq!(track_style.fill_pattern, FillPattern::Hollow);
     assert_eq!(track_style.fill_alpha, 0);
     assert_eq!(track_style.frame_alpha, 82);
     assert_eq!(track_style.line_width_px, 1);
 
-    let gcell_style = style_for_shape(base, Some(&gcell), None);
+    let gcell_style = style_for_shape(base, Some(&gcell));
     assert_layer_color(gcell_style);
     assert_eq!(gcell_style.fill_pattern, FillPattern::Hollow);
     assert_eq!(gcell_style.line_width_px, 2);
 
-    let instance_style = style_for_shape(base, Some(&instance), None);
+    let instance_style = style_for_shape(base, Some(&instance));
     assert_layer_color(instance_style);
     assert_eq!(instance_style.fill_pattern, FillPattern::Solid);
     assert_eq!(instance_style.fill_alpha, 64);
     assert_eq!(instance_style.frame_alpha, 172);
     assert_eq!(instance_style.line_width_px, 1);
 
-    let net_style = style_for_shape(base, Some(&net), None);
+    let net_style = style_for_shape(base, Some(&net));
     assert_layer_color(net_style);
     assert_eq!(net_style.fill_pattern, FillPattern::DiagonalHatch);
     assert!(net_style.fill_alpha >= 56);
 
-    let pdn_style = style_for_shape(base, Some(&pdn), None);
+    let pdn_style = style_for_shape(base, Some(&pdn));
     assert_layer_color(pdn_style);
     assert_eq!(pdn_style.fill_pattern, FillPattern::Grid);
     assert_eq!(pdn_style.line_width_px, 2);
 
-    let pin_style = style_for_shape(base, Some(&pin), None);
+    let pin_style = style_for_shape(base, Some(&pin));
     assert_layer_color(pin_style);
     assert_eq!(pin_style.fill_pattern, FillPattern::Grid);
     assert_eq!(pin_style.line_width_px, 2);
 
-    let instance_pin_style = style_for_shape(base, Some(&instance_pin), None);
+    let instance_pin_style = style_for_shape(base, Some(&instance_pin));
     assert_layer_color(instance_pin_style);
     assert_eq!(instance_pin_style.fill_pattern, FillPattern::Grid);
     assert_eq!(instance_pin_style.line_width_px, 2);
 
-    let io_pin_style = style_for_shape(base, Some(&io_pin), None);
+    let io_pin_style = style_for_shape(base, Some(&io_pin));
     assert_eq!(&io_pin_style.rgba[..3], &[245, 190, 32]);
     assert_eq!(&io_pin_style.frame_rgba[..3], &[255, 222, 89]);
     assert_eq!(io_pin_style.fill_pattern, FillPattern::CrossHatch);
@@ -1955,7 +1931,7 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         owner_type: OwnerType::InstanceHalo as u8,
         ..OwnerRef::default()
     };
-    let halo_style = style_for_shape(base, Some(&halo), None);
+    let halo_style = style_for_shape(base, Some(&halo));
     assert_eq!(&halo_style.rgba[..3], &[255, 140, 0]);
     assert_eq!(&halo_style.frame_rgba[..3], &[255, 140, 0]);
     assert_eq!(halo_style.fill_pattern, FillPattern::HorizontalHatch);
@@ -1963,12 +1939,12 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
     // The fixed orange must not follow the owning layer's color.
     let other_base =
         LayerStyle::default_for_metadata(9, "MET3", 0, chip_display::ColorTheme::Vivid);
-    let other_halo_style = style_for_shape(other_base, Some(&halo), None);
+    let other_halo_style = style_for_shape(other_base, Some(&halo));
     assert_eq!(&other_halo_style.rgba[..3], &[255, 140, 0]);
     assert_eq!(&other_halo_style.frame_rgba[..3], &[255, 140, 0]);
     // Real halo shapes live on the layout-geometry layer; the fixed orange
     // must survive that layer's transparent-gray conversion.
-    let layout_halo_style = style_for_shape(layout_geometry_layer_style(), Some(&halo), None);
+    let layout_halo_style = style_for_shape(layout_geometry_layer_style(), Some(&halo));
     assert_eq!(&layout_halo_style.rgba, &[255, 140, 0, 38]);
     assert_eq!(&layout_halo_style.frame_rgba, &[255, 140, 0, 156]);
 
@@ -1976,7 +1952,7 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         owner_type: OwnerType::Via as u8,
         ..OwnerRef::default()
     };
-    let via_style = style_for_shape(base, Some(&via), None);
+    let via_style = style_for_shape(base, Some(&via));
     assert_layer_color(via_style);
     assert_eq!(via_style.fill_pattern, FillPattern::XMark);
     assert_eq!(via_style.line_width_px, 1);
@@ -1992,21 +1968,19 @@ fn layout_geometry_layer_uses_transparent_gray_styles() {
         owner_type: OwnerType::InstanceBBox as u8,
         ..OwnerRef::default()
     };
-    let instance_style = style_for_shape(layout, Some(&instance), None);
+    let instance_style = style_for_shape(layout, Some(&instance));
     assert_eq!(instance_style.rgba, [148, 148, 148, 48]);
     assert_eq!(instance_style.frame_rgba, [148, 148, 148, 128]);
     assert_eq!(instance_style.fill_pattern, FillPattern::Solid);
 
-    for owner_type in [OwnerType::Die, OwnerType::Core, OwnerType::Row] {
-        let owner = OwnerRef {
-            owner_type: owner_type as u8,
-            ..OwnerRef::default()
-        };
-        let style = style_for_shape(layout, Some(&owner), None);
-        assert_eq!(&style.rgba[..3], &[148; 3]);
-        assert_eq!(&style.frame_rgba[..3], &[148; 3]);
-        assert_eq!(style.fill_pattern, FillPattern::Hollow);
-    }
+    let die = OwnerRef {
+        owner_type: OwnerType::Die as u8,
+        ..OwnerRef::default()
+    };
+    let die_style = style_for_shape(layout, Some(&die));
+    assert_eq!(die_style.rgba, [148, 148, 148, 0]);
+    assert_eq!(die_style.frame_rgba, [148, 148, 148, 128]);
+    assert_eq!(die_style.fill_pattern, FillPattern::Hollow);
 }
 
 #[test]
@@ -2399,9 +2373,8 @@ fn unrouted_net_guides_reuse_net_category_visibility_without_layer_filters() {
     let guide = UnroutedNetGuide {
         net_name: "clk".to_string(),
         net_kind: "clock".to_string(),
-        directed: false,
         hub: Point32 { x: 50, y: 50 },
-        pin_centers: [Point32 { x: 10, y: 10 }, Point32 { x: 90, y: 90 }].into(),
+        pin_centers: vec![Point32 { x: 10, y: 10 }, Point32 { x: 90, y: 90 }],
         bbox: Rect32 {
             lx: 10,
             ly: 10,
@@ -2417,8 +2390,6 @@ fn unrouted_net_guides_reuse_net_category_visibility_without_layer_filters() {
     };
     let mut visibility = ObjectVisibility::default();
 
-    assert!(unrouted_net_guide_is_visible(&guide, visibility, viewport));
-    visibility.set_category_visible(DrawingCategory::NetClock, false);
     assert!(!unrouted_net_guide_is_visible(&guide, visibility, viewport));
 
     visibility.set_category_visible(DrawingCategory::NetClock, true);
@@ -2445,7 +2416,6 @@ fn flyline_test_guide(hub: Point32, pin_offsets: &[Point32], bbox: Rect32) -> Un
     UnroutedNetGuide {
         net_name: "n".to_string(),
         net_kind: "signal".to_string(),
-        directed: false,
         hub,
         pin_centers: pin_offsets
             .iter()
@@ -2521,14 +2491,10 @@ fn flyline_selection_strides_lines_over_budget() {
             x: 50_000 + g * 10_000,
             y: 500_000,
         };
-        // Noncoincident pins a few dbu from the hub produce no dashes,
-        // so only the line stride limits selection.
-        let offsets: Vec<Point32> = (0..1000)
-            .map(|i| Point32 {
-                x: 1 + i % 7,
-                y: i % 5,
-            })
-            .collect();
+        // Pins a few dbu from the hub: lines are visible on canvas but
+        // produce zero-length segments, keeping the segment budget out of
+        // play so the line stride is what gets exercised.
+        let offsets: Vec<Point32> = (0..1000).map(|i| Point32 { x: i % 7, y: i % 5 }).collect();
         guides.push(flyline_test_guide(
             hub,
             &offsets,
@@ -2590,342 +2556,6 @@ fn flyline_selection_caps_total_segments() {
     assert!(segment_total <= FLYLINE_MAX_SEGMENTS_PER_FRAME);
 }
 
-fn paint_directed_flyline_test(
-    guide: UnroutedNetGuide,
-    world: Rect32,
-    canvas: egui::Rect,
-    clip: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-) -> Vec<egui::epaint::ClippedShape> {
-    let context = egui::Context::default();
-    let mut visibility = ObjectVisibility::default();
-    visibility.set_category_visible(DrawingCategory::NetClock, true);
-    context
-        .run(egui::RawInput::default(), |ctx| {
-            let painter = ctx
-                .layer_painter(egui::LayerId::background())
-                .with_clip_rect(clip);
-            paint_unrouted_net_guides(
-                &painter,
-                std::slice::from_ref(&guide),
-                visibility,
-                screen_to_world_rect(canvas, world, canvas, zoom, pan),
-                world,
-                canvas,
-                zoom,
-                pan,
-            );
-        })
-        .shapes
-}
-
-#[test]
-fn directed_flylines_budget_counts_emitted_dashes_and_sink_markers() {
-    let (world, canvas) = flyline_test_world();
-    let pin_count = 30_000;
-    let shapes = paint_directed_flyline_test(
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 {
-                x: 500_000,
-                y: 500_000,
-            },
-            pin_centers: (0..pin_count)
-                .map(|i| Point32 {
-                    x: 560_000 + i / 1000,
-                    y: 500_000 + i % 1000,
-                })
-                .collect(),
-            bbox: world,
-            directed: true,
-        },
-        world,
-        canvas,
-        canvas,
-        1.0,
-        egui::Vec2::ZERO,
-    );
-    let dashes = shapes
-        .iter()
-        .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
-        .count();
-    let sinks = shapes
-        .iter()
-        .filter(|shape| matches!(shape.shape, egui::Shape::Circle(circle) if circle.radius == 1.5))
-        .count();
-    // Every branch costs four dashes and one marker and the segment cap binds.
-    assert_eq!(dashes, 4 * sinks);
-    assert_eq!(dashes + sinks, FLYLINE_MAX_SEGMENTS_PER_FRAME);
-    assert!(sinks < pin_count as usize);
-}
-
-#[test]
-fn high_zoom_flyline_clips_dashes_without_restarting_phase() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100,
-        hy: 100,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let shapes = paint_directed_flyline_test(
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 0, y: 50 },
-            pin_centers: [Point32 { x: 50, y: 50 }].into(),
-            bbox: world,
-            directed: true,
-        },
-        world,
-        canvas,
-        canvas,
-        100.0,
-        egui::vec2(3.0, 0.0),
-    );
-    let segments: Vec<_> = shapes
-        .iter()
-        .filter_map(|shape| match shape.shape {
-            egui::Shape::LineSegment {
-                points: [from, to], ..
-            } => {
-                assert_eq!((from.y, to.y), (50.0, 50.0));
-                Some((from.x, to.x))
-            }
-            _ => None,
-        })
-        .collect();
-    // The driver projects to x=-4947, so the visible phase precedes x=0.
-    assert_eq!(
-        segments,
-        [
-            (-1.5, 1.0),
-            (6.0, 14.0),
-            (19.0, 27.0),
-            (32.0, 40.0),
-            (45.0, 53.0)
-        ]
-    );
-    assert!(shapes.iter().any(|shape| matches!(
-        shape.shape, egui::Shape::Circle(circle) if circle.center == egui::pos2(53.0, 50.0) && circle.radius == 1.5
-    )));
-}
-
-#[test]
-fn flyline_sink_marker_survives_subclip_between_stroke_and_marker_radii() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100,
-        hy: 100,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let clip = egui::Rect::from_min_max(egui::pos2(40.0, 51.375), canvas.max);
-    let shapes = paint_directed_flyline_test(
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 10, y: 50 },
-            pin_centers: [Point32 { x: 70, y: 50 }].into(),
-            bbox: world,
-            directed: true,
-        },
-        world,
-        canvas,
-        clip,
-        1.0,
-        egui::Vec2::ZERO,
-    );
-    assert!(shapes.iter().any(|shape| matches!(
-        shape.shape, egui::Shape::Circle(circle) if circle.center == egui::pos2(70.0, 50.0) && circle.radius == 1.5
-    )));
-    assert!(!shapes
-        .iter()
-        .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. })));
-}
-
-#[test]
-fn flyline_sink_markers_overlapping_canvas_edge_are_budgeted_and_painted() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100_000_000,
-        hy: 100_000_000,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 1000.0));
-    let guide = UnroutedNetGuide {
-        net_name: "clk".into(),
-        net_kind: "clock".into(),
-        hub: Point32 {
-            x: 50_000_000,
-            y: world.hy,
-        },
-        pin_centers: (0..30_000)
-            .map(|i| Point32 {
-                x: 54_500_000 + i,
-                y: world.hy,
-            })
-            .collect(),
-        bbox: Rect32 {
-            lx: 50_000_000,
-            ly: world.hy,
-            hx: 54_529_999,
-            hy: world.hy,
-        },
-        directed: true,
-    };
-    assert!(!guide.bbox.intersects(screen_to_world_rect(
-        canvas,
-        world,
-        canvas,
-        1.0,
-        egui::vec2(0.0, -0.5),
-    )));
-    let paint = |offset| {
-        paint_directed_flyline_test(
-            guide.clone(),
-            world,
-            canvas,
-            canvas,
-            1.0,
-            egui::vec2(0.0, offset),
-        )
-    };
-    let mut dashes = 0;
-    let mut markers = 0;
-    for shape in paint(-0.5) {
-        match shape.shape {
-            egui::Shape::LineSegment { .. } => dashes += 1,
-            egui::Shape::Circle(circle) => {
-                assert_eq!((circle.center.y, circle.radius), (-0.5, 1.5));
-                markers += 1;
-            }
-            other => panic!("unexpected flyline shape: {other:?}"),
-        }
-    }
-    assert_eq!(markers, FLYLINE_MAX_SEGMENTS_PER_FRAME / 5);
-    assert_eq!(dashes, 4 * markers);
-    assert!(paint(-3.0).is_empty());
-}
-
-#[test]
-fn directed_flylines_paint_from_each_driver_and_share_the_net_override() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100,
-        hy: 100,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let guides = [
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 10, y: 70 },
-            pin_centers: [
-                Point32 { x: 45, y: 70 },
-                Point32 { x: 10, y: 30 },
-                Point32 { x: 10, y: 70 },
-            ]
-            .into(),
-            bbox: world,
-            directed: true,
-        },
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 70, y: 30 },
-            pin_centers: [Point32 { x: 80, y: 30 }].into(),
-            bbox: world,
-            directed: true,
-        },
-    ];
-    let mut visibility = ObjectVisibility::default();
-    visibility.set_category_visible(DrawingCategory::NetClock, true);
-    assert_eq!(
-        select_unrouted_net_guide_lines(
-            &guides,
-            visibility,
-            world,
-            world,
-            canvas,
-            1.0,
-            egui::Vec2::ZERO,
-        ),
-        [(0, 0), (0, 1), (1, 0)],
-    );
-    let mut counts = BTreeMap::new();
-    add_unrouted_net_guide_counts(&mut counts, &guides);
-    assert_eq!(counts, BTreeMap::from([(DrawingCategory::NetClock, 3)]));
-    let context = egui::Context::default();
-    let draw = |clock_visible, override_visible| {
-        let mut visibility = ObjectVisibility::default();
-        visibility.set_category_visible(DrawingCategory::NetClock, clock_visible);
-        let overrides = BTreeMap::from([("clk".to_string(), override_visible)]);
-        let mut drawn = 0;
-        let output = context.run(egui::RawInput::default(), |ctx| {
-            let painter = ctx
-                .layer_painter(egui::LayerId::background())
-                .with_clip_rect(canvas);
-            drawn = paint_unrouted_net_guides_with_overrides(
-                &painter,
-                &guides,
-                visibility,
-                world,
-                world,
-                canvas,
-                1.0,
-                egui::Vec2::ZERO,
-                Some(&overrides),
-            );
-        });
-        (drawn, output.shapes)
-    };
-
-    let (drawn, shapes) = draw(false, true);
-    assert_eq!(drawn, 3);
-    let to_screen = |pin| world_to_screen_point(pin, world, canvas, 1.0, egui::Vec2::ZERO);
-    let expected_segments: Vec<_> = guides
-        .iter()
-        .flat_map(|guide| {
-            guide
-                .pin_centers
-                .iter()
-                .filter(|&&sink| sink != guide.hub)
-                .flat_map(|&sink| {
-                    dashed_line_segments(to_screen(guide.hub), to_screen(sink), 8.0, 5.0)
-                })
-        })
-        .collect();
-    let mut segments = Vec::new();
-    let mut markers = Vec::new();
-    for shape in shapes {
-        match shape.shape {
-            egui::Shape::LineSegment {
-                points: [from, to], ..
-            } => segments.push((from, to)),
-            egui::Shape::Circle(circle) => markers.push((circle.center, circle.radius)),
-            other => panic!("unexpected flyline shape: {other:?}"),
-        }
-    }
-    assert_eq!(segments, expected_segments);
-    assert_eq!(
-        markers,
-        [
-            (to_screen(guides[0].hub), 3.0),
-            (to_screen(guides[0].pin_centers[0]), 1.5),
-            (to_screen(guides[0].pin_centers[1]), 1.5),
-            (to_screen(guides[1].hub), 3.0),
-        ],
-    );
-
-    let (drawn, shapes) = draw(true, false);
-    assert_eq!(drawn, 0);
-    assert!(shapes.is_empty());
-}
-
 #[test]
 fn unconnected_instances_do_not_create_signal_guides() {
     let prepared = native_test_viewer_source(false);
@@ -2938,20 +2568,63 @@ fn unconnected_instances_do_not_create_signal_guides() {
 }
 
 #[test]
-fn physical_only_cell_families_are_distinct() {
-    use crate::cell_style::{classify_master_and_name, CellKind::*};
-    for (master, name, kind) in [
-        ("FILLER64H7H", "", Filler),
-        ("FILLCAP8H7H", "", Decap),
-        ("FILLTAPH7R", "", TapTie),
-        ("", "inst_fill", Filler),
-        ("", "PHY_EDGE_0", Filler),
-        ("", "PHY_TAP_1", TapTie),
-        ("", "u_decap", Decap),
-        ("", "u_endcap", TapTie),
-    ] {
-        assert_eq!(classify_master_and_name(None, master, name, None), kind);
-    }
+fn filler_instance_detection_matches_standard_asic_filler_cells() {
+    // icsprout55-pdk standard cell fillers & caps
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER1H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER2H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER4H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER8H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER16H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER32H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER64H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER1H7L")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER16H7R")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP4H7H")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP8H7H")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP16H7H")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP32H7H")));
+    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7H")));
+    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7L")));
+    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7R")));
+
+    // icsprout55-pdk IO fillers
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER0005")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER001")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER01")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER1")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER10")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER50")
+    ));
+
+    // Instance name matches
+    assert!(is_filler_instance(Some("FILLER_0_0"), None));
+    assert!(is_filler_instance(Some("fill_123"), None));
+    assert!(is_filler_instance(Some("PHY_EDGE_0"), None));
+    assert!(is_filler_instance(Some("PHY_TAP_1"), None));
+
+    // Logic instances should NOT match
+    assert!(!is_filler_instance(Some("_042_"), Some("AND2X1H7H")));
+    assert!(!is_filler_instance(Some("u_dff"), Some("SDFFQX1H7H")));
+    assert!(!is_filler_instance(Some("clk_buf"), Some("BUFX4H7H")));
+    assert!(!is_filler_instance(Some("inv_1"), Some("INVX1H7H")));
+    assert!(!is_filler_instance(Some("core_inst"), Some("alu_top")));
 }
 
 #[test]
@@ -3233,16 +2906,11 @@ fn visible_style_for_shape_skips_shapes_from_invisible_layers() {
         ..OwnerRef::default()
     };
 
-    assert!(
-        visible_style_for_shape(&visible_shape, None, None, &visible_layers, &all_layers).is_some()
-    );
-    assert!(
-        visible_style_for_shape(&hidden_shape, None, None, &visible_layers, &all_layers).is_none()
-    );
+    assert!(visible_style_for_shape(&visible_shape, None, &visible_layers, &all_layers).is_some());
+    assert!(visible_style_for_shape(&hidden_shape, None, &visible_layers, &all_layers).is_none());
     assert!(visible_style_for_shape(
         &hidden_shape,
         Some(&hidden_instance),
-        None,
         &visible_layers,
         &all_layers
     )
@@ -4109,12 +3777,12 @@ fn closing_without_session_action_bypasses_an_unavailable_host() {
         command_id: 42,
         native_save_revision: None,
         queued_at: Instant::now(),
-        progress_path: Some(dir.join("control-progress-discard-42.json")),
-        result_path: Some(dir.join("control-result-discard-42.json")),
+        progress_path: dir.join("control-progress-discard-42.json"),
+        result_path: dir.join("control-result-discard-42.json"),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
-        SessionCommandId::Macro(42),
+        42,
         SessionActionProgressPhase::Failed,
         100,
         "ECOS Studio did not respond",
@@ -4395,19 +4063,15 @@ pub(super) fn layer_state(layer_id: LayerId, visible: bool) -> LayerUiState {
 }
 
 pub(super) fn temp_snapshot_dir(test_name: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
     let unique = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "chip-viewer-native-{test_name}-{}-{unique}-{sequence}",
+        "chip-viewer-native-{test_name}-{}-{unique}",
         std::process::id()
     ));
-    fs::create_dir(&path).unwrap();
+    fs::create_dir_all(&path).unwrap();
     path
 }
 
@@ -4426,7 +4090,7 @@ fn native_test_viewer_source(edit: bool) -> PreparedViewer {
     .unwrap()
 }
 
-pub(super) fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
+fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
     let dir = temp_snapshot_dir(test_name);
     let loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
@@ -4455,7 +4119,7 @@ fn session_action_command_is_written_atomically_with_action_and_id() {
         workspace_sync_id: None,
     };
 
-    write_bridge_json(&path, &command).unwrap();
+    write_session_action_command(&path, &command).unwrap();
 
     let content: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -5130,10 +4794,7 @@ fn session_action_result_message_includes_status_and_diagnostic() {
     let result = SessionActionResult {
         action: SessionActionKind::Discard,
         accepted: false,
-        command_id: SessionCommandId::Macro(17),
-        diagnostics: Vec::new(),
-        summary: None,
-        workspace_revision: None,
+        command_id: 17,
         geometry_manifest_path: None,
         message: Some("source changed".to_string()),
         workspace_sync: None,
@@ -5149,9 +4810,6 @@ fn session_action_result_message_includes_status_and_diagnostic() {
 fn macro_save_blocker_rejects_only_macros_still_outside_the_core() {
     assert!(macro_save_blocker(None).is_none());
     let mut state = crate::macro_staging::MacroStagingState {
-        placed_shape_ids: Default::default(),
-        placed_edits: Default::default(),
-        saved: Default::default(),
         staged: Vec::new(),
         selection: crate::macro_staging::MacroSelection::default(),
         orient_by_name: BTreeMap::new(),
@@ -5227,7 +4885,7 @@ fn session_action_progress_deserializes_the_cross_process_save_protocol() {
     .unwrap();
 
     assert_eq!(progress.action, SessionActionKind::Save);
-    assert_eq!(progress.command_id, SessionCommandId::Macro(42));
+    assert_eq!(progress.command_id, 42);
     assert_eq!(
         progress.phase,
         SessionActionProgressPhase::VerifyingArtifacts
@@ -5245,7 +4903,7 @@ fn missing_session_action_progress_times_out_instead_of_waiting_forever() {
     assert!(matches!(
         read_session_action_progress(
             SessionActionKind::Save,
-            &SessionCommandId::Macro(57),
+            57,
             &progress_path,
             Duration::from_secs(14),
         ),
@@ -5254,7 +4912,7 @@ fn missing_session_action_progress_times_out_instead_of_waiting_forever() {
     assert!(matches!(
         read_session_action_progress(
             SessionActionKind::Save,
-            &SessionCommandId::Macro(57),
+            57,
             &progress_path,
             Duration::from_secs(15),
         ),
@@ -5280,7 +4938,7 @@ fn matching_session_action_progress_is_polled_before_the_timeout() {
 
     let poll = read_session_action_progress(
         SessionActionKind::Save,
-        &SessionCommandId::Macro(57),
+        57,
         &progress_path,
         Duration::from_secs(30),
     );
@@ -5343,7 +5001,3 @@ fn macro_feedback_warning_recognizes_actionable_failures() {
 fn layer_visibility(layers: &[LayerUiState]) -> Vec<bool> {
     layers.iter().map(|layer| layer.visible).collect()
 }
-
-#[path = "cell_classes.rs"]
-mod cell_classes;
-pub(super) use cell_classes::snapshot as cell_snapshot;

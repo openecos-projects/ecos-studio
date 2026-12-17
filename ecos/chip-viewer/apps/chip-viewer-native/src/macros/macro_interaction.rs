@@ -116,7 +116,6 @@ impl MacroGroupDrag {
             })
             .collect();
         Self {
-            guides: [None, None],
             originals,
             group,
             preview,
@@ -155,20 +154,12 @@ impl MacroGroupDrag {
         self.error = Some(format!("Placement rejected: {reason}"));
     }
 
-    pub(crate) fn bounds(&self) -> Option<Rect32> {
-        self.preview.iter().map(|p| p.rect).reduce(|mut a, b| {
-            a.include(b);
-            a
-        })
-    }
-
-    pub(crate) fn update_guided(
+    pub(crate) fn update_with_snap(
         &mut self,
-        delta: (i32, i32),
+        dx: i32,
+        dy: i32,
         core: Option<Rect32>,
         snap: Option<GridSnap>,
-        targets: impl Iterator<Item = Rect32>,
-        tolerance: Option<f64>,
     ) {
         let result = preview_macro_drag(
             &self.originals,
@@ -303,8 +294,9 @@ mod tests {
             view("a", rect(3, 4, 13, 14), false),
             view("b", rect(23, 4, 33, 14), false),
         ]);
-        drag.update_guided(
-            (17, 6),
+        drag.update_with_snap(
+            17,
+            6,
             Some(rect(0, 0, 100, 100)),
             Some(GridSnap {
                 origin_x: 0,
@@ -312,8 +304,6 @@ mod tests {
                 step_x: 10,
                 step_y: 10,
             }),
-            std::iter::empty(),
-            None,
         );
         assert!(drag.valid());
         assert_eq!(drag.preview()[0].rect, rect(20, 10, 30, 20));

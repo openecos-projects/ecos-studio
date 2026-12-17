@@ -215,6 +215,7 @@ pub(crate) enum MacroOp {
     Shift {
         direction: ShiftDirection,
         distance_dbu: i64,
+        per_item: bool,
     },
     ShiftToBoundary {
         edge: BoundaryEdge,
@@ -612,6 +613,7 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Right,
                 distance_dbu: 25,
+                per_item: false,
             },
             &[
                 view("u_a", rect(0, 0, 10, 10), MacroOrientation::R0),
@@ -998,6 +1000,7 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Right,
                 distance_dbu: 13,
+                per_item: false,
             },
             &[view("a", rect(0, 0, 10, 10), MacroOrientation::R0)],
             MacroOpBounds::default(),
@@ -1088,6 +1091,7 @@ mod tests {
                 &MacroOp::Shift {
                     direction,
                     distance_dbu: 5,
+                    per_item: true,
                 },
                 &[
                     view("a", rect(10, 10, 20, 20), MacroOrientation::R0),
@@ -1336,6 +1340,7 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Up,
                 distance_dbu: 13,
+                per_item: false,
             },
             &[view("a", rect(3, 4, 13, 14), MacroOrientation::R0)],
             MacroOpBounds::default(),

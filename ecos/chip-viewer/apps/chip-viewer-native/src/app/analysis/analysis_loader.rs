@@ -2,9 +2,7 @@ use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct AnalysisPaths {
-    pub(super) report_directory: Option<PathBuf>,
     pub(super) manifest: Option<PathBuf>,
-    pub(super) overrides: ExplicitSidecarOverrides,
     pub(super) drc_data: Option<PathBuf>,
     pub(super) drc_companion: Option<PathBuf>,
     pub(super) timing_manifest: Option<PathBuf>,
@@ -12,105 +10,9 @@ pub(super) struct AnalysisPaths {
     pub(super) antenna_data: Option<PathBuf>,
     pub(super) antenna_stats: Option<PathBuf>,
     pub(super) lvs_data: Option<PathBuf>,
-    pub(super) effective_reports: EffectiveReportPaths,
     pub(super) map_root: Option<PathBuf>,
     pub(super) step: Option<String>,
     pub(super) fallback_map_roots: [Option<PathBuf>; 2],
-}
-
-#[derive(Clone, Default)]
-pub(super) struct EffectiveReportPaths {
-    drc: Option<PathBuf>,
-    antenna: Option<PathBuf>,
-    lvs: Option<PathBuf>,
-}
-
-#[derive(Clone, Default)]
-pub(super) struct ExplicitSidecarOverrides {
-    pub(super) drc_data: bool,
-    pub(super) antenna_data: bool,
-    pub(super) antenna_stats: bool,
-    pub(super) lvs_data: bool,
-    pub(super) map_root: bool,
-}
-
-/// Sidecar paths supplied with a snapshot refresh. Omitted paths retain
-/// explicit configuration and rediscover snapshot-owned data.
-#[derive(Default)]
-pub(super) struct SnapshotSidecars {
-    pub(super) drc_data: Option<PathBuf>,
-    pub(super) drc_stats: Option<PathBuf>,
-    pub(super) antenna_data: Option<PathBuf>,
-    pub(super) antenna_stats: Option<PathBuf>,
-    pub(super) lvs_data: Option<PathBuf>,
-    pub(super) sta_feature_dir: Option<PathBuf>,
-    pub(super) map_root: Option<PathBuf>,
-}
-
-impl LoadedViewer {
-    pub(super) fn apply_snapshot_sidecars(&mut self, paths: SnapshotSidecars) {
-        let analysis = &mut self.analysis_paths;
-        for (next, effective, selection) in [
-            (
-                paths.drc_data.as_deref(),
-                analysis.effective_reports.drc.as_deref(),
-                &mut self.selected_drc,
-            ),
-            (
-                paths.antenna_data.as_deref(),
-                analysis.effective_reports.antenna.as_deref(),
-                &mut self.selected_antenna,
-            ),
-            (
-                paths.lvs_data.as_deref(),
-                analysis.effective_reports.lvs.as_deref(),
-                &mut self.selected_lvs_group,
-            ),
-        ] {
-            if next.is_some() && next != effective {
-                *selection = None;
-            }
-        }
-        for (current, overridden, next) in [
-            (
-                &mut analysis.drc_data,
-                &mut analysis.overrides.drc_data,
-                paths.drc_data,
-            ),
-            (
-                &mut analysis.antenna_data,
-                &mut analysis.overrides.antenna_data,
-                paths.antenna_data,
-            ),
-            (
-                &mut analysis.antenna_stats,
-                &mut analysis.overrides.antenna_stats,
-                paths.antenna_stats,
-            ),
-            (
-                &mut analysis.lvs_data,
-                &mut analysis.overrides.lvs_data,
-                paths.lvs_data,
-            ),
-            (
-                &mut analysis.map_root,
-                &mut analysis.overrides.map_root,
-                paths.map_root,
-            ),
-        ] {
-            if next.is_some() {
-                *current = next;
-                *overridden = true;
-            }
-        }
-        // DRC statistics have no manifest source.
-        if paths.drc_stats.is_some() {
-            analysis.drc_stats = paths.drc_stats;
-        }
-        if let Some(directory) = paths.sta_feature_dir {
-            self.explicit_timing_feature = Some((directory, timing::TimingSource::Directory));
-        }
-    }
 }
 
 impl AnalysisPaths {
@@ -219,7 +121,6 @@ impl AnalysisPaths {
 }
 
 struct AnalysisData {
-    step_report: Option<step_report::StepReport>,
     drc_overlay: Option<DrcOverlay>,
     antenna_overlay: Option<AntennaOverlay>,
     lvs_analysis: Option<lvs::LvsAnalysis>,
@@ -271,9 +172,7 @@ impl AnalysisData {
                         Some(kind @ "antenna") if paths.owns_manifest_sidecar(kind) => {
                             paths.antenna_data = Some(path.clone());
                         }
-                        Some(kind @ "lvs")
-                            if paths.owns_manifest_sidecar(kind) && !paths.overrides.lvs_data =>
-                        {
+                        Some(kind @ "lvs") if paths.owns_manifest_sidecar(kind) => {
                             paths.lvs_data = Some(path.clone());
                         }
                         Some(kind @ "timing") if paths.owns_manifest_sidecar(kind) => {
@@ -387,7 +286,6 @@ fn read_embedded_drc(path: &Path) -> anyhow::Result<Option<Vec<chip_model::DrcVi
 }
 
 pub(super) struct AnalysisLoader {
-    pub(super) report_only: bool,
     receiver: Receiver<AnalysisData>,
     geometry_epoch: Option<u64>,
 }
@@ -487,24 +385,9 @@ impl LoadedViewer {
         self.drc_overlay = None;
         self.antenna_overlay = None;
         self.lvs_analysis = None;
-        if let Some(loader) = self.analysis_loader.as_mut() {
-            loader.selections = selections;
-        } else {
-            ReportSelections::default().restore(self);
-        }
         self.refresh_timing();
         if !self.analysis_tab_user_selected && self.analysis_tab != AnalysisTab::Timing {
             self.analysis_tab = self.default_analysis_tab();
-        }
-    }
-
-    pub(super) fn update_step_dock(&mut self) {
-        if self.switching_analysis {
-            if self.macro_staging.is_none() {
-                self.left_dock_tab = Some(self.default_analysis_dock());
-            }
-            self.switching_analysis =
-                self.analysis_loader.is_some() || self.timing_loading.is_some();
         }
     }
 
@@ -530,8 +413,6 @@ impl LoadedViewer {
                 self.analysis_loader = None;
                 self.analysis_load_error =
                     Some("Analysis data loader stopped before returning results".into());
-                ReportSelections::default().restore(self);
-                self.update_step_dock();
                 return;
             }
         };
@@ -540,25 +421,9 @@ impl LoadedViewer {
         if self.timing.is_none() && self.timing_loading.is_none() {
             self.attach_timing_feature_dir(analysis.timing_directory, analysis.timing_manifest);
         }
-        self.step_report = analysis.step_report;
         self.drc_overlay = analysis.drc_overlay;
         self.antenna_overlay = analysis.antenna_overlay;
         self.lvs_analysis = analysis.lvs_analysis;
-        self.analysis_paths.effective_reports = EffectiveReportPaths {
-            drc: self
-                .drc_overlay
-                .as_ref()
-                .and_then(|overlay| overlay.data_path.clone()),
-            antenna: self
-                .antenna_overlay
-                .as_ref()
-                .and_then(|overlay| overlay.data_path.clone()),
-            lvs: self
-                .lvs_analysis
-                .as_ref()
-                .map(|report| report.data_path().to_path_buf()),
-        };
-        selections.restore(self);
         self.map_catalog = analysis.map_catalog;
         self.map_catalog_error = analysis.map_catalog_error;
         self.expanded_map_categories = self
@@ -585,14 +450,10 @@ impl LoadedViewer {
         if let Some((item, layout)) = default_map {
             self.activate_map_item(&item, layout.as_deref());
         }
-        self.update_step_dock();
     }
 
     pub(super) fn default_analysis_tab(&self) -> AnalysisTab {
-        if self.left_dock_tab == Some(LeftDockTab::Clock)
-            && self.clock_tree.is_some()
-            && self.analysis_tab_user_selected
-        {
+        if self.clock_tree.as_ref().is_some_and(|tree| tree.is_open()) {
             AnalysisTab::ClockTree
         } else if self.drc_overlay.is_some() {
             AnalysisTab::Drc
@@ -600,12 +461,8 @@ impl LoadedViewer {
             AnalysisTab::Lvs
         } else if self.antenna_overlay.is_some() {
             AnalysisTab::Antenna
-        } else if self.map_catalog.is_none() && self.step_report.is_some() {
-            AnalysisTab::Report
         } else if self.map_catalog.is_none() && self.clock_tree.is_some() {
             AnalysisTab::ClockTree
-        } else if self.map_catalog.is_none() && self.timing.is_some() {
-            AnalysisTab::Timing
         } else {
             AnalysisTab::Map
         }
@@ -810,7 +667,7 @@ mod tests {
             (Some("lvs"), [false, false, true, false]),
             (Some("STA_ecc"), [false, false, false, true]),
         ] {
-            let mut paths = AnalysisPaths {
+            let paths = AnalysisPaths {
                 step: step.map(str::to_owned),
                 ..Default::default()
             };
@@ -858,7 +715,7 @@ mod tests {
             map_root: Some(feature.clone()),
             ..Default::default()
         };
-        let mut load = || {
+        let load = || {
             paths
                 .start_for_scene(Some(&native))
                 .0

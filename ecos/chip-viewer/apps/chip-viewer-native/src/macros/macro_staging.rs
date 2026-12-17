@@ -9,7 +9,6 @@
 //! multi-selection, placement constraints, and reconciliation against
 //! snapshots that already contain placed macros.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -181,7 +180,6 @@ impl<'a> IntoIterator for &'a MacroSelection {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StagedMacro {
     pub name: String,
     #[cfg(test)]
@@ -206,25 +204,7 @@ pub(crate) struct MacroPlacementView {
     pub staged: bool,
 }
 
-#[derive(Clone)]
-pub(crate) struct PlacedEdit {
-    pub shape_id: u64,
-    pub rect: Rect32,
-    pub snapshot_orient: MacroOrientation,
-}
-
-#[derive(Default)]
-pub(crate) struct SavedPlacements {
-    staged: Vec<StagedMacro>,
-    placed_edits: BTreeMap<String, PlacedEdit>,
-    orientations: BTreeMap<String, MacroOrientation>,
-    statuses: BTreeMap<String, PlacementStatus>,
-}
-
 pub(crate) struct MacroStagingState {
-    pub(crate) placed_shape_ids: RefCell<BTreeMap<String, ShapeId>>,
-    pub saved: SavedPlacements,
-    pub placed_edits: BTreeMap<String, PlacedEdit>,
     pub staged: Vec<StagedMacro>,
     pub selection: MacroSelection,
     /// Orientations of macros that already have a placed shape; the snapshot
@@ -620,9 +600,6 @@ impl MacroStagingState {
     /// stdcell blob).
     pub(crate) fn expanded_world(&self, base: Rect32) -> Rect32 {
         let mut world = base;
-        for edit in self.placed_edits.values() {
-            world.include(edit.rect);
-        }
         for macro_entry in &self.staged {
             world.include(macro_entry.rect);
         }
@@ -1173,9 +1150,6 @@ mod tests {
                     rect: Rect32::default(),
                 })
                 .collect(),
-            placed_shape_ids: Default::default(),
-            saved: Default::default(),
-            placed_edits: Default::default(),
             selection: MacroSelection::default(),
             orient_by_name: BTreeMap::new(),
             status_by_name: BTreeMap::new(),

@@ -37,6 +37,47 @@ export function clearHomeSnapshotCache(): void {
   layoutUrls.clear()
 }
 
+export function clearWorkspacePreviewCache(path: string): void {
+  const key = workspaceKey(path)
+  const preview = latestPreviewByWorkspace.get(key)
+  if (!preview) return
+  revoke(preview.url)
+  latestPreviewByWorkspace.delete(key)
+  previewVersion.value += 1
+}
+
+export function latestWorkspaceLayoutThumbnail(workspacePath?: string): string | null {
+  void previewVersion.value
+  const key = workspaceKey(workspacePath)
+  const preview = latestPreviewByWorkspace.get(key)
+  if (!preview) return null
+  latestPreviewByWorkspace.delete(key)
+  latestPreviewByWorkspace.set(key, preview)
+  return preview.url
+}
+
+function rememberWorkspacePreview(
+  key: string,
+  layout: { url: string; blob: Blob },
+): void {
+  const previous = latestPreviewByWorkspace.get(key)
+  const preview =
+    previous?.sourceUrl === layout.url
+      ? previous
+      : { url: URL.createObjectURL(layout.blob), sourceUrl: layout.url }
+  if (previous && previous !== preview) revoke(previous.url)
+  latestPreviewByWorkspace.delete(key)
+  latestPreviewByWorkspace.set(key, preview)
+  if (latestPreviewByWorkspace.size > 4) {
+    const oldest = latestPreviewByWorkspace.keys().next().value!
+    clearWorkspacePreviewCache(oldest)
+  } else if (previous !== preview) {
+    previewVersion.value += 1
+  }
+}
+
+onWorkspaceRerunPrepared(({ projectPath }) => clearWorkspacePreviewCache(projectPath))
+
 export function useHomeSnapshots() {
   const { currentProject } = useWorkspace()
   const session = useBackendWorkspaceSession()

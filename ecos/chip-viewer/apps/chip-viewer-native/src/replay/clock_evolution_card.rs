@@ -23,7 +23,7 @@ impl ReplayApp {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if pill(ui, "Auto", cyan(), choice == ClockCompareView::Auto).clicked() {
+                if pill(ui, "Auto", CYAN, choice == ClockCompareView::Auto).clicked() {
                     choice = ClockCompareView::Auto;
                 }
                 for stage in stages {
@@ -31,7 +31,7 @@ impl ReplayApp {
                     let ready = preview != ClockCompareView::PostRoute || self.clock_load.is_none();
                     if ui
                         .add_enabled_ui(ready, |ui| {
-                            pill(ui, stage.label, stage.kind.card_color(), choice == preview)
+                            pill(ui, stage.label, stage.kind.color(), choice == preview)
                         })
                         .inner
                         .clicked()
@@ -51,7 +51,7 @@ impl ReplayApp {
                 ui.label(
                     RichText::new("Topology summary (no timing arrivals recorded)")
                         .size(11.0)
-                        .color(muted()),
+                        .color(MUTED),
                 );
             }
         });
@@ -90,7 +90,7 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) -> Rect {
         .striped(true)
         .show(ui, |ui| {
             for name in ["Stage", "Depth", "Buf", "Skew", "Max (ns)"] {
-                ui.label(RichText::new(name).size(10.0).strong().color(muted()));
+                ui.label(RichText::new(name).size(10.0).strong().color(MUTED));
             }
             ui.end_row();
             let mut previous_skew = None;
@@ -102,7 +102,7 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) -> Rect {
                             RichText::new(stage.label)
                                 .size(10.0)
                                 .strong()
-                                .color(stage.kind.card_color()),
+                                .color(stage.kind.color()),
                         )
                         .wrap_mode(egui::TextWrapMode::Extend),
                     )
@@ -114,10 +114,8 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) -> Rect {
                     ));
                     if stage.skew_ns.is_none() {
                         ui.add(
-                            egui::Label::new(
-                                RichText::new("Topology only").size(9.0).color(muted()),
-                            )
-                            .wrap_mode(egui::TextWrapMode::Extend),
+                            egui::Label::new(RichText::new("Topology only").size(9.0).color(MUTED))
+                                .wrap_mode(egui::TextWrapMode::Extend),
                         );
                     }
                 });
@@ -134,14 +132,14 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) -> Rect {
                     if let Some((current, previous)) = stage.skew_ns.zip(previous_skew) {
                         let delta = current - previous;
                         let color = if delta < 0.0 {
-                            emerald()
+                            EMERALD
                         } else if delta > 0.0 {
-                            amber()
+                            AMBER
                         } else {
-                            muted()
+                            MUTED
                         };
                         egui::Frame::NONE
-                            .fill(glass().lerp_to_gamma(color, 0.15))
+                            .fill(GLASS.lerp_to_gamma(color, 0.15))
                             .corner_radius(3)
                             .inner_margin(egui::Margin::symmetric(2, 0))
                             .show(ui, |ui| {
@@ -167,12 +165,12 @@ impl Histogram {
             RichText::new("Sink latency · arrival records")
                 .size(11.0)
                 .strong()
-                .color(text()),
+                .color(TEXT),
         );
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
         let chart = Rect::from_min_max(rect.min + vec2(1.0, 8.0), rect.max - vec2(1.0, 17.0));
         let painter = ui.painter();
-        painter.rect_filled(chart, 4.0, obsidian());
+        painter.rect_filled(chart, 4.0, OBSIDIAN);
         let peak = self
             .series
             .iter()
@@ -182,7 +180,7 @@ impl Histogram {
             .unwrap_or(1);
         for fraction in [0.5, 1.0] {
             let y = chart.top() + chart.height() * fraction;
-            painter.hline(chart.x_range(), y, Stroke::new(1.0, border()));
+            painter.hline(chart.x_range(), y, Stroke::new(1.0, BORDER));
         }
         for (kind, bins) in &self.series {
             let mut path = Vec::with_capacity(BIN_COUNT * 2 + 2);
@@ -195,13 +193,13 @@ impl Histogram {
                     painter.rect_filled(
                         Rect::from_min_max(pos2(left, top), pos2(left + step, chart.bottom())),
                         0.0,
-                        kind.card_color().gamma_multiply(0.18),
+                        kind.color().gamma_multiply(0.18),
                     );
                 }
                 path.extend([pos2(left, top), pos2(left + step, top)]);
             }
             path.push(chart.right_bottom());
-            painter.add(Shape::line(path, Stroke::new(1.5, kind.card_color())));
+            painter.add(Shape::line(path, Stroke::new(1.5, kind.color())));
         }
         let axis_label = |value: f64, x, align| {
             painter.text(
@@ -209,7 +207,7 @@ impl Histogram {
                 align,
                 format!("{value:.3} ns"),
                 FontId::monospace(10.0),
-                muted(),
+                MUTED,
             );
         };
         if self.min_ns == self.max_ns {
@@ -223,12 +221,8 @@ impl Histogram {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let (swatch, _) = ui.allocate_exact_size(vec2(9.0, 2.0), Sense::hover());
-                    ui.painter().rect_filled(swatch, 1.0, kind.card_color());
-                    ui.label(
-                        RichText::new(kind.label())
-                            .size(10.0)
-                            .color(kind.card_color()),
-                    );
+                    ui.painter().rect_filled(swatch, 1.0, kind.color());
+                    ui.label(RichText::new(kind.label()).size(10.0).color(kind.color()));
                 });
             }
         });

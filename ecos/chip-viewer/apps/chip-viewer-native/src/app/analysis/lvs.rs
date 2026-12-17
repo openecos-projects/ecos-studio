@@ -9,11 +9,8 @@ use super::{
 };
 
 pub(super) struct LvsAnalysis {
-    filter: String,
-    type_filter: Option<String>,
     data_path: PathBuf,
     run_state: Option<String>,
-    summary_counts: Vec<(String, usize)>,
     connectivity: Vec<LvsConnectivityAnomaly>,
     entities: Vec<LvsEntityAnomaly>,
     groups: Vec<LvsFaultGroup>,
@@ -22,10 +19,15 @@ pub(super) struct LvsAnalysis {
     load_error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LvsFocusRequest {
+    pub(super) group_index: usize,
+    pub(super) bbox: Rect32,
+}
+
 pub(super) enum LvsSidebarAction {
     ToggleShowAll,
-    Highlight(String),
-    Select(usize),
+    FocusGroup(LvsFocusRequest),
 }
 
 #[derive(Debug, PartialEq)]
@@ -123,11 +125,8 @@ impl LvsAnalysis {
 
     fn failed(data_path: PathBuf, load_error: String) -> Self {
         Self {
-            filter: String::new(),
-            type_filter: None,
             data_path,
             run_state: None,
-            summary_counts: Vec::new(),
             connectivity: Vec::new(),
             entities: Vec::new(),
             groups: Vec::new(),
@@ -137,7 +136,7 @@ impl LvsAnalysis {
         }
     }
 
-    pub(super) fn anomaly_count(&self) -> usize {
+    fn anomaly_count(&self) -> usize {
         self.connectivity.len() + self.entities.len() + self.groups.len()
     }
 
@@ -158,36 +157,8 @@ impl LvsAnalysis {
         self.bbox
     }
 
-    fn ensure_filtered_groups(&mut self) -> &[usize] {
-        let key = (
-            self.filter.clone(),
-            self.type_filter.clone(),
-            self.groups.len(),
-        );
-        if self.cached_filter_key.as_ref() != Some(&key) {
-            let query = self.filter.trim().to_lowercase();
-            self.cached_filtered_indices.clear();
-            self.cached_filtered_indices.extend(
-                self.groups
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, g)| {
-                        self.type_filter
-                            .as_ref()
-                            .is_none_or(|kind| kind == &g.violation_type)
-                            && (query.is_empty()
-                                || g.violation_type.to_lowercase().contains(&query)
-                                || g.net.to_lowercase().contains(&query))
-                    })
-                    .map(|(i, _)| i),
-            );
-            self.cached_filter_key = Some(key);
-        }
-        &self.cached_filtered_indices
-    }
-
     fn sidebar(
-        &mut self,
+        &self,
         ui: &mut egui::Ui,
         selected_group: Option<usize>,
         show_all: bool,
@@ -234,102 +205,51 @@ impl LvsAnalysis {
         }
 
         if self.anomaly_count() == 0 {
-            super::clean_card(ui, "LVS Clean · 0 anomalies");
-            if let Some(state) = &self.run_state {
-                ui.small(state);
-            }
-            ui.horizontal_wrapped(|ui| {
-                for (name, count) in &self.summary_counts {
-                    ui.small(format!("{name} {count}"));
-                }
-            });
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("No LVS anomalies detected")
+                    .size(13.0)
+                    .color(ecos_text_secondary()),
+            );
             return None;
         }
 
-        ui.horizontal(|ui| {
-            section_heading(ui, "LVS ANOMALIES");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if show_all { "Hide All" } else { "Show All" };
-                if ui
-                    .add_enabled(!self.groups.is_empty(), egui::Button::new(label).small())
-                    .clicked()
-                {
-                    action = Some(LvsSidebarAction::ToggleShowAll);
-                }
-                ui.label(
-                    egui::RichText::new(format!("{} findings", self.anomaly_count()))
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            });
-        });
-
-        ui.small(format!(
-            "Connectivity {} · Entity diffs {} · Fault groups {}",
-            self.connectivity.len(),
-            self.entities.len(),
-            self.groups.len()
-        ));
-        if !self.groups.is_empty() {
-            super::filter_input(ui, &mut self.filter, "Filter type or net");
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.type_filter, None, "All");
-                for kind in &self.distinct_types {
-                    ui.selectable_value(&mut self.type_filter, Some(kind.clone()), kind);
-                }
-            });
-        }
-        self.ensure_filtered_groups();
-        ui.horizontal(|ui| {
-            if !self.groups.is_empty() {
-                let indices = &self.cached_filtered_indices;
-                if let Some(step) = super::viewer::Step::buttons(ui, !indices.is_empty()) {
-                    let cursor = indices.iter().position(|i| Some(*i) == selected_group);
-                    if let Some(i) = step.index(cursor, indices.len()) {
-                        action = Some(LvsSidebarAction::Select(indices[i]));
+        egui::ScrollArea::vertical()
+            .id_salt("chip_viewer_lvs_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if !self.connectivity.is_empty() {
+                    ui.add_space(8.0);
+                    section_heading(ui, "CONNECTIVITY");
+                    for anomaly in &self.connectivity {
+                        lvs_connectivity_card(ui, anomaly);
+                        ui.add_space(6.0);
                     }
                 }
-            }
-        });
-        if !self.connectivity.is_empty() {
-            ui.add_space(6.0);
-            section_heading(ui, "CONNECTIVITY");
-            for anomaly in &self.connectivity {
-                lvs_connectivity_card(ui, anomaly);
-                ui.add_space(4.0);
-            }
-        }
-        if !self.entities.is_empty() {
-            ui.add_space(6.0);
-            section_heading(ui, "ENTITY DIFFERENCES");
-            for anomaly in &self.entities {
-                lvs_entity_card(ui, anomaly);
-                ui.add_space(4.0);
-            }
-        }
-        if !self.groups.is_empty() {
-            ui.add_space(6.0);
-            section_heading(ui, "FAULT GROUPS");
-            let row_height = 114.0;
-            let count = self.cached_filtered_indices.len();
-            egui::ScrollArea::vertical()
-                .id_salt("chip_viewer_lvs_scroll")
-                .auto_shrink([false, false])
-                .show_rows(ui, row_height, count, |ui, range| {
-                    for &group_index in &self.cached_filtered_indices[range] {
-                        let group = &self.groups[group_index];
-                        if let Some(request) = lvs_fault_group_card(
-                            ui,
-                            group,
-                            group_index,
-                            selected_group == Some(group_index),
-                        ) {
-                            action = Some(request);
+
+                if !self.entities.is_empty() {
+                    ui.add_space(8.0);
+                    section_heading(ui, "ENTITY DIFFERENCES");
+                    for anomaly in &self.entities {
+                        lvs_entity_card(ui, anomaly);
+                        ui.add_space(6.0);
+                    }
+                }
+
+                if !self.groups.is_empty() {
+                    ui.add_space(8.0);
+                    section_heading(ui, "FAULT GROUPS");
+                    for (group_index, group) in self.groups.iter().enumerate() {
+                        if lvs_fault_group_card(ui, group, selected_group == Some(group_index)) {
+                            action = group
+                                .bbox
+                                .map(|bbox| LvsFocusRequest { group_index, bbox })
+                                .map(LvsSidebarAction::FocusGroup);
                         }
                         ui.add_space(6.0);
                     }
-                });
-        }
+                }
+            });
         action
     }
 }
@@ -340,7 +260,7 @@ impl LoadedViewer {
         let show_all = self.show_all_lvs;
         let action = self
             .lvs_analysis
-            .as_mut()
+            .as_ref()
             .and_then(|analysis| analysis.sidebar(ui, selected_group, show_all));
         match action {
             Some(LvsSidebarAction::ToggleShowAll) => {
@@ -360,21 +280,14 @@ impl LoadedViewer {
                     }
                 }
             }
-            Some(LvsSidebarAction::Highlight(net)) => self.highlight_net(&net),
-            Some(LvsSidebarAction::Select(index)) => {
-                self.selected_lvs_group = Some(index);
+            Some(LvsSidebarAction::FocusGroup(focus)) => {
                 self.show_all_lvs = false;
-                if let Some(bbox) = self
-                    .lvs_analysis
-                    .as_ref()
-                    .and_then(|a| a.groups[index].bbox)
-                {
-                    self.pending_focus = Some(PendingFocus {
-                        bbox: contextual_map_focus_bbox(bbox),
-                        select_shape_id: None,
-                        transition: FocusTransition::Animated,
-                    });
-                }
+                self.selected_lvs_group = Some(focus.group_index);
+                self.pending_focus = Some(PendingFocus {
+                    bbox: contextual_map_focus_bbox(focus.bbox),
+                    select_shape_id: None,
+                    transition: FocusTransition::Animated,
+                });
             }
             None => {}
         }
@@ -443,17 +356,12 @@ fn lvs_entity_card(ui: &mut egui::Ui, anomaly: &LvsEntityAnomaly) {
         });
 }
 
-fn lvs_fault_group_card(
-    ui: &mut egui::Ui,
-    group: &LvsFaultGroup,
-    group_index: usize,
-    selected: bool,
-) -> Option<LvsSidebarAction> {
-    let mut focus_requested = None;
+fn lvs_fault_group_card(ui: &mut egui::Ui, group: &LvsFaultGroup, selected: bool) -> bool {
+    let mut focus_requested = false;
     egui::Frame::NONE
         .fill(ui.visuals().faint_bg_color)
         .stroke(if selected {
-            egui::Stroke::new(1.5, ecos_accent())
+            egui::Stroke::new(1.5, egui::Color32::WHITE)
         } else {
             egui::Stroke::NONE
         })
@@ -470,7 +378,7 @@ fn lvs_fault_group_card(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = ui.add_enabled(group.bbox.is_some(), egui::Button::new("Focus"));
                     if button.clicked() {
-                        focus_requested = Some(LvsSidebarAction::Select(group_index));
+                        focus_requested = true;
                     }
                 });
             });

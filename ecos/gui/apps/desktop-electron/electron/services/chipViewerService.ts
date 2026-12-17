@@ -1,12 +1,4 @@
-import { resolveChipViewerEditDomain } from './chipViewer/chipViewerEditDomain'
-import {
-  handleWireControl,
-  parseNativeSessionControlCommand,
-  type NativeSessionControlCommand,
-  type WireEditRuntime,
-} from './chipViewer/chipViewerWireEdits'
-import { eccFlowStepKey } from '@ecos-studio/shared'
-import type { ViewerEditHandler } from './chipViewer/chipViewerProcessRegistry'
+import type { ViewerServerFactory } from './chipViewer/chipViewerProcessRegistry'
 import {
   execFile as execFileCallback,
   spawn as spawnProcessCallback,
@@ -19,8 +11,6 @@ import {
   type FSWatcher,
   watch as watchFsDirectoryCallback,
 } from 'node:fs'
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
 import {
   lstat,
   mkdir,
@@ -34,6 +24,8 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   eccFlowStepKey,
+  type ChipViewerFocusTargetRequest,
+  type ChipViewerNotifyUpdatingRequest,
   type ChipViewerOpenRequest,
   type ChipViewerReloadSnapshotRequest,
   type ChipViewerResumeFlowEvent,
@@ -60,6 +52,7 @@ import {
 const BUILD_HINT =
   'Run bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only from the Studio repository root and install the ECC CLI package.'
 const VIEWER_STARTUP_HEALTH_CHECK_MS = 800
+const DEF_VIEW_STEP = 'defview'
 /** R-notation orientations accepted by the ECC place_instance operation. */
 const R_ORIENTATIONS = new Set(['R0', 'R90', 'R180', 'R270', 'MX', 'MY', 'MX90', 'MY90'])
 function isMacroPlacementStep(step: string): boolean {
@@ -167,6 +160,7 @@ interface NativeSessionControlCommand {
 }
 
 export interface ChipViewerServiceOptions {
+  createViewerIpcServer?: ViewerServerFactory
   appPath: string
   /**
    * Gives each edit bridge a process-unique idempotency namespace. ECC keeps
@@ -175,7 +169,6 @@ export interface ChipViewerServiceOptions {
    */
   bridgeIdFactory?: (sequence: number) => string
   cwd: string
-  createViewerIpcServer?: ViewerServerFactory
   env?: NodeJS.ProcessEnv
   envProvider?: () => Promise<NodeJS.ProcessEnv>
   execFile?: ExecFileRunner
@@ -204,7 +197,7 @@ export interface ChipViewerServiceOptions {
   watchDirectory?: WatchDirectory
   writeTextFile?: WriteTextFile
   workspaceResourceService: {
-    resolveStepInfoForWorkspace(
+    resolveStepInfoForWorkspace?(
       request: { id: 'layout'; step: string },
       path: string,
     ): Promise<WorkspaceStepInfoResult>
@@ -580,7 +573,6 @@ function createViewerLogPaths(logDirectory: string, step: string): ViewerLogPath
 
 function createChipViewerProcessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const {
-    ECOS_CHIP_VIEWER_IPC_TOKEN: _ipcToken,
     ELECTRON_NO_ATTACH_CONSOLE: _electronNoAttachConsole,
     ELECTRON_RUN_AS_NODE: _electronRunAsNode,
     NODE_OPTIONS: _nodeOptions,
@@ -641,23 +633,15 @@ export class ChipViewerService {
   private readonly viewerStartupCheckMs: number
   private readonly watchDirectory: WatchDirectory
   private readonly writeTextFile: WriteTextFile
-  private readonly snapshotResolver: ChipViewerSnapshotResolver
+  private readonly workspaceResourceService: ChipViewerServiceOptions['workspaceResourceService']
   /** See ChipViewerServiceOptions.onWorkspaceRevisionChanged. */
   onWorkspaceRevisionChanged?: ChipViewerServiceOptions['onWorkspaceRevisionChanged']
   private readonly editBridgeWatchers = new Map<string, DirectoryWatcher>()
   private readonly layoutEditContexts = new Map<string, LayoutEditContext>()
   private readonly openingViewers = new Map<
     string,
-    {
-      mode: ChipViewerMode
-      request: ChipViewerOpenRequest
-      promise: Promise<ChipViewerOpenResult>
-    }
+    { mode: ChipViewerMode; promise: Promise<ChipViewerOpenResult> }
   >()
-  private readonly nativeViewers: ChipViewerSessions
-  onStateChanged?: (event: ChipViewerStateEvent) => void
-  onSelectionChanged?: (event: ChipViewerSelectionEvent) => void
-  onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
   private readonly openViewerCounts = new Map<string, number>()
   private readonly replayLoadingSessions = new Map<string, ReplayViewerSession>()
   private disposed = false
@@ -689,64 +673,79 @@ export class ChipViewerService {
       options.viewerStartupCheckMs ?? VIEWER_STARTUP_HEALTH_CHECK_MS
     this.watchDirectory = options.watchDirectory ?? defaultWatchDirectory
     this.writeTextFile = options.writeTextFile ?? defaultWriteTextFile
-    this.snapshotResolver = new ChipViewerSnapshotResolver({
-      resolveStepInfo: (step, workspacePath) =>
-        workspacePath
-          ? options.workspaceResourceService.resolveStepInfoForWorkspace(
-              { id: 'layout', step },
-              workspacePath,
-            )
-          : options.workspaceResourceService.resolveStepInfo({ id: 'layout', step }),
-      fileExists: this.fileExists,
-      realPath: this.realPath,
-      readTextFile: this.readTextFile,
-    })
+    this.workspaceResourceService = options.workspaceResourceService
     this.onWorkspaceRevisionChanged = options.onWorkspaceRevisionChanged
-    this.nativeViewers = new ChipViewerSessions({
-      createServer: options.createViewerIpcServer,
-      isEditActive: (path) => this.isLayoutEditActive(path),
-      isSaving: (path) => this.savingProjectPaths.has(path),
-      onState: (event) => this.onStateChanged?.(event),
-      onSelection: (event) => this.onSelectionChanged?.(event),
-      onResumeFlow: (event) => this.onResumeFlow?.(event),
-      onSnapshotReloaded: async (_workspacePath, _step, editCommandDirectory) => {
-        if (!editCommandDirectory) return
-        const context = this.layoutEditContexts.get(editCommandDirectory)
-        if (!context || context.dirty) return
-        const session = await this.layoutEditRuntime?.workspaceSession?.(
-          context.workspaceHandle,
-        )
-        if (typeof session?.workspaceRevision === 'number')
-          context.workspaceRevision = session.workspaceRevision
-      },
-      resolveSnapshot: async (path, step, fixedScope) => {
-        const inputs = await this.snapshotResolver.resolveSaved(
-          path,
-          step,
-          'view',
-          fixedScope,
-        )
-        return {
-          paths: snapshotPaths(inputs),
-          result: {
-            spawned: false,
-            geometryManifestPath: inputs.manifestPath,
-            workspaceStepDirectory: inputs.workspaceStepDirectory,
-          },
-        }
-      },
-      launch: (request, mode) =>
-        this.openOnce(request.step, request.projectPath, mode, request),
-    })
+  }
+
+  private readonly runningWorkspaces = new Set<string>()
+  onStateChanged?: (event: ChipViewerStateEvent) => void
+  onSelectionChanged?: (event: ChipViewerSelectionEvent) => void
+  onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
+
+  // The ECCDB binary uses command files. It cannot acknowledge live IPC requests.
+  private unsupportedControl(): Promise<never> {
+    return Promise.reject(
+      new Error('This ECCDB viewer requires reopening the snapshot for live controls.'),
+    )
+  }
+
+  focusTarget(_request: ChipViewerFocusTargetRequest): Promise<void> {
+    return this.unsupportedControl()
+  }
+
+  setTheme(_theme: ChipViewerTheme): Promise<void> {
+    return this.unsupportedControl()
+  }
+
+  notifySnapshotUpdating(_request: ChipViewerNotifyUpdatingRequest): Promise<void> {
+    return this.unsupportedControl()
+  }
+
+  reloadSnapshot(_request: ChipViewerReloadSnapshotRequest): Promise<void> {
+    return this.unsupportedControl()
+  }
+
+  isLayoutEditActive(workspacePath: string): boolean {
+    const root = resolve(workspacePath)
+    return (
+      this.savingProjectPaths.has(root) ||
+      [...this.openingViewers].some(
+        ([key, entry]) => entry.mode === 'edit' && key.startsWith(root + '\u0000'),
+      ) ||
+      [...this.layoutEditContexts.values()].some(
+        (context) => context.projectPath === root,
+      )
+    )
+  }
+
+  async beginWorkspaceRun(
+    request: ChipViewerNotifyUpdatingRequest,
+    guard: () => void,
+  ): Promise<() => Promise<void>> {
+    const root = resolve(request.workspacePath)
+    guard()
+    if (this.isLayoutEditActive(root) || this.runningWorkspaces.has(root)) {
+      throw Object.assign(new Error('Workspace is editing or running.'), {
+        code: 'WORKSPACE_MUTATION_BUSY',
+      })
+    }
+    this.runningWorkspaces.add(root)
+    let released = false
+    return async () => {
+      if (!released) this.runningWorkspaces.delete(root)
+      released = true
+    }
   }
 
   async open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult> {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const projectPath = resolve(request.projectPath)
-    const requestedMode = normalizeChipViewerMode(request.mode)
-    const editDomain = resolveChipViewerEditDomain(request.step, requestedMode)
-    const mode =
-      requestedMode === 'replay' ? 'replay' : editDomain === 'none' ? 'view' : 'edit'
+    const mode = normalizeChipViewerMode(request.mode)
+    if (mode === 'edit' && this.runningWorkspaces.has(projectPath)) {
+      throw Object.assign(new Error('Workspace is running.'), {
+        code: 'WORKSPACE_MUTATION_BUSY',
+      })
+    }
     const step = mode === 'replay' ? 'replay' : request.step
     const key = this.viewerKey(projectPath, step)
     const opening = this.openingViewers.get(key)
@@ -761,19 +760,11 @@ export class ChipViewerService {
           new Error(`Chip Viewer is already opening this step in ${opening.mode} mode.`),
         )
       }
-      if (opening.request.theme !== request.theme) {
-        return opening.promise.then(() => this.open(request))
-      }
       return opening.promise
     }
 
-    const promise =
-      mode === 'replay'
-        ? this.openOnce(step, projectPath, mode, request)
-        : this.nativeViewers.run(projectPath, () =>
-            this.nativeViewers.open({ ...request, projectPath, editDomain }, mode),
-          )
-    this.openingViewers.set(key, { mode, request, promise })
+    const promise = this.openOnce(step, projectPath, mode)
+    this.openingViewers.set(key, { mode, promise })
     void promise.then(
       () => this.openingViewers.delete(key),
       () => this.openingViewers.delete(key),
@@ -785,7 +776,6 @@ export class ChipViewerService {
     step: string,
     projectPath: string,
     mode: ChipViewerMode,
-    request: ChipViewerOpenRequest,
   ): Promise<ChipViewerOpenResult> {
     if (mode === 'replay') {
       const manifestPath = await buildReplayCatalog(projectPath)
@@ -906,9 +896,6 @@ export class ChipViewerService {
     if (snapshotInputs.antennaDataPath) {
       viewerArgs.push('--antenna-data', snapshotInputs.antennaDataPath)
     }
-    if (snapshotInputs.antennaStatisPath) {
-      viewerArgs.push('--antenna-statis', snapshotInputs.antennaStatisPath)
-    }
     if (snapshotInputs.mapRootPath) {
       viewerArgs.push('--map-root', snapshotInputs.mapRootPath)
     }
@@ -919,11 +906,7 @@ export class ChipViewerService {
       viewerArgs.push('--lvs-data', snapshotInputs.lvsDataPath)
     }
     if (mode === 'edit') {
-      if (this.nativeViewers.isRunning(projectPath))
-        viewerArgs.push('--readonly-while-running')
       viewerArgs.push(
-        '--edit-domain',
-        editDomain,
         '--edit-command-dir',
         viewerSnapshotInputs.editCommandDirectory,
         '--edit-result-dir',
@@ -934,39 +917,12 @@ export class ChipViewerService {
       }
     }
 
-    const result: ChipViewerOpenResult = {
-      editCommandDirectory,
-      editResultDirectory,
-      geometryManifestPath: viewerManifestPath,
-      ...(mode === 'edit' && editDomain === 'macro'
-        ? {
-            macroStaging: macroStagingPath
-              ? { enabled: true }
-              : {
-                  enabled: false,
-                  warning:
-                    macroStagingWarning ??
-                    'Macro placement data could not be prepared; the viewer opened in move-only mode.',
-                },
-          }
-        : {}),
-      spawned: true,
-      workspaceStepDirectory: snapshotInputs.workspaceStepDirectory,
-    }
-    let ipc: Awaited<ReturnType<ChipViewerSessions['processes']['start']>> | undefined
+    const releaseViewer = this.trackOpenViewer(projectPath, step)
     try {
-      ipc = await this.nativeViewers.processes.start(
-        { ...request, projectPath, step, editDomain },
-        mode,
-        result,
-        snapshotPaths(snapshotInputs),
-        layoutEdit?.dirty,
-        handleEdit,
-      )
       await this.launchViewer(
         viewerPath,
         env,
-        [...viewerArgs, ...ipc.args],
+        viewerArgs,
         {
           snapshotPath: viewerManifestPath,
           workspaceStepDirectory: snapshotInputs.workspaceStepDirectory,
@@ -978,8 +934,6 @@ export class ChipViewerService {
             this.stopEditCommandBridge(editCommandDirectory)
           }
         },
-        undefined,
-        ipc,
       )
     } catch (error) {
       releaseViewer()
@@ -988,8 +942,6 @@ export class ChipViewerService {
       }
       throw error
     }
-    return result
-  }
 
     return {
       editCommandDirectory,
@@ -1047,15 +999,7 @@ export class ChipViewerService {
   }
 
   async isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus> {
-    const workspacePath = resolve(request.projectPath)
-    const saving = this.savingProjectPaths.has(workspacePath)
-    if (request.includeWorkspaceState) {
-      const status = this.nativeViewers.processes.status(
-        workspacePath,
-        request.step === 'Home' ? undefined : request.step,
-      )
-      return { workspacePath, open: status.state?.open ?? false, saving, ...status }
-    }
+    const saving = (this.savingProjectPaths.get(resolve(request.projectPath)) ?? 0) > 0
     const key = this.viewerKey(
       request.projectPath,
       normalizeChipViewerMode(request.mode) === 'replay' ? 'replay' : request.step,
@@ -1063,40 +1007,10 @@ export class ChipViewerService {
     const loading = this.replayLoadingSessions.get(key)
     const replayLoading = loading ? await loading.progress.read() : undefined
     return {
-      open:
-        this.openingViewers.has(key) ||
-        (this.openViewerCounts.get(key) ?? 0) > 0 ||
-        (request.mode !== 'replay' &&
-          this.nativeViewers.processes.hasProcess(workspacePath, request.step)),
+      open: this.openingViewers.has(key) || (this.openViewerCounts.get(key) ?? 0) > 0,
       ...(saving ? { saving: true } : {}),
       ...(replayLoading ? { replayLoading } : {}),
     }
-  }
-
-  beginWorkspaceRun(
-    request: ChipViewerNotifyUpdatingRequest,
-    guard: () => void,
-  ): Promise<() => Promise<void>> {
-    const workspacePath = resolve(request.workspacePath)
-    return this.nativeViewers.beginRun({ ...request, workspacePath }, () => {
-      guard()
-      if (this.savingProjectPaths.has(workspacePath)) {
-        throw Object.assign(new Error('Chip Viewer is saving layout edits.'), {
-          code: 'WORKSPACE_MUTATION_BUSY',
-        })
-      }
-    })
-  }
-
-  isLayoutEditActive(workspacePath: string): boolean {
-    const root = resolve(workspacePath)
-    return (
-      this.savingProjectPaths.has(root) ||
-      this.nativeViewers.processes.hasDirtyProcess(root) ||
-      [...this.layoutEditContexts.values()].some(
-        (context) => context.projectPath === root && context.dirty,
-      )
-    )
   }
 
   isWorkspaceMutationBusy(workspaceHandle: string): boolean {
@@ -1282,11 +1196,9 @@ export class ChipViewerService {
     },
     onExit?: () => void,
     replay?: ReplayViewerSession,
-    ipc?: { ready: Promise<boolean>; token: string },
   ): Promise<void> {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const viewerEnv = createChipViewerProcessEnv(env)
-    if (ipc) viewerEnv.ECOS_CHIP_VIEWER_IPC_TOKEN = ipc.token
     if (snapshotInputs.viewStep) viewerEnv.ECOS_CHIP_VIEWER_STEP = snapshotInputs.viewStep
     else delete viewerEnv.ECOS_CHIP_VIEWER_STEP
     const { snapshotPath } = snapshotInputs
@@ -1324,7 +1236,7 @@ export class ChipViewerService {
         env: viewerEnv,
         stdio: ['ignore', stdoutFd, stderrFd],
       })
-      const startup = this.waitForViewerStartup(child, onExit, ipc?.ready)
+      const startup = this.waitForViewerStartup(child, onExit)
       if (replay) replay.child = child
       this.closeOpenLogFile(stdoutFd)
       stdoutFd = null
@@ -1343,7 +1255,7 @@ export class ChipViewerService {
       const stderrContent = await this.readStderrTail(launchContext.stderrLogPath)
       throw new Error(
         viewerLaunchFailureMessage(
-          `Chip viewer failed to launch: ${ipc ? detail.replaceAll(ipc.token, '[redacted]') : detail}`,
+          `Chip viewer failed to launch: ${detail}`,
           launchContext,
           stderrContent,
         ),
@@ -1379,7 +1291,6 @@ export class ChipViewerService {
   private waitForViewerStartup(
     child: SpawnedViewerProcess,
     onViewerExit?: () => void,
-    ipcReady?: Promise<boolean>,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       let startupResolved = false
@@ -1405,15 +1316,13 @@ export class ChipViewerService {
         }
       })
       child.once('exit', onExit)
-      const finish = () => {
-        clearTimeout(timer)
-        startupResolved = true
-        resolve()
-      }
-      const timer = setTimeout(finish, Math.max(0, this.viewerStartupCheckMs))
-      void ipcReady?.then((ready) => {
-        if (ready && !startupResolved) finish()
-      })
+      const timer = setTimeout(
+        () => {
+          startupResolved = true
+          resolve()
+        },
+        Math.max(0, this.viewerStartupCheckMs),
+      )
     })
   }
 
@@ -1492,52 +1401,6 @@ export class ChipViewerService {
     await this.renameFile(temporary, path)
   }
 
-  private editIpcHandler(
-    runtime: LayoutImageRuntime,
-    inputs: SnapshotInputs,
-    context: LayoutEditContext,
-  ): ViewerEditHandler {
-    const directory = inputs.editCommandDirectory
-    return async (event) => {
-      if (this.layoutEditContexts.get(directory) !== context)
-        throw new Error('Edit session closed')
-      const command = event.type === 'edit_command' ? event.command : event.request
-      const raw = JSON.stringify(command)
-      const control =
-        event.type === 'edit_control' ? parseNativeSessionControlCommand(raw) : undefined
-      const file = control
-        ? `control-${control.action}-${control.command_id}.json`
-        : `command-${command.command_id}.json`
-      const key = join(directory, file)
-      let pending = this.socketEditResults.get(key)
-      if (!pending) {
-        const saving = control?.action === 'save'
-        if (saving) this.changeSaveCount(context, 1)
-        pending = (
-          control
-            ? this.handleSessionControlCommand(
-                runtime,
-                raw,
-                undefined,
-                context,
-                control.action,
-                inputs,
-              )
-            : this.handleGeometryEditCommand(raw, context)
-        ).finally(() => {
-          if (saving) this.changeSaveCount(context, -1)
-        })
-        this.socketEditResults.set(key, pending)
-      }
-      return {
-        type: control ? 'edit_control_result' : 'edit_result',
-        result: await pending,
-      }
-    }
-  }
-
-  private readonly socketEditResults = new Map<string, Promise<Record<string, unknown>>>()
-
   private startEditCommandBridge(
     snapshotInputs: SnapshotInputs,
     layoutEdit: LayoutEditContext,
@@ -1560,9 +1423,6 @@ export class ChipViewerService {
     this.editBridgeWatchers.get(editCommandDirectory)?.close()
     this.editBridgeWatchers.delete(editCommandDirectory)
     this.layoutEditContexts.delete(editCommandDirectory)
-    for (const key of this.socketEditResults.keys()) {
-      if (dirname(key) === editCommandDirectory) this.socketEditResults.delete(key)
-    }
     for (const commandPath of this.processedEditCommands) {
       if (dirname(commandPath) === editCommandDirectory) {
         this.processedEditCommands.delete(commandPath)
@@ -1615,11 +1475,11 @@ export class ChipViewerService {
     layoutEdit: LayoutEditContext,
     expectedAction: NativeSessionControlCommand['action'],
     snapshotInputs: SnapshotInputs,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<void> {
     let command: NativeSessionControlCommand | undefined
     let saving = false
     try {
-      command = parseNativeSessionControlCommand(raw)
+      command = parseNativeSessionControlCommand(await this.readTextFile(commandPath))
       if (command.action !== expectedAction) {
         throw new Error('session control action does not match its file name')
       }
@@ -1647,58 +1507,10 @@ export class ChipViewerService {
           layoutEdit.workspaceHandle,
           (this.savingWorkspaceHandles.get(layoutEdit.workspaceHandle) ?? 0) + 1,
         )
-      }
-      if (command.edit_kind === 'wire') {
-        const target =
-          layoutEdit.editCommandDirectory &&
-          this.nativeViewers.processes.currentEditTarget(
-            layoutEdit.projectPath,
-            layoutEdit.editCommandDirectory,
-          )
-        if (!target)
-          throw new Error('The viewer snapshot changed. Reopen the step before editing.')
-        const context = {
-          ...layoutEdit,
-          step: target.step,
-          geometryManifestPath: target.manifest,
-        }
-        if (
-          eccFlowStepKey(context.step) !== eccFlowStepKey(layoutEdit.step) ||
-          target.manifest !== layoutEdit.geometryManifestPath
-        ) {
-          const saved = await this.snapshotResolver.resolveSaved(
-            layoutEdit.projectPath,
-            context.step,
-            'view',
-            true,
-          )
-          if (
-            !(await this.snapshotResolver.sameManifest(
-              saved.manifestPath,
-              target.manifest,
-            ))
-          )
-            throw new Error('The displayed geometry does not match this workspace step.')
-        }
-        if (progressPath)
-          await this.writeSessionActionProgress(progressPath, command, {
-            message: 'Processing wire edits',
-            percent: 10,
-            phase:
-              command.action === 'save'
-                ? 'saving'
-                : command.action === 'verify'
-                  ? 'verifying_artifacts'
-                  : 'discarding',
-          })
-        const result = await handleWireControl(
-          command,
-          context,
-          this.layoutEditRuntime,
-          () => {
-            layoutEdit.workspaceRevision = context.workspaceRevision
-            this.notifyWorkspaceRevisionChanged(layoutEdit)
-          },
+        const projectPath = resolve(layoutEdit.projectPath)
+        this.savingProjectPaths.set(
+          projectPath,
+          (this.savingProjectPaths.get(projectPath) ?? 0) + 1,
         )
         saving = true
         await this.writeSessionActionProgress(progressPath, command, {
@@ -1800,14 +1612,20 @@ export class ChipViewerService {
         })
       }
 
-      layoutEdit.dirty = false
-      return {
-        accepted: true,
-        action: command.action,
-        command_id: command.command_id,
-        geometry_manifest_path: geometryManifestPath,
-        message,
-      }
+      await this.writeTextFile(
+        resultPath,
+        `${JSON.stringify(
+          {
+            accepted: true,
+            action: command.action,
+            command_id: command.command_id,
+            geometry_manifest_path: geometryManifestPath,
+            message,
+          },
+          null,
+          2,
+        )}\n`,
+      )
     } catch (error) {
       if (command) {
         try {
@@ -1906,7 +1724,7 @@ export class ChipViewerService {
   }
 
   private async writeSessionActionProgress(
-    progressPath: string | undefined,
+    progressPath: string,
     command: NativeSessionControlCommand,
     progress: {
       message: string
@@ -1914,7 +1732,6 @@ export class ChipViewerService {
       phase: 'saving' | 'discarding' | 'published' | 'reloading_geometry' | 'failed'
     },
   ): Promise<void> {
-    if (!progressPath) return
     const temporaryProgressPath = `${progressPath}.tmp`
     await this.ensureDirectory(dirname(progressPath))
     await this.writeTextFile(
@@ -1937,19 +1754,28 @@ export class ChipViewerService {
     resultPath: string,
     action: NativeSessionControlCommand['action'],
     error: unknown,
-  ): Record<string, unknown> {
-    let commandId: number | string = 0
+  ): Promise<void> {
+    let commandId = 0
     try {
-      commandId = parseNativeSessionControlCommand(raw).command_id
+      commandId = parseNativeSessionControlCommand(
+        await this.readTextFile(commandPath),
+      ).command_id
     } catch {
       // Preserve a machine-readable rejection even if the command is malformed.
     }
-    return {
-      accepted: false,
-      action,
-      command_id: commandId,
-      message: error instanceof Error ? error.message : String(error),
-    }
+    await this.writeTextFile(
+      resultPath,
+      `${JSON.stringify(
+        {
+          accepted: false,
+          action,
+          command_id: commandId,
+          message: error instanceof Error ? error.message : String(error),
+        },
+        null,
+        2,
+      )}\n`,
+    )
   }
 
   private async prepareViewer() {

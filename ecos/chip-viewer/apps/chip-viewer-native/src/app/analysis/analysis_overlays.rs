@@ -33,7 +33,13 @@ pub(super) struct DrcOverlay {
     pub(super) load_error: Option<String>,
 }
 
-type AntennaTypeState = DrcTypeState;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AntennaTypeState {
+    pub(super) name: String,
+    pub(super) total_count: usize,
+    pub(super) layer_counts: BTreeMap<String, usize>,
+    pub(super) visible: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AntennaViolation {
@@ -163,6 +169,13 @@ impl DrcOverlay {
 
     pub(super) fn total_count(&self) -> usize {
         self.type_states.iter().map(|state| state.total_count).sum()
+    }
+
+    pub(super) fn selected_type_count(&self) -> usize {
+        self.type_states
+            .iter()
+            .filter(|state| state.visible)
+            .count()
     }
 
     pub(super) fn set_all_visible(&mut self, visible: bool) {
@@ -376,6 +389,13 @@ impl AntennaOverlay {
         self.type_states.iter().map(|state| state.total_count).sum()
     }
 
+    pub(super) fn selected_type_count(&self) -> usize {
+        self.type_states
+            .iter()
+            .filter(|state| state.visible)
+            .count()
+    }
+
     pub(super) fn set_all_visible(&mut self, visible: bool) {
         for state in &mut self.type_states {
             state.visible = visible;
@@ -500,13 +520,7 @@ fn merge_antenna_counts(
             target_counts.total_count = source_counts.total_count;
         }
         for (layer, count) in source_counts.layer_counts {
-            if !target_counts
-                .layer_counts
-                .keys()
-                .any(|key| key.eq_ignore_ascii_case(&layer))
-            {
-                target_counts.layer_counts.insert(layer, count);
-            }
+            target_counts.layer_counts.entry(layer).or_insert(count);
         }
     }
 }

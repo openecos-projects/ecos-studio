@@ -110,6 +110,8 @@ pub struct ConnectivityMetadata {
     pub endpoint_type: String,
     pub instance_name: String,
     pub pin_name: String,
+    #[serde(default)]
+    pub pin_direction: String,
     pub master_name: String,
 }
 
@@ -117,6 +119,12 @@ pub struct ConnectivityMetadata {
 pub struct NetMetadata {
     pub name: String,
     pub kind: String,
+}
+
+impl NetMetadata {
+    pub fn is_pdn(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("power") || self.kind.eq_ignore_ascii_case("ground")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]

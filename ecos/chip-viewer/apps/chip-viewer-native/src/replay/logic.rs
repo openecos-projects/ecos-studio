@@ -1,6 +1,5 @@
 //! Logical synthesis snapshots, grouped by cell type; never presented as placement.
-use super::report_stage::{panel, pill};
-use crate::replay::console_style as palette;
+use super::report_stage::{panel, pill, AMBER, TEAL};
 use crate::replay::data::{read, Recording};
 use egui::{Color32, RichText, Vec2};
 use serde::Deserialize;
@@ -93,21 +92,13 @@ impl Logic {
                             track,
                             1.0,
                             if reached {
-                                palette::cyan()
+                                TEAL
                             } else {
-                                palette::themed(Color32::from_rgb(44, 67, 82), palette::border())
+                                Color32::from_rgb(44, 67, 82)
                             },
                         );
                     }
-                    pill(
-                        ui,
-                        label,
-                        if reached {
-                            palette::cyan()
-                        } else {
-                            palette::themed(Color32::GRAY, palette::muted())
-                        },
-                    );
+                    pill(ui, label, if reached { TEAL } else { Color32::GRAY });
                 }
             });
         });
@@ -130,13 +121,8 @@ impl Logic {
                 ("Area", area.unwrap_or_else(|| "Unavailable".into())),
             ]) {
                 panel(column, |ui| {
-                    palette::muted_label(ui, key);
-                    ui.label(
-                        RichText::new(value)
-                            .size(22.0)
-                            .strong()
-                            .color(palette::cyan()),
-                    );
+                    ui.weak(key);
+                    ui.label(RichText::new(value).size(22.0).strong().color(TEAL));
                 });
             }
         });
@@ -157,7 +143,7 @@ impl Logic {
                         name,
                         &format!("{count} · {share:.1}%"),
                         **count as f32 / max as f32 * bar_growth(progress, i),
-                        palette::cyan(),
+                        TEAL,
                     );
                 }
             });
@@ -171,7 +157,7 @@ impl Logic {
                         &format!("{} -> {}", edge.source, edge.target),
                         &edge.count.to_string(),
                         edge.count as f32 / max as f32 * bar_growth(progress, i),
-                        palette::amber(),
+                        AMBER,
                     );
                 }
             });
@@ -203,11 +189,8 @@ fn row(ui: &mut egui::Ui, name: &str, value: &str, fraction: f32, color: Color32
         track.min,
         Vec2::new(track.width() * fraction, track.height()),
     );
-    ui.painter().rect_filled(
-        track,
-        2,
-        palette::themed(Color32::from_rgb(28, 51, 67), palette::obsidian()),
-    );
+    ui.painter()
+        .rect_filled(track, 2, Color32::from_rgb(28, 51, 67));
     if fraction > 0.0 {
         ui.painter()
             .rect_filled(fill.expand(1.0), 2, color.gamma_multiply(0.22));
@@ -215,33 +198,4 @@ fn row(ui: &mut egui::Ui, name: &str, value: &str, fraction: f32, color: Color32
             .rect_filled(fill, 2, color.gamma_multiply(0.75));
     }
     ui.add_space(3.0);
-}
-
-#[test]
-fn synthesis_cards_paint_the_report_surface_in_both_themes() {
-    use crate::app::UiTheme;
-    for (theme, visuals, surface) in [
-        (UiTheme::Light, egui::Visuals::light(), Color32::WHITE),
-        (
-            UiTheme::Dark,
-            egui::Visuals::dark(),
-            Color32::from_rgb(12, 29, 45),
-        ),
-    ] {
-        let ctx = egui::Context::default();
-        ctx.set_visuals(visuals);
-        palette::set_theme(theme);
-        let output = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                palette::style(ui);
-                Logic::default().show(ui, None, &[], 1.0);
-            });
-        });
-        // The stage header, four KPIs and both ranked lists share this surface.
-        let cards = output.shapes.iter().filter(|shape| {
-            matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.fill == surface && rect.stroke.color == palette::report_border())
-        });
-        assert_eq!(cards.count(), 7);
-    }
 }

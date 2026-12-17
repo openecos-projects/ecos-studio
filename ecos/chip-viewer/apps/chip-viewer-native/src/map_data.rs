@@ -150,7 +150,7 @@ impl MapCatalog {
             i.source
                 .path()
                 .file_name()
-                .is_some_and(|n| n == "total_power_w.csv" || n == "total_power_w.gdisplay")
+                .is_some_and(|n| n == "total_power_w.csv")
         })?;
         Some((item.clone(), category.layout_path.clone()))
     }
@@ -1059,28 +1059,6 @@ mod tests {
         assert_eq!(heatmap.value(peak.0, peak.1), Some(1.0));
         assert!(peak.0 == 2 || peak.0 == 4);
         assert!((2..=4).contains(&peak.1));
-
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn discovers_gdisplay_maps_without_layout_csv() {
-        let root = temp_directory("map-gdisplay-discovery");
-        let congestion = root.join("congestion_map");
-        fs::create_dir_all(&congestion).unwrap();
-        let display = congestion.join("egr_overflow_h.gdisplay");
-        fs::write(&display, b"placeholder").unwrap();
-        fs::write(congestion.join("egr_overflow_h.csv"), "1.0\n").unwrap();
-
-        let catalog = MapCatalog::discover_csv(&root).unwrap();
-        assert_eq!(catalog.categories.len(), 1);
-        assert_eq!(catalog.categories[0].id, "congestion_map");
-        assert!(catalog.categories[0].layout_path.is_none());
-        assert_eq!(catalog.categories[0].items.len(), 1);
-        assert!(matches!(
-            catalog.categories[0].items[0].source,
-            MapSource::Geometry(ref path) if path == &display
-        ));
 
         fs::remove_dir_all(root).unwrap();
     }

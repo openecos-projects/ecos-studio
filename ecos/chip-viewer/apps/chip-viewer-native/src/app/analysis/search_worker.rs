@@ -6,61 +6,7 @@ use std::sync::Condvar;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
 pub(super) const SEARCH_RESULT_LIMIT: usize = 1_000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum SearchPatternMode {
-    Literal,
-    #[default]
-    Glob,
-    Regex,
-}
-
-impl SearchPatternMode {
-    pub(super) const ALL: [Self; 3] = [Self::Literal, Self::Glob, Self::Regex];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Literal => "Literal",
-            Self::Glob => "Glob",
-            Self::Regex => "Regex",
-        }
-    }
-
-    fn compile(self, query: &str) -> Result<Regex, regex::Error> {
-        let expression = match self {
-            Self::Literal => regex::escape(query),
-            Self::Glob => {
-                let mut expression = String::new();
-                let mut literal_start = 0;
-                for (index, ch) in query.char_indices() {
-                    let wildcard = match ch {
-                        '*' => ".*",
-                        '?' => ".",
-                        _ => continue,
-                    };
-                    expression.push_str(&regex::escape(&query[literal_start..index]));
-                    expression.push_str(wildcard);
-                    literal_start = index + ch.len_utf8();
-                }
-                expression.push_str(&regex::escape(&query[literal_start..]));
-                expression
-            }
-            Self::Regex => return Regex::new(query),
-        };
-        regex::RegexBuilder::new(&expression)
-            .case_insensitive(true)
-            .build()
-    }
-}
-
-pub(super) struct SearchMatchItem {
-    pub(super) label: String,
-    pub(super) kind: &'static str,
-    pub(super) shape_id: ShapeId,
-    pub(super) bbox: Rect32,
-}
-
 pub(super) struct SearchResult {
-    pub(super) matches: Vec<SearchMatchItem>,
     pub(super) shape_ids: BTreeSet<ShapeId>,
     pub(super) truncated: bool,
     pub(super) error: Option<String>,
@@ -69,7 +15,6 @@ pub(super) struct SearchResult {
 struct ScheduledSearch {
     query: String,
     mode: SearchMode,
-    pattern_mode: SearchPatternMode,
     ready_at: Instant,
 }
 
@@ -150,18 +95,12 @@ impl SearchWorker {
         }
     }
 
-    pub(super) fn schedule(
-        &mut self,
-        query: String,
-        mode: SearchMode,
-        pattern_mode: SearchPatternMode,
-    ) {
+    pub(super) fn schedule(&mut self, query: String, mode: SearchMode) {
         self.cancel();
         if !query.trim().is_empty() {
             self.scheduled = Some(ScheduledSearch {
                 query,
                 mode,
-                pattern_mode,
                 ready_at: Instant::now() + SEARCH_DEBOUNCE,
             });
         }
@@ -290,12 +229,6 @@ fn run_search(
             error: Some(format!("Invalid search pattern: {error}")),
         }),
     }
-    Some(SearchResult {
-        matches,
-        shape_ids: bounded.shape_ids.into_iter().collect(),
-        truncated: bounded.truncated,
-        error: None,
-    })
 }
 
 fn native_net_search(
@@ -535,15 +468,14 @@ mod tests {
         let mut worker = SearchWorker::spawn(move |request, _| {
             sender.send(request.query.clone()).unwrap();
             Some(SearchResult {
-                matches: Vec::new(),
                 shape_ids: BTreeSet::new(),
                 truncated: false,
                 error: None,
             })
         });
 
-        worker.schedule("old".into(), SearchMode::All, SearchPatternMode::Glob);
-        worker.schedule("latest".into(), SearchMode::All, SearchPatternMode::Glob);
+        worker.schedule("old".into(), SearchMode::All);
+        worker.schedule("latest".into(), SearchMode::All);
         let scheduled = worker.scheduled.as_mut().unwrap();
         scheduled.ready_at = Instant::now() + Duration::from_secs(60);
         worker.poll_start(None);
@@ -575,7 +507,6 @@ mod tests {
                 _ => panic!("replaced search reached worker"),
             };
             Some(SearchResult {
-                matches: Vec::new(),
                 shape_ids: BTreeSet::from([id]),
                 truncated: false,
                 error: None,

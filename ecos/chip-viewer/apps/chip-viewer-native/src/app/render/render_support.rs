@@ -32,49 +32,44 @@ pub(super) fn color32(rgba: [u8; 4]) -> egui::Color32 {
 }
 
 pub(super) fn ecos_canvas() -> egui::Color32 {
-    theme_fonts::palette([24, 24, 28], [250, 251, 253])
+    egui::Color32::from_rgb(24, 24, 28)
 }
 
 pub(super) fn ecos_panel() -> egui::Color32 {
-    theme_fonts::palette([34, 34, 38], [239, 242, 247])
+    egui::Color32::from_rgb(34, 34, 38)
 }
 
 pub(crate) fn ecos_border() -> egui::Color32 {
-    theme_fonts::palette([54, 54, 58], [177, 185, 198])
+    egui::Color32::from_rgb(54, 54, 58)
 }
 
 pub(super) fn ecos_text_primary() -> egui::Color32 {
-    theme_fonts::palette([227, 227, 232], [26, 34, 49])
+    egui::Color32::from_rgb(227, 227, 232)
 }
 
 pub(crate) fn ecos_text_secondary() -> egui::Color32 {
-    theme_fonts::palette([161, 161, 170], [74, 86, 104])
+    egui::Color32::from_rgb(161, 161, 170)
 }
 
 pub(super) fn ecos_info_text() -> egui::Color32 {
-    theme_fonts::palette([216, 216, 224], [40, 51, 70])
+    egui::Color32::from_rgb(216, 216, 224)
 }
 
 pub(crate) fn ecos_accent() -> egui::Color32 {
-    theme_fonts::palette([0, 191, 165], [0, 106, 92])
+    egui::Color32::from_rgb(0, 191, 165)
 }
 
 pub(crate) fn ecos_warning() -> egui::Color32 {
-    theme_fonts::palette([251, 191, 36], [143, 85, 0])
+    egui::Color32::from_rgb(251, 191, 36)
 }
 
-pub(super) fn apply_ecos_theme(ctx: &egui::Context, theme: UiTheme) {
-    theme_fonts::set_palette(theme);
-    ctx.set_theme(match theme {
-        UiTheme::Dark => egui::Theme::Dark,
-        UiTheme::Light => egui::Theme::Light,
-    });
-    let mut visuals = theme.visuals();
+pub(super) fn apply_ecos_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
     visuals.override_text_color = Some(ecos_text_primary());
     visuals.panel_fill = ecos_panel();
     visuals.window_fill = ecos_panel();
     visuals.extreme_bg_color = ecos_canvas();
-    visuals.faint_bg_color = theme_fonts::palette([40, 40, 45], [230, 235, 242]);
+    visuals.faint_bg_color = egui::Color32::from_rgb(40, 40, 45);
     visuals.window_stroke = egui::Stroke::new(1.0_f32, ecos_border());
     visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(0, 191, 165, 48);
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, ecos_accent());
@@ -82,17 +77,10 @@ pub(super) fn apply_ecos_theme(ctx: &egui::Context, theme: UiTheme) {
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
     visuals.widgets.inactive.bg_fill = ecos_canvas();
     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.widgets.hovered.bg_fill = theme_fonts::palette([39, 57, 57], [218, 237, 234]);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(39, 57, 57);
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    visuals.widgets.active.bg_fill = theme_fonts::palette([35, 72, 66], [195, 226, 220]);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(35, 72, 66);
     visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    for widgets in [
-        &mut visuals.widgets.inactive,
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-    ] {
-        widgets.corner_radius = egui::CornerRadius::same(4);
-    }
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
@@ -112,8 +100,25 @@ pub(super) fn section_heading(ui: &mut egui::Ui, label: &str) {
 }
 
 pub(super) fn analysis_tab_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
-    let response =
-        ui.add(egui::Button::new(egui::RichText::new(label).small().strong()).selected(selected));
+    let width = match label {
+        "ANTENNA" => 64.0,
+        "CLOCK TREE" => 92.0,
+        _ => 52.0,
+    };
+    let response = ui.add_sized(
+        egui::vec2(width, 28.0),
+        egui::Button::new(
+            egui::RichText::new(label)
+                .strong()
+                .size(12.5)
+                .color(if selected {
+                    ecos_text_primary()
+                } else {
+                    ecos_text_secondary()
+                }),
+        )
+        .frame(false),
+    );
     if selected {
         ui.painter().line_segment(
             [
@@ -452,53 +457,112 @@ pub(super) fn info_panel_label(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(egui::RichText::new(text).size(12.5).color(ecos_info_text()));
 }
 
-pub(super) fn success_color(ui: &egui::Ui) -> egui::Color32 {
-    if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(96, 222, 152)
-    } else {
-        egui::Color32::from_rgb(12, 111, 61)
-    }
-}
-
-pub(super) fn clean_card(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let color = success_color(ui);
-    egui::Frame::group(ui.style())
-        .stroke(egui::Stroke::new(1.0, color))
-        .fill(color.gamma_multiply(0.09))
+pub(super) fn drc_type_card(ui: &mut egui::Ui, state: &mut DrcTypeState) {
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (icon, _) =
-                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                let point = |x, y| icon.min + egui::vec2(x, y);
-                ui.painter().add(egui::Shape::line(
-                    vec![point(1., 7.), point(5., 11.), point(13., 2.)],
-                    egui::Stroke::new(2., color),
-                ));
-                ui.colored_label(color, egui::RichText::new(text).strong());
+                ui.checkbox(&mut state.visible, "");
+                ui.label(
+                    egui::RichText::new(&state.name)
+                        .strong()
+                        .size(13.5)
+                        .color(ecos_text_primary()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(state.total_count.to_string())
+                            .size(12.5)
+                            .color(ecos_info_text()),
+                    );
+                });
             });
-        })
-        .response
+            let layer_summary = drc_layer_counts_summary(&state.layer_counts);
+            if !layer_summary.is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(layer_summary)
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            }
+        });
 }
 
-pub(super) fn filter_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> bool {
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 20.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let cleared = ui.small_button("×").on_hover_text("Clear filter").clicked();
-            if cleared {
-                text.clear();
+pub(super) fn antenna_type_card(ui: &mut egui::Ui, state: &mut AntennaTypeState) {
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut state.visible, "");
+                ui.label(
+                    egui::RichText::new(&state.name)
+                        .strong()
+                        .size(13.5)
+                        .color(ecos_text_primary()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(state.total_count.to_string())
+                            .size(12.5)
+                            .color(ecos_info_text()),
+                    );
+                });
+            });
+            let layer_summary = antenna_layer_counts_summary(&state.layer_counts);
+            if !layer_summary.is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(layer_summary)
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
             }
-            ui.add_sized(
-                [ui.available_width(), 20.0],
-                egui::TextEdit::singleline(text).hint_text(hint),
-            )
-            .changed()
-                || cleared
-        },
-    )
-    .inner
+        });
+}
+
+pub(super) fn drc_layer_counts_summary(layer_counts: &BTreeMap<String, usize>) -> String {
+    const MAX_LAYER_SUMMARY_ITEMS: usize = 6;
+    let mut parts = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .take(MAX_LAYER_SUMMARY_ITEMS)
+        .map(|(layer, count)| format!("{layer}: {count}"))
+        .collect::<Vec<_>>();
+    let omitted = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .count()
+        .saturating_sub(MAX_LAYER_SUMMARY_ITEMS);
+    if omitted > 0 {
+        parts.push(format!("+{omitted} layers"));
+    }
+    parts.join("  ")
+}
+
+pub(super) fn antenna_layer_counts_summary(layer_counts: &BTreeMap<String, usize>) -> String {
+    const MAX_LAYER_SUMMARY_ITEMS: usize = 6;
+    let mut parts = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .take(MAX_LAYER_SUMMARY_ITEMS)
+        .map(|(layer, count)| format!("{layer}: {count}"))
+        .collect::<Vec<_>>();
+    let omitted = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .count()
+        .saturating_sub(MAX_LAYER_SUMMARY_ITEMS);
+    if omitted > 0 {
+        parts.push(format!("+{omitted} layers"));
+    }
+    parts.join("  ")
 }
 
 pub(super) fn single_line_query_text(text: &str) -> String {
@@ -565,10 +629,6 @@ pub(super) fn style_for_owner_type(style: LayerStyle, owner_type: Option<OwnerTy
     // above would otherwise mute it to dark gray.
     if owner_type == Some(OwnerType::InstanceHalo) {
         halo_texture_style(style)
-    } else if owner_type == Some(OwnerType::InstanceBBox) {
-        owner_category
-            .and_then(DrawingCategory::instance_class)
-            .map_or(style, |kind| kind.viewer_style_2d(style))
     } else {
         style
     }
@@ -880,13 +940,6 @@ pub(super) fn paint_shape_label_overlay(
 
     let font = egui::FontId::proportional(overlay.font_size);
     let clipped = painter.with_clip_rect(clip_rect);
-    if overlay.kind.is_pin() {
-        clipped.rect_filled(
-            overlay.rect.expand(2.0),
-            4.0,
-            egui::Color32::from_rgba_unmultiplied(6, 10, 18, 225),
-        );
-    }
     let galley = painter.layout_no_wrap(overlay.text.clone(), font, color);
     let angle = if overlay.vertical {
         std::f32::consts::FRAC_PI_2
@@ -1324,8 +1377,6 @@ pub(super) fn paint_native_grid_overlay(
 /// Flylines collapse into visual noise below this on-screen span, so they
 /// are skipped entirely (most valuable at extreme zoom-out).
 const FLYLINE_MIN_SCREEN_SPAN_PX: f32 = 6.0;
-const FLYLINE_SINK_MIN_LENGTH_PX: f32 = 14.0;
-const FLYLINE_SINK_RADIUS_PX: f32 = 1.5;
 /// Per-frame caps for flyline painting. Without them, a full-chip view of a
 /// multi-million-pin design pushes hundreds of thousands of dashed segments
 /// into the painter every frame, which exhausts memory while zooming.
@@ -1342,25 +1393,8 @@ pub(super) fn paint_unrouted_net_guides(
     zoom: f32,
     pan: egui::Vec2,
 ) -> usize {
-    paint_unrouted_net_guides_with_overrides(
-        painter, guides, visibility, viewport, world, canvas, zoom, pan, None,
-    )
-}
-
-pub(super) fn paint_unrouted_net_guides_with_overrides(
-    painter: &egui::Painter,
-    guides: &[UnroutedNetGuide],
-    visibility: ObjectVisibility,
-    viewport: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    overrides: Option<&BTreeMap<String, bool>>,
-) -> usize {
-    let selected = select_guide_lines(
-        guides, visibility, viewport, world, canvas, zoom, pan, overrides,
-    );
+    let selected =
+        select_unrouted_net_guide_lines(guides, visibility, viewport, world, canvas, zoom, pan);
     let clip = painter.clip_rect();
     let cull = clip != canvas
         && painter.ctx().tessellation_options(|options| {
@@ -1376,23 +1410,21 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
         if painted_hub_for != Some(guide_index) {
             painted_hub_for = Some(guide_index);
             if canvas.contains(hub) {
-                let radius = if guide.directed { 3.0 } else { 2.5 };
-                painter.circle_filled(hub, radius, stroke.color);
+                painter.circle_filled(hub, 2.5, stroke.color);
             }
         }
         let endpoint =
             world_to_screen_point(guide.pin_centers[pin_index], world, canvas, zoom, pan);
-        let clip_margin = flyline_clip_margin(guide);
-        let dashes = FlylineDashes::clipped(hub, endpoint, canvas.expand(clip_margin));
-        drawn += usize::from(dashes.as_ref().is_some_and(|dashes| dashes.len() != 0));
+        let mut segments = dash_segments(hub, endpoint, 8.0, 5.0).peekable();
+        drawn += usize::from(segments.peek().is_some());
         if cull
             && !screen_line_bounds(hub, endpoint)
-                .expand(clip_margin)
+                .expand(stroke.width)
                 .intersects(clip)
         {
             continue;
         }
-        for [begin, end] in dashes.iter().flat_map(FlylineDashes::segments) {
+        for [begin, end] in segments {
             if !cull
                 || screen_line_bounds(begin, end)
                     .expand(stroke.width)
@@ -1400,11 +1432,6 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
             {
                 painter.line_segment([begin, end], stroke);
             }
-        }
-        if flyline_has_sink_marker(guide, hub, endpoint, canvas)
-            && (!cull || clip.expand(FLYLINE_SINK_RADIUS_PX).contains(endpoint))
-        {
-            painter.circle_filled(endpoint, FLYLINE_SINK_RADIUS_PX, stroke.color);
         }
     }
     drawn
@@ -1417,7 +1444,6 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
 /// within `FLYLINE_MAX_LINES_PER_FRAME` and a segment budget within
 /// `FLYLINE_MAX_SEGMENTS_PER_FRAME`, so panning and zooming paint a bounded
 /// amount of work instead of every flyline in the design.
-#[cfg(test)]
 pub(super) fn select_unrouted_net_guide_lines(
     guides: &[UnroutedNetGuide],
     visibility: ObjectVisibility,
@@ -1427,46 +1453,10 @@ pub(super) fn select_unrouted_net_guide_lines(
     zoom: f32,
     pan: egui::Vec2,
 ) -> Vec<(usize, usize)> {
-    select_guide_lines(guides, visibility, viewport, world, canvas, zoom, pan, None)
-}
-
-fn select_guide_lines(
-    guides: &[UnroutedNetGuide],
-    visibility: ObjectVisibility,
-    viewport: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    overrides: Option<&BTreeMap<String, bool>>,
-) -> Vec<(usize, usize)> {
-    let expanded_viewport = union_rect(
-        viewport,
-        screen_to_world_rect(
-            canvas.expand(FLYLINE_SINK_RADIUS_PX),
-            world,
-            canvas,
-            zoom,
-            pan,
-        ),
-    );
-    let visible_pin_end = |hub, hub_world, pin, line_clip| {
-        if pin == hub_world {
-            return None;
-        }
-        let end = world_to_screen_point(pin, world, canvas, zoom, pan);
-        screen_line_bounds(hub, end)
-            .intersects(line_clip)
-            .then_some(end)
-    };
     let mut total_lines = 0usize;
     let mut visible_guides = Vec::new();
     for (guide_index, guide) in guides.iter().enumerate() {
-        let visible = match overrides.and_then(|overrides| overrides.get(&guide.net_name)) {
-            Some(shown) => *shown && guide.bbox.intersects(expanded_viewport),
-            None => unrouted_net_guide_is_visible(guide, visibility, expanded_viewport),
-        };
-        if !visible {
+        if !unrouted_net_guide_is_visible(guide, visibility, viewport) {
             continue;
         }
         if flyline_screen_span_px(guide.bbox, world, canvas, zoom, pan) < FLYLINE_MIN_SCREEN_SPAN_PX
@@ -1474,16 +1464,18 @@ fn select_guide_lines(
             continue;
         }
         let hub = world_to_screen_point(guide.hub, world, canvas, zoom, pan);
-        let line_clip = canvas.expand(flyline_clip_margin(guide));
-        let line_count = guide
+        let pin_hits: Vec<usize> = guide
             .pin_centers
             .iter()
-            .filter(|&&pin| visible_pin_end(hub, guide.hub, pin, line_clip).is_some())
-            .count();
-        if line_count != 0 {
-            total_lines += line_count;
-            visible_guides.push((guide_index, hub));
-        }
+            .enumerate()
+            .filter(|(_, pin)| {
+                screen_line_bounds(hub, world_to_screen_point(**pin, world, canvas, zoom, pan))
+                    .intersects(canvas)
+            })
+            .map(|(pin_index, _)| pin_index)
+            .collect();
+        total_lines += pin_hits.len();
+        visible_guides.push((guide_index, guide, hub, pin_hits));
     }
     if total_lines == 0 {
         return Vec::new();
@@ -1492,22 +1484,15 @@ fn select_guide_lines(
     let mut selected = Vec::new();
     let mut line_no = 0usize;
     let mut segments_left = FLYLINE_MAX_SEGMENTS_PER_FRAME;
-    for (guide_index, hub) in visible_guides {
-        let guide = &guides[guide_index];
-        let line_clip = canvas.expand(flyline_clip_margin(guide));
-        for (pin_index, &pin) in guide.pin_centers.iter().enumerate() {
-            let Some(end) = visible_pin_end(hub, guide.hub, pin, line_clip) else {
-                continue;
-            };
-            let take_line = line_no % stride == 0;
-            line_no += 1;
-            if !take_line {
+    for (guide_index, guide, hub, pin_hits) in visible_guides {
+        for pin_index in pin_hits {
+            if line_no % stride != 0 {
+                line_no += 1;
                 continue;
             }
-            let segment_count = FlylineDashes::clipped(hub, end, line_clip)
-                .as_ref()
-                .map_or(0, FlylineDashes::len)
-                + usize::from(flyline_has_sink_marker(guide, hub, end, canvas));
+            line_no += 1;
+            let end = world_to_screen_point(guide.pin_centers[pin_index], world, canvas, zoom, pan);
+            let segment_count = dashed_line_segment_count(hub, end, 8.0, 5.0);
             if segment_count > segments_left {
                 continue;
             }
@@ -1516,23 +1501,6 @@ fn select_guide_lines(
         }
     }
     selected
-}
-
-fn flyline_clip_margin(guide: &UnroutedNetGuide) -> f32 {
-    unrouted_net_guide_stroke(net_kind_drawing_category(Some(&guide.net_kind)))
-        .width
-        .max(FLYLINE_SINK_RADIUS_PX)
-}
-
-fn flyline_has_sink_marker(
-    guide: &UnroutedNetGuide,
-    hub: egui::Pos2,
-    sink: egui::Pos2,
-    canvas: egui::Rect,
-) -> bool {
-    guide.directed
-        && canvas.expand(FLYLINE_SINK_RADIUS_PX).contains(sink)
-        && (sink - hub).length_sq() >= FLYLINE_SINK_MIN_LENGTH_PX.powi(2)
 }
 
 pub(super) fn flyline_screen_span_px(
@@ -1546,8 +1514,7 @@ pub(super) fn flyline_screen_span_px(
     screen.width().hypot(screen.height())
 }
 
-/// Segment count of an unclipped dashed line without allocating.
-#[cfg(test)]
+/// Segment count of a dashed line without allocating.
 pub(super) fn dashed_line_segment_count(
     begin: egui::Pos2,
     end: egui::Pos2,
@@ -1922,8 +1889,8 @@ pub(super) fn paint_coordinate_rulers(
         frame.right_bottom(),
     );
     let vertical = egui::Rect::from_min_max(frame.left_top(), canvas.left_bottom());
-    let background = theme_fonts::palette([34, 35, 39], [232, 237, 242]);
-    let tick_color = theme_fonts::palette([91, 94, 101], [121, 133, 147]);
+    let background = egui::Color32::from_rgb(34, 35, 39);
+    let tick_color = egui::Color32::from_rgb(91, 94, 101);
     let text_color = ecos_text_secondary();
     painter.rect_filled(horizontal, 0.0, background);
     painter.rect_filled(vertical, 0.0, background);
@@ -2104,12 +2071,14 @@ pub(super) fn orthogonal_ruler_point(anchor: Point32, pointer: Point32) -> Point
     }
 }
 
-pub(super) fn nearest_ruler_edge_snap(
-    anchor: Option<Point32>,
+pub(super) fn nearest_orthogonal_edge_snap(
+    anchor: Point32,
     pointer: Point32,
     rects: &[Rect32],
     radius: i32,
 ) -> Option<Point32> {
+    let locked = orthogonal_ruler_point(anchor, pointer);
+    let horizontal = locked.y == anchor.y;
     let max_distance_squared = i128::from(radius.max(0)).pow(2);
     let mut nearest: Option<(i128, Point32)> = None;
     let mut consider = |point: Point32| {
@@ -2124,23 +2093,6 @@ pub(super) fn nearest_ruler_edge_snap(
     };
 
     for rect in rects {
-        if rect.lx > rect.hx || rect.ly > rect.hy {
-            continue;
-        }
-        let Some(anchor) = anchor else {
-            let x = pointer.x.clamp(rect.lx, rect.hx);
-            let y = pointer.y.clamp(rect.ly, rect.hy);
-            for point in [
-                Point32 { x, y: rect.ly },
-                Point32 { x, y: rect.hy },
-                Point32 { x: rect.lx, y },
-                Point32 { x: rect.hx, y },
-            ] {
-                consider(point);
-            }
-            continue;
-        };
-        let horizontal = orthogonal_ruler_point(anchor, pointer).y == anchor.y;
         if horizontal && (rect.ly..=rect.hy).contains(&anchor.y) {
             consider(Point32 {
                 x: rect.lx,
@@ -2162,6 +2114,119 @@ pub(super) fn nearest_ruler_edge_snap(
         }
     }
     nearest.map(|(_, point)| point)
+}
+
+pub(super) fn ruler_distances(points: &[Point32], preview: Option<Point32>) -> (i64, i64) {
+    let mut x_distance = 0i64;
+    let mut y_distance = 0i64;
+    let mut add_segment = |begin: Point32, end: Point32| {
+        x_distance += (i64::from(end.x) - i64::from(begin.x)).abs();
+        y_distance += (i64::from(end.y) - i64::from(begin.y)).abs();
+    };
+    for pair in points.windows(2) {
+        add_segment(pair[0], pair[1]);
+    }
+    if let (Some(begin), Some(end)) = (points.last().copied(), preview) {
+        add_segment(begin, end);
+    }
+    (x_distance, y_distance)
+}
+
+pub(super) fn ruler_status_line(
+    points: &[Point32],
+    preview: Option<Point32>,
+    active: bool,
+    unit: CoordinateUnit,
+    dbu_per_micron: Option<u32>,
+) -> Option<String> {
+    (!points.is_empty()).then(|| {
+        let (x_distance, y_distance) = ruler_distances(points, preview);
+        format!(
+            "ruler{}: X {}, Y {}",
+            if active { "" } else { " done" },
+            format_distance_i64(x_distance, unit, dbu_per_micron),
+            format_distance_i64(y_distance, unit, dbu_per_micron)
+        )
+    })
+}
+
+pub(super) fn paint_orthogonal_ruler(
+    painter: &egui::Painter,
+    points: &[Point32],
+    preview: Option<Point32>,
+    snap_point: Option<Point32>,
+    world: Rect32,
+    canvas: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+    unit: CoordinateUnit,
+    dbu_per_micron: Option<u32>,
+) {
+    if points.is_empty() {
+        return;
+    }
+    let color = egui::Color32::from_rgb(240, 197, 78);
+    let stroke = egui::Stroke::new(1.75, color);
+    let paint_segment = |begin: Point32, end: Point32, pending: bool| {
+        let begin_screen = world_to_screen_point(begin, world, canvas, zoom, pan);
+        let end_screen = world_to_screen_point(end, world, canvas, zoom, pan);
+        if pending {
+            paint_dashed_line(painter, begin_screen, end_screen, stroke, 6.0, 4.0);
+        } else {
+            painter.line_segment([begin_screen, end_screen], stroke);
+        }
+        if begin == end {
+            return;
+        }
+        let horizontal = begin.y == end.y;
+        let distance = if horizontal {
+            (i64::from(end.x) - i64::from(begin.x)).abs()
+        } else {
+            (i64::from(end.y) - i64::from(begin.y)).abs()
+        };
+        let label = format!(
+            "{} {}",
+            if horizontal { "X" } else { "Y" },
+            format_distance_i64(distance, unit, dbu_per_micron)
+        );
+        let midpoint = begin_screen + (end_screen - begin_screen) * 0.5;
+        let (position, align) = if horizontal {
+            (
+                midpoint + egui::vec2(0.0, -5.0),
+                egui::Align2::CENTER_BOTTOM,
+            )
+        } else {
+            (midpoint + egui::vec2(5.0, 0.0), egui::Align2::LEFT_CENTER)
+        };
+        painter.text(
+            position + egui::vec2(1.0, 1.0),
+            align,
+            &label,
+            egui::FontId::monospace(11.0),
+            egui::Color32::from_black_alpha(220),
+        );
+        painter.text(position, align, label, egui::FontId::monospace(11.0), color);
+    };
+
+    for pair in points.windows(2) {
+        paint_segment(pair[0], pair[1], false);
+    }
+    if let (Some(begin), Some(end)) = (points.last().copied(), preview) {
+        paint_segment(begin, end, true);
+    }
+    for point in points {
+        let screen = world_to_screen_point(*point, world, canvas, zoom, pan);
+        painter.circle_filled(screen, 3.25, color);
+        painter.circle_stroke(screen, 4.25, egui::Stroke::new(1.0, ecos_canvas()));
+    }
+    if let Some(point) = preview {
+        let screen = world_to_screen_point(point, world, canvas, zoom, pan);
+        painter.circle_stroke(screen, 3.5, egui::Stroke::new(1.5, color));
+    }
+    if let Some(point) = snap_point {
+        let screen = world_to_screen_point(point, world, canvas, zoom, pan);
+        painter.circle_stroke(screen, 6.5, egui::Stroke::new(1.5, color));
+    }
 }
 
 pub(super) fn paint_ruler_tool_icon(
@@ -2213,16 +2278,9 @@ pub(super) fn screen_primitive_bounds(primitive: ScreenShapePrimitive) -> egui::
     }
 }
 
-pub(super) fn world_center_dbu(world: Rect32) -> [f64; 2] {
-    [
-        (f64::from(world.lx) + f64::from(world.hx)) * 0.5,
-        (f64::from(world.ly) + f64::from(world.hy)) * 0.5,
-    ]
-}
-
 pub(super) fn world_to_screen_scale(world: Rect32, canvas: egui::Rect, zoom: f32) -> f32 {
-    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
-    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
+    let world_width = (world.hx - world.lx).max(1) as f32;
+    let world_height = (world.hy - world.ly).max(1) as f32;
     let base_scale = (canvas.width() / world_width).min(canvas.height() / world_height);
     base_scale * zoom.max(0.001)
 }
@@ -2235,11 +2293,12 @@ pub(super) fn world_to_screen_point(
     pan: egui::Vec2,
 ) -> egui::Pos2 {
     let scale = world_to_screen_scale(world, canvas, zoom);
-    let [world_cx, world_cy] = world_center_dbu(world);
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
     let center = canvas.center() + pan;
     egui::pos2(
-        center.x + (f64::from(point.x) - world_cx) as f32 * scale,
-        center.y - (f64::from(point.y) - world_cy) as f32 * scale,
+        center.x + (point.x as f32 - world_cx) * scale,
+        center.y - (point.y as f32 - world_cy) * scale,
     )
 }
 
@@ -2303,15 +2362,14 @@ pub(super) fn screen_to_world_rect(
 ) -> Rect32 {
     // Large DBU extents can legitimately render below 0.001 pixels per DBU.
     // Invert the actual drawing scale so the viewport still covers the canvas.
-    let scale = f64::from(world_to_screen_scale(world, canvas, zoom));
-    let [world_cx, world_cy] = world_center_dbu(world);
-    let center = canvas.center();
+    let scale = world_to_screen_scale(world, canvas, zoom);
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
+    let center = canvas.center() + pan;
     let to_world = |pos: egui::Pos2| -> (i32, i32) {
-        let x = f64::from(pos.x) - f64::from(center.x) - f64::from(pan.x);
-        let y = f64::from(pos.y) - f64::from(center.y) - f64::from(pan.y);
         (
-            (world_cx + x / scale).round() as i32,
-            (world_cy - y / scale).round() as i32,
+            (world_cx + (pos.x - center.x) / scale).round() as i32,
+            (world_cy - (pos.y - center.y) / scale).round() as i32,
         )
     };
     let (x0, y0) = to_world(rect.left_bottom());
@@ -2371,7 +2429,7 @@ pub(super) fn cursor_status_line(
     match effective_coordinate_unit(unit, dbu_per_micron) {
         CoordinateUnit::Dbu => format!("cursor: {} {} DBU", point.x, point.y),
         CoordinateUnit::Micron => format!(
-            "cursor: {} {} µm",
+            "cursor: {} {} um",
             format_micron(point.x, dbu_per_micron),
             format_micron(point.y, dbu_per_micron)
         ),
@@ -2394,7 +2452,7 @@ pub(super) fn hover_status_line_into(
         CoordinateUnit::Micron => {
             let _ = write!(
                 buf,
-                "cursor: {} {} µm",
+                "cursor: {} {} um",
                 format_micron(point.x, dbu_per_micron),
                 format_micron(point.y, dbu_per_micron)
             );
@@ -2468,7 +2526,7 @@ pub(super) fn format_distance_i64(
     match effective_coordinate_unit(unit, dbu_per_micron) {
         CoordinateUnit::Dbu => format!("{distance_dbu} DBU"),
         CoordinateUnit::Micron => {
-            format!("{} µm", format_micron_i64(distance_dbu, dbu_per_micron))
+            format!("{} um", format_micron_i64(distance_dbu, dbu_per_micron))
         }
     }
 }
@@ -2527,8 +2585,8 @@ pub(super) fn zoom_at_screen_pos(
     zoom_factor: f32,
     cursor: egui::Pos2,
 ) -> (f32, egui::Vec2) {
-    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
-    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
+    let world_width = (world.hx - world.lx).max(1) as f32;
+    let world_height = (world.hy - world.ly).max(1) as f32;
     let base_scale = (canvas.width() / world_width)
         .min(canvas.height() / world_height)
         .max(0.001);
@@ -2536,9 +2594,15 @@ pub(super) fn zoom_at_screen_pos(
     let new_zoom = (zoom * zoom_factor).clamp(0.05, 50_000.0);
     let old_scale = base_scale * old_zoom;
     let new_scale = base_scale * new_zoom;
-    let cursor_offset = cursor - canvas.center();
-    let world_offset = (cursor_offset - pan) / old_scale;
-    let new_pan = cursor_offset - world_offset * new_scale;
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
+    let old_center = canvas.center() + pan;
+    let cursor_world_x = world_cx + (cursor.x - old_center.x) / old_scale;
+    let cursor_world_y = world_cy - (cursor.y - old_center.y) / old_scale;
+    let new_pan = egui::vec2(
+        cursor.x - canvas.center().x - (cursor_world_x - world_cx) * new_scale,
+        cursor.y - canvas.center().y + (cursor_world_y - world_cy) * new_scale,
+    );
 
     (new_zoom, new_pan)
 }
@@ -2857,14 +2921,16 @@ pub(super) fn focus_view_on_bbox(
         (canvas_width / target_width).min(canvas_height / target_height) * FOCUS_VIEWPORT_FILL;
     let zoom = (target_scale / base_scale).clamp(1.0, 50_000.0);
     let scale = base_scale * zoom;
-    let [world_cx, world_cy] = world_center_dbu(world);
-    let [target_cx, target_cy] = world_center_dbu(target);
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
+    let target_cx = (target.lx + target.hx) as f32 * 0.5;
+    let target_cy = (target.ly + target.hy) as f32 * 0.5;
 
     (
         zoom,
         egui::vec2(
-            ((world_cx - target_cx) * f64::from(scale)) as f32,
-            ((target_cy - world_cy) * f64::from(scale)) as f32,
+            (world_cx - target_cx) * scale,
+            (target_cy - world_cy) * scale,
         ),
     )
 }
@@ -3017,22 +3083,20 @@ pub(super) fn render_query_layer_ids(
 }
 
 #[cfg(test)]
-pub(super) fn visible_style_for_shape(
+pub(super) fn visible_style_for_shape<'a>(
     shape: &ShapeRecord,
     owner: Option<&OwnerRef>,
-    owner_category: Option<DrawingCategory>,
-    visible_layers: &BTreeMap<LayerId, LayerStyle>,
-    all_layers: &BTreeMap<LayerId, LayerStyle>,
-) -> Option<LayerStyle> {
+    visible_layers: &'a BTreeMap<LayerId, LayerStyle>,
+    all_layers: &'a BTreeMap<LayerId, LayerStyle>,
+) -> Option<&'a LayerStyle> {
     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-    let style = if shape_uses_layer_visibility(shape, owner_type) {
+    if shape_uses_layer_visibility(shape, owner_type) {
         visible_layers.get(&shape.layer_id)
     } else {
         all_layers
             .get(&shape.layer_id)
             .or_else(|| visible_layers.get(&shape.layer_id))
-    }?;
-    Some(style_for_shape(*style, owner, owner_category))
+    }
 }
 
 pub(super) fn layer_hover_text(layer: &LayerUiState) -> String {

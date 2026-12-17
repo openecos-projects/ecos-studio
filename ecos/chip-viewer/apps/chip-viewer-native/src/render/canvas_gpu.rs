@@ -8,12 +8,10 @@ pub const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_P
 pub const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
 pub const MIN_SHAPE_SCREEN_SIZE: f32 = 2.0;
 
-#[repr(C, align(16))]
+#[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CanvasUniform {
-    pub layer_visibility_mask: [u32; 4],
-    pub world_center_dbu_i: [i32; 2],
-    pub world_center_dbu_frac: [f32; 2],
+    pub world_center_dbu: [f32; 2],
     pub canvas_center_px: [f32; 2],
     pub scale_px_per_dbu: f32,
     pub pixels_per_point: f32,
@@ -25,23 +23,7 @@ pub struct CanvasUniform {
     pub visibility_mask: u32,
     pub show_context: u32,
     pub pattern_frame_fade_size_px: f32,
-    /// The first word stores the WGSL dim_factor as IEEE-754 bits. Zero keeps
-    /// existing zero-initialized uniform producers at full brightness.
-    pub reserved: [u32; 3],
-}
-
-impl CanvasUniform {
-    pub(crate) fn with_dim_factor(mut self, factor: f32) -> Self {
-        self.reserved[0] = factor.to_bits();
-        self
-    }
-
-    pub(crate) fn shape_visible(&self, slot: u8, category: u8, context_only: bool) -> bool {
-        layer_slot_visible(self.layer_visibility_mask, slot)
-            && (category == UNCATEGORIZED_DRAWING_CATEGORY
-                || self.visibility_mask & (1 << category) != 0)
-            && (!context_only || self.show_context != 0)
-    }
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -51,8 +33,7 @@ pub struct GpuShapeInstance {
     pub fill_rgba: u32,
     pub frame_rgba: u32,
     pub pattern_bits: u32,
-    /// Physical DBU diameter for lines and pixel frame width for rectangles.
-    pub width: f32,
+    pub line_width_px: f32,
 }
 
 #[cfg(test)]
@@ -137,9 +118,7 @@ pub fn pack_rgba_u32(rgba: [u8; 4]) -> u32 {
 
 pub const WGSL_CANVAS_SHADER: &str = r#"
 struct CanvasUniform {
-    layer_visibility_mask: vec4<u32>,
-    world_center_dbu_i: vec2<i32>,
-    world_center_dbu_frac: vec2<f32>,
+    world_center_dbu: vec2<f32>,
     canvas_center_px: vec2<f32>,
     scale_px_per_dbu: f32,
     pixels_per_point: f32,
@@ -151,9 +130,7 @@ struct CanvasUniform {
     visibility_mask: u32,
     show_context: u32,
     pattern_frame_fade_size_px: f32,
-    dim_factor: f32,
-    reserved1: u32,
-    reserved2: u32,
+    reserved: u32,
 };
 
 struct GpuShapeInstance {
@@ -161,7 +138,7 @@ struct GpuShapeInstance {
     fill_rgba: u32,
     frame_rgba: u32,
     pattern_bits: u32,
-    width: f32,
+    line_width_px: f32,
 };
 
 @group(0) @binding(0) var<uniform> u_canvas: CanvasUniform;
@@ -187,31 +164,6 @@ fn unpack_rgba(packed: u32) -> vec4<f32> {
     return vec4<f32>(r, g, b, a);
 }
 
-fn relative_dbu(position: i32, center: i32) -> f32 {
-    // Integer subtraction preserves nearby DBUs even at large world offsets.
-    // On signed overflow the distance is already too large to need unit precision.
-    let relative = position - center;
-    if ((position ^ center) & (position ^ relative)) < 0 {
-        return f32(position) - f32(center);
-    }
-    return f32(relative);
-}
-
-fn screen_position(position: vec2<i32>) -> vec2<f32> {
-    let relative = vec2<f32>(
-        relative_dbu(position.x, u_canvas.world_center_dbu_i.x),
-        relative_dbu(position.y, u_canvas.world_center_dbu_i.y)
-    ) - u_canvas.world_center_dbu_frac;
-    return u_canvas.canvas_center_px + vec2<f32>(relative.x, -relative.y) * u_canvas.scale_px_per_dbu;
-}
-
-fn layer_is_visible(slot: u32) -> bool {
-    if slot >= 128u {
-        return true;
-    }
-    return (u_canvas.layer_visibility_mask[slot / 32u] & (1u << (slot % 32u))) != 0u;
-}
-
 @vertex
 fn vs_main(
     @builtin(vertex_index) vertex_index: u32,
@@ -223,7 +175,6 @@ fn vs_main(
     // visible regardless of the mask. Cull hidden and zero-alpha instances
     // in the vertex stage so they never reach rasterization.
     if (category < 31u && (u_canvas.visibility_mask & (1u << category)) == 0u)
-        || !layer_is_visible(inst.pattern_bits >> 24u)
         || ((inst.pattern_bits & (1u << 23u)) != 0u && u_canvas.show_context == 0u)
         || ((inst.fill_rgba >> 24u) == 0u && (inst.frame_rgba >> 24u) == 0u) {
         var culled: VertexOutput;
@@ -243,27 +194,39 @@ fn vs_main(
     let unit_pos = quad_positions[vertex_index];
     let shape_type = (inst.pattern_bits >> 16u) & 0x3u;
 
-    var width_px = inst.width;
     var screen_min: vec2<f32>;
     var screen_max: vec2<f32>;
     var line_p1_px = vec2<f32>(0.0);
     var line_p2_px = vec2<f32>(0.0);
 
     if shape_type == 0u {
-        let lower = screen_position(inst.rect_dbu.xy);
-        let upper = screen_position(inst.rect_dbu.zw);
-        screen_min = vec2<f32>(lower.x, upper.y);
-        screen_max = vec2<f32>(upper.x, lower.y);
-        let expansion = max(vec2<f32>(u_canvas.min_shape_screen_size) - (screen_max - screen_min),
-                            vec2<f32>(0.0)) * 0.5;
-        screen_min -= expansion;
-        screen_max += expansion;
-    } else if shape_type == 1u {
-        let p1_screen = screen_position(inst.rect_dbu.xy);
-        let p2_screen = screen_position(inst.rect_dbu.zw);
+        // Rect
+        let world_min = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
+        let world_max = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
 
-        width_px = max(inst.width * u_canvas.scale_px_per_dbu, 1.0);
-        let w = width_px * 0.5;
+        screen_min = vec2<f32>(
+            u_canvas.canvas_center_px.x + (world_min.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
+            u_canvas.canvas_center_px.y - (world_max.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
+        );
+        screen_max = vec2<f32>(
+            u_canvas.canvas_center_px.x + (world_max.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
+            u_canvas.canvas_center_px.y - (world_min.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
+        );
+    } else if shape_type == 1u {
+        // Line
+        let p1_world = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
+        let p2_world = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
+
+        let p1_screen = vec2<f32>(
+            u_canvas.canvas_center_px.x + (p1_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
+            u_canvas.canvas_center_px.y - (p1_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
+        );
+        let p2_screen = vec2<f32>(
+            u_canvas.canvas_center_px.x + (p2_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
+            u_canvas.canvas_center_px.y - (p2_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
+        );
+
+        let w = max(inst.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
         screen_min = min(p1_screen, p2_screen) - vec2<f32>(w);
         screen_max = max(p1_screen, p2_screen) + vec2<f32>(w);
 
@@ -271,7 +234,12 @@ fn vs_main(
         line_p1_px = p1_screen - screen_min;
         line_p2_px = p2_screen - screen_min;
     } else {
-        let p_screen = screen_position(inst.rect_dbu.xy);
+        // Point
+        let p_world = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
+        let p_screen = vec2<f32>(
+            u_canvas.canvas_center_px.x + (p_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
+            u_canvas.canvas_center_px.y - (p_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
+        );
         let r = max(u_canvas.min_shape_screen_size, 2.0);
         screen_min = p_screen - vec2<f32>(r);
         screen_max = p_screen + vec2<f32>(r);
@@ -311,7 +279,7 @@ fn vs_main(
     out.fill_premul = fill_premul;
     out.frame_premul = frame_premul;
     out.shape_and_pattern = inst.pattern_bits & 0x3FFFFu;
-    out.line_width_px = width_px;
+    out.line_width_px = inst.line_width_px;
     out.line_p1_px = line_p1_px;
     out.line_p2_px = line_p2_px;
     return out;
@@ -406,16 +374,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if rect_px.x >= u_canvas.min_shape_screen_size || rect_px.y >= u_canvas.min_shape_screen_size {
-        let stroke_w = select(max(in.line_width_px, 1.0), 1.0, shape_type == 1u);
+        let stroke_w = max(in.line_width_px, 1.0);
         var dist_to_edge = 0.0;
         if shape_type == 0u { // Rect
             dist_to_edge = min(min(pixel_pos.x, rect_px.x - pixel_pos.x), min(pixel_pos.y, rect_px.y - pixel_pos.y));
         } else if shape_type == 1u { // Line
             let pa = pixel_pos - in.line_p1_px;
             let ba = in.line_p2_px - in.line_p1_px;
-            let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1.0e-12), 0.0, 1.0);
+            let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
             let d = length(pa - ba * h);
-            let radius = in.line_width_px * 0.5;
+            let radius = max(in.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
             dist_to_edge = radius - d;
 
             if dist_to_edge < 0.0 {
@@ -448,54 +416,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
-    let brightness = select(1.0, u_canvas.dim_factor, u_canvas.dim_factor > 0.0);
-    return vec4<f32>(out_rgb * u_canvas.global_alpha * brightness, final_a);
+    return vec4<f32>(out_rgb * u_canvas.global_alpha, final_a);
 }
 "#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tile_scissors_partition_both_axes_inside_fractional_dpi_clip() {
-        use chipgeom_format::Rect32;
-        let viewport = egui::Rect::from_min_size(egui::pos2(13.3, 7.7), egui::vec2(200., 100.));
-        let info = egui::PaintCallbackInfo {
-            viewport,
-            clip_rect: viewport.shrink(5.),
-            pixels_per_point: 1.5,
-            screen_size_px: [500, 300],
-        };
-        let uniform = CanvasUniform {
-            canvas_center_px: [100., 50.],
-            scale_px_per_dbu: 0.001,
-            pixels_per_point: 1.5,
-            screen_size_px: [200., 100.],
-            world_center_dbu_i: [101, MAX_GPU_TILE_SIZE_DBU - 101],
-            world_center_dbu_frac: [0.25, 0.75],
-            ..bytemuck::Zeroable::zeroed()
-        };
-        let scissor = |tx, ty| {
-            tile_scissor(
-                &uniform,
-                Some(Rect32 {
-                    lx: tx * MAX_GPU_TILE_SIZE_DBU,
-                    hx: (tx + 1) * MAX_GPU_TILE_SIZE_DBU,
-                    ly: ty * MAX_GPU_TILE_SIZE_DBU,
-                    hy: (ty + 1) * MAX_GPU_TILE_SIZE_DBU,
-                }),
-                &info,
-            )
-        };
-        // Viewport origin (20,12); projected shared edges round to (170,87).
-        assert_eq!(scissor(-1, 1), Some([27, 19, 143, 68]));
-        assert_eq!(scissor(0, 1), Some([170, 19, 142, 68]));
-        assert_eq!(scissor(-1, 0), Some([27, 87, 143, 67]));
-        assert_eq!(scissor(0, 0), Some([170, 87, 142, 67]));
-        assert_eq!(scissor(-2, 1), None);
-        assert_eq!(scissor(0, 2), None);
-    }
 
     #[test]
     fn gpu_canvas_env_flag_parsing() {
@@ -611,9 +538,7 @@ mod tests {
         );
 
         assert_eq!(std::mem::size_of::<GpuShapeInstance>(), 32);
-        assert_eq!(std::mem::size_of::<CanvasUniform>(), 96);
-        assert_eq!(instances[0].pattern_bits >> 24, 127);
-        assert_eq!(instances[1].pattern_bits >> 24, 128);
+        assert_eq!(std::mem::size_of::<CanvasUniform>(), 64);
         assert_eq!((instances[0].pattern_bits >> 18) & 0x1f, 3);
         assert_eq!((instances[1].pattern_bits >> 18) & 0x1f, 16);
         assert_eq!((instances[0].pattern_bits >> 23) & 1, 0);
@@ -666,6 +591,13 @@ impl CanvasGpuResources {
             log::warn!("GPU device lacks storage buffers; GPU canvas disabled");
             return None;
         }
+
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Canvas Uniform Buffer"),
+            size: std::mem::size_of::<CanvasUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("WGSL_CANVAS_SHADER"),
@@ -742,22 +674,7 @@ impl CanvasGpuResources {
             cache: None,
         });
 
-        Some(Self::for_pass(device, pipeline, bind_group_layout))
-    }
-
-    fn for_pass(
-        device: &wgpu::Device,
-        pipeline: wgpu::RenderPipeline,
-        bind_group_layout: wgpu::BindGroupLayout,
-    ) -> Self {
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Canvas Uniform Buffer"),
-            size: std::mem::size_of::<CanvasUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        Self {
+        Some(Self {
             pipeline,
             bind_group_layout,
             uniform_buffer,
@@ -776,7 +693,6 @@ pub fn pack_gpu_instance(
     style: chip_display::LayerStyle,
     category: u8,
     context_only: bool,
-    layer_slot: u8,
 ) -> GpuShapeInstance {
     let (rect_dbu, shape_type) = match geometry {
         chip_model::ShapeGeometry::Rect(rect)
@@ -799,18 +715,14 @@ pub fn pack_gpu_instance(
     let pattern_bits = (shape_type << 16)
         | pattern_id
         | ((category as u32) << 18)
-        | (u32::from(context_only) << 23)
-        | (u32::from(layer_slot) << 24);
+        | (u32::from(context_only) << 23);
 
     GpuShapeInstance {
         rect_dbu,
         fill_rgba: pack_rgba_u32(fill_rgba),
         frame_rgba: pack_rgba_u32(frame_rgba),
         pattern_bits,
-        width: match geometry {
-            chip_view_db::ShapeGeometry::Line(line) => line.width.unsigned_abs() as f32,
-            _ => f32::from(style.line_width_px),
-        },
+        line_width_px: style.line_width_px as f32,
     }
 }
 
@@ -937,74 +849,4 @@ impl egui_wgpu::CallbackTrait for HeatmapGpuCallback {
             render_pass.draw(0..6, 0..self.instances.len() as u32);
         }
     }
-}
-
-#[test]
-#[cfg_attr(not(feature = "render-pixel-tests"), ignore)]
-fn large_highlight_pass_chunks_and_reuses_device_buffers() {
-    use bytemuck::Zeroable;
-    use egui_wgpu::CallbackTrait;
-    let instance = wgpu::Instance::new(&Default::default());
-    let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-        eprintln!("Skipping highlight upload test: no graphics adapter");
-        return;
-    };
-    let limits = wgpu::Limits {
-        max_storage_buffer_binding_size: 65536,
-        ..Default::default()
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            required_limits: limits,
-            ..Default::default()
-        },
-        None,
-    ))
-    .unwrap();
-    let key = GpuBufferKey {
-        geometry_epoch: 1,
-        tile_x: 0,
-        tile_y: 0,
-        zoom_tier: 0,
-        layer_visibility_hash: 0,
-        object_visibility_bits: 0,
-    };
-    let mut callback = CanvasGpuCallback {
-        highlight_pass: true,
-        tile_bbox: None,
-        uniform: CanvasUniform::zeroed(),
-        instances: std::sync::Arc::new(vec![GpuShapeInstance::zeroed(); 100_001]),
-        buffer_key: key,
-        frame_counter: 1,
-        target_format: wgpu::TextureFormat::Rgba8Unorm,
-    };
-    let mut resources = egui_wgpu::CallbackResources::default();
-    let screen = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [640, 480],
-        pixels_per_point: 1.0,
-    };
-    let mut encoder = device.create_command_encoder(&Default::default());
-    let mut prepare = |callback: &CanvasGpuCallback,
-                       resources: &mut egui_wgpu::CallbackResources| {
-        callback.prepare(&device, &queue, &screen, &mut encoder, resources);
-        let cache = &resources
-            .get::<HighlightResources>()
-            .unwrap()
-            .0
-            .instance_buffers;
-        assert_eq!(cache.len(), 1);
-        let entry = &cache[&callback.buffer_key];
-        assert_eq!(entry.chunks.iter().map(|(_, n)| n).sum::<u32>(), 100_001);
-        assert!(entry
-            .chunks
-            .iter()
-            .all(|(_, n)| *n as usize * size_of::<GpuShapeInstance>() <= 65536));
-        entry.chunks[0].0.clone()
-    };
-    let first = prepare(&callback, &mut resources);
-    callback.frame_counter += 1;
-    callback.uniform.canvas_center_px[0] += 1.0;
-    assert_eq!(first, prepare(&callback, &mut resources));
-    callback.buffer_key.geometry_epoch += 1;
-    assert_ne!(first, prepare(&callback, &mut resources));
 }

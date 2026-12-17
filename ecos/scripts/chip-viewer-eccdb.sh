@@ -21,7 +21,10 @@ checkout_viewer_eccdb() {
   if [[ ! -d "$checkout/.git" ]]; then
     if [[ -z "$repository" ]]; then
       local sibling="$viewer_root/../../../ecc-tools"
-      if git -C "$sibling" cat-file -e "$revision^{commit}" 2>/dev/null; then
+      local submodule="$viewer_root/../../ecc/chipcompiler/thirdparty/ecc-tools"
+      if git -C "$submodule" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        repository="$submodule"
+      elif git -C "$sibling" cat-file -e "$revision^{commit}" 2>/dev/null; then
         repository="$sibling"
       else
         repository=https://github.com/openecos-projects/ecc-tools.git

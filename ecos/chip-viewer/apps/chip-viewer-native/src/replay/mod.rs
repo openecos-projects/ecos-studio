@@ -18,15 +18,10 @@ mod analysis;
 pub(crate) mod analysis_data;
 mod batch;
 mod camera_plan;
-mod camera_sync;
 mod canvas;
-mod export;
-mod export_encoder;
-pub(crate) use crate::cell_style;
 mod cinema;
 #[cfg(all(test, target_os = "linux"))]
 mod cinema_visual_test;
-mod macro_io;
 mod report_stage;
 use cinema::PlaybackMode;
 mod caption;
@@ -43,7 +38,6 @@ mod drc_review;
 mod events;
 mod flow_stepper;
 mod focus;
-mod frame_decode;
 mod geometry_analysis;
 mod gpu_animation;
 mod gpu_mesh;
@@ -52,7 +46,6 @@ pub(crate) mod integrity;
 mod ir;
 #[cfg(all(test, target_os = "linux"))]
 mod ir_validation;
-mod large_frame;
 mod layer_focus;
 #[cfg(all(test, target_os = "linux"))]
 mod layer_validation;
@@ -109,7 +102,6 @@ use std::time::Instant;
 mod completion_results;
 
 pub struct ReplayApp {
-    pub sampling: large_frame::SamplingSummary,
     catalog: Catalog,
     dashboard: Option<crate::replay::dashboard::Dashboard>,
     dashboard_loading: Option<std::sync::mpsc::Receiver<crate::replay::dashboard::Dashboard>>,
@@ -122,11 +114,6 @@ pub struct ReplayApp {
     log_expanded: bool,
     chapters: Vec<flow_stepper::Chapter>,
     view_mode: layout::ViewMode,
-    split_ratio: f32,
-    sync_2d_3d_camera: bool,
-    camera_sync: camera_sync::SyncState,
-    export: export::PresentationExport,
-    manifest_dir: std::path::PathBuf,
     starts: Vec<f64>,
     total: f64,
     step: usize,
@@ -150,13 +137,6 @@ pub struct ReplayApp {
     clock_tree_error: String,
     clock_tree_attempted: bool,
     error: String,
-    flow_cache: std::cell::RefCell<
-        Option<(
-            (std::time::SystemTime, u64),
-            std::sync::Arc<serde_json::Value>,
-        )>,
-    >,
-    looping: bool,
     playing: bool,
     speed: f64,
     tick: Instant,
@@ -183,8 +163,6 @@ pub struct ReplayApp {
     motion: Motion,
     reveal: Reveal,
     focus: Option<[i64; 4]>,
-    macro_io: std::sync::Arc<macro_io::MacroIoCatalog>,
-    clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
     scene_index: crate::replay::index::SceneIndex,
     canvas_cache: crate::replay::batch::CanvasCache,
     gpu_format: Option<wgpu::TextureFormat>,
@@ -218,13 +196,6 @@ impl ReplayApp {
         Ok(app)
     }
 
-    pub fn configure_theme(&self, ctx: &egui::Context, theme: crate::app::UiTheme) {
-        console_style::set_theme(theme);
-        ctx.set_visuals(match theme {
-            crate::app::UiTheme::Light => egui::Visuals::light(),
-            crate::app::UiTheme::Dark => egui::Visuals::dark(),
-        });
-    }
     pub fn configure_renderer(&mut self, cc: &eframe::CreationContext<'_>) {
         self.view3d.configure(cc);
         if let Some(state) = &cc.wgpu_render_state {
@@ -257,22 +228,6 @@ impl ReplayApp {
         }
     }
 
-    fn flow(&self) -> Result<std::sync::Arc<serde_json::Value>> {
-        let path = self.catalog.workspace.join("home/flow.json");
-        let metadata = path.metadata()?;
-        let stamp = (metadata.modified()?, metadata.len());
-        if let Some((_, value)) = self
-            .flow_cache
-            .borrow()
-            .as_ref()
-            .filter(|(s, _)| *s == stamp)
-        {
-            return Ok(value.clone());
-        }
-        let value = std::sync::Arc::new(read(&path)?);
-        *self.flow_cache.borrow_mut() = Some((stamp, std::sync::Arc::clone(&value)));
-        Ok(value)
-    }
     fn check_flow(&self) -> Result<()> {
         self.check_flow_state(self.recording.as_ref())
     }
@@ -322,17 +277,10 @@ impl ReplayApp {
             log_expanded: false,
             chapters: flow_stepper::Chapter::catalog(&catalog),
             view_mode: layout::ViewMode::Split,
-            split_ratio: 0.5,
-            sync_2d_3d_camera: false,
-            camera_sync: Default::default(),
-            export: Default::default(),
-            manifest_dir: path.parent().unwrap_or(Path::new(".")).to_owned(),
             clock_evolution: clock_evolution::ClockEvolution::load_async(&catalog),
             clock_compare_view: Default::default(),
             catalog,
             focus: None,
-            macro_io: Default::default(),
-            clock_instances: Default::default(),
             scene_index: Default::default(),
             canvas_cache: Default::default(),
             gpu_format: None,
@@ -351,7 +299,6 @@ impl ReplayApp {
             completion_node_selected: false,
             recording: None,
             retained: None,
-            sampling: Default::default(),
             pending_since: None,
             prefetched_key: None,
             prefetched_log: None,
@@ -364,8 +311,6 @@ impl ReplayApp {
             clock_tree_error: String::new(),
             clock_tree_attempted: false,
             error: String::new(),
-            flow_cache: Default::default(),
-            looping: false,
             playing: false,
             speed: 1.0,
             tick: Instant::now(),
@@ -463,10 +408,7 @@ impl eframe::App for ReplayApp {
         self.poll_clock_overlay(ctx);
         self.clock_evolution.poll(ctx);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        self.poll_export(ctx);
-        if !self.export.recording() {
-            self.keyboard_shortcuts(ctx);
-        }
+        self.keyboard_shortcuts(ctx);
         if self.playing {
             self.advance_playback(delta);
             ctx.request_repaint();
@@ -491,7 +433,6 @@ impl eframe::App for ReplayApp {
         } else {
             signoff_cards::reset_animation(ctx);
         }
-        self.export_overlay(ctx);
         self.finish_startup(ctx);
         if self.first_layout_loading && self.pending.is_some() && self.error.is_empty() {
             self.loading.show(ctx, Some("Loading the first layout"));
