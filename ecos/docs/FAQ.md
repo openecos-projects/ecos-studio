@@ -5,10 +5,10 @@
 **Q: What is ECOS Studio?**
 
 ECOS Studio is a desktop environment for project and workspace management,
-RTL-to-GDS execution through ECC, native layout viewing, and Agent-assisted
-workflows. The desktop package includes the Agent and Chip Viewer; it downloads
-its pinned ECC runtime on first use. Resource Manager installs or imports the
-additional EDA tools, PDKs, and templates required by the selected flow.
+RTL-to-GDS execution through ECC, and native layout viewing. The desktop
+package includes Chip Viewer; it downloads its pinned ECC runtime on first use.
+Resource Manager installs or imports the additional EDA tools, PDKs, and
+templates required by the selected flow.
 
 > [!NOTE]
 > IP integration and additional tool support are still in progress. Stay tuned for updates.

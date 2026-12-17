@@ -24,14 +24,6 @@ import type {
   DesktopShellDataEvent,
   DesktopShellExitEvent,
   DesktopShellSessionOptions,
-  DesktopAgentEvent,
-  DesktopAgentOptimizationEpisodeInvalidatedEvent,
-  DesktopAgentOptimizationEpisodeNotificationAckRequest,
-  DesktopCodexInstallProgressEvent,
-  DesktopCodexSetBinPathRequest,
-  DesktopModelProfileIdRequest,
-  DesktopModelProfileSetApiKeyRequest,
-  DesktopModelProfileUpsertRequest,
   CliInstallerProgressEvent,
   WorkspaceStepInfoRequest,
 } from '@ecos-studio/shared'
@@ -91,27 +83,6 @@ const desktopApi: DesktopApi = {
     getVersions: () => invokeDesktop(desktopApiIpcChannels.appGetVersions),
     getEnvironmentDoctor: () =>
       invokeDesktop(desktopApiIpcChannels.appGetEnvironmentDoctor),
-    getQuickStartResources: () =>
-      invokeDesktop(desktopApiIpcChannels.appGetQuickStartResources),
-    getQuickStartRoot: () => invokeDesktop(desktopApiIpcChannels.appGetQuickStartRoot),
-    prepareQuickStartProject: (name, attemptToken) =>
-      invokeDesktop(
-        desktopApiIpcChannels.appPrepareQuickStartProject,
-        name,
-        attemptToken,
-      ),
-    finalizeQuickStartProject: (projectRoot, attemptToken) =>
-      invokeDesktop(
-        desktopApiIpcChannels.appFinalizeQuickStartProject,
-        projectRoot,
-        attemptToken,
-      ),
-    cleanupQuickStartProject: (projectRoot, attemptToken) =>
-      invokeDesktop(
-        desktopApiIpcChannels.appCleanupQuickStartProject,
-        projectRoot,
-        attemptToken,
-      ),
   },
   productCommands: {
     execute: (request) =>
@@ -343,10 +314,6 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.workspaceIsProjectDirectory, path),
     openOrFocus: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceOpenOrFocus, path),
-    prepareFlowAgentRerun: (request) =>
-      invokeDesktop(desktopApiIpcChannels.workspacePrepareFlowAgentRerun, request),
-    executeFlowAgentRerun: (request) =>
-      invokeDesktop(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun, request),
     bindWindow: (path) => invokeDesktop(desktopApiIpcChannels.workspaceBindWindow, path),
     unbindWindow: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceUnbindWindow, path),
@@ -608,67 +575,6 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeSnapshot, request),
       waitForOperation: (request) =>
         invokeDesktop(desktopApiIpcChannels.eccRuntimeWaitForOperation, request),
-    },
-  },
-  agent: {
-    controlOptimizationEpisode: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentOptimizationControl, request),
-    acknowledgeOptimizationEpisodeNotification: (
-      request: DesktopAgentOptimizationEpisodeNotificationAckRequest,
-    ) => invokeDesktop(desktopApiIpcChannels.agentOptimizationNotificationAck, request),
-    interrupt: (request) => invokeDesktop(desktopApiIpcChannels.agentInterrupt, request),
-    start: (request) => invokeDesktop(desktopApiIpcChannels.agentStart, request),
-    startSession: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentStartSession, request),
-    sendMessage: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentSendMessage, request),
-    registerOperationAssociation: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentRegisterOperationAssociation, request),
-    getModelSettings: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentGetModelSettings, request),
-    setModelSettings: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentSetModelSettings, request),
-    answerInteraction: (request) =>
-      invokeDesktop(desktopApiIpcChannels.agentAnswerInteraction, request),
-    onEvent: (listener) =>
-      subscribeToDesktopEvent(
-        desktopApiEventChannels.agentEvent,
-        (_event, payload: unknown) => {
-          listener(payload as DesktopAgentEvent)
-        },
-      ),
-    onOptimizationProjectionInvalidated: (listener) =>
-      subscribeToDesktopEvent(
-        desktopApiEventChannels.agentOptimizationProjectionInvalidated,
-        (_event, payload: unknown) => {
-          listener(payload as DesktopAgentOptimizationEpisodeInvalidatedEvent)
-        },
-      ),
-    optimizationProjection: () =>
-      invokeDesktop(desktopApiIpcChannels.agentOptimizationProjection),
-    codex: {
-      getStatus: () => invokeDesktop(desktopApiIpcChannels.agentCodexGetStatus),
-      install: () => invokeDesktop(desktopApiIpcChannels.agentCodexInstall),
-      login: () => invokeDesktop(desktopApiIpcChannels.agentCodexLogin),
-      recheck: () => invokeDesktop(desktopApiIpcChannels.agentCodexRecheck),
-      setBinPath: (request: DesktopCodexSetBinPathRequest) =>
-        invokeDesktop(desktopApiIpcChannels.agentCodexSetBinPath, request),
-      listProfiles: () => invokeDesktop(desktopApiIpcChannels.agentProfileList),
-      upsertProfile: (request: DesktopModelProfileUpsertRequest) =>
-        invokeDesktop(desktopApiIpcChannels.agentProfileUpsert, request),
-      deleteProfile: (request: DesktopModelProfileIdRequest) =>
-        invokeDesktop(desktopApiIpcChannels.agentProfileDelete, request),
-      selectProfile: (request: DesktopModelProfileIdRequest) =>
-        invokeDesktop(desktopApiIpcChannels.agentProfileSelect, request),
-      setProfileApiKey: (request: DesktopModelProfileSetApiKeyRequest) =>
-        invokeDesktop(desktopApiIpcChannels.agentProfileSetApiKey, request),
-      onProgress: (listener) =>
-        subscribeToDesktopEvent(
-          desktopApiEventChannels.agentCodexProgress,
-          (_event, payload: unknown) => {
-            listener(payload as DesktopCodexInstallProgressEvent)
-          },
-        ),
     },
   },
   cliInstaller: {

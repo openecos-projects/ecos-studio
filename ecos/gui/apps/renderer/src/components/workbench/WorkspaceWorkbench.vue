@@ -1,18 +1,15 @@
 <template>
-  <div
-    class="workspace-workbench"
-    :class="{
-      'is-agent-hidden': agentOnly && !workspaceAgentOpen,
-      'is-agent-only': agentOnly,
-    }"
-  >
-    <Splitter class="workspace-workbench-splitter" :gutter-size="7">
+  <div class="workspace-workbench">
+    <Splitter
+      v-if="hasRightLogSlot"
+      class="workspace-workbench-splitter"
+      :gutter-size="7"
+    >
       <SplitterPanel :size="75" :min-size="33" class="workspace-workbench-left">
         <slot name="left" />
       </SplitterPanel>
       <SplitterPanel :size="25" :min-size="25" class="workspace-workbench-right">
         <FlowStatusStrip
-          v-if="!agentOnly"
           class="workspace-workbench-flow-status"
           :loading="loading"
           :nodes="nodes"
@@ -25,25 +22,22 @@
           </template>
         </FlowStatusStrip>
         <slot
-          v-if="!agentOnly"
           name="right-log"
           :selected-node="selectedLogNode"
           :selected-node-pinned="logSelectionPinned"
         />
-        <div v-if="workspaceAgentOpen" class="workspace-workbench-inspector">
-          <ChatInspectorPanel :hide-gui-artifacts="agentOnly" />
-        </div>
       </SplitterPanel>
     </Splitter>
+    <div v-else class="workspace-workbench-left workspace-workbench-full">
+      <slot name="left" />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { storeToRefs } from 'pinia'
+import { computed, ref, watch } from 'vue'
 import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
-import ChatInspectorPanel from '@/components/ChatInspectorPanel.vue'
 import FlowRunControl from './FlowRunControl.vue'
 import ReplayControl from './ReplayControl.vue'
 import FlowStatusStrip from './FlowStatusStrip.vue'
@@ -54,7 +48,6 @@ import {
   type FlowStatusNode,
 } from './flowStatus'
 import { sameFlowStepName } from '@/api/type'
-import { useAgentShellStore } from '@/stores/agentShellStore'
 
 const props = withDefaults(
   defineProps<{
@@ -62,13 +55,18 @@ const props = withDefaults(
     loading?: boolean
     logRerunAffectedSteps?: readonly string[]
     nodes: FlowStatusNode[]
-    agentOnly?: boolean
   }>(),
   { loading: false },
 )
 
-const agentShell = useAgentShellStore()
-const { workspaceAgentOpen } = storeToRefs(agentShell)
+const slots = defineSlots<{
+  left(): unknown
+  'right-log'?: (props: {
+    selectedNode: FlowStatusNode | null
+    selectedNodePinned: boolean
+  }) => unknown
+}>()
+const hasRightLogSlot = computed(() => Boolean(slots['right-log']))
 
 const selectedFlowNode = ref<FlowStatusNode | null>(findInitialNode(props.nodes))
 const selectedLogNode = ref<FlowStatusNode | null>(selectedFlowNode.value)
@@ -122,14 +120,6 @@ function findInitialNode(nodes: readonly FlowStatusNode[]): FlowStatusNode | nul
   const id = initialSelectedNodeId(nodes)
   return nodes.find((node) => node.id === id) ?? null
 }
-
-defineSlots<{
-  left(): unknown
-  'right-log'(props: {
-    selectedNode: FlowStatusNode | null
-    selectedNodePinned: boolean
-  }): unknown
-}>()
 </script>
 
 <style scoped>
@@ -141,18 +131,9 @@ defineSlots<{
   width: 100%;
 }
 
-.is-agent-hidden :deep(.p-splitter-gutter),
-.is-agent-hidden .workspace-workbench-right {
-  display: none;
-}
-
-.is-agent-hidden .workspace-workbench-left {
-  flex-basis: 100% !important;
-  flex-grow: 1;
-}
-
-.is-agent-only .workspace-workbench-inspector {
-  min-height: 0;
+.workspace-workbench-full {
+  flex: 1 1 auto;
+  width: 100%;
 }
 
 .workspace-workbench-splitter {
@@ -232,14 +213,5 @@ defineSlots<{
   flex: 0 0 auto;
   position: relative;
   z-index: 1;
-}
-
-.workspace-workbench-right > .workspace-workbench-inspector {
-  display: flex;
-  flex: 1 1 0px;
-  height: auto !important;
-  min-height: clamp(184px, 30vh, 280px);
-  min-width: 0;
-  overflow: hidden;
 }
 </style>

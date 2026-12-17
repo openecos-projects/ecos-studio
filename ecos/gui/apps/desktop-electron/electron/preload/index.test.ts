@@ -43,10 +43,6 @@ async function loadDesktopBridge() {
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
-      getQuickStartResources(): Promise<unknown>
-      prepareQuickStartProject(name: string, token?: string): Promise<string>
-      finalizeQuickStartProject(root: string, token: string): Promise<void>
-      cleanupQuickStartProject(root: string, token: string): Promise<boolean>
     }
     shutdown: {
       cancel(): Promise<void>
@@ -85,28 +81,6 @@ async function loadDesktopBridge() {
         operationLog(request: unknown): Promise<unknown>
         onOperationProjectionInvalidated(listener: (event: unknown) => void): () => void
         waitForOperation(request: unknown): Promise<unknown>
-      }
-    }
-    agent: {
-      acknowledgeOptimizationEpisodeNotification(request: unknown): Promise<void>
-      controlOptimizationEpisode(request: unknown): Promise<void>
-      getModelSettings(request: unknown): Promise<unknown>
-      interrupt(request: unknown): Promise<void>
-      onEvent(listener: (event: unknown) => void): () => void
-      onOptimizationProjectionInvalidated(listener: (event: unknown) => void): () => void
-      optimizationProjection(): Promise<unknown>
-      registerOperationAssociation(request: unknown): Promise<void>
-      sendMessage(request: unknown): Promise<unknown>
-      setModelSettings(request: unknown): Promise<unknown>
-      start(request: unknown): Promise<void>
-      startSession(request: unknown): Promise<unknown>
-      codex: {
-        getStatus(): Promise<unknown>
-        install(): Promise<unknown>
-        login(): Promise<unknown>
-        recheck(): Promise<unknown>
-        setBinPath(request: unknown): Promise<unknown>
-        onProgress(listener: (event: unknown) => void): () => void
       }
     }
     dialog: {
@@ -314,7 +288,6 @@ describe('preload desktop bridge contract', () => {
       expect.objectContaining({
         app: expect.objectContaining({
           getVersions: expect.any(Function),
-          getQuickStartResources: expect.any(Function),
         }),
         backendProjectComparison: expect.objectContaining({
           closeProject: expect.any(Function),
@@ -472,11 +445,6 @@ describe('preload desktop bridge contract', () => {
   it('routes bridge calls through shared IPC channel constants', async () => {
     const bridge = await loadDesktopBridge()
     ipcRenderer.invoke.mockResolvedValueOnce({ gui: '0.1.0-test' })
-    ipcRenderer.invoke.mockResolvedValueOnce({
-      design: null,
-      diagnostics: [],
-      pdk: null,
-    })
     ipcRenderer.invoke.mockResolvedValueOnce('module top; endmodule')
     ipcRenderer.invoke.mockResolvedValueOnce([
       { name: 'top.v', path: '/work/demo/origin/top.v', type: 'file' },
@@ -490,11 +458,6 @@ describe('preload desktop bridge contract', () => {
     ipcRenderer.invoke.mockResolvedValueOnce(undefined)
 
     await expect(bridge.app.getVersions()).resolves.toEqual({ gui: '0.1.0-test' })
-    await expect(bridge.app.getQuickStartResources()).resolves.toEqual({
-      design: null,
-      diagnostics: [],
-      pdk: null,
-    })
     await expect(bridge.workspace.readProjectTextFile('rtl/top.sv')).resolves.toBe(
       'module top; endmodule',
     )
@@ -525,35 +488,31 @@ describe('preload desktop bridge contract', () => {
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
       2,
-      desktopApiIpcChannels.appGetQuickStartResources,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      3,
       desktopApiIpcChannels.workspaceReadProjectTextFile,
       'rtl/top.sv',
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      4,
+      3,
       desktopApiIpcChannels.workspaceListProjectDirectory,
       '/work/demo/origin',
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      5,
+      4,
       desktopApiIpcChannels.workspacePrepareProjectDirectoryReplacement,
       '/work/demo',
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      6,
+      5,
       desktopApiIpcChannels.workspaceRestoreProjectDirectoryReplacement,
       replacement.id,
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      7,
+      6,
       desktopApiIpcChannels.workspaceFinalizeProjectDirectoryReplacement,
       replacement.id,
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      8,
+      7,
       desktopApiIpcChannels.workspaceRetainProjectDirectoryReplacement,
       replacement.id,
     )
@@ -842,213 +801,6 @@ describe('preload desktop bridge contract', () => {
     )
   })
 
-  it('routes agent requests and events through shared IPC channels', async () => {
-    const bridge = await loadDesktopBridge()
-    const session = {
-      providerId: 'ecos_agent',
-      sessionId: 'gui-session-1',
-    }
-    const listener = vi.fn()
-    ipcRenderer.invoke.mockResolvedValueOnce(undefined)
-    ipcRenderer.invoke.mockResolvedValueOnce(session)
-    ipcRenderer.invoke.mockResolvedValueOnce({
-      messageId: 'message-1',
-      sessionId: session.sessionId,
-    })
-    ipcRenderer.invoke.mockResolvedValueOnce({ model: 'gpt-test' })
-    ipcRenderer.invoke.mockResolvedValueOnce({
-      model: 'gpt-test',
-      reasoningEffort: 'high',
-    })
-    ipcRenderer.invoke.mockResolvedValueOnce(undefined)
-
-    await expect(
-      bridge.agent.start({ providerId: session.providerId }),
-    ).resolves.toBeUndefined()
-    await expect(bridge.agent.startSession(session)).resolves.toEqual(session)
-    await expect(
-      bridge.agent.sendMessage({ ...session, directory: '/work/demo', message: '1' }),
-    ).resolves.toEqual({
-      messageId: 'message-1',
-      sessionId: session.sessionId,
-    })
-    await expect(bridge.agent.getModelSettings(session)).resolves.toEqual({
-      model: 'gpt-test',
-    })
-    await expect(
-      bridge.agent.setModelSettings({ ...session, reasoningEffort: 'high' }),
-    ).resolves.toMatchObject({ reasoningEffort: 'high' })
-    await expect(bridge.agent.interrupt(session)).resolves.toBeUndefined()
-    const unsubscribe = bridge.agent.onEvent(listener)
-    const eventListener = ipcRenderer.on.mock.calls.at(-1)?.[1]
-    eventListener?.({}, { ...session, text: 'Select language', type: 'message' })
-    unsubscribe()
-
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      1,
-      desktopApiIpcChannels.agentStart,
-      { providerId: session.providerId },
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      2,
-      desktopApiIpcChannels.agentStartSession,
-      session,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      3,
-      desktopApiIpcChannels.agentSendMessage,
-      { ...session, directory: '/work/demo', message: '1' },
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      4,
-      desktopApiIpcChannels.agentGetModelSettings,
-      session,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      5,
-      desktopApiIpcChannels.agentSetModelSettings,
-      { ...session, reasoningEffort: 'high' },
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      6,
-      desktopApiIpcChannels.agentInterrupt,
-      session,
-    )
-    expect(ipcRenderer.on).toHaveBeenCalledWith(
-      desktopApiEventChannels.agentEvent,
-      expect.any(Function),
-    )
-    expect(listener).toHaveBeenCalledWith({
-      ...session,
-      text: 'Select language',
-      type: 'message',
-    })
-    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
-      desktopApiEventChannels.agentEvent,
-      eventListener,
-    )
-  })
-
-  it('exposes the recoverable Agent Optimization Episode projection', async () => {
-    const bridge = await loadDesktopBridge()
-    const listener = vi.fn()
-    const request = {
-      action: 'pause',
-      episodeId: 'episode-1',
-      providerId: 'ecos_agent',
-      sessionId: 'session-1',
-    }
-    ipcRenderer.invoke.mockResolvedValueOnce({ episodes: [], generation: 4 })
-    ipcRenderer.invoke.mockResolvedValueOnce(undefined)
-
-    await expect(bridge.agent.optimizationProjection()).resolves.toEqual({
-      episodes: [],
-      generation: 4,
-    })
-    await expect(
-      bridge.agent.controlOptimizationEpisode(request),
-    ).resolves.toBeUndefined()
-    await expect(
-      bridge.agent.acknowledgeOptimizationEpisodeNotification({
-        episodeId: 'episode-1',
-        providerId: 'ecos_agent',
-        sessionId: 'session-1',
-        state: 'completed',
-      }),
-    ).resolves.toBeUndefined()
-    const unsubscribe = bridge.agent.onOptimizationProjectionInvalidated(listener)
-    const eventListener = ipcRenderer.on.mock.calls.find(
-      ([channel]) =>
-        channel === desktopApiEventChannels.agentOptimizationProjectionInvalidated,
-    )?.[1]
-    eventListener?.({}, { generation: 5 })
-    unsubscribe()
-
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      1,
-      desktopApiIpcChannels.agentOptimizationProjection,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      2,
-      desktopApiIpcChannels.agentOptimizationControl,
-      request,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      3,
-      desktopApiIpcChannels.agentOptimizationNotificationAck,
-      expect.objectContaining({ episodeId: 'episode-1', state: 'completed' }),
-    )
-    expect(listener).toHaveBeenCalledWith({ generation: 5 })
-    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
-      desktopApiEventChannels.agentOptimizationProjectionInvalidated,
-      eventListener,
-    )
-  })
-
-  it('routes agent operation association registration through its IPC channel', async () => {
-    const bridge = await loadDesktopBridge()
-    const request = {
-      command: 'workspace.run',
-      operationId: 'operation-1',
-      providerId: 'ecos_agent',
-      sessionId: 'gui-session-1',
-    }
-    ipcRenderer.invoke.mockResolvedValue(undefined)
-
-    await expect(
-      bridge.agent.registerOperationAssociation(request),
-    ).resolves.toBeUndefined()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
-      desktopApiIpcChannels.agentRegisterOperationAssociation,
-      request,
-    )
-  })
-
-  it('routes Codex dependency helpers through shared IPC channels', async () => {
-    const bridge = await loadDesktopBridge()
-    const status = {
-      authState: 'unknown',
-      platformSupportsInstall: true,
-      state: 'missing',
-    }
-    const progressListener = vi.fn()
-    ipcRenderer.invoke.mockResolvedValue(status)
-
-    await expect(bridge.agent.codex.getStatus()).resolves.toEqual(status)
-    await expect(bridge.agent.codex.install()).resolves.toEqual(status)
-    await expect(bridge.agent.codex.recheck()).resolves.toEqual(status)
-    await expect(bridge.agent.codex.setBinPath({ path: '/bin/codex' })).resolves.toEqual(
-      status,
-    )
-    const unsubscribe = bridge.agent.codex.onProgress(progressListener)
-    const eventListener = ipcRenderer.on.mock.calls.at(-1)?.[1]
-    eventListener?.({}, { message: 'downloading', phase: 'downloading', progress: 0.2 })
-    unsubscribe()
-
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
-      desktopApiIpcChannels.agentCodexGetStatus,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
-      desktopApiIpcChannels.agentCodexInstall,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
-      desktopApiIpcChannels.agentCodexRecheck,
-    )
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
-      desktopApiIpcChannels.agentCodexSetBinPath,
-      { path: '/bin/codex' },
-    )
-    expect(ipcRenderer.on).toHaveBeenCalledWith(
-      desktopApiEventChannels.agentCodexProgress,
-      expect.any(Function),
-    )
-    expect(progressListener).toHaveBeenCalledWith({
-      message: 'downloading',
-      phase: 'downloading',
-      progress: 0.2,
-    })
-  })
-
   it('routes resource registry change notifications through the shared event channel', async () => {
     const bridge = await loadDesktopBridge()
     const listener = vi.fn()
@@ -1170,26 +922,4 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:complete')
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:failed', 'missing bridge')
   })
-})
-
-it('forwards the Quick Start allocation token to the three storage IPC handlers', async () => {
-  const bridge = await loadDesktopBridge()
-  await bridge.app.prepareQuickStartProject('gcd', 'token')
-  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
-    desktopApiIpcChannels.appPrepareQuickStartProject,
-    'gcd',
-    'token',
-  )
-  await bridge.app.finalizeQuickStartProject('/runs/gcd', 'token')
-  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
-    desktopApiIpcChannels.appFinalizeQuickStartProject,
-    '/runs/gcd',
-    'token',
-  )
-  await bridge.app.cleanupQuickStartProject('/runs/gcd', 'token')
-  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
-    desktopApiIpcChannels.appCleanupQuickStartProject,
-    '/runs/gcd',
-    'token',
-  )
 })

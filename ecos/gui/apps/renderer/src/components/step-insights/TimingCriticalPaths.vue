@@ -136,9 +136,8 @@
                 >{{ item.path.startPoint || '—' }} → {{ item.path.endPoint || '—' }}</span
               >
             </div>
-            <div class="timing-path-row-actions">
+            <div v-if="focusPath" class="timing-path-row-actions">
               <button
-                v-if="focusPath"
                 type="button"
                 class="timing-path-focus"
                 :title="t('chipViewerHighlight')"
@@ -146,16 +145,6 @@
                 @click.stop="focusPath(item.path)"
               >
                 <i class="ri-focus-3-line" aria-hidden="true" />
-              </button>
-              <button
-                v-if="item.path.slackNs !== null && item.path.slackNs < 0"
-                type="button"
-                class="timing-path-focus"
-                :title="t('askAgent')"
-                :aria-label="t('askAgent')"
-                @click.stop="diagnosePath(item.groupId, item.path)"
-              >
-                <i class="ri-sparkling-2-line" aria-hidden="true" />
               </button>
             </div>
           </li>
@@ -254,7 +243,6 @@
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { stageInstance, layoutSelectionKey } from '../layoutProbe'
 import { computed, inject, ref, watch } from 'vue'
-import { useAskAgent } from '@/composables/useAskAgent'
 import { useI18n } from '@/i18n'
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import type {
@@ -276,7 +264,6 @@ const props = defineProps<{
 const selection = inject(layoutSelectionKey, undefined)
 const { t } = useI18n()
 const { label } = useWorkbenchI18n()
-const { askAgent } = useAskAgent()
 
 const activeGroup = ref<'all' | 'setup' | 'hold'>('all')
 const query = ref('')
@@ -298,21 +285,6 @@ watch(
 
 function setGroup(group: 'all' | 'setup' | 'hold'): void {
   activeGroup.value = group
-}
-
-function diagnosePath(type: string, path: StaCriticalPath) {
-  askAgent({
-    title: path.id,
-    workspacePath: props.workspacePath,
-    prompt: t('askAgentTimingPrompt', {
-      type,
-      corner: path.corner ?? '—',
-      slack: path.slackNs ?? '—',
-      start: path.startPoint || '—',
-      end: path.endPoint || '—',
-      stages: path.stageCount,
-    }),
-  })
 }
 
 const pathGroups = computed<

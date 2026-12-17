@@ -15,14 +15,18 @@ const props = defineProps<{ diagnosis: FailureDiagnosis }>()
 const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
   bundle: []
-  agent: []
   analysis: []
   fix: [action: FailureAction]
   'inspect-step': [step: string]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
 const { w, label, openSourceLabel } = useWorkbenchI18n()
-const primary = computed(() => props.diagnosis.actions[0])
+const visibleActions = computed(() =>
+  props.diagnosis.actions.filter(
+    (a) => a.ui_target !== 'agent' || isWorkspaceRepairAction(a.id),
+  ),
+)
+const primary = computed(() => visibleActions.value[0])
 const cliCommand = computed(
   () => props.diagnosis.actions.find((action) => action.cli_command)?.cli_command,
 )
@@ -46,11 +50,6 @@ const eccActions = new Map<string, [FailureAction, string, string]>([
 ])
 const coords = computed(() =>
   props.diagnosis.actions.some((a) => a.ui_target === 'chip_viewer.coords'),
-)
-const ask = computed(
-  () =>
-    props.diagnosis.confidence !== 'confirmed' ||
-    props.diagnosis.actions.some((a) => a.tier === 'decision' || a.ui_target === 'agent'),
 )
 function jump(action: RemediationAction): DiagnosticJump {
   return {
@@ -81,7 +80,7 @@ function activate(action?: RemediationAction) {
   )
     return emit('open-source', props.diagnosis.location)
   if (isWorkspaceRepairAction(action.id)) return emit('jump', jump(action))
-  if (action.ui_target === 'agent') return emit('agent')
+  if (action.ui_target === 'agent') return
   if (
     action.ui_target === 'chip_viewer.macro_placement' ||
     action.id === 'open_macro_editor'
@@ -169,9 +168,7 @@ async function copy(text: string) {
         {{ label('Open Step & Configure', '打开步骤详情与配置') }}
       </button>
       <button
-        v-for="a in diagnosis.actions
-          .slice(1)
-          .filter((a) => a.ui_target !== 'agent' || isWorkspaceRepairAction(a.id))"
+        v-for="a in visibleActions.slice(1)"
         :key="a.id"
         class="wb-button"
         @click="activate(a)"
@@ -183,15 +180,6 @@ async function copy(text: string) {
       </button>
       <button class="wb-button" @click="emit('bundle')">
         {{ label('Export Bundle', '导出诊断包') }}
-      </button>
-      <button
-        v-if="
-          ask && (primary?.ui_target !== 'agent' || isWorkspaceRepairAction(primary?.id))
-        "
-        class="wb-button"
-        @click="emit('agent')"
-      >
-        {{ label('Ask Agent', '交给 Agent 排查') }}
       </button>
       <button
         v-if="cliCommand"

@@ -16,7 +16,6 @@ const emit = defineEmits<{
   check: [mode: 'fast' | 'deep']
   jump: [jump: DiagnosticJump]
   bundle: []
-  agent: []
   analysis: []
   fix: [action: FailureAction]
   'inspect-step': [step: string]
@@ -43,7 +42,6 @@ function closeWith(action: () => void) {
       @fix="closeWith(() => emit('fix', $event))"
       @jump="closeWith(() => emit('jump', $event))"
       @bundle="emit('bundle')"
-      @agent="closeWith(() => emit('agent'))"
       @analysis="closeWith(() => emit('analysis'))"
       @inspect-step="closeWith(() => emit('inspect-step', $event))"
       @open-source="closeWith(() => emit('open-source', $event))"

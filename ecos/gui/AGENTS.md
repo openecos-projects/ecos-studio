@@ -171,7 +171,7 @@ smoke test after changing startup, preload exposure, or a critical IPC path.
 ## When Changing Sidecars Or Native Tools
 
 - Keep shared contracts, Electron lifecycle and error handling, renderer state,
-  and the affected Agent, ECC, ECC-FE, or Chip Viewer integration aligned.
+  and the affected ECC, ECC-FE, or Chip Viewer integration aligned.
 - Test cancellation, process failure, malformed output, and unavailable runtime
   behavior when those paths are affected.
 - Run the repository packaging build or report why it was not run when changing

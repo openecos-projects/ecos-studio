@@ -3,13 +3,11 @@ import { effectScope, ref } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { useDiagnosticActions } from './useDiagnosticActions'
 import { diagnoseFailure } from './failureDiagnosis'
-const { askAgent, showToast, exportDiagnosticBundle, focusTarget } = vi.hoisted(() => ({
-  askAgent: vi.fn(),
+const { showToast, exportDiagnosticBundle, focusTarget } = vi.hoisted(() => ({
   showToast: vi.fn(),
   exportDiagnosticBundle: vi.fn(),
   focusTarget: vi.fn(),
 }))
-vi.mock('@/composables/useAskAgent', () => ({ useAskAgent: () => ({ askAgent }) }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ showToast }) }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
@@ -17,7 +15,7 @@ vi.mock('@/platform/desktop', () => ({
     chipViewer: { focusTarget },
   }),
 }))
-it('routes failure evidence to the workspace tools and editable agent prompt', async () => {
+it('routes failure evidence to the workspace tools and safely ignores legacy agent targets', async () => {
   const opts = {
     project: ref('/p'),
     workspace: ref('/p/a'),
@@ -63,18 +61,8 @@ it('routes failure evidence to the workspace tools and editable agent prompt', a
   expect(opts.source).toHaveBeenCalledWith({ file: 'rtl/test.v', line: 22 })
   await jump('resource_manager')
   expect(opts.resources).toHaveBeenCalledOnce()
-  actions.ask()
-  const handoff = askAgent.mock.lastCall?.[0]
-  expect(handoff.workspacePath).toBe('/p/a')
-  expect(JSON.parse(handoff.prompt.slice(handoff.prompt.indexOf('{')))).toMatchObject({
-    code: null,
-    causeStep: 'synthesis',
-    substage: null,
-    facts: {},
-    excerpt: expect.any(Array),
-    summary: expect.any(String),
-    recoveryStartStep: null,
-  })
+  await jump('agent')
+  expect(opts.design).not.toHaveBeenCalled()
   exportDiagnosticBundle.mockResolvedValueOnce({
     exported: true,
     path: '/chosen/report.json',

@@ -1,21 +1,13 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
-import { nextTick } from 'vue'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { compileStyle, parse } from 'vue/compiler-sfc'
 import WorkspaceWorkbench from './WorkspaceWorkbench.vue'
 import workbenchSource from './WorkspaceWorkbench.vue?raw'
 import logSource from './FlowLogPanel.vue?raw'
-import { useAgentShellStore } from '@/stores/agentShellStore'
 
-describe('WorkspaceWorkbench Agent panel', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    setActivePinia(createPinia())
-  })
-
-  it('preserves the log minimum height and keeps Agent sizing independent of message content', () => {
+describe('WorkspaceWorkbench layout', () => {
+  it('preserves the log minimum height in the right panel', () => {
     const style = document.createElement('style')
     style.textContent = [
       [logSource, 'data-v-log-test', 'FlowLogPanel.vue'],
@@ -35,17 +27,14 @@ describe('WorkspaceWorkbench Agent panel', () => {
     container.innerHTML = `
       <div class="workspace-workbench-right" data-v-workbench-test>
         <section class="flow-log-panel" data-v-workbench-test data-v-log-test></section>
-        <div class="workspace-workbench-inspector" data-v-workbench-test></div>
       </div>
     `
     document.head.append(style)
     document.body.append(container)
     try {
       const log = container.querySelector('.flow-log-panel')!
-      const inspector = container.querySelector('.workspace-workbench-inspector')!
 
       expect(getComputedStyle(log).minHeight).toBe('96px')
-      expect(getComputedStyle(inspector).flexBasis).toBe('0px')
       log.classList.add('is-collapsed')
       expect(getComputedStyle(log).minHeight).toBe('34px')
       expect(getComputedStyle(log).flexBasis).toBe('34px')
@@ -57,63 +46,54 @@ describe('WorkspaceWorkbench Agent panel', () => {
     }
   })
 
-  it('hides the Agent panel when workspace visibility is turned off', async () => {
-    const store = useAgentShellStore()
-    store.openWorkspaceAgent()
+  it('renders single-column full-width layout by default without a right-log slot', () => {
     const wrapper = mount(WorkspaceWorkbench, {
       props: { flowTitle: 'Flow', nodes: [] },
+      slots: {
+        left: '<div class="main-dashboard">Dashboard</div>',
+      },
       global: {
         stubs: {
-          Splitter: { template: '<div><slot /></div>' },
+          Splitter: { template: '<div class="splitter-stub"><slot /></div>' },
+          SplitterPanel: { template: '<div><slot /></div>' },
+          FlowStatusStrip: { template: '<div class="flow-status" />' },
+          FlowRunControl: true,
+          ReplayControl: true,
+        },
+      },
+    })
+
+    expect(wrapper.find('.main-dashboard').exists()).toBe(true)
+    expect(wrapper.find('.workspace-workbench-full').exists()).toBe(true)
+    expect(wrapper.find('.splitter-stub').exists()).toBe(false)
+    expect(wrapper.find('.flow-status').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('renders the split layout with FlowStatusStrip when a right-log slot is provided', () => {
+    const wrapper = mount(WorkspaceWorkbench, {
+      props: { flowTitle: 'Flow', nodes: [] },
+      slots: {
+        left: '<div class="main-dashboard">Dashboard</div>',
+        'right-log': '<div class="right-log">Log panel</div>',
+      },
+      global: {
+        stubs: {
+          Splitter: { template: '<div class="splitter-stub"><slot /></div>' },
           SplitterPanel: { template: '<div><slot /></div>' },
           FlowStatusStrip: {
             template: '<div class="flow-status"><slot name="actions" /></div>',
           },
           FlowRunControl: { template: '<button />' },
           ReplayControl: true,
-          ChatInspectorPanel: { template: '<div class="workspace-agent" />' },
         },
       },
     })
 
-    expect(wrapper.find('.workspace-agent').exists()).toBe(true)
-    store.closeWorkspaceAgent()
-    await nextTick()
-
-    expect(wrapper.find('.workspace-agent').exists()).toBe(false)
-    expect(wrapper.find('.workspace-workbench-inspector').exists()).toBe(false)
-  })
-
-  it('removes the right panel in RTL mode when Agent is hidden', async () => {
-    const store = useAgentShellStore()
-    store.openWorkspaceAgent()
-    const wrapper = mount(WorkspaceWorkbench, {
-      props: { flowTitle: 'Flow', nodes: [], agentOnly: true },
-      slots: {
-        'right-log': '<div class="old-log">Old log</div>',
-        left: '<div>Dashboard</div>',
-      },
-      global: {
-        stubs: {
-          Splitter: { template: '<div><slot /></div>' },
-          SplitterPanel: { template: '<div><slot /></div>' },
-          FlowStatusStrip: { template: '<div class="flow-status" />' },
-          FlowRunControl: true,
-          ReplayControl: true,
-          ChatInspectorPanel: {
-            props: ['hideGuiArtifacts'],
-            template: '<div class="workspace-agent">{{ hideGuiArtifacts }}</div>',
-          },
-        },
-      },
-    })
-    expect(wrapper.find('.flow-status').exists()).toBe(false)
-    expect(wrapper.find('.old-log').exists()).toBe(false)
-    expect(wrapper.get('.workspace-agent').text()).toBe('true')
-    store.closeWorkspaceAgent()
-    await nextTick()
-    expect(wrapper.find('.workspace-agent').exists()).toBe(false)
-    expect(wrapper.classes()).toContain('is-agent-hidden')
+    expect(wrapper.find('.splitter-stub').exists()).toBe(true)
+    expect(wrapper.find('.flow-status').exists()).toBe(true)
+    expect(wrapper.find('.right-log').exists()).toBe(true)
+    expect(wrapper.find('.workspace-workbench-full').exists()).toBe(false)
     wrapper.unmount()
   })
 })

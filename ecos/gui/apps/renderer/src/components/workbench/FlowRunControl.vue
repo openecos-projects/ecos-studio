@@ -69,7 +69,6 @@ import { useSubflow } from '@/composables/useSubflow'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
 import { useI18n } from '@/i18n'
-import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
 import { flowNodeStatus, type FlowNodeStatus } from './flowStatus'
 
 const props = defineProps<{ step?: string; status?: FlowNodeStatus }>()
@@ -92,7 +91,6 @@ const {
   showToast,
   workspaceSession,
 } = useWorkspace()
-const optimizationEpisodes = useOptimizationEpisodeStore()
 const { t } = useI18n()
 const backgroundOperations = useBackgroundOperationStore()
 const canceling = ref(false)
@@ -148,30 +146,18 @@ const flowRunControlBusy = computed(
     dynamicFlowStages.value.some((stage) => flowNodeStatus(stage.state) === 'running') ||
     chipViewerSaving.value,
 )
-const parentRunGuarded = computed(() =>
-  Boolean(
-    optimizationEpisodes.episodeForParent(
-      workspaceSession.value.workspaceId,
-      currentProject.value?.path,
-    ),
-  ),
-)
-const flowRunControlDisabled = computed(
-  () => flowRunControlBusy.value || parentRunGuarded.value,
-)
+const flowRunControlDisabled = computed(() => flowRunControlBusy.value)
 const targetStep = computed(() => props.step ?? currentStage.value)
 const isHomeStage = computed(() => !props.step && currentStage.value === 'home')
 const runTargetLabel = computed(
   () => props.step ?? t(isHomeStage.value ? 'flowRerunFullFlow' : 'flowRerunThisStep'),
 )
 const runButtonLabel = computed(() =>
-  parentRunGuarded.value
-    ? 'Optimization is running in the background.'
-    : chipViewerSaving.value
-      ? t('chipViewerSavingEdits')
-      : isHomeStage.value
-        ? 'Run full flow'
-        : 'Run current step',
+  chipViewerSaving.value
+    ? t('chipViewerSavingEdits')
+    : isHomeStage.value
+      ? 'Run full flow'
+      : 'Run current step',
 )
 const hasFinishedFlow = computed(
   () =>

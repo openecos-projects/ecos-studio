@@ -1,9 +1,5 @@
-import { chmod, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { chmod, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-
-const execFileAsync = promisify(execFile)
 
 export function createLinuxSandboxWrapper(binaryName) {
   return `#!/bin/sh
@@ -30,48 +26,6 @@ exec "$BINARY" "$@"
 `
 }
 
-export function packagedAgentBinaryName(electronPlatformName) {
-  return electronPlatformName === 'win32' ? 'ecos-agent.exe' : 'ecos-agent'
-}
-
-export async function validatePackagedAgent(
-  appOutDir,
-  electronPlatformName,
-  productFilename,
-) {
-  const agentDirectory =
-    electronPlatformName === 'darwin' || electronPlatformName === 'mas'
-      ? join(appOutDir, `${productFilename}.app`, 'Contents', 'Resources', 'agent')
-      : join(appOutDir, 'resources', 'agent')
-  const isWindows = electronPlatformName === 'win32'
-  const agentBinaryName = packagedAgentBinaryName(electronPlatformName)
-  const agentPath = join(agentDirectory, agentBinaryName)
-  const manifestPath = join(agentDirectory, 'agent-provider.json')
-  try {
-    const agent = await stat(agentPath)
-    if (!agent.isFile()) {
-      throw new Error('not a regular file')
-    }
-    if (!isWindows && (agent.mode & 0o111) === 0) {
-      throw new Error('not an executable file')
-    }
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-    if (
-      manifest.command !== './ecos-agent' ||
-      manifest.providerId !== 'ecos_agent' ||
-      manifest.protocolVersion !== 2
-    ) {
-      throw new Error('agent manifest does not match the bundled provider')
-    }
-    await execFileAsync(agentPath, ['--version'], { timeout: 10_000 })
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(
-      `Packaged ECOS Agent validation failed at ${agentDirectory}: ${reason}`,
-    )
-  }
-}
-
 function resolveExecutableName(packager) {
   if (typeof packager.executableName === 'string' && packager.executableName.length > 0) {
     return packager.executableName
@@ -81,15 +35,6 @@ function resolveExecutableName(packager) {
 }
 
 export default async function afterPackLinuxSandbox(context) {
-  // ECC is deliberately not packaged (slim build): it is acquired from the
-  // registry on first run, so only the bundled Agent is validated here.
-  const productFilename = context.packager.appInfo.productFilename
-  await validatePackagedAgent(
-    context.appOutDir,
-    context.electronPlatformName,
-    productFilename,
-  )
-
   if (context.electronPlatformName !== 'linux') {
     return
   }

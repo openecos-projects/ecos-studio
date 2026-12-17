@@ -35,15 +35,6 @@
       >
         {{ t('flowLogJumpError') }}
       </button>
-      <button
-        v-if="result.stats.errorCount > 0 && !hints.length"
-        type="button"
-        class="flow-log-ask-agent"
-        @click="diagnose()"
-      >
-        <i class="ri-sparkling-2-line" aria-hidden="true" />
-        {{ t('askAgentDiagnose') }}
-      </button>
       <label
         ><input
           type="checkbox"
@@ -68,10 +59,6 @@
         <button type="button" @click="openStepConfigDialog(hint.targetStep)">
           {{ t('flowDiagnosticOpen', { step: t(hint.stepLabelKey) }) }}
         </button>
-        <button type="button" class="flow-log-ask-agent" @click="diagnose(hint)">
-          <i class="ri-sparkling-2-line" aria-hidden="true" />
-          {{ t('askAgent') }}
-        </button>
         <button
           type="button"
           :aria-label="t('flowDiagnosticDismiss', { title: t(hint.titleKey) })"
@@ -87,7 +74,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n, type MessageKey } from '@/i18n'
-import { useAskAgent } from '@/composables/useAskAgent'
 import { openStepConfigDialog } from '@/composables/stepConfigDialogState'
 import type { SafeRegexError } from './safeRegex'
 import type { FlowDiagnostic } from './flowDiagnostics'
@@ -97,28 +83,10 @@ const props = defineProps<{
   result: ReturnType<typeof filterFlowLog>
   hideSeverity?: boolean
   hints: FlowDiagnostic[]
-  step: string
-  excerpt: string
-  workspacePath?: string
 }>()
 const filter = defineModel<FlowLogFilter>({ required: true })
-const emit = defineEmits<{ jump: []; dismiss: [id: string]; diagnose: [] }>()
+defineEmits<{ jump: []; dismiss: [id: string] }>()
 const { t } = useI18n()
-const { askAgent } = useAskAgent()
-
-function diagnose(hint?: FlowDiagnostic) {
-  const title = hint ? t(hint.titleKey) : t('askAgentDiagnose')
-  const prompt = [
-    t('askAgentFlowPrompt'),
-    t('askAgentFlowDetails', { step: props.step, count: props.result.stats.errorCount }),
-    hint && `${title} — ${t(hint.detailKey)}`,
-    props.excerpt,
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-  askAgent({ title, step: props.step, prompt, workspacePath: props.workspacePath })
-  emit('diagnose')
-}
 
 const regexErrorLabels: Record<SafeRegexError, MessageKey> = {
   syntax: 'flowLogInvalidRegex',

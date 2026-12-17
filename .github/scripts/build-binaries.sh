@@ -11,10 +11,6 @@ build_chip_viewer() {
     -p chip-viewer-native
 }
 
-build_agent_provider() {
-  bash "$REPO_ROOT/.github/scripts/build-agent.sh"
-}
-
 is_portable_sizer_runtime() {
   local root="$1"
   [[ -n "$root" &&
@@ -101,7 +97,6 @@ stage_sizer_runtime() {
 
 validate_packaged_binaries() {
   local binary_dir="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources/binaries"
-  local agent_dir="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources/agent"
   local missing=0
 
   local required_files=(
@@ -123,16 +118,6 @@ validate_packaged_binaries() {
     missing=1
   fi
 
-  if [[ ! -x "$agent_dir/ecos-agent" ]]; then
-    printf 'required packaged agent provider is missing or not executable: %s\n' "$agent_dir/ecos-agent" >&2
-    missing=1
-  fi
-
-  if [[ ! -f "$agent_dir/agent-provider.json" ]]; then
-    printf 'required packaged agent manifest is missing: %s\n' "$agent_dir/agent-provider.json" >&2
-    missing=1
-  fi
-
   if [[ "$missing" -ne 0 ]]; then
     return 1
   fi
@@ -145,7 +130,6 @@ if [[ "${1:-}" == "--sizer-only" ]]; then
 fi
 
 build_chip_viewer
-build_agent_provider
 prepare_sizer_runtime
 
 # ECC is deliberately NOT staged: packages stay slim and acquire the pinned
@@ -155,9 +139,7 @@ if [[ -d ecos/gui/apps/desktop-electron/resources/binaries/sizer ]]; then
   find ecos/gui/apps/desktop-electron/resources/binaries/sizer -type d -exec chmod u+w {} +
 fi
 rm -rf ecos/gui/apps/desktop-electron/resources
-mkdir -p ecos/gui/apps/desktop-electron/resources/{agent,binaries}
+mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
 cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
 stage_sizer_runtime
-cp ecos/agent/dist/ecos-agent ecos/gui/apps/desktop-electron/resources/agent
-cp ecos/agent/agent-provider.packaged.json ecos/gui/apps/desktop-electron/resources/agent/agent-provider.json
 validate_packaged_binaries

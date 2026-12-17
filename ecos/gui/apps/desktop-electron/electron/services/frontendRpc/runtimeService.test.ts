@@ -1,7 +1,4 @@
 import type { EccRuntimeEvent, EccRuntimeOperation } from '@ecos-studio/shared'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -73,7 +70,7 @@ class FakeRpcClient implements EccRpcRuntimeClient {
 
     if (method === 'rpc.hello') {
       return {
-        capabilities: ['candidate.capabilities', 'candidate.rerun', 'candidate.resume'],
+        capabilities: [],
         eccVersion: '0.1.0',
         version: 1,
       } as T
@@ -223,7 +220,7 @@ function createPool(
 
 describe('EccRpcRuntimeService pool', () => {
   it.each(['startFlowOperation', 'startStepOperation'] as const)(
-    'guards %s at the shared GUI and Agent runtime boundary',
+    'guards %s at the shared runtime boundary',
     async (method) => {
       const staleItem = {
         id: 'tool:yosys',
@@ -258,7 +255,7 @@ describe('EccRpcRuntimeService pool', () => {
         error: null,
         kind: 'flow',
         operationId: 'allowed-run',
-        origin: 'agent',
+        origin: 'gui',
         rerun: false,
         result: null,
         state: 'running',
@@ -284,70 +281,6 @@ describe('EccRpcRuntimeService pool', () => {
         allowStaleResources: 'false' as unknown as boolean,
       }),
     ).rejects.toThrow('allowStaleResources must be a boolean')
-  })
-  it('reconciles a terminal Quick Start receipt before waitForOperation resolves', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'ecos-quick-start-wait-'))
-    try {
-      const pool = createPool()
-      const workspace = await pool.service.openWorkspace({ directory })
-      pool.clientFor(directory).responses.push({
-        createdAt: 1,
-        currentStep: 'Harden',
-        currentTool: 'ecc',
-        error: null,
-        kind: 'flow',
-        operationId: 'quick-start-operation',
-        origin: 'gui',
-        rerun: false,
-        result: null,
-        state: 'running',
-        step: '',
-        updatedAt: 1700000000,
-        workspaceId: `id-${directory}`,
-      })
-      await pool.service.startFlowOperation({
-        expectedWorkspaceRevision: 1,
-        idempotencyKey: 'quick-start',
-        workspaceHandle: workspace.workspaceHandle,
-      })
-      pool.clientFor(directory).responses.push({
-        createdAt: 1,
-        currentStep: 'Harden',
-        currentTool: 'ecc',
-        error: null,
-        kind: 'flow',
-        operationId: 'quick-start-operation',
-        origin: 'gui',
-        rerun: false,
-        result: null,
-        state: 'succeeded',
-        step: '',
-        updatedAt: 1700000001,
-        workspaceId: `id-${directory}`,
-      })
-      await pool.service.reconcileOperationProjection()
-      const receiptPath = join(directory, 'quick_start_run.json')
-      await writeFile(
-        receiptPath,
-        JSON.stringify({
-          flow: { operation_id: 'quick-start-operation' },
-          status: 'flow_running',
-        }),
-      )
-
-      await pool.service.waitForOperation({
-        operationId: 'quick-start-operation',
-        workspaceHandle: workspace.workspaceHandle,
-      })
-
-      expect(JSON.parse(await readFile(receiptPath, 'utf8'))).toMatchObject({
-        flow: { operation_id: 'quick-start-operation' },
-        status: 'flow_completed',
-        completed_at: '2023-11-14T22:13:21.000Z',
-      })
-    } finally {
-      await rm(directory, { force: true, recursive: true })
-    }
   })
 
   it('routes frontend-specific workspace payloads through the workspace pool', async () => {

@@ -24,49 +24,6 @@ describe('executeProductCommand Workspace creation', () => {
     expect(defView).toHaveBeenCalledWith(payload)
   })
 
-  it('validates and routes explicit Optimization Parent Adoption', async () => {
-    const adoptOptimizationCandidate = vi.fn().mockResolvedValue({
-      adopted: true,
-      workspaceRevision: 8,
-    })
-    const payload = {
-      affectedFlowSteps: ['Place', 'Route'],
-      candidateId: 'candidate-1',
-      candidateRootRef: '.agent/candidates/candidate-1',
-      evidence: { manifestSha256: 'sha256:test' },
-      episodeId: 'episode-1',
-      expectedWorkspaceRevision: 7,
-      idempotencyKey: 'adopt-1',
-      parameterPatch: [{ knob_id: 'place.target_density', value: 0.6 }],
-      workspaceHandle: 'handle-parent',
-    }
-    await expect(
-      executeProductCommand({ command: 'optimization.adoptCandidate', payload }, {
-        adoptOptimizationCandidate,
-        ownsWorkspaceHandle: () => true,
-      } as never),
-    ).resolves.toEqual({ adopted: true, workspaceRevision: 8 })
-    expect(adoptOptimizationCandidate).toHaveBeenCalledWith(payload)
-  })
-
-  it('routes confirmed Optimization cleanup through the owned Parent handle', async () => {
-    const cleanupOptimizationEpisode = vi.fn().mockResolvedValue({ cleaned: true })
-    const payload = {
-      confirmation: true as const,
-      episodeId: 'episode-1',
-      executionWorkspaceDirectories: ['/runs/episode-1/candidate-1'],
-      parentWorkspaceDirectory: '/runs/parent',
-      workspaceHandle: 'handle-parent',
-    }
-    await expect(
-      executeProductCommand({ command: 'optimization.cleanup', payload }, {
-        cleanupOptimizationEpisode,
-        ownsWorkspaceHandle: () => true,
-      } as never),
-    ).resolves.toEqual({ cleaned: true })
-    expect(cleanupOptimizationEpisode).toHaveBeenCalledWith(payload)
-  })
-
   it.each([
     [{ rerun: 1 }, 'rerun'],
     [{ resume: 'true' }, 'resume'],
@@ -91,40 +48,6 @@ describe('executeProductCommand Workspace creation', () => {
         {} as never,
       ),
     ).rejects.toThrow(message)
-  })
-
-  it('rejects a guarded Parent Flow start before invoking the Runtime', async () => {
-    const startFlowOperation = vi.fn()
-    const error = Object.assign(new Error('Optimization is running in the background.'), {
-      code: 'OPTIMIZATION_PARENT_GUARDED',
-    })
-    const authorizeWorkspaceMutation = vi.fn(() => {
-      throw error
-    })
-
-    await expect(
-      executeProductCommand(
-        {
-          command: 'workspace.run',
-          payload: {
-            expectedWorkspaceRevision: 7,
-            idempotencyKey: 'run-1',
-            workspaceHandle: 'handle-parent',
-          },
-        },
-        {
-          authorizeWorkspaceMutation,
-          ownsWorkspaceHandle: () => true,
-          runtime: { startFlowOperation } as never,
-        } as never,
-      ),
-    ).rejects.toMatchObject({ code: 'OPTIMIZATION_PARENT_GUARDED' })
-    expect(authorizeWorkspaceMutation).toHaveBeenCalledWith(
-      'workspace.run',
-      'handle-parent',
-      undefined,
-    )
-    expect(startFlowOperation).not.toHaveBeenCalled()
   })
 
   it('routes an owned canonical configuration update to the Runtime', async () => {
@@ -454,9 +377,6 @@ describe('executeProductCommand Workspace creation', () => {
           registerCreateWorkspace,
           runtime: {
             cancelOperation: vi.fn(),
-            candidateCapabilities: vi.fn(),
-            candidateRerun: vi.fn(),
-            candidateResume: vi.fn(),
             createWorkspace: vi.fn().mockResolvedValue({
               directory: payload.targetDirectory,
               workspaceHandle: 'handle-1',
@@ -507,9 +427,6 @@ describe('executeProductCommand Workspace creation', () => {
         registerCreateWorkspace: vi.fn(),
         runtime: {
           cancelOperation: vi.fn(),
-          candidateCapabilities: vi.fn(),
-          candidateRerun: vi.fn(),
-          candidateResume: vi.fn(),
           createWorkspace,
           deriveWorkspace: vi.fn(),
           exportSignoff: vi.fn(),
@@ -533,88 +450,10 @@ describe('executeProductCommand Workspace creation', () => {
     })
   })
 
-  it('routes owned Candidate commands to the Runtime', async () => {
-    const candidateCapabilities = vi.fn().mockResolvedValue({
-      schema: 'ecc.workspace.candidate_capabilities.v1',
-      schemaVersion: 1,
-      targets: [],
-    })
-    const candidateRerun = vi.fn().mockResolvedValue({ operationId: 'operation-1' })
-    const candidateResume = vi.fn().mockResolvedValue({ operationId: 'operation-2' })
-    const runtime = {
-      candidateCapabilities,
-      candidateRerun,
-      candidateResume,
-    } as never
-    const context = {
-      ownsWorkspaceHandle: (handle: string) => handle === 'handle-1',
-      runtime,
-    } as never
-    const rerunPayload = {
-      candidateId: 'candidate-1',
-      contextSha256: `sha256:${'a'.repeat(64)}`,
-      endStep: 'Harden',
-      executionScope: 'full_flow',
-      expectedWorkspaceRevision: 1,
-      idempotencyKey: 'episode-1.intervention-1',
-      parameterCardSha256: `sha256:${'b'.repeat(64)}`,
-      patch: [{ knob_id: 'place.target_density', value: 0.6 }],
-      seed: 17,
-      targetStep: 'place',
-      workspaceHandle: 'handle-1',
-    }
-
-    await expect(
-      executeProductCommand(
-        { command: 'candidate.capabilities', payload: { workspaceHandle: 'handle-1' } },
-        context,
-      ),
-    ).resolves.toEqual({
-      schema: 'ecc.workspace.candidate_capabilities.v1',
-      schemaVersion: 1,
-      targets: [],
-    })
-    await expect(
-      executeProductCommand(
-        { command: 'candidate.rerun', payload: rerunPayload },
-        context,
-      ),
-    ).resolves.toEqual({ operationId: 'operation-1' })
-    await expect(
-      executeProductCommand(
-        {
-          command: 'candidate.resume',
-          payload: {
-            candidateId: 'candidate-1',
-            contextSha256: rerunPayload.contextSha256,
-            expectedWorkspaceRevision: 1,
-            idempotencyKey: 'episode-1.resume-1',
-            parameterCardSha256: rerunPayload.parameterCardSha256,
-            seed: 17,
-            workspaceHandle: 'handle-1',
-          },
-        },
-        context,
-      ),
-    ).resolves.toEqual({ operationId: 'operation-2' })
-    expect(candidateCapabilities).toHaveBeenCalledWith({ workspaceHandle: 'handle-1' })
-    expect(candidateRerun).toHaveBeenCalledWith(rerunPayload)
-    expect(candidateResume).toHaveBeenCalledWith({
-      candidateId: 'candidate-1',
-      contextSha256: rerunPayload.contextSha256,
-      expectedWorkspaceRevision: 1,
-      idempotencyKey: 'episode-1.resume-1',
-      parameterCardSha256: rerunPayload.parameterCardSha256,
-      seed: 17,
-      workspaceHandle: 'handle-1',
-    })
-  })
-
-  it('opens a calibration replay Workspace without requiring an existing handle', async () => {
+  it('opens a Workspace without requiring an existing handle', async () => {
     const openWorkspace = vi.fn().mockResolvedValue({
-      directory:
-        '/work/demo/.agent/optimization/noise-calibration/default-replay-1/workspace',
-      workspaceHandle: 'handle-replay',
+      directory: '/work/demo/ws_1',
+      workspaceHandle: 'handle-1',
       workspaceRevision: 1,
     })
 
@@ -623,8 +462,7 @@ describe('executeProductCommand Workspace creation', () => {
         {
           command: 'workspace.open',
           payload: {
-            directory:
-              '/work/demo/.agent/optimization/noise-calibration/default-replay-1/workspace',
+            directory: '/work/demo/ws_1',
           },
         },
         {
@@ -632,38 +470,10 @@ describe('executeProductCommand Workspace creation', () => {
           runtime: { openWorkspace } as never,
         } as never,
       ),
-    ).resolves.toMatchObject({ workspaceHandle: 'handle-replay' })
+    ).resolves.toMatchObject({ workspaceHandle: 'handle-1' })
     expect(openWorkspace).toHaveBeenCalledWith({
-      directory:
-        '/work/demo/.agent/optimization/noise-calibration/default-replay-1/workspace',
+      directory: '/work/demo/ws_1',
     })
-  })
-
-  it('rejects a Candidate rerun that does not own the Workspace handle', async () => {
-    await expect(
-      executeProductCommand(
-        {
-          command: 'candidate.rerun',
-          payload: {
-            candidateId: 'candidate-1',
-            contextSha256: `sha256:${'a'.repeat(64)}`,
-            endStep: 'Harden',
-            executionScope: 'full_flow',
-            expectedWorkspaceRevision: 1,
-            idempotencyKey: 'episode-1.intervention-1',
-            parameterCardSha256: `sha256:${'b'.repeat(64)}`,
-            patch: [{ knob_id: 'place.target_density', value: 0.6 }],
-            seed: 17,
-            targetStep: 'place',
-            workspaceHandle: 'handle-2',
-          },
-        },
-        {
-          ownsWorkspaceHandle: () => false,
-          runtime: { candidateRerun: vi.fn() } as never,
-        } as never,
-      ),
-    ).rejects.toThrow('Product Command does not own this Workspace handle')
   })
 
   it('routes an owned Workspace derive to the Runtime', async () => {

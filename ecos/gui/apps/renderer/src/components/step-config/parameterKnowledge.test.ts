@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildWorkspaceKnobIndex } from '@ecos-studio/shared'
-import manifest from '../../../../../../agent/knowledge/optimization/manifest.json'
+import manifest from './knowledge/manifest.json'
 import {
   convertKnowledgeReferenceValue,
   parameterKnowledgeCatalog,

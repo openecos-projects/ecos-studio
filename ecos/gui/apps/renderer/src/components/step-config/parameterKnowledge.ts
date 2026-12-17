@@ -1,11 +1,11 @@
-import manifest from '../../../../../../agent/knowledge/optimization/manifest.json'
-import aspectRatio from '../../../../../../agent/knowledge/optimization/floorplan.aspect_ratio.json'
-import coreUtil from '../../../../../../agent/knowledge/optimization/floorplan.core_util.json'
-import cellPadding from '../../../../../../agent/knowledge/optimization/place.cell_padding_x.json'
-import densityWeight from '../../../../../../agent/knowledge/optimization/place.density_weight.json'
-import routability from '../../../../../../agent/knowledge/optimization/place.routability_opt.json'
-import targetDensity from '../../../../../../agent/knowledge/optimization/place.target_density.json'
-import targetOverflow from '../../../../../../agent/knowledge/optimization/place.target_overflow.json'
+import manifest from './knowledge/manifest.json'
+import aspectRatio from './knowledge/floorplan.aspect_ratio.json'
+import coreUtil from './knowledge/floorplan.core_util.json'
+import cellPadding from './knowledge/place.cell_padding_x.json'
+import densityWeight from './knowledge/place.density_weight.json'
+import routability from './knowledge/place.routability_opt.json'
+import targetDensity from './knowledge/place.target_density.json'
+import targetOverflow from './knowledge/place.target_overflow.json'
 
 export type KnowledgeValue = number | boolean
 

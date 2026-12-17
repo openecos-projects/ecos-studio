@@ -1,9 +1,7 @@
 /**
- * Step-dashboard QoR parsing. The report-file contract (qor_metrics.json /
- * qor_summary.json / qor_hotspots) is specified in `ecos/agent/docs/ecc-agent-rpc.md`;
- * the agent's Python reader for the same files is
- * `ecos_agent/optimization/observations.py` — keep both aligned with the
- * contract until a structured-QoR RPC replaces file parsing.
+ * Step-dashboard QoR parsing for persisted step report files
+ * (qor_metrics.json / qor_summary.json / qor_hotspots) until a
+ * structured-QoR RPC replaces file parsing.
  */
 import {
   wirelengthDivisor,

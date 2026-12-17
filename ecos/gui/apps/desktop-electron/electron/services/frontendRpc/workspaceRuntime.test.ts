@@ -59,7 +59,7 @@ class FakeRpcClient implements EccRpcRuntimeClient {
         return (await this.responses.shift()) as T
       }
       return {
-        capabilities: ['candidate.capabilities', 'candidate.rerun', 'candidate.resume'],
+        capabilities: [],
         eccVersion: '0.1.0',
         version: 1,
       } as T
@@ -704,108 +704,6 @@ describe('EccWorkspaceRuntime', () => {
     })
   })
 
-  it('starts Candidate rerun after handshake advertises the capability', async () => {
-    const { client, service } = createService()
-    client.responses.push(
-      { directory: '/work/demo', workspaceId: 'workspace-1' },
-      {
-        createdAt: 1,
-        currentStep: 'place',
-        currentTool: 'dreamplace',
-        error: null,
-        kind: 'flow',
-        operationId: 'candidate-operation-1',
-        origin: 'agent',
-        rerun: true,
-        result: null,
-        state: 'queued',
-        step: 'place',
-        updatedAt: 1,
-        workspaceId: 'workspace-1::candidate::candidate-1',
-      },
-    )
-    const workspace = await service.openWorkspace({ directory: '/work/demo' })
-
-    await expect(
-      service.candidateRerun({
-        candidateId: 'candidate-1',
-        contextSha256: `sha256:${'a'.repeat(64)}`,
-        endStep: 'Harden',
-        executionScope: 'full_flow',
-        expectedWorkspaceRevision: 1,
-        idempotencyKey: 'episode-1.intervention-1',
-        parameterCardSha256: `sha256:${'b'.repeat(64)}`,
-        patch: [{ knob_id: 'place.target_density', value: 0.6 }],
-        seed: 17,
-        targetStep: 'place',
-        workspaceHandle: workspace.workspaceHandle,
-      }),
-    ).resolves.toMatchObject({ operationId: 'candidate-operation-1', state: 'queued' })
-    expect(client.calls.at(-1)).toEqual({
-      method: 'candidate.rerun',
-      params: {
-        candidateId: 'candidate-1',
-        contextSha256: `sha256:${'a'.repeat(64)}`,
-        endStep: 'harden',
-        executionScope: 'full_flow',
-        expectedWorkspaceRevision: 1,
-        idempotencyKey: 'episode-1.intervention-1',
-        parameterCardSha256: `sha256:${'b'.repeat(64)}`,
-        patch: [{ knob_id: 'place.target_density', value: 0.6 }],
-        seed: 17,
-        targetStep: 'placement',
-        workspaceId: 'workspace-1',
-      },
-    })
-  })
-
-  it('sends already-persisted step names on candidate.rerun unchanged', async () => {
-    const { client, service } = createService()
-    client.responses.push(
-      { directory: '/work/demo', workspaceId: 'workspace-1' },
-      {
-        createdAt: 1,
-        currentStep: 'placement',
-        currentTool: 'dreamplace',
-        error: null,
-        kind: 'flow',
-        operationId: 'candidate-operation-1',
-        origin: 'agent',
-        rerun: true,
-        result: null,
-        state: 'queued',
-        step: 'placement',
-        updatedAt: 1,
-        workspaceId: 'workspace-1::candidate::candidate-1',
-      },
-    )
-    const workspace = await service.openWorkspace({ directory: '/work/demo' })
-
-    await expect(
-      service.candidateRerun({
-        candidateId: 'candidate-1',
-        contextSha256: `sha256:${'a'.repeat(64)}`,
-        endStep: 'harden',
-        executionScope: 'full_flow',
-        expectedWorkspaceRevision: 1,
-        idempotencyKey: 'episode-1.intervention-1',
-        parameterCardSha256: `sha256:${'b'.repeat(64)}`,
-        patch: [{ knob_id: 'place.target_density', value: 0.6 }],
-        seed: 17,
-        targetStep: 'placement',
-        workspaceHandle: workspace.workspaceHandle,
-      }),
-    ).resolves.toMatchObject({ operationId: 'candidate-operation-1', state: 'queued' })
-    expect(client.calls.at(-1)).toMatchObject({
-      method: 'candidate.rerun',
-      params: {
-        endStep: 'harden',
-        targetStep: 'placement',
-        workspaceId: 'workspace-1',
-      },
-    })
-  })
-
   it('derives a Workspace through the ECC derive RPC and activates the target session', async () => {
     const { client, service } = createService()
     client.responses.push({
@@ -837,65 +735,6 @@ describe('EccWorkspaceRuntime', () => {
         target_directory: '/work/demo_derived',
       },
     })
-  })
-
-  it('rejects Candidate evidence that escapes the authorized Workspace', async () => {
-    const { client, service } = createService()
-    client.responses.push(
-      { directory: '/work/demo', workspaceId: 'workspace-1' },
-      {
-        createdAt: 1,
-        currentStep: 'place',
-        currentTool: 'dreamplace',
-        error: null,
-        kind: 'flow',
-        operationId: 'candidate-operation-1',
-        origin: 'agent',
-        rerun: true,
-        result: {
-          candidateId: 'candidate-1',
-          candidateRootRef: '../escaped',
-        },
-        state: 'succeeded',
-        step: 'place',
-        updatedAt: 1,
-        workspaceId: 'workspace-1::candidate::candidate-1',
-      },
-    )
-    const workspace = await service.openWorkspace({ directory: '/work/demo' })
-
-    await expect(
-      service.candidateRerun({
-        candidateId: 'candidate-1',
-        contextSha256: `sha256:${'a'.repeat(64)}`,
-        endStep: 'Harden',
-        executionScope: 'full_flow',
-        expectedWorkspaceRevision: 1,
-        idempotencyKey: 'episode-1.intervention-1',
-        parameterCardSha256: `sha256:${'b'.repeat(64)}`,
-        patch: [{ knob_id: 'place.target_density', value: 0.6 }],
-        seed: 17,
-        targetStep: 'place',
-        workspaceHandle: workspace.workspaceHandle,
-      }),
-    ).rejects.toThrow('Candidate evidence path is outside the authorized Workspace')
-  })
-
-  it('fails closed when the handshake lacks Candidate capabilities', async () => {
-    const { client, service } = createService()
-    client.responses.unshift({
-      capabilities: ['workspace.open'],
-      eccVersion: '0.1.0',
-      version: 1,
-    })
-    client.responses.push({ directory: '/work/demo', workspaceId: 'workspace-1' })
-    const workspace = await service.openWorkspace({ directory: '/work/demo' })
-
-    await expect(
-      service.candidateCapabilities({ workspaceHandle: workspace.workspaceHandle }),
-    ).rejects.toThrow(
-      'ECC Runtime is missing required capability: candidate.capabilities',
-    )
   })
 
   it('binds sidecar progress events to the active GUI operation', async () => {

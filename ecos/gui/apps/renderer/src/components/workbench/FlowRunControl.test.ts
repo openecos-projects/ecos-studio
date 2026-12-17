@@ -9,7 +9,6 @@ import { StateEnum } from '@/api/type'
 import type { ChipViewerStateEvent, EccBackgroundOperation } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const episodeForParent = vi.hoisted(() => vi.fn())
 const dynamicFlowStages = vi.hoisted(() => ({ value: [] as Array<{ state: string }> }))
 const runStep = vi.hoisted(() => vi.fn())
 const {
@@ -52,10 +51,6 @@ vi.mock('@/platform/desktop', () => ({
       reloadSnapshot,
     },
   }),
-}))
-
-vi.mock('@/stores/optimizationEpisodeStore', () => ({
-  useOptimizationEpisodeStore: () => ({ episodeForParent }),
 }))
 
 vi.mock('@/composables/useCurrentStage', () => ({
@@ -128,7 +123,6 @@ describe('FlowRunControl', () => {
       sessionId: 'demo-session',
     }
     cancelOperation.mockReset()
-    episodeForParent.mockReset()
     onStateChanged.mockReset()
     showToast.mockReset()
     notifySnapshotUpdating.mockReset()
@@ -495,22 +489,6 @@ describe('FlowRunControl', () => {
       wrapper.unmount()
     },
   )
-
-  it('guards the Parent run control without presenting it as running', () => {
-    episodeForParent.mockReturnValue({ episodeId: 'episode-1', state: 'running' })
-
-    const wrapper = mount(FlowRunControl, {
-      global: { stubs: { Dialog: true } },
-    })
-    const button = wrapper.get('button.flow-run-start-button')
-
-    expect(episodeForParent).toHaveBeenCalledWith('workspace-parent', '/work/demo')
-    expect(button.attributes('disabled')).toBeDefined()
-    expect(button.attributes('aria-busy')).toBe('false')
-    expect(button.attributes('title')).toBe('Optimization is running in the background.')
-    expect(button.get('i').classes()).toContain('ri-play-fill')
-    expect(button.get('i').classes()).not.toContain('ri-loader-4-line')
-  })
 
   it('presents an externally started flow as running', () => {
     dynamicFlowStages.value = [{ state: 'Ongoing' }]

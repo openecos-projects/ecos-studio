@@ -3,8 +3,8 @@
 This guide explains how to use ECOS Studio to implement a chip from RTL to GDS.
 It covers managing resources and PDKs, creating projects and workspaces,
 running and inspecting the RTL-to-GDS flow from the GUI or terminal, using the
-Chip Viewer and built-in Agent, and working with the experimental frontend
-(RTL verification) environment.
+Chip Viewer, and working with the experimental frontend (RTL verification)
+environment.
 
 ## Table of Contents
 
@@ -55,13 +55,6 @@ Chip Viewer and built-in Agent, and working with the experimental frontend
   - [Analysis Tabs](#analysis-tabs)
   - [Macro Placement Editing](#macro-placement-editing)
   - [Keyboard Shortcuts](#keyboard-shortcuts)
-- [ECOS Agent](#ecos-agent)
-  - [Chat Panel](#chat-panel)
-  - [Guided Setup and Quick Start](#guided-setup-and-quick-start)
-  - [Proposals and Confirmation](#proposals-and-confirmation)
-  - [Optimizing a Completed Design](#optimizing-a-completed-design)
-  - [Agent Sessions](#agent-sessions)
-  - [Agent Setup](#agent-setup)
 - [Frontend Design (Experimental)](#frontend-design-experimental)
   - [Frontend Landing Page](#frontend-landing-page)
   - [Frontend Workspace Wizard](#frontend-workspace-wizard)
@@ -132,8 +125,7 @@ The footer shows environment readiness and the host CLI installation status.
   lower buttons for **Environment Doctor**, **Keyboard Shortcuts**, and
   **Local Storage & Cleanup**.
 - **Top bar** — use the menus, the search icon for the **Command Palette**,
-  the **ECOS Agent** button where available, background tasks, notifications,
-  and **Appearance**.
+  background tasks, notifications, and **Appearance**.
 - **Help → User Guide** opens this guide alongside your work. Drag the guide's
   right edge to resize it. Studio remembers the width.
 - **Status bar** — view the version, open active jobs or a parameter sweep
@@ -988,109 +980,6 @@ the viewport as a PNG.
 
 ---
 
-## ECOS Agent
-
-The built-in Agent assists with workspace tasks. It proposes bounded actions;
-ECOS Studio keeps validation, confirmation, and execution in your hands.
-
-### Chat Panel
-
-Use **ECOS Agent** in the top bar to show or hide the panel. On the backend
-workspace dashboard it starts closed; opening it reveals the right panel.
-Hiding it restores the dashboard width. Home screens use a drawer with a
-default width of 280 px, which you can resize by dragging its left edge.
-
-- Type a message and press **Enter** to send (**Shift+Enter** for a new line).
-- **Stop** (■) interrupts a running agent.
-- While the agent is working you can queue another message; a queue bar with
-  **× Cancel queued message** appears.
-- Workspace suggestions include **Rerun a specified stage**, **Continue
-  unfinished flow**, **Create another workspace in this project**, and **Start
-  a bounded optimization episode**. **Other...** accepts a custom request, and
-  you can also describe parameter changes in chat.
-- Replies render Markdown. **Choices** collect answers, **Tool progress**
-  shows execution details, and optimization cards show the active episode.
-  Expand a step’s result group in the conversation to view its reports and
-  layouts. The Flow DAG inspector also provides access to the saved outputs.
-
-### Guided Setup and Quick Start
-
-On Home, **Run your own RTL-to-GDS flow** guides you through project selection,
-workspace naming, RTL, PDK, and design settings. Review the proposed setup,
-then confirm creation and execution. Cancelling the proposal creates no
-workspace and starts no flow.
-
-The Home Agent's **Get started** conversation also offers **Quick Start** for
-the built-in GCD example. It requires ready GCD, ICS55 PDK, and MPC resources;
-missing resources are reported before creation. A selected MPC that cannot be
-downloaded or resolved is marked **Needs attention**, and confirmation fails
-without creating the workspace. The walkthrough opens Project Management,
-creates a project and workspace, and starts the full flow. Its final success or
-failure message follows the actual flow result. **Stop Quick Start** stops setup
-or requests cancellation of the flow after it has started; you can also use
-**Background Tasks → Cancel Flow**.
-
-![Quick Start stopped before the ECC flow phase](asset/agent-quick-start.png)
-
-### Proposals and Confirmation
-
-When the agent wants to act on the workspace (set up or create a workspace,
-rerun a step, continue an unfinished flow, update parameters), a contract panel
-shows the full key/value details and asks you to **Confirm** or **Cancel**.
-Confirmed actions execute immediately; committed panels collapse into receipts
-that you can expand (**Details / Hide details**).
-
-- **Parameter changes** save the agreed values without automatically running
-  the flow.
-- **Rerun a specified stage** creates and opens an isolated target workspace,
-  preserving the source workspace and its earlier results. Choose either the
-  selected stage alone or continuation from that stage through Harden.
-- **Continue unfinished flow** resumes in the current workspace.
-- If a selected resource is no longer available, the contract shows
-  **Needs attention** and keeps the explicit selection visible. **Confirm and
-  start** then fails closed; it does not silently create the workspace without
-  the selected resource.
-
-![An unavailable selected MPC leaves the Agent contract in Needs attention](asset/agent-workspace-mpc-unavailable.png)
-
-### Optimizing a Completed Design
-
-On Home, choose **Optimize a completed design**, select a baseline workspace
-completed through Harden, and describe the goal. You can also request
-optimization from a workspace chat. Review the proposed primary metric,
-metrics to preserve, signoff gates, geometry mode, enabled parameter layers,
-and frozen objective hash before confirming the optimization. **Cancel** after
-authorization closes the proposal without creating a candidate workspace or
-running ECC.
-
-![Optimize authorization is cancellable before any candidate workspace or ECC run](asset/agent-optimize-authorization.png)
-
-Candidates execute in isolated workspaces. A baseline without noise
-calibration first runs three replays. Optimization has automatic execution,
-planning, and time budgets; this is not a single flow run. The optimization
-card shows progress and offers **Pause**, **Resume**, **Retry**, or **Stop**
-when applicable.
-
-Closing an active optimization's chat tab offers **Stop and Close** or **Keep
-Running**. **Keep Running** leaves it active in the background; click its
-**Background Tasks** entry to reopen the owning conversation and its controls.
-
-### Agent Sessions
-
-The tab strip above the chat supports multiple concurrent conversations:
-switch tabs, close a tab (`×`), or start a **+ New Agent chat**. The panel menu
-offers **Full screen** for the workspace chat.
-
-### Agent Setup
-
-If Codex or the selected model source is not ready, the panel shows a setup
-card with its status, version, and executable path. Select a model source,
-enter its API key, and use **Save and use**. **Manage** opens the model-source
-settings. The card also offers installation, re-detection, and local Codex
-selection when applicable. Once ready, continue the conversation.
-
----
-
 ## Frontend Design (Experimental)
 
 The frontend environment has two design profiles: **General RTL** for source
@@ -1268,8 +1157,6 @@ failure). The panel lists:
 - Running flows — workspace name, current step, status (Queued / Running /
   Cancelling), elapsed time; click a row to **Inspect**, and **Cancel Flow**
   where permitted.
-- Agent optimization episodes — progress and state; click one to reopen its
-  conversation and use the episode controls.
 - In-progress workspace creations, including a _Creation needs recovery_ hint.
 - Final snapshot saves, with a **Retry** button on failure.
 
@@ -1284,12 +1171,12 @@ Closing Studio leaves detached backend ECC flows running. Reopen their
 workspace to observe the current state, or use `ecc status` in a terminal.
 Use **Cancel Flow** to stop a backend run explicitly.
 
-Workspace creation, Agent optimization, and pending saves have their own close
-handling. When **Work is still in progress** appears, choose **Wait and Close
-Safely** or **Cancel**. The close-status indicator lets you view background
-tasks, **Keep App Open**, or review **Force Quit…**. Force quitting can leave
-unfinished creation or local state requiring recovery. Frontend runs and Agent
-optimization do not inherit the detached backend flow lifecycle.
+Workspace creation and pending saves have their own close handling. When
+**Work is still in progress** appears, choose **Wait and Close Safely** or
+**Cancel**. The close-status indicator lets you view background tasks, **Keep
+App Open**, or review **Force Quit…**. Force quitting can leave unfinished
+creation or local state requiring recovery. Frontend runs do not inherit the
+detached backend flow lifecycle.
 
 ### Terminal Panel
 
