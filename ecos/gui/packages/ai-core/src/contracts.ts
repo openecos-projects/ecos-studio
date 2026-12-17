@@ -1,6 +1,6 @@
 import type { NormalizedAiEvent } from './eventNormalizer.js'
 
-export const AI_KIT_VERSION = '0.4.0'
+export const AI_KIT_VERSION = '0.5.0'
 export const AI_CONTRACT_VERSION = 1
 
 export type AiExperienceMode = 'beginner' | 'expert'

@@ -27,8 +27,9 @@ const cards = [
     id: 'local_example',
     icon: 'settings',
     title: '内置示例极速体验',
-    description: '无需自备代码，用本地内置参考设计体验完整 55nm 流程。',
-    ctaLabel: '试用离线计数器',
+    description:
+      '内置 7 个 55nm 示范工程（GCD、UART、ALU、无时钟、MPC66、双 PLL 摆宏），离线零下载一键流片。',
+    ctaLabel: '浏览 7 个示范用例',
   },
 ] satisfies (AiStartHubCard & { id: DesktopEntry })[]
 const key = 'ecos.desktop.startHub.collapsed'

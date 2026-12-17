@@ -1,11 +1,14 @@
+import { createDemoProject } from '../services/ai/demoTemplateService'
 import { dialog, type IpcMainInvokeEvent } from 'electron'
 import { desktopApiIpcChannels as c } from '@ecos-studio/shared'
 import { expect, it, vi } from 'vitest'
 import {
   registerAiWorkspaceIpc,
+  aiWorkspaceWrites,
   type AiWorkspaceServices,
 } from './registerAiWorkspaceIpc'
 vi.mock('electron', () => ({ dialog: { showOpenDialog: vi.fn() } }))
+vi.mock('../services/ai/demoTemplateService', () => ({ createDemoProject: vi.fn() }))
 function setup() {
   const handlers = new Map<
     string,
@@ -14,6 +17,8 @@ function setup() {
   const services = {
     policy: vi.fn(async () => 'candidate'),
     authorize: vi.fn(),
+    register: vi.fn(),
+    cli: { run: vi.fn() },
     defaultPdk: vi.fn(async () => undefined),
     studio: { generateDraft: vi.fn() },
     closure: { launch: vi.fn() },
@@ -26,7 +31,7 @@ function setup() {
 }
 it('scopes native selections to the requesting window and honors cancellation', async () => {
   const { call, handlers } = setup()
-  expect(handlers.size).toBe(10)
+  expect(handlers.size).toBe(11)
   vi.mocked(dialog.showOpenDialog)
     .mockResolvedValueOnce({ canceled: false, filePaths: ['/local/src'] })
     .mockResolvedValueOnce({ canceled: true, filePaths: [] })
@@ -78,4 +83,43 @@ it('requires a window-specific target grant for draft project creation', async (
   await expect(
     call(c.aiWorkspaceApplyDraft, { projectRoot: '/tmp', newProject: {}, files: [] }),
   ).rejects.toThrow(/file count/)
+})
+
+it('requires sender-specific destination and PDK grants before creating demos', async () => {
+  const { call, services } = setup()
+  const channel = c.aiWorkspaceCreateDemoProject
+  expect(aiWorkspaceWrites.has(channel)).toBe(true)
+  const input = { templateId: 'gcd', targetDirectory: '/projects' }
+  vi.mocked(dialog.showOpenDialog)
+    .mockResolvedValueOnce({ canceled: false, filePaths: ['/projects'] })
+    .mockResolvedValueOnce({ canceled: false, filePaths: ['/projects'] })
+    .mockResolvedValueOnce({ canceled: false, filePaths: ['/pdk'] })
+  await call(c.aiWorkspacePickLocalRtl, { kind: 'directory' })
+  await expect(call(channel, input)).rejects.toThrow(/destination/)
+  await call(c.aiWorkspacePickLocalRtl, { kind: 'target' })
+  await expect(call(channel, input, {})).rejects.toThrow(/destination/)
+  const custom = { ...input, pdkRoot: '/pdk' }
+  await expect(call(channel, custom)).rejects.toThrow(/PDK/)
+  expect(createDemoProject).not.toHaveBeenCalled()
+
+  const result = {
+    projectPath: '/projects/gcd',
+    workspaceId: 'ws_gcd',
+    workspacePath: '/projects/gcd/ws_gcd',
+  }
+  vi.mocked(services.defaultPdk).mockResolvedValue('/default')
+  vi.mocked(createDemoProject).mockResolvedValue(result)
+  await expect(call(channel, input)).resolves.toEqual(result)
+  expect(createDemoProject).toHaveBeenCalledWith(
+    { ...input, pdkRoot: '/default' },
+    services.cli,
+  )
+  expect(services.register).toHaveBeenCalledWith(result.projectPath)
+
+  await call(c.aiWorkspacePickLocalRtl, { kind: 'pdk' })
+  vi.mocked(createDemoProject).mockRejectedValueOnce(Error('init failed'))
+  await expect(call(channel, custom)).rejects.toThrow(/init failed/)
+  expect(createDemoProject).toHaveBeenLastCalledWith(custom, services.cli)
+  expect(services.defaultPdk).toHaveBeenCalledOnce()
+  expect(services.register).toHaveBeenCalledOnce()
 })
