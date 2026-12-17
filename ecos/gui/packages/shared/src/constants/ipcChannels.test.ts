@@ -27,7 +27,7 @@ describe('desktop IPC channel constants', () => {
     for (const value of values) {
       if (value.startsWith('copilot:')) {
         expect(value).toMatch(
-          /^copilot:(?:getStatus|saveConfig|clearApiKey|sendMessage|abort|getHistory|clearHistory|applyMacroProposal|applyRtlProposal|runFastcheck|event)$/,
+          /^copilot:(?:discoverLocalModels|fetchModels|probeCapabilities|setSessionApiKey|clearSessionApiKey|listThreads|createThread|selectThread|deleteThread|confirmProposal|confirmProjectConfigProposal|confirmTuningLaunchProposal|dismissProposal|focusLayoutTarget|getPriorsStatus|getStatus|saveConfig|clearApiKey|sendMessage|abort|getHistory|clearHistory|applyMacroProposal|applyRtlProposal|runFastcheck|event)$/,
         )
       } else {
         expect(value).toMatch(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/)

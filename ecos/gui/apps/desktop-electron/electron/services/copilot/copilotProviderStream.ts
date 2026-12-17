@@ -1,52 +1,17 @@
 import type { CopilotByokProviderKind } from '@ecos-studio/shared'
 import { abortable, lines, object } from './copilotRuntime'
 
-export function validateCopilotEndpoint(value: string): URL {
-  if (/[\s\p{Cc}\\]|%(?:0[\da-f]|1[\da-f]|7f)/iu.test(value))
-    throw new Error('Invalid Copilot endpoint URL.')
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new Error('Invalid Copilot endpoint URL.')
-  }
-  const host = url.hostname.replace(/\.$/, '')
-  if (
-    !/^https?:\/\//i.test(value) ||
-    url.username ||
-    url.password ||
-    /[?#]/.test(value) ||
-    /^https?:\/\/[^/]*@/i.test(value) ||
-    (url.protocol !== 'https:' &&
-      !(
-        url.protocol === 'http:' &&
-        /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(value)
-      )) ||
-    /^(169\.254\.|metadata\.google\.internal$|\[fd00:ec2::254\]$|\[::ffff:a9fe:)/i.test(
-      host,
-    )
-  ) {
-    throw new Error('Copilot endpoints require HTTPS or a loopback HTTP address.')
-  }
+import { parseEndpoint, isLoopback } from './networkPolicy'
+export { isLoopback }
+export function validateCopilotEndpoint(value: string, allowPlaintextHttp = false): URL {
+  const url = parseEndpoint(value)
+  if (url.protocol === 'http:' && !isLoopback(url) && !allowPlaintextHttp)
+    throw Error('Copilot endpoints require HTTPS or a loopback HTTP address.')
   return url
 }
 
-export function isLoopback(url: URL): boolean {
-  return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-}
-
-// Only trusted main-process profiles may opt in. Require an unambiguous private IP literal.
-export function allowsNoAuth(url: URL, authorizedIntranet = false): boolean {
-  return (
-    isLoopback(url) ||
-    (authorizedIntranet &&
-      url.protocol === 'https:' &&
-      /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(url.hostname))
-  )
-}
-
 export function providerUrl(baseUrl: string, kind: CopilotByokProviderKind): URL {
-  const url = validateCopilotEndpoint(baseUrl)
+  const url = parseEndpoint(baseUrl)
   const path = url.pathname.replace(/\/+$/, '')
   url.pathname =
     kind === 'anthropic'
@@ -200,7 +165,11 @@ export async function readProviderTurn(
   }
 }
 
-export async function rejectsVisionContent(response: Response, signal: AbortSignal) {
+export async function rejectsProviderFeature(
+  response: Response,
+  signal: AbortSignal,
+  feature: RegExp,
+) {
   if (![400, 422].includes(response.status) || !response.body) return false
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -213,7 +182,7 @@ export async function rejectsVisionContent(response: Response, signal: AbortSign
         stream: true,
       })
     }
-    return /image|vision|multimodal/i.test(detail)
+    return feature.test(detail)
   } finally {
     void reader.cancel().catch(() => undefined)
     reader.releaseLock()

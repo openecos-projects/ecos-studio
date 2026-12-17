@@ -3,6 +3,8 @@
     "target": "ES2022",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "paths": {
+      "@ecos/ai-core/diagnosis": ["../../packages/ai-core/src/diagnosis.ts"],
+      "@ecos/ai-core/playbook": ["../../packages/ai-core/src/playbook.ts"],
       "@ecos/ai-core": ["../../packages/ai-core/src/index.ts"],
       "@ecos/ai-ui": ["../../packages/ai-ui/src/index.ts"]
     },

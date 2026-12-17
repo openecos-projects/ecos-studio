@@ -220,6 +220,24 @@ describe('preload desktop bridge contract', () => {
     const { copilot } = await loadDesktopBridge()
     const config = { mode: 'byok' } as const
     const message = { prompt: 'Inspect workspace' }
+    await copilot.discoverLocalModels()
+    await copilot.setSessionApiKey('temp', 'http://localhost')
+    await copilot.selectThread('thread')
+    await copilot.confirmProposal('p')
+    await copilot.focusLayoutTarget({ kind: 'net', name: 'clk' })
+    expect(ipcRenderer.invoke.mock.calls.slice(-5)).toEqual([
+      [desktopApiIpcChannels.copilotDiscoverLocalModels],
+      [
+        desktopApiIpcChannels.copilotSetSessionApiKey,
+        { key: 'temp', endpoint: 'http://localhost' },
+      ],
+      [desktopApiIpcChannels.copilotSelectThread, 'thread'],
+      [desktopApiIpcChannels.copilotConfirmProposal, 'p'],
+      [
+        desktopApiIpcChannels.copilotFocusLayoutTarget,
+        { target: { kind: 'net', name: 'clk' }, options: undefined },
+      ],
+    ])
     await copilot.applyRtlProposal('rtl')
     await copilot.runFastcheck('rtl')
     await copilot.applyMacroProposal('macro')

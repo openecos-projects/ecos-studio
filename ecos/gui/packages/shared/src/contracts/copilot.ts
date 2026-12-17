@@ -1,4 +1,11 @@
 import type {
+  AiEgressPolicy,
+  AiExperienceMode,
+  AiProviderCapabilities,
+  LayoutTarget,
+  ResolvedAgentPriors,
+} from '@ecos/ai-core'
+import type {
   MacroProposalGeometry,
   validateMacroPlacementsProposal,
 } from '../utils/macroValidation.ts'
@@ -90,7 +97,59 @@ export interface CopilotLocalCliAvailability {
   detail: string | null
 }
 
+export type CopilotSourceKind =
+  | 'local-discovered'
+  | 'intranet-server'
+  | 'local-cli'
+  | 'cloud-byok'
+  | 'offline'
+export type CopilotCredentialMode = 'none' | 'keyring' | 'env' | 'file' | 'session_memory'
+export interface CopilotProbeResult {
+  ok: boolean
+  capabilities: AiProviderCapabilities
+  hints: string[]
+  latencyMs: number
+  error?: string
+}
+export type CopilotPriorsStatus = Pick<
+  ResolvedAgentPriors,
+  'active' | 'matchLevel' | 'sourceReleaseId' | 'generatedAt' | 'warnings' | 'fingerprint'
+> & {
+  experienceMode?: AiExperienceMode
+  diagnosis?: {
+    stdUtGuard: number
+    sampleCount: number
+    hints: Omit<ResolvedAgentPriors['playbookHints'], 'summaryBullets'>
+  }
+}
+export interface CopilotThread {
+  id: string
+  title: string
+}
+export interface CopilotEccProposal {
+  id: string
+  tool: 'ecc_project_configure' | 'ecc_tune_session'
+  args: Record<string, unknown>
+  summary: string
+  status: 'pending' | 'applied' | 'dismissed'
+  expectedRevision?: number
+}
+export interface CopilotFocusOptions {
+  step?: string
+  dbuPerMicron?: number
+}
 export interface CopilotPublicConfig {
+  sourceKind?: CopilotSourceKind
+  egressPolicy?: AiEgressPolicy
+  credentialMode?: CopilotCredentialMode
+  credentialEnvVar?: string
+  credentialFilePath?: string
+  allowPlaintextHttp?: boolean
+  customCaCertPath?: string
+  proxyUrl?: string
+  agentPriorsPath?: string
+  roleBindings?: { chat?: string; coding_repair?: string }
+  experienceMode?: AiExperienceMode
   mode: CopilotMode
   localCliTool: CopilotLocalCliTool
   policy: CopilotPolicy
@@ -123,6 +182,10 @@ export interface DiscoveredLocalModel {
 }
 
 export interface CopilotStatus {
+  capabilities?: AiProviderCapabilities
+  hints?: string[]
+  priorsStatus?: CopilotPriorsStatus
+  selectedThreadId?: string
   localModels?: DiscoveredLocalModel[]
   config: CopilotPublicConfig
   eccMcp: DesktopEccMcpStatus
@@ -141,6 +204,7 @@ export interface CopilotCandidateAdopt {
 
 export interface CopilotSendMessageRequest {
   prompt: string
+  role?: 'chat' | 'coding_repair'
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   activeStep?: string | null
   previewCandidateAdopt?: Pick<CopilotCandidateAdopt, 'workspaceId' | 'candidateId'>
@@ -192,6 +256,10 @@ export type CopilotStreamPayload =
   | { type: 'tool.result'; id: string; ok: boolean; durationMs: number; result: unknown }
   | { type: 'visual.action'; action: CopilotVisualAction }
   | { type: 'visual.capture'; capture: CopilotVisualCapture }
+  | {
+      type: 'project_config.proposal' | 'tuning_launch.proposal'
+      proposal: CopilotEccProposal
+    }
   | { type: 'rtl.proposal'; proposal: CopilotRtlDiffProposal }
   | { type: 'macro.proposal'; proposal: CopilotMacroPlacementProposal }
   | { type: 'candidate.summary'; candidate: CopilotCandidateCard }
@@ -438,7 +506,11 @@ export function sweepCandidateSucceeded(
 export interface CopilotStoredTurn {
   proposalSummaries?: {
     id: string
-    type: 'rtl.proposal' | 'macro.proposal'
+    type:
+      | 'rtl.proposal'
+      | 'macro.proposal'
+      | 'project_config.proposal'
+      | 'tuning_launch.proposal'
     summary: string
   }[]
   runId: string
@@ -455,6 +527,21 @@ export interface CopilotStoredTurn {
 }
 
 export interface DesktopCopilotApi {
+  discoverLocalModels(): Promise<DiscoveredLocalModel[]>
+  fetchModels(input?: CopilotConfigSaveInput): Promise<{ models: string[] }>
+  probeCapabilities(input?: CopilotConfigSaveInput): Promise<CopilotProbeResult>
+  setSessionApiKey(key: string, endpoint?: string): Promise<CopilotPublicConfig>
+  clearSessionApiKey(): Promise<CopilotPublicConfig>
+  listThreads(): Promise<CopilotThread[]>
+  createThread(title?: string): Promise<CopilotThread>
+  selectThread(threadId: string): Promise<void>
+  deleteThread(threadId: string): Promise<void>
+  confirmProposal(proposalId: string): Promise<void>
+  confirmProjectConfigProposal(proposalId: string): Promise<void>
+  confirmTuningLaunchProposal(proposalId: string): Promise<void>
+  dismissProposal(proposalId: string): Promise<void>
+  focusLayoutTarget(target: LayoutTarget, options?: CopilotFocusOptions): Promise<void>
+  getPriorsStatus(): Promise<CopilotPriorsStatus>
   applyRtlProposal(id: string): Promise<ApplyRtlResult>
   applyMacroProposal(id: string): Promise<void>
   runFastcheck(id: string): Promise<FastcheckResult>
@@ -482,6 +569,13 @@ export const COPILOT_BYOK_PRESETS = [
     provider: 'openai-compatible',
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
+  },
+  {
+    id: 'qwen',
+    label: 'Qwen',
+    provider: 'openai-compatible',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
   },
   {
     id: 'openrouter',

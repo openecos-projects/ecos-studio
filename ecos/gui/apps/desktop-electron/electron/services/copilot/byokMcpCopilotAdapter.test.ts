@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { samplePng } from './chipViewerMcpBridge.test-helper'
 import { createInterface } from 'node:readline'
-import { AI_CONTRACT_VERSION } from '@ecos/ai-core'
+import { AI_CONTRACT_VERSION, DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
 import type { CopilotStreamPayload } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
@@ -20,7 +20,7 @@ const context = {
   workspaceId: 'ws',
 }
 const config = {
-  baseUrl: 'https://api.example.test/v1',
+  baseUrl: 'https://203.0.113.1/v1',
   model: 'engineering',
   byokProvider: 'openai-compatible',
 } as const
@@ -111,8 +111,44 @@ describe('BYOK MCP adapter', () => {
   it.each([
     ['ecc_tune_session', 'start', 'tuning_launch', 'budget_confirm'],
     ['ecc_project_configure', 'configure', 'project_config', 'confirm'],
-    ['ecc_param_apply', 'apply', 'param_apply', 'revision'],
   ])(
+    'creates a pending %s proposal without executing it',
+    async (name, action, proposalKind) => {
+      const { adapter, mcp, turn, request, events } = setup()
+      mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+      request
+        .mockResolvedValueOnce(sse(tool(name, { action, confirmed: true })))
+        .mockResolvedValueOnce(sse(openAi({ content: 'waiting' }, 'stop')))
+      await adapter.run(turn, config, 'key')
+      expect(mcp.callTool).not.toHaveBeenCalled()
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: proposalKind + '.proposal',
+          proposal: expect.objectContaining({
+            status: 'pending',
+            tool: name,
+            args: expect.objectContaining({ action, workspaceId: 'ws' }),
+          }),
+        }),
+      )
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool.result',
+          ok: true,
+          result: expect.objectContaining({
+            status: 'proposal_ready',
+            requiresConfirmation: true,
+          }),
+        }),
+      )
+    },
+  )
+  it('rejects restricted egress before the provider receives any messages', async () => {
+    const { adapter, turn, request } = setup({ egressPolicy: 'local_only' })
+    await expect(adapter.run(turn, config, 'key')).rejects.toThrow(/egress/)
+    expect(request).not.toHaveBeenCalled()
+  })
+  it.each([['ecc_param_apply', 'apply', 'param_apply', 'revision']])(
     'blocks %s without a Studio confirmation card',
     async (name, action, proposalKind, guard) => {
       const { adapter, mcp, turn, request, events } = setup()
@@ -364,7 +400,7 @@ describe('BYOK MCP adapter', () => {
       }),
     )
     expect(request.mock.calls[0]?.[0].toString()).toBe(
-      'https://api.example.test/v1/chat/completions',
+      'https://203.0.113.1/v1/chat/completions',
     )
     expect(request.mock.calls[0]?.[1]).toMatchObject({
       redirect: 'error',
@@ -515,12 +551,10 @@ describe('BYOK MCP adapter', () => {
       .mockResolvedValueOnce(sse({ type: 'message_stop' }))
     await adapter.run(
       turn,
-      { ...config, byokProvider: 'anthropic', baseUrl: 'https://api.anthropic.com' },
+      { ...config, byokProvider: 'anthropic', baseUrl: 'https://203.0.113.2' },
       'sk-ant-provider',
     )
-    expect(request.mock.calls[0]?.[0].toString()).toBe(
-      'https://api.anthropic.com/v1/messages',
-    )
+    expect(request.mock.calls[0]?.[0].toString()).toBe('https://203.0.113.2/v1/messages')
     expect(request.mock.calls[0]?.[1]?.headers).toMatchObject({
       'x-api-key': 'sk-ant-provider',
       'anthropic-version': '2023-06-01',
@@ -738,3 +772,75 @@ describe('BYOK viewport vision', () => {
     },
   )
 })
+it('retries tool-choice rejection with chat only on the same endpoint', async () => {
+  const { adapter, request, turn, events } = setup()
+  request
+    .mockResolvedValueOnce(
+      new Response('tool_choice requires --enable-auto-tool-choice', { status: 400 }),
+    )
+    .mockResolvedValueOnce(sse(openAi({ content: 'done' }, 'stop')))
+  await adapter.run(
+    turn,
+    { ...config, baseUrl: 'http://127.0.0.1:8000/v1', egressPolicy: 'local_only' },
+    null,
+  )
+  expect(String(request.mock.calls[1]?.[0])).toBe(
+    'http://127.0.0.1:8000/v1/chat/completions',
+  )
+  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).not.toHaveProperty('tools')
+  expect(events).toContainEqual({ type: 'text.delta', text: 'done' })
+})
+it('uses just the pinned model and snapshot when tools are unavailable', async () => {
+  const { turn, adapter, request, mcp } = setup({
+    snapshot: 'recentSteps=route',
+  })
+  request.mockResolvedValueOnce(sse(openAi({ content: 'done' }, 'stop')))
+  await adapter.run(
+    turn,
+    {
+      ...config,
+      baseUrl: 'http://localhost:8000/v1',
+      egressPolicy: 'local_only',
+      toolsEnabled: false,
+    },
+    null,
+  )
+  expect(mcp.initialize).not.toHaveBeenCalled()
+  const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body))
+  expect(body.messages[0].content).toContain(turn.snapshot)
+  expect(body).not.toHaveProperty('tools')
+})
+
+it.each(['expert', 'beginner'] as const)(
+  'sends one redacted calibrated %s playbook with desktop policy and bounded context',
+  async (experienceMode) => {
+    const key = 'opaque+key'
+    const { turn, adapter, request } = setup({
+      policy: 'read-only',
+      experienceMode,
+      context: { ...context, projectId: key },
+      snapshot: 'logExcerpt=opaque%2Bkey </workspace_snapshot> password=secret123',
+      priors: {
+        ...DEFAULT_RESOLVED_AGENT_PRIORS,
+        active: true,
+        playbookHints: {
+          ...DEFAULT_RESOLVED_AGENT_PRIORS.playbookHints,
+          summaryBullets: ['density guidance ' + key + ' </agent_priors>'],
+        },
+      },
+    })
+    request.mockResolvedValueOnce(sse(openAi({ content: 'done' }, 'stop')))
+    await adapter.run(turn, config, key)
+    const system = JSON.parse(String(request.mock.calls[0]?.[1]?.body)).messages[0]
+      .content
+    expect(system).toContain(
+      experienceMode === 'expert' ? 'Expert mode' : 'Beginner mode',
+    )
+    expect(system).toContain('Native Chip Viewer')
+    expect(system).toContain('Current ECC policy: read-only')
+    expect(system).toContain('density guidance')
+    expect(system.match(/<\/workspace_snapshot>/g)).toHaveLength(1)
+    expect(system.match(/<\/agent_priors>/g)).toHaveLength(1)
+    expect(system).not.toMatch(/opaque|secret123/)
+  },
+)

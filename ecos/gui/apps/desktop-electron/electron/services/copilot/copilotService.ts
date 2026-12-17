@@ -1,3 +1,4 @@
+import { redactCopilotText, sanitizePriorText } from '@ecos/ai-core/playbook'
 import { runFastcheck } from '../fastcheckService'
 import { applyRtlPatch } from '../rtlPatch'
 import type {
@@ -9,11 +10,13 @@ import type {
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import {
-  COPILOT_BYOK_PRESETS,
+  type CopilotEccProposal,
+  type CopilotFocusOptions,
   desktopApiEventChannels,
   type CopilotCandidateAdopt,
   type CopilotConfigSaveInput,
   type CopilotPublicConfig,
+  type CopilotPriorsStatus,
   type CopilotSendMessageRequest,
   type CopilotStatus,
   type CopilotStoredTurn,
@@ -29,32 +32,20 @@ import {
 import { CopilotTextRedactor, redactSecrets, redactValue } from './copilotRedaction'
 import type { CopilotHistoryStore } from './copilotHistoryStore'
 import { CopilotHistoryRecorder } from './copilotHistoryRecorder'
-import {
-  CredentialResolver,
-  isCredentialVariable,
-  type CredentialReference,
-} from './credentialResolver'
+import { isCredentialVariable, type CredentialReference } from './credentialResolver'
+import { CopilotProfiles } from './copilotProfiles'
+import { CopilotMcpClient } from './copilotMcpClient'
+import { focusLayoutTarget } from './copilotVisualActions'
+import { readWorkspaceSituation } from './workspaceSnapshotService'
+import { DesktopAgentPriorsLoader } from '../aiRunner/agentPriorsLoader'
+import type { LayoutTarget } from '@ecos/ai-core'
+import { assertLocalCliAllowedByEgress } from './networkPolicy'
+import type { ChipViewerService } from '../chipViewerService'
 import type { DiscoveredLocalModel } from './localModelDiscovery'
 import type { CopilotSecretStore } from './copilotSecretStore'
 import type { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
 import type { LocalCliCopilotAdapter } from './localCliCopilotAdapter'
-import {
-  allowsNoAuth,
-  isLoopback,
-  validateCopilotEndpoint,
-} from './copilotProviderStream'
-import { abortable, object, type CopilotTurn } from './copilotRuntime'
-
-const CONFIG_KEY = 'copilot.config'
-type Config = Omit<CopilotPublicConfig, 'hasApiKey' | 'encryptionAvailable'>
-const defaults: Config = {
-  mode: 'local-cli',
-  localCliTool: 'claude',
-  policy: 'read-only',
-  byokProvider: 'openai-compatible',
-  baseUrl: COPILOT_BYOK_PRESETS[0].baseUrl,
-  model: COPILOT_BYOK_PRESETS[0].model,
-}
+import { abortable, type CopilotTurn } from './copilotRuntime'
 
 export interface CopilotCaller {
   window: WorkspaceWindowLike
@@ -74,7 +65,12 @@ interface Options {
     CopilotSecretStore,
     'encryptionAvailable' | 'hasApiKey' | 'getApiKey' | 'setApiKey' | 'clearApiKey'
   >
-  history?: Pick<CopilotHistoryStore, 'get' | 'append' | 'clear'>
+  history?: CopilotHistoryStore
+  viewer?: Pick<ChipViewerService, 'isOpen' | 'open' | 'visualFocusTarget'>
+  priors?: DesktopAgentPriorsLoader
+  connectProposal?(
+    turn: CopilotTurn,
+  ): Pick<CopilotMcpClient, 'initialize' | 'callTool' | 'close'>
   local: Pick<LocalCliCopilotAdapter, 'probe' | 'run'>
   byok: Pick<ByokMcpCopilotAdapter, 'run'>
   getEccStatus(): Promise<DesktopEccMcpStatus>
@@ -106,77 +102,132 @@ export class CopilotService {
     string,
     {
       windowId: number
+      threadId: string
       context: CopilotWindowContext
-      proposal: CopilotRtlDiffProposal | CopilotMacroPlacementProposal
+      proposal:
+        | CopilotRtlDiffProposal
+        | CopilotMacroPlacementProposal
+        | CopilotEccProposal
     }
   >()
-  private writes: Promise<unknown> = Promise.resolve()
   private disposed = false
-
-  private readonly credentials: CredentialResolver
-  private profile?: { endpoint: string; reference: CredentialReference }
-
+  private readonly profiles: CopilotProfiles
+  private readonly selected = new Map<number, { path: string; id: string }>()
+  private readonly priors: DesktopAgentPriorsLoader
   constructor(private readonly options: Options) {
-    this.credentials = new CredentialResolver((id) =>
-      id === 'default' ? options.secrets : undefined,
-    )
+    this.profiles = new CopilotProfiles(options.settings, options.secrets)
+    this.priors = options.priors ?? new DesktopAgentPriorsLoader()
+  }
+  useCredential(endpoint: string, reference: CredentialReference, sessionValue?: string) {
+    return this.profiles.useCredential(endpoint, reference, sessionValue)
+  }
+  saveConfig(input: CopilotConfigSaveInput): Promise<CopilotPublicConfig> {
+    return this.profiles.save(input)
+  }
+  clearApiKey() {
+    return this.profiles.save({ apiKey: '' })
+  }
+  setSessionApiKey(key: string, endpoint?: string) {
+    return this.profiles.save({ apiKey: key, credentialMode: 'session_memory' }, endpoint)
+  }
+  clearSessionApiKey() {
+    return this.profiles.clearSession()
+  }
+  fetchModels(input?: CopilotConfigSaveInput) {
+    return this.profiles.fetchModels(input)
+  }
+  probeCapabilities(input?: CopilotConfigSaveInput) {
+    return this.profiles.probe(input)
+  }
+  async discoverLocalModels() {
+    return (await this.options.discoverLocalModels?.().catch(() => [])) ?? []
   }
 
-  // Trusted main-process profiles only. Never accept file or environment references over renderer IPC.
-  useCredential(
-    endpoint: string,
-    reference: CredentialReference,
-    sessionValue?: string,
-  ): Promise<void> {
-    return this.write(async () => {
-      const config = await this.readConfig()
-      if (this.disposed || config.baseUrl !== endpoint)
-        throw new Error('Copilot endpoint changed.')
-      validateCopilotEndpoint(endpoint)
-      this.clearProfile()
-      if (reference.kind === 'session_memory')
-        this.credentials.setSessionSecret(
-          reference.profileId,
-          endpoint,
-          sessionValue ?? '',
-        )
-      this.profile = { endpoint, reference: { ...reference } }
-    })
-  }
-
-  private clearProfile() {
-    this.profile = undefined
-    this.credentials.dispose()
-  }
-
-  private async resolveKey(config: Config) {
-    if (config.mode === 'byok' && this.profile) {
-      if (this.profile.endpoint === config.baseUrl)
-        return this.credentials.resolve(this.profile.reference, config.baseUrl)
-      this.clearProfile()
-    }
-    if (
-      config.mode === 'byok' &&
-      isLoopback(validateCopilotEndpoint(config.baseUrl)) &&
-      !(await this.options.secrets.hasApiKey())
-    )
-      return null
-    return this.options.secrets.getApiKey()
-  }
-
-  async getStatus(caller: CopilotCaller): Promise<CopilotStatus> {
-    const [config, eccMcp, claude, codex, activeContext, localModels] = await Promise.all(
-      [
-        this.writes.then(async () => this.publicConfig(await this.readConfig())),
-        this.options.getEccStatus(),
-        this.options.local.probe('claude'),
-        this.options.local.probe('codex'),
-        this.context(caller),
-        this.options.discoverLocalModels?.().catch(() => []),
-      ],
-    )
+  private async loadPriors(
+    context: CopilotWindowContext,
+    path?: string,
+  ): Promise<CopilotPriorsStatus> {
+    const { pdkId, pdkVersion } = await readWorkspaceSituation(context)
+    const {
+      active,
+      generatedAt,
+      sourceReleaseId,
+      matchLevel,
+      fingerprint,
+      warnings,
+      preRoutePruneGates,
+      playbookHints,
+    } = await this.priors.getActivePriors({ path, pdkId, pdkVersion })
+    const hint = (value: string | null) => (value ? sanitizePriorText(value) : null)
     return {
-      config,
+      active,
+      generatedAt,
+      sourceReleaseId,
+      matchLevel,
+      fingerprint,
+      warnings,
+      diagnosis: active
+        ? {
+            stdUtGuard: preRoutePruneGates.stdUtGuard,
+            sampleCount: preRoutePruneGates.sampleCount,
+            hints: {
+              densityCliffAdvice: hint(playbookHints.densityCliffAdvice),
+              macroChannelAdvice: hint(playbookHints.macroChannelAdvice),
+              holdBloatAdvice: hint(playbookHints.holdBloatAdvice),
+              setupStrategyAdvice: hint(playbookHints.setupStrategyAdvice),
+            },
+          }
+        : undefined,
+    }
+  }
+  async getPriorsStatus(caller: CopilotCaller) {
+    const config = await this.profiles.current()
+    return {
+      ...(await this.loadPriors(await this.context(caller), config.agentPriorsPath)),
+      experienceMode: config.experienceMode,
+    }
+  }
+  async focusLayoutTarget(
+    caller: CopilotCaller,
+    target: LayoutTarget,
+    options?: CopilotFocusOptions,
+  ) {
+    const viewer = this.options.viewer
+    const projectPath = await this.historyWorkspace(caller)
+    if (!viewer || !projectPath)
+      throw Error('Open a Workspace before focusing the layout.')
+    const request = { ...focusLayoutTarget(target, options), projectPath }
+    const ref = { projectPath, step: request.step, mode: request.mode }
+    if (!(await viewer.isOpen(ref)).open) await viewer.open(ref)
+    if ((await this.historyWorkspace(caller)) !== projectPath)
+      throw Error('Active workspace changed.')
+    const result = await viewer.visualFocusTarget(request)
+    if (!result.focused)
+      throw Error(result.message || result.reason || 'Layout target not found.')
+  }
+  async getStatus(caller: CopilotCaller): Promise<CopilotStatus> {
+    const status = await this.profiles.status()
+    const cli = (tool: 'claude' | 'codex') =>
+      status.config.egressPolicy === 'external_allowed'
+        ? this.options.local.probe(tool)
+        : {
+            tool,
+            availability: 'error' as const,
+            version: null,
+            command: null,
+            detail: '数据策略已阻止 CLI 启动',
+          }
+    const [eccMcp, claude, codex, activeContext, localModels] = await Promise.all([
+      this.options.getEccStatus(),
+      cli('claude'),
+      cli('codex'),
+      this.context(caller),
+      this.discoverLocalModels(),
+    ])
+    return {
+      ...status,
+      selectedThreadId: this.threadId(caller, activeContext.workspacePath),
+      priorsStatus: await this.loadPriors(activeContext, status.config.agentPriorsPath),
       ...(localModels ? { localModels } : {}),
       eccMcp: {
         ...eccMcp,
@@ -188,58 +239,62 @@ export class CopilotService {
     }
   }
 
-  saveConfig(input: CopilotConfigSaveInput): Promise<CopilotPublicConfig> {
-    return this.write(async () => {
-      const previous = await this.readConfig()
-      const { apiKey, ...update } = input
-      const next = { ...previous, ...update }
-      const endpoint = validateCopilotEndpoint(next.baseUrl)
-      if (apiKey && (next.baseUrl.includes(apiKey) || next.model.includes(apiKey))) {
-        throw new Error('Enter the API key only in the API key field.')
-      }
-      let previousOrigin: string | null = null
-      try {
-        previousOrigin = validateCopilotEndpoint(previous.baseUrl).origin
-      } catch {
-        // Treat an invalid saved endpoint as an unknown destination.
-      }
-      const newDestination =
-        endpoint.origin !== previousOrigin || next.byokProvider !== previous.byokProvider
-      if (apiKey) {
-        if (!this.options.secrets.encryptionAvailable())
-          throw new Error('COPILOT_ENCRYPTION_UNAVAILABLE')
-        if (newDestination) await this.options.secrets.clearApiKey()
-      } else if (apiKey === '' || newDestination) {
-        await this.options.secrets.clearApiKey()
-      }
-      if (apiKey !== undefined || next.baseUrl !== previous.baseUrl || newDestination)
-        this.clearProfile()
-      await this.options.settings.set(CONFIG_KEY, next)
-      if (apiKey) await this.options.secrets.setApiKey(apiKey)
-      return this.publicConfig(next)
-    })
+  private threadId(caller: CopilotCaller, path: string | null) {
+    const selected = this.selected.get(caller.sender.id)
+    return selected && selected.path === path ? selected.id : 'default'
   }
-
-  clearApiKey(): Promise<CopilotPublicConfig> {
-    return this.write(async () => {
-      this.clearProfile()
-      await this.options.secrets.clearApiKey()
-      return this.publicConfig(await this.readConfig())
-    })
+  private async threadStore(caller: CopilotCaller, mutating = false) {
+    const path = await this.historyWorkspace(caller)
+    const history = this.options.history
+    if (!path || !history || (mutating && this.active.has(caller.sender.id)))
+      throw Error('Copilot requires an idle, active workspace.')
+    return { path, history }
   }
-
+  async listThreads(caller: CopilotCaller) {
+    const { path, history } = await this.threadStore(caller)
+    return history.listThreads(path)
+  }
+  async createThread(caller: CopilotCaller, title?: string) {
+    const { path, history } = await this.threadStore(caller, true)
+    const thread = await history.createThread(path, title)
+    this.selected.set(caller.sender.id, { path, id: thread.id })
+    return thread
+  }
+  async selectThread(caller: CopilotCaller, id: string) {
+    const { path, history } = await this.threadStore(caller, true)
+    if (!(await history.listThreads(path)).some((t) => t.id === id))
+      throw Error('Unknown thread.')
+    this.selected.set(caller.sender.id, { path, id })
+  }
+  async deleteThread(caller: CopilotCaller, id: string) {
+    const { path, history } = await this.threadStore(caller, true)
+    await history.deleteThread(path, id)
+    for (const [key, entry] of this.proposals)
+      if (entry.context.workspacePath === path && entry.threadId === id)
+        this.proposals.delete(key)
+    if (this.threadId(caller, path) === id) this.selected.delete(caller.sender.id)
+  }
   async getHistory(caller: CopilotCaller, path?: string): Promise<CopilotStoredTurn[]> {
     const workspace = await this.historyWorkspace(caller, path)
-    const turns = workspace ? ((await this.options.history?.get(workspace)) ?? []) : []
+    const turns = workspace
+      ? ((await this.options.history?.getThread(
+          workspace,
+          this.threadId(caller, workspace),
+        )) ?? [])
+      : []
     return workspace === (await this.historyWorkspace(caller, path)) ? turns : []
   }
 
   async clearHistory(caller: CopilotCaller, path?: string): Promise<void> {
     const workspace = await this.historyWorkspace(caller, path)
     if (workspace) {
-      await this.options.history?.clear(workspace)
+      await this.options.history?.clear(workspace, this.threadId(caller, workspace))
       for (const [id, entry] of this.proposals)
-        if (entry.context.workspacePath === workspace) this.proposals.delete(id)
+        if (
+          entry.context.workspacePath === workspace &&
+          entry.threadId === this.threadId(caller, workspace)
+        )
+          this.proposals.delete(id)
       for (const pending of this.pending.values()) {
         for (const [id, selection] of pending) {
           if (selection.workspacePath === workspace) pending.delete(id)
@@ -308,22 +363,95 @@ export class CopilotService {
   private async proposalFor(caller: CopilotCaller, id: string) {
     const [context, config] = await Promise.all([
       this.context(caller),
-      this.writes.then(() => this.readConfig()),
+      this.profiles.current(),
     ])
     const record = this.proposals.get(id)
     if (
       !record ||
       record.windowId !== caller.sender.id ||
+      record.threadId !== this.threadId(caller, context.workspacePath) ||
       caller.sender.isDestroyed() ||
-      config.policy !== 'workspace-write' ||
+      (config.policy !== 'workspace-write' &&
+        !(
+          config.policy === 'candidate' &&
+          'tool' in record.proposal &&
+          record.proposal.tool === 'ecc_tune_session'
+        )) ||
+      config.sourceKind === 'offline' ||
       config.mode !== 'byok' ||
       !context.workspacePath ||
       context.workspacePath !== record.context.workspacePath ||
       context.projectRoot !== record.context.projectRoot ||
+      context.projectId !== record.context.projectId ||
       context.workspaceId !== record.context.workspaceId
     )
       throw Error('Proposal unavailable in the active workspace')
     return record.proposal
+  }
+  confirmProjectConfigProposal(caller: CopilotCaller, id: string) {
+    return this.confirmProposal(caller, id, 'ecc_project_configure')
+  }
+  confirmTuningLaunchProposal(caller: CopilotCaller, id: string) {
+    return this.confirmProposal(caller, id, 'ecc_tune_session')
+  }
+  dismissProposal(caller: CopilotCaller, id: string) {
+    if (this.proposals.get(id)?.windowId !== caller.sender.id)
+      throw Error('Proposal unavailable')
+    this.proposals.delete(id)
+  }
+  async confirmProposal(
+    caller: CopilotCaller,
+    id: string,
+    expected?: CopilotEccProposal['tool'],
+  ) {
+    const p = await this.proposalFor(caller, id)
+    const context = this.proposals.get(id)?.context
+    if (
+      !context?.workspacePath ||
+      !context.projectRoot ||
+      !context.workspaceId ||
+      !('tool' in p) ||
+      (expected && p.tool !== expected) ||
+      p.args.workspaceId !== context.workspaceId
+    )
+      throw Error('Proposal unavailable')
+    const { workspacePath, workspaceId, projectRoot } = context
+    const [config, ecc, env] = await Promise.all([
+      this.profiles.current(),
+      this.options.getEccStatus(),
+      this.options.getEnv(),
+    ])
+    if (!ecc.command || !ecc.mcpSupported) throw Error('ECC MCP is unavailable.')
+    const turn: CopilotTurn = {
+      context: { ...context, workspacePath, projectRoot },
+      command: ecc.command,
+      env: childEnvironment(env, null),
+      policy: config.policy,
+      signal: AbortSignal.timeout(60000),
+      request: { prompt: '' },
+      emit: () => {},
+      canAdopt: async () => false,
+    }
+    const mcp = this.options.connectProposal?.(turn) ?? new CopilotMcpClient(turn)
+    try {
+      if (!(await mcp.initialize()).some((t) => t.name === p.tool))
+        throw Error('Tool not available.')
+      if (
+        p.expectedRevision !== undefined &&
+        (await this.options.readWorkspaceRevision?.(workspacePath, workspaceId)) !==
+          p.expectedRevision
+      )
+        throw Error('Workspace revision changed.')
+      if ((await this.proposalFor(caller, id)) !== p || !this.proposals.delete(id))
+        throw Error('Proposal unavailable')
+      const args = { ...p.args }
+      if (p.tool === 'ecc_tune_session') args.plannerMode = 'deterministic'
+      const result = await mcp.callTool(p.tool, args)
+      if (result.isError || result.is_error)
+        throw Error('ECC rejected the proposal. Check project settings and budget.')
+    } finally {
+      await mcp.close()
+    }
   }
   async applyRtlProposal(caller: CopilotCaller, id: string) {
     const p = await this.proposalFor(caller, id)
@@ -364,13 +492,14 @@ export class CopilotService {
   clearWindow(windowId: number): void {
     for (const [id, record] of this.proposals)
       if (record.windowId === windowId) this.proposals.delete(id)
+    this.selected.delete(windowId)
     this.pending.delete(windowId)
     this.active.get(windowId)?.abort.abort()
   }
 
   async dispose(): Promise<void> {
     this.disposed = true
-    this.clearProfile()
+    this.profiles.dispose()
     const turns = [...this.active.values()]
     this.proposals.clear()
     this.pending.clear()
@@ -406,25 +535,25 @@ export class CopilotService {
     }
     let terminal: CopilotStreamPayload
     try {
-      const configuration = this.write(async () => {
-        const config = await this.readConfig()
-        const key = await this.resolveKey(config)
-        const authorizedIntranet =
-          this.profile?.reference.kind === 'none' &&
-          this.profile.endpoint === config.baseUrl
-        return { config, key, authorizedIntranet }
-      })
       const {
         config,
         key: activeKey,
         authorizedIntranet,
-      } = await abortable(configuration, signal)
+        toolsEnabled,
+      } = await abortable(
+        this.profiles.turn(
+          !!(request.confirmedCandidateAdopt || request.previewCandidateAdopt),
+        ),
+        signal,
+      )
       key = activeKey
       redactor = new CopilotTextRedactor(key)
       const context = await abortable(this.context(caller), signal)
       workspace = context.workspacePath
       const sanitizedContext = redactValue(context, key) as CopilotWindowContext
-      const prompt = redactSecrets(request.prompt, key)
+      const clean = (text: string) =>
+        redactCopilotText(redactSecrets(text, key), key ? [key] : [])
+      const prompt = clean(request.prompt)
       if (workspace && this.options.history)
         recorder = new CopilotHistoryRecorder(id, prompt, sanitizedContext)
       send({ type: 'turn.started', context: sanitizedContext, prompt })
@@ -439,7 +568,9 @@ export class CopilotService {
       const preview = request.previewCandidateAdopt
       if (
         (preview || confirmation) &&
-        (config.mode !== 'byok' || config.policy !== 'workspace-write')
+        (config.sourceKind === 'offline' ||
+          config.mode !== 'byok' ||
+          config.policy !== 'workspace-write')
       ) {
         throw new Error('Candidate adoption requires BYOK and workspace-write policy.')
       }
@@ -462,114 +593,147 @@ export class CopilotService {
           'Preview this candidate in the active workspace before confirming adoption.',
         )
       }
-      const [ecc, env] = await abortable(
-        Promise.all([this.options.getEccStatus(), this.options.getEnv()]),
-        signal,
-      )
-      if (!ecc.mcpSupported || !ecc.command)
-        throw new Error('ECC MCP is unavailable. Check the ECC runtime installation.')
-      // Preserve the configured runtime environment while keeping the provider credential in main.
-      const childEnv = Object.fromEntries(
-        Object.entries(env).filter(
-          ([name, value]) =>
-            !isCredentialVariable(name.toUpperCase()) &&
-            !/^CODEX_API_KEY$/i.test(name) &&
-            !(key && value?.includes(key)),
-        ),
-      )
-      const turn: CopilotTurn = {
-        command: ecc.command,
-        env: childEnv,
-        context: scope,
-        policy: config.policy,
-        request,
-        signal,
-        readWorkspaceRevision:
-          scope.workspaceId && this.options.readWorkspaceRevision
-            ? () =>
-                this.options.readWorkspaceRevision!(
-                  scope.workspacePath,
-                  scope.workspaceId!,
-                )
-            : undefined,
-        workspaceStillActive: async () =>
-          !(caller.sender.isDestroyed() || signal.aborted) &&
-          (await this.boundWorkspace(caller)) === scope.workspacePath &&
-          (await this.options.getAuthorizedWorkspacePath().catch(() => null)) ===
-            scope.workspacePath,
-        canAdopt: async () => {
-          const current = await abortable(this.context(caller), signal)
-          const latest = await abortable(
-            this.writes.then(() => this.readConfig()),
-            signal,
-          )
-          const matches =
-            latest.mode === 'byok' &&
-            latest.policy === 'workspace-write' &&
-            scope.workspacePath === current.workspacePath &&
-            scope.projectRoot === current.projectRoot &&
-            scope.workspaceId === current.workspaceId
-          if (matches && confirmationKey)
-            this.pending.get(windowId)?.delete(confirmationKey)
-          return matches
-        },
-        emit: (payload) => {
-          if (signal.aborted) return
-          if (
-            payload.type === 'candidate.summary' &&
-            payload.candidate.requiresConfirmation
-          ) {
-            const { workspaceId, candidateId, keys, expectedRevision } = payload.candidate
-            const selection = { workspaceId, candidateId, keys, expectedRevision }
-            if (
-              scope.workspaceId === workspaceId &&
-              JSON.stringify(selection) === JSON.stringify(redactValue(selection, key))
-            ) {
-              const windowPending =
-                this.pending.get(windowId) ?? new Map<string, PendingAdoption>()
-              if (windowPending.size >= 32)
-                windowPending.delete(windowPending.keys().next().value ?? '')
-              windowPending.set(candidateId, {
-                selection,
-                workspacePath: scope.workspacePath,
-                projectRoot: scope.projectRoot,
-              })
-              this.pending.set(windowId, windowPending)
-            }
-          }
-          if (payload.type === 'rtl.proposal' || payload.type === 'macro.proposal') {
-            if (config.mode !== 'byok' || config.policy !== 'workspace-write')
-              throw Error('Proposal requires BYOK workspace-write mode')
-            if (JSON.stringify(payload) !== JSON.stringify(redactValue(payload, key)))
-              throw Error('Proposal contains redacted values and cannot be confirmed')
-            if (this.proposals.size >= 64)
-              this.proposals.delete(this.proposals.keys().next().value!)
-            this.proposals.set(payload.proposal.id, {
-              windowId,
-              context: scope,
-              proposal: payload.proposal,
-            })
-          }
-          safeEmit(payload)
-        },
-      }
-      signal.throwIfAborted()
-      if (config.mode === 'byok') {
-        if (
-          !confirmation &&
-          !preview &&
-          !key &&
-          !allowsNoAuth(validateCopilotEndpoint(config.baseUrl), authorizedIntranet)
-        ) {
-          throw new Error('An encrypted API key is required for this Copilot endpoint.')
-        }
-        await this.options.byok.run(
-          turn,
-          authorizedIntranet ? { ...config, authorizedIntranet } : config,
-          confirmation || preview ? null : key,
-        )
+      const situation = await abortable(readWorkspaceSituation(scope, key), signal)
+      if (config.sourceKind === 'offline') {
+        send({
+          type: 'text.delta',
+          text:
+            '离线工作区诊断（未调用模型）\n\n    ' +
+            situation.text.replaceAll('\n', '\n    '),
+        })
       } else {
-        await this.options.local.run(config.localCliTool, turn)
+        if (config.mode === 'local-cli')
+          assertLocalCliAllowedByEgress(config.localCliTool, config.egressPolicy)
+        const [ecc, env, priors] = await abortable(
+          Promise.all([
+            this.options.getEccStatus(),
+            this.options.getEnv(),
+            this.priors.getActivePriors({
+              path: config.agentPriorsPath,
+              pdkId: situation.pdkId,
+              pdkVersion: situation.pdkVersion,
+            }),
+          ]),
+          signal,
+        )
+        const mcpAvailable = Boolean(ecc.mcpSupported && ecc.command)
+        if (!mcpAvailable && (config.mode === 'local-cli' || confirmation || preview))
+          throw new Error('ECC MCP is unavailable. Check the ECC runtime installation.')
+        // Preserve the configured runtime environment while keeping the provider credential in main.
+        const childEnv = childEnvironment(env, key)
+        const turn: CopilotTurn = {
+          command: ecc.command ?? '',
+          env: childEnv,
+          snapshot: situation.snapshot,
+          priors,
+          experienceMode: config.experienceMode,
+          egressPolicy: config.egressPolicy,
+          context: scope,
+          policy: config.policy,
+          request: {
+            ...request,
+            prompt,
+            history: request.history?.map(({ role, content }) => ({
+              role,
+              content: clean(content),
+            })),
+          },
+          signal,
+          readWorkspaceRevision:
+            scope.workspaceId && this.options.readWorkspaceRevision
+              ? () =>
+                  this.options.readWorkspaceRevision!(
+                    scope.workspacePath,
+                    scope.workspaceId!,
+                  )
+              : undefined,
+          workspaceStillActive: async () =>
+            !(caller.sender.isDestroyed() || signal.aborted) &&
+            (await this.boundWorkspace(caller)) === scope.workspacePath &&
+            (await this.options.getAuthorizedWorkspacePath().catch(() => null)) ===
+              scope.workspacePath,
+          canAdopt: async () => {
+            const current = await abortable(this.context(caller), signal)
+            const latest = await abortable(this.profiles.current(), signal)
+            const matches =
+              latest.sourceKind !== 'offline' &&
+              latest.mode === 'byok' &&
+              latest.policy === 'workspace-write' &&
+              scope.workspacePath === current.workspacePath &&
+              scope.projectRoot === current.projectRoot &&
+              scope.workspaceId === current.workspaceId
+            if (matches && confirmationKey)
+              this.pending.get(windowId)?.delete(confirmationKey)
+            return matches
+          },
+          emit: (payload) => {
+            if (signal.aborted) return
+            if (
+              payload.type === 'candidate.summary' &&
+              payload.candidate.requiresConfirmation
+            ) {
+              const { workspaceId, candidateId, keys, expectedRevision } =
+                payload.candidate
+              const selection = { workspaceId, candidateId, keys, expectedRevision }
+              if (
+                scope.workspaceId === workspaceId &&
+                JSON.stringify(selection) === JSON.stringify(redactValue(selection, key))
+              ) {
+                const windowPending =
+                  this.pending.get(windowId) ?? new Map<string, PendingAdoption>()
+                if (windowPending.size >= 32)
+                  windowPending.delete(windowPending.keys().next().value ?? '')
+                windowPending.set(candidateId, {
+                  selection,
+                  workspacePath: scope.workspacePath,
+                  projectRoot: scope.projectRoot,
+                })
+                this.pending.set(windowId, windowPending)
+              }
+            }
+            if ('proposal' in payload) {
+              if (
+                config.mode !== 'byok' ||
+                (config.policy !== 'workspace-write' &&
+                  !(
+                    payload.type === 'tuning_launch.proposal' &&
+                    config.policy === 'candidate'
+                  ))
+              )
+                throw Error('Insufficient ECC permissions for proposal.')
+              if (JSON.stringify(payload) !== JSON.stringify(redactValue(payload, key)))
+                throw Error('Proposal contains redacted values and cannot be confirmed')
+              if (this.proposals.size >= 64)
+                this.proposals.delete(this.proposals.keys().next().value!)
+              this.proposals.set(payload.proposal.id, {
+                windowId,
+                threadId: this.threadId(caller, scope.workspacePath),
+                context: scope,
+                proposal: structuredClone(payload.proposal),
+              })
+            }
+            safeEmit(payload)
+          },
+        }
+        signal.throwIfAborted()
+        if (config.mode === 'byok') {
+          await this.options.byok.run(
+            turn,
+            {
+              ...config,
+              authorizedIntranet,
+              toolsEnabled:
+                mcpAvailable &&
+                ((request.role === 'coding_repair' &&
+                  !!config.roleBindings?.coding_repair) ||
+                  toolsEnabled),
+              model: config.roleBindings?.[request.role ?? 'chat'] || config.model,
+            },
+            confirmation || preview ? null : key,
+          )
+        } else {
+          await this.options.local.run(config.localCliTool, turn)
+        }
       }
       const text = redactor.flush()
       if (text) send({ type: 'text.delta', text })
@@ -589,7 +753,11 @@ export class CopilotService {
     if (recorder && workspace && terminal.type !== 'turn.aborted') {
       recorder.record(terminal)
       try {
-        await this.options.history?.append(workspace, recorder.turn)
+        await this.options.history?.append(
+          workspace,
+          recorder.turn,
+          this.threadId(caller, workspace),
+        )
       } catch {
         if (terminal.type === 'turn.completed') {
           terminal = {
@@ -631,36 +799,16 @@ export class CopilotService {
     const path = workspaceWindowRegistry.getPathForWindow(caller.window)
     return path ? await realpath(path).catch(() => null) : null
   }
-
-  private async readConfig(): Promise<Config> {
-    const stored = object(await this.options.settings.get(CONFIG_KEY))
-    return {
-      mode: stored.mode === 'byok' ? 'byok' : defaults.mode,
-      localCliTool: stored.localCliTool === 'codex' ? 'codex' : defaults.localCliTool,
-      policy:
-        stored.policy === 'candidate' || stored.policy === 'workspace-write'
-          ? stored.policy
-          : defaults.policy,
-      byokProvider:
-        stored.byokProvider === 'anthropic' ? 'anthropic' : defaults.byokProvider,
-      baseUrl: typeof stored.baseUrl === 'string' ? stored.baseUrl : defaults.baseUrl,
-      model: typeof stored.model === 'string' ? stored.model : defaults.model,
-    }
-  }
-
-  private async publicConfig(config: Config): Promise<CopilotPublicConfig> {
-    return {
-      ...config,
-      encryptionAvailable: this.options.secrets.encryptionAvailable(),
-      hasApiKey: await this.options.secrets.hasApiKey(),
-    }
-  }
-
-  private write<T>(run: () => Promise<T>): Promise<T> {
-    const next = this.writes.then(run)
-    this.writes = next.catch(() => undefined)
-    return next
-  }
+}
+function childEnvironment(env: NodeJS.ProcessEnv, key: string | null) {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name, value]) =>
+        !isCredentialVariable(name.toUpperCase()) &&
+        !/^CODEX_API_KEY$/i.test(name) &&
+        !(key && value?.includes(key)),
+    ),
+  )
 }
 
 function sameSelection(a: CopilotCandidateAdopt, b: CopilotCandidateAdopt): boolean {

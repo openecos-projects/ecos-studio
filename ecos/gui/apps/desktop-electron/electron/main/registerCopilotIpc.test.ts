@@ -12,6 +12,21 @@ function setup() {
     Parameters<Parameters<typeof registerCopilotIpc>[0]>[1]
   >()
   const service = {
+    discoverLocalModels: vi.fn(),
+    fetchModels: vi.fn(),
+    probeCapabilities: vi.fn(),
+    setSessionApiKey: vi.fn(),
+    clearSessionApiKey: vi.fn(),
+    listThreads: vi.fn(),
+    createThread: vi.fn(),
+    selectThread: vi.fn(),
+    deleteThread: vi.fn(),
+    confirmProposal: vi.fn(),
+    confirmProjectConfigProposal: vi.fn(),
+    confirmTuningLaunchProposal: vi.fn(),
+    dismissProposal: vi.fn(),
+    focusLayoutTarget: vi.fn(),
+    getPriorsStatus: vi.fn(),
     applyWorkspaceRtlPatch: vi.fn(),
     runWorkspaceFastcheck: vi.fn(),
     applyRtlProposal: vi.fn(),
@@ -143,4 +158,30 @@ describe('Copilot IPC', () => {
     expect(service.saveConfig).not.toHaveBeenCalled()
     expect(service.getStatus).not.toHaveBeenCalled()
   })
+})
+it('validates provider fields and only accepts proposal IDs from the renderer', () => {
+  const { service, handlers, event } = setup()
+  const profile = {
+    sourceKind: 'intranet-server',
+    credentialMode: 'env',
+    credentialEnvVar: 'ECOS_AI_KEY',
+    egressPolicy: 'intranet_only',
+    allowPlaintextHttp: true,
+  }
+  handlers.get(channels.copilotSaveConfig)!(event, profile)
+  expect(service.saveConfig).toHaveBeenCalledWith(profile)
+  for (const bad of [
+    { egressPolicy: 'all' },
+    { credentialMode: 'plain' },
+    { allowPlaintextHttp: 1 },
+    { roleBindings: { admin: 'write' } },
+  ])
+    expect(() => handlers.get(channels.copilotSaveConfig)!(event, bad)).toThrow(
+      /Invalid Copilot request/,
+    )
+  expect(() =>
+    handlers.get(channels.copilotConfirmProposal)!(event, { id: 'x', args: {} }),
+  ).toThrow(/Invalid Copilot request/)
+  handlers.get(channels.copilotConfirmProposal)!(event, 'p')
+  expect(service.confirmProposal).toHaveBeenCalledWith(expect.anything(), 'p')
 })

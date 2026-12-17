@@ -197,6 +197,9 @@ const proposalWriteChannels = new Set<string>([
   desktopApiIpcChannels.workspaceApplyRtlPatch,
   desktopApiIpcChannels.applyRtlProposal,
   desktopApiIpcChannels.applyMacroProposal,
+  desktopApiIpcChannels.copilotConfirmProposal,
+  desktopApiIpcChannels.copilotConfirmProjectConfigProposal,
+  desktopApiIpcChannels.copilotConfirmTuningLaunchProposal,
 ])
 const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.applyWorkspaceRepair,

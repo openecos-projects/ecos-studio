@@ -1,11 +1,13 @@
+import { providerRequest } from './providerTransport'
+import type { NetworkOptions } from './networkPolicy'
 import { randomUUID } from 'node:crypto'
 import { AI_CONTRACT_VERSION, classifyToolProposalPolicy } from '@ecos/ai-core'
 import type { CopilotCandidateAdopt, CopilotPublicConfig } from '@ecos-studio/shared'
 import { redactValue } from './copilotRedaction'
 import { CopilotMcpClient, type McpTool } from './copilotMcpClient'
 import {
-  allowsNoAuth,
-  rejectsVisionContent,
+  isLoopback,
+  rejectsProviderFeature,
   providerUrl,
   readProviderTurn,
   type ProviderToolCall,
@@ -18,13 +20,23 @@ import {
   type CopilotViewer,
 } from './copilotVisualActions'
 
-import { rtlProposal, macroProposal, type MacroGeometry } from './copilotProposals'
+import {
+  eccProposal,
+  rtlProposal,
+  macroProposal,
+  type MacroGeometry,
+} from './copilotProposals'
 const ADOPT = 'ecc_candidate_adopt'
 const MAX_TOOL_ROUNDS = 8
 
-type ByokConfig = Pick<CopilotPublicConfig, 'baseUrl' | 'byokProvider' | 'model'> & {
-  authorizedIntranet?: boolean
-}
+type ByokConfig = Pick<
+  CopilotPublicConfig,
+  'baseUrl' | 'byokProvider' | 'model' | 'credentialMode'
+> &
+  Partial<NetworkOptions> & {
+    toolsEnabled?: boolean
+    authorizedIntranet?: boolean
+  }
 type Confirmation = CopilotCandidateAdopt
 type McpClient = Pick<CopilotMcpClient, 'initialize' | 'callTool' | 'close'>
 
@@ -90,7 +102,7 @@ function resultData(result: Record<string, unknown>): Record<string, unknown> {
 export class ByokMcpCopilotAdapter {
   constructor(
     private readonly viewer: CopilotViewer,
-    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly fetchImpl?: typeof fetch,
     private readonly connect: (turn: CopilotTurn) => McpClient = (turn) =>
       new CopilotMcpClient(turn),
     private readonly geometry?: (
@@ -106,19 +118,23 @@ export class ByokMcpCopilotAdapter {
     const url = selection ? null : providerUrl(config.baseUrl, config.byokProvider)
     if (
       url &&
-      (!config.model || (!apiKey && !allowsNoAuth(url, config.authorizedIntranet)))
+      (!config.model ||
+        (!apiKey &&
+          !isLoopback(url) &&
+          !config.authorizedIntranet &&
+          config.credentialMode !== 'none'))
     ) {
       throw new Error('Configure a Copilot model and API key before sending a message.')
     }
-    const mcp = this.connect(turn)
+    const mcp = selection || config.toolsEnabled !== false ? this.connect(turn) : null
     try {
-      const eccTools = (await mcp.initialize()).filter(
+      const eccTools = ((await mcp?.initialize()) ?? []).filter(
         (tool) => !visualTools.some((visual) => visual.name === tool.name),
       )
       const tools = new Map(
         [...eccTools, ...visualTools].map((tool) => [tool.name, tool]),
       )
-      if (selection) {
+      if (selection && mcp) {
         if (confirmed && !(await turn.canAdopt()))
           throw new Error('The active workspace changed before candidate adoption.')
         const result = await this.invoke(
@@ -139,7 +155,7 @@ export class ByokMcpCopilotAdapter {
       }
       if (!url) return
       const anthropic = config.byokProvider === 'anthropic'
-      const system = turnInstructions(turn)
+      const system = turnInstructions(turn, apiKey ? [apiKey] : [])
       const messages: unknown[] = [
         ...(anthropic ? [] : [{ role: 'system', content: system }]),
         ...(turn.request.history ?? []),
@@ -165,27 +181,53 @@ export class ByokMcpCopilotAdapter {
       }
       const imageMessages = new Set<unknown>()
       let visionEnabled = true
+      let toolsEnabled = config.toolsEnabled !== false
       const fetchRound = (signal: AbortSignal) =>
-        this.fetchImpl(url, {
-          method: 'POST',
-          headers,
-          redirect: 'error',
-          signal,
-          body: JSON.stringify({
-            model: config.model,
-            stream: true,
-            messages,
-            tools: providerTools,
-            ...(anthropic ? { system, max_tokens: 4096 } : {}),
-          }),
-        })
+        providerRequest(
+          url,
+          {
+            ...config,
+            egressPolicy: turn.egressPolicy ?? config.egressPolicy ?? 'external_allowed',
+          },
+          {
+            method: 'POST',
+            headers,
+            redirect: 'error',
+            signal,
+            body: JSON.stringify({
+              model: config.model,
+              stream: true,
+              messages,
+              tools: toolsEnabled ? providerTools : undefined,
+              ...(anthropic ? { system, max_tokens: 4096 } : {}),
+            }),
+          },
+          this.fetchImpl,
+          Boolean(apiKey),
+        )
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const signal = AbortSignal.any([turn.signal, AbortSignal.timeout(60_000)])
         let response = await fetchRound(signal)
         if (
+          round === 0 &&
+          toolsEnabled &&
+          (await rejectsProviderFeature(
+            response,
+            signal,
+            /tool[_ -]?(?:choice|call|parser)|tools (?:are )?not supported/i,
+          ))
+        ) {
+          toolsEnabled = false
+          turn.emit({
+            type: 'text.delta',
+            text: '当前模型未开启工具调用，已切换为纯对话诊断。\n\n',
+          })
+          response = await fetchRound(signal)
+        }
+        if (
           !anthropic &&
           imageMessages.size &&
-          (await rejectsVisionContent(response, signal))
+          (await rejectsProviderFeature(response, signal, /image|vision|multimodal/i))
         ) {
           for (let i = messages.length - 1; i >= 0; i--) {
             if (imageMessages.has(messages[i])) messages.splice(i, 1)
@@ -205,6 +247,7 @@ export class ByokMcpCopilotAdapter {
           signal,
         )
         if (!reply.calls.length) return
+        if (!toolsEnabled || !mcp) throw Error('Tool calling disabled.')
         if (round === MAX_TOOL_ROUNDS)
           throw new Error('Copilot reached the tool round limit.')
         messages.push(
@@ -242,7 +285,7 @@ export class ByokMcpCopilotAdapter {
         else messages.push(...results, ...previews)
       }
     } finally {
-      await mcp.close()
+      await mcp?.close()
     }
   }
 
@@ -434,6 +477,23 @@ export class ByokMcpCopilotAdapter {
           requiresConfirmation: true,
           workspaceId: proposal.workspaceId,
           validation: proposal.validation,
+        }
+      } else if (
+        policy.requiresProposal &&
+        (name === 'ecc_project_configure' || name === 'ecc_tune_session')
+      ) {
+        const proposal = await eccProposal(turn, name, args)
+        turn.emit({
+          type:
+            name === 'ecc_tune_session'
+              ? 'tuning_launch.proposal'
+              : 'project_config.proposal',
+          proposal,
+        })
+        result = {
+          status: 'proposal_ready',
+          requiresConfirmation: true,
+          proposalKind: policy.proposalKind,
         }
       } else if (policy.requiresProposal && !candidate) {
         // Adoption already has a forced preview or an explicit desktop confirmation.

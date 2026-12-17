@@ -595,6 +595,37 @@ const desktopApi: DesktopApi = {
     applyRtlProposal: (id) => invokeDesktop(desktopApiIpcChannels.applyRtlProposal, id),
     applyMacroProposal: (id) =>
       invokeDesktop(desktopApiIpcChannels.applyMacroProposal, id),
+    discoverLocalModels: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotDiscoverLocalModels),
+    fetchModels: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotFetchModels, input),
+    probeCapabilities: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotProbeCapabilities, input),
+    setSessionApiKey: (key, endpoint) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSetSessionApiKey, { key, endpoint }),
+    clearSessionApiKey: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotClearSessionApiKey),
+    listThreads: () => invokeDesktop(desktopApiIpcChannels.copilotListThreads),
+    createThread: (title) =>
+      invokeDesktop(desktopApiIpcChannels.copilotCreateThread, title),
+    selectThread: (threadId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSelectThread, threadId),
+    deleteThread: (threadId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotDeleteThread, threadId),
+    confirmProposal: (proposalId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotConfirmProposal, proposalId),
+    confirmProjectConfigProposal: (proposalId) =>
+      invokeDesktop(
+        desktopApiIpcChannels.copilotConfirmProjectConfigProposal,
+        proposalId,
+      ),
+    confirmTuningLaunchProposal: (proposalId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotConfirmTuningLaunchProposal, proposalId),
+    dismissProposal: (proposalId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotDismissProposal, proposalId),
+    focusLayoutTarget: (target, options) =>
+      invokeDesktop(desktopApiIpcChannels.copilotFocusLayoutTarget, { target, options }),
+    getPriorsStatus: () => invokeDesktop(desktopApiIpcChannels.copilotGetPriorsStatus),
     getStatus: () => invokeDesktop(desktopApiIpcChannels.copilotGetStatus),
     saveConfig: (request) =>
       invokeDesktop(desktopApiIpcChannels.copilotSaveConfig, request),

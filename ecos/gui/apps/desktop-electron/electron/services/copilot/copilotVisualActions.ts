@@ -431,3 +431,58 @@ export function emitVisualHints(result: unknown, turn: CopilotTurn, depth = 0): 
     }
   }
 }
+
+export function focusLayoutTarget(
+  target: import('@ecos/ai-core').LayoutTarget,
+  options: import('@ecos-studio/shared').CopilotFocusOptions = {},
+) {
+  const step = options.step ?? target.stepId ?? 'route'
+  const dbu = options.dbuPerMicron ?? 1000
+  if (
+    typeof step !== 'string' ||
+    !/^[-\w]{1,64}$/.test(step) ||
+    !Number.isSafeInteger(dbu) ||
+    dbu < 1 ||
+    dbu > 1e6
+  )
+    throw Error('Invalid Chip Viewer step or DBU scale.')
+  const ref = { step, mode: 'view' as const }
+  switch (target.kind) {
+    case 'instance':
+    case 'net':
+      if (nonempty(target.name)) return { ...ref, kind: target.kind, target: target.name }
+      break
+    case 'drc':
+      if (
+        nonempty(target.rule) &&
+        (target.index === undefined ||
+          (Number.isSafeInteger(target.index) && target.index >= 0))
+      )
+        return {
+          ...ref,
+          kind: target.kind,
+          target: target.index === undefined ? target.rule : '#' + target.index,
+        }
+      break
+    case 'point':
+    case 'bbox': {
+      if (
+        target.kind === 'point' &&
+        (!Number.isFinite(target.xUm) || !Number.isFinite(target.yUm))
+      )
+        break
+      const coords =
+        target.kind === 'point'
+          ? [target.xUm - 1, target.yUm - 1, target.xUm + 1, target.yUm + 1]
+          : [target.x1, target.y1, target.x2, target.y2]
+      // The kit normalizer passes viewer bbox coordinates through in DBUs.
+      const scale = target.kind === 'point' ? dbu : 1
+      if (!coords.every((n) => Number.isFinite(n) && Math.abs(n * scale) <= 2147483647))
+        break
+      const box = coords.map((n) => Math.round(n * scale))
+      if (box[0]! >= box[2]! || box[1]! >= box[3]!) break
+      return { ...ref, kind: 'bbox' as const, target: box.join(' ') }
+    }
+  }
+  throw Error('Invalid Chip Viewer layout target.')
+}
