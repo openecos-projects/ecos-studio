@@ -106,6 +106,68 @@ fn configured_corners_roll_up_and_ipw_units_match_cli() {
     assert_eq!(value(&report, "Total Power"), "0.51 mW");
 }
 #[test]
+fn ics55_v2_discovers_and_summarizes_all_thirteen_signoff_corners() {
+    let f = Fixture::new();
+    put(
+        &f,
+        "config/sta_ecc.json",
+        json!({
+            "liberty": [
+                {"corner":"MAX","temperature":125},
+                {"corner":"WCL","temperature":-40},
+                {"corner":"TYP","temperature":25},
+                {"corner":"MIN","temperature":-40},
+                {"corner":"ML","temperature":125}
+            ],
+            "signoff": [{
+                "MAX":["Cworst","RCworst"], "WCL":["Cworst","RCworst"],
+                "TYP":["TYPICAL"], "MIN":["Cworst","RCworst","Cbest","RCbest"],
+                "ML":["Cworst","RCworst","Cbest","RCbest"]
+            }]
+        }),
+    );
+    let mut names = [
+        "MAX_125/Cworst",
+        "MAX_125/RCworst",
+        "WCL_m40/Cworst",
+        "WCL_m40/RCworst",
+        "TYP_25/TYPICAL",
+        "MIN_m40/Cworst",
+        "MIN_m40/RCworst",
+        "MIN_m40/Cbest",
+        "MIN_m40/RCbest",
+        "ML_125/Cworst",
+        "ML_125/RCworst",
+        "ML_125/Cbest",
+        "ML_125/RCbest",
+    ];
+    for name in names {
+        let setup = if name == "WCL_m40/RCworst" { -2 } else { 1 };
+        let hold = if name == "ML_125/RCbest" { -1 } else { 1 };
+        put(
+            &f,
+            &format!("18_sta_ecc/feature/{name}/qor_summary.json"),
+            json!({"summary":{
+                "setup":{"wns":setup,"tns":setup.min(0),"nvp":u8::from(setup < 0)},
+                "hold":{"wns":hold,"tns":hold.min(0),"nvp":u8::from(hold < 0)}
+            }}),
+        );
+    }
+    let flow = json!({"steps":[{"name":"sta","directory":"18_sta_ecc","tool":"ecc"}]});
+    let report = load(&f.0, Some(&flow), None, &mut DesignSummary::default());
+    let rows = &report.sections[3].rows;
+    names.sort_unstable();
+    assert_eq!(
+        rows.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(),
+        names
+    );
+    assert_eq!(rows.iter().filter(|r| r[5] == "PASS").count(), 11);
+    assert_eq!(value(&report, "Setup Slack (WNS / TNS)"), "-2 ns / -2 ns");
+    assert_eq!(value(&report, "Hold Slack (WNS / TNS)"), "-1 ns / -1 ns");
+    assert_eq!(value(&report, "Violating Endpoints (Setup/Hold)"), "1 / 1");
+}
+
+#[test]
 fn malformed_metrics_do_not_hide_available_sections() {
     let f = Fixture::new();
     put(&f, "Harden_ecc/analysis/qor_metrics.json", json!({}));

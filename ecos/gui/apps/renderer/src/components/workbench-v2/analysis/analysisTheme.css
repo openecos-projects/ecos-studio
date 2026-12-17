@@ -262,6 +262,9 @@
 .ea-scroll tbody tr:hover {
   background: var(--hover-bg);
 }
+.ea-scroll tbody tr:is(:hover, [aria-selected='true']) th {
+  background-color: inherit;
+}
 .ea-click {
   cursor: pointer;
 }

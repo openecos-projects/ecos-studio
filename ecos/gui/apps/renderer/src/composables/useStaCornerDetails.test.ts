@@ -12,19 +12,23 @@ vi.mock('@/platform/desktop', () => ({
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => testState.session,
 }))
+import { ics55V2Corners } from '../../../fixtures/ics55V2Corners'
 import { useStaCornerDetails } from './useStaCornerDetails'
 
 const cornerNames = ['MAX_125/RCworst', 'MIN_m40/Cbest']
-const descriptors: WorkspaceArtifactDescriptor[] = cornerNames.flatMap((corner) =>
-  ['timing_summary', 'timing_paths'].map((kind) => ({
-    artifactId: `${kind}:${corner}`,
-    availability: 'available' as const,
-    kind,
-    name: `${corner}/${kind}.json`,
-    stepId: 'sta',
-    timingCorner: corner,
-  })),
-)
+const descriptorsFor = (names: string[]): WorkspaceArtifactDescriptor[] =>
+  names.flatMap((corner) =>
+    ['timing_summary', 'timing_paths'].map((kind) => ({
+      artifactId: `${kind}:${corner}`,
+      availability: 'available' as const,
+      kind,
+      name: `${corner}/${kind}.json`,
+      stepId: 'sta',
+      timingCorner: corner,
+    })),
+  )
+
+const descriptors = descriptorsFor(cornerNames)
 
 function summary(corner: string) {
   const setup = {
@@ -123,6 +127,23 @@ describe('useStaCornerDetails', () => {
     })
     expect(details.pathLimits.value[cornerNames[0]!]).toBe(20)
     expect(testState.getArtifact).toHaveBeenCalledTimes(3)
+  })
+
+  it('loads all 13 ics55-v2 summaries but requests only the worst setup corner initially', async () => {
+    testState.getArtifact.mockImplementation(async (request) => {
+      const result = response(request)
+      const data = result.artifact.data
+      if ('timingSummary' in data && data.timingSummary.corner === 'ML_125/RCbest') {
+        data.timingSummary.setup.wns = -0.5
+      }
+      return result
+    })
+    const details = create(ref(descriptorsFor(ics55V2Corners)))
+    await vi.waitFor(() => expect(details.pathsByCorner.value).toHaveLength(1))
+    expect(details.overview.value?.corners.filter((row) => !row.missing)).toHaveLength(13)
+    expect(details.selectedCorner.value).toBe('ML_125/RCbest')
+    expect(details.pathsByCorner.value[0]?.corner).toBe('ML_125/RCbest')
+    expect(testState.getArtifact).toHaveBeenCalledTimes(14)
   })
 
   it('lazy-loads each selected corner once and reuses its current-revision cache', async () => {

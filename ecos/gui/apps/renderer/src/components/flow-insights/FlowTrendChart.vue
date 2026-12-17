@@ -272,6 +272,11 @@ async function renderChart(): Promise<void> {
     return
   }
 
+  // Long corner names need room below the axis even in the narrow timing panel.
+  const denseLabels =
+    !showStateIcons &&
+    props.categories.length >= 8 &&
+    props.categories.some((name) => name.length >= 12)
   chart.setOption(
     {
       color: palette,
@@ -279,8 +284,8 @@ async function renderChart(): Promise<void> {
       grid: {
         left: 56,
         right: hasSecondAxis ? 56 : 24,
-        top: 32,
-        bottom: showStateIcons ? 44 : 28,
+        top: denseLabels && hasSecondAxis ? 54 : 32,
+        bottom: denseLabels ? 96 : showStateIcons ? 44 : 28,
       },
       legend: {
         show: props.series.filter((item) => !item.hideInLegend).length > 1,
@@ -308,7 +313,11 @@ async function renderChart(): Promise<void> {
           fontSize: 10,
           color: (_value: string, index: number) => axisLabelColor(index, tokens),
           interval: 0,
-          rotate: !showStateIcons && props.categories.length > 8 ? 38 : 0,
+          rotate: denseLabels
+            ? 60
+            : !showStateIcons && props.categories.length > 8
+              ? 38
+              : 0,
           formatter: (value: string, index: number) => {
             const state = props.categoryStates?.[index]
             return state ? `${value}\n${flowInsightStepStateIcon(state)}` : value
@@ -387,7 +396,12 @@ async function renderChart(): Promise<void> {
                 silent: true,
                 symbol: 'none',
                 lineStyle: { color: tokens.textSecondary, type: 'dashed' },
-                data: [{ yAxis: props.markLineY, label: { formatter: '0' } }],
+                data: [
+                  {
+                    yAxis: props.markLineY,
+                    label: { show: !hasSecondAxis, formatter: '0' },
+                  },
+                ],
               }
             : undefined,
         markArea:

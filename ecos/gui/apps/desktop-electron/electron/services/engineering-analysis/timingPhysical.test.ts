@@ -1,3 +1,4 @@
+import { ics55V2Corners } from '../../../../fixtures/ics55V2Corners'
 import { expect, it } from 'vitest'
 import { fixture } from './fixture'
 
@@ -26,6 +27,45 @@ it('converts CTS network and longest net DBU to µm once using the workspace sca
     totalClockWirelength: 1,
     maxClockWirelength: null,
   })
+})
+
+it('reads all 13 ics55-v2 summaries and path files across STA batches', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  const feature = '42_sta_ecc/feature/'
+  await put(feature + 'sta.step.json', {
+    sta: {
+      loaded_corners: ics55V2Corners,
+      signoff_metrics: {
+        coverage: { missing_corners: [], unparseable_corners: [] },
+        corners: ics55V2Corners.map((sta_corner) => ({
+          sta_corner,
+          rc_corner: sta_corner.split('/')[1],
+          availability: 'available',
+        })),
+      },
+    },
+  })
+  for (const [i, corner] of ics55V2Corners.entries()) {
+    await put(feature + corner + '/qor_summary.json', {
+      summary: { setup: { wns: -i - 1 }, hold: { wns: i } },
+    })
+    await put(feature + corner + '/timing_paths.json', {
+      corner,
+      paths: [{ path_id: corner, analysis_type: 'setup', slack_ns: -i - 1 }],
+    })
+  }
+  const { timing } = await read('timing')
+  expect(timing?.loadedCorners).toEqual(ics55V2Corners)
+  expect(timing?.missingCorners).toEqual([])
+  expect(timing?.corners).toHaveLength(13)
+  expect(
+    timing?.corners.map((c) => [
+      c.corner,
+      c.setup.wnsNs,
+      c.hold.wnsNs,
+      timing.pathsByCorner[c.corner][0]?.pathId,
+    ]),
+  ).toEqual(ics55V2Corners.map((corner, i) => [corner, -i - 1, i, corner]))
 })
 
 it('uses only executed STA corners for timing and RCX even in a power-only request', async (ctx) => {

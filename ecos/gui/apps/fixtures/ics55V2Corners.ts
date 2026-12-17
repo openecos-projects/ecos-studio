@@ -1,0 +1,15 @@
+export const ics55V2Corners = [
+  'MAX_125/Cworst',
+  'MAX_125/RCworst',
+  'WCL_m40/Cworst',
+  'WCL_m40/RCworst',
+  'TYP_25/TYPICAL',
+  'MIN_m40/Cworst',
+  'MIN_m40/RCworst',
+  'MIN_m40/Cbest',
+  'MIN_m40/RCbest',
+  'ML_125/Cworst',
+  'ML_125/RCworst',
+  'ML_125/Cbest',
+  'ML_125/RCbest',
+]

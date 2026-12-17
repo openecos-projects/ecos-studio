@@ -6,14 +6,17 @@ import type { AnalysisTone } from './analysisTypes'
 import { num } from './analysisFormat'
 
 export const modes = ['setup', 'hold'] as const
-export function worst(timing: Timing, mode: (typeof modes)[number]) {
+export function cornersBySlack(timing: Timing, mode: (typeof modes)[number]) {
   const hasPaths = (name: string) =>
     Number(timing.pathsByCorner[name]?.some((p) => p.analysisType === mode) ?? false)
   return [...timing.corners].sort(
     (a, b) =>
       (a[mode].wnsNs ?? Infinity) - (b[mode].wnsNs ?? Infinity) ||
       hasPaths(b.corner) - hasPaths(a.corner),
-  )[0]
+  )
+}
+export function worst(timing: Timing, mode: (typeof modes)[number]) {
+  return cornersBySlack(timing, mode)[0]
 }
 export function slackTone(s?: Slack | null): AnalysisTone {
   if ((s?.wnsNs ?? 0) < 0 || (s?.tnsNs ?? 0) < 0 || (s?.nvp ?? 0) > 0) return 'bad'

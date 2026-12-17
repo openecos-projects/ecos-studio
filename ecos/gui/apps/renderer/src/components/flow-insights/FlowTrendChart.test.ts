@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { ics55V2Corners } from '../../../../fixtures/ics55V2Corners'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
@@ -19,6 +20,40 @@ vi.mock('echarts/core', () => ({
   use: vi.fn(),
   registerTheme: vi.fn(),
 }))
+
+it('leaves room for all 13 corner labels and the dual-axis legend', async () => {
+  const series = {
+    id: 'setup',
+    label: 'Setup WNS',
+    type: 'bar' as const,
+    unit: 'ns',
+    values: ics55V2Corners.map((_, i) => i),
+  }
+  const wrapper = mount(FlowTrendChart, {
+    global: { plugins: [createPinia()] },
+    props: {
+      label: 'STA',
+      categories: ics55V2Corners,
+      series: [series, { ...series, id: 'hold', label: 'Hold TNS', yAxisIndex: 1 }],
+      markLineY: 0,
+    },
+  })
+  try {
+    await flushPromises()
+    expect(chart.setOption.mock.lastCall?.[0]).toMatchObject({
+      grid: { top: 54, bottom: 96 },
+      xAxis: { data: ics55V2Corners, axisLabel: { interval: 0, rotate: 60 } },
+    })
+    await wrapper.setProps({ categories: ics55V2Corners.slice(0, 2) })
+    await flushPromises()
+    expect(chart.setOption.mock.lastCall?.[0]).toMatchObject({
+      grid: { top: 32, bottom: 28 },
+      xAxis: { axisLabel: { interval: 0, rotate: 0 } },
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('repaints trends with the active accent after preset and mode changes', async () => {
   const pinia = createPinia()

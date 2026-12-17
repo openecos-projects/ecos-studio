@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { ics55V2Corners } from '../../../../fixtures/ics55V2Corners'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import type {
@@ -35,6 +36,48 @@ const overview: StaOverviewModel = {
 }
 
 describe('TimingAnalysisPanel', () => {
+  it('keeps all 13 ics55-v2 rows, tabs and chart points aligned when sorting and switching groups', async () => {
+    const corners = ics55V2Corners.map((name, i) => {
+      const row = corner(name, -i)
+      return { ...row, groups: { clk: corner(name, i).summary } }
+    })
+    const wrapper = mount(TimingAnalysisPanel, {
+      props: {
+        overview: { ...overview, corners, pathGroups: ['clk'] },
+        pathsByCorner: [],
+      },
+      global: { stubs: { FlowTrendChart: true } },
+    })
+    const rows = () =>
+      wrapper.findAll('tbody tr:not(.timing-total-row) th').map((cell) => cell.text())
+    expect(rows()).toEqual(ics55V2Corners)
+    expect(wrapper.findAll('.timing-missing-cell')).toHaveLength(0)
+    expect(wrapper.findAll('[role=tab]').map((tab) => tab.text())).toEqual([
+      'Summary',
+      ...ics55V2Corners,
+    ])
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(rows()).toEqual([...ics55V2Corners].reverse())
+    const chart = wrapper.getComponent({ name: 'FlowTrendChart' })
+    expect(chart.props('categories')).toEqual(rows())
+    expect(chart.props('series')[0].values).toEqual(
+      corners.map((row) => row.setup?.wns).reverse(),
+    )
+    await wrapper.get('.timing-toolbar select').setValue('clk')
+    expect(rows()).toEqual(ics55V2Corners)
+    expect(chart.props('categories')).toEqual(rows())
+    await wrapper.setProps({ cornerSelector: 'select' })
+    const select = wrapper.get('.timing-corner-selector select')
+    expect(
+      select
+        .findAll('option')
+        .slice(1)
+        .map((option) => option.text()),
+    ).toEqual(ics55V2Corners)
+    await select.setValue('ML_125/RCbest')
+    expect(wrapper.emitted('select-corner')).toEqual([['ML_125/RCbest']])
+  })
+
   it('requests one corner from summary tabs and keeps loading local to details', async () => {
     const wrapper = mount(TimingAnalysisPanel, {
       props: {

@@ -359,6 +359,10 @@ function onNegativeFirstChange(event: Event): void {
   z-index: 2;
 }
 
+.timing-table-card:not(.is-compact) .timing-table thead .timing-corner-col {
+  z-index: 3;
+}
+
 .timing-table-card:not(.is-compact) .timing-total-row td,
 .timing-table-card:not(.is-compact) .timing-total-row th {
   background: var(--bg-secondary);
@@ -395,7 +399,7 @@ function onNegativeFirstChange(event: Event): void {
 }
 
 .timing-corner-col {
-  background: color-mix(in srgb, var(--bg-primary) 92%, transparent);
+  background: var(--bg-primary);
   color: var(--text-secondary);
   font-weight: 600;
   left: 0;

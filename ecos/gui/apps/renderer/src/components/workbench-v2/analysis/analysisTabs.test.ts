@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ics55V2Corners } from '../../../../../fixtures/ics55V2Corners'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { it, expect, vi, afterEach } from 'vitest'
 import { nextTick } from 'vue'
@@ -204,6 +205,40 @@ it('selects the worst executed corner, filters paths, expands the top five and c
   expect(w.emitted('recipe')).toHaveLength(1)
   expect(w.emitted('open-params-step')).toEqual([['timingOptimization']])
 })
+it('keeps all 13 ics55-v2 corners in slack order and resets the group on selection', async () => {
+  const { timing } = fixture()
+  timing.loadedCorners = ics55V2Corners
+  timing.corners = ics55V2Corners.map((corner, i) => ({
+    ...timing.corners[1],
+    corner,
+    rcCorner: corner.split('/')[1],
+    setup: { ...timing.corners[1].setup, wnsNs: -i },
+    hold: { ...timing.corners[1].hold, wnsNs: i },
+  }))
+  timing.pathsByCorner = Object.fromEntries(
+    ics55V2Corners.map((corner) => [
+      corner,
+      timing.pathsByCorner.ss_125.map((path) => ({ ...path, corner })),
+    ]),
+  )
+  const w = mount(AnalysisTimingTab, { props: { timing } })
+  expect(w.text()).toContain('13 STA corners analyzed')
+  expect(w.text()).not.toContain('Missing')
+  const ordered = [...ics55V2Corners].reverse()
+  expect(w.findAll('th[scope=row]').map((cell) => cell.text())).toEqual(ordered)
+  expect(w.get('tr[aria-selected=true]').text()).toContain('ML_125/RCbest')
+  await click(w, '**async_default**')
+  expect(w.text()).not.toContain('u_p1/Q')
+  await click(w, 'WCL_m40/RCworst')
+  expect(w.text()).toContain('u_p1/Q')
+  await click(w, 'WNS/TNS bars')
+  const chart = w.getComponent({ name: 'FlowTrendChart' })
+  expect(chart.props('categories')).toEqual(ordered)
+  expect(chart.props('series')[0].values).toEqual(
+    timing.corners.map((c) => c.setup.wnsNs).reverse(),
+  )
+})
+
 it('supports CTS alone and uses the worst hold corner if it is more critical', async () => {
   const { timing } = fixture()
   timing.corners[0].hold.wnsNs = -0.21

@@ -126,6 +126,31 @@ function hasCornerQor(data: Record<string, unknown> | null): boolean {
   )
 }
 
+function powerSummaryMw(
+  summary: Record<string, unknown> | null,
+): ParsedPowerMetrics | null {
+  const mw = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? value / 1000
+      : null
+  const dynamicPowerMw = mw(summary?.dynamic_uw)
+  const leakagePowerMw = mw(summary?.leakage_uw)
+  const totalPowerMw =
+    mw(summary?.total_uw) ??
+    (dynamicPowerMw !== null && leakagePowerMw !== null
+      ? dynamicPowerMw + leakagePowerMw
+      : null)
+  if (totalPowerMw === null) return null
+  return {
+    totalPowerMw,
+    dynamicPowerMw,
+    leakagePowerMw,
+    internalPowerMw: mw(summary?.internal_uw),
+    switchingPowerMw: mw(summary?.switching_uw),
+    voltageV: null,
+  }
+}
+
 const COMMON_CORNER_CANDIDATES = [
   'MAX_125/Cworst',
   'MAX_125/RCworst',
@@ -537,10 +562,43 @@ export function useDesignReportExport({
             ]) {
               const power = await readWorkspaceText(`${stepDir}/${path}`)
               if (power) {
-                mergeReport(parsePowerRpt(power))
-                break
+                const parsed = parsePowerRpt(power)
+                if (parsed.totalPowerMw !== null) {
+                  mergeReport(parsed)
+                  return
+                }
               }
             }
+            const summary = stepJson?.power_summary
+            if (summary && typeof summary === 'object') {
+              const parsed = powerSummaryMw(summary as Record<string, unknown>)
+              if (parsed) {
+                mergeReport(parsed)
+                return
+              }
+            }
+            // The report has one power summary. Keep all components from the
+            // configured corner or, if unspecified, the highest total.
+            const candidates = COMMON_CORNER_CANDIDATES.filter(
+              (corner) => !parameters?.POWER_CORNER || parameters.POWER_CORNER === corner,
+            )
+            const readings = await Promise.all(
+              candidates.map(async (corner) => {
+                const summary = await readWorkspaceJson(
+                  `${stepDir}/feature/${corner}/power_summary.json`,
+                )
+                const power =
+                  powerSummaryMw(summary) ??
+                  parsePowerRpt(
+                    await readWorkspaceText(`${stepDir}/report/${corner}/power.rpt`),
+                  )
+                return { ...power, power_corner: corner }
+              }),
+            )
+            const worst = readings
+              .filter((r) => r.totalPowerMw !== null)
+              .sort((a, b) => Number(b.totalPowerMw) - Number(a.totalPowerMw))[0]
+            if (worst) mergeReport(worst)
             return
           }
 
@@ -561,25 +619,19 @@ export function useDesignReportExport({
           }
 
           // 4.8 Reuse post_synthesis as both the direct Synth report and a corner.
-          const cornersMap: Record<string, Record<string, unknown>> = {}
           const candidates =
             canonical === 'Synth'
               ? ['post_synthesis', ...COMMON_CORNER_CANDIDATES]
               : COMMON_CORNER_CANDIDATES
-          const cornerHasQor = await Promise.all(
+          const results = await Promise.all(
             candidates.map(async (corner) => {
               const qorJson = await readWorkspaceJson(
                 `${stepDir}/feature/${corner}/qor_summary.json`,
               )
-              const powerJson = await readWorkspaceJson(
-                `${stepDir}/feature/${corner}/power_summary.json`,
-              )
-              const pathsJson = await readWorkspaceJson(
-                `${stepDir}/feature/${corner}/timing_paths.json`,
-              )
-              const powerRptText = await readWorkspaceText(
-                `${stepDir}/report/${corner}/power.rpt`,
-              )
+              const powerRptText =
+                corner === 'post_synthesis'
+                  ? await readWorkspaceText(`${stepDir}/report/${corner}/power.rpt`)
+                  : null
               const qorRptText = await readWorkspaceText(
                 `${stepDir}/report/${corner}/qor_summary.rpt`,
               )
@@ -588,33 +640,26 @@ export function useDesignReportExport({
               const qor = qorRptText ? parseQorSummaryRpt(qorRptText) : null
               const validQor =
                 qor && Object.values(qor).some((value) => value !== null) ? qor : null
-              if (qorJson || powerJson || pathsJson || power || validQor) {
-                cornersMap[corner] = {
-                  ...qorJson,
-                  ...powerJson,
-                  ...pathsJson,
-                  ...power,
-                  ...validQor,
-                }
-              }
-
               if (corner === 'post_synthesis') {
                 await mergeTimingReports(power, validQor)
               }
-              return validQor !== null || hasCornerQor(qorJson)
+              return hasCornerQor(qorJson) || validQor
+                ? ([corner, { ...qorJson, ...validQor }] as const)
+                : null
             }),
           )
 
-          if (canonical === 'STA' && !cornerHasQor.some(Boolean)) {
+          const corners = results.filter((entry) => entry !== null)
+          if (canonical === 'STA' && !corners.length) {
             await mergeTimingReports()
           }
-          if (Object.keys(cornersMap).length > 0) {
+          if (corners.length) {
             const existing = stepMetrics[canonical] as Record<string, unknown> | undefined
             stepMetrics[canonical] = {
               ...existing,
               corners: {
                 ...(existing?.corners as Record<string, unknown>),
-                ...cornersMap,
+                ...Object.fromEntries(corners),
               },
             }
           }
