@@ -1,183 +1,497 @@
 <template>
   <form class="config" aria-label="Copilot 设置" @submit.prevent="save">
-    <label>
-      连接方式
-      <select v-model="mode">
-        <option value="local-cli">本机 Claude / Codex 订阅</option>
-        <option value="byok">自带 API Key / Ollama</option>
+    <div class="summary">
+      <strong>{{ title }}</strong
+      ><span class="badge">{{ policies[egress] }}</span>
+    </div>
+    <div v-if="endpointSource" class="badges">
+      <span
+        v-for="(label, key) in badges"
+        :key="key"
+        class="badge"
+        :data-ready="capabilities?.[key]"
+        >{{ capabilities ? (capabilities[key] ? '✓' : '×') : '·' }} {{ label }}</span
+      >
+      <span v-if="probe">{{ probe.latencyMs }} ms</span>
+    </div>
+    <p v-for="hint in hints" :key="hint" class="warning">{{ hint }}</p>
+    <label
+      >模型来源
+      <select v-model="source" aria-label="模型来源" @change="changeSource">
+        <option value="local-discovered">本机已部署模型（自动发现 · 推荐）</option>
+        <option value="intranet-server">局域网自建大模型</option>
+        <option value="local-cli">本机 CLI 订阅（Claude / Codex）</option>
+        <option value="cloud-byok">第三方 API Key</option>
+        <option value="offline">纯离线分析（无模型）</option>
       </select>
     </label>
-
-    <div v-if="mode === 'local-cli'" class="row">
-      <label>
-        本机客户端
-        <select v-model="localCliTool">
-          <option value="claude">Claude Code</option>
-          <option value="codex">Codex</option>
-        </select>
-      </label>
-      <span
-        class="badge"
-        :title="cli.detail ?? cli.version ?? ''"
-        :data-ready="cli.availability === 'ready'"
-      >
-        {{ readiness[cli.availability] }}
-      </span>
-    </div>
-    <template v-else>
-      <label>
-        服务预设
-        <select v-model="preset" @change="selectPreset">
-          <option v-for="item in COPILOT_BYOK_PRESETS" :key="item.id" :value="item.id">
-            {{ item.label }}
-          </option>
-        </select>
-      </label>
-      <label>
-        API 协议
-        <select v-model="byokProvider">
-          <option value="openai-compatible">OpenAI-compatible</option>
-          <option value="anthropic">Anthropic</option>
-        </select>
-      </label>
-      <label>
-        Base URL
-        <input
-          v-model.trim="baseUrl"
-          required
-          maxlength="2048"
-          placeholder="https://api.example.com/v1"
-        />
-      </label>
-      <label>
-        模型
-        <input v-model.trim="model" required maxlength="256" placeholder="模型 ID" />
-      </label>
-      <label>
-        API Key
-        <input
-          v-model.trim="apiKey"
-          type="password"
-          autocomplete="new-password"
-          maxlength="4096"
-          :disabled="!status.config.encryptionAvailable"
-          :placeholder="
-            status.config.hasApiKey ? '已保存 · 输入以更换' : '本地 Ollama 可留空'
-          "
-        />
-      </label>
-      <div class="row secret-state">
-        <span class="badge" :data-ready="status.config.encryptionAvailable">
-          {{ status.config.encryptionAvailable ? '系统加密可用' : '系统加密不可用' }}
-        </span>
+    <template v-if="source === 'local-discovered'">
+      <div class="summary">
+        <span>仅扫描本机 · 无需 Key</span
+        ><button type="button" :disabled="busy" @click="scan">重新扫描</button>
+      </div>
+      <p v-if="!local.length">未发现服务。请启动本机模型后重新扫描。</p>
+      <div class="models">
         <button
-          v-if="status.config.hasApiKey"
+          v-for="item in local"
+          :key="item.baseUrl + item.model"
           type="button"
-          :disabled="saving"
-          @click="clearKey"
+          class="model"
+          :disabled="busy || item.status !== 'ready'"
+          :aria-pressed="item.model === model && item.baseUrl === baseUrl"
+          @click="choose(item)"
         >
-          清除 Key
+          <strong>{{ item.model || '服务未启动' }}</strong>
+          <small>{{ item.providerLabel }} · {{ item.baseUrl }}</small>
         </button>
       </div>
     </template>
-
-    <label>
-      ECC 权限
-      <select v-model="policy">
-        <option value="read-only">read-only</option>
-        <option value="candidate">candidate</option>
-        <option value="workspace-write">workspace-write</option>
+    <template v-else-if="source === 'local-cli'">
+      <div class="row">
+        <label
+          >本机客户端<select v-model="localCliTool">
+            <option value="claude">Claude Code</option>
+            <option value="codex">Codex</option>
+          </select></label
+        >
+        <span class="badge" :title="cli.detail ?? cli.version ?? ''">{{
+          readiness[cli.availability]
+        }}</span>
+      </div>
+      <p v-if="blocked" role="alert" class="warning">
+        已阻止 · Claude / Codex
+        默认连接公网服务，请改用本机或内网模型，或明确选择允许公网。
+      </p>
+    </template>
+    <p v-else-if="source === 'offline'">
+      不调用大模型。保留工作区诊断、PPA 求解器和本地工具。
+    </p>
+    <template v-else>
+      <div class="row">
+        <label v-if="source === 'cloud-byok'"
+          >服务预设<select v-model="preset" @change="selectPreset">
+            <option v-for="item in presets" :key="item.id" :value="item.id">
+              {{ item.label }}
+            </option>
+          </select></label
+        >
+        <label
+          >API 协议<select v-model="provider">
+            <option value="openai-compatible">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic</option>
+          </select></label
+        >
+      </div>
+      <label
+        >服务地址<input
+          v-model.trim="baseUrl"
+          aria-label="服务地址"
+          required
+          maxlength="2048"
+          placeholder="http://10.x.x.x:8000/v1"
+          @input="resetEndpoint"
+      /></label>
+      <label v-if="source === 'intranet-server'" class="check"
+        ><input v-model="http" type="checkbox" />允许内网明文 HTTP</label
+      >
+      <label
+        >凭据方式<select v-model="credential" aria-label="凭据方式" @change="apiKey = ''">
+          <option v-if="source === 'intranet-server'" value="none">无需 Key</option>
+          <option value="env">环境变量引用</option>
+          <option value="file">0600 凭据文件</option>
+          <option value="session_memory">仅本次会话临时 Key</option>
+          <option v-if="config.encryptionAvailable" value="keyring">系统加密</option>
+        </select></label
+      >
+      <p v-if="!config.encryptionAvailable">
+        系统加密不可用，可引用环境变量、0600 文件或使用会话临时 Key。
+      </p>
+      <label v-if="credential === 'env'"
+        >环境变量名称<input v-model.trim="env" required placeholder="ECOS_AI_API_KEY"
+      /></label>
+      <label v-else-if="credential === 'file'"
+        >凭据文件绝对路径<input
+          v-model.trim="file"
+          required
+          placeholder="/home/user/.config/ecos/key"
+      /></label>
+      <template v-else-if="credential !== 'none'">
+        <label
+          >API Key
+          {{ credential === 'session_memory' ? '· 仅保存在内存，退出后清除' : '' }}
+          <input
+            v-model.trim="apiKey"
+            type="password"
+            autocomplete="new-password"
+            maxlength="4096"
+            :placeholder="hasKey ? '已设置 · 输入以更换' : '输入 API Key'"
+          />
+        </label>
+        <button v-if="hasKey" type="button" :disabled="busy" @click="clearKey">
+          清除 Key
+        </button>
+      </template>
+      <button type="button" :disabled="busy || blocked || !baseUrl" @click="fetchList">
+        拉取模型列表 (/v1/models)
+      </button>
+      <select v-if="models.length" v-model="model" aria-label="模型列表">
+        <option value="">选择模型</option>
+        <option v-for="id in models" :key="id">{{ id }}</option>
       </select>
-    </label>
+      <label
+        >模型 ID<input
+          v-model.trim="model"
+          required
+          maxlength="256"
+          placeholder="模型 ID"
+      /></label>
+    </template>
+    <div class="row">
+      <label
+        >数据安全<select
+          v-model="egress"
+          aria-label="数据安全"
+          :disabled="source === 'offline'"
+        >
+          <option v-for="(label, id) in policies" :key="id" :value="id">
+            {{ label }}
+          </option>
+        </select></label
+      >
+      <label
+        >ECC 权限<select v-model="policy" aria-label="ECC 权限">
+          <option>read-only</option>
+          <option>candidate</option>
+          <option>workspace-write</option>
+        </select></label
+      >
+    </div>
+    <p v-if="blocked && endpointSource" class="warning">
+      当前数据策略阻止此连接，请检查服务范围和 HTTP 授权。
+    </p>
+    <details>
+      <summary>高级设置</summary>
+      <div class="advanced">
+        <template v-if="endpointSource">
+          <label
+            >自定义 CA 证书路径<input v-model.trim="ca" placeholder="/path/to/ca.pem"
+          /></label>
+          <label v-if="source !== 'local-discovered'"
+            >代理 URL<input v-model.trim="proxy" placeholder="http://127.0.0.1:7890"
+          /></label>
+          <div class="row">
+            <label
+              >对话 · chat<input
+                v-model.trim="chat"
+                :placeholder="model || '默认模型'" /></label
+            ><label
+              >代码修复 · coding_repair<input
+                v-model.trim="coding"
+                placeholder="默认模型"
+            /></label>
+          </div>
+        </template>
+        <label
+          >界面模式<select v-model="experience">
+            <option value="beginner">入门</option>
+            <option value="expert">专家</option>
+          </select></label
+        >
+        <label
+          >Agent Priors 文件或目录<input
+            v-model.trim="priors"
+            placeholder="默认读取 ECOS_AGENT_PRIORS_PATH"
+        /></label>
+        <small v-if="status.priorsStatus"
+          >{{ status.priorsStatus.sourceReleaseId || '默认先验' }} ·
+          {{ status.priorsStatus.matchLevel }}</small
+        >
+      </div>
+    </details>
     <p v-if="message" role="status">{{ message }}</p>
-    <button class="save" type="submit" :disabled="saving">保存设置</button>
+    <div class="actions">
+      <button
+        v-if="endpointSource"
+        type="button"
+        :disabled="busy || blocked || !model || !baseUrl"
+        @click="testConnection"
+      >
+        测试连接与能力自检 (5秒)
+      </button>
+      <button class="save" type="submit" :disabled="busy">保存设置</button>
+    </div>
   </form>
 </template>
-
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { COPILOT_BYOK_PRESETS, type CopilotStatus } from '@ecos-studio/shared'
+import { computed, ref, watch } from 'vue'
+import {
+  COPILOT_BYOK_PRESETS,
+  type CopilotConfigSaveInput,
+  type CopilotStatus,
+  type CopilotSourceKind,
+  type DiscoveredLocalModel,
+  type CopilotProbeResult,
+  type CopilotCredentialMode,
+} from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
-
 const props = defineProps<{ status: CopilotStatus }>()
 const store = useCopilotStore()
-const mode = ref(props.status.config.mode)
-const policy = ref(props.status.config.policy)
-const localCliTool = ref(props.status.config.localCliTool)
-const byokProvider = ref(props.status.config.byokProvider)
-const baseUrl = ref(props.status.config.baseUrl)
-const model = ref(props.status.config.model)
-const apiKey = ref('')
-const preset = ref(
-  COPILOT_BYOK_PRESETS.find(
-    (item) => item.baseUrl === baseUrl.value && item.provider === byokProvider.value,
-  )?.id ?? 'custom',
+const config = computed(() => props.status.config)
+const initial = config.value
+const source = ref<CopilotSourceKind>(
+  initial.sourceKind ?? (initial.mode === 'local-cli' ? 'local-cli' : 'cloud-byok'),
 )
-const saving = ref(false)
-const message = ref('')
+const egress = ref(
+  initial.egressPolicy ??
+    (source.value === 'local-discovered' ? 'local_only' : 'external_allowed'),
+)
+const policy = ref(initial.policy)
+const experience = ref(initial.experienceMode ?? 'beginner')
+const localCliTool = ref(initial.localCliTool)
 const cli = computed(() => props.status.localClis[localCliTool.value])
 const readiness = { ready: '可用', missing: '未安装', error: '检查失败' }
-
-function selectPreset(): void {
-  const selected = COPILOT_BYOK_PRESETS.find((item) => item.id === preset.value)
-  if (!selected || selected.id === 'custom') return
-  byokProvider.value = selected.provider
-  baseUrl.value = selected.baseUrl
-  model.value = selected.model
-  apiKey.value = ''
+const policies = {
+  local_only: '仅本机',
+  intranet_only: '仅内网',
+  external_allowed: '允许公网',
 }
-
-async function save(): Promise<void> {
-  saving.value = true
+const badges = {
+  streaming: '对话',
+  toolCalling: '工具',
+  structuredOutput: 'JSON',
+  vision: '识图',
+}
+const baseUrl = ref(initial.baseUrl)
+const model = ref(initial.model)
+const provider = ref(initial.byokProvider)
+const presets = COPILOT_BYOK_PRESETS.filter((p) => p.id !== 'ollama')
+const preset = ref(presets.find((p) => p.baseUrl === baseUrl.value)?.id ?? 'custom')
+const fallback = initial.encryptionAvailable ? 'keyring' : 'session_memory'
+const credential = ref<CopilotCredentialMode>(
+  initial.credentialMode === 'keyring' || !initial.credentialMode
+    ? fallback
+    : initial.credentialMode,
+)
+const env = ref(initial.credentialEnvVar ?? '')
+const file = ref(initial.credentialFilePath ?? '')
+const http = ref(!!initial.allowPlaintextHttp)
+const apiKey = ref('')
+const hasKey = computed(
+  () =>
+    config.value.hasApiKey &&
+    config.value.baseUrl === baseUrl.value &&
+    credential.value === (config.value.credentialMode ?? 'keyring'),
+)
+const ca = ref(initial.customCaCertPath ?? '')
+const proxy = ref(initial.proxyUrl ?? '')
+const chat = ref(initial.roleBindings?.chat ?? '')
+const coding = ref(initial.roleBindings?.coding_repair ?? '')
+const priors = ref(initial.agentPriorsPath ?? '')
+const busy = ref(false)
+const message = ref('')
+const local = ref(props.status.localModels ?? [])
+const models = ref<string[]>([])
+const probe = ref<CopilotProbeResult>()
+const dirty = ref(false)
+const capabilities = computed(
+  () =>
+    probe.value?.capabilities ?? (!dirty.value ? props.status.capabilities : undefined),
+)
+const hints = computed(
+  () => probe.value?.hints ?? (!dirty.value ? props.status.hints : []),
+)
+const endpointSource = computed(() => !['offline', 'local-cli'].includes(source.value))
+const title = computed(() =>
+  source.value === 'offline'
+    ? '离线分析'
+    : source.value === 'local-cli'
+      ? localCliTool.value
+      : chat.value || model.value || '尚未选择模型',
+)
+const blocked = computed(() => {
+  if (source.value === 'local-cli' || source.value === 'cloud-byok')
+    return egress.value !== 'external_allowed'
+  if (source.value === 'intranet-server')
+    return egress.value === 'local_only' || (/^http:/i.test(baseUrl.value) && !http.value)
+  return false
+})
+watch(
+  [source, provider, baseUrl, model, egress, chat, ca, proxy, http, credential],
+  () => {
+    probe.value = undefined
+    dirty.value = true
+    message.value = ''
+  },
+  { flush: 'sync' },
+)
+function resetEndpoint() {
+  apiKey.value = ''
+  models.value = []
+  http.value = false
+  chat.value = ''
+  coding.value = ''
+  ca.value = ''
+  proxy.value = ''
+  env.value = ''
+  file.value = ''
+}
+function selectPreset() {
+  resetEndpoint()
+  const p = presets.find((p) => p.id === preset.value)
+  if (p) {
+    baseUrl.value = p.baseUrl
+    model.value = p.model
+    provider.value = p.provider
+  }
+}
+function changeSource() {
+  resetEndpoint()
+  provider.value = 'openai-compatible'
+  credential.value = 'none'
+  if (source.value === 'cloud-byok') {
+    credential.value = fallback
+    preset.value = 'deepseek'
+    selectPreset()
+  } else if (source.value === 'intranet-server' || source.value === 'local-discovered') {
+    egress.value = source.value === 'intranet-server' ? 'intranet_only' : 'local_only'
+    baseUrl.value = source.value === 'intranet-server' ? '' : 'http://127.0.0.1:11434/v1'
+    model.value = ''
+    if (source.value === 'local-discovered' && !local.value.length) void scan()
+  } else if (source.value === 'offline') egress.value = 'local_only'
+}
+function payload(): CopilotConfigSaveInput {
+  return {
+    sourceKind: source.value,
+    mode: source.value === 'local-cli' ? 'local-cli' : 'byok',
+    policy: policy.value,
+    egressPolicy: egress.value,
+    experienceMode: experience.value,
+    agentPriorsPath: priors.value,
+    localCliTool: localCliTool.value,
+    ...(endpointSource.value
+      ? {
+          baseUrl: baseUrl.value,
+          byokProvider: provider.value,
+          model: model.value,
+          credentialMode: credential.value,
+          credentialEnvVar: env.value,
+          credentialFilePath: file.value,
+          allowPlaintextHttp: http.value,
+          customCaCertPath: ca.value,
+          proxyUrl: proxy.value,
+          roleBindings: { chat: chat.value, coding_repair: coding.value },
+          ...(apiKey.value ? { apiKey: apiKey.value } : {}),
+        }
+      : {}),
+  }
+}
+async function perform(action: () => Promise<string>) {
+  if (busy.value) return
+  busy.value = true
   message.value = ''
   try {
-    await store.saveConfig({
-      mode: mode.value,
-      policy: policy.value,
-      localCliTool: localCliTool.value,
-      ...(mode.value === 'byok'
-        ? {
-            byokProvider: byokProvider.value,
-            baseUrl: baseUrl.value,
-            model: model.value,
-            ...(apiKey.value ? { apiKey: apiKey.value } : {}),
-          }
-        : {}),
-    })
-    apiKey.value = ''
-    message.value = '设置已保存'
+    message.value = await action()
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error)
   } finally {
-    saving.value = false
+    busy.value = false
   }
 }
-
-async function clearKey(): Promise<void> {
-  saving.value = true
-  try {
-    await store.clearApiKey()
+function save() {
+  return perform(async () => {
+    await store.saveConfig(payload())
     apiKey.value = ''
-    message.value = 'API Key 已清除'
-  } catch (error) {
-    message.value = error instanceof Error ? error.message : String(error)
-  } finally {
-    saving.value = false
-  }
+    return '设置已保存'
+  })
+}
+function choose(item: DiscoveredLocalModel) {
+  resetEndpoint()
+  baseUrl.value = item.baseUrl
+  model.value = item.model
+  provider.value = item.transport
+  credential.value = 'none'
+  egress.value = 'local_only'
+  return save()
+}
+function scan() {
+  return perform(async () => {
+    local.value = await store.discoverLocalModels()
+    return '扫描完成'
+  })
+}
+function clearKey() {
+  return perform(async () => {
+    if (credential.value === 'session_memory') await store.clearSessionApiKey()
+    else await store.clearApiKey()
+    apiKey.value = ''
+    return 'API Key 已清除'
+  })
+}
+function fetchList() {
+  return perform(async () => {
+    models.value = (await store.fetchModels(payload())).models
+    return models.value.length ? '请选择模型' : '未返回可用模型'
+  })
+}
+function testConnection() {
+  return perform(async () => {
+    const result = await store.probeCapabilities(payload())
+    probe.value = result
+    return result.ok ? '自检完成' : (result.error ?? '自检失败')
+  })
 }
 </script>
-
 <style scoped>
-.config {
+.config,
+.advanced,
+.models {
   display: grid;
   gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.config {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-secondary);
   overflow: auto;
-  max-height: 60%;
+  max-height: 66%;
   flex-shrink: 0;
   font-size: 12px;
+}
+.summary,
+.badges,
+.row,
+.actions,
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.summary {
+  justify-content: space-between;
+}
+.summary strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.badges,
+.actions {
+  flex-wrap: wrap;
+}
+.badge {
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.badge[data-ready='true'] {
+  color: var(--success-color, #289565);
+}
+.badge[data-ready='false'],
+.warning {
+  color: var(--warning-color, #bf8129);
 }
 label {
   display: grid;
@@ -188,6 +502,7 @@ label {
 input,
 select,
 button {
+  min-width: 0;
   font: inherit;
   color: var(--text-primary);
   background: var(--bg-primary);
@@ -195,36 +510,42 @@ button {
   border-radius: 6px;
   padding: 6px 8px;
 }
-button {
+button,
+summary {
   cursor: pointer;
 }
+button:hover:not(:disabled),
+.model[aria-pressed='true'] {
+  border-color: var(--accent-color, #688ee8);
+}
 button:disabled {
+  opacity: 0.52;
   cursor: default;
-  opacity: 0.5;
 }
-.row {
-  display: flex;
-  align-items: end;
-  gap: 8px;
+.models {
+  max-height: 160px;
+  overflow: auto;
+  gap: 5px;
 }
-.secret-state {
-  align-items: center;
-  justify-content: space-between;
+.model {
+  display: grid;
+  text-align: left;
+  overflow-wrap: anywhere;
+  gap: 3px;
 }
-.badge {
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  padding: 3px 8px;
-  color: var(--text-secondary);
-}
-.badge[data-ready='true'] {
-  color: var(--text-primary);
-}
-.save {
-  justify-self: end;
-}
+small,
 p {
+  font-size: 12px;
+  color: var(--text-secondary);
   margin: 0;
   overflow-wrap: anywhere;
+}
+.advanced {
+  padding-top: 10px;
+}
+.save {
+  margin-left: auto;
+  background: var(--accent-color, #4868cb);
+  color: white;
 }
 </style>

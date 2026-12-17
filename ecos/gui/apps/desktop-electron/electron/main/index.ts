@@ -1,3 +1,4 @@
+import { DesktopAgentPriorsLoader } from '../services/aiRunner/agentPriorsLoader'
 import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -467,6 +468,10 @@ function getDesktopServices() {
 
   const copilotService = new CopilotService({
     discoverLocalModels,
+    viewer: chipViewerService,
+    priors: new DesktopAgentPriorsLoader({
+      runtime: () => appInfoService.priorsFingerprint(),
+    }),
     settings: settingsStore,
     secrets: new CopilotSecretStore(app.getPath('userData')),
     history: new CopilotHistoryStore(app.getPath('userData')),

@@ -1,6 +1,6 @@
 import type { NormalizedAiEvent } from './eventNormalizer.js'
 
-export const AI_KIT_VERSION = '0.1.0'
+export const AI_KIT_VERSION = '0.2.0'
 export const AI_CONTRACT_VERSION = 1
 
 export type AiExperienceMode = 'beginner' | 'expert'
@@ -135,4 +135,144 @@ export interface AiHostAdapter {
     ): Promise<AiProviderCapabilities>
   }
   actions: { dispatch(action: AiActionSuggestion): void | Promise<void> }
+}
+
+export interface AiQuickChip {
+  id: string
+  label: string
+  prompt: string
+  autoSend: boolean
+  tone?: 'default' | 'rescue' | 'optimize'
+}
+
+export interface AiWorkspaceHealthStatus {
+  hasFailure?: boolean
+  failedStep?: string | null
+  hasTimingGap?: boolean
+  hasDrc?: boolean
+  hasLayout?: boolean
+  readyForTapeout?: boolean
+  activeTab?: string
+}
+
+export interface AiProjectConfigProposalCardData {
+  id: string
+  topModule?: string | null
+  clockPort?: string | null
+  frequencyMhz?: number | null
+  noClock?: boolean
+  mpcContract?: string | null
+  fileCount?: number
+  summary: string
+  changes?: { key: string; before?: string | null; after: string }[]
+  status: 'pending' | 'applying' | 'applied' | 'dismissed' | 'error'
+  error?: string
+}
+
+export interface AiTuningLaunchProposalCardData {
+  id: string
+  goalLabel: string
+  searchMode?: string
+  targetSummary?: string
+  maxRounds?: number
+  maxCandidates?: number
+  sets?: string[]
+  rationale?: string
+  status: 'pending' | 'launching' | 'launched' | 'dismissed' | 'error'
+  sessionId?: string
+  error?: string
+}
+
+export interface AiJobTrackerItemData {
+  jobId: string
+  title?: string
+  status:
+    | 'queued'
+    | 'running'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled'
+    | 'oom_killed'
+    | 'timeout'
+  currentStep?: string | null
+  completedSteps?: number
+  totalSteps?: number
+  elapsedSec?: number | null
+  errorSummary?: string | null
+  canCancel?: boolean
+}
+
+export interface AiThreadSummary {
+  id: string
+  title: string
+  updatedAt: string
+  messageCount?: number
+  workspaceId?: string | null
+}
+
+export interface AiModelCapabilityBadgeState {
+  label: string
+  networkScope: AiProviderProfile['networkScope'] | 'offline'
+  transport?: AiProviderProfile['transport'] | 'offline'
+  capabilities: Pick<
+    AiProviderCapabilities,
+    'streaming' | 'toolCalling' | 'structuredOutput' | 'vision'
+  >
+  warning?: string | null
+}
+
+export interface AiRepairFieldSpec {
+  key: string
+  label: string
+  valueType: 'number' | 'boolean' | 'string'
+  currentValue: number | boolean | string | null
+  recommendedValue: number | boolean | string
+  min?: number
+  max?: number | null
+  step?: number
+  unit?: string
+  choices?: string[]
+  rationale: string
+}
+
+export interface AiKnownCaseMatch {
+  caseId: string
+  title: string
+  advice: string
+  calibrated?: boolean
+}
+
+export interface AiFailureTriageSummary {
+  plainConclusion: string
+  rootCauseLabel: string
+  category: string
+  knownCase: AiKnownCaseMatch | null
+  recommendedNextStep: string
+  fallbackStep?: string | null
+  quickPrompt: string
+  actions: AiActionSuggestion[]
+  repairFields?: AiRepairFieldSpec[]
+  rerunFromStep?: string | null
+}
+
+export interface AiStepDiagnosticData {
+  stepId: string
+  stepLabel: string
+  state: 'failed' | 'blocked' | 'warning' | 'succeeded'
+  summary: string
+  inspectionKind?:
+    | 'sources'
+    | 'macros'
+    | 'power'
+    | 'timing'
+    | 'congestion'
+    | 'antenna'
+    | 'general'
+  knownCase?: AiKnownCaseMatch | null
+  inflationCallout?: string | null
+  sourceLocation?: { path: string; line?: number } | null
+  repairFields?: AiRepairFieldSpec[]
+  rerunFromStep?: string | null
+  preferFork?: boolean
+  actions: AiActionSuggestion[]
 }

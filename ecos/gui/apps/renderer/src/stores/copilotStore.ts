@@ -1,3 +1,10 @@
+import {
+  DEFAULT_RESOLVED_AGENT_PRIORS,
+  type AiExperienceMode,
+  type AiActionSuggestion,
+  type AiJobTrackerItemData,
+  type ResolvedAgentPriors,
+} from '@ecos/ai-core'
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
@@ -10,8 +17,12 @@ import type {
   CopilotMacroPlacementProposal,
   CopilotCandidateCard,
   CopilotConfigSaveInput,
+  CopilotThread,
+  CopilotEccProposal,
+  DesktopCopilotApi,
   CopilotSendMessageRequest,
   CopilotStatus,
+  CopilotPriorsStatus,
   CopilotStreamEvent,
   CopilotSweepCandidate,
   CopilotSweepComparison,
@@ -30,6 +41,10 @@ export interface CopilotTurnView {
   traces: CopilotToolTrace[]
   captures: Array<Omit<CopilotVisualCapture, 'dataUrl'> & { dataUrl?: string }>
   actions: CopilotVisualAction[]
+  projectConfigProposals?: CopilotEccProposal[]
+  tuningLaunchProposals?: CopilotEccProposal[]
+  suggestedActions?: AiActionSuggestion[]
+  jobs?: AiJobTrackerItemData[]
   rtlProposals?: CopilotRtlDiffProposal[]
   macroProposals?: CopilotMacroPlacementProposal[]
   candidates: CopilotCandidateCard[]
@@ -48,6 +63,131 @@ function errorMessage(error: unknown): string {
 export const useCopilotStore = defineStore('copilot', () => {
   const open = ref(false)
   const draft = ref('')
+  const role = ref<'chat' | 'coding_repair'>('chat')
+  const threads = ref<CopilotThread[]>([])
+  function api() {
+    const bridge = getOptionalDesktopApi()?.copilot
+    if (!bridge) throw Error('Copilot unavailable')
+    return bridge
+  }
+  async function discoverLocalModels() {
+    const models = await api().discoverLocalModels()
+    if (status.value) status.value.localModels = models
+    return models
+  }
+  async function probeCapabilities(input?: CopilotConfigSaveInput) {
+    const result = await api().probeCapabilities(input)
+    const c = status.value?.config
+    if (
+      status.value &&
+      (!input ||
+        (c &&
+          c.baseUrl === input.baseUrl &&
+          c.byokProvider === input.byokProvider &&
+          c.model === input.model &&
+          c.egressPolicy === input.egressPolicy &&
+          c.roleBindings?.chat === input.roleBindings?.chat))
+    ) {
+      status.value.capabilities = result.capabilities
+      status.value.hints = result.hints
+    }
+    return result
+  }
+  async function changeThread(action: (api: DesktopCopilotApi) => Promise<unknown>) {
+    if (busy.value || refreshing.value || clearing.value || resolvingProposal.value)
+      return
+    const source = workspace
+    clearing.value = true
+    try {
+      await action(api())
+      if (source !== workspace) return
+      draft.value = ''
+      turns.value = []
+      historyLoaded = false
+      await refresh()
+    } catch (cause) {
+      error.value = errorMessage(cause)
+    } finally {
+      if (workspace === source) clearing.value = false
+    }
+  }
+  const resolvingProposal = ref(false)
+  async function resolveProposal(
+    p: CopilotEccProposal,
+    method:
+      | 'confirmProjectConfigProposal'
+      | 'confirmTuningLaunchProposal'
+      | 'dismissProposal',
+  ) {
+    if (p.status !== 'pending' || busy.value || resolvingProposal.value || clearing.value)
+      return
+    resolvingProposal.value = true
+    const source = workspace
+    error.value = ''
+    try {
+      await api()[method](p.id)
+      p.status = method === 'dismissProposal' ? 'dismissed' : 'applied'
+    } catch (cause) {
+      if (source === workspace) error.value = errorMessage(cause)
+    } finally {
+      resolvingProposal.value = false
+    }
+  }
+  async function setSessionApiKey(key: string, endpoint?: string) {
+    const config = await api().setSessionApiKey(key, endpoint)
+    if (status.value) status.value.config = config
+  }
+  async function clearSessionApiKey() {
+    const config = await api().clearSessionApiKey()
+    if (status.value) status.value.config = config
+  }
+
+  const diagnosisStatus = ref<CopilotPriorsStatus>()
+  const experienceMode = computed(
+    () =>
+      status.value?.config.experienceMode ??
+      diagnosisStatus.value?.experienceMode ??
+      'beginner',
+  )
+  const priors = computed<ResolvedAgentPriors>(() => {
+    const current = status.value?.priorsStatus ?? diagnosisStatus.value
+    const defaults = DEFAULT_RESOLVED_AGENT_PRIORS
+    if (!current?.active || !current.diagnosis) return defaults
+    const { hints, stdUtGuard, sampleCount } = current.diagnosis
+    return {
+      ...defaults,
+      ...current,
+      playbookHints: { ...defaults.playbookHints, ...hints },
+      preRoutePruneGates: { ...defaults.preRoutePruneGates, stdUtGuard, sampleCount },
+    }
+  })
+  async function loadDiagnosisPriors() {
+    const version = refreshVersion
+    try {
+      const next = await getOptionalDesktopApi()?.copilot?.getPriorsStatus?.()
+      if (version !== refreshVersion) return
+      diagnosisStatus.value = next
+      if (status.value && next) status.value.priorsStatus = next
+    } catch {
+      // Offline triage still works with the kit defaults.
+      if (version === refreshVersion) diagnosisStatus.value = undefined
+    }
+  }
+  const switchingMode = ref(false)
+  async function setExperienceMode(mode: AiExperienceMode) {
+    if (!status.value || switchingMode.value || mode === experienceMode.value) return
+    const current = status.value
+    switchingMode.value = true
+    try {
+      const saved = await api().saveConfig({ experienceMode: mode })
+      if (current === status.value) current.config.experienceMode = saved.experienceMode
+    } catch (cause) {
+      if (current === status.value) error.value = errorMessage(cause)
+    } finally {
+      switchingMode.value = false
+    }
+  }
+
   const width = ref(420)
   const status = ref<CopilotStatus | null>(null)
   const turns = ref<CopilotTurnView[]>([])
@@ -123,6 +263,12 @@ export const useCopilotStore = defineStore('copilot', () => {
       case 'visual.capture':
         turn.captures.push(event.capture)
         break
+      case 'project_config.proposal':
+        ;(turn.projectConfigProposals ??= []).push(event.proposal)
+        break
+      case 'tuning_launch.proposal':
+        ;(turn.tuningLaunchProposals ??= []).push(event.proposal)
+        break
       case 'rtl.proposal':
         ;(turn.rtlProposals ??= []).push(event.proposal)
         break
@@ -169,7 +315,11 @@ export const useCopilotStore = defineStore('copilot', () => {
       const next = await api.getStatus()
       if (version !== refreshVersion) return
       if (workspace && next.activeContext.workspacePath && !historyLoaded) {
-        const previous = await api.getHistory(workspace)
+        const [previous, list] = await Promise.all([
+          api.getHistory(workspace),
+          api.listThreads?.(),
+        ])
+        if (version === refreshVersion) threads.value = list ?? []
         if (version !== refreshVersion) return
         turns.value = previous.map((turn) => ({
           ...turn,
@@ -203,11 +353,13 @@ export const useCopilotStore = defineStore('copilot', () => {
     if (workspace !== undefined) draft.value = ''
     if (active.value?.runId) void stop()
     workspace = path
+    threads.value = []
     receiving = undefined
     historyLoaded = false
     clearing.value = false
     turns.value = []
     status.value = null
+    diagnosisStatus.value = undefined
     error.value = ''
     refreshVersion++
     refreshing.value = false
@@ -218,7 +370,15 @@ export const useCopilotStore = defineStore('copilot', () => {
     const api = getOptionalDesktopApi()?.copilot
     const source = workspace
     const version = refreshVersion
-    if (!api || !source || busy.value || clearing.value || refreshing.value) return false
+    if (
+      !api ||
+      !source ||
+      busy.value ||
+      clearing.value ||
+      refreshing.value ||
+      resolvingProposal.value
+    )
+      return false
     clearing.value = true
     error.value = ''
     try {
@@ -238,8 +398,11 @@ export const useCopilotStore = defineStore('copilot', () => {
     const api = getOptionalDesktopApi()?.copilot
     if (!api) return
     const config = await api.saveConfig(input)
-    if (status.value) status.value.config = config
-    else await refresh()
+    if (status.value) {
+      status.value.config = config
+      if (!config.roleBindings?.coding_repair) role.value = 'chat'
+      await refresh()
+    } else await refresh()
   }
 
   async function clearApiKey(): Promise<void> {
@@ -287,6 +450,7 @@ export const useCopilotStore = defineStore('copilot', () => {
     try {
       const { runId } = await api.sendMessage({
         prompt,
+        ...(role.value === 'coding_repair' ? { role: role.value } : {}),
         history: adoption ? undefined : history,
         activeStep,
         ...adoption,
@@ -325,7 +489,10 @@ export const useCopilotStore = defineStore('copilot', () => {
     error.value = ''
     try {
       const current = await api.copilot.getStatus()
-      if (current.activeContext.workspacePath !== context.workspacePath)
+      if (
+        current.activeContext.workspacePath !== context.workspacePath ||
+        (workspace && workspace !== context.workspacePath)
+      )
         throw new Error('Open the workspace that produced this action.')
       const ref = {
         projectPath: context.workspacePath,
@@ -458,6 +625,31 @@ export const useCopilotStore = defineStore('copilot', () => {
     open,
     draft,
     openWithPrompt,
+    role,
+    threads,
+    discoverLocalModels,
+    probeCapabilities,
+    setSessionApiKey,
+    clearSessionApiKey,
+    fetchModels: (input?: CopilotConfigSaveInput) => api().fetchModels(input),
+    listThreads: () => api().listThreads(),
+    createThread: (title?: string) => changeThread((a) => a.createThread(title)),
+    selectThread: (id: string) => changeThread((a) => a.selectThread(id)),
+    deleteThread: (id: string) => changeThread((a) => a.deleteThread(id)),
+    priors,
+    experienceMode,
+    switchingMode,
+    setExperienceMode,
+    loadDiagnosisPriors,
+    resolvingProposal,
+    confirmProjectConfigProposal: (p: CopilotEccProposal) =>
+      resolveProposal(p, 'confirmProjectConfigProposal'),
+    confirmTuningLaunchProposal: (p: CopilotEccProposal) =>
+      resolveProposal(p, 'confirmTuningLaunchProposal'),
+    dismissProposal: (p: CopilotEccProposal) => resolveProposal(p, 'dismissProposal'),
+    focusLayoutTarget: (...args: Parameters<DesktopCopilotApi['focusLayoutTarget']>) =>
+      api().focusLayoutTarget(...args),
+    getPriorsStatus: () => api().getPriorsStatus(),
     width,
     status,
     turns,
