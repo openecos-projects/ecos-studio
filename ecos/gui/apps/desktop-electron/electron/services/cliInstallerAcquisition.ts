@@ -9,6 +9,8 @@ import {
   access,
   cp,
   mkdir,
+  open,
+  readFile,
   readlink,
   readdir,
   rename,
@@ -80,7 +82,64 @@ export async function sha256File(filePath: string): Promise<string> {
   return hash.digest('hex')
 }
 
-/** Remove stale staging dirs and temp links left by crashed runs. */
+const INSTALL_LOCK_FILENAME = '.install.lock'
+const INSTALL_LOCK_STALE_MS = 10 * 60 * 1000
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === 'EPERM'
+  }
+}
+
+/**
+ * P1-17: Cross-process exclusive install lock preventing concurrent installers
+ * from deleting each other's active staging directories.
+ */
+async function acquireInstallLock(dataDir: string): Promise<() => Promise<void>> {
+  const lockPath = join(dataDir, INSTALL_LOCK_FILENAME)
+  const payload = JSON.stringify({
+    pid: process.pid,
+    txId: randomUUID(),
+    createdAt: new Date().toISOString(),
+  })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const handle = await open(lockPath, 'wx', 0o600)
+      try {
+        await handle.writeFile(payload, 'utf8')
+      } finally {
+        await handle.close()
+      }
+      return async () => {
+        await rm(lockPath, { force: true }).catch(() => undefined)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
+      // Check whether the existing lock belongs to a dead or stale process.
+      const existing = await readFile(lockPath, 'utf8').catch(() => '')
+      let stale = false
+      try {
+        const parsed = JSON.parse(existing) as { pid?: number; createdAt?: string }
+        const pidDead = typeof parsed.pid === 'number' && !isPidAlive(parsed.pid)
+        const ageMs = parsed.createdAt ? Date.now() - Date.parse(parsed.createdAt) : Infinity
+        stale = pidDead || ageMs > INSTALL_LOCK_STALE_MS
+      } catch {
+        stale = true
+      }
+      if (!stale || attempt === 1) {
+        throw new Error('Another ECC bundle installation is currently in progress')
+      }
+      await rm(lockPath, { force: true }).catch(() => undefined)
+    }
+  }
+  throw new Error('Unable to acquire ECC bundle install lock')
+}
+
+/** Remove stale staging dirs and temp links left by crashed runs (caller must hold install lock). */
 export async function cleanupTempInstalls(dataDir: string): Promise<void> {
   let entries: string[]
   try {
@@ -121,44 +180,50 @@ export async function switchCurrent(
  */
 export async function acquireAndActivateBundle(ctx: AcquisitionContext): Promise<string> {
   await mkdir(ctx.dataDir, { recursive: true })
-  await cleanupTempInstalls(ctx.dataDir)
-  const stagingDir = join(ctx.dataDir, `.tmp-${process.pid}`)
-
-  ctx.publish({
-    phase: 'preparing',
-    progress: 0.02,
-    message: 'Preparing ECC bundle install...',
-  })
-  await rm(stagingDir, { force: true, recursive: true })
-  await mkdir(stagingDir, { recursive: true })
-  let placedDir: string | null = null
+  // P1-17: hold cross-process lock BEFORE cleanupTempInstalls and use unique tx staging dir.
+  const releaseLock = await acquireInstallLock(ctx.dataDir)
+  const stagingDir = join(ctx.dataDir, `.tmp-${process.pid}-${randomUUID().slice(0, 8)}`)
   try {
-    const versionDirName = await acquireBundleInto(ctx, stagingDir)
-    // finalize owns staging placement; the single switchCurrent here is the
-    // only activation point, and superseded directories are deleted after it.
-    const { name, staleDir, placedPath } = await finalizeStagedBundle(
-      ctx,
-      stagingDir,
-      versionDirName,
-    )
-    placedDir = placedPath
-    await switchCurrent(ctx.dataDir, name)
-    if (staleDir) {
-      await rm(staleDir, { force: true, recursive: true }).catch(() => undefined)
+    await cleanupTempInstalls(ctx.dataDir)
+
+    ctx.publish({
+      phase: 'preparing',
+      progress: 0.02,
+      message: 'Preparing ECC bundle install...',
+    })
+    await rm(stagingDir, { force: true, recursive: true })
+    await mkdir(stagingDir, { recursive: true })
+    let placedDir: string | null = null
+    try {
+      const versionDirName = await acquireBundleInto(ctx, stagingDir)
+      // finalize owns staging placement; the single switchCurrent here is the
+      // only activation point, and superseded directories are deleted after it.
+      const { name, staleDir, placedPath } = await finalizeStagedBundle(
+        ctx,
+        stagingDir,
+        versionDirName,
+      )
+      placedDir = placedPath
+      await switchCurrent(ctx.dataDir, name)
+      if (staleDir) {
+        await rm(staleDir, { force: true, recursive: true }).catch(() => undefined)
+      }
+    } catch (error) {
+      await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined)
+      // A placed-but-unactivated directory would otherwise leak on every retry.
+      if (placedDir) {
+        await rm(placedDir, { force: true, recursive: true }).catch(() => undefined)
+      }
+      throw error
     }
-  } catch (error) {
-    await rm(stagingDir, { force: true, recursive: true }).catch(() => undefined)
-    // A placed-but-unactivated directory would otherwise leak on every retry.
-    if (placedDir) {
-      await rm(placedDir, { force: true, recursive: true }).catch(() => undefined)
+    const activeTarget = await readlink(join(ctx.dataDir, 'current')).catch(() => null)
+    if (!activeTarget) {
+      throw new Error('ECC bundle install did not produce an active version')
     }
-    throw error
+    return join(ctx.dataDir, activeTarget)
+  } finally {
+    await releaseLock()
   }
-  const activeTarget = await readlink(join(ctx.dataDir, 'current')).catch(() => null)
-  if (!activeTarget) {
-    throw new Error('ECC bundle install did not produce an active version')
-  }
-  return join(ctx.dataDir, activeTarget)
 }
 
 /** Copy or download the bundle into `stagingDir` and validate its layout. */
@@ -290,11 +355,30 @@ async function finalizeStagedBundle(
   }
   if (containedVersionDir) {
     const existing = await readInstallRecord(containedVersionDir, ctx.platform)
+    // P1-16: NEVER trust recorded install.json selfCheck blindly; re-verify the actual binary
+    // is executable and passes live self-check before reusing an existing version directory.
+    let existingHealthy = false
     if ('record' in existing && existing.record.selfCheck.ok) {
+      const existingBinaries = join(containedVersionDir, 'binaries')
+      const existingExe = join(existingBinaries, executableNameFor(ctx.platform))
+      const executableOk = await access(existingExe, fsConstants.X_OK)
+        .then(() => existsSync(join(existingBinaries, '_internal')))
+        .catch(() => false)
+      if (executableOk) {
+        const liveCheck = await runSelfCheck(
+          ctx.spawnImpl,
+          existingExe,
+          await ctx.buildRuntimeEnv(existingBinaries),
+          ctx.selfCheckTimeoutMs,
+        )
+        existingHealthy = liveCheck.ok
+      }
+    }
+    if (existingHealthy) {
       await rm(stagingDir, { force: true, recursive: true })
       await ctx.writeEnvFile(versionDir, join(versionDir, 'binaries'))
       electronLogger.info(
-        '[cli-installer] ECC bundle %s already installed; keeping it',
+        '[cli-installer] ECC bundle %s already installed and re-verified; keeping it',
         versionDirName,
       )
       ctx.publish({

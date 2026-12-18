@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "errorCoreVersion": "1.0.0",
+  "envelopeSchemaVersion": 1,
+  "diagnosticSchemaVersion": 2,
+  "sourceRepo": "ecc_web",
+  "sourceCommit": "a267477e9bc8a07d432143bf23da7ed4153698f1",
+  "files": [
+    {
+      "path": "error-core/package.json",
+      "sha256": "ebc92fcf6567eaa5f741d585c5c6ebc66e4b33f4d151f3b7c5ef5ec32b2c85df"
+    },
+    {
+      "path": "error-core/src/arbitration.ts",
+      "sha256": "94dde6f6c7afc1c87b0816937e6034043ce33ce50dcd72048c6a100edbf16bcf"
+    },
+    {
+      "path": "error-core/src/contracts.ts",
+      "sha256": "806326d994cd1a1967bceda2dc6bae375bc636c0175940059dc05610c8c88f9a"
+    },
+    {
+      "path": "error-core/src/errorCore.test.ts",
+      "sha256": "cd088ee9f109df0d19afa5750b97af9153c6103fbeb50ec53e2542581f1f0e69"
+    },
+    {
+      "path": "error-core/src/index.ts",
+      "sha256": "5efeb741fb8929bd8a8c5d49db7430e2995adcc6c6a9c52ba80be7da94748831"
+    },
+    {
+      "path": "error-core/src/jcs.ts",
+      "sha256": "e2f86484e73303ee3d195508989b384be0663cebdfb9496893dc321ff8dc2acb"
+    },
+    {
+      "path": "error-core/src/privacy.ts",
+      "sha256": "71358d5b61d26c11e505663917ccb095104a56ccb50002b322370ea7dfb672c2"
+    },
+    {
+      "path": "error-core/src/ranking.ts",
+      "sha256": "ceac54d8d47c953400bc6de5a2ee7802871825a11b0f72833723ec0c50f0166a"
+    },
+    {
+      "path": "error-core/src/registry.ts",
+      "sha256": "38a1a4eec54dde7b21f3d1730ee5d77d047225d076f0c8f8759ba3caebe756d5"
+    },
+    {
+      "path": "error-core/src/sha256.ts",
+      "sha256": "2914e5e4df44899045191a0d84f24cd202599c70150775115e8fbb2c5a0c15a1"
+    },
+    {
+      "path": "error-core/src/validation.ts",
+      "sha256": "9e52175d111394d072457acfb5850d3402a7e27cece47e1dc48506bb48743e28"
+    },
+    {
+      "path": "error-core/tsconfig.json",
+      "sha256": "c05d071ce559d49f9193ce0cdb6acf15b67e2c63a2b6d78f8871519dfa747040"
+    },
+    {
+      "path": "error-ui/package.json",
+      "sha256": "ade968237822346a4b2cf48f7cb074aed4146c29d0c785001a2eb3b943987725"
+    },
+    {
+      "path": "error-ui/src/components/DiagnosticCard.vue",
+      "sha256": "ba896d0cf73d6fcd72106de5be54ec5cb265dabd62f4bc38ac3e3e5d2b8a39d5"
+    },
+    {
+      "path": "error-ui/src/components/EcosErrorBoundary.vue",
+      "sha256": "e1ba5cecdc0f0bea84a923b4eb6470fb16b4cbd61f5a453544908b10053448f1"
+    },
+    {
+      "path": "error-ui/src/components/EvidenceList.vue",
+      "sha256": "18cbf0dd6f6000ae3faf2c1124388cf1c9cac5f58136bf1962c7e06df168f09c"
+    },
+    {
+      "path": "error-ui/src/components/SafeEvidenceFallback.vue",
+      "sha256": "941919ea451d7ecedae527089df4bd7bb080e92380e336144f6adafbd61975cf"
+    },
+    {
+      "path": "error-ui/src/errorUi.test.ts",
+      "sha256": "d5b2bd4844ce81be299208baa99c6679e7f4c36e856333aab0b57fd2c5e451d0"
+    },
+    {
+      "path": "error-ui/src/index.ts",
+      "sha256": "7bec1db85e24029d0840e4e5d8fd7066227c3c0faf56853489c2f0077019ce60"
+    },
+    {
+      "path": "error-ui/src/registries.ts",
+      "sha256": "a74a20a188d98ab15d81d88ab8f35dfe1ac918ade9f938c097f3b9d9f8e3838c"
+    }
+  ],
+  "bundleSha256": "562115f4d2aa61f33370eacc8da91f3a8719d086c87ebde2daeca8db8389e7e3"
+}

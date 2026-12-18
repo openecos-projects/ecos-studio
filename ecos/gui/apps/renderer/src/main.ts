@@ -84,6 +84,16 @@ app.use(PrimeVue, {
 })
 app.use(ToastService)
 
+app.config.errorHandler = (err, _instance, info) => {
+  const summary = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+  console.error('[ECOS Studio UI Error]', { info, summary })
+}
+
+router.onError((err, to) => {
+  const summary = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+  console.error('[ECOS Studio Router Error]', { path: to?.fullPath ?? null, summary })
+})
+
 app.use(pinia)
 app.use(router)
 

@@ -133,23 +133,64 @@ export async function flowOutcome(
     selected.every((s) => success(s) || s.state === 'skipped')
   const details = await readMetrics(dir, workspaceId)
   const step = failed ? persistedStepName(failed.name) : toStep
-  const evidence = JSON.stringify(failed?.failure ?? result?.error ?? {}).slice(0, 4096)
-  const diagnosis = inspectStepFailureEvidence(step, evidence)
-  const syntax =
-    diagnosis?.kind === 'sources' || /syntax error|unknown port/i.test(evidence)
+  // Prefer structured DiagnosticRecord v2 / failure.code over free-text EDA log regexes.
+  const structuredCode = extractStructuredDiagnosticCode(failed?.failure ?? result?.error)
+  const category = structuredCode
+    ? mapDiagnosticCodeToCategory(structuredCode)
+    : (() => {
+        const evidence = JSON.stringify(failed?.failure ?? result?.error ?? {}).slice(
+          0,
+          4096,
+        )
+        const diagnosis = inspectStepFailureEvidence(step, evidence)
+        if (diagnosis?.kind === 'sources') return 'rtl_syntax_or_port' as const
+        return undefined
+      })()
   return {
     ...details,
     ok,
     completed,
     failedStep: ok ? undefined : step.replace(/[^a-zA-Z_@]/g, '').slice(0, 64),
-    category: syntax
-      ? 'rtl_syntax_or_port'
-      : /hold/i.test(evidence)
-        ? 'hold_timing'
-        : /setup/i.test(evidence)
-          ? 'setup_timing'
-          : /congestion|drc/i.test(evidence)
-            ? 'drc_or_congestion'
-            : undefined,
+    category,
   }
+}
+
+function extractStructuredDiagnosticCode(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const record = payload as Record<string, unknown>
+  if (typeof record.code === 'string' && record.code.trim()) return record.code.trim()
+  if (
+    record.primary_diagnostic &&
+    typeof record.primary_diagnostic === 'object' &&
+    !Array.isArray(record.primary_diagnostic)
+  ) {
+    const code = (record.primary_diagnostic as Record<string, unknown>).code
+    if (typeof code === 'string' && code.trim()) return code.trim()
+  }
+  return null
+}
+
+function mapDiagnosticCodeToCategory(
+  code: string,
+): 'rtl_syntax_or_port' | 'hold_timing' | 'setup_timing' | 'drc_or_congestion' | undefined {
+  const normalized = code.toLowerCase()
+  if (
+    normalized.startsWith('synth.rtl_') ||
+    normalized.startsWith('rtl.') ||
+    normalized.includes('syntax') ||
+    normalized.includes('port_mismatch')
+  ) {
+    return 'rtl_syntax_or_port'
+  }
+  if (normalized.includes('hold')) return 'hold_timing'
+  if (normalized.includes('setup') || normalized.includes('timing')) return 'setup_timing'
+  if (
+    normalized.includes('drc') ||
+    normalized.includes('congestion') ||
+    normalized.startsWith('route.') ||
+    normalized.startsWith('place.')
+  ) {
+    return 'drc_or_congestion'
+  }
+  return undefined
 }

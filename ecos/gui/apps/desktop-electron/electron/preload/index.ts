@@ -32,8 +32,28 @@ import type {
   WorkspaceStepInfoRequest,
 } from '@ecos-studio/shared'
 
+export interface DesktopBridgeErrorDto {
+  code?: string
+  details?: unknown
+  ecos_error?: {
+    schema_version: 2
+    code: string
+    request_id: string
+    retryable: boolean
+    message: string
+  }
+  message: string
+  name: string
+  requestId?: string
+  retryable?: boolean
+}
+
+export type DesktopBridgeResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: DesktopBridgeErrorDto }
+
 function isDesktopBridgeErrorResult(value: unknown): value is {
-  error: { code?: string; details?: unknown; message: string; name: string }
+  error: DesktopBridgeErrorDto
   ok: false
 } {
   return (
@@ -50,13 +70,28 @@ function isDesktopBridgeErrorResult(value: unknown): value is {
 }
 
 function toErrorFromIpcResult(result: {
-  error: { code?: string; details?: unknown; message: string; name: string }
+  error: DesktopBridgeErrorDto
 }): Error {
   return Object.assign(new Error(result.error.message), {
     code: result.error.code,
     details: result.error.details,
+    ecos_error: result.error.ecos_error,
     name: result.error.name,
+    requestId: result.error.requestId,
+    retryable: result.error.retryable,
   })
+}
+
+/** SPI-15: Pure structured DTO invocation across contextBridge (never throws an Error subclass across bridge). */
+export async function invokeDesktopResult<T = unknown>(
+  channel: string,
+  ...args: unknown[]
+): Promise<DesktopBridgeResult<T>> {
+  const result = await ipcRenderer.invoke(channel, ...args)
+  if (isDesktopBridgeErrorResult(result)) {
+    return { ok: false, error: result.error }
+  }
+  return { ok: true, data: result as T }
 }
 
 async function invokeDesktop<T = unknown>(

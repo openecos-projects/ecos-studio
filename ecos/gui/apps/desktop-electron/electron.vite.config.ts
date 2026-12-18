@@ -3,16 +3,18 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'electron-vite'
 import { aiKitAliases } from '../aiKitAliases'
+import { errorKitAliases } from '../errorKitAliases'
 import { createRendererViteConfig } from '../renderer/vite.shared'
 
 const packageRoot = fileURLToPath(new URL('.', import.meta.url))
 const guiRoot = resolve(packageRoot, '../..')
 const rendererRoot = resolve(packageRoot, '../renderer')
 const workspaceRoot = resolve(guiRoot, '..')
-const bundledMainDeps = ['@ecos-studio/shared', '@ecos/ai-core']
-const bundledPreloadDeps = ['@ecos-studio/shared', '@ecos/ai-core']
+const bundledMainDeps = ['@ecos-studio/shared', '@ecos/ai-core', '@ecos/error-core']
+const bundledPreloadDeps = ['@ecos-studio/shared', '@ecos/ai-core', '@ecos/error-core']
 const workspacePackageAliases = {
   ...aiKitAliases,
+  ...errorKitAliases,
   '@ecos-studio/shared': resolve(guiRoot, 'packages/shared/src/index.ts'),
 }
 

@@ -251,17 +251,54 @@ export function createElectronLogger(
   }
 }
 
+export type LoggerDiskMode = 'DISK_AVAILABLE' | 'MEMORY_ONLY'
+
+const MAX_MEMORY_LOG_ENTRIES = 512
+let loggerDiskMode: LoggerDiskMode = 'DISK_AVAILABLE'
+const memoryLogRing: string[] = []
+
+function pushMemoryRing(line: string): void {
+  if (memoryLogRing.length >= MAX_MEMORY_LOG_ENTRIES) {
+    memoryLogRing.shift()
+  }
+  memoryLogRing.push(line)
+}
+
+export function getLoggerDiskMode(): LoggerDiskMode {
+  return loggerDiskMode
+}
+
+export function getBufferedMemoryLogs(): readonly string[] {
+  return [...memoryLogRing]
+}
+
 export function configureElectronLoggerFile(filePath: string): void {
-  mkdirSync(dirname(filePath), { recursive: true })
-  writeFileSync(filePath, '', 'utf8')
+  try {
+    mkdirSync(dirname(filePath), { recursive: true })
+    writeFileSync(filePath, '', 'utf8')
+    loggerDiskMode = 'DISK_AVAILABLE'
+  } catch {
+    loggerDiskMode = 'MEMORY_ONLY'
+  }
 
   activeFileSink = (line: string) => {
-    appendFileSync(filePath, `${line}\n`, 'utf8')
+    try {
+      appendFileSync(filePath, `${line}\n`, 'utf8')
+      if (loggerDiskMode === 'MEMORY_ONLY') {
+        loggerDiskMode = 'DISK_AVAILABLE'
+      }
+    } catch {
+      // Degrade gracefully to bounded MEMORY_ONLY ring buffer on ENOSPC/EACCES without throwing.
+      loggerDiskMode = 'MEMORY_ONLY'
+      pushMemoryRing(line)
+    }
   }
 }
 
 export function resetElectronLoggerFileForTest(): void {
   activeFileSink = null
+  loggerDiskMode = 'DISK_AVAILABLE'
+  memoryLogRing.length = 0
 }
 
 export const electronLogger = createElectronLogger({
