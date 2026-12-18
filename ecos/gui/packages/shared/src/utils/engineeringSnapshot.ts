@@ -163,14 +163,20 @@ export function validateEngineeringSnapshot(
   if (expectedWorkspaceId && value.workspaceId !== expectedWorkspaceId) {
     return { ok: false, issue: { code: 'ENGINEERING_WORKSPACE_ID_MISMATCH' } }
   }
-  if (
-    value.stalePredecessor !== undefined &&
-    (!record(value.stalePredecessor) ||
-      !positiveInteger(value.stalePredecessor.workspaceRevision) ||
-      !Array.isArray(value.stalePredecessor.invalidatedStepIds) ||
-      !value.stalePredecessor.invalidatedStepIds.every(nonEmptyString))
-  ) {
-    return { ok: false, issue: invalidIssue() }
+  const invalidatedSteps = new Set<string>()
+  if (value.stalePredecessor !== undefined) {
+    const predecessor = value.stalePredecessor
+    if (
+      !record(predecessor) ||
+      !positiveInteger(predecessor.workspaceRevision) ||
+      !Array.isArray(predecessor.invalidatedStepIds)
+    ) {
+      return { ok: false, issue: invalidIssue() }
+    }
+    for (const step of predecessor.invalidatedStepIds) {
+      if (!nonEmptyString(step)) return { ok: false, issue: invalidIssue() }
+      invalidatedSteps.add(step)
+    }
   }
   // Section containers mirror the ECC reader: a wrong container type is a
   // malformed snapshot (fail closed), not a degradable section.
@@ -191,7 +197,7 @@ export function validateEngineeringSnapshot(
   // from older producers are harmless for display; normalize them here so a
   // typed projection supersedes its generic counterpart without rejecting the
   // whole snapshot (and hiding the flow).
-  const artifacts = normalizeArtifacts(value.artifacts)
+  const artifacts = normalizeArtifacts(value.artifacts, invalidatedSteps)
   if (!artifacts) {
     return {
       ok: false,
@@ -494,6 +500,7 @@ function validSignoffDetail(value: unknown): boolean {
 
 function normalizeArtifacts(
   value: unknown[],
+  invalidatedSteps: ReadonlySet<string>,
 ): EccEngineeringAnalysisArtifactRef[] | null {
   const artifacts = new Map<string, EccEngineeringAnalysisArtifactRef>()
   for (const artifact of value) {
@@ -506,7 +513,11 @@ function normalizeArtifacts(
       // step; the field stays a required string but may be empty.
       typeof artifact.stepId !== 'string' ||
       !safeRelativePath(artifact.reference) ||
-      !['available', 'missing'].includes(String(artifact.availability))
+      // ECC retains invalidated downstream files after a native edit. An
+      // unscoped stale entry is still an invalid snapshot.
+      (artifact.availability !== 'available' &&
+        artifact.availability !== 'missing' &&
+        !(artifact.availability === 'stale' && invalidatedSteps.has(artifact.stepId)))
     ) {
       return null
     }

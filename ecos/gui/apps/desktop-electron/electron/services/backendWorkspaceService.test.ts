@@ -1,6 +1,7 @@
 import {
   projectManifestForPresentation,
   validateEngineeringSnapshot,
+  type EccEngineeringAnalysisArtifactRef,
   type EccEngineeringMetric,
   type EccEngineeringSnapshot,
   type WorkspaceResourceIndex,
@@ -1814,6 +1815,53 @@ describe('BackendWorkspaceService', () => {
         analysis: { lvs: null },
       },
     })
+  })
+
+  it('never reads an invalidated layout from the current snapshot', async () => {
+    const snapshot = engineeringSnapshot()
+    snapshot.workspaceRevision = 2
+    snapshot.stalePredecessor = { workspaceRevision: 1, invalidatedStepIds: ['Place'] }
+    const artifacts: EccEngineeringAnalysisArtifactRef[] = [
+      {
+        artifactId: 'layout-place',
+        availability: 'stale',
+        kind: 'layout_image',
+        name: 'gcd_Place.png',
+        reference: 'Place_ecc/output/gcd_Place.png',
+        stepId: 'Place',
+      },
+    ]
+    snapshot.artifacts = artifacts
+    const readVerifiedArtifact = vi.fn()
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact,
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const overview = await runWithWindowScope(50, () => service.getOverview())
+    expect(overview).toMatchObject({
+      overview: {
+        artifacts: {
+          status: 'ready',
+          data: { items: [{ artifactId: 'layout-place', availability: 'stale' }] },
+        },
+      },
+    })
+    const result = await runWithWindowScope(50, () =>
+      service.getArtifact({
+        artifactId: 'layout-place',
+        workspaceContextId: overview.workspaceContextId,
+        workspaceRevision: 2,
+      }),
+    )
+    expect(result.workspaceRevision).toBe(2)
+    expect(result.artifact).toMatchObject({
+      status: 'unavailable',
+      issues: [{ code: 'ARTIFACT_REFERENCE_MISSING' }],
+    })
+    expect(readVerifiedArtifact).not.toHaveBeenCalled()
   })
 
   it.each([

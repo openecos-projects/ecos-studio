@@ -434,6 +434,47 @@ describe('Engineering Snapshot v6 sections', () => {
     })
   })
 
+  it('preserves stale files only for invalidated steps after a native edit', () => {
+    const snapshot = fixtureSnapshot()
+    const artifacts = snapshot.artifacts as Array<Record<string, unknown>>
+    const artifact = { ...artifacts[0]!, availability: 'stale' }
+    artifacts[0] = artifact
+    snapshot.workspaceRevision = 2
+    snapshot.stalePredecessor = {
+      workspaceRevision: 1,
+      invalidatedStepIds: [artifacts[0]!.stepId],
+    }
+    const result = validateEngineeringSnapshot(snapshot)
+    expect(result.ok && result.sections.artifacts).toMatchObject({
+      status: 'ready',
+      data: expect.arrayContaining([expect.objectContaining(artifact)]),
+    })
+
+    for (const invalid of [
+      { stepId: 'not-invalidated' },
+      { stepId: '' },
+      { reference: '../outside.json' },
+      { reference: '/outside.json' },
+      { availability: 'unknown' },
+      { availability: ['available'] },
+    ]) {
+      artifacts[0] = { ...artifact, ...invalid }
+      expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
+        ok: false,
+        issue: { code: 'ENGINEERING_ARTIFACT_INVALID' },
+      })
+    }
+  })
+
+  it.each([[123], ['Place'], [['']], [[null]]])(
+    'rejects malformed invalidation lists %j before normalizing artifacts',
+    (invalidatedStepIds) => {
+      const snapshot = fixtureSnapshot()
+      snapshot.stalePredecessor = { workspaceRevision: 1, invalidatedStepIds }
+      expect(validateEngineeringSnapshot(snapshot).ok).toBe(false)
+    },
+  )
+
   it('fails closed on an unsafe artifact reference even when every section is sound', () => {
     const snapshot = fixtureSnapshot()
     const artifacts = snapshot.artifacts as Array<Record<string, unknown>>
