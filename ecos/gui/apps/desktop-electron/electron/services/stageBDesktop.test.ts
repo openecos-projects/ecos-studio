@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decodeDiagnosticInput,
-  projectEcosErrorForAudience,
   validateEcosError,
 } from '@ecos/error-core'
+import { serializeIpcError } from '../main/registerIpc'
 import {
   acquireAndActivateBundle,
   acquireInstallLock,
@@ -252,29 +252,24 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     writeFileSync(join(dir, '.install.lock'), '')
     await expect(acquireInstallLock(dir)).rejects.toThrow(/already|in progress/i)
 
-    // Stage C app-level Studio Desktop consumer verification when invoked with a dynamic plugin diagnostic:
+    // Stage C app-level Studio Desktop consumer verification routed through REAL Electron IPC `serializeIpcError`:
     const stageCRaw = process.env.ECOS_STAGE_C_DIAGNOSTIC_JSON
     if (stageCRaw) {
-      const decoded = decodeDiagnosticInput(JSON.parse(stageCRaw))
+      const parsedDiag = JSON.parse(stageCRaw) as Record<string, unknown>
+      const bridgeErr = Object.assign(new Error(String(parsedDiag.summary ?? 'Plugin failed')), {
+        code: String(parsedDiag.code ?? 'operation.compilation_failed'),
+        diagnostic: parsedDiag,
+      })
+      const ipcErrorDto = serializeIpcError(bridgeErr, 'req-stage-c-studio')
+      expect(validateEcosError(ipcErrorDto.ecos_error).valid).toBe(true)
+      expect(ipcErrorDto.ecos_error?.code).toBe(parsedDiag.code)
+      expect(ipcErrorDto.ecos_error?.diagnostic?.code).toBe(parsedDiag.code)
+      const decoded = decodeDiagnosticInput(ipcErrorDto.diagnostic)
       expect(decoded.status).toBe('native')
       expect(decoded.record).not.toBeNull()
-      const rec = decoded.record!
-      const projected = projectEcosErrorForAudience(
-        {
-          schema_version: 1,
-          occurrence_id: `err_${rec.occurrence_id}`,
-          code: rec.code,
-          category: rec.category,
-          retryable: false,
-          retry_mode: 'never',
-          message: rec.summary,
-          diagnostic: rec,
-        },
-        'studio_user',
-      )
-      expect(validateEcosError(projected).valid).toBe(true)
-      expect(projected.code).toBe(decoded.record!.code)
-      expect(JSON.stringify(projected)).not.toContain('ecc_pat_')
+      expect(decoded.record!.evidence.length).toBeGreaterThan(0)
+      expect(decoded.record!.actions.length).toBeGreaterThan(0)
+      expect(JSON.stringify(ipcErrorDto)).not.toContain('ecc_pat_')
     }
   })
 })

@@ -21,6 +21,7 @@ import {
   type EcosError,
 } from './contracts.js';
 import type { TerminationRecord } from './arbitration.js';
+import { parseJsonStrictNumbers } from './jcs.js';
 
 const ERR_ID_RE = /^err_[A-Za-z0-9_-]{8,64}$/;
 const DIAG_ID_RE = /^diag_[A-Za-z0-9_-]{8,64}$/;
@@ -357,13 +358,30 @@ export interface DiagnosticIngestionResult {
  * Preserves independent trusted TerminationRecord even when diagnostic JSON is corrupt.
  */
 export function decodeDiagnosticInput(
-  raw: unknown,
+  rawInput: unknown,
   options: {
     readonly expectedAttemptId?: string | null;
     readonly termination?: TerminationRecord | null;
   } = {},
 ): DiagnosticIngestionResult {
   const termination = options.termination ?? null;
+
+  // P1-N01: Parse raw JSON strings strictly with IEEE-754 safe-integer verification (rejects > 2^53-1 precision loss).
+  let raw: unknown = rawInput;
+  if (typeof rawInput === 'string') {
+    try {
+      raw = parseJsonStrictNumbers(rawInput);
+    } catch (err) {
+      return {
+        status: 'contract_invalid',
+        record: null,
+        termination,
+        errorCode: 'diagnostic.contract_invalid',
+        automaticAllowed: false,
+        issues: [{ path: '$', message: err instanceof Error ? err.message : 'invalid JSON payload' }],
+      };
+    }
+  }
 
   if (raw === null || raw === undefined) {
     if (termination !== null) {
@@ -384,6 +402,16 @@ export function decodeDiagnosticInput(
       automaticAllowed: false,
       issues: [],
     };
+  }
+
+  // Unwrap an envelope only if its embedded diagnostic is a full DiagnosticRecord v2 object.
+  if (
+    isPlainObject(raw) &&
+    raw.schema_version === ERROR_ENVELOPE_SCHEMA_VERSION &&
+    isPlainObject(raw.diagnostic) &&
+    raw.diagnostic.schema_version === DIAGNOSTIC_SCHEMA_VERSION
+  ) {
+    raw = raw.diagnostic;
   }
 
   if (isPlainObject(raw) && typeof raw.schema_version === 'number' && raw.schema_version !== DIAGNOSTIC_SCHEMA_VERSION) {

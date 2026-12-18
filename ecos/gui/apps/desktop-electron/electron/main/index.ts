@@ -383,17 +383,25 @@ function getDesktopServices() {
       if (event.reason === 'shutdown') {
         sup.markStopped()
       } else {
-        sup.handleUnexpectedExit(
+        const decision = sup.handleUnexpectedExit(
           event.code ?? null,
           event.signal ?? null,
           event.message,
         )
+        if (!decision.shouldRestart) {
+          electronLogger.error('[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s', sup.snapshot().state, event.message ?? 'unknown')
+        } else {
+          electronLogger.warn('[sidecar:ecc-backend] Restart scheduled after %dms backoff', decision.backoffMs ?? 0)
+        }
       }
     } else if (event.type === 'operation.started') {
       sup.markReady()
     } else if (event.type === 'operation.failed') {
       if (typeof event.message === 'string') sup.recordLog(event.message)
-      sup.handleUnexpectedExit(1, null, event.message)
+      const decision = sup.handleUnexpectedExit(1, null, event.message)
+      if (!decision.shouldRestart) {
+        electronLogger.error('[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s', sup.snapshot().state, event.message ?? 'unknown')
+      }
     }
   })
   const projectEccConfigService = new ProjectEccConfigService(
@@ -427,11 +435,16 @@ function getDesktopServices() {
           if (event.reason === 'shutdown') {
             feSupervisor.markStopped()
           } else {
-            feSupervisor.handleUnexpectedExit(
+            const decision = feSupervisor.handleUnexpectedExit(
               event.code ?? null,
               event.signal ?? null,
               event.message,
             )
+            if (!decision.shouldRestart) {
+              electronLogger.error('[sidecar:ecc-frontend] Circuit breaker OPEN (%s): %s', feSupervisor.snapshot().state, event.message ?? 'unknown')
+            } else {
+              electronLogger.warn('[sidecar:ecc-frontend] Restart scheduled after %dms backoff', decision.backoffMs ?? 0)
+            }
           }
         } else {
           feSupervisor.markReady()

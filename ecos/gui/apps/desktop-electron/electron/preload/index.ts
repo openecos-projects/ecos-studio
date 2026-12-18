@@ -802,11 +802,26 @@ const desktopApi: DesktopApi = {
 }
 
 contextBridge.exposeInMainWorld('ecosDesktop', desktopApi)
-// SPI-15 / P1-N15: Expose pure DTO DesktopResult bridge helper so renderer callers never depend on thrown IPC errors.
+// SPI-15 / P1-N15: Expose ONLY explicit allowlisted pure-DTO DesktopResult bridge methods
+// (NO generic arbitrary-channel invoke and NO thrown Error subclasses across contextBridge!).
 contextBridge.exposeInMainWorld('ecosDesktopResult', {
-  invoke: invokeDesktopResult,
   getSidecarHealth: () =>
     invokeDesktopResult(desktopApiIpcChannels.diagnosticsGetSidecarHealth),
+  getVersions: () => invokeDesktopResult(desktopApiIpcChannels.appGetVersions),
+  getEnvironmentDoctor: () =>
+    invokeDesktopResult(desktopApiIpcChannels.appGetEnvironmentDoctor),
+  previewWorkspaceRepair: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.previewWorkspaceRepair, input),
+  applyWorkspaceRepair: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.applyWorkspaceRepair, input),
+  exportDiagnosticBundle: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.exportDiagnosticBundle, input),
+  checkWorkspaceReadiness: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.checkWorkspaceReadiness, input),
+  inspectProjectDoctor: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.inspectProjectDoctor, input),
+  repairProjectDoctor: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.repairProjectDoctor, input),
 })
 
 if (process.env.ECOS_ELECTRON_SMOKE === '1') {
