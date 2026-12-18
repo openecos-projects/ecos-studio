@@ -230,6 +230,7 @@ export const desktopApiIpcChannels = {
   shellResize: 'shell:resize',
   shellKill: 'shell:kill',
   systemOpenExternal: 'system:open-external',
+  diagnosticsGetSidecarHealth: 'diagnostics:get-sidecar-health',
 } as const
 
 export const desktopApiEventChannels = {

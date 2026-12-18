@@ -9,6 +9,36 @@ function compareUtf16CodeUnits(a: string, b: string): number {
   return a.length - b.length;
 }
 
+const EXACT_INT_LITERAL_RE = /^-?(?:0|[1-9]\d*)$/;
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+
+/**
+ * Lossless JSON parser for JCS inputs (P1-N01).
+ * Uses ES2024 JSON.parse reviver `context.source` to reject raw integer literals outside
+ * IEEE-754 safe integer range (`[-9007199254740991, 9007199254740991]`) BEFORE JS number
+ * rounding occurs, while preserving valid floating-point / exponential literals (e.g. `1e18`).
+ */
+export function parseJsonStrictNumbers(rawJson: string): unknown {
+  return JSON.parse(rawJson, ((_key: string, value: unknown, context?: { source?: string }) => {
+    if (typeof value === 'number' && context && typeof context.source === 'string') {
+      const src = context.source.trim();
+      if (EXACT_INT_LITERAL_RE.test(src)) {
+        const bi = BigInt(src);
+        if (bi > MAX_SAFE_BIGINT || bi < MIN_SAFE_BIGINT) {
+          throw new RangeError(`JCS integer literal exceeds IEEE-754 safe integer range: ${src}`);
+        }
+      }
+    }
+    return value;
+  }) as (this: unknown, key: string, value: unknown) => unknown);
+}
+
+/** Canonicalizes a raw JSON text input with lossless safe-integer validation (P1-N01). */
+export function jcsCanonicalizeJson(rawJson: string): string {
+  return jcsCanonicalize(parseJsonStrictNumbers(rawJson));
+}
+
 /**
  * RFC 8785 JSON Canonicalization Scheme (JCS).
  * Produces deterministic UTF-8 canonical JSON without whitespace.

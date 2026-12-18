@@ -168,7 +168,7 @@ describe('@ecos/error-ui (SPI-11, SPI-12, Error Boundary)', () => {
       : sampleRecord({
           category: 'domain_gate',
           code: 'routing.congestion_infeasible',
-          origin: 'extractor',
+          origin: 'native',
           producer: {
             component: 'ecc',
             adapter: 'demo_router',

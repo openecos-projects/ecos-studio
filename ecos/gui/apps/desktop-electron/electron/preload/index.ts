@@ -805,6 +805,8 @@ contextBridge.exposeInMainWorld('ecosDesktop', desktopApi)
 // SPI-15 / P1-N15: Expose pure DTO DesktopResult bridge helper so renderer callers never depend on thrown IPC errors.
 contextBridge.exposeInMainWorld('ecosDesktopResult', {
   invoke: invokeDesktopResult,
+  getSidecarHealth: () =>
+    invokeDesktopResult(desktopApiIpcChannels.diagnosticsGetSidecarHealth),
 })
 
 if (process.env.ECOS_ELECTRON_SMOKE === '1') {

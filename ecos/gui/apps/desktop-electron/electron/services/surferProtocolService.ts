@@ -481,12 +481,11 @@ export class SurferProtocolService {
       }
     }
 
-    // P1-N17: Enforce concurrency cap + single-FD open/fstat + byte-counting stream limiter (zero TOCTOU!).
+    // P1-N17: Reserve concurrency slot synchronously BEFORE awaiting open() (zero TOCTOU!).
     if (this.activeWaveformStreams >= MAX_CONCURRENT_WAVEFORM_STREAMS) {
       return this.textResponse('Too many concurrent waveform streams', 429)
     }
-
-    const handle = await open(canonicalPath, 'r')
+    this.activeWaveformStreams += 1
     let released = false
     const releaseSlot = () => {
       if (!released) {
@@ -494,7 +493,14 @@ export class SurferProtocolService {
         this.activeWaveformStreams = Math.max(0, this.activeWaveformStreams - 1)
       }
     }
-    this.activeWaveformStreams += 1
+
+    let handle: Awaited<ReturnType<typeof open>>
+    try {
+      handle = await open(canonicalPath, 'r')
+    } catch (error) {
+      releaseSlot()
+      throw error
+    }
     try {
       const fileStats = await handle.stat()
       if (!fileStats.isFile()) {

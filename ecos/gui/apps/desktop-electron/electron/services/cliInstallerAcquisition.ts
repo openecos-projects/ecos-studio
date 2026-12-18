@@ -8,6 +8,7 @@ import {
 import {
   access,
   cp,
+  link,
   mkdir,
   open,
   readFile,
@@ -15,7 +16,9 @@ import {
   readdir,
   rename,
   rm,
+  stat,
   symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -95,9 +98,22 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+const CORRUPT_LOCK_GRACE_MS = 10_000
+
+function normalizeBundleVersion(raw: string): string {
+  return raw.trim().replace(/^v/i, '')
+}
+
+function matchesExpectedBundleVersion(actual: string, expected: string): boolean {
+  const normExpected = normalizeBundleVersion(expected)
+  if (!normExpected || normExpected === 'dev') return true
+  return normalizeBundleVersion(actual) === normExpected
+}
+
 /**
  * P1-17: Cross-process exclusive install lock preventing concurrent installers
  * from deleting each other's active staging directories.
+ * Publishes lock content atomically via temp file + hard-link (NEVER exposes an empty lock file),
  * NEVER steals a live PID's lock by age, and verifies own txId before unlinking!
  */
 export async function acquireInstallLock(dataDir: string): Promise<() => Promise<void>> {
@@ -109,12 +125,19 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
     createdAt: new Date().toISOString(),
   })
   for (let attempt = 0; attempt < 2; attempt++) {
+    const tmpPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.${process.pid}.${myTxId}.${attempt}.tmp`)
     try {
-      const handle = await open(lockPath, 'wx', 0o600)
+      const handle = await open(tmpPath, 'wx', 0o600)
       try {
         await handle.writeFile(payload, 'utf8')
+        await handle.sync().catch(() => undefined)
       } finally {
         await handle.close()
+      }
+      try {
+        await link(tmpPath, lockPath)
+      } finally {
+        await unlink(tmpPath).catch(() => undefined)
       }
       return async () => {
         // Verify we still own this exact lock txId before unlinking (P1-17).
@@ -129,6 +152,7 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
         }
       }
     } catch (error) {
+      await unlink(tmpPath).catch(() => undefined)
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
       const existing = await readFile(lockPath, 'utf8').catch(() => '')
       let deadOwner = false
@@ -142,8 +166,10 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
           deadOwner = Number.isFinite(ageMs) && ageMs > INSTALL_LOCK_STALE_MS
         }
       } catch {
-        // Corrupt/unparseable lock file: only treat as stale if empty/truncated past grace.
-        deadOwner = existing.trim().length === 0
+        // P1-17: Corrupt/empty lock file may only be reclaimed after grace period (never instantly).
+        const lockStat = await stat(lockPath).catch(() => null)
+        const mtimeAgeMs = lockStat ? Date.now() - lockStat.mtimeMs : 0
+        deadOwner = Number.isFinite(mtimeAgeMs) && mtimeAgeMs > CORRUPT_LOCK_GRACE_MS
       }
       if (!deadOwner || attempt === 1) {
         throw new Error('Another ECC bundle installation is currently in progress')
@@ -341,7 +367,7 @@ async function acquireBundleInto(
       `ECC bundle self-check failed (refusing activation): ${selfCheck.detail || 'unknown self-check failure'}`,
     )
   }
-  // P1-16: Wire strict 7-field ADR-D7 version contract probe into activation path!
+  // P1-16: Wire strict 7-field ADR-D7 version contract probe + expectedVersion binding into activation path!
   const contractProbe = await runVersionContractProbe(
     ctx.spawnImpl,
     eccExecutable,
@@ -353,9 +379,14 @@ async function acquireBundleInto(
       `ECC bundle version contract probe failed (refusing activation): ${contractProbe.detail}`,
     )
   }
+  if (!matchesExpectedBundleVersion(contractProbe.contract.version, ctx.expectedVersion)) {
+    throw new Error(
+      `ECC bundle version mismatch (refusing activation): expected ${ctx.expectedVersion}, got ${contractProbe.contract.version}`,
+    )
+  }
   const executableSha256 = await sha256File(eccExecutable)
   const versionDirName = `${ctx.expectedVersion}-${sha256.slice(0, 8)}`
-  const record: CliBundleInstallRecord & { executableSha256?: string } = {
+  const record: CliBundleInstallRecord = {
     version: ctx.expectedVersion,
     sha256,
     executableSha256,
@@ -415,11 +446,12 @@ async function finalizeStagedBundle(
         .then(() => existsSync(join(existingBinaries, '_internal')))
         .catch(() => false)
       if (executableOk) {
+        // P1-16: Require trusted persisted executableSha256 (or bundled sha256); never skip digest verification!
         const expectedExeSha =
-          (existing.record as CliBundleInstallRecord & { executableSha256?: string }).executableSha256 ??
+          existing.record.executableSha256 ??
           (existing.record.source === 'bundled' ? existing.record.sha256 : null)
         const actualExeSha = await sha256File(existingExe).catch(() => null)
-        const digestMatches = expectedExeSha === null ? actualExeSha !== null : actualExeSha === expectedExeSha
+        const digestMatches = Boolean(expectedExeSha) && actualExeSha === expectedExeSha
         if (digestMatches) {
           const existingEnv = await ctx.buildRuntimeEnv(existingBinaries)
           const liveCheck = await runSelfCheck(
@@ -435,7 +467,9 @@ async function finalizeStagedBundle(
               existingEnv,
               ctx.selfCheckTimeoutMs,
             )
-            existingHealthy = contractCheck.ok
+            existingHealthy =
+              contractCheck.ok &&
+              matchesExpectedBundleVersion(contractCheck.contract.version, ctx.expectedVersion)
           }
         }
       }

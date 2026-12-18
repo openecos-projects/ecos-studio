@@ -4,9 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  decodeDiagnosticInput,
+  projectEcosErrorForAudience,
+  validateEcosError,
+} from '@ecos/error-core'
+import {
   acquireAndActivateBundle,
+  acquireInstallLock,
   type AcquisitionContext,
 } from './cliInstallerAcquisition'
+import { parseInstallRecord } from './cliInstallerArtifacts'
 import {
   parseEccVersionContract,
   runVersionContractProbe,
@@ -226,5 +233,48 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const err = new WaveformTooLargeError(MAX_SURFER_WAVEFORM_BYTES + 1)
     expect(err.statusCode).toBe(413)
     expect(err.code).toBe('WAVEFORM_FILE_TOO_LARGE')
+  })
+
+  it('preserves executableSha256 and refuses to steal a fresh empty install lock (P1-16, P1-17)', async () => {
+    const parsed = parseInstallRecord({
+      version: '0.1.0',
+      sha256: 'a'.repeat(64),
+      executableSha256: 'b'.repeat(64),
+      source: 'downloaded',
+      installedAt: '2026-12-19T00:00:00Z',
+      selfCheck: { ok: true, detail: null },
+    })
+    expect(parsed?.executableSha256).toBe('b'.repeat(64))
+
+    const dir = mkdtempSync(join(tmpdir(), 'ecos-lock-r3-'))
+    tempDirs.push(dir)
+    // A brand-new empty lock file MUST NOT be reclaimed before CORRUPT_LOCK_GRACE_MS.
+    writeFileSync(join(dir, '.install.lock'), '')
+    await expect(acquireInstallLock(dir)).rejects.toThrow(/already|in progress/i)
+
+    // Stage C app-level Studio Desktop consumer verification when invoked with a dynamic plugin diagnostic:
+    const stageCRaw = process.env.ECOS_STAGE_C_DIAGNOSTIC_JSON
+    if (stageCRaw) {
+      const decoded = decodeDiagnosticInput(JSON.parse(stageCRaw))
+      expect(decoded.status).toBe('native')
+      expect(decoded.record).not.toBeNull()
+      const rec = decoded.record!
+      const projected = projectEcosErrorForAudience(
+        {
+          schema_version: 1,
+          occurrence_id: `err_${rec.occurrence_id}`,
+          code: rec.code,
+          category: rec.category,
+          retryable: false,
+          retry_mode: 'never',
+          message: rec.summary,
+          diagnostic: rec,
+        },
+        'studio_user',
+      )
+      expect(validateEcosError(projected).valid).toBe(true)
+      expect(projected.code).toBe(decoded.record!.code)
+      expect(JSON.stringify(projected)).not.toContain('ecc_pat_')
+    }
   })
 })

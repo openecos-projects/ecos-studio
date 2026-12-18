@@ -92,6 +92,10 @@ export interface RedactionOptions {
   readonly customRedactor?: (text: string) => string;
 }
 
+export function containsSecretPattern(text: string): boolean {
+  return SECRET_PATTERNS.some((pattern) => text.search(pattern) >= 0);
+}
+
 /**
  * Fail-closed text redactor. If redaction throws, returns null so caller omits text
  * rather than ever falling back to raw unredacted content.
@@ -118,10 +122,51 @@ export function safeRedactText(text: string, options: RedactionOptions = {}): st
     if (options.stripMemoryAddresses) {
       out = out.replace(MEM_ADDR_PATTERN, '<redacted_addr>');
     }
+    // Fail-closed post-redaction check: if any secret pattern still survives, omit rather than leak.
+    if (containsSecretPattern(out)) {
+      return null;
+    }
     return out;
   } catch {
     return null;
   }
+}
+
+function scrubLeakedSecretsInTree(value: unknown, keyName?: string): unknown {
+  if (typeof value === 'string') {
+    // Preserve valid v2 fingerprints untouched; scrub any string that matches secret patterns.
+    if (keyName === 'fingerprint' && /^v2:[0-9a-f]{32}$/.test(value)) {
+      return value;
+    }
+    if (containsSecretPattern(value)) {
+      const cleaned = safeRedactText(value, {
+        stripPaths: true,
+        stripMemoryAddresses: true,
+        stripIdentities: true,
+      });
+      return cleaned !== null && !containsSecretPattern(cleaned) ? cleaned : '[REDACTED_SECRET]';
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubLeakedSecretsInTree(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = scrubLeakedSecretsInTree(v, k);
+    }
+    return out;
+  }
+  return value;
+}
+
+function assertNoLeakedSecrets<T>(projected: T): T {
+  const scrubbed = scrubLeakedSecretsInTree(projected) as T;
+  if (containsSecretPattern(JSON.stringify(scrubbed))) {
+    throw new Error('Privacy projection fail-closed: secret pattern remained after projection');
+  }
+  return scrubbed;
 }
 
 function isExportSafe(audience: Audience): boolean {
@@ -299,37 +344,100 @@ export function projectDiagnosticForAudience(
     ? `[Redacted summary for ${record.code}]`
     : (safeRedactText(record.summary, redactOpts) ?? `[Redacted summary for ${record.code}]`);
 
+  const redactMetaRequired = (val: string, fallback: string, maxLen: number, omitWhenSensitive = false): string => {
+    if (omitWhenSensitive && mustOmitSensitiveFields) {
+      return fallback.slice(0, maxLen);
+    }
+    const cleaned = safeRedactText(val, redactOpts);
+    if (cleaned === null || cleaned.length === 0) {
+      return fallback.slice(0, maxLen);
+    }
+    return cleaned.slice(0, maxLen);
+  };
+
+  const redactMetaOptional = (val: string | null | undefined, maxLen: number, omitWhenSensitive = false): string | null | undefined => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    if (omitWhenSensitive && mustOmitSensitiveFields) return undefined;
+    const cleaned = safeRedactText(val, redactOpts);
+    if (cleaned === null) return undefined;
+    return cleaned.slice(0, maxLen);
+  };
+
+  const redactStringList = (items: readonly string[] | undefined, maxLen: number, omitWhenSensitive = false): string[] | undefined => {
+    if (items === undefined) return undefined;
+    if (omitWhenSensitive && mustOmitSensitiveFields) return undefined;
+    const out: string[] = [];
+    for (const item of items) {
+      const cleaned = safeRedactText(item, redactOpts);
+      if (cleaned !== null && cleaned.length > 0) {
+        out.push(cleaned.slice(0, maxLen));
+      }
+    }
+    return out;
+  };
+
+  const redactCorrelationVal = (val: string | null | undefined, maxLen: number): string | null | undefined => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const cleaned = safeRedactText(val, redactOpts);
+    return cleaned === null ? null : cleaned.slice(0, maxLen);
+  };
+
   const correlation = isExportSafe(safeAudience)
     ? {
-        trace_id: typeof record.correlation.trace_id === 'string'
-          ? (safeRedactText(record.correlation.trace_id, redactOpts) ?? null)
+        trace_id: typeof record.correlation.trace_id === 'string' && /^[0-9a-f]{32}$/.test(record.correlation.trace_id)
+          ? record.correlation.trace_id
           : null,
-        step_id: typeof record.correlation.step_id === 'string'
-          ? (safeRedactText(record.correlation.step_id, redactOpts) ?? null)
-          : null,
+        step_id: mustOmitSensitiveFields
+          ? null
+          : (typeof record.correlation.step_id === 'string'
+              ? (redactCorrelationVal(record.correlation.step_id, 128) ?? null)
+              : null),
       }
     : {
-        ...(record.correlation.trace_id !== undefined ? { trace_id: record.correlation.trace_id } : {}),
-        ...(record.correlation.project_id !== undefined ? { project_id: record.correlation.project_id } : {}),
-        ...(record.correlation.workspace_id !== undefined ? { workspace_id: record.correlation.workspace_id } : {}),
+        ...(record.correlation.trace_id !== undefined ? { trace_id: redactCorrelationVal(record.correlation.trace_id, 32) ?? null } : {}),
+        ...(record.correlation.project_id !== undefined ? { project_id: redactCorrelationVal(record.correlation.project_id, 128) ?? null } : {}),
+        ...(record.correlation.workspace_id !== undefined ? { workspace_id: redactCorrelationVal(record.correlation.workspace_id, 128) ?? null } : {}),
         ...(record.correlation.workspace_revision !== undefined ? { workspace_revision: record.correlation.workspace_revision } : {}),
-        ...(record.correlation.job_id !== undefined ? { job_id: record.correlation.job_id } : {}),
+        ...(record.correlation.job_id !== undefined ? { job_id: redactCorrelationVal(record.correlation.job_id, 128) ?? null } : {}),
         ...(record.correlation.job_attempt !== undefined ? { job_attempt: record.correlation.job_attempt } : {}),
-        ...(record.correlation.run_id !== undefined ? { run_id: record.correlation.run_id } : {}),
-        ...(record.correlation.step_id !== undefined ? { step_id: record.correlation.step_id } : {}),
-        ...(record.correlation.attempt_id !== undefined ? { attempt_id: record.correlation.attempt_id } : {}),
-        ...(record.correlation.invocation_id !== undefined ? { invocation_id: record.correlation.invocation_id } : {}),
+        ...(record.correlation.run_id !== undefined ? { run_id: redactCorrelationVal(record.correlation.run_id, 128) ?? null } : {}),
+        ...(record.correlation.step_id !== undefined ? { step_id: redactCorrelationVal(record.correlation.step_id, 128) ?? null } : {}),
+        ...(record.correlation.attempt_id !== undefined ? { attempt_id: redactCorrelationVal(record.correlation.attempt_id, 128) ?? null } : {}),
+        ...(record.correlation.invocation_id !== undefined ? { invocation_id: redactCorrelationVal(record.correlation.invocation_id, 128) ?? null } : {}),
       };
 
-  const reproRef =
-    safeAudience === 'cli_user' || safeAudience === 'studio_user' || safeAudience === 'ops_restricted'
+  const rawReproRef =
+    !mustOmitSensitiveFields &&
+    (safeAudience === 'cli_user' || safeAudience === 'studio_user' || safeAudience === 'ops_restricted')
       ? (record.repro_ref ?? null)
       : null;
+  const reproRef = typeof rawReproRef === 'string'
+    ? (safeRedactText(rawReproRef, { customRedactor: options.customRedactor }) ?? null)
+    : null;
+
+  const safeCauseStep = redactMetaOptional(record.cause_step, 128, true);
+  const safeSubstage = redactMetaOptional(record.substage, 128, true);
+  const safeRecoveryStartStep = redactMetaOptional(record.recovery_start_step, 128, true);
+  const safeMessageKey = redactMetaOptional(record.message_key, 160, false);
+  const safeBlockedSteps = redactStringList(record.blocked_steps, 128, true);
+  const safeAffectedSteps = redactStringList(record.affected_steps, 128, true);
+  const safeTerminationRefs = (isExportSafe(safeAudience) || mustOmitSensitiveFields)
+    ? []
+    : (redactStringList(record.termination_refs, 128, false) ?? []);
+
+  const safeActions: DiagnosticAction[] = projectActions(record.actions, safeAudience, isToolCrash, isExperimental).map((action) => ({
+    ...action,
+    label_fallback: safeRedactText(action.label_fallback, redactOpts) ?? action.id,
+    ...(action.rerun_from_step !== undefined ? { rerun_from_step: redactMetaOptional(action.rerun_from_step, 128, false) ?? null } : {}),
+  }));
 
   // P0-N01: Construct projected record strictly from empty whitelist object — NEVER spread unknown keys!
+  // All string metadata fields (including producer.tool_version & substage) are redacted AND obey `omit`/sensitivity!
   const projected: DiagnosticRecord = {
     schema_version: record.schema_version,
-    occurrence_id: record.occurrence_id,
+    occurrence_id: redactMetaRequired(record.occurrence_id, 'diag_redacted00', 69),
     // Fingerprint is NEVER recomputed after projection/redaction!
     fingerprint: record.fingerprint,
     scope: record.scope,
@@ -339,11 +447,11 @@ export function projectDiagnosticForAudience(
     confidence: record.confidence,
     origin: record.origin,
     producer: {
-      component: record.producer.component,
-      adapter: record.producer.adapter,
-      tool: record.producer.tool,
-      tool_version: record.producer.tool_version,
-      rule_id: record.producer.rule_id,
+      component: redactMetaRequired(record.producer.component, 'redacted', 64),
+      adapter: redactMetaRequired(record.producer.adapter, 'redacted', 64),
+      tool: redactMetaRequired(record.producer.tool, 'redacted', 64),
+      tool_version: redactMetaRequired(record.producer.tool_version, 'redacted', 128, true),
+      rule_id: redactMetaRequired(record.producer.rule_id, 'redacted', 128),
       rule_version: record.producer.rule_version,
       rule_maturity: record.producer.rule_maturity,
     },
@@ -354,25 +462,25 @@ export function projectDiagnosticForAudience(
       gate: record.outcome.gate,
       integrity: record.outcome.integrity,
     },
-    termination_refs: isExportSafe(safeAudience) ? [] : [...record.termination_refs],
-    ...(record.cause_step !== undefined ? { cause_step: record.cause_step } : {}),
-    ...(record.substage !== undefined ? { substage: record.substage } : {}),
-    ...(record.recovery_start_step !== undefined ? { recovery_start_step: record.recovery_start_step } : {}),
-    ...(record.blocked_steps !== undefined ? { blocked_steps: [...record.blocked_steps] } : {}),
-    ...(record.affected_steps !== undefined ? { affected_steps: [...record.affected_steps] } : {}),
+    termination_refs: safeTerminationRefs,
+    ...(safeCauseStep !== undefined ? { cause_step: safeCauseStep } : {}),
+    ...(safeSubstage !== undefined ? { substage: safeSubstage } : {}),
+    ...(safeRecoveryStartStep !== undefined ? { recovery_start_step: safeRecoveryStartStep } : {}),
+    ...(safeBlockedSteps !== undefined ? { blocked_steps: safeBlockedSteps } : {}),
+    ...(safeAffectedSteps !== undefined ? { affected_steps: safeAffectedSteps } : {}),
     relations: record.relations.map((r) => ({
       type: r.type,
-      target_occurrence_id: r.target_occurrence_id,
+      target_occurrence_id: redactMetaRequired(r.target_occurrence_id, 'diag_redacted00', 69),
     })),
     summary: redactedSummary,
-    ...(record.message_key !== undefined ? { message_key: record.message_key } : {}),
+    ...(safeMessageKey !== undefined ? { message_key: safeMessageKey } : {}),
     facts: mustOmitSensitiveFields
       ? {}
       : sanitizeFacts(record.facts, safeAudience, options.customRedactor),
     evidence: mustOmitSensitiveFields
       ? []
       : projectEvidenceList(record.evidence, safeAudience, options.customRedactor),
-    actions: projectActions(record.actions, safeAudience, isToolCrash, isExperimental),
+    actions: safeActions,
     repro_ref: reproRef,
     privacy_tags: {
       sensitivity: tags.sensitivity,
@@ -381,7 +489,7 @@ export function projectDiagnosticForAudience(
       handling: [...tags.handling],
     },
   };
-  return projected;
+  return assertNoLeakedSecrets(projected);
 }
 
 export function projectEcosErrorForAudience(
@@ -406,15 +514,15 @@ export function projectEcosErrorForAudience(
 
   const safeFieldErrors = error.field_errors
     ? error.field_errors.map((fe) => ({
-        path: fe.path,
-        code: fe.code,
+        path: safeRedactText(fe.path, redactOpts) ?? 'redacted',
+        code: safeRedactText(fe.code, redactOpts) ?? 'invalid',
         message: safeRedactText(fe.message, redactOpts) ?? 'Invalid field',
       }))
     : undefined;
 
   const safeDiagnostic = error.diagnostic
     ? {
-        occurrence_id: error.diagnostic.occurrence_id,
+        occurrence_id: safeRedactText(error.diagnostic.occurrence_id, redactOpts) ?? 'diag_redacted00',
         // Never recompute fingerprint!
         fingerprint: error.diagnostic.fingerprint,
         code: error.diagnostic.code,
@@ -422,9 +530,15 @@ export function projectEcosErrorForAudience(
         severity: error.diagnostic.severity,
         confidence: error.diagnostic.confidence,
         origin: error.diagnostic.origin,
-        ...(error.diagnostic.step_id !== undefined ? { step_id: error.diagnostic.step_id } : {}),
-        ...(error.diagnostic.tool !== undefined ? { tool: error.diagnostic.tool } : {}),
-        ...(error.diagnostic.rule_id !== undefined ? { rule_id: error.diagnostic.rule_id } : {}),
+        ...(error.diagnostic.step_id !== undefined
+          ? { step_id: typeof error.diagnostic.step_id === 'string' ? (safeRedactText(error.diagnostic.step_id, redactOpts) ?? null) : null }
+          : {}),
+        ...(error.diagnostic.tool !== undefined
+          ? { tool: typeof error.diagnostic.tool === 'string' ? (safeRedactText(error.diagnostic.tool, redactOpts) ?? null) : null }
+          : {}),
+        ...(error.diagnostic.rule_id !== undefined
+          ? { rule_id: typeof error.diagnostic.rule_id === 'string' ? (safeRedactText(error.diagnostic.rule_id, redactOpts) ?? null) : null }
+          : {}),
         ...(error.diagnostic.rule_maturity !== undefined ? { rule_maturity: error.diagnostic.rule_maturity } : {}),
         summary:
           safeRedactText(error.diagnostic.summary, redactOpts) ?? `Diagnostic ${error.diagnostic.code}`,
@@ -437,22 +551,26 @@ export function projectEcosErrorForAudience(
       }
     : undefined;
 
+  const safeRequestId = typeof error.request_id === 'string' ? (safeRedactText(error.request_id, redactOpts) ?? null) : error.request_id;
+  const safeTraceId = typeof error.trace_id === 'string' ? (safeRedactText(error.trace_id, redactOpts) ?? null) : error.trace_id;
+  const safeMessageKey = typeof error.message_key === 'string' ? (safeRedactText(error.message_key, redactOpts) ?? null) : error.message_key;
+
   // P0-N01: Build strictly from explicit whitelist — NEVER copy unknown extra fields.
-  return {
+  return assertNoLeakedSecrets({
     schema_version: error.schema_version,
-    occurrence_id: error.occurrence_id,
+    occurrence_id: safeRedactText(error.occurrence_id, redactOpts) ?? 'err_redacted00',
     code: error.code,
     category: error.category,
-    ...(error.request_id !== undefined ? { request_id: error.request_id } : {}),
-    ...(error.trace_id !== undefined ? { trace_id: error.trace_id } : {}),
+    ...(safeRequestId !== undefined ? { request_id: safeRequestId } : {}),
+    ...(safeTraceId !== undefined ? { trace_id: safeTraceId } : {}),
     retryable: error.retryable,
     retry_mode: error.retry_mode,
     message: safeMessage,
-    ...(error.message_key !== undefined ? { message_key: error.message_key } : {}),
+    ...(safeMessageKey !== undefined ? { message_key: safeMessageKey } : {}),
     ...(safeFieldErrors !== undefined ? { field_errors: safeFieldErrors } : {}),
     ...(safeDetails !== undefined ? { details: safeDetails } : {}),
     ...(safeDiagnostic !== undefined ? { diagnostic: safeDiagnostic } : {}),
-  };
+  });
 }
 
 /**

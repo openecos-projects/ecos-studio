@@ -220,6 +220,30 @@ function getDesktopServices() {
     return services
   }
 
+  // P1-N16: Instantiate unified ProcessSupervisor across all 5 Studio sidecars + ChipViewer health state machine
+  // BEFORE creating runtime services so every sidecar binds real start/ready/stderr/exit lifecycle hooks.
+  const makeSupervisor = (name: SidecarName) =>
+    new ProcessSupervisor({
+      name,
+      onStateChange: (snapshot) => {
+        electronLogger.info(
+          '[supervisor] sidecar=%s state=%s restarts=%d/%d',
+          snapshot.name,
+          snapshot.state,
+          snapshot.restartCount,
+          snapshot.maxRestarts,
+        )
+      },
+    })
+  const sidecarSupervisors: Record<SidecarName, ProcessSupervisor> = {
+    'ecc-backend': makeSupervisor('ecc-backend'),
+    'ecc-frontend': makeSupervisor('ecc-frontend'),
+    'chip-viewer': makeSupervisor('chip-viewer'),
+    'ecos-agent': makeSupervisor('ecos-agent'),
+    'shell-pty': makeSupervisor('shell-pty'),
+  }
+  const chipViewerHealth = new ChipViewerHealthStateMachine()
+
   const settingsStore = new SettingsStore({
     filePath: join(app.getPath('userData'), 'settings.json'),
   })
@@ -350,6 +374,28 @@ function getDesktopServices() {
       return { command: executable }
     },
   })
+  // P1-N16: Bind ecc-backend ProcessSupervisor to real EccCliRuntimeService lifecycle events.
+  eccRuntimeService.onEvent((event) => {
+    const sup = sidecarSupervisors['ecc-backend']
+    if (event.type === 'runtime.stderr' && typeof event.text === 'string') {
+      sup.recordLog(event.text)
+    } else if (event.type === 'runtime.exited') {
+      if (event.reason === 'shutdown') {
+        sup.markStopped()
+      } else {
+        sup.handleUnexpectedExit(
+          event.code ?? null,
+          event.signal ?? null,
+          event.message,
+        )
+      }
+    } else if (event.type === 'operation.started') {
+      sup.markReady()
+    } else if (event.type === 'operation.failed') {
+      if (typeof event.message === 'string') sup.recordLog(event.message)
+      sup.handleUnexpectedExit(1, null, event.message)
+    }
+  })
   const projectEccConfigService = new ProjectEccConfigService(
     (projectRoot, sets, unsets) =>
       eccRuntimeService.applyProjectSettings(projectRoot, sets, unsets),
@@ -371,24 +417,46 @@ function getDesktopServices() {
   })
   const frontendRpcCore = new EccRpcRuntimeService({
     managementRpc: true,
-    createSidecar: (directory, onEvent) =>
-      new EccRpcSidecarProcess({
+    createSidecar: (directory, onEvent) => {
+      const feSupervisor = sidecarSupervisors['ecc-frontend']
+      feSupervisor.markStarting()
+      const wrappedOnEvent: typeof onEvent = (event) => {
+        if (event.type === 'runtime.stderr' && typeof event.text === 'string') {
+          feSupervisor.recordLog(event.text)
+        } else if (event.type === 'runtime.exited') {
+          if (event.reason === 'shutdown') {
+            feSupervisor.markStopped()
+          } else {
+            feSupervisor.handleUnexpectedExit(
+              event.code ?? null,
+              event.signal ?? null,
+              event.message,
+            )
+          }
+        } else {
+          feSupervisor.markReady()
+        }
+        onEvent(event)
+      }
+      return new EccRpcSidecarProcess({
         managementRpc: true,
         env: runtimeEnv,
         envProvider: () => runtimeEnvProvider('frontend'),
         logDirectoryProvider: () => resolveEccSidecarLogDirectory(logSessionDirectory),
-        onEvent,
+        onEvent: wrappedOnEvent,
         onNotification: (notification) => {
+          feSupervisor.markReady()
           const event = frontendRuntimeEventFromNotification(
             notification.method,
             notification.params,
           )
-          if (event) onEvent(event)
+          if (event) wrappedOnEvent(event)
         },
         resolveLaunch: createFrontendRpcLaunchResolver({
           env: runtimeEnv,
         }),
-      }),
+      })
+    },
   })
   const frontendRpcRuntimeService = new FrontendRpcRuntimeService({
     runtime: frontendRpcCore,
@@ -469,6 +537,20 @@ function getDesktopServices() {
   const shellService = new ShellPtyService({
     env: runtimeEnv,
     envProvider: runtimeEnvProvider,
+    onLifecycleEvent: (event) => {
+      const ptySupervisor = sidecarSupervisors['shell-pty']
+      if (event.type === 'started') {
+        ptySupervisor.markReady()
+      } else if (event.exitCode === 0) {
+        ptySupervisor.markStopped()
+      } else {
+        ptySupervisor.handleUnexpectedExit(
+          event.exitCode ?? null,
+          event.signal !== undefined ? String(event.signal) : null,
+          `Shell PTY session ${event.sessionId} exited with code ${event.exitCode ?? 'unknown'}`,
+        )
+      }
+    },
   })
   const surferProtocolService = new SurferProtocolService({
     appPath: app.getAppPath(),
@@ -560,7 +642,30 @@ function getDesktopServices() {
         source: 'copilot.macro.apply',
       })
     },
-    getEccStatus: () => eccMcpDiscoveryService.getStatus(),
+    getEccStatus: async () => {
+      const agentSupervisor = sidecarSupervisors['ecos-agent']
+      agentSupervisor.markStarting()
+      try {
+        const status = await eccMcpDiscoveryService.getStatus()
+        if (status.availability === 'ready' || status.localAvailable === true) {
+          agentSupervisor.markReady()
+        } else {
+          agentSupervisor.handleUnexpectedExit(
+            1,
+            null,
+            status.detail ?? `ecos-agent sidecar unavailable (${status.availability})`,
+          )
+        }
+        return status
+      } catch (error) {
+        agentSupervisor.handleUnexpectedExit(
+          1,
+          null,
+          error instanceof Error ? error.message : String(error),
+        )
+        throw error
+      }
+    },
     getAuthorizedWorkspacePath: () => workspaceService.getProjectRoot(),
     discoverProject: (path) => eccRuntimeService.discoverProject(path),
     findWorkspaceId: async (root, path) => {
@@ -581,32 +686,16 @@ function getDesktopServices() {
   const shutdownCoordinator = createShutdownCoordinator(
     eccRuntimeService,
     workspaceCreationJournal,
-    () => chipViewerService.dispose(),
-    () => copilotService.dispose(),
+    () => {
+      sidecarSupervisors['chip-viewer'].markStopping()
+      chipViewerHealth.reset()
+      return chipViewerService.dispose()
+    },
+    () => {
+      sidecarSupervisors['ecos-agent'].markStopping()
+      return copilotService.dispose()
+    },
   )
-
-  // P1-N16: Instantiate unified ProcessSupervisor across all 5 Studio sidecars + ChipViewer health state machine.
-  const makeSupervisor = (name: SidecarName) =>
-    new ProcessSupervisor({
-      name,
-      onStateChange: (snapshot) => {
-        electronLogger.info(
-          '[supervisor] sidecar=%s state=%s restarts=%d/%d',
-          snapshot.name,
-          snapshot.state,
-          snapshot.restartCount,
-          snapshot.maxRestarts,
-        )
-      },
-    })
-  const sidecarSupervisors: Record<SidecarName, ProcessSupervisor> = {
-    'ecc-backend': makeSupervisor('ecc-backend'),
-    'ecc-frontend': makeSupervisor('ecc-frontend'),
-    'chip-viewer': makeSupervisor('chip-viewer'),
-    'ecos-agent': makeSupervisor('ecos-agent'),
-    'shell-pty': makeSupervisor('shell-pty'),
-  }
-  const chipViewerHealth = new ChipViewerHealthStateMachine()
 
   services = {
     aiRunner: new AiRunnerService({
@@ -775,6 +864,8 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       workspaceService: desktopServices.workspaceService,
       workspaceCreationJournal: desktopServices.workspaceCreationJournal,
       shutdownCoordinator: desktopServices.shutdownCoordinator,
+      sidecarSupervisors: desktopServices.sidecarSupervisors,
+      chipViewerHealth: desktopServices.chipViewerHealth,
     })
     ipcRegistered = true
   }
