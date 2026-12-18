@@ -262,6 +262,128 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
   }
   if (!Array.isArray(raw.actions)) {
     issues.push({ path: 'actions', message: 'must be an array' });
+  } else {
+    if (raw.actions.length > 16) {
+      issues.push({ path: 'actions', message: 'must contain at most 16 items' });
+    }
+    const ACTION_ID_RE = /^[a-z][a-z0-9_]{1,63}$/;
+    const ACTION_TIER_SET = new Set(['guided', 'decision', 'auto']);
+    const ACTION_UI_TARGET_SET = new Set([
+      'open_params',
+      'open_rtl',
+      'open_layout',
+      'open_log',
+      'open_macro_editor',
+      'export_bundle',
+      'recreate_workspace',
+    ]);
+    const ACTION_ALLOWED_FIELDS = new Set([
+      'id',
+      'tier',
+      'label_key',
+      'label_fallback',
+      'ui_target',
+      'evidence_ref',
+      'allowed_knobs',
+      'rerun_from_step',
+      'prefer_fork',
+      'params',
+    ]);
+    const KNOWN_ACTION_PARAM_SPECS: Record<
+      string,
+      Record<string, (val: unknown) => boolean>
+    > = {
+      open_step_log: {
+        step_id: (v) => typeof v === 'string' && v.length <= 128,
+        artifact_ref: (v) => typeof v === 'string' && v.length <= 256,
+        line: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
+        tail_lines: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5000,
+      },
+      open_step_report: {
+        step_id: (v) => typeof v === 'string' && v.length <= 128,
+        artifact_ref: (v) => typeof v === 'string' && v.length <= 256,
+        section: (v) => typeof v === 'string' && v.length <= 128,
+      },
+      export_diagnostic_bundle: {
+        attempt_id: (v) => typeof v === 'string' && v.length <= 128,
+        projection: (v) => v === 'ExportSafe' || v === 'OpsRestricted',
+      },
+      open_rtl_source: {
+        artifact_ref: (v) => typeof v === 'string' && v.length <= 256,
+        line: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
+        column: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
+      },
+      open_layout_marker: {
+        generation_id: (v) => typeof v === 'string' && v.length <= 128,
+        layer: (v) => typeof v === 'string' && v.length <= 64,
+        rule: (v) => typeof v === 'string' && v.length <= 128,
+      },
+      recreate_workspace: {
+        source_workspace_id: (v) => typeof v === 'string' && v.length <= 128,
+        preserve_rtl: (v) => typeof v === 'boolean',
+      },
+    };
+    raw.actions.forEach((action, index) => {
+      const pfx = `actions[${index}]`;
+      if (!isPlainObject(action)) {
+        issues.push({ path: pfx, message: 'must be an object' });
+        return;
+      }
+      for (const k of Object.keys(action)) {
+        if (!ACTION_ALLOWED_FIELDS.has(k)) {
+          issues.push({ path: `${pfx}.${k}`, message: 'unexpected action property' });
+        }
+      }
+      if (typeof action.id !== 'string' || !ACTION_ID_RE.test(action.id)) {
+        issues.push({ path: `${pfx}.id`, message: 'must match ^[a-z][a-z0-9_]{1,63}$' });
+      }
+      if (typeof action.tier !== 'string' || !ACTION_TIER_SET.has(action.tier)) {
+        issues.push({ path: `${pfx}.tier`, message: 'must be guided | decision | auto' });
+      }
+      if (typeof action.label_key !== 'string' || action.label_key.length < 1 || action.label_key.length > 160) {
+        issues.push({ path: `${pfx}.label_key`, message: 'must be non-empty string <= 160 chars' });
+      }
+      if (typeof action.label_fallback !== 'string' || action.label_fallback.length < 1 || action.label_fallback.length > 256) {
+        issues.push({ path: `${pfx}.label_fallback`, message: 'must be non-empty string <= 256 chars' });
+      }
+      if (
+        action.ui_target !== undefined &&
+        action.ui_target !== null &&
+        (typeof action.ui_target !== 'string' || !ACTION_UI_TARGET_SET.has(action.ui_target))
+      ) {
+        issues.push({ path: `${pfx}.ui_target`, message: 'invalid ui_target enum' });
+      }
+      if (action.params !== undefined) {
+        if (!isPlainObject(action.params)) {
+          issues.push({ path: `${pfx}.params`, message: 'must be an object' });
+        } else {
+          const entries = Object.entries(action.params);
+          if (entries.length > 16) {
+            issues.push({ path: `${pfx}.params`, message: 'must contain at most 16 properties' });
+          }
+          const knownSpec = typeof action.id === 'string' ? KNOWN_ACTION_PARAM_SPECS[action.id] : undefined;
+          for (const [pk, pv] of entries) {
+            const isScalar =
+              pv === null ||
+              typeof pv === 'string' ||
+              (typeof pv === 'number' && Number.isFinite(pv)) ||
+              typeof pv === 'boolean';
+            if (!isScalar) {
+              issues.push({ path: `${pfx}.params.${pk}`, message: 'must be scalar string | number | boolean | null' });
+              continue;
+            }
+            if (knownSpec) {
+              const check = knownSpec[pk];
+              if (!check) {
+                issues.push({ path: `${pfx}.params.${pk}`, message: `unexpected param '${pk}' for action '${action.id}'` });
+              } else if (!check(pv)) {
+                issues.push({ path: `${pfx}.params.${pk}`, message: `invalid value for param '${pk}' on action '${action.id}'` });
+              }
+            }
+          }
+        }
+      }
+    });
   }
 
   // Privacy tags

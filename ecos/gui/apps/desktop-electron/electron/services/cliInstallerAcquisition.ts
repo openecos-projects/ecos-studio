@@ -176,18 +176,72 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
       if (!deadOwner || attempt === 1) {
         throw new Error('Another ECC bundle installation is currently in progress')
       }
-      // P1-17: Reclaim stale lock atomically via rename() so two concurrent reclaimers
-      // can NEVER both unlink a freshly acquired lock from a third installer!
-      const reclaimPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.reclaim.${process.pid}.${myTxId}.${attempt}`)
-      try {
-        await rename(lockPath, reclaimPath)
-      } catch (renameErr) {
-        if ((renameErr as NodeJS.ErrnoException)?.code === 'ENOENT') {
-          continue
+      // P1-17: Serialize stale-lock reclamation behind an exclusive `.install.reclaim.lock` mutex
+      // and RE-VERIFY lockPath ownership inside that mutex so two concurrent reclaimers (A & B)
+      // can NEVER let B unlink or rename A's newly acquired live lock!
+      const reclaimMutexPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.reclaim.lock`)
+      let reclaimAcquired = false
+      for (let rAttempt = 0; rAttempt < 2; rAttempt++) {
+        try {
+          const rHandle = await open(reclaimMutexPath, 'wx', 0o600)
+          try {
+            await rHandle.writeFile(
+              JSON.stringify({ pid: process.pid, txId: myTxId, createdAt: new Date().toISOString() }),
+              'utf8',
+            )
+          } finally {
+            await rHandle.close()
+          }
+          reclaimAcquired = true
+          break
+        } catch (rErr) {
+          if ((rErr as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+            throw new Error('Another ECC bundle installation is currently in progress')
+          }
+          const rawMutex = await readFile(reclaimMutexPath, 'utf8').catch(() => '')
+          let staleMutex = false
+          try {
+            const parsedMutex = JSON.parse(rawMutex) as { pid?: number }
+            staleMutex = typeof parsedMutex.pid === 'number' && !isPidAlive(parsedMutex.pid)
+          } catch {
+            const st = await stat(reclaimMutexPath).catch(() => null)
+            staleMutex = Boolean(st && Date.now() - st.mtimeMs > CORRUPT_LOCK_GRACE_MS)
+          }
+          if (!staleMutex || rAttempt === 1) {
+            throw new Error('Another ECC bundle installation is currently in progress')
+          }
+          await unlink(reclaimMutexPath).catch(() => undefined)
         }
+      }
+      if (!reclaimAcquired) {
         throw new Error('Another ECC bundle installation is currently in progress')
       }
-      await unlink(reclaimPath).catch(() => undefined)
+      try {
+        // Re-read lockPath INSIDE the exclusive reclaim mutex before unlinking!
+        const recheckedRaw = await readFile(lockPath, 'utf8').catch(() => null)
+        if (recheckedRaw !== null) {
+          let stillDead = false
+          try {
+            const parsedAgain = JSON.parse(recheckedRaw) as { pid?: number; createdAt?: string }
+            if (typeof parsedAgain.pid === 'number' && Number.isInteger(parsedAgain.pid) && parsedAgain.pid > 0) {
+              stillDead = !isPidAlive(parsedAgain.pid)
+            } else {
+              const ageMs = parsedAgain.createdAt ? Date.now() - Date.parse(parsedAgain.createdAt) : 0
+              stillDead = Number.isFinite(ageMs) && ageMs > INSTALL_LOCK_STALE_MS
+            }
+          } catch {
+            const lockStat = await stat(lockPath).catch(() => null)
+            const mtimeAgeMs = lockStat ? Date.now() - lockStat.mtimeMs : 0
+            stillDead = Number.isFinite(mtimeAgeMs) && mtimeAgeMs > CORRUPT_LOCK_GRACE_MS
+          }
+          if (!stillDead) {
+            throw new Error('Another ECC bundle installation is currently in progress')
+          }
+          await unlink(lockPath).catch(() => undefined)
+        }
+      } finally {
+        await unlink(reclaimMutexPath).catch(() => undefined)
+      }
     }
   }
   throw new Error('Unable to acquire ECC bundle install lock')

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -252,10 +252,42 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     writeFileSync(join(dir, '.install.lock'), '')
     await expect(acquireInstallLock(dir)).rejects.toThrow(/already|in progress/i)
 
-    // Stage C app-level Studio Desktop consumer verification routed through REAL Electron IPC `serializeIpcError`:
+    // Concurrent stale-lock reclaim race check (P1-17): two callers racing on a dead-PID lock
+    // MUST result in exactly ONE winner and ZERO loss of the winner's live lock!
+    const raceDir = mkdtempSync(join(tmpdir(), 'ecos-lock-race-'))
+    tempDirs.push(raceDir)
+    writeFileSync(
+      join(raceDir, '.install.lock'),
+      JSON.stringify({ pid: 999999999, txId: 'dead-tx', createdAt: new Date(0).toISOString() }),
+    )
+    const settled = await Promise.allSettled([acquireInstallLock(raceDir), acquireInstallLock(raceDir)])
+    const winners = settled.filter(
+      (r): r is PromiseFulfilledResult<() => Promise<void>> => r.status === 'fulfilled',
+    )
+    const losers = settled.filter((r) => r.status === 'rejected')
+    expect(winners.length).toBe(1)
+    expect(losers.length).toBe(1)
+    // Winner's lock file MUST STILL exist on disk (not unlinked or renamed by loser)!
+    const winnerLock = JSON.parse(readFileSync(join(raceDir, '.install.lock'), 'utf8')) as { pid: number }
+    expect(winnerLock.pid).toBe(process.pid)
+    await winners[0].value()
+
+    // Stage C app-level Studio Desktop consumer verification chained from REAL Web HTTP response
+    // (or direct diagnostic JSON) through REAL Electron IPC `serializeIpcError`:
+    const stageCHttpPath = process.env.ECOS_STAGE_C_HTTP_BODY_PATH
     const stageCRaw = process.env.ECOS_STAGE_C_DIAGNOSTIC_JSON
-    if (stageCRaw) {
-      const parsedDiag = JSON.parse(stageCRaw) as Record<string, unknown>
+    let parsedDiag: Record<string, unknown> | null = null
+    if (stageCHttpPath) {
+      const httpBody = JSON.parse(readFileSync(stageCHttpPath, 'utf8')) as {
+        ecos_error?: unknown
+        diagnostic?: Record<string, unknown>
+      }
+      expect(validateEcosError(httpBody.ecos_error).valid).toBe(true)
+      parsedDiag = httpBody.diagnostic ?? null
+    } else if (stageCRaw) {
+      parsedDiag = JSON.parse(stageCRaw) as Record<string, unknown>
+    }
+    if (parsedDiag) {
       const bridgeErr = Object.assign(new Error(String(parsedDiag.summary ?? 'Plugin failed')), {
         code: String(parsedDiag.code ?? 'operation.compilation_failed'),
         diagnostic: parsedDiag,
