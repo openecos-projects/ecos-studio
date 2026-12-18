@@ -89,6 +89,14 @@ export async function validateProviderNetworkTarget(
 ) {
   const url = parseEndpoint(endpoint)
   const host = hostname(url)
+  const policy = options.egressPolicy
+  if (!['local_only', 'intranet_only', 'external_allowed'].includes(policy)) {
+    throw Error('Copilot endpoint blocked by egress policy: ' + policy)
+  }
+  // Enforce local_only BEFORE any DNS lookup to prevent DNS exfiltration side-channels (FI-65).
+  if (policy === 'local_only' && !isLoopback(url)) {
+    throw Error('Copilot endpoint blocked by egress policy: ' + policy)
+  }
   const resolved = isIP(host)
     ? [{ address: host }]
     : host === 'localhost' && !options.lookup
@@ -107,9 +115,7 @@ export async function validateProviderNetworkTarget(
     (host.endsWith('.local') && scope === 'external')
   )
     throw Error('Copilot endpoint DNS scope mismatch.')
-  const policy = options.egressPolicy
   if (
-    !['local_only', 'intranet_only', 'external_allowed'].includes(policy) ||
     (scope !== 'loopback' && policy === 'local_only') ||
     (scope === 'external' && policy !== 'external_allowed')
   )

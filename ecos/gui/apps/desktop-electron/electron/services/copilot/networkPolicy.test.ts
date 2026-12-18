@@ -71,6 +71,13 @@ describe('provider network boundaries', () => {
     ).rejects.toThrow(/HTTPS/)
     expect((await check('https://8.8.8.8', external)).scope).toBe('external')
   })
+  it('blocks non-loopback hostnames under local_only BEFORE DNS lookup (FI-65)', async () => {
+    const lookup = vi.fn(async () => [{ address: '127.0.0.1' }])
+    await expect(
+      check('https://secret.exfil.example.com', { ...local, lookup }),
+    ).rejects.toThrow(/egress policy: local_only/)
+    expect(lookup).not.toHaveBeenCalled()
+  })
   it.each(['claude', 'codex'] as const)('blocks %s under restricted egress', (tool) => {
     for (const policy of [local, lan]) {
       expect(() => assertLocalCliAllowedByEgress(tool, policy.egressPolicy)).toThrow(
