@@ -1,10 +1,10 @@
 # ECOS Studio
 
 ECOS Studio is a desktop environment for chip design. It combines project and
-workspace management, an RTL-to-GDS flow dashboard, a native Chip Viewer, and a
-built-in Agent. You can run backend flows from the GUI or the built-in terminal;
-both use ECC and update the same workspace state. An experimental frontend
-environment supports RTL review, elaboration, lint, and CPU verification.
+workspace management, an RTL-to-GDS flow dashboard, and a native Chip Viewer.
+You can run backend flows from the GUI or the built-in terminal; both use ECC
+and update the same workspace state. An experimental frontend environment
+supports RTL review, elaboration, lint, and CPU verification.
 
 <div align="center">
 <picture>
@@ -54,9 +54,7 @@ advisory checks: their warnings do not prevent Harden from completing. EMIR
 requires a real process technology file; see
 [Advisory checks](docs/user-guide.md#advisory-checks).
 
-The top bar's **ECOS Agent** button shows or hides the Agent. It starts hidden
-when you enter a workspace. The **User Guide** button opens the guide inside
-the application.
+The **User Guide** button opens the guide inside the application.
 
 ### Running ECC from the terminal
 
@@ -135,7 +133,7 @@ for runtime overrides, checks, and E2E setup.
 `make build` runs the full pipeline:
 
 ```
-Native Chip Viewer and Agent build → Electron build → AppImage and deb packages
+Native Chip Viewer build → Electron build → AppImage and deb packages
 ```
 
 ```bash

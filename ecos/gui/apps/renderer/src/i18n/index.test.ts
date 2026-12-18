@@ -1,32 +1,11 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
-import { computed, nextTick } from 'vue'
+import { computed } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import AgentCodexSetupCard from '@/components/AgentCodexSetupCard.vue'
-import AgentModelSettingsMenu from '@/components/AgentModelSettingsMenu.vue'
-import AgentProfileManagerDialog from '@/components/AgentProfileManagerDialog.vue'
-import type { DesktopModelProfileState } from '@ecos-studio/shared'
 import en from './en'
 import zhCN from './zh-CN'
 import { useI18n } from './index'
 
 const cjk = /\p{Script=Han}/u
-const profile: DesktopModelProfileState = {
-  activeProfileId: 'glm',
-  apiKeyConfigured: { glm: true },
-  profiles: [
-    {
-      id: 'glm',
-      name: 'GLM（智谱）',
-      baseUrl: 'https://example.com',
-      wireApi: 'responses',
-      envKey: 'GLM_KEY',
-      defaultModel: 'glm',
-      models: [{ slug: 'glm', displayName: 'GLM', contextWindow: 32000 }],
-      builtIn: true,
-    },
-  ],
-}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -65,7 +44,7 @@ describe('renderer localization', () => {
     expect(t('flowStepRunningBadge')).toBe('运行中')
     expect(document.documentElement.lang).toBe('zh-CN')
     expect(localStorage.getItem('ecos-studio-locale')).toBe('zh-CN')
-    expect(t('profileApiKey', { profile: '$& {percent}' })).toBe('$& {percent} API 密钥')
+    expect(t('chipViewerSelected', { name: '$& {percent}' })).toBe('已选中 $& {percent}')
   })
 
   it('can switch languages when storage is blocked', () => {
@@ -91,55 +70,6 @@ describe('renderer localization', () => {
     } finally {
       vi.doUnmock('./zh-CN')
       vi.resetModules()
-    }
-  })
-
-  it('switches the Agent setup, model menu, and profile dialog while they are open', async () => {
-    const setup = mount(AgentCodexSetupCard, {
-      props: {
-        profiles: profile.profiles,
-        status: {
-          activeProfileId: 'glm',
-          authState: 'unauthenticated',
-          platformSupportsInstall: true,
-          state: 'needs_api_key',
-        },
-      },
-    })
-    const manager = mount(AgentProfileManagerDialog, {
-      props: { open: true, state: profile },
-    })
-    const menu = mount(AgentModelSettingsMenu, {
-      props: {
-        profiles: profile.profiles,
-        activeProfileId: 'glm',
-        settings: {
-          model: 'glm',
-          displayName: 'GLM',
-          reasoningEffort: 'medium',
-          models: [],
-        },
-      },
-    })
-    try {
-      await menu.get('button').trigger('click')
-      const dialog = document.body.querySelector('.profile-manager')!
-      const popover = document.body.querySelector('.model-settings__popover')!
-      expect(setup.text()).toContain('Needs configuration')
-      expect(dialog.textContent).toContain('Model profiles')
-      expect(popover.textContent).toContain('Model source')
-      expect(
-        [setup.text(), dialog.textContent, popover.textContent].join(' '),
-      ).not.toMatch(cjk)
-      useI18n().setLocale('zh-CN')
-      await nextTick()
-      expect(setup.text()).toContain('待配置')
-      expect(dialog.textContent).toContain('模型配置')
-      expect(popover.textContent).toContain('模型来源')
-    } finally {
-      setup.unmount()
-      manager.unmount()
-      menu.unmount()
     }
   })
 })

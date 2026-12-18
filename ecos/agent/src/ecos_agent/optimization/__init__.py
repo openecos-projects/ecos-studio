@@ -1,1 +1,0 @@
-"""Controlled optimization domain."""

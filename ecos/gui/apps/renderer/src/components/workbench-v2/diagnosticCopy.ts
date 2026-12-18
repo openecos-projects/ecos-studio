@@ -886,8 +886,8 @@ export function localizeDiagnostic(
             : '静态时序分析（STA）检测到时序违例。',
         ),
         suggestion: label(
-          'Inspect critical paths in Engineering Analysis → Timing, relax the target frequency below, or ask Agent to optimize timing.',
-          '可在「工程分析 → 时序」查看关键路径，在下方适当降低目标频率重跑，或交给 Agent 优化时序。',
+          'Inspect critical paths in Engineering Analysis → Timing, or relax the target frequency below.',
+          '可在「工程分析 → 时序」查看关键路径，或在下方适当降低目标频率重跑。',
         ),
         chips,
       }

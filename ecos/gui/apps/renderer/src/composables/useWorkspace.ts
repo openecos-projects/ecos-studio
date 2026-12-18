@@ -41,7 +41,6 @@ import {
 import { clearBackendOptimisticRun } from './backendFlowOptimisticRun'
 import { finishRuntimeStepRender } from './runtimeStepRenderSync'
 import { setDesktopWindowTitle } from './windowTitle'
-import { useAgentShellStore } from '@/stores/agentShellStore'
 import { useNotificationStore } from '@/stores/notificationStore'
 import {
   useWorkspaceLifecycle,
@@ -55,7 +54,6 @@ import {
 } from '@/api/workspaceResources'
 import {
   clearHomeRunArtifactResetAwaitingBackendStart,
-  isAgentWorkspaceRerunHomePrepared,
   notifyWorkspaceRerunPrepared,
   requestHomeRunArtifactReset,
 } from './homeRunArtifacts'
@@ -861,10 +859,6 @@ export function useWorkspace() {
         workspaceLifecycle.setSessionLoading(activeSession.sessionId)
 
         currentProject.value = loadedProject
-        // Agent chat tabs persist across workspace opens; do not wipe transcripts.
-        if (useAgentShellStore().shouldPreserveMessages()) {
-          useAgentShellStore().consumePreserveMessages()
-        }
         if (claimedAffinityPath && claimedAffinityPath !== canonicalProjectRoot) {
           await unbindWorkspaceWindow(claimedAffinityPath)
         }
@@ -1315,9 +1309,6 @@ export function useWorkspace() {
         workspaceLifecycle.setSessionLoading(createdSession.sessionId)
 
         currentProject.value = createdProject
-        if (useAgentShellStore().shouldPreserveMessages()) {
-          useAgentShellStore().consumePreserveMessages()
-        }
         if (claimedCreatePath && claimedCreatePath !== canonicalProjectRoot) {
           await unbindWorkspaceWindow(claimedCreatePath)
         }
@@ -1610,8 +1601,6 @@ export function useWorkspace() {
 
     const closingProjectPath = currentProject.value?.path
     currentProject.value = null
-    // Keep Agent tabs/messages when leaving a workspace.
-    useAgentShellStore().resetShell()
     disconnectRuntimeEvents()
     workspaceLifecycle.closeSession()
     runtimeBackendConnecting.value = false
@@ -1690,10 +1679,7 @@ export function useWorkspace() {
       },
       onRerunPrepared: (event) => {
         notifyWorkspaceRerunPrepared(event)
-        if (
-          event.scope === 'flow' &&
-          !isAgentWorkspaceRerunHomePrepared(event.projectPath)
-        ) {
+        if (event.scope === 'flow') {
           clearHomeRunArtifactResetAwaitingBackendStart(event.projectPath)
           requestHomeRunArtifactReset(event.projectPath)
         }
@@ -1823,7 +1809,7 @@ export function useWorkspace() {
         }
         if (rerunPrepared?.scope === 'flow') {
           const resetProjectPath = rerunPrepared.projectPath
-          if (resetProjectPath && !isAgentWorkspaceRerunHomePrepared(resetProjectPath)) {
+          if (resetProjectPath) {
             clearHomeRunArtifactResetAwaitingBackendStart(resetProjectPath)
             requestHomeRunArtifactReset(resetProjectPath)
           }

@@ -86,7 +86,6 @@ const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
   fix: [action: FailureAction]
   openSource: [location: NonNullable<FailureDiagnosis['location']>]
-  agent: []
   bundle: []
 }>()
 const { w, label } = useWorkbenchI18n()
@@ -422,7 +421,6 @@ async function copy(value: string) {
       @jump="emit('jump', $event)"
       @fix="emit('fix', $event)"
       @open-source="emit('openSource', $event)"
-      @agent="emit('agent')"
       @bundle="emit('bundle')"
       @params="emit('params')"
       @analysis="emit('analysis')"

@@ -2,12 +2,11 @@
  * Canonical ECC step-directory vocabulary shared by the Electron main process
  * and the renderer.
  *
- * The rows mirror the shared Golden Contract fixture
- * `ecos/agent/tests/optimization/fixtures/step_directories.json` (the Python
- * owner is `ecos_agent.workspace.flow_layout.StepDirectoryLayout`); the
- * contract test pins this table to that file. Directory resolution follows
- * ECC `chipcompiler/data/step/directories.py` semantics: a step is addressed
- * by the `directory` its `home/flow.json` record carries — spellings here are
+ * The rows mirror the Golden Contract fixture
+ * `packages/shared/src/contracts/fixtures/step_directories.json`; the contract
+ * test pins this table to that file. Directory resolution follows ECC
+ * `chipcompiler/data/step/directories.py` semantics: a step is addressed by the
+ * `directory` its `home/flow.json` record carries — spellings here are
  * fallbacks for trees without recorded directories, never hard overrides.
  */
 
@@ -254,15 +253,13 @@ function recordMatchesRow(
 
 /**
  * Resolve the step directory a workspace uses, mirroring ECC
- * `data/step/directories.py` and the Python resolver
- * (`ecos_agent.workspace.flow_layout.resolve_step_directory`):
+ * `data/step/directories.py`:
  *
  * 1. the `directory` the step's `home/flow.json` record records wins;
  * 2. a record that predates the rename (`place`) keeps the pre-rename stems
  *    (`place_dreamplace`) and one that names the step in the persisted
  *    spelling (`placement`) keeps the unindexed post-rename stem
- *    (`placement_dreamplace`) — the static stand-in for the Python owner's
- *    presence-aware fallback over these same stems;
+ *    (`placement_dreamplace`);
  * 3. otherwise the canonical post-rename spelling.
  */
 export function resolveEccStepDirectory(
@@ -282,10 +279,9 @@ export function resolveEccStepDirectory(
 }
 
 /**
- * The step name the ledger persists for a step (`cts`), mirroring the Python
- * owner's `StepDirectoryLayout.step_name`: ECC names per-step files after it
- * (`feature/cts.step.json`, `output/<design>_harden.gds`), and a pre-rename
- * tree kept the RPC-era spelling in those names (`CTS.step.json`,
+ * The step name the ledger persists for a step (`cts`): ECC names per-step
+ * files after it (`feature/cts.step.json`, `output/<design>_harden.gds`), and
+ * a pre-rename tree kept the legacy spelling in those names (`CTS.step.json`,
  * `<design>_Harden.gds`).
  */
 export function resolveEccStepName(

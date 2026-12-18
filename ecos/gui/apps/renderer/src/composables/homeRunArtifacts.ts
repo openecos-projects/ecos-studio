@@ -13,7 +13,6 @@ const resetListeners = new Set<HomeRunArtifactResetListener>()
 const rerunPreparedListeners = new Set<WorkspaceRerunPreparedListener>()
 const pendingResetProjectPaths = new Set<string>()
 const awaitingBackendStartProjectPaths = new Set<string>()
-const agentPreparedRerunHomeProjectPaths = new Set<string>()
 
 export function normalizeWorkspaceProjectPath(path: string): string {
   const normalized = path.trim().replace(/\\/g, '/')
@@ -79,23 +78,6 @@ export function clearHomeRunArtifactResetAwaitingBackendStart(projectPath: strin
 export function isHomeRunArtifactResetAwaitingBackendStart(projectPath: string): boolean {
   const normalizedProjectPath = normalizeWorkspaceProjectPath(projectPath)
   return awaitingBackendStartProjectPaths.has(normalizedProjectPath)
-}
-
-export function markAgentWorkspaceRerunHomePrepared(projectPath: string): void {
-  const normalizedProjectPath = normalizeWorkspaceProjectPath(projectPath)
-  if (!normalizedProjectPath) return
-  agentPreparedRerunHomeProjectPaths.add(normalizedProjectPath)
-}
-
-export function clearAgentWorkspaceRerunHomePrepared(projectPath: string): void {
-  const normalizedProjectPath = normalizeWorkspaceProjectPath(projectPath)
-  if (!normalizedProjectPath) return
-  agentPreparedRerunHomeProjectPaths.delete(normalizedProjectPath)
-}
-
-export function isAgentWorkspaceRerunHomePrepared(projectPath: string): boolean {
-  const normalizedProjectPath = normalizeWorkspaceProjectPath(projectPath)
-  return agentPreparedRerunHomeProjectPaths.has(normalizedProjectPath)
 }
 
 export function isHomeRunArtifactResetPending(projectPath: string): boolean {

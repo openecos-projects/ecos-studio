@@ -4,8 +4,6 @@ import { createPinia } from 'pinia'
 import { defineComponent, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import WorkspaceViewWrapper from './WorkspaceViewWrapper.vue'
-import QuickStartProgressCard from '@/components/QuickStartProgressCard.vue'
-import { useAgentShellStore } from '@/stores/agentShellStore'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { readFileSync } from 'node:fs'
@@ -29,21 +27,11 @@ vi.mock('@/composables/useWorkspace', () => {
     }),
   }
 })
-vi.mock('@/composables/workspaceAgentFlowCapture', () => ({
-  useWorkspaceAgentFlowCapture: vi.fn(),
-}))
 
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'WorkspaceViewWrapper.vue'),
   'utf8',
 )
-
-describe('WorkspaceViewWrapper Agent capture', () => {
-  it('keeps GUI flow capture on the workspace shell instead of step pages', () => {
-    expect(source).toContain('useWorkspaceAgentFlowCapture()')
-    expect(source).toContain('agentShell.closeWorkspaceAgent()')
-  })
-})
 
 it('shows the sidebar only in frontend workspaces outside project management', async () => {
   const emptyView = { template: '<div />' }
@@ -94,39 +82,6 @@ describe('WorkspaceViewWrapper runtime projection lifecycle', () => {
     expect(source).toContain('const backgroundOperations = useBackgroundOperationStore()')
     expect(source).toContain('void backgroundOperations.refresh()')
   })
-})
-
-it('opens the workspace Agent for the Quick Start owner on the first mount only', async () => {
-  const pinia = createPinia()
-  const shell = useAgentShellStore(pinia)
-  shell.createTab({ mode: 'workspace', workspacePath: '/runs/gcd' }, { id: 'owner' })
-  shell.createTab({ mode: 'workspace', workspacePath: '/work/other' }, { id: 'other' })
-  shell.requestWorkspaceAgentOpenOnMount('owner')
-
-  const progress = defineComponent({
-    components: { QuickStartProgressCard },
-    setup: () => ({ shell }),
-    template: `<QuickStartProgressCard v-if="shell.workspaceAgentOpen && shell.activeTabId === 'owner'" :steps="{}" narration="" />`,
-  })
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/workspace/home', component: progress }],
-  })
-  await router.push('/workspace/home')
-  const mountView = () =>
-    mount(WorkspaceViewWrapper, {
-      global: { plugins: [pinia, router] },
-    })
-  const handoff = mountView()
-  await handoff.vm.$nextTick()
-  expect(shell.activeTabId).toBe('owner')
-  expect(shell.workspaceAgentOpen).toBe(true)
-  expect(handoff.get('.quick-start-stop').text()).toBe('Stop Quick Start')
-  handoff.unmount()
-
-  const ordinary = mountView()
-  expect(shell.workspaceAgentOpen).toBe(false)
-  ordinary.unmount()
 })
 
 it('retains source drafts across frontend routes and releases them on workspace switch or close', async () => {

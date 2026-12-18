@@ -62,7 +62,6 @@ const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
   fix: [action: FailureAction]
   openSource: [location: NonNullable<FailureDiagnosis['location']>]
-  agent: []
   bundle: []
   params: []
   analysis: []
@@ -435,7 +434,7 @@ function activateAction(action?: RemediationAction) {
     return emit('openSource', diag.location)
   }
   if (isWorkspaceRepairAction(action.id)) return emit('jump', actionJump(action))
-  if (action.ui_target === 'agent') return emit('agent')
+  if (action.ui_target === 'agent') return
   if (
     action.ui_target === 'chip_viewer.macro_placement' ||
     action.id === 'open_macro_editor'
@@ -527,12 +526,13 @@ function noticeAction(notice: PersistedStepNotice) {
   }
 }
 
-const primaryAction = computed(() => props.diagnosis?.actions[0])
-const secondaryActions = computed(() =>
-  (props.diagnosis?.actions ?? [])
-    .slice(1)
-    .filter((action) => action.ui_target !== 'agent'),
+const visibleActions = computed(() =>
+  (props.diagnosis?.actions ?? []).filter(
+    (action) => action.ui_target !== 'agent' || isWorkspaceRepairAction(action.id),
+  ),
 )
+const primaryAction = computed(() => visibleActions.value[0])
+const secondaryActions = computed(() => visibleActions.value.slice(1))
 const coordsAction = computed(() =>
   props.diagnosis?.actions.find((action) => action.ui_target === 'chip_viewer.coords'),
 )
@@ -553,15 +553,6 @@ const showAnalysisAction = computed(() =>
     props.diagnosis?.code === 'sta.timing_violation' ||
     props.diagnosis?.code === 'drc.violations_detected' ||
     props.diagnosis?.code === 'lvs.violations_detected',
-  ),
-)
-const showAgentAction = computed(() =>
-  Boolean(
-    props.diagnosis &&
-    (props.diagnosis.confidence !== 'confirmed' ||
-      props.diagnosis.actions.some(
-        (action) => action.tier === 'decision' || action.ui_target === 'agent',
-      )),
   ),
 )
 
@@ -836,14 +827,6 @@ const hasContent = computed(() =>
             <button type="button" class="wb-button" @click="emit('bundle')">
               {{ label('Export Bundle', '导出诊断包') }}
             </button>
-            <button
-              v-if="showAgentAction"
-              type="button"
-              class="wb-button"
-              @click="emit('agent')"
-            >
-              {{ label('Ask Agent', '交给 Agent 排查') }}
-            </button>
           </div>
         </div>
 
@@ -896,14 +879,6 @@ const hasContent = computed(() =>
           </button>
           <button type="button" class="wb-button" @click="emit('bundle')">
             {{ label('Export Bundle', '导出诊断包') }}
-          </button>
-          <button
-            v-if="showAgentAction"
-            type="button"
-            class="wb-button"
-            @click="emit('agent')"
-          >
-            {{ label('Ask Agent', '交给 Agent 排查') }}
           </button>
         </div>
       </div>

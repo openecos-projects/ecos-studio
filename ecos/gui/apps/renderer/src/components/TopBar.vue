@@ -60,18 +60,6 @@
       >
         <i class="ri-search-line text-base" aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        class="window-btn"
-        v-if="isAgentSlotAvailable()"
-        :class="{ active: chatButtonActive }"
-        :title="t('topBarECOSAgent')"
-        :aria-label="t('topBarECOSAgent')"
-        :aria-pressed="chatButtonActive"
-        @click="handleAgentChatClick"
-      >
-        <i class="ri-sparkling-2-line text-base" aria-hidden="true"></i>
-      </button>
       <BackgroundTasksButton ref="backgroundTasks" />
       <ShutdownStatusButton />
       <NotificationCenter />
@@ -159,11 +147,6 @@ import { appMenuActionIds } from '@ecos-studio/shared'
 import { ref, onMounted, onUnmounted, computed, toRef } from 'vue'
 import { useI18n } from '@/i18n'
 import ThemePaletteButton from './ThemePaletteButton.vue'
-import {
-  isAgentSlotAvailable,
-  isAgentSlotOpen,
-  toggleAgentSlot,
-} from '@/shell/agentSlotBridge'
 import { commandPaletteShortcut } from '@/shell/shellActions'
 import { useRoute } from 'vue-router'
 import { getDesktopApi } from '@/platform/desktop'
@@ -214,7 +197,6 @@ const workspaceTitle = useWorkspaceTitle({
 const titleLabel = computed(() => (isWorkspaceRoute.value ? workspaceTitle.value : ''))
 
 const { t } = useI18n()
-const chatButtonActive = computed(isAgentSlotOpen)
 const paletteShortcut = commandPaletteShortcut(navigator.platform)
 const backgroundTasks = ref<InstanceType<typeof BackgroundTasksButton> | null>(null)
 defineExpose({ openBackgroundTasks: () => backgroundTasks.value?.openTasks() })
@@ -222,11 +204,6 @@ const isMac = /Mac/i.test(navigator.platform)
 const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
-
-function handleAgentChatClick(): void {
-  activeMenu.value = null
-  toggleAgentSlot()
-}
 
 function openCommandPalette(): void {
   activeMenu.value = null

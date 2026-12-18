@@ -16,7 +16,7 @@
         @menu-action="handleMenuAction"
       />
       <!-- 页面内容 -->
-      <div ref="appMain" class="app-main">
+      <div class="app-main">
         <ActivityRail
           :workspace-open="Boolean(currentProject?.path)"
           :active-count="backgroundOperations.activeCount"
@@ -45,7 +45,6 @@
             @toggle-maximize="toggleTerminalMaximized"
           />
         </div>
-        <HomeAgentDrawer v-if="!workspaceAgentAvailable" :container="appMain" />
       </div>
       <StatusBar
         :terminal-expanded="terminalExpanded"
@@ -262,7 +261,7 @@
     <Teleport to="body">
       <Transition name="runtime-backend-overlay">
         <div
-          v-if="runtimeBackendConnecting && !quickStartRunning"
+          v-if="runtimeBackendConnecting"
           class="runtime-backend-overlay"
           role="status"
           aria-busy="true"
@@ -280,17 +279,14 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from '@/i18n'
-import { ref, onMounted, onUnmounted, computed, nextTick, provide, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import {
   appMenuActionIds,
   type AppMenuAction,
-  type DesktopAgentWorkspaceSetupContract,
   type DesktopApi,
 } from '@ecos-studio/shared'
 import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '@/stores/themeStore'
-import { useAgentShellStore } from '@/stores/agentShellStore'
 import { usePluginStore } from '@/stores/pluginStore'
 import { useUserGuideStore } from '@/stores/userGuideStore'
 import { useAppMenuActions } from '@/composables/useAppMenuActions'
@@ -316,12 +312,9 @@ import ActivityRail from '@/shell/ActivityRail.vue'
 import StorageDrawer from '@/components/storage/StorageDrawer.vue'
 import CommandPalette from '@/shell/CommandPalette.vue'
 import ShortcutsDialog from '@/shell/ShortcutsDialog.vue'
-import { registerAgentSlotAdapter } from '@/shell/agentSlotBridge'
-import { createLegacyAgentAdapter } from '@/shell/legacyAgentAdapter'
 import { useShellController } from '@/shell/useShellController'
 import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
 import '@/shell/shell.css'
-import HomeAgentDrawer from '@/components/HomeAgentDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'
 import ECOSTerminal from '@/components/ECOSTerminal.vue'
@@ -354,13 +347,6 @@ import {
 import { setWindowResizing } from '@/composables/useWindowResizeState'
 import { useDesignFiles } from '@/composables/useDesignFiles'
 import {
-  agentWorkspaceSetupKey,
-  prepareAgentWorkspaceConfig,
-} from '@/composables/agentWorkspaceSetup'
-import { workspaceAskAgentAvailable } from '@/composables/useAskAgent'
-import { createProgrammaticQuickStart } from '@/composables/quickStartProgrammatic'
-import { quickStartRunnerKey, type QuickStartRunner } from '@/composables/quickStartUi'
-import {
   requestOpenStepConfigAfterCreate,
   usePendingOpenStepConfigAfterCreate,
 } from '@/composables/openStepConfigAfterCreate'
@@ -383,11 +369,8 @@ import {
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
 
-const { t } = useI18n()
-
 const router = useRouter()
 const themeStore = useThemeStore()
-const agentShell = useAgentShellStore()
 const pluginStore = usePluginStore()
 const userGuide = useUserGuideStore()
 const route = useRoute()
@@ -402,8 +385,6 @@ const {
   workspaceSession,
   openProject,
   newProject,
-  restoreActiveWorkspaceFileScope,
-  lastWorkspaceCreationError,
   closeProject,
   runtimeBackendConnecting,
   runtimeBackendTitle,
@@ -416,16 +397,6 @@ const hasWorkspace = computed(
 )
 const backendWorkspace = computed(
   () => hasWorkspace.value && currentProject.value?.designTool !== 'frontend',
-)
-const workspaceAgentAvailable = computed(
-  () =>
-    isWorkspaceRoute.value &&
-    route.name !== 'TechLibrary' &&
-    currentProject.value?.designTool !== 'frontend',
-)
-provide(workspaceAskAgentAvailable, workspaceAgentAvailable)
-const unregisterAgentSlot = registerAgentSlotAdapter(
-  createLegacyAgentAdapter(() => workspaceAgentAvailable.value),
 )
 const resourcesNeedAttention = computed(() => {
   const { missing, attention } = summarizeResourceReadiness(
@@ -474,7 +445,6 @@ const {
   showToast,
 })
 const desktopApi = ref<DesktopApi | null>(getOptionalDesktopApi())
-const quickStartRunning = ref(false)
 
 function updatePdkNameDialogVisibility(visible: boolean): void {
   if (!visible) cancelPdkName()
@@ -601,137 +571,7 @@ const workspaceWizardTitle = computed(() => {
   return reconfigureWorkspacePath.value ? 'Update Workspace' : 'New Workspace'
 })
 
-async function createWorkspaceFromAgent(
-  config: WorkspaceConfig,
-  contract: DesktopAgentWorkspaceSetupContract,
-  ownerSessionId: string,
-): Promise<import('@/composables/agentWorkspaceSetup').AgentWorkspaceCreationResult> {
-  if (contract.mpc_enabled && !config.mpc) {
-    return {
-      created: false,
-      error: 'SoC-MPC was selected, but no validated MPC template was resolved.',
-    }
-  }
-  config = await prepareAgentWorkspaceConfig(config)
-  const ownerTab = agentShell.tabs.find((tab) => tab.id === ownerSessionId)
-  const targetWorkspacePath = normalizeLocalPath(config.directory)
-  const previousWorkspaceTab =
-    ownerTab?.workspacePath &&
-    normalizeLocalPath(ownerTab.workspacePath) !== targetWorkspacePath
-      ? {
-          mode: 'workspace' as const,
-          projectRoot: ownerTab.projectRoot,
-          projectName: ownerTab.projectName,
-          workspacePath: ownerTab.workspacePath,
-          workspaceName: ownerTab.workspaceName,
-          step: ownerTab.step,
-        }
-      : null
-  if (previousWorkspaceTab) {
-    agentShell.bindTabToWorkspace(ownerSessionId, targetWorkspacePath)
-    agentShell.activateTab(ownerSessionId)
-  }
-  agentShell.beginPreserveForAgentWorkspaceSwitch()
-  const success = await newProject(config)
-  if (!success) {
-    if (previousWorkspaceTab) {
-      agentShell.bindTabToWorkspace(ownerSessionId, previousWorkspaceTab.workspacePath)
-    }
-    agentShell.consumePreserveMessages()
-    agentShell.consumePreserveSession()
-    return { created: false, error: lastWorkspaceCreationError.value }
-  }
-  const workspacePath = currentProject.value?.path
-  if (!workspacePath) throw new Error('Workspace creation did not return a project path.')
-  const api = desktopApi.value ?? (await waitForDesktopApi())
-  desktopApi.value = api
-  await api.workspace.writeProjectTextFile(
-    `${normalizeLocalPath(workspacePath)}/home/workspace_setup_contract.v2.json`,
-    `${JSON.stringify(contract, null, 2)}\n`,
-  )
-  await syncProjectManagedWorkspace(config)
-  agentShell.closeHomeAgent()
-  agentShell.bindTabToWorkspace(ownerSessionId, workspacePath)
-  if (
-    previousWorkspaceTab &&
-    !agentShell.tabs.some(
-      (tab) => tab.workspacePath === previousWorkspaceTab.workspacePath,
-    )
-  ) {
-    agentShell.createTab(previousWorkspaceTab, { activate: false })
-  }
-  agentShell.activateTab(ownerSessionId)
-  agentShell.setPendingPostCreateFlow({
-    setupId: contract.setup_id,
-    ownerSessionId,
-    workspacePath,
-  })
-  agentShell.setMode('workspace')
-  await router.push({
-    path: '/workspace/home',
-    query: {
-      projectRoot: contract.project_context.project_root,
-      projectName: contract.project_context.project_name,
-    },
-  })
-  await nextTick()
-  return { created: true, workspacePath }
-}
-
-provide(agentWorkspaceSetupKey, createWorkspaceFromAgent)
-
-const runQuickStart: QuickStartRunner = async (
-  onEvent,
-  signal,
-  onNarration,
-  registerStop,
-) => {
-  if (quickStartRunning.value)
-    throw new Error('A Quick Start workflow is already running.')
-  quickStartRunning.value = true
-  const ownerTabId = agentShell.activeTabId
-  try {
-    signal?.throwIfAborted()
-    const api = desktopApi.value ?? (await waitForDesktopApi())
-    desktopApi.value = api
-    return await createProgrammaticQuickStart({
-      api,
-      router,
-      t,
-      newProject,
-      workspaceCreationError: () => lastWorkspaceCreationError.value,
-      syncProjectManagedWorkspace,
-      isOwnerStillActive: () =>
-        Boolean(ownerTabId && agentShell.activeTabId === ownerTabId),
-      openWorkspaceAgent: (workspacePath) => {
-        if (!ownerTabId) return
-        agentShell.bindTabToWorkspace(ownerTabId, workspacePath)
-        if (!isWorkspaceRoute.value) {
-          agentShell.requestWorkspaceAgentOpenOnMount(ownerTabId)
-        }
-        agentShell.openWorkspaceAgent()
-      },
-      workspaceHandle: (workspacePath) =>
-        currentProject.value?.path &&
-        normalizeLocalPath(currentProject.value.path) ===
-          normalizeLocalPath(workspacePath)
-          ? workspaceSession.value.workspaceId
-          : '',
-      startFlow: () => runAllFlow({ rerun: false }),
-    })(onEvent, signal, onNarration, registerStop)
-  } catch (error) {
-    await restoreActiveWorkspaceFileScope()
-    throw error
-  } finally {
-    agentShell.consumeWorkspaceAgentOpenOnMount()
-    quickStartRunning.value = false
-  }
-}
-
-provide(quickStartRunnerKey, runQuickStart)
-
 const showAboutDialog = ref(false)
-const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
 const topBar = ref<InstanceType<typeof TopBar> | null>(null)
 const {
@@ -1267,7 +1107,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  unregisterAgentSlot()
   document.removeEventListener('selectstart', handleSelectStart)
   if (resizeIdleTimer) {
     clearTimeout(resizeIdleTimer)

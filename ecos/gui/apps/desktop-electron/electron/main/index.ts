@@ -1,6 +1,6 @@
 import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { runAfterAppReady } from './appReady'
 import { applyHeadlessDisplayHint, parseCliInvocation, runCliCommand } from './cliEntry'
 import { createMainWindow } from './createMainWindow'
@@ -9,9 +9,6 @@ import { registerIpc } from './registerIpc'
 import type { ShutdownCoordinator } from './shutdownCoordinator'
 import { createShutdownCoordinator } from './createShutdownCoordinator'
 import { handleSecondInstance } from '../services/appSecondInstance'
-import { createAgentRuntimeFromEnvironment } from '../services/agent/agentProviderRuntimeFactory'
-import { CodexDependencyService } from '../services/agent/codexDependencyService'
-import { ModelProfileService } from '../services/agent/modelProfileService'
 import { AppInfoService } from '../services/appInfoService'
 import { EccCliCommandError, EccCliProcess } from '../services/eccCli/cliProcess'
 import {
@@ -44,7 +41,6 @@ import {
 } from '../services/frontendRpcRuntime'
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
-import { startChipViewerProtectedFlow } from '../services/chipViewer/chipViewerRunExecution'
 import { CliInstallerService } from '../services/cliInstallerService'
 import { desktopApiEventChannels, type DesignTool } from '@ecos-studio/shared'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
@@ -78,7 +74,6 @@ import { bindWindowEvents } from '../services/windowService'
 import { WorkspaceResourceService } from '../services/workspaceResourceService'
 import { WorkspaceService } from '../services/workspaceService'
 import { WorkspaceCreationJournal } from '../services/workspaceCreationJournal'
-import { QuickStartResourceService } from '../services/quickStartResourceService'
 import {
   workspaceWindowRegistry,
   type WorkspaceWindowLike,
@@ -110,14 +105,11 @@ let services: {
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
   cliInstallerService: CliInstallerService
-  codexDependencyService: CodexDependencyService
   eccRuntimeService: EccCliRuntimeService
   frontendRpcRuntimeService: FrontendRpcRuntimeService
-  modelProfileService: ModelProfileService
   projectManagementReadService: ProjectManagementReadService
   projectWorkspaceImportService: ProjectWorkspaceImportService
   projectManifestService: ProjectManifestService
-  quickStartResourceService: QuickStartResourceService
   workspaceDiagnostics: WorkspaceDiagnosticsService
   projectDoctorService: ProjectDoctorService
   settingsStore: SettingsStore
@@ -377,11 +369,6 @@ function getDesktopServices() {
     projectManifestService,
     settingsStore,
   })
-  const quickStartResourceService = new QuickStartResourceService({
-    appPath: app.getAppPath(),
-    isPackaged: app.isPackaged,
-    resourcesPath: process.resourcesPath,
-  })
   const projectManagementReadService = new ProjectManagementReadService(
     projectManifestService,
     (directory, step) =>
@@ -448,18 +435,6 @@ function getDesktopServices() {
     () => chipViewerService.dispose(),
   )
 
-  const modelProfileService = new ModelProfileService({
-    settingsStore,
-  })
-  const codexDependencyService = new CodexDependencyService({
-    env: process.env,
-    installRoot: join(app.getPath('userData'), 'codex-cli'),
-    platform: process.platform,
-    arch: process.arch,
-    profileService: modelProfileService,
-    settingsStore,
-  })
-
   services = {
     appInfoService,
     environmentDoctorService,
@@ -469,13 +444,10 @@ function getDesktopServices() {
     cliInstallerService,
     frontendRpcRuntimeService,
     chipViewerService,
-    codexDependencyService,
     eccRuntimeService,
-    modelProfileService,
     projectManagementReadService,
     projectWorkspaceImportService,
     projectManifestService,
-    quickStartResourceService,
     workspaceDiagnostics: new WorkspaceDiagnosticsService(
       eccCliProcess,
       (path) => workspaceService.authorizeProjectManagementReadRoot(path),
@@ -519,69 +491,15 @@ async function ensureDesktopBridgeReady(): Promise<void> {
   }
 
   if (!ipcRegistered) {
-    const agentRuntimeService = await createAgentRuntimeFromEnvironment(
-      process.env,
-      app.isPackaged
-        ? join(process.resourcesPath, 'agent')
-        : resolve(app.getAppPath(), '..', '..', '..', 'agent'),
-      {
-        candidateCapabilities: (request) =>
-          desktopServices.eccRuntimeService.candidateCapabilities(request),
-        candidateRerun: (request) =>
-          desktopServices.eccRuntimeService.candidateRerun(request),
-        candidateResume: (request) =>
-          desktopServices.eccRuntimeService.candidateResume(request),
-        cancelOperation: (request) =>
-          desktopServices.eccRuntimeService.cancelOperation(request),
-        hello: () =>
-          desktopServices.eccRuntimeService.callRuntime('rpc.hello', { version: 1 }),
-        openWorkspace: (request) =>
-          desktopServices.eccRuntimeService.openWorkspace(request),
-        operationStatus: (request) =>
-          desktopServices.eccRuntimeService.operationStatus(request),
-        runWorkspaceFlow: (request) =>
-          startChipViewerProtectedFlow(
-            desktopServices.chipViewerService,
-            desktopServices.eccRuntimeService,
-            request,
-          ),
-        waitForOperation: (request) =>
-          desktopServices.eccRuntimeService.waitForOperation(request),
-        workspaceSession: async (workspaceHandle) => {
-          try {
-            return await desktopServices.eccRuntimeService.workspaceSession(
-              workspaceHandle,
-            )
-          } catch {
-            return null
-          }
-        },
-      },
-      join(app.getPath('userData'), 'agent', 'optimization-episodes.v1.json'),
-    )
-    if (agentRuntimeService) {
-      desktopServices.shutdownCoordinator.setOptimizationLifecycle({
-        beginDrain: (workspaceHandles) =>
-          agentRuntimeService.beginOptimizationShutdownDrain(workspaceHandles),
-        cancelDrain: () => agentRuntimeService.cancelOptimizationShutdownDrain(),
-        episodes: () => agentRuntimeService.optimizationProjection().episodes,
-      })
-      agentRuntimeService.onOptimizationProjectionInvalidated(() => {
-        void desktopServices.shutdownCoordinator.notifyBlockersChanged()
-      })
-    }
     registerIpc(undefined, {
       getAuthorizedWorkspaceRoot: (windowId) =>
         projectScopeService?.getRegisteredProjectRoot(windowId),
-      agentQuickRunRoot: join(app.getPath('userData'), 'quick-runs'),
-      agentRuntimeService: agentRuntimeService ?? undefined,
       appInfoService: desktopServices.appInfoService,
       environmentDoctorService: desktopServices.environmentDoctorService,
       backendWorkspaceService: desktopServices.backendWorkspaceService,
       backendProjectComparisonService: desktopServices.backendProjectComparisonService,
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
-      codexDependencyService: desktopServices.codexDependencyService,
       createWindow: async (options) => {
         await launchWindow({
           initialRoute:
@@ -590,11 +508,9 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       },
       eccRuntimeService: desktopServices.eccRuntimeService,
       frontendRpcRuntimeService: desktopServices.frontendRpcRuntimeService,
-      modelProfileService: desktopServices.modelProfileService,
       projectManagementReadService: desktopServices.projectManagementReadService,
       projectWorkspaceImportService: desktopServices.projectWorkspaceImportService,
       projectManifestService: desktopServices.projectManifestService,
-      quickStartResourceService: desktopServices.quickStartResourceService,
       workspaceDiagnostics: desktopServices.workspaceDiagnostics,
       projectDoctorService: desktopServices.projectDoctorService,
       resourceManagerService: desktopServices.resourceManagerService,
