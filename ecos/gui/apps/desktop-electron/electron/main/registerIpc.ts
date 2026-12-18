@@ -1,7 +1,12 @@
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import {
+  ERROR_CATEGORIES,
+  projectDiagnosticForAudience,
   projectEcosErrorForAudience,
   safeRedactText,
+  validateDiagnosticRecord,
+  type DiagnosticRecord,
+  type DiagnosticSummary,
   type EcosError,
   type ErrorCategory,
   type RetryMode,
@@ -194,6 +199,7 @@ interface DesktopBridgeErrorResult {
   error: {
     code?: string
     details?: unknown
+    diagnostic?: DiagnosticRecord
     ecos_error?: EcosError
     message: string
     name: string
@@ -763,7 +769,7 @@ function classifyDesktopCategory(rawCode?: string): ErrorCategory {
   return 'engine_internal'
 }
 
-function serializeError(
+export function serializeIpcError(
   error: unknown,
   requestId: string,
 ): DesktopBridgeErrorResult['error'] {
@@ -785,17 +791,61 @@ function serializeError(
       : `desktop.${rawCode.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`
     : 'desktop.ipc_handler_failed'
   const rawMessage = isErr ? error.message : String(error)
+  const candidateDiag = isErr
+    ? ((error as { diagnostic?: unknown }).diagnostic ??
+      (isRecord((error as { ecosError?: unknown }).ecosError)
+        ? ((error as unknown as { ecosError: Record<string, unknown> }).ecosError.diagnostic)
+        : undefined) ??
+      (isRecord(rawDetails) ? rawDetails.diagnostic : undefined))
+    : undefined
+  let forwardedDiagnostic: DiagnosticRecord | undefined
+  if (isRecord(candidateDiag)) {
+    const validated = validateDiagnosticRecord(candidateDiag)
+    if (validated.valid && validated.value) {
+      forwardedDiagnostic = validated.value
+    }
+  }
+  const projectedDiagnostic = forwardedDiagnostic
+    ? projectDiagnosticForAudience(forwardedDiagnostic, 'studio_user')
+    : undefined
+  const diagnosticSummary: DiagnosticSummary | undefined = projectedDiagnostic
+    ? {
+        occurrence_id: projectedDiagnostic.occurrence_id,
+        fingerprint: projectedDiagnostic.fingerprint,
+        code: projectedDiagnostic.code,
+        category: projectedDiagnostic.category,
+        severity: projectedDiagnostic.severity,
+        confidence: projectedDiagnostic.confidence,
+        origin: projectedDiagnostic.origin,
+        step_id: projectedDiagnostic.correlation.step_id ?? null,
+        tool: projectedDiagnostic.producer.tool ?? null,
+        rule_id: projectedDiagnostic.producer.rule_id ?? null,
+        rule_maturity: projectedDiagnostic.producer.rule_maturity ?? null,
+        summary: projectedDiagnostic.summary,
+        outcome: {
+          execution: projectedDiagnostic.outcome.execution,
+          domain: projectedDiagnostic.outcome.domain,
+          gate: projectedDiagnostic.outcome.gate,
+          integrity: projectedDiagnostic.outcome.integrity,
+        },
+      }
+    : undefined
+  const category: ErrorCategory =
+    projectedDiagnostic && (ERROR_CATEGORIES as readonly string[]).includes(projectedDiagnostic.category)
+      ? projectedDiagnostic.category
+      : classifyDesktopCategory(rawCode)
   // P1-N15: Emit frozen error-envelope.v1 projected through studio_user privacy filter!
   const projected = projectEcosErrorForAudience(
     {
       schema_version: 1,
       occurrence_id: `err_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      code: taxonomyCode,
-      category: classifyDesktopCategory(rawCode),
+      code: projectedDiagnostic ? projectedDiagnostic.code : taxonomyCode,
+      category,
       retryable,
       retry_mode: retryMode,
       message: rawMessage,
       request_id: requestId,
+      ...(diagnosticSummary ? { diagnostic: diagnosticSummary } : {}),
     },
     'studio_user',
   )
@@ -807,6 +857,7 @@ function serializeError(
   return {
     ...(rawCode !== undefined ? { code: rawCode } : {}),
     ...(sanitizedDetails !== undefined ? { details: sanitizedDetails } : {}),
+    ...(projectedDiagnostic !== undefined ? { diagnostic: projectedDiagnostic } : {}),
     ecos_error: projected,
     message: projected.message,
     name: isErr ? error.name : 'Error',
@@ -814,6 +865,8 @@ function serializeError(
     retryable,
   }
 }
+
+const serializeError = serializeIpcError
 
 function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   // Force quit deliberately rejects in-flight sidecar operations.

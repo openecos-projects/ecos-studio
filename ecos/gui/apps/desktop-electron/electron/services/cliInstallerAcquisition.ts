@@ -104,9 +104,11 @@ function normalizeBundleVersion(raw: string): string {
   return raw.trim().replace(/^v/i, '')
 }
 
-function matchesExpectedBundleVersion(actual: string, expected: string): boolean {
+function matchesExpectedBundleVersion(actual: string, expected: string, allowDev = false): boolean {
   const normExpected = normalizeBundleVersion(expected)
-  if (!normExpected || normExpected === 'dev') return true
+  // P1-16: NEVER unconditionally match empty expectedVersion; only permit 'dev' in explicit non-packaged dev mode!
+  if (!normExpected) return false
+  if (normExpected === 'dev') return allowDev
   return normalizeBundleVersion(actual) === normExpected
 }
 
@@ -174,7 +176,18 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
       if (!deadOwner || attempt === 1) {
         throw new Error('Another ECC bundle installation is currently in progress')
       }
-      await rm(lockPath, { force: true }).catch(() => undefined)
+      // P1-17: Reclaim stale lock atomically via rename() so two concurrent reclaimers
+      // can NEVER both unlink a freshly acquired lock from a third installer!
+      const reclaimPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.reclaim.${process.pid}.${myTxId}.${attempt}`)
+      try {
+        await rename(lockPath, reclaimPath)
+      } catch (renameErr) {
+        if ((renameErr as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          continue
+        }
+        throw new Error('Another ECC bundle installation is currently in progress')
+      }
+      await unlink(reclaimPath).catch(() => undefined)
     }
   }
   throw new Error('Unable to acquire ECC bundle install lock')
@@ -379,7 +392,7 @@ async function acquireBundleInto(
       `ECC bundle version contract probe failed (refusing activation): ${contractProbe.detail}`,
     )
   }
-  if (!matchesExpectedBundleVersion(contractProbe.contract.version, ctx.expectedVersion)) {
+  if (!matchesExpectedBundleVersion(contractProbe.contract.version, ctx.expectedVersion, ctx.resolvePackagedBinariesDir() === null)) {
     throw new Error(
       `ECC bundle version mismatch (refusing activation): expected ${ctx.expectedVersion}, got ${contractProbe.contract.version}`,
     )
@@ -469,7 +482,7 @@ async function finalizeStagedBundle(
             )
             existingHealthy =
               contractCheck.ok &&
-              matchesExpectedBundleVersion(contractCheck.contract.version, ctx.expectedVersion)
+              matchesExpectedBundleVersion(contractCheck.contract.version, ctx.expectedVersion, ctx.resolvePackagedBinariesDir() === null)
           }
         }
       }

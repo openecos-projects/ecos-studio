@@ -4,7 +4,7 @@
   "envelopeSchemaVersion": 1,
   "diagnosticSchemaVersion": 2,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "a4b2b7a2830c4b38be2fe4ab4c8989bcf49fde22",
+  "sourceCommit": "c0ab8a27259ff1707c18df87e904c7bb0b342c19",
   "files": [
     {
       "path": "error-core/package.json",
@@ -32,7 +32,7 @@
     },
     {
       "path": "error-core/src/privacy.ts",
-      "sha256": "850162b9c5f981dfa67d0e9eaa2c822d953ddd70b766e01aa04e6cf04d45c75a"
+      "sha256": "1628b65a886b7e0040d506ff61905342b11a695feaac9acefdc06b644ecb20b5"
     },
     {
       "path": "error-core/src/ranking.ts",
@@ -48,7 +48,7 @@
     },
     {
       "path": "error-core/src/validation.ts",
-      "sha256": "9e52175d111394d072457acfb5850d3402a7e27cece47e1dc48506bb48743e28"
+      "sha256": "5e4c1546774b38f39e5e33af6ec13ced09a62864f7131cada3b1ff9e5a7dd921"
     },
     {
       "path": "error-core/tsconfig.json",
@@ -76,7 +76,7 @@
     },
     {
       "path": "error-ui/src/errorUi.test.ts",
-      "sha256": "b3b8701b521d1031d57ccdc4a0721e0d29afcc96c76f47ca7a88b22d917e128b"
+      "sha256": "2f77facc693c61f8c5d37c38eb1424029d96892317f65a19575868e6ac5f391b"
     },
     {
       "path": "error-ui/src/index.ts",
@@ -87,5 +87,5 @@
       "sha256": "a74a20a188d98ab15d81d88ab8f35dfe1ac918ade9f938c097f3b9d9f8e3838c"
     }
   ],
-  "bundleSha256": "48f34447b5d2d5bb6c0120a9cb2dc92ed850202b796513fa3d4494991c134486"
+  "bundleSha256": "a61ca010d330e2b435f2f43ee04ae2a6b8470a2664dcf26521dc8c6725bba4bc"
 }

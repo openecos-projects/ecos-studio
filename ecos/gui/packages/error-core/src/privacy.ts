@@ -65,13 +65,18 @@ const EXPORT_SAFE_FORBIDDEN_DATA_TYPES = new Set<PrivacyDataType>([
 ]);
 
 const SECRET_PATTERNS: readonly RegExp[] = [
-  /\b(?:ecc|ecos)_(?:pat|tok|sk|pk)_[A-Za-z0-9_-]{8,}\b/gi,
-  /\b(?:sk|pk|tok|pat|ghp|gho|ghu|ghs|glpat|ecos|ecc)_[A-Za-z0-9_-]{8,}\b/gi,
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|glpat-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi,
+  // P0-N01: No leading \b on distinctive token prefixes so adjacent text like `v1ecc_pat_...` is ALWAYS caught!
+  /(?:ecc|ecos)_(?:pat|tok|sk|pk)_[A-Za-z0-9_-]{8,}/gi,
+  /(?:ghp|gho|ghu|ghs|glpat)_[A-Za-z0-9_-]{8,}/gi,
+  /\b(?:sk|pk|tok|pat|ecos|ecc)_[A-Za-z0-9_-]{8,}/gi,
+  /(?:sk-[A-Za-z0-9_-]{12,}|glpat-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/g,
+  /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|OPENSSH PRIVATE KEY|RSA PRIVATE KEY|EC PRIVATE KEY)-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   /\b(?:api[_-]?key|secret|token|password|passwd|authorization|cookie)\s*[:=]\s*['"]?[^\s'",;]{4,}['"]?/gi,
 ];
+
+const INDEPENDENT_SECRET_SENTINEL =
+  /(?:ecc|ecos)_(?:pat|tok|sk|pk)_|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|glpat-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}/i;
 
 const IDENTITY_PATTERNS: readonly RegExp[] = [
   /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,
@@ -93,7 +98,7 @@ export interface RedactionOptions {
 }
 
 export function containsSecretPattern(text: string): boolean {
-  return SECRET_PATTERNS.some((pattern) => text.search(pattern) >= 0);
+  return SECRET_PATTERNS.some((pattern) => text.search(pattern) >= 0) || INDEPENDENT_SECRET_SENTINEL.test(text);
 }
 
 /**

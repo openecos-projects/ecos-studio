@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { defineComponent, h, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
-import type { DiagnosticRecord } from '@ecos/error-core';
+import { decodeDiagnosticInput, type DiagnosticRecord } from '@ecos/error-core';
 import {
   createActionHandlerRegistry,
   createEvidenceRendererRegistry,
@@ -162,10 +163,26 @@ describe('@ecos/error-ui (SPI-11, SPI-12, Error Boundary)', () => {
   });
 
   it('renders a Stage C brand-new plugin DiagnosticRecord in both web_user and studio_user audiences with layout_marker and safe action', async () => {
+    // Stage C / GPT §9.3: Prefer the REAL HTTP response body emitted by errors.test.ts when chaining end-to-end!
+    const httpBodyPath = process.env.ECOS_STAGE_C_HTTP_BODY_PATH;
     const rawFromEnv = process.env.ECOS_STAGE_C_DIAGNOSTIC_JSON;
-    const record: DiagnosticRecord = rawFromEnv
-      ? (JSON.parse(rawFromEnv) as DiagnosticRecord)
-      : sampleRecord({
+    let record: DiagnosticRecord;
+    if (httpBodyPath) {
+      const httpBody = JSON.parse(readFileSync(httpBodyPath, 'utf8')) as {
+        ecos_error?: { diagnostic?: { code?: string } };
+        diagnostic?: unknown;
+      };
+      expect(httpBody.ecos_error?.diagnostic?.code).toBeTruthy();
+      const decoded = decodeDiagnosticInput(httpBody.diagnostic);
+      expect(decoded.status).toBe('native');
+      expect(decoded.record).not.toBeNull();
+      record = decoded.record!;
+    } else if (rawFromEnv) {
+      const decoded = decodeDiagnosticInput(rawFromEnv);
+      expect(decoded.status).toBe('native');
+      record = decoded.record!;
+    } else {
+      record = sampleRecord({
           category: 'domain_gate',
           code: 'routing.congestion_infeasible',
           origin: 'native',
@@ -207,6 +224,7 @@ describe('@ecos/error-ui (SPI-11, SPI-12, Error Boundary)', () => {
             },
           ],
         });
+    }
 
     for (const audience of ['web_user', 'studio_user'] as const) {
       const openLog = vi.fn();
