@@ -279,7 +279,7 @@ describe('CliInstallerService', () => {
     expect(events.at(-1)).toMatchObject({ phase: 'error' })
   })
 
-  it('reports self-check failures but still switches current', async () => {
+  it('refuses to switch current when self-check fails on fresh install and preserves active on upgrade (FI-13)', async () => {
     const root = createTempDir('ecos-cli-installer-sc-')
     const bundle = createFakeEccBundle(root)
     const { dataDir, service } = createService({
@@ -287,15 +287,37 @@ describe('CliInstallerService', () => {
       spawnResult: { code: 1, output: 'error while loading shared libraries' },
     })
 
-    await service.ensureBundle({ installShim: true })
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(
+      /self-check failed.*shared libraries/i,
+    )
 
-    const versionDir = join(dataDir, currentVersionDirName(dataDir))
-    const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))
-    expect(record.selfCheck.ok).toBe(false)
-    expect(record.selfCheck.detail).toContain('shared libraries')
-
+    // Fresh install must NOT leave a broken active current symlink.
+    expect(existsSync(join(dataDir, 'current'))).toBe(false)
     const status = await service.status()
-    expect(status.status).toBe('self-check-failed')
+    expect(status.status).toBe('failed')
+    expect(status.error).toContain('shared libraries')
+
+    // When a healthy active version already exists, a failing upgrade must preserve it untouched.
+    const healthy = createService({
+      resourcesPath: bundle.resourcesPath,
+      expectedVersion: '1.0.0',
+    })
+    const activeBefore = await healthy.service.ensureBundle()
+    const failingUpgrade = new CliInstallerService({
+      resourceManager: healthy.resourceManager,
+      env: { PATH: '/usr/bin' },
+      platform: 'linux',
+      isPackaged: true,
+      appPath: join(root, 'app2'),
+      resourcesPath: bundle.resourcesPath,
+      userDataPath: join(root, 'user-data2'),
+      dataDir: healthy.dataDir,
+      binDir: healthy.binDir,
+      spawn: spawnLike(createSpawnDouble({ code: 1, output: 'broken binary' })),
+      expectedVersion: '2.0.0',
+    })
+    await expect(failingUpgrade.ensureBundle()).rejects.toThrow(/self-check failed/i)
+    expect(join(healthy.dataDir, currentVersionDirName(healthy.dataDir))).toBe(activeBefore)
   })
 
   it('reinstalls on version drift and keeps the previous version directory', async () => {
@@ -464,10 +486,15 @@ describe('CliInstallerService', () => {
     const bundle = createFakeEccBundle(root)
     const first = createService({
       resourcesPath: bundle.resourcesPath,
-      spawnResult: { code: 1, output: 'cannot open shared object file' },
+      spawnResult: { code: 0, output: 'ecc 1.0.0' },
     })
     const brokenDir = await first.service.ensureBundle()
     expect(currentVersionDirName(first.dataDir)).toBe(basename(brokenDir))
+    // Simulate a pre-existing active install whose recorded self-check was degraded on disk.
+    const installJsonPath = join(brokenDir, 'install.json')
+    const recorded = JSON.parse(readFileSync(installJsonPath, 'utf8'))
+    recorded.selfCheck = { ok: false, detail: 'cannot open shared object file' }
+    writeFileSync(installJsonPath, JSON.stringify(recorded, null, 2))
 
     // A fresh reinstall with a passing self-check must repair the directory
     // (startup drift sync does not retry environmental self-check failures).

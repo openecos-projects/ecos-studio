@@ -234,6 +234,12 @@ async function acquireBundleInto(
     await ctx.buildRuntimeEnv(stagingBinaries),
     ctx.selfCheckTimeoutMs,
   )
+  // Frozen invariant #10 (FI-13): self-check failure MUST refuse activation and preserve previous active binding.
+  if (!selfCheck.ok) {
+    throw new Error(
+      `ECC bundle self-check failed (refusing activation): ${selfCheck.detail || 'unknown self-check failure'}`,
+    )
+  }
   const versionDirName = `${ctx.expectedVersion}-${sha256.slice(0, 8)}`
   const record: CliBundleInstallRecord = {
     version: ctx.expectedVersion,

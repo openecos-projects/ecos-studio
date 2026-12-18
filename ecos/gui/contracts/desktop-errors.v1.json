@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "domain": "desktop",
+  "owner": "ecos-studio/ecos",
+  "slice_version": "1.0.0",
+  "requires_core": ">=1.0.0",
+  "visibility": "public",
+  "namespaces": ["desktop"],
+  "codes": {
+    "desktop.ipc_unauthorized": {
+      "category": "auth_security",
+      "default_severity": "error",
+      "retry_mode": "never",
+      "summary_en": "IPC sender or window handle is not authorized for the target workspace.",
+      "summary_zh": "当前渲染窗口无权访问目标工作区。"
+    },
+    "desktop.sidecar_unavailable": {
+      "category": "external_dependency",
+      "default_severity": "error",
+      "retry_mode": "transient",
+      "summary_en": "Local sidecar process failed to start or became unavailable.",
+      "summary_zh": "本地伴生服务进程启动失败或不可用。"
+    },
+    "desktop.settings_corrupt": {
+      "category": "contract",
+      "default_severity": "blocker",
+      "retry_mode": "with_changes",
+      "summary_en": "Security-sensitive desktop configuration is corrupt (fail-closed).",
+      "summary_zh": "桌面端安全配置损坏，已启用安全关闭策略防止回退默认值。"
+    },
+    "desktop.log_storage_degraded": {
+      "category": "resource",
+      "default_severity": "warning",
+      "retry_mode": "transient",
+      "summary_en": "Local log disk is full or unavailable; logger degraded to bounded memory buffer.",
+      "summary_zh": "本地日志磁盘不可用或空间不足，日志器已降级为有界内存缓冲。"
+    }
+  }
+}

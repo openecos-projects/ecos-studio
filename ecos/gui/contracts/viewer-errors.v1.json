@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "domain": "viewer",
+  "owner": "ecos-studio/ecos",
+  "slice_version": "1.0.0",
+  "requires_core": ">=1.0.0",
+  "visibility": "public",
+  "namespaces": ["viewer"],
+  "codes": {
+    "viewer.snapshot_expired": {
+      "category": "concurrency",
+      "default_severity": "warning",
+      "retry_mode": "after_reset",
+      "http_status": 410,
+      "summary_en": "Referenced layout generation snapshot has retired or expired; reload latest snapshot.",
+      "summary_zh": "所引用的版图快照已退休或失效，请刷新至最新快照。"
+    },
+    "viewer.waveform_too_large": {
+      "category": "resource",
+      "default_severity": "error",
+      "retry_mode": "with_changes",
+      "summary_en": "Waveform file exceeds the browser/WASM safety budget (256 MiB or decompressed memory cap).",
+      "summary_zh": "波形文件超出浏览器/WASM 安全内存预算上限。"
+    },
+    "viewer.native_crashed": {
+      "category": "tool_crash",
+      "default_severity": "error",
+      "retry_mode": "transient",
+      "summary_en": "Native chip-viewer process crashed; workspace remains intact and unsaved edits are preserved.",
+      "summary_zh": "原生版图查看器进程异常退出，工作区未受影响且未保存编辑已保护。"
+    }
+  }
+}
