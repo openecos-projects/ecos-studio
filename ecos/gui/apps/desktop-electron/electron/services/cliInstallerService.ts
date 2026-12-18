@@ -22,7 +22,7 @@ import {
 } from './cliInstallerArtifacts'
 import {
   acquireAndActivateBundle,
-  cleanupTempInstalls,
+  tryCleanupTempInstallsLocked,
   sha256File,
 } from './cliInstallerAcquisition'
 import {
@@ -512,7 +512,7 @@ export class CliInstallerService {
    */
   async checkSyncOnStartup(): Promise<void> {
     if (this.platform !== 'linux' || !this.isPackaged) return
-    await cleanupTempInstalls(this.dataDir)
+    await tryCleanupTempInstallsLocked(this.dataDir)
     // An external runtime is the user's own; drift repair would fight it.
     if (this.externalBinDir) return
     const install = await this.readActiveInstall()

@@ -4,7 +4,7 @@
   "envelopeSchemaVersion": 1,
   "diagnosticSchemaVersion": 2,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "a267477e9bc8a07d432143bf23da7ed4153698f1",
+  "sourceCommit": "42065f687a5ba87879537ee015f79bc0ae6b1179",
   "files": [
     {
       "path": "error-core/package.json",
@@ -12,7 +12,7 @@
     },
     {
       "path": "error-core/src/arbitration.ts",
-      "sha256": "94dde6f6c7afc1c87b0816937e6034043ce33ce50dcd72048c6a100edbf16bcf"
+      "sha256": "8192811db2fc57e93d62ea566e4a7f1d20a1a2465893c28778d6b5efc1b85d1f"
     },
     {
       "path": "error-core/src/contracts.ts",
@@ -20,7 +20,7 @@
     },
     {
       "path": "error-core/src/errorCore.test.ts",
-      "sha256": "cd088ee9f109df0d19afa5750b97af9153c6103fbeb50ec53e2542581f1f0e69"
+      "sha256": "5802c0b00a5dfde011d43b69c64ebfc39aa8c52c16e0053268d5e8a127c3a697"
     },
     {
       "path": "error-core/src/index.ts",
@@ -28,11 +28,11 @@
     },
     {
       "path": "error-core/src/jcs.ts",
-      "sha256": "e2f86484e73303ee3d195508989b384be0663cebdfb9496893dc321ff8dc2acb"
+      "sha256": "cc66cf14f7723e6604e9f5c514e9e69d93604f900944797ae0087636604baedd"
     },
     {
       "path": "error-core/src/privacy.ts",
-      "sha256": "71358d5b61d26c11e505663917ccb095104a56ccb50002b322370ea7dfb672c2"
+      "sha256": "3858a27c8a99ab592b6e9f2d84340e2e2cb79f0708b5ecd7e362521dc27c097b"
     },
     {
       "path": "error-core/src/ranking.ts",
@@ -76,7 +76,7 @@
     },
     {
       "path": "error-ui/src/errorUi.test.ts",
-      "sha256": "d5b2bd4844ce81be299208baa99c6679e7f4c36e856333aab0b57fd2c5e451d0"
+      "sha256": "0043a9bcf4cdccf5ca302e08d7e0a029d69df269ed999185352898e24d74a96e"
     },
     {
       "path": "error-ui/src/index.ts",
@@ -87,5 +87,5 @@
       "sha256": "a74a20a188d98ab15d81d88ab8f35dfe1ac918ade9f938c097f3b9d9f8e3838c"
     }
   ],
-  "bundleSha256": "562115f4d2aa61f33370eacc8da91f3a8719d086c87ebde2daeca8db8389e7e3"
+  "bundleSha256": "37193c5248252d95d0f9ca239dc8f66f13496862984ccd340ab49323a1d5503b"
 }

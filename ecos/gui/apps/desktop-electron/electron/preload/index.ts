@@ -36,11 +36,14 @@ export interface DesktopBridgeErrorDto {
   code?: string
   details?: unknown
   ecos_error?: {
-    schema_version: 2
+    schema_version: 1
+    occurrence_id: string
     code: string
-    request_id: string
+    category: string
     retryable: boolean
+    retry_mode: string
     message: string
+    request_id?: string | null
   }
   message: string
   name: string
@@ -799,6 +802,10 @@ const desktopApi: DesktopApi = {
 }
 
 contextBridge.exposeInMainWorld('ecosDesktop', desktopApi)
+// SPI-15 / P1-N15: Expose pure DTO DesktopResult bridge helper so renderer callers never depend on thrown IPC errors.
+contextBridge.exposeInMainWorld('ecosDesktopResult', {
+  invoke: invokeDesktopResult,
+})
 
 if (process.env.ECOS_ELECTRON_SMOKE === '1') {
   contextBridge.exposeInMainWorld('electronSmoke', {

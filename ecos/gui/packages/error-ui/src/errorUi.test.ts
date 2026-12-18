@@ -160,4 +160,86 @@ describe('@ecos/error-ui (SPI-11, SPI-12, Error Boundary)', () => {
     await wrapper.find('[data-testid="boundary-reset"]').trigger('click');
     expect(wrapper.find('[data-testid="healthy-child"]').text()).toBe('OK');
   });
+
+  it('renders a Stage C brand-new plugin DiagnosticRecord in both web_user and studio_user audiences with layout_marker and safe action', async () => {
+    const rawFromEnv = process.env.ECOS_STAGE_C_DIAGNOSTIC_JSON;
+    const record: DiagnosticRecord = rawFromEnv
+      ? (JSON.parse(rawFromEnv) as DiagnosticRecord)
+      : sampleRecord({
+          category: 'domain_gate',
+          code: 'routing.congestion_infeasible',
+          origin: 'extractor',
+          producer: {
+            component: 'ecc',
+            adapter: 'demo_router',
+            tool: 'demo_router',
+            tool_version: '1.0.0',
+            rule_id: 'demo_router.via_stack_blocked',
+            rule_version: 1,
+            rule_maturity: 'reviewed',
+          },
+          outcome: {
+            execution: 'failed',
+            domain: 'infeasible',
+            gate: 'fail',
+            integrity: 'unverified',
+          },
+          summary: 'Demo router via stack blocked on M3-M4',
+          evidence: [
+            {
+              type: 'layout_marker',
+              artifact_ref: 'step://demo_via_polish/att_demo_1/markers.json',
+              generation_id: 'att_demo_1',
+              coordinate_space: 'design_dbu',
+              dbu_per_micron: 1000,
+              bbox: [120500, 240000, 128000, 248500],
+              layer: 'M3',
+              rule: 'VIA.M3_M4.BLOCKED',
+            },
+          ],
+          actions: [
+            {
+              id: 'open_step_log',
+              tier: 'guided',
+              label_key: 'action.open_step_log',
+              label_fallback: 'Inspect demo_router step log',
+              ui_target: 'open_log',
+            },
+          ],
+        });
+
+    for (const audience of ['web_user', 'studio_user'] as const) {
+      const openLog = vi.fn();
+      const locateMarker = vi.fn();
+      const MarkerViewer = defineComponent({
+        props: { evidence: { type: Object, required: true } },
+        setup(props) {
+          return () =>
+            h(
+              'button',
+              {
+                'data-testid': 'locate-layout-marker',
+                onClick: () => locateMarker(props.evidence),
+              },
+              `${String(props.evidence.layer)}:${String(props.evidence.rule)}`,
+            );
+        },
+      });
+      const wrapper = mount(DiagnosticCard, {
+        props: {
+          record,
+          audience,
+          evidenceRenderers: createEvidenceRendererRegistry([['layout_marker', MarkerViewer]]),
+          actionHandlers: createActionHandlerRegistry([['open_step_log', openLog]]),
+        },
+      });
+
+      expect(wrapper.find('[data-testid="diagnostic-code"]').text()).toBe(record.code);
+      expect(wrapper.find('[data-testid="locate-layout-marker"]').text()).toContain('M3');
+      await wrapper.find('[data-testid="locate-layout-marker"]').trigger('click');
+      expect(locateMarker).toHaveBeenCalledTimes(1);
+      await wrapper.find('[data-testid="action-btn-open_step_log"]').trigger('click');
+      expect(openLog).toHaveBeenCalledTimes(1);
+    }
+  });
 });

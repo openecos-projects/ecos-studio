@@ -56,17 +56,32 @@ function createFakeEccBundle(root: string): {
 
 type FakeSpawnResult = { code: number | null; output?: string }
 
+const VALID_D7_VERSION_JSON = JSON.stringify({
+  schema_version: 2,
+  version: STUB_VERSION,
+  commit: 'abc1234',
+  cli_protocol_version: 2,
+  workspace_schema_version: 3,
+  pdk_schema: 'ics55-v1',
+  supported_pdk_profiles: ['ics55-9t-standard'],
+})
+
 function createSpawnDouble(
   result: FakeSpawnResult | (() => FakeSpawnResult),
 ): ReturnType<typeof vi.fn> & { mock: { calls: Array<[string, string[], unknown]> } } {
-  const spawn = vi.fn((_command: unknown, _args: unknown, _options: unknown) => {
+  const spawn = vi.fn((_command: unknown, args: unknown, _options: unknown) => {
     const child = new EventEmitter()
     const stdout = new EventEmitter()
     const stderr = new EventEmitter()
     Object.assign(child, { stdout, stderr })
     queueMicrotask(() => {
       const resolved = typeof result === 'function' ? result() : result
-      if (resolved.output) stdout.emit('data', Buffer.from(resolved.output))
+      const argList = Array.isArray(args) ? args : []
+      if (argList[0] === 'version' && argList[1] === '--json' && resolved.code === 0 && !resolved.output?.trim().startsWith('{')) {
+        stdout.emit('data', Buffer.from(VALID_D7_VERSION_JSON + '\n'))
+      } else if (resolved.output) {
+        stdout.emit('data', Buffer.from(resolved.output))
+      }
       child.emit('close', resolved.code)
     })
     return child
@@ -384,7 +399,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 
     await expect(service.installShim()).rejects.toThrow(
@@ -427,7 +442,7 @@ describe('CliInstallerService', () => {
       userDataPath,
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 
     await service.installShim()
@@ -637,7 +652,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
       expectedVersion: STUB_VERSION,
     })
 

@@ -130,7 +130,16 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     mkdirSync(dataDir, { recursive: true })
 
     const calls: string[] = []
-    const spawnImpl: CliSpawnLike = ((exe: string) => {
+    const validD7 = JSON.stringify({
+      schema_version: 2,
+      version: '0.1.0',
+      commit: 'abc1234',
+      cli_protocol_version: 2,
+      workspace_schema_version: 3,
+      pdk_schema: 'ics55-v1',
+      supported_pdk_profiles: ['ics55-9t-standard'],
+    })
+    const spawnImpl: CliSpawnLike = ((exe: string, args: readonly string[]) => {
       calls.push(exe)
       const child = new EventEmitter()
       const out = new EventEmitter()
@@ -139,8 +148,14 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
       queueMicrotask(() => {
         // First staged install succeeds; later live check of damaged existing dir fails; repair succeeds.
         const damagedExisting = exe.includes('0.1.0-') && !exe.includes('.tmp-')
-        out.emit('data', Buffer.from(damagedExisting ? 'broken binary' : 'ecc 0.1.0'))
-        child.emit('close', damagedExisting ? 127 : 0)
+        if (damagedExisting) {
+          out.emit('data', Buffer.from('broken binary'))
+          child.emit('close', 127)
+          return
+        }
+        const isVersionJson = args[0] === 'version' && args[1] === '--json'
+        out.emit('data', Buffer.from(isVersionJson ? validD7 : 'ecc 0.1.0'))
+        child.emit('close', 0)
       })
       return child
     }) as unknown as CliSpawnLike

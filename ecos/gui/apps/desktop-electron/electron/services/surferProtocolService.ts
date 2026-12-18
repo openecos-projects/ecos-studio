@@ -1,9 +1,8 @@
-import { createReadStream } from 'node:fs'
-import { access, readFile, stat } from 'node:fs/promises'
+import { access, open, readFile, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 
 const SURFER_SCHEME = 'ecos-surfer'
 const SURFER_ALLOWED_ASSETS = new Map([
@@ -17,6 +16,7 @@ const WAVEFORM_EXTENSIONS = new Set(['.fst', '.ghw', '.vcd'])
 const WAVEFORM_GRANT_TTL_MS = 5 * 60 * 1000
 const MAX_WAVEFORM_GRANTS = 256
 export const MAX_SURFER_WAVEFORM_BYTES = 256 * 1024 * 1024
+export const MAX_CONCURRENT_WAVEFORM_STREAMS = 4
 
 export class WaveformTooLargeError extends Error {
   readonly code = 'WAVEFORM_FILE_TOO_LARGE'
@@ -448,6 +448,8 @@ export class SurferProtocolService {
     )
   }
 
+  private activeWaveformStreams = 0
+
   private async waveformResponse(request: Request, url: URL): Promise<Response> {
     const token = url.searchParams.get('token') || ''
     const grant = this.waveformGrants.get(token)
@@ -456,23 +458,89 @@ export class SurferProtocolService {
       throw new Error('Waveform access grant is invalid or expired.')
     }
     const canonicalPath = grant.canonicalPath
-    const fileStats = await stat(canonicalPath)
-    if (fileStats.size > MAX_SURFER_WAVEFORM_BYTES) {
-      throw new WaveformTooLargeError(fileStats.size)
-    }
-    const headers = this.headers('application/octet-stream')
-    headers.set('Content-Length', String(fileStats.size))
-    headers.set(
-      'Content-Disposition',
-      `inline; filename="${basename(canonicalPath).replace(/"/g, '')}"`,
-    )
 
     if (request.method.toUpperCase() === 'HEAD') {
-      return new Response(null, { headers })
+      const handle = await open(canonicalPath, 'r')
+      try {
+        const fileStats = await handle.stat()
+        if (!fileStats.isFile()) {
+          throw new Error(`waveform path is not a file: ${canonicalPath}`)
+        }
+        if (fileStats.size > MAX_SURFER_WAVEFORM_BYTES) {
+          throw new WaveformTooLargeError(fileStats.size)
+        }
+        const headers = this.headers('application/octet-stream')
+        headers.set('Content-Length', String(fileStats.size))
+        headers.set(
+          'Content-Disposition',
+          `inline; filename="${basename(canonicalPath).replace(/"/g, '')}"`,
+        )
+        return new Response(null, { headers })
+      } finally {
+        await handle.close().catch(() => undefined)
+      }
     }
 
-    const body = Readable.toWeb(createReadStream(canonicalPath)) as ReadableStream
-    return new Response(body, { headers })
+    // P1-N17: Enforce concurrency cap + single-FD open/fstat + byte-counting stream limiter (zero TOCTOU!).
+    if (this.activeWaveformStreams >= MAX_CONCURRENT_WAVEFORM_STREAMS) {
+      return this.textResponse('Too many concurrent waveform streams', 429)
+    }
+
+    const handle = await open(canonicalPath, 'r')
+    let released = false
+    const releaseSlot = () => {
+      if (!released) {
+        released = true
+        this.activeWaveformStreams = Math.max(0, this.activeWaveformStreams - 1)
+      }
+    }
+    this.activeWaveformStreams += 1
+    try {
+      const fileStats = await handle.stat()
+      if (!fileStats.isFile()) {
+        await handle.close().catch(() => undefined)
+        releaseSlot()
+        throw new Error(`waveform path is not a file: ${canonicalPath}`)
+      }
+      if (fileStats.size > MAX_SURFER_WAVEFORM_BYTES) {
+        await handle.close().catch(() => undefined)
+        releaseSlot()
+        throw new WaveformTooLargeError(fileStats.size)
+      }
+      const headers = this.headers('application/octet-stream')
+      headers.set('Content-Length', String(fileStats.size))
+      headers.set(
+        'Content-Disposition',
+        `inline; filename="${basename(canonicalPath).replace(/"/g, '')}"`,
+      )
+
+      let streamedBytes = 0
+      const byteCap = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          streamedBytes += chunk.byteLength
+          if (streamedBytes > MAX_SURFER_WAVEFORM_BYTES) {
+            callback(new WaveformTooLargeError(streamedBytes))
+            return
+          }
+          callback(null, chunk)
+        },
+      })
+      const rawStream = handle.createReadStream({ autoClose: true })
+      rawStream.on('close', releaseSlot)
+      rawStream.on('error', releaseSlot)
+      byteCap.on('close', releaseSlot)
+      byteCap.on('error', () => {
+        rawStream.destroy()
+        releaseSlot()
+      })
+      rawStream.pipe(byteCap)
+      const body = Readable.toWeb(byteCap) as ReadableStream
+      return new Response(body, { headers })
+    } catch (error) {
+      await handle.close().catch(() => undefined)
+      releaseSlot()
+      throw error
+    }
   }
 
   private pruneWaveformGrants(): void {

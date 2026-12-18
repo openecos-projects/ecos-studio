@@ -168,6 +168,21 @@ describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
     expect(fp1).toBe(fp2);
     expect(computeSecurityDigestJcs({ a: 1, b: 2 })).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  it('enforces RFC 8785 ES2015 number serialization boundaries and rejects unsafe integers (P1-N01)', () => {
+    expect(jcsCanonicalize(1e-6)).toBe('0.000001');
+    expect(jcsCanonicalize(1e-5)).toBe('0.00001');
+    expect(jcsCanonicalize(1e-7)).toBe('1e-7');
+    expect(jcsCanonicalize(1e20)).toBe('100000000000000000000');
+    expect(jcsCanonicalize(1e21)).toBe('1e+21');
+    expect(jcsCanonicalize(1.0000000000000001e18)).toBe('1000000000000000100');
+    expect(jcsCanonicalize(-0)).toBe('0');
+    expect(() => jcsCanonicalize(Number.NaN)).toThrow(RangeError);
+    expect(() => jcsCanonicalize(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(() => jcsCanonicalize(9007199254740993n as unknown)).toThrow(RangeError);
+    expect(() => jcsCanonicalize(-9007199254740993n as unknown)).toThrow(RangeError);
+    expect(jcsCanonicalize(9007199254740991n as unknown)).toBe('9007199254740991');
+  });
 });
 
 describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)', () => {
@@ -234,6 +249,46 @@ describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)
     });
     expect(res.primary_code).not.toBe('tool.segfault');
     expect(res.confidence).toBe('unknown');
+  });
+
+  it('rejects malformed D5 arbitration counters and types strictly (P1-N02)', () => {
+    const baseInput = {
+      execution_facts: {
+        attempt_id: 'att_bad',
+        alive: false,
+        exit_kind: 'posix_child' as const,
+        raw_returncode: 1,
+        signal_number: null,
+        step_bound: true,
+      },
+      stop_decisions: [],
+      committed_results: { all_required_committed: false, current_step_committed: false },
+      resource_evidence: {
+        oom_kill_delta: 0.5,
+        docker_oom_killed: false,
+        process_tree_isolated: true,
+        resource_domain_exclusive: true,
+        victim_identity_verified: false,
+        evidence_complete: true,
+      },
+    };
+    expect(() => resolveAttemptOutcome(baseInput)).toThrow(RangeError);
+    expect(() =>
+      resolveAttemptOutcome({
+        ...baseInput,
+        resource_evidence: { ...baseInput.resource_evidence, oom_kill_delta: -1 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      resolveAttemptOutcome({
+        ...baseInput,
+        resource_evidence: {
+          ...baseInput.resource_evidence,
+          oom_kill_delta: 0,
+          docker_oom_killed: 'true' as unknown as boolean,
+        },
+      }),
+    ).toThrow(TypeError);
   });
 });
 
@@ -314,16 +369,43 @@ describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
 });
 
 describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08', () => {
-  it('enforces ExportSafe whitelist, preserves fingerprint, and fails closed on redactor exception', () => {
-    const record = makeValidDiagnostic();
-    const exported = projectDiagnosticForAudience(record, 'support_export');
-    expect(exported.fingerprint).toBe(record.fingerprint);
+  it('enforces ExportSafe whitelist, redacts ecc_pat_, strips unknown fields, enforces sensitivity, and fails closed', () => {
+    const publicRecord = makeValidDiagnostic({
+      privacy_tags: {
+        sensitivity: 'public',
+        data_types: ['runtime', 'metric'],
+        allowed_purposes: ['local_diagnostics', 'platform_ops', 'support_export', 'ai_context'],
+        handling: ['display', 'summarize'],
+      },
+      summary: 'Utilization 103.44% with ecc_pat_deadbeef1234567890 at /nfs/secret/design/top.v',
+    });
+    const withUnknown = { ...publicRecord, extra_secret_field: 'ecc_pat_should_be_stripped_9999' } as DiagnosticRecord;
+    const exported = projectDiagnosticForAudience(withUnknown, 'support_export');
+    expect(exported.fingerprint).toBe(publicRecord.fingerprint);
     expect(exported.summary).not.toContain('/nfs/secret');
+    expect(exported.summary).not.toContain('ecc_pat_deadbeef');
     expect(exported.facts).not.toHaveProperty('api_token');
+    expect(exported).not.toHaveProperty('extra_secret_field');
     expect(exported.repro_ref).toBeNull();
     expect(exported.actions).toEqual([]);
     expect(exported.evidence.every((e) => e.type === 'metric' || e.type === 'checklist')).toBe(true);
 
+    // P0-N01: confidential record MUST omit summary/facts/evidence in support_export even when support_export is in allowed_purposes.
+    const confidentialRecord = makeValidDiagnostic({
+      privacy_tags: {
+        sensitivity: 'confidential',
+        data_types: ['runtime'],
+        allowed_purposes: ['support_export'],
+        handling: ['display'],
+      },
+      summary: 'Secret token ecc_pat_confidential_leak_12345678',
+    });
+    const confExported = projectDiagnosticForAudience(confidentialRecord, 'support_export');
+    expect(confExported.summary).toBe('[Redacted summary for placement.area_or_density_infeasible]');
+    expect(confExported.facts).toEqual({});
+    expect(confExported.evidence).toEqual([]);
+
+    const record = makeValidDiagnostic();
     const throwingProjected = projectDiagnosticForAudience(record, 'web_user', {
       customRedactor: () => {
         throw new Error('redactor boom');
@@ -340,12 +422,13 @@ describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08'
         category: 'engine_internal',
         retryable: false,
         retry_mode: 'never',
-        message: 'Failed at /secret/path with sk_live_secret_1234567890',
+        message: 'Failed at /secret/path with sk_live_secret_1234567890 and ecc_pat_test_12345678',
       },
       'support_export',
     );
     expect(safeErr.message).not.toContain('/secret/path');
     expect(safeErr.message).not.toContain('sk_live_secret');
+    expect(safeErr.message).not.toContain('ecc_pat_test');
   });
 
   it('rejects commercial slices by default (Open-Core), keeps unknown valid codes safe (SPI-08), and disables auto on experimental rules (SPI-06)', () => {

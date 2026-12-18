@@ -25,6 +25,13 @@ export function jcsCanonicalize(value: unknown): string {
     }
     return Object.is(value, -0) ? '0' : String(value);
   }
+  if (kind === 'bigint') {
+    const bi = value as bigint;
+    if (bi > BigInt(Number.MAX_SAFE_INTEGER) || bi < BigInt(Number.MIN_SAFE_INTEGER)) {
+      throw new RangeError('JCS integer exceeds IEEE-754 safe integer range');
+    }
+    return bi.toString(10);
+  }
 
   if (Array.isArray(value)) {
     const parts = value.map((item) => {

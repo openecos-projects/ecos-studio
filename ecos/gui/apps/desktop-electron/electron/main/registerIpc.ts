@@ -1,5 +1,12 @@
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import {
+  projectEcosErrorForAudience,
+  safeRedactText,
+  type EcosError,
+  type ErrorCategory,
+  type RetryMode,
+} from '@ecos/error-core'
+import {
   registerAiWorkspaceIpc,
   aiWorkspaceWrites,
   type AiWorkspaceServices,
@@ -182,13 +189,7 @@ interface DesktopBridgeErrorResult {
   error: {
     code?: string
     details?: unknown
-    ecos_error?: {
-      schema_version: 2
-      code: string
-      request_id: string
-      retryable: boolean
-      message: string
-    }
+    ecos_error?: EcosError
     message: string
     name: string
     requestId?: string
@@ -711,57 +712,97 @@ function summarizeProjectBinaryReadError(path: string, error: unknown): string {
   return `[workspace] Failed to read project binary file: ${path}`
 }
 
+function sanitizeBridgeValue(value: unknown, depth = 0): unknown {
+  if (depth > 4 || value === null || value === undefined) return value
+  if (typeof value === 'string') return safeRedactText(value) ?? '[REDACTED]'
+  if (typeof value === 'number' || typeof value === 'boolean') return value
+  if (Array.isArray(value)) {
+    return value.slice(0, 32).map((item) => sanitizeBridgeValue(item, depth + 1))
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 32)) {
+      if (/(?:token|secret|password|authorization|cookie|api_key|private_key)/i.test(k)) {
+        out[k] = '[REDACTED]'
+      } else {
+        out[k] = sanitizeBridgeValue(v, depth + 1)
+      }
+    }
+    return out
+  }
+  return undefined
+}
+
+function classifyDesktopCategory(rawCode?: string): ErrorCategory {
+  if (!rawCode) return 'engine_internal'
+  const lower = rawCode.toLowerCase()
+  if (lower.includes('unauth') || lower.includes('forbidden') || lower.includes('permission') || lower === 'eacces' || lower === 'eperm') {
+    return 'auth_security'
+  }
+  if (lower.includes('not_found') || lower === 'enoent' || lower.includes('invalid') || lower.includes('validation')) {
+    return 'validation'
+  }
+  if (lower === 'ebusy' || lower === 'eagain' || lower.includes('conflict') || lower.includes('lock')) {
+    return 'concurrency'
+  }
+  if (lower === 'etimedout' || lower === 'econnreset' || lower.includes('network') || lower.includes('sidecar')) {
+    return 'external_dependency'
+  }
+  if (lower === 'enospc' || lower.includes('too_large') || lower.includes('oom')) {
+    return 'resource'
+  }
+  return 'engine_internal'
+}
+
 function serializeError(
   error: unknown,
   requestId: string,
 ): DesktopBridgeErrorResult['error'] {
-  if (error instanceof Error) {
-    const details = (error as { details?: unknown }).details
-    const rawCode =
-      typeof (error as NodeJS.ErrnoException).code === 'string'
-        ? (error as NodeJS.ErrnoException).code
-        : undefined
-    const retryable =
-      rawCode === 'EAGAIN' ||
-      rawCode === 'EBUSY' ||
-      rawCode === 'ETIMEDOUT' ||
-      rawCode === 'ECONNRESET'
-    const taxonomyCode = rawCode
-      ? rawCode.includes('.')
-        ? rawCode
-        : `desktop.${rawCode.toLowerCase()}`
-      : 'desktop.ipc_handler_failed'
-    return {
-      ...(rawCode !== undefined ? { code: rawCode } : {}),
-      // Only plain JSON-shaped details cross the bridge; stacks and functions are dropped (SPI-15).
-      ...(isRecord(details) || Array.isArray(details) ? { details } : {}),
-      ecos_error: {
-        schema_version: 2,
-        code: taxonomyCode,
-        request_id: requestId,
-        retryable,
-        message: error.message,
-      },
-      message: error.message,
-      name: error.name,
-      requestId,
+  const isErr = error instanceof Error
+  const rawDetails = isErr ? (error as { details?: unknown }).details : undefined
+  const rawCode =
+    isErr && typeof (error as NodeJS.ErrnoException).code === 'string'
+      ? (error as NodeJS.ErrnoException).code
+      : undefined
+  const retryable =
+    rawCode === 'EAGAIN' ||
+    rawCode === 'EBUSY' ||
+    rawCode === 'ETIMEDOUT' ||
+    rawCode === 'ECONNRESET'
+  const retryMode: RetryMode = retryable ? 'transient' : 'never'
+  const taxonomyCode = rawCode
+    ? rawCode.includes('.') && /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/.test(rawCode)
+      ? rawCode
+      : `desktop.${rawCode.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`
+    : 'desktop.ipc_handler_failed'
+  const rawMessage = isErr ? error.message : String(error)
+  // P1-N15: Emit frozen error-envelope.v1 projected through studio_user privacy filter!
+  const projected = projectEcosErrorForAudience(
+    {
+      schema_version: 1,
+      occurrence_id: `err_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      code: taxonomyCode,
+      category: classifyDesktopCategory(rawCode),
       retryable,
-    }
-  }
-
-  const message = String(error)
-  return {
-    ecos_error: {
-      schema_version: 2,
-      code: 'desktop.ipc_handler_failed',
+      retry_mode: retryMode,
+      message: rawMessage,
       request_id: requestId,
-      retryable: false,
-      message,
     },
-    message,
-    name: 'Error',
+    'studio_user',
+  )
+  const sanitizedDetails =
+    isRecord(rawDetails) || Array.isArray(rawDetails)
+      ? sanitizeBridgeValue(rawDetails)
+      : undefined
+
+  return {
+    ...(rawCode !== undefined ? { code: rawCode } : {}),
+    ...(sanitizedDetails !== undefined ? { details: sanitizedDetails } : {}),
+    ecos_error: projected,
+    message: projected.message,
+    name: isErr ? error.name : 'Error',
     requestId,
-    retryable: false,
+    retryable,
   }
 }
 
