@@ -542,7 +542,7 @@ const {
   latestLayout,
   macroLayout,
   opening,
-  openLayout,
+  openLayout: openSavedLayout,
   openLayoutStep,
   detectPreFloorplanMacroCount,
 } = useWorkbenchLayout(workspacePath, report)
@@ -760,8 +760,8 @@ watch(
         return
       macroAutoLaunchNotice.value = opened
         ? label(
-            'Chip Viewer opened. Arrange macros and click Save & Resume Flow.',
-            '已自动打开 Chip Viewer。摆放完成后点击「Save & Resume Flow」即可继续流程。',
+            'Chip Viewer opened. Save the macro placements, close the viewer, then select Resume here.',
+            '已自动打开 Chip Viewer。保存宏单元摆放并关闭窗口后，回到此处点击「继续运行」。',
           )
         : label(
             'Could not auto-open Chip Viewer. Click to launch manually.',
@@ -1094,8 +1094,8 @@ const statusDetail = computed(() => {
       return (
         macroAutoLaunchNotice.value ||
         label(
-          'Open Chip Viewer to place macros, then select Save & Resume Flow.',
-          '打开 Chip Viewer 摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
+          'Save the macro placements in Chip Viewer, close it, then select Resume here.',
+          '在 Chip Viewer 中保存宏单元摆放并关闭窗口后，回到此处点击「继续运行」。',
         )
       )
     case 'failed':
@@ -1227,12 +1227,25 @@ function applyTiming() {
   navigate('params')
 }
 function openMacroLayout(options?: { silent?: boolean; macroEdit?: boolean }) {
+  if (journey.value.state === 'awaiting_manual_macros') {
+    // The gated step has no published output. Edit its completed input.
+    return openLayoutStep(StepEnum.PRE_FLOORPLAN, { ...options, macroEdit: true })
+  }
   if (options?.macroEdit) return openLayoutStep('macro_placement', options)
   const step =
     macroLayout.value?.step ??
     steps.value.find(({ id }) => stepToken(id) === 'prefloorplan')?.id ??
     StepEnum.PRE_FLOORPLAN
   return openLayoutStep(step, options)
+}
+function openLayout(thumbnail = latestLayout.value) {
+  if (
+    journey.value.state === 'awaiting_manual_macros' &&
+    thumbnail &&
+    isMacroPlacementLayoutStep(thumbnail.step)
+  )
+    return openMacroLayout()
+  return openSavedLayout(thumbnail)
 }
 function openSelectedLayout() {
   const step = selectedNode.value

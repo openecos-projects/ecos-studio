@@ -5,6 +5,7 @@ import ToastService from 'primevue/toastservice'
 import { expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { localizeDiagnostic } from './diagnosticCopy'
 import { useI18n } from '@/i18n'
 import type { StepMeasurements } from '../step-dashboard/qorMetricPresentation'
 import * as stepMetrics from './useWorkbenchStepMetrics'
@@ -129,14 +130,15 @@ it('shows manual macro placement and resume actions in the header even when inte
       tail: '',
       stoppable: false,
       busy: false,
-      statusDetail: 'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
+      statusDetail:
+        'Chip Viewer opened. Save the macro placements, close the viewer, then select Resume here.',
     },
   })
   try {
     expect(wrapper.text()).toContain('Awaiting Macros')
     expect(wrapper.text()).not.toContain('Run stopped')
     expect(wrapper.get('.run-status').attributes('title')).toContain(
-      'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
+      'Chip Viewer opened. Save the macro placements, close the viewer, then select Resume here.',
     )
     await wrapper.get('.run-status').trigger('click')
     await wrapper.findAll('.workbench-command-actions > button')[1]!.trigger('click')
@@ -1015,6 +1017,19 @@ it('shows an Open GDS button without a GDS thumbnail on the Harden drawer', asyn
   } finally {
     wrapper.unmount()
   }
+})
+
+it('directs the manual placement gate back to Studio to resume after saving', () => {
+  const copy = (lang: 0 | 1) =>
+    localizeDiagnostic(
+      'macro.manual_placement_required',
+      undefined,
+      undefined,
+      undefined,
+      (en, zh) => [en, zh][lang]!,
+    ).suggestion
+  expect(copy(0)).toContain('Save, close the viewer, then select Resume in Studio')
+  expect(copy(1)).toContain('保存并关闭窗口后，回到 Studio 点击「继续运行」')
 })
 
 it('shows actionable structured context and routes the primary ECC action', async () => {

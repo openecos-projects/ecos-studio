@@ -1004,7 +1004,8 @@ it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on 
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
       step: 'preFloorplan',
-      mode: 'view',
+      mode: 'edit',
+      editDomain: 'macro',
     })
     expect(second.wrapper.get('.run-status').attributes('title')).toContain(
       'Chip Viewer opened',
@@ -1091,6 +1092,13 @@ it('keeps the macro action available when auto-opening Chip Viewer fails', async
     await wrapper.get('.run-status').trigger('click')
     await flushPromises()
     expect(chipViewerOpen).toHaveBeenCalledTimes(2)
+    expect(chipViewerOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        step: 'preFloorplan',
+        mode: 'edit',
+        editDomain: 'macro',
+      }),
+    )
   } finally {
     wrapper.unmount()
   }
@@ -1158,6 +1166,24 @@ it.each(['macro_placement', 'post_floorplan', 'routing', 'filler'])(
   },
 )
 
+it('opens saved pre-floorplan layouts read-only outside the manual gate', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  layoutThumbnails.value = [layoutThumbnail('pre_floorplan')]
+  projectedSteps.value = completedPreFloorplanSteps
+  const { wrapper } = await render('?tab=flow')
+  try {
+    wrapper
+      .getComponent(WorkspaceFlowDashboard)
+      .vm.$emit('layout', layoutThumbnails.value[0]!)
+    await flushPromises()
+    expect(chipViewerOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'preFloorplan', mode: 'view' }),
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_placement gate, showing banner and auto-opening Chip Viewer', async () => {
   vi.stubGlobal('ecosDesktop', desktop)
   vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
@@ -1214,7 +1240,8 @@ it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_p
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
       step: 'preFloorplan',
-      mode: 'view',
+      mode: 'edit',
+      editDomain: 'macro',
     })
   } finally {
     wrapper.unmount()
