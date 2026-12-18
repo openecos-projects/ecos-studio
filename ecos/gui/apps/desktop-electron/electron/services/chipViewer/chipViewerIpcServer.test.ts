@@ -112,6 +112,15 @@ describe('Chip Viewer IPC framing and authentication', () => {
     '{"type":"selection_changed","shape_id":9007199254740993,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
     '{"type":"selection_changed","shape_id":9007199254740991.1,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
     JSON.stringify({ ...viewerState, edit_domain: 'unknown' }),
+    JSON.stringify({ ...viewerState, revision: -1 }),
+    JSON.stringify({ ...viewerState, revision: null }),
+    JSON.stringify({ ...viewerState, revision: '1' }),
+    JSON.stringify({ ...viewerState, revision: true }),
+    JSON.stringify({ ...viewerState, revision: Number.MAX_SAFE_INTEGER + 1 }),
+    JSON.stringify({ ...viewerState, revision: 1 }).replace(
+      '"revision":1',
+      '"revision":9007199254740991.1',
+    ),
     JSON.stringify(viewerState).replace(
       '"snapshot_epoch":1',
       '"snapshot_epoch":9007199254740993',
@@ -140,13 +149,14 @@ describe('Chip Viewer IPC framing and authentication', () => {
       const payload = JSON.stringify({
         ...viewerState,
         snapshot_epoch: Number.MAX_SAFE_INTEGER,
+        revision: Number.MAX_SAFE_INTEGER,
       })
       socket.write(payload.padEnd(MAX_IPC_LINE_BYTES, ' '))
       if (delimiter === '\r\n') socket.write('\r')
       socket.write('\n')
       socket.write(frame(viewerState))
       expect(events.onStateChanged.mock.calls).toEqual([
-        [{ ...viewerState, snapshot_epoch: Number.MAX_SAFE_INTEGER }],
+        [JSON.parse(payload)],
         [viewerState],
       ])
     },
@@ -169,6 +179,45 @@ describe('Chip Viewer IPC framing and authentication', () => {
     expect(events.onHello).not.toHaveBeenCalled()
     client().write(frame(viewerHello(ipc.token)))
     await expect(ipc.ready).resolves.toBe(true)
+  })
+
+  it('rejects malformed edit requests before sending a frame', async () => {
+    const { ipc, client } = memoryFixture()
+    const socket = client()
+    const received = vi.fn()
+    socket.on('data', received)
+    socket.write(frame(viewerHello(ipc.token)))
+    await ipc.ready
+    const move = {
+      type: 'move_shape' as const,
+      expected_epoch: 1,
+      expected_version: 0,
+      shape_id: 1,
+      instance_name: 'RAM',
+      requested_bbox: [0, 0, 40, 80] as [number, number, number, number],
+    }
+    for (const invalid of [
+      { ...move, instance_name: '' },
+      { ...move, shape_id: Number.MAX_SAFE_INTEGER + 1 },
+      { ...move, expected_epoch: -1 },
+      { ...move, expected_version: 1.5 },
+    ]) {
+      await expect(ipc.sendCommand(invalid)).rejects.toThrow('Invalid native edit')
+    }
+    for (const x of [NaN, Infinity, 1.5, 2 ** 31, -(2 ** 31) - 1]) {
+      await expect(
+        ipc.sendCommand({ ...move, requested_bbox: [x, 0, 40, 80] }),
+      ).rejects.toThrow('Invalid native edit')
+    }
+    await expect(
+      ipc.sendCommand({
+        type: 'discard_edits',
+        expected_epoch: 1,
+        expected_version: NaN,
+      }),
+    ).rejects.toThrow('Invalid native edit')
+    expect(received).not.toHaveBeenCalled()
+    expect(ipc.connected).toBe(true)
   })
 
   it('correlates out-of-order replies and settles command errors, timeouts, and EOF', async () => {

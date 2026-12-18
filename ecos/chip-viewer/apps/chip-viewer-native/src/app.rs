@@ -70,6 +70,9 @@ mod session_close;
 #[path = "app/session/snapshot_reload.rs"]
 mod snapshot_reload;
 mod step_view;
+mod studio;
+use studio::studio_shape_id;
+pub(crate) use studio::UiTheme;
 #[path = "app/analysis/timing.rs"]
 mod timing;
 #[path = "app/viewer/mod.rs"]
@@ -227,6 +230,8 @@ impl ChipViewerApp {
                 target_format,
                 render_mode,
             }),
+            studio: None,
+            theme: UiTheme::Dark,
             theme_initialized: false,
             startup_focus_requested: false,
             benchmark_started_at: Instant::now(),

@@ -1,4 +1,3 @@
-import { basename } from 'node:path'
 import { eccFlowStepKey } from '@ecos-studio/shared'
 import type {
   ChipViewerFocusTargetRequest,
@@ -17,8 +16,6 @@ import {
   type ViewerSession,
 } from './chipViewerProcessRegistry'
 
-import { resolveChipViewerEditDomain } from './chipViewerEditDomain'
-
 const SNAPSHOT_TIMEOUT_MS = 60_000
 
 interface Snapshot {
@@ -31,11 +28,6 @@ interface SessionOptions extends Omit<
   'onRegistered' | 'onConnected'
 > {
   isEditActive(workspacePath: string): boolean
-  onSnapshotReloaded?(
-    workspacePath: string,
-    step: string,
-    editCommandDirectory?: string,
-  ): Promise<void>
   resolveSnapshot(
     workspacePath: string,
     step: string,
@@ -52,8 +44,8 @@ export class ChipViewerSessions {
   private readonly activeRuns = new Map<
     string,
     {
-      count: number
       request: ChipViewerNotifyUpdatingRequest
+      finishing: boolean
       viewers: Map<ViewerSession, Promise<void> | null>
     }
   >()
@@ -88,6 +80,10 @@ export class ChipViewerSessions {
   ): Promise<ChipViewerOpenResult> {
     const { projectPath, step } = request
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
+    if (mode === 'edit' && this.isRunning(projectPath))
+      throw Object.assign(new Error('Workspace is running.'), {
+        code: 'WORKSPACE_MUTATION_BUSY',
+      })
     const session = this.processes.find(
       projectPath,
       mode,
@@ -96,6 +92,8 @@ export class ChipViewerSessions {
     if (!session) return this.options.launch(request, mode)
 
     await this.processes.waitForConnection(session)
+    if (session.stale) throw new Error('The snapshot has expired. Reopen Chip Viewer.')
+    if (session.state.snapshotEpoch === 0) await this.waitForAnalysis(session)
     if (mode === 'view') await this.switchSnapshot(session, step)
     await this.raise(session, request.theme)
     return { ...session.result, spawned: false }
@@ -108,6 +106,7 @@ export class ChipViewerSessions {
     if (edit) await this.processes.waitForConnection(edit)
     const session = edit ?? (await this.ensureView(workspacePath, step))
     if (
+      session.state.snapshotEpoch === 0 ||
       kind === 'timing_path' ||
       kind === 'clock_tree' ||
       kind === 'drc' ||
@@ -145,15 +144,42 @@ export class ChipViewerSessions {
   }
 
   async notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void> {
-    await Promise.all(
-      this.processes
-        .forWorkspace(request.workspacePath)
-        .filter((session) => session.server.connected)
-        .map((session) => this.notify(session, request)),
+    if (this.isRunning(request.workspacePath)) throw new Error('Workspace is running.')
+    this.assertCanChangeLayout(request.workspacePath)
+    const viewers = this.processes
+      .forWorkspace(request.workspacePath)
+      .filter((session) => session.server.connected)
+    const notified = await Promise.allSettled(
+      viewers.map((session) => this.notify(session, request)),
+    )
+    const failure = notified.find((result) => result.status === 'rejected')
+    if (failure) {
+      await this.rollback(viewers)
+      throw failure.reason
+    }
+  }
+
+  private async rollback(sessions: Iterable<ViewerSession>) {
+    await Promise.allSettled(
+      [...sessions].map(async (session) => {
+        if (!session.server.connected) return
+        try {
+          await session.server.sendCommand({ type: 'clear_snapshot_updating' }, 1500)
+          session.studioFreeze = false
+          session.state.snapshotUpdating = false
+          this.processes.publish(session.state)
+        } catch {
+          if (session.state.mode === 'edit') {
+            session.stale = true
+            session.server.close()
+          }
+        }
+      }),
     )
   }
 
   private async notify(session: ViewerSession, request: ChipViewerNotifyUpdatingRequest) {
+    session.studioFreeze = true
     await session.server.sendCommand(
       {
         type: 'notify_snapshot_updating',
@@ -162,6 +188,16 @@ export class ChipViewerSessions {
       },
       1500,
     )
+    if (
+      session.state.mode === 'edit' &&
+      (!session.server.connected ||
+        !session.state.open ||
+        session.state.dirty ||
+        session.state.busy ||
+        session.stale ||
+        !session.state.snapshotUpdating)
+    )
+      throw new Error('Chip Viewer could not freeze editing.')
     if (session.server.connected) {
       session.state.snapshotUpdating = true
       this.processes.publish(session.state)
@@ -169,34 +205,39 @@ export class ChipViewerSessions {
   }
 
   async reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void> {
+    if (this.isRunning(request.workspacePath)) throw new Error('Workspace is running.')
     this.assertCanChangeLayout(request.workspacePath)
     const sessions = this.processes
       .forWorkspace(request.workspacePath)
       .filter((session) => session.server.connected)
     const { step } = request
-    if (!step) {
-      await Promise.all(
-        sessions.map((session) => this.reload(session, session.state.step)),
-      )
-      return
-    }
-    const match = sessions.find(
-      (session) => eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
+    const matches = sessions.filter(
+      (session) => !step || eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
     )
-    if (match) await this.reload(match, match.state.step)
-    else {
-      const session = sessions.find((entry) => entry.state.mode === 'view') ?? sessions[0]
-      if (session) await this.switchSnapshot(session, step)
-    }
+    const target = matches.length
+      ? undefined
+      : sessions.find((s) => s.state.mode === 'view')
+    // A workspace notification freezes every peer, even when the caller
+    // subsequently requests just one step. Drain all reloads before leaving
+    // the workspace queue, including when a sibling fails first.
+    const results = await Promise.allSettled(
+      sessions.map(async (session) => {
+        if (step && session === target) await this.reload(session, step)
+        else if (
+          matches.includes(session) ||
+          session.studioFreeze ||
+          session.state.snapshotUpdating
+        )
+          await this.reload(session, session.state.step)
+      }),
+    )
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) throw failure.reason
   }
 
   private assertCanChangeLayout(workspacePath: string): void {
     if (this.options.isEditActive(workspacePath))
       throw new Error('Save or discard Chip Viewer edits before changing layouts.')
-  }
-
-  private modeForStep(step: string): ChipViewerIpcMode {
-    return resolveChipViewerEditDomain(step, 'view') === 'none' ? 'view' : 'edit'
   }
 
   isRunning(workspacePath: string): boolean {
@@ -210,30 +251,50 @@ export class ChipViewerSessions {
     const { workspacePath } = request
     return this.run(workspacePath, async () => {
       guard()
-      const active = this.activeRuns.get(workspacePath) ?? {
-        count: 0,
+      const active = {
         request,
+        finishing: false,
         viewers: new Map<ViewerSession, Promise<void> | null>(),
       }
       this.activeRuns.set(workspacePath, active)
-      active.count++
       for (const session of this.processes.forWorkspace(workspacePath))
         this.joinActiveRun(session)
-      await Promise.all(
-        [...active.viewers.values()].filter((p): p is Promise<void> => p !== null),
-      )
+      const notifications = await Promise.allSettled(active.viewers.values())
+      if (
+        notifications.some((entry) => entry.status === 'rejected') ||
+        this.disposed ||
+        this.options.isEditActive(workspacePath)
+      ) {
+        // Even a lost ack may mean the editor is frozen. Roll back every
+        // connected peer before letting another run enter this workspace.
+        active.finishing = true
+        await this.rollback(active.viewers.keys())
+        this.activeRuns.delete(workspacePath)
+        throw Object.assign(new Error('Chip Viewer could not freeze editing.'), {
+          code: 'CHIP_VIEWER_EDIT_ACTIVE',
+        })
+      }
       return () =>
         this.run(workspacePath, async () => {
-          if (--active.count > 0) return
-          this.activeRuns.delete(workspacePath)
-          await Promise.allSettled(
-            [...active.viewers].map(async ([session, notified]) => {
-              if (notified) await notified
-              if (session.server.connected)
-                await this.reload(session, session.state.step, undefined, true)
-              else if (session.status === 'launching') this.pendingRefreshes.add(session)
-            }),
-          )
+          if (this.activeRuns.get(workspacePath) !== active) return
+          active.finishing = true
+          try {
+            await Promise.allSettled(
+              [...active.viewers].map(async ([session, notified]) => {
+                if (notified) await notified
+                if (session.server.connected)
+                  await this.reload(session, session.state.step, undefined, true)
+                else if (session.state.mode === 'edit') {
+                  // A detached editor still owns a file bridge. Its snapshot
+                  // was never refreshed after the workspace changed.
+                  session.stale = true
+                } else if (session.status === 'launching')
+                  this.pendingRefreshes.add(session)
+              }),
+            )
+          } finally {
+            this.activeRuns.delete(workspacePath)
+          }
         })
     })
   }
@@ -248,7 +309,9 @@ export class ChipViewerSessions {
       // Include the viewer in the refresh even if its notification times out.
       active.viewers.set(
         session,
-        this.notify(session, active.request).catch(() => undefined),
+        session.state.mode === 'edit'
+          ? this.notify(session, active.request)
+          : this.notify(session, active.request).catch(() => undefined),
       )
       return
     }
@@ -258,7 +321,11 @@ export class ChipViewerSessions {
   }
 
   private handleConnected(session: ViewerSession): void {
-    if (this.activeRuns.has(session.workspacePath)) {
+    const active = this.activeRuns.get(session.workspacePath)
+    // A late handshake can arrive after release captured the viewer list.
+    // Queue its refresh behind the run instead of freezing the peer again.
+    if (active?.finishing) this.pendingRefreshes.add(session)
+    else if (active) {
       this.joinActiveRun(session)
       return
     }
@@ -280,9 +347,7 @@ export class ChipViewerSessions {
   async dispose(): Promise<void> {
     this.disposed = true
     this.processes.close()
-    // A reload can already be using temporary sidecars when the connection closes.
     await Promise.allSettled(this.queues.values())
-    await this.processes.disposeSidecars()
   }
 
   private waitForAnalysis(session: ViewerSession): Promise<void> {
@@ -307,12 +372,8 @@ export class ChipViewerSessions {
   }
 
   private async ensureView(workspacePath: string, step: string): Promise<ViewerSession> {
-    const mode = this.modeForStep(step)
-    const existing = this.processes.find(
-      workspacePath,
-      mode,
-      mode === 'edit' ? step : undefined,
-    )
+    const mode = 'view'
+    const existing = this.processes.find(workspacePath, mode)
     if (existing) {
       await this.processes.waitForConnection(existing)
       await this.switchSnapshot(existing, step)
@@ -322,15 +383,11 @@ export class ChipViewerSessions {
       {
         projectPath: workspacePath,
         step,
-        editDomain: resolveChipViewerEditDomain(step, mode),
+        editDomain: 'none',
       },
       mode,
     )
-    const launched = this.processes.find(
-      workspacePath,
-      mode,
-      mode === 'edit' ? step : undefined,
-    )
+    const launched = this.processes.find(workspacePath, mode)
     if (!launched)
       throw new Error('Chip Viewer exited before it could receive the target.')
     await this.processes.waitForConnection(launched)
@@ -347,68 +404,58 @@ export class ChipViewerSessions {
     const changedStep = previousStep !== step
     let previousSelection: ViewerSession['selection']
     try {
+      // The authenticated hello may arrive before the first drawable frame.
+      // Rust cannot service a reload until the initial snapshot is installed.
+      if (
+        session.state.mode === 'view' &&
+        (!session.state.snapshotEpoch || session.state.busy)
+      )
+        await this.waitForAnalysis(session)
       const snapshot =
         resolved ??
         (await this.options.resolveSnapshot(session.workspacePath, step, fixedScope))
-      const paths = await session.sidecars.forReload(snapshot.paths)
+      if (
+        session.state.mode === 'edit' &&
+        (changedStep || snapshot.paths.manifest !== session.result.geometryManifestPath)
+      )
+        throw new Error('Reopen the editor to change the ECCDB snapshot.')
+      const paths = snapshot.paths
+      const epoch = session.state.snapshotEpoch
+      if (changedStep && !session.capabilities?.includes('switch_step'))
+        throw new Error('This viewer does not support switching steps.')
       if (changedStep) {
         previousSelection = session.selection
         session.selection = undefined
         session.switchingStep = { step, previousEpoch: session.state.snapshotEpoch }
       }
-      const launchStep = eccFlowStepKey(step) === eccFlowStepKey(session.launchStep)
-      const domain =
-        session.state.mode === 'edit' ? resolveChipViewerEditDomain(step, 'edit') : 'none'
-      const editDomain = domain === 'macro' && !launchStep ? 'none' : domain
-      const command: import('@ecos-studio/shared').ChipViewerCommand =
-        changedStep && session.capabilities?.includes('switch_step') && paths.manifest
-          ? {
-              type: 'switch_step',
-              ...(session.state.mode === 'edit' ? { edit_domain: editDomain } : {}),
-              step: basename(snapshot.result.workspaceStepDirectory),
-              manifest_path: paths.manifest,
-              sidecars: paths,
-            }
-          : { type: 'reload_snapshot', ...paths }
-      try {
-        await session.server.sendCommand(command, SNAPSHOT_TIMEOUT_MS)
-      } catch (error) {
-        // A run can publish a new step after the native catalog was discovered.
-        if (
-          command.type !== 'switch_step' ||
-          !(error instanceof Error) ||
-          !error.message.includes('outside the workspace catalog')
-        )
-          throw error
-        await session.server.sendCommand(
-          { type: 'reload_snapshot', ...paths },
-          SNAPSHOT_TIMEOUT_MS,
-        )
-      }
+      const command: import('@ecos-studio/shared').ChipViewerCommand = changedStep
+        ? {
+            type: 'switch_step',
+            step,
+            manifest_path: snapshot.result.geometryManifestPath,
+            sidecars: paths,
+          }
+        : { type: 'reload_snapshot', ...paths }
+      await session.server.sendCommand(command, SNAPSHOT_TIMEOUT_MS)
       this.pendingRefreshes.delete(session)
-      session.sidecars.commit(paths)
+      if (session.state.snapshotEpoch <= epoch)
+        throw new Error('Chip Viewer did not load the requested snapshot.')
+      session.studioFreeze = false
       if (changedStep && session.state.open) {
         this.processes.publishClosed(session.state)
       }
       session.state.step = step
-      session.result = {
-        ...snapshot.result,
-        ...(session.state.mode === 'edit' && {
-          editCommandDirectory: session.launchResult.editCommandDirectory,
-          editResultDirectory: session.launchResult.editResultDirectory,
-          ...(launchStep && { macroStaging: session.launchResult.macroStaging }),
-        }),
-      }
-      if (changedStep) session.state.editDomain = editDomain
-      session.needsSnapshotResolution = false
-      if (session.state.mode === 'edit')
-        await this.options.onSnapshotReloaded?.(
-          session.workspacePath,
-          step,
-          session.launchResult.editCommandDirectory,
-        )
+      if (session.state.mode === 'view') session.result = snapshot.result
     } catch (error) {
-      if (fixedScope || session.state.snapshotUpdating) {
+      if (
+        (fixedScope || session.studioFreeze || session.state.snapshotUpdating) &&
+        session.state.mode === 'edit'
+      ) {
+        // Keep an editor frozen if its backing artifact was invalidated.
+        session.stale = true
+        session.server.close()
+      } else if (fixedScope || session.studioFreeze || session.state.snapshotUpdating) {
+        session.studioFreeze = false
         await session.server
           .sendCommand({ type: 'clear_snapshot_updating' }, CONNECTION_TIMEOUT_MS)
           .catch(() => undefined)
@@ -418,7 +465,7 @@ export class ChipViewerSessions {
       throw error
     } finally {
       session.switchingStep = undefined
-      session.state.snapshotUpdating = false
+      session.state.snapshotUpdating = Boolean(session.stale)
       if (session.state.open) {
         this.processes.publish(session.state)
         if (changedStep) this.processes.publishSelection(session)
@@ -428,8 +475,9 @@ export class ChipViewerSessions {
 
   private async switchSnapshot(session: ViewerSession, step: string): Promise<void> {
     const changedStep = step !== session.state.step
-    if (!changedStep && !session.needsSnapshotResolution) return
-    if (changedStep) this.assertCanChangeLayout(session.workspacePath)
+    if (!changedStep) return
+    if (this.isRunning(session.workspacePath)) throw new Error('Workspace is running.')
+    this.assertCanChangeLayout(session.workspacePath)
     const snapshot = await this.options.resolveSnapshot(session.workspacePath, step)
     await this.reload(session, step, snapshot)
   }

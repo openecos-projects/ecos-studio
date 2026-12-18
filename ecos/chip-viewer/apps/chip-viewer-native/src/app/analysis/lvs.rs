@@ -61,6 +61,19 @@ struct LvsFaultGroup {
 }
 
 impl LvsAnalysis {
+    pub(super) fn studio_group(
+        &self,
+        index: Option<usize>,
+        name: Option<&str>,
+    ) -> Option<(usize, Rect32)> {
+        let index = index.or_else(|| {
+            self.groups
+                .iter()
+                .position(|g| Some(g.net.as_str()) == name)
+        })?;
+        Some((index, self.groups.get(index)?.bbox?))
+    }
+
     pub(super) fn invalidate_locations(&mut self) {
         self.bbox = None;
         self.geometry = chip_view_backend::LvsGeometryHandle::null();

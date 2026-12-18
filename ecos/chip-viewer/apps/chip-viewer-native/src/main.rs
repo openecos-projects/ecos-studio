@@ -9,7 +9,9 @@ mod clock_tree;
 mod controls3d;
 mod geometry_maps;
 mod instance_visibility;
+mod ipc;
 mod ir_drop;
+const IPC_TOKEN_ENV: &str = "ECOS_CHIP_VIEWER_IPC_TOKEN";
 #[path = "macros/macro_interaction.rs"]
 mod macro_interaction;
 #[path = "macros/macro_ops.rs"]
@@ -49,6 +51,16 @@ pub enum RenderMode {
 
 #[derive(Debug, Parser)]
 struct Args {
+    /// ECOS Studio loopback port. The session token is passed only through the environment.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+    ipc_port: Option<u16>,
+    #[arg(long)]
+    studio_step: Option<String>,
+    #[arg(long, value_parser = ["none", "macro", "routing", "pdn"])]
+    studio_domain: Option<String>,
+    #[arg(long, value_enum, default_value = "dark")]
+    theme: app::UiTheme,
+
     #[arg(long)]
     manifest: Option<PathBuf>,
 
@@ -533,6 +545,13 @@ fn env_flag_requested(value: Option<&str>) -> bool {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let token = std::env::var(IPC_TOKEN_ENV).ok().filter(|s| !s.is_empty());
+    std::env::remove_var(IPC_TOKEN_ENV);
+    anyhow::ensure!(
+        args.ipc_port.is_none() || token.is_some(),
+        "Studio IPC requires a session token"
+    );
+    let fallback_token = token.clone();
 
     if let Some(output) = &args.write_thumbnail {
         let path = args.eccdb.as_ref().expect("clap requires --eccdb");
@@ -667,7 +686,7 @@ fn main() -> Result<()> {
                 Ok(Box::new(replay))
             }),
         );
-        return finish_native(result, render_mode);
+        return finish_native(result, render_mode, None);
     }
 
     let mode = args.mode.clone();
@@ -737,35 +756,44 @@ fn main() -> Result<()> {
                 RenderMode::EguiOnly => RenderMode::EguiOnly,
             };
 
-            Ok(Box::new(ChipViewerApp::open(
-                manifest,
-                explicit_eccdb,
-                mode,
-                edit_command_dir,
-                edit_result_dir,
-                edit_dirty,
-                macro_staging_file,
-                drc_data,
-                drc_statis,
-                antenna_data,
-                antenna_statis,
-                lvs_data,
-                map_root,
-                sta_feature_dir,
-                _cc.wgpu_render_state
-                    .as_ref()
-                    .map(|s| s.target_format)
-                    .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
-                actual_render_mode,
-                native_canvas_source,
-                native_save_snapshot,
-                manifest_bus_metadata,
-                geometry_companion,
-            )))
+            Ok(Box::new(
+                ChipViewerApp::open(
+                    manifest,
+                    explicit_eccdb,
+                    mode,
+                    edit_command_dir,
+                    edit_result_dir,
+                    edit_dirty,
+                    macro_staging_file,
+                    drc_data,
+                    drc_statis,
+                    antenna_data,
+                    antenna_statis,
+                    lvs_data,
+                    map_root,
+                    sta_feature_dir,
+                    _cc.wgpu_render_state
+                        .as_ref()
+                        .map(|s| s.target_format)
+                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
+                    actual_render_mode,
+                    native_canvas_source,
+                    native_save_snapshot,
+                    manifest_bus_metadata,
+                    geometry_companion,
+                )
+                .with_studio(
+                    &_cc.egui_ctx,
+                    args.theme,
+                    args.ipc_port.zip(token),
+                    args.studio_step,
+                    args.studio_domain,
+                ),
+            ))
         }),
     );
 
-    finish_native(run_result, render_mode)
+    finish_native(run_result, render_mode, fallback_token.as_deref())
 }
 
 fn print_native_backend_report(
@@ -799,7 +827,11 @@ fn print_native_backend_report(
     );
 }
 
-fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> anyhow::Result<()> {
+fn finish_native(
+    run_result: eframe::Result<()>,
+    render_mode: RenderMode,
+    token: Option<&str>,
+) -> anyhow::Result<()> {
     match run_result {
         Ok(()) => Ok(()),
         Err(err) => {
@@ -819,6 +851,9 @@ fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> any
                 cmd.arg("--egui-only");
                 cmd.env("ECOS_RENDER_MODE", "egui-only");
                 cmd.env("ECOS_RESTARTED_WITH_SAFE_MODE", "1");
+                if let Some(token) = token {
+                    cmd.env(IPC_TOKEN_ENV, token);
+                }
                 let status = cmd.status()?;
                 std::process::exit(status.code().unwrap_or(1));
             }
@@ -849,6 +884,9 @@ fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> any
                 cmd.env_remove("WAYLAND_SOCKET");
                 cmd.env("ECOS_WINDOW_BACKEND", "x11");
                 cmd.env("ECOS_RESTARTED_WITH_X11", "1");
+                if let Some(token) = token {
+                    cmd.env(IPC_TOKEN_ENV, token);
+                }
                 let status = cmd.status()?;
                 std::process::exit(status.code().unwrap_or(1));
             }

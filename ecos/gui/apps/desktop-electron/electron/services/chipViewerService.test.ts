@@ -18,6 +18,10 @@ import { dirname, join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceStepInfoResult } from '@ecos-studio/shared'
 import { ChipViewerService, type ChipViewerServiceOptions } from './chipViewerService'
+import {
+  createMemoryViewerServer,
+  viewerHello,
+} from './chipViewer/chipViewerIpcTestUtils'
 import { eccdbSnapshot } from './eccdbSnapshotFixture'
 
 import * as replayService from './replayService'
@@ -84,6 +88,18 @@ function createSpawnedViewerProcess() {
   return child
 }
 
+function liveViewArgs(step: string) {
+  return [
+    '--ipc-port',
+    '12345',
+    '--theme',
+    'dark',
+    '--studio-step',
+    step,
+    '--studio-domain',
+    'none',
+  ]
+}
 function createService(options: {
   appPath?: string
   bridgeIdFactory?: (sequence: number) => string
@@ -161,7 +177,12 @@ function createService(options: {
       workspaceRevision: 1,
     })),
   }
+  let server: ReturnType<typeof createMemoryViewerServer>
   const service = new ChipViewerService({
+    createViewerIpcServer(callbacks) {
+      server = createMemoryViewerServer(callbacks)
+      return server.ipc
+    },
     appPath: options.appPath ?? join(REPO_ROOT, 'ecos/gui/apps/desktop-electron'),
     ...(options.useDefaultBridgeIdFactory
       ? {}
@@ -203,6 +224,7 @@ function createService(options: {
   })
 
   return {
+    liveServer: () => server,
     closeLogFile,
     ensureDirectory,
     execFile,
@@ -241,6 +263,313 @@ describe('ChipViewerService', () => {
     expect(spawnProcess).not.toHaveBeenCalled()
     await finish()
   })
+
+  it.each([
+    'reject',
+    'timeout',
+    'disconnect',
+    'dirty',
+    'rollbackFailure',
+    'lostAfterFreeze',
+    'lostAfterNotify',
+    'resume',
+    'resumeCrash',
+    'resumeDirty',
+    'stale',
+    'success',
+  ] as const)(
+    'requires the native editor to freeze before a run and releases exactly once (%s)',
+    async (scenario) => {
+      const { cargoManifest, viewer } = devChipViewerPaths()
+      const {
+        service,
+        spawnedProcess,
+        liveServer,
+        spawnProcess,
+        watchDirectory,
+        writeTextFile,
+      } = createService({
+        readTextFile: async () =>
+          JSON.stringify({
+            action: 'save',
+            command_id: 6,
+            native_dbu_per_micron: 2000,
+            native_placements: [
+              {
+                name: 'u_macro',
+                x_dbu: 6000,
+                y_dbu: 4000,
+                orient: 'R90',
+                status: 'fixed',
+              },
+            ],
+          }),
+        existingPaths: [cargoManifest, viewer],
+        env: { DISPLAY: ':99', ECOS_CHIP_VIEWER_IPC_TOKEN: 'inherited' },
+      })
+      const step = 'pre_floorplan'
+      const workspacePath = PROJECT_ROOT
+      const request = { projectPath: workspacePath, step, mode: 'edit' } as const
+      await service.open(request)
+      const { ipc, connect } = liveServer()
+      const [, args, options] = vi.mocked(spawnProcess).mock.calls[0]!
+      expect(options?.env.ECOS_CHIP_VIEWER_IPC_TOKEN === ipc.token).toBe(true)
+      expect(ipc.token === 'inherited' || args?.includes(ipc.token)).toBe(false)
+      const peer = connect()
+      const send = (value: unknown) => peer.write(JSON.stringify(value) + '\n')
+      const hello = viewerHello(ipc.token)
+      send({
+        ...hello,
+        mode: 'edit',
+        capabilities: [...hello.capabilities, 'notify_snapshot_updating'],
+      })
+      expect(await ipc.ready).toBe(true)
+      expect(service.isLayoutEditActive(workspacePath)).toBe(true)
+      const state = {
+        type: 'state_changed',
+        mode: 'edit',
+        edit_domain: 'macro',
+        step,
+        manifest_path: DESIGN,
+        theme: 'dark',
+        dirty: false,
+        busy: false,
+        snapshot_updating: false,
+        snapshot_epoch: 1,
+      }
+      send(state)
+      await vi.waitFor(() =>
+        expect(service.isLayoutEditActive(workspacePath)).toBe(false),
+      )
+      if (
+        scenario === 'resume' ||
+        scenario === 'resumeCrash' ||
+        scenario === 'resumeDirty'
+      ) {
+        const resume = vi.fn()
+        service.onResumeFlow = resume
+        send({ type: 'resume_flow', step })
+        // Native disables edits locally between Resume Flow and window close.
+        send({ ...state, snapshot_updating: true, dirty: scenario === 'resumeDirty' })
+        send({ type: 'closing' })
+        await vi.waitFor(() => expect(ipc.connected).toBe(false))
+        expect(resume).not.toHaveBeenCalled()
+        spawnedProcess.emit('exit', scenario === 'resumeCrash' ? 1 : 0, null)
+        if (scenario === 'resume') {
+          expect(resume).toHaveBeenCalledExactlyOnceWith({ workspacePath, step })
+        } else expect(resume).not.toHaveBeenCalled()
+        await service.dispose()
+        return
+      }
+      const commands: string[] = []
+      peer.on('data', (data: Buffer) => {
+        const cmd = JSON.parse(data.toString())
+        commands.push(cmd.type)
+        if (cmd.type === 'notify_snapshot_updating') {
+          if (scenario === 'disconnect') {
+            peer.destroy()
+            return
+          }
+          if (scenario === 'timeout') return
+          if (scenario !== 'reject' && scenario !== 'rollbackFailure')
+            send({ ...state, dirty: scenario === 'dirty', snapshot_updating: true })
+          if (scenario === 'reject' || scenario === 'rollbackFailure') {
+            send({
+              type: 'command_ack',
+              request_id: cmd.request_id,
+              ok: false,
+              error: 'busy',
+            })
+            return
+          }
+        }
+        if (cmd.type === 'clear_snapshot_updating' && scenario === 'rollbackFailure') {
+          send({
+            type: 'command_ack',
+            request_id: cmd.request_id,
+            ok: false,
+            error: 'lost sync',
+          })
+          return
+        }
+        if (cmd.type === 'reload_snapshot' && scenario === 'success')
+          send({ ...state, snapshot_epoch: 2 })
+        send({ type: 'command_ack', request_id: cmd.request_id, ok: true, error: null })
+      })
+      const run = () => service.beginWorkspaceRun({ workspacePath }, vi.fn())
+      if (scenario === 'lostAfterFreeze' || scenario === 'lostAfterNotify') {
+        const release = scenario === 'lostAfterFreeze' ? await run() : undefined
+        if (!release) await service.notifySnapshotUpdating({ workspacePath })
+        peer.destroy()
+        await vi.waitFor(() => expect(ipc.connected).toBe(false))
+        await release?.()
+        watchDirectory.mock.calls[0]?.[1]('control-save-6.json')
+        await vi.waitFor(() =>
+          expect(writeTextFile).toHaveBeenCalledWith(
+            expect.stringContaining('control-result-save-6.json.tmp'),
+            expect.stringContaining('snapshot has expired'),
+          ),
+        )
+        expect(service.isLayoutEditActive(workspacePath)).toBe(true)
+      } else if (scenario === 'success' || scenario === 'stale') {
+        const release = await run()
+        await expect(
+          service.reloadSnapshot({ workspacePath: workspacePath + '/.' }),
+        ).rejects.toThrow('running')
+        await expect(run()).rejects.toMatchObject({ code: 'WORKSPACE_MUTATION_BUSY' })
+        await release()
+        await release()
+        expect(commands).toEqual(['notify_snapshot_updating', 'reload_snapshot'])
+        expect(service.isLayoutEditActive(workspacePath)).toBe(scenario === 'stale')
+      } else {
+        await expect(run()).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+        expect(commands).toEqual(
+          scenario === 'disconnect'
+            ? ['notify_snapshot_updating']
+            : ['notify_snapshot_updating', 'clear_snapshot_updating'],
+        )
+        expect(service.isLayoutEditActive(workspacePath)).toBe(
+          scenario === 'dirty' ||
+            scenario === 'disconnect' ||
+            scenario === 'rollbackFailure',
+        )
+      }
+      spawnedProcess.emit('exit', 0, null)
+      const release = await run()
+      await release()
+      await service.dispose()
+    },
+  )
+
+  it.each(['same', 'different', 'late', 'reject'] as const)(
+    'keeps views frozen across a run and drains all notified peers (%s)',
+    async (scenario) => {
+      const viewStep = scenario === 'different' ? 'placement' : 'pre_floorplan'
+      const { cargoManifest, viewer } = devChipViewerPaths()
+      const { service, spawnedProcess, liveServer } = createService({
+        existingPaths: [cargoManifest, viewer],
+      })
+      const workspacePath = PROJECT_ROOT
+      const step = 'pre_floorplan'
+      const commands = { view: [] as string[], edit: [] as string[] }
+      let pending: (() => void) | undefined
+      let rejectView = false
+      let firstFrame: (() => void) | undefined
+      const attach = async (mode: 'view' | 'edit') => {
+        const peerStep = mode === 'view' ? viewStep : step
+
+        const { ipc, connect } = liveServer()
+        const peer = connect()
+        const send = (value: unknown) => peer.write(JSON.stringify(value) + '\n')
+        const hello = viewerHello(ipc.token)
+        send({
+          ...hello,
+          mode,
+          capabilities: [
+            ...hello.capabilities,
+            'notify_snapshot_updating',
+            'switch_step',
+          ],
+        })
+        expect(await ipc.ready).toBe(true)
+        let epoch = 1
+        const state = (updating: boolean) =>
+          send({
+            type: 'state_changed',
+            mode,
+            step: peerStep,
+            edit_domain: mode === 'view' ? 'none' : 'macro',
+            manifest_path: DESIGN,
+            theme: 'dark',
+            dirty: false,
+            busy: false,
+            snapshot_updating: updating,
+            snapshot_epoch: epoch,
+          })
+        if (scenario === 'late' && mode === 'view') firstFrame = () => state(false)
+        else state(false)
+        peer.on('data', (data: Buffer) => {
+          const cmd = JSON.parse(data.toString())
+          commands[mode].push(cmd.type)
+          const respond = () => {
+            if (cmd.type === 'reload_snapshot') epoch++
+            state(cmd.type === 'notify_snapshot_updating')
+            send({
+              type: 'command_ack',
+              request_id: cmd.request_id,
+              ok: true,
+              error: null,
+            })
+          }
+          if (cmd.type === 'reload_snapshot' && rejectView && mode === 'view') {
+            send({
+              type: 'command_ack',
+              request_id: cmd.request_id,
+              ok: false,
+              error: 'stale view',
+            })
+          } else if (
+            cmd.type === 'reload_snapshot' &&
+            mode === 'edit' &&
+            (rejectView || scenario === 'late')
+          ) {
+            pending = respond
+          } else respond()
+        })
+      }
+      await service.open({ projectPath: workspacePath, step, mode: 'edit' })
+      await attach('edit')
+      await service.open({ projectPath: workspacePath, step: viewStep, mode: 'view' })
+      if (scenario !== 'late') await attach('view')
+      await vi.waitFor(() =>
+        expect(service.isLayoutEditActive(workspacePath)).toBe(false),
+      )
+      const release = await service.beginWorkspaceRun({ workspacePath }, vi.fn())
+      const cycle = ['notify_snapshot_updating', 'reload_snapshot']
+      if (scenario === 'late') {
+        const finishing = release()
+        await vi.waitFor(() => expect(pending).toBeDefined())
+        await attach('view')
+        pending!()
+        await finishing
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        expect(commands.view).toEqual([])
+        firstFrame!()
+        await vi.waitFor(() => expect(commands.view).toEqual(['reload_snapshot']))
+        expect(commands.edit).toEqual(cycle)
+      } else {
+        await expect(
+          service.open({ projectPath: workspacePath, step: 'routing', mode: 'view' }),
+        ).rejects.toThrow('running')
+        await release()
+        await service.notifySnapshotUpdating({ workspacePath })
+        rejectView = scenario === 'reject'
+        const reload = service.reloadSnapshot({ workspacePath, step })
+        if (rejectView) {
+          const settled = vi.fn()
+          const result = reload.then(settled, settled)
+          await vi.waitFor(() => {
+            expect(pending).toBeDefined()
+            expect(commands.view.at(-1)).toBe('clear_snapshot_updating')
+          })
+          expect(settled).not.toHaveBeenCalled()
+          pending!()
+          await result
+          expect(settled).toHaveBeenCalledWith(
+            expect.objectContaining({ message: expect.stringContaining('stale view') }),
+          )
+        } else await reload
+        expect(commands.view).toEqual([
+          ...cycle,
+          ...cycle,
+          ...(rejectView ? ['clear_snapshot_updating'] : []),
+        ])
+        expect(commands.edit).toEqual([...cycle, ...cycle])
+      }
+      spawnedProcess.emit('exit', 0, null)
+      await service.dispose()
+    },
+  )
 
   it('tracks a launched viewer until its native process exits', async () => {
     const devBinaries = devChipViewerPaths()
@@ -443,6 +772,7 @@ describe('ChipViewerService', () => {
         DRC_DATA_PATH,
         '--drc-statis',
         DRC_STATIS_PATH,
+        ...liveViewArgs('drc'),
       ],
       expect.objectContaining({
         detached: true,
@@ -486,7 +816,7 @@ describe('ChipViewerService', () => {
 
       expect(spawnProcess).toHaveBeenCalledWith(
         devBinaries.viewer,
-        ['--eccdb', manifest, '--mode', 'view'],
+        ['--eccdb', manifest, '--mode', 'view', ...liveViewArgs(step)],
         expect.any(Object),
       )
     },
@@ -518,7 +848,15 @@ describe('ChipViewerService', () => {
 
       expect(spawnProcess).toHaveBeenCalledWith(
         devBinaries.viewer,
-        ['--eccdb', manifest, '--mode', 'view', '--antenna-data', antennaDataPath],
+        [
+          '--eccdb',
+          manifest,
+          '--mode',
+          'view',
+          '--antenna-data',
+          antennaDataPath,
+          ...liveViewArgs('Antenna Check'),
+        ],
         expect.objectContaining({
           env: expect.objectContaining({ ECOS_CHIP_VIEWER_STEP: 'Antenna Check' }),
           detached: true,
@@ -568,6 +906,7 @@ describe('ChipViewerService', () => {
         DRC_DATA_PATH,
         '--drc-statis',
         DRC_STATIS_PATH,
+        ...liveViewArgs('drc_ecc'),
       ],
       expect.objectContaining({
         detached: true,
@@ -615,6 +954,7 @@ describe('ChipViewerService', () => {
             '--mode',
             'view',
             ...(passesMapRoot ? ['--map-root', feature] : []),
+            ...liveViewArgs('powerAnalysis'),
           ],
           expect.anything(),
         )
@@ -665,7 +1005,15 @@ describe('ChipViewerService', () => {
 
     expect(spawnProcess).toHaveBeenCalledWith(
       devBinaries.viewer,
-      ['--eccdb', DESIGN, '--mode', 'view', '--lvs-data', LVS_DATA_PATH],
+      [
+        '--eccdb',
+        DESIGN,
+        '--mode',
+        'view',
+        '--lvs-data',
+        LVS_DATA_PATH,
+        ...liveViewArgs('lvs'),
+      ],
       expect.objectContaining({
         detached: true,
         stdio: ['ignore', expect.any(Number), expect.any(Number)],
@@ -687,7 +1035,7 @@ describe('ChipViewerService', () => {
 
     expect(spawnProcess).toHaveBeenCalledWith(
       devBinaries.viewer,
-      ['--eccdb', DESIGN, '--mode', 'view'],
+      ['--eccdb', DESIGN, '--mode', 'view', ...liveViewArgs(STEP_NAME)],
       expect.objectContaining({
         detached: true,
         stdio: ['ignore', expect.any(Number), expect.any(Number)],
@@ -709,7 +1057,15 @@ describe('ChipViewerService', () => {
 
     expect(spawnProcess).toHaveBeenCalledWith(
       devBinaries.viewer,
-      ['--eccdb', DESIGN, '--mode', 'view', '--sta-feature-dir', MAP_ROOT_PATH],
+      [
+        '--eccdb',
+        DESIGN,
+        '--mode',
+        'view',
+        '--sta-feature-dir',
+        MAP_ROOT_PATH,
+        ...liveViewArgs('sta_ecc'),
+      ],
       expect.objectContaining({
         detached: true,
         stdio: ['ignore', expect.any(Number), expect.any(Number)],
@@ -983,7 +1339,7 @@ describe('ChipViewerService', () => {
     )
     expect(spawnProcess).toHaveBeenCalledWith(
       devBinaries.viewer,
-      ['--eccdb', DESIGN, '--mode', 'view'],
+      ['--eccdb', DESIGN, '--mode', 'view', ...liveViewArgs(STEP_NAME)],
       expect.any(Object),
     )
   })
@@ -1072,7 +1428,7 @@ describe('ChipViewerService', () => {
         await service.open(request)
         expect(spawnProcess).toHaveBeenCalledWith(
           expected,
-          ['--eccdb', DESIGN, '--mode', 'view'],
+          ['--eccdb', DESIGN, '--mode', 'view', ...liveViewArgs(STEP_NAME)],
           expect.any(Object),
         )
         expect(execFile).not.toHaveBeenCalled()
@@ -1114,7 +1470,7 @@ describe('ChipViewerService', () => {
 
       expect(spawnProcess).toHaveBeenCalledWith(
         viewer,
-        ['--eccdb', DESIGN, '--mode', 'view'],
+        ['--eccdb', DESIGN, '--mode', 'view', ...liveViewArgs(STEP_NAME)],
         expect.any(Object),
       )
       expect(execFile).not.toHaveBeenCalled()
@@ -1250,6 +1606,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
           'view',
           '--geometry-companion',
           join(output, 'geometry', 'geometry.manifest'),
+          ...liveViewArgs(step),
         ],
         expect.any(Object),
       )
@@ -1273,7 +1630,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     })
     expect(spawnProcess).toHaveBeenCalledWith(
       viewer,
-      ['--eccdb', bundle, '--mode', 'view'],
+      ['--eccdb', bundle, '--mode', 'view', ...liveViewArgs('defview')],
       expect.any(Object),
     )
   })
@@ -1368,6 +1725,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
         'view',
         '--geometry-companion',
         join(geometry, 'geometry.manifest'),
+        ...liveViewArgs(step),
       ],
       expect.any(Object),
     )
@@ -1724,6 +2082,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       service,
       snapshotPath,
       spawnProcess,
+      spawnedProcess,
       viewer,
     } = await prepareWorkspace(eccdbSnapshot(), 'drc')
     await expect(service.open({ projectPath, step })).resolves.toMatchObject({
@@ -1731,16 +2090,18 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     })
     expect(spawnProcess).toHaveBeenLastCalledWith(
       viewer,
-      ['--eccdb', snapshotPath, '--mode', 'view'],
+      ['--eccdb', snapshotPath, '--mode', 'view', ...liveViewArgs(step)],
       expect.objectContaining({
         env: expect.objectContaining({ ECOS_CHIP_VIEWER_STEP: step }),
       }),
     )
+    spawnedProcess.emit('exit', 0, null)
     const displayManifest = join(output, 'display.manifest')
     await writeFile(displayManifest, 'display.0000=display/0000.gdisplay\n')
     await expect(service.open({ projectPath, step })).resolves.toMatchObject({
       spawned: true,
     })
+    spawnedProcess.emit('exit', 0, null)
     await rm(displayManifest)
     const sidecar = join(stepPath, 'feature', 'drc.step.json')
     await mkdir(join(stepPath, 'feature'))
@@ -1751,6 +2112,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       expect.arrayContaining(['--drc-data', sidecar]),
       expect.any(Object),
     )
+    spawnedProcess.emit('exit', 0, null)
     await rm(sidecar)
     const geometry = join(output, 'geometry')
     const companion = join(geometry, 'geometry.manifest')
@@ -1760,10 +2122,19 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     await service.open({ projectPath, step })
     expect(spawnProcess).toHaveBeenLastCalledWith(
       viewer,
-      ['--eccdb', snapshotPath, '--mode', 'view', '--geometry-companion', companion],
+      [
+        '--eccdb',
+        snapshotPath,
+        '--mode',
+        'view',
+        '--geometry-companion',
+        companion,
+        ...liveViewArgs(step),
+      ],
       expect.any(Object),
     )
 
+    spawnedProcess.emit('exit', 0, null)
     await rm(geometry, { recursive: true })
     await writeFile(sidecar, JSON.stringify({ drc: { distribution: {} } }))
     await writeFile(snapshotPath, eccdbSnapshot({ drc: true }))

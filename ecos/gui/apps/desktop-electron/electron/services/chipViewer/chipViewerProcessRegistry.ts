@@ -1,23 +1,16 @@
-import { dirname, basename, join } from 'node:path'
-import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 import type {
   ChipViewerIpcMode,
-  ChipViewerEditEvent,
-  ChipViewerCommand,
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
-  ChipViewerSnapshotPaths,
   ChipViewerStateEvent,
   ChipViewerTheme,
 } from '@ecos-studio/shared'
 import { eccFlowStepKey } from '@ecos-studio/shared'
 import { ChipViewerIpcServer, type ViewerCallbacks } from './chipViewerIpcServer'
-import { ViewerSidecars } from './chipViewerSidecars'
 
 export const CONNECTION_TIMEOUT_MS = 10_000
-export type ViewerEditHandler = (event: ChipViewerEditEvent) => Promise<ChipViewerCommand>
 export type ViewerServerFactory = (callbacks: ViewerCallbacks) => ChipViewerIpcServer
 
 export interface ViewerSession {
@@ -26,13 +19,14 @@ export interface ViewerSession {
   status: 'launching' | 'connected' | 'disconnected'
   state: ChipViewerStateEvent
   result: ChipViewerOpenResult
-  launchResult: ChipViewerOpenResult
-  launchStep: string
-  needsSnapshotResolution?: boolean
+  stale?: boolean
+  // Native also sets snapshotUpdating locally while closing for Resume Flow.
+  // Only a freeze initiated by Studio invalidates the editor on disconnect.
+  studioFreeze?: boolean
+  multiFile: boolean
   selection?: ChipViewerSelectionEvent
   switchingStep?: { step: string; previousEpoch: number }
   desiredTheme: ChipViewerTheme
-  sidecars: ViewerSidecars
   capabilities?: string[]
   stateListeners: Set<() => void>
 }
@@ -72,9 +66,7 @@ export class ChipViewerProcessRegistry {
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
     result: ChipViewerOpenResult,
-    paths: ChipViewerSnapshotPaths,
-    dirty = false,
-    handleEdit?: ViewerEditHandler,
+    multiFile: boolean,
   ) {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const workspacePath = request.projectPath
@@ -85,7 +77,7 @@ export class ChipViewerProcessRegistry {
       mode,
       open: false,
       theme: request.theme ?? this.theme,
-      dirty,
+      dirty: false,
       busy: false,
       editOpen: mode === 'edit',
       saving: false,
@@ -97,21 +89,15 @@ export class ChipViewerProcessRegistry {
     const disconnected = () => {
       if (session.status === 'disconnected') return
       session.status = 'disconnected'
+      if (state.mode === 'edit' && session.studioFreeze) session.stale = true
       state.open = false
       session.selection = undefined
       for (const listener of session.stateListeners) listener()
       this.publishClosed(state)
     }
+    let resume = false
+    let closing = false
     const server = createServer({
-      onEdit: (event) => {
-        if (mode !== 'edit' || !handleEdit || !state.open) {
-          server.close()
-          return
-        }
-        void handleEdit(event)
-          .then((reply) => server.sendCommand(reply))
-          .catch(() => server.close())
-      },
       onHello: (hello) => {
         if (hello.mode !== mode) {
           server.close()
@@ -121,8 +107,6 @@ export class ChipViewerProcessRegistry {
         session.status = 'connected'
         state.open = true
         state.theme = hello.theme
-        if (mode === 'edit' && handleEdit && hello.capabilities.includes('edit_ipc'))
-          void server.sendCommand({ type: 'enable_edit_ipc' }).catch(() => undefined)
         this.publish(state)
         this.options.onConnected?.(session)
         if (state.theme !== session.desiredTheme) {
@@ -135,43 +119,31 @@ export class ChipViewerProcessRegistry {
         }
       },
       onStateChanged: (event) => {
-        if (!state.open || event.mode !== mode) return
-        const reportedStep = event.step ?? state.step
-        if (!session.switchingStep && isWorkspaceStepDirectory(reportedStep)) {
-          const manifest = event.manifest_path
-          const directory = manifest ? dirname(dirname(dirname(manifest))) : undefined
-          const validPath =
-            directory &&
-            isWorkspaceStepDirectory(basename(directory)) &&
-            manifest ===
-              join(
-                workspacePath,
-                basename(directory),
-                'output',
-                'geometry',
-                'geometry.manifest',
-              )
-          if (
-            (!manifest || validPath) &&
-            (eccFlowStepKey(state.step) !== eccFlowStepKey(reportedStep) ||
-              (manifest && manifest !== session.result.geometryManifestPath))
-          ) {
-            this.publishClosed(state)
-            state.step = reportedStep
-            session.needsSnapshotResolution = !manifest
-            if (manifest && directory)
-              session.result = {
-                ...session.result,
-                geometryManifestPath: manifest,
-                workspaceStepDirectory: directory,
-                macroStaging:
-                  manifest === session.launchResult.geometryManifestPath
-                    ? session.launchResult.macroStaging
-                    : undefined,
-              }
-            session.selection = undefined
-          }
+        if (!state.open) return
+        if (
+          event.mode !== mode ||
+          (mode === 'view' &&
+            (event.dirty || (event.edit_domain ?? event.editDomain ?? 'none') !== 'none'))
+        ) {
+          resume = false
+          server.close()
+          return
         }
+        // Only Studio may retarget the command bridge. An edit process
+        // must stay bound to its launch snapshot and domain until it exits.
+        if (
+          mode === 'edit' &&
+          (event.step !== request.step ||
+            event.manifest_path !== result.geometryManifestPath ||
+            (event.edit_domain ?? event.editDomain) !== request.editDomain)
+        ) {
+          server.close()
+          return
+        }
+        if (event.snapshot_epoch < state.snapshotEpoch) return
+        if (event.dirty || event.busy || event.snapshot_epoch !== state.snapshotEpoch)
+          resume = false
+        if (event.snapshot_epoch !== state.snapshotEpoch) session.selection = undefined
         Object.assign(state, {
           editDomain: event.edit_domain ?? event.editDomain ?? state.editDomain,
           theme: event.theme,
@@ -205,13 +177,23 @@ export class ChipViewerProcessRegistry {
         this.publishSelection(session)
       },
       onResumeFlow: (event) => {
-        if (!state.open || mode !== 'edit') return
-        this.options.onResumeFlow?.({
-          workspacePath,
-          step: event.step ?? state.step,
-        })
+        if (
+          state.open &&
+          mode === 'edit' &&
+          event.step === request.step &&
+          state.snapshotEpoch > 0 &&
+          !session.studioFreeze &&
+          !state.snapshotUpdating &&
+          !state.dirty &&
+          !state.busy &&
+          !this.options.isSaving(workspacePath)
+        )
+          resume = true
       },
-      onClosing: disconnected,
+      onClosing: () => {
+        closing = true
+        disconnected()
+      },
       onDisconnect: disconnected,
     })
     const session: ViewerSession = {
@@ -220,29 +202,46 @@ export class ChipViewerProcessRegistry {
       state,
       workspacePath,
       result,
-      launchResult: result,
-      launchStep: request.step,
       desiredTheme: state.theme,
-      sidecars: new ViewerSidecars(paths),
+      multiFile,
       stateListeners: new Set(),
     }
     this.sessions.add(session)
     if (state.editOpen) this.publish(state)
-    const release = () => {
+    const release = (success = false) => {
       if (!this.sessions.delete(session)) return
       session.status = 'disconnected'
       state.open = false
       server.close()
       for (const listener of session.stateListeners) listener()
-      void session.sidecars.dispose().catch(() => undefined)
       this.publishClosed(state)
+      if (
+        success &&
+        resume &&
+        closing &&
+        !session.stale &&
+        !state.busy &&
+        !state.dirty &&
+        !this.disposed &&
+        !this.options.isSaving(workspacePath)
+      )
+        this.options.onResumeFlow?.({ workspacePath, step: request.step })
     }
     try {
       const port = await server.listen()
       if (this.disposed) throw new Error('Chip Viewer is shutting down.')
       this.options.onRegistered?.(session)
       return {
-        args: ['--ipc-port', String(port), '--theme', session.desiredTheme],
+        args: [
+          '--ipc-port',
+          String(port),
+          '--theme',
+          session.desiredTheme,
+          '--studio-step',
+          request.step,
+          '--studio-domain',
+          request.editDomain ?? 'none',
+        ],
         ready: server.ready,
         token: server.token,
         release,
@@ -261,47 +260,33 @@ export class ChipViewerProcessRegistry {
     )
   }
 
-  clearWireDirty(workspacePath: string, commandDirectory: string): void {
-    const session = this.forWorkspace(workspacePath).find(
-      (entry) => entry.launchResult.editCommandDirectory === commandDirectory,
-    )
-    if (session?.state.dirty) {
-      session.state.dirty = false
-      if (session.state.open) this.publish(session.state)
-    }
-  }
-
-  currentEditTarget(
-    workspacePath: string,
-    editCommandDirectory: string,
-  ): { step: string; manifest: string } | undefined {
-    const session = this.forWorkspace(workspacePath).find(
-      (entry) => entry.launchResult.editCommandDirectory === editCommandDirectory,
-    )
-    if (!session || session.switchingStep || session.needsSnapshotResolution)
-      return undefined
-    return { step: session.state.step, manifest: session.result.geometryManifestPath }
-  }
-
-  isEditSnapshotCurrent(
-    workspacePath: string,
-    step: string,
-    editCommandDirectory: string,
-  ): boolean {
-    const session = this.forWorkspace(workspacePath).find(
-      (entry) => entry.launchResult.editCommandDirectory === editCommandDirectory,
-    )
-    return (
-      !session ||
-      (!session.switchingStep &&
-        !session.needsSnapshotResolution &&
-        eccFlowStepKey(session.state.step) === eccFlowStepKey(step) &&
-        session.result.geometryManifestPath === session.launchResult.geometryManifestPath)
+  blocksPublication(workspacePath: string, directory: string): boolean {
+    return this.forWorkspace(workspacePath).some(
+      (session) =>
+        session.result.editCommandDirectory === directory &&
+        (session.stale || session.studioFreeze),
     )
   }
 
-  hasDirtyProcess(workspacePath: string): boolean {
-    return this.forWorkspace(workspacePath).some((session) => session.state.dirty)
+  blocksRun(workspacePath: string): boolean {
+    // Hold the lock through startup or loss of authentication, even if the
+    // socket closed while the native process still owns its file bridge.
+    return this.forWorkspace(workspacePath).some((session) => {
+      const { state, server, capabilities } = session
+      return (
+        state.mode === 'edit' &&
+        (!server.connected ||
+          !state.open ||
+          state.snapshotEpoch === 0 ||
+          state.dirty ||
+          state.busy ||
+          session.stale ||
+          session.multiFile ||
+          !capabilities?.includes('notify_snapshot_updating') ||
+          !capabilities.includes('reload_snapshot') ||
+          !capabilities.includes('clear_snapshot_updating'))
+      )
+    })
   }
 
   hasEditProcess(workspacePath: string): boolean {
@@ -360,12 +345,6 @@ export class ChipViewerProcessRegistry {
     return this.forWorkspace(workspacePath).find(
       (session) =>
         session.state.mode === mode &&
-        (mode !== 'edit' ||
-          session.state.editDomain === 'pdn' ||
-          session.state.editDomain === 'routing' ||
-          (eccFlowStepKey(session.launchStep) === eccFlowStepKey(session.state.step) &&
-            session.launchResult.geometryManifestPath ===
-              session.result.geometryManifestPath)) &&
         (step === undefined ||
           eccFlowStepKey(session.state.step) === eccFlowStepKey(step)),
     )
@@ -429,11 +408,5 @@ export class ChipViewerProcessRegistry {
   close(): void {
     this.disposed = true
     for (const session of this.sessions) session.server.close()
-  }
-
-  async disposeSidecars(): Promise<void> {
-    await Promise.allSettled(
-      [...this.sessions].map((session) => session.sidecars.dispose()),
-    )
   }
 }

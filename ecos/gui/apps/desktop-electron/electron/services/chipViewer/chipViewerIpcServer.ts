@@ -37,7 +37,7 @@ function parseWireValue(
   context?: { source?: string },
 ): unknown {
   if (
-    (key === 'shape_id' || key === 'snapshot_epoch') &&
+    (key === 'shape_id' || key === 'snapshot_epoch' || key === 'revision') &&
     typeof value === 'number' &&
     (!safeUnsignedInteger(value) ||
       (context?.source !== undefined && !/^\d+$/.test(context.source)))
@@ -73,7 +73,31 @@ function validState(
     typeof value.dirty === 'boolean' &&
     typeof value.busy === 'boolean' &&
     typeof value.snapshot_updating === 'boolean' &&
-    safeUnsignedInteger(value.snapshot_epoch)
+    safeUnsignedInteger(value.snapshot_epoch) &&
+    (value.revision === undefined || safeUnsignedInteger(value.revision))
+  )
+}
+
+function validBounds(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 4 &&
+    Array.from(value).every(
+      (part) => integer(part) && part >= -2147483648 && part <= 2147483647,
+    )
+  )
+}
+
+function validMutation(command: ChipViewerCommand): boolean {
+  if (command.type !== 'move_shape' && command.type !== 'discard_edits') return true
+  return (
+    safeUnsignedInteger(command.expected_epoch) &&
+    safeUnsignedInteger(command.expected_version) &&
+    (command.type === 'discard_edits' ||
+      (safeUnsignedInteger(command.shape_id) &&
+        typeof command.instance_name === 'string' &&
+        command.instance_name.length > 0 &&
+        validBounds(command.requested_bbox)))
   )
 }
 
@@ -90,12 +114,7 @@ function validSelection(
     [value.layer_name, value.instance_name, value.net_name, value.pin_name].every(
       nullableString,
     ) &&
-    (value.bbox === null ||
-      (Array.isArray(value.bbox) &&
-        value.bbox.length === 4 &&
-        value.bbox.every(
-          (part) => integer(part) && part >= -2147483648 && part <= 2147483647,
-        )))
+    (value.bbox === null || validBounds(value.bbox))
   )
 }
 
@@ -167,6 +186,8 @@ export class ChipViewerIpcServer {
     const socket = this.active
     if (!socket || !this.connected)
       return Promise.reject(new Error('Chip Viewer IPC is disconnected.'))
+    if (!validMutation(command))
+      return Promise.reject(new Error('Invalid native edit command.'))
     return new Promise((resolve, reject) => {
       const requestId = randomUUID()
       const payload = JSON.stringify({ ...command, request_id: requestId })

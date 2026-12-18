@@ -173,12 +173,27 @@ describe('development wrappers', () => {
     expect(launchOrder).toEqual(['build', 'spawn'])
     expect(chipSpawnProcess).toHaveBeenCalledWith(
       chipViewerWrapperPath,
-      ['--eccdb', design, '--mode', 'view'],
+      [
+        '--eccdb',
+        design,
+        '--mode',
+        'view',
+        '--ipc-port',
+        expect.stringMatching(/^[1-9]\d{0,4}$/),
+        '--theme',
+        'dark',
+        '--studio-step',
+        'Floorplan',
+        '--studio-domain',
+        'none',
+      ],
       expect.objectContaining({
         detached: true,
         stdio: ['ignore', expect.any(Number), expect.any(Number)],
       }),
     )
     expect(chipUnref).toHaveBeenCalledTimes(1)
+    chipViewerChild.emit('exit', 0, null)
+    await chipService.dispose()
   })
 })

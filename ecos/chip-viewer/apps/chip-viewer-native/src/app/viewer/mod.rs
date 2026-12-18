@@ -1,6 +1,7 @@
 use super::*;
 use crate::macro_staging::{placement_rect, MacroPlacementView, NativeMacroPlacement};
 
+mod ipc_edits;
 mod native_placement;
 mod native_scene_3d;
 pub(super) mod route_edit;
@@ -221,6 +222,9 @@ impl LoadedViewer {
             view3d_fitted: false,
             view3d_bootstrapped: false,
             sidebar_info_panel: None,
+            studio_updating: false,
+            studio_reloading: false,
+            snapshot_epoch: 1,
             geometry_epoch: 1,
 
             gpu_canvas,
@@ -4242,7 +4246,7 @@ impl LoadedViewer {
         }
     }
 
-    fn switch_to_2d_mode(&mut self) {
+    pub(super) fn switch_to_2d_mode(&mut self) {
         if self.view_mode != ViewMode::TwoD {
             self.view_mode = ViewMode::TwoD;
             self.pan_drag.reset();
@@ -4889,7 +4893,9 @@ impl LoadedViewer {
     }
 
     pub(super) fn layout_operation_pending(&self) -> bool {
-        self.pending_session_action.is_some()
+        self.studio_updating
+            || self.studio_reloading
+            || self.pending_session_action.is_some()
             || self.pending_native_save.is_some()
             || self.pending_reload.is_some()
     }
@@ -4927,16 +4933,8 @@ impl LoadedViewer {
         } else if let Some(canvas) = &self.native_canvas {
             let session = canvas.session().clone();
             if action == SessionActionKind::Discard {
-                canvas.cancel_exact_viewport();
-                match session.discard_placements(session.revision()) {
-                    Ok(_) => {
-                        self.refresh_native_placement();
-                        self.session_dirty = false;
-                        self.close_confirmation_visible = false;
-                        self.close_without_session_action = close_after;
-                        self.last_edit_result = Some("Discarded layout changes".into());
-                    }
-                    Err(error) => self.last_edit_result = Some(error.to_string()),
+                if let Err(error) = self.discard_native_edits(session.revision(), close_after) {
+                    self.last_edit_result = Some(error);
                 }
                 return;
             }
@@ -5532,6 +5530,7 @@ impl LoadedViewer {
         );
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
 
+        self.snapshot_epoch += 1;
         self.source_path = source_path;
         self.native_canvas = native_canvas;
         self.view_tiles_latch.reset();

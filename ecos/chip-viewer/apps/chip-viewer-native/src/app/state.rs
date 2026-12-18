@@ -42,6 +42,8 @@ pub struct CanvasRenderStats {
 
 pub struct ChipViewerApp {
     state: ViewerState,
+    studio: Option<Box<studio::Bridge>>,
+    theme: UiTheme,
     theme_initialized: bool,
     startup_focus_requested: bool,
     benchmark_started_at: Instant,
@@ -216,6 +218,9 @@ fn start_drawing_category_data(
 }
 
 struct LoadedViewer {
+    studio_updating: bool,
+    studio_reloading: bool,
+    snapshot_epoch: u64,
     color_theme: chip_display::ColorTheme,
     start_time: Instant,
 

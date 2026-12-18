@@ -1047,6 +1047,48 @@ impl TimingPanelState {
         }
     }
 
+    pub(super) fn focus_from_studio(
+        &mut self,
+        id: Option<&str>,
+        name: Option<&str>,
+    ) -> Option<Option<Rect32>> {
+        let paths = &self.analysis.paths;
+        let index = id
+            .and_then(|id| {
+                paths
+                    .iter()
+                    .position(|path| path.path_id == id)
+                    .or_else(|| {
+                        paths.iter().position(|path| {
+                            id.strip_prefix(&path.corner)
+                                .and_then(|s| s.strip_prefix(':'))
+                                == Some(path.path_id.as_str())
+                        })
+                    })
+            })
+            .or_else(|| {
+                id?.parse::<usize>()
+                    .ok()
+                    .filter(|&index| index < paths.len())
+            })
+            .or_else(|| {
+                let name = name?;
+                paths
+                    .iter()
+                    .position(|path| path.path_id == name)
+                    .or_else(|| {
+                        paths.iter().position(|path| {
+                            path.start_point.contains(name) || path.end_point.contains(name)
+                        })
+                    })
+            })?;
+        self.corner = paths[index].corner.clone();
+        self.filter = TimingViewFilter::All;
+        self.violations_only = false;
+        self.overlay_mode = TimingOverlayMode::Both;
+        Some(self.select_path(index))
+    }
+
     fn select_path(&mut self, path_index: usize) -> Option<Rect32> {
         let path = self.analysis.paths.get(path_index)?;
         self.selected_path = Some(path_index);

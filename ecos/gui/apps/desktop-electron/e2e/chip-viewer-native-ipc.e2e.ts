@@ -4,7 +4,11 @@ import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { expect, it, vi } from 'vitest'
-import type { ChipViewerHello, ChipViewerWireState } from '@ecos-studio/shared'
+import type {
+  ChipViewerBoundingBox,
+  ChipViewerHello,
+  ChipViewerWireState,
+} from '@ecos-studio/shared'
 import { ChipViewerService } from '../electron/services/chipViewerService'
 import { WorkspaceResourceService } from '../electron/services/workspaceResourceService'
 import { authorizePathWithinProjectRoot } from '../electron/services/projectScopeService'
@@ -27,7 +31,7 @@ async function stopViewer(child?: ChildProcess) {
 }
 
 for (const mode of ['view', 'edit'] as const) {
-  it(`loads the real geometry and completes the unified native session requested as ${mode} over authenticated IPC`, async () => {
+  it(`loads the real geometry and controls the native session in ${mode} over authenticated IPC`, async () => {
     const fixture = await macroViewerFixture('native-ipc-' + mode)
     const { workspaceDir, binaries, step, outDir } = fixture
     let child: ChildProcess | undefined
@@ -95,13 +99,30 @@ for (const mode of ['view', 'edit'] as const) {
         .poll(() => state?.snapshot_epoch, { timeout: 20000 })
         .toBeGreaterThan(0)
       expect(hello).toMatchObject({
-        mode: 'edit',
+        mode,
         pid: child!.pid,
         protocol_version: 1,
         capabilities: expect.arrayContaining(['resume_flow']),
       })
       expect(await server!.ready).toBe(true)
+      await service.setTheme('light')
+      await expect.poll(() => state?.theme).toBe('light')
+      const initialEpoch = state!.snapshot_epoch
+      const requested_bbox: ChipViewerBoundingBox = [5000, 18000, 9000, 26000]
+      const initialBox = [10000, 10000, 14000, 18000]
+      const baseline = await readFile(fixture.manifestPath)
       if (mode === 'view') {
+        expect(opened.editCommandDirectory).toBeUndefined()
+        await expect(
+          server!.sendCommand({
+            type: 'move_shape',
+            shape_id: 0,
+            instance_name: 'u_sram_0',
+            requested_bbox,
+            expected_epoch: initialEpoch,
+            expected_version: 0,
+          }),
+        ).rejects.toThrow('Macro editing is not active')
         await server!.sendCommand({
           type: 'switch_step',
           step,
@@ -117,6 +138,26 @@ for (const mode of ['view', 'edit'] as const) {
           kind: 'density',
           enabled: false,
         })
+        const switched = await service.open({
+          projectPath: workspaceDir,
+          step: 'defview',
+          mode,
+        })
+        expect(switched).toMatchObject({
+          spawned: false,
+          geometryManifestPath: join(workspaceDir, 'defview', 'output', 'design.edb'),
+        })
+        expect(state?.manifest_path).toBe(switched.geometryManifestPath)
+        expect(state?.snapshot_epoch).toBeGreaterThan(initialEpoch)
+        expect(await service.isOpen({ projectPath: workspaceDir, step })).toMatchObject({
+          open: false,
+        })
+        const returned = await service.open({ projectPath: workspaceDir, step, mode })
+        expect(returned).toMatchObject({
+          spawned: false,
+          geometryManifestPath: fixture.manifestPath,
+        })
+        expect(state?.manifest_path).toBe(fixture.manifestPath)
         await closeNativeWindow(child!.pid!)
       } else {
         expect(opened.macroStaging).toMatchObject({ enabled: true })
@@ -129,6 +170,14 @@ for (const mode of ['view', 'edit'] as const) {
           )
         expect(viewer.isLayoutEditActive(workspaceDir)).toBe(false)
         await expect(probe()).resolves.toBe(true)
+        await expect.poll(() => state?.snapshot_epoch).toBeGreaterThan(initialEpoch)
+        await expect(
+          server!.sendCommand({
+            type: 'switch_step',
+            step: 'routing',
+            manifest_path: fixture.manifestPath,
+          }),
+        ).rejects.toThrow('Cannot change snapshots')
         await viewer.focusTarget({
           workspacePath: workspaceDir,
           step,
@@ -144,30 +193,47 @@ for (const mode of ['view', 'edit'] as const) {
           .poll(selection)
           .toMatchObject({ instanceName: 'u_sram_0', shapeId: expect.any(Number) })
         const shapeId = (await selection())!.shapeId!
-        const commands = opened.editCommandDirectory!
-        const results = opened.editResultDirectory!
-        await publishViewerCommand(commands, 'command-1.json', {
-          command_id: 1,
-          expected_version: 0,
+        expect((await selection())?.bbox).toEqual(initialBox)
+        const version = () => ({
+          expected_epoch: state!.snapshot_epoch,
+          expected_version: state!.revision!,
+        })
+        const move = {
+          type: 'move_shape' as const,
+          ...version(),
           shape_id: shapeId,
-          op: 'move_shape',
           instance_name: 'u_sram_0',
-          orient: 'R0',
-          placement_status: 'fixed',
-          requested_bbox: { lx: 5000, ly: 18000, hx: 9000, hy: 26000 },
+          requested_bbox,
+        }
+        await expect(
+          server!.sendCommand({ ...move, instance_name: 'u_sram_1' }),
+        ).rejects.toThrow('does not match the requested shape')
+        await expect(
+          server!.sendCommand({ ...move, expected_epoch: initialEpoch }),
+        ).rejects.toThrow('snapshot or edit revision changed')
+        expect((await selection())?.bbox).toEqual(initialBox)
+        await server!.sendCommand(move)
+        await expect
+          .poll(selection)
+          .toMatchObject({ instanceName: 'u_sram_0', bbox: requested_bbox })
+        await expect.poll(() => state?.dirty).toBe(true)
+        await expect(server!.sendCommand(move)).rejects.toThrow(
+          'snapshot or edit revision changed',
+        )
+        await expect(probe()).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+        await server!.sendCommand({ type: 'discard_edits', ...version() })
+        await expect.poll(() => viewer.isLayoutEditActive(workspaceDir)).toBe(false)
+        await viewer.focusTarget({
+          workspacePath: workspaceDir,
+          step,
+          kind: 'instance',
+          name: 'u_sram_0',
+          raiseWindow: false,
         })
         await expect
-          .poll(
-            async () =>
-              JSON.parse(await readFile(join(results, 'result-1.json'), 'utf8')).status,
-          )
-          .toBe('accepted')
-        await expect(probe()).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
-        await publishViewerCommand(commands, 'control-discard-2.json', {
-          action: 'discard',
-          command_id: 2,
-        })
-        await expect.poll(() => viewer.isLayoutEditActive(workspaceDir)).toBe(false)
+          .poll(selection)
+          .toMatchObject({ instanceName: 'u_sram_0', bbox: initialBox })
+        expect(await readFile(fixture.manifestPath)).toEqual(baseline)
         await activateNativeResume(child!.pid!, env)
         await expect
           .poll(() => resumes)
@@ -175,6 +241,7 @@ for (const mode of ['view', 'edit'] as const) {
         await expect.poll(() => viewer.isLayoutEditActive(workspaceDir)).toBe(false)
         expect(await probe()).toBe(true)
       }
+      expect(await readFile(fixture.manifestPath)).toEqual(baseline)
       await expect.poll(() => child!.exitCode, { timeout: 10000 }).toBe(0)
       expect(server!.connected).toBe(false)
     } finally {
@@ -213,7 +280,12 @@ for (const mode of ['view', 'edit'] as const) {
             authorizePathWithinProjectRoot(path, workspaceDir),
         },
       })
+      let bridgeSocket: ChipViewerIpcServer | undefined
       service = new ChipViewerService({
+        createViewerIpcServer(callbacks) {
+          bridgeSocket = new ChipViewerIpcServer(callbacks)
+          return bridgeSocket
+        },
         appPath: outDir,
         cwd: outDir,
         isPackaged: true,
@@ -256,6 +328,11 @@ for (const mode of ['view', 'edit'] as const) {
         await vi.waitFor(() => closeNativeWindow(processId), { timeout: 15000 })
         await expect.poll(() => child!.exitCode, { timeout: 10000 }).toBe(0)
       } else {
+        // Lose live IPC deliberately. A detached edit process retains the
+        // file bridge and must prevent runs even after a discard receipt.
+        expect(await bridgeSocket!.ready).toBe(true)
+        await expect.poll(() => viewer.isLayoutEditActive(workspaceDir)).toBe(false)
+        bridgeSocket!.close()
         const commands = opened.editCommandDirectory!
         const results = opened.editResultDirectory!
         expect(opened.macroStaging).toMatchObject({ enabled: true })

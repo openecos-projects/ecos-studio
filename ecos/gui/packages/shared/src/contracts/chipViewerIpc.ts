@@ -51,6 +51,8 @@ export interface ChipViewerWireState {
   busy: boolean
   snapshot_updating: boolean
   snapshot_epoch: number
+  /** ECCDB edit revision within this snapshot. Absent on older viewers. */
+  revision?: number
 }
 
 export interface ChipViewerWireSelection {
@@ -126,6 +128,7 @@ export type ChipViewerWireEvent =
   | { type: 'closing' }
 
 export interface ChipViewerSnapshotPaths {
+  geometry_companion?: string | null
   manifest?: string | null
   drc_data?: string | null
   drc_statis?: string | null
@@ -159,6 +162,18 @@ export type ChipViewerCommand =
   | { type: 'notify_snapshot_updating'; step?: string | null; message?: string | null }
   | { type: 'clear_snapshot_updating' }
   | ({ type: 'reload_snapshot' } & ChipViewerSnapshotPaths)
+  // Main-to-native only. Bind mutations to both the open snapshot and its
+  // current ECCDB revision. The renderer cannot send these commands.
+  | {
+      type: 'move_shape'
+      expected_epoch: number
+      expected_version: number
+      shape_id: number
+      instance_name: string
+      /** [lx, ly, hx, hy] in DBU, preserving the selected macro's size. */
+      requested_bbox: ChipViewerBoundingBox
+    }
+  | { type: 'discard_edits'; expected_epoch: number; expected_version: number }
   | { type: 'enable_edit_ipc' }
   | { type: 'edit_result' | 'edit_control_result'; result: Record<string, unknown> }
   | { type: 'raise_window' }

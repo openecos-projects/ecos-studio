@@ -196,46 +196,70 @@ impl LoadedViewer {
         moves: Vec<PlannedMacroMove>,
         expected: Option<u64>,
     ) {
+        if let Err(error) = self.commit_native_macro_moves(&moves, expected) {
+            if let Some(staging) = self.macro_staging.as_mut() {
+                staging.message = Some(error.clone());
+            }
+            self.last_edit_result = Some(error);
+        }
+    }
+
+    pub(super) fn commit_native_macro_moves(
+        &mut self,
+        moves: &[PlannedMacroMove],
+        expected: Option<u64>,
+    ) -> Result<u64, String> {
         if self.layout_operation_pending() {
-            self.last_edit_result = Some("wait for the current layout operation".into());
-            return;
+            return Err("wait for the current layout operation".into());
         }
-        let Some(canvas) = &self.native_canvas else {
-            return;
-        };
+        let canvas = self
+            .native_canvas
+            .as_ref()
+            .ok_or("No native layout is open")?;
         let session = canvas.session().clone();
-        let revision = session.revision();
-        let revision = expected.unwrap_or(revision);
-        let batch = match self.native_placement_changes(&session, &moves) {
-            Ok(batch) => batch,
-            Err(error) => {
-                self.last_edit_result = Some(error);
-                return;
-            }
-        };
+        let revision = expected.unwrap_or_else(|| session.revision());
+        let batch = self.native_placement_changes(&session, moves)?;
         canvas.cancel_exact_viewport();
-        match session.apply_macro_moves(revision, &batch.placements, &batch.staged) {
-            Ok(new_revision) => {
-                if let Some(staging) = self.macro_staging.as_mut() {
-                    staging.message = None;
-                }
-                if revision != new_revision {
-                    self.session_dirty = true;
-                    self.refresh_native_placement();
-                    self.last_edit_result = Some(format!(
-                        "Committed {} placement changes",
-                        batch.placements.len()
-                    ));
-                }
-            }
-            Err(error) => {
-                let message = format!("Placement rejected: {error}");
-                if let Some(staging) = self.macro_staging.as_mut() {
-                    staging.message = Some(message.clone());
-                }
-                self.last_edit_result = Some(message);
-            }
+        let next = session
+            .apply_macro_moves(revision, &batch.placements, &batch.staged)
+            .map_err(|error| format!("Placement rejected: {error}"))?;
+        if let Some(staging) = self.macro_staging.as_mut() {
+            staging.message = None;
         }
+        if revision != next {
+            self.session_dirty = true;
+            self.refresh_native_placement();
+            self.last_edit_result = Some(format!(
+                "Committed {} placement changes",
+                batch.placements.len()
+            ));
+        }
+        Ok(next)
+    }
+
+    pub(super) fn discard_native_edits(
+        &mut self,
+        expected_revision: u64,
+        close_after: bool,
+    ) -> Result<(), String> {
+        if self.layout_operation_pending() {
+            return Err("wait for the current layout operation".into());
+        }
+        let canvas = self
+            .native_canvas
+            .as_ref()
+            .ok_or("No native layout is open")?;
+        canvas.cancel_exact_viewport();
+        canvas
+            .session()
+            .discard_placements(expected_revision)
+            .map_err(|error| error.to_string())?;
+        self.refresh_native_placement();
+        self.session_dirty = false;
+        self.close_confirmation_visible = false;
+        self.close_without_session_action |= close_after;
+        self.last_edit_result = Some("Discarded layout changes".into());
+        Ok(())
     }
 
     pub(in crate::app) fn step_native_placement_history(&mut self, redo: bool) {

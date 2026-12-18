@@ -78,6 +78,7 @@ pub(super) fn session_action_progress_title(
 
 impl eframe::App for ChipViewerApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.close_studio();
         if let ViewerState::Loaded(loaded) = &self.state {
             if let Some(canvas) = &loaded.native_canvas {
                 canvas.cancel_exact_viewport();
@@ -88,7 +89,7 @@ impl eframe::App for ChipViewerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_started = Instant::now();
         if !self.theme_initialized {
-            apply_ecos_theme(ctx);
+            apply_ecos_theme(ctx, self.theme);
             self.theme_initialized = true;
         }
         if !self.startup_focus_requested {
@@ -96,6 +97,7 @@ impl eframe::App for ChipViewerApp {
             self.startup_focus_requested = true;
         }
         self.poll_loading();
+        self.poll_studio(ctx);
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut close_after_session_action = false;
         if let ViewerState::Loaded(loaded) = &mut self.state {
@@ -133,6 +135,7 @@ impl eframe::App for ChipViewerApp {
         } else if matches!(self.state, ViewerState::Loading(_)) {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
+        self.studio_controls(ctx);
         if let Some(duration_ms) = std::env::var(PERF_BENCHMARK_MS_ENV)
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -190,6 +193,7 @@ impl eframe::App for ChipViewerApp {
             loaded.show_session_action_progress(ctx);
             loaded.show_shortcuts_overlay(ctx);
         }
+        self.publish_studio();
         if close_after_session_action {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if let ViewerState::Loaded(loaded) = &self.state {

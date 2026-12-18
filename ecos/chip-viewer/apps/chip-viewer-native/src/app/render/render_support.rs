@@ -31,58 +31,93 @@ pub(super) fn color32(rgba: [u8; 4]) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
 }
 
+thread_local! {
+    static UI_THEME: std::cell::Cell<UiTheme> = const { std::cell::Cell::new(UiTheme::Dark) };
+}
+
 pub(super) fn ecos_canvas() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(244, 247, 251);
+    }
     egui::Color32::from_rgb(24, 24, 28)
 }
 
 pub(super) fn ecos_panel() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(235, 240, 247);
+    }
     egui::Color32::from_rgb(34, 34, 38)
 }
 
 pub(crate) fn ecos_border() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(203, 213, 225);
+    }
     egui::Color32::from_rgb(54, 54, 58)
 }
 
 pub(super) fn ecos_text_primary() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(15, 23, 42);
+    }
     egui::Color32::from_rgb(227, 227, 232)
 }
 
 pub(crate) fn ecos_text_secondary() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(51, 65, 85);
+    }
     egui::Color32::from_rgb(161, 161, 170)
 }
 
 pub(super) fn ecos_info_text() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(15, 23, 42);
+    }
     egui::Color32::from_rgb(216, 216, 224)
 }
 
 pub(crate) fn ecos_accent() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(2, 132, 119);
+    }
     egui::Color32::from_rgb(0, 191, 165)
 }
 
 pub(crate) fn ecos_warning() -> egui::Color32 {
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(145, 75, 0);
+    }
     egui::Color32::from_rgb(251, 191, 36)
 }
 
-pub(super) fn apply_ecos_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.override_text_color = Some(ecos_text_primary());
-    visuals.panel_fill = ecos_panel();
-    visuals.window_fill = ecos_panel();
-    visuals.extreme_bg_color = ecos_canvas();
-    visuals.faint_bg_color = egui::Color32::from_rgb(40, 40, 45);
-    visuals.window_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(0, 191, 165, 48);
-    visuals.selection.stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    visuals.widgets.noninteractive.bg_fill = ecos_panel();
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.widgets.inactive.bg_fill = ecos_canvas();
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(39, 57, 57);
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(35, 72, 66);
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    ctx.set_visuals(visuals);
-
+pub(super) fn apply_ecos_theme(ctx: &egui::Context, theme: UiTheme) {
+    UI_THEME.set(theme);
+    if theme == UiTheme::Light {
+        let mut visuals = egui::Visuals::light();
+        visuals.panel_fill = ecos_panel();
+        visuals.extreme_bg_color = ecos_canvas();
+        ctx.set_visuals(visuals);
+    } else {
+        let mut visuals = egui::Visuals::dark();
+        visuals.override_text_color = Some(ecos_text_primary());
+        visuals.panel_fill = ecos_panel();
+        visuals.window_fill = ecos_panel();
+        visuals.extreme_bg_color = ecos_canvas();
+        visuals.faint_bg_color = egui::Color32::from_rgb(40, 40, 45);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, ecos_border());
+        visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(0, 191, 165, 48);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+        visuals.widgets.noninteractive.bg_fill = ecos_panel();
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
+        visuals.widgets.inactive.bg_fill = ecos_canvas();
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(39, 57, 57);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(35, 72, 66);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+        ctx.set_visuals(visuals);
+    }
     let mut style = (*ctx.style()).clone();
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
     style.spacing.interact_size.y = 28.0;

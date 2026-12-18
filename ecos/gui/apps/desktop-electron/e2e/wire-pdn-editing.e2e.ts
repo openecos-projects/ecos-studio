@@ -103,6 +103,31 @@ async function exerciseSnapshot(
       (r) => (window.ecosDesktop as unknown as DesktopApi).chipViewer.isOpen(r),
       request,
     )
+  const liveState = () =>
+    page.evaluate(
+      async (r) =>
+        (
+          await (window.ecosDesktop as unknown as DesktopApi).chipViewer.isOpen({
+            ...r,
+            includeWorkspaceState: true,
+          })
+        ).state,
+      request,
+    )
+  const ready = async (afterEpoch = 0) => {
+    const loaded = async () => {
+      const state = await liveState()
+      return state?.open &&
+        state.mode === 'edit' &&
+        !state.busy &&
+        !state.dirty &&
+        state.editDomain === (step === 'routing' ? 'routing' : 'pdn') &&
+        !state.snapshotUpdating
+        ? state.snapshotEpoch
+        : 0
+    }
+    await expect.poll(loaded, { timeout: 30000 }).toBeGreaterThan(afterEpoch)
+  }
   const close = async () => {
     await terminateViewers(workspaceDir)
     await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: false })
@@ -115,6 +140,7 @@ async function exerciseSnapshot(
     expect(result).toMatchObject({ spawned: true, geometryManifestPath: source })
     await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: true })
     await expect.poll(() => viewerPids(workspaceDir), { timeout: 30000 }).toHaveLength(1)
+    await ready()
     return result
   }
   // Root can read chmod(0) files. Make the DEF unavailable there too.
@@ -127,7 +153,29 @@ async function exerciseSnapshot(
       await expect(readFile(defPath)).rejects.toMatchObject({
         code: hidden ? 'ENOENT' : 'EACCES',
       })
-      return await open()
+      const result = await open()
+      // The live channel must refresh the native database without losing the
+      // original ECC publication bridge or writing a physical edit.
+      const epoch = (await liveState())?.snapshotEpoch
+      if (!epoch) throw new Error('Viewer disconnected before snapshot refresh')
+      const target = { workspacePath: workspaceDir, step }
+      await page.evaluate(
+        (r) =>
+          (window.ecosDesktop as unknown as DesktopApi).chipViewer.notifySnapshotUpdating(
+            r,
+          ),
+        target,
+      )
+      await expect
+        .poll(liveState)
+        .toMatchObject({ snapshotUpdating: true, dirty: false, busy: false })
+      await page.evaluate(
+        (r) => (window.ecosDesktop as unknown as DesktopApi).chipViewer.reloadSnapshot(r),
+        target,
+      )
+      await ready(epoch)
+      expect(await digest(source)).toBe(original)
+      return result
     } finally {
       if (hidden) await rename(hidden, defPath)
       else await chmod(defPath, mode)

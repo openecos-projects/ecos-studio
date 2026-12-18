@@ -202,7 +202,7 @@ impl LoadedViewer {
         Ok(())
     }
 
-    pub(super) fn clear_route_preview(&mut self) {
+    pub(in crate::app) fn clear_route_preview(&mut self) {
         self.route_edit.preview = None;
     }
 
