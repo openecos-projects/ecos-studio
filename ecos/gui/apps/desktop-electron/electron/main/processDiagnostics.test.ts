@@ -52,10 +52,11 @@ it('records process failures and normal quit without suppressing uncaught errors
   )
 })
 
-it('writes termination signals synchronously before restoring the default disposition', () => {
+it('writes termination signals synchronously and removes only its own listener without removeAllListeners', () => {
   const app = new EventEmitter()
   const written: string[] = []
   const on = vi.spyOn(process, 'on').mockReturnValue(process)
+  const off = vi.spyOn(process, 'off').mockReturnValue(process)
   const removeAllListeners = vi.spyOn(process, 'removeAllListeners')
   const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
   installProcessDiagnostics(app as App, {
@@ -65,7 +66,8 @@ it('writes termination signals synchronously before restoring the default dispos
   const sigterm = on.mock.calls.find(([name]) => name === 'SIGTERM')!
   sigterm[1]('SIGTERM')
   expect(written[0]).toContain('[desktop] Received SIGTERM at')
-  expect(removeAllListeners).toHaveBeenCalledWith('SIGTERM')
+  expect(removeAllListeners).not.toHaveBeenCalled()
+  expect(off).toHaveBeenCalledWith('SIGTERM', sigterm[1])
   expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM')
 })
 

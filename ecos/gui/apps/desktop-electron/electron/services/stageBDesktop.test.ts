@@ -1,0 +1,215 @@
+import { EventEmitter } from 'node:events'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  acquireAndActivateBundle,
+  type AcquisitionContext,
+} from './cliInstallerAcquisition'
+import {
+  parseEccVersionContract,
+  runVersionContractProbe,
+  type CliSpawnLike,
+} from './cliSelfCheck'
+import {
+  configureElectronLoggerFile,
+  electronLogger,
+  getBufferedMemoryLogs,
+  getLoggerDiskMode,
+  resetElectronLoggerFileForTest,
+} from './logger'
+import { ChipViewerHealthStateMachine, ProcessSupervisor } from './processSupervisor'
+import { MAX_SURFER_WAVEFORM_BYTES, WaveformTooLargeError } from './surferProtocolService'
+import {
+  getDesktopOperationContext,
+  getWindowScopeId,
+  runWithDesktopOperationContext,
+} from './windowScopeContext'
+
+const tempDirs: string[] = []
+afterEach(() => {
+  resetElectronLoggerFileForTest()
+  while (tempDirs.length) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+function makeSpawn(code: number, stdout: string): CliSpawnLike {
+  return (() => {
+    const child = new EventEmitter()
+    const out = new EventEmitter()
+    const err = new EventEmitter()
+    Object.assign(child, { stdout: out, stderr: err })
+    queueMicrotask(() => {
+      if (stdout) out.emit('data', Buffer.from(stdout))
+      child.emit('close', code)
+    })
+    return child
+  }) as unknown as CliSpawnLike
+}
+
+describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => {
+  it('validates strict 7-field ADR-D7 ecc version --json contract', async () => {
+    const validJson = JSON.stringify({
+      schema_version: 2,
+      version: '0.1.0',
+      commit: 'abc1234',
+      cli_protocol_version: 2,
+      workspace_schema_version: 3,
+      pdk_schema: 'ics55-v2',
+      supported_pdk_profiles: ['ics55-9t-standard'],
+    })
+    expect(parseEccVersionContract(validJson)).toMatchObject({
+      schema_version: 2,
+      cli_protocol_version: 2,
+      workspace_schema_version: 3,
+    })
+    expect(
+      parseEccVersionContract(
+        JSON.stringify({
+          schema_version: 2,
+          version: '0.1.0',
+          commit: 'abc1234',
+          cli_protocol_version: 2,
+          workspace_schema_version: 2,
+          pdk_schema: 'ics55-v2',
+          supported_pdk_profiles: ['ics55-9t-standard'],
+        }),
+      ),
+    ).toBeNull()
+
+    const probeOk = await runVersionContractProbe(makeSpawn(0, validJson), 'ecc', {}, 5000)
+    expect(probeOk.ok).toBe(true)
+    const probeBad = await runVersionContractProbe(makeSpawn(0, '{}'), 'ecc', {}, 5000)
+    expect(probeBad.ok).toBe(false)
+  })
+
+  it('rejects concurrent bundle installation when install lock is held by an active PID (P1-17)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ecos-lock-'))
+    tempDirs.push(dir)
+    const lockPath = join(dir, '.install.lock')
+    writeFileSync(
+      lockPath,
+      JSON.stringify({ pid: process.pid, txId: 'other-tx', createdAt: new Date().toISOString() }),
+    )
+    const activeStaging = join(dir, '.tmp-other-active')
+    mkdirSync(activeStaging, { recursive: true })
+
+    const ctx: AcquisitionContext = {
+      dataDir: dir,
+      platform: 'linux',
+      expectedVersion: '0.1.0',
+      resolvePackagedBinariesDir: () => null,
+      resourceManager: {
+        downloadRegistryAssetToDirectory: vi.fn(),
+      },
+      buildRuntimeEnv: async () => ({}),
+      writeEnvFile: async () => {},
+      spawnImpl: makeSpawn(0, 'ecc 0.1.0'),
+      selfCheckTimeoutMs: 5000,
+      now: () => new Date(),
+      publish: () => {},
+    }
+
+    await expect(acquireAndActivateBundle(ctx)).rejects.toThrow(/already|in progress/i)
+    // Active staging from sibling installer must NOT be deleted when lock is held!
+    expect(() => mkdirSync(activeStaging)).toThrow()
+  })
+
+  it('re-verifies existing version directory binary before activating and repairs if damaged (P1-16)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ecos-p116-'))
+    tempDirs.push(root)
+    const packaged = join(root, 'packaged')
+    mkdirSync(join(packaged, '_internal'), { recursive: true })
+    const packagedEcc = join(packaged, 'ecc')
+    writeFileSync(packagedEcc, '#!/bin/sh\necho ecc 0.1.0\n')
+    chmodSync(packagedEcc, 0o755)
+
+    const dataDir = join(root, 'data')
+    mkdirSync(dataDir, { recursive: true })
+
+    const calls: string[] = []
+    const spawnImpl: CliSpawnLike = ((exe: string) => {
+      calls.push(exe)
+      const child = new EventEmitter()
+      const out = new EventEmitter()
+      const err = new EventEmitter()
+      Object.assign(child, { stdout: out, stderr: err })
+      queueMicrotask(() => {
+        // First staged install succeeds; later live check of damaged existing dir fails; repair succeeds.
+        const damagedExisting = exe.includes('0.1.0-') && !exe.includes('.tmp-')
+        out.emit('data', Buffer.from(damagedExisting ? 'broken binary' : 'ecc 0.1.0'))
+        child.emit('close', damagedExisting ? 127 : 0)
+      })
+      return child
+    }) as unknown as CliSpawnLike
+
+    const ctx: AcquisitionContext = {
+      dataDir,
+      platform: 'linux',
+      expectedVersion: '0.1.0',
+      resolvePackagedBinariesDir: () => packaged,
+      resourceManager: { downloadRegistryAssetToDirectory: vi.fn() },
+      buildRuntimeEnv: async () => ({}),
+      writeEnvFile: async (targetDir) => {
+        writeFileSync(join(targetDir, 'env'), '# env\n')
+      },
+      spawnImpl,
+      selfCheckTimeoutMs: 5000,
+      now: () => new Date(),
+      publish: () => {},
+    }
+
+    const firstActive = await acquireAndActivateBundle(ctx)
+    const repairedActive = await acquireAndActivateBundle(ctx)
+    // Live self-check detected damaged existing directory and activated a repaired sibling directory.
+    expect(repairedActive).not.toBe(firstActive)
+    expect(calls.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('degrades logger cleanly to MEMORY_ONLY ring buffer on disk write failure', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ecos-log-'))
+    tempDirs.push(dir)
+    const logDirAsFile = join(dir, 'occupied-dir')
+    mkdirSync(logDirAsFile)
+    // Configuring a directory path as log file forces writeFileSync/appendFileSync EISDIR failure.
+    configureElectronLoggerFile(logDirAsFile)
+    expect(getLoggerDiskMode()).toBe('MEMORY_ONLY')
+    expect(() => electronLogger.error('[test] disk full fallback')).not.toThrow()
+    expect(getBufferedMemoryLogs().some((l) => l.includes('disk full fallback'))).toBe(true)
+  })
+
+  it('tracks DesktopOperationContext, ProcessSupervisor backoff, ChipViewer 5-condition gate, and Surfer 256 MiB limit', () => {
+    const captured = runWithDesktopOperationContext(
+      { windowId: 42, requestId: 'req-desktop-1', channel: 'app:test' },
+      () => ({
+        windowId: getWindowScopeId(),
+        ctx: getDesktopOperationContext(),
+      }),
+    )
+    expect(captured.windowId).toBe(42)
+    expect(captured.ctx).toMatchObject({ requestId: 'req-desktop-1', channel: 'app:test' })
+
+    const sup = new ProcessSupervisor({ name: 'chip-viewer', maxRestarts: 2, baseBackoffMs: 100 })
+    sup.markStarting()
+    sup.markReady()
+    expect(sup.handleUnexpectedExit(1, null)).toEqual({ shouldRestart: true, backoffMs: 100 })
+    expect(sup.handleUnexpectedExit(1, null)).toEqual({ shouldRestart: true, backoffMs: 200 })
+    expect(sup.handleUnexpectedExit(1, null)).toEqual({ shouldRestart: false, backoffMs: null })
+    expect(sup.snapshot().state).toBe('degraded')
+
+    const viewer = new ChipViewerHealthStateMachine()
+    expect(viewer.state()).toBe('disconnected')
+    expect(viewer.update({ processAlive: true })).toBe('starting')
+    expect(viewer.update({ ipcBound: true })).toBe('handshake_pending')
+    expect(viewer.update({ handshakeOk: true })).toBe('snapshot_stale')
+    expect(viewer.update({ snapshotValid: true })).toBe('starting')
+    expect(viewer.update({ viewportReady: true })).toBe('ready')
+    expect(viewer.update({ processAlive: false })).toBe('crashed')
+
+    const err = new WaveformTooLargeError(MAX_SURFER_WAVEFORM_BYTES + 1)
+    expect(err.statusCode).toBe(413)
+    expect(err.code).toBe('WAVEFORM_FILE_TOO_LARGE')
+  })
+})

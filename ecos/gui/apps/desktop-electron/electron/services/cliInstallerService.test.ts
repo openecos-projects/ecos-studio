@@ -223,7 +223,7 @@ describe('CliInstallerService', () => {
     expect(status.shimPath).toBe(shimPath)
 
     expect(spawn).toHaveBeenCalledWith(
-      expect.stringMatching(/\.tmp-\d+[/\\]binaries[/\\]ecc$/),
+      expect.stringMatching(/\.tmp-\d+-[0-9a-f]{8}[/\\]binaries[/\\]ecc$/),
       ['--version'],
       expect.objectContaining({ timeout: expect.any(Number) }),
     )
@@ -246,8 +246,8 @@ describe('CliInstallerService', () => {
     }
     expect(downloadCall.resourceId).toBe('tool:ecc')
     expect(downloadCall.version).toBe(STUB_VERSION)
-    expect(downloadCall.destinationDir).toBe(
-      join(dataDir, `.tmp-${process.pid}`, 'binaries'),
+    expect(downloadCall.destinationDir).toMatch(
+      new RegExp(`${join(dataDir, `.tmp-${process.pid}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[0-9a-f]{8}[/\\\\]binaries$`),
     )
 
     const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))

@@ -773,7 +773,7 @@ describe('registerIpc', () => {
           payload: workspaceCreateRequest({ commandId: 'blocked-create' }),
         },
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'SHUTDOWN_IN_PROGRESS',
         message: 'Shutdown is in progress.',
@@ -1335,7 +1335,7 @@ describe('registerIpc', () => {
         { sender: { id: 7 } },
         '/tmp/project',
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'SHUTDOWN_IN_PROGRESS',
         message: 'Shutdown is in progress.',
@@ -1713,7 +1713,7 @@ describe('registerIpc', () => {
           },
         }),
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: { message: error.message, name: 'Error' },
       ok: false,
     })
@@ -1750,7 +1750,7 @@ describe('registerIpc', () => {
           commandId: 'workspace-create-missing-requirement',
         }),
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'PDK Requirement is required for backend workspace creation',
         name: 'Error',
@@ -2067,7 +2067,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.settingsGet)?.(event, 'recent_projects'),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'settings store is unavailable',
         name: 'Error',
@@ -2115,7 +2115,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.windowSetZoomFactor)?.(event, 1.5),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'Zoom factor must be between 0.8 and 1.4',
         name: 'Error',
@@ -2210,7 +2210,7 @@ describe('registerIpc', () => {
         { sender: { id: 'web-contents' } },
         '/work/trace.vcd',
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message:
           'Unable to open waveform: No application is associated with this file type',
@@ -2649,7 +2649,7 @@ describe('registerIpc', () => {
         title: 'Add RTL Design Files',
         multiple: false,
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: expect.objectContaining({
         message:
           'Please select RTL design files, not folders. Use Select design folder to scan a folder.',
@@ -2929,7 +2929,7 @@ describe('registerIpc', () => {
 
       await expect(
         handlers.get(desktopApiIpcChannels.chipViewerOpen)?.({ sender: {} }, request),
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         error: { message: 'Chip Viewer requires the active workspace', name: 'Error' },
         ok: false,
       })
@@ -3611,7 +3611,7 @@ describe('registerIpc', () => {
           },
         },
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'Product Command does not own this Workspace handle',
         name: 'Error',
@@ -5314,7 +5314,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.projectManagementReadManifest)?.(event, path),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ENOENT',
         message: `ENOENT: no such file or directory, realpath '${path}'`,
@@ -5338,7 +5338,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.projectManagementReadManifest)?.(event, path),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ENOTDIR',
         message: `Project management path is not a directory: ${path}`,
@@ -5365,7 +5365,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.workspaceReadProjectBinaryFile)?.(event, path),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ENOENT',
         message: `ENOENT: no such file or directory, open '${path}'`,
@@ -5452,7 +5452,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.backendWorkspaceRefreshOverview)?.(event),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'PROJECT_ROOT_NOT_REGISTERED',
         message: 'Project root is not registered',
@@ -5477,7 +5477,7 @@ describe('registerIpc', () => {
       handlers.get(desktopApiIpcChannels.eccRuntimeWaitForOperation)?.(event, {
         operationId: 'operation-1',
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ECC_SIDECAR_FORCE_QUIT',
         message: 'ECC sidecar was terminated during Force quit.',

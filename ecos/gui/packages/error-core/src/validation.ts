@@ -1,0 +1,446 @@
+import {
+  DIAGNOSTIC_CONFIDENCES,
+  DIAGNOSTIC_ORIGINS,
+  DIAGNOSTIC_SCHEMA_VERSION,
+  DIAGNOSTIC_SCOPES,
+  DIAGNOSTIC_SEVERITIES,
+  DOMAIN_STATUSES,
+  ERROR_CATEGORIES,
+  ERROR_ENVELOPE_SCHEMA_VERSION,
+  EXECUTION_STATUSES,
+  GATE_STATUSES,
+  INTEGRITY_STATUSES,
+  PRIVACY_DATA_TYPES,
+  PRIVACY_HANDLINGS,
+  PRIVACY_PURPOSES,
+  PRIVACY_SENSITIVITIES,
+  RETRY_MODES,
+  RULE_MATURITIES,
+  type DiagnosticRecord,
+  type DomainSlice,
+  type EcosError,
+} from './contracts.js';
+import type { TerminationRecord } from './arbitration.js';
+
+const ERR_ID_RE = /^err_[A-Za-z0-9_-]{8,64}$/;
+const DIAG_ID_RE = /^diag_[A-Za-z0-9_-]{8,64}$/;
+const FINGERPRINT_RE = /^v2:[0-9a-f]{32}$/;
+const CODE_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
+const TRACE_ID_RE = /^[0-9a-f]{32}$/;
+
+const CATEGORY_SET = new Set<string>(ERROR_CATEGORIES);
+const RETRY_MODE_SET = new Set<string>(RETRY_MODES);
+const SCOPE_SET = new Set<string>(DIAGNOSTIC_SCOPES);
+const SEVERITY_SET = new Set<string>(DIAGNOSTIC_SEVERITIES);
+const CONFIDENCE_SET = new Set<string>(DIAGNOSTIC_CONFIDENCES);
+const ORIGIN_SET = new Set<string>(DIAGNOSTIC_ORIGINS);
+const MATURITY_SET = new Set<string>(RULE_MATURITIES);
+const EXEC_SET = new Set<string>(EXECUTION_STATUSES);
+const DOMAIN_SET = new Set<string>(DOMAIN_STATUSES);
+const GATE_SET = new Set<string>(GATE_STATUSES);
+const INTEGRITY_SET = new Set<string>(INTEGRITY_STATUSES);
+const SENSITIVITY_SET = new Set<string>(PRIVACY_SENSITIVITIES);
+const DATA_TYPE_SET = new Set<string>(PRIVACY_DATA_TYPES);
+const PURPOSE_SET = new Set<string>(PRIVACY_PURPOSES);
+const HANDLING_SET = new Set<string>(PRIVACY_HANDLINGS);
+
+export interface ValidationIssue {
+  readonly path: string;
+  readonly message: string;
+}
+
+export interface ValidationResult<T> {
+  readonly valid: boolean;
+  readonly value?: T;
+  readonly issues: readonly ValidationIssue[];
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isValidCanonicalCode(code: unknown): code is string {
+  return typeof code === 'string' && CODE_RE.test(code);
+}
+
+function validateOutcome(raw: unknown, prefix: string, issues: ValidationIssue[]): void {
+  if (!isPlainObject(raw)) {
+    issues.push({ path: prefix, message: 'must be an object' });
+    return;
+  }
+  if (typeof raw.execution !== 'string' || !EXEC_SET.has(raw.execution)) {
+    issues.push({ path: `${prefix}.execution`, message: 'invalid execution enum' });
+  }
+  if (typeof raw.domain !== 'string' || !DOMAIN_SET.has(raw.domain)) {
+    issues.push({ path: `${prefix}.domain`, message: 'invalid domain enum' });
+  }
+  if (typeof raw.gate !== 'string' || !GATE_SET.has(raw.gate)) {
+    issues.push({ path: `${prefix}.gate`, message: 'invalid gate enum' });
+  }
+  if (typeof raw.integrity !== 'string' || !INTEGRITY_SET.has(raw.integrity)) {
+    issues.push({ path: `${prefix}.integrity`, message: 'invalid integrity enum' });
+  }
+}
+
+export function validateEcosError(raw: unknown): ValidationResult<EcosError> {
+  const issues: ValidationIssue[] = [];
+  if (!isPlainObject(raw)) {
+    return { valid: false, issues: [{ path: '$', message: 'EcosError must be an object' }] };
+  }
+
+  if (raw.schema_version !== ERROR_ENVELOPE_SCHEMA_VERSION) {
+    issues.push({ path: 'schema_version', message: `must equal ${ERROR_ENVELOPE_SCHEMA_VERSION}` });
+  }
+  if (typeof raw.occurrence_id !== 'string' || !ERR_ID_RE.test(raw.occurrence_id)) {
+    issues.push({ path: 'occurrence_id', message: 'must match ^err_[A-Za-z0-9_-]{8,64}$' });
+  }
+  if (!isValidCanonicalCode(raw.code)) {
+    issues.push({ path: 'code', message: 'invalid canonical error code format' });
+  }
+  if (typeof raw.category !== 'string' || !CATEGORY_SET.has(raw.category)) {
+    issues.push({ path: 'category', message: 'invalid category' });
+  }
+  if (typeof raw.retryable !== 'boolean') {
+    issues.push({ path: 'retryable', message: 'must be boolean' });
+  }
+  if (typeof raw.retry_mode !== 'string' || !RETRY_MODE_SET.has(raw.retry_mode)) {
+    issues.push({ path: 'retry_mode', message: 'invalid retry_mode' });
+  }
+  if (typeof raw.message !== 'string' || raw.message.length < 1 || raw.message.length > 1024) {
+    issues.push({ path: 'message', message: 'must be non-empty string <= 1024 chars' });
+  }
+  if (
+    raw.trace_id !== undefined &&
+    raw.trace_id !== null &&
+    (typeof raw.trace_id !== 'string' || !TRACE_ID_RE.test(raw.trace_id))
+  ) {
+    issues.push({ path: 'trace_id', message: 'must be 32 lowercase hex chars or null' });
+  }
+
+  if (raw.diagnostic !== undefined) {
+    const diag = raw.diagnostic;
+    if (!isPlainObject(diag)) {
+      issues.push({ path: 'diagnostic', message: 'must be a DiagnosticSummary object' });
+    } else {
+      if ('diagnostic' in diag || 'evidence' in diag || 'actions' in diag) {
+        issues.push({ path: 'diagnostic', message: 'recursive or full DiagnosticRecord nesting forbidden' });
+      }
+      if (typeof diag.occurrence_id !== 'string' || !DIAG_ID_RE.test(diag.occurrence_id)) {
+        issues.push({ path: 'diagnostic.occurrence_id', message: 'invalid diag occurrence_id' });
+      }
+      if (typeof diag.fingerprint !== 'string' || !FINGERPRINT_RE.test(diag.fingerprint)) {
+        issues.push({ path: 'diagnostic.fingerprint', message: 'must match ^v2:[0-9a-f]{32}$' });
+      }
+      if (!isValidCanonicalCode(diag.code)) {
+        issues.push({ path: 'diagnostic.code', message: 'invalid canonical code' });
+      }
+      if (typeof diag.category !== 'string' || !CATEGORY_SET.has(diag.category)) {
+        issues.push({ path: 'diagnostic.category', message: 'invalid category' });
+      }
+      if (typeof diag.severity !== 'string' || !SEVERITY_SET.has(diag.severity)) {
+        issues.push({ path: 'diagnostic.severity', message: 'invalid severity' });
+      }
+      if (typeof diag.confidence !== 'string' || !CONFIDENCE_SET.has(diag.confidence)) {
+        issues.push({ path: 'diagnostic.confidence', message: 'invalid confidence' });
+      }
+      if (typeof diag.origin !== 'string' || !ORIGIN_SET.has(diag.origin)) {
+        issues.push({ path: 'diagnostic.origin', message: 'invalid origin' });
+      }
+      if (typeof diag.summary !== 'string' || diag.summary.length < 1) {
+        issues.push({ path: 'diagnostic.summary', message: 'must be non-empty string' });
+      }
+      validateOutcome(diag.outcome, 'diagnostic.outcome', issues);
+    }
+  }
+
+  return issues.length === 0
+    ? { valid: true, value: raw as unknown as EcosError, issues: [] }
+    : { valid: false, issues };
+}
+
+export function validateDiagnosticRecord(raw: unknown): ValidationResult<DiagnosticRecord> {
+  const issues: ValidationIssue[] = [];
+  if (!isPlainObject(raw)) {
+    return { valid: false, issues: [{ path: '$', message: 'DiagnosticRecord must be an object' }] };
+  }
+
+  if (raw.schema_version !== DIAGNOSTIC_SCHEMA_VERSION) {
+    issues.push({ path: 'schema_version', message: `must equal ${DIAGNOSTIC_SCHEMA_VERSION}` });
+  }
+  if (typeof raw.occurrence_id !== 'string' || !DIAG_ID_RE.test(raw.occurrence_id)) {
+    issues.push({ path: 'occurrence_id', message: 'must match ^diag_[A-Za-z0-9_-]{8,64}$' });
+  }
+  if (typeof raw.fingerprint !== 'string' || !FINGERPRINT_RE.test(raw.fingerprint)) {
+    issues.push({ path: 'fingerprint', message: 'must match ^v2:[0-9a-f]{32}$' });
+  }
+  if (typeof raw.scope !== 'string' || !SCOPE_SET.has(raw.scope)) {
+    issues.push({ path: 'scope', message: 'invalid scope' });
+  }
+  if (typeof raw.category !== 'string' || !CATEGORY_SET.has(raw.category)) {
+    issues.push({ path: 'category', message: 'invalid category' });
+  }
+  if (!isValidCanonicalCode(raw.code)) {
+    issues.push({ path: 'code', message: 'invalid canonical code' });
+  }
+  if (typeof raw.severity !== 'string' || !SEVERITY_SET.has(raw.severity)) {
+    issues.push({ path: 'severity', message: 'invalid severity' });
+  }
+  if (typeof raw.confidence !== 'string' || !CONFIDENCE_SET.has(raw.confidence)) {
+    issues.push({ path: 'confidence', message: 'invalid confidence' });
+  }
+  if (typeof raw.origin !== 'string' || !ORIGIN_SET.has(raw.origin)) {
+    issues.push({ path: 'origin', message: 'invalid origin' });
+  }
+
+  // Producer validation
+  if (!isPlainObject(raw.producer)) {
+    issues.push({ path: 'producer', message: 'must be an object' });
+  } else {
+    for (const field of ['component', 'adapter', 'tool', 'tool_version', 'rule_id'] as const) {
+      if (typeof raw.producer[field] !== 'string' || (raw.producer[field] as string).length < 1) {
+        issues.push({ path: `producer.${field}`, message: 'must be non-empty string' });
+      }
+    }
+    if (
+      typeof raw.producer.rule_version !== 'number' ||
+      !Number.isInteger(raw.producer.rule_version) ||
+      raw.producer.rule_version < 1
+    ) {
+      issues.push({ path: 'producer.rule_version', message: 'must be integer >= 1' });
+    }
+    if (typeof raw.producer.rule_maturity !== 'string' || !MATURITY_SET.has(raw.producer.rule_maturity)) {
+      issues.push({ path: 'producer.rule_maturity', message: 'invalid rule_maturity' });
+    }
+  }
+
+  if (!isPlainObject(raw.correlation)) {
+    issues.push({ path: 'correlation', message: 'must be an object' });
+  }
+
+  validateOutcome(raw.outcome, 'outcome', issues);
+
+  if (!Array.isArray(raw.termination_refs)) {
+    issues.push({ path: 'termination_refs', message: 'must be an array' });
+  }
+  if (!Array.isArray(raw.relations)) {
+    issues.push({ path: 'relations', message: 'must be an array' });
+  }
+  if (typeof raw.summary !== 'string' || raw.summary.length < 1 || raw.summary.length > 1024) {
+    issues.push({ path: 'summary', message: 'must be non-empty string <= 1024 chars' });
+  }
+  if (!isPlainObject(raw.facts)) {
+    issues.push({ path: 'facts', message: 'must be an object' });
+  }
+  if (!Array.isArray(raw.evidence)) {
+    issues.push({ path: 'evidence', message: 'must be an array' });
+  } else {
+    raw.evidence.forEach((item, index) => {
+      if (!isPlainObject(item) || typeof item.type !== 'string') {
+        issues.push({ path: `evidence[${index}]`, message: 'must be object with string type' });
+        return;
+      }
+      if (item.type === 'layout_marker') {
+        if (item.coordinate_space !== 'design_dbu') {
+          issues.push({ path: `evidence[${index}].coordinate_space`, message: 'must be design_dbu' });
+        }
+        if (typeof item.dbu_per_micron !== 'number' || !Number.isInteger(item.dbu_per_micron) || item.dbu_per_micron < 1) {
+          issues.push({ path: `evidence[${index}].dbu_per_micron`, message: 'must be integer >= 1' });
+        }
+        if (
+          !Array.isArray(item.bbox) ||
+          item.bbox.length !== 4 ||
+          !item.bbox.every((v) => typeof v === 'number' && Number.isInteger(v))
+        ) {
+          issues.push({ path: `evidence[${index}].bbox`, message: 'must be 4-integer tuple' });
+        }
+        if (typeof item.generation_id !== 'string' || item.generation_id.length < 1) {
+          issues.push({ path: `evidence[${index}].generation_id`, message: 'must be non-empty string' });
+        }
+      }
+    });
+  }
+  if (!Array.isArray(raw.actions)) {
+    issues.push({ path: 'actions', message: 'must be an array' });
+  }
+
+  // Privacy tags
+  if (!isPlainObject(raw.privacy_tags)) {
+    issues.push({ path: 'privacy_tags', message: 'must be an object' });
+  } else {
+    if (typeof raw.privacy_tags.sensitivity !== 'string' || !SENSITIVITY_SET.has(raw.privacy_tags.sensitivity)) {
+      issues.push({ path: 'privacy_tags.sensitivity', message: 'invalid sensitivity' });
+    }
+    if (
+      !Array.isArray(raw.privacy_tags.data_types) ||
+      raw.privacy_tags.data_types.length < 1 ||
+      !raw.privacy_tags.data_types.every((t) => typeof t === 'string' && DATA_TYPE_SET.has(t))
+    ) {
+      issues.push({ path: 'privacy_tags.data_types', message: 'must be non-empty array of known data_types' });
+    }
+    if (
+      !Array.isArray(raw.privacy_tags.allowed_purposes) ||
+      !raw.privacy_tags.allowed_purposes.every((p) => typeof p === 'string' && PURPOSE_SET.has(p))
+    ) {
+      issues.push({ path: 'privacy_tags.allowed_purposes', message: 'invalid allowed_purposes' });
+    }
+    if (
+      !Array.isArray(raw.privacy_tags.handling) ||
+      !raw.privacy_tags.handling.every((h) => typeof h === 'string' && HANDLING_SET.has(h))
+    ) {
+      issues.push({ path: 'privacy_tags.handling', message: 'invalid handling' });
+    }
+  }
+
+  return issues.length === 0
+    ? { valid: true, value: raw as unknown as DiagnosticRecord, issues: [] }
+    : { valid: false, issues };
+}
+
+export function validateDomainSlice(raw: unknown): ValidationResult<DomainSlice> {
+  const issues: ValidationIssue[] = [];
+  if (!isPlainObject(raw)) {
+    return { valid: false, issues: [{ path: '$', message: 'DomainSlice must be an object' }] };
+  }
+  if (raw.schema_version !== 1) {
+    issues.push({ path: 'schema_version', message: 'must equal 1' });
+  }
+  for (const field of ['domain', 'owner', 'slice_version', 'requires_core'] as const) {
+    if (typeof raw[field] !== 'string' || (raw[field] as string).length < 1) {
+      issues.push({ path: field, message: 'must be non-empty string' });
+    }
+  }
+  if (raw.visibility !== 'public' && raw.visibility !== 'internal' && raw.visibility !== 'commercial') {
+    issues.push({ path: 'visibility', message: 'must be public | internal | commercial' });
+  }
+  if (!Array.isArray(raw.codes)) {
+    issues.push({ path: 'codes', message: 'must be an array' });
+  } else {
+    raw.codes.forEach((entry, index) => {
+      if (!isPlainObject(entry)) {
+        issues.push({ path: `codes[${index}]`, message: 'must be an object' });
+        return;
+      }
+      if (!isValidCanonicalCode(entry.code)) {
+        issues.push({ path: `codes[${index}].code`, message: 'invalid canonical code' });
+      }
+      if (typeof entry.category !== 'string' || !CATEGORY_SET.has(entry.category)) {
+        issues.push({ path: `codes[${index}].category`, message: 'invalid category' });
+      }
+    });
+  }
+
+  return issues.length === 0
+    ? { valid: true, value: raw as unknown as DomainSlice, issues: [] }
+    : { valid: false, issues };
+}
+
+export type DiagnosticIngestionStatus =
+  | 'native'
+  | 'runtime_fact'
+  | 'unknown'
+  | 'contract_invalid'
+  | 'schema_incompatible'
+  | 'attempt_mismatch';
+
+export interface DiagnosticIngestionResult {
+  readonly status: DiagnosticIngestionStatus;
+  readonly record: DiagnosticRecord | null;
+  readonly termination: TerminationRecord | null;
+  readonly errorCode: string | null;
+  readonly automaticAllowed: boolean;
+  readonly issues: readonly ValidationIssue[];
+}
+
+/**
+ * ADR-D6 Strict Consumer Ingestion Table (Alpha Direct Cut).
+ * Zero fallback to v1 / StepFailure / legacy log regexes.
+ * Preserves independent trusted TerminationRecord even when diagnostic JSON is corrupt.
+ */
+export function decodeDiagnosticInput(
+  raw: unknown,
+  options: {
+    readonly expectedAttemptId?: string | null;
+    readonly termination?: TerminationRecord | null;
+  } = {},
+): DiagnosticIngestionResult {
+  const termination = options.termination ?? null;
+
+  if (raw === null || raw === undefined) {
+    if (termination !== null) {
+      return {
+        status: 'runtime_fact',
+        record: null,
+        termination,
+        errorCode: null,
+        automaticAllowed: false,
+        issues: [],
+      };
+    }
+    return {
+      status: 'unknown',
+      record: null,
+      termination: null,
+      errorCode: null,
+      automaticAllowed: false,
+      issues: [],
+    };
+  }
+
+  if (isPlainObject(raw) && typeof raw.schema_version === 'number' && raw.schema_version !== DIAGNOSTIC_SCHEMA_VERSION) {
+    return {
+      status: 'schema_incompatible',
+      record: null,
+      termination,
+      errorCode: 'contract.incompatible_schema',
+      automaticAllowed: false,
+      issues: [
+        {
+          path: 'schema_version',
+          message: `unsupported DiagnosticRecord schema_version=${String(raw.schema_version)} (expected ${DIAGNOSTIC_SCHEMA_VERSION})`,
+        },
+      ],
+    };
+  }
+
+  const validation = validateDiagnosticRecord(raw);
+  if (!validation.valid || !validation.value) {
+    return {
+      status: 'contract_invalid',
+      record: null,
+      termination,
+      errorCode: 'diagnostic.contract_invalid',
+      automaticAllowed: false,
+      issues: validation.issues,
+    };
+  }
+
+  const record = validation.value;
+  if (
+    options.expectedAttemptId &&
+    record.correlation.attempt_id &&
+    record.correlation.attempt_id !== options.expectedAttemptId
+  ) {
+    return {
+      status: 'attempt_mismatch',
+      record: null,
+      termination,
+      errorCode: 'diagnostic.attempt_mismatch',
+      automaticAllowed: false,
+      issues: [
+        {
+          path: 'correlation.attempt_id',
+          message: `expected ${options.expectedAttemptId}, got ${record.correlation.attempt_id}`,
+        },
+      ],
+    };
+  }
+
+  return {
+    status: 'native',
+    record,
+    termination,
+    errorCode: null,
+    automaticAllowed: record.producer.rule_maturity !== 'experimental' && record.category !== 'tool_crash',
+    issues: [],
+  };
+}

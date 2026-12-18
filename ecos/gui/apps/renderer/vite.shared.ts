@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { aiKitAliases } from '../aiKitAliases'
+import { errorKitAliases } from '../errorKitAliases'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import type { UserConfig } from 'vite'
@@ -72,6 +73,7 @@ export function createRendererViteConfig({
       alias: {
         '@': aliasTarget,
         ...aiKitAliases,
+        ...errorKitAliases,
       },
     },
     plugins: [
@@ -116,6 +118,8 @@ export function createRendererViteConfig({
       include: [
         '**/*.{test,spec}.?(c|m)[jt]s?(x)',
         '../../packages/ai-ui/src/**/*.test.ts',
+        '../../packages/error-core/src/**/*.test.ts',
+        '../../packages/error-ui/src/**/*.test.ts',
       ],
       environment: 'node',
       globals: true,

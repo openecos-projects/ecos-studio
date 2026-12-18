@@ -141,7 +141,10 @@ import {
 } from '../services/windowService'
 import { electronLogger } from '../services/logger'
 import { setMenuActionEnabled } from '../services/menuService'
-import { runWithWindowScope } from '../services/windowScopeContext'
+import {
+  runWithDesktopOperationContext,
+  runWithWindowScope,
+} from '../services/windowScopeContext'
 import { replaySettings } from '../services/replayService'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 import {
@@ -179,8 +182,17 @@ interface DesktopBridgeErrorResult {
   error: {
     code?: string
     details?: unknown
+    ecos_error?: {
+      schema_version: 2
+      code: string
+      request_id: string
+      retryable: boolean
+      message: string
+    }
     message: string
     name: string
+    requestId?: string
+    retryable?: boolean
   }
   ok: false
 }
@@ -699,29 +711,57 @@ function summarizeProjectBinaryReadError(path: string, error: unknown): string {
   return `[workspace] Failed to read project binary file: ${path}`
 }
 
-function serializeError(error: unknown): {
-  code?: string
-  details?: unknown
-  message: string
-  name: string
-} {
+function serializeError(
+  error: unknown,
+  requestId: string,
+): DesktopBridgeErrorResult['error'] {
   if (error instanceof Error) {
     const details = (error as { details?: unknown }).details
+    const rawCode =
+      typeof (error as NodeJS.ErrnoException).code === 'string'
+        ? (error as NodeJS.ErrnoException).code
+        : undefined
+    const retryable =
+      rawCode === 'EAGAIN' ||
+      rawCode === 'EBUSY' ||
+      rawCode === 'ETIMEDOUT' ||
+      rawCode === 'ECONNRESET'
+    const taxonomyCode = rawCode
+      ? rawCode.includes('.')
+        ? rawCode
+        : `desktop.${rawCode.toLowerCase()}`
+      : 'desktop.ipc_handler_failed'
     return {
-      code:
-        typeof (error as NodeJS.ErrnoException).code === 'string'
-          ? (error as NodeJS.ErrnoException).code
-          : undefined,
-      // Only plain JSON-shaped details cross the bridge; anything else is dropped.
-      details: isRecord(details) || Array.isArray(details) ? details : undefined,
+      ...(rawCode !== undefined ? { code: rawCode } : {}),
+      // Only plain JSON-shaped details cross the bridge; stacks and functions are dropped (SPI-15).
+      ...(isRecord(details) || Array.isArray(details) ? { details } : {}),
+      ecos_error: {
+        schema_version: 2,
+        code: taxonomyCode,
+        request_id: requestId,
+        retryable,
+        message: error.message,
+      },
       message: error.message,
       name: error.name,
+      requestId,
+      retryable,
     }
   }
 
+  const message = String(error)
   return {
-    message: String(error),
+    ecos_error: {
+      schema_version: 2,
+      code: 'desktop.ipc_handler_failed',
+      request_id: requestId,
+      retryable: false,
+      message,
+    },
+    message,
     name: 'Error',
+    requestId,
+    retryable: false,
   }
 }
 
@@ -761,7 +801,8 @@ function summarizeIpcError(channel: string, args: unknown[], error: unknown): st
 
 function wrapIpcHandler(channel: string, handler: IpcHandler): IpcHandler {
   return async (event, ...args): Promise<unknown | DesktopBridgeErrorResult> => {
-    const windowId = typeof event?.sender?.id === 'number' ? event.sender.id : undefined
+    const windowId = typeof event?.sender?.id === 'number' ? event.sender.id : null
+    const requestId = randomUUID()
     const run = async (): Promise<unknown | DesktopBridgeErrorResult> => {
       try {
         return await handler(event, ...args)
@@ -770,15 +811,15 @@ function wrapIpcHandler(channel: string, handler: IpcHandler): IpcHandler {
           electronLogger.warn(summarizeIpcError(channel, args, error), error)
         }
         return {
-          error: serializeError(error),
+          error: serializeError(error, requestId),
           ok: false,
         }
       }
     }
-    if (windowId === undefined) {
-      return await run()
-    }
-    return await runWithWindowScope(windowId, run)
+    return await runWithDesktopOperationContext(
+      { windowId, requestId, channel, startedAt: Date.now() },
+      run,
+    )
   }
 }
 

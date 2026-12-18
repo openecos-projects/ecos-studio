@@ -16,6 +16,21 @@ const SURFER_ALLOWED_ASSETS = new Map([
 const WAVEFORM_EXTENSIONS = new Set(['.fst', '.ghw', '.vcd'])
 const WAVEFORM_GRANT_TTL_MS = 5 * 60 * 1000
 const MAX_WAVEFORM_GRANTS = 256
+export const MAX_SURFER_WAVEFORM_BYTES = 256 * 1024 * 1024
+
+export class WaveformTooLargeError extends Error {
+  readonly code = 'WAVEFORM_FILE_TOO_LARGE'
+  readonly statusCode = 413
+  constructor(
+    readonly sizeBytes: number,
+    readonly limitBytes = MAX_SURFER_WAVEFORM_BYTES,
+  ) {
+    super(
+      `Waveform file (${Math.round(sizeBytes / (1024 * 1024))} MiB) exceeds Surfer WASM safety limit (${Math.round(limitBytes / (1024 * 1024))} MiB). Use an external waveform viewer or convert to FST.`,
+    )
+    this.name = 'WaveformTooLargeError'
+  }
+}
 
 interface ProjectScopeProvider {
   requestProjectPathAccess(path: string): Promise<string>
@@ -127,6 +142,9 @@ export class SurferProtocolService {
 
       return this.response(await this.readSurferAsset(pathname), assetType)
     } catch (error) {
+      if (error instanceof WaveformTooLargeError) {
+        return this.textResponse(error.message, 413)
+      }
       const message = error instanceof Error ? error.message : String(error)
       return this.textResponse(message, 502)
     }
@@ -439,6 +457,9 @@ export class SurferProtocolService {
     }
     const canonicalPath = grant.canonicalPath
     const fileStats = await stat(canonicalPath)
+    if (fileStats.size > MAX_SURFER_WAVEFORM_BYTES) {
+      throw new WaveformTooLargeError(fileStats.size)
+    }
     const headers = this.headers('application/octet-stream')
     headers.set('Content-Length', String(fileStats.size))
     headers.set(
@@ -475,6 +496,9 @@ export class SurferProtocolService {
     const fileStats = await stat(canonicalPath)
     if (!fileStats.isFile()) {
       throw new Error(`waveform path is not a file: ${canonicalPath}`)
+    }
+    if (fileStats.size > MAX_SURFER_WAVEFORM_BYTES) {
+      throw new WaveformTooLargeError(fileStats.size)
     }
     return canonicalPath
   }

@@ -1,0 +1,14 @@
+{
+  "name": "@ecos/error-ui",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ecos/error-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "vue": ">=3.4.0"
+  }
+}
