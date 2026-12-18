@@ -441,10 +441,28 @@ describe('ChipViewerService', () => {
     },
   )
 
-  it.each(['same', 'different', 'late', 'reject'] as const)(
+  it.each([
+    'same',
+    'different',
+    'late',
+    'busy',
+    'beforeFrame',
+    'disconnectView',
+    'rollbackView',
+    'rollbackAfterRun',
+    'busyAgain',
+    'reject',
+  ] as const)(
     'keeps views frozen across a run and drains all notified peers (%s)',
     async (scenario) => {
-      const viewStep = scenario === 'different' ? 'placement' : 'pre_floorplan'
+      const viewStep = [
+        'different',
+        'rollbackView',
+        'rollbackAfterRun',
+        'busyAgain',
+      ].includes(scenario)
+        ? 'placement'
+        : 'pre_floorplan'
       const { cargoManifest, viewer } = devChipViewerPaths()
       const { service, spawnedProcess, liveServer } = createService({
         existingPaths: [cargoManifest, viewer],
@@ -454,7 +472,10 @@ describe('ChipViewerService', () => {
       const commands = { view: [] as string[], edit: [] as string[] }
       let pending: (() => void) | undefined
       let rejectView = false
-      let firstFrame: (() => void) | undefined
+      let rejectFreeze: (() => void) | undefined
+      let lateNotify: (() => void) | undefined
+      let firstFrame: ((busy?: boolean) => void) | undefined
+      let dropView: (() => void) | undefined
       const attach = async (mode: 'view' | 'edit') => {
         const peerStep = mode === 'view' ? viewStep : step
 
@@ -473,7 +494,7 @@ describe('ChipViewerService', () => {
         })
         expect(await ipc.ready).toBe(true)
         let epoch = 1
-        const state = (updating: boolean) =>
+        const state = (updating: boolean, busy = false) =>
           send({
             type: 'state_changed',
             mode,
@@ -482,12 +503,26 @@ describe('ChipViewerService', () => {
             manifest_path: DESIGN,
             theme: 'dark',
             dirty: false,
-            busy: false,
+            busy,
             snapshot_updating: updating,
             snapshot_epoch: epoch,
           })
-        if (scenario === 'late' && mode === 'view') firstFrame = () => state(false)
-        else state(false)
+        if (
+          mode === 'view' &&
+          [
+            'late',
+            'busy',
+            'beforeFrame',
+            'disconnectView',
+            'rollbackView',
+            'rollbackAfterRun',
+            'busyAgain',
+          ].includes(scenario)
+        ) {
+          firstFrame = (busy) => state(false, busy)
+          dropView = () => peer.destroy()
+          if (scenario === 'busy') state(false, true)
+        } else state(false)
         peer.on('data', (data: Buffer) => {
           const cmd = JSON.parse(data.toString())
           commands[mode].push(cmd.type)
@@ -501,7 +536,37 @@ describe('ChipViewerService', () => {
               error: null,
             })
           }
-          if (cmd.type === 'reload_snapshot' && rejectView && mode === 'view') {
+          if (
+            cmd.type === 'notify_snapshot_updating' &&
+            scenario === 'rollbackAfterRun' &&
+            mode === 'view'
+          ) {
+            lateNotify = respond
+          } else if (
+            cmd.type === 'notify_snapshot_updating' &&
+            (scenario === 'rollbackView' ||
+              (scenario === 'rollbackAfterRun' && commands.edit.length > 1)) &&
+            mode === 'edit'
+          ) {
+            rejectFreeze = () => {
+              send({
+                type: 'command_ack',
+                request_id: cmd.request_id,
+                ok: false,
+                error: 'busy',
+              })
+              // Use a state change on the same stream as a marker that
+              // Studio received the rejection before releasing the view.
+              state(false, true)
+            }
+            if (scenario === 'rollbackView') rejectFreeze()
+          } else if (
+            cmd.type === 'clear_snapshot_updating' &&
+            mode === 'edit' &&
+            scenario.startsWith('rollback')
+          ) {
+            pending = respond
+          } else if (cmd.type === 'reload_snapshot' && rejectView && mode === 'view') {
             send({
               type: 'command_ack',
               request_id: cmd.request_id,
@@ -511,7 +576,7 @@ describe('ChipViewerService', () => {
           } else if (
             cmd.type === 'reload_snapshot' &&
             mode === 'edit' &&
-            (rejectView || scenario === 'late')
+            (rejectView || scenario === 'late' || scenario === 'busyAgain')
           ) {
             pending = respond
           } else respond()
@@ -524,9 +589,103 @@ describe('ChipViewerService', () => {
       await vi.waitFor(() =>
         expect(service.isLayoutEditActive(workspacePath)).toBe(false),
       )
+      const viewReady = (busy = false) =>
+        vi.waitFor(async () => {
+          const { state } = await service.isOpen({
+            projectPath: workspacePath,
+            step: viewStep,
+            includeWorkspaceState: true,
+          })
+          expect(state).toMatchObject({ mode: 'view', busy, snapshotEpoch: 1 })
+        })
+      if (scenario === 'rollbackView' || scenario === 'rollbackAfterRun') {
+        if (scenario === 'rollbackAfterRun') {
+          const finish = await service.beginWorkspaceRun({ workspacePath }, vi.fn())
+          await finish()
+          expect(commands.view).toEqual([])
+        }
+        const refused = service
+          .beginWorkspaceRun({ workspacePath }, vi.fn())
+          .catch((error: unknown) => error)
+        if (scenario === 'rollbackAfterRun') {
+          await vi.waitFor(() => expect(rejectFreeze).toBeDefined())
+          firstFrame!()
+          await vi.waitFor(() => expect(lateNotify).toBeDefined())
+          rejectFreeze!()
+          await vi.waitFor(async () => {
+            const { state } = await service.isOpen({
+              projectPath: workspacePath,
+              step,
+              includeWorkspaceState: true,
+            })
+            expect(state?.busy).toBe(true)
+          })
+          expect(commands.view).toEqual(['notify_snapshot_updating'])
+          lateNotify!()
+        }
+        await vi.waitFor(() => expect(pending).toBeDefined())
+        if (scenario === 'rollbackView') {
+          firstFrame!()
+          await viewReady()
+        }
+        pending!()
+        expect(await refused).toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+        if (scenario === 'rollbackAfterRun') {
+          await vi.waitFor(() =>
+            expect(commands.view).toEqual([
+              'notify_snapshot_updating',
+              'clear_snapshot_updating',
+              'reload_snapshot',
+            ]),
+          )
+        } else expect(commands.view).toEqual([])
+        expect(commands.edit.slice(-2)).toEqual([
+          'notify_snapshot_updating',
+          'clear_snapshot_updating',
+        ])
+        spawnedProcess.emit('exit', 0, null)
+        await service.dispose()
+        return
+      }
       const release = await service.beginWorkspaceRun({ workspacePath }, vi.fn())
       const cycle = ['notify_snapshot_updating', 'reload_snapshot']
-      if (scenario === 'late') {
+      if (
+        scenario === 'busy' ||
+        scenario === 'beforeFrame' ||
+        scenario === 'disconnectView'
+      ) {
+        await release()
+        expect(commands.view).toEqual([])
+        // An unready read-only peer must not keep this workspace locked.
+        const finishAgain = await service.beginWorkspaceRun({ workspacePath }, vi.fn())
+        if (scenario === 'disconnectView') dropView!()
+        await finishAgain()
+        expect(commands.edit).toEqual([...cycle, ...cycle])
+        expect(commands.view).toEqual([])
+        if (scenario !== 'disconnectView') {
+          firstFrame!()
+          await vi.waitFor(() => expect(commands.view).toEqual(['reload_snapshot']))
+        }
+      } else if (scenario === 'busyAgain') {
+        const finishing = release()
+        await vi.waitFor(() => expect(pending).toBeDefined())
+        firstFrame!()
+        await viewReady()
+        firstFrame!(true)
+        await viewReady(true)
+        pending!()
+        await finishing
+        const next = service.beginWorkspaceRun({ workspacePath }, vi.fn())
+        const finishAgain = await next
+        expect(commands.view).toEqual([])
+        const previous = pending
+        const drained = finishAgain()
+        await vi.waitFor(() => expect(pending).not.toBe(previous))
+        pending!()
+        await drained
+        firstFrame!()
+        await vi.waitFor(() => expect(commands.view).toEqual(['reload_snapshot']))
+      } else if (scenario === 'late') {
         const finishing = release()
         await vi.waitFor(() => expect(pending).toBeDefined())
         await attach('view')

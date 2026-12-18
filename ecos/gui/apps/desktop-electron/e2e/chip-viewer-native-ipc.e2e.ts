@@ -264,9 +264,12 @@ for (const mode of ['view', 'edit'] as const) {
 
 // File commands and authenticated live IPC are separate contracts. Keep the
 // session checks above even when the ECCDB command bridge passes.
-for (const mode of ['view', 'edit'] as const) {
-  it(`checks the ECCDB command bridge and run protection in ${mode} mode`, async () => {
-    const fixture = await macroViewerFixture('native-bridge-' + mode)
+for (const scenario of ['view', 'view after refresh', 'edit'] as const) {
+  const mode = scenario === 'edit' ? 'edit' : 'view'
+  it(`checks the ECCDB command bridge and run protection in ${scenario} mode`, async () => {
+    const fixture = await macroViewerFixture(
+      'native-bridge-' + scenario.replaceAll(' ', '-'),
+    )
     const { workspaceDir, binaries, step, outDir, manifestPath } = fixture
     let service: ChipViewerService | undefined
     let child: ChildProcess | undefined
@@ -314,7 +317,7 @@ for (const mode of ['view', 'edit'] as const) {
           { workspacePath: workspaceDir, workspaceHandle: fixture.workspaceHandle },
           async () => true,
         )
-      const request = { projectPath: workspaceDir, step, mode }
+      const request = { projectPath: workspaceDir, step, mode } as const
       const before = await readFile(manifestPath)
       const opened = await viewer.open(request)
       expect(opened.geometryManifestPath).toBe(manifestPath)
@@ -325,6 +328,26 @@ for (const mode of ['view', 'edit'] as const) {
         expect(opened.editCommandDirectory).toBeUndefined()
         expect(opened.editResultDirectory).toBeUndefined()
         await expect(probe()).resolves.toBe(true)
+        if (scenario === 'view after refresh') {
+          // A run can finish before the first frame. Verify that the
+          // deferred refresh actually installs a newer snapshot.
+          await vi.waitFor(
+            async () => {
+              const { state } = await viewer.isOpen({
+                ...request,
+                includeWorkspaceState: true,
+              })
+              expect(state).toMatchObject({
+                open: true,
+                mode: 'view',
+                snapshotUpdating: false,
+                busy: false,
+              })
+              expect(state!.snapshotEpoch).toBeGreaterThan(1)
+            },
+            { timeout: 20000, interval: 100 },
+          )
+        }
         await vi.waitFor(() => closeNativeWindow(processId), { timeout: 15000 })
         await expect.poll(() => child!.exitCode, { timeout: 10000 }).toBe(0)
       } else {

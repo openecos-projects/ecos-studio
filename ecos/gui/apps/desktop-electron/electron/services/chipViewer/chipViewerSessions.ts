@@ -39,17 +39,17 @@ interface SessionOptions extends Omit<
   ): Promise<ChipViewerOpenResult>
 }
 
+interface ActiveRun {
+  request: ChipViewerNotifyUpdatingRequest
+  phase: 'running' | 'refresh' | 'rollback'
+  viewers: Map<ViewerSession, Promise<void> | null>
+}
+
 export class ChipViewerSessions {
   readonly processes: ChipViewerProcessRegistry
-  private readonly activeRuns = new Map<
-    string,
-    {
-      request: ChipViewerNotifyUpdatingRequest
-      finishing: boolean
-      viewers: Map<ViewerSession, Promise<void> | null>
-    }
-  >()
+  private readonly activeRuns = new Map<string, ActiveRun>()
   private readonly pendingRefreshes = new WeakSet<ViewerSession>()
+  private readonly waitingViews = new WeakSet<ViewerSession>()
   private readonly queues = new Map<string, Promise<unknown>>()
   private disposed = false
 
@@ -251,10 +251,10 @@ export class ChipViewerSessions {
     const { workspacePath } = request
     return this.run(workspacePath, async () => {
       guard()
-      const active = {
+      const active: ActiveRun = {
         request,
-        finishing: false,
-        viewers: new Map<ViewerSession, Promise<void> | null>(),
+        phase: 'running',
+        viewers: new Map(),
       }
       this.activeRuns.set(workspacePath, active)
       for (const session of this.processes.forWorkspace(workspacePath))
@@ -265,11 +265,17 @@ export class ChipViewerSessions {
         this.disposed ||
         this.options.isEditActive(workspacePath)
       ) {
-        // Even a lost ack may mean the editor is frozen. Roll back every
-        // connected peer before letting another run enter this workspace.
-        active.finishing = true
-        await this.rollback(active.viewers.keys())
+        // The guard excludes launching editors, but a read-only peer may
+        // have joined while the editor was acknowledging the freeze.
+        active.phase = 'rollback'
+        const notified = [...active.viewers].filter(([, promise]) => promise)
+        await Promise.allSettled(notified.map(([, promise]) => promise))
+        await this.rollback(notified.map(([session]) => session))
         this.activeRuns.delete(workspacePath)
+        // A failed freeze must not consume a previous run's pending refresh.
+        for (const session of active.viewers.keys())
+          if (session.server.connected && this.pendingRefreshes.has(session))
+            this.handleConnected(session)
         throw Object.assign(new Error('Chip Viewer could not freeze editing.'), {
           code: 'CHIP_VIEWER_EDIT_ACTIVE',
         })
@@ -277,11 +283,15 @@ export class ChipViewerSessions {
       return () =>
         this.run(workspacePath, async () => {
           if (this.activeRuns.get(workspacePath) !== active) return
-          active.finishing = true
+          active.phase = 'refresh'
           try {
             await Promise.allSettled(
               [...active.viewers].map(async ([session, notified]) => {
                 if (notified) await notified
+                if (this.deferUnreadyView(session)) {
+                  this.pendingRefreshes.add(session)
+                  return
+                }
                 if (session.server.connected)
                   await this.reload(session, session.state.step, undefined, true)
                 else if (session.state.mode === 'edit') {
@@ -299,13 +309,40 @@ export class ChipViewerSessions {
     })
   }
 
+  // A read-only peer cannot mutate the workspace. Wait for its first
+  // usable frame outside the queue so it cannot delay the editor barrier.
+  private deferUnreadyView(session: ViewerSession): boolean {
+    const { state, server, stateListeners } = session
+    if (
+      state.mode !== 'view' ||
+      !server.connected ||
+      (state.snapshotEpoch > 0 && !state.busy)
+    )
+      return false
+    if (this.waitingViews.has(session)) return true
+    this.waitingViews.add(session)
+    const onState = () => {
+      const connected = !this.disposed && state.open && server.connected
+      if (connected && (!state.snapshotEpoch || state.busy)) return
+      stateListeners.delete(onState)
+      this.waitingViews.delete(session)
+      if (connected) this.handleConnected(session)
+      else this.pendingRefreshes.delete(session)
+    }
+    stateListeners.add(onState)
+    return true
+  }
+
   private joinActiveRun(session: ViewerSession): void {
     const { workspacePath } = session
     const active = this.activeRuns.get(workspacePath)
-    if (!active) return
+    if (!active || active.phase !== 'running') return
+    if (this.deferUnreadyView(session)) {
+      if (!active.viewers.has(session)) active.viewers.set(session, null)
+      return
+    }
     if (session.server.connected) {
       if (active.viewers.get(session)) return
-      this.pendingRefreshes.delete(session)
       // Include the viewer in the refresh even if its notification times out.
       active.viewers.set(
         session,
@@ -324,20 +361,22 @@ export class ChipViewerSessions {
     const active = this.activeRuns.get(session.workspacePath)
     // A late handshake can arrive after release captured the viewer list.
     // Queue its refresh behind the run instead of freezing the peer again.
-    if (active?.finishing) this.pendingRefreshes.add(session)
-    else if (active) {
+    if (active?.phase === 'refresh') this.pendingRefreshes.add(session)
+    else if (active?.phase === 'running') {
       this.joinActiveRun(session)
       return
     }
-    if (!this.pendingRefreshes.has(session)) return
+    if (!this.pendingRefreshes.has(session) || this.deferUnreadyView(session)) return
     void this.run(session.workspacePath, async () => {
       if (
         this.disposed ||
         !session.server.connected ||
         this.activeRuns.has(session.workspacePath) ||
-        !this.pendingRefreshes.delete(session)
+        !this.pendingRefreshes.has(session) ||
+        this.deferUnreadyView(session)
       )
         return
+      this.pendingRefreshes.delete(session)
       await this.reload(session, session.state.step, undefined, true).catch(
         () => undefined,
       )
