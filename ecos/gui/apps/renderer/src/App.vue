@@ -32,7 +32,9 @@
           :style="{ '--terminal-panel-height': terminalPanelHeight }"
         >
           <div class="app-content">
-            <router-view />
+            <EcosErrorBoundary>
+              <router-view />
+            </EcosErrorBoundary>
           </div>
           <ECOSTerminal
             :expanded="terminalExpanded"
@@ -285,6 +287,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { EcosErrorBoundary } from '@ecos/error-ui'
 import {
   appMenuActionIds,
   type AppMenuAction,

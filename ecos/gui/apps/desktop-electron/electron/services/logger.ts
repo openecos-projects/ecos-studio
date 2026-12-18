@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { appendFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { format } from 'node:util'
 
@@ -254,14 +255,31 @@ export function createElectronLogger(
 export type LoggerDiskMode = 'DISK_AVAILABLE' | 'MEMORY_ONLY'
 
 const MAX_MEMORY_LOG_ENTRIES = 512
+const MAX_MEMORY_LOG_BYTES = 2 * 1024 * 1024 // P1-N17: 2 MiB hard UTF-8 memory ring cap
+const MAX_PENDING_ASYNC_WRITES = 2048
 let loggerDiskMode: LoggerDiskMode = 'DISK_AVAILABLE'
 const memoryLogRing: string[] = []
+let memoryLogBytes = 0
+let pendingWriteChain: Promise<void> = Promise.resolve()
+let pendingWriteCount = 0
 
 function pushMemoryRing(line: string): void {
-  if (memoryLogRing.length >= MAX_MEMORY_LOG_ENTRIES) {
-    memoryLogRing.shift()
+  const bytes = Buffer.byteLength(line, 'utf8')
+  const boundedLine =
+    bytes > MAX_MEMORY_LOG_BYTES ? line.slice(0, Math.floor(MAX_MEMORY_LOG_BYTES / 4)) : line
+  const boundedBytes = Buffer.byteLength(boundedLine, 'utf8')
+  while (
+    memoryLogRing.length > 0 &&
+    (memoryLogRing.length >= MAX_MEMORY_LOG_ENTRIES ||
+      memoryLogBytes + boundedBytes > MAX_MEMORY_LOG_BYTES)
+  ) {
+    const evicted = memoryLogRing.shift()
+    if (evicted !== undefined) {
+      memoryLogBytes -= Buffer.byteLength(evicted, 'utf8')
+    }
   }
-  memoryLogRing.push(line)
+  memoryLogRing.push(boundedLine)
+  memoryLogBytes += boundedBytes
 }
 
 export function getLoggerDiskMode(): LoggerDiskMode {
@@ -270,6 +288,14 @@ export function getLoggerDiskMode(): LoggerDiskMode {
 
 export function getBufferedMemoryLogs(): readonly string[] {
   return [...memoryLogRing]
+}
+
+export function getBufferedMemoryLogBytes(): number {
+  return memoryLogBytes
+}
+
+export async function flushElectronLogger(): Promise<void> {
+  await pendingWriteChain
 }
 
 export function configureElectronLoggerFile(filePath: string): void {
@@ -282,16 +308,28 @@ export function configureElectronLoggerFile(filePath: string): void {
   }
 
   activeFileSink = (line: string) => {
-    try {
-      appendFileSync(filePath, `${line}\n`, 'utf8')
-      if (loggerDiskMode === 'MEMORY_ONLY') {
-        loggerDiskMode = 'DISK_AVAILABLE'
-      }
-    } catch {
-      // Degrade gracefully to bounded MEMORY_ONLY ring buffer on ENOSPC/EACCES without throwing.
+    // P1-N17: Non-blocking async serialized disk append; never stalls Electron main thread!
+    if (loggerDiskMode === 'MEMORY_ONLY' || pendingWriteCount >= MAX_PENDING_ASYNC_WRITES) {
       loggerDiskMode = 'MEMORY_ONLY'
       pushMemoryRing(line)
+      return
     }
+    pendingWriteCount += 1
+    pendingWriteChain = pendingWriteChain
+      .then(async () => {
+        await appendFile(filePath, `${line}\n`, 'utf8')
+        if (loggerDiskMode === 'MEMORY_ONLY') {
+          loggerDiskMode = 'DISK_AVAILABLE'
+        }
+      })
+      .catch(() => {
+        // Degrade gracefully to bounded MEMORY_ONLY ring buffer on ENOSPC/EACCES without throwing.
+        loggerDiskMode = 'MEMORY_ONLY'
+        pushMemoryRing(line)
+      })
+      .finally(() => {
+        pendingWriteCount = Math.max(0, pendingWriteCount - 1)
+      })
   }
 }
 
@@ -299,6 +337,9 @@ export function resetElectronLoggerFileForTest(): void {
   activeFileSink = null
   loggerDiskMode = 'DISK_AVAILABLE'
   memoryLogRing.length = 0
+  memoryLogBytes = 0
+  pendingWriteChain = Promise.resolve()
+  pendingWriteCount = 0
 }
 
 export const electronLogger = createElectronLogger({

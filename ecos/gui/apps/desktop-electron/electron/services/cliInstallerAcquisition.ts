@@ -25,7 +25,7 @@ import {
   readInstallRecord,
   resolveContainedSymlinkDir,
 } from './cliInstallerArtifacts'
-import { runSelfCheck, type CliSpawnLike } from './cliSelfCheck'
+import { runSelfCheck, runVersionContractProbe, type CliSpawnLike } from './cliSelfCheck'
 import { electronLogger } from './logger'
 
 export interface AcquisitionProgressEvent {
@@ -98,12 +98,14 @@ function isPidAlive(pid: number): boolean {
 /**
  * P1-17: Cross-process exclusive install lock preventing concurrent installers
  * from deleting each other's active staging directories.
+ * NEVER steals a live PID's lock by age, and verifies own txId before unlinking!
  */
-async function acquireInstallLock(dataDir: string): Promise<() => Promise<void>> {
+export async function acquireInstallLock(dataDir: string): Promise<() => Promise<void>> {
   const lockPath = join(dataDir, INSTALL_LOCK_FILENAME)
+  const myTxId = randomUUID()
   const payload = JSON.stringify({
     pid: process.pid,
-    txId: randomUUID(),
+    txId: myTxId,
     createdAt: new Date().toISOString(),
   })
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -115,28 +117,61 @@ async function acquireInstallLock(dataDir: string): Promise<() => Promise<void>>
         await handle.close()
       }
       return async () => {
-        await rm(lockPath, { force: true }).catch(() => undefined)
+        // Verify we still own this exact lock txId before unlinking (P1-17).
+        try {
+          const raw = await readFile(lockPath, 'utf8')
+          const parsed = JSON.parse(raw) as { txId?: string }
+          if (parsed.txId === myTxId) {
+            await rm(lockPath, { force: true }).catch(() => undefined)
+          }
+        } catch {
+          // Lock already gone or unreadable.
+        }
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
-      // Check whether the existing lock belongs to a dead or stale process.
       const existing = await readFile(lockPath, 'utf8').catch(() => '')
-      let stale = false
+      let deadOwner = false
       try {
         const parsed = JSON.parse(existing) as { pid?: number; createdAt?: string }
-        const pidDead = typeof parsed.pid === 'number' && !isPidAlive(parsed.pid)
-        const ageMs = parsed.createdAt ? Date.now() - Date.parse(parsed.createdAt) : Infinity
-        stale = pidDead || ageMs > INSTALL_LOCK_STALE_MS
+        if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
+          // NEVER steal a lock held by a live PID regardless of age!
+          deadOwner = !isPidAlive(parsed.pid)
+        } else {
+          const ageMs = parsed.createdAt ? Date.now() - Date.parse(parsed.createdAt) : 0
+          deadOwner = Number.isFinite(ageMs) && ageMs > INSTALL_LOCK_STALE_MS
+        }
       } catch {
-        stale = true
+        // Corrupt/unparseable lock file: only treat as stale if empty/truncated past grace.
+        deadOwner = existing.trim().length === 0
       }
-      if (!stale || attempt === 1) {
+      if (!deadOwner || attempt === 1) {
         throw new Error('Another ECC bundle installation is currently in progress')
       }
       await rm(lockPath, { force: true }).catch(() => undefined)
     }
   }
   throw new Error('Unable to acquire ECC bundle install lock')
+}
+
+/**
+ * P1-17: Startup-safe temp cleanup that acquires the cross-process install lock first
+ * and skips silently if an active installation holds the lock.
+ */
+export async function tryCleanupTempInstallsLocked(dataDir: string): Promise<void> {
+  await mkdir(dataDir, { recursive: true }).catch(() => undefined)
+  let releaseLock: (() => Promise<void>) | null = null
+  try {
+    releaseLock = await acquireInstallLock(dataDir)
+  } catch {
+    // Another installer is active; NEVER touch temp directories while lock is held!
+    return
+  }
+  try {
+    await cleanupTempInstalls(dataDir)
+  } finally {
+    await releaseLock()
+  }
 }
 
 /** Remove stale staging dirs and temp links left by crashed runs (caller must hold install lock). */
@@ -293,10 +328,11 @@ async function acquireBundleInto(
     progress: 0.6,
     message: 'Running the ECC self-check...',
   })
+  const runtimeEnv = await ctx.buildRuntimeEnv(stagingBinaries)
   const selfCheck = await runSelfCheck(
     ctx.spawnImpl,
     eccExecutable,
-    await ctx.buildRuntimeEnv(stagingBinaries),
+    runtimeEnv,
     ctx.selfCheckTimeoutMs,
   )
   // Frozen invariant #10 (FI-13): self-check failure MUST refuse activation and preserve previous active binding.
@@ -305,10 +341,24 @@ async function acquireBundleInto(
       `ECC bundle self-check failed (refusing activation): ${selfCheck.detail || 'unknown self-check failure'}`,
     )
   }
+  // P1-16: Wire strict 7-field ADR-D7 version contract probe into activation path!
+  const contractProbe = await runVersionContractProbe(
+    ctx.spawnImpl,
+    eccExecutable,
+    runtimeEnv,
+    ctx.selfCheckTimeoutMs,
+  )
+  if (!contractProbe.ok) {
+    throw new Error(
+      `ECC bundle version contract probe failed (refusing activation): ${contractProbe.detail}`,
+    )
+  }
+  const executableSha256 = await sha256File(eccExecutable)
   const versionDirName = `${ctx.expectedVersion}-${sha256.slice(0, 8)}`
-  const record: CliBundleInstallRecord = {
+  const record: CliBundleInstallRecord & { executableSha256?: string } = {
     version: ctx.expectedVersion,
     sha256,
+    executableSha256,
     source: packagedDir ? 'bundled' : 'downloaded',
     installedAt: ctx.now().toISOString(),
     selfCheck,
@@ -355,8 +405,8 @@ async function finalizeStagedBundle(
   }
   if (containedVersionDir) {
     const existing = await readInstallRecord(containedVersionDir, ctx.platform)
-    // P1-16: NEVER trust recorded install.json selfCheck blindly; re-verify the actual binary
-    // is executable and passes live self-check before reusing an existing version directory.
+    // P1-16: NEVER trust recorded install.json selfCheck blindly; re-compute executable SHA-256
+    // and run both live self-check + strict 7-field ADR-D7 contract probe before reusing.
     let existingHealthy = false
     if ('record' in existing && existing.record.selfCheck.ok) {
       const existingBinaries = join(containedVersionDir, 'binaries')
@@ -365,13 +415,29 @@ async function finalizeStagedBundle(
         .then(() => existsSync(join(existingBinaries, '_internal')))
         .catch(() => false)
       if (executableOk) {
-        const liveCheck = await runSelfCheck(
-          ctx.spawnImpl,
-          existingExe,
-          await ctx.buildRuntimeEnv(existingBinaries),
-          ctx.selfCheckTimeoutMs,
-        )
-        existingHealthy = liveCheck.ok
+        const expectedExeSha =
+          (existing.record as CliBundleInstallRecord & { executableSha256?: string }).executableSha256 ??
+          (existing.record.source === 'bundled' ? existing.record.sha256 : null)
+        const actualExeSha = await sha256File(existingExe).catch(() => null)
+        const digestMatches = expectedExeSha === null ? actualExeSha !== null : actualExeSha === expectedExeSha
+        if (digestMatches) {
+          const existingEnv = await ctx.buildRuntimeEnv(existingBinaries)
+          const liveCheck = await runSelfCheck(
+            ctx.spawnImpl,
+            existingExe,
+            existingEnv,
+            ctx.selfCheckTimeoutMs,
+          )
+          if (liveCheck.ok) {
+            const contractCheck = await runVersionContractProbe(
+              ctx.spawnImpl,
+              existingExe,
+              existingEnv,
+              ctx.selfCheckTimeoutMs,
+            )
+            existingHealthy = contractCheck.ok
+          }
+        }
       }
     }
     if (existingHealthy) {

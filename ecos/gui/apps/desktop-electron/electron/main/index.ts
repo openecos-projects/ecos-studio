@@ -13,6 +13,12 @@ import { applyHeadlessDisplayHint, parseCliInvocation, runCliCommand } from './c
 import { createMainWindow } from './createMainWindow'
 import { configureGpuMode } from './gpuMode'
 import { registerIpc } from './registerIpc'
+import { installProcessDiagnostics, reportPreviousCrashDumps } from './processDiagnostics'
+import {
+  ChipViewerHealthStateMachine,
+  ProcessSupervisor,
+  type SidecarName,
+} from '../services/processSupervisor'
 import type { ShutdownCoordinator } from './shutdownCoordinator'
 import { createShutdownCoordinator } from './createShutdownCoordinator'
 import { handleSecondInstance } from '../services/appSecondInstance'
@@ -155,6 +161,8 @@ let services: {
   workspaceService: WorkspaceService
   workspaceCreationJournal: WorkspaceCreationJournal
   shutdownCoordinator: ShutdownCoordinator
+  sidecarSupervisors: Record<SidecarName, ProcessSupervisor>
+  chipViewerHealth: ChipViewerHealthStateMachine
 } | null = null
 
 function readHostInfo(path: string): string {
@@ -176,6 +184,23 @@ configureGpuMode({
 
 const { mainLogFile, sessionDirectory: logSessionDirectory } = prepareDesktopLogs()
 configureElectronLoggerFile(mainLogFile)
+// P1-N16: Wire Studio process diagnostics, fatal signal handler, and previous crash dump reporting at startup.
+installProcessDiagnostics(app, {
+  onTerminationSignal: (sig) => {
+    electronLogger.warn('[desktop] Graceful termination initiated on %s', sig)
+    if (services) {
+      for (const supervisor of Object.values(services.sidecarSupervisors)) {
+        supervisor.markStopping()
+      }
+    }
+    app.quit()
+  },
+})
+try {
+  reportPreviousCrashDumps(app.getPath('crashDumps'))
+} catch {
+  // crashDumps path may be unavailable before app initialization in headless/test runs.
+}
 electronLogger.status('[desktop] Logs: %s', mainLogFile)
 electronLogger.status('[runtime] Runtime: ECC CLI + frontend RPC (ECC-FE only)')
 registerSurferProtocolSchemes(protocol)
@@ -560,6 +585,29 @@ function getDesktopServices() {
     () => copilotService.dispose(),
   )
 
+  // P1-N16: Instantiate unified ProcessSupervisor across all 5 Studio sidecars + ChipViewer health state machine.
+  const makeSupervisor = (name: SidecarName) =>
+    new ProcessSupervisor({
+      name,
+      onStateChange: (snapshot) => {
+        electronLogger.info(
+          '[supervisor] sidecar=%s state=%s restarts=%d/%d',
+          snapshot.name,
+          snapshot.state,
+          snapshot.restartCount,
+          snapshot.maxRestarts,
+        )
+      },
+    })
+  const sidecarSupervisors: Record<SidecarName, ProcessSupervisor> = {
+    'ecc-backend': makeSupervisor('ecc-backend'),
+    'ecc-frontend': makeSupervisor('ecc-frontend'),
+    'chip-viewer': makeSupervisor('chip-viewer'),
+    'ecos-agent': makeSupervisor('ecos-agent'),
+    'shell-pty': makeSupervisor('shell-pty'),
+  }
+  const chipViewerHealth = new ChipViewerHealthStateMachine()
+
   services = {
     aiRunner: new AiRunnerService({
       recentPaths: async () => {
@@ -666,6 +714,8 @@ function getDesktopServices() {
     workspaceService,
     workspaceCreationJournal,
     shutdownCoordinator,
+    sidecarSupervisors,
+    chipViewerHealth,
   }
 
   return services

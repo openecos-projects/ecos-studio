@@ -163,6 +163,44 @@ function isConfirmedPosixSignalDeath(facts: ExecutionFacts): boolean {
   return facts.raw_returncode !== null && facts.raw_returncode < 0;
 }
 
+function assertNonNegativeSafeInteger(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`${field} must be a non-negative safe integer`);
+  }
+  return value;
+}
+
+function assertStrictBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new TypeError(`${field} must be a strict boolean`);
+  }
+  return value;
+}
+
+function validateArbitrationInput(input: ArbitrationInput): void {
+  const { execution_facts: facts, stop_decisions: stops, committed_results: committed, resource_evidence: resource } = input;
+  assertNonNegativeSafeInteger(resource.oom_kill_delta, 'resource_evidence.oom_kill_delta');
+  assertStrictBoolean(resource.docker_oom_killed, 'resource_evidence.docker_oom_killed');
+  assertStrictBoolean(resource.process_tree_isolated, 'resource_evidence.process_tree_isolated');
+  assertStrictBoolean(resource.resource_domain_exclusive, 'resource_evidence.resource_domain_exclusive');
+  assertStrictBoolean(resource.victim_identity_verified, 'resource_evidence.victim_identity_verified');
+  assertStrictBoolean(resource.evidence_complete, 'resource_evidence.evidence_complete');
+  assertStrictBoolean(committed.all_required_committed, 'committed_results.all_required_committed');
+  assertStrictBoolean(committed.current_step_committed, 'committed_results.current_step_committed');
+  if (facts.raw_returncode !== null && (typeof facts.raw_returncode !== 'number' || !Number.isSafeInteger(facts.raw_returncode))) {
+    throw new RangeError('execution_facts.raw_returncode must be a safe integer or null');
+  }
+  if (facts.signal_number !== null && (typeof facts.signal_number !== 'number' || !Number.isSafeInteger(facts.signal_number) || facts.signal_number <= 0)) {
+    throw new RangeError('execution_facts.signal_number must be a positive safe integer or null');
+  }
+  if (facts.alive !== 'unknown' && typeof facts.alive !== 'boolean') {
+    throw new TypeError("execution_facts.alive must be a boolean or 'unknown'");
+  }
+  for (let i = 0; i < stops.length; i += 1) {
+    assertNonNegativeSafeInteger(stops[i].accepted_seq, `stop_decisions[${i}].accepted_seq`);
+  }
+}
+
 function isConfirmedOom(evidence: ResourceEvidence): boolean {
   const oomObserved = evidence.oom_kill_delta > 0 || evidence.docker_oom_killed;
   if (!oomObserved) return false;
@@ -214,6 +252,7 @@ function collectSecondaryStopCodes(
  * Deterministic and permutation-invariant across Python (ECC) and TypeScript (Web/Studio).
  */
 export function resolveAttemptOutcome(input: ArbitrationInput): ArbitrationResolution {
+  validateArbitrationInput(input);
   const { execution_facts: facts, committed_results: committed, resource_evidence: resource } = input;
   const sortedStops = sortStopsDeterministically(input.stop_decisions);
   const hasUserCancel = sortedStops.some((stop) => stop.reason === 'user_cancel');

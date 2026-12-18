@@ -29,6 +29,16 @@ export interface EccVersionContract {
  * Validates the strict 7-field ADR-D7 `ecc version --json` output.
  * Returns null if the JSON is malformed or violates required protocol/schema versions.
  */
+const FROZEN_D7_VERSION_KEYS = new Set([
+  'schema_version',
+  'version',
+  'commit',
+  'cli_protocol_version',
+  'workspace_schema_version',
+  'pdk_schema',
+  'supported_pdk_profiles',
+])
+
 export function parseEccVersionContract(raw: string | null): EccVersionContract | null {
   if (!raw) return null
   let parsed: unknown
@@ -39,6 +49,11 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const obj = parsed as Record<string, unknown>
+  // P1-N18 / ADR-D7: Reject unexpected extra fields beyond the 7 frozen contract keys.
+  const keys = Object.keys(obj)
+  if (keys.length !== FROZEN_D7_VERSION_KEYS.size || !keys.every((k) => FROZEN_D7_VERSION_KEYS.has(k))) {
+    return null
+  }
   if (obj.schema_version !== 2) return null
   if (typeof obj.version !== 'string' || !obj.version.trim()) return null
   if (typeof obj.commit !== 'string' || !obj.commit.trim()) return null
@@ -173,7 +188,19 @@ export function runSelfCheck(
         finish({ ok: false, detail: `${output}spawn failed: ${error.message}`.trim() })
       })
       child.on('close', (code: number | null) => {
-        finish({ ok: code === 0, detail: output.trim() === '' ? null : output.trim() })
+        const trimmed = output.trim()
+        // P1-16: Empty --version output MUST NOT pass self-check even if exit code is 0.
+        if (code !== 0 || trimmed === '') {
+          finish({
+            ok: false,
+            detail:
+              trimmed === ''
+                ? `ecc --version produced empty output (exit code ${code ?? 'null'})`
+                : trimmed,
+          })
+          return
+        }
+        finish({ ok: true, detail: trimmed })
       })
     } catch (error) {
       finish({

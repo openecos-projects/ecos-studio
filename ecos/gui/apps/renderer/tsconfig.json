@@ -27,6 +27,7 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/*"],
+      "vue": ["./node_modules/vue"],
       "@ecos/error-core/arbitration": ["../../packages/error-core/src/arbitration.ts"],
       "@ecos/error-core/privacy": ["../../packages/error-core/src/privacy.ts"],
       "@ecos/error-core": ["../../packages/error-core/src/index.ts"],

@@ -7,6 +7,7 @@ import {
   configureElectronLoggerFile,
   createElectronLogger,
   electronLogger,
+  flushElectronLogger,
   resetElectronLoggerFileForTest,
 } from './logger'
 
@@ -215,6 +216,7 @@ describe('createElectronLogger', () => {
     configureElectronLoggerFile(sessionFilePath)
 
     electronLogger.info('[desktop] Launch message for %s', 'debugging')
+    await flushElectronLogger()
 
     const sessionContent = await readFile(sessionFilePath, 'utf8')
     expect(sessionContent).toContain('INFO [desktop] Launch message for debugging')

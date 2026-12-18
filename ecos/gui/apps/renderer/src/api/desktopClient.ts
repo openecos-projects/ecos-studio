@@ -5,11 +5,14 @@
  * Renderer unwraps DesktopResult<T> into values or typed DesktopClientError instances.
  */
 export interface DesktopEcosErrorEnvelope {
-  readonly schema_version: 2
+  readonly schema_version: 1
+  readonly occurrence_id: string
   readonly code: string
-  readonly request_id: string
+  readonly category: string
   readonly retryable: boolean
+  readonly retry_mode: string
   readonly message: string
+  readonly request_id?: string | null
 }
 
 export interface DesktopErrorDto {
