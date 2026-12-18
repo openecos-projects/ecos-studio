@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest'
-import { basename, join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { basename, dirname, join } from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { viewerPids, terminateViewers } from './support/nativeViewerProcesses'
 import { parse } from 'smol-toml'
-import { launchE2EApp, type E2EApp } from './support/launch'
+import { launchE2EApp, repoRoot, type E2EApp } from './support/launch'
 import {
   openWorkspaceInUi,
   registerWorkspaceRoot,
@@ -12,9 +14,7 @@ import {
 } from './support/journey'
 import {
   macroViewerFixture,
-  activateNativeResume,
   closeNativeWindow,
-  startViewerAccessibility,
   publishViewerCommand,
   type MacroFixture,
 } from './support/macroViewerFixture'
@@ -53,12 +53,10 @@ async function withWorkbench(
     fixture: MacroFixture,
     app: E2EApp,
     trace: () => Promise<string[][]>,
-    viewerEnv: NodeJS.ProcessEnv,
   ) => Promise<void>,
 ) {
   const fixture = await macroViewerFixture(name, count)
   let app: E2EApp | undefined
-  let accessibility: Awaited<ReturnType<typeof startViewerAccessibility>> | undefined
   try {
     // Record argv and exec the selected ECC unchanged, inheriting stdin. This
     // distinguishes a real macro import from a direct parameter or TCL write.
@@ -76,13 +74,9 @@ os.execv(binary, [binary, *sys.argv[1:]])
 `,
       { mode: 0o755 },
     )
-    if (name === 'manual-macro-save')
-      accessibility = await startViewerAccessibility(fixture.outDir)
-    const viewerEnv = { ...process.env, DBUS_SESSION_BUS_ADDRESS: accessibility?.address }
     app = await launchE2EApp(fixture.outDir, {
       standaloneViewer: true,
       adjustEnv(env) {
-        if (accessibility) env.DBUS_SESSION_BUS_ADDRESS = accessibility.address
         env.ECOS_RENDER_MODE = 'software'
         env.ECOS_ECC_BIN_DIR = bin
         env.ECOS_CHIP_VIEWER_BIN = fixture.binaries.viewer
@@ -96,15 +90,11 @@ os.execv(binary, [binary, *sys.argv[1:]])
       .locator('.workbench-header')
       .getByRole('button', { name: 'Awaiting Macros' })
       .waitFor({ timeout: 30000 })
-    await test(
-      fixture,
-      app,
-      async () =>
-        (await readFile(log, 'utf8'))
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line) as string[]),
-      viewerEnv,
+    await test(fixture, app, async () =>
+      (await readFile(log, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as string[]),
     )
   } finally {
     try {
@@ -116,10 +106,59 @@ os.execv(binary, [binary, *sys.argv[1:]])
       }
     } finally {
       await terminateViewers(fixture.workspaceDir)
-      await accessibility?.close()
       await fixture.cleanup()
     }
   }
+}
+
+async function closeEditor(page: E2EApp['page'], fixture: MacroFixture, step: string) {
+  const request = { projectPath: fixture.workspaceDir, step }
+  const status = () =>
+    page.evaluate(
+      (r) =>
+        (
+          window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
+        ).chipViewer.isOpen(r),
+      request,
+    )
+  await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: true })
+  const pids = () => viewerPids(fixture.workspaceDir)
+  await expect.poll(pids, { timeout: 30000 }).toHaveLength(1)
+  const [pid] = await pids()
+  const argv = (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0')
+  expect(argv[argv.indexOf('--mode') + 1]).toBe('edit')
+  expect(argv[argv.indexOf('--eccdb') + 1]).toBe(fixture.manifestPath)
+  expect(argv).toContain('--edit-command-dir')
+  expect(argv[argv.indexOf('--macro-staging-file') + 1]).toBe(
+    join(argv[argv.indexOf('--edit-command-dir') + 1]!, 'saved-macro-origins.json'),
+  )
+  await vi.waitFor(() => closeNativeWindow(pid!), { timeout: 10000 })
+  await expect.poll(pids, { timeout: 30000 }).toEqual([])
+  await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: false })
+}
+
+async function nativePlacements(
+  source: string,
+  commands: string | null,
+  action: 'move' | 'reload' | 'published',
+) {
+  const examples = process.env.ECOS_E2E_STAGE_ROUTE_BIN
+    ? dirname(process.env.ECOS_E2E_STAGE_ROUTE_BIN)
+    : join(
+        process.env.CARGO_TARGET_DIR || join(repoRoot, 'ecos/chip-viewer/target'),
+        'release/examples',
+      )
+  const env = { ...process.env }
+  if (env.ECCDB_BUILD_DIR)
+    env.LD_LIBRARY_PATH = [env.ECCDB_BUILD_DIR, env.LD_LIBRARY_PATH]
+      .filter(Boolean)
+      .join(':')
+  const { stdout } = await promisify(execFile)(
+    join(examples, 'stage_macros'),
+    [source, commands ? join(commands, 'saved-macro-origins.json') : '-', action],
+    { env },
+  )
+  return JSON.parse(stdout)
 }
 
 it('prioritizes manual placement over an interrupted run and offers one Open Chip Viewer action for both steps', async () => {
@@ -135,6 +174,8 @@ it('prioritizes manual placement over an interrupted run and offers one Open Chi
         .count(),
     ).toBe(0)
     expect(await page.getByText('Floorplan & Layout', { exact: true }).count()).toBe(0)
+    // Finish the automatic launch before testing each explicit entry point.
+    await closeEditor(page, fixture, 'preFloorplan')
     for (const [step, status] of [
       ['macro_placement', 'failed'],
       ['pre_floorplan', 'succeeded'],
@@ -151,142 +192,112 @@ it('prioritizes manual placement over an interrupted run and offers one Open Chi
       expect(await edit.count()).toBe(1)
       await edit.click()
       await drawer.getByRole('button', { name: 'Close', exact: true }).click()
+      await closeEditor(page, fixture, 'preFloorplan')
     }
-    const request = {
-      projectPath: fixture.workspaceDir,
-      step: fixture.step,
-      includeWorkspaceState: true,
-    }
-    const viewerStatus = () =>
-      page.evaluate(
-        (request) =>
-          (
-            window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
-          ).chipViewer.isOpen(request),
-        request,
-      )
-    await expect
-      .poll(viewerStatus, { timeout: 30000 })
-      .toMatchObject({ open: true, state: { mode: 'edit' } })
-    const pids = await viewerPids(fixture.workspaceDir)
-    expect(pids).toHaveLength(1)
-    await vi.waitFor(() => closeNativeWindow(pids[0]!), { timeout: 10000 })
-    await expect
-      .poll(() => viewerPids(fixture.workspaceDir), { timeout: 10000 })
-      .toEqual([])
-    await expect.poll(viewerStatus).toMatchObject({ open: false })
   })
 })
 
 it('saves both staged placements through ECC and resumes from the released workspace', async () => {
-  await withWorkbench(
-    'manual-macro-save',
-    2,
-    async (fixture, { page }, trace, viewerEnv) => {
-      const opened = await page.evaluate(
+  await withWorkbench('manual-macro-save', 2, async (fixture, { page }, trace) => {
+    const open = () =>
+      page.evaluate(
         (request) =>
           (
             window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
           ).chipViewer.open(request),
-        { projectPath: fixture.workspaceDir, step: fixture.step },
-      )
-      expect(opened.macroStaging).toMatchObject({ enabled: true })
-      const results = opened.editResultDirectory!
-      const commands = opened.editCommandDirectory!
-      async function result(file: string) {
-        const path = join(results, file)
-        await expect
-          .poll(() => readFile(path, 'utf8').then(Boolean, () => false), {
-            timeout: 30000,
-          })
-          .toBe(true)
-        return JSON.parse(await readFile(path, 'utf8'))
-      }
-      const placements = [
-        { instance: 'u_sram_0', x: 5, y: 18, orientation: 'R0' },
-        { instance: 'u_sram_1', x: 24, y: 30, orientation: 'MY' },
-      ]
-      for (const [index, placement] of placements.entries()) {
-        const id = index + 1
-        const target = {
-          workspacePath: fixture.workspaceDir,
+        {
+          projectPath: fixture.workspaceDir,
           step: fixture.step,
-          kind: 'instance' as const,
-          name: placement.instance,
-          raiseWindow: false,
-        }
-        await page.evaluate(
-          (target) =>
-            (
-              window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
-            ).chipViewer.focusTarget(target),
-          target,
-        )
-        const shapeId = await vi.waitFor(
-          async () => {
-            const status = await page.evaluate(
-              (request) =>
-                (
-                  window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
-                ).chipViewer.isOpen(request),
-              {
-                projectPath: fixture.workspaceDir,
-                step: fixture.step,
-                includeWorkspaceState: true,
-              },
-            )
-            expect(status.selection?.instanceName).toBe(placement.instance)
-            expect(typeof status.selection?.shapeId).toBe('number')
-            return status.selection!.shapeId!
-          },
-          { timeout: 10000 },
-        )
-        const lx = placement.x * 1000,
-          ly = placement.y * 1000
-        await publishViewerCommand(commands, `command-${id}.json`, {
-          command_id: id,
-          expected_version: 0,
-          shape_id: shapeId,
-          op: 'move_shape',
-          instance_name: placement.instance,
-          orient: placement.orientation,
-          placement_status: 'fixed',
-          requested_bbox: { lx, ly, hx: lx + 4000, hy: ly + 8000 },
-        })
-        expect(await result(`result-${id}.json`)).toMatchObject({ status: 'accepted' })
-      }
-      await publishViewerCommand(commands, 'control-save-3.json', {
-        action: 'save',
-        command_id: 3,
-      })
-      expect(await result('control-result-save-3.json')).toMatchObject({
-        accepted: true,
-        message: 'macro placements saved (2 macros)',
-      })
-      const args = (await trace()).find(
-        (args) => args.slice(0, 3).join(' ') === 'macro import -',
+          mode: 'edit' as const,
+          editDomain: 'macro' as const,
+        },
       )
-      expect(args).toBeDefined()
-      expect(args).not.toContain('--commit-step-output')
-      expect(parse(await readFile(fixture.paramsPath, 'utf8'))).toMatchObject({
-        params: { macro: { manual_placement: true, placements } },
-      })
-      const tcl = await readFile(
-        join(fixture.workspaceDir, 'config/macro_location.tcl'),
-        'utf8',
-      )
-      for (const p of placements)
-        expect(tcl.split('\n')).toContain(
-          `placeInstance ${p.instance} ${p.x} ${p.y} ${p.orientation}`,
-        )
-      const [pid] = await viewerPids(fixture.workspaceDir)
-      expect(pid).toBeDefined()
-      await activateNativeResume(pid!, viewerEnv)
-      await expect.poll(() => viewerPids(fixture.workspaceDir)).toEqual([])
+    const opened = await open()
+    expect(opened.macroStaging).toMatchObject({ enabled: true })
+    const results = opened.editResultDirectory!
+    const commands = opened.editCommandDirectory!
+    async function result(file: string) {
+      const path = join(results, file)
       await expect
-        .poll(
-          async () =>
-            (await trace()).some(
+        .poll(() => readFile(path, 'utf8').then(Boolean, () => false), {
+          timeout: 30000,
+        })
+        .toBe(true)
+      return JSON.parse(await readFile(path, 'utf8'))
+    }
+    const placements = [
+      { instance: 'u_sram_0', x: 5, y: 18, orientation: 'R0' },
+      { instance: 'u_sram_1', x: 24, y: 30, orientation: 'MY' },
+    ]
+    const revision = async () =>
+      JSON.parse(
+        await readFile(
+          join(fixture.workspaceDir, 'home/engineering-snapshot.json'),
+          'utf8',
+        ),
+      ).workspaceRevision
+    const original = await revision()
+    const payload = await nativePlacements(opened.geometryManifestPath, commands, 'move')
+    expect(payload).toEqual({
+      native_dbu_per_micron: 1000,
+      native_placements: placements.map(({ instance, x, y, orientation }) => ({
+        name: instance,
+        x_dbu: x * 1000,
+        y_dbu: y * 1000,
+        orient: orientation,
+        status: 'fixed',
+      })),
+    })
+    await publishViewerCommand(commands, 'control-save-3.json', {
+      action: 'save',
+      command_id: 3,
+      ...payload,
+    })
+    expect(await result('control-result-save-3.json')).toMatchObject({
+      accepted: true,
+      command_id: 3,
+      action: 'save',
+      message: 'macro placements saved (2 macros)',
+    })
+    const args = (await trace()).find(
+      (args) => args.slice(0, 3).join(' ') === 'macro import -',
+    )
+    expect(args).toBeDefined()
+    expect(args).not.toContain('--commit-step-output')
+    expect(parse(await readFile(fixture.paramsPath, 'utf8'))).toMatchObject({
+      params: { macro: { manual_placement: true, placements } },
+    })
+    const tcl = await readFile(
+      join(fixture.workspaceDir, 'config/macro_location.tcl'),
+      'utf8',
+    )
+    for (const p of placements)
+      expect(tcl.split('\n')).toContain(
+        `placeInstance ${p.instance} ${p.x} ${p.y} ${p.orientation}`,
+      )
+    expect(await revision()).toBe(original + 1)
+    await closeEditor(page, fixture, fixture.step)
+    const reopened = await open()
+    expect(reopened.editCommandDirectory).not.toBe(commands)
+    expect(
+      await nativePlacements(
+        reopened.geometryManifestPath,
+        reopened.editCommandDirectory!,
+        'reload',
+      ),
+    ).toEqual(payload)
+    await closeEditor(page, fixture, fixture.step)
+    const offset = (await trace()).length
+    await page
+      .locator('.workbench-header')
+      .getByRole('button', { name: 'Resume', exact: true })
+      .click()
+    await expect
+      .poll(
+        async () =>
+          (await trace())
+            .slice(offset)
+            .some(
               (args) =>
                 args.includes('run') &&
                 args.includes('--resume') &&
@@ -294,25 +305,36 @@ it('saves both staged placements through ECC and resumes from the released works
                 (args.includes(fixture.workspaceDir) ||
                   args.includes(basename(fixture.workspaceDir))),
             ),
-          { timeout: 30000 },
-        )
-        .toBe(true)
-      await expect
-        .poll(
-          async () => {
-            const flow = JSON.parse(
-              await readFile(join(fixture.workspaceDir, 'home/flow.json'), 'utf8'),
-            ) as { steps: { name: string; state: string }[] }
-            return flow.steps.find((step) => step.name === 'macro_placement')?.state
-          },
-          { timeout: 60000 },
-        )
-        .toBe('Success')
-      await page
-        .locator('.flow-step-card[data-step="macro_placement"][data-status="succeeded"]')
-        .waitFor({ timeout: 30000 })
-    },
-  )
+        { timeout: 30000 },
+      )
+      .toBe(true)
+    await expect
+      .poll(
+        async () => {
+          const flow = JSON.parse(
+            await readFile(join(fixture.workspaceDir, 'home/flow.json'), 'utf8'),
+          ) as { steps: { name: string; state: string }[] }
+          return flow.steps.find((step) => step.name === 'macro_placement')?.state
+        },
+        { timeout: 60000 },
+      )
+      .toBe('Success')
+    // Verify the new macro_placement EDB itself, without a staging file.
+    const ledger = JSON.parse(
+      await readFile(join(fixture.workspaceDir, 'home/flow.json'), 'utf8'),
+    ) as { steps: { name: string; directory: string }[] }
+    const published = ledger.steps.find((row) => row.name === 'macro_placement')!
+    expect(
+      await nativePlacements(
+        join(fixture.workspaceDir, published.directory, 'output/design.edb'),
+        null,
+        'published',
+      ),
+    ).toEqual(payload)
+    await page
+      .locator('.flow-step-card[data-step="macro_placement"][data-status="succeeded"]')
+      .waitFor({ timeout: 30000 })
+  })
 })
 
 it('opens a gated zero-macro workspace without launching an edit window', async () => {
@@ -329,8 +351,7 @@ it('opens a gated zero-macro workspace without launching an edit window', async 
         ).chipViewer.isOpen(request),
       {
         projectPath: fixture.workspaceDir,
-        step: fixture.step,
-        includeWorkspaceState: true,
+        step: 'preFloorplan',
       },
     )
     expect(status.open).toBe(false)

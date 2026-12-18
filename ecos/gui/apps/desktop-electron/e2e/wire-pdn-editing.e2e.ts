@@ -1,101 +1,335 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdtemp, readFile, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
+import {
+  chmod,
+  copyFile,
+  mkdtemp,
+  readFile,
+  rename,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import type { DesktopApi } from '@ecos-studio/shared'
 import { expect, it } from 'vitest'
 import { prepareDesign } from './support/design'
 import { readFlowSteps } from './support/flow'
-import { runFlow, setupBackendWorkspace, waitFlowTerminal } from './support/journey'
-import { launchE2EApp, resolveOutDir, type E2EApp } from './support/launch'
 import {
-  activateNativeResume,
-  publishViewerCommand,
-  startViewerAccessibility,
-} from './support/macroViewerFixture'
+  registerWorkspaceRoot,
+  waitToolchainReady,
+  runFlow,
+  setupBackendWorkspace,
+  waitFlowTerminal,
+} from './support/journey'
+import { launchE2EApp, resolveOutDir, repoRoot, type E2EApp } from './support/launch'
+import { publishViewerCommand } from './support/macroViewerFixture'
 import { terminateViewers, viewerPids } from './support/nativeViewerProcesses'
 import {
+  createSeededBackendWorkspace,
+  writeJson,
   resolveChipViewerBinary,
   resolveEccBinary,
   resolvePdkRoot,
 } from './support/p0Fixtures'
 
-type EditStep = 'post_floorplan' | 'routing'
 const flowTimeout = 75 * 60_000
 
-// Reuse a real net, track and via master from this design. Overlaying a short
-// segment on the same net avoids introducing a disconnected signal or PG rail.
-function patchFor(step: EditStep, def: string) {
-  const pdn = step === 'post_floorplan'
-  const section = pdn ? 'SPECIALNETS' : 'NETS'
-  const body =
-    def.match(
-      new RegExp('^' + section + ' \\d+\\s*;([\\s\\S]*?)^END ' + section, 'm'),
-    )?.[1] ?? ''
-  for (const entry of body.split(/^\s*-\s+/m).slice(1)) {
-    const net = entry.split(/\s+/)[0]
-    if (pdn ? !/\+ USE (?:POWER|GROUND)/i.test(entry) : !/\+ USE SIGNAL/i.test(entry))
-      continue
-    const line = entry.match(
-      /(?:ROUTED|NEW)\s+(\S+)(?:\s+(\d+))?(?:\s+\+ SHAPE \w+)?\s+\(\s*(-?\d+)\s+(-?\d+)\s*\)\s+\(\s*(\*|-?\d+)\s+(\*|-?\d+)\s*\)/,
-    )
-    const via = entry.match(
-      /(?:ROUTED|NEW)\s+\S+\s+\(\s*(-?\d+)\s+(-?\d+)\s*\)\s+([A-Za-z_][\w.-]*)/,
-    )
-    if (!line || (!pdn && !via)) continue
-    const [, layer, width, x, y, x2, y2] = line
-    const domain = pdn ? 'pdn' : 'net'
-    const wire = {
-      op: 'add_wire',
-      domain,
-      net,
-      layer,
-      points: [
-        [Number(x), Number(y)],
-        [Number(x2 === '*' ? x : x2), Number(y2 === '*' ? y : y2)],
-      ],
-      ...(pdn && width ? { width: Number(width) } : {}),
-    }
-    const ops =
-      !pdn && via
-        ? [
-            wire,
-            {
-              op: 'add_via',
-              domain,
-              net,
-              at: [Number(via[1]), Number(via[2])],
-              via_master: via[3],
-            },
-          ]
-        : [wire]
-    return { schema_version: 1, step, units: 'dbu', ops }
-  }
-  throw new Error('No editable routed geometry found in ' + section)
+async function digest(path: string) {
+  return createHash('sha256')
+    .update(await readFile(path))
+    .digest('hex')
 }
+
+async function stageRoute(source: string, target: string, step: string) {
+  const viewer = join(repoRoot, 'ecos/chip-viewer')
+  const binary =
+    process.env.ECOS_E2E_STAGE_ROUTE_BIN ||
+    join(
+      process.env.CARGO_TARGET_DIR || join(viewer, 'target'),
+      'release/examples/stage_route',
+    )
+  const env = { ...process.env }
+  if (env.ECCDB_BUILD_DIR) {
+    env.LD_LIBRARY_PATH = [env.ECCDB_BUILD_DIR, env.LD_LIBRARY_PATH]
+      .filter(Boolean)
+      .join(':')
+  }
+  await promisify(execFile)(binary, [source, target, step], { env })
+}
+
+function launchEditor(out: string) {
+  return launchE2EApp(out, {
+    standaloneViewer: true,
+    adjustEnv(env) {
+      env.ECOS_CHIP_VIEWER_BIN = resolveChipViewerBinary()
+      env.ECOS_ECC_BIN_DIR = dirname(resolveEccBinary())
+      env.ECOS_RENDER_MODE = 'software'
+    },
+  })
+}
+
+async function exerciseSnapshot(
+  page: E2EApp['page'],
+  workspaceDir: string,
+  step: 'routing' | 'post_floorplan',
+  defPath: string,
+  fixed: boolean,
+) {
+  const before = gunzipSync(await readFile(defPath)).toString()
+  const source = join(dirname(defPath), 'design.edb')
+  const historyPath = join(dirname(defPath), 'route-history.json')
+  const snapshot = async () =>
+    JSON.parse(
+      await readFile(join(workspaceDir, 'home/engineering-snapshot.json'), 'utf8'),
+    )
+  const revision = (await snapshot()).workspaceRevision
+  const original = await digest(source)
+  const request = {
+    projectPath: workspaceDir,
+    step,
+    mode: 'edit' as const,
+  }
+  const downstream = step === 'post_floorplan' ? 'preplace' : 'filler'
+  const downstreamState = () =>
+    readFlowSteps(workspaceDir).then(
+      (steps) => steps.find((s) => s.name === downstream)?.state,
+    )
+  expect(await downstreamState()).toBe('Success')
+  const status = () =>
+    page.evaluate(
+      (r) => (window.ecosDesktop as unknown as DesktopApi).chipViewer.isOpen(r),
+      request,
+    )
+  const close = async () => {
+    await terminateViewers(workspaceDir)
+    await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: false })
+  }
+  const open = async () => {
+    const result = await page.evaluate(
+      (r) => (window.ecosDesktop as unknown as DesktopApi).chipViewer.open(r),
+      request,
+    )
+    expect(result).toMatchObject({ spawned: true, geometryManifestPath: source })
+    await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: true })
+    await expect.poll(() => viewerPids(workspaceDir), { timeout: 30000 }).toHaveLength(1)
+    return result
+  }
+  // Root can read chmod(0) files. Make the DEF unavailable there too.
+  const hidden = process.getuid?.() === 0 ? defPath + '.hidden' : undefined
+  const mode = (await stat(defPath)).mode & 0o777
+  if (hidden) await rename(defPath, hidden)
+  else await chmod(defPath, 0)
+  const opened = await (async () => {
+    try {
+      await expect(readFile(defPath)).rejects.toMatchObject({
+        code: hidden ? 'ENOENT' : 'EACCES',
+      })
+      return await open()
+    } finally {
+      if (hidden) await rename(hidden, defPath)
+      else await chmod(defPath, mode)
+    }
+  })()
+  expect(opened.macroStaging).toBeUndefined()
+  const commands = opened.editCommandDirectory
+  const results = opened.editResultDirectory
+  if (!commands || !results) throw new Error('Missing native routing bridge')
+  const save = async (id: number) => {
+    const staged = join(commands, `routes-${id}.edb`)
+    await stageRoute(source, staged, id === 1 ? 'unchanged' : step)
+    await publishViewerCommand(commands, `control-save-${id}.json`, {
+      command_id: id,
+      action: 'save',
+      native_routes: true,
+    })
+    const result = join(results, `control-result-save-${id}.json`)
+    await expect
+      .poll(
+        () =>
+          readFile(result, 'utf8')
+            .then(JSON.parse)
+            .catch(() => undefined),
+        { timeout: 120000 },
+      )
+      .toMatchObject({ command_id: id, action: 'save' })
+    await expect
+      .poll(async () => (await status()).saving ?? false, { timeout: 30000 })
+      .toBe(false)
+    await expect(stat(staged)).rejects.toMatchObject({ code: 'ENOENT' })
+    return JSON.parse(await readFile(result, 'utf8'))
+  }
+
+  // An unmodified snapshot must not create an edit or invalidate the flow.
+  expect(await save(1)).toMatchObject({
+    accepted: false,
+    message: expect.stringContaining('No route translations to publish'),
+  })
+  expect(await digest(source)).toBe(original)
+  expect(gunzipSync(await readFile(defPath)).toString()).toBe(before)
+  expect((await snapshot()).workspaceRevision).toBe(revision)
+  await expect(stat(historyPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await downstreamState()).toBe('Success')
+
+  if (fixed) {
+    // GCD emits only FIXED power rails. Native edits must preserve them.
+    const target = join(commands, 'protected.edb')
+    await stageRoute(source, target, 'fixed')
+    await expect(stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await digest(source)).toBe(original)
+    await close()
+    return
+  }
+  expect(await save(2)).toMatchObject({
+    accepted: true,
+    geometry_manifest_path: source,
+  })
+  const edited = await digest(source)
+  expect(edited).not.toBe(original)
+  expect(gunzipSync(await readFile(defPath)).toString()).not.toBe(before)
+  expect(JSON.parse(await readFile(historyPath, 'utf8'))).toEqual({
+    schema_version: 2,
+    backend: 'eccdb',
+    step,
+    sha256: edited,
+    ops: [
+      {
+        revision,
+        before: original,
+        after: edited,
+        applied_count: step === 'routing' ? 2 : 1,
+      },
+    ],
+  })
+  const updated = await snapshot()
+  expect(updated.cause).toBe('workspace.edit.publish_routes')
+  expect(updated.workspaceRevision).toBe(revision + 1)
+  expect(updated.stalePredecessor.invalidatedStepIds).toContain(downstream)
+  expect(await downstreamState()).toBe('Unstart')
+
+  // Reopening must work even with stale downstream artifacts.
+  await close()
+  await open()
+  await close()
+  return { revision: updated.workspaceRevision, source, edited, original }
+}
+
+// A separate, never-run workspace supplies an editable PDN. GCD's generated
+// FIXED power network is kept intact and tested independently below.
+it('publishes a movable PDN through the native bridge and invalidates preplace', async () => {
+  const out = await mkdtemp(join(await resolveOutDir('wire-pdn-editing'), 'pdn-'))
+  const seed = await createSeededBackendWorkspace({ outDir: out })
+  const { workspaceDir, workspace, service } = seed
+  let launched: E2EApp | undefined
+  try {
+    const ledgerPath = join(workspaceDir, 'home/flow.json')
+    const snapshotPath = join(workspaceDir, 'home/engineering-snapshot.json')
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'))
+    const snapshot = JSON.parse(await readFile(snapshotPath, 'utf8'))
+    const pdn = snapshot.stepOutputs.steps.find(
+      (row: { step: string }) => row.step === 'post_floorplan',
+    )
+    const defPath = join(workspaceDir, pdn.def.path)
+    const def = [
+      'VERSION 5.8 ;',
+      'DESIGN gcd ;',
+      'UNITS DISTANCE MICRONS 1000 ;',
+      'DIEAREA ( 0 0 ) ( 20000 20000 ) ;',
+      'SPECIALNETS 1 ;',
+      '- VDD + USE POWER + ROUTED MET1 300 + SHAPE STRIPE ( 2000 2000 ) ( 6000 2000 ) ;',
+      'END SPECIALNETS',
+      'END DESIGN',
+      '',
+    ].join('\n')
+    await writeFile(defPath, gzipSync(def))
+    const view = await service.defView({
+      workspaceHandle: workspace.workspaceHandle,
+      defPath,
+    })
+    await copyFile(
+      view.geometryManifestPath,
+      join(dirname(defPath), 'design.edb'),
+      constants.COPYFILE_EXCL,
+    )
+    for (const row of ledger.steps) {
+      row.state = 'Success'
+      const path = join(workspaceDir, row.directory, 'state.json')
+      await writeJson(path, {
+        ...JSON.parse(await readFile(path, 'utf8')),
+        state: 'Success',
+      })
+      const output = snapshot.stepOutputs.steps.find(
+        (o: { step: string }) => o.step === row.name,
+      )
+      output.state = 'Success'
+      if (row.name === 'post_floorplan') output.def.exists = true
+      if (row.name === 'preplace') break
+    }
+    snapshot.flow = ledger
+    snapshot.analysis.steps = ledger.steps
+    await writeJson(ledgerPath, ledger)
+    await writeJson(snapshotPath, snapshot)
+    launched = await launchEditor(out)
+    await waitToolchainReady(launched.page)
+    await registerWorkspaceRoot(launched.page, workspaceDir)
+    const result = await exerciseSnapshot(
+      launched.page,
+      workspaceDir,
+      'post_floorplan',
+      defPath,
+      false,
+    )
+    if (!result) throw new Error('Missing PDN publication')
+    expect(gunzipSync(await readFile(defPath)).toString()).toMatch(
+      /SPECIALNETS 1[\s\S]*- VDD[\s\S]*ROUTED MET1/,
+    )
+    const restored = await launched.page.evaluate(
+      async ({ directory, revision }) => {
+        const api = window.ecosDesktop as unknown as DesktopApi
+        const session = await api.runtime.workspace.open({
+          designTool: 'backend',
+          directory,
+        })
+        const scope = { workspaceHandle: session.workspaceHandle, step: 'post_floorplan' }
+        const summary = await api.workspace.readLayoutEditSummary(scope)
+        const undo = await api.workspace.resetLayoutEdits({
+          ...scope,
+          expectedWorkspaceRevision: revision,
+          commandId: 'undo-pdn',
+          previous: true,
+        })
+        return { count: summary?.count, revision: undo.workspace_revision }
+      },
+      { directory: workspaceDir, revision: result.revision },
+    )
+    expect(restored).toEqual({ count: 1, revision: result.revision + 1 })
+    expect(await digest(result.source)).toBe(result.original)
+  } finally {
+    try {
+      await terminateViewers(workspaceDir)
+    } finally {
+      try {
+        await launched?.close()
+      } finally {
+        await seed.cleanup()
+      }
+    }
+  }
+}, 180000)
 
 it(
   'opens PDN and routing snapshots with an unreadable DEF, saves through ECC and resumes downstream',
   async () => {
     const ecc = resolveEccBinary()
-    const viewerBin = resolveChipViewerBinary()
-    await promisify(execFile)(ecc, ['edit', 'apply', '--help'])
+    await promisify(execFile)(ecc, ['edit', 'publish-routes', '--help'])
     const out = await mkdtemp(join(await resolveOutDir('wire-pdn-editing'), 'run-'))
     const design = await prepareDesign(out)
-    const accessibility = await startViewerAccessibility(out)
     let launched: E2EApp | undefined
     let workspaceDir: string | undefined
     try {
-      launched = await launchE2EApp(out, {
-        standaloneViewer: true,
-        adjustEnv(env) {
-          env.DBUS_SESSION_BUS_ADDRESS = accessibility.address
-          env.ECOS_ECC_BIN_DIR = dirname(ecc)
-          env.ECOS_CHIP_VIEWER_BIN = viewerBin
-          env.ECOS_RENDER_MODE = 'software'
-        },
-      })
+      launched = await launchEditor(out)
       const { page } = launched
       const ws = await setupBackendWorkspace(page, {
         ...design,
@@ -104,7 +338,7 @@ it(
         throughStepId: 'filler',
       })
       workspaceDir = ws.workspaceDir
-      const operation = await runFlow(page, ws, 'preplace')
+      const operation = await runFlow(page, ws, 'filler')
       expect(
         (await waitFlowTerminal(page, ws, operation.operationId, flowTimeout)).state,
       ).toBe('succeeded')
@@ -119,180 +353,36 @@ it(
         )
         const defPath = info.info.def
         if (typeof defPath !== 'string') throw new Error('Missing output DEF for ' + step)
-        const before = gunzipSync(await readFile(defPath)).toString()
-        const patch = patchFor(step, before)
-        const request = {
-          projectPath: ws.workspaceDir,
+
+        const result = await exerciseSnapshot(
+          page,
+          ws.workspaceDir,
           step,
-          includeWorkspaceState: true,
-        }
-        const downstream = step === 'post_floorplan' ? 'preplace' : 'filler'
-        const downstreamState = () =>
-          readFlowSteps(ws.workspaceDir).then(
-            (steps) => steps.find((s) => s.name === downstream)?.state,
-          )
-        expect(await downstreamState()).toBe('Success')
-        const mode = (await stat(defPath)).mode & 0o777
-        await chmod(defPath, 0)
-        const opened = await (async () => {
-          try {
-            await expect(readFile(defPath)).rejects.toMatchObject({ code: 'EACCES' })
-            const result = await page.evaluate(
-              (request) =>
-                (window.ecosDesktop as unknown as DesktopApi).chipViewer.open(request),
-              request,
-            )
-            let openedState: { snapshotEpoch?: number } | undefined
-            await expect
-              .poll(
-                async () => {
-                  const state = await page.evaluate(
-                    async (request) =>
-                      (
-                        await (
-                          window.ecosDesktop as unknown as DesktopApi
-                        ).chipViewer.isOpen(request)
-                      ).state,
-                    request,
-                  )
-                  openedState = state as { snapshotEpoch?: number } | undefined
-                  return state
-                },
-                { timeout: 30000 },
-              )
-              .toMatchObject({
-                mode: 'edit',
-                editDomain: step === 'routing' ? 'routing' : 'pdn',
-                dirty: false,
-                busy: false,
-                snapshotUpdating: false,
-                snapshotEpoch: expect.toSatisfy(
-                  (epoch) => typeof epoch === 'number' && epoch > 0,
-                ),
-              })
-            return { ...result, initialEpoch: openedState!.snapshotEpoch! }
-          } finally {
-            await chmod(defPath, mode)
-          }
-        })()
-        expect(opened.geometryManifestPath).toBe(
-          join(dirname(defPath), 'geometry/geometry.manifest'),
+          defPath,
+          step === 'post_floorplan',
         )
-        expect(opened.macroStaging).toBeUndefined()
-        const control = async (action: 'verify' | 'save') => {
-          const id = action === 'verify' ? '1' : '2'
-          await publishViewerCommand(
-            opened.editCommandDirectory!,
-            `control-${action}-${id}.json`,
-            {
-              command_id: id,
-              action,
-              edit_kind: 'wire',
-              patch,
-            },
-          )
-          const result = join(
-            opened.editResultDirectory!,
-            `control-result-${action}-${id}.json`,
-          )
-          await expect
-            .poll(
-              () =>
-                stat(result).then(
-                  () => true,
-                  () => false,
-                ),
-              { timeout: 120000 },
-            )
-            .toBe(true)
-          return JSON.parse(await readFile(result, 'utf8'))
-        }
-        const summary = { wires_added: 1, vias_added: step === 'routing' ? 1 : 0 }
-        expect(await control('verify')).toMatchObject({ accepted: true, summary })
-        expect(gunzipSync(await readFile(defPath)).toString()).toBe(before)
-        expect(await control('save')).toMatchObject({
-          accepted: true,
-          dirty: false,
-          summary,
-          geometry_manifest_path: opened.geometryManifestPath,
-          workspace_revision: expect.any(Number),
-        })
-        expect(gunzipSync(await readFile(defPath)).toString()).not.toBe(before)
-        const history = JSON.parse(
-          await readFile(join(ws.workspaceDir, `config/edit_${step}.json`), 'utf8'),
-        )
-        expect(history.ops).toEqual(
-          expect.arrayContaining(patch.ops.map((op) => expect.objectContaining(op))),
-        )
-        expect(await downstreamState()).not.toBe('Success')
-        // Wait for the viewer's external snapshot watcher to finish reloading
-        // the saved manifest; AccessKit reports disabled egui buttons as
-        // sensitive, so clicking Resume while pending_reload is active drops it.
-        await expect
-          .poll(
-            () =>
-              page.evaluate(
-                async (request) =>
-                  (
-                    await (window.ecosDesktop as unknown as DesktopApi).chipViewer.isOpen(
-                      request,
-                    )
-                  ).state,
-                request,
-              ),
-            { timeout: 30000 },
-          )
-          .toMatchObject({
-            busy: false,
-            dirty: false,
-            snapshotUpdating: false,
-            snapshotEpoch: expect.toSatisfy(
-              (epoch) => typeof epoch === 'number' && epoch > opened.initialEpoch,
-            ),
-          })
-        const pids = await viewerPids(ws.workspaceDir)
-        expect(pids).toHaveLength(1)
-        await activateNativeResume(pids[0]!, {
-          ...process.env,
-          DBUS_SESSION_BUS_ADDRESS: accessibility.address,
-        })
-        await expect
-          .poll(() => viewerPids(ws.workspaceDir), { timeout: 30000 })
-          .toEqual([])
-        let resumed: string | undefined
-        await expect
-          .poll(
-            async () => {
-              const projection = await page.evaluate(() =>
-                window.ecosDesktop.ecc.runtime.operationProjection(),
-              )
-              resumed = projection.operations.find(
-                (op) => op.workspaceDirectory === ws.workspaceDir,
-              )?.operationId
-              return resumed
-            },
-            { timeout: 30000 },
-          )
-          .toBeTruthy()
-        expect((await waitFlowTerminal(page, ws, resumed!, flowTimeout)).state).toBe(
-          'succeeded',
-        )
-        expect(await downstreamState()).toBe('Success')
+        if (step === 'post_floorplan') continue
+        if (!result) throw new Error('Missing routing publication')
+        ws.workspaceRevision = result.revision
+        const resumed = await runFlow(page, ws, 'filler')
+        expect(
+          (await waitFlowTerminal(page, ws, resumed.operationId, flowTimeout)).state,
+        ).toBe('succeeded')
+        expect(await digest(result.source)).toBe(result.edited)
+        expect(
+          (await readFlowSteps(ws.workspaceDir)).find((s) => s.name === 'filler')?.state,
+        ).toBe('Success')
         await page
-          .locator(`.flow-step-card[data-step="${downstream}"][data-status="succeeded"]`)
+          .locator(`.flow-step-card[data-step="filler"][data-status="succeeded"]`)
           .waitFor()
       }
     } finally {
       try {
         if (workspaceDir) await terminateViewers(workspaceDir)
       } finally {
-        try {
-          await launched?.close()
-        } finally {
-          await accessibility.close()
-        }
+        await launched?.close()
       }
     }
   },
-  3 * flowTimeout + 10 * 60_000,
+  2 * flowTimeout + 10 * 60_000,
 )

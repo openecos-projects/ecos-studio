@@ -291,6 +291,10 @@ jobs:
                 'xvfb jq at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl libgl1-mesa-dri' ||
                 'xvfb jq' }}
 
+      - name: Set Up Native ECCDB
+        if: ${{ matrix.journey == 'native-editing' }}
+        uses: ./.github/actions/setup-chip-viewer-linux
+
       - name: Set Up Rust
         if: ${{ matrix.journey == 'native-editing' }}
         uses: ./.github/actions/setup-rust-cache
@@ -300,8 +304,19 @@ jobs:
       - name: Build Native Chip Viewer
         if: ${{ matrix.journey == 'native-editing' }}
         run: |
-          cargo build --release --manifest-path ecos/chip-viewer/Cargo.toml -p chip-viewer-native
-          echo "ECOS_CHIP_VIEWER_BIN=$GITHUB_WORKSPACE/ecos/chip-viewer/target/release/chip-viewer-native" >> "$GITHUB_ENV"
+          set -euo pipefail
+          source ecos/scripts/chip-viewer-eccdb.sh
+          BUILD_JOBS=2 build_viewer_eccdb
+          cd "$viewer_root"
+          # The launcher symlinks the viewer. Resolve the pinned library in each
+          # executable without changing the packaged ECC worker's library search.
+          rpath="link-arg=-Wl,--disable-new-dtags,-rpath,$ECCDB_BUILD_DIR"
+          cargo rustc --locked --release -p chip-viewer-native --bin chip-viewer-native -- -C "$rpath"
+          cargo rustc --locked --release -p chip-view-backend --example stage_route -- -C "$rpath"
+          cargo rustc --locked --release -p chip-view-backend --example stage_macros -- -C "$rpath"
+          release_dir="${CARGO_TARGET_DIR:-$viewer_root/target}/release"
+          echo "ECOS_CHIP_VIEWER_BIN=$release_dir/chip-viewer-native" >> "$GITHUB_ENV"
+          echo "ECOS_E2E_STAGE_ROUTE_BIN=$release_dir/examples/stage_route" >> "$GITHUB_ENV"
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm

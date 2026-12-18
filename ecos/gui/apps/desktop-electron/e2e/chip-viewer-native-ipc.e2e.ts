@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { ChipViewerHello, ChipViewerWireState } from '@ecos-studio/shared'
 import { ChipViewerService } from '../electron/services/chipViewerService'
 import { WorkspaceResourceService } from '../electron/services/workspaceResourceService'
@@ -17,6 +17,14 @@ import {
   startViewerAccessibility,
   macroViewerFixture,
 } from './support/macroViewerFixture'
+
+async function stopViewer(child?: ChildProcess) {
+  // A failed spawn has no PID and does not emit an exit event.
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (child.kill('SIGKILL')) {
+    await once(child, 'exit', { signal: AbortSignal.timeout(10000) })
+  }
+}
 
 for (const mode of ['view', 'edit'] as const) {
   it(`loads the real geometry and completes the unified native session requested as ${mode} over authenticated IPC`, async () => {
@@ -170,14 +178,138 @@ for (const mode of ['view', 'edit'] as const) {
       await expect.poll(() => child!.exitCode, { timeout: 10000 }).toBe(0)
       expect(server!.connected).toBe(false)
     } finally {
-      if (child && child.exitCode === null && child.signalCode === null) {
-        const exit = once(child, 'exit')
-        child.kill('SIGKILL')
-        await exit
+      try {
+        await stopViewer(child)
+      } finally {
+        try {
+          await service?.dispose()
+        } finally {
+          try {
+            await accessibility?.close()
+          } finally {
+            await fixture.cleanup()
+          }
+        }
       }
-      await service?.dispose()
-      await accessibility?.close()
-      await fixture.cleanup()
+    }
+  })
+}
+
+// File commands and authenticated live IPC are separate contracts. Keep the
+// session checks above even when the ECCDB command bridge passes.
+for (const mode of ['view', 'edit'] as const) {
+  it(`checks the ECCDB command bridge and run protection in ${mode} mode`, async () => {
+    const fixture = await macroViewerFixture('native-bridge-' + mode)
+    const { workspaceDir, binaries, step, outDir, manifestPath } = fixture
+    let service: ChipViewerService | undefined
+    let child: ChildProcess | undefined
+    try {
+      const runtime = join(outDir, 'runtime')
+      await mkdir(runtime, { mode: 0o700 })
+      const workspaceResourceService = new WorkspaceResourceService({
+        projectScopeProvider: {
+          getProjectRoot: async () => workspaceDir,
+          requestProjectPathAccess: (path) =>
+            authorizePathWithinProjectRoot(path, workspaceDir),
+        },
+      })
+      service = new ChipViewerService({
+        appPath: outDir,
+        cwd: outDir,
+        isPackaged: true,
+        env: {
+          ...process.env,
+          ECOS_CHIP_VIEWER_BIN: binaries.viewer,
+          ECOS_RENDER_MODE: 'software',
+          XDG_RUNTIME_DIR: runtime,
+          HOME: outDir,
+        },
+        viewerLogDirectory: outDir,
+        workspaceResourceService,
+        layoutEditRuntime: fixture.service,
+        spawnProcess(file, args, options) {
+          expect(file).toBe(binaries.viewer)
+          expect(args).toContain(manifestPath)
+          expect(args.includes('--edit-command-dir')).toBe(mode === 'edit')
+          child = spawn(file, args, options)
+          return child
+        },
+      })
+      const viewer = service
+      const probe = () =>
+        executeChipViewerProtectedRun(
+          viewer,
+          { workspacePath: workspaceDir, workspaceHandle: fixture.workspaceHandle },
+          async () => true,
+        )
+      const request = { projectPath: workspaceDir, step, mode }
+      const before = await readFile(manifestPath)
+      const opened = await viewer.open(request)
+      expect(opened.geometryManifestPath).toBe(manifestPath)
+      expect(opened.spawned).toBe(true)
+      expect(await viewer.isOpen(request)).toMatchObject({ open: true })
+      const processId = child!.pid!
+      if (mode === 'view') {
+        expect(opened.editCommandDirectory).toBeUndefined()
+        expect(opened.editResultDirectory).toBeUndefined()
+        await expect(probe()).resolves.toBe(true)
+        await vi.waitFor(() => closeNativeWindow(processId), { timeout: 15000 })
+        await expect.poll(() => child!.exitCode, { timeout: 10000 }).toBe(0)
+      } else {
+        const commands = opened.editCommandDirectory!
+        const results = opened.editResultDirectory!
+        expect(opened.macroStaging).toMatchObject({ enabled: true })
+        await expect(probe()).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+        for (const [id, action] of [
+          [1, 'save'],
+          [2, 'discard'],
+        ] as const) {
+          await publishViewerCommand(commands, `control-${action}-${id}.json`, {
+            action,
+            command_id: id,
+            ...(action === 'save' ? { native_routes: true } : {}),
+          })
+          const result = join(results, `control-result-${action}-${id}.json`)
+          await expect
+            .poll(
+              () =>
+                readFile(result, 'utf8')
+                  .then(JSON.parse)
+                  .catch(() => undefined),
+              { timeout: 30000 },
+            )
+            .toMatchObject({
+              action,
+              command_id: id,
+              accepted: action === 'discard',
+              ...(action === 'save'
+                ? {
+                    message: expect.stringContaining('does not match this layout domain'),
+                  }
+                : { geometry_manifest_path: manifestPath }),
+            })
+          expect(await readFile(manifestPath)).toEqual(before)
+        }
+        // The file bridge holds the workspace until its native process exits.
+        await expect(probe()).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+        await stopViewer(child)
+        expect(child!.signalCode).toBe('SIGKILL')
+      }
+      await expect
+        .poll(() => viewer.isOpen(request), { timeout: 10000 })
+        .toMatchObject({ open: false })
+      await expect(probe()).resolves.toBe(true)
+      expect(await readFile(manifestPath)).toEqual(before)
+    } finally {
+      try {
+        await stopViewer(child)
+      } finally {
+        try {
+          await service?.dispose()
+        } finally {
+          await fixture.cleanup()
+        }
+      }
     }
   })
 }
