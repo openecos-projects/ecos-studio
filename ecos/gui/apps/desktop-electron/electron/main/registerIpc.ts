@@ -180,6 +180,11 @@ import {
 } from '../services/workspacePdkBindings'
 import { registerBackgroundLifecycleIpc } from './registerBackgroundLifecycleIpc'
 import { projectWorkspaceImportFailure } from '../services/projectWorkspaceImportService'
+import type {
+  ChipViewerHealthStateMachine,
+  ProcessSupervisor,
+  SidecarName,
+} from '../services/processSupervisor'
 
 export type IpcMainLike = Pick<IpcMain, 'handle'>
 
@@ -257,6 +262,8 @@ export interface DesktopBridgeServices {
   aiWorkspace?: AiWorkspaceServices
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
   aiRunner?: AiRunnerService
+  sidecarSupervisors?: Record<SidecarName, ProcessSupervisor>
+  chipViewerHealth?: ChipViewerHealthStateMachine
   copilotService: CopilotIpcService
   eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
   cliInstallerService?: {
@@ -713,7 +720,9 @@ function summarizeProjectBinaryReadError(path: string, error: unknown): string {
 }
 
 function sanitizeBridgeValue(value: unknown, depth = 0): unknown {
-  if (depth > 4 || value === null || value === undefined) return value
+  if (value === null || value === undefined) return value
+  // P1-N15: Never leak raw unredacted objects/strings when recursion depth exceeds bound.
+  if (depth > 4) return '[TRUNCATED]'
   if (typeof value === 'string') return safeRedactText(value) ?? '[REDACTED]'
   if (typeof value === 'number' || typeof value === 'boolean') return value
   if (Array.isArray(value)) {
@@ -2529,8 +2538,28 @@ export function registerIpc(
         window.webContents.send(channel, event)
     }
   }
-  services.chipViewerService.onStateChanged = (event) =>
+  services.chipViewerService.onStateChanged = (event) => {
+    // P1-N16: Drive both ChipViewerHealthStateMachine and chip-viewer ProcessSupervisor from real runtime state events.
+    if (services.chipViewerHealth) {
+      services.chipViewerHealth.update({
+        processAlive: event.open,
+        ipcBound: event.open,
+        handshakeOk: event.open,
+        snapshotValid: event.open && !event.snapshotUpdating,
+        viewportReady: event.open && !event.busy && !event.snapshotUpdating,
+      })
+    }
+    const viewerSupervisor = services.sidecarSupervisors?.['chip-viewer']
+    if (viewerSupervisor) {
+      if (event.open) {
+        if (event.busy || event.snapshotUpdating) viewerSupervisor.markStarting()
+        else viewerSupervisor.markReady()
+      } else {
+        viewerSupervisor.markStopped()
+      }
+    }
     sendViewerEvent(desktopApiEventChannels.chipViewerStateChanged, event)
+  }
   services.chipViewerService.onSelectionChanged = (event) =>
     sendViewerEvent(desktopApiEventChannels.chipViewerSelectionChanged, event)
   services.chipViewerService.onResumeFlow = (event) =>
@@ -3454,6 +3483,22 @@ export function registerIpc(
       throw new Error(`Refusing to open external URL with scheme '${parsed.protocol}'`)
     }
     await shell.openExternal(url)
+  })
+
+  // P1-N16 / SPI-15: Expose live sidecar supervision snapshots + ChipViewer 5-condition health state machine.
+  handle(desktopApiIpcChannels.diagnosticsGetSidecarHealth, async () => {
+    const sidecars = services.sidecarSupervisors
+      ? Object.fromEntries(
+          Object.entries(services.sidecarSupervisors).map(([name, supervisor]) => [
+            name,
+            supervisor.snapshot(),
+          ]),
+        )
+      : {}
+    return {
+      sidecars,
+      chipViewer: services.chipViewerHealth?.snapshot() ?? null,
+    }
   })
 }
 

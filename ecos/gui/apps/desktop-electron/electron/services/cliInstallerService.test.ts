@@ -56,18 +56,21 @@ function createFakeEccBundle(root: string): {
 
 type FakeSpawnResult = { code: number | null; output?: string }
 
-const VALID_D7_VERSION_JSON = JSON.stringify({
-  schema_version: 2,
-  version: STUB_VERSION,
-  commit: 'abc1234',
-  cli_protocol_version: 2,
-  workspace_schema_version: 3,
-  pdk_schema: 'ics55-v1',
-  supported_pdk_profiles: ['ics55-9t-standard'],
-})
+function makeValidD7VersionJson(version: string = STUB_VERSION): string {
+  return JSON.stringify({
+    schema_version: 2,
+    version,
+    commit: 'abc1234',
+    cli_protocol_version: 2,
+    workspace_schema_version: 3,
+    pdk_schema: 'ics55-v1',
+    supported_pdk_profiles: ['ics55-9t-standard'],
+  })
+}
 
 function createSpawnDouble(
   result: FakeSpawnResult | (() => FakeSpawnResult),
+  contractVersion: string = STUB_VERSION,
 ): ReturnType<typeof vi.fn> & { mock: { calls: Array<[string, string[], unknown]> } } {
   const spawn = vi.fn((_command: unknown, args: unknown, _options: unknown) => {
     const child = new EventEmitter()
@@ -78,7 +81,7 @@ function createSpawnDouble(
       const resolved = typeof result === 'function' ? result() : result
       const argList = Array.isArray(args) ? args : []
       if (argList[0] === 'version' && argList[1] === '--json' && resolved.code === 0 && !resolved.output?.trim().startsWith('{')) {
-        stdout.emit('data', Buffer.from(VALID_D7_VERSION_JSON + '\n'))
+        stdout.emit('data', Buffer.from(makeValidD7VersionJson(contractVersion) + '\n'))
       } else if (resolved.output) {
         stdout.emit('data', Buffer.from(resolved.output))
       }
@@ -144,7 +147,10 @@ function createService(
   const dataDir = join(root, 'ecc-runtime')
   const binDir = join(root, 'bin')
   const resourceManager = options.resourceManager ?? createResourceManagerDouble()
-  const spawn = createSpawnDouble(options.spawnResult ?? { code: 0, output: 'ecc 1.0' })
+  const spawn = createSpawnDouble(
+    options.spawnResult ?? { code: 0, output: 'ecc 1.0' },
+    options.expectedVersion ?? STUB_VERSION,
+  )
   const service = new CliInstallerService({
     resourceManager,
     env: { PATH: '/usr/bin' },
@@ -354,7 +360,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir: first.dataDir,
       binDir: first.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 2.0' })),
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 2.0' }, '2.0.0')),
       expectedVersion: '2.0.0',
     })
     await next.checkSyncOnStartup()
@@ -399,6 +405,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
+      expectedVersion: STUB_VERSION,
       spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 
@@ -442,6 +449,7 @@ describe('CliInstallerService', () => {
       userDataPath,
       dataDir,
       binDir,
+      expectedVersion: STUB_VERSION,
       spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 

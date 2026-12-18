@@ -18,6 +18,7 @@ import type { CliInstallSelfCheck, CliManagedInstallSource } from '@ecos-studio/
 export interface CliBundleInstallRecord {
   version: string
   sha256: string
+  executableSha256?: string
   source: CliManagedInstallSource
   installedAt: string
   selfCheck: CliInstallSelfCheck
@@ -188,6 +189,9 @@ export function parseInstallRecord(raw: unknown): CliBundleInstallRecord | null 
   return {
     version: record.version,
     sha256: record.sha256,
+    ...(typeof record.executableSha256 === 'string' && record.executableSha256.length > 0
+      ? { executableSha256: record.executableSha256 }
+      : {}),
     source: record.source,
     installedAt: typeof record.installedAt === 'string' ? record.installedAt : '',
     selfCheck: {

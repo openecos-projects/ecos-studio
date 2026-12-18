@@ -257,11 +257,13 @@ export type LoggerDiskMode = 'DISK_AVAILABLE' | 'MEMORY_ONLY'
 const MAX_MEMORY_LOG_ENTRIES = 512
 const MAX_MEMORY_LOG_BYTES = 2 * 1024 * 1024 // P1-N17: 2 MiB hard UTF-8 memory ring cap
 const MAX_PENDING_ASYNC_WRITES = 2048
+const MAX_PENDING_ASYNC_BYTES = 4 * 1024 * 1024 // P1-N17: 4 MiB hard pending async queue byte cap
 let loggerDiskMode: LoggerDiskMode = 'DISK_AVAILABLE'
 const memoryLogRing: string[] = []
 let memoryLogBytes = 0
 let pendingWriteChain: Promise<void> = Promise.resolve()
 let pendingWriteCount = 0
+let pendingWriteBytes = 0
 
 function pushMemoryRing(line: string): void {
   const bytes = Buffer.byteLength(line, 'utf8')
@@ -294,6 +296,10 @@ export function getBufferedMemoryLogBytes(): number {
   return memoryLogBytes
 }
 
+export function getPendingAsyncLogBytes(): number {
+  return pendingWriteBytes
+}
+
 export async function flushElectronLogger(): Promise<void> {
   await pendingWriteChain
 }
@@ -308,13 +314,19 @@ export function configureElectronLoggerFile(filePath: string): void {
   }
 
   activeFileSink = (line: string) => {
-    // P1-N17: Non-blocking async serialized disk append; never stalls Electron main thread!
-    if (loggerDiskMode === 'MEMORY_ONLY' || pendingWriteCount >= MAX_PENDING_ASYNC_WRITES) {
+    const lineBytes = Buffer.byteLength(line, 'utf8') + 1
+    // P1-N17: Non-blocking async serialized disk append bounded by BOTH count AND total pending UTF-8 bytes!
+    if (
+      loggerDiskMode === 'MEMORY_ONLY' ||
+      pendingWriteCount >= MAX_PENDING_ASYNC_WRITES ||
+      pendingWriteBytes + lineBytes > MAX_PENDING_ASYNC_BYTES
+    ) {
       loggerDiskMode = 'MEMORY_ONLY'
       pushMemoryRing(line)
       return
     }
     pendingWriteCount += 1
+    pendingWriteBytes += lineBytes
     pendingWriteChain = pendingWriteChain
       .then(async () => {
         await appendFile(filePath, `${line}\n`, 'utf8')
@@ -329,6 +341,7 @@ export function configureElectronLoggerFile(filePath: string): void {
       })
       .finally(() => {
         pendingWriteCount = Math.max(0, pendingWriteCount - 1)
+        pendingWriteBytes = Math.max(0, pendingWriteBytes - lineBytes)
       })
   }
 }
@@ -340,6 +353,7 @@ export function resetElectronLoggerFileForTest(): void {
   memoryLogBytes = 0
   pendingWriteChain = Promise.resolve()
   pendingWriteCount = 0
+  pendingWriteBytes = 0
 }
 
 export const electronLogger = createElectronLogger({
