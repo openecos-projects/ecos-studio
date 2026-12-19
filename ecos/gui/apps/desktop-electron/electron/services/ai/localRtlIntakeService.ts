@@ -1,3 +1,4 @@
+import { designFiles, type PpaPreflight } from './ppaPreflight'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, opendir, realpath, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -102,8 +103,10 @@ function sources(files: { relativePath: string; content: string }[]) {
 export async function inspectLocalRtl(
   input: LocalRtlInspectRequest,
   check?: Parameters<typeof verifyRtl>[2],
+  assess?: PpaPreflight,
 ): Promise<LocalRtlInspectResult> {
   if (
+    (input.ppaPreflight !== undefined && typeof input.ppaPreflight !== 'boolean') ||
     (input.topModule !== undefined &&
       (typeof input.topModule !== 'string' ||
         !/^[a-zA-Z_][\w$]*$/.test(input.topModule))) ||
@@ -146,6 +149,19 @@ export async function inspectLocalRtl(
   }
   const roots = report.structure.topCandidates.filter((name) => !children.has(name))
   return {
+    ...(assess &&
+      input.ppaPreflight !== false &&
+      info &&
+      top && {
+        ppa: await assess({
+          files: designFiles(rtl.filter((f) => info.rtlFiles.includes(f.path))),
+          topModule: top,
+          targetProfile: input.mpcContract === 'mpc66_v1' ? 'mpc-frame' : 'free',
+          clockPort: noClockRecommended ? undefined : (info.clockPort ?? undefined),
+          noClock: noClockRecommended,
+          targetFrequencyMhz: input.targetFrequencyMhz,
+        }),
+      }),
     files: files.map(({ path, relativePath, sizeBytes }) => ({
       path,
       relativePath,

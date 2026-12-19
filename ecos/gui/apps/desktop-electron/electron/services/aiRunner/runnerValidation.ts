@@ -104,7 +104,7 @@ export function validateStart(
     'projectRoot budget idempotencyKey ' +
       (tuning
         ? 'sourceWorkspaceId label plannerMode targets'
-        : 'workspaceId goalMode searchMode rtlPolicy targetFrequencyMhz hardTargets useMpc66 config'),
+        : 'workspaceId goalMode searchMode rtlPolicy targetFrequencyMhz hardTargets useMpc66 config ppaPreflight'),
   )
   safeText(input.projectRoot, 4096)
   check(isAbsolute(input.projectRoot))
@@ -143,7 +143,7 @@ export function validateStart(
         check(
           typeof freq === 'number' && freq > 0 && freq <= 10000 && Number.isFinite(freq),
         )
-    for (const flag of [input.useMpc66, c.noClock])
+    for (const flag of [input.useMpc66, c.noClock, input.ppaPreflight])
       if (flag !== undefined) check(typeof flag === 'boolean')
     if (c.rtlFiles !== undefined) {
       check(Array.isArray(c.rtlFiles) && c.rtlFiles.length <= 512)

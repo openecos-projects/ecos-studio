@@ -729,6 +729,8 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.copilotDiscoverLocalModels),
     fetchModels: (input) =>
       invokeDesktop(desktopApiIpcChannels.copilotFetchModels, input),
+    diagnoseAiProvider: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotDiagnoseAiProvider, input),
     probeCapabilities: (input) =>
       invokeDesktop(desktopApiIpcChannels.copilotProbeCapabilities, input),
     setSessionApiKey: (key, endpoint) =>

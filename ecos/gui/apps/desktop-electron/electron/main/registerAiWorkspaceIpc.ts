@@ -22,6 +22,7 @@ import { readProjectManifest } from '../services/eccCli/persistedState'
 import { sourceRoot } from '../services/studioSourcesJail'
 
 export interface AiWorkspaceServices {
+  assess?: import('../services/ai/ppaPreflight').PpaPreflight
   cli: EccRunner
   studio: Pick<DesktopRtlStudioService, 'generateDraft'>
   closure: Pick<
@@ -117,7 +118,7 @@ export function registerAiWorkspaceIpc(
     sources(input.sourcePaths, allowed)
     if (input.runVerification !== undefined && typeof input.runVerification !== 'boolean')
       throw Error('Invalid verification flag')
-    return inspectLocalRtl(input)
+    return inspectLocalRtl(input, undefined, _s.assess)
   })
   function requireDestination(
     input: { targetDirectory: string; pdkRoot?: string },

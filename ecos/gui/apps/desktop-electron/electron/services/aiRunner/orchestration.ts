@@ -1,3 +1,4 @@
+import { createPpaPreflight, type PpaPreflight } from '../ai/ppaPreflight'
 import { validateStart } from './runnerValidation'
 import { sha256 } from '../rtlPatch'
 import { runIdFor } from './runnerIds'
@@ -16,6 +17,7 @@ import { autopilotExecutor } from './autopilotExecutor'
 import { tuningExecutor } from './tuningExecutor'
 
 export interface ExecutionOptions {
+  assess?: PpaPreflight
   ecc?: EccExecutionAdapter
   agent?: EccAgentTuningAdapter
   priorsLoader?: Pick<DesktopAgentPriorsLoader, 'getActivePriors'>
@@ -23,6 +25,7 @@ export interface ExecutionOptions {
 }
 type StepInput = Omit<EccStep, 'projectRoot' | 'runId' | 'launched'>
 export interface ExecutionContext extends RunnerTask {
+  assess?: PpaPreflight
   job: RunnerJob
   ecc: EccExecutionAdapter
   run(input: StepInput): Promise<EccOutcome>
@@ -74,6 +77,14 @@ async function executeStep(ctx: ExecutionContext, input: StepInput, pollMs: numb
 }
 
 export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecutor {
+  const assess =
+    options.assess ??
+    (options.ecc
+      ? undefined
+      : createPpaPreflight({
+          executable: () => process.env.ECOS_RUNNER_ECC ?? 'ecc',
+          environment: () => process.env,
+        }))
   const ecc = options.ecc ?? new EccCliAdapter()
   const loader = options.priorsLoader ?? new DesktopAgentPriorsLoader()
   return async (task) => {
@@ -83,6 +94,7 @@ export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecu
     const signal = AbortSignal.any([task.signal, timeout])
     const ctx: ExecutionContext = {
       ...task,
+      assess,
       signal,
       job,
       ecc,

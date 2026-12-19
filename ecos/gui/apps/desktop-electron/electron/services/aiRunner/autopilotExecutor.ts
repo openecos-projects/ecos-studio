@@ -348,6 +348,59 @@ async function pareto(ctx: ExecutionContext) {
   return true
 }
 
+async function assessBeforeScout(ctx: ExecutionContext) {
+  const { job, assess, signal } = ctx
+  if (!assess || ctx.session.autopilot?.ppaPreflight === false) return true
+  if (job.decision === 'continue_ppa') {
+    delete job.decision
+    return true
+  }
+  const a = job.autopilot!
+  const c = a.config
+  const { estimate, error } = await assess(
+    {
+      workspacePath: a.projectRoot,
+      targetProfile: c.useMpc66 ? 'mpc-frame' : 'free',
+      topModule: c.topModule ?? undefined,
+      clockPort: c.noClock ? undefined : (c.clockPort ?? undefined),
+      noClock: c.noClock,
+      targetFrequencyMhz: a.targetFrequencyMhz ?? c.frequencyMhz ?? undefined,
+    },
+    signal,
+  )
+  signal.throwIfAborted()
+  const detail =
+    error ??
+    [
+      '零线负载 · 非签核',
+      '预期 ' + (estimate?.expected ?? '—') + ' MHz',
+      (estimate?.levels ?? '—') + ' 级逻辑',
+      estimate?.scope,
+      ...(estimate?.hints ?? []),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  a.timeline.push({
+    id: randomUUID(),
+    timestamp: now(),
+    stage: 'preflight',
+    level: error || estimate?.hints.length ? 'warn' : 'info',
+    title: '10 秒快速 PPA 体检',
+    detail,
+  })
+  if (!estimate?.hints.length) return true
+  pause(a, 'preflight_fix', detail, [
+    expert,
+    {
+      id: 'continue_ppa',
+      kind: 'continue_anyway',
+      label: '知悉风险，继续运行',
+      description: '继续后端流程，仍须通过全部物理签核检查。',
+    },
+  ])
+  return false
+}
+
 export async function autopilotExecutor(ctx: ExecutionContext) {
   const { job } = ctx
   const a = job.autopilot!
@@ -359,6 +412,7 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
   stage(ctx, a.currentStage)
   if (a.currentStage === 'preflight') {
     if (!(await preflight(ctx))) return
+    if (!(await assessBeforeScout(ctx))) return
     stage(ctx, 'scout')
   }
   if (a.currentStage === 'scout') {

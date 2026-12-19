@@ -1350,6 +1350,12 @@ body.window-maximized .app-container {
   min-height: 0;
 }
 
+/* Preserve the available route height across the error boundary's two wrappers. */
+.app-content > :deep(.ecos-error-boundary-shell),
+.app-content > :deep(.ecos-error-boundary-shell > .ecos-error-boundary__content) {
+  height: 100%;
+  min-height: 0;
+}
 .app-content {
   flex: 1;
   min-width: 0;

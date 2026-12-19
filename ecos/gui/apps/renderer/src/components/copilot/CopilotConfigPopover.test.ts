@@ -38,6 +38,15 @@ function setup() {
     saveConfig: vi.fn(async (input) => input),
     getStatus: vi.fn(async () => status),
     fetchModels: vi.fn(async () => ({ models: ['llama'] })),
+    diagnoseAiProvider: vi.fn(async () => ({
+      reachable: true,
+      latencyMs: 12,
+      proxyBypassed: true,
+      detectedProxyUrl: 'http://localhost:8080',
+      httpStatus: 200,
+      discoveredModels: ['qwen'],
+      fixHints: [],
+    })),
     probeCapabilities: vi.fn(async () => ({
       ok: true,
       latencyMs: 100,
@@ -144,4 +153,14 @@ describe('self-hosted model settings', () => {
     await source.setValue('offline')
     expect(wrapper.get('[aria-label="数据安全"]').attributes('disabled')).toBeDefined()
   })
+})
+
+it('checks connectivity before choosing a model and shows local routing', async () => {
+  const { wrapper, button, copilot } = setup()
+  await button('模型连通性一键自检').trigger('click')
+  await flushPromises()
+  expect(copilot.diagnoseAiProvider).toHaveBeenCalledOnce()
+  expect(wrapper.text()).toContain('已绕过代理')
+  expect(wrapper.text()).toContain('HTTP 200')
+  expect(copilot.saveConfig).not.toHaveBeenCalled()
 })

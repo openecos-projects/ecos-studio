@@ -342,7 +342,7 @@ export class CopilotProfiles {
       return { config, key, authorizedIntranet, toolsEnabled }
     })
   }
-  private async probeInput(input: CopilotConfigSaveInput = {}) {
+  async probeInput(input: CopilotConfigSaveInput = {}) {
     return this.write(async () => {
       const current = await this.read()
       const c = updated(current, input)

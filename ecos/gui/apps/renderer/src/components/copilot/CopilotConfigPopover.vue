@@ -208,6 +208,23 @@
         >
       </div>
     </details>
+    <section v-if="diagnostic" role="status" class="diagnostic">
+      <strong
+        >{{ diagnostic.reachable ? '已连接' : '自检失败' }} ·
+        {{ diagnostic.latencyMs }} ms ·
+        {{ diagnostic.httpStatus ? 'HTTP ' + diagnostic.httpStatus : '无 HTTP 响应' }}
+        {{ diagnostic.errorCode }}</strong
+      >
+      <div v-if="diagnostic.detectedProxyUrl">
+        {{ diagnostic.proxyBypassed ? '已绕过代理' : '检测到代理' }} ·
+        {{ diagnostic.detectedProxyUrl }}
+      </div>
+      <details v-if="diagnostic.discoveredModels.length">
+        <summary>发现模型（最多 20 个）</summary>
+        {{ diagnostic.discoveredModels.join(' · ') }}
+      </details>
+      <p v-for="hint in diagnostic.fixHints" :key="hint">{{ hint }}</p>
+    </section>
     <p v-if="message" role="status">{{ message }}</p>
     <div class="actions">
       <button
@@ -217,6 +234,14 @@
         @click="testConnection"
       >
         测试连接与能力自检 (5秒)
+      </button>
+      <button
+        v-if="endpointSource"
+        type="button"
+        :disabled="busy || blocked || !baseUrl"
+        @click="diagnose"
+      >
+        模型连通性一键自检
       </button>
       <button class="save" type="submit" :disabled="busy">保存设置</button>
     </div>
@@ -228,6 +253,7 @@ import {
   COPILOT_BYOK_PRESETS,
   type CopilotConfigSaveInput,
   type CopilotStatus,
+  type AiProviderDiagnostic,
   type CopilotSourceKind,
   type DiscoveredLocalModel,
   type CopilotProbeResult,
@@ -291,6 +317,19 @@ const busy = ref(false)
 const message = ref('')
 const local = ref(props.status.localModels ?? [])
 const models = ref<string[]>([])
+const diagnostic = ref<AiProviderDiagnostic>()
+let diagnosticRevision = 0
+function diagnose() {
+  return perform(async () => {
+    diagnostic.value = undefined
+    const revision = diagnosticRevision
+    const result = await store.diagnoseAiProvider(payload())
+    if (revision !== diagnosticRevision) return ''
+    diagnostic.value = result
+    models.value = result.discoveredModels
+    return ''
+  })
+}
 const probe = ref<CopilotProbeResult>()
 const dirty = ref(false)
 const capabilities = computed(
@@ -316,9 +355,25 @@ const blocked = computed(() => {
   return false
 })
 watch(
-  [source, provider, baseUrl, model, egress, chat, ca, proxy, http, credential],
+  [
+    source,
+    provider,
+    baseUrl,
+    model,
+    egress,
+    chat,
+    ca,
+    proxy,
+    http,
+    credential,
+    apiKey,
+    env,
+    file,
+  ],
   () => {
+    diagnosticRevision++
     probe.value = undefined
+    diagnostic.value = undefined
     dirty.value = true
     message.value = ''
   },
@@ -442,6 +497,13 @@ function testConnection() {
 }
 </script>
 <style scoped>
+.diagnostic {
+  border-left: 3px solid var(--accent-color);
+  padding: 8px 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  background: var(--bg-primary);
+}
 .config,
 .advanced,
 .models {

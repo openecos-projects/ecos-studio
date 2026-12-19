@@ -15,7 +15,7 @@ it('derates the measured delay in order and never reports signoff frequency', ()
     status: 'complete',
     scenarioMode: 'measured_baseline',
     verifiedSignoffFmaxMhz: null,
-    evidenceLevel: 'zero_wireload_sta_plus_model',
+    evidenceLevel: 'limited_evidence',
     requiresResynthesisForVerification: false,
     measuredPostSynth: { maxLogicLevels: 12, postSynthFmaxMhz: 279.33, setupWnsNs: 6.42 },
   })
@@ -99,3 +99,29 @@ it.each([
     verifiedSignoffFmaxMhz: null,
   })
 })
+
+it.each(['in2reg', 'in2out', 'reg2out'] as const)(
+  'checks %s coverage and excludes external delay from routing overhead',
+  (group) => {
+    const measurement = fixture()
+    const path = measurement.criticalPaths[0]
+    const groups = measurement.postSynthSta!.pathGroups
+    groups.push({ ...groups[0], group, pathCount: 0 })
+    const limited = analyze({ measurement })
+    expect(limited.disclaimer).toContain('reg2reg-only')
+    expect(limited.rtlRecommendations).toContainEqual({
+      code: 'IO_CONSTRAINTS_MISSING',
+      message: expect.stringMatching(/set_input_delay.*set_output_delay/),
+    })
+    groups[1].pathCount = 1
+    Object.assign(path, { pathGroup: group, cellDelayNs: 0.7, netDelayNs: 0.1 })
+    const result = analyze({ measurement })
+    expect(result.evidenceLevel).toBe('zero_wireload_sta_plus_model')
+    expect(result.verifiedSignoffFmaxMhz).toBeNull()
+    for (const b of Object.values(result.postRouteReference!))
+      expect(b.estimatedPathDelayNs).toBeCloseTo(
+        3.58 + (0.8 * b.netAndClockOverheadPct) / 100,
+        3,
+      )
+  },
+)

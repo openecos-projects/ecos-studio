@@ -87,38 +87,41 @@ const waterfall = computed(() => {
       <b>{{ a.mappedStdCellCount }} cells · {{ number(a.gateEquivalentNand2) }} GE</b
       ><span>NAND2X1_9TSVT = 1.44 µm²</span>
     </div>
-    <div class="distribution">
-      <i
-        v-for="part in categories"
-        :key="part.label"
-        :style="{ width: pct(part.area / (a.mappedStdCellAreaUm2 || 1)) }"
-      />
-    </div>
-    <div class="toolbar">
-      <span v-for="part in categories" :key="part.label"
-        >{{ part.label }} {{ number(part.area) }} µm²</span
-      >
-    </div>
-    <div class="toolbar">
-      <b>VT 占比</b
-      ><span v-for="(area, vt) in a.vtAreaBreakdown" :key="vt"
-        >{{ vt.replace('Um2', '').toUpperCase() }}
-        {{ a.mappedStdCellAreaUm2 ? pct(area / a.mappedStdCellAreaUm2) : '—' }}</span
-      >
-    </div>
-    <p>
-      端口 {{ a.ports.totalPortBits }} bits · 时钟
-      {{
-        [...a.clocks.declaredClocks, ...a.clocks.inferredClocks].join(', ') ||
-        (a.clocks.confirmedClockless ? '无' : '待确认')
-      }}
-      · {{ a.clocks.clockSinkCount }} sinks · 综合预算
-      {{ a.clocks.assumedFrequencyMhz }} MHz · ABC 延迟代理（非 STA 签核）
-      {{ a.timing.abcDelayPs ?? '—' }} ps
-    </p>
-    <div v-for="item in a.macroInventory" :key="item.master">
-      {{ item.master }} × {{ item.count }} · {{ item.widthUm }} × {{ item.heightUm }} µm
-    </div>
+    <details>
+      <summary>单元分布、端口与综合策略</summary>
+      <div class="distribution">
+        <i
+          v-for="part in categories"
+          :key="part.label"
+          :style="{ width: pct(part.area / (a.mappedStdCellAreaUm2 || 1)) }"
+        />
+      </div>
+      <div class="toolbar">
+        <span v-for="part in categories" :key="part.label"
+          >{{ part.label }} {{ number(part.area) }} µm²</span
+        >
+      </div>
+      <div class="toolbar">
+        <b>VT 占比</b
+        ><span v-for="(area, vt) in a.vtAreaBreakdown" :key="vt"
+          >{{ vt.replace('Um2', '').toUpperCase() }}
+          {{ a.mappedStdCellAreaUm2 ? pct(area / a.mappedStdCellAreaUm2) : '—' }}</span
+        >
+      </div>
+      <p>
+        端口 {{ a.ports.totalPortBits }} bits · 时钟
+        {{
+          [...a.clocks.declaredClocks, ...a.clocks.inferredClocks].join(', ') ||
+          (a.clocks.confirmedClockless ? '无' : '待确认')
+        }}
+        · {{ a.clocks.clockSinkCount }} sinks · 综合预算
+        {{ a.clocks.assumedFrequencyMhz }} MHz · ABC 延迟代理（非 STA 签核）
+        {{ a.timing.abcDelayPs ?? '—' }} ps
+      </p>
+      <div v-for="item in a.macroInventory" :key="item.master">
+        {{ item.master }} × {{ item.count }} · {{ item.widthUm }} × {{ item.heightUm }} µm
+      </div>
+    </details>
     <aside v-if="!b?.scenarios" role="alert">
       <b>综合信息不完整，暂不展示总面积和模板适配 · {{ b.reasonCode }}</b>
       <template v-if="a.status === 'unmapped_memory'"
@@ -141,6 +144,15 @@ const waterfall = computed(() => {
       <p v-for="item in a.unresolvedInstances" :key="item.master">
         未知黑盒 / 单元 {{ item.master }} × {{ item.count }}，请补齐宏定义和几何库。
       </p>
+    </aside>
+    <aside v-if="b?.scenarios && b.configuredFloorplan">
+      配置参考 · Core {{ number(b.configuredFloorplan.coreAreaUm2) }} µm² · Die
+      {{ number(b.configuredFloorplan.dieAreaUm2) }} µm²
+      <details>
+        <summary>计算假设与适用范围</summary>
+        映射面积 ÷ 配置利用率，每侧留 2 µm，未吸附网格。ICS55 9T 四个无宏 DELAY 4 样本的
+        Core / Die 平均绝对百分比误差为 5.5% / 5.2%，仅供规划。
+      </details>
     </aside>
     <p v-for="note in b?.warnings" :key="note" class="warning">{{ note }}</p>
   </section>

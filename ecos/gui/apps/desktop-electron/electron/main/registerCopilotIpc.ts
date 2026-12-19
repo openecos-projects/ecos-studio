@@ -16,6 +16,7 @@ export type CopilotIpcService = Pick<
   | 'runFastcheck'
   | 'discoverLocalModels'
   | 'fetchModels'
+  | 'diagnoseAiProvider'
   | 'probeCapabilities'
   | 'setSessionApiKey'
   | 'clearSessionApiKey'
@@ -336,6 +337,10 @@ export function registerCopilotIpc(
   handle(channels.copilotFetchModels, (event, value) => {
     caller(event)
     return service.fetchModels(value === undefined ? undefined : readConfig(value))
+  })
+  handle(channels.copilotDiagnoseAiProvider, (event, value) => {
+    caller(event)
+    return service.diagnoseAiProvider(value === undefined ? undefined : readConfig(value))
   })
   handle(channels.copilotProbeCapabilities, (event, value) => {
     caller(event)

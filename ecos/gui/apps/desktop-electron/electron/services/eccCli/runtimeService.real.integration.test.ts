@@ -1,4 +1,8 @@
-import type { EccRuntimeOperation, EccWorkspaceCreateRequest } from '@ecos-studio/shared'
+import type {
+  EccRuntimeOperation,
+  EccWorkspaceCreateRequest,
+  EccWorkspaceCreateValidationRequest,
+} from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
 import {
   access,
@@ -55,7 +59,7 @@ describeReal('ECC CLI runtime real integration', () => {
         { inputId: 'sdc', role: 'sdc' },
       ]
       request.workspaceBindings.inputs = { rtl, sdc: scaffold.sdcFile }
-      const { commandId: _commandId, ...check } = request
+      const check = previewRequest(request)
 
       const before = await treeContents(root)
       const checked = await service.validateWorkspaceCreate(check)
@@ -97,11 +101,8 @@ describeReal('ECC CLI runtime real integration', () => {
         projectType: 'backend',
         type: 'create',
       })
-      const { commandId: _commandId, ...request } = workspaceRequest(
-        projectRoot,
-        join(projectRoot, 'ws_0001'),
-        pdkRoot,
-        rtl,
+      const request = previewRequest(
+        workspaceRequest(projectRoot, join(projectRoot, 'ws_0001'), pdkRoot, rtl),
       )
       request.workspaceSpec.parameters = { 'design.frequency_mhz': 50 }
       const before = await treeContents(projectRoot)
@@ -275,6 +276,14 @@ describeReal('ECC CLI runtime real integration', () => {
     )
 
     const request = workspaceRequest(projectRoot, workspaceRoot, pdkRoot, rtl)
+    // Bind an explicit primary clock for the frequency-ownership check below.
+    // An untouched project placeholder is intentionally dropped on workspace creation.
+    const sdc = join(projectRoot, 'timing_constraints_template.tcl')
+    request.workspaceSpec.inputs = [
+      { inputId: 'rtl', role: 'rtl' },
+      { inputId: 'sdc', role: 'sdc' },
+    ]
+    request.workspaceBindings.inputs = { rtl, sdc }
     const created = await service.createWorkspace(request)
     expect(created).toMatchObject({
       directory: workspaceRoot,
@@ -474,6 +483,14 @@ function createService(wrapper: string): EccCliRuntimeService {
     resolveLaunch: () => ({ command: wrapper }),
     runtimeId: 'ecos-gui-real-integration',
   })
+}
+
+function previewRequest(request: EccWorkspaceCreateRequest) {
+  const draft: EccWorkspaceCreateValidationRequest & { commandId?: string } = {
+    ...request,
+  }
+  delete draft.commandId
+  return draft
 }
 
 function workspaceRequest(

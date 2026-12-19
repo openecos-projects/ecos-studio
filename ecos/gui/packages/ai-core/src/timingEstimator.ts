@@ -78,8 +78,14 @@ function reference(
     input.congestionAssumption ?? 'typical'
   ]
   const center = round(22 + depth + size + fanout + template + congestion, 1)
+  // Fixed external I/O budgets do not grow with routing congestion.
+  const critical = input.measurement.criticalPaths[0]
+  const internal =
+    critical && critical.pathGroup !== 'reg2reg' && Number.isFinite(critical.cellDelayNs)
+      ? Math.min(delay, Math.max(0, critical.cellDelayNs + (critical.netDelayNs ?? 0)))
+      : delay
   function band(pct: number): TimingReferenceBand {
-    const path = delay * (1 + pct / 100)
+    const path = delay + (internal * pct) / 100
     const slack = period - path
     return {
       netAndClockOverheadPct: round(pct, 1),
@@ -175,6 +181,19 @@ export function analyzePostSynthTiming(
     bands && maxLogicLevels != null && !m.sdcSummary.isVirtualClock
       ? 'zero_wireload_sta_plus_model'
       : 'limited_evidence'
+  if (
+    !sta.pathGroups.some(
+      (g) => g.pathCount > 0 && ['in2reg', 'reg2out', 'in2out'].includes(g.group),
+    )
+  ) {
+    result.evidenceLevel = 'limited_evidence'
+    result.disclaimer +=
+      '未约束 I/O，仅反映寄存器间路径（reg2reg-only），不能代表全芯片频率。'
+    suggest(
+      'IO_CONSTRAINTS_MISSING',
+      'ICS55 9T 签核常受 I/O 路径限制。请在 SDC 中按接口预算设置 set_input_delay 和 set_output_delay 后复测。',
+    )
+  }
   const features = m.areaMeasurement?.structureFeatures
   if (levels > 20 || m.criticalPaths.some((p) => p.bottleneckHint === 'logic_depth'))
     suggest(
@@ -189,7 +208,7 @@ export function analyzePostSynthTiming(
   )
     suggest('high_fanout', '按负载分区复制使能寄存器，检查高扇出网络的缓冲树。')
   const worst = sta.pathGroups
-    .filter((g) => g.worstSlackNs != null)
+    .filter((g) => g.pathCount > 0 && g.worstSlackNs != null)
     .sort((a, b) => Number(a.worstSlackNs) - Number(b.worstSlackNs))[0]
   const dominant = worst?.group ?? m.criticalPaths[0]?.pathGroup
   if (dominant && dominant !== 'reg2reg')

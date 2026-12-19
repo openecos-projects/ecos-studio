@@ -252,6 +252,11 @@ describe('preload desktop bridge contract', () => {
     const { copilot } = await loadDesktopBridge()
     const config = { mode: 'byok' } as const
     const message = { prompt: 'Inspect workspace' }
+    await copilot.diagnoseAiProvider(config)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.copilotDiagnoseAiProvider,
+      config,
+    )
     await copilot.discoverLocalModels()
     await copilot.setSessionApiKey('temp', 'http://localhost')
     await copilot.selectThread('thread')

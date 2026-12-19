@@ -34,6 +34,7 @@ import type {
 import { getOptionalDesktopApi } from '@/platform/desktop'
 
 export interface CopilotTurnView {
+  ppa?: import('@ecos-studio/shared').PpaSummary
   runId: string | null
   prompt: string
   text: string
@@ -244,6 +245,9 @@ export const useCopilotStore = defineStore('copilot', () => {
         turn.context = event.context
         if (event.prompt !== undefined) turn.prompt = event.prompt
         if (status.value) status.value.activeContext = event.context
+        break
+      case 'ppa.estimate':
+        turn.ppa = event.estimate
         break
       case 'text.delta':
         turn.text += event.text
@@ -632,6 +636,8 @@ export const useCopilotStore = defineStore('copilot', () => {
     role,
     threads,
     discoverLocalModels,
+    diagnoseAiProvider: (input: CopilotConfigSaveInput) =>
+      api().diagnoseAiProvider(input),
     probeCapabilities,
     setSessionApiKey,
     clearSessionApiKey,

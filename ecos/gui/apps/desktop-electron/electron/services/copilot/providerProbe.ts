@@ -4,7 +4,9 @@ import { abortable, object } from './copilotRuntime'
 import { parseEndpoint, type NetworkOptions } from './networkPolicy'
 import { providerRequest } from './providerTransport'
 
-interface ProviderInput extends NetworkOptions {
+export interface ProviderInput extends NetworkOptions {
+  onTarget?: (local: boolean) => void
+  onResponse?: (status: number) => void
   baseUrl: string
   provider: CopilotByokProviderKind
   apiKey?: string | null
@@ -60,7 +62,10 @@ async function request(
       redirect: 'error',
     },
     fetchImpl,
+    true,
+    input.onTarget,
   )
+  input.onResponse?.(res.status)
   if (!res.ok || !res.body) {
     void res.body?.cancel().catch(() => undefined)
     throw Error('Provider HTTP ' + res.status)

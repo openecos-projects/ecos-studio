@@ -3,6 +3,7 @@ import { AreaEstimateService } from '../services/areaEstimateService'
 import { randomUUID } from 'node:crypto'
 import type { AiWorkspaceServices } from './registerAiWorkspaceIpc'
 import { createIntakeWorkspace } from '../services/ai/localRtlIntakeService'
+import { createPpaPreflight } from '../services/ai/ppaPreflight'
 import { DesktopRtlStudioService } from '../services/ai/rtlStudioService'
 import { AutoClosureService } from '../services/ai/autoClosureService'
 import { AiRunnerService } from '../services/aiRunner/runnerService'
@@ -281,7 +282,7 @@ function getDesktopServices() {
     resolveCommand: () => resolveDurableEccExecutable(eccRuntimeOptions),
   })
   const resourceInUse = (resourceId: string) =>
-    ((areaEstimate.running || timingEstimate.running) &&
+    ((areaEstimate.running || timingEstimate.running || assess.isRunning()) &&
       (resourceId === 'tool:ecc' || resourceId.startsWith('pdk:'))) ||
     eccRuntimeService.isRuntimeResourceInUse(resourceId)
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
@@ -342,6 +343,7 @@ function getDesktopServices() {
     executable: () => resolveDurableEccExecutable(eccRuntimeOptions),
     environment: runtimeEnvProvider,
   }
+  const assess = createPpaPreflight(estimateRuntime)
   const areaEstimate = new AreaEstimateService(estimateRuntime)
   const timingEstimate = new TimingEstimateService(estimateRuntime)
   const eccCliProcess = new EccCliProcess({
@@ -643,6 +645,7 @@ function getDesktopServices() {
     getProjectRoot: agentProjectRoot,
   })
   const copilotService = new CopilotService({
+    timingEstimate,
     launchTuning: async (id, root, proposal) => {
       if (!services) throw Error('AI runner unavailable')
       return services.aiRunner.launchConfirmedTuning(id, root, proposal)
@@ -775,7 +778,8 @@ function getDesktopServices() {
     }),
     aiWorkspace: {
       cli: eccCliProcess,
-      studio: new DesktopRtlStudioService(copilotService.rtlProvider()),
+      assess,
+      studio: new DesktopRtlStudioService(copilotService.rtlProvider(), assess),
       policy: () => copilotService.workspacePolicy(),
       authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
       register: (root) => workspaceService.registerProjectManagementReadRoot(root),

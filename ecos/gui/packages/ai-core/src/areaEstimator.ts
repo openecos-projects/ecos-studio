@@ -12,6 +12,7 @@ export interface PhysicalAreaEstimateInput {
   measurement: EccAreaMeasurementV1
   pdkGeometry?: EccPdkInspectV1
   targetProfile: 'mpc-frame' | 'mpw' | 'free'
+  targetCoreUtil?: number
   aspectRatio?: number
   targetFrequencyMhz?: number | null
   holdMarginNs?: number | null
@@ -335,6 +336,32 @@ export function estimatePhysicalImplementation(input: PhysicalAreaEstimateInput)
     recommended: scenario('recommended'),
     headroom: scenario('headroom'),
   }
+  const ics55 = m.provenance.pdkId.toLowerCase() === 'ics55'
+  if (ics55 && m.mappedStdCellAreaUm2 > 0 && m.mappedStdCellAreaUm2 < 1500)
+    warnings.push(
+      '小模块（< 1,500 µm²）需预留周界、tap 和 endcap 固定开销。ICS55 9T gcd 签核 Core 约为映射面积的 3×，仅供参考。',
+    )
+  const util = input.targetCoreUtil
+  let configuredFloorplan:
+    | { targetCoreUtil: number; coreAreaUm2: number; dieAreaUm2: number }
+    | undefined
+  if (
+    ics55 &&
+    input.targetProfile === 'free' &&
+    !hardMacroCount &&
+    util != null &&
+    util > 0 &&
+    util <= 1
+  ) {
+    // Separate, unsnapped reference. Four DELAY 4 blocks: 5.5% core / 5.2% die MAPE.
+    const coreAreaUm2 = m.mappedStdCellAreaUm2 / util
+    const width = Math.sqrt(coreAreaUm2 * (input.aspectRatio ?? 1))
+    configuredFloorplan = {
+      targetCoreUtil: util,
+      coreAreaUm2,
+      dieAreaUm2: (width + 4) * (coreAreaUm2 / width + 4),
+    }
+  }
   const rec = scenarios.recommended
   const ratio = rec.waterfall.macroAreaWithHaloUm2 / rec.coreBbox.areaUm2
   const macroProbe = hardMacroCount > 1 || ratio > 0.4 || !rec.routingHaloFits
@@ -440,6 +467,7 @@ export function estimatePhysicalImplementation(input: PhysicalAreaEstimateInput)
   return {
     ...base,
     ...d,
+    ...(configuredFloorplan && { configuredFloorplan }),
     estimateStatus: 'complete' as const,
     reasonCode: null,
     hardMacroCount,

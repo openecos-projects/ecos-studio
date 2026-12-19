@@ -76,6 +76,7 @@ export function evaluateArea(
   } = options
   const physicalEstimate = estimatePhysicalImplementation({
     measurement,
+    targetCoreUtil: options.targetCoreUtil,
     pdkGeometry,
     targetProfile,
     signalIoCount,

@@ -95,6 +95,7 @@ interface RunnerSnapshot extends RunnerSessionRef {
   eccRunId: string | null
 }
 export interface AutopilotStartRequest extends RunnerProject {
+  ppaPreflight?: boolean
   workspaceId: string
   goalMode: AutopilotGoalMode
   searchMode?: PpaSearchMode

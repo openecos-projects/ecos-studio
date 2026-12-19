@@ -1,3 +1,4 @@
+import { designFiles, type PpaPreflight } from './ppaPreflight'
 import { inferRtlStructure, buildPhasedIntakeReport } from '@ecos/ai-core/intake'
 import { checkMpc66PortContract } from '@ecos/ai-core/rtl-studio'
 import type {
@@ -30,11 +31,15 @@ function contentOnly({
   return { files: files.map(file), topModule, testbench: file(testbench), testbenchTop }
 }
 export class DesktopRtlStudioService {
-  constructor(private readonly provider?: AiProviderGateway) {}
+  constructor(
+    private readonly provider?: AiProviderGateway,
+    private readonly assess?: PpaPreflight,
+  ) {}
   async generateDraft(
     input: DesktopRtlStudioGenerateRequest,
   ): Promise<DesktopRtlStudioDraft> {
     if (
+      (input.ppaPreflight !== undefined && typeof input.ppaPreflight !== 'boolean') ||
       !['generate', 'refine'].includes(input.mode) ||
       !['auto', 'clocked', 'no_clock'].includes(input.clockMode) ||
       !['generic', 'mpc66_v1'].includes(input.targetContract)
@@ -87,6 +92,19 @@ ${input.prompt}`
       runIsolatedSimulation(draft),
     ])
     return {
+      ...(this.assess &&
+        input.ppaPreflight !== false && {
+          ppa: await this.assess({
+            files: designFiles(draft.files),
+            topModule: draft.topModule,
+            targetProfile: input.targetContract === 'generic' ? 'free' : 'mpc-frame',
+            clockPort: ports.noClockRecommended
+              ? undefined
+              : (ports.clockPort ?? undefined),
+            noClock: ports.noClockRecommended,
+            targetFrequencyMhz: input.targetFrequencyMhz,
+          }),
+        }),
       ...contentOnly(draft),
       source: input.source,
       designability: report.designability.findings,
