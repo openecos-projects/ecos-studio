@@ -1,0 +1,20 @@
+import measurement from '../../../../packages/ai-core/src/__tests__/area.json'
+export const geometry = {
+  siteWidthUm: 0.2,
+  siteHeightUm: 1.8,
+  tapDistanceUm: 58,
+  tapCellWidthUm: 1,
+  sideEndcapWidthUm: 1,
+  boundaryCapHeightUm: 1.8,
+  macroPlacementHaloUm: 3,
+  macroRoutingHaloUm: 3,
+  macroDieMarginUm: 2,
+  ioDieMarginUm: 140,
+  cornerWidthUm: 119.5,
+  signalPadWidthUm: 30,
+  routingLayers: ['MET2', 'MET3'],
+  nand2ReferenceMaster: 'NAND2X1_9TSVT',
+  nand2ReferenceAreaUm2: 1.44,
+  pdkDigest: measurement.provenance.pdkDigest,
+  libraryDigest: measurement.provenance.libraryDigest,
+}

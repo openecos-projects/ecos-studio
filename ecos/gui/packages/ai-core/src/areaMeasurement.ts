@@ -19,8 +19,8 @@ export interface EccPdkInspectV1 {
 }
 export interface EccAreaMeasurementV1 {
   schemaVersion: 'ecc-area-measurement-v1'
-  profileId: 'fast-estimate-v1'
-  synthesisStrategy: 'BALANCE 0'
+  profileId: 'fast-estimate-v1' | 'fast-timing-v1' | 'timing-opt-v1'
+  synthesisStrategy: 'BALANCE 0' | 'DELAY 1' | 'DELAY 4'
   inputDigest: string
   status:
     | 'complete'

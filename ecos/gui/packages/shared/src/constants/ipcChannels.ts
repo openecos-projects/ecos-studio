@@ -1,4 +1,8 @@
 export const desktopApiIpcChannels = {
+  timingEstimateRun: 'timingEstimate:run',
+  timingEstimateWhatIf: 'timingEstimate:whatIf',
+  timingEstimateCancel: 'timingEstimate:cancel',
+  areaEstimatePickDirectory: 'areaEstimate:pickDirectory',
   areaEstimateRun: 'areaEstimate:run',
   areaEstimateWhatIf: 'areaEstimate:whatIf',
   areaEstimateCancel: 'areaEstimate:cancel',

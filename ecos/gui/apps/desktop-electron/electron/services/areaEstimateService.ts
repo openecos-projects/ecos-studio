@@ -21,7 +21,7 @@ interface Snapshot {
   pdkGeometry: EccPdkInspectV1
   snapshotId: string
 }
-interface Runtime {
+export interface EstimateRuntime {
   executable: () => string | null
   environment: () => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
   timeoutMs?: number
@@ -61,7 +61,7 @@ export function fitAreaEnvelope(
   }
 }
 
-function evaluate(
+export function evaluateArea(
   snapshot: Snapshot,
   options: AreaOptions & Pick<AreaWhatIfRequest, 'hypotheticalMacros'>,
 ): AreaEstimateResult {
@@ -82,7 +82,9 @@ function evaluate(
     aspectRatio,
     targetFrequencyMhz,
     hypotheticalMacros,
-    overrideUtilizations: utilization == null ? undefined : { recommended: utilization },
+    overrideUtilizations:
+      options.overrideUtilizations ??
+      (utilization == null ? undefined : { recommended: utilization }),
   })
   const fit = physicalEstimate.scenarios
     ? fitAreaEnvelope(
@@ -143,12 +145,21 @@ function normalizeMemory(raw: unknown): Memory {
   }
 }
 
-function parseMeasurement(value: unknown) {
+const strategies = {
+  'fast-estimate-v1': 'BALANCE 0',
+  'fast-timing-v1': 'DELAY 1',
+  'timing-opt-v1': 'DELAY 4',
+} as const
+
+export function parseAreaMeasurement(
+  value: unknown,
+  profile: EccAreaMeasurementV1['profileId'] = 'fast-estimate-v1',
+) {
   const m = value as EccAreaMeasurementV1
   if (
     m?.schemaVersion !== 'ecc-area-measurement-v1' ||
-    m.profileId !== 'fast-estimate-v1' ||
-    m.synthesisStrategy !== 'BALANCE 0' ||
+    m.profileId !== profile ||
+    m.synthesisStrategy !== strategies[profile] ||
     !['complete', 'partial', 'unmapped_memory', 'unresolved_blackbox'].includes(
       m.status,
     ) ||
@@ -190,7 +201,7 @@ function parseMeasurement(value: unknown) {
     throw Error('ECC 综合数据不完整或不支持当前 PDK，请检查 ECC 和 ICS55 9T 版本。')
   return { ...m, inferredMemories: m.inferredMemories.map(normalizeMemory) }
 }
-function parsePdk(value: unknown) {
+export function parsePdk(value: unknown) {
   const p = value as EccPdkInspectV1
   if (
     p?.nand2ReferenceMaster !== 'NAND2X1_9TSVT' ||
@@ -222,7 +233,7 @@ export class AreaEstimateService {
   private readonly snapshots = new Map<number, Snapshot>()
   private cached?: { key: string; geometry: EccPdkInspectV1 }
 
-  constructor(private readonly runtime: Runtime) {}
+  constructor(private readonly runtime: EstimateRuntime) {}
 
   get running() {
     return this.active.size > 0
@@ -243,7 +254,7 @@ export class AreaEstimateService {
     const snapshot = this.snapshots.get(windowId)
     if (!snapshot || snapshot.snapshotId !== options.snapshotId)
       throw Error('综合快照已失效，请重新预估')
-    return evaluate(snapshot, options)
+    return evaluateArea(snapshot, options)
   }
 
   async run(
@@ -295,7 +306,7 @@ export class AreaEstimateService {
       else if (request.clockPort) args.push('--clock', request.clockPort)
       if (request.targetFrequencyMhz)
         args.push('--frequency-mhz', String(request.targetFrequencyMhz))
-      const measurement = parseMeasurement(
+      const measurement = parseAreaMeasurement(
         await runAreaCli(command, args, project, env, signal),
       )
       const { pdkDigest, libraryDigest } = measurement.provenance
@@ -311,7 +322,7 @@ export class AreaEstimateService {
         measurement,
         pdkGeometry: this.cached.geometry,
       }
-      const result = evaluate(snapshot, request)
+      const result = evaluateArea(snapshot, request)
       signal.throwIfAborted()
       this.snapshots.set(windowId, snapshot)
       return result

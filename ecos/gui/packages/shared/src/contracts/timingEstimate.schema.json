@@ -1,0 +1,1250 @@
+{
+  "run": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "mode": {
+        "default": "combined",
+        "type": "string",
+        "enum": ["timing", "combined"]
+      },
+      "profile": {
+        "default": "fast-timing-v1",
+        "type": "string",
+        "enum": ["fast-timing-v1", "timing-opt-v1"]
+      },
+      "topPaths": {
+        "default": 10,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "sdcContent": {
+        "type": "string",
+        "maxLength": 262144
+      },
+      "congestionAssumption": {
+        "type": "string",
+        "enum": ["low", "typical", "high"]
+      }
+    },
+    "additionalProperties": false
+  },
+  "whatIf": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "congestionAssumption": {
+        "type": "string",
+        "enum": ["low", "typical", "high"]
+      }
+    },
+    "additionalProperties": false
+  },
+  "measurement": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ecc-timing-measurement-v1"
+      },
+      "profileId": {
+        "type": "string",
+        "enum": ["fast-timing-v1", "timing-opt-v1"]
+      },
+      "synthesisStrategy": {
+        "type": "string",
+        "enum": ["DELAY 1", "DELAY 4"]
+      },
+      "inputDigest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "complete",
+          "unmapped_memory",
+          "unresolved_blackbox",
+          "no_constrained_paths",
+          "sta_failed",
+          "failed",
+          "resource_limit"
+        ]
+      },
+      "topModule": {
+        "type": "string"
+      },
+      "sdcSource": {
+        "type": "string",
+        "enum": ["user_sdc", "generated_from_args", "auto_inferred"]
+      },
+      "sdcSummary": {
+        "type": "object",
+        "properties": {
+          "clockPort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clockPeriodNs": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFrequencyMhz": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isVirtualClock": {
+            "type": "boolean"
+          },
+          "sdcDigest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "clockPort",
+          "clockPeriodNs",
+          "targetFrequencyMhz",
+          "isVirtualClock",
+          "sdcDigest"
+        ],
+        "additionalProperties": false
+      },
+      "postSynthSta": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "corner": {
+                "type": "string",
+                "const": "post_synthesis"
+              },
+              "wireloadModel": {
+                "type": "string",
+                "const": "zero_wireload"
+              },
+              "targetFrequencyMhz": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "clockPeriodNs": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "setupWnsNs": {
+                "type": "number"
+              },
+              "setupTnsNs": {
+                "type": "number"
+              },
+              "setupNvp": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "postSynthFmaxMhz": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "verifiedSignoffFmaxMhz": {
+                "type": "null"
+              },
+              "holdWnsNs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "holdTnsNs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "holdNvp": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "drvViolations": {
+                "type": "object",
+                "properties": {
+                  "maxTransition": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "maxCapacitance": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "maxFanout": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["maxTransition", "maxCapacitance", "maxFanout"],
+                "additionalProperties": false
+              },
+              "pathGroups": {
+                "maxItems": 4,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "group": {
+                      "type": "string",
+                      "enum": ["reg2reg", "in2reg", "reg2out", "in2out"]
+                    },
+                    "worstSlackNs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "worstArrivalNs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "worstRequiredNs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "violatingCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "pathCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "group",
+                    "worstSlackNs",
+                    "worstArrivalNs",
+                    "worstRequiredNs",
+                    "violatingCount",
+                    "pathCount"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "corner",
+              "wireloadModel",
+              "targetFrequencyMhz",
+              "clockPeriodNs",
+              "setupWnsNs",
+              "setupTnsNs",
+              "setupNvp",
+              "postSynthFmaxMhz",
+              "verifiedSignoffFmaxMhz",
+              "holdWnsNs",
+              "holdTnsNs",
+              "holdNvp",
+              "drvViolations",
+              "pathGroups"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "criticalPaths": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "rank": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "pathGroup": {
+              "type": "string",
+              "enum": ["reg2reg", "in2reg", "reg2out", "in2out"]
+            },
+            "startpoint": {
+              "type": "string"
+            },
+            "endpoint": {
+              "type": "string"
+            },
+            "slackNs": {
+              "type": "number"
+            },
+            "arrivalNs": {
+              "type": "number"
+            },
+            "requiredNs": {
+              "type": "number"
+            },
+            "logicLevels": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cellDelayNs": {
+              "type": "number"
+            },
+            "netDelayNs": {
+              "type": "number"
+            },
+            "bottleneckHint": {
+              "type": "string",
+              "enum": ["logic_depth", "high_fanout", "macro_arc", "io_budget", "clean"]
+            },
+            "topCells": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "instance": {
+                    "type": "string"
+                  },
+                  "master": {
+                    "type": "string"
+                  },
+                  "delayNs": {
+                    "type": "number"
+                  }
+                },
+                "required": ["instance", "master", "delayNs"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "rank",
+            "pathGroup",
+            "startpoint",
+            "endpoint",
+            "slackNs",
+            "arrivalNs",
+            "requiredNs",
+            "logicLevels",
+            "cellDelayNs",
+            "netDelayNs",
+            "bottleneckHint",
+            "topCells"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "areaMeasurement": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "type": "string",
+                "const": "ecc-area-measurement-v1"
+              },
+              "profileId": {
+                "type": "string",
+                "enum": ["fast-timing-v1", "timing-opt-v1"]
+              },
+              "synthesisStrategy": {
+                "type": "string",
+                "enum": ["DELAY 1", "DELAY 4"]
+              },
+              "inputDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "partial",
+                  "unmapped_memory",
+                  "unresolved_blackbox",
+                  "failed",
+                  "resource_limit"
+                ]
+              },
+              "mappedStdCellAreaUm2": {
+                "type": "number",
+                "minimum": 0
+              },
+              "mappedStdCellCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "gateEquivalentNand2": {
+                "type": "number",
+                "minimum": 0
+              },
+              "nand2ReferenceMaster": {
+                "type": "string"
+              },
+              "nand2ReferenceAreaUm2": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "libertyLefReconciliationPct": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "breakdown": {
+                "type": "object",
+                "properties": {
+                  "combCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "combAreaUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "ffCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ffAreaUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "latchCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "latchAreaUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "clockGateCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "clockGateAreaUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "bufferInvCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "bufferInvAreaUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "tieCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "tieAreaUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "combCount",
+                  "combAreaUm2",
+                  "ffCount",
+                  "ffAreaUm2",
+                  "latchCount",
+                  "latchAreaUm2",
+                  "clockGateCount",
+                  "clockGateAreaUm2",
+                  "bufferInvCount",
+                  "bufferInvAreaUm2",
+                  "tieCount",
+                  "tieAreaUm2"
+                ],
+                "additionalProperties": false
+              },
+              "vtAreaBreakdown": {
+                "type": "object",
+                "properties": {
+                  "svtUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "lvtUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "hvtUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "otherUm2": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": ["svtUm2", "lvtUm2", "hvtUm2", "otherUm2"],
+                "additionalProperties": false
+              },
+              "macroInventory": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "master": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "category": {
+                      "type": "string",
+                      "enum": ["macro", "io_pad", "physical_only"]
+                    },
+                    "widthUm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "heightUm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "areaUm2": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "libertyAreaUm2": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": ["lef_and_liberty", "lef_only"]
+                    }
+                  },
+                  "required": [
+                    "master",
+                    "count",
+                    "category",
+                    "widthUm",
+                    "heightUm",
+                    "areaUm2",
+                    "libertyAreaUm2",
+                    "source"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "unresolvedInstances": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "master": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "category": {
+                      "type": "string",
+                      "enum": ["unknown_cell", "generic_yosys"]
+                    }
+                  },
+                  "required": ["master", "count", "category"],
+                  "additionalProperties": false
+                }
+              },
+              "topModule": {
+                "type": "string"
+              },
+              "inferredMemories": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "module": {
+                          "type": "string"
+                        },
+                        "depth": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "width": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "totalBits": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "kibit": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "readPorts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "writePorts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "syncRead": {
+                          "type": "boolean"
+                        },
+                        "hasWriteMask": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "estimatedDffLowerBoundUm2": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "module",
+                        "depth",
+                        "width",
+                        "totalBits",
+                        "kibit",
+                        "readPorts",
+                        "writePorts",
+                        "syncRead",
+                        "hasWriteMask",
+                        "estimatedDffLowerBoundUm2"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "module": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": ["$mem", "$mem_v2"]
+                        },
+                        "count": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "width": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "size": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "bits": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "readPorts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "writePorts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "clkEnable": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rdClkEnable": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "wrClkEnable": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hasInit": {
+                          "type": "boolean"
+                        },
+                        "ffOnlyAreaLowerBoundUm2": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "min": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "max": {
+                                  "type": "number",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": ["min", "max"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "module",
+                        "name",
+                        "type",
+                        "count",
+                        "width",
+                        "size",
+                        "bits",
+                        "readPorts",
+                        "writePorts",
+                        "clkEnable",
+                        "rdClkEnable",
+                        "wrClkEnable",
+                        "hasInit",
+                        "ffOnlyAreaLowerBoundUm2"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "ports": {
+                "type": "object",
+                "properties": {
+                  "totalPortBits": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "inputBits": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "outputBits": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "inoutBits": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "portCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "totalPortBits",
+                  "inputBits",
+                  "outputBits",
+                  "inoutBits",
+                  "portCount"
+                ],
+                "additionalProperties": false
+              },
+              "clocks": {
+                "type": "object",
+                "properties": {
+                  "declaredClocks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "inferredClocks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "confirmedClockless": {
+                    "type": "boolean"
+                  },
+                  "clockSinkCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "assumedFrequencyMhz": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "frequencyAssumed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "declaredClocks",
+                  "inferredClocks",
+                  "confirmedClockless",
+                  "clockSinkCount",
+                  "assumedFrequencyMhz",
+                  "frequencyAssumed"
+                ],
+                "additionalProperties": false
+              },
+              "timing": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "const": "abc_mapping_proxy"
+                  },
+                  "staAvailable": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "abcDelayPs": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "setupWnsNs": {
+                    "type": "null"
+                  },
+                  "holdWnsNs": {
+                    "type": "null"
+                  },
+                  "verifiedFmaxMhz": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "method",
+                  "staAvailable",
+                  "abcDelayPs",
+                  "setupWnsNs",
+                  "holdWnsNs",
+                  "verifiedFmaxMhz"
+                ],
+                "additionalProperties": false
+              },
+              "structureFeatures": {
+                "type": "object",
+                "properties": {
+                  "netCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "wireCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "fanoutP50": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "fanoutP95": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "fanoutMax": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "highFanoutNetCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "logicPinDensityPerUm2": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "muxCellCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "xorCellCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "netCount",
+                  "wireCount",
+                  "fanoutP50",
+                  "fanoutP95",
+                  "fanoutMax",
+                  "highFanoutNetCount",
+                  "logicPinDensityPerUm2",
+                  "muxCellCount",
+                  "xorCellCount"
+                ],
+                "additionalProperties": false
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "provenance": {
+                "type": "object",
+                "properties": {
+                  "eccVersion": {
+                    "type": "string"
+                  },
+                  "eccCommit": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "yosysVersion": {
+                    "type": "string"
+                  },
+                  "pdkId": {
+                    "type": "string"
+                  },
+                  "pdkVersion": {
+                    "type": "string"
+                  },
+                  "pdkDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "libraryDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "synthesisProfileDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "eccVersion",
+                  "eccCommit",
+                  "yosysVersion",
+                  "pdkId",
+                  "pdkVersion",
+                  "pdkDigest",
+                  "libraryDigest",
+                  "synthesisProfileDigest"
+                ],
+                "additionalProperties": false
+              },
+              "resourceUsage": {
+                "type": "object",
+                "properties": {
+                  "wallMs": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "peakRssMb": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": ["wallMs", "peakRssMb"],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "profileId",
+              "synthesisStrategy",
+              "inputDigest",
+              "status",
+              "mappedStdCellAreaUm2",
+              "mappedStdCellCount",
+              "gateEquivalentNand2",
+              "nand2ReferenceMaster",
+              "nand2ReferenceAreaUm2",
+              "libertyLefReconciliationPct",
+              "breakdown",
+              "vtAreaBreakdown",
+              "macroInventory",
+              "unresolvedInstances",
+              "topModule",
+              "inferredMemories",
+              "ports",
+              "clocks",
+              "timing",
+              "structureFeatures",
+              "warnings",
+              "provenance",
+              "resourceUsage"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "resourceUsage": {
+        "type": "object",
+        "properties": {
+          "wallMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "peakRssMb": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": ["wallMs", "peakRssMb"],
+        "additionalProperties": false
+      },
+      "provenance": {
+        "type": "object",
+        "properties": {
+          "eccVersion": {
+            "type": "string"
+          },
+          "eccCommit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "yosysVersion": {
+            "type": "string"
+          },
+          "pdkId": {
+            "type": "string"
+          },
+          "pdkVersion": {
+            "type": "string"
+          },
+          "pdkDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "libraryDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "synthesisProfileDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "sdcDigest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "eccVersion",
+          "eccCommit",
+          "yosysVersion",
+          "pdkId",
+          "pdkVersion",
+          "pdkDigest",
+          "libraryDigest",
+          "synthesisProfileDigest",
+          "sdcDigest"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "profileId",
+      "synthesisStrategy",
+      "inputDigest",
+      "status",
+      "topModule",
+      "sdcSource",
+      "sdcSummary",
+      "postSynthSta",
+      "criticalPaths",
+      "areaMeasurement",
+      "warnings",
+      "resourceUsage",
+      "provenance"
+    ],
+    "additionalProperties": false
+  }
+}

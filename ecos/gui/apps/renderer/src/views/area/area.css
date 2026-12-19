@@ -255,3 +255,18 @@ textarea {
 .low {
   color: var(--success-color);
 }
+.mode {
+  white-space: normal;
+  min-height: 48px;
+}
+.mode[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-color: var(--accent-ink);
+}
+.sdc {
+  grid-column: 1 / -1;
+}
+.sdc textarea {
+  min-height: 72px;
+}

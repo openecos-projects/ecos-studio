@@ -1,3 +1,4 @@
+import { matches } from './estimateConstraints.ts'
 import type {
   EccAreaMeasurementV1,
   PhysicalAreaEstimate,
@@ -15,6 +16,7 @@ export interface AreaOptions {
   targetFrequencyMhz?: number
   signalIoCount?: number
   utilization?: number
+  overrideUtilizations?: PhysicalAreaEstimateInput['overrideUtilizations']
 }
 export type AreaRunRequest = AreaOptions & {
   topModule?: string
@@ -44,76 +46,10 @@ export interface AreaEstimateApi {
   run(input: AreaRunRequest): Promise<AreaEstimateResult>
   whatIf(input: AreaWhatIfRequest): Promise<AreaEstimateResult>
   cancel(): Promise<void>
+  pickDirectory(): Promise<string | null>
   pickFiles(): Promise<AreaRtlFile[]>
 }
 
-// Only the strict object, array and scalar constraints emitted by areaEstimateSchemas.
-interface Constraint {
-  type: string
-  properties?: Record<string, Constraint>
-  required?: string[]
-  items?: Constraint
-  minItems?: number
-  maxItems?: number
-  enum?: string[]
-  pattern?: string
-  minLength?: number
-  maxLength?: number
-  minimum?: number
-  maximum?: number
-  exclusiveMinimum?: number
-}
-function matches(s: Constraint, value: unknown): boolean {
-  switch (s.type) {
-    case 'object': {
-      if (
-        !value ||
-        typeof value !== 'object' ||
-        Object.getPrototypeOf(value) !== Object.prototype
-      )
-        return false
-      const fields = s.properties ?? {}
-      return (
-        (s.required ?? []).every(
-          (key) => Object.hasOwn(value, key) && Reflect.get(value, key) !== undefined,
-        ) &&
-        Object.entries(value).every(
-          ([key, v]) =>
-            Object.hasOwn(fields, key) && (v === undefined || matches(fields[key], v)),
-        )
-      )
-    }
-    case 'array':
-      return (
-        Array.isArray(value) &&
-        value.length >= (s.minItems ?? 0) &&
-        value.length <= (s.maxItems ?? Infinity) &&
-        Array.from(value).every((item) => s.items && matches(s.items, item))
-      )
-    case 'string':
-      return (
-        typeof value === 'string' &&
-        value.length >= (s.minLength ?? 0) &&
-        value.length <= (s.maxLength ?? Infinity) &&
-        (!s.pattern || new RegExp(s.pattern).test(value)) &&
-        (!s.enum || s.enum.includes(value))
-      )
-    case 'integer':
-    case 'number':
-      return (
-        typeof value === 'number' &&
-        Number.isFinite(value) &&
-        (s.type !== 'integer' || Number.isSafeInteger(value)) &&
-        value >= (s.minimum ?? -Infinity) &&
-        value <= (s.maximum ?? Infinity) &&
-        value > (s.exclusiveMinimum ?? -Infinity)
-      )
-    case 'boolean':
-      return typeof value === 'boolean'
-    default:
-      return false
-  }
-}
 export function parseAreaRun(input: unknown): AreaRunRequest {
   if (!matches(schemas.run, input))
     throw Error('请检查预估参数、RTL 文件名和大小（合计 ≤ 2 MiB）')

@@ -1,3 +1,4 @@
+import { geometry } from './estimateTestGeometry'
 import { existsSync } from 'node:fs'
 import { mkdtemp, writeFile, rm, readFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,25 +23,6 @@ const input = {
   ],
 }
 const project = vi.fn(async (path: string) => path)
-const geometry = {
-  siteWidthUm: 0.2,
-  siteHeightUm: 1.8,
-  tapDistanceUm: 58,
-  tapCellWidthUm: 1,
-  sideEndcapWidthUm: 1,
-  boundaryCapHeightUm: 1.8,
-  macroPlacementHaloUm: 3,
-  macroRoutingHaloUm: 3,
-  macroDieMarginUm: 2,
-  ioDieMarginUm: 140,
-  cornerWidthUm: 119.5,
-  signalPadWidthUm: 30,
-  routingLayers: ['MET2', 'MET3'],
-  nand2ReferenceMaster: 'NAND2X1_9TSVT',
-  nand2ReferenceAreaUm2: 1.44,
-  pdkDigest: measurement.provenance.pdkDigest,
-  libraryDigest: measurement.provenance.libraryDigest,
-}
 afterEach(() => vi.unstubAllEnvs())
 async function mockCli(script = 'cat "$FIXTURE/$1"', timeoutMs = 5000) {
   const root = await mkdtemp(join(tmpdir(), 'test-area-'))

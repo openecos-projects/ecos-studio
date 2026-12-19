@@ -1,0 +1,184 @@
+import { existsSync } from 'node:fs'
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import measurement from '../../../../packages/ai-core/src/__tests__/timing.json'
+import { geometry } from './estimateTestGeometry'
+import { TimingEstimateService } from './timingEstimateService'
+
+const real = '/var/tmp/ecos-factory-ecc05/ecc-source'
+const gcd = new URL('../../../../../../ecc/docs/examples/gcd/gcd.v', import.meta.url)
+const input = {
+  targetProfile: 'mpc-frame',
+  files: [{ path: 'test.v', content: 'module test; endmodule' }],
+}
+const resolve = async (path: string) => path
+afterEach(() => vi.unstubAllEnvs())
+
+async function mockCli(script = 'cat "$FIXTURE/$1"', timeoutMs = 5000) {
+  const root = await mkdtemp(join(tmpdir(), 'test-timing-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const bin = join(root, 'ecc')
+  await writeFile(bin, '#!/bin/sh\necho "$@" >> "$FIXTURE/log"\n' + script + '\n', {
+    mode: 0o700,
+  })
+  await writeFile(join(root, 'timing-estimate'), JSON.stringify(measurement))
+  await writeFile(join(root, 'pdk'), JSON.stringify(geometry))
+  vi.stubEnv('ECC_TIMING_ESTIMATE_BIN', '')
+  vi.stubEnv('ECC_AREA_ESTIMATE_BIN', bin)
+  const service = new TimingEstimateService({
+    executable: () => null,
+    environment: () => ({ ...process.env, FIXTURE: root }),
+    timeoutMs,
+  })
+  return { root, service, log: () => readFile(join(root, 'log'), 'utf8') }
+}
+
+it.skipIf(!existsSync(real) || !existsSync(gcd))(
+  'measures real ICS55 9T gcd and reuses the netlist offline',
+  async () => {
+    vi.stubEnv('ECC_TIMING_ESTIMATE_BIN', real)
+    vi.stubEnv('ECC_AREA_ESTIMATE_BIN', '/unused')
+    const environment = vi.fn(() => process.env)
+    const service = new TimingEstimateService({ executable: () => null, environment })
+    const result = await service.run(
+      1,
+      {
+        ...input,
+        mode: 'combined',
+        files: [{ path: 'gcd.v', content: await readFile(gcd, 'utf8') }],
+        topModule: 'gcd',
+        clockPort: 'clk',
+        targetFrequencyMhz: 100,
+      },
+      resolve,
+    )
+    expect(result.measurement).toMatchObject({
+      status: 'complete',
+      topModule: 'gcd',
+      postSynthSta: {
+        verifiedSignoffFmaxMhz: null,
+        wireloadModel: 'zero_wireload',
+        setupWnsNs: expect.any(Number),
+      },
+      areaMeasurement: { status: 'complete', profileId: 'fast-timing-v1' },
+    })
+    expect(result.measurement.criticalPaths.length).toBeGreaterThan(0)
+    expect(result.physicalEstimate?.dieAreaUm2).toBeGreaterThan(0)
+    expect(result.fit?.pricingMode).toBe('area_only')
+    const projected = service.whatIf(1, {
+      snapshotId: result.snapshotId,
+      targetProfile: 'mpc-frame',
+      targetFrequencyMhz: 400,
+      aspectRatio: 2,
+    })
+    expect(projected.timingAnalysis.scenarioMode).toBe('fixed_netlist_projection')
+    expect(projected.timingAnalysis.measuredPostSynth?.setupWnsNs).toBeCloseTo(
+      result.measurement.postSynthSta!.setupWnsNs - 7.5,
+    )
+    expect(projected.physicalEstimate?.scenarioMode).toBe('fixed_mapping_projection')
+    expect(environment).toHaveBeenCalledOnce()
+  },
+  100000,
+)
+
+it('runs one synthesis and reprojects only the owning window snapshot with no subprocess', async () => {
+  const { service, log } = await mockCli()
+  const baseline = await service.run(
+    1,
+    {
+      ...input,
+      topModule: 'test',
+      clockPort: 'clk',
+      targetFrequencyMhz: 100,
+      topPaths: 7,
+    },
+    resolve,
+  )
+  const before = await log()
+  expect(before.trim().split('\n')).toHaveLength(2)
+  expect(before).toContain('--profile fast-timing-v1 --output-dir')
+  expect(before).toContain(
+    '--json --top-paths 7 --top test --clock clk --frequency-mhz 100',
+  )
+  expect(before).toContain('pdk inspect --json')
+  expect(existsSync(before.split(' ')[2])).toBe(false)
+  const options = {
+    snapshotId: baseline.snapshotId,
+    targetProfile: 'mpw',
+    targetFrequencyMhz: 400,
+    overrideUtilizations: { compact: 0.85 },
+  }
+  expect(() => service.whatIf(2, options)).toThrow('快照')
+  expect(service.whatIf(1, options)).toMatchObject({
+    timingAnalysis: { measuredPostSynth: { setupWnsNs: -1.08, setupTnsNs: null } },
+    physicalEstimate: { scenarios: { compact: { targetUtilization: 0.85 } } },
+    fit: { profile: 'mpw' },
+  })
+  expect(await log()).toBe(before)
+  service.clearWindow(1)
+  expect(() => service.whatIf(1, options)).toThrow('快照')
+})
+
+it('stages custom constraints privately, respects SDC frequency and skips PDK inspection in timing mode', async () => {
+  const { service, root, log } = await mockCli(
+    'for arg in "$@"; do case "$arg" in *.sdc) cat "$arg" > "$FIXTURE/sdc";; esac; done\ncat "$FIXTURE/$1"',
+  )
+  const profile = { profileId: 'timing-opt-v1', synthesisStrategy: 'DELAY 4' }
+  await writeFile(
+    join(root, 'timing-estimate'),
+    JSON.stringify({
+      ...measurement,
+      ...profile,
+      sdcSource: 'user_sdc',
+      areaMeasurement: { ...measurement.areaMeasurement, ...profile },
+    }),
+  )
+  const sdcContent = 'create_clock -period 10 [get_ports clk]'
+  const result = await service.run(
+    1,
+    {
+      ...input,
+      mode: 'timing',
+      profile: 'timing-opt-v1',
+      sdcContent,
+      targetFrequencyMhz: 800,
+    },
+    resolve,
+  )
+  expect(result).toMatchObject({
+    physicalEstimate: null,
+    fit: null,
+    timingAnalysis: {
+      scenarioMode: 'measured_baseline',
+      measuredPostSynth: { targetFrequencyMhz: 100 },
+    },
+  })
+  expect(await readFile(join(root, 'sdc'), 'utf8')).toBe(sdcContent)
+  expect(await log()).not.toContain('pdk inspect')
+  expect(existsSync((await log()).split('--sdc ')[1].trim())).toBe(false)
+})
+it('rejects malformed output, unsupported versions and missing runtimes', async () => {
+  const old = await mockCli('echo "No such command timing-estimate" >&2; exit 2')
+  await expect(old.service.run(1, input, resolve)).rejects.toMatchObject({
+    code: 'ECC_TIMING_ESTIMATE_UNSUPPORTED',
+  })
+  const broken = await mockCli('echo "{}"')
+  await expect(broken.service.run(1, input, resolve)).rejects.toThrow('时序数据')
+  vi.stubEnv('ECC_AREA_ESTIMATE_BIN', '')
+  await expect(broken.service.run(1, input, resolve)).rejects.toThrow('安装 ECC')
+})
+it('aborts process groups on close and timeout, rejecting overlapping jobs', async () => {
+  const { service, log } = await mockCli('sleep 30 & wait')
+  const pending = service.run(1, { ...input, noClock: true }, resolve)
+  await vi.waitFor(async () => expect(await log()).toContain('--no-clock'))
+  await expect(service.run(1, input, resolve)).rejects.toThrow('正在运行')
+  service.clearWindow(1)
+  await expect(pending).rejects.toMatchObject({ code: 'ECC_TIMING_ESTIMATE_CANCELLED' })
+  expect(service.running).toBe(false)
+  const timed = await mockCli('sleep 30 & wait', 100)
+  await expect(timed.service.run(1, input, resolve)).rejects.toMatchObject({
+    code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+  })
+})

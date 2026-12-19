@@ -35,6 +35,7 @@ async function loadDesktopBridge() {
   return contextBridgeExposeInMainWorld.mock.calls
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
+    timingEstimate: NonNullable<DesktopApi['timingEstimate']>
     areaEstimate: NonNullable<DesktopApi['areaEstimate']>
     aiRunner: NonNullable<DesktopApi['aiRunner']>
     copilot: DesktopCopilotApi
@@ -1160,7 +1161,7 @@ it('exposes typed runner requests and removes the exact event wrapper', async ()
 })
 
 it('only exposes typed local estimate operations', async () => {
-  const { areaEstimate } = await loadDesktopBridge()
+  const { areaEstimate, timingEstimate } = await loadDesktopBridge()
   ipcRenderer.invoke.mockClear()
   const input = { targetProfile: 'free' as const, workspacePath: '/w' }
   await areaEstimate.run(input)
@@ -1168,10 +1169,18 @@ it('only exposes typed local estimate operations', async () => {
   await areaEstimate.whatIf(projection)
   await areaEstimate.cancel()
   await areaEstimate.pickFiles()
+  await areaEstimate.pickDirectory()
+  await timingEstimate.run(input)
+  await timingEstimate.whatIf(projection)
+  await timingEstimate.cancel()
   expect(ipcRenderer.invoke.mock.calls).toEqual([
     ['areaEstimate:run', input],
     ['areaEstimate:whatIf', projection],
     ['areaEstimate:cancel'],
     ['areaEstimate:pickFiles'],
+    ['areaEstimate:pickDirectory'],
+    ['timingEstimate:run', input],
+    ['timingEstimate:whatIf', projection],
+    ['timingEstimate:cancel'],
   ])
 })

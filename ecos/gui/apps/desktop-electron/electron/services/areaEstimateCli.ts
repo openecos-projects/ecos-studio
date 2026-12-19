@@ -111,15 +111,21 @@ export async function runAreaCli(
     if (status !== 0) {
       const detail = (Buffer.concat(stderr).toString() + '\n' + output).trim()
       if (
-        args[0] === 'area-estimate' &&
+        (args[0] === 'area-estimate' || args[0] === 'timing-estimate') &&
         /no such command|unknown command|invalid choice|unrecognized (?:command|subcommand)|unknown subcommand/i.test(
           detail,
         )
-      )
+      ) {
+        if (args[0] === 'timing-estimate')
+          throw areaError(
+            'ECC_TIMING_ESTIMATE_UNSUPPORTED',
+            '当前 ECC 不支持 timing-estimate。请更新 ECC 或设置 ECC_TIMING_ESTIMATE_BIN。',
+          )
         throw areaError(
           'ECC_AREA_ESTIMATE_UNSUPPORTED',
           '当前 ECC 不支持 area-estimate。请在资源管理中更新 ECC，或设置 ECC_AREA_ESTIMATE_BIN 指向支持面积预估的可执行文件。',
         )
+      }
       throw Error('ECC 预估失败 · ' + detail.slice(-1500))
     }
     try {

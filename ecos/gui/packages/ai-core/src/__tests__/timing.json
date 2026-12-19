@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "ecc-timing-measurement-v1",
+  "profileId": "fast-timing-v1",
+  "synthesisStrategy": "DELAY 1",
+  "inputDigest": "baec8666a485f019646abc4cb7c3d35054e3d726b5dbe4bb5bf8d629c80c272c",
+  "status": "complete",
+  "topModule": "test",
+  "sdcSource": "auto_inferred",
+  "sdcSummary": {
+    "clockPort": "clk",
+    "clockPeriodNs": 10,
+    "targetFrequencyMhz": 100,
+    "isVirtualClock": false,
+    "sdcDigest": null
+  },
+  "postSynthSta": {
+    "corner": "post_synthesis",
+    "wireloadModel": "zero_wireload",
+    "targetFrequencyMhz": 100,
+    "clockPeriodNs": 10,
+    "setupWnsNs": 6.42,
+    "setupTnsNs": 0,
+    "setupNvp": 0,
+    "postSynthFmaxMhz": 279.33,
+    "verifiedSignoffFmaxMhz": null,
+    "holdWnsNs": 0.18,
+    "holdTnsNs": 0,
+    "holdNvp": 0,
+    "drvViolations": {
+      "maxTransition": 0,
+      "maxCapacitance": 0,
+      "maxFanout": 0
+    },
+    "pathGroups": [
+      {
+        "group": "reg2reg",
+        "worstSlackNs": 6.42,
+        "worstArrivalNs": 3.58,
+        "worstRequiredNs": 10,
+        "violatingCount": 0,
+        "pathCount": 5
+      }
+    ]
+  },
+  "criticalPaths": [
+    {
+      "rank": 1,
+      "pathGroup": "reg2reg",
+      "startpoint": "a/Q",
+      "endpoint": "b/D",
+      "slackNs": 6.42,
+      "arrivalNs": 3.58,
+      "requiredNs": 10,
+      "logicLevels": 12,
+      "cellDelayNs": 3.58,
+      "netDelayNs": 0,
+      "bottleneckHint": "clean",
+      "topCells": [
+        {
+          "instance": "u1",
+          "master": "INV",
+          "delayNs": 0.42
+        }
+      ]
+    }
+  ],
+  "areaMeasurement": {
+    "schemaVersion": "ecc-area-measurement-v1",
+    "profileId": "fast-timing-v1",
+    "synthesisStrategy": "DELAY 1",
+    "inputDigest": "baec8666a485f019646abc4cb7c3d35054e3d726b5dbe4bb5bf8d629c80c272c",
+    "status": "complete",
+    "mappedStdCellAreaUm2": 163.08,
+    "mappedStdCellCount": 53,
+    "gateEquivalentNand2": 113.25000000000001,
+    "nand2ReferenceMaster": "NAND2X1_9TSVT",
+    "nand2ReferenceAreaUm2": 1.44,
+    "libertyLefReconciliationPct": 0.0,
+    "breakdown": {
+      "combCount": 45,
+      "combAreaUm2": 105.48,
+      "ffCount": 8,
+      "ffAreaUm2": 57.6,
+      "latchCount": 0,
+      "latchAreaUm2": 0,
+      "clockGateCount": 0,
+      "clockGateAreaUm2": 0,
+      "bufferInvCount": 0,
+      "bufferInvAreaUm2": 0,
+      "tieCount": 0,
+      "tieAreaUm2": 0
+    },
+    "vtAreaBreakdown": {
+      "svtUm2": 57.6,
+      "lvtUm2": 105.48,
+      "hvtUm2": 0.0,
+      "otherUm2": 0.0
+    },
+    "macroInventory": [],
+    "unresolvedInstances": [],
+    "topModule": "test",
+    "inferredMemories": [],
+    "ports": {
+      "totalPortBits": 25,
+      "inputBits": 17,
+      "outputBits": 8,
+      "inoutBits": 0,
+      "portCount": 4
+    },
+    "clocks": {
+      "declaredClocks": [],
+      "inferredClocks": ["clk"],
+      "confirmedClockless": false,
+      "clockSinkCount": 8,
+      "assumedFrequencyMhz": 100.0,
+      "frequencyAssumed": true
+    },
+    "timing": {
+      "method": "abc_mapping_proxy",
+      "staAvailable": false,
+      "abcDelayPs": 5607.33,
+      "setupWnsNs": null,
+      "holdWnsNs": null,
+      "verifiedFmaxMhz": null
+    },
+    "structureFeatures": {
+      "netCount": 70,
+      "wireCount": 49,
+      "fanoutP50": 2,
+      "fanoutP95": 4,
+      "fanoutMax": 8,
+      "highFanoutNetCount": 0,
+      "logicPinDensityPerUm2": 1.0792249202845228,
+      "muxCellCount": 0,
+      "xorCellCount": 4
+    },
+    "warnings": [],
+    "provenance": {
+      "eccVersion": "0.1.0a12",
+      "eccCommit": "23f9022f91e52339eaaed3eaf8e2c087217e8e35",
+      "yosysVersion": "0.70+16",
+      "pdkId": "ics55",
+      "pdkVersion": "v2.0.0",
+      "pdkDigest": "ee4c6b73703409c0e222b0a7a7ab1cff76da1b15a6ef99d805db088acfa40c4f",
+      "libraryDigest": "0063e35138c4f6498e6f874e5abb20b1b8d1236bd2c80f34b86125675b039591",
+      "synthesisProfileDigest": "9a68c4bbc415757e326bce8fb855bd6b3de5ff920fb8307ba365137a35b96ee1"
+    },
+    "resourceUsage": {
+      "wallMs": 5527,
+      "peakRssMb": 168.54
+    }
+  },
+  "warnings": [],
+  "provenance": {
+    "eccVersion": "0.1.0a12",
+    "eccCommit": "23f9022f91e52339eaaed3eaf8e2c087217e8e35",
+    "yosysVersion": "0.70+16",
+    "pdkId": "ics55",
+    "pdkVersion": "v2.0.0",
+    "pdkDigest": "ee4c6b73703409c0e222b0a7a7ab1cff76da1b15a6ef99d805db088acfa40c4f",
+    "libraryDigest": "0063e35138c4f6498e6f874e5abb20b1b8d1236bd2c80f34b86125675b039591",
+    "synthesisProfileDigest": "9a68c4bbc415757e326bce8fb855bd6b3de5ff920fb8307ba365137a35b96ee1",
+    "sdcDigest": null
+  },
+  "resourceUsage": {
+    "wallMs": 5527,
+    "peakRssMb": 168.54
+  }
+}
