@@ -479,6 +479,7 @@ export default {
   shellNoWorkspace: '打开工作区后即可使用此快捷入口',
   shellResourcesPdk: '资源与 PDK',
   shellResourcesAttention: '资源需要处理',
+  shellAreaEstimate: '流片面积预估',
   shellMpcTemplates: 'MPC 模板',
   shellMpcResources: 'MPC 资源',
   shellResourceManager: '资源管理器',

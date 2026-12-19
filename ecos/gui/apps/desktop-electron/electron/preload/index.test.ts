@@ -35,6 +35,7 @@ async function loadDesktopBridge() {
   return contextBridgeExposeInMainWorld.mock.calls
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
+    areaEstimate: NonNullable<DesktopApi['areaEstimate']>
     aiRunner: NonNullable<DesktopApi['aiRunner']>
     copilot: DesktopCopilotApi
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
@@ -1156,4 +1157,21 @@ it('exposes typed runner requests and removes the exact event wrapper', async ()
   expect(receive).toHaveBeenCalledWith(input)
   stop()
   expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener)
+})
+
+it('only exposes typed local estimate operations', async () => {
+  const { areaEstimate } = await loadDesktopBridge()
+  ipcRenderer.invoke.mockClear()
+  const input = { targetProfile: 'free' as const, workspacePath: '/w' }
+  await areaEstimate.run(input)
+  const projection = { targetProfile: 'free' as const, snapshotId: 'id' }
+  await areaEstimate.whatIf(projection)
+  await areaEstimate.cancel()
+  await areaEstimate.pickFiles()
+  expect(ipcRenderer.invoke.mock.calls).toEqual([
+    ['areaEstimate:run', input],
+    ['areaEstimate:whatIf', projection],
+    ['areaEstimate:cancel'],
+    ['areaEstimate:pickFiles'],
+  ])
 })

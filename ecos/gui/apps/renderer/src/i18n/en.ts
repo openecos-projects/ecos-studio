@@ -506,6 +506,7 @@ export default {
   shellNoWorkspace: 'Open a workspace to use this shortcut',
   shellResourcesPdk: 'Resources & PDK',
   shellResourcesAttention: 'Resources need attention',
+  shellAreaEstimate: 'Tapeout Area Estimate',
   shellMpcTemplates: 'MPC Templates',
   shellMpcResources: 'MPC Resources',
   shellResourceManager: 'Resource Manager',

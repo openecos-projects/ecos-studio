@@ -10,7 +10,14 @@ enableAutoUnmount(afterEach)
 async function mountRail(path: string) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['/', '/projects', '/tools', '/mpc', '/workspace/:step'].map((route) => ({
+    routes: [
+      '/',
+      '/projects',
+      '/tools',
+      '/mpc',
+      '/area-estimate',
+      '/workspace/:step',
+    ].map((route) => ({
       path: route,
       component: { template: '<div />' },
     })),
@@ -34,6 +41,8 @@ describe('ActivityRail', () => {
     expect(workspace.attributes('aria-description')).toContain('Open a workspace')
     await workspace.trigger('click')
     expect(wrapper.emitted('open-workspace')).toBeUndefined()
+    await wrapper.get('[aria-label="Tapeout Area Estimate"]').trigger('click')
+    await expect.poll(() => router.currentRoute.value.path).toBe('/area-estimate')
     await wrapper.get('[aria-label="Projects"]').trigger('click')
     await router.isReady()
     await expect.poll(() => router.currentRoute.value.path).toBe('/projects')

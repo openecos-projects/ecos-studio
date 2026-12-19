@@ -23,6 +23,7 @@ const items = [
   { path: '/projects', label: 'shellProjects', icon: 'ri-folder-chart-line' },
   { path: '/workspace/home', label: 'shellActiveWorkspace', icon: 'ri-cpu-line' },
   { path: '/tools', label: 'shellResourcesPdk', icon: 'ri-tools-line' },
+  { path: '/area-estimate', label: 'shellAreaEstimate', icon: 'ri-ruler-2-line' },
   { path: '/mpc', label: 'shellMpcTemplates', icon: 'ri-layout-grid-line' },
 ] as const
 

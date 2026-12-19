@@ -26,6 +26,12 @@
             @signoff="reviewSignoff"
           />
           <div class="ai-workspace-tools">
+            <button
+              class="wb-button wb-pill"
+              @click="router.push({ path: '/area-estimate', query: { run: '1' } })"
+            >
+              <i class="ri-ruler-2-line" />流片面积预估
+            </button>
             <DesktopAutoTuningSection
               :key="'tuning-' + workspacePath"
               :project-root="projectRoot"
