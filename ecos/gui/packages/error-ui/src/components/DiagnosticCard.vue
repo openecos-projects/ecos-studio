@@ -1,56 +1,59 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref } from 'vue'
 import type {
   Audience,
   DiagnosticAction,
   DiagnosticRecord,
   ErrorCoreInstance,
-} from '@ecos/error-core';
-import { createErrorCore } from '@ecos/error-core';
-import type { ActionHandlerRegistry, EvidenceRendererMap } from '../registries.js';
-import EvidenceList from './EvidenceList.vue';
+} from '@ecos/error-core'
+import { createErrorCore } from '@ecos/error-core'
+import type { ActionHandlerRegistry, EvidenceRendererMap } from '../registries.js'
+import EvidenceList from './EvidenceList.vue'
 
 const props = withDefaults(
   defineProps<{
-    record: DiagnosticRecord;
-    audience?: Audience;
-    errorCore?: ErrorCoreInstance;
-    evidenceRenderers?: EvidenceRendererMap;
-    actionHandlers?: ActionHandlerRegistry;
+    record: DiagnosticRecord
+    audience?: Audience
+    errorCore?: ErrorCoreInstance
+    evidenceRenderers?: EvidenceRendererMap
+    actionHandlers?: ActionHandlerRegistry
   }>(),
   {
     audience: 'web_user',
   },
-);
+)
 
 const emit = defineEmits<{
-  (event: 'action-executed', payload: { actionId: string }): void;
-  (event: 'action-rejected', payload: { actionId: string; reason: string }): void;
-}>();
+  (event: 'action-executed', payload: { actionId: string }): void
+  (event: 'action-rejected', payload: { actionId: string; reason: string }): void
+}>()
 
-const defaultCore = createErrorCore({ slices: [] });
-const lastActionError = ref<string | null>(null);
+const defaultCore = createErrorCore({ slices: [] })
+const lastActionError = ref<string | null>(null)
 
 const display = computed(() => {
-  const core = props.errorCore ?? defaultCore;
-  return core.resolveDisplayModel(props.record, props.audience);
-});
+  const core = props.errorCore ?? defaultCore
+  return core.resolveDisplayModel(props.record, props.audience)
+})
 
-const factEntries = computed(() => Object.entries(display.value.facts));
+const factEntries = computed(() => Object.entries(display.value.facts))
 
 async function onActionClick(action: DiagnosticAction): Promise<void> {
-  lastActionError.value = null;
+  lastActionError.value = null
   if (!props.actionHandlers) {
-    lastActionError.value = `Action '${action.id}' is not enabled in this view.`;
-    emit('action-rejected', { actionId: action.id, reason: 'no_registry' });
-    return;
+    lastActionError.value = `Action '${action.id}' is not enabled in this view.`
+    emit('action-rejected', { actionId: action.id, reason: 'no_registry' })
+    return
   }
-  const result = await props.actionHandlers.invoke(action, props.record);
+  const result = await props.actionHandlers.invoke(action, props.record)
   if (result.executed) {
-    emit('action-executed', { actionId: action.id });
+    emit('action-executed', { actionId: action.id })
   } else {
-    lastActionError.value = `Action '${action.id}' rejected (${result.reason ?? 'unauthorized'}).`;
-    emit('action-rejected', { actionId: action.id, reason: result.reason ?? 'unauthorized' });
+    lastActionError.value = `Action '${action.id}' rejected (${result.reason ?? 'unauthorized'}).`
+    emit('action-rejected', {
+      actionId: action.id,
+      reason: result.reason ?? 'unauthorized',
+    })
   }
 }
 </script>
@@ -72,7 +75,9 @@ async function onActionClick(action: DiagnosticAction): Promise<void> {
     </div>
 
     <header class="ecos-diagnostic-card__header">
-      <span class="ecos-diagnostic-card__code" data-testid="diagnostic-code">{{ display.code }}</span>
+      <span class="ecos-diagnostic-card__code" data-testid="diagnostic-code">{{
+        display.code
+      }}</span>
       <span class="ecos-diagnostic-card__tool">{{ display.toolLabel }}</span>
       <span
         v-if="display.ruleMaturity === 'experimental'"
@@ -97,10 +102,18 @@ async function onActionClick(action: DiagnosticAction): Promise<void> {
     <div class="ecos-diagnostic-card__meta">
       <span data-testid="diagnostic-occurrence">{{ display.occurrenceId }}</span>
       <span data-testid="diagnostic-fingerprint">{{ display.fingerprint }}</span>
-      <span>{{ display.outcome.execution }} / {{ display.outcome.domain }} / gate={{ display.outcome.gate }}</span>
+      <span
+        >{{ display.outcome.execution }} / {{ display.outcome.domain }} / gate={{
+          display.outcome.gate
+        }}</span
+      >
     </div>
 
-    <dl v-if="factEntries.length > 0" class="ecos-diagnostic-card__facts" data-testid="diagnostic-facts">
+    <dl
+      v-if="factEntries.length > 0"
+      class="ecos-diagnostic-card__facts"
+      data-testid="diagnostic-facts"
+    >
       <template v-for="[key, value] in factEntries" :key="key">
         <dt>{{ key }}</dt>
         <dd>{{ value }}</dd>
@@ -113,7 +126,11 @@ async function onActionClick(action: DiagnosticAction): Promise<void> {
       :renderers="evidenceRenderers"
     />
 
-    <div v-if="display.actions.length > 0" class="ecos-diagnostic-card__actions" data-testid="diagnostic-actions">
+    <div
+      v-if="display.actions.length > 0"
+      class="ecos-diagnostic-card__actions"
+      data-testid="diagnostic-actions"
+    >
       <button
         v-for="action in display.actions"
         :key="action.id"

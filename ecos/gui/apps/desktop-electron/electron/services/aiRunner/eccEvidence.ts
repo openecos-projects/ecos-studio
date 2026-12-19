@@ -172,7 +172,12 @@ function extractStructuredDiagnosticCode(payload: unknown): string | null {
 
 function mapDiagnosticCodeToCategory(
   code: string,
-): 'rtl_syntax_or_port' | 'hold_timing' | 'setup_timing' | 'drc_or_congestion' | undefined {
+):
+  | 'rtl_syntax_or_port'
+  | 'hold_timing'
+  | 'setup_timing'
+  | 'drc_or_congestion'
+  | undefined {
   const normalized = code.toLowerCase()
   if (
     normalized.startsWith('synth.rtl_') ||

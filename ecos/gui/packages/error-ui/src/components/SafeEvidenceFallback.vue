@@ -1,28 +1,31 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { DiagnosticEvidence } from '@ecos/error-core';
+import { computed } from 'vue'
+import type { DiagnosticEvidence } from '@ecos/error-core'
 
 const props = defineProps<{
-  evidence: DiagnosticEvidence;
-}>();
+  evidence: DiagnosticEvidence
+}>()
 
 const safeEntries = computed(() => {
-  const entries: Array<{ key: string; value: string }> = [];
+  const entries: Array<{ key: string; value: string }> = []
   for (const [key, value] of Object.entries(props.evidence)) {
-    if (key === 'type') continue;
+    if (key === 'type') continue
     if (
       typeof value === 'string' ||
       typeof value === 'number' ||
       typeof value === 'boolean' ||
       value === null
     ) {
-      entries.push({ key, value: String(value) });
-    } else if (Array.isArray(value) && value.every((v) => typeof v === 'number' || typeof v === 'string')) {
-      entries.push({ key, value: value.join(', ') });
+      entries.push({ key, value: String(value) })
+    } else if (
+      Array.isArray(value) &&
+      value.every((v) => typeof v === 'number' || typeof v === 'string')
+    ) {
+      entries.push({ key, value: value.join(', ') })
     }
   }
-  return entries.slice(0, 12);
-});
+  return entries.slice(0, 12)
+})
 </script>
 
 <template>

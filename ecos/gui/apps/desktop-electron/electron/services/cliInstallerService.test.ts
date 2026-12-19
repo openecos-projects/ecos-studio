@@ -80,7 +80,12 @@ function createSpawnDouble(
     queueMicrotask(() => {
       const resolved = typeof result === 'function' ? result() : result
       const argList = Array.isArray(args) ? args : []
-      if (argList[0] === 'version' && argList[1] === '--json' && resolved.code === 0 && !resolved.output?.trim().startsWith('{')) {
+      if (
+        argList[0] === 'version' &&
+        argList[1] === '--json' &&
+        resolved.code === 0 &&
+        !resolved.output?.trim().startsWith('{')
+      ) {
         stdout.emit('data', Buffer.from(makeValidD7VersionJson(contractVersion) + '\n'))
       } else if (resolved.output) {
         stdout.emit('data', Buffer.from(resolved.output))
@@ -268,7 +273,9 @@ describe('CliInstallerService', () => {
     expect(downloadCall.resourceId).toBe('tool:ecc')
     expect(downloadCall.version).toBe(STUB_VERSION)
     expect(downloadCall.destinationDir).toMatch(
-      new RegExp(`${join(dataDir, `.tmp-${process.pid}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[0-9a-f]{8}[/\\\\]binaries$`),
+      new RegExp(
+        `${join(dataDir, `.tmp-${process.pid}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[0-9a-f]{8}[/\\\\]binaries$`,
+      ),
     )
 
     const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))
@@ -338,7 +345,9 @@ describe('CliInstallerService', () => {
       expectedVersion: '2.0.0',
     })
     await expect(failingUpgrade.ensureBundle()).rejects.toThrow(/self-check failed/i)
-    expect(join(healthy.dataDir, currentVersionDirName(healthy.dataDir))).toBe(activeBefore)
+    expect(join(healthy.dataDir, currentVersionDirName(healthy.dataDir))).toBe(
+      activeBefore,
+    )
   })
 
   it('reinstalls on version drift and keeps the previous version directory', async () => {

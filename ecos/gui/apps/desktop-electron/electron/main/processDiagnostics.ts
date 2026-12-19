@@ -36,7 +36,10 @@ export function installProcessDiagnostics(
         event: 'desktop.fatal',
         origin,
         name: error instanceof Error ? error.name : 'Error',
-        message: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+        message:
+          error instanceof Error
+            ? error.message.slice(0, 500)
+            : String(error).slice(0, 500),
         timestamp: new Date().toISOString(),
       })
       syncWrite(record)

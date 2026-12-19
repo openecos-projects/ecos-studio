@@ -51,7 +51,10 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
   const obj = parsed as Record<string, unknown>
   // P1-N18 / ADR-D7: Reject unexpected extra fields beyond the 7 frozen contract keys.
   const keys = Object.keys(obj)
-  if (keys.length !== FROZEN_D7_VERSION_KEYS.size || !keys.every((k) => FROZEN_D7_VERSION_KEYS.has(k))) {
+  if (
+    keys.length !== FROZEN_D7_VERSION_KEYS.size ||
+    !keys.every((k) => FROZEN_D7_VERSION_KEYS.has(k))
+  ) {
     return null
   }
   if (obj.schema_version !== 2) return null
@@ -118,7 +121,8 @@ export function runVersionContractProbe(
         if (code !== 0) {
           finish({
             ok: false,
-            detail: `ecc version --json exited with code ${code ?? 'null'}: ${stderr.trim() || stdout.trim()}`.trim(),
+            detail:
+              `ecc version --json exited with code ${code ?? 'null'}: ${stderr.trim() || stdout.trim()}`.trim(),
           })
           return
         }

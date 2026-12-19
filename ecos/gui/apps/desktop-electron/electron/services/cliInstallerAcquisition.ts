@@ -17,7 +17,6 @@ import {
   readdir,
   rename,
   rm,
-  stat,
   symlink,
   unlink,
   writeFile,
@@ -105,7 +104,11 @@ function normalizeBundleVersion(raw: string): string {
   return raw.trim().replace(/^v/i, '')
 }
 
-function matchesExpectedBundleVersion(actual: string, expected: string, allowDev = false): boolean {
+function matchesExpectedBundleVersion(
+  actual: string,
+  expected: string,
+  allowDev = false,
+): boolean {
   const normExpected = normalizeBundleVersion(expected)
   // P1-16: NEVER unconditionally match empty expectedVersion; only permit 'dev' in explicit non-packaged dev mode!
   if (!normExpected) return false
@@ -136,19 +139,32 @@ async function inspectInstallLockFile(
     throw err
   }
   try {
-    const parsed = JSON.parse(raw) as { pid?: unknown; txId?: unknown; createdAt?: unknown }
-    const txId = typeof parsed.txId === 'string' ? parsed.txId : null
-    if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
-      // NEVER steal a lock held by a live PID regardless of age!
-      return { exists: true, dead: !isPidAlive(parsed.pid), dev: st.dev, ino: st.ino, txId }
+    const parsed = JSON.parse(raw) as {
+      pid?: unknown
+      txId?: unknown
+      createdAt?: unknown
     }
-    const parsedCreated = typeof parsed.createdAt === 'string' ? Date.parse(parsed.createdAt) : Number.NaN
+    const txId = typeof parsed.txId === 'string' ? parsed.txId : null
+    if (
+      typeof parsed.pid === 'number' &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0
+    ) {
+      // NEVER steal a lock held by a live PID regardless of age!
+      return {
+        exists: true,
+        dead: !isPidAlive(parsed.pid),
+        dev: st.dev,
+        ino: st.ino,
+        txId,
+      }
+    }
+    const parsedCreated =
+      typeof parsed.createdAt === 'string' ? Date.parse(parsed.createdAt) : Number.NaN
     const hasCreated = Number.isFinite(parsedCreated)
     const ageMs = hasCreated ? Date.now() - parsedCreated : Date.now() - st.mtimeMs
     const thresholdMs = hasCreated ? opts.missingPidStaleMs : opts.emptyGraceMs
-    const dead =
-      thresholdMs <= 0 ||
-      (Number.isFinite(ageMs) && ageMs > thresholdMs)
+    const dead = thresholdMs <= 0 || (Number.isFinite(ageMs) && ageMs > thresholdMs)
     return { exists: true, dead, dev: st.dev, ino: st.ino, txId }
   } catch {
     // P1-17: Corrupt/empty primary lock file may only be reclaimed after grace period (never instantly).
@@ -194,7 +210,10 @@ async function cleanupDeadInstallClaims(dataDir: string): Promise<void> {
   for (const entry of entries) {
     if (entry !== legacyReclaim && !entry.startsWith(claimPrefix)) continue
     const candidate = join(dataDir, entry)
-    const info = await inspectInstallLockFile(candidate, { emptyGraceMs: 0, missingPidStaleMs: 0 })
+    const info = await inspectInstallLockFile(candidate, {
+      emptyGraceMs: 0,
+      missingPidStaleMs: 0,
+    })
     if (info.exists && info.dead) {
       await unlink(candidate).catch(() => undefined)
     }
@@ -217,13 +236,29 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
     txId: myTxId,
     createdAt: new Date().toISOString(),
   })
-  const conflict = () => new Error('Another ECC bundle installation is currently in progress')
+  const conflict = () =>
+    new Error('Another ECC bundle installation is currently in progress')
   const primaryOpts = {
     emptyGraceMs: CORRUPT_LOCK_GRACE_MS,
     missingPidStaleMs: INSTALL_LOCK_STALE_MS,
   }
-  const lockTmpPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.${process.pid}.${myTxId}.tmp`)
+  const lockTmpPath = join(
+    dataDir,
+    `${INSTALL_LOCK_FILENAME}.${process.pid}.${myTxId}.tmp`,
+  )
   let acquired = false
+  const releaseOwnedLock = async () => {
+    // Verify we still own this exact lock txId before unlinking (P1-17 / R8-06).
+    try {
+      const raw = await readFile(lockPath, 'utf8')
+      const parsed = JSON.parse(raw) as { txId?: unknown }
+      if (typeof parsed?.txId === 'string' && parsed.txId === myTxId) {
+        await rm(lockPath, { force: true }).catch(() => undefined)
+      }
+    } catch {
+      // Lock already gone or unreadable.
+    }
+  }
   try {
     const handle = await open(lockTmpPath, 'wx', 0o600)
     try {
@@ -256,16 +291,20 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
           const tail = entry.slice(claimPrefix.length)
           if (/^\d+$/.test(tail)) {
             const parsedGen = Number.parseInt(tail, 10)
-            if (Number.isSafeInteger(parsedGen) && parsedGen >= 0) existingGens.push(parsedGen)
+            if (Number.isSafeInteger(parsedGen) && parsedGen >= 0)
+              existingGens.push(parsedGen)
           }
         }
         existingGens.sort((a, b) => a - b)
         let startGen = 0
         for (const g of existingGens) {
-          const existingInfo = await inspectInstallLockFile(join(dataDir, `${claimPrefix}${g}`), {
-            emptyGraceMs: 0,
-            missingPidStaleMs: 0,
-          })
+          const existingInfo = await inspectInstallLockFile(
+            join(dataDir, `${claimPrefix}${g}`),
+            {
+              emptyGraceMs: 0,
+              missingPidStaleMs: 0,
+            },
+          )
           if (existingInfo.exists && !existingInfo.dead) throw conflict()
           if (g >= startGen) startGen = g + 1
         }
@@ -281,11 +320,21 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
             targetTxId: lockInfo.txId,
             createdAt: new Date().toISOString(),
           })
-          if (await publishInstallLockAtomically(dataDir, `${INSTALL_LOCK_FILENAME}.claimtmp`, claimPath, claimPayload)) {
+          if (
+            await publishInstallLockAtomically(
+              dataDir,
+              `${INSTALL_LOCK_FILENAME}.claimtmp`,
+              claimPath,
+              claimPayload,
+            )
+          ) {
             wonClaimPath = claimPath
             break
           }
-          const claimInfo = await inspectInstallLockFile(claimPath, { emptyGraceMs: 0, missingPidStaleMs: 0 })
+          const claimInfo = await inspectInstallLockFile(claimPath, {
+            emptyGraceMs: 0,
+            missingPidStaleMs: 0,
+          })
           if (!claimInfo.exists) break
           if (!claimInfo.dead) throw conflict()
         }
@@ -327,24 +376,18 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
         }
       }
     }
+  } catch (err) {
+    if (acquired) {
+      await releaseOwnedLock()
+    }
+    throw err
   } finally {
     await unlink(lockTmpPath).catch(() => undefined)
   }
   if (!acquired) {
     throw new Error('Unable to acquire ECC bundle install lock')
   }
-  return async () => {
-    // Verify we still own this exact lock txId before unlinking (P1-17).
-    try {
-      const raw = await readFile(lockPath, 'utf8')
-      const parsed = JSON.parse(raw) as { txId?: string }
-      if (parsed.txId === myTxId) {
-        await rm(lockPath, { force: true }).catch(() => undefined)
-      }
-    } catch {
-      // Lock already gone or unreadable.
-    }
-  }
+  return releaseOwnedLock
 }
 
 /**
@@ -546,7 +589,13 @@ async function acquireBundleInto(
       `ECC bundle version contract probe failed (refusing activation): ${contractProbe.detail}`,
     )
   }
-  if (!matchesExpectedBundleVersion(contractProbe.contract.version, ctx.expectedVersion, ctx.resolvePackagedBinariesDir() === null)) {
+  if (
+    !matchesExpectedBundleVersion(
+      contractProbe.contract.version,
+      ctx.expectedVersion,
+      ctx.resolvePackagedBinariesDir() === null,
+    )
+  ) {
     throw new Error(
       `ECC bundle version mismatch (refusing activation): expected ${ctx.expectedVersion}, got ${contractProbe.contract.version}`,
     )
@@ -636,7 +685,11 @@ async function finalizeStagedBundle(
             )
             existingHealthy =
               contractCheck.ok &&
-              matchesExpectedBundleVersion(contractCheck.contract.version, ctx.expectedVersion, ctx.resolvePackagedBinariesDir() === null)
+              matchesExpectedBundleVersion(
+                contractCheck.contract.version,
+                ctx.expectedVersion,
+                ctx.resolvePackagedBinariesDir() === null,
+              )
           }
         }
       }

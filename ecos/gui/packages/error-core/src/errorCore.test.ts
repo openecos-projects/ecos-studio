@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
 import {
   buildRepairCards,
   computeDiagnosticFingerprint,
@@ -20,9 +20,11 @@ import {
   type DiagnosticRecord,
   type DomainSlice,
   type StopDecision,
-} from './index.js';
+} from './index.js'
 
-function makeValidDiagnostic(overrides: Partial<DiagnosticRecord> = {}): DiagnosticRecord {
+function makeValidDiagnostic(
+  overrides: Partial<DiagnosticRecord> = {},
+): DiagnosticRecord {
   return {
     schema_version: 2,
     occurrence_id: 'diag_01JH8M1QAAAA',
@@ -103,23 +105,28 @@ function makeValidDiagnostic(overrides: Partial<DiagnosticRecord> = {}): Diagnos
     privacy_tags: {
       sensitivity: 'project',
       data_types: ['runtime', 'metric'],
-      allowed_purposes: ['local_diagnostics', 'platform_ops', 'support_export', 'ai_context'],
+      allowed_purposes: [
+        'local_diagnostics',
+        'platform_ops',
+        'support_export',
+        'ai_context',
+      ],
       handling: ['display', 'summarize'],
     },
     ...overrides,
-  };
+  }
 }
 
 function permute<T>(items: readonly T[]): T[][] {
-  if (items.length <= 1) return [[...items]];
-  const result: T[][] = [];
+  if (items.length <= 1) return [[...items]]
+  const result: T[][] = []
   for (let i = 0; i < items.length; i += 1) {
-    const rest = [...items.slice(0, i), ...items.slice(i + 1)];
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)]
     for (const p of permute(rest)) {
-      result.push([items[i], ...p]);
+      result.push([items[i], ...p])
     }
   }
-  return result;
+  return result
 }
 
 describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
@@ -133,18 +140,18 @@ describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
       'a'.repeat(64),
       'a'.repeat(200),
       JSON.stringify({ z: 1, a: 'hello\nworld', u: '\u0000\u001f' }),
-    ];
+    ]
     for (const sample of samples) {
-      const expected = createHash('sha256').update(sample, 'utf8').digest('hex');
-      expect(sha256Hex(sample)).toBe(expected);
+      const expected = createHash('sha256').update(sample, 'utf8').digest('hex')
+      expect(sha256Hex(sample)).toBe(expected)
     }
-  });
+  })
 
   it('canonicalizes JSON per RFC 8785 JCS deterministically and computes 32-hex v2 fingerprint', () => {
-    const c1 = jcsCanonicalize({ b: 2, a: -0, nested: { y: true, x: 'hi' } });
-    const c2 = jcsCanonicalize({ nested: { x: 'hi', y: true }, a: 0, b: 2 });
-    expect(c1).toBe('{"a":0,"b":2,"nested":{"x":"hi","y":true}}');
-    expect(c1).toBe(c2);
+    const c1 = jcsCanonicalize({ b: 2, a: -0, nested: { y: true, x: 'hi' } })
+    const c2 = jcsCanonicalize({ nested: { x: 'hi', y: true }, a: 0, b: 2 })
+    expect(c1).toBe('{"a":0,"b":2,"nested":{"x":"hi","y":true}}')
+    expect(c1).toBe(c2)
 
     const fp1 = computeDiagnosticFingerprint({
       code: 'placement.area_or_density_infeasible',
@@ -154,7 +161,7 @@ describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
       substage: 'legalization',
       terminationSignalOrType: null,
       normalizedPublicFactSignature: { limit_bp: 9900, observed_util_bp: 10344 },
-    });
+    })
     const fp2 = computeDiagnosticFingerprint({
       code: 'placement.area_or_density_infeasible',
       scope: 'step',
@@ -163,67 +170,77 @@ describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
       substage: 'legalization',
       terminationSignalOrType: null,
       normalizedPublicFactSignature: { observed_util_bp: 10344, limit_bp: 9900 },
-    });
-    expect(fp1).toMatch(/^v2:[0-9a-f]{32}$/);
-    expect(fp1).toBe(fp2);
-    expect(computeSecurityDigestJcs({ a: 1, b: 2 })).toMatch(/^[0-9a-f]{64}$/);
-  });
+    })
+    expect(fp1).toMatch(/^v2:[0-9a-f]{32}$/)
+    expect(fp1).toBe(fp2)
+    expect(computeSecurityDigestJcs({ a: 1, b: 2 })).toMatch(/^[0-9a-f]{64}$/)
+  })
 
   it('enforces RFC 8785 ES2015 number serialization boundaries and rejects unsafe integers (P1-N01)', () => {
-    expect(jcsCanonicalize(1e-6)).toBe('0.000001');
-    expect(jcsCanonicalize(1e-5)).toBe('0.00001');
-    expect(jcsCanonicalize(1e-7)).toBe('1e-7');
-    expect(jcsCanonicalize(1e20)).toBe('100000000000000000000');
-    expect(jcsCanonicalize(1e21)).toBe('1e+21');
-    expect(jcsCanonicalize(1.0000000000000001e18)).toBe('1000000000000000100');
-    expect(jcsCanonicalize(-0)).toBe('0');
-    expect(() => jcsCanonicalize(Number.NaN)).toThrow(RangeError);
-    expect(() => jcsCanonicalize(Number.POSITIVE_INFINITY)).toThrow(RangeError);
-    expect(() => jcsCanonicalize(9007199254740993n as unknown)).toThrow(RangeError);
-    expect(() => jcsCanonicalize(-9007199254740993n as unknown)).toThrow(RangeError);
-    expect(jcsCanonicalize(9007199254740991n as unknown)).toBe('9007199254740991');
-  });
-});
+    expect(jcsCanonicalize(1e-6)).toBe('0.000001')
+    expect(jcsCanonicalize(1e-5)).toBe('0.00001')
+    expect(jcsCanonicalize(1e-7)).toBe('1e-7')
+    expect(jcsCanonicalize(1e20)).toBe('100000000000000000000')
+    expect(jcsCanonicalize(1e21)).toBe('1e+21')
+    expect(jcsCanonicalize(1.0000000000000001e18)).toBe('1000000000000000100')
+    expect(jcsCanonicalize(-0)).toBe('0')
+    expect(() => jcsCanonicalize(Number.NaN)).toThrow(RangeError)
+    expect(() => jcsCanonicalize(Number.POSITIVE_INFINITY)).toThrow(RangeError)
+    expect(() => jcsCanonicalize(9007199254740993n as unknown)).toThrow(RangeError)
+    expect(() => jcsCanonicalize(-9007199254740993n as unknown)).toThrow(RangeError)
+    expect(jcsCanonicalize(9007199254740991n as unknown)).toBe('9007199254740991')
+  })
+})
 
 describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)', () => {
   const candidateGoldenPaths = [
     fileURLToPath(
-      new URL('../../../../ecos-studio/ecc/contracts/fixtures/d5-arbitration-golden.json', import.meta.url),
+      new URL(
+        '../../../../ecos-studio/ecc/contracts/fixtures/d5-arbitration-golden.json',
+        import.meta.url,
+      ),
     ),
     fileURLToPath(
-      new URL('../../../../../ecc/contracts/fixtures/d5-arbitration-golden.json', import.meta.url),
+      new URL(
+        '../../../../../ecc/contracts/fixtures/d5-arbitration-golden.json',
+        import.meta.url,
+      ),
     ),
-  ];
-  const goldenPath = candidateGoldenPaths.find((p) => existsSync(p));
+  ]
+  const goldenPath = candidateGoldenPaths.find((p) => existsSync(p))
   if (!goldenPath) {
-    throw new Error(`Could not locate d5-arbitration-golden.json in ${candidateGoldenPaths.join(', ')}`);
+    throw new Error(
+      `Could not locate d5-arbitration-golden.json in ${candidateGoldenPaths.join(', ')}`,
+    )
   }
   const golden = JSON.parse(readFileSync(goldenPath, 'utf8')) as {
     cases: Array<
       ArbitrationInput & {
-        id: string;
-        expected: Record<string, unknown>;
+        id: string
+        expected: Record<string, unknown>
       }
-    >;
-  };
+    >
+  }
 
   for (const testCase of golden.cases) {
     it(`passes golden case '${testCase.id}' across all stop_decisions permutations`, () => {
-      const permutations = permute<StopDecision>(testCase.stop_decisions);
-      const baseline = resolveAttemptOutcome(testCase);
+      const permutations = permute<StopDecision>(testCase.stop_decisions)
+      const baseline = resolveAttemptOutcome(testCase)
 
       for (const [key, expectedValue] of Object.entries(testCase.expected)) {
-        expect((baseline as unknown as Record<string, unknown>)[key]).toEqual(expectedValue);
+        expect((baseline as unknown as Record<string, unknown>)[key]).toEqual(
+          expectedValue,
+        )
       }
 
       for (const perm of permutations) {
         const result = resolveAttemptOutcome({
           ...testCase,
           stop_decisions: perm,
-        });
-        expect(result).toEqual(baseline);
+        })
+        expect(result).toEqual(baseline)
       }
-    });
+    })
   }
 
   it('never infers confirmed native crash from positive container/shell exit code 139 alone', () => {
@@ -246,10 +263,10 @@ describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)
         victim_identity_verified: false,
         evidence_complete: true,
       },
-    });
-    expect(res.primary_code).not.toBe('tool.segfault');
-    expect(res.confidence).toBe('unknown');
-  });
+    })
+    expect(res.primary_code).not.toBe('tool.segfault')
+    expect(res.confidence).toBe('unknown')
+  })
 
   it('rejects malformed D5 arbitration counters and types strictly (P1-N02)', () => {
     const baseInput = {
@@ -271,14 +288,14 @@ describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)
         victim_identity_verified: false,
         evidence_complete: true,
       },
-    };
-    expect(() => resolveAttemptOutcome(baseInput)).toThrow(RangeError);
+    }
+    expect(() => resolveAttemptOutcome(baseInput)).toThrow(RangeError)
     expect(() =>
       resolveAttemptOutcome({
         ...baseInput,
         resource_evidence: { ...baseInput.resource_evidence, oom_kill_delta: -1 },
       }),
-    ).toThrow(RangeError);
+    ).toThrow(RangeError)
     expect(() =>
       resolveAttemptOutcome({
         ...baseInput,
@@ -288,9 +305,9 @@ describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)
           docker_oom_killed: 'true' as unknown as boolean,
         },
       }),
-    ).toThrow(TypeError);
-  });
-});
+    ).toThrow(TypeError)
+  })
+})
 
 describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
   it('enforces D5 fatal crash precedence over structured tool result and rejects cross-attempt mixing', () => {
@@ -299,28 +316,30 @@ describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
       code: 'placement.area_or_density_infeasible',
       origin: 'native',
       correlation: { attempt_id: 'att_1', step_id: 'placement' },
-    });
+    })
     const crashDiag = makeValidDiagnostic({
       occurrence_id: 'diag_crash_0002',
       category: 'tool_crash',
       code: 'tool.segfault',
       origin: 'runtime_fact',
       correlation: { attempt_id: 'att_1', step_id: 'placement' },
-    });
+    })
     const staleAttempt = makeValidDiagnostic({
       occurrence_id: 'diag_stale_0003',
       code: 'synthesis.top_not_found',
       correlation: { attempt_id: 'att_0', step_id: 'synthesis' },
-    });
+    })
 
     const ranked = rankDiagnostics([domainDiag, crashDiag, staleAttempt], {
       attemptId: 'att_1',
       d5PrimaryCode: 'tool.segfault',
       flowTopologyOrder: ['synthesis', 'placement'],
-    });
-    expect(ranked.primary?.occurrence_id).toBe('diag_crash_0002');
-    expect(ranked.rejectedCrossAttempt.map((r) => r.occurrence_id)).toEqual(['diag_stale_0003']);
-  });
+    })
+    expect(ranked.primary?.occurrence_id).toBe('diag_crash_0002')
+    expect(ranked.rejectedCrossAttempt.map((r) => r.occurrence_id)).toEqual([
+      'diag_stale_0003',
+    ])
+  })
 
   it('strictly rejects v1 schema and preserves independent termination fact when JSON is corrupt', () => {
     const termination = {
@@ -340,18 +359,21 @@ describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
       resource_events: [],
       effective_stop_event_id: null,
       evidence_complete: true,
-    };
+    }
 
-    const v1 = decodeDiagnosticInput({ schema_version: 1, id: 'old' }, { termination });
-    expect(v1.status).toBe('schema_incompatible');
-    expect(v1.errorCode).toBe('contract.incompatible_schema');
-    expect(v1.termination).toBe(termination);
+    const v1 = decodeDiagnosticInput({ schema_version: 1, id: 'old' }, { termination })
+    expect(v1.status).toBe('schema_incompatible')
+    expect(v1.errorCode).toBe('contract.incompatible_schema')
+    expect(v1.termination).toBe(termination)
 
-    const corrupt = decodeDiagnosticInput({ schema_version: 2, code: 'INVALID' }, { termination });
-    expect(corrupt.status).toBe('contract_invalid');
-    expect(corrupt.errorCode).toBe('diagnostic.contract_invalid');
-    expect(corrupt.termination).toBe(termination);
-  });
+    const corrupt = decodeDiagnosticInput(
+      { schema_version: 2, code: 'INVALID' },
+      { termination },
+    )
+    expect(corrupt.status).toBe('contract_invalid')
+    expect(corrupt.errorCode).toBe('diagnostic.contract_invalid')
+    expect(corrupt.termination).toBe(termination)
+  })
 
   it('validates canonical EcosError and DiagnosticRecord fixtures', () => {
     const validErr = validateEcosError({
@@ -362,11 +384,11 @@ describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
       retryable: false,
       retry_mode: 'with_changes',
       message: 'Compilation failed',
-    });
-    expect(validErr.valid).toBe(true);
-    expect(validateDiagnosticRecord(makeValidDiagnostic()).valid).toBe(true);
-  });
-});
+    })
+    expect(validErr.valid).toBe(true)
+    expect(validateDiagnosticRecord(makeValidDiagnostic()).valid).toBe(true)
+  })
+})
 
 describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08', () => {
   it('enforces ExportSafe whitelist, redacts ecc_pat_, strips unknown fields, enforces sensitivity, and fails closed', () => {
@@ -374,21 +396,32 @@ describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08'
       privacy_tags: {
         sensitivity: 'public',
         data_types: ['runtime', 'metric'],
-        allowed_purposes: ['local_diagnostics', 'platform_ops', 'support_export', 'ai_context'],
+        allowed_purposes: [
+          'local_diagnostics',
+          'platform_ops',
+          'support_export',
+          'ai_context',
+        ],
         handling: ['display', 'summarize'],
       },
-      summary: 'Utilization 103.44% with ecc_pat_deadbeef1234567890 at /nfs/secret/design/top.v',
-    });
-    const withUnknown = { ...publicRecord, extra_secret_field: 'ecc_pat_should_be_stripped_9999' } as DiagnosticRecord;
-    const exported = projectDiagnosticForAudience(withUnknown, 'support_export');
-    expect(exported.fingerprint).toBe(publicRecord.fingerprint);
-    expect(exported.summary).not.toContain('/nfs/secret');
-    expect(exported.summary).not.toContain('ecc_pat_deadbeef');
-    expect(exported.facts).not.toHaveProperty('api_token');
-    expect(exported).not.toHaveProperty('extra_secret_field');
-    expect(exported.repro_ref).toBeNull();
-    expect(exported.actions).toEqual([]);
-    expect(exported.evidence.every((e) => e.type === 'metric' || e.type === 'checklist')).toBe(true);
+      summary:
+        'Utilization 103.44% with ecc_pat_deadbeef1234567890 at /nfs/secret/design/top.v',
+    })
+    const withUnknown = {
+      ...publicRecord,
+      extra_secret_field: 'ecc_pat_should_be_stripped_9999',
+    } as DiagnosticRecord
+    const exported = projectDiagnosticForAudience(withUnknown, 'support_export')
+    expect(exported.fingerprint).toBe(publicRecord.fingerprint)
+    expect(exported.summary).not.toContain('/nfs/secret')
+    expect(exported.summary).not.toContain('ecc_pat_deadbeef')
+    expect(exported.facts).not.toHaveProperty('api_token')
+    expect(exported).not.toHaveProperty('extra_secret_field')
+    expect(exported.repro_ref).toBeNull()
+    expect(exported.actions).toEqual([])
+    expect(
+      exported.evidence.every((e) => e.type === 'metric' || e.type === 'checklist'),
+    ).toBe(true)
 
     // P0-N01: confidential record MUST omit summary/facts/evidence in support_export even when support_export is in allowed_purposes.
     const confidentialRecord = makeValidDiagnostic({
@@ -399,20 +432,27 @@ describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08'
         handling: ['display'],
       },
       summary: 'Secret token ecc_pat_confidential_leak_12345678',
-    });
-    const confExported = projectDiagnosticForAudience(confidentialRecord, 'support_export');
-    expect(confExported.summary).toBe('[Redacted summary for placement.area_or_density_infeasible]');
-    expect(confExported.facts).toEqual({});
-    expect(confExported.evidence).toEqual([]);
+    })
+    const confExported = projectDiagnosticForAudience(
+      confidentialRecord,
+      'support_export',
+    )
+    expect(confExported.summary).toBe(
+      '[Redacted summary for placement.area_or_density_infeasible]',
+    )
+    expect(confExported.facts).toEqual({})
+    expect(confExported.evidence).toEqual([])
 
-    const record = makeValidDiagnostic();
+    const record = makeValidDiagnostic()
     const throwingProjected = projectDiagnosticForAudience(record, 'web_user', {
       customRedactor: () => {
-        throw new Error('redactor boom');
+        throw new Error('redactor boom')
       },
-    });
-    expect(throwingProjected.summary).toBe('[Redacted summary for placement.area_or_density_infeasible]');
-    expect(throwingProjected.fingerprint).toBe(record.fingerprint);
+    })
+    expect(throwingProjected.summary).toBe(
+      '[Redacted summary for placement.area_or_density_infeasible]',
+    )
+    expect(throwingProjected.fingerprint).toBe(record.fingerprint)
 
     const safeErr = projectEcosErrorForAudience(
       {
@@ -422,14 +462,15 @@ describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08'
         category: 'engine_internal',
         retryable: false,
         retry_mode: 'never',
-        message: 'Failed at /secret/path with sk_live_secret_1234567890 and ecc_pat_test_12345678',
+        message:
+          'Failed at /secret/path with sk_live_secret_1234567890 and ecc_pat_test_12345678',
       },
       'support_export',
-    );
-    expect(safeErr.message).not.toContain('/secret/path');
-    expect(safeErr.message).not.toContain('sk_live_secret');
-    expect(safeErr.message).not.toContain('ecc_pat_test');
-  });
+    )
+    expect(safeErr.message).not.toContain('/secret/path')
+    expect(safeErr.message).not.toContain('sk_live_secret')
+    expect(safeErr.message).not.toContain('ecc_pat_test')
+  })
 
   it('rejects commercial slices by default (Open-Core), keeps unknown valid codes safe (SPI-08), and disables auto on experimental rules (SPI-06)', () => {
     const commercialSlice: DomainSlice = {
@@ -440,11 +481,14 @@ describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08'
       requires_core: '1.0.0',
       visibility: 'commercial',
       codes: [{ code: 'ai.managed.daily_quota_exceeded', category: 'quota' }],
-    };
+    }
 
-    expect(() => createErrorCore({ slices: [commercialSlice] })).toThrow(/Open-Core/);
-    const commercialCore = createErrorCore({ slices: [commercialSlice], allowCommercial: true });
-    expect(commercialCore.hasCode('ai.managed.daily_quota_exceeded')).toBe(true);
+    expect(() => createErrorCore({ slices: [commercialSlice] })).toThrow(/Open-Core/)
+    const commercialCore = createErrorCore({
+      slices: [commercialSlice],
+      allowCommercial: true,
+    })
+    expect(commercialCore.hasCode('ai.managed.daily_quota_exceeded')).toBe(true)
 
     const publicCore = createErrorCore({
       slices: [
@@ -464,32 +508,38 @@ describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08'
           ],
         },
       ],
-    });
+    })
 
     // SPI-08: unknown valid code preserves code + fingerprint, automaticAllowed = false
-    const unknownCodeRecord = makeValidDiagnostic({ code: 'routing.future_new_code' });
-    const unknownDisplay = publicCore.resolveDisplayModel(unknownCodeRecord, 'web_user');
-    expect(unknownDisplay.code).toBe('routing.future_new_code');
-    expect(unknownDisplay.fingerprint).toBe(unknownCodeRecord.fingerprint);
-    expect(unknownDisplay.isKnownCode).toBe(false);
-    expect(unknownDisplay.automaticAllowed).toBe(false);
+    const unknownCodeRecord = makeValidDiagnostic({ code: 'routing.future_new_code' })
+    const unknownDisplay = publicCore.resolveDisplayModel(unknownCodeRecord, 'web_user')
+    expect(unknownDisplay.code).toBe('routing.future_new_code')
+    expect(unknownDisplay.fingerprint).toBe(unknownCodeRecord.fingerprint)
+    expect(unknownDisplay.isKnownCode).toBe(false)
+    expect(unknownDisplay.automaticAllowed).toBe(false)
 
     // SPI-06: experimental rule forces automaticAllowed = false and strips auto actions
     const expRecord = makeValidDiagnostic({
       producer: { ...makeValidDiagnostic().producer, rule_maturity: 'experimental' },
-    });
-    const expDisplay = publicCore.resolveDisplayModel(expRecord, 'web_user');
-    expect(expDisplay.automaticAllowed).toBe(false);
-    expect(expDisplay.actions.some((a) => a.tier === 'auto')).toBe(false);
+    })
+    const expDisplay = publicCore.resolveDisplayModel(expRecord, 'web_user')
+    expect(expDisplay.automaticAllowed).toBe(false)
+    expect(expDisplay.actions.some((a) => a.tier === 'auto')).toBe(false)
 
     // Tool crash banner + RepairCard integer bp
-    const crashRecord = makeValidDiagnostic({ category: 'tool_crash', code: 'tool.segfault' });
-    const crashDisplay = publicCore.resolveDisplayModel(crashRecord, 'studio_user');
-    expect(crashDisplay.isToolDefect).toBe(true);
-    expect(crashDisplay.userNoticeBanner).toContain('非操作错误');
-    expect(crashDisplay.automaticAllowed).toBe(false);
+    const crashRecord = makeValidDiagnostic({
+      category: 'tool_crash',
+      code: 'tool.segfault',
+    })
+    const crashDisplay = publicCore.resolveDisplayModel(crashRecord, 'studio_user')
+    expect(crashDisplay.isToolDefect).toBe(true)
+    expect(crashDisplay.userNoticeBanner).toContain('非操作错误')
+    expect(crashDisplay.automaticAllowed).toBe(false)
 
-    const cards = buildRepairCards(makeValidDiagnostic(), 'web_user');
-    expect(cards[0]?.numeric_facts_bp).toEqual({ observed_util_bp: 10344, limit_bp: 9900 });
-  });
-});
+    const cards = buildRepairCards(makeValidDiagnostic(), 'web_user')
+    expect(cards[0]?.numeric_facts_bp).toEqual({
+      observed_util_bp: 10344,
+      limit_bp: 9900,
+    })
+  })
+})

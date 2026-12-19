@@ -72,9 +72,7 @@ function isDesktopBridgeErrorResult(value: unknown): value is {
   )
 }
 
-function toErrorFromIpcResult(result: {
-  error: DesktopBridgeErrorDto
-}): Error {
+function toErrorFromIpcResult(result: { error: DesktopBridgeErrorDto }): Error {
   return Object.assign(new Error(result.error.message), {
     code: result.error.code,
     details: result.error.details,
