@@ -149,3 +149,28 @@ it('degrades requested cell padding on tight grids and honors a zero padding ove
   expect(scenario(1)?.eEffUm2).toBe(0)
   expect(scenario(0.55, 0)?.eEffUm2).toBe(0)
 })
+
+it('keeps configured free floorplan and small block caution separate from capacity', () => {
+  const measurement = { ...m, mappedStdCellAreaUm2: 774 }
+  const free = { measurement, targetProfile: 'free' as const }
+  const plan = estimate({ ...free, targetCoreUtil: 0.55 })
+  if (!plan.scenarios) throw Error()
+  expect(plan.scenarios).toEqual(estimate(free).scenarios)
+  expect(plan.configuredFloorplan?.coreAreaUm2).toBeCloseTo(774 / 0.55)
+  expect(plan.configuredFloorplan?.dieAreaUm2).toBeCloseTo(
+    (Math.sqrt(774 / 0.55) + 4) ** 2,
+  )
+  expect(plan.warnings.join()).toContain('3×')
+  expect(
+    estimate({
+      ...free,
+      measurement: { ...measurement, mappedStdCellAreaUm2: 1500 },
+    }).warnings.join(),
+  ).not.toContain('3×')
+  expect(estimate({ ...input, targetCoreUtil: 0.55 })).not.toHaveProperty(
+    'configuredFloorplan',
+  )
+  expect(estimate({ ...free, targetCoreUtil: 0 })).not.toHaveProperty(
+    'configuredFloorplan',
+  )
+})

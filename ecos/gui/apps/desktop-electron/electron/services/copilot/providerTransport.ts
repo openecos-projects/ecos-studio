@@ -49,6 +49,7 @@ export async function providerRequest(
   init: RequestInit & { signal: AbortSignal },
   fetchImpl?: typeof fetch,
   allowAnonymousExternal = true,
+  onTarget?: (local: boolean) => void,
 ) {
   const target = await validateProviderNetworkTarget(url.href, options)
   if (!allowAnonymousExternal && target.scope === 'external')
@@ -57,9 +58,12 @@ export async function providerRequest(
     ? await loadProviderCa(options.customCaCertPath)
     : undefined
   let proxy: Target | undefined
-  if (options.proxyUrl) {
+  // Local LLMs stay on the validated direct socket (agent:false), even with a proxy configured.
+  const local = target.scope !== 'external'
+  onTarget?.(local)
+  if (options.proxyUrl && !local) {
     validateProxyUrl(options.proxyUrl)
-    if (target.scope === 'loopback' || url.protocol !== 'https:')
+    if (url.protocol !== 'https:')
       throw Error('Proxy requires a non-loopback HTTPS provider.')
     proxy = await validateProviderNetworkTarget(options.proxyUrl, options)
   }

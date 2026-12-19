@@ -142,7 +142,11 @@ async function counter() {
 it.each(['reference', 'copy'] as const)(
   'configures ECC with %s paths, excluding testbench units',
   async (importMode) => {
-    const run = vi.fn(async (_args: readonly string[]) => ({
+    const run = vi.fn<
+      (
+        args: readonly string[],
+      ) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+    >(async () => ({
       exitCode: 0,
       stdout: '',
       stderr: '',
@@ -223,7 +227,11 @@ function newDraft() {
 }
 it('applies all draft files inside the new project and configures only synthesizable units', async () => {
   const input = newDraft()
-  const run = vi.fn(async (_args: readonly string[]) => ({
+  const run = vi.fn<
+    (
+      args: readonly string[],
+    ) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+  >(async () => ({
     exitCode: 0,
     stdout: '',
     stderr: '',
@@ -246,3 +254,20 @@ it('rolls back draft sources if configuring ECC fails', async () => {
   await expect(createDraftProject(newDraft(), { run })).rejects.toThrow(/apply rejected/)
   expect(await readdir(root)).toEqual(['src'])
 })
+
+it('preflights verified design sources only after intake selection', async () => {
+  const assess = vi.fn(async () => ({ error: '体检暂不可用' }))
+  const draft = offlineTemplate('sync_counter_8bit')
+  await writeFile(join(src, 'top.v'), draft.files[0].content)
+  await writeFile(join(src, 'tb.v'), draft.testbench.content)
+  const input = { sourcePaths: [src], topModule: draft.topModule }
+  await inspectLocalRtl({ ...input, runVerification: false }, undefined, assess)
+  expect(assess).not.toHaveBeenCalled()
+  const inspected = await inspectLocalRtl(input, undefined, assess)
+  expect(inspected.ppa?.error).toContain('暂不可用')
+  expect(assess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      files: [{ path: '0.v', content: draft.files[0].content }],
+    }),
+  )
+}, 70000)

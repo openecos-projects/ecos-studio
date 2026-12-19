@@ -7,6 +7,7 @@ import {
   type LocalRtlInspectResult,
 } from '@ecos-studio/shared'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
+import PpaPreflight from '../PpaPreflight.vue'
 import DesktopAiDialog from '../DesktopAiDialog.vue'
 import { useLocalProject } from '../useLocalProject'
 
@@ -21,6 +22,7 @@ const clock = ref('')
 const noClock = ref(false)
 const frequency = ref(100)
 const mpc = ref(false)
+const ppaPreflight = ref(true)
 const verifying = ref(false)
 const report = computed(() => inspection.value?.report)
 const suggestedParent = computed(() =>
@@ -63,6 +65,8 @@ async function inspect(change: 'source' | 'top' | 'contract') {
       topModule: top.value,
       mpcContract: mpc.value ? 'mpc66_v1' : 'generic',
       runVerification: true,
+      ppaPreflight: ppaPreflight.value,
+      targetFrequencyMhz: frequency.value || undefined,
     })
   } finally {
     verifying.value = false
@@ -210,6 +214,21 @@ function create(autopilot = false) {
     </fieldset>
     <AiRtlIntakeReport v-if="report" :report="report" :loading-verification="verifying" />
     <p v-else-if="busy" role="status">正在读取本地源码并识别结构…</p>
+    <PpaPreflight
+      v-model="ppaPreflight"
+      :busy="busy"
+      :result="inspection?.ppa"
+      :goal="frequency"
+    />
+    <button
+      v-if="ppaPreflight && inspection && top"
+      type="button"
+      class="ai-btn"
+      :disabled="busy"
+      @click="perform(() => inspect('contract'))"
+    >
+      重新体检
+    </button>
     <details v-if="inspection?.fastcheck?.diagnostics?.length" class="ai-note">
       <summary>工具链诊断 · {{ inspection.fastcheck.diagnostics.length }} 条</summary>
       <div v-for="(item, index) in inspection.fastcheck.diagnostics" :key="index">

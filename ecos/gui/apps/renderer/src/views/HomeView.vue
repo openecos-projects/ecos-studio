@@ -25,48 +25,55 @@
             @viewer="action('viewer')"
             @signoff="reviewSignoff"
           />
-          <div class="ai-workspace-tools">
-            <button
-              class="wb-button wb-pill"
-              @click="router.push({ path: '/area-estimate', query: { run: '1' } })"
-            >
-              <i class="ri-ruler-2-line" />RTL 快速评估
-            </button>
-            <DesktopAutoTuningSection
-              :key="'tuning-' + workspacePath"
-              :project-root="projectRoot"
-              :workspace-id="studioWorkspaceId"
-              :requested-id="
-                typeof route.query.tuning === 'string' ? route.query.tuning : undefined
-              "
-              @open-workspace="openRepairedWorkspace"
-            >
-              <button
-                v-if="activeAutopilot"
-                class="wb-button wb-pill"
-                @click="
-                  router.push({
-                    path: '/workspace/autopilot',
-                    query: { session: activeAutopilot.sessionId },
-                  })
+          <ProjectQuickPpaPanel
+            v-if="workspacePath && tab === 'flow'"
+            :key="workspacePath"
+            :workspace-path="workspacePath"
+            :project-root="projectRoot"
+            :revision="revision"
+            :configuration="configuration"
+            :floorplan="steps.some((s) => ['floorplan', 'pre_floorplan'].includes(s.id))"
+            :disabled="busy"
+          />
+          <details :open="copilot.experienceMode !== 'beginner'" class="tools-disclosure">
+            <summary>AI 调参与收敛工具</summary>
+            <div class="ai-workspace-tools">
+              <DesktopAutoTuningSection
+                :key="'tuning-' + workspacePath"
+                :project-root="projectRoot"
+                :workspace-id="studioWorkspaceId"
+                :requested-id="
+                  typeof route.query.tuning === 'string' ? route.query.tuning : undefined
                 "
+                @open-workspace="openRepairedWorkspace"
               >
-                <i class="ri-rocket-line" />Autopilot ·
-                {{ activeAutopilot.workspaceId }} ·
-                {{ autopilotStatusLabel(activeAutopilot.status) }}
-              </button>
-            </DesktopAutoTuningSection>
-            <DesktopAutoClosureSection
-              :key="workspacePath"
-              :project-root="projectRoot"
-              :workspace-id="studioWorkspaceId"
-              :metrics="specMetrics"
-              :core-util="recipeMetrics.utilization"
-              :overflow="recipeMetrics.overflow"
-              @refresh="action('refresh')"
-              @open-workspace="openRepairedWorkspace"
-            />
-          </div>
+                <button
+                  v-if="activeAutopilot"
+                  class="wb-button wb-pill"
+                  @click="
+                    router.push({
+                      path: '/workspace/autopilot',
+                      query: { session: activeAutopilot.sessionId },
+                    })
+                  "
+                >
+                  <i class="ri-rocket-line" />Autopilot ·
+                  {{ activeAutopilot.workspaceId }} ·
+                  {{ autopilotStatusLabel(activeAutopilot.status) }}
+                </button>
+              </DesktopAutoTuningSection>
+              <DesktopAutoClosureSection
+                :key="workspacePath"
+                :project-root="projectRoot"
+                :workspace-id="studioWorkspaceId"
+                :metrics="specMetrics"
+                :core-util="recipeMetrics.utilization"
+                :overflow="recipeMetrics.overflow"
+                @refresh="action('refresh')"
+                @open-workspace="openRepairedWorkspace"
+              />
+            </div>
+          </details>
           <WorkspaceWorkbenchHeader
             @autopilot="router.push('/workspace/autopilot')"
             :guided="copilot.experienceMode === 'beginner'"
@@ -425,6 +432,7 @@
 </template>
 
 <script setup lang="ts">
+import ProjectQuickPpaPanel from './area/ProjectQuickPpaPanel.vue'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { parsePersistedStepFailure, type RemediationAction } from '@ecos-studio/shared'
 import {
@@ -1806,6 +1814,15 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 </script>
 
 <style scoped>
+.tools-disclosure {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.tools-disclosure summary {
+  cursor: pointer;
+  margin-bottom: 2px;
+}
 .ai-workspace-tools {
   display: flex;
   align-items: center;

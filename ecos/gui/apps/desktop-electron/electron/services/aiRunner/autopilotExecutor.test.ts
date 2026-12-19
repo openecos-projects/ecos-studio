@@ -238,3 +238,27 @@ it('only hardens the selected Pareto workspace', async () => {
   expect(h.launched.at(-1)?.workspaceId).toBe(candidate.workspaceId)
   expect(h.launched.filter((s) => s.key === 'pareto')).toHaveLength(1)
 })
+
+it('holds scout for PPA warnings until acknowledged, without skipping physical gates', async () => {
+  const assess = vi.fn(async () => ({
+    estimate: {
+      hints: ['unmapped_memory'],
+      levels: 23,
+    } as import('@ecos-studio/shared').PpaSummary,
+  }))
+  await h.start({ assess })
+  await h.client.startSession(h.auto())
+  const a = (await h.wait('awaiting_decision')).autopilot!
+  expect(a.pendingDecision?.summary).toContain('unmapped_memory')
+  expect(h.launched).toEqual([])
+  await h.client.submitDecision('auto', 'continue_ppa')
+  expect((await h.wait('completed')).autopilot?.delivery?.gates).toHaveLength(6)
+  expect(assess).toHaveBeenCalledOnce()
+})
+it('allows PPA preflight opt out', async () => {
+  const assess = vi.fn()
+  await h.start({ assess })
+  await h.client.startSession(h.auto({ ppaPreflight: false }))
+  await h.wait('completed')
+  expect(assess).not.toHaveBeenCalled()
+})

@@ -14,6 +14,7 @@ const options = {
   aspectRatio: z.number().min(0.25).max(4).optional(),
   targetFrequencyMhz: z.number().positive().max(100000).optional(),
   signalIoCount: z.int().min(0).max(1000000).optional(),
+  targetCoreUtil: z.number().min(0.01).max(1).optional(),
   utilization,
   overrideUtilizations: z
     .strictObject({

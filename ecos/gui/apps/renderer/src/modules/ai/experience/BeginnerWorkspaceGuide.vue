@@ -25,18 +25,23 @@ watch(
     viewed.value = false
   },
 )
-const stages = ['输入与体检', '运行后端流程', '原生版图与指标', 'Signoff 签核交付']
+const stages = [
+  '选模板 / 建工程',
+  '仿真 + 10 秒快速面积 / 时序体检',
+  '一键 Signoff',
+  '版图与交付',
+]
 const action = computed(() => {
   if (props.state === 'failed')
-    return { stage: 2, label: '检查失败原因', run: () => emit('inspect') }
+    return { stage: 3, label: '检查失败原因', run: () => emit('inspect') }
   if (props.state === 'awaiting_manual_macros')
-    return { stage: 2, label: '打开原生版图放置宏', run: () => emit('inspect') }
+    return { stage: 3, label: '打开原生版图放置宏', run: () => emit('inspect') }
   if (props.state === 'running')
-    return { stage: 2, label: '查看运行进度', run: () => emit('inspect') }
+    return { stage: 3, label: '查看运行进度', run: () => emit('inspect') }
   if (props.state === 'finished' && !props.stale) {
     if (props.layout && !viewed.value)
       return {
-        stage: 3,
+        stage: 4,
         label: '打开 Native Chip Viewer',
         run: () => {
           emit('viewer')
@@ -50,19 +55,19 @@ const action = computed(() => {
       disabled: props.busy,
     }
   }
-  return { stage: 1, label: '运行后端流程', run: () => emit('run'), disabled: props.busy }
+  return { stage: 2, label: '运行后端流程', run: () => emit('run'), disabled: props.busy }
 })
 </script>
 <template>
   <section class="guide wb-row" aria-label="流片极简">
-    <strong>流片极简</strong>
+    <strong class="guide-heading">流片极简</strong>
     <ol class="wb-row">
       <li
         v-for="(step, i) in stages"
         :key="step"
         :aria-current="action.stage === i + 1 ? 'step' : undefined"
       >
-        {{ i + 1 }}. {{ step }}
+        {{ '①②③④'[i] }} {{ step }}
       </li>
     </ol>
     <button
@@ -85,14 +90,16 @@ const action = computed(() => {
 <style scoped>
 .guide {
   flex: none;
-  padding: 7px 10px;
+  padding: 4px 8px;
   background: var(--bg-secondary);
   border-radius: 7px;
-  margin-top: 6px;
+  margin-top: 3px;
   font-size: 12px;
 }
 ol {
+  margin: 0;
   flex: 1;
+  flex-wrap: wrap;
   min-width: 270px;
   color: var(--text-secondary);
   list-style: none;
@@ -106,5 +113,20 @@ li + li::before {
   content: '→';
   margin-inline-end: 7px;
   color: var(--text-secondary);
+}
+@media (max-width: 1100px) {
+  .guide-heading {
+    display: none;
+  }
+  .guide,
+  .guide ol {
+    gap: 4px;
+  }
+  .guide .wb-button {
+    padding-inline: 6px;
+  }
+  li + li::before {
+    margin-inline-end: 4px;
+  }
 }
 </style>

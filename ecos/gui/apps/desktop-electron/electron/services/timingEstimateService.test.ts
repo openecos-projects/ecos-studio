@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import measurement from '../../../../packages/ai-core/src/__tests__/timing.json'
+import { runPpaTool, ppaIntent } from './aiRunner/ppaTool'
+import { createPpaPreflight } from './ai/ppaPreflight'
 import { geometry } from './estimateTestGeometry'
 import { TimingEstimateService } from './timingEstimateService'
 
@@ -181,4 +183,76 @@ it('aborts process groups on close and timeout, rejecting overlapping jobs', asy
   await expect(timed.service.run(1, input, resolve)).rejects.toMatchObject({
     code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
   })
+})
+
+it('runs combined local Copilot estimation and reuses only the active workspace snapshot', async () => {
+  const { service, log, root } = await mockCli()
+  for (const prompt of ['Fmax', 'WNS', 'critical path', 'area', '流水线', 'pipelining'])
+    expect(ppaIntent(prompt)).toBe('ecc_timing_estimate')
+  expect(ppaIntent('打开版图')).toBeUndefined()
+  const scope = { workspacePath: join(root, 'main'), projectRoot: root }
+  const signal = new AbortController().signal
+  const baseline = await runPpaTool(service, 1, scope, '评估面积和 Fmax', signal)
+  expect(baseline.mapped).toBeGreaterThan(0)
+  expect(baseline.die).toBeGreaterThan(0)
+  const prompt = '推演评估 ' + baseline.snapshotId + ' 在高拥塞 500 MHz'
+  const after = await runPpaTool(service, 1, scope, prompt, signal)
+  expect(after.projection).toBe(true)
+  expect(after.expected).toBeLessThan(baseline.expected!)
+  expect(after.verifiedSignoffFmaxMhz).toBeNull()
+  expect((await log()).trim().split('\n')).toHaveLength(2)
+  await expect(
+    runPpaTool(service, 1, { ...scope, workspacePath: '/other' }, prompt, signal),
+  ).rejects.toThrow('失效')
+})
+it.each(['unmapped_memory', 'unresolved_blackbox'])(
+  'surfaces %s without inventing signoff',
+  async (status) => {
+    const { root } = await mockCli()
+    await writeFile(
+      join(root, 'timing-estimate'),
+      JSON.stringify({
+        ...measurement,
+        status,
+        postSynthSta: null,
+        criticalPaths: [],
+        areaMeasurement: null,
+      }),
+    )
+    const assess = createPpaPreflight({
+      environment: () => ({ ...process.env, FIXTURE: root }),
+      executable: () => null,
+    })
+    const { estimate } = await assess({ ...input, targetProfile: 'free' })
+    expect(estimate?.hints.join()).toContain(status)
+    expect(estimate?.verifiedSignoffFmaxMhz).toBeNull()
+  },
+)
+
+it('stops preflight after ten seconds even if the runtime is still resolving', async () => {
+  vi.useFakeTimers()
+  try {
+    const assess = createPpaPreflight({
+      environment: () => new Promise<NodeJS.ProcessEnv>(() => {}),
+      executable: () => null,
+    })
+    const pending = assess({ ...input, targetProfile: 'free' })
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(assess.isRunning()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toEqual({ error: '体检超过 10 秒，已停止。' })
+    expect(assess.isRunning()).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+it('suggests an executable override for preflight on older ECC runtimes', async () => {
+  await mockCli('echo "No such command timing-estimate" >&2; exit 2')
+  const assess = createPpaPreflight({
+    environment: () => process.env,
+    executable: () => null,
+  })
+  expect((await assess({ ...input, targetProfile: 'free' })).error).toContain(
+    'ECC_TIMING_ESTIMATE_BIN',
+  )
 })

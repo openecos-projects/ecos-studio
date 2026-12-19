@@ -116,6 +116,7 @@ function registerHandlers() {
     copilotService: {
       discoverLocalModels: vi.fn(),
       fetchModels: vi.fn(),
+      diagnoseAiProvider: vi.fn(),
       probeCapabilities: vi.fn(),
       setSessionApiKey: vi.fn(),
       clearSessionApiKey: vi.fn(),
@@ -309,13 +310,15 @@ function registerHandlers() {
       deriveWorkspace: vi.fn(),
       engineeringSnapshot: vi.fn(),
       exportSignoff: vi.fn(),
-      onEvent: vi.fn((_listener: (event: EccRuntimeEvent) => void) => () => undefined),
-      onOperationProjectionInvalidated: vi.fn(
-        (_listener: (generation: number) => void) => () => undefined,
+      onEvent: vi.fn<(listener: (event: EccRuntimeEvent) => void) => () => void>(
+        () => () => undefined,
       ),
-      onWorkspaceReleased: vi.fn(
-        (_listener: (workspaceHandle: string) => void) => () => undefined,
-      ),
+      onOperationProjectionInvalidated: vi.fn<
+        (listener: (generation: number) => void) => () => void
+      >(() => () => undefined),
+      onWorkspaceReleased: vi.fn<
+        (listener: (workspaceHandle: string) => void) => () => void
+      >(() => () => undefined),
       operationProjection: vi.fn(
         (): EccBackgroundOperationProjection => ({
           creations: [],
@@ -397,7 +400,9 @@ function registerHandlers() {
       catalogList: vi.fn(),
       closeWorkspace: vi.fn(),
       createWorkspace: vi.fn(),
-      onEvent: vi.fn((_listener: (event: EccRuntimeEvent) => void) => () => undefined),
+      onEvent: vi.fn<(listener: (event: EccRuntimeEvent) => void) => () => void>(
+        () => () => undefined,
+      ),
       openWorkspace: vi.fn(),
       refreshConfig: vi.fn(),
       resetFlow: vi.fn(),
@@ -733,13 +738,14 @@ describe('registerIpc', () => {
       root: '/pdks/ics55',
     })
     services.eccRuntimeService.validateWorkspaceCreate.mockResolvedValue(result)
-    const { commandId: _commandId, ...request } = workspaceCreateRequest({
+    const { commandId, ...request } = workspaceCreateRequest({
       pdkInstallationId: 'pdk:ics55:1',
       pdkRequirement: { familyId: 'ics55', manualConfig: null, version: null },
       projectId: 'proj_demo',
       projectMode: 'select',
       projectRoot: '/tmp',
     })
+    expect(commandId).toBe('workspace-create')
 
     await expect(
       handlers.get(desktopApiIpcChannels.workspaceCreationValidate)?.(

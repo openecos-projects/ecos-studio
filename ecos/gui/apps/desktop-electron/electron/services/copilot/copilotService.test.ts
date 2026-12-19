@@ -701,6 +701,7 @@ it('keeps calibrated guidance available offline and passes the same mode, priors
     policy: 'read-only',
     priors: { sourceReleaseId: 'lab', active: true },
   })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
   expect(turn.snapshot).toContain('manifest=')
   expect(turn.snapshot).not.toContain('<workspace_snapshot>')
   expect(JSON.stringify(turn.request)).not.toMatch(/private-secret-123|hidden/)
@@ -743,4 +744,39 @@ it('launches a confirmed desktop tuning proposal once without a second MCP run',
     expect.objectContaining({ id: 'p' }),
   )
   expect(callTool).not.toHaveBeenCalled()
+})
+
+it('publishes and records local PPA evidence without an online provider', async () => {
+  const { service, options, first } = setup()
+  const { TimingEstimateService } = await import('../timingEstimateService')
+  const { analyzePostSynthTiming } = await import('@ecos/ai-core')
+  const measurement = (
+    await import('../../../../../packages/ai-core/src/__tests__/timing.json')
+  ).default as import('@ecos/ai-core').EccTimingMeasurementV1
+  const timing = new TimingEstimateService({
+    executable: () => null,
+    environment: () => ({}),
+  })
+  options.timingEstimate = timing
+  vi.spyOn(timing, 'run').mockResolvedValue({
+    measurement,
+    timingAnalysis: analyzePostSynthTiming({ measurement }),
+    physicalEstimate: null,
+    fit: null,
+    mode: 'combined',
+    snapshotId: 'id',
+  })
+  await service.saveConfig({ sourceKind: 'offline' })
+  service.sendMessage(first.caller, { prompt: '检查 Fmax 和关键路径' })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+  expect(first.events).toContainEqual(
+    expect.objectContaining({
+      type: 'ppa.estimate',
+      estimate: expect.objectContaining({ verifiedSignoffFmaxMhz: null, fmax: 279.33 }),
+    }),
+  )
+  expect((await service.getHistory(first.caller, path)).at(-1)?.ppa?.path?.endpoint).toBe(
+    'b/D',
+  )
+  expect(options.byok.run).not.toHaveBeenCalled()
 })

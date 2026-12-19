@@ -92,3 +92,59 @@ export function parseTimingMeasurement(value: unknown, profile: TimingProfile) {
     throw Error('ECC 时序数据不完整或与综合快照不一致。')
   return m
 }
+
+// Keep the cross-process summary small. Never expose a netlist or treat a projection as signoff.
+export function summarizePpa(result: TimingEstimateResult, goal?: number) {
+  const { measurement: m, timingAnalysis: a, physicalEstimate: area } = result
+  const sta = a.measuredPostSynth
+  const bands = a.postRouteReference
+  const rec = area?.scenarios?.recommended
+  const worst = m.criticalPaths[0]
+  const target = goal ?? sta?.targetFrequencyMhz ?? m.sdcSummary.targetFrequencyMhz
+  const hints: string[] = []
+  const status =
+    m.areaMeasurement &&
+    ['unmapped_memory', 'unresolved_blackbox'].includes(m.areaMeasurement.status)
+      ? m.areaMeasurement.status
+      : m.status
+  if (status === 'unmapped_memory')
+    hints.push('unmapped_memory · 存储器未映射，请检查同步读写模板或绑定 SRAM 宏。')
+  else if (status === 'unresolved_blackbox')
+    hints.push('unresolved_blackbox · 补齐缺失的 RTL 模块或 IP 时序库。')
+  else if (status !== 'complete') hints.push(status + ' · 请检查顶层、时钟端口及 SDC。')
+  if (
+    (sta?.maxLogicLevels ?? worst?.logicLevels ?? 0) >= 12 ||
+    worst?.bottleneckHint === 'logic_depth'
+  )
+    hints.push('组合逻辑较深，建议拆分运算、插入流水寄存器并对齐有效信号。')
+  if (bands && target && bands.expected.estimatedPostRouteFmaxMhz < target)
+    hints.push('布线后预期频率低于目标 ' + target + ' MHz，请缩短关键路径后复测。')
+  return {
+    snapshotId: result.snapshotId,
+    profile: m.profileId,
+    status,
+    target,
+    projection: a.scenarioMode === 'fixed_netlist_projection',
+    verifiedSignoffFmaxMhz: null,
+    wns: sta?.setupWnsNs,
+    tns: sta?.setupTnsNs,
+    fmax: sta?.postSynthFmaxMhz,
+    mapped: m.areaMeasurement?.mappedStdCellAreaUm2,
+    die: rec?.implementationDieBbox.areaUm2,
+    coreUtil: rec?.recommendedCoreUtil,
+    path: worst && {
+      startpoint: worst.startpoint.slice(0, 256),
+      endpoint: worst.endpoint.slice(0, 256),
+      levels: worst.logicLevels,
+      hint: worst.bottleneckHint,
+    },
+    levels: sta?.maxLogicLevels,
+    expected: bands?.expected.estimatedPostRouteFmaxMhz,
+    low: bands?.conservative.estimatedPostRouteFmaxMhz,
+    high: bands?.optimistic.estimatedPostRouteFmaxMhz,
+    scope: a.rtlRecommendations.find((r) => r.code === 'IO_CONSTRAINTS_MISSING')?.message,
+    hints,
+  }
+}
+export type PpaSummary = ReturnType<typeof summarizePpa>
+export type PpaPreflightResult = { estimate?: PpaSummary; error?: string }

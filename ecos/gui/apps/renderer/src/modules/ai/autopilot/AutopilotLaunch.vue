@@ -16,6 +16,7 @@ const emit = defineEmits<{ start: [request: AutopilotStartRequest] }>()
 const goalMode = ref<AutopilotGoalMode>('safe_pass')
 const searchMode = ref<PpaSearchMode>('quick_converge')
 const rtlPolicy = ref<AutopilotRtlPolicy>(DEFAULT_AUTOPILOT_RTL_POLICY)
+const ppaPreflight = ref(true)
 const confirmed = ref(false)
 const frequency = ref<number | null>(null)
 const limits = ref<DesignSpecTargets | null>(null)
@@ -36,6 +37,7 @@ function launch() {
     projectRoot: props.projectRoot,
     workspaceId: props.workspaceId,
     rtlPolicy: rtlPolicy.value,
+    ppaPreflight: ppaPreflight.value,
     goalMode: goalMode.value,
     searchMode: searchMode.value,
     budget: {
@@ -48,12 +50,15 @@ function launch() {
 }
 </script>
 <template>
-  <ol class="roadmap" aria-label="托管流程">
-    <li v-for="(stage, i) in AUTOPILOT_STAGES" :key="stage" :data-stage="stage">
-      <span>0{{ i + 1 }}</span
-      >{{ autopilotStageLabel(stage) }}
-    </li>
-  </ol>
+  <details>
+    <summary>③ 一键 Signoff · 查看托管流程</summary>
+    <ol class="roadmap" aria-label="托管流程">
+      <li v-for="(stage, i) in AUTOPILOT_STAGES" :key="stage" :data-stage="stage">
+        <span>0{{ i + 1 }}</span
+        >{{ autopilotStageLabel(stage) }}
+      </li>
+    </ol>
+  </details>
   <form class="setup" @submit.prevent="launch">
     <AiPpaOptionsPanel
       v-model:goal-mode="goalMode"
@@ -88,6 +93,10 @@ function launch() {
           :disabled="busy"
           required
         />我已确认本次会话的 RTL 修改策略</label
+      >
+      <label
+        ><input v-model="ppaPreflight" type="checkbox" :disabled="busy" />启动前做 10
+        秒快速 PPA 体检，发现风险时暂停确认</label
       >
       <button
         :disabled="

@@ -76,6 +76,7 @@ export function useRtlAssessment() {
     top = ref(''),
     clock = ref(''),
     noClock = ref(false)
+  const targetCoreUtil = ref<number | ''>('')
   const target = ref<AreaOptions['targetProfile']>('mpc-frame')
   const freq = ref<number | ''>(''),
     pins = ref<number | ''>(''),
@@ -217,6 +218,8 @@ export function useRtlAssessment() {
   function options(): AreaOptions {
     return {
       targetProfile: target.value,
+      ...(target.value === 'free' &&
+        targetCoreUtil.value !== '' && { targetCoreUtil: targetCoreUtil.value / 100 }),
       aspectRatio: aspect.value,
       overrideUtilizations: { ...overrideUtilizations.value },
       targetFrequencyMhz: freq.value === '' ? undefined : freq.value,
@@ -380,6 +383,7 @@ export function useRtlAssessment() {
     clock,
     noClock,
     target,
+    targetCoreUtil,
     freq,
     pins,
     aspect,

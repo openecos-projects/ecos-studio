@@ -14,6 +14,7 @@ function setup() {
   const service = {
     discoverLocalModels: vi.fn(),
     fetchModels: vi.fn(),
+    diagnoseAiProvider: vi.fn(),
     probeCapabilities: vi.fn(),
     setSessionApiKey: vi.fn(),
     clearSessionApiKey: vi.fn(),
@@ -52,6 +53,12 @@ function setup() {
 describe('Copilot IPC', () => {
   it('dispatches each channel with the owning window and accepted fields', () => {
     const { service, handlers, sender, window, event } = setup()
+    handlers.get(channels.copilotDiagnoseAiProvider)!(event, {
+      baseUrl: 'http://localhost:11434/v1',
+    })
+    expect(service.diagnoseAiProvider).toHaveBeenCalledWith({
+      baseUrl: 'http://localhost:11434/v1',
+    })
     handlers.get(channels.copilotGetStatus)!(event)
     handlers.get(channels.copilotSaveConfig)!(event, {
       mode: 'byok',

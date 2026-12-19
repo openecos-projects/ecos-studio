@@ -11,6 +11,7 @@ import {
   type TimingEstimateResult,
   type TimingWhatIfRequest,
 } from '@ecos-studio/shared'
+import { abortable } from './copilot/copilotRuntime'
 import { areaError, runAreaCli, stageAreaFiles } from './areaEstimateCli'
 import {
   evaluateArea,
@@ -23,6 +24,7 @@ interface Snapshot extends Pick<
   TimingEstimateResult,
   'snapshotId' | 'mode' | 'measurement'
 > {
+  workspacePath?: string
   options: AreaOptions & Pick<TimingWhatIfRequest, 'congestionAssumption'>
   pdkGeometry?: EccPdkInspectV1
 }
@@ -77,6 +79,15 @@ export class TimingEstimateService {
     this.snapshots.delete(windowId)
   }
 
+  projectSnapshot(windowId: number, workspacePath: string) {
+    const snapshot = this.snapshots.get(windowId)
+    if (snapshot?.workspacePath === workspacePath && snapshot.mode === 'combined')
+      return {
+        snapshotId: snapshot.snapshotId,
+        targetProfile: snapshot.options.targetProfile,
+      }
+  }
+
   whatIf(windowId: number, input: unknown) {
     const changes = parseTimingWhatIf(input)
     const snapshot = this.snapshots.get(windowId)
@@ -89,11 +100,14 @@ export class TimingEstimateService {
     windowId: number,
     input: unknown,
     resolveProject: (workspace: string) => Promise<string>,
+    parent?: AbortSignal,
   ) {
     const request = parseTimingRun(input)
     if (this.active.has(windowId)) throw Error('已有时序评估正在运行')
     const controller = new AbortController()
-    const { signal } = controller
+    const signal = parent
+      ? AbortSignal.any([parent, controller.signal])
+      : controller.signal
     this.active.set(windowId, controller)
     this.snapshots.delete(windowId)
     const timer = setTimeout(
@@ -108,7 +122,10 @@ export class TimingEstimateService {
     )
     let root: string | undefined
     try {
-      const environment = await this.runtime.environment()
+      const environment = await abortable(
+        Promise.resolve(this.runtime.environment()),
+        signal,
+      )
       signal.throwIfAborted()
       const command =
         process.env.ECC_TIMING_ESTIMATE_BIN?.trim() ||
@@ -183,6 +200,7 @@ export class TimingEstimateService {
       } = request
       const snapshot = {
         snapshotId: randomUUID(),
+        workspacePath: request.workspacePath,
         mode,
         measurement,
         pdkGeometry,
@@ -190,6 +208,7 @@ export class TimingEstimateService {
           targetProfile,
           aspectRatio,
           signalIoCount,
+          targetCoreUtil: request.targetCoreUtil,
           utilization,
           overrideUtilizations,
           congestionAssumption,

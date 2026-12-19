@@ -38,6 +38,9 @@ export class CopilotHistoryRecorder {
           summary: event.proposal.summary,
         })
         break
+      case 'ppa.estimate':
+        turn.ppa = event.estimate
+        break
       case 'text.delta':
         turn.text += event.text
         break

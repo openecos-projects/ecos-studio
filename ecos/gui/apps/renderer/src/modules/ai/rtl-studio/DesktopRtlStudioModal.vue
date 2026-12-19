@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PpaPreflight from '../PpaPreflight.vue'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { AiRtlDraftPreview } from '@ecos/ai-ui'
 import { buildPhasedIntakeReport } from '@ecos/ai-core/intake'
@@ -47,6 +48,7 @@ const draft = shallowRef<DesktopRtlStudioDraft>()
 const draftContract = ref<DesktopRtlContract>('generic')
 const clock = ref('')
 const noClock = ref(false)
+const ppaPreflight = ref(true)
 const frequency = ref(100)
 const edited = ref(false)
 const simulated = ref(false)
@@ -130,7 +132,11 @@ function generate(instruction?: string) {
       if (!model.value) throw Error('请先配置模型')
       request = { ...options, source: 'llm', prompt: instruction || prompt.value.trim() }
     }
-    const result = await aiWorkspaceApi.generateDraft(request)
+    const result = await aiWorkspaceApi.generateDraft({
+      ...request,
+      ppaPreflight: ppaPreflight.value,
+      targetFrequencyMhz: frequency.value || undefined,
+    })
     draftContract.value = contract.value
     draft.value = result
     edited.value = false
@@ -164,6 +170,8 @@ function generateOfflineCheck() {
     if (!d) return
     const checked = await aiWorkspaceApi.generateDraft({
       mode: 'refine',
+      ppaPreflight: ppaPreflight.value,
+      targetFrequencyMhz: frequency.value || undefined,
       source: 'offline-template',
       targetContract: draftContract.value,
       clockMode: 'auto',
@@ -328,6 +336,12 @@ function apply(current = false, autopilot = false) {
           </button>
           <span v-if="busy" role="status">处理中…</span>
         </div>
+        <PpaPreflight
+          v-model="ppaPreflight"
+          :busy="busy"
+          :result="edited ? undefined : draft?.ppa"
+          :goal="frequency"
+        />
         <template v-if="draft">
           <div class="ai-row">
             <strong>{{ draft.source === 'llm' ? '模型草稿' : '离线参考模板' }}</strong>
@@ -337,7 +351,7 @@ function apply(current = false, autopilot = false) {
                 : '本机未安装 iverilog / vvp · 未验证'
             }}</span>
             <button
-              v-if="edited"
+              v-if="edited || ppaPreflight"
               class="ai-btn"
               :disabled="busy"
               @click="generateOfflineCheck"

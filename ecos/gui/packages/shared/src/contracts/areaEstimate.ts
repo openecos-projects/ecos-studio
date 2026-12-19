@@ -15,6 +15,7 @@ export interface AreaOptions {
   aspectRatio?: number
   targetFrequencyMhz?: number
   signalIoCount?: number
+  targetCoreUtil?: number
   utilization?: number
   overrideUtilizations?: PhysicalAreaEstimateInput['overrideUtilizations']
 }

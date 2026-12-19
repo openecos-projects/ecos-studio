@@ -23,6 +23,7 @@ const {
   clock,
   noClock,
   target,
+  targetCoreUtil,
   freq,
   pins,
   aspect,
@@ -55,7 +56,7 @@ const {
     <main class="planner stack">
       <header class="toolbar between">
         <div>
-          <small>ICS55 9T / RTL</small>
+          <small>② 仿真 + 10 秒快速面积 / 时序体检 · ICS55 9T</small>
           <h1>RTL 快速评估</h1>
         </div>
         <div class="modes">
@@ -152,6 +153,16 @@ const {
               <option value="free">自由评估</option>
             </select></label
           >
+          <label v-if="target === 'free' && mode !== 'timing'"
+            >配置参考 core_util (%)<input
+              type="number"
+              min="1"
+              max="100"
+              step="any"
+              v-model.number="targetCoreUtil"
+              placeholder="可选"
+              @change="project"
+          /></label>
           <label v-if="mode !== 'timing'"
             >用户 IO 数<input
               v-model.number="pins"

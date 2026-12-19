@@ -244,6 +244,7 @@ export interface CopilotVisualCapture {
 
 type CopilotToolSource = 'ecc-mcp' | 'chip-viewer' | 'local-cli'
 export type CopilotStreamPayload =
+  | { type: 'ppa.estimate'; estimate: import('./timingEstimate.ts').PpaSummary }
   | { type: 'turn.started'; context: CopilotWindowContext; prompt?: string }
   | { type: 'text.delta'; text: string }
   | {
@@ -504,6 +505,7 @@ export function sweepCandidateSucceeded(
 }
 
 export interface CopilotStoredTurn {
+  ppa?: import('./timingEstimate.ts').PpaSummary
   proposalSummaries?: {
     id: string
     type:
@@ -529,6 +531,7 @@ export interface CopilotStoredTurn {
 export interface DesktopCopilotApi {
   discoverLocalModels(): Promise<DiscoveredLocalModel[]>
   fetchModels(input?: CopilotConfigSaveInput): Promise<{ models: string[] }>
+  diagnoseAiProvider(input?: CopilotConfigSaveInput): Promise<AiProviderDiagnostic>
   probeCapabilities(input?: CopilotConfigSaveInput): Promise<CopilotProbeResult>
   setSessionApiKey(key: string, endpoint?: string): Promise<CopilotPublicConfig>
   clearSessionApiKey(): Promise<CopilotPublicConfig>
@@ -606,3 +609,14 @@ export const COPILOT_BYOK_PRESETS = [
     model: '',
   },
 ] as const
+
+export interface AiProviderDiagnostic {
+  reachable: boolean
+  latencyMs: number
+  proxyBypassed: boolean
+  detectedProxyUrl: string | null
+  httpStatus: number | null
+  discoveredModels: string[]
+  errorCode: string | null
+  fixHints: string[]
+}

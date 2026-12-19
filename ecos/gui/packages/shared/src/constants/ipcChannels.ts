@@ -169,6 +169,7 @@ export const desktopApiIpcChannels = {
   runFastcheck: 'copilot:runFastcheck',
   copilotDiscoverLocalModels: 'copilot:discoverLocalModels',
   copilotFetchModels: 'copilot:fetchModels',
+  copilotDiagnoseAiProvider: 'copilot:diagnoseAiProvider',
   copilotProbeCapabilities: 'copilot:probeCapabilities',
   copilotSetSessionApiKey: 'copilot:setSessionApiKey',
   copilotClearSessionApiKey: 'copilot:clearSessionApiKey',

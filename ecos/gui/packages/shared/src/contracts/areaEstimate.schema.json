@@ -22,6 +22,11 @@
         "minimum": 0,
         "maximum": 1000000
       },
+      "targetCoreUtil": {
+        "type": "number",
+        "minimum": 0.01,
+        "maximum": 1
+      },
       "utilization": {
         "type": "number",
         "minimum": 0.25,
@@ -113,6 +118,11 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 1000000
+      },
+      "targetCoreUtil": {
+        "type": "number",
+        "minimum": 0.01,
+        "maximum": 1
       },
       "utilization": {
         "type": "number",

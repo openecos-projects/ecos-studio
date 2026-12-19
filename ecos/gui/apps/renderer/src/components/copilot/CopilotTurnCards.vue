@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopilotPpaEstimateCard from './CopilotPpaEstimateCard.vue'
 import { computed } from 'vue'
 import type { AiActionSuggestion } from '@ecos/ai-core'
 import {
@@ -70,6 +71,12 @@ const jobs = computed(
 )
 </script>
 <template>
+  <CopilotPpaEstimateCard
+    v-if="turn.ppa"
+    :estimate="turn.ppa"
+    :disabled="busy"
+    @prompt="store.sendMessage($event)"
+  />
   <div v-for="p in turn.projectConfigProposals" :key="p.id">
     <AiProjectConfigCard
       :proposal="projectCard(p)"

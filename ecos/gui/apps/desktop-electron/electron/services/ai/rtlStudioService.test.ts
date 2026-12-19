@@ -264,3 +264,23 @@ it('rejects an offline template inconsistent with clock or interface choices', a
     service.generateDraft({ ...options, targetContract: 'mpc66_v1' }),
   ).rejects.toThrow(/target contract/)
 })
+
+it('preflights only the generated design and respects opt-out', async () => {
+  const assess = vi.fn(async () => ({ error: '体检暂不可用' }))
+  const service = new DesktopRtlStudioService(undefined, assess)
+  const input = {
+    ...base,
+    source: 'offline-template',
+    template: 'sync_counter_8bit',
+  } as const
+  const draft = await service.generateDraft(input)
+  expect(draft.ppa?.error).toContain('暂不可用')
+  expect(assess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      files: [{ path: expect.any(String), content: draft.files[0].content }],
+      topModule: draft.topModule,
+    }),
+  )
+  await service.generateDraft({ ...input, ppaPreflight: false })
+  expect(assess).toHaveBeenCalledOnce()
+}, 70000)

@@ -19,6 +19,8 @@ export interface LocalRtlPickResult {
   paths: string[]
 }
 export interface LocalRtlInspectRequest {
+  ppaPreflight?: boolean
+  targetFrequencyMhz?: number
   sourcePaths: readonly string[]
   runVerification?: boolean
   topModule?: string
@@ -32,6 +34,7 @@ export interface DesktopRtlFastcheck {
   diagnostics?: FastcheckDiagnostic[]
 }
 export interface LocalRtlInspectResult {
+  ppa?: import('./timingEstimate.ts').PpaPreflightResult
   report: AiPhasedIntakeReport
   files: { path: string; relativePath: string; sizeBytes: number; testbench: boolean }[]
   topCandidates: string[]
@@ -87,6 +90,8 @@ export interface DesktopRtlStudioSimulateRequest {
   testbenchTop: string
 }
 export type DesktopRtlStudioGenerateRequest = {
+  ppaPreflight?: boolean
+  targetFrequencyMhz?: number
   mode: 'generate' | 'refine'
   clockMode: 'auto' | 'clocked' | 'no_clock'
   targetContract: DesktopRtlContract
@@ -111,6 +116,7 @@ export interface DesktopRtlStudioSimulateResult {
   vcdTail?: string
 }
 export interface DesktopRtlStudioDraft extends DesktopRtlStudioSimulateRequest {
+  ppa?: import('./timingEstimate.ts').PpaPreflightResult
   source: DesktopRtlStudioGenerateRequest['source']
   designability: DesignabilityFinding[]
   fastcheck: DesktopRtlFastcheck
