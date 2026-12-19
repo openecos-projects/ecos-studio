@@ -9,6 +9,7 @@ import {
   access,
   cp,
   link,
+  lstat,
   mkdir,
   open,
   readFile,
@@ -112,11 +113,88 @@ function matchesExpectedBundleVersion(actual: string, expected: string, allowDev
   return normalizeBundleVersion(actual) === normExpected
 }
 
+type InstallLockInspection =
+  | { exists: false }
+  | { exists: true; dead: boolean; dev: number; ino: number; txId: string | null }
+
+async function inspectInstallLockFile(
+  filePath: string,
+  opts: { emptyGraceMs: number; missingPidStaleMs: number },
+): Promise<InstallLockInspection> {
+  const st = await lstat(filePath).catch(() => null)
+  if (!st) return { exists: false }
+  const raw = await readFile(filePath, 'utf8').catch(() => null)
+  if (raw === null) return { exists: false }
+  try {
+    const parsed = JSON.parse(raw) as { pid?: unknown; txId?: unknown; createdAt?: unknown }
+    const txId = typeof parsed.txId === 'string' ? parsed.txId : null
+    if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
+      // NEVER steal a lock held by a live PID regardless of age!
+      return { exists: true, dead: !isPidAlive(parsed.pid), dev: st.dev, ino: st.ino, txId }
+    }
+    const ageMs = typeof parsed.createdAt === 'string' ? Date.now() - Date.parse(parsed.createdAt) : 0
+    const dead =
+      opts.missingPidStaleMs <= 0 ||
+      (Number.isFinite(ageMs) && ageMs > opts.missingPidStaleMs)
+    return { exists: true, dead, dev: st.dev, ino: st.ino, txId }
+  } catch {
+    // P1-17: Corrupt/empty primary lock file may only be reclaimed after grace period (never instantly).
+    const mtimeAgeMs = Date.now() - st.mtimeMs
+    const dead =
+      opts.emptyGraceMs <= 0 ||
+      (Number.isFinite(mtimeAgeMs) && mtimeAgeMs > opts.emptyGraceMs)
+    return { exists: true, dead, dev: st.dev, ino: st.ino, txId: null }
+  }
+}
+
+async function publishInstallLockAtomically(
+  dataDir: string,
+  tmpPrefix: string,
+  targetPath: string,
+  payload: string,
+): Promise<boolean> {
+  const tmpPath = join(dataDir, `${tmpPrefix}.${process.pid}.${randomUUID()}.tmp`)
+  try {
+    const handle = await open(tmpPath, 'wx', 0o600)
+    try {
+      await handle.writeFile(payload, 'utf8')
+      await handle.sync().catch(() => undefined)
+    } finally {
+      await handle.close()
+    }
+    try {
+      await link(tmpPath, targetPath)
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') return false
+      throw err
+    }
+  } finally {
+    await unlink(tmpPath).catch(() => undefined)
+  }
+}
+
+async function cleanupDeadInstallClaims(dataDir: string): Promise<void> {
+  const entries = await readdir(dataDir).catch(() => [])
+  const claimPrefix = `${INSTALL_LOCK_FILENAME}.claim.`
+  const legacyReclaim = `${INSTALL_LOCK_FILENAME}.reclaim.lock`
+  for (const entry of entries) {
+    if (entry !== legacyReclaim && !entry.startsWith(claimPrefix)) continue
+    const candidate = join(dataDir, entry)
+    const info = await inspectInstallLockFile(candidate, { emptyGraceMs: 0, missingPidStaleMs: 0 })
+    if (info.exists && info.dead) {
+      await unlink(candidate).catch(() => undefined)
+    }
+  }
+}
+
 /**
  * P1-17: Cross-process exclusive install lock preventing concurrent installers
  * from deleting each other's active staging directories.
  * Publishes lock content atomically via temp file + hard-link (NEVER exposes an empty lock file),
- * NEVER steals a live PID's lock by age, and verifies own txId before unlinking!
+ * NEVER steals a live PID's lock by age, reclaims stale dead locks via a race-free monotonic
+ * generation-indexed `(dev, ino, gen)` claim protocol (NEVER unlinking a shared reclaim lock!),
+ * and verifies own txId before unlinking!
  */
 export async function acquireInstallLock(dataDir: string): Promise<() => Promise<void>> {
   const lockPath = join(dataDir, INSTALL_LOCK_FILENAME)
@@ -126,125 +204,113 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
     txId: myTxId,
     createdAt: new Date().toISOString(),
   })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const tmpPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.${process.pid}.${myTxId}.${attempt}.tmp`)
+  const conflict = () => new Error('Another ECC bundle installation is currently in progress')
+  const primaryOpts = {
+    emptyGraceMs: CORRUPT_LOCK_GRACE_MS,
+    missingPidStaleMs: INSTALL_LOCK_STALE_MS,
+  }
+  const lockTmpPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.${process.pid}.${myTxId}.tmp`)
+  let acquired = false
+  try {
+    const handle = await open(lockTmpPath, 'wx', 0o600)
     try {
-      const handle = await open(tmpPath, 'wx', 0o600)
+      await handle.writeFile(payload, 'utf8')
+      await handle.sync().catch(() => undefined)
+    } finally {
+      await handle.close()
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await handle.writeFile(payload, 'utf8')
-        await handle.sync().catch(() => undefined)
-      } finally {
-        await handle.close()
-      }
-      try {
-        await link(tmpPath, lockPath)
-      } finally {
-        await unlink(tmpPath).catch(() => undefined)
-      }
-      return async () => {
-        // Verify we still own this exact lock txId before unlinking (P1-17).
-        try {
-          const raw = await readFile(lockPath, 'utf8')
-          const parsed = JSON.parse(raw) as { txId?: string }
-          if (parsed.txId === myTxId) {
-            await rm(lockPath, { force: true }).catch(() => undefined)
+        await link(lockTmpPath, lockPath)
+        acquired = true
+        break
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
+        const lockInfo = await inspectInstallLockFile(lockPath, primaryOpts)
+        if (!lockInfo.exists) continue
+        if (!lockInfo.dead || attempt === 1) throw conflict()
+
+        // P1-17: Monotonic generation-indexed claim keyed by the dead lock's exact (dev, ino).
+        // When a previous reclaimer also crashed leaving a dead claim at gen=k, concurrent
+        // reclaimers NEVER unlink gen=k; they advance to gen=k+1 and race on kernel-atomic link(),
+        // guaranteeing AT MOST ONE winner even in the both-stale concurrent race!
+        const lockKey = `${lockInfo.dev}_${lockInfo.ino}`
+        let wonClaimPath: string | null = null
+        for (let gen = 0; gen < 64; gen++) {
+          const claimPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.claim.${lockKey}.${gen}`)
+          const claimPayload = JSON.stringify({
+            pid: process.pid,
+            txId: myTxId,
+            targetDev: lockInfo.dev,
+            targetIno: lockInfo.ino,
+            targetTxId: lockInfo.txId,
+            createdAt: new Date().toISOString(),
+          })
+          if (await publishInstallLockAtomically(dataDir, `${INSTALL_LOCK_FILENAME}.claimtmp`, claimPath, claimPayload)) {
+            wonClaimPath = claimPath
+            break
           }
-        } catch {
-          // Lock already gone or unreadable.
+          const claimInfo = await inspectInstallLockFile(claimPath, { emptyGraceMs: 0, missingPidStaleMs: 0 })
+          if (!claimInfo.exists) break
+          if (!claimInfo.dead) throw conflict()
         }
-      }
-    } catch (error) {
-      await unlink(tmpPath).catch(() => undefined)
-      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
-      const existing = await readFile(lockPath, 'utf8').catch(() => '')
-      let deadOwner = false
-      try {
-        const parsed = JSON.parse(existing) as { pid?: number; createdAt?: string }
-        if (typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
-          // NEVER steal a lock held by a live PID regardless of age!
-          deadOwner = !isPidAlive(parsed.pid)
-        } else {
-          const ageMs = parsed.createdAt ? Date.now() - Date.parse(parsed.createdAt) : 0
-          deadOwner = Number.isFinite(ageMs) && ageMs > INSTALL_LOCK_STALE_MS
+        if (!wonClaimPath) {
+          const after = await inspectInstallLockFile(lockPath, primaryOpts)
+          if (!after.exists) continue
+          throw conflict()
         }
-      } catch {
-        // P1-17: Corrupt/empty lock file may only be reclaimed after grace period (never instantly).
-        const lockStat = await stat(lockPath).catch(() => null)
-        const mtimeAgeMs = lockStat ? Date.now() - lockStat.mtimeMs : 0
-        deadOwner = Number.isFinite(mtimeAgeMs) && mtimeAgeMs > CORRUPT_LOCK_GRACE_MS
-      }
-      if (!deadOwner || attempt === 1) {
-        throw new Error('Another ECC bundle installation is currently in progress')
-      }
-      // P1-17: Serialize stale-lock reclamation behind an exclusive `.install.reclaim.lock` mutex
-      // and RE-VERIFY lockPath ownership inside that mutex so two concurrent reclaimers (A & B)
-      // can NEVER let B unlink or rename A's newly acquired live lock!
-      const reclaimMutexPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.reclaim.lock`)
-      let reclaimAcquired = false
-      for (let rAttempt = 0; rAttempt < 2; rAttempt++) {
         try {
-          const rHandle = await open(reclaimMutexPath, 'wx', 0o600)
-          try {
-            await rHandle.writeFile(
-              JSON.stringify({ pid: process.pid, txId: myTxId, createdAt: new Date().toISOString() }),
-              'utf8',
-            )
-          } finally {
-            await rHandle.close()
+          // Re-verify lockPath STILL refers to the exact same dead (dev, ino, txId) inside our exclusive claim!
+          const rechecked = await inspectInstallLockFile(lockPath, primaryOpts)
+          if (!rechecked.exists) {
+            await link(lockTmpPath, lockPath).catch((linkErr: NodeJS.ErrnoException) => {
+              if (linkErr.code === 'EEXIST') throw conflict()
+              throw linkErr
+            })
+            acquired = true
+          } else if (
+            !rechecked.dead ||
+            rechecked.dev !== lockInfo.dev ||
+            rechecked.ino !== lockInfo.ino ||
+            rechecked.txId !== lockInfo.txId
+          ) {
+            throw conflict()
+          } else {
+            await unlink(lockPath).catch(() => undefined)
+            await link(lockTmpPath, lockPath).catch((linkErr: NodeJS.ErrnoException) => {
+              if (linkErr.code === 'EEXIST') throw conflict()
+              throw linkErr
+            })
+            acquired = true
           }
-          reclaimAcquired = true
+        } finally {
+          await unlink(wonClaimPath).catch(() => undefined)
+        }
+        if (acquired) {
+          await cleanupDeadInstallClaims(dataDir)
           break
-        } catch (rErr) {
-          if ((rErr as NodeJS.ErrnoException)?.code !== 'EEXIST') {
-            throw new Error('Another ECC bundle installation is currently in progress')
-          }
-          const rawMutex = await readFile(reclaimMutexPath, 'utf8').catch(() => '')
-          let staleMutex = false
-          try {
-            const parsedMutex = JSON.parse(rawMutex) as { pid?: number }
-            staleMutex = typeof parsedMutex.pid === 'number' && !isPidAlive(parsedMutex.pid)
-          } catch {
-            const st = await stat(reclaimMutexPath).catch(() => null)
-            staleMutex = Boolean(st && Date.now() - st.mtimeMs > CORRUPT_LOCK_GRACE_MS)
-          }
-          if (!staleMutex || rAttempt === 1) {
-            throw new Error('Another ECC bundle installation is currently in progress')
-          }
-          await unlink(reclaimMutexPath).catch(() => undefined)
         }
-      }
-      if (!reclaimAcquired) {
-        throw new Error('Another ECC bundle installation is currently in progress')
-      }
-      try {
-        // Re-read lockPath INSIDE the exclusive reclaim mutex before unlinking!
-        const recheckedRaw = await readFile(lockPath, 'utf8').catch(() => null)
-        if (recheckedRaw !== null) {
-          let stillDead = false
-          try {
-            const parsedAgain = JSON.parse(recheckedRaw) as { pid?: number; createdAt?: string }
-            if (typeof parsedAgain.pid === 'number' && Number.isInteger(parsedAgain.pid) && parsedAgain.pid > 0) {
-              stillDead = !isPidAlive(parsedAgain.pid)
-            } else {
-              const ageMs = parsedAgain.createdAt ? Date.now() - Date.parse(parsedAgain.createdAt) : 0
-              stillDead = Number.isFinite(ageMs) && ageMs > INSTALL_LOCK_STALE_MS
-            }
-          } catch {
-            const lockStat = await stat(lockPath).catch(() => null)
-            const mtimeAgeMs = lockStat ? Date.now() - lockStat.mtimeMs : 0
-            stillDead = Number.isFinite(mtimeAgeMs) && mtimeAgeMs > CORRUPT_LOCK_GRACE_MS
-          }
-          if (!stillDead) {
-            throw new Error('Another ECC bundle installation is currently in progress')
-          }
-          await unlink(lockPath).catch(() => undefined)
-        }
-      } finally {
-        await unlink(reclaimMutexPath).catch(() => undefined)
       }
     }
+  } finally {
+    await unlink(lockTmpPath).catch(() => undefined)
   }
-  throw new Error('Unable to acquire ECC bundle install lock')
+  if (!acquired) {
+    throw new Error('Unable to acquire ECC bundle install lock')
+  }
+  return async () => {
+    // Verify we still own this exact lock txId before unlinking (P1-17).
+    try {
+      const raw = await readFile(lockPath, 'utf8')
+      const parsed = JSON.parse(raw) as { txId?: string }
+      if (parsed.txId === myTxId) {
+        await rm(lockPath, { force: true }).catch(() => undefined)
+      }
+    } catch {
+      // Lock already gone or unreadable.
+    }
+  }
 }
 
 /**

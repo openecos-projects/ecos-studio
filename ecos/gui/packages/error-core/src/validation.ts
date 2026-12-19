@@ -353,6 +353,37 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
       ) {
         issues.push({ path: `${pfx}.ui_target`, message: 'invalid ui_target enum' });
       }
+      if (
+        action.evidence_ref !== undefined &&
+        action.evidence_ref !== null &&
+        (typeof action.evidence_ref !== 'string' || action.evidence_ref.length > 256)
+      ) {
+        issues.push({ path: `${pfx}.evidence_ref`, message: 'must be string <= 256 chars or null' });
+      }
+      if (action.allowed_knobs !== undefined) {
+        if (
+          !Array.isArray(action.allowed_knobs) ||
+          action.allowed_knobs.length > 16 ||
+          !action.allowed_knobs.every(
+            (k) => typeof k === 'string' && k.length >= 1 && k.length <= 128,
+          )
+        ) {
+          issues.push({
+            path: `${pfx}.allowed_knobs`,
+            message: 'must be array of up to 16 non-empty strings (<= 128 chars each)',
+          });
+        }
+      }
+      if (
+        action.rerun_from_step !== undefined &&
+        action.rerun_from_step !== null &&
+        (typeof action.rerun_from_step !== 'string' || action.rerun_from_step.length > 128)
+      ) {
+        issues.push({ path: `${pfx}.rerun_from_step`, message: 'must be string <= 128 chars or null' });
+      }
+      if (action.prefer_fork !== undefined && typeof action.prefer_fork !== 'boolean') {
+        issues.push({ path: `${pfx}.prefer_fork`, message: 'must be a boolean' });
+      }
       if (action.params !== undefined) {
         if (!isPlainObject(action.params)) {
           issues.push({ path: `${pfx}.params`, message: 'must be an object' });
@@ -361,7 +392,10 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
           if (entries.length > 16) {
             issues.push({ path: `${pfx}.params`, message: 'must contain at most 16 properties' });
           }
-          const knownSpec = typeof action.id === 'string' ? KNOWN_ACTION_PARAM_SPECS[action.id] : undefined;
+          const knownSpec =
+            typeof action.id === 'string' && Object.hasOwn(KNOWN_ACTION_PARAM_SPECS, action.id)
+              ? KNOWN_ACTION_PARAM_SPECS[action.id]
+              : undefined;
           for (const [pk, pv] of entries) {
             const isScalar =
               pv === null ||
@@ -373,7 +407,7 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
               continue;
             }
             if (knownSpec) {
-              const check = knownSpec[pk];
+              const check = Object.hasOwn(knownSpec, pk) ? knownSpec[pk] : undefined;
               if (!check) {
                 issues.push({ path: `${pfx}.params.${pk}`, message: `unexpected param '${pk}' for action '${action.id}'` });
               } else if (!check(pv)) {

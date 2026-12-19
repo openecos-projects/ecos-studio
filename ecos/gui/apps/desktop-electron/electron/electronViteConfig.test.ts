@@ -14,11 +14,12 @@ describe('desktop electron build config', () => {
 
     for (const target of [resolvedConfig.main, resolvedConfig.preload]) {
       expect(target?.build?.externalizeDeps).toMatchObject({
-        exclude: ['@ecos-studio/shared', '@ecos/ai-core'],
+        exclude: ['@ecos-studio/shared', '@ecos/ai-core', '@ecos/error-core'],
       })
       expect(target?.resolve?.alias).toMatchObject({
         '@ecos-studio/shared': expect.stringContaining('/packages/shared/src/index.ts'),
         '@ecos/ai-core': expect.stringContaining('/packages/ai-core/src/index.ts'),
+        '@ecos/error-core': expect.stringContaining('/packages/error-core/src/index.ts'),
       })
     }
   })
