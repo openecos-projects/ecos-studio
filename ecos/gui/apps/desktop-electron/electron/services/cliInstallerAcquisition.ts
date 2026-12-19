@@ -132,10 +132,13 @@ async function inspectInstallLockFile(
       // NEVER steal a lock held by a live PID regardless of age!
       return { exists: true, dead: !isPidAlive(parsed.pid), dev: st.dev, ino: st.ino, txId }
     }
-    const ageMs = typeof parsed.createdAt === 'string' ? Date.now() - Date.parse(parsed.createdAt) : 0
+    const parsedCreated = typeof parsed.createdAt === 'string' ? Date.parse(parsed.createdAt) : Number.NaN
+    const hasCreated = Number.isFinite(parsedCreated)
+    const ageMs = hasCreated ? Date.now() - parsedCreated : Date.now() - st.mtimeMs
+    const thresholdMs = hasCreated ? opts.missingPidStaleMs : opts.emptyGraceMs
     const dead =
-      opts.missingPidStaleMs <= 0 ||
-      (Number.isFinite(ageMs) && ageMs > opts.missingPidStaleMs)
+      thresholdMs <= 0 ||
+      (Number.isFinite(ageMs) && ageMs > thresholdMs)
     return { exists: true, dead, dev: st.dev, ino: st.ino, txId }
   } catch {
     // P1-17: Corrupt/empty primary lock file may only be reclaimed after grace period (never instantly).
@@ -158,7 +161,7 @@ async function publishInstallLockAtomically(
     const handle = await open(tmpPath, 'wx', 0o600)
     try {
       await handle.writeFile(payload, 'utf8')
-      await handle.sync().catch(() => undefined)
+      await handle.sync()
     } finally {
       await handle.close()
     }
@@ -215,7 +218,7 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
     const handle = await open(lockTmpPath, 'wx', 0o600)
     try {
       await handle.writeFile(payload, 'utf8')
-      await handle.sync().catch(() => undefined)
+      await handle.sync()
     } finally {
       await handle.close()
     }
@@ -231,14 +234,35 @@ export async function acquireInstallLock(dataDir: string): Promise<() => Promise
         if (!lockInfo.exists) continue
         if (!lockInfo.dead || attempt === 1) throw conflict()
 
-        // P1-17: Monotonic generation-indexed claim keyed by the dead lock's exact (dev, ino).
-        // When a previous reclaimer also crashed leaving a dead claim at gen=k, concurrent
-        // reclaimers NEVER unlink gen=k; they advance to gen=k+1 and race on kernel-atomic link(),
-        // guaranteeing AT MOST ONE winner even in the both-stale concurrent race!
+        // P1-17 / R6-15: Unbounded monotonic generation-indexed claim keyed by dead lock's exact (dev, ino).
+        // Verify no existing claim for this lockKey is LIVE, then advance past maxDeadGen so 64+ historical
+        // dead claims recover cleanly without permanent exhaustion or split-brain!
         const lockKey = `${lockInfo.dev}_${lockInfo.ino}`
+        const claimPrefix = `${INSTALL_LOCK_FILENAME}.claim.${lockKey}.`
+        const existingEntries = await readdir(dataDir).catch(() => [])
+        const existingGens: number[] = []
+        for (const entry of existingEntries) {
+          if (!entry.startsWith(claimPrefix)) continue
+          const tail = entry.slice(claimPrefix.length)
+          if (/^\d+$/.test(tail)) {
+            const parsedGen = Number.parseInt(tail, 10)
+            if (Number.isSafeInteger(parsedGen) && parsedGen >= 0) existingGens.push(parsedGen)
+          }
+        }
+        existingGens.sort((a, b) => a - b)
+        let startGen = 0
+        for (const g of existingGens) {
+          const existingInfo = await inspectInstallLockFile(join(dataDir, `${claimPrefix}${g}`), {
+            emptyGraceMs: 0,
+            missingPidStaleMs: 0,
+          })
+          if (existingInfo.exists && !existingInfo.dead) throw conflict()
+          if (g >= startGen) startGen = g + 1
+        }
         let wonClaimPath: string | null = null
-        for (let gen = 0; gen < 64; gen++) {
-          const claimPath = join(dataDir, `${INSTALL_LOCK_FILENAME}.claim.${lockKey}.${gen}`)
+        for (let offset = 0; offset < 64; offset++) {
+          const gen = startGen + offset
+          const claimPath = join(dataDir, `${claimPrefix}${gen}`)
           const claimPayload = JSON.stringify({
             pid: process.pid,
             txId: myTxId,
