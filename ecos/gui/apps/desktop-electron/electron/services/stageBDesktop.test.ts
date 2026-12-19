@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -271,6 +271,39 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const winnerLock = JSON.parse(readFileSync(join(raceDir, '.install.lock'), 'utf8')) as { pid: number }
     expect(winnerLock.pid).toBe(process.pid)
     await winners[0].value()
+
+    // Round-6 P1-17 both-stale race: dead primary lock + dead legacy reclaim lock + dead gen=0 claim
+    // MUST still yield EXACTLY ONE winner across concurrent reclaimers!
+    for (let round = 0; round < 5; round++) {
+      const bothStaleDir = mkdtempSync(join(tmpdir(), `ecos-lock-both-stale-${round}-`))
+      tempDirs.push(bothStaleDir)
+      const primaryPath = join(bothStaleDir, '.install.lock')
+      writeFileSync(
+        primaryPath,
+        JSON.stringify({ pid: 999999991, txId: `dead-primary-${round}`, createdAt: new Date(0).toISOString() }),
+      )
+      const st = statSync(primaryPath)
+      writeFileSync(
+        join(bothStaleDir, '.install.lock.reclaim.lock'),
+        JSON.stringify({ pid: 999999992, txId: `dead-legacy-${round}` }),
+      )
+      writeFileSync(
+        join(bothStaleDir, `.install.lock.claim.${st.dev}_${st.ino}.0`),
+        JSON.stringify({ pid: 999999993, txId: `dead-claim0-${round}` }),
+      )
+      const race3 = await Promise.allSettled([
+        acquireInstallLock(bothStaleDir),
+        acquireInstallLock(bothStaleDir),
+        acquireInstallLock(bothStaleDir),
+      ])
+      const w = race3.filter((r): r is PromiseFulfilledResult<() => Promise<void>> => r.status === 'fulfilled')
+      const l = race3.filter((r) => r.status === 'rejected')
+      expect(w.length).toBe(1)
+      expect(l.length).toBe(2)
+      const activeLock = JSON.parse(readFileSync(primaryPath, 'utf8')) as { pid: number }
+      expect(activeLock.pid).toBe(process.pid)
+      await w[0].value()
+    }
 
     // Stage C app-level Studio Desktop consumer verification chained from REAL Web HTTP response
     // (or direct diagnostic JSON) through REAL Electron IPC `serializeIpcError`:
