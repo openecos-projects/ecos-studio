@@ -4,6 +4,7 @@ import {
   type PpaPreflightResult,
   type DesktopRtlFile,
 } from '@ecos-studio/shared'
+import { projectEnvelope, readEnvelope } from '../errorEnvelope'
 import { TimingEstimateService } from '../timingEstimateService'
 import type { EstimateRuntime } from '../areaEstimateService'
 
@@ -38,17 +39,18 @@ export function createPpaPreflight(runtime: EstimateRuntime) {
       return { estimate: summarizePpa(result, request.targetFrequencyMhz) }
     } catch (e) {
       signal?.throwIfAborted()
-      switch ((e as NodeJS.ErrnoException)?.code) {
-        case 'ECC_TIMING_ESTIMATE_TIMEOUT':
-          return { error: '体检超过 10 秒，已停止。' }
-        case 'ECC_TIMING_ESTIMATE_UNSUPPORTED':
-          return {
-            error:
-              '当前 ECC 不支持 timing-estimate。请更新 ECC 或设置 ECC_TIMING_ESTIMATE_BIN。',
-          }
-        default:
-          return { error: '体检暂不可用，请检查 ECC、PDK、时钟和 RTL 文件。' }
-      }
+      const envelope = readEnvelope(e)
+      const legacy = (e as NodeJS.ErrnoException)?.code
+      // Preserve the existing local ten-second deadline result.
+      if (legacy === 'ECC_TIMING_ESTIMATE_TIMEOUT')
+        return { error: '体检超过 10 秒，已停止。' }
+      const error =
+        envelope?.code === 'resource.wall_timeout'
+          ? '体检超过资源时限，已停止。'
+          : legacy === 'ECC_TIMING_ESTIMATE_UNSUPPORTED'
+            ? '当前 ECC 不支持 timing-estimate。请更新 ECC 或设置 ECC_TIMING_ESTIMATE_BIN。'
+            : '体检暂不可用，请检查 ECC、PDK、时钟和 RTL 文件。'
+      return { error, ...(envelope ? { ecos_error: projectEnvelope(envelope) } : {}) }
     } finally {
       service.clearWindow(id)
     }

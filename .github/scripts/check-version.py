@@ -61,115 +61,133 @@ def iter_workspace_package_manifests() -> list[Path]:
     return manifests
 
 
-def check_ai_kit_versions() -> set[Path]:
-    sync_path = Path("ecos/gui/packages/.ai-kit-sync.json")
-    if not sync_path.exists():
-        return set()
+def check_mirrored_package_versions(sync_path: Path, version_key: str) -> set[Path]:
+    """Check each package listed by a mirror against its independent release."""
+    if not sync_path.is_file():
+        raise SystemExit(f"ERROR: missing sync manifest: {sync_path}")
 
     sync = read_json(sync_path)
-    expected = sync.get("aiKitVersion")
-    if not isinstance(expected, str) or not expected:
-        raise SystemExit(f"ERROR: missing or invalid aiKitVersion in {sync_path}")
+    expected = sync.get(version_key)
+    if not isinstance(expected, str) or not expected.strip():
+        raise SystemExit(f"ERROR: missing or invalid {version_key} in {sync_path}")
 
     manifests = set()
-    for entry in sync["files"]:
-        package, separator, _ = entry["path"].partition("/")
-        if separator and package not in ("", ".", ".."):
-            manifests.add(sync_path.parent / package / "package.json")
+    files = sync.get("files")
+    if not isinstance(files, list) or not files:
+        raise SystemExit(f"ERROR: missing or invalid files in {sync_path}")
+    for entry in files:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        package, _, relative = path.partition("/") if isinstance(path, str) else ("", "", "")
+        if not relative or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", package):
+            raise SystemExit(f"ERROR: invalid package path in {sync_path}: {path!r}")
+        manifests.add(sync_path.parent / package / "package.json")
 
     for manifest in sorted(manifests):
         if not manifest.is_file():
-            raise SystemExit(f"ERROR: missing AI kit package manifest: {manifest}")
+            raise SystemExit(f"ERROR: missing mirrored package manifest: {manifest}")
         version = read_json(manifest).get("version")
         if version != expected:
             raise SystemExit(
-                f"ERROR: AI kit version mismatch. {manifest} ({version}) must match "
-                f"{sync_path} aiKitVersion ({expected})."
+                f"ERROR: mirrored package version mismatch. {manifest} ({version}) must match "
+                f"{sync_path} {version_key} ({expected})."
             )
     return manifests
 
 
-versions: list[tuple[str, str]] = []
+def main() -> None:
+    versions: list[tuple[str, str]] = []
 
-gui_package = read_json("ecos/gui/package.json")["version"]
-versions.append(("ecos/gui/package.json", gui_package))
+    gui_package = read_json("ecos/gui/package.json")["version"]
+    versions.append(("ecos/gui/package.json", gui_package))
 
-ai_kit_manifests = check_ai_kit_versions()
-for manifest in iter_workspace_package_manifests():
-    if manifest in ai_kit_manifests:
-        continue
-    package_json = read_json(manifest)
-    version = package_json.get("version")
-    if version is None:
-        continue
-    versions.append((str(manifest), version))
+    mirrored_manifests = set()
+    for sync_file, version_key in (
+        (".ai-kit-sync.json", "aiKitVersion"),
+        (".error-kit-sync.json", "errorCoreVersion"),
+    ):
+        mirrored_manifests.update(
+            check_mirrored_package_versions(Path("ecos/gui/packages") / sync_file, version_key)
+        )
+    for manifest in iter_workspace_package_manifests():
+        if manifest in mirrored_manifests:
+            continue
+        package_json = read_json(manifest)
+        version = package_json.get("version")
+        if version is None:
+            continue
+        versions.append((str(manifest), version))
 
-gui_default_nix = parse_regex(
-    "ecos/gui/default.nix",
-    r'(?m)^\s*version\s*=\s*"([^"]+)"\s*;',
-    label="ecos/gui/default.nix version",
-)
-versions.append(("ecos/gui/default.nix", gui_default_nix))
+    gui_default_nix = parse_regex(
+        "ecos/gui/default.nix",
+        r'(?m)^\s*version\s*=\s*"([^"]+)"\s*;',
+        label="ecos/gui/default.nix version",
+    )
+    versions.append(("ecos/gui/default.nix", gui_default_nix))
 
-# The ECC bundle constant must track the ecc package version it is published
-# from; a drifted constant makes the app download a mismatched runtime.
-expected_ecc_bundle = parse_regex(
-    "ecos/gui/packages/shared/src/constants/eccBundle.ts",
-    r"EXPECTED_ECC_BUNDLE_VERSION\s*=\s*['\"]([^'\"]+)['\"]",
-    label="EXPECTED_ECC_BUNDLE_VERSION",
-)
-ecc_package = parse_regex(
-    "ecc/pyproject.toml",
-    r'(?m)^version\s*=\s*"([^"]+)"\s*$',
-    label="ecc/pyproject.toml version",
-)
-if expected_ecc_bundle != ecc_package:
+    # The ECC bundle constant must track the ecc package version it is published
+    # from; a drifted constant makes the app download a mismatched runtime.
+    expected_ecc_bundle = parse_regex(
+        "ecos/gui/packages/shared/src/constants/eccBundle.ts",
+        r"EXPECTED_ECC_BUNDLE_VERSION\s*=\s*['\"]([^'\"]+)['\"]",
+        label="EXPECTED_ECC_BUNDLE_VERSION",
+    )
+    ecc_package = parse_regex(
+        "ecc/pyproject.toml",
+        r'(?m)^version\s*=\s*"([^"]+)"\s*$',
+        label="ecc/pyproject.toml version",
+    )
+    if expected_ecc_bundle != ecc_package:
+        print("")
+        print(
+            "ERROR: ECC bundle version mismatch. "
+            f"EXPECTED_ECC_BUNDLE_VERSION ({expected_ecc_bundle}) must match "
+            f"ecc/pyproject.toml ({ecc_package}).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    print("Detected versions:")
+    print(f"  EXPECTED_ECC_BUNDLE_VERSION: {expected_ecc_bundle}")
+    print(f"  ecc/pyproject.toml: {ecc_package}")
+    for name, value in versions:
+        print(f"  {name}: {value}")
+
+    normalized_release_version = normalize_version(gui_package)
+    mismatches = [
+        (name, value)
+        for name, value in versions
+        if normalize_version(value) != normalized_release_version
+    ]
+    if mismatches:
+        print("")
+        print(
+            "ERROR: version mismatch detected. "
+            f"Expected all files to match ecos/gui/package.json ({gui_package}).",
+            file=sys.stderr,
+        )
+        for name, value in mismatches:
+            print(f"  {name}: {value}", file=sys.stderr)
+        sys.exit(1)
+
+    tag = f"v{gui_package}"
+    expected_version = normalize_expected_version(expected_ref)
+    if expected_version and expected_version != gui_package:
+        print(
+            f"ERROR: ref mismatch. ref='{expected_ref}' expected='{tag}'.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    github_output = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as fh:
+            fh.write(f"version={gui_package}\n")
+            fh.write(f"tag={tag}\n")
+
     print("")
-    print(
-        "ERROR: ECC bundle version mismatch. "
-        f"EXPECTED_ECC_BUNDLE_VERSION ({expected_ecc_bundle}) must match "
-        f"ecc/pyproject.toml ({ecc_package}).",
-        file=sys.stderr,
-    )
-    sys.exit(1)
+    print(f"Version check passed: {gui_package}")
 
-print("Detected versions:")
-print(f"  EXPECTED_ECC_BUNDLE_VERSION: {expected_ecc_bundle}")
-print(f"  ecc/pyproject.toml: {ecc_package}")
-for name, value in versions:
-    print(f"  {name}: {value}")
 
-normalized_release_version = normalize_version(gui_package)
-mismatches = [
-    (name, value)
-    for name, value in versions
-    if normalize_version(value) != normalized_release_version
-]
-if mismatches:
-    print("")
-    print(
-        "ERROR: version mismatch detected. "
-        f"Expected all files to match ecos/gui/package.json ({gui_package}).",
-        file=sys.stderr,
-    )
-    for name, value in mismatches:
-        print(f"  {name}: {value}", file=sys.stderr)
-    sys.exit(1)
-
-tag = f"v{gui_package}"
-expected_version = normalize_expected_version(expected_ref)
-if expected_version and expected_version != gui_package:
-    print(
-        f"ERROR: ref mismatch. ref='{expected_ref}' expected='{tag}'.",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-github_output = os.environ.get("GITHUB_OUTPUT", "").strip()
-if github_output:
-    with open(github_output, "a", encoding="utf-8") as fh:
-        fh.write(f"version={gui_package}\n")
-        fh.write(f"tag={tag}\n")
-
-print("")
-print(f"Version check passed: {gui_package}")
+if __name__ == "__main__":
+    os.chdir(Path(__file__).resolve().parents[2])
+    main()

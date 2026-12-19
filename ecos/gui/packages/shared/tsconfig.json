@@ -3,6 +3,7 @@
     "target": "ES2020",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "paths": {
+      "@ecos/error-core": ["../../packages/error-core/src/index.ts"],
       "@ecos/ai-core/rtl-studio": ["../../packages/ai-core/src/rtlStudio.ts"],
       "@ecos/ai-core/closure": ["../../packages/ai-core/src/closureRecipes.ts"],
       "@ecos/ai-core/intake": ["../../packages/ai-core/src/intake.ts"],

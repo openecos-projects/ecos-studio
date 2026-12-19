@@ -404,3 +404,30 @@ it('never launches a cloud CLI in restricted mode', async () => {
     await expect(adapter.run('claude', turn({ egressPolicy }))).rejects.toThrow('已阻止')
   expect(launch).not.toHaveBeenCalled()
 })
+
+it('does not relay raw provider responses from CLI failure events', async () => {
+  const launch = spawnOutput(
+    jsonLines([
+      {
+        type: 'turn.failed',
+        error: {
+          message: 'hidden-content',
+          ecos_error: {
+            schema_version: 1,
+            occurrence_id: 'err_12345678',
+            category: 'external_dependency',
+            code: 'ai.provider.stream_interrupted',
+            retryable: true,
+            retry_mode: 'transient',
+            message: 'hidden-body',
+          },
+        },
+      },
+    ]),
+  )
+  const error = await new LocalCliCopilotAdapter(launch)
+    .run('codex', turn())
+    .catch((e: unknown) => e)
+  expect(error).toMatchObject({ ecos_error: { code: 'ai.provider.stream_interrupted' } })
+  expect(String(error) + JSON.stringify(error)).not.toContain('hidden-')
+})

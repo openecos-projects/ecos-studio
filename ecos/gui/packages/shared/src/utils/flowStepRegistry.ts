@@ -114,7 +114,6 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
     metricIdPrefixes: [],
     qorProducerEccNames: ['post_floorplan', 'pre_floorplan', 'macro_placement'],
     qorScored: true,
-    // preFloorplan/postFloorplan run on ecc; macroPlacement runs on dreamplace.
     tool: 'ecc',
     layout: true,
   },

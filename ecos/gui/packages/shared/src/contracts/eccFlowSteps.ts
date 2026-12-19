@@ -38,7 +38,7 @@ export const ECC_DEFAULT_STEP_TOOLS: Record<EccFlowStep, string> = {
   Synthesis: 'yosys',
   lec: 'kepler_formal',
   preFloorplan: 'ecc',
-  macroPlacement: 'dreamplace',
+  macroPlacement: 'ecc',
   postFloorplan: 'ecc',
   preplace: 'sizer',
   place: 'dreamplace',

@@ -14,7 +14,9 @@ import {
   type AreaOptions,
   type AreaWhatIfRequest,
 } from '@ecos-studio/shared'
-import { areaError, runAreaCli, stageAreaFiles } from './areaEstimateCli'
+import { abortable } from './copilot/copilotRuntime'
+import { measurementError, unavailableCli, validateRequest } from './measurementErrors'
+import { runAreaCli, stageAreaFiles } from './areaEstimateCli'
 
 interface Snapshot {
   measurement: EccAreaMeasurementV1
@@ -120,14 +122,14 @@ function normalizeMemory(raw: unknown): Memory {
   if (
     !finite(depth) ||
     !finite(totalBits) ||
-    !finite(item.width) ||
+    !finite(item?.width) ||
     !finite(item.readPorts) ||
     !finite(item.writePorts) ||
     typeof item.name !== 'string' ||
     typeof item.module !== 'string' ||
     (estimatedDffLowerBoundUm2 !== null && !finite(estimatedDffLowerBoundUm2))
   )
-    throw Error('ECC 存储器信息不完整。')
+    throw measurementError('diagnostic.contract_invalid', 'ECC 存储器信息不完整。')
   return {
     name: item.name,
     module: item.module,
@@ -196,10 +198,13 @@ export function parseAreaMeasurement(
       m.warnings,
     ].every(Array.isArray) ||
     m.macroInventory.some(
-      (item) => ![item.widthUm, item.heightUm, item.count].every(finite),
+      (item) => ![item?.widthUm, item?.heightUm, item?.count].every(finite),
     )
   )
-    throw Error('ECC 综合数据不完整或不支持当前 PDK，请检查 ECC 和 ICS55 9T 版本。')
+    throw measurementError(
+      'diagnostic.contract_invalid',
+      'ECC 综合数据不完整或不支持当前 PDK，请检查 ECC 和 ICS55 9T 版本。',
+    )
   return { ...m, inferredMemories: m.inferredMemories.map(normalizeMemory) }
 }
 export function parsePdk(value: unknown) {
@@ -226,7 +231,10 @@ export function parsePdk(value: unknown) {
     ].every((n) => finite(n) && n > 0) ||
     p.tapDistanceUm <= p.tapCellWidthUm
   )
-    throw Error('ECC PDK 几何数据无效，请检查 ICS55 9T 安装。')
+    throw measurementError(
+      'diagnostic.contract_invalid',
+      'ECC PDK 几何数据无效，请检查 ICS55 9T 安装。',
+    )
   return p
 }
 export class AreaEstimateService {
@@ -243,7 +251,13 @@ export class AreaEstimateService {
   cancel(windowId: number) {
     this.active
       .get(windowId)
-      ?.abort(areaError('ECC_AREA_ESTIMATE_CANCELLED', '已取消面积预估'))
+      ?.abort(
+        measurementError(
+          'operation.cancelled',
+          '已取消面积预估',
+          'ECC_AREA_ESTIMATE_CANCELLED',
+        ),
+      )
   }
   clearWindow(windowId: number) {
     this.cancel(windowId)
@@ -251,7 +265,7 @@ export class AreaEstimateService {
   }
 
   whatIf(windowId: number, input: unknown) {
-    const options = parseAreaWhatIf(input)
+    const options = validateRequest(parseAreaWhatIf, input)
     const snapshot = this.snapshots.get(windowId)
     if (!snapshot || snapshot.snapshotId !== options.snapshotId)
       throw Error('综合快照已失效，请重新预估')
@@ -263,7 +277,7 @@ export class AreaEstimateService {
     input: unknown,
     resolveProject: (workspace: string) => Promise<string>,
   ) {
-    const request = parseAreaRun(input)
+    const request = validateRequest(parseAreaRun, input)
     if (this.active.has(windowId)) throw Error('已有面积预估正在运行')
     const controller = new AbortController()
     this.active.set(windowId, controller)
@@ -272,21 +286,26 @@ export class AreaEstimateService {
     const timer = setTimeout(
       () =>
         controller.abort(
-          areaError(
-            'ECC_AREA_ESTIMATE_TIMEOUT',
+          measurementError(
+            'resource.wall_timeout',
             '面积预估超时，请检查设计规模与 ECC 环境。',
+            'ECC_AREA_ESTIMATE_TIMEOUT',
           ),
         ),
       this.runtime.timeoutMs ?? 90000,
     )
     let root: string | undefined
     try {
-      const environment = await this.runtime.environment()
+      const environment = await abortable(
+        Promise.resolve(this.runtime.environment()),
+        signal,
+      )
+      signal.throwIfAborted()
       const command =
         process.env.ECC_AREA_ESTIMATE_BIN?.trim() ||
         environment.ECC_AREA_ESTIMATE_BIN?.trim() ||
         this.runtime.executable()
-      if (!command) throw Error('请先在资源管理中安装 ECC。')
+      if (!command) throw unavailableCli()
       root = await mkdtemp(join(tmpdir(), 'studio-area-'))
       const project = request.files
         ? await stageAreaFiles(root, request.files)

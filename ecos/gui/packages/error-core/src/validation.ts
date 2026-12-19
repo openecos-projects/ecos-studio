@@ -57,7 +57,9 @@ export interface ValidationResult<T> {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  if (typeof value !== 'object' || value === null) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || prototype === Object.prototype
 }
 
 /** JSON Schema Draft 2020-12 string length counts Unicode code points, not UTF-16 code units (R6-17). */
@@ -67,6 +69,34 @@ function codePointLength(value: string): number {
 
 export function isValidCanonicalCode(code: unknown): code is string {
   return typeof code === 'string' && CODE_RE.test(code)
+}
+
+function checkKeys(
+  raw: Record<string, unknown>,
+  keys: readonly string[],
+  prefix: string,
+  issues: ValidationIssue[],
+) {
+  for (const key of Object.keys(raw)) {
+    if (!keys.includes(key))
+      issues.push({ path: prefix + key, message: 'unknown property' })
+  }
+}
+
+function checkTextFields(
+  raw: Record<string, unknown>,
+  limits: Record<string, number>,
+  prefix: string,
+  issues: ValidationIssue[],
+  optional = true,
+) {
+  for (const [key, max] of Object.entries(limits)) {
+    const value = raw[key]
+    if (optional && (!Object.hasOwn(raw, key) || value === null)) continue
+    if (typeof value !== 'string' || codePointLength(value) > max) {
+      issues.push({ path: prefix + key, message: `must be a string <= ${max} chars` })
+    }
+  }
 }
 
 function validateOutcome(raw: unknown, prefix: string, issues: ValidationIssue[]): void {
@@ -97,6 +127,27 @@ export function validateEcosError(raw: unknown): ValidationResult<EcosError> {
     }
   }
 
+  checkKeys(
+    raw,
+    [
+      'schema_version',
+      'occurrence_id',
+      'code',
+      'category',
+      'request_id',
+      'trace_id',
+      'retryable',
+      'retry_mode',
+      'message',
+      'message_key',
+      'field_errors',
+      'details',
+      'diagnostic',
+    ],
+    '',
+    issues,
+  )
+  checkTextFields(raw, { request_id: 128, message_key: 160 }, '', issues)
   if (raw.schema_version !== ERROR_ENVELOPE_SCHEMA_VERSION) {
     issues.push({
       path: 'schema_version',
@@ -129,22 +180,90 @@ export function validateEcosError(raw: unknown): ValidationResult<EcosError> {
     issues.push({ path: 'message', message: 'must be non-empty string <= 1024 chars' })
   }
   if (
-    raw.trace_id !== undefined &&
+    Object.hasOwn(raw, 'trace_id') &&
     raw.trace_id !== null &&
     (typeof raw.trace_id !== 'string' || !TRACE_ID_RE.test(raw.trace_id))
   ) {
     issues.push({ path: 'trace_id', message: 'must be 32 lowercase hex chars or null' })
   }
 
-  if (raw.diagnostic !== undefined) {
+  if (Object.hasOwn(raw, 'field_errors')) {
+    if (!Array.isArray(raw.field_errors) || raw.field_errors.length > 64) {
+      issues.push({
+        path: 'field_errors',
+        message: 'must be an array of at most 64 field errors',
+      })
+    } else {
+      const limits = { path: 256, code: 128, message: 512 }
+      for (const [index, field] of raw.field_errors.entries()) {
+        const path = `field_errors[${index}]`
+        if (!isPlainObject(field)) {
+          issues.push({ path, message: 'must be an object' })
+          continue
+        }
+        checkKeys(field, Object.keys(limits), path + '.', issues)
+        checkTextFields(field, limits, path + '.', issues, false)
+      }
+    }
+  }
+  if (Object.hasOwn(raw, 'details')) {
+    if (!isPlainObject(raw.details) || Object.keys(raw.details).length > 32) {
+      issues.push({
+        path: 'details',
+        message: 'must be an object with at most 32 properties',
+      })
+    } else {
+      for (const [key, value] of Object.entries(raw.details)) {
+        if (
+          value !== null &&
+          typeof value !== 'string' &&
+          typeof value !== 'boolean' &&
+          !Number.isFinite(value)
+        ) {
+          issues.push({ path: 'details.' + key, message: 'must be a JSON scalar' })
+        }
+      }
+    }
+  }
+  if (Object.hasOwn(raw, 'diagnostic')) {
     const diag = raw.diagnostic
     if (!isPlainObject(diag)) {
       issues.push({ path: 'diagnostic', message: 'must be a DiagnosticSummary object' })
     } else {
-      if ('diagnostic' in diag || 'evidence' in diag || 'actions' in diag) {
+      checkKeys(
+        diag,
+        [
+          'occurrence_id',
+          'fingerprint',
+          'code',
+          'category',
+          'severity',
+          'confidence',
+          'origin',
+          'step_id',
+          'tool',
+          'rule_id',
+          'rule_maturity',
+          'summary',
+          'outcome',
+        ],
+        'diagnostic.',
+        issues,
+      )
+      checkTextFields(
+        diag,
+        { step_id: 128, tool: 64, rule_id: 128 },
+        'diagnostic.',
+        issues,
+      )
+      if (
+        Object.hasOwn(diag, 'rule_maturity') &&
+        diag.rule_maturity !== null &&
+        (typeof diag.rule_maturity !== 'string' || !MATURITY_SET.has(diag.rule_maturity))
+      ) {
         issues.push({
-          path: 'diagnostic',
-          message: 'recursive or full DiagnosticRecord nesting forbidden',
+          path: 'diagnostic.rule_maturity',
+          message: 'invalid rule maturity',
         })
       }
       if (
@@ -180,8 +299,23 @@ export function validateEcosError(raw: unknown): ValidationResult<EcosError> {
       if (typeof diag.origin !== 'string' || !ORIGIN_SET.has(diag.origin)) {
         issues.push({ path: 'diagnostic.origin', message: 'invalid origin' })
       }
-      if (typeof diag.summary !== 'string' || diag.summary.length < 1) {
-        issues.push({ path: 'diagnostic.summary', message: 'must be non-empty string' })
+      if (
+        typeof diag.summary !== 'string' ||
+        !diag.summary ||
+        codePointLength(diag.summary) > 512
+      ) {
+        issues.push({
+          path: 'diagnostic.summary',
+          message: 'must be non-empty string <= 512 chars',
+        })
+      }
+      if (isPlainObject(diag.outcome)) {
+        checkKeys(
+          diag.outcome,
+          ['execution', 'domain', 'gate', 'integrity'],
+          'diagnostic.outcome.',
+          issues,
+        )
       }
       validateOutcome(diag.outcome, 'diagnostic.outcome', issues)
     }

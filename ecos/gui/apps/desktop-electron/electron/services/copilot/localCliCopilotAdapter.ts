@@ -1,3 +1,4 @@
+import { providerEnvelope } from './copilotErrors'
 import { assertLocalCliAllowedByEgress } from './networkPolicy'
 import { spawn } from 'node:child_process'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -320,13 +321,10 @@ export class LocalCliCopilotAdapter {
         event.type === 'turn.failed' ||
         (event.type === 'result' && event.is_error === true)
       ) {
-        throw new Error(
-          String(
-            object(event.error).message ??
-              event.message ??
-              'Local Copilot CLI turn failed.',
-          ),
-        )
+        const message = 'Local Copilot CLI turn failed.'
+        const ecos_error =
+          providerEnvelope(event.error, message) ?? providerEnvelope(event, message)
+        throw Object.assign(new Error(message), { ecos_error })
       }
     }
   }

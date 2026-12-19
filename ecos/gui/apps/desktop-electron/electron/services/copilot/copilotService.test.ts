@@ -10,10 +10,14 @@ import { CopilotHistoryStore } from './copilotHistoryStore'
 import { CopilotService } from './copilotService'
 
 let path: string
+let serviceUnderTest: CopilotService | undefined
 beforeEach(async () => {
   path = await realpath(await mkdtemp(join(tmpdir(), 'copilot-workspace-')))
 })
 afterEach(async () => {
+  // A provider call can settle before the final history write finishes.
+  await serviceUnderTest?.dispose()
+  serviceUnderTest = undefined
   workspaceWindowRegistry.clearAll()
   await rm(path, { recursive: true, force: true })
 })
@@ -106,8 +110,9 @@ function setup() {
   const first = makeCaller(1)
   const second = makeCaller(2)
   workspaceWindowRegistry.register(path, first.caller.window)
+  serviceUnderTest = new CopilotService(options)
   return {
-    service: new CopilotService(options),
+    service: serviceUnderTest,
     options,
     settings,
     secrets,
@@ -779,4 +784,73 @@ it('publishes and records local PPA evidence without an online provider', async 
     'b/D',
   )
   expect(options.byok.run).not.toHaveBeenCalled()
+})
+
+it.each(['rejected', 'emitted'])(
+  'projects a single %s provider failure and keeps private data out of history',
+  async (kind) => {
+    const { service, first, options } = setup()
+    const key = 'opaque-session-credential'
+    await service.saveConfig({ mode: 'byok', apiKey: key })
+    const identity = {
+      schema_version: 1,
+      occurrence_id: 'err_12345678',
+      code: 'ai.provider.stream_interrupted',
+      category: 'external_dependency',
+      retryable: true,
+      retry_mode: 'transient',
+      request_id: 'req-upstream',
+    } as const
+    const failure = {
+      message: 'hidden-response-body ' + key,
+      ecos_error: {
+        ...identity,
+        message: 'hidden-provider-body ' + key,
+        details: { body: 'hidden-json', accessToken: key },
+        field_errors: [{ path: 'response', code: 'body', message: 'hidden-field' }],
+      },
+    }
+    vi.mocked(options.byok.run).mockImplementation(async (turn) => {
+      if (kind === 'emitted') turn.emit({ type: 'turn.error', ...failure })
+      else
+        throw Object.assign(new Error(failure.message), {
+          ecos_error: failure.ecos_error,
+        })
+    })
+    service.sendMessage(first.caller, { prompt: 'Review' })
+    await vi.waitFor(() =>
+      expect(first.events.at(-1)).toMatchObject({
+        type: 'turn.error',
+        ecos_error: identity,
+      }),
+    )
+    expect(first.events.filter((event) => event.type === 'turn.error')).toHaveLength(1)
+    const history = await service.getHistory(first.caller, path)
+    expect(history.at(-1)).toMatchObject({ state: 'error', error: expect.any(String) })
+    const serialized = JSON.stringify([first.events, history])
+    expect(serialized).not.toContain(key)
+    expect(serialized).not.toMatch(/hidden-|field_errors|accessToken/)
+  },
+)
+
+it('omits invalid envelopes and unstructured provider response text', async () => {
+  const { service, first, options } = setup()
+  await service.saveConfig({ mode: 'byok', apiKey: 'private-secret-123' })
+  vi.mocked(options.byok.run).mockRejectedValue(
+    Object.assign(new Error('hidden-body'), {
+      ecos_error: { code: 'ai.provider.invalid', message: 'hidden-envelope' },
+    }),
+  )
+  service.sendMessage(first.caller, { prompt: 'Review' })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+  expect(first.events.at(-1)).not.toHaveProperty('ecos_error')
+  expect(JSON.stringify(first.events)).not.toContain('hidden-')
+})
+
+it('never forwards credential resolver exceptions before a key has been resolved', async () => {
+  const { service, first, settings } = setup()
+  settings.get.mockRejectedValue(new Error('hidden-profile-error'))
+  service.sendMessage(first.caller, { prompt: 'Review' })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+  expect(JSON.stringify(first.events)).not.toContain('hidden-profile-error')
 })

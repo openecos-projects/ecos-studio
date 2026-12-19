@@ -162,6 +162,7 @@ it('provides actionable guidance for old ECC and rejects malformed success outpu
   const old = await mockCli('echo "No such command area-estimate" >&2; exit 2')
   await expect(old.service.run(1, input, project)).rejects.toMatchObject({
     code: 'ECC_AREA_ESTIMATE_UNSUPPORTED',
+    ecos_error: { code: 'tool.not_available' },
     message: expect.stringContaining('更新 ECC'),
   })
   const broken = await mockCli('echo "{}"')
@@ -172,10 +173,14 @@ it('kills the subprocess group on close and timeout', async () => {
   const pending = service.run(1, input, project)
   await vi.waitFor(async () => expect(await log()).toContain('area-estimate'))
   service.clearWindow(1)
-  await expect(pending).rejects.toMatchObject({ code: 'ECC_AREA_ESTIMATE_CANCELLED' })
+  await expect(pending).rejects.toMatchObject({
+    code: 'ECC_AREA_ESTIMATE_CANCELLED',
+    ecos_error: { code: 'operation.cancelled' },
+  })
   const timed = await mockCli('sleep 30 & wait', 100)
   await expect(timed.service.run(1, input, project)).rejects.toMatchObject({
     code: 'ECC_AREA_ESTIMATE_TIMEOUT',
+    ecos_error: { code: 'resource.wall_timeout' },
   })
 })
 it('checks both MPW sides independently, and MPC area, IP and IO limits', () => {
@@ -186,4 +191,104 @@ it('checks both MPW sides independently, and MPC area, IP and IO limits', () => 
   expect(fitAreaEnvelope('mpc-frame', box(1000, 1000), 0, 66).blockingReasons).toEqual([])
   for (const die of [box(31, 100), box(31.6, 31.6), box(1001, 1000)])
     expect(fitAreaEnvelope('mpc-frame', die, 1, 67).blockingReasons).toHaveLength(3)
+})
+
+it.each(['failed', 'resource_limit'])(
+  'decodes exit 1 area status %s with only bounded measurement facts',
+  async (status) => {
+    const { service, root, log } = await mockCli(
+      'cat "$FIXTURE/$1"; echo "apiKey=hidden-stderr" >&2; exit 1',
+    )
+    await writeFile(
+      join(root, 'area-estimate'),
+      JSON.stringify({
+        ...measurement,
+        status,
+        warnings: ['hidden-warning'],
+        resourceUsage: { wallMs: 42, peakRssMb: -1, apiKey: 'hidden-key' },
+        stderr: 'hidden-body',
+      }),
+    )
+    const error = await service.run(1, input, project).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: 'operation.compilation_failed',
+      ecos_error: {
+        code: 'operation.compilation_failed',
+        details: { status, profileId: 'fast-estimate-v1', wallMs: 42 },
+      },
+    })
+    expect(JSON.stringify(error)).not.toMatch(/hidden-|peakRssMb|oom|warnings/)
+    expect(await log()).not.toContain('pdk inspect')
+    expect(service.running).toBe(false)
+  },
+)
+
+it.each([
+  ['wrong schema', { schemaVersion: 'other', status: 'failed' }],
+  ['wrong profile', { profileId: 'fast-timing-v1', status: 'failed' }],
+  ['wrong status', { status: 'sta_failed' }],
+  ['inconsistent successful status', { status: 'complete' }],
+  ['invalid envelope', { ecos_error: { code: 'tool.bogus' } }],
+])('rejects exit 1 area output with %s', async (_reason, fields) => {
+  const { service, root } = await mockCli('cat "$FIXTURE/$1"; exit 1')
+  await writeFile(
+    join(root, 'area-estimate'),
+    JSON.stringify({ ...measurement, ...fields }),
+  )
+  await expect(service.run(1, input, project)).rejects.toMatchObject({
+    ecos_error: { code: 'diagnostic.contract_invalid' },
+  })
+})
+
+it.each([
+  [
+    'echo "hidden-output"; echo "hidden-stderr" >&2; exit 1',
+    'operation.compilation_failed',
+  ],
+  ['echo "hidden-output" >&2; exit 2', 'validation.invalid_input'],
+  ['echo "{hidden-json"', 'diagnostic.contract_invalid'],
+  ['head -c 4194305 /dev/zero', 'diagnostic.contract_invalid'],
+])('never exposes subprocess output on failure (%s)', async (script, code) => {
+  const { service } = await mockCli(script)
+  const error = await service.run(1, input, project).catch((e: unknown) => e)
+  expect(error).toMatchObject({ ecos_error: { code } })
+  expect(String(error) + JSON.stringify(error)).not.toContain('hidden-')
+})
+
+it('classifies invalid input and missing executables without leaking the command path', async () => {
+  const { service, root } = await mockCli()
+  vi.stubEnv('ECC_AREA_ESTIMATE_BIN', join(root, 'hidden-command'))
+  await expect(service.run(1, {}, project)).rejects.toMatchObject({
+    ecos_error: { code: 'validation.invalid_input' },
+  })
+  const error = await service.run(1, input, project).catch((e: unknown) => e)
+  expect(error).toMatchObject({ ecos_error: { code: 'tool.not_available' } })
+  expect(String(error) + JSON.stringify(error)).not.toContain('hidden-command')
+})
+
+it('keeps the CLI occurrence ID when translating an argument error', async () => {
+  const { service, root } = await mockCli('cat "$FIXTURE/$1"; exit 2')
+  await writeFile(
+    join(root, 'area-estimate'),
+    JSON.stringify({
+      kind: 'error',
+      ecos_error: {
+        schema_version: 1,
+        occurrence_id: 'err_12345678',
+        code: 'cli.usage_error',
+        category: 'validation',
+        retryable: false,
+        retry_mode: 'with_changes',
+        message: 'hidden-argument',
+      },
+    }),
+  )
+  const error = await service.run(1, input, project).catch((e: unknown) => e)
+  expect(error).toMatchObject({
+    ecos_error: {
+      occurrence_id: 'err_12345678',
+      code: 'validation.invalid_input',
+    },
+  })
+  expect(String(error) + JSON.stringify(error)).not.toContain('hidden-argument')
 })

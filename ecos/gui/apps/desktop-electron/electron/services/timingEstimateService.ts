@@ -12,7 +12,8 @@ import {
   type TimingWhatIfRequest,
 } from '@ecos-studio/shared'
 import { abortable } from './copilot/copilotRuntime'
-import { areaError, runAreaCli, stageAreaFiles } from './areaEstimateCli'
+import { measurementError, unavailableCli, validateRequest } from './measurementErrors'
+import { runAreaCli, stageAreaFiles } from './areaEstimateCli'
 import {
   evaluateArea,
   parseAreaMeasurement,
@@ -71,7 +72,13 @@ export class TimingEstimateService {
   cancel(windowId: number) {
     this.active
       .get(windowId)
-      ?.abort(areaError('ECC_TIMING_ESTIMATE_CANCELLED', '已取消时序评估'))
+      ?.abort(
+        measurementError(
+          'operation.cancelled',
+          '已取消时序评估',
+          'ECC_TIMING_ESTIMATE_CANCELLED',
+        ),
+      )
   }
 
   clearWindow(windowId: number) {
@@ -89,7 +96,7 @@ export class TimingEstimateService {
   }
 
   whatIf(windowId: number, input: unknown) {
-    const changes = parseTimingWhatIf(input)
+    const changes = validateRequest(parseTimingWhatIf, input)
     const snapshot = this.snapshots.get(windowId)
     if (!snapshot || snapshot.snapshotId !== changes.snapshotId)
       throw Error('综合快照已失效，请重新评估')
@@ -102,7 +109,7 @@ export class TimingEstimateService {
     resolveProject: (workspace: string) => Promise<string>,
     parent?: AbortSignal,
   ) {
-    const request = parseTimingRun(input)
+    const request = validateRequest(parseTimingRun, input)
     if (this.active.has(windowId)) throw Error('已有时序评估正在运行')
     const controller = new AbortController()
     const signal = parent
@@ -113,9 +120,10 @@ export class TimingEstimateService {
     const timer = setTimeout(
       () =>
         controller.abort(
-          areaError(
-            'ECC_TIMING_ESTIMATE_TIMEOUT',
+          measurementError(
+            'resource.wall_timeout',
             '时序评估超时，请检查设计规模与 ECC 环境。',
+            'ECC_TIMING_ESTIMATE_TIMEOUT',
           ),
         ),
       this.runtime.timeoutMs ?? 90000,
@@ -133,7 +141,7 @@ export class TimingEstimateService {
         process.env.ECC_AREA_ESTIMATE_BIN?.trim() ||
         environment.ECC_AREA_ESTIMATE_BIN?.trim() ||
         this.runtime.executable()
-      if (!command) throw Error('请先在资源管理中安装 ECC。')
+      if (!command) throw unavailableCli()
       root = await mkdtemp(join(tmpdir(), 'studio-timing-'))
       const project = request.files
         ? await stageAreaFiles(root, request.files)
@@ -170,10 +178,16 @@ export class TimingEstimateService {
         await writeFile(path, sdcContent, { mode: 0o600, flag: 'wx' })
         args.push('--sdc', path)
       }
-      const measurement = parseTimingMeasurement(
-        await runAreaCli(command, args, project, env, signal),
-        profile,
-      )
+      const output = await runAreaCli(command, args, project, env, signal)
+      let measurement
+      try {
+        measurement = parseTimingMeasurement(output, profile)
+      } catch {
+        throw measurementError(
+          'diagnostic.contract_invalid',
+          'ECC 时序数据不完整或与综合快照不一致。',
+        )
+      }
       if (measurement.areaMeasurement) {
         const area = parseAreaMeasurement(measurement.areaMeasurement, profile)
         measurement.areaMeasurement.inferredMemories = area.inferredMemories
@@ -219,6 +233,14 @@ export class TimingEstimateService {
       signal.throwIfAborted()
       this.snapshots.set(windowId, snapshot)
       return result
+    } catch (error) {
+      if (parent?.aborted)
+        throw measurementError(
+          'operation.cancelled',
+          '已取消时序评估',
+          'ECC_TIMING_ESTIMATE_CANCELLED',
+        )
+      throw error
     } finally {
       clearTimeout(timer)
       this.active.delete(windowId)

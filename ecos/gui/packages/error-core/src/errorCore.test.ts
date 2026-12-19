@@ -19,6 +19,7 @@ import {
   type ArbitrationInput,
   type DiagnosticRecord,
   type DomainSlice,
+  type EcosError,
   type StopDecision,
 } from './index.js'
 
@@ -387,6 +388,118 @@ describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
     })
     expect(validErr.valid).toBe(true)
     expect(validateDiagnosticRecord(makeValidDiagnostic()).valid).toBe(true)
+  })
+})
+
+describe('EcosError v1 envelope boundaries', () => {
+  const {
+    occurrence_id,
+    fingerprint,
+    code,
+    category,
+    severity,
+    confidence,
+    origin,
+    outcome,
+  } = makeValidDiagnostic()
+  const diagnostic = {
+    occurrence_id,
+    fingerprint,
+    code,
+    category,
+    severity,
+    confidence,
+    origin,
+    outcome,
+    summary: '😀'.repeat(512),
+    step_id: null,
+    tool: '😀'.repeat(64),
+    rule_maturity: null,
+  }
+  const field = {
+    path: 'p'.repeat(256),
+    code: 'c'.repeat(128),
+    message: '😀'.repeat(512),
+  }
+  const error: EcosError = {
+    schema_version: 1,
+    occurrence_id: 'err_12345678',
+    code: 'operation.compilation_failed',
+    category: 'domain_gate',
+    retryable: false,
+    retry_mode: 'with_changes',
+    message: '😀'.repeat(1024),
+    diagnostic,
+    request_id: '😀'.repeat(128),
+    message_key: null,
+  }
+
+  it('accepts inclusive bounds and nullable summary metadata', () => {
+    expect(
+      validateEcosError({
+        ...error,
+        field_errors: Array(64).fill(field),
+        details: Object.fromEntries(
+          Array.from({ length: 32 }, (_, i) => [i, [null, true, 2.5, 'ok'][i % 4]]),
+        ),
+      }).valid,
+    ).toBe(true)
+  })
+
+  it.each([
+    { unknown: 'extra' },
+    { message: '😀'.repeat(1025) },
+    { request_id: 'x'.repeat(129) },
+    { message_key: 'x'.repeat(161) },
+    { field_errors: {} },
+    { field_errors: Array(65).fill(field) },
+    { field_errors: [{ ...field, extra: true }] },
+    { field_errors: [{ code: 'missing' }] },
+    { field_errors: [{ ...field, path: field.path + 'x' }] },
+    { field_errors: [{ ...field, code: field.code + 'x' }] },
+    { field_errors: [{ ...field, message: field.message + 'x' }] },
+    { details: [] },
+    { details: null },
+    { details: { nested: {} } },
+    { details: { value: Infinity } },
+    { details: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [i, null])) },
+    { diagnostic: { ...diagnostic, extra: true } },
+    { diagnostic: { ...diagnostic, summary: diagnostic.summary + 'x' } },
+    { diagnostic: { ...diagnostic, step_id: 12 } },
+    { diagnostic: { ...diagnostic, rule_id: 'x'.repeat(129) } },
+    { diagnostic: { ...diagnostic, tool: 'x'.repeat(65) } },
+    { diagnostic: { ...diagnostic, rule_maturity: 'unreviewed' } },
+    { diagnostic: { ...diagnostic, outcome: { ...outcome, extra: true } } },
+    { diagnostic: makeValidDiagnostic() },
+  ])('rejects out-of-contract envelope fields (case %#)', (invalid) => {
+    expect(validateEcosError({ ...error, ...invalid }).valid).toBe(false)
+  })
+
+  it('bounds messages after redaction expands text without splitting Unicode characters', () => {
+    const projected = projectEcosErrorForAudience(error, 'web_user', {
+      customRedactor: (value) => (value.startsWith('😀') ? 'x' + value : value),
+    })
+    expect(projected.message).toBe('x' + '😀'.repeat(1023))
+    expect(projected.diagnostic?.summary).toBe('x' + '😀'.repeat(511))
+    expect(validateEcosError(projected).valid).toBe(true)
+  })
+
+  it('keeps projected details and field errors within the envelope limits', () => {
+    const projected = projectEcosErrorForAudience(
+      {
+        ...error,
+        details: {
+          bad: NaN,
+          ...Object.fromEntries(Array.from({ length: 33 }, (_, i) => ['metric' + i, i])),
+        },
+        field_errors: Array(65).fill(field),
+      },
+      'support_export',
+    )
+    expect(projected.details).not.toHaveProperty('bad')
+    expect(Object.keys(projected.details!)).toHaveLength(32)
+    expect(projected.field_errors).toHaveLength(64)
+    expect(validateEcosError(projected).valid).toBe(true)
   })
 })
 
