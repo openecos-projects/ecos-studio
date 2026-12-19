@@ -60,6 +60,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** JSON Schema Draft 2020-12 string length counts Unicode code points, not UTF-16 code units (R6-17). */
+function codePointLength(value: string): number {
+  return Array.from(value).length;
+}
+
 export function isValidCanonicalCode(code: unknown): code is string {
   return typeof code === 'string' && CODE_RE.test(code);
 }
@@ -107,7 +112,7 @@ export function validateEcosError(raw: unknown): ValidationResult<EcosError> {
   if (typeof raw.retry_mode !== 'string' || !RETRY_MODE_SET.has(raw.retry_mode)) {
     issues.push({ path: 'retry_mode', message: 'invalid retry_mode' });
   }
-  if (typeof raw.message !== 'string' || raw.message.length < 1 || raw.message.length > 1024) {
+  if (typeof raw.message !== 'string' || codePointLength(raw.message) < 1 || codePointLength(raw.message) > 1024) {
     issues.push({ path: 'message', message: 'must be non-empty string <= 1024 chars' });
   }
   if (
@@ -226,7 +231,7 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
   if (!Array.isArray(raw.relations)) {
     issues.push({ path: 'relations', message: 'must be an array' });
   }
-  if (typeof raw.summary !== 'string' || raw.summary.length < 1 || raw.summary.length > 1024) {
+  if (typeof raw.summary !== 'string' || codePointLength(raw.summary) < 1 || codePointLength(raw.summary) > 1024) {
     issues.push({ path: 'summary', message: 'must be non-empty string <= 1024 chars' });
   }
   if (!isPlainObject(raw.facts)) {
@@ -294,32 +299,32 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
       Record<string, (val: unknown) => boolean>
     > = {
       open_step_log: {
-        step_id: (v) => typeof v === 'string' && v.length <= 128,
-        artifact_ref: (v) => typeof v === 'string' && v.length <= 256,
+        step_id: (v) => typeof v === 'string' && codePointLength(v) <= 128,
+        artifact_ref: (v) => typeof v === 'string' && codePointLength(v) <= 256,
         line: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
         tail_lines: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5000,
       },
       open_step_report: {
-        step_id: (v) => typeof v === 'string' && v.length <= 128,
-        artifact_ref: (v) => typeof v === 'string' && v.length <= 256,
-        section: (v) => typeof v === 'string' && v.length <= 128,
+        step_id: (v) => typeof v === 'string' && codePointLength(v) <= 128,
+        artifact_ref: (v) => typeof v === 'string' && codePointLength(v) <= 256,
+        section: (v) => typeof v === 'string' && codePointLength(v) <= 128,
       },
       export_diagnostic_bundle: {
-        attempt_id: (v) => typeof v === 'string' && v.length <= 128,
+        attempt_id: (v) => typeof v === 'string' && codePointLength(v) <= 128,
         projection: (v) => v === 'ExportSafe' || v === 'OpsRestricted',
       },
       open_rtl_source: {
-        artifact_ref: (v) => typeof v === 'string' && v.length <= 256,
+        artifact_ref: (v) => typeof v === 'string' && codePointLength(v) <= 256,
         line: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
         column: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1,
       },
       open_layout_marker: {
-        generation_id: (v) => typeof v === 'string' && v.length <= 128,
-        layer: (v) => typeof v === 'string' && v.length <= 64,
-        rule: (v) => typeof v === 'string' && v.length <= 128,
+        generation_id: (v) => typeof v === 'string' && codePointLength(v) <= 128,
+        layer: (v) => typeof v === 'string' && codePointLength(v) <= 64,
+        rule: (v) => typeof v === 'string' && codePointLength(v) <= 128,
       },
       recreate_workspace: {
-        source_workspace_id: (v) => typeof v === 'string' && v.length <= 128,
+        source_workspace_id: (v) => typeof v === 'string' && codePointLength(v) <= 128,
         preserve_rtl: (v) => typeof v === 'boolean',
       },
     };
@@ -340,10 +345,10 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
       if (typeof action.tier !== 'string' || !ACTION_TIER_SET.has(action.tier)) {
         issues.push({ path: `${pfx}.tier`, message: 'must be guided | decision | auto' });
       }
-      if (typeof action.label_key !== 'string' || action.label_key.length < 1 || action.label_key.length > 160) {
+      if (typeof action.label_key !== 'string' || codePointLength(action.label_key) < 1 || codePointLength(action.label_key) > 160) {
         issues.push({ path: `${pfx}.label_key`, message: 'must be non-empty string <= 160 chars' });
       }
-      if (typeof action.label_fallback !== 'string' || action.label_fallback.length < 1 || action.label_fallback.length > 256) {
+      if (typeof action.label_fallback !== 'string' || codePointLength(action.label_fallback) < 1 || codePointLength(action.label_fallback) > 256) {
         issues.push({ path: `${pfx}.label_fallback`, message: 'must be non-empty string <= 256 chars' });
       }
       if (
@@ -356,7 +361,7 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
       if (
         action.evidence_ref !== undefined &&
         action.evidence_ref !== null &&
-        (typeof action.evidence_ref !== 'string' || action.evidence_ref.length > 256)
+        (typeof action.evidence_ref !== 'string' || codePointLength(action.evidence_ref) > 256)
       ) {
         issues.push({ path: `${pfx}.evidence_ref`, message: 'must be string <= 256 chars or null' });
       }
@@ -365,19 +370,19 @@ export function validateDiagnosticRecord(raw: unknown): ValidationResult<Diagnos
           !Array.isArray(action.allowed_knobs) ||
           action.allowed_knobs.length > 16 ||
           !action.allowed_knobs.every(
-            (k) => typeof k === 'string' && k.length >= 1 && k.length <= 128,
+            (k) => typeof k === 'string' && codePointLength(k) <= 128,
           )
         ) {
           issues.push({
             path: `${pfx}.allowed_knobs`,
-            message: 'must be array of up to 16 non-empty strings (<= 128 chars each)',
+            message: 'must be array of up to 16 strings (<= 128 code points each)',
           });
         }
       }
       if (
         action.rerun_from_step !== undefined &&
         action.rerun_from_step !== null &&
-        (typeof action.rerun_from_step !== 'string' || action.rerun_from_step.length > 128)
+        (typeof action.rerun_from_step !== 'string' || codePointLength(action.rerun_from_step) > 128)
       ) {
         issues.push({ path: `${pfx}.rerun_from_step`, message: 'must be string <= 128 chars or null' });
       }

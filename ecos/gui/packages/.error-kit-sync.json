@@ -4,7 +4,7 @@
   "envelopeSchemaVersion": 1,
   "diagnosticSchemaVersion": 2,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "7a8232f413ade5fff9f2c747bde98ac16d6aa912",
+  "sourceCommit": "078e36c8782bcfaf066e7d7b047e36cfec3ae6dc",
   "files": [
     {
       "path": "error-core/package.json",
@@ -48,7 +48,7 @@
     },
     {
       "path": "error-core/src/validation.ts",
-      "sha256": "534641850d5dd578775854d21a5b26b760b541e9bc8f3b74a5acc794d9fd1672"
+      "sha256": "e3118b8032d393c83ae8a56b177c6ee5590e372a9db9a2cd3651af216db8f232"
     },
     {
       "path": "error-core/tsconfig.json",
@@ -87,5 +87,5 @@
       "sha256": "a74a20a188d98ab15d81d88ab8f35dfe1ac918ade9f938c097f3b9d9f8e3838c"
     }
   ],
-  "bundleSha256": "c2e858e3683ce79c3a478dca1af78a22243e7f90456019c5de53efd4a25ba79f"
+  "bundleSha256": "42881220ae86baf7e7a6d09b2222ba29cbfba6ef89fe32caf9f575f245d803cb"
 }

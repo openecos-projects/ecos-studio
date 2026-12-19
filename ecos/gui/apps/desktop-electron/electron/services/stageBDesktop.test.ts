@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -304,6 +304,31 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
       expect(activeLock.pid).toBe(process.pid)
       await w[0].value()
     }
+
+    // R6-15: 64 historical dead claims (gen 0..63) MUST NOT permanently exhaust reclamation!
+    const exhaustedDir = mkdtempSync(join(tmpdir(), 'ecos-lock-64claims-'))
+    tempDirs.push(exhaustedDir)
+    const exPrimary = join(exhaustedDir, '.install.lock')
+    writeFileSync(exPrimary, JSON.stringify({ pid: 999999990, txId: 'dead-64', createdAt: new Date(0).toISOString() }))
+    const exSt = statSync(exPrimary)
+    for (let g = 0; g < 64; g++) {
+      writeFileSync(
+        join(exhaustedDir, `.install.lock.claim.${exSt.dev}_${exSt.ino}.${g}`),
+        JSON.stringify({ pid: 999999990, txId: `dead-claim-${g}` }),
+      )
+    }
+    const release64 = await acquireInstallLock(exhaustedDir)
+    await release64()
+
+    // R6-15: Old parseable `{}` without PID or createdAt MUST recover after CORRUPT_LOCK_GRACE_MS!
+    const emptyObjDir = mkdtempSync(join(tmpdir(), 'ecos-lock-emptyobj-'))
+    tempDirs.push(emptyObjDir)
+    const emptyObjLock = join(emptyObjDir, '.install.lock')
+    writeFileSync(emptyObjLock, '{}')
+    const oldTime = new Date(Date.now() - 60_000)
+    utimesSync(emptyObjLock, oldTime, oldTime)
+    const releaseEmptyObj = await acquireInstallLock(emptyObjDir)
+    await releaseEmptyObj()
 
     // Stage C app-level Studio Desktop consumer verification chained from REAL Web HTTP response
     // (or direct diagnostic JSON) through REAL Electron IPC `serializeIpcError`:
