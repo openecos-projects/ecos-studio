@@ -1,4 +1,8 @@
 export const desktopApiIpcChannels = {
+  areaEstimateRun: 'areaEstimate:run',
+  areaEstimateWhatIf: 'areaEstimate:whatIf',
+  areaEstimateCancel: 'areaEstimate:cancel',
+  areaEstimatePickFiles: 'areaEstimate:pickFiles',
   aiRunnerOpenLayout: 'ai-runner:open-layout',
   aiRunnerGetStatus: 'ai-runner:get-status',
   aiRunnerStartAutopilot: 'ai-runner:start-autopilot',

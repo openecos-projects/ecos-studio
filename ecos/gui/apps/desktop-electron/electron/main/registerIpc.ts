@@ -1,3 +1,5 @@
+import { registerAreaEstimateIpc } from './registerAreaEstimateIpc'
+import type { AreaEstimateService } from '../services/areaEstimateService'
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import {
   ERROR_CATEGORIES,
@@ -264,6 +266,7 @@ const acceptedWorkChannels = new Set<string>([
 export interface DesktopBridgeServices {
   aiWorkspace?: AiWorkspaceServices
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
+  areaEstimate?: AreaEstimateService
   aiRunner?: AiRunnerService
   sidecarSupervisors?: Record<SidecarName, ProcessSupervisor>
   chipViewerHealth?: ChipViewerHealthStateMachine
@@ -1302,6 +1305,12 @@ export function registerIpc(
       return result
     })
   }
+  registerAreaEstimateIpc(
+    handle,
+    services.areaEstimate,
+    (id) => services.getAuthorizedWorkspaceRoot(id),
+    (path) => services.eccRuntimeService.discoverProject(path),
+  )
   registerAiRunnerIpc(handle, services.aiRunner)
   registerCopilotIpc(registerWorkspaceHandler, services.copilotService)
   registerAiWorkspaceIpc(registerWorkspaceHandler, services.aiWorkspace)

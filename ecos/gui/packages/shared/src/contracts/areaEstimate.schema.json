@@ -1,0 +1,140 @@
+{
+  "run": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "targetProfile": {
+        "type": "string",
+        "enum": ["mpc-frame", "mpw", "free"]
+      },
+      "aspectRatio": {
+        "type": "number",
+        "minimum": 0.25,
+        "maximum": 4
+      },
+      "targetFrequencyMhz": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 100000
+      },
+      "signalIoCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      },
+      "utilization": {
+        "type": "number",
+        "minimum": 0.25,
+        "maximum": 0.95
+      },
+      "workspacePath": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "files": {
+        "minItems": 1,
+        "maxItems": 256,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "maxLength": 240,
+              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\\.s?v$"
+            },
+            "content": {
+              "type": "string",
+              "maxLength": 2097152
+            }
+          },
+          "required": ["path", "content"],
+          "additionalProperties": false
+        }
+      },
+      "topModule": {
+        "type": "string",
+        "maxLength": 256,
+        "pattern": "^[a-zA-Z_][a-zA-Z0-9_$]*$"
+      },
+      "clockPort": {
+        "type": "string",
+        "maxLength": 256,
+        "pattern": "^[a-zA-Z_][a-zA-Z0-9_$]*$"
+      },
+      "noClock": {
+        "type": "boolean"
+      }
+    },
+    "required": ["targetProfile"],
+    "additionalProperties": false
+  },
+  "whatIf": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "targetProfile": {
+        "type": "string",
+        "enum": ["mpc-frame", "mpw", "free"]
+      },
+      "aspectRatio": {
+        "type": "number",
+        "minimum": 0.25,
+        "maximum": 4
+      },
+      "targetFrequencyMhz": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 100000
+      },
+      "signalIoCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      },
+      "utilization": {
+        "type": "number",
+        "minimum": 0.25,
+        "maximum": 0.95
+      },
+      "snapshotId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "hypotheticalMacros": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 256,
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_$]*$"
+            },
+            "widthUm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100000
+            },
+            "heightUm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100000
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            }
+          },
+          "required": ["name", "widthUm", "heightUm", "count"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["targetProfile", "snapshotId"],
+    "additionalProperties": false
+  }
+}

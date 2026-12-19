@@ -151,7 +151,7 @@ export interface AgentPriorsDocument {
     newly_available_knobs: string[]
     removed_knobs: string[]
   } | null
-  extensions: Fields
+  extensions: Fields & { area_estimator_v1?: Partial<AreaEstimatorV1Prior> }
 }
 
 // Convert contract fields only. Names inside maps (steps, knobs, goals, tools) are opaque.
@@ -163,7 +163,109 @@ type StageBreakdown = Record<
   string,
   { ratioP50: number; ratioP80: number; sampleCount: number }
 >
+export interface AreaEstimatorV1Prior {
+  pdkId: string
+  pdkMajor: string
+  nand2RefUm2: number
+  siteWidthUm: number
+  siteHeightUm: number
+  tapDistanceUm: number
+  tapCellWidthUm: number
+  sideEndcapWidthUm: number
+  boundaryCapHeightUm: number
+  routingLayers: string[]
+  cellPaddingSitesDefault: number
+  paddingPerCellUm2: number
+  paddingTwoSidedMax: number
+  paddingOneSidedMax: number
+  mappingBiasKMap: number
+  supportedMaxCells: number
+  calibratedSampleCount: number
+  evidenceMode: 'limited_evidence' | 'calibrated'
+  fingerprintMatch: 'matched' | 'mismatched'
+}
+export const DEFAULT_AREA_ESTIMATOR_V1_PRIOR: AreaEstimatorV1Prior = {
+  pdkId: 'ics55',
+  pdkMajor: '2',
+  nand2RefUm2: 1.44,
+  siteWidthUm: 0.2,
+  siteHeightUm: 1.8,
+  tapDistanceUm: 58,
+  tapCellWidthUm: 1,
+  sideEndcapWidthUm: 1,
+  boundaryCapHeightUm: 1.8,
+  routingLayers: ['MET2', 'MET3', 'MET4', 'MET5'],
+  cellPaddingSitesDefault: 1,
+  paddingPerCellUm2: 0.72,
+  paddingTwoSidedMax: 0.88,
+  paddingOneSidedMax: 0.9,
+  mappingBiasKMap: 1.04,
+  supportedMaxCells: 54623,
+  calibratedSampleCount: 6,
+  evidenceMode: 'limited_evidence',
+  fingerprintMatch: 'matched',
+}
+
+export function areaFingerprintMatches(
+  p: AreaEstimatorV1Prior,
+  runtime: AgentPriorsRuntimeFingerprint,
+) {
+  return (
+    (!runtime.pdkId || runtime.pdkId === p.pdkId) &&
+    (!runtime.pdkVersion ||
+      runtime.pdkVersion.replace(/^v/, '').split('.')[0] === p.pdkMajor)
+  )
+}
+export function resolveAreaEstimatorV1Prior(
+  raw: unknown,
+  runtime: AgentPriorsRuntimeFingerprint = {},
+): AreaEstimatorV1Prior {
+  const fields = record(raw)
+  const p = { ...DEFAULT_AREA_ESTIMATOR_V1_PRIOR }
+  for (const [key, defaultValue] of Object.entries(p)) {
+    const value =
+      fields[key] ?? fields[key.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())]
+    if (
+      typeof defaultValue === 'number' &&
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value > 0 &&
+      value <= 1e7
+    ) {
+      if (
+        [
+          'cellPaddingSitesDefault',
+          'supportedMaxCells',
+          'calibratedSampleCount',
+        ].includes(key) &&
+        !Number.isInteger(value)
+      )
+        continue
+      Object.assign(p, { [key]: value })
+    }
+    if (
+      key === 'routingLayers' &&
+      Array.isArray(value) &&
+      value.length &&
+      value.every((s) => typeof s === 'string')
+    )
+      p.routingLayers = [...value]
+    if ((key === 'pdkId' || key === 'pdkMajor') && typeof value === 'string' && value)
+      p[key] = value
+    if (key === 'evidenceMode' && value === 'calibrated') p.evidenceMode = value
+  }
+  if (
+    p.tapCellWidthUm >= p.tapDistanceUm ||
+    p.paddingTwoSidedMax > p.paddingOneSidedMax ||
+    p.paddingOneSidedMax > 1
+  )
+    return resolveAreaEstimatorV1Prior({}, runtime)
+  p.fingerprintMatch = areaFingerprintMatches(p, runtime) ? 'matched' : 'mismatched'
+  return p
+}
+
 export interface ResolvedAgentPriors {
+  areaEstimatorV1: AreaEstimatorV1Prior
   sourceReleaseId: string | null
   generatedAt: string | null
   fingerprint: RuntimeFields<AgentPriorsDocument['fingerprint']>
@@ -649,6 +751,7 @@ function resolveDocument(
   doc: Fields,
   matchLevel: PriorsMatchLevel,
   minSamples: number,
+  runtime: RuntimeOptions = {},
 ): ResolvedAgentPriors {
   const warnings: string[] = []
   const clampedFields: string[] = []
@@ -745,6 +848,10 @@ function resolveDocument(
           newlyAvailableKnobs: strings(delta.newly_available_knobs),
           removedKnobs: strings(delta.removed_knobs),
         },
+    areaEstimatorV1: resolveAreaEstimatorV1Prior(
+      record(doc.extensions).area_estimator_v1,
+      runtime,
+    ),
     extensions: record(doc.extensions),
     extraFields: Object.fromEntries(
       Object.entries(doc).filter(([key]) => !Object.hasOwn(defaults, key)),
@@ -774,14 +881,22 @@ export function resolveAgentPriors(
   if (!isAgentPriorsCandidate(doc))
     return {
       ...DEFAULT_RESOLVED_AGENT_PRIORS,
+      areaEstimatorV1: resolveAreaEstimatorV1Prior({}, runtime),
       warnings: ['Invalid agent priors document or unsupported schema_version.'],
     }
-  if (doc === defaults) return DEFAULT_RESOLVED_AGENT_PRIORS
+  if (doc === defaults)
+    return areaFingerprintMatches(DEFAULT_AREA_ESTIMATOR_V1_PRIOR, runtime)
+      ? DEFAULT_RESOLVED_AGENT_PRIORS
+      : {
+          ...DEFAULT_RESOLVED_AGENT_PRIORS,
+          areaEstimatorV1: resolveAreaEstimatorV1Prior({}, runtime),
+        }
   const fp = fingerprint(doc.fingerprint)
   const matchLevel = match(fp, runtime)
   if (matchLevel === 'mismatched' && !runtime.allowMismatched) {
     return {
       ...DEFAULT_RESOLVED_AGENT_PRIORS,
+      areaEstimatorV1: resolveAreaEstimatorV1Prior({}, runtime),
       matchLevel,
       sourceReleaseId: str(doc.release_id),
       generatedAt: str(doc.generated_at),
@@ -789,7 +904,7 @@ export function resolveAgentPriors(
       warnings: ['Incompatible ECC or PDK. Using R09 defaults.'],
     }
   }
-  const result = resolveDocument(doc, matchLevel, count(runtime.minSamples) || 3)
+  const result = resolveDocument(doc, matchLevel, count(runtime.minSamples) || 3, runtime)
   if (matchLevel === 'mismatched')
     result.warnings.unshift('Using incompatible ECC or PDK priors by explicit override.')
   return result

@@ -42,8 +42,16 @@ describe('provider probes', () => {
       await once(server, 'listening')
       const address = server.address()
       if (!address || typeof address === 'string') throw Error()
-      const baseUrl = 'http://test.local:' + address.port
+      const baseUrl = 'http://localhost:' + address.port
       const lookup = vi.fn(async () => [{ address: '127.0.0.1' }])
+      await expect(
+        fetchEndpointModels({
+          ...input,
+          baseUrl: 'http://test.local:' + address.port,
+          lookup,
+        }),
+      ).rejects.toThrow(/local_only/)
+      expect(lookup).not.toHaveBeenCalled()
       expect(
         (await fetchEndpointModels({ ...input, baseUrl: baseUrl + '/v1', lookup }))
           .models,

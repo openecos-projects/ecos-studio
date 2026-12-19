@@ -1,3 +1,4 @@
+import { AreaEstimateService } from '../services/areaEstimateService'
 import { randomUUID } from 'node:crypto'
 import type { AiWorkspaceServices } from './registerAiWorkspaceIpc'
 import { createIntakeWorkspace } from '../services/ai/localRtlIntakeService'
@@ -139,6 +140,7 @@ let services: {
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
   cliInstallerService: CliInstallerService
+  areaEstimate: AreaEstimateService
   aiRunner: AiRunnerService
   copilotService: CopilotService
   eccMcpDiscoveryService: EcosAgentDiscoveryService
@@ -276,9 +278,10 @@ function getDesktopServices() {
     envProvider: () => runtimeEnvProvider(),
     resolveCommand: () => resolveDurableEccExecutable(eccRuntimeOptions),
   })
-  let eccRuntimeService: EccCliRuntimeService | undefined
-  const runtimeInUse = () =>
-    eccRuntimeService?.isRuntimeResourceInUse('tool:ecc') ?? false
+  const resourceInUse = (resourceId: string) =>
+    (areaEstimate.running &&
+      (resourceId === 'tool:ecc' || resourceId.startsWith('pdk:'))) ||
+    eccRuntimeService.isRuntimeResourceInUse(resourceId)
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
     verifyIcs55Root: createCachedPdkVerifier(
       () => resolveDurableEccExecutable(eccRuntimeOptions),
@@ -291,8 +294,7 @@ function getDesktopServices() {
           root,
         ),
     ),
-    resourceInUse: (resourceId) =>
-      eccRuntimeService?.isRuntimeResourceInUse(resourceId) ?? false,
+    resourceInUse,
   })
   // Broadcast detected updates to every window: automatic checks run outside
   // any IPC request, so the renderer relies on this push channel.
@@ -321,7 +323,7 @@ function getDesktopServices() {
     resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
     userDataPath: app.getPath('userData'),
     externalBinDir: resolveExternalEccOverride(),
-    runtimeInUse,
+    runtimeInUse: () => resourceInUse('tool:ecc'),
   })
   const runtimeEnvProvider = (designTool: DesignTool = 'backend') => {
     // Rebuild the base env on every resolution so a bundle acquired (or
@@ -334,6 +336,10 @@ function getDesktopServices() {
       designTool,
     })
   }
+  const areaEstimate = new AreaEstimateService({
+    executable: () => resolveDurableEccExecutable(eccRuntimeOptions),
+    environment: runtimeEnvProvider,
+  })
   const eccCliProcess = new EccCliProcess({
     resolveLaunch: () => {
       const executable = resolveDurableEccExecutable(eccRuntimeOptions)
@@ -362,7 +368,7 @@ function getDesktopServices() {
       }
     },
   })
-  eccRuntimeService = new EccCliRuntimeService({
+  const eccRuntimeService = new EccCliRuntimeService({
     envProvider: runtimeEnvProvider,
     resolveLaunch: async () => {
       const executable = resolveDurableEccExecutable(eccRuntimeOptions)
@@ -729,6 +735,7 @@ function getDesktopServices() {
   )
 
   services = {
+    areaEstimate,
     aiRunner: new AiRunnerService({
       recentPaths: async () => {
         const lists = await Promise.all(
@@ -868,6 +875,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
       eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
+      areaEstimate: desktopServices.areaEstimate,
       aiRunner: desktopServices.aiRunner,
       aiWorkspace: desktopServices.aiWorkspace,
       copilotService: desktopServices.copilotService,
@@ -926,6 +934,7 @@ async function launchWindow(
   mainWindow.on('closed', () => {
     services?.shutdownCoordinator.windowClosed(windowId)
     workspaceWindowRegistry.unregisterByWindow(mainWindow as WorkspaceWindowLike)
+    services?.areaEstimate.clearWindow(windowId)
     services?.aiRunner.clearWindow(windowId)
     services?.copilotService.clearWindow(windowId)
     services?.backendWorkspaceService.clearWindow(windowId)

@@ -1,3 +1,8 @@
+import {
+  estimatePhysicalImplementation,
+  mappingUtilization,
+  type PhysicalAreaEstimateInput,
+} from './areaEstimator.js'
 import { DEFAULT_RESOLVED_AGENT_PRIORS, type ResolvedAgentPriors } from './agentPriors.js'
 
 export interface DesignSpecTargets {
@@ -287,6 +292,7 @@ export function parsePlacementFailure(log: string) {
 }
 
 export function estimateBackendInflationSafetyWindow(input: {
+  physicalInput?: PhysicalAreaEstimateInput
   priors?: ResolvedAgentPriors
   cellCount?: number | null
   plannedCoreUtil?: number | null
@@ -295,9 +301,18 @@ export function estimateBackendInflationSafetyWindow(input: {
   cellPaddingSites?: number | null
   useMpc66?: boolean
 }): PpaInflationEstimate {
-  const cells = input.cellCount ?? 0
+  const physical =
+    input.physicalInput &&
+    estimatePhysicalImplementation({
+      ...input.physicalInput,
+      priors: input.priors ?? input.physicalInput.priors,
+      holdMarginNs: input.holdMarginNs ?? input.physicalInput.holdMarginNs,
+      cellPaddingSites: input.cellPaddingSites ?? input.physicalInput.cellPaddingSites,
+    })
+  const cells =
+    input.physicalInput?.measurement.mappedStdCellCount ?? input.cellCount ?? 0
   const util = input.plannedCoreUtil ?? 0.7
-  const plannedCoreUtil = util > 1.5 ? util / 100 : util
+  const plannedCoreUtil = mappingUtilization(util)
   const model = (input.priors ?? DEFAULT_RESOLVED_AGENT_PRIORS).inflationModel
   const { modifierDeltas: deltas, mpc66Tiny: tiny } = model
   const matches = (b: (typeof model.scaleBuckets)[number]) =>
@@ -316,21 +331,27 @@ export function estimateBackendInflationSafetyWindow(input: {
       : 0) +
     (input.timingTight ? deltas.timingTightGrowthBonus : 0)
   // Preserve R09's separate hundredth rounding of the fixed MPC66 buffer cost.
-  const tinyMpc66 = input.useMpc66 === true && cells > 0 && cells < tiny.maxCells
+  const tinyMpc66 =
+    !physical?.scenarios && input.useMpc66 === true && cells > 0 && cells < tiny.maxCells
   const ioBuffer = tinyMpc66
     ? Math.round(
         (tiny.ioBufferCellEquivalent / Math.max(cells, tiny.minEffectiveCells)) * 100,
       ) / 100
     : 0
   const limits = tinyMpc66 ? tiny : model
-  const estimatedGrowthFactor = clamp(
-    Math.round((growth + ioBuffer) * 10000) / 10000,
-    model.minGrowthFactor,
-    limits.maxGrowthFactor,
-  )
+  // For a measured mapping the canonical demand already includes boundary buffers.
+  const estimatedGrowthFactor =
+    physical?.scenarios && physical.aProdSyn > 0
+      ? physical.dEndUm2 / physical.aProdSyn
+      : clamp(
+          Math.round((growth + ioBuffer) * 10000) / 10000,
+          model.minGrowthFactor,
+          limits.maxGrowthFactor,
+        )
   const predictedFinalStdUt =
     Math.round(plannedCoreUtil * estimatedGrowthFactor * 10000) / 10000
   const recommendedCoreUtil =
+    physical?.scenarios?.recommended.recommendedCoreUtil ??
     Math.round(
       clamp(
         limits.targetFinalStdUt / estimatedGrowthFactor,

@@ -1,3 +1,4 @@
+import type { AreaEstimateApi } from './areaEstimate.ts'
 import type { AiRunnerApi } from './aiRunner.ts'
 import type { AiWorkspaceApi } from './aiWorkspace.ts'
 import type {
@@ -550,6 +551,7 @@ export interface DesktopApi {
   runtime: DesignRuntimeApi
   ecc: EccRuntimeApi
   shutdown?: DesktopShutdownApi
+  areaEstimate?: AreaEstimateApi
   aiRunner?: AiRunnerApi
   copilot?: DesktopCopilotApi
   eccMcp?: {

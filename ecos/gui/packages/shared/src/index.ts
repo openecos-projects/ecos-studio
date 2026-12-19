@@ -1,3 +1,4 @@
+export * from './contracts/areaEstimate.ts'
 export {
   desktopApiEventChannels,
   desktopApiIpcChannels,

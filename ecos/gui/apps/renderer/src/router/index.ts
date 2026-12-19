@@ -16,6 +16,11 @@ const routes: RouteRecordRaw[] = [
         component: () => import('../views/PluginToolsView.vue'),
       },
       {
+        path: 'area-estimate',
+        name: 'AreaEstimate',
+        component: () => import('../views/area/AreaEstimateView.vue'),
+      },
+      {
         path: 'mpc',
         name: 'MpcResources',
         component: () => import('../views/MpcResourcesView.vue'),
