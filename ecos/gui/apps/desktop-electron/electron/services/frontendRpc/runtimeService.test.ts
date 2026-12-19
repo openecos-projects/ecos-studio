@@ -70,7 +70,7 @@ class FakeRpcClient implements EccRpcRuntimeClient {
 
     if (method === 'rpc.hello') {
       return {
-        capabilities: [],
+        capabilities: ['candidate.capabilities', 'candidate.rerun', 'candidate.resume'],
         eccVersion: '0.1.0',
         version: 1,
       } as T
