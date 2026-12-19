@@ -121,10 +121,20 @@ async function inspectInstallLockFile(
   filePath: string,
   opts: { emptyGraceMs: number; missingPidStaleMs: number },
 ): Promise<InstallLockInspection> {
-  const st = await lstat(filePath).catch(() => null)
-  if (!st) return { exists: false }
-  const raw = await readFile(filePath, 'utf8').catch(() => null)
-  if (raw === null) return { exists: false }
+  let st
+  try {
+    st = await lstat(filePath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { exists: false }
+    throw err
+  }
+  let raw: string
+  try {
+    raw = await readFile(filePath, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { exists: false }
+    throw err
+  }
   try {
     const parsed = JSON.parse(raw) as { pid?: unknown; txId?: unknown; createdAt?: unknown }
     const txId = typeof parsed.txId === 'string' ? parsed.txId : null

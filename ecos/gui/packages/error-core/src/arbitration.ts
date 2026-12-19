@@ -30,7 +30,7 @@ export interface ExecutionFacts {
   readonly raw_returncode: number | null;
   readonly signal_number: number | null;
   readonly step_bound: boolean;
-  readonly structured_tool_result_status?: 'ok' | 'failed' | 'invalid' | 'missing' | null;
+  readonly structured_tool_result_status?: 'ok' | 'failed' | 'invalid' | 'mismatch' | 'missing' | null;
   readonly domain_failure_code?: string | null;
   readonly domain_failure_confidence?: DiagnosticConfidence | null;
   readonly fencing_mismatch?: boolean;
@@ -456,7 +456,7 @@ export function resolveAttemptOutcome(input: ArbitrationInput): ArbitrationResol
     };
   }
 
-  if (facts.structured_tool_result_status === 'invalid') {
+  if (facts.structured_tool_result_status === 'invalid' || facts.structured_tool_result_status === 'mismatch') {
     return {
       job_status: 'failed',
       step_execution: 'failed',
