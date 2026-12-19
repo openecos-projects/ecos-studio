@@ -4,7 +4,7 @@
   "envelopeSchemaVersion": 1,
   "diagnosticSchemaVersion": 2,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "2b642f978ff00445f96231554fc6e7e25f4bf20b",
+  "sourceCommit": "17c84cc891da980ad0f6878a39ea1bcacbe08da1",
   "files": [
     {
       "path": "error-core/package.json",
