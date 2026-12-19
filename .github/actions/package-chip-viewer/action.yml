@@ -81,6 +81,8 @@ runs:
       run: |
         set -euo pipefail
         # Use short absolute Windows paths for CMake, Cargo and generated CXX files.
+        # Keep the pinned source separate from restored Cargo target contents.
+        export ECCDB_NATIVE_ROOT="$(cygpath -u "$RUNNER_TEMP")/cv-native"
         export ECCDB_BUILD_DIR="$(cygpath -m "$RUNNER_TEMP")/cv-core"
         export CARGO_TARGET_DIR="$(cygpath -m "$RUNNER_TEMP")/cv-target"
         export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu

@@ -2,7 +2,7 @@
 set -euo pipefail
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-unset ECCDB_BUILD_DIR ECCDB_SOURCE_DIR ECC_TOOLS_REPOSITORY
+unset ECCDB_BUILD_DIR ECCDB_SOURCE_DIR ECC_TOOLS_REPOSITORY ECCDB_NATIVE_ROOT
 mkdir -p "$fixture/studio/ecos/"{scripts,chip-viewer} "$fixture/ecc-tools/src/database/eccdb"
 cp "$(dirname "$0")"/chip-viewer-{eccdb,native-wrapper}.sh "$fixture/studio/ecos/scripts/"
 cd "$fixture/ecc-tools"
@@ -26,6 +26,22 @@ if checkout_viewer_eccdb 2>/dev/null; then
   echo 'Modified pinned source accepted' >&2
   exit 1
 fi
+[[ "$(cat "$ECCDB_SOURCE_DIR/CMakeLists.txt")" == local ]]
+
+# A packaged build must not pick up the modified source restored under Cargo target.
+(
+  unset ECCDB_SOURCE_DIR ECCDB_BUILD_DIR
+  export ECCDB_NATIVE_ROOT="$fixture/isolated native"
+  source ecos/scripts/chip-viewer-eccdb.sh
+  checkout_viewer_eccdb
+  [[ "$ECCDB_SOURCE_DIR" == "$ECCDB_NATIVE_ROOT/$revision/source/src/database/eccdb" ]]
+  [[ "$(cat "$ECCDB_SOURCE_DIR/CMakeLists.txt")" == pinned ]]
+  echo edited >"$ECCDB_SOURCE_DIR/CMakeLists.txt"
+  if checkout_viewer_eccdb 2>/dev/null; then
+    echo 'Modified isolated source accepted' >&2
+    exit 1
+  fi
+)
 [[ "$(cat "$ECCDB_SOURCE_DIR/CMakeLists.txt")" == local ]]
 
 # Run with the same Bash as the test, including the macOS system Bash 3.2.

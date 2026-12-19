@@ -6,14 +6,14 @@ if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Invalid ecc-tools commit in $viewer_root/ecc-tools.rev" >&2
   exit 1
 fi
-native_root="$viewer_root/target/native/$revision"
 
-for variable in CARGO_TARGET_DIR ECCDB_SOURCE_DIR ECCDB_BUILD_DIR ECC_TOOLS_REPOSITORY; do
+for variable in CARGO_TARGET_DIR ECCDB_NATIVE_ROOT ECCDB_SOURCE_DIR ECCDB_BUILD_DIR ECC_TOOLS_REPOSITORY; do
   value="${!variable:-}"
   if [[ -n "$value" && "$value" != /* && "$value" != *:* ]]; then
     export "$variable=$PWD/$value"
   fi
 done
+native_root="${ECCDB_NATIVE_ROOT:-$viewer_root/target/native}/$revision"
 export ECCDB_BUILD_DIR="${ECCDB_BUILD_DIR:-$native_root/build}"
 
 checkout_viewer_eccdb() {
