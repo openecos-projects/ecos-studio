@@ -1,12 +1,19 @@
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  decodeDiagnosticInput,
-  validateEcosError,
-} from '@ecos/error-core'
+import { decodeDiagnosticInput, validateEcosError } from '@ecos/error-core'
 import { serializeIpcError } from '../main/registerIpc'
 import {
   acquireAndActivateBundle,
@@ -86,7 +93,12 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
       ),
     ).toBeNull()
 
-    const probeOk = await runVersionContractProbe(makeSpawn(0, validJson), 'ecc', {}, 5000)
+    const probeOk = await runVersionContractProbe(
+      makeSpawn(0, validJson),
+      'ecc',
+      {},
+      5000,
+    )
     expect(probeOk.ok).toBe(true)
     const probeBad = await runVersionContractProbe(makeSpawn(0, '{}'), 'ecc', {}, 5000)
     expect(probeBad.ok).toBe(false)
@@ -98,7 +110,11 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const lockPath = join(dir, '.install.lock')
     writeFileSync(
       lockPath,
-      JSON.stringify({ pid: process.pid, txId: 'other-tx', createdAt: new Date().toISOString() }),
+      JSON.stringify({
+        pid: process.pid,
+        txId: 'other-tx',
+        createdAt: new Date().toISOString(),
+      }),
     )
     const activeStaging = join(dir, '.tmp-other-active')
     mkdirSync(activeStaging, { recursive: true })
@@ -121,7 +137,7 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
 
     await expect(acquireAndActivateBundle(ctx)).rejects.toThrow(/already|in progress/i)
     // Active staging from sibling installer must NOT be deleted when lock is held!
-    expect(() => mkdirSync(activeStaging)).toThrow()
+    expect(() => mkdirSync(activeStaging)).toThrow(/EEXIST|file already exists/i)
   })
 
   it('re-verifies existing version directory binary before activating and repairs if damaged (P1-16)', async () => {
@@ -199,7 +215,9 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     configureElectronLoggerFile(logDirAsFile)
     expect(getLoggerDiskMode()).toBe('MEMORY_ONLY')
     expect(() => electronLogger.error('[test] disk full fallback')).not.toThrow()
-    expect(getBufferedMemoryLogs().some((l) => l.includes('disk full fallback'))).toBe(true)
+    expect(getBufferedMemoryLogs().some((l) => l.includes('disk full fallback'))).toBe(
+      true,
+    )
   })
 
   it('tracks DesktopOperationContext, ProcessSupervisor backoff, ChipViewer 5-condition gate, and Surfer 256 MiB limit', () => {
@@ -211,14 +229,30 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
       }),
     )
     expect(captured.windowId).toBe(42)
-    expect(captured.ctx).toMatchObject({ requestId: 'req-desktop-1', channel: 'app:test' })
+    expect(captured.ctx).toMatchObject({
+      requestId: 'req-desktop-1',
+      channel: 'app:test',
+    })
 
-    const sup = new ProcessSupervisor({ name: 'chip-viewer', maxRestarts: 2, baseBackoffMs: 100 })
+    const sup = new ProcessSupervisor({
+      name: 'chip-viewer',
+      maxRestarts: 2,
+      baseBackoffMs: 100,
+    })
     sup.markStarting()
     sup.markReady()
-    expect(sup.handleUnexpectedExit(1, null)).toEqual({ shouldRestart: true, backoffMs: 100 })
-    expect(sup.handleUnexpectedExit(1, null)).toEqual({ shouldRestart: true, backoffMs: 200 })
-    expect(sup.handleUnexpectedExit(1, null)).toEqual({ shouldRestart: false, backoffMs: null })
+    expect(sup.handleUnexpectedExit(1, null)).toEqual({
+      shouldRestart: true,
+      backoffMs: 100,
+    })
+    expect(sup.handleUnexpectedExit(1, null)).toEqual({
+      shouldRestart: true,
+      backoffMs: 200,
+    })
+    expect(sup.handleUnexpectedExit(1, null)).toEqual({
+      shouldRestart: false,
+      backoffMs: null,
+    })
     expect(sup.snapshot().state).toBe('degraded')
 
     const viewer = new ChipViewerHealthStateMachine()
@@ -258,9 +292,16 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     tempDirs.push(raceDir)
     writeFileSync(
       join(raceDir, '.install.lock'),
-      JSON.stringify({ pid: 999999999, txId: 'dead-tx', createdAt: new Date(0).toISOString() }),
+      JSON.stringify({
+        pid: 999999999,
+        txId: 'dead-tx',
+        createdAt: new Date(0).toISOString(),
+      }),
     )
-    const settled = await Promise.allSettled([acquireInstallLock(raceDir), acquireInstallLock(raceDir)])
+    const settled = await Promise.allSettled([
+      acquireInstallLock(raceDir),
+      acquireInstallLock(raceDir),
+    ])
     const winners = settled.filter(
       (r): r is PromiseFulfilledResult<() => Promise<void>> => r.status === 'fulfilled',
     )
@@ -268,7 +309,9 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     expect(winners.length).toBe(1)
     expect(losers.length).toBe(1)
     // Winner's lock file MUST STILL exist on disk (not unlinked or renamed by loser)!
-    const winnerLock = JSON.parse(readFileSync(join(raceDir, '.install.lock'), 'utf8')) as { pid: number }
+    const winnerLock = JSON.parse(
+      readFileSync(join(raceDir, '.install.lock'), 'utf8'),
+    ) as { pid: number }
     expect(winnerLock.pid).toBe(process.pid)
     await winners[0].value()
 
@@ -280,7 +323,11 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
       const primaryPath = join(bothStaleDir, '.install.lock')
       writeFileSync(
         primaryPath,
-        JSON.stringify({ pid: 999999991, txId: `dead-primary-${round}`, createdAt: new Date(0).toISOString() }),
+        JSON.stringify({
+          pid: 999999991,
+          txId: `dead-primary-${round}`,
+          createdAt: new Date(0).toISOString(),
+        }),
       )
       const st = statSync(primaryPath)
       writeFileSync(
@@ -296,7 +343,9 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
         acquireInstallLock(bothStaleDir),
         acquireInstallLock(bothStaleDir),
       ])
-      const w = race3.filter((r): r is PromiseFulfilledResult<() => Promise<void>> => r.status === 'fulfilled')
+      const w = race3.filter(
+        (r): r is PromiseFulfilledResult<() => Promise<void>> => r.status === 'fulfilled',
+      )
       const l = race3.filter((r) => r.status === 'rejected')
       expect(w.length).toBe(1)
       expect(l.length).toBe(2)
@@ -309,7 +358,14 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const exhaustedDir = mkdtempSync(join(tmpdir(), 'ecos-lock-64claims-'))
     tempDirs.push(exhaustedDir)
     const exPrimary = join(exhaustedDir, '.install.lock')
-    writeFileSync(exPrimary, JSON.stringify({ pid: 999999990, txId: 'dead-64', createdAt: new Date(0).toISOString() }))
+    writeFileSync(
+      exPrimary,
+      JSON.stringify({
+        pid: 999999990,
+        txId: 'dead-64',
+        createdAt: new Date(0).toISOString(),
+      }),
+    )
     const exSt = statSync(exPrimary)
     for (let g = 0; g < 64; g++) {
       writeFileSync(
@@ -330,6 +386,26 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const releaseEmptyObj = await acquireInstallLock(emptyObjDir)
     await releaseEmptyObj()
 
+    // R8-06: Unreadable claim entry during post-acquire cleanup MUST NOT leak the acquired lock!
+    const leakDir = mkdtempSync(join(tmpdir(), 'ecos-lock-r806-'))
+    tempDirs.push(leakDir)
+    const leakPrimary = join(leakDir, '.install.lock')
+    writeFileSync(
+      leakPrimary,
+      JSON.stringify({
+        pid: 999999994,
+        txId: 'dead-r806',
+        createdAt: new Date(0).toISOString(),
+      }),
+    )
+    const badClaimDir = join(leakDir, '.install.lock.claim.unrelated_0.0')
+    mkdirSync(badClaimDir)
+    await expect(acquireInstallLock(leakDir)).rejects.toThrow(/EISDIR|directory/i)
+    expect(existsSync(leakPrimary)).toBe(false)
+    rmSync(badClaimDir, { recursive: true, force: true })
+    const releaseAfterClean = await acquireInstallLock(leakDir)
+    await releaseAfterClean()
+
     // Stage C app-level Studio Desktop consumer verification chained from REAL Web HTTP response
     // (or direct diagnostic JSON) through REAL Electron IPC `serializeIpcError`:
     const stageCHttpPath = process.env.ECOS_STAGE_C_HTTP_BODY_PATH
@@ -346,10 +422,13 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
       parsedDiag = JSON.parse(stageCRaw) as Record<string, unknown>
     }
     if (parsedDiag) {
-      const bridgeErr = Object.assign(new Error(String(parsedDiag.summary ?? 'Plugin failed')), {
-        code: String(parsedDiag.code ?? 'operation.compilation_failed'),
-        diagnostic: parsedDiag,
-      })
+      const bridgeErr = Object.assign(
+        new Error(String(parsedDiag.summary ?? 'Plugin failed')),
+        {
+          code: String(parsedDiag.code ?? 'operation.compilation_failed'),
+          diagnostic: parsedDiag,
+        },
+      )
       const ipcErrorDto = serializeIpcError(bridgeErr, 'req-stage-c-studio')
       expect(validateEcosError(ipcErrorDto.ecos_error).valid).toBe(true)
       expect(ipcErrorDto.ecos_error?.code).toBe(parsedDiag.code)

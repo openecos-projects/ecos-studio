@@ -58,7 +58,7 @@ export function isDesktopErrorResult(
     'error' in value &&
     typeof (value as { error?: unknown }).error === 'object' &&
     (value as { error?: unknown }).error !== null &&
-    typeof ((value as { error: { message?: unknown } }).error.message) === 'string'
+    typeof (value as { error: { message?: unknown } }).error.message === 'string'
   )
 }
 

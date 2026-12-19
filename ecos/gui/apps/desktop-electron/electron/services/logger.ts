@@ -268,7 +268,9 @@ let pendingWriteBytes = 0
 function pushMemoryRing(line: string): void {
   const bytes = Buffer.byteLength(line, 'utf8')
   const boundedLine =
-    bytes > MAX_MEMORY_LOG_BYTES ? line.slice(0, Math.floor(MAX_MEMORY_LOG_BYTES / 4)) : line
+    bytes > MAX_MEMORY_LOG_BYTES
+      ? line.slice(0, Math.floor(MAX_MEMORY_LOG_BYTES / 4))
+      : line
   const boundedBytes = Buffer.byteLength(boundedLine, 'utf8')
   while (
     memoryLogRing.length > 0 &&

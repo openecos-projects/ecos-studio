@@ -1,34 +1,41 @@
-import { markRaw, type Component } from 'vue';
-import type { DiagnosticAction, DiagnosticEvidence, DiagnosticRecord } from '@ecos/error-core';
+import { markRaw, type Component } from 'vue'
+import type {
+  DiagnosticAction,
+  DiagnosticEvidence,
+  DiagnosticRecord,
+} from '@ecos/error-core'
 
-export type EvidenceRendererMap = ReadonlyMap<string, Component>;
+export type EvidenceRendererMap = ReadonlyMap<string, Component>
 
 export interface ActionExecutionContext {
-  readonly action: DiagnosticAction;
-  readonly record: DiagnosticRecord;
+  readonly action: DiagnosticAction
+  readonly record: DiagnosticRecord
 }
 
-export type ActionHandler = (context: ActionExecutionContext) => void | Promise<void>;
+export type ActionHandler = (context: ActionExecutionContext) => void | Promise<void>
 
 export interface ActionHandlerRegistry {
-  readonly register: (actionId: string, handler: ActionHandler) => void;
-  readonly has: (actionId: string) => boolean;
-  readonly invoke: (action: DiagnosticAction, record: DiagnosticRecord) => Promise<{ executed: boolean; reason?: string }>;
-  readonly listRegisteredIds: () => readonly string[];
+  readonly register: (actionId: string, handler: ActionHandler) => void
+  readonly has: (actionId: string) => boolean
+  readonly invoke: (
+    action: DiagnosticAction,
+    record: DiagnosticRecord,
+  ) => Promise<{ executed: boolean; reason?: string }>
+  readonly listRegisteredIds: () => readonly string[]
 }
 
-const VALID_ACTION_ID_RE = /^[a-z][a-z0-9_]{1,63}$/;
+const VALID_ACTION_ID_RE = /^[a-z][a-z0-9_]{1,63}$/
 
 export function createEvidenceRendererRegistry(
   entries: ReadonlyArray<readonly [string, Component]> = [],
 ): EvidenceRendererMap {
-  const map = new Map<string, Component>();
+  const map = new Map<string, Component>()
   for (const [evidenceType, component] of entries) {
     if (typeof evidenceType === 'string' && evidenceType.trim().length > 0) {
-      map.set(evidenceType, markRaw(component));
+      map.set(evidenceType, markRaw(component))
     }
   }
-  return map;
+  return map
 }
 
 export function resolveEvidenceRenderer(
@@ -37,9 +44,9 @@ export function resolveEvidenceRenderer(
   fallback: Component,
 ): Component {
   if (!registry || typeof evidence.type !== 'string') {
-    return fallback;
+    return fallback
   }
-  return registry.get(evidence.type) ?? fallback;
+  return registry.get(evidence.type) ?? fallback
 }
 
 /**
@@ -50,17 +57,19 @@ export function resolveEvidenceRenderer(
 export function createActionHandlerRegistry(
   initial: ReadonlyArray<readonly [string, ActionHandler]> = [],
 ): ActionHandlerRegistry {
-  const handlers = new Map<string, ActionHandler>();
+  const handlers = new Map<string, ActionHandler>()
 
   function register(actionId: string, handler: ActionHandler): void {
     if (!VALID_ACTION_ID_RE.test(actionId)) {
-      throw new Error(`Invalid action id '${actionId}': must match ${VALID_ACTION_ID_RE.source}`);
+      throw new Error(
+        `Invalid action id '${actionId}': must match ${VALID_ACTION_ID_RE.source}`,
+      )
     }
-    handlers.set(actionId, handler);
+    handlers.set(actionId, handler)
   }
 
   for (const [id, fn] of initial) {
-    register(id, fn);
+    register(id, fn)
   }
 
   async function invoke(
@@ -68,14 +77,14 @@ export function createActionHandlerRegistry(
     record: DiagnosticRecord,
   ): Promise<{ executed: boolean; reason?: string }> {
     if (!VALID_ACTION_ID_RE.test(action.id)) {
-      return { executed: false, reason: 'invalid_action_id' };
+      return { executed: false, reason: 'invalid_action_id' }
     }
-    const handler = handlers.get(action.id);
+    const handler = handlers.get(action.id)
     if (!handler) {
-      return { executed: false, reason: 'unregistered_action' };
+      return { executed: false, reason: 'unregistered_action' }
     }
-    await handler({ action, record });
-    return { executed: true };
+    await handler({ action, record })
+    return { executed: true }
   }
 
   return {
@@ -83,5 +92,5 @@ export function createActionHandlerRegistry(
     has: (actionId: string) => handlers.has(actionId),
     invoke,
     listRegisteredIds: () => [...handlers.keys()].sort(),
-  };
+  }
 }

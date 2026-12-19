@@ -4,7 +4,7 @@
   "envelopeSchemaVersion": 1,
   "diagnosticSchemaVersion": 2,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "145b1203d4161f20e90e4f0641ca5c88447f4e99",
+  "sourceCommit": "911fed2e4f4ea18e827f88b92a653853ec7284d5",
   "files": [
     {
       "path": "error-core/package.json",
@@ -12,43 +12,43 @@
     },
     {
       "path": "error-core/src/arbitration.ts",
-      "sha256": "b5227f878cbaa23ea5ef10c3d9db82471c81fcd55d2c1a4edf945bbd5a8964e5"
+      "sha256": "d3b1e40fa4c2decfc1e43917aceff3648209faf572ea00880b2eff59e2bf7077"
     },
     {
       "path": "error-core/src/contracts.ts",
-      "sha256": "806326d994cd1a1967bceda2dc6bae375bc636c0175940059dc05610c8c88f9a"
+      "sha256": "20abda525d0801a2770603bb78d83c1cc59c188305fdbae4e481db02e8d54758"
     },
     {
       "path": "error-core/src/errorCore.test.ts",
-      "sha256": "5802c0b00a5dfde011d43b69c64ebfc39aa8c52c16e0053268d5e8a127c3a697"
+      "sha256": "4684eb8f32147fc04aba83ff512b45f2b712acd33e5b159cd6b7d6de2e0908d3"
     },
     {
       "path": "error-core/src/index.ts",
-      "sha256": "5efeb741fb8929bd8a8c5d49db7430e2995adcc6c6a9c52ba80be7da94748831"
+      "sha256": "1b1f35299bebdd84990ad8a82f56ad21c1a6f1fc7fa1544dd5541ed04b4dd79c"
     },
     {
       "path": "error-core/src/jcs.ts",
-      "sha256": "2acce08df2060768a5cce540bc029eda166fef9146183f110f4966459932b9c6"
+      "sha256": "fb5d8c3fe0986390f59e30942255d2a6198359ac5c95a43bd9251f9955832ca9"
     },
     {
       "path": "error-core/src/privacy.ts",
-      "sha256": "1628b65a886b7e0040d506ff61905342b11a695feaac9acefdc06b644ecb20b5"
+      "sha256": "1be3d8c1aea36a244ca07396ec51b4dc1ccd5937d7953d6321df32985de01425"
     },
     {
       "path": "error-core/src/ranking.ts",
-      "sha256": "ceac54d8d47c953400bc6de5a2ee7802871825a11b0f72833723ec0c50f0166a"
+      "sha256": "ea3b049fc06a7f53ccf48d16f756edf02955495e03383e9b7fe0462a30aab2ba"
     },
     {
       "path": "error-core/src/registry.ts",
-      "sha256": "38a1a4eec54dde7b21f3d1730ee5d77d047225d076f0c8f8759ba3caebe756d5"
+      "sha256": "0a776535284612bd5f057678d4489cb9266f5dd258293158d9f655a53f20a682"
     },
     {
       "path": "error-core/src/sha256.ts",
-      "sha256": "2914e5e4df44899045191a0d84f24cd202599c70150775115e8fbb2c5a0c15a1"
+      "sha256": "ed7e3f75c1f37ac9df303e7f3602d7b387098be95597185a595482d7d97a7b14"
     },
     {
       "path": "error-core/src/validation.ts",
-      "sha256": "e3118b8032d393c83ae8a56b177c6ee5590e372a9db9a2cd3651af216db8f232"
+      "sha256": "f7271ed91e31a23b3b063c7ed43dae44a72ee74d666b84825a1794067f41ab43"
     },
     {
       "path": "error-core/tsconfig.json",
@@ -60,32 +60,32 @@
     },
     {
       "path": "error-ui/src/components/DiagnosticCard.vue",
-      "sha256": "ba896d0cf73d6fcd72106de5be54ec5cb265dabd62f4bc38ac3e3e5d2b8a39d5"
+      "sha256": "b668d7bb4eda47eca325d23ac4cf49778fe12a8175e68836a3e4a52cee4beddd"
     },
     {
       "path": "error-ui/src/components/EcosErrorBoundary.vue",
-      "sha256": "e1ba5cecdc0f0bea84a923b4eb6470fb16b4cbd61f5a453544908b10053448f1"
+      "sha256": "96fc0c67b5e8b45892448e46eedcde6ed78e2826a75ed4da5d99598439a04dc7"
     },
     {
       "path": "error-ui/src/components/EvidenceList.vue",
-      "sha256": "18cbf0dd6f6000ae3faf2c1124388cf1c9cac5f58136bf1962c7e06df168f09c"
+      "sha256": "08d2011cc08937f96bf9b0f1470a85f34d5215a03264f106858eb3598cc5b9dd"
     },
     {
       "path": "error-ui/src/components/SafeEvidenceFallback.vue",
-      "sha256": "941919ea451d7ecedae527089df4bd7bb080e92380e336144f6adafbd61975cf"
+      "sha256": "51c0a80be91a2f86770cff5fa5f98f60a997a68f24b26908445ab24e9d838f75"
     },
     {
       "path": "error-ui/src/errorUi.test.ts",
-      "sha256": "2f77facc693c61f8c5d37c38eb1424029d96892317f65a19575868e6ac5f391b"
+      "sha256": "5f693f203ddf8be3b0d7b21e86e3ea16c0ef9adccb51255bdd82ec860bae3000"
     },
     {
       "path": "error-ui/src/index.ts",
-      "sha256": "7bec1db85e24029d0840e4e5d8fd7066227c3c0faf56853489c2f0077019ce60"
+      "sha256": "3ff062ba2f4051a2e36f674c2a56c3db75dc1494cde907cd62dbbfc795fbb97a"
     },
     {
       "path": "error-ui/src/registries.ts",
-      "sha256": "a74a20a188d98ab15d81d88ab8f35dfe1ac918ade9f938c097f3b9d9f8e3838c"
+      "sha256": "2244c7b967fe524bcb0a3e1f717436fe50f1733f140e340a09921aae2786bdcc"
     }
   ],
-  "bundleSha256": "1d3900a996f3c4f15266d3e0f713f25f0a5ec7c0c4b3195c2790eebaa808c1b9"
+  "bundleSha256": "403dc2ca9610f50bd234a93b140bbf578e82bb0385e752cf268dbf2695bd1d91"
 }

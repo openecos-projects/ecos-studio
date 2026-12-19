@@ -153,10 +153,7 @@ import {
 } from '../services/windowService'
 import { electronLogger } from '../services/logger'
 import { setMenuActionEnabled } from '../services/menuService'
-import {
-  runWithDesktopOperationContext,
-  runWithWindowScope,
-} from '../services/windowScopeContext'
+import { runWithDesktopOperationContext } from '../services/windowScopeContext'
 import { replaySettings } from '../services/replayService'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 import {
@@ -751,16 +748,37 @@ function sanitizeBridgeValue(value: unknown, depth = 0): unknown {
 function classifyDesktopCategory(rawCode?: string): ErrorCategory {
   if (!rawCode) return 'engine_internal'
   const lower = rawCode.toLowerCase()
-  if (lower.includes('unauth') || lower.includes('forbidden') || lower.includes('permission') || lower === 'eacces' || lower === 'eperm') {
+  if (
+    lower.includes('unauth') ||
+    lower.includes('forbidden') ||
+    lower.includes('permission') ||
+    lower === 'eacces' ||
+    lower === 'eperm'
+  ) {
     return 'auth_security'
   }
-  if (lower.includes('not_found') || lower === 'enoent' || lower.includes('invalid') || lower.includes('validation')) {
+  if (
+    lower.includes('not_found') ||
+    lower === 'enoent' ||
+    lower.includes('invalid') ||
+    lower.includes('validation')
+  ) {
     return 'validation'
   }
-  if (lower === 'ebusy' || lower === 'eagain' || lower.includes('conflict') || lower.includes('lock')) {
+  if (
+    lower === 'ebusy' ||
+    lower === 'eagain' ||
+    lower.includes('conflict') ||
+    lower.includes('lock')
+  ) {
     return 'concurrency'
   }
-  if (lower === 'etimedout' || lower === 'econnreset' || lower.includes('network') || lower.includes('sidecar')) {
+  if (
+    lower === 'etimedout' ||
+    lower === 'econnreset' ||
+    lower.includes('network') ||
+    lower.includes('sidecar')
+  ) {
     return 'external_dependency'
   }
   if (lower === 'enospc' || lower.includes('too_large') || lower.includes('oom')) {
@@ -786,7 +804,8 @@ export function serializeIpcError(
     rawCode === 'ECONNRESET'
   const retryMode: RetryMode = retryable ? 'transient' : 'never'
   const taxonomyCode = rawCode
-    ? rawCode.includes('.') && /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/.test(rawCode)
+    ? rawCode.includes('.') &&
+      /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/.test(rawCode)
       ? rawCode
       : `desktop.${rawCode.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`
     : 'desktop.ipc_handler_failed'
@@ -794,7 +813,8 @@ export function serializeIpcError(
   const candidateDiag = isErr
     ? ((error as { diagnostic?: unknown }).diagnostic ??
       (isRecord((error as { ecosError?: unknown }).ecosError)
-        ? ((error as unknown as { ecosError: Record<string, unknown> }).ecosError.diagnostic)
+        ? (error as unknown as { ecosError: Record<string, unknown> }).ecosError
+            .diagnostic
         : undefined) ??
       (isRecord(rawDetails) ? rawDetails.diagnostic : undefined))
     : undefined
@@ -831,7 +851,8 @@ export function serializeIpcError(
       }
     : undefined
   const category: ErrorCategory =
-    projectedDiagnostic && (ERROR_CATEGORIES as readonly string[]).includes(projectedDiagnostic.category)
+    projectedDiagnostic &&
+    (ERROR_CATEGORIES as readonly string[]).includes(projectedDiagnostic.category)
       ? projectedDiagnostic.category
       : classifyDesktopCategory(rawCode)
   // P1-N15: Emit frozen error-envelope.v1 projected through studio_user privacy filter!

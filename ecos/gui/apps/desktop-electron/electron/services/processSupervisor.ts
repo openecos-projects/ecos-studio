@@ -110,7 +110,8 @@ export class ProcessSupervisor {
     this.lastExitCode = exitCode
     this.lastSignal = signal
     this.lastError =
-      errorMessage ?? `Sidecar ${this.name} exited unexpectedly (code=${exitCode}, signal=${signal})`
+      errorMessage ??
+      `Sidecar ${this.name} exited unexpectedly (code=${exitCode}, signal=${signal})`
     if (this.state === 'stopping' || this.state === 'stopped') {
       this.transition('stopped')
       return { shouldRestart: false, backoffMs: null }

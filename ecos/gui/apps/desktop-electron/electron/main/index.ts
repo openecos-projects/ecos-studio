@@ -389,9 +389,16 @@ function getDesktopServices() {
           event.message,
         )
         if (!decision.shouldRestart) {
-          electronLogger.error('[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s', sup.snapshot().state, event.message ?? 'unknown')
+          electronLogger.error(
+            '[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s',
+            sup.snapshot().state,
+            event.message ?? 'unknown',
+          )
         } else {
-          electronLogger.warn('[sidecar:ecc-backend] Restart scheduled after %dms backoff', decision.backoffMs ?? 0)
+          electronLogger.warn(
+            '[sidecar:ecc-backend] Restart scheduled after %dms backoff',
+            decision.backoffMs ?? 0,
+          )
         }
       }
     } else if (event.type === 'operation.started') {
@@ -400,7 +407,11 @@ function getDesktopServices() {
       if (typeof event.message === 'string') sup.recordLog(event.message)
       const decision = sup.handleUnexpectedExit(1, null, event.message)
       if (!decision.shouldRestart) {
-        electronLogger.error('[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s', sup.snapshot().state, event.message ?? 'unknown')
+        electronLogger.error(
+          '[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s',
+          sup.snapshot().state,
+          event.message ?? 'unknown',
+        )
       }
     }
   })
@@ -441,9 +452,16 @@ function getDesktopServices() {
               event.message,
             )
             if (!decision.shouldRestart) {
-              electronLogger.error('[sidecar:ecc-frontend] Circuit breaker OPEN (%s): %s', feSupervisor.snapshot().state, event.message ?? 'unknown')
+              electronLogger.error(
+                '[sidecar:ecc-frontend] Circuit breaker OPEN (%s): %s',
+                feSupervisor.snapshot().state,
+                event.message ?? 'unknown',
+              )
             } else {
-              electronLogger.warn('[sidecar:ecc-frontend] Restart scheduled after %dms backoff', decision.backoffMs ?? 0)
+              electronLogger.warn(
+                '[sidecar:ecc-frontend] Restart scheduled after %dms backoff',
+                decision.backoffMs ?? 0,
+              )
             }
           }
         } else {
