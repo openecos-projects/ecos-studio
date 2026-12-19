@@ -2,11 +2,15 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, it, expect, vi } from 'vitest'
 import { AiProviderGateway } from './aiProviderGateway'
+import * as probe from '../copilot/providerProbe'
 import { providerRequest } from '../copilot/providerTransport'
 
 const gateway = new AiProviderGateway({ turn: vi.fn() })
 const options = { provider: 'openai-compatible', egressPolicy: 'local_only' } as const
-afterEach(() => vi.unstubAllEnvs())
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
 it.each([200, 401, 404])(
   'diagnoses HTTP %s directly without disclosing secrets',
   async (status) => {
@@ -69,5 +73,60 @@ it.each(['[::1]', '127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.0.1'])(
 it('keeps egress policy authoritative', async () => {
   expect(
     await gateway.diagnoseAiProvider({ ...options, baseUrl: 'http://10.0.0.1' }),
-  ).toMatchObject({ reachable: false, errorCode: 'POLICY', httpStatus: null })
+  ).toMatchObject({
+    reachable: false,
+    errorCode: 'POLICY',
+    httpStatus: null,
+    ecos_error: { code: 'ai.provider.egress_blocked' },
+  })
+})
+
+it('sanitizes provider configuration errors before issuing a structured request', async () => {
+  const gateway = new AiProviderGateway({
+    turn: vi.fn().mockRejectedValue(new Error('hidden-configuration')),
+  })
+  await expect(
+    gateway.structured('request', (v): v is string => typeof v === 'string'),
+  ).rejects.toThrow('模型请求失败或返回的 RTL 格式无效。')
+})
+
+it('projects provider failure metadata without copying response bodies into diagnostics', async () => {
+  vi.spyOn(probe, 'fetchEndpointModels').mockRejectedValueOnce({
+    ecos_error: {
+      schema_version: 1,
+      occurrence_id: 'err_12345678',
+      code: 'ai.provider.upstream_unavailable',
+      category: 'external_dependency',
+      retryable: true,
+      retry_mode: 'transient',
+      message: 'hidden-body',
+      details: { response: 'hidden-provider-response' },
+    },
+  })
+  const result = await gateway.diagnoseAiProvider({
+    ...options,
+    baseUrl: 'http://127.0.0.1',
+  })
+  expect(result.ecos_error).toMatchObject({
+    occurrence_id: 'err_12345678',
+    code: 'ai.provider.upstream_unavailable',
+  })
+  expect(JSON.stringify(result)).not.toContain('hidden-')
+})
+
+it('classifies HTTP 503 without passing the server response through', async () => {
+  vi.spyOn(probe, 'fetchEndpointModels').mockImplementationOnce(async (input) => {
+    input.onResponse?.(503)
+    throw new Error('hidden-provider-body')
+  })
+  const result = await gateway.diagnoseAiProvider({
+    ...options,
+    baseUrl: 'http://127.0.0.1',
+  })
+  expect(result).toMatchObject({
+    reachable: false,
+    httpStatus: 503,
+    ecos_error: { code: 'ai.provider.upstream_unavailable', retry_mode: 'transient' },
+  })
+  expect(JSON.stringify(result)).not.toContain('hidden-')
 })

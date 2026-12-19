@@ -1,3 +1,5 @@
+import { providerEnvelope } from '../copilot/copilotErrors'
+import { errorEnvelope } from '../errorEnvelope'
 import type { AiProviderDiagnostic } from '@ecos-studio/shared'
 import type { CopilotProfiles } from '../copilot/copilotProfiles'
 import { parseEndpoint } from '../copilot/networkPolicy'
@@ -80,16 +82,36 @@ export class AiProviderGateway {
                     ]
       result.errorCode = code
       result.fixHints.push(hint)
+      const incoming = providerEnvelope(error, hint, input.apiKey)
+      if (incoming) result.ecos_error = incoming
+      else if (code === 'POLICY')
+        result.ecos_error = errorEnvelope(
+          'ai.provider.egress_blocked',
+          'auth_security',
+          'with_changes',
+          hint,
+        )
+      else if (code === 'CONNECTION_FAILED' || (status && status >= 500))
+        result.ecos_error = errorEnvelope(
+          'ai.provider.upstream_unavailable',
+          'external_dependency',
+          'transient',
+          hint,
+        )
     }
     result.latencyMs = Date.now() - start
     return result
   }
   async structured<T>(prompt: string, validate: (v: unknown) => v is T): Promise<T> {
-    const { config, key } = await this.profiles.turn()
-    const model = config.roleBindings?.coding_repair || config.model
-    if (config.sourceKind === 'offline' || config.mode !== 'byok' || !model.trim())
-      throw Error('请选择可用的模型服务。')
+    let policy: string | undefined
+    let credential: string | null = null
     try {
+      const { config, key } = await this.profiles.turn()
+      policy = config.egressPolicy
+      credential = key
+      const model = config.roleBindings?.coding_repair || config.model
+      if (config.sourceKind === 'offline' || config.mode !== 'byok' || !model.trim())
+        throw Error('请选择可用的模型服务。')
       const text = await requestProviderCompletion(
         { ...config, provider: config.byokProvider, apiKey: key, model },
         redactSecrets(prompt, key),
@@ -99,17 +121,31 @@ export class AiProviderGateway {
         throw Error('Invalid RTL response')
       return data
     } catch (error) {
-      throw sanitizedProviderError(error, config.egressPolicy)
+      throw sanitizedProviderError(error, policy, credential)
     }
   }
 }
 
 // Provider errors may contain credentials and response bodies. Do not pass them across IPC.
-function sanitizedProviderError(error: unknown, policy: string) {
-  if (
+function sanitizedProviderError(error: unknown, policy?: string, key?: string | null) {
+  if (error instanceof Error && error.message === '请选择可用的模型服务。')
+    return Error('请选择可用的模型服务。')
+  const blocked =
+    policy &&
     error instanceof Error &&
     error.message.startsWith('Copilot endpoint blocked by egress policy')
-  )
-    return Error('RTL Studio blocked by egress policy: ' + policy)
-  return Error('模型请求失败或返回的 RTL 格式无效。')
+  const message = blocked
+    ? 'RTL Studio blocked by egress policy: ' + policy
+    : '模型请求失败或返回的 RTL 格式无效。'
+  const ecos_error =
+    providerEnvelope(error, message, key) ??
+    (blocked
+      ? errorEnvelope(
+          'ai.provider.egress_blocked',
+          'auth_security',
+          'with_changes',
+          message,
+        )
+      : undefined)
+  return Object.assign(new Error(message), { ecos_error })
 }

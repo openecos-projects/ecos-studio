@@ -1,19 +1,8 @@
+import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import type { TimingEstimateService } from '../services/timingEstimateService'
 import { registerAreaEstimateIpc } from './registerAreaEstimateIpc'
 import type { AreaEstimateService } from '../services/areaEstimateService'
-import { frontendProjectRuns } from '../services/frontendProjectRuns'
-import {
-  ERROR_CATEGORIES,
-  projectDiagnosticForAudience,
-  projectEcosErrorForAudience,
-  safeRedactText,
-  validateDiagnosticRecord,
-  type DiagnosticRecord,
-  type DiagnosticSummary,
-  type EcosError,
-  type ErrorCategory,
-  type RetryMode,
-} from '@ecos/error-core'
+import { serializeIpcError, type DesktopBridgeErrorResult } from './ipcErrors'
 import {
   registerAiWorkspaceIpc,
   aiWorkspaceWrites,
@@ -156,7 +145,10 @@ import {
 } from '../services/windowService'
 import { electronLogger } from '../services/logger'
 import { setMenuActionEnabled } from '../services/menuService'
-import { runWithDesktopOperationContext } from '../services/windowScopeContext'
+import {
+  getDesktopOperationContext,
+  runWithDesktopOperationContext,
+} from '../services/windowScopeContext'
 import { replaySettings } from '../services/replayService'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 import {
@@ -191,23 +183,11 @@ import type {
   SidecarName,
 } from '../services/processSupervisor'
 
+export { serializeIpcError }
+
 export type IpcMainLike = Pick<IpcMain, 'handle'>
 
 type IpcHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
-
-interface DesktopBridgeErrorResult {
-  error: {
-    code?: string
-    details?: unknown
-    diagnostic?: DiagnosticRecord
-    ecos_error?: EcosError
-    message: string
-    name: string
-    requestId?: string
-    retryable?: boolean
-  }
-  ok: false
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -705,195 +685,6 @@ function isNodeErrorWithCode(error: unknown, code: string): boolean {
   )
 }
 
-function readErrorPath(error: unknown): string | null {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'path' in error &&
-    typeof error.path === 'string'
-  ) {
-    return error.path
-  }
-
-  return null
-}
-
-function summarizeProjectBinaryReadError(path: string, error: unknown): string {
-  if (isNodeErrorWithCode(error, 'ENOENT')) {
-    const errorPath = readErrorPath(error) ?? path
-    return `[workspace] Missing project binary file: ${errorPath}`
-  }
-
-  return `[workspace] Failed to read project binary file: ${path}`
-}
-
-function sanitizeBridgeValue(value: unknown, depth = 0): unknown {
-  if (value === null || value === undefined) return value
-  // P1-N15: Never leak raw unredacted objects/strings when recursion depth exceeds bound.
-  if (depth > 4) return '[TRUNCATED]'
-  if (typeof value === 'string') return safeRedactText(value) ?? '[REDACTED]'
-  if (typeof value === 'number' || typeof value === 'boolean') return value
-  if (Array.isArray(value)) {
-    return value.slice(0, 32).map((item) => sanitizeBridgeValue(item, depth + 1))
-  }
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 32)) {
-      if (/(?:token|secret|password|authorization|cookie|api_key|private_key)/i.test(k)) {
-        out[k] = '[REDACTED]'
-      } else {
-        out[k] = sanitizeBridgeValue(v, depth + 1)
-      }
-    }
-    return out
-  }
-  return undefined
-}
-
-function classifyDesktopCategory(rawCode?: string): ErrorCategory {
-  if (!rawCode) return 'engine_internal'
-  const lower = rawCode.toLowerCase()
-  if (
-    lower.includes('unauth') ||
-    lower.includes('forbidden') ||
-    lower.includes('permission') ||
-    lower === 'eacces' ||
-    lower === 'eperm'
-  ) {
-    return 'auth_security'
-  }
-  if (
-    lower.includes('not_found') ||
-    lower === 'enoent' ||
-    lower.includes('invalid') ||
-    lower.includes('validation')
-  ) {
-    return 'validation'
-  }
-  if (
-    lower === 'ebusy' ||
-    lower === 'eagain' ||
-    lower.includes('conflict') ||
-    lower.includes('lock')
-  ) {
-    return 'concurrency'
-  }
-  if (
-    lower === 'etimedout' ||
-    lower === 'econnreset' ||
-    lower.includes('network') ||
-    lower.includes('sidecar')
-  ) {
-    return 'external_dependency'
-  }
-  if (lower === 'enospc' || lower.includes('too_large') || lower.includes('oom')) {
-    return 'resource'
-  }
-  return 'engine_internal'
-}
-
-export function serializeIpcError(
-  error: unknown,
-  requestId: string,
-): DesktopBridgeErrorResult['error'] {
-  const isErr = error instanceof Error
-  const rawDetails = isErr ? (error as { details?: unknown }).details : undefined
-  const rawCode =
-    isErr && typeof (error as NodeJS.ErrnoException).code === 'string'
-      ? (error as NodeJS.ErrnoException).code
-      : undefined
-  const retryable =
-    rawCode === 'EAGAIN' ||
-    rawCode === 'EBUSY' ||
-    rawCode === 'ETIMEDOUT' ||
-    rawCode === 'ECONNRESET'
-  const retryMode: RetryMode = retryable ? 'transient' : 'never'
-  const taxonomyCode = rawCode
-    ? rawCode.includes('.') &&
-      /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/.test(rawCode)
-      ? rawCode
-      : `desktop.${rawCode.toLowerCase().replace(/[^a-z0-9_]/g, '_')}`
-    : 'desktop.ipc_handler_failed'
-  const rawMessage = isErr ? error.message : String(error)
-  const candidateDiag = isErr
-    ? ((error as { diagnostic?: unknown }).diagnostic ??
-      (isRecord((error as { ecosError?: unknown }).ecosError)
-        ? (error as unknown as { ecosError: Record<string, unknown> }).ecosError
-            .diagnostic
-        : undefined) ??
-      (isRecord(rawDetails) ? rawDetails.diagnostic : undefined))
-    : undefined
-  let forwardedDiagnostic: DiagnosticRecord | undefined
-  if (isRecord(candidateDiag)) {
-    const validated = validateDiagnosticRecord(candidateDiag)
-    if (validated.valid && validated.value) {
-      forwardedDiagnostic = validated.value
-    }
-  }
-  const projectedDiagnostic = forwardedDiagnostic
-    ? projectDiagnosticForAudience(forwardedDiagnostic, 'studio_user')
-    : undefined
-  const diagnosticSummary: DiagnosticSummary | undefined = projectedDiagnostic
-    ? {
-        occurrence_id: projectedDiagnostic.occurrence_id,
-        fingerprint: projectedDiagnostic.fingerprint,
-        code: projectedDiagnostic.code,
-        category: projectedDiagnostic.category,
-        severity: projectedDiagnostic.severity,
-        confidence: projectedDiagnostic.confidence,
-        origin: projectedDiagnostic.origin,
-        step_id: projectedDiagnostic.correlation.step_id ?? null,
-        tool: projectedDiagnostic.producer.tool ?? null,
-        rule_id: projectedDiagnostic.producer.rule_id ?? null,
-        rule_maturity: projectedDiagnostic.producer.rule_maturity ?? null,
-        summary: projectedDiagnostic.summary,
-        outcome: {
-          execution: projectedDiagnostic.outcome.execution,
-          domain: projectedDiagnostic.outcome.domain,
-          gate: projectedDiagnostic.outcome.gate,
-          integrity: projectedDiagnostic.outcome.integrity,
-        },
-      }
-    : undefined
-  const category: ErrorCategory =
-    projectedDiagnostic &&
-    (ERROR_CATEGORIES as readonly string[]).includes(projectedDiagnostic.category)
-      ? projectedDiagnostic.category
-      : classifyDesktopCategory(rawCode)
-  // P1-N15: Emit frozen error-envelope.v1 projected through studio_user privacy filter!
-  const projected = projectEcosErrorForAudience(
-    {
-      schema_version: 1,
-      occurrence_id: `err_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-      code: projectedDiagnostic ? projectedDiagnostic.code : taxonomyCode,
-      category,
-      retryable,
-      retry_mode: retryMode,
-      message: rawMessage,
-      request_id: requestId,
-      ...(diagnosticSummary ? { diagnostic: diagnosticSummary } : {}),
-    },
-    'studio_user',
-  )
-  const sanitizedDetails =
-    isRecord(rawDetails) || Array.isArray(rawDetails)
-      ? sanitizeBridgeValue(rawDetails)
-      : undefined
-
-  return {
-    ...(rawCode !== undefined ? { code: rawCode } : {}),
-    ...(sanitizedDetails !== undefined ? { details: sanitizedDetails } : {}),
-    ...(projectedDiagnostic !== undefined ? { diagnostic: projectedDiagnostic } : {}),
-    ecos_error: projected,
-    message: projected.message,
-    name: isErr ? error.name : 'Error',
-    requestId,
-    retryable,
-  }
-}
-
-const serializeError = serializeIpcError
-
 function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   // Force quit deliberately rejects in-flight sidecar operations.
   if (isNodeErrorWithCode(error, 'ECC_SIDECAR_FORCE_QUIT')) return true
@@ -920,12 +711,15 @@ function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   )
 }
 
-function summarizeIpcError(channel: string, args: unknown[], error: unknown): string {
-  if (channel === desktopApiIpcChannels.workspaceReadProjectBinaryFile) {
-    return summarizeProjectBinaryReadError(String(args[0] ?? ''), error)
-  }
-
-  return `[ipc] Handler ${channel} failed`
+// File logs persist Error stacks. Only record projected identifiers and classification.
+function warnIpcFailure(message: string, error: DesktopBridgeErrorResult['error']) {
+  const { code, category, occurrence_id } = error.ecos_error
+  electronLogger.warn(message, {
+    code,
+    category,
+    occurrence_id,
+    requestId: error.requestId,
+  })
 }
 
 function wrapIpcHandler(channel: string, handler: IpcHandler): IpcHandler {
@@ -936,13 +730,10 @@ function wrapIpcHandler(channel: string, handler: IpcHandler): IpcHandler {
       try {
         return await handler(event, ...args)
       } catch (error) {
-        if (!shouldSilenceIpcError(channel, error)) {
-          electronLogger.warn(summarizeIpcError(channel, args, error), error)
-        }
-        return {
-          error: serializeError(error, requestId),
-          ok: false,
-        }
+        const serialized = serializeIpcError(error, requestId)
+        if (!shouldSilenceIpcError(channel, error))
+          warnIpcFailure(`[ipc] Handler ${channel} failed`, serialized)
+        return { error: serialized, ok: false }
       }
     }
     return await runWithDesktopOperationContext(
@@ -1570,9 +1361,9 @@ export function registerIpc(
 
     const onDestroyed = (): void => {
       void detachTrackedWorkspaceHandle(workspaceHandle).catch((error: unknown) => {
-        electronLogger.warn(
-          `[ipc] Failed to release workspace handle during window teardown: ${workspaceHandle}`,
-          error,
+        warnIpcFailure(
+          '[ipc] Failed to release workspace handle during window teardown',
+          serializeIpcError(error, randomUUID()),
         )
       })
     }
@@ -2341,9 +2132,12 @@ export function registerIpc(
           pendingRoots,
         )
       } catch (error) {
-        electronLogger.warn(
-          '[workspace] Failed to persist external source approval: %s',
-          error instanceof Error ? error.message : String(error),
+        warnIpcFailure(
+          '[workspace] Failed to persist external source approval',
+          serializeIpcError(
+            error,
+            getDesktopOperationContext()?.requestId ?? randomUUID(),
+          ),
         )
       }
     }

@@ -41,9 +41,9 @@ export const ECC_STEP_DIRECTORIES: Readonly<Record<string, EccStepDirectoryRow>>
   },
   macroPlacement: {
     persisted: 'macro_placement',
-    tool: 'dreamplace',
-    base: 'macro_placement_dreamplace',
-    legacy: ['macroPlacement_dreamplace'],
+    tool: 'ecc',
+    base: 'macro_placement_ecc',
+    legacy: ['macroPlacement_dreamplace', 'macro_placement_dreamplace'],
   },
   postFloorplan: {
     persisted: 'post_floorplan',
@@ -166,6 +166,32 @@ export const ECC_STEP_FLOW_INDEX: Readonly<Record<string, number>> = {
   Harden: 22,
 }
 
+/** Optional KLayout artifacts. Their presence does not authorize running a step. */
+export const ECC_POST_HARDEN_STEPS = [
+  'chip_finish',
+  'dummy_fill',
+  'gds_drc',
+  'density_check',
+  'gds_antenna',
+  'gds_lvs',
+] as const
+
+export const ECC_POST_HARDEN_STEP_DIRECTORIES: Readonly<
+  Record<string, EccStepDirectoryRow>
+> = Object.fromEntries(
+  ECC_POST_HARDEN_STEPS.map((persisted) => [
+    persisted,
+    { persisted, tool: 'klayout', base: persisted + '_klayout', legacy: [] },
+  ]),
+)
+
+const postHardenIndices = new Map<string, number>(
+  ECC_POST_HARDEN_STEPS.map((step, index) => [
+    step,
+    ECC_STEP_FLOW_INDEX.Harden + 1 + index,
+  ]),
+)
+
 /** The subset of a `home/flow.json` step record resolution needs. */
 export interface EccFlowStepDirectoryRecord {
   readonly name?: unknown
@@ -184,7 +210,10 @@ function normalizeName(value: unknown): string {
 const ROW_BY_NAME: ReadonlyMap<string, { stage: string; row: EccStepDirectoryRow }> =
   (() => {
     const map = new Map<string, { stage: string; row: EccStepDirectoryRow }>()
-    for (const [stage, row] of Object.entries(ECC_STEP_DIRECTORIES)) {
+    for (const [stage, row] of Object.entries({
+      ...ECC_STEP_DIRECTORIES,
+      ...ECC_POST_HARDEN_STEP_DIRECTORIES,
+    })) {
       for (const name of [stage, row.persisted]) {
         const key = normalizeName(name)
         if (key) map.set(key, { stage, row })
@@ -225,7 +254,7 @@ export function eccStepLegacyDirectory(step: string): string {
  */
 export function eccStepDirectoryCanonical(step: string): string {
   const { stage, row } = directoryRow(step)
-  const index = ECC_STEP_FLOW_INDEX[stage]
+  const index = ECC_STEP_FLOW_INDEX[stage] ?? postHardenIndices.get(stage)
   return index === undefined ? row.base : `${String(index).padStart(2, '0')}_${row.base}`
 }
 
@@ -235,7 +264,7 @@ function recordedDirectory(
   const directory = record?.directory
   if (typeof directory !== 'string') return null
   const name = directory.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop()
-  return name ? name : null
+  return name && name !== '.' && name !== '..' && !name.includes('\0') ? name : null
 }
 
 function recordMatchesRow(
@@ -254,7 +283,7 @@ function recordMatchesRow(
  * Resolve the step directory a workspace uses, mirroring ECC
  * `data/step/directories.py`.
  *
- * 1. the `directory` the step's `home/flow.json` record records wins;
+ * 1. the latest matching `home/flow.json` record supplies the directory;
  * 2. a record that predates the rename (`place`) keeps the pre-rename stems
  *    (`place_dreamplace`) and one that names the step in the persisted
  *    spelling (`placement`) keeps the unindexed post-rename stem
@@ -267,7 +296,7 @@ export function resolveEccStepDirectory(
   flowSteps?: readonly EccFlowStepDirectoryRecord[] | null,
 ): string {
   const { stage, row } = directoryRow(step)
-  const record = flowSteps?.find((item) => recordMatchesRow(item, stage, row))
+  const record = flowSteps?.findLast((item) => recordMatchesRow(item, stage, row))
   const recorded = recordedDirectory(record)
   if (recorded) return recorded
   if (flowSteps?.length && !flowSteps.some((item) => recordedDirectory(item))) {

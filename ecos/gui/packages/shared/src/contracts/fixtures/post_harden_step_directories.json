@@ -1,0 +1,38 @@
+{
+  "chip_finish": {
+    "persisted": "chip_finish",
+    "tool": "klayout",
+    "base": "chip_finish_klayout",
+    "legacy": []
+  },
+  "dummy_fill": {
+    "persisted": "dummy_fill",
+    "tool": "klayout",
+    "base": "dummy_fill_klayout",
+    "legacy": []
+  },
+  "gds_drc": {
+    "persisted": "gds_drc",
+    "tool": "klayout",
+    "base": "gds_drc_klayout",
+    "legacy": []
+  },
+  "density_check": {
+    "persisted": "density_check",
+    "tool": "klayout",
+    "base": "density_check_klayout",
+    "legacy": []
+  },
+  "gds_antenna": {
+    "persisted": "gds_antenna",
+    "tool": "klayout",
+    "base": "gds_antenna_klayout",
+    "legacy": []
+  },
+  "gds_lvs": {
+    "persisted": "gds_lvs",
+    "tool": "klayout",
+    "base": "gds_lvs_klayout",
+    "legacy": []
+  }
+}

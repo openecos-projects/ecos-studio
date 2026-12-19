@@ -226,7 +226,7 @@ function sanitizeFacts(
         result[key] = redacted
       }
     } else if (
-      typeof value === 'number' ||
+      (typeof value === 'number' && Number.isFinite(value)) ||
       typeof value === 'boolean' ||
       value === null
     ) {
@@ -618,6 +618,16 @@ export function projectDiagnosticForAudience(
   return assertNoLeakedSecrets(projected)
 }
 
+// Redaction can expand even schema-valid input. Count Unicode code points on output.
+function limitText(text: string, maximum: number): string {
+  let end = 0
+  for (const char of text) {
+    if (maximum-- === 0) break
+    end += char.length
+  }
+  return text.slice(0, end).toWellFormed()
+}
+
 export function projectEcosErrorForAudience(
   error: EcosError,
   audience: Audience,
@@ -633,18 +643,28 @@ export function projectEcosErrorForAudience(
     stripIdentities: isExportSafe(safeAudience),
     customRedactor: options.customRedactor,
   }
-  const safeMessage =
-    safeRedactText(error.message, redactOpts) ?? `Operation failed (${error.code})`
+  const redact = (value: string, max: number, fallback: string) =>
+    limitText(safeRedactText(value, redactOpts) || fallback, max)
+  const optionalText = (value: string | null | undefined, max: number) => {
+    if (typeof value !== 'string') return value
+    const cleaned = safeRedactText(value, redactOpts)
+    return cleaned === null ? null : limitText(cleaned, max)
+  }
+  const safeMessage = redact(error.message, 1024, `Operation failed (${error.code})`)
 
   const safeDetails = error.details
-    ? sanitizeFacts(error.details, safeAudience, options.customRedactor)
+    ? Object.fromEntries(
+        Object.entries(
+          sanitizeFacts(error.details, safeAudience, options.customRedactor),
+        ).slice(0, 32),
+      )
     : undefined
 
   const safeFieldErrors = error.field_errors
-    ? error.field_errors.map((fe) => ({
-        path: safeRedactText(fe.path, redactOpts) ?? 'redacted',
-        code: safeRedactText(fe.code, redactOpts) ?? 'invalid',
-        message: safeRedactText(fe.message, redactOpts) ?? 'Invalid field',
+    ? error.field_errors.slice(0, 64).map((fe) => ({
+        path: redact(fe.path, 256, 'redacted'),
+        code: redact(fe.code, 128, 'invalid'),
+        message: redact(fe.message, 512, 'Invalid field'),
       }))
     : undefined
 
@@ -660,35 +680,22 @@ export function projectEcosErrorForAudience(
         confidence: error.diagnostic.confidence,
         origin: error.diagnostic.origin,
         ...(error.diagnostic.step_id !== undefined
-          ? {
-              step_id:
-                typeof error.diagnostic.step_id === 'string'
-                  ? (safeRedactText(error.diagnostic.step_id, redactOpts) ?? null)
-                  : null,
-            }
+          ? { step_id: optionalText(error.diagnostic.step_id, 128) }
           : {}),
         ...(error.diagnostic.tool !== undefined
-          ? {
-              tool:
-                typeof error.diagnostic.tool === 'string'
-                  ? (safeRedactText(error.diagnostic.tool, redactOpts) ?? null)
-                  : null,
-            }
+          ? { tool: optionalText(error.diagnostic.tool, 64) }
           : {}),
         ...(error.diagnostic.rule_id !== undefined
-          ? {
-              rule_id:
-                typeof error.diagnostic.rule_id === 'string'
-                  ? (safeRedactText(error.diagnostic.rule_id, redactOpts) ?? null)
-                  : null,
-            }
+          ? { rule_id: optionalText(error.diagnostic.rule_id, 128) }
           : {}),
         ...(error.diagnostic.rule_maturity !== undefined
           ? { rule_maturity: error.diagnostic.rule_maturity }
           : {}),
-        summary:
-          safeRedactText(error.diagnostic.summary, redactOpts) ??
+        summary: redact(
+          error.diagnostic.summary,
+          512,
           `Diagnostic ${error.diagnostic.code}`,
+        ),
         outcome: {
           execution: error.diagnostic.outcome.execution,
           domain: error.diagnostic.outcome.domain,
@@ -698,18 +705,12 @@ export function projectEcosErrorForAudience(
       }
     : undefined
 
-  const safeRequestId =
-    typeof error.request_id === 'string'
-      ? (safeRedactText(error.request_id, redactOpts) ?? null)
-      : error.request_id
+  const safeRequestId = optionalText(error.request_id, 128)
   const safeTraceId =
     typeof error.trace_id === 'string'
       ? (safeRedactText(error.trace_id, redactOpts) ?? null)
       : error.trace_id
-  const safeMessageKey =
-    typeof error.message_key === 'string'
-      ? (safeRedactText(error.message_key, redactOpts) ?? null)
-      : error.message_key
+  const safeMessageKey = optionalText(error.message_key, 160)
 
   // P0-N01: Build strictly from explicit whitelist — NEVER copy unknown extra fields.
   return assertNoLeakedSecrets({

@@ -102,7 +102,9 @@ vi.mock('../services/menuService', () => ({
   setMenuActionEnabled,
 }))
 
-import { registerIpc, type DesktopBridgeServices } from './registerIpc'
+import { validateEcosError } from '@ecos/error-core'
+import desktopErrors from '../../../../contracts/desktop-errors.v1.json'
+import { registerIpc, serializeIpcError, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
 import { ProjectScopeService } from '../services/projectScopeService'
 import { runWithWindowScope } from '../services/windowScopeContext'
@@ -1385,6 +1387,28 @@ describe('registerIpc', () => {
     ).toHaveBeenCalledWith('/tmp/project', ['/tmp/external-rtl'])
   })
 
+  it('keeps approval persistence errors out of the workspace log', async () => {
+    const { handlers, services } = registerHandlers()
+    fromWebContents.mockReturnValue(createWindowDouble(false))
+    services.workspaceService.registerProjectRoot.mockResolvedValue('/tmp/project')
+    services.workspaceService.listPendingExternalReadRoots.mockResolvedValue([
+      '/tmp/external',
+    ])
+    services.workspaceService.approvePendingExternalReadRoots.mockRejectedValue(
+      new Error('hidden-failure'),
+    )
+    showMessageBox.mockResolvedValue({ response: 1 })
+    await handlers.get(desktopApiIpcChannels.workspaceRegisterProjectRoot)?.(
+      { sender: { id: 7 } },
+      '/tmp/project',
+    )
+    expect(electronLogger.warn).toHaveBeenCalledWith(
+      '[workspace] Failed to persist external source approval',
+      expect.objectContaining({ code: 'desktop.ipc_handler_failed' }),
+    )
+    expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toContain('hidden-failure')
+  })
+
   it('keeps external frontend roots blocked when native confirmation is denied', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 7 } }
@@ -2083,8 +2107,166 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).toHaveBeenCalledWith(
       '[ipc] Handler settings:get failed',
-      error,
+      {
+        code: 'desktop.ipc_handler_failed',
+        category: 'engine_internal',
+        occurrence_id: expect.stringMatching(/^err_/),
+        requestId: expect.any(String),
+      },
     )
+  })
+
+  it('projects a validated upstream envelope before translating legacy codes or logging', async () => {
+    const { handlers, services } = registerHandlers()
+    const diagnostic = {
+      occurrence_id: 'diag_12345678',
+      fingerprint: 'v2:' + 'b'.repeat(32),
+      code: 'operation.compilation_failed',
+      category: 'domain_gate',
+      severity: 'error',
+      confidence: 'confirmed',
+      origin: 'native',
+      summary: 'Synthesis failed. Bearer hidden-credential',
+      outcome: {
+        execution: 'failed',
+        domain: 'unknown',
+        gate: 'fail',
+        integrity: 'verified',
+      },
+    }
+    const envelope = {
+      schema_version: 1,
+      occurrence_id: 'err_12345678',
+      code: 'tool.not_available',
+      category: 'external_dependency',
+      request_id: 'upstream-request',
+      trace_id: 'a'.repeat(32),
+      retryable: true,
+      retry_mode: 'transient',
+      message: 'Missing tool. accessToken=hidden-credential',
+      diagnostic,
+    }
+    const error = Object.assign(new Error('hidden-body'), {
+      code: 'EPERM',
+      stack: 'hidden-stack',
+      details: { response: 'hidden-response' },
+      ecos_error: envelope,
+    })
+    services.settingsStore.get.mockRejectedValue(error)
+    const result = await handlers.get(desktopApiIpcChannels.settingsGet)!(
+      { sender: { id: 1 } },
+      'recent_projects',
+    )
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: envelope.code,
+        retryable: true,
+        message: expect.stringContaining('Missing tool'),
+        ecos_error: {
+          ...envelope,
+          message: expect.stringContaining('Missing tool'),
+          diagnostic: {
+            ...diagnostic,
+            summary: expect.stringContaining('Synthesis failed'),
+          },
+        },
+      },
+    })
+    expect(result).not.toHaveProperty('error.diagnostic')
+    expect(JSON.stringify(result)).not.toContain('hidden-')
+    expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toMatch(
+      /hidden-|Missing tool|Synthesis failed/,
+    )
+    expect(electronLogger.warn).toHaveBeenCalledWith(
+      '[ipc] Handler settings:get failed',
+      expect.objectContaining({
+        code: envelope.code,
+        occurrence_id: envelope.occurrence_id,
+      }),
+    )
+  })
+
+  it.each([
+    ['EACCES', 'desktop.ipc_unauthorized'],
+    ['SETTINGS_CORRUPT', 'desktop.settings_corrupt'],
+    ['ECC_SIDECAR_UNAVAILABLE', 'desktop.sidecar_unavailable'],
+    ['SOME_UNREGISTERED_CODE', 'desktop.ipc_handler_failed'],
+    ['desktop.invented', 'desktop.ipc_handler_failed'],
+    ['constructor', 'desktop.ipc_handler_failed'],
+  ])('translates %s through the registered desktop allowlist', (code, expected) => {
+    const failure = serializeIpcError(
+      Object.assign(new Error('failure'), {
+        code,
+        ecos_error: { schema_version: 1, code: 'tool.untrusted' },
+      }),
+      'ipc-request',
+    )
+    expect(failure.ecos_error.code).toBe(expected)
+    expect(desktopErrors.codes).toHaveProperty([expected], {
+      category: failure.ecos_error.category,
+      retry_mode: failure.ecos_error.retry_mode,
+      default_severity: expect.any(String),
+      summary_en: expect.any(String),
+      summary_zh: expect.any(String),
+    })
+    expect(validateEcosError(failure.ecos_error).valid).toBe(true)
+  })
+
+  it('fails closed when nested fields cannot be projected as a valid envelope', () => {
+    const failure = serializeIpcError(
+      {
+        ecos_error: {
+          schema_version: 1,
+          occurrence_id: 'err_12345678',
+          code: 'tool.not_available',
+          category: 'external_dependency',
+          retryable: false,
+          retry_mode: 'never',
+          message: 'hidden-message',
+          field_errors: [null],
+        },
+      },
+      'req-abc',
+    )
+    expect(failure.ecos_error.code).toBe('desktop.ipc_handler_failed')
+    expect(JSON.stringify(failure)).not.toContain('hidden-message')
+  })
+
+  it('preserves legacy cancellation codes alongside the canonical envelope', () => {
+    const failure = serializeIpcError(
+      Object.assign(new Error('cancelled'), {
+        code: 'ECC_AREA_ESTIMATE_CANCELLED',
+        ecos_error: {
+          schema_version: 1,
+          occurrence_id: 'err_12345678',
+          code: 'operation.cancelled',
+          category: 'engine_internal',
+          retryable: false,
+          retry_mode: 'never',
+          message: 'cancelled',
+        },
+      }),
+      'req-abc',
+    )
+    expect(failure).toMatchObject({
+      code: 'ECC_AREA_ESTIMATE_CANCELLED',
+      ecos_error: { code: 'operation.cancelled', occurrence_id: 'err_12345678' },
+    })
+  })
+
+  it('bounds the projected message by Unicode characters and sanitizes legacy details', () => {
+    const error = Object.assign(new Error('token=abcd ' + '🌳'.repeat(1100)), {
+      details: {
+        apiKey: 'hidden-api',
+        nested: { stack: 'hidden-stack', accessToken: 'hidden-value' },
+      },
+    })
+    const dto = serializeIpcError(error, 'req-abc')
+    expect(Array.from(dto.message)).toHaveLength(1024)
+    expect(dto.message.endsWith('🌳')).toBe(true)
+    expect(validateEcosError(dto.ecos_error).valid).toBe(true)
+    expect(JSON.stringify(dto)).not.toMatch(/hidden-|abcd/)
   })
 
   it('looks up the event window and uses it for window controls', async () => {
@@ -4979,6 +5161,27 @@ describe('registerIpc', () => {
     )
 
     expect(services.createWindow).toHaveBeenCalledWith({ initialRoute: '/' })
+  })
+
+  it('keeps the handle and exception out of teardown warnings', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'hidden-handle',
+    })
+    services.eccRuntimeService.releaseWorkspace.mockRejectedValue(
+      new Error('hidden-failure'),
+    )
+    await openBackendWorkspace(handlers, { sender }, { directory: '/work/demo' })
+    sender.emit('destroyed')
+    await vi.waitFor(() =>
+      expect(electronLogger.warn).toHaveBeenCalledWith(
+        '[ipc] Failed to release workspace handle during window teardown',
+        expect.objectContaining({ code: 'desktop.ipc_handler_failed' }),
+      ),
+    )
+    expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toContain('hidden-')
   })
 
   it('marks a destroyed renderer Workspace lease for lifecycle-aware release', async () => {

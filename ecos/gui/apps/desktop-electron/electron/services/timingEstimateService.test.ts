@@ -165,6 +165,7 @@ it('rejects malformed output, unsupported versions and missing runtimes', async 
   const old = await mockCli('echo "No such command timing-estimate" >&2; exit 2')
   await expect(old.service.run(1, input, resolve)).rejects.toMatchObject({
     code: 'ECC_TIMING_ESTIMATE_UNSUPPORTED',
+    ecos_error: { code: 'tool.not_available' },
   })
   const broken = await mockCli('echo "{}"')
   await expect(broken.service.run(1, input, resolve)).rejects.toThrow('时序数据')
@@ -177,11 +178,15 @@ it('aborts process groups on close and timeout, rejecting overlapping jobs', asy
   await vi.waitFor(async () => expect(await log()).toContain('--no-clock'))
   await expect(service.run(1, input, resolve)).rejects.toThrow('正在运行')
   service.clearWindow(1)
-  await expect(pending).rejects.toMatchObject({ code: 'ECC_TIMING_ESTIMATE_CANCELLED' })
+  await expect(pending).rejects.toMatchObject({
+    code: 'ECC_TIMING_ESTIMATE_CANCELLED',
+    ecos_error: { code: 'operation.cancelled' },
+  })
   expect(service.running).toBe(false)
   const timed = await mockCli('sleep 30 & wait', 100)
   await expect(timed.service.run(1, input, resolve)).rejects.toMatchObject({
     code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+    ecos_error: { code: 'resource.wall_timeout' },
   })
 })
 
@@ -255,4 +260,102 @@ it('suggests an executable override for preflight on older ECC runtimes', async 
   expect((await assess({ ...input, targetProfile: 'free' })).error).toContain(
     'ECC_TIMING_ESTIMATE_BIN',
   )
+})
+
+it.each(['sta_failed', 'failed', 'resource_limit'])(
+  'decodes the real timing exit 1 contract for %s, including preflight',
+  async (status) => {
+    const { root, service } = await mockCli('cat "$FIXTURE/$1"; exit 1')
+    await writeFile(
+      join(root, 'timing-estimate'),
+      JSON.stringify({
+        ...measurement,
+        status,
+        warnings: ['credential=hidden-warning'],
+        postSynthSta: null,
+        criticalPaths: [],
+        resourceUsage: { wallMs: 42, peakRssMb: 100, accessToken: 'hidden-key' },
+      }),
+    )
+    const expected = {
+      ecos_error: {
+        code: 'operation.compilation_failed',
+        details: { status, profileId: 'fast-timing-v1', wallMs: 42, peakRssMb: 100 },
+      },
+    }
+    await expect(service.run(1, input, resolve)).rejects.toMatchObject(expected)
+    const assess = createPpaPreflight({
+      executable: () => null,
+      environment: () => ({ ...process.env, FIXTURE: root }),
+    })
+    const result = await assess({ ...input, targetProfile: 'free' })
+    expect(result).toMatchObject(expected)
+    expect(JSON.stringify(result)).not.toMatch(/hidden-|warnings|criticalPaths/)
+  },
+)
+
+it.each(['stdout', 'stderr'])(
+  'preserves a valid native envelope on %s and drops private output',
+  async (stream) => {
+    const { service, root } = await mockCli(
+      'cat "$FIXTURE/$1"' + (stream === 'stderr' ? ' >&2' : '') + '; exit 1',
+    )
+    const diagnostic = {
+      occurrence_id: 'diag_12345678',
+      fingerprint: 'v2:' + 'a'.repeat(32),
+      code: 'tool.native_crash',
+      category: 'tool_crash',
+      severity: 'error',
+      confidence: 'confirmed',
+      origin: 'native',
+      summary: 'STA stopped. token=xx ' + '🌳'.repeat(488),
+      outcome: {
+        execution: 'crashed',
+        domain: 'unknown',
+        gate: 'unknown',
+        integrity: 'unverified',
+      },
+    }
+    const envelope = {
+      schema_version: 1,
+      occurrence_id: 'err_12345678',
+      code: 'tool.native_crash',
+      category: 'tool_crash',
+      retry_mode: 'never',
+      retryable: false,
+      request_id: 'req-cli',
+      message: 'hidden-message',
+      details: { stderr: 'hidden-raw' },
+      diagnostic,
+    }
+    await writeFile(
+      join(root, 'timing-estimate'),
+      JSON.stringify({ ecos_error: envelope }),
+    )
+    const error = await service.run(1, input, resolve).catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      ecos_error: {
+        occurrence_id: envelope.occurrence_id,
+        code: envelope.code,
+        request_id: envelope.request_id,
+        retryable: false,
+        diagnostic: { ...diagnostic, summary: expect.stringContaining('STA stopped') },
+      },
+    })
+    expect(String(error) + JSON.stringify(error)).not.toMatch(/hidden-|token=xx/)
+    const summary = (error as { ecos_error: { diagnostic: { summary: string } } })
+      .ecos_error.diagnostic.summary
+    expect(Array.from(summary).length).toBeLessThanOrEqual(512)
+    expect(summary.endsWith('🌳')).toBe(true)
+  },
+)
+
+it('does not replace a cancellation envelope with an external abort reason', async () => {
+  const { service } = await mockCli()
+  await expect(
+    service.run(1, input, resolve, AbortSignal.abort('hidden-reason')),
+  ).rejects.toMatchObject({
+    code: 'ECC_TIMING_ESTIMATE_CANCELLED',
+    ecos_error: { code: 'operation.cancelled' },
+  })
 })

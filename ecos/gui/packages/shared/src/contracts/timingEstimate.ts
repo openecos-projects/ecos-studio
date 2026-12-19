@@ -1,3 +1,4 @@
+import type { EcosError } from '@ecos/error-core'
 import type {
   EccTimingMeasurementV1,
   PostSynthTimingAnalysis,
@@ -147,4 +148,8 @@ export function summarizePpa(result: TimingEstimateResult, goal?: number) {
   }
 }
 export type PpaSummary = ReturnType<typeof summarizePpa>
-export type PpaPreflightResult = { estimate?: PpaSummary; error?: string }
+export type PpaPreflightResult = {
+  estimate?: PpaSummary
+  error?: string
+  ecos_error?: EcosError
+}

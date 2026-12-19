@@ -1,3 +1,4 @@
+import type { EcosError } from '@ecos/error-core'
 import type {
   AiEgressPolicy,
   AiExperienceMode,
@@ -266,7 +267,7 @@ export type CopilotStreamPayload =
   | { type: 'candidate.summary'; candidate: CopilotCandidateCard }
   | { type: 'turn.completed' }
   | { type: 'turn.aborted' }
-  | { type: 'turn.error'; message: string }
+  | { type: 'turn.error'; message: string; ecos_error?: EcosError }
 
 export type CopilotStreamEvent = CopilotStreamPayload & { runId: string }
 
@@ -611,6 +612,7 @@ export const COPILOT_BYOK_PRESETS = [
 ] as const
 
 export interface AiProviderDiagnostic {
+  ecos_error?: EcosError
   reachable: boolean
   latencyMs: number
   proxyBypassed: boolean

@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
+  ECC_CATALOG_END_STEP,
+  ECC_DEFAULT_STEP_TOOLS,
   ECC_FLOW_STEPS,
   ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
@@ -14,6 +16,13 @@ const GOLDEN_PATH = fileURLToPath(
   new URL('./fixtures/persisted_step_names.json', import.meta.url),
 )
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, string>
+
+it('keeps the 22-step executable catalog ending at Harden with ECC macro placement', () => {
+  expect(ECC_FLOW_STEPS).toHaveLength(22)
+  expect(ECC_CATALOG_END_STEP).toBe('Harden')
+  expect(ECC_DEFAULT_STEP_TOOLS.macroPlacement).toBe('ecc')
+  expect(Object.keys(ECC_DEFAULT_STEP_TOOLS).sort()).toEqual([...ECC_FLOW_STEPS].sort())
+})
 
 describe('ECC_PERSISTED_STEP_NAMES', () => {
   it('matches the shared golden contract', () => {

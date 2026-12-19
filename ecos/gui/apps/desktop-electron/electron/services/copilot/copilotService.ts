@@ -32,6 +32,7 @@ import {
   workspaceWindowRegistry,
   type WorkspaceWindowLike,
 } from '../workspaceWindowRegistry'
+import { copilotFailure } from './copilotErrors'
 import { CopilotTextRedactor, redactSecrets, redactValue } from './copilotRedaction'
 import type { CopilotHistoryStore } from './copilotHistoryStore'
 import { CopilotHistoryRecorder } from './copilotHistoryRecorder'
@@ -549,6 +550,11 @@ export class CopilotService {
     }
     const safeEmit = (payload: CopilotStreamPayload) => {
       if (signal.aborted) return
+      // Route adapter-reported failures through the same single terminal event.
+      if (payload.type === 'turn.error')
+        throw Object.assign(new Error('Copilot turn failed.'), {
+          ecos_error: payload.ecos_error,
+        })
       if (payload.type === 'text.delta') {
         const text = redactor.push(payload.text)
         if (text) send({ type: 'text.delta', text })
@@ -558,6 +564,8 @@ export class CopilotService {
       }
     }
     let terminal: CopilotStreamPayload
+    // Profile resolution and BYOK transport may both throw private provider data.
+    let providerBoundary = true
     try {
       const {
         config,
@@ -570,6 +578,7 @@ export class CopilotService {
         ),
         signal,
       )
+      providerBoundary = false
       key = activeKey
       redactor = new CopilotTextRedactor(key)
       const context = await abortable(this.context(caller), signal)
@@ -774,6 +783,7 @@ export class CopilotService {
         }
         signal.throwIfAborted()
         if (config.mode === 'byok') {
+          providerBoundary = true
           await this.options.byok.run(
             turn,
             {
@@ -798,14 +808,7 @@ export class CopilotService {
     } catch (error) {
       // An interrupted credential at the end of a stream may still be partial.
       if (signal.aborted) terminal = { type: 'turn.aborted' }
-      else
-        terminal = {
-          type: 'turn.error',
-          message: redactSecrets(
-            error instanceof Error ? error.message : 'Copilot turn failed.',
-            key,
-          ),
-        }
+      else terminal = copilotFailure(error, key, providerBoundary)
     }
     if (recorder && workspace && terminal.type !== 'turn.aborted') {
       recorder.record(terminal)

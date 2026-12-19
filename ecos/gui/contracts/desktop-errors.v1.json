@@ -7,6 +7,13 @@
   "visibility": "public",
   "namespaces": ["desktop"],
   "codes": {
+    "desktop.ipc_handler_failed": {
+      "category": "engine_internal",
+      "default_severity": "error",
+      "retry_mode": "never",
+      "summary_en": "A desktop IPC handler could not complete the request.",
+      "summary_zh": "桌面端 IPC 处理程序未能完成请求。"
+    },
     "desktop.ipc_unauthorized": {
       "category": "auth_security",
       "default_severity": "error",

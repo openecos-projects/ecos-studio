@@ -222,6 +222,8 @@ export {
   type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
 export {
+  ECC_POST_HARDEN_STEPS,
+  ECC_POST_HARDEN_STEP_DIRECTORIES,
   ECC_STEP_DIRECTORIES,
   ECC_STEP_FLOW_INDEX,
   eccStaTimingIssuesPath,

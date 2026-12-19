@@ -19,9 +19,9 @@
   },
   "macroPlacement": {
     "persisted": "macro_placement",
-    "tool": "dreamplace",
-    "base": "macro_placement_dreamplace",
-    "legacy": ["macroPlacement_dreamplace"]
+    "tool": "ecc",
+    "base": "macro_placement_ecc",
+    "legacy": ["macroPlacement_dreamplace", "macro_placement_dreamplace"]
   },
   "postFloorplan": {
     "persisted": "post_floorplan",

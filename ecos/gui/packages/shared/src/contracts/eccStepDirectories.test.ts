@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
+  ECC_POST_HARDEN_STEPS,
+  ECC_POST_HARDEN_STEP_DIRECTORIES,
   ECC_STEP_DIRECTORIES,
   ECC_STEP_FLOW_INDEX,
   eccStaTimingIssuesPath,
@@ -60,6 +62,40 @@ describe('ECC_STEP_DIRECTORIES', () => {
       Object.keys(ECC_STEP_DIRECTORIES).filter((step) => !(step in ECC_STEP_FLOW_INDEX)),
     ).toEqual(['lec', 'defview'])
   })
+})
+
+it('resolves the separate KLayout vocabulary without extending the default chain', () => {
+  const fixture = new URL('./fixtures/post_harden_step_directories.json', import.meta.url)
+  const optional = JSON.parse(readFileSync(fixture, 'utf8'))
+  expect(ECC_POST_HARDEN_STEPS).toEqual(Object.keys(optional))
+  expect(ECC_POST_HARDEN_STEP_DIRECTORIES).toEqual(optional)
+  ECC_POST_HARDEN_STEPS.forEach((step, i) => {
+    expect(ECC_STEP_DIRECTORIES[step]).toBeUndefined()
+    expect(isEccFlowStepName(step)).toBe(true)
+    expect(resolveEccStepDirectory(step)).toBe(23 + i + '_' + optional[step].base)
+    expect(resolveEccStepDirectory(step, [{ name: step }])).toBe(optional[step].base)
+    expect(
+      resolveEccStepDirectory(step, [
+        { name: step, directory: '18_old' },
+        { name: step, directory: '20_latest' },
+      ]),
+    ).toBe('20_latest')
+  })
+})
+
+it('prefers ECC macro placement and honors both historical DreamPlace directories', () => {
+  expect(resolveEccStepDirectory('macroPlacement')).toBe('03_macro_placement_ecc')
+  expect(resolveEccStepDirectory('macro_placement', [{ name: 'macro_placement' }])).toBe(
+    'macro_placement_ecc',
+  )
+  for (const legacy of ['macroPlacement_dreamplace', 'macro_placement_dreamplace']) {
+    expect(
+      resolveEccStepDirectory('macroPlacement', [
+        { name: 'macroPlacement', directory: '03_macro_placement_ecc' },
+        { name: 'macro_placement', directory: legacy },
+      ]),
+    ).toBe(legacy)
+  }
 })
 
 describe('step directory spellings', () => {

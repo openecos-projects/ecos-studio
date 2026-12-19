@@ -1,8 +1,17 @@
 import { readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { ECC_STEP_DIRECTORIES, resolveEccStepDirectory } from '@ecos-studio/shared'
+import {
+  ECC_POST_HARDEN_STEP_DIRECTORIES,
+  ECC_STEP_DIRECTORIES,
+  resolveEccStepDirectory,
+} from '@ecos-studio/shared'
 import { readSourceText, sourcePath, withSourceDirectory } from '../studioSourcesJail'
 import { fields, label, rows, type Fields } from './values'
+
+const directoryRows = Object.entries({
+  ...ECC_STEP_DIRECTORIES,
+  ...ECC_POST_HARDEN_STEP_DIRECTORIES,
+})
 
 const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 
@@ -88,17 +97,18 @@ export async function stepDirectoryLookup(root: string) {
     .filter((item) => item.isDirectory())
     .map((item) => item.name)
   function step(name: string): StepFiles {
-    const [legacy, row] =
-      Object.entries(ECC_STEP_DIRECTORIES).find(([, r]) => r.persisted === name) ?? []
+    const [legacy, row] = directoryRows.find(([, r]) => r.persisted === name) ?? []
     if (!row || !legacy) throw new Error('Unknown analysis step')
-    const record = steps.find((s) => s.name === name || s.name === legacy)
+    const record = steps.findLast((s) => s.name === name || s.name === legacy)
     const preferred = resolveEccStepDirectory(name, steps)
     const aliases = [row.base, ...row.legacy, name, legacy]
     const id = directories.includes(preferred)
       ? preferred
       : record?.directory
         ? null
-        : (directories.find((dir) => aliases.includes(dir.replace(/^\d+_/, ''))) ?? null)
+        : (aliases
+            .map((alias) => directories.find((dir) => dir.replace(/^\d+_/, '') === alias))
+            .find(Boolean) ?? null)
     return new StepFiles(root, id, label(record?.state), [...new Set([name, legacy])])
   }
   return { step, emirConfig: () => readJson(root, 'config/emir_ecc.json') }
