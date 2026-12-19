@@ -1,3 +1,4 @@
+import { TimingEstimateService } from '../services/timingEstimateService'
 import { AreaEstimateService } from '../services/areaEstimateService'
 import { randomUUID } from 'node:crypto'
 import type { AiWorkspaceServices } from './registerAiWorkspaceIpc'
@@ -141,6 +142,7 @@ let services: {
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
   cliInstallerService: CliInstallerService
   areaEstimate: AreaEstimateService
+  timingEstimate: TimingEstimateService
   aiRunner: AiRunnerService
   copilotService: CopilotService
   eccMcpDiscoveryService: EcosAgentDiscoveryService
@@ -279,7 +281,7 @@ function getDesktopServices() {
     resolveCommand: () => resolveDurableEccExecutable(eccRuntimeOptions),
   })
   const resourceInUse = (resourceId: string) =>
-    (areaEstimate.running &&
+    ((areaEstimate.running || timingEstimate.running) &&
       (resourceId === 'tool:ecc' || resourceId.startsWith('pdk:'))) ||
     eccRuntimeService.isRuntimeResourceInUse(resourceId)
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
@@ -336,10 +338,12 @@ function getDesktopServices() {
       designTool,
     })
   }
-  const areaEstimate = new AreaEstimateService({
+  const estimateRuntime = {
     executable: () => resolveDurableEccExecutable(eccRuntimeOptions),
     environment: runtimeEnvProvider,
-  })
+  }
+  const areaEstimate = new AreaEstimateService(estimateRuntime)
+  const timingEstimate = new TimingEstimateService(estimateRuntime)
   const eccCliProcess = new EccCliProcess({
     resolveLaunch: () => {
       const executable = resolveDurableEccExecutable(eccRuntimeOptions)
@@ -736,6 +740,7 @@ function getDesktopServices() {
 
   services = {
     areaEstimate,
+    timingEstimate,
     aiRunner: new AiRunnerService({
       recentPaths: async () => {
         const lists = await Promise.all(
@@ -876,6 +881,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       cliInstallerService: desktopServices.cliInstallerService,
       eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
       areaEstimate: desktopServices.areaEstimate,
+      timingEstimate: desktopServices.timingEstimate,
       aiRunner: desktopServices.aiRunner,
       aiWorkspace: desktopServices.aiWorkspace,
       copilotService: desktopServices.copilotService,
@@ -935,6 +941,7 @@ async function launchWindow(
     services?.shutdownCoordinator.windowClosed(windowId)
     workspaceWindowRegistry.unregisterByWindow(mainWindow as WorkspaceWindowLike)
     services?.areaEstimate.clearWindow(windowId)
+    services?.timingEstimate.clearWindow(windowId)
     services?.aiRunner.clearWindow(windowId)
     services?.copilotService.clearWindow(windowId)
     services?.backendWorkspaceService.clearWindow(windowId)

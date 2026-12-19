@@ -1,3 +1,4 @@
+import type { TimingEstimateService } from '../services/timingEstimateService'
 import { registerAreaEstimateIpc } from './registerAreaEstimateIpc'
 import type { AreaEstimateService } from '../services/areaEstimateService'
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
@@ -267,6 +268,7 @@ export interface DesktopBridgeServices {
   aiWorkspace?: AiWorkspaceServices
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
   areaEstimate?: AreaEstimateService
+  timingEstimate?: TimingEstimateService
   aiRunner?: AiRunnerService
   sidecarSupervisors?: Record<SidecarName, ProcessSupervisor>
   chipViewerHealth?: ChipViewerHealthStateMachine
@@ -1310,6 +1312,7 @@ export function registerIpc(
     services.areaEstimate,
     (id) => services.getAuthorizedWorkspaceRoot(id),
     (path) => services.eccRuntimeService.discoverProject(path),
+    services.timingEstimate,
   )
   registerAiRunnerIpc(handle, services.aiRunner)
   registerCopilotIpc(registerWorkspaceHandler, services.copilotService)

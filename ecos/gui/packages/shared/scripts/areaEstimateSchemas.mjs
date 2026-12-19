@@ -8,12 +8,20 @@ const identifier = z
   .string()
   .max(256)
   .regex(/^[a-zA-Z_][a-zA-Z0-9_$]*$/)
+const utilization = z.number().min(0.25).max(0.95).optional()
 const options = {
   targetProfile: z.enum(['mpc-frame', 'mpw', 'free']),
   aspectRatio: z.number().min(0.25).max(4).optional(),
   targetFrequencyMhz: z.number().positive().max(100000).optional(),
   signalIoCount: z.int().min(0).max(1000000).optional(),
-  utilization: z.number().min(0.25).max(0.95).optional(),
+  utilization,
+  overrideUtilizations: z
+    .strictObject({
+      compact: utilization,
+      recommended: utilization,
+      headroom: utilization,
+    })
+    .optional(),
 }
 const dimension = z.number().positive().max(100000)
 const schemas = {

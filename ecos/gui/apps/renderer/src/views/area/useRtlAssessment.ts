@@ -1,0 +1,409 @@
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import type {
+  AreaEstimateResult,
+  AreaOptions,
+  AreaRtlFile,
+  TimingEstimateResult,
+  TimingWhatIfRequest,
+} from '@ecos-studio/shared'
+import { getDesktopApi } from '@/platform/desktop'
+import { useWorkspace } from '@/composables/useWorkspace'
+import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
+import { updateWorkspaceConfigurationApi } from '@/api/workspace'
+import type { TimingProfile } from '@ecos/ai-core'
+
+export function useRtlAssessment() {
+  const modes = {
+    combined: '面积 + 时序联合（推荐）',
+    area: '极速面积预估',
+    timing: '纯时序评估 (Post-Synth STA)',
+  }
+  const mode = ref<keyof typeof modes>('combined')
+  const profile = ref<TimingProfile>('fast-timing-v1')
+  const congestion = ref<'low' | 'typical' | 'high'>('typical')
+  const topPaths = ref(10)
+  const sdc = ref('')
+  const directory = ref('')
+  const timing = shallowRef<TimingEstimateResult>()
+  const selectedScenario = ref<'compact' | 'recommended' | 'headroom'>('recommended')
+  const overrideUtilizations = ref<NonNullable<AreaOptions['overrideUtilizations']>>({})
+  const util = computed({
+    get() {
+      const key = selectedScenario.value
+      return Math.round(
+        100 *
+          (overrideUtilizations.value[key] ??
+            estimate.value?.physicalEstimate.scenarios?.[key].targetUtilization ??
+            0),
+      )
+    },
+    set(percent: number) {
+      overrideUtilizations.value[selectedScenario.value] = percent / 100
+      void project()
+    },
+  })
+  function timingApi() {
+    const bridge = getDesktopApi().timingEstimate
+    if (!bridge) throw Error('请更新 ECOS Studio 以启用时序评估。')
+    return bridge
+  }
+  function setTiming(result: TimingEstimateResult) {
+    timing.value = result
+    const { snapshotId, physicalEstimate, fit, measurement } = result
+    estimate.value =
+      physicalEstimate && measurement.areaMeasurement
+        ? {
+            snapshotId,
+            measurement: measurement.areaMeasurement,
+            physicalEstimate,
+            fit,
+          }
+        : undefined
+  }
+
+  const route = useRoute()
+  const { currentProject, workspaceSession, invalidateWorkspaceResources } =
+    useWorkspace()
+  const workspace = computed(() =>
+    currentProject.value?.designTool === 'frontend'
+      ? undefined
+      : currentProject.value?.path,
+  )
+  const useProject = ref(!!workspace.value)
+  const rtl = ref(''),
+    files = ref<AreaRtlFile[]>([]),
+    top = ref(''),
+    clock = ref(''),
+    noClock = ref(false)
+  const target = ref<AreaOptions['targetProfile']>('mpc-frame')
+  const freq = ref<number | ''>(''),
+    pins = ref<number | ''>(''),
+    aspect = ref(1)
+  const macro = ref(false),
+    width = ref(600),
+    height = ref(400),
+    count = ref(1)
+  const estimate = shallowRef<AreaEstimateResult>()
+  const busy = ref(false),
+    updating = ref(false),
+    loading = ref(false),
+    saving = ref(false),
+    applied = ref(false)
+  const error = ref(''),
+    revision = ref<number>()
+  const hasFloorplan = ref(false)
+  const saveError = ref('')
+  const locked = computed(() => busy.value || loading.value || saving.value)
+  let sequence = 0
+  let autoRun = route.query.run === '1'
+  function api() {
+    const bridge = getDesktopApi().areaEstimate
+    if (!bridge) throw Error('请更新 ECOS Studio 以启用面积预估。')
+    return bridge
+  }
+  function message(e: unknown) {
+    return e instanceof Error ? e.message : String(e)
+  }
+  function selectMode(next: keyof typeof modes) {
+    if (mode.value === next || locked.value) return
+    mode.value = next
+    reset()
+  }
+  function reset() {
+    sequence++
+    estimate.value = undefined
+    timing.value = undefined
+    selectedScenario.value = 'recommended'
+    updating.value = false
+    applied.value = false
+    saveError.value = ''
+    error.value = ''
+    macro.value = false
+  }
+  async function cancel() {
+    try {
+      await (mode.value === 'area' ? api() : timingApi()).cancel()
+    } catch (e) {
+      error.value = message(e)
+    }
+  }
+  onUnmounted(() => {
+    sequence++
+    if (busy.value) void cancel()
+  })
+  watch(
+    [workspace, () => workspaceSession.value.sessionId, useProject],
+    async () => {
+      if (busy.value) void cancel()
+      busy.value = false
+      reset()
+      sdc.value = top.value = clock.value = freq.value = ''
+      noClock.value = false
+      revision.value = undefined
+      hasFloorplan.value = false
+      loading.value = false
+      if (!workspace.value) useProject.value = false
+      if (!useProject.value) return
+      const token = sequence
+      loading.value = true
+      try {
+        const session = workspaceSession.value
+        const data = await getWorkspaceRuntimeSnapshotApi(session.workspaceId)
+        if (token !== sequence) return
+        if (data.directory !== workspace.value) throw Error('工作区已切换，请重试。')
+        revision.value =
+          data.engineeringSnapshot?.workspaceRevision ?? session.workspaceRevision
+        hasFloorplan.value = data.flow.steps.some(
+          (step) => step.name === 'pre_floorplan' || step.name === 'floorplan',
+        )
+        const p = data.parameters
+        top.value = String(p['Top module'] ?? p.top_module ?? '')
+        clock.value = String(p.Clock ?? p.clock ?? '')
+        freq.value = Number(p['Frequency max [MHz]'] ?? p.frequency_max) || ''
+      } catch (e) {
+        if (token === sequence) error.value = message(e)
+        return
+      } finally {
+        if (token === sequence) loading.value = false
+      }
+      if (autoRun) {
+        autoRun = false
+        void submit()
+      }
+    },
+    { immediate: true },
+  )
+
+  async function pickDirectory() {
+    const token = sequence
+    loading.value = true
+    try {
+      const path = await api().pickDirectory()
+      if (path && sequence === token) {
+        loading.value = false
+        clearFiles()
+        directory.value = path
+      }
+    } catch (e) {
+      if (token === sequence) error.value = message(e)
+    } finally {
+      if (token === sequence) loading.value = false
+    }
+  }
+  function clearFiles() {
+    directory.value = ''
+    files.value = []
+    rtl.value = ''
+    reset()
+  }
+  async function pickFiles() {
+    const token = sequence
+    loading.value = true
+    try {
+      const picked = await api().pickFiles()
+      if (!picked.length || sequence !== token) return
+      loading.value = false
+      directory.value = ''
+      files.value = picked
+      rtl.value = picked[0].content
+      reset()
+    } catch (e) {
+      if (token === sequence) error.value = message(e)
+    } finally {
+      if (token === sequence) loading.value = false
+    }
+  }
+  function options(): AreaOptions {
+    return {
+      targetProfile: target.value,
+      aspectRatio: aspect.value,
+      overrideUtilizations: { ...overrideUtilizations.value },
+      targetFrequencyMhz: freq.value === '' ? undefined : freq.value,
+      signalIoCount: pins.value === '' ? undefined : pins.value,
+    }
+  }
+  async function submit() {
+    if (locked.value) return
+    reset()
+    const token = sequence
+    busy.value = true
+    try {
+      const source =
+        useProject.value && workspace.value
+          ? { workspacePath: workspace.value }
+          : directory.value
+            ? { workspacePath: directory.value }
+            : {
+                files: [
+                  { path: files.value[0]?.path ?? 'design.sv', content: rtl.value },
+                  ...files.value.slice(1).map((f) => ({ ...f })),
+                ],
+              }
+      const request = {
+        ...source,
+        ...options(),
+        topModule: top.value || undefined,
+        clockPort: noClock.value ? undefined : clock.value || undefined,
+        noClock: noClock.value,
+      }
+      if (mode.value === 'area') {
+        const result = await api().run(request)
+        if (token !== sequence) return
+        freq.value = result.measurement.clocks.assumedFrequencyMhz
+        estimate.value = result
+      } else {
+        const result = await timingApi().run({
+          ...request,
+          mode: mode.value,
+          profile: profile.value,
+          topPaths: topPaths.value,
+          sdcContent: sdc.value.trim() || undefined,
+          congestionAssumption: congestion.value,
+        })
+        if (token !== sequence) return
+        freq.value =
+          result.timingAnalysis.measuredPostSynth?.targetFrequencyMhz ??
+          result.measurement.areaMeasurement?.clocks.assumedFrequencyMhz ??
+          freq.value
+        setTiming(result)
+      }
+    } catch (e) {
+      if (token === sequence) error.value = message(e)
+    } finally {
+      if (token === sequence) busy.value = false
+    }
+  }
+  async function project() {
+    const snapshotId = timing.value?.snapshotId ?? estimate.value?.snapshotId
+    if (!snapshotId || locked.value) return
+    const token = ++sequence
+    updating.value = true
+    applied.value = false
+    saveError.value = ''
+    error.value = ''
+    try {
+      const changes: TimingWhatIfRequest = {
+        ...options(),
+        snapshotId,
+        hypotheticalMacros: macro.value
+          ? [
+              {
+                name: 'RAM',
+                widthUm: width.value,
+                heightUm: height.value,
+                count: count.value,
+              },
+            ]
+          : [],
+      }
+      if (timing.value) {
+        const result = await timingApi().whatIf({
+          ...changes,
+          congestionAssumption: congestion.value,
+        })
+        if (token === sequence) setTiming(result)
+      } else {
+        const result = await api().whatIf(changes)
+        if (token === sequence) estimate.value = result
+      }
+    } catch (e) {
+      if (token === sequence) error.value = message(e)
+    } finally {
+      if (token === sequence) updating.value = false
+    }
+  }
+  async function apply() {
+    const result = estimate.value?.physicalEstimate
+    const recommended = result?.scenarios?.[selectedScenario.value].recommendedCoreUtil
+    if (
+      !recommended ||
+      !hasFloorplan.value ||
+      !useProject.value ||
+      revision.value == null ||
+      result?.requiresResynthesisForVerification ||
+      timing.value?.timingAnalysis.requiresResynthesisForVerification ||
+      !!error.value ||
+      updating.value ||
+      locked.value
+    )
+      return
+    const token = sequence
+    saving.value = true
+    saveError.value = ''
+    try {
+      const saved = await updateWorkspaceConfigurationApi({
+        commandId: crypto.randomUUID(),
+        workspaceHandle: workspaceSession.value.workspaceId,
+        expectedWorkspaceRevision: revision.value,
+        configuration: {
+          design: {},
+          pdk: {},
+          parameters: { 'floorplan.core_util': Number(recommended.toFixed(4)) },
+        },
+      })
+      if (token !== sequence) return
+      if (!('workspaceRevision' in saved) || typeof saved.workspaceRevision !== 'number')
+        throw Error('未收到工作区更新版本，请刷新后重试。')
+      workspaceSession.value.workspaceRevision = revision.value = saved.workspaceRevision
+      invalidateWorkspaceResources('all')
+      applied.value = true
+    } catch (e) {
+      if (token === sequence) saveError.value = message(e)
+    } finally {
+      saving.value = false
+    }
+  }
+
+  watch(selectedScenario, () => {
+    applied.value = false
+    saveError.value = ''
+  })
+  return {
+    modes,
+    mode,
+    selectMode,
+    profile,
+    congestion,
+    topPaths,
+    sdc,
+    directory,
+    timing,
+    selectedScenario,
+    util,
+    currentProject,
+    workspace,
+    useProject,
+    rtl,
+    files,
+    top,
+    clock,
+    noClock,
+    target,
+    freq,
+    pins,
+    aspect,
+    macro,
+    width,
+    height,
+    count,
+    estimate,
+    busy,
+    updating,
+    saving,
+    applied,
+    error,
+    revision,
+    hasFloorplan,
+    saveError,
+    locked,
+    reset,
+    cancel,
+    pickDirectory,
+    clearFiles,
+    pickFiles,
+    submit,
+    project,
+    apply,
+  }
+}

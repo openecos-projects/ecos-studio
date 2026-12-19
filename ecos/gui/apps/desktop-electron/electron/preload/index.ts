@@ -674,7 +674,13 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeWaitForOperation, request),
     },
   },
+  timingEstimate: {
+    run: (input) => invokeDesktop(desktopApiIpcChannels.timingEstimateRun, input),
+    whatIf: (input) => invokeDesktop(desktopApiIpcChannels.timingEstimateWhatIf, input),
+    cancel: () => invokeDesktop(desktopApiIpcChannels.timingEstimateCancel),
+  },
   areaEstimate: {
+    pickDirectory: () => invokeDesktop(desktopApiIpcChannels.areaEstimatePickDirectory),
     run: (input) => invokeDesktop(desktopApiIpcChannels.areaEstimateRun, input),
     whatIf: (input) => invokeDesktop(desktopApiIpcChannels.areaEstimateWhatIf, input),
     cancel: () => invokeDesktop(desktopApiIpcChannels.areaEstimateCancel),

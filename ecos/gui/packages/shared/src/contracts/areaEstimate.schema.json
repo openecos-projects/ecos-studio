@@ -27,6 +27,27 @@
         "minimum": 0.25,
         "maximum": 0.95
       },
+      "overrideUtilizations": {
+        "type": "object",
+        "properties": {
+          "compact": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 0.95
+          },
+          "recommended": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 0.95
+          },
+          "headroom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 0.95
+          }
+        },
+        "additionalProperties": false
+      },
       "workspacePath": {
         "type": "string",
         "minLength": 1,
@@ -97,6 +118,27 @@
         "type": "number",
         "minimum": 0.25,
         "maximum": 0.95
+      },
+      "overrideUtilizations": {
+        "type": "object",
+        "properties": {
+          "compact": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 0.95
+          },
+          "recommended": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 0.95
+          },
+          "headroom": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 0.95
+          }
+        },
+        "additionalProperties": false
       },
       "snapshotId": {
         "type": "string",

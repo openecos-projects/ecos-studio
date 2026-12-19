@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import type { AreaEstimateResult } from '@ecos-studio/shared'
-const props = defineProps<{ estimate: AreaEstimateResult; stale: boolean }>()
+const props = defineProps<{
+  estimate: AreaEstimateResult
+  stale: boolean
+  saving?: boolean
+}>()
 const a = computed(() => props.estimate.measurement)
 const b = computed(() => props.estimate.physicalEstimate)
 const fit = computed(() => props.estimate.fit)
@@ -12,7 +16,10 @@ const labels = {
   recommended: 'Recommended · 推荐',
   headroom: 'Headroom · 裕量',
 }
-const selectedScenario = ref<'compact' | 'recommended' | 'headroom'>('recommended')
+const selectedScenario = defineModel<'compact' | 'recommended' | 'headroom'>(
+  'selectedScenario',
+  { default: 'recommended' },
+)
 const scenario = computed(() => b.value?.scenarios?.[selectedScenario.value])
 const bars = {
   comb: '组合',
@@ -69,7 +76,8 @@ const waterfall = computed(() => {
 <template>
   <section v-if="a" class="panel stack">
     <h2>
-      <small>A</small> 逻辑综合实测 <span>Measured · {{ a.topModule }} · BALANCE 0</span>
+      <small>A</small> 逻辑综合实测
+      <span>Measured · {{ a.topModule }} · {{ a.synthesisStrategy }}</span>
     </h2>
     <div class="toolbar between">
       <strong
@@ -156,12 +164,14 @@ const waterfall = computed(() => {
               v-model="selectedScenario"
               type="radio"
               name="scenario"
+              :disabled="saving"
               role="radio"
               :value="s.name"
               :aria-label="labels[s.name]"
               :aria-checked="selectedScenario === s.name"
             />
             <b>{{ labels[s.name] }}</b>
+            <span v-if="selectedScenario === s.name" class="badge">当前查看</span>
           </span>
           <strong>{{ number(s.implementationDieBbox.areaUm2) }} µm²</strong>
           <span>
@@ -179,7 +189,7 @@ const waterfall = computed(() => {
         </label>
       </div>
       <h3>What-If · 复用本次综合</h3>
-      <slot name="controls" />
+      <slot name="controls" :label="labels[selectedScenario]" />
       <div class="input-grid">
         <div>
           <h3>{{ labels[selectedScenario] }} · 面积瀑布 · Area Waterfall（µm²）</h3>
@@ -230,7 +240,7 @@ const waterfall = computed(() => {
       </p>
       <p v-for="note in fit.advisories" :key="note">{{ note }}</p>
       <aside>{{ fit.disclaimer }}</aside>
-      <slot name="apply" />
+      <slot name="apply" :label="labels[selectedScenario]" />
     </section>
   </template>
 </template>
