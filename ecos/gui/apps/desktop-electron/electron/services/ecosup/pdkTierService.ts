@@ -116,8 +116,9 @@ export class PdkTierService {
   }
   launch(executable: string) {
     const env = this.binding?.env
-    const digest = env?.ECOS_SNAPSHOT_DIGEST
-    if (digest && this.client) {
+    const bindingId = this.binding?.bindingId
+    const identity = bindingId ?? env?.ECOS_SNAPSHOT_DIGEST
+    if (env && identity && this.client) {
       // A CLI profile can share the snapshot but point at a different PDK view.
       // Keep the engine's lease and pin the verified Studio paths for this job.
       const overrides = [
@@ -132,8 +133,8 @@ export class PdkTierService {
         command: this.client.executable,
         args: [
           'exec',
-          '--snapshot',
-          digest,
+          bindingId ? '--binding' : '--snapshot',
+          identity,
           '--',
           '/usr/bin/env',
           ...overrides.filter((key) => !env[key]).flatMap((key) => ['-u', key]),
@@ -275,10 +276,26 @@ export class PdkTierService {
         if (cli.snapshot_digest && cli.profile === 'cli-stable') {
           const args = [...studioFlags]
           const tier = tierName(cli.pdk_profile)
-          args.push(...(tier ? ['--pdk-profile', tier] : ['--ecc-only']))
-          if (tier && (cli.trees?.['ecos-agent'] || cli.env?.ECOS_AGENT_BIN))
+          const shared =
+            cli.ownership === 'shared-readonly' &&
+            typeof cli.pdk_root === 'string' &&
+            cli.pdk_root
+          if (shared) args.push('--shared-pdk', shared)
+          else if (tier) args.push('--pdk-profile', tier)
+          else args.push('--ecc-only')
+          if (
+            (shared || tier) &&
+            (cli.with_agent === true ||
+              cli.trees?.['ecos-agent'] ||
+              cli.env?.ECOS_AGENT_BIN)
+          )
             args.push('--with-agent')
-          if (cli.trees?.['riscv-toolchain']) args.push('--with-cpu-sim')
+          if (
+            cli.with_cpu_sim === true ||
+            cli.trees?.['riscv-toolchain'] ||
+            cli.trees?.['ecc-fe-cpu-rtl']
+          )
+            args.push('--with-cpu-sim')
           const plan = await client.run(['--offline', 'resolve', ...args], () => {})
           if (plan.snapshot_digest === cli.snapshot_digest) {
             await verifiedSnapshot(client, this.roots.data, cli.snapshot_digest)
@@ -396,7 +413,9 @@ export class PdkTierService {
         const selection = selectionOf(this.binding)
         if (request.tier === 'ccs') selection.ccs = ['all']
         else selection.tier = request.tier === 'extra' ? 'full' : request.tier
-        const bindingId = await readActiveBindingId(this.roots.state, 'studio')
+        const bindingId =
+          this.binding?.bindingId ??
+          (await readActiveBindingId(this.roots.state, 'studio'))
         await mutate(
           [
             'pdk',
@@ -486,10 +505,8 @@ export class PdkTierService {
           'code' | 'previousActivePreserved' | 'previousActiveState' | 'taxonomyCode'
         >
       const recovery =
-        binding ||
-        !preserved ||
-        (failure?.previousActivePreserved === false &&
-          failure.previousActiveState !== 'absent')
+        before !== undefined &&
+        (binding || !preserved || failure?.previousActiveState === 'replaced')
       this.tasks.finish({
         outcome: recovery ? 'needs_recovery' : cancelled ? 'cancelled' : 'failed',
         previousActivePreserved:

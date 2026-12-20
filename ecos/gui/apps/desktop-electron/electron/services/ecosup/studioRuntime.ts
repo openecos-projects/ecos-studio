@@ -38,35 +38,44 @@ export function createStudioRuntime(
     },
     activate: async (next) => {
       if (external) throw new Error('ECOS_ECC_BIN_DIR takes precedence')
-      let importedPdkRoot = next.env.ECC_PDK_ROOT
-      if (next.env.ECC_PDK_ROOT) {
-        const imported = await resources.getPdkInventoryService().importInstallation({
-          root: next.env.ECC_PDK_ROOT,
-          displayName: 'ICS55 9T ' + (next.tier ?? ''),
-          familyId: 'ics55',
-          version: '2',
-          origin: next.viewDigest
-            ? {
-                provider: 'ecosup',
-                viewDigest: next.viewDigest,
-                snapshotDigest: next.env.ECOS_SNAPSHOT_DIGEST,
-                tier: next.tier,
-                ccs: next.ccsList,
-              }
-            : undefined,
-        })
-        importedPdkRoot = imported.root
-      }
-      await installer.bindSharedRuntime(
-        next.bin,
-        applyEcosupBindingEnv({}, next, 'backend'),
-      )
-      resources.setEcosupRuntime({
-        tools: next.tools ?? {},
-        pdkRoot: next.env.ECOS_SNAPSHOT_DIGEST ? importedPdkRoot : undefined,
-      })
+      const previousBin = options.externalEccBinDir
+      const previousBinding = binding
+      // Inventory verification resolves ECC and its environment from these values.
       options.externalEccBinDir = next.bin
       binding = next
+      try {
+        let importedPdkRoot = next.env.ECC_PDK_ROOT
+        if (next.env.ECC_PDK_ROOT) {
+          const imported = await resources.getPdkInventoryService().importInstallation({
+            root: next.env.ECC_PDK_ROOT,
+            displayName: 'ICS55 9T ' + (next.tier ?? ''),
+            familyId: 'ics55',
+            version: '2',
+            origin: next.viewDigest
+              ? {
+                  provider: 'ecosup',
+                  viewDigest: next.viewDigest,
+                  snapshotDigest: next.env.ECOS_SNAPSHOT_DIGEST,
+                  tier: next.tier,
+                  ccs: next.ccsList,
+                }
+              : undefined,
+          })
+          importedPdkRoot = imported.root
+        }
+        await installer.bindSharedRuntime(
+          next.bin,
+          applyEcosupBindingEnv({}, next, 'backend'),
+        )
+        resources.setEcosupRuntime({
+          tools: next.tools ?? {},
+          pdkRoot: next.env.ECOS_SNAPSHOT_DIGEST ? importedPdkRoot : undefined,
+        })
+      } catch (error) {
+        options.externalEccBinDir = previousBin
+        binding = previousBinding
+        throw error
+      }
     },
   })
   resources.setEcosupEnabled(!!tiers.client, options.env)

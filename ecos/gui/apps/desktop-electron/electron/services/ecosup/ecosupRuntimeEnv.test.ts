@@ -7,6 +7,7 @@ const binding: Binding = {
   bin: '/ecc',
   env: {
     ECOS_ECC_BIN: '/ecc/ecc',
+    ECOS_AGENT_BIN: '/agent',
     ECOS_PROFILE: 'studio',
     ECOS_SNAPSHOT_DIGEST: 'd',
     ECC_PDK_ROOT: '/pdk',
@@ -47,6 +48,7 @@ it('scopes the verified compiler and CPU resources to frontend without backend e
     ECOS_VERILATOR: '/verilator/bin/verilator',
     VERILATOR_ROOT: '/verilator/share/verilator',
     CHIPCOMPILER_OSS_CAD_DIR: '/yosys',
+    ECOS_AGENT_BIN: '/agent',
     RISCV: '/riscv-toolchain',
     RISCV_TOOLCHAIN: '/riscv-toolchain',
     RISCV_PREFIX: 'riscv64-unknown-elf-',
@@ -83,6 +85,7 @@ it('keeps a dev compiler override and applies backend variables only for backend
   const backend = applyEcosupBindingEnv({}, binding, 'backend')
   expect(backend).toMatchObject({
     ECOS_ECC_BIN: '/ecc/ecc',
+    ECOS_AGENT_BIN: '/agent',
     ECC_PDK_ROOT: '/pdk',
     CHIPCOMPILER_ICS55_PDK_ROOT: '/pdk',
     ECOS_PROFILE: 'studio',
@@ -111,4 +114,11 @@ it('uses a verified RISC-V prefix before deriving one from the selected GCC', ()
       'frontend',
     ).RISCV_PREFIX,
   ).toBe('riscv32-elf-')
+})
+
+it('keeps a frontend agent override when the profile has no agent', () => {
+  const base = { ECOS_AGENT_BIN: '/external/agent' }
+  expect(
+    applyEcosupBindingEnv(base, { bin: '/ecc', env: {} }, 'frontend').ECOS_AGENT_BIN,
+  ).toBe(base.ECOS_AGENT_BIN)
 })
