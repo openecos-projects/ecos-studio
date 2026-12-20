@@ -1,5 +1,7 @@
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import type { TimingEstimateService } from '../services/timingEstimateService'
+import { readProjectManifest } from '../services/eccCli/persistedState'
+import { experimentReadiness, exportReceipt } from '../services/experimentService'
 import { registerAreaEstimateIpc } from './registerAreaEstimateIpc'
 import type { AreaEstimateService } from '../services/areaEstimateService'
 import { serializeIpcError, type DesktopBridgeErrorResult } from './ipcErrors'
@@ -606,7 +608,9 @@ export interface DesktopBridgeServices {
       request: EccWorkspaceCreateValidationRequest,
     ): Promise<EccWorkspaceCreateValidationResult>
     workspaceInfo(request: EccWorkspaceInfoRequest): Promise<unknown>
-    workspaceSnapshot(request: EccWorkspaceHandleRequest): Promise<unknown>
+    workspaceSnapshot(
+      request: EccWorkspaceHandleRequest,
+    ): Promise<import('@ecos-studio/shared').EccWorkspaceRuntimeSnapshot>
     workspaceSession(workspaceHandle: string): Promise<EccWorkspaceOpenResult>
   }
   workspaceCreationJournal?: {
@@ -3023,6 +3027,45 @@ export function registerIpc(
       : await services.eccRuntimeService.workspaceInfo(
           runtimeRequest as unknown as EccWorkspaceInfoRequest,
         )
+  })
+
+  async function experimentContext(event: IpcMainInvokeEvent, workspaceHandle: unknown) {
+    if (typeof workspaceHandle !== 'string') throw new Error('Invalid workspace handle.')
+    const sub = workspaceHandleSubscriptions.get(workspaceHandle)
+    if (!sub || sub.sender !== event.sender || sub.designTool !== 'backend')
+      throw new Error('An owned backend workspace is required.')
+    const [snapshot, cli, installations] = await Promise.all([
+      services.eccRuntimeService.workspaceSnapshot({ workspaceHandle }),
+      services.cliInstallerService?.status().catch(() => undefined),
+      services.pdkInventoryService.listInstallations().catch(() => []),
+    ])
+    if (
+      !snapshot ||
+      snapshot.workspaceHandle !== workspaceHandle ||
+      typeof snapshot.directory !== 'string' ||
+      !sub.directories.has(normalizeWorkspacePath(snapshot.directory)) ||
+      workspaceHandleSubscriptions.get(workspaceHandle) !== sub
+    )
+      throw new Error('Workspace session changed.')
+    const project = await services.eccRuntimeService.discoverProject(snapshot.directory)
+    const manifest = project
+      ? await readProjectManifest(project.projectRoot).catch(() => undefined)
+      : undefined
+    const analysis = await services.backendWorkspaceService
+      .readEngineeringAnalysis({ workspacePath: snapshot.directory, domain: 'power' })
+      .catch(() => undefined)
+    return { snapshot, cli, installations, manifest, emir: analysis?.power?.emir }
+  }
+  handle(desktopApiIpcChannels.workspaceExperimentReadiness, async (event, handle) =>
+    experimentReadiness(await experimentContext(event, handle)),
+  )
+  handle(desktopApiIpcChannels.workspaceExportReceipt, async (event, handle) => {
+    const context = await experimentContext(event, handle)
+    const version =
+      context.cli?.status === 'dev-wrapper' || context.cli?.status === 'ready'
+        ? await services.appInfoService.getVersions().catch(() => undefined)
+        : undefined
+    return exportReceipt({ ...context, runtimeEcc: version?.ecc })
   })
 
   function ownedEditScope(event: IpcMainInvokeEvent, request: unknown) {

@@ -113,6 +113,8 @@ async function verifyStepDispatch(app: ElectronApplication, page: Page) {
     try {
       await drawer.getByRole('button', { name: 'Step actions' }).click()
       await drawer.getByRole('button', { name: label, exact: true }).click()
+      if (command === 'workspace.run')
+        await page.locator('.wb-dialog button.wb-primary').click()
       await expect
         .poll(() => received.evaluate((value) => value.args !== null), { timeout: 15000 })
         .toBe(true)

@@ -106,6 +106,31 @@ const deepLogic =
 const setupFailure =
   /timing[ _.-](?:violation|fail|not met)|setup[ _.-]+(?:violation|fail|slack|wns|shortfall|timing)|negative slack|wns\s*[:=]?\s*-/i
 
+export function utilizationOverflow(evidence: string): number | null {
+  const sizer = /\bsizer\b|input_error|tool_error|utilization_overflow/i.test(evidence)
+  for (const match of evidence.matchAll(
+    /\butilization\s*(?:is|[:=])?\s*(\d+(?:\.\d+)?)\s*%([^\n]*)/gi,
+  )) {
+    const percent = Number(match[1])
+    if (
+      percent > 99 &&
+      Number.isFinite(percent) &&
+      (sizer || /(?:larger than|exceeds?|>)\s*99(?:\.0+)?\s*%/i.test(match[2]))
+    )
+      return percent
+  }
+  return null
+}
+
+export function utilizationRescue(current?: number | null) {
+  const known = current != null && current > 0 && current <= 1
+  const target = known
+    ? Math.max(0.01, Math.min(0.55, Math.round((current - 0.15) * 100) / 100))
+    : 0.55
+  if (known && target >= current) return null
+  return { target, expansion: known ? Math.round((current / target - 1) * 100) : null }
+}
+
 export function inspectStepFailureEvidence(stepId: string, evidence: string) {
   const sources = (category: string, rootCauseLabel: string, summary: string) =>
     ({ kind: 'sources', category, rootCauseLabel, summary }) as const
@@ -121,6 +146,14 @@ export function inspectStepFailureEvidence(stepId: string, evidence: string) {
       summary: '检查任务内存上限与峰值，减少并行任务后再运行。',
     } as const
   }
+  const overflow = utilizationOverflow(evidence)
+  if (overflow !== null)
+    return {
+      kind: 'congestion',
+      category: 'utilization_overflow',
+      rootCauseLabel: 'Sizer 利用率溢出',
+      summary: `实测利用率 ${overflow}%。固定框架请先核对可用面积，勿自动扩框。`,
+    } as const
   if (
     /^(?:lec(?:@.*)?|post_route_lec|logic_equivalence)$/.test(stepId) ||
     /not[ _.-]+equivalent|non[ _.-]*equivalen|equivalence[ _.-]+check[ _.-]+fail|lec[ _.-]+(?:fail|mismatch)/i.test(
@@ -399,6 +432,17 @@ function repairFor({
       },
     ])
   }
+  if (category === 'utilization_overflow') {
+    const rescue = utilizationRescue(util)
+    if (!rescue || /mpc-frame/i.test(evidence)) return null
+    const estimate =
+      rescue.expansion === null ? '' : `，等单元面积下预计核心面积 +${rescue.expansion}%`
+    return plan(
+      'pre_floorplan',
+      '派生低利用率工作区' + estimate + '。固定框架请先检查面积限制。',
+      [field('floorplan.core_util', rescue.target, '降低目标利用率并保留原时钟约束。')],
+    )
+  }
   const congestion = category === 'congestion'
   if (congestion || category === 'area_infeasible') {
     const core = Math.max(
@@ -645,7 +689,10 @@ export function buildFailureTriageSummary(
       params: input.currentParams,
       setupWns: input.setupWns,
     })
-  const category = input.category || cause?.category || knownCase?.caseId || 'unknown'
+  const category =
+    cause?.category === 'utilization_overflow'
+      ? cause.category
+      : input.category || cause?.category || knownCase?.caseId || 'unknown'
   const rootCauseLabel =
     interruption ??
     cause?.rootCauseLabel ??

@@ -391,6 +391,10 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.dialogPickRtlSources, options),
   },
   workspace: {
+    experimentReadiness: (handle) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceExperimentReadiness, handle),
+    exportReceipt: (handle) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceExportReceipt, handle),
     resetLayoutEdits: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceResetLayoutEdits, request),
     readLayoutEditSummary: (request) =>

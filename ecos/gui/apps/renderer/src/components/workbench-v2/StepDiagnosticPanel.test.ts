@@ -512,3 +512,100 @@ describe('StepDiagnosticPanel', () => {
     }
   })
 })
+
+it.each([
+  ['input_error', '103.04'],
+  ['tool_error', '103.44'],
+])('forks only the utilization after a Sizer %s', async (kind, pct) => {
+  const diagnosis = diagnoseFailure({
+    step: 'timing_optimization',
+    persistedFailure: {
+      kind,
+      summary: 'Sizer failed',
+      code: 'step.failed',
+      message: 'Sizer failed',
+      evidence: [{ text: `utilization ${pct}% is larger than the 99.00% limit` }],
+    },
+  })
+  expect(diagnosis.category).toBe('physical_capacity')
+  expect(diagnosis.summary).toContain(pct)
+  const wrapper = mount(StepDiagnosticPanel, {
+    props: {
+      step: makeStep(),
+      diagnosis,
+      repairContext,
+      workspaceParams: { 'floorplan.core_util': 0.78, 'design.frequency_mhz': 200 },
+    },
+  })
+  expect(wrapper.text()).toContain('+42%')
+  expect(wrapper.text()).toContain('fixed frame')
+  previewWorkspaceRepair.mockResolvedValue({
+    availability: 'available',
+    status: 'planned',
+    fingerprint: 'fp',
+  })
+  applyWorkspaceRepair.mockResolvedValue({
+    availability: 'available',
+    status: 'applied',
+    target_workspace: 'ws_0006_fix',
+  })
+  await wrapper.get('section.tech-card button').trigger('click')
+  await flushPromises()
+  expect(applyWorkspaceRepair).toHaveBeenCalledWith({
+    ...repairContext,
+    action: 'fork_candidate',
+    expectedFingerprint: 'fp',
+    targetWorkspace: 'ws_0006_fix',
+    params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.55 } },
+  })
+  expect(wrapper.emitted('repairedAndRun')?.[0]).toEqual([
+    {
+      workspaceId: 'ws_0006_fix',
+      rerunFromStep: 'pre_floorplan',
+      actionId: 'fork_candidate',
+    },
+  ])
+  wrapper.unmount()
+})
+it('does not offer a rescue for a limit or an unrelated percentage', () => {
+  expect(
+    diagnoseFailure({ logs: 'Sizer utilization 99% progress 103.44%' }).overflowPct,
+  ).toBeUndefined()
+})
+
+it('stops before apply when the rescue preview points at the source workspace', async () => {
+  const wrapper = mount(StepDiagnosticPanel, {
+    props: {
+      step: makeStep(),
+      repairContext,
+      diagnosis: makeUtilizationDiagnosis(),
+      workspaceParams: { 'floorplan.core_util': 0.78 },
+    },
+  })
+  previewWorkspaceRepair.mockResolvedValue({
+    availability: 'available',
+    status: 'planned',
+    fingerprint: 'fp',
+    target_workspace: repairContext.workspaceId,
+  })
+  await wrapper.get('section.tech-card button').trigger('click')
+  await flushPromises()
+  expect(applyWorkspaceRepair).not.toHaveBeenCalled()
+  expect(wrapper.emitted('repairedAndRun')).toBeUndefined()
+  expect(wrapper.get('[role="alert"]').text()).toContain('Unexpected fork target')
+  wrapper.unmount()
+})
+
+it('prevents automatic expansion of fixed frames', () => {
+  const wrapper = mount(StepDiagnosticPanel, {
+    props: {
+      step: makeStep(),
+      diagnosis: makeUtilizationDiagnosis(),
+      repairContext,
+      workspaceParams: { fixedFrame: true, 'floorplan.core_util': 0.78 },
+    },
+  })
+  expect(wrapper.text()).toContain('Fixed frame')
+  expect(wrapper.text()).not.toContain('Fork low-utilization')
+  wrapper.unmount()
+})

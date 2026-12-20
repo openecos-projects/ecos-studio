@@ -60,7 +60,7 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
     )
     if (!entry || !/^[\w][\w.-]*$/.test(entry.workspace_id))
       throw new Error('Workspace is not registered at this path.')
-    return { project, path, entry }
+    return { project, path, entry, fixedFrame: Boolean(manifest.mpc) }
   }
 
   previewWorkspaceRepair(input: Input<'previewWorkspaceRepair'>) {
@@ -74,7 +74,14 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
     mode: 'apply' | 'dry_run',
   ): Promise<WorkspaceRepairResult> {
     const input = repairInput(raw)
-    const { project, path, entry } = await this.workspace(input)
+    const { project, path, entry, fixedFrame } = await this.workspace(input)
+    if (
+      fixedFrame &&
+      input.action === 'fork_candidate' &&
+      isRecord(input.params?.params) &&
+      'floorplan.core_util' in input.params.params
+    )
+      throw Error('Fixed MPC frame cannot expand for utilization rescue.')
     if (input.targetWorkspace === entry.workspace_id)
       throw new Error('Target matches source workspace.')
     const args = [

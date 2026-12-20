@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { courseLabs } from '../../../../courseLabs'
 import { BUILTIN_DEMO_TEMPLATES } from '@ecos/ai-core/demos'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EccCliProcess } from '../eccCli/cliProcess'
@@ -29,7 +30,7 @@ afterEach(async () => {
 
 const wrapper = process.env.ECOS_REAL_ECC_WRAPPER
 const pdkRoot = process.env.ECOS_REAL_PDK_ROOT
-it.runIf(wrapper && pdkRoot).each(BUILTIN_DEMO_TEMPLATES)(
+it.runIf(wrapper && pdkRoot).each([...BUILTIN_DEMO_TEMPLATES, ...courseLabs])(
   'checks and opens $id through the real ECC CLI',
   async (template) => {
     const resolveLaunch = () => ({ command: wrapper! })
@@ -69,7 +70,11 @@ it.runIf(wrapper && pdkRoot).each(BUILTIN_DEMO_TEMPLATES)(
 
 function fakeCli() {
   return {
-    run: vi.fn(async (_args: readonly string[]) => ({
+    run: vi.fn<
+      (
+        args: readonly string[],
+      ) => Promise<{ exitCode: number; stderr: string; stdout: string }>
+    >(async () => ({
       exitCode: 0,
       stderr: '',
       stdout: '',
@@ -77,7 +82,7 @@ function fakeCli() {
   }
 }
 
-it.each(BUILTIN_DEMO_TEMPLATES)(
+it.each([...BUILTIN_DEMO_TEMPLATES, ...courseLabs])(
   'writes $id and configures its exact sources, steps and workspace',
   async (template) => {
     const cli = fakeCli()
@@ -285,4 +290,28 @@ it('preserves a replacement directory if init fails after the project was moved'
     createDemoProject({ targetDirectory, templateId: 'gcd' }, cli),
   ).rejects.toThrow('init failed')
   expect(await readdir(root)).toEqual([])
+})
+
+it('keeps the UART scoreboard and the high-utilization recovery exercise reproducible', () => {
+  const [uart, rescue] = courseLabs
+  expect(uart.files.find((file) => file.kind === 'testbench')?.content).toContain(
+    '$fatal',
+  )
+  expect(uart.files.find((file) => file.path === 'LAB.md')?.content).toContain('评分标准')
+  expect(rescue.defaultWorkspace.sets).toContain('floorplan.core_util=0.78')
+  expect(rescue.files.find((file) => file.path === 'LAB.md')?.content).toContain(
+    '保持时钟',
+  )
+  for (const course of courseLabs) {
+    expect(course.expectedEndStep).toBe(course.defaultWorkspace.to)
+    expect(course.skippedChecks).toEqual([
+      'emir',
+      'lvs',
+      'drc',
+      'antenna_check',
+      'post_route_lec',
+      'sta',
+      'power_analysis',
+    ])
+  }
 })

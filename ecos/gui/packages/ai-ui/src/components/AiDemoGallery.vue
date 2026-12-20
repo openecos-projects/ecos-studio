@@ -11,9 +11,14 @@ import {
 import AiDemoPreview from './AiDemoPreview.vue'
 import AiIcon from './AiIcon.vue'
 
+type GalleryTemplate = BuiltinDemoTemplate & {
+  educationalGoal?: string
+  expectedEndStep?: string
+  skippedChecks?: readonly string[]
+}
 const props = withDefaults(
   defineProps<{
-    templates?: readonly BuiltinDemoTemplate[]
+    templates?: readonly GalleryTemplate[]
     busy?: boolean
     busyTemplateId?: string | null
     showRtlStudioLink?: boolean
@@ -80,6 +85,15 @@ const visible = computed(() =>
           <p>{{ demo.description }}</p>
         </div>
         <div class="specs">
+          <template
+            v-if="demo.educationalGoal && demo.expectedEndStep && demo.skippedChecks"
+          >
+            <span class="pill" :title="demo.educationalGoal">课程实验</span>
+            <span class="pill">目标终点 {{ demo.expectedEndStep }}</span>
+            <span class="pill"
+              >跳过或未覆盖 {{ demo.skippedChecks.join('、') }} · 不代表签核</span
+            >
+          </template>
           <span
             v-for="badge in summarizeDemoTemplateSpecs(demo)"
             :key="badge"

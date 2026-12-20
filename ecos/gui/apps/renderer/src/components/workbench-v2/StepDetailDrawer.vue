@@ -2,6 +2,7 @@
 import { checklistProbe } from '../layoutProbe'
 import ManualLayoutEdits from './ManualLayoutEdits.vue'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
+import { unplacedMacros } from '@/utils/evidenceBadges'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, onBeforeUnmount, onMounted, ref, toRef, useId, watch } from 'vue'
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
@@ -93,6 +94,9 @@ const { w, label } = useWorkbenchI18n()
 const { t, locale } = useI18n()
 const { measurements, stale, retry, contextId } = useWorkbenchStepMetrics(
   () => props.step.id,
+)
+const unplaced = computed(() =>
+  stale.value == null ? unplacedMacros(measurements.value.metrics) : undefined,
 )
 const root = ref<HTMLElement>()
 const tabId = useId()
@@ -391,9 +395,15 @@ async function copy(value: string) {
         </button>
       </div>
       <div class="wb-row tabular-nums">
-        <span class="wb-pill" :data-status="step.status">{{
-          statusLabel(step.status)
-        }}</span>
+        <span v-if="unplaced" class="wb-pill wb-warn" data-status="warning"
+          >{{ label('Unplaced macros', '未放置宏') }} · {{ unplaced }}</span
+        >
+        <span
+          v-if="!unplaced || step.status !== 'succeeded'"
+          class="wb-pill"
+          :data-status="step.status"
+          >{{ statusLabel(step.status) }}</span
+        >
         <span v-if="step.runtime && !shownInMetrics('runtime_seconds')" class="wb-pill"
           >{{ w('duration') }} {{ step.runtime }}</span
         >

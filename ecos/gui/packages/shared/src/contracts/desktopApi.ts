@@ -416,7 +416,7 @@ export interface DesktopApi {
       options?: DesktopRtlSourceDialogOptions,
     ): Promise<PickedRtlSources | null>
   }
-  workspace: {
+  workspace: import('./experiment.ts').ExperimentApi & {
     resetLayoutEdits(
       request: EccLayoutEditResetRequest,
     ): Promise<EccLayoutEditResetResult>

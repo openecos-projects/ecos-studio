@@ -663,7 +663,18 @@ export function selectParetoFrontier(
   })[],
   maxSolutions = 3,
 ): PpaParetoSolution[] {
-  const valid = candidates.filter((item): item is ParetoCandidate => item.metrics != null)
+  const valid = candidates.filter((item): item is ParetoCandidate => {
+    const { metrics } = item
+    return (
+      metrics != null &&
+      [
+        metrics.setupWns,
+        metrics.frequencyMaxMhz,
+        metrics.dieArea,
+        metrics.powerTotalUw,
+      ].some(Number.isFinite)
+    )
+  })
   const passing = valid.filter(feasible)
   const pool = passing.length ? passing : valid
   const frontier = pool.filter(

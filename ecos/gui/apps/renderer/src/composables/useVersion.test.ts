@@ -68,8 +68,8 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       toggleMaximize: async () => undefined,
       close: async () => undefined,
       create: async () => undefined,
-      setTitle: async (_title: string) => undefined,
-      setZoomFactor: async (_factor: number) => undefined,
+      setTitle: async () => undefined,
+      setZoomFactor: async () => undefined,
       isMaximized: async () => false,
       onResized: () => () => undefined,
       onMaximizedChanged: () => () => undefined,
@@ -79,7 +79,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       setActionEnabled: async () => undefined,
     },
     system: {
-      openExternal: async (_url: string) => undefined,
+      openExternal: async () => undefined,
     },
     settings: {
       get: async () => null,
@@ -98,6 +98,8 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       saveFile: async () => null,
     },
     workspace: {
+      experimentReadiness: vi.fn(),
+      exportReceipt: vi.fn(),
       readLayoutEditSummary: async () => null,
       resetLayoutEdits: async () => ({
         workspace_revision: 1,
@@ -115,7 +117,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       clearProjectRoot: async () => undefined,
       requestProjectPathAccess: async (path: string) => path,
       authorizeWaveform: async (path: string) => path,
-      openWaveformExternal: async (_path: string) => undefined,
+      openWaveformExternal: async () => undefined,
       readProjectTextFile: async () => '',
       readOptionalProjectTextFile: async () => null,
       readProjectTextFileTail: async () => null,

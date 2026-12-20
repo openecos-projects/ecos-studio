@@ -1233,7 +1233,7 @@ const gcdParameters = {
 }
 
 it.each([undefined, false])(
-  'runs the full flow directly after pre-floorplan with manual macro placement set to %s',
+  'reviews the full flow after pre-floorplan with manual macro placement set to %s',
   async (manualMacroPlacement) => {
     vi.stubGlobal('ecosDesktop', desktop)
     vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
@@ -1254,8 +1254,11 @@ it.each([undefined, false])(
       await wrapper.get('.flow-run-start-button').trigger('click')
       await flushPromises()
       expect.soft(wrapper.text()).not.toContain('Awaiting manual macro placement')
-      expect.soft(wrapper.find('[aria-label="Preflight Check"]').exists()).toBe(false)
-      expect(runAllFlow).toHaveBeenCalledExactlyOnceWith()
+      expect(runAllFlow).not.toHaveBeenCalled()
+      await wrapper
+        .get('[aria-label="Preflight Check"] button.wb-primary')
+        .trigger('click')
+      expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({})
     } finally {
       wrapper.unmount()
     }
@@ -1780,6 +1783,8 @@ it('dispatches the four managed run actions for the selected persisted step', as
   projectedSteps.value = [
     { stepId: 'synthesis', name: 'Synthesis', state: 'not-started', order: 1 },
   ]
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue(gcdParameters)
   const { wrapper } = await render('?tab=flow&step=synthesis')
   try {
     const drawer = wrapper.getComponent(StepDetailDrawer)
@@ -1799,6 +1804,13 @@ it('dispatches the four managed run actions for the selected persisted step', as
         .findAll('button')
         .find((button) => button.text() === label)!
         .trigger('click')
+      if (label.startsWith('Run ')) {
+        await flushPromises()
+        await wrapper
+          .get('[aria-label="Preflight Check"] button.wb-primary')
+          .trigger('click')
+        await flushPromises()
+      }
     }
     expect(runAllFlow.mock.calls).toEqual([
       [{ fromStep: 'synthesis' }],

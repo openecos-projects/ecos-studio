@@ -9,6 +9,7 @@ import { useDesignReportExport } from '@/composables/useDesignReportExport'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import type { AnalysisTab } from './workbenchNavigation'
 import type { JourneyStep } from './workspaceJourney'
+import ReceiptActions from './ReceiptActions.vue'
 import SignoffChecklistTable from './SignoffChecklistTable.vue'
 
 const props = withDefaults(
@@ -287,6 +288,7 @@ defineExpose({ exportSignoffPackage })
             {{ w('print') }}
           </button>
         </div>
+        <ReceiptActions :handle="workspaceSession?.workspaceId" :disabled="busy" />
         <p v-if="loading" role="status">
           {{ label('Generating design report…', '正在生成设计报告…') }}
         </p>

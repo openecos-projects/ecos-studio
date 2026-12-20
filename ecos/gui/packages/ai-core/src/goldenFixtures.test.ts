@@ -1144,6 +1144,20 @@ describe('PPA solver contracts', () => {
     }
     expect(
       selectParetoFrontier([
+        {
+          ...a,
+          metrics: {
+            ...metrics,
+            setupWns: NaN,
+            frequencyMaxMhz: Infinity,
+            dieArea: null,
+            powerTotalUw: null,
+          },
+        },
+      ]),
+    ).toEqual([])
+    expect(
+      selectParetoFrontier([
         a,
         { ...a, workspaceId: 'b', metrics: { ...metrics, dieArea: 5100 }, score: 100 },
       ]).map((s) => s.workspaceId),

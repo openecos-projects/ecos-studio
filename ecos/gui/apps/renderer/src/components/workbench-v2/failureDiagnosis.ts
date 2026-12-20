@@ -1,3 +1,4 @@
+import { sizerOverflow } from './utilizationRescue'
 import type {
   DiagnosticConfidence,
   PersistedStepFailure,
@@ -24,6 +25,7 @@ export type FailureAction =
   | 'open_doctor'
   | 'open_checklist'
 export interface FailureDiagnosis {
+  overflowPct?: number
   confidence: DiagnosticConfidence
   inferredFromLog: boolean
   code?: string
@@ -209,10 +211,19 @@ export function diagnoseFailure(
     )
     .slice(-6)
   const failure = input.persistedFailure
-  const code = failure?.code ?? input.code
+  const rawCode = failure?.code ?? input.code
   const message = failure?.message ?? input.message
   const excerpt = errors.length ? errors : lines.slice(-6)
   const text = [message, input.logs].filter(Boolean).join('\n')
+  const overflowPct = sizerOverflow(
+    input.step,
+    failure,
+    [text, input.message, input.hint].join('\n'),
+  )
+  const code = overflowPct ? 'placement.area_or_density_infeasible' : rawCode
+  const facts = overflowPct
+    ? { ...failure?.facts, utilization_pct: overflowPct, limit_pct: 99 }
+    : failure?.facts
   const location =
     coordinates(failure?.facts?.file, failure?.facts?.line) ??
     failure?.evidence
@@ -228,12 +239,14 @@ export function diagnoseFailure(
       .map((line) => extractLogSourceLinks(line)[0])
       .find(Boolean) ??
     extractLogSourceLinks(text)[0]
-  const structured = Boolean(code || failure?.kind || failure?.actions?.length)
-  const category = structured
-    ? structuredCategory(code, failure?.kind)
-    : input.flowGate
-      ? 'flow_gate'
-      : logCategory(text, location)
+  const structured = Boolean(rawCode || failure?.kind || failure?.actions?.length)
+  const category = overflowPct
+    ? 'physical_capacity'
+    : structured
+      ? structuredCategory(code, failure?.kind)
+      : input.flowGate
+        ? 'flow_gate'
+        : logCategory(text, location)
   const macro =
     code === 'macro.manual_placement_required' ||
     (!structured && category === 'flow_gate' && /macro/i.test(input.step + text))
@@ -264,7 +277,7 @@ export function diagnoseFailure(
       ]
   const localized = localizeDiagnostic(
     code,
-    failure?.facts,
+    facts,
     resolvedActions,
     failure?.recovery_start_step,
     label,
@@ -305,9 +318,10 @@ export function diagnoseFailure(
     causeStep: macro ? 'macro_placement' : (failure?.cause_step ?? input.step),
     affectedSteps: failure?.affected_steps,
     blockedSteps: failure?.blocked_steps,
-    recoveryStartStep: failure?.recovery_start_step,
+    recoveryStartStep: overflowPct ? 'pre_floorplan' : failure?.recovery_start_step,
     substage: failure?.substage,
-    facts: failure?.facts,
+    facts,
+    overflowPct,
     factsChips: localized.chips.length ? localized.chips : undefined,
     actions: resolvedActions,
     location: location ?? null,

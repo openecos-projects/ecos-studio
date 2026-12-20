@@ -146,3 +146,19 @@ describe('Copilot Pareto panel', () => {
     expect(wrapper.emitted('preview')).toHaveLength(1)
   })
 })
+
+it('removes recommendations and Pareto flags without finite objective evidence', () => {
+  const wrapper = mount(CopilotParetoPanel, {
+    props: {
+      comparison: {
+        ...comparison,
+        objectives: ['area'],
+        candidates: [{ ...recommended, metrics: { ...metrics, coreAreaUm2: null } }],
+      },
+    },
+  })
+  expect(wrapper.find('.recommended').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('★ Pareto')
+  expect(wrapper.text()).toContain('实测指标不足')
+  wrapper.unmount()
+})
