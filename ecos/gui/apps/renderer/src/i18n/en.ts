@@ -993,6 +993,8 @@ export default {
   ecosUpgrade: 'Review upgrade plan',
   ecosCliMismatch:
     'CLI {version} uses a different toolchain version and cannot be reused offline. Studio will set up its own compatible profile.',
+  ecosOlderChannel:
+    'The channel currently serves {version}, an older release than this Studio build.',
   ecosStudioUpdate:
     'Toolchain {version} is available. Update ECOS Studio to use it. Your existing PDK will be reused.',
   ecosUpdate: 'Toolchain {version} is available. Preview the plan to review the update.',

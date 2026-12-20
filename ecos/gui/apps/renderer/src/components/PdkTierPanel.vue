@@ -91,8 +91,15 @@ defineExpose({ refresh: store.refresh, focus })
     <div v-if="discovery?.kind === 'cli_incompatible'" class="notice">
       {{ t('ecosCliMismatch', { version: discovery.cliVersion || '' }) }}
     </div>
+    <div v-if="updateInfo?.status === 'channel_older'" class="notice">
+      {{
+        t('ecosOlderChannel', {
+          version: updateInfo.latestTag || updateInfo.latestVersion || '',
+        })
+      }}
+    </div>
     <div
-      v-if="
+      v-else-if="
         updateInfo?.status === 'incompatible_available' ||
         updateInfo?.status === 'update_available'
       "

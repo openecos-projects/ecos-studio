@@ -1,5 +1,6 @@
 import type { EcosupEvent, EcosupState } from '@ecos-studio/shared'
 import { inspectIncompatibleStudioProfile } from './ecosupMigration'
+import { compareReleaseVersions } from './ecosupUpdates'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
@@ -1024,4 +1025,46 @@ it.each([
     .find((line) => line.includes(' install '))
   expect(install).toContain('--pdk-profile ' + tier)
   expect(install).toContain('--seed ecc-sizer=/seed')
+})
+
+it('reports an older signed channel release without recommending an upgrade', async () => {
+  const { service, snapshot } = setupStudio()
+  const release_tag = 'v0.0.1'
+  writeFileSync(snapshot, JSON.stringify({ kind: 'snapshot', payload: { release_tag } }))
+  const { updateInfo, lastResult } = await service.run({ action: 'checkUpdates' })
+  expect(lastResult?.outcome).toBe('succeeded')
+  expect(updateInfo).toMatchObject({
+    status: 'channel_older',
+    latestTag: release_tag,
+    detail: expect.stringContaining('v0.0.1, an older release'),
+  })
+  expect(updateInfo?.detail).not.toContain('Update ECOS Studio')
+})
+
+it('compares channel versions with SemVer prerelease precedence', () => {
+  const ordered = [
+    '0.1.0-1',
+    '0.1.0-alpha',
+    '0.1.0-alpha.2',
+    '0.1.0-alpha.11',
+    '0.1.0-alpha.12',
+    '0.1.0-alpha.beta',
+    '0.1.0-rc.1',
+    '0.1.0',
+    '0.1.1-alpha',
+    '0.2.0',
+    '0.10.0',
+    '1.0.0',
+  ]
+  for (const [i, left] of ordered.entries()) {
+    expect(compareReleaseVersions(left + '+build.1', left)).toBe(0)
+    for (const right of ordered.slice(i + 1)) {
+      expect(compareReleaseVersions(left, right)).toBeLessThan(0)
+      expect(compareReleaseVersions(right, left)).toBeGreaterThan(0)
+    }
+  }
+  for (const bad of ['1', '1.02.3', '1.2.3-alpha.01', '1.2.3-a..b', '1.2.3+'])
+    expect(() => compareReleaseVersions(bad, '1.2.3')).toThrow(
+      'Invalid snapshot release tag',
+    )
 })
