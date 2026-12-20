@@ -4,6 +4,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { routerKey } from 'vue-router'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useEcosupStore } from '@/stores/ecosupStore'
 import { createPinia } from 'pinia'
 import type {
   CopilotStoredTurn,
@@ -13,6 +14,9 @@ import type {
 import { describe, expect, it, vi } from 'vitest'
 import { useCopilotStore } from '@/stores/copilotStore'
 import AiCopilotDrawer from './AiCopilotDrawer.vue'
+
+const { fetchTools } = vi.hoisted(() => ({ fetchTools: vi.fn() }))
+vi.mock('@/stores/pluginStore', () => ({ usePluginStore: () => ({ fetchTools }) }))
 
 const { bridge } = vi.hoisted(() => ({ bridge: vi.fn() }))
 vi.mock('@/platform/desktop', () => ({ getOptionalDesktopApi: bridge }))
@@ -91,7 +95,12 @@ function setup() {
         hasApiKey: true,
         encryptionAvailable: true,
       },
-      eccMcp: { mcpSupported: true },
+      eccMcp: {
+        availability: 'ready',
+        prerequisitesReady: true,
+        mcpSupported: true,
+        missingPrerequisites: [] as string[],
+      },
       localClis: {
         claude: { availability: 'ready' },
         codex: { availability: 'missing' },
@@ -144,6 +153,37 @@ function setup() {
 }
 
 describe('EDA Copilot drawer', () => {
+  it('prevents submissions and rechecks after guided setup', async () => {
+    const { store, wrapper, copilot } = setup()
+    const status = await copilot.getStatus()
+    copilot.getStatus.mockResolvedValueOnce({
+      ...status,
+      eccMcp: {
+        availability: 'missing_cli',
+        mcpSupported: false,
+        prerequisitesReady: false,
+        missingPrerequisites: ['ecos-agent', 'ecc-fe'],
+      },
+    })
+    const run = vi.fn().mockResolvedValue({ available: true })
+    bridge.mockReturnValue({ copilot, ecosup: { run, onProgress: () => vi.fn() } })
+    store.open = true
+    await flushPromises()
+    store.draft = 'Review'
+    await wrapper.get('.composer').trigger('submit')
+    expect(copilot.sendMessage).not.toHaveBeenCalled()
+    expect(wrapper.get('.agent-setup').text()).toContain('ecc-fe')
+    await wrapper.get('.install').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledExactlyOnceWith({ action: 'install', withAgent: true })
+    expect(fetchTools).toHaveBeenCalledOnce()
+    expect(wrapper.find('.agent-setup').exists()).toBe(false)
+    expect(wrapper.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(
+      false,
+    )
+    wrapper.unmount()
+  })
+
   it('opens on demand, sends quick actions, streams sanitized Markdown, and stops', async () => {
     const { store, wrapper, copilot, dispatch } = setup()
     expect(wrapper.find('aside').exists()).toBe(false)
@@ -700,5 +740,157 @@ it('scopes running jobs to the workspace and routes suggested actions to Studio'
     }),
   )
   expect(store.draft).toContain('失败')
+  wrapper.unmount()
+})
+
+it('refreshes an open Copilot drawer when external ecosup or resource updates complete', async () => {
+  let onEcosup: ((event: import('@ecos-studio/shared').EcosupEvent) => void) | undefined
+  let onResources: (() => void) | undefined
+  const stopEcosup = vi.fn()
+  const stopResources = vi.fn()
+  const status = {
+    selectedThreadId: 'default',
+    config: {
+      mode: 'byok',
+      policy: 'workspace-write',
+      model: 'model',
+      byokProvider: 'openai-compatible',
+      baseUrl: 'https://example.test/v1',
+      localCliTool: 'claude',
+      hasApiKey: true,
+      encryptionAvailable: true,
+    },
+    eccMcp: {
+      availability: 'ready',
+      prerequisitesReady: true,
+      mcpSupported: true,
+      missingPrerequisites: [] as string[],
+    },
+    localClis: {
+      claude: { availability: 'ready' },
+      codex: { availability: 'missing' },
+    },
+    activeContext: context,
+    activeRunId: null,
+  }
+  const copilot = {
+    listThreads: vi.fn(async () => [{ id: 'default', title: '默认' }]),
+    selectThread: vi.fn(),
+    createThread: vi.fn(),
+    deleteThread: vi.fn(),
+    confirmProjectConfigProposal: vi.fn(),
+    confirmTuningLaunchProposal: vi.fn(),
+    focusLayoutTarget: vi.fn(),
+    confirmProposal: vi.fn(),
+    dismissProposal: vi.fn(),
+    getStatus: vi.fn(async () => status),
+    sendMessage: vi.fn(),
+    abort: vi.fn(),
+    getHistory: vi.fn(async () => []),
+    clearHistory: vi.fn(),
+    saveConfig: vi.fn(),
+    onEvent: vi.fn(() => () => undefined),
+  }
+  bridge.mockReturnValue({
+    copilot,
+    ecosup: {
+      run: vi.fn(),
+      onProgress: (cb: (event: import('@ecos-studio/shared').EcosupEvent) => void) => {
+        onEcosup = cb
+        return stopEcosup
+      },
+    },
+    resources: {
+      onChanged: (cb: () => void) => {
+        onResources = cb
+        return stopResources
+      },
+    },
+  })
+  const pinia = createPinia()
+  const store = useCopilotStore(pinia)
+  const wrapper = mount(AiCopilotDrawer, {
+    global: { plugins: [pinia] },
+    props: { workspacePath: context.workspacePath, activeStep: 'route' },
+  })
+  store.open = true
+  await flushPromises()
+  const callsAfterOpen = copilot.getStatus.mock.calls.length
+
+  onEcosup?.({
+    protocol_version: 1,
+    event: 'complete',
+    ok: true,
+    profile: 'studio-0.1.0-alpha.12',
+  })
+  await flushPromises()
+  expect(copilot.getStatus.mock.calls.length).toBeGreaterThan(callsAfterOpen)
+
+  const callsAfterEcosup = copilot.getStatus.mock.calls.length
+  onResources?.()
+  await flushPromises()
+  expect(copilot.getStatus.mock.calls.length).toBeGreaterThan(callsAfterEcosup)
+
+  wrapper.unmount()
+  expect(stopEcosup).not.toHaveBeenCalled()
+  useEcosupStore().$dispose()
+  expect(stopEcosup).toHaveBeenCalledOnce()
+  expect(stopResources).toHaveBeenCalledOnce()
+})
+
+it('shares Resource Manager progress and cancellation with an open drawer', async () => {
+  const { wrapper, store, copilot, pinia } = setup()
+  const status = await copilot.getStatus()
+  copilot.getStatus.mockResolvedValue({
+    ...status,
+    eccMcp: {
+      ...status.eccMcp,
+      availability: 'missing_cli',
+      prerequisitesReady: false,
+      mcpSupported: false,
+    },
+  })
+  const pending = Promise.withResolvers<object>()
+  const run = vi.fn().mockReturnValueOnce(pending.promise)
+  const onProgress = vi.fn((_listener: (event: unknown) => void) => vi.fn())
+  bridge.mockReturnValue({ copilot, ecosup: { run, onProgress } })
+  store.open = true
+  await flushPromises()
+  const ecosup = useEcosupStore(pinia)
+  const install = ecosup.install({ tier: 'full' })
+  const task = {
+    taskId: 'from-manager',
+    phase: 'downloading',
+    operation: 'install',
+    revision: 1,
+    origin: 'pdk',
+    cancellable: true,
+    downloadedBytes: 1,
+    totalBytes: 4,
+    components: {},
+  }
+  onProgress.mock.calls[0]![0]({
+    event: 'state',
+    state: { available: true, revision: 1, activeTask: task },
+  })
+  await flushPromises()
+  expect(wrapper.get('.agent-setup').text()).toContain('25%')
+  expect(wrapper.get<HTMLButtonElement>('.install').element.disabled).toBe(true)
+  run.mockResolvedValueOnce({
+    available: true,
+    revision: 2,
+    activeTask: { ...task, phase: 'cancelling', cancellable: false },
+  })
+  await wrapper.get('.progress button').trigger('click')
+  expect(run).toHaveBeenLastCalledWith({ action: 'cancel', taskId: 'from-manager' })
+  pending.resolve({
+    available: true,
+    revision: 3,
+    lastResult: { outcome: 'cancelled', previousActivePreserved: true },
+  })
+  await install
+  await flushPromises()
+  expect(wrapper.get('.agent-setup').text()).toContain('Previous profile preserved')
+  expect(ecosup.busy).toBe(false)
   wrapper.unmount()
 })

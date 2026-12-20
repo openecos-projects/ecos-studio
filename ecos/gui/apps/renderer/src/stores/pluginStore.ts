@@ -40,6 +40,7 @@ export const usePluginStore = defineStore('plugin', () => {
   const detectedUpdates = shallowRef<ResourceUpdatesDetectedItem[]>([])
 
   const _sseConnections = new Map<string, { close: () => void }>()
+  const _terminalRefreshes = new Map<string, Promise<void>>()
   const _pendingProgress = new Map<string, InstallProgress>()
   const _progressTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const _cancelledResources = new Set<string>()
@@ -190,10 +191,10 @@ export const usePluginStore = defineStore('plugin', () => {
   }
 
   async function fetchTools(options?: { silent?: boolean }): Promise<void> {
-    _ensureResourcesChangedSubscription()
     const silent = options?.silent === true
     const fetchSequence = ++_fetchSequence
     if (!silent) {
+      _ensureResourcesChangedSubscription()
       _visibleFetchCount += 1
       loading.value = true
     }
@@ -257,7 +258,13 @@ export const usePluginStore = defineStore('plugin', () => {
               progress.message || 'Installation failed',
             )
           }
-          void fetchTools({ silent: true })
+          const refreshPromise = fetchTools({ silent: true })
+          _terminalRefreshes.set(resourceId, refreshPromise)
+          void refreshPromise.finally(() => {
+            if (_terminalRefreshes.get(resourceId) === refreshPromise) {
+              _terminalRefreshes.delete(resourceId)
+            }
+          })
           return
         }
 
@@ -292,6 +299,11 @@ export const usePluginStore = defineStore('plugin', () => {
       if (mirrorMode) await installResourceApi(resourceId, version, mirrorMode)
       else await installResourceApi(resourceId, version)
       _cancelledResources.delete(resourceId)
+      const pendingRefresh = _terminalRefreshes.get(resourceId)
+      if (pendingRefresh) {
+        _terminalRefreshes.delete(resourceId)
+        await pendingRefresh
+      }
     } catch (e) {
       _sseConnections.get(resourceId)?.close()
       _sseConnections.delete(resourceId)
@@ -320,6 +332,11 @@ export const usePluginStore = defineStore('plugin', () => {
     try {
       await updateResourceApi(resourceId)
       _cancelledResources.delete(resourceId)
+      const pendingRefresh = _terminalRefreshes.get(resourceId)
+      if (pendingRefresh) {
+        _terminalRefreshes.delete(resourceId)
+        await pendingRefresh
+      }
     } catch (e) {
       _sseConnections.get(resourceId)?.close()
       _sseConnections.delete(resourceId)
@@ -444,10 +461,14 @@ export const usePluginStore = defineStore('plugin', () => {
     _resourcesChangedUnsubscribe?.()
     _resourcesChangedUnsubscribe = null
     _resourcesChangedSubscribed = false
+  }
+
+  function disposeDownloads(): void {
     for (const conn of _sseConnections.values()) {
       conn.close()
     }
     _sseConnections.clear()
+    _terminalRefreshes.clear()
     for (const resourceId of _progressTimers.keys()) {
       _clearProgressTimer(resourceId)
     }
@@ -458,7 +479,11 @@ export const usePluginStore = defineStore('plugin', () => {
     detectedUpdates.value = event.resources
     void fetchTools({ silent: true })
   })
-  onScopeDispose(() => unsubscribeUpdates?.())
+  onScopeDispose(() => {
+    cleanup()
+    disposeDownloads()
+    unsubscribeUpdates?.()
+  })
 
   return {
     resources,

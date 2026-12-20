@@ -26,6 +26,7 @@ export interface EccCliLaunch {
 }
 
 export interface EccCliProcessOptions {
+  onDiagnostic?: (text: string) => void
   envProvider?: () => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>
   resolveLaunch(): EccCliLaunch | Promise<EccCliLaunch>
 }
@@ -138,6 +139,8 @@ export class EccCliProcess {
       const exitCode = await childExit(child)
       const result = { exitCode, stdout: await stdout, stderr: await stderr }
       if (exitCode !== 0) {
+        this.options.onDiagnostic?.(result.stdout)
+        this.options.onDiagnostic?.(result.stderr)
         throw new EccCliCommandError(exitCode, result.stderr, result.stdout)
       }
       return result

@@ -1,3 +1,4 @@
+import { checkCapabilities } from '../cliSelfCheck'
 import { isDeepStrictEqual } from 'node:util'
 import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
 import { runLayoutEdit, verificationReceipt } from './layoutEdits'
@@ -2004,6 +2005,14 @@ export class EccCliRuntimeService {
         throw error
       })
     child.once('exit', (code, signal) => {
+      if (code !== 0 && this.options.onDiagnostic) {
+        void resolveContainedLogPath(session.directory, operationLogPath(runId))
+          .then((path) => (path ? readOperationLogTail(path, 65536) : null))
+          .then((tail) => {
+            if (tail) this.options.onDiagnostic?.(tail.content)
+          })
+          .catch(() => undefined)
+      }
       childExited = { code, signal }
       tracked.registrationPending = false
       void this.refreshOperation(tracked)
@@ -2420,7 +2429,9 @@ export class EccCliRuntimeService {
       .then(() => this.cli.run(['version', '--json']))
       .then(({ stdout }) => {
         const value = JSON.parse(stdout)
-        if (
+        if (isRecord(value) && value.cli_protocol_version !== undefined) {
+          checkCapabilities(stdout)
+        } else if (
           !isRecord(value) ||
           value.schema_version !== 2 ||
           value.runtime !== 'ECC CLI' ||
@@ -2431,7 +2442,12 @@ export class EccCliRuntimeService {
             'ECC_CLI_INCOMPATIBLE',
           )
         }
-        const version = typeof value.ecc === 'string' ? value.ecc : 'unknown'
+        const version =
+          typeof value.version === 'string'
+            ? value.version
+            : typeof value.ecc === 'string'
+              ? value.ecc
+              : 'unknown'
         this.supportsWorkspaceExecution = value.workspace_execution_config === 1
         this.contractRuntimeId = `tool:ecc@${version}`
           .replace(/[^A-Za-z0-9._:@+-]/g, '-')

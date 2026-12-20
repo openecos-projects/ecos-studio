@@ -97,6 +97,7 @@ import {
 const { t } = useI18n()
 
 defineProps<{ compact?: boolean }>()
+const emit = defineEmits<{ refresh: [] }>()
 
 const state = ref<CliInstallState | null>(null)
 /** Latest non-terminal progress event; cleared on done/error/cancelled. */
@@ -221,6 +222,7 @@ async function runInstall(): Promise<void> {
   } finally {
     busy.value = false
     await refreshStatus()
+    emit('refresh')
   }
 }
 
@@ -238,6 +240,7 @@ async function runUninstall(): Promise<void> {
   } finally {
     busy.value = false
     await refreshStatus()
+    emit('refresh')
   }
 }
 
@@ -247,6 +250,7 @@ onMounted(() => {
     if (terminalPhases.has(event.phase)) {
       activeJob.value = null
       void refreshStatus()
+      emit('refresh')
       return
     }
     // Startup acquisition (or another window) may be installing without any
@@ -262,6 +266,8 @@ onUnmounted(() => {
   unsubscribe?.()
   unsubscribe = null
 })
+
+defineExpose({ refreshStatus })
 
 function emptyState(): CliInstallState {
   return {

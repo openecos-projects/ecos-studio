@@ -97,3 +97,9 @@ export function buildSetupSuites(rows: ResourceRow[]) {
     ),
   }
 }
+
+export const ecosupSuites = [
+  { id: 'backend', title: 'ecosCore', purpose: 'ecosCorePurpose' },
+  { id: 'agent', title: 'ecosAgent', purpose: 'ecosAgentPurpose' },
+  { id: 'cpu-sim', title: 'ecosCpuSuite', purpose: 'ecosCpuPurpose' },
+] as const

@@ -462,6 +462,7 @@ export { normalizeEccVersion } from './utils/eccVersion.ts'
 export {
   ECC_BUNDLE_RESOURCE_ID,
   EXPECTED_ECC_BUNDLE_VERSION,
+  EXPECTED_ECC_COMMIT,
 } from './constants/eccBundle.ts'
 export {
   appMenuActionIds,
@@ -729,3 +730,26 @@ export * from './contracts/copilot.ts'
 export * from './utils/macroValidation.ts'
 export type * from './contracts/aiWorkspace.ts'
 export * from './contracts/aiRunner.ts'
+export type {
+  RuntimeManagementMode,
+  EcosupSuite,
+  ResourceProvider,
+  EcosupTaskOrigin,
+  EcosupTaskOperation,
+  EcosupTaskPhase,
+  EcosupTaskOutcome,
+  EcosupPlanComponent,
+  EcosupSelection,
+  EcosupPlan,
+  EcosupComponentProgress,
+  EcosupTask,
+  EcosupTaskResult,
+  EcosupMigrationHint,
+  EcosupDiscoveryStatus,
+  EcosupUpdateInfo,
+  EcosupEvent,
+  EcosupRequest,
+  EcosupState,
+  PdkTier,
+  PdkAddition,
+} from './contracts/ecosup.ts'

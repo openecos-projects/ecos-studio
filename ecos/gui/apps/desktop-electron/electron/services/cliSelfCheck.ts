@@ -1,4 +1,9 @@
-import type { CliInstallSelfCheck } from '@ecos-studio/shared'
+import { pdkProfile } from './eccCli/pdkSignature'
+import {
+  EXPECTED_ECC_COMMIT,
+  normalizeEccVersion,
+  type CliInstallSelfCheck,
+} from '@ecos-studio/shared'
 
 /** Minimal child-process surface the self-check consumes. */
 export interface CliSelfCheckChild {
@@ -21,7 +26,7 @@ export interface EccVersionContract {
   readonly commit: string
   readonly cli_protocol_version: 2
   readonly workspace_schema_version: 3
-  readonly pdk_schema: string
+  readonly pdk_schema: 'ics55-v2'
   readonly supported_pdk_profiles: readonly string[]
 }
 
@@ -47,6 +52,12 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
   } catch {
     return null
   }
+  return versionContract(parsed)
+}
+
+const requiredProfiles = ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full']
+
+function versionContract(parsed: unknown): EccVersionContract | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const obj = parsed as Record<string, unknown>
   // P1-N18 / ADR-D7: Reject unexpected extra fields beyond the 7 frozen contract keys.
@@ -62,12 +73,12 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
   if (typeof obj.commit !== 'string' || !obj.commit.trim()) return null
   if (obj.cli_protocol_version !== 2) return null
   if (obj.workspace_schema_version !== 3) return null
-  if (typeof obj.pdk_schema !== 'string' || !obj.pdk_schema.trim()) return null
+  if (obj.pdk_schema !== 'ics55-v2') return null
+  const profiles = obj.supported_pdk_profiles
   if (
-    !Array.isArray(obj.supported_pdk_profiles) ||
-    !obj.supported_pdk_profiles.every(
-      (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
-    )
+    !Array.isArray(profiles) ||
+    !requiredProfiles.every((tier) => profiles.includes(tier)) ||
+    !profiles.every((tier) => requiredProfiles.includes(tier) || tier === 'ics55-9t-ccs')
   ) {
     return null
   }
@@ -78,7 +89,7 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
     cli_protocol_version: 2,
     workspace_schema_version: 3,
     pdk_schema: obj.pdk_schema,
-    supported_pdk_profiles: obj.supported_pdk_profiles,
+    supported_pdk_profiles: profiles,
   }
 }
 
@@ -162,7 +173,8 @@ export function parseVersionFromSelfCheckDetail(detail: string | null): string |
  * failures (missing nix-ld, broken loaders) come back as a failed check
  * with the captured output.
  */
-export function runSelfCheck(
+function probe(
+  args: string[],
   spawnImpl: CliSpawnLike,
   executable: string,
   env: NodeJS.ProcessEnv,
@@ -176,30 +188,31 @@ export function runSelfCheck(
       resolve(result)
     }
     try {
-      const child = spawnImpl(executable, ['--version'], {
+      const child = spawnImpl(executable, args, {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: timeoutMs,
       })
       let output = ''
+      let diagnostics = ''
       child.stdout.on('data', (chunk: Buffer) => {
         output += chunk.toString()
       })
       child.stderr.on('data', (chunk: Buffer) => {
-        output += chunk.toString()
+        diagnostics += chunk.toString()
       })
       child.on('error', (error: Error) => {
         finish({ ok: false, detail: `${output}spawn failed: ${error.message}`.trim() })
       })
       child.on('close', (code: number | null) => {
-        const trimmed = output.trim()
+        const trimmed = (code === 0 ? output : output + diagnostics).trim()
         // P1-16: Empty --version output MUST NOT pass self-check even if exit code is 0.
-        if (code !== 0 || trimmed === '') {
+        if (code !== 0 || (args[0] === '--version' && trimmed === '')) {
           finish({
             ok: false,
             detail:
               trimmed === ''
-                ? `ecc --version produced empty output (exit code ${code ?? 'null'})`
+                ? `ecc ${args.join(' ')} produced empty output (exit code ${code ?? 'null'})`
                 : trimmed,
           })
           return
@@ -213,4 +226,68 @@ export function runSelfCheck(
       })
     }
   })
+}
+
+export function checkCapabilities(text: string, expectedVersion?: string) {
+  checkCompatibility(JSON.parse(text), expectedVersion)
+}
+
+export function checkCompatibility(info: unknown, expectedVersion?: string) {
+  const contract = versionContract(info)
+  if (
+    !contract ||
+    (expectedVersion !== undefined &&
+      (normalizeEccVersion(contract.version.replace(/^v/i, '')) !==
+        normalizeEccVersion(expectedVersion) ||
+        contract.commit !== EXPECTED_ECC_COMMIT))
+  ) {
+    throw new Error(
+      'Incompatible ECC source commit, CLI protocol or ICS55 9T capabilities',
+    )
+  }
+}
+
+export async function runSelfCheck(
+  spawnImpl: CliSpawnLike,
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  expectedVersion?: string,
+): Promise<CliInstallSelfCheck> {
+  const run = (args: string[]) => probe(args, spawnImpl, executable, env, timeoutMs)
+  const version = await run(['--version'])
+  if (!version.ok) return version
+  const protocol = await runVersionContractProbe(spawnImpl, executable, env, timeoutMs)
+  if (!protocol.ok) return protocol
+  try {
+    checkCompatibility(protocol.contract, expectedVersion)
+  } catch (error) {
+    return { ok: false, detail: String(error) }
+  }
+  const pdk = env.ECC_PDK_ROOT || env.CHIPCOMPILER_ICS55_PDK_ROOT
+  const probes = [['doctor', '--json']]
+  if (pdk) {
+    try {
+      const profile = await pdkProfile(pdk)
+      probes.push([
+        'pdk',
+        'verify',
+        '--root',
+        pdk,
+        '--pdk',
+        'ics55',
+        '--profile',
+        profile ?? 'auto',
+        '--json',
+      ])
+    } catch (error) {
+      return { ok: false, detail: String(error) }
+    }
+  }
+  for (const args of probes) {
+    const result = await run(args)
+    if (!result.ok)
+      return { ok: false, detail: args[0] + ' failed: ' + (result.detail ?? 'no output') }
+  }
+  return version
 }

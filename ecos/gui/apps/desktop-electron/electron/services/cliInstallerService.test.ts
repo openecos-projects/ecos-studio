@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CliInstallerProgressEvent } from '@ecos-studio/shared'
+import { EXPECTED_ECC_COMMIT, type CliInstallerProgressEvent } from '@ecos-studio/shared'
 import {
   CliInstallerService,
   type CliInstallerResourceManager,
@@ -60,11 +60,11 @@ function makeValidD7VersionJson(version: string = STUB_VERSION): string {
   return JSON.stringify({
     schema_version: 2,
     version,
-    commit: 'abc1234',
+    commit: EXPECTED_ECC_COMMIT,
     cli_protocol_version: 2,
     workspace_schema_version: 3,
-    pdk_schema: 'ics55-v1',
-    supported_pdk_profiles: ['ics55-9t-standard'],
+    pdk_schema: 'ics55-v2',
+    supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
   })
 }
 
@@ -195,6 +195,22 @@ afterEach(() => {
 })
 
 describe('CliInstallerService', () => {
+  it('retains the active environment when a replacement shim is refused', async () => {
+    const { service, root, dataDir, binDir } = createService()
+    const first = createExternalEccBinDir(root)
+    await service.bindSharedRuntime(first, {
+      PATH: '/verified/bin',
+      ECOS_PROFILE: 'studio-current',
+    })
+    const env = readFileSync(join(dataDir, 'env'), 'utf8')
+    expect(env).toContain('/verified/bin')
+    writeFileSync(join(binDir, 'ecos-ecc'), '#!/bin/sh\necho external\n')
+    await expect(
+      service.bindSharedRuntime(join(root, 'next'), { ECOS_PROFILE: 'studio-next' }),
+    ).rejects.toThrow('Refusing to overwrite')
+    expect(readFileSync(join(dataDir, 'env'), 'utf8')).toBe(env)
+    expect((await service.status()).versionDir).toBe(first)
+  })
   it('installs from a bundled package with layout, env file, shim, and current link', async () => {
     const root = createTempDir('ecos-cli-installer-src-')
     const bundle = createFakeEccBundle(root)
@@ -348,6 +364,28 @@ describe('CliInstallerService', () => {
     expect(join(healthy.dataDir, currentVersionDirName(healthy.dataDir))).toBe(
       activeBefore,
     )
+  })
+
+  it('refuses failed first installs and preserves the previous version and shim on upgrade failure', async () => {
+    let ok = false
+    const { dataDir, binDir, service } = createService({
+      spawnResult: () =>
+        ok
+          ? { code: 0, output: 'ecc 1.0.0' }
+          : { code: 1, output: 'error while loading shared libraries' },
+    })
+    await expect(service.ensureBundle()).rejects.toThrow('shared libraries')
+    expect(existsSync(join(dataDir, 'current'))).toBe(false)
+    ok = true
+    const active = await service.ensureBundle({ installShim: true })
+    const shim = readFileSync(join(binDir, 'ecos-ecc'), 'utf8')
+    ok = false
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(
+      'shared libraries',
+    )
+    expect(realpathSync(join(dataDir, 'current'))).toBe(active)
+    expect(readFileSync(join(binDir, 'ecos-ecc'), 'utf8')).toBe(shim)
+    expect((await service.status()).status).toBe('ready')
   })
 
   it('reinstalls on version drift and keeps the previous version directory', async () => {
@@ -521,6 +559,14 @@ describe('CliInstallerService', () => {
       spawnResult: { code: 0, output: 'ecc 1.0.0' },
     })
     const brokenDir = await first.service.ensureBundle()
+    const receipt = join(brokenDir, 'install.json')
+    writeFileSync(
+      receipt,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(receipt, 'utf8')),
+        selfCheck: { ok: false },
+      }),
+    )
     expect(currentVersionDirName(first.dataDir)).toBe(basename(brokenDir))
     // Simulate a pre-existing active install whose recorded self-check was degraded on disk.
     const installJsonPath = join(brokenDir, 'install.json')

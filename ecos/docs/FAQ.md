@@ -5,17 +5,18 @@
 **Q: What is ECOS Studio?**
 
 ECOS Studio is a desktop environment for project and workspace management,
-RTL-to-GDS execution through ECC, and native layout viewing. The desktop
-package includes Chip Viewer; it downloads its pinned ECC runtime on first use.
-Resource Manager installs or imports the additional EDA tools, PDKs, and
-templates required by the selected flow.
+RTL-to-GDS execution through ECC, native layout viewing, and Agent-assisted
+workflows. The Linux package includes the Agent, Chip Viewer, `ecosup` and
+an offline Sizer seed. Open [Resource Manager](user-guide.md#managing-resources)
+to reuse compatible ECC CLI assets, choose an ICS55 9T tier and install or
+import additional tools, PDKs and templates.
 
 > [!NOTE]
 > IP integration and additional tool support are still in progress. Stay tuned for updates.
 
 **Q: Which platforms are supported?**
 
-Currently only Linux x86_64 with glibc >= 2.34. **Ubuntu 22.04 or later is recommended.** Other Linux distributions are not officially maintained — if you encounter issues, you may need to resolve them on your own.
+The GUI and Chip Viewer run natively on Linux, macOS and Windows. Local EDA workflows require Linux x86_64 with glibc >= 2.34. **Ubuntu 22.04 or later is recommended.** Other Linux distributions are not officially maintained — if you encounter issues, you may need to resolve them on your own.
 
 **Recommended hardware:** 8 CPU cores, 32 GB RAM. If you experience performance issues on lower-spec hardware, feedback and issue reports are welcome.
 
@@ -41,7 +42,8 @@ Yes, ECOS Studio is open-source software. See the [LICENSE](../../LICENSE) file 
 
 **Q: How do I install ECOS Studio?**
 
-Download the AppImage from the [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest) page, then run:
+On Debian and Ubuntu, install the recommended amd64 `.deb` with
+`sudo apt install ./<filename>.deb`. For the portable option, download the AppImage from the [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest) page, then run:
 
 > [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.
 

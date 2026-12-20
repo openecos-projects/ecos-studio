@@ -195,6 +195,7 @@ export const desktopApiIpcChannels = {
   copilotClearHistory: 'copilot:clearHistory',
   copilotAbort: 'copilot:abort',
   eccMcpGetStatus: 'ecc-mcp:get-status',
+  ecosup: 'ecosup:request',
   cliInstallerGetStatus: 'cli-installer:get-status',
   cliInstallerInstall: 'cli-installer:install',
   cliInstallerUninstall: 'cli-installer:uninstall',
@@ -268,6 +269,7 @@ export const desktopApiEventChannels = {
   designRuntimeEvent: 'design-runtime:event',
   eccRuntimeOperationProjectionInvalidated:
     'ecc:runtime-operation-projection-invalidated',
+  ecosupProgress: 'ecosup:progress',
   cliInstallerProgress: 'cli-installer:progress',
   shellData: 'shell:data',
   shellExit: 'shell:exit',

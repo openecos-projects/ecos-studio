@@ -1,3 +1,4 @@
+import { runtimeTreeDigest } from '../ecosup/treeDigest'
 import {
   chmodSync,
   existsSync,
@@ -315,7 +316,18 @@ describe('createEccRuntimeEnv', () => {
     writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
     writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
 
+    chmodSync(join(sizerRoot, 'bin/Sizer'), 0o755)
+    const tree_sha256 = runtimeTreeDigest(sizerRoot)
+    writeFileSync(
+      sizerRoot + '.json',
+      JSON.stringify({
+        platform: 'linux-x86_64',
+        tree_sha256,
+        archive_sha256: 'a'.repeat(64),
+      }),
+    )
     const env = createEccRuntimeEnv({
+      dataHome: fixture.repoRoot,
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
@@ -328,7 +340,9 @@ describe('createEccRuntimeEnv', () => {
       userDataPath: fixture.userDataPath,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(sizerRoot)
+    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(
+      join(fixture.repoRoot, 'ecos/trees', tree_sha256),
+    )
   })
 
   it('adds packaged ECC libraries even when only chip viewer subprocesses are bundled', () => {

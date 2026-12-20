@@ -5,7 +5,7 @@ ECOS Studio releases are branch-verified and tag-published.
 Use a `release/v<version>` branch to prepare and validate the exact commit that
 will be released. After the release branch CI is green, create the `v<version>`
 tag from the remote release branch tip. The tag push triggers
-`.github/workflows/release.yml`, which builds the AppImage and creates the
+`.github/workflows/release.yml`, which builds the Linux .deb and AppImage and creates the
 GitHub Release.
 
 Do not tag an older commit with a new version if that commit still contains old
@@ -21,6 +21,35 @@ requires these files to match:
 - `ecos/gui/apps/*/package.json`
 - `ecos/gui/packages/*/package.json`
 - `ecos/gui/default.nix`
+
+## ECC compatibility and Linux artifacts
+
+Run `python3 .github/scripts/check-version.py` with the pinned ECC checkout.
+It compares the GUI pin, gitlink, checkout HEAD and ECC CI provenance lock.
+Run `ECC_BIN=/absolute/path/to/ecc python3 .github/scripts/check-version.py`
+to check the binary from that CI run. Tag publication requires the binary
+probe. The seven fields are schema version 2, ECC version, source commit,
+CLI protocol version 2, workspace schema version 3, PDK schema `ics55-v2`
+and supported PDK profiles. Lite, standard and full are required. CCS is optional.
+Update the ECC pin, CI provenance and GUI constants together after upstream
+publishes a compatible build.
+
+The Linux build stages `resources/binaries/ecosup` and checks `--version`.
+To test this step alone, run `bash .github/scripts/build-binaries.sh --ecosup-only`.
+Set `ECOSUP_BIN` to a trusted executable or supply both `ECOSUP_DOWNLOAD_URL`
+(HTTPS) and `ECOSUP_SHA256`. Otherwise the build tries Cargo in
+`$ECOS_INSTALLER_ROOT/ecosup` (default `../ecos-installer/ecosup`), then
+the `ecosup-linux-x86_64` release asset and checksum or a CI artifact
+from `ECOSUP_RELEASE_REPO` (default `openecos-projects/ecos-installer`).
+
+The Linux build writes the Sizer tree and archive digests beside the seed.
+Verify the deb metadata and contents and run the AppImage runtime version
+probe. Confirm both nonempty files reach the merged release assets.
+Test each package with a clean HOME and XDG directories, the bundled `ecosup`
+and the candidate signed registry. Preview standard 9T, complete a GCD
+RTL-to-GDS run, exit Studio, then check `PATH="" ~/.local/bin/ecos-ecc
+--version` and verify the Sizer path persists. Repeat with a warm CLI
+cache and check the plan reports reuse. See the [profile guide](user-guide.md#managing-resources).
 
 ## Release Flow
 
@@ -88,7 +117,7 @@ git push origin "${TAG}"
 
 The tag push starts `.github/workflows/release.yml`. That workflow checks out
 the tagged commit, verifies the tag/version match, builds the Electron release
-bundle, uploads the AppImage artifact, and creates the GitHub Release.
+bundle, verifies and uploads both Linux packages, and creates the GitHub Release.
 
 ## Hotfix Releases
 

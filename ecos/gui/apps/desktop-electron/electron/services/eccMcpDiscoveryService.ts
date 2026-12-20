@@ -8,8 +8,10 @@ import {
   IncompatibleContract,
   type DiscoveryOptions,
 } from './agentDiscovery'
+import { missingAgentPrerequisites } from './agentPrerequisites'
 
 interface Options extends DiscoveryOptions {
+  pdkReady?(): boolean | Promise<boolean>
   getEnv?(): Promise<NodeJS.ProcessEnv>
   getProjectRoot?(): Promise<string | undefined>
 }
@@ -24,6 +26,8 @@ const unavailable: DesktopEccMcpStatus = {
   contractMajor: null,
   contractDigest: null,
   launch: null,
+  prerequisitesReady: false,
+  missingPrerequisites: ['ecos-agent'],
   localAvailable: false,
   cloudProxyAvailable: false,
   backendAvailable: false,
@@ -35,44 +39,80 @@ const unavailable: DesktopEccMcpStatus = {
 }
 
 export class EcosAgentDiscoveryService {
-  private cache?: { key: string; until: number; result: Promise<DesktopEccMcpStatus> }
+  private pending = new Map<string, Promise<DesktopEccMcpStatus>>()
 
   constructor(private readonly options: Options) {}
 
   async getStatus(): Promise<DesktopEccMcpStatus> {
     const projectRoot =
       (await this.options.getProjectRoot?.()) ?? this.options.projectRoot
-    const env =
-      (await this.options.getEnv?.().catch(() => undefined)) ??
-      this.options.env ??
-      process.env
+    let env: NodeJS.ProcessEnv
+    try {
+      env = (await this.options.getEnv?.()) ?? this.options.env ?? process.env
+    } catch {
+      return {
+        ...unavailable,
+        availability: 'error',
+        detail: 'Could not load the Studio runtime environment.',
+      }
+    }
+    // Coalesce concurrent requests, but never reuse an earlier verification
+    // after a tool has been installed or removed.
     const key = JSON.stringify([
       projectRoot,
-      env.ECOS_AGENT_BIN,
       env.PATH,
+      env.ECC_PDK_ROOT,
+      env.ECOS_AGENT_BIN,
       env.ECOS_ECC_BIN,
       env.ECOS_FE_CLI,
       env.ECOS_SLANG,
+      env.ECOS_VERILATOR,
       env.CHIPCOMPILER_OSS_CAD_DIR,
+      env.CHIPCOMPILER_KEPLER_FORMAL_ROOT,
+      env.CHIPCOMPILER_ECC_SIZER_ROOT,
+      env.ECOS_SNAPSHOT_DIGEST,
     ])
-    if (this.cache?.key === key && this.cache.until > Date.now()) return this.cache.result
+    const pending = this.pending.get(key)
+    if (pending) return pending
     const result = this.discover({ ...this.options, env, projectRoot })
-    this.cache = { key, until: Infinity, result }
-    const status = await result
-    if (this.cache?.result === result)
-      this.cache.until = status.launch ? Date.now() + 5000 : 0
-    return status
+    this.pending.set(key, result)
+    try {
+      return await result
+    } finally {
+      this.pending.delete(key)
+    }
   }
 
-  private async discover(options: DiscoveryOptions): Promise<DesktopEccMcpStatus> {
+  private async discover(
+    options: Options & { env: NodeJS.ProcessEnv },
+  ): Promise<DesktopEccMcpStatus> {
     try {
       const found = await discoverAgent(options)
-      if (!found) return { ...unavailable }
-      const { launch, probe, detail } = found
+      const missingPrerequisites = await missingAgentPrerequisites(
+        found,
+        options.env,
+        options.projectRoot,
+        options.pdkReady,
+      )
+      const prerequisitesReady = Boolean(found) && missingPrerequisites.length === 0
+      const detail = prerequisitesReady
+        ? (found?.detail ?? null)
+        : [
+            found?.detail,
+            'Missing local components: ' +
+              missingPrerequisites.join(', ') +
+              '. Select “Install missing components” to set up Studio Agent.',
+          ]
+            .filter(Boolean)
+            .join(' ')
+      if (!found) return { ...unavailable, missingPrerequisites, detail }
+      const { launch, probe } = found
       return {
         ...unavailable,
-        availability: 'ready',
-        mcpSupported: true,
+        availability: prerequisitesReady ? 'ready' : 'prerequisites_missing',
+        prerequisitesReady,
+        missingPrerequisites,
+        mcpSupported: prerequisitesReady,
         launch,
         detail,
         command: launch.command,
@@ -81,9 +121,7 @@ export class EcosAgentDiscoveryService {
         contractMajor: launch.contractMajor,
         contractDigest: launch.contractDigest,
         eccVersion: probe.eccVersion ?? null,
-        // Standalone local RTL and waveform tools remain available without ECC.
-        localAvailable: true,
-        cloudProxyAvailable: probe.cloudProxyAvailable,
+        localAvailable: prerequisitesReady,
         backendAvailable: probe.backendAvailable,
         frontendAvailable: probe.frontendAvailable,
         missingCapabilities: probe.missingCapabilities,

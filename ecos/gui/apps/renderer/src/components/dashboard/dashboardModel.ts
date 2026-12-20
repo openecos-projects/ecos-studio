@@ -132,13 +132,16 @@ export function filterDashboardProjects(
 }
 
 export function summarizeResourceReadiness(
-  resources: readonly Pick<ResourceItem, 'status'>[] | undefined,
+  resources:
+    | readonly Pick<ResourceItem, 'status' | 'ecosup_suite' | 'pdk_origin'>[]
+    | undefined,
   error?: string | null,
 ) {
   const counts = { installed: 0, missing: 0, updates: 0, attention: 0 }
   if (error) return { ...counts, status: 'unavailable' as const }
   if (!resources) return { ...counts, status: 'loading' as const }
-  for (const { status } of resources) {
+  for (const { status, ecosup_suite, pdk_origin } of resources) {
+    if (ecosup_suite === 'cpu-sim' || pdk_origin === 'ecosup-archived') continue
     if (status === 'installed') counts.installed += 1
     else if (status === 'available' || status === 'missing') counts.missing += 1
     else if (status === 'update_available') counts.updates += 1

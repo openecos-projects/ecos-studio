@@ -1,5 +1,6 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile, readFile, symlink } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join, resolve, delimiter } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,12 +55,22 @@ describe('ecos-agent discovery', () => {
     })
     const [status] = await Promise.all([service.getStatus(), service.getStatus()])
     expect(status).toMatchObject({
-      availability: 'ready',
+      availability: 'prerequisites_missing',
+      prerequisitesReady: false,
+      missingPrerequisites: [
+        'ecc',
+        'yosys',
+        'ecc-sizer',
+        'kepler-formal',
+        'pdk:ics55',
+        'slang',
+        'verilator',
+      ],
       command,
       launch: { command, prefixArgs: ['mcp'], source: 'override' },
-      mcpSupported: true,
-      localAvailable: true,
-      cloudProxyAvailable: true,
+      mcpSupported: false,
+      localAvailable: false,
+      cloudProxyAvailable: false,
       backendAvailable: false,
       frontendAvailable: true,
       agentVersion: '0.1.0',
@@ -67,9 +78,60 @@ describe('ecos-agent discovery', () => {
       contractDigest: probe.contractDigest,
       missingCapabilities: ['ecc'],
     })
-    await service.getStatus()
     expect(await readFile(join(root, 'calls'), 'utf8')).toBe('probe --json\n')
   })
+  it('requires a verified local runtime, ignores CPU assets and rechecks changed files', async () => {
+    const env = { PATH: root, ECC_PDK_ROOT: root }
+    const service = new EcosAgentDiscoveryService({ env })
+    for (const name of [
+      'ecc',
+      'ecc-fe',
+      'yosys',
+      'Sizer',
+      'kepler-formal',
+      'slang',
+      'verilator',
+    ])
+      await fixture(name)
+    await writeFile(join(root, 'VERSION'), 'ics55-v2\n')
+    expect(await service.getStatus()).toMatchObject({
+      availability: 'missing_cli',
+      missingPrerequisites: ['ecos-agent'],
+      prerequisitesReady: false,
+    })
+    const ready = {
+      ...probe,
+      backendAvailable: true,
+      missingCapabilities: ['riscv-toolchain', 'ecc-fe-cpu-rtl'],
+    }
+    await fixture('ecos-agent', JSON.stringify(ready))
+    expect(await service.getStatus()).toMatchObject({
+      availability: 'ready',
+      prerequisitesReady: true,
+      missingPrerequisites: [],
+      cloudProxyAvailable: false,
+      localAvailable: true,
+      mcpSupported: true,
+    })
+    await fixture(
+      'ecos-agent',
+      JSON.stringify({ ...ready, missingCapabilities: ['ecc_fe', 'slang', 'pdk:ics55'] }),
+    )
+    expect((await service.getStatus()).missingPrerequisites).toEqual([
+      'pdk:ics55',
+      'ecc-fe',
+      'slang',
+    ])
+    await fixture('ecos-agent', JSON.stringify(ready))
+    await rm(join(root, 'verilator'))
+    await writeFile(join(root, 'VERSION'), 'ics55-v1')
+    expect(await service.getStatus()).toMatchObject({
+      availability: 'prerequisites_missing',
+      missingPrerequisites: ['pdk:ics55', 'verilator'],
+      localAvailable: false,
+    })
+  })
+
   it.each(['', 'relative', '/missing/ecos-agent'])(
     'rejects invalid override %s even with PATH available',
     async (ECOS_AGENT_BIN) => {
@@ -103,7 +165,7 @@ describe('ecos-agent discovery', () => {
       })
     },
   )
-  it('prefers managed in production and PATH then direct alias before managed in development', async () => {
+  it('prefers managed over PATH and the direct alias in both modes', async () => {
     const managedExecutable = vi.fn(async () => join(root, 'managed'))
     await fixture('managed')
     const path = await fixture('ecos-agent')
@@ -112,13 +174,15 @@ describe('ecos-agent discovery', () => {
     const status = (devRoot?: string) =>
       new EcosAgentDiscoveryService({ env, devRoot, managedExecutable }).getStatus()
     expect((await status()).launch?.source).toBe('managed')
+    expect((await status(root)).launch?.source).toBe('managed')
+    managedExecutable.mockResolvedValueOnce('')
     expect((await status(root)).launch?.source).toBe('path')
+    managedExecutable.mockResolvedValueOnce('')
     await rm(path)
     expect((await status(root)).launch).toMatchObject({
       source: 'legacy-alias',
       prefixArgs: [],
     })
-    expect(managedExecutable).toHaveBeenCalledTimes(1)
     await rm(join(root, 'ecc-mcp'))
     expect((await status(root)).launch?.source).toBe('managed')
   })
@@ -160,7 +224,7 @@ describe('ecos-agent discovery', () => {
   })
 })
 
-function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
+async function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
   const requests = [
     {
       method: 'initialize',
@@ -174,15 +238,21 @@ function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
     { method: 'notifications/initialized' },
     { method: 'tools/list', id: 2 },
   ]
-  const child = spawnSync(launch.command, launch.prefixArgs, {
-    env,
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 15000,
-    input: requests.map((r) => JSON.stringify({ jsonrpc: '2.0', ...r }) + '\n').join(''),
-  })
-  expect(child.status).toBe(0)
-  const [init, list] = child.stdout
+  const child = promisify(execFile)(
+    launch.command,
+    [...launch.prefixArgs, '--mode', 'local'],
+    {
+      env,
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 15000,
+    },
+  )
+  child.child.stdin!.end(
+    requests.map((r) => JSON.stringify({ jsonrpc: '2.0', ...r }) + '\n').join(''),
+  )
+  const { stdout } = await child
+  const [init, list] = stdout
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line).result)
@@ -203,19 +273,24 @@ it('discovers the pinned submodule and completes a real MCP handshake without EC
     agentVersion: '0.1.0',
     contractMajor: 1,
     backendAvailable: false,
-    cloudProxyAvailable: true,
+    cloudProxyAvailable: false,
+    availability: 'prerequisites_missing',
     launch: { source: 'dev' },
   })
-  handshake(status.launch!, noBackend)
+  await handshake(status.launch!, noBackend)
 }, 30000)
 
 it('launches the real packaged zipapp after its AppImage mount disappears', async () => {
   const resourcesPath = join(root, '.mount_ECOS123')
   const target = join(resourcesPath, 'binaries', 'ecos-agent')
-  execFileSync('bash', [join(devRoot, '../ecos/scripts/stage-ecos-agent.sh'), target], {
-    env: noBackend,
-    timeout: 30000,
-  })
+  await promisify(execFile)(
+    'bash',
+    [join(devRoot, '../ecos/scripts/stage-ecos-agent.sh'), target],
+    {
+      env: noBackend,
+      timeout: 30000,
+    },
+  )
   const status = await new EcosAgentDiscoveryService({
     resourcesPath,
     userDataPath: join(root, 'user data'),
@@ -223,5 +298,5 @@ it('launches the real packaged zipapp after its AppImage mount disappears', asyn
   }).getStatus()
   expect(status.launch?.source).toBe('zipapp')
   await rm(resourcesPath, { recursive: true })
-  handshake(status.launch!, noBackend)
+  await handshake(status.launch!, noBackend)
 }, 45000)

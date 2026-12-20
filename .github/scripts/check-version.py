@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -94,6 +95,68 @@ def check_mirrored_package_versions(sync_path: Path, version_key: str) -> set[Pa
     return manifests
 
 
+def validate_ecc_protocol(payload: dict, commit: str, version: str) -> None:
+    expected = {
+        "commit": commit,
+        "cli_protocol_version": 2,
+        "schema_version": 2,
+        "workspace_schema_version": 3,
+        "pdk_schema": "ics55-v2",
+    }
+    if not isinstance(payload, dict) or "cli_protocol_version" not in payload:
+        raise SystemExit("ERROR: missing ECC cli_protocol_version in version --json")
+    if normalize_version(str(payload.get("version"))) != normalize_version(version):
+        raise SystemExit("ERROR: incompatible ECC runtime version")
+    for key, value in expected.items():
+        if payload.get(key) != value:
+            raise SystemExit(f"ERROR: incompatible ECC {key}, expected {value}")
+    extra = payload.keys() - expected.keys() - {"version", "supported_pdk_profiles"}
+    if extra:
+        raise SystemExit(f"ERROR: unexpected ECC fields: {sorted(extra)}")
+    profiles = payload.get("supported_pdk_profiles")
+    required = {"ics55-9t-lite", "ics55-9t-standard", "ics55-9t-full"}
+    if (
+        not isinstance(profiles, list)
+        or not all(isinstance(p, str) for p in profiles)
+        or not required <= set(profiles) <= required | {"ics55-9t-ccs"}
+    ):
+        raise SystemExit("ERROR: incomplete ECC supported_pdk_profiles")
+
+
+def check_ecc_identity(expected_ecc_bundle: str) -> None:
+    commit = parse_regex(
+        "ecos/gui/packages/shared/src/constants/eccBundle.ts",
+        r"EXPECTED_ECC_COMMIT\s*=\s*['\"]([a-f0-9]{40})['\"]",
+    )
+    gitlink = subprocess.check_output(
+        ["git", "rev-parse", "HEAD:ecc"], text=True
+    ).strip()
+    actual = subprocess.check_output(
+        ["git", "-C", "ecc", "rev-parse", "HEAD"], text=True
+    ).strip()
+    locked = read_json(".github/ecc-ci-toolchain.json")["ecc_sha"]
+    if not commit == gitlink == actual == locked:
+        raise SystemExit(
+            f"ERROR: ECC commit mismatch: GUI={commit} gitlink={gitlink} source={actual} CI={locked}"
+        )
+    print(f"ECC source commit: {commit}")
+    binary = os.environ.get("ECC_BIN")
+    if not binary:
+        if expected_tag:
+            raise SystemExit(
+                "ERROR: release checks require ECC_BIN for protocol verification"
+            )
+        print("Source check only. Set ECC_BIN to check the actual runtime protocol.")
+        return
+    try:
+        output = subprocess.check_output(
+            [binary, "version", "--json"], text=True, timeout=60
+        )
+        validate_ecc_protocol(json.loads(output), commit, expected_ecc_bundle)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise SystemExit(f"ERROR: ECC protocol probe failed: {error}") from error
+
+
 def main() -> None:
     versions: list[tuple[str, str]] = []
 
@@ -145,6 +208,8 @@ def main() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
+
+    check_ecc_identity(expected_ecc_bundle)
 
     print("Detected versions:")
     print(f"  EXPECTED_ECC_BUNDLE_VERSION: {expected_ecc_bundle}")

@@ -43,6 +43,20 @@ describe('createFrontendRpcLaunchResolver', () => {
     expect(launch.env?.ECOS_FE_COMPILER_ROOT).toBe(root)
   })
 
+  it('keeps verified ECC-FE ahead of a nearby development checkout', () => {
+    const root = createFrontendRoot()
+    const launch = createFrontendRpcLaunchResolver({
+      env: {},
+      frontendRootSearchRoots: [root],
+    })({
+      ECOS_FE_CLI: '/verified/bin/ecc-fe',
+      ECOS_FE_COMPILER_ROOT: '/verified',
+      ECOS_FE_RUNTIME_SHA256: 'a'.repeat(64),
+    })
+    expect(launch.command).toBe('/verified/bin/ecc-fe')
+    expect(launch.env?.ECOS_FE_COMPILER_ROOT).toBe('/verified')
+  })
+
   it('uses the Resource Manager installed runtime', () => {
     const resolveLaunch = createFrontendRpcLaunchResolver()
 

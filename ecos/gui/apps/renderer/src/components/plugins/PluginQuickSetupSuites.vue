@@ -1,7 +1,16 @@
 <template>
   <details class="setup-suites" open>
     <summary>{{ t('quickSetupSuites') }}</summary>
-    <div class="suite-grid">
+    <div v-if="ecosup.mode === 'ecosup'" class="suite-grid">
+      <section v-for="suite in ecosupSuites" :key="suite.id" class="suite managed">
+        <h2>{{ t(suite.title) }}</h2>
+        <p>{{ t(suite.purpose) }}</p>
+        <button type="button" :disabled="ecosup.busy" @click="emit('review', suite.id)">
+          {{ t('ecosReview') }}
+        </button>
+      </section>
+    </div>
+    <div v-else-if="ecosup.mode !== 'detecting'" class="suite-grid">
       <section v-for="suite in suites" :key="suite.id" class="suite">
         <div class="suite-heading">
           <h2>{{ suite.title }}</h2>
@@ -46,13 +55,17 @@
 import { computed, reactive } from 'vue'
 import { useI18n } from '@/i18n'
 import { usePluginStore } from '@/stores/pluginStore'
-import { buildSetupSuites } from '@/views/pluginSetupSuites'
+import { useEcosupStore } from '@/stores/ecosupStore'
+import type { EcosupSuite } from '@ecos-studio/shared'
+import { buildSetupSuites, ecosupSuites } from '@/views/pluginSetupSuites'
 import {
   formatResourceSizeMb,
   primaryActionForRow,
   type ResourceRow,
 } from '@/views/pluginToolsRows'
 
+const ecosup = useEcosupStore()
+const emit = defineEmits<{ review: [suite: EcosupSuite] }>()
 const props = defineProps<{ rows: ResourceRow[] }>()
 const { t } = useI18n()
 const store = usePluginStore()
@@ -139,6 +152,14 @@ async function install(suite: {
   background: var(--bg-secondary);
 }
 
+.managed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.managed button {
+  margin-top: auto;
+}
 .suite h2 {
   margin: 0;
   color: var(--text-primary);

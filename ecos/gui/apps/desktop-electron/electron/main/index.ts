@@ -8,10 +8,14 @@ import { DesktopRtlStudioService } from '../services/ai/rtlStudioService'
 import { AutoClosureService } from '../services/ai/autoClosureService'
 import { AiRunnerService } from '../services/aiRunner/runnerService'
 import { DesktopAgentPriorsLoader } from '../services/aiRunner/agentPriorsLoader'
+import type { PdkTierService } from '../services/ecosup/pdkTierService'
+import { applyEcosupBindingEnv } from '../services/ecosup/ecosupRuntimeEnv'
+import { createStudioRuntime } from '../services/ecosup/studioRuntime'
 import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runAfterAppReady } from './appReady'
+import { resolveCliPassthrough } from '../services/ecosup/cliPassthrough'
 import { applyHeadlessDisplayHint, parseCliInvocation, runCliCommand } from './cliEntry'
 import { createMainWindow } from './createMainWindow'
 import { configureGpuMode } from './gpuMode'
@@ -141,6 +145,7 @@ let services: {
   backendWorkspaceService: BackendWorkspaceService
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
+  tiers: PdkTierService
   cliInstallerService: CliInstallerService
   areaEstimate: AreaEstimateService
   timingEstimate: TimingEstimateService
@@ -285,6 +290,11 @@ function getDesktopServices() {
     ((areaEstimate.running || timingEstimate.running || assess.isRunning()) &&
       (resourceId === 'tool:ecc' || resourceId.startsWith('pdk:'))) ||
     eccRuntimeService.isRuntimeResourceInUse(resourceId)
+  const runtimeInUse = async (): Promise<boolean> =>
+    (await resourceInUse('tool:ecc')) ||
+    frontendRpcCore.activeWorkspaceDirectory !== null ||
+    frontendRpcCore.hasActiveOperations() ||
+    frontendRpcCore.hasPendingRuntimeWork()
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
     verifyIcs55Root: createCachedPdkVerifier(
       () => resolveDurableEccExecutable(eccRuntimeOptions),
@@ -292,6 +302,7 @@ function getDesktopServices() {
         verifyIcs55PdkRoot(
           new EccCliProcess({
             resolveLaunch: () => ({ command }),
+            onDiagnostic: (text) => tiers.report(text),
             envProvider: () => runtimeEnvProvider(),
           }),
           root,
@@ -328,16 +339,35 @@ function getDesktopServices() {
     externalBinDir: resolveExternalEccOverride(),
     runtimeInUse: () => resourceInUse('tool:ecc'),
   })
-  const runtimeEnvProvider = (designTool: DesignTool = 'backend') => {
+  const {
+    tiers,
+    resolveLaunch,
+    profileEnv,
+    profileBinding,
+    agentEnvironment: bindAgentEnv,
+  } = createStudioRuntime(
+    eccRuntimeOptions,
+    runtimeEnv.CHIPCOMPILER_ECC_SIZER_ROOT,
+    resourceManagerService,
+    cliInstallerService,
+    runtimeInUse,
+  )
+  const runtimeEnvProvider = async (designTool: DesignTool = 'backend') => {
     // Rebuild the base env on every resolution so a bundle acquired (or
     // refreshed) by the CLI installer contributes fresh PATH and
     // LD_LIBRARY_PATH entries — the packaged mount or bundle home may not
     // have existed at startup.
-    const baseEccEnv = createEccRuntimeEnv(eccRuntimeOptions)
-    return resourceManagerService.createRuntimeEnv(baseEccEnv, {
+    const binding = profileBinding()
+    const baseEccEnv =
+      designTool === 'frontend' && binding
+        ? eccRuntimeOptions.env
+        : createEccRuntimeEnv(eccRuntimeOptions)
+    const merged = await resourceManagerService.createRuntimeEnv(baseEccEnv, {
       platform: process.platform,
       designTool,
     })
+    if (app.isPackaged) delete merged.ECOS_FE_DEV_ROOT
+    return applyEcosupBindingEnv(merged, binding, designTool)
   }
   const estimateRuntime = {
     executable: () => resolveDurableEccExecutable(eccRuntimeOptions),
@@ -347,15 +377,8 @@ function getDesktopServices() {
   const areaEstimate = new AreaEstimateService(estimateRuntime)
   const timingEstimate = new TimingEstimateService(estimateRuntime)
   const eccCliProcess = new EccCliProcess({
-    resolveLaunch: () => {
-      const executable = resolveDurableEccExecutable(eccRuntimeOptions)
-      if (!executable) {
-        throw new Error(
-          'The ECC runtime is not installed yet. Wait for the runtime installation to finish and try again.',
-        )
-      }
-      return { command: executable }
-    },
+    onDiagnostic: tiers.report,
+    resolveLaunch,
     envProvider: () => runtimeEnvProvider(),
   })
   const environmentDoctorService = new EnvironmentDoctorService({
@@ -375,16 +398,9 @@ function getDesktopServices() {
     },
   })
   const eccRuntimeService = new EccCliRuntimeService({
+    onDiagnostic: tiers.report,
     envProvider: runtimeEnvProvider,
-    resolveLaunch: async () => {
-      const executable = resolveDurableEccExecutable(eccRuntimeOptions)
-      if (!executable) {
-        throw new Error(
-          'The ECC core component is not ready yet. Wait for the first-use download to finish (see Command line tools) and try again.',
-        )
-      }
-      return { command: executable }
-    },
+    resolveLaunch,
   })
   // P1-N16: Bind ecc-backend ProcessSupervisor to real EccCliRuntimeService lifecycle events.
   eccRuntimeService.onEvent((event) => {
@@ -496,7 +512,10 @@ function getDesktopServices() {
           if (event) wrappedOnEvent(event)
         },
         resolveLaunch: createFrontendRpcLaunchResolver({
-          env: runtimeEnv,
+          env: app.isPackaged ? {} : runtimeEnv,
+          frontendRootSearchRoots: app.isPackaged
+            ? []
+            : [process.cwd(), app.getAppPath()],
         }),
       })
     },
@@ -629,9 +648,9 @@ function getDesktopServices() {
   const agentEnvironment = async () => {
     // Resource Manager exports the managed FE CLI, Slang and OSS CAD directory
     // in both profiles. Do not merge the frontend sidecar's Python environment.
-    const env = await runtimeEnvProvider('backend')
-    const backend = resolveEccExecutable(eccRuntimeOptions)
-    if (backend) env.ECOS_ECC_BIN = backend
+    if (tiers.client) await tiers.discover().catch(() => undefined)
+    const env = await bindAgentEnv(await runtimeEnvProvider('backend'))
+    env.ECOS_ECC_BIN ??= resolveEccExecutable(eccRuntimeOptions) ?? undefined
     return env
   }
   const eccMcpDiscoveryService = new EcosAgentDiscoveryService({
@@ -640,7 +659,11 @@ function getDesktopServices() {
       : join(app.getAppPath(), '../../../../ecos-agent'),
     resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
     userDataPath: app.getPath('userData'),
-    managedExecutable: () => resourceManagerService.resolveAgentExecutable(),
+    get profileExecutable() {
+      return profileEnv()?.ECOS_AGENT_BIN
+    },
+    managedExecutable: async () =>
+      profileEnv()?.ECOS_AGENT_BIN ?? resourceManagerService.resolveAgentExecutable(),
     getEnv: agentEnvironment,
     getProjectRoot: agentProjectRoot,
   })
@@ -820,6 +843,7 @@ function getDesktopServices() {
     backendWorkspaceService,
     backendProjectComparisonService,
     projectWorkspaceFlowService,
+    tiers,
     cliInstallerService,
     eccMcpDiscoveryService,
     copilotService,
@@ -889,6 +913,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       aiRunner: desktopServices.aiRunner,
       aiWorkspace: desktopServices.aiWorkspace,
       copilotService: desktopServices.copilotService,
+      tiers: desktopServices.tiers,
       createWindow: async (options) => {
         await launchWindow({
           initialRoute:
@@ -1018,6 +1043,7 @@ function cliEccRuntimeOptions(): EccRuntimeEnvOptions {
  * embed it (slim packages).
  */
 function startCliInstallerStartupTasks(): void {
+  if (process.platform !== 'linux') return
   const cliInstaller = getDesktopServices().cliInstallerService
   if (!cliInstaller) return
   // Broadcast installer progress to every window: startup acquisition runs
@@ -1029,25 +1055,46 @@ function startCliInstallerStartupTasks(): void {
       }
     }
   })
-  void cliInstaller.checkSyncOnStartup()
-  if (!resolveEccExecutable(cliEccRuntimeOptions())) {
-    electronLogger.info('[cli-installer] No ECC bundle resolved; acquiring on first use')
-    // installShim so the host command is usable immediately after the
-    // first-use download instead of waiting for an explicit reinstall.
-    void cliInstaller
-      .ensureBundle({ installShim: true })
-      .then((versionDir) => {
-        electronLogger.info(
-          '[cli-installer] First-use acquisition installed %s',
-          versionDir,
-        )
+  const tiers = getDesktopServices().tiers
+  if (
+    !resolveExternalEccOverride() &&
+    (app.isPackaged || process.env.ECOSUP_BIN || tiers.client)
+  ) {
+    void tiers
+      .discover()
+      .then(async () => {
+        if (!tiers.client && (await cliInstaller.status()).source !== 'external')
+          startLegacyInstall()
       })
-      .catch((error: unknown) => {
-        electronLogger.warn(
-          '[cli-installer] First-use acquisition failed: %s',
-          error instanceof Error ? error.message : String(error),
-        )
-      })
+      .catch((error) =>
+        electronLogger.warn('[ecosup] Discovery failed: %s', String(error)),
+      )
+    return
+  }
+  startLegacyInstall()
+  function startLegacyInstall() {
+    void cliInstaller.checkSyncOnStartup()
+    if (!resolveEccExecutable(cliEccRuntimeOptions())) {
+      electronLogger.info(
+        '[cli-installer] No ECC bundle resolved; acquiring on first use',
+      )
+      // installShim so the host command is usable immediately after the
+      // first-use download instead of waiting for an explicit reinstall.
+      void cliInstaller
+        .ensureBundle({ installShim: true })
+        .then((versionDir) => {
+          electronLogger.info(
+            '[cli-installer] First-use acquisition installed %s',
+            versionDir,
+          )
+        })
+        .catch((error: unknown) => {
+          electronLogger.warn(
+            '[cli-installer] First-use acquisition failed: %s',
+            error instanceof Error ? error.message : String(error),
+          )
+        })
+    }
   }
 }
 
@@ -1055,16 +1102,19 @@ if (cliInvocation) {
   void app
     .whenReady()
     .then(async () => {
-      const resourceManager = new ResourceManagerService()
+      const runtime =
+        cliInvocation.command === 'ecc' && process.platform === 'linux'
+          ? await resolveCliPassthrough(
+              cliEccRuntimeOptions(),
+              new ResourceManagerService(),
+              (message) => electronLogger.warn('[cli] %s', message),
+            )
+          : undefined
       const exitCode = await runCliCommand(cliInvocation, {
         env: process.env,
         platform: process.platform,
-        resolveExecutable: () => resolveEccExecutable(cliEccRuntimeOptions()),
-        buildRuntimeEnv: async () =>
-          await resourceManager.createRuntimeEnv(
-            createEccRuntimeEnv(cliEccRuntimeOptions()),
-            { platform: process.platform },
-          ),
+        resolveExecutable: () => runtime?.executable ?? null,
+        buildRuntimeEnv: async () => runtime?.env ?? process.env,
       })
       app.exit(exitCode)
     })

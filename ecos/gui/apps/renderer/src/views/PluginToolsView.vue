@@ -1,92 +1,116 @@
 <template>
   <div class="resource-manager-view">
-    <div class="manager-scrim" aria-hidden="true"></div>
-
-    <section
-      class="manager-dialog surface-popover"
-      aria-labelledby="resource-manager-title"
-    >
-      <button
-        type="button"
-        class="manager-close"
-        :aria-label="t('closeResourceManager')"
-        @click="goHome"
-      >
-        <i class="ri-close-line" aria-hidden="true"></i>
-      </button>
-
+    <section class="manager-dialog" aria-labelledby="resource-manager-title">
       <header class="manager-header">
-        <h1 id="resource-manager-title">{{ t('resourceManager') }}</h1>
-        <p>
-          {{ t('resourceManagerDescription') }}
-        </p>
-        <button
-          class="manager-storage-button"
-          type="button"
-          :disabled="storageOpening"
-          @click="openStorage"
-        >
-          <i class="ri-hard-drive-3-line" aria-hidden="true"></i>
-          {{ storageCopy.title }}
-        </button>
+        <div class="manager-header-copy">
+          <h1 id="resource-manager-title">{{ t('resourceManager') }}</h1>
+          <p>
+            {{ t('resourceManagerDescription') }}
+          </p>
+        </div>
+        <div class="manager-header-actions">
+          <label class="mirror-source">
+            {{ t('downloadSource') }}
+            <select
+              :value="pluginStore.mirrorPreference"
+              :disabled="mirrorBusy"
+              @change="changeMirror"
+            >
+              <option value="auto">{{ t('mirrorAuto') }}</option>
+              <option value="cnb">{{ t('mirrorCnb') }}</option>
+              <option value="github">GitHub</option>
+            </select>
+          </label>
+
+          <button
+            class="manager-storage-button"
+            type="button"
+            :disabled="storageOpening"
+            @click="openStorage"
+          >
+            <i class="ri-hard-drive-3-line" aria-hidden="true"></i>
+            {{ storageCopy.title }}
+          </button>
+          <button
+            type="button"
+            class="manager-close"
+            :aria-label="t('closeResourceManager')"
+            @click="goHome"
+          >
+            <i class="ri-close-line" aria-hidden="true"></i>
+          </button>
+        </div>
       </header>
 
-      <CliInstallerCard />
-      <EccMcpConfigCard />
-
-      <div class="manager-grid">
-        <PluginManagerSidebar
-          :items="sidebarItems"
-          :active="categoryFilter"
-          @select="categoryFilter = $event"
-          @docs="openDocs"
-        />
-
-        <main class="manager-content-panel tech-card">
-          <PluginManagerToolbar
-            v-model:search="searchQuery"
-            :tabs="tabItems"
-            :active-tab="statusFilter"
-            :result-count="filteredRows.length"
-            :refreshing="pluginStore.refreshing"
-            :mirror-preference="pluginStore.mirrorPreference"
-            :mirror-busy="mirrorBusy"
-            @mirror="changeMirrorPreference"
-            @select-tab="statusFilter = $event"
-            @refresh="pluginStore.refresh()"
-          />
-
-          <PluginFrontendReadiness
-            v-if="categoryFilter === 'frontend'"
-            :summary="frontendSummary"
-          />
-
-          <div
-            v-if="managerErrorText"
-            class="resource-error"
-            :title="pluginStore.error ?? undefined"
+      <div class="manager-body">
+        <div class="manager-top-cards">
+          <PdkTierPanel
+            ref="pdkPanel"
+            :importing-pdk="importingResourceIds.has('pdk:ics55')"
+            @import-pdk="handleLocalImport()"
+            @refresh="handleEnvironmentRefresh"
           >
-            {{ managerErrorText }}
-          </div>
+            <CliInstallerCard ref="cliCard" @refresh="handleEnvironmentRefresh" />
+          </PdkTierPanel>
+          <EccMcpConfigCard shared-panel ref="mcpCard" @resources="openSuites" />
+        </div>
 
-          <PluginQuickSetupSuites v-show="showSuites" :rows="resourceRows" />
-
-          <PluginResourceCardGrid
-            :rows="filteredRows"
-            :loading="pluginStore.loading"
-            :importing-ids="importingResourceIds"
-            @action="handleCardAction"
-            @install-version="
-              (row, version) => pluginStore.installResource(row.resource.id, version)
-            "
-            @retry-with-cnb="
-              (row, version) =>
-                pluginStore.installResource(row.resource.id, version, 'cnb')
-            "
-            @homepage="handleHomepage"
-            @clear-filters="clearFilters"
+        <div class="manager-grid">
+          <PluginManagerSidebar
+            :items="sidebarItems"
+            :active="categoryFilter"
+            @select="categoryFilter = $event"
+            @docs="openDocs"
           />
-        </main>
+
+          <main class="manager-content-panel tech-card">
+            <PluginManagerToolbar
+              v-model:search="searchQuery"
+              :tabs="tabItems"
+              :active-tab="statusFilter"
+              :result-count="filteredRows.length"
+              :refreshing="pluginStore.refreshing"
+              @select-tab="statusFilter = $event"
+              @refresh="handleToolbarRefresh"
+            />
+
+            <PluginFrontendReadiness
+              v-if="categoryFilter === 'frontend'"
+              :summary="frontendSummary"
+            />
+
+            <div
+              v-if="managerErrorText"
+              class="resource-error"
+              :title="pluginStore.error ?? undefined"
+            >
+              {{ managerErrorText }}
+            </div>
+
+            <PluginQuickSetupSuites
+              ref="suites"
+              @review="reviewPlan"
+              v-show="showSuites"
+              :rows="resourceRows"
+            />
+
+            <PluginResourceCardGrid
+              :rows="filteredRows"
+              :loading="pluginStore.loading"
+              :importing-ids="importingResourceIds"
+              @action="handleCardAction"
+              @install-version="
+                (row, version) => pluginStore.installResource(row.resource.id, version)
+              "
+              @retry-with-cnb="
+                (row, version) =>
+                  pluginStore.installResource(row.resource.id, version, 'cnb')
+              "
+              @homepage="handleHomepage"
+              @clear-filters="clearFilters"
+            />
+          </main>
+        </div>
       </div>
     </section>
     <StorageDrawer
@@ -101,8 +125,9 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
-import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-import type { ResourceMirrorMode } from '@ecos-studio/shared'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useEcosupStore } from '@/stores/ecosupStore'
+import type { EcosupSuite, ResourceMirrorMode } from '@ecos-studio/shared'
 import PluginQuickSetupSuites from '@/components/plugins/PluginQuickSetupSuites.vue'
 import { useRouter } from 'vue-router'
 import StorageDrawer from '@/components/storage/StorageDrawer.vue'
@@ -111,6 +136,7 @@ import { loadProjectHistory } from '@/utils/projectHistory'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import EccMcpConfigCard from '@/components/EccMcpConfigCard.vue'
+import PdkTierPanel from '@/components/PdkTierPanel.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
 import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
 import PluginManagerToolbar from '@/components/plugins/PluginManagerToolbar.vue'
@@ -166,6 +192,11 @@ function openStorageProject(projectRoot: string) {
   void router.push({ name: 'Projects', query: { projectRoot } })
 }
 const pluginStore = usePluginStore()
+const ecosup = useEcosupStore()
+function reviewPlan(suite: EcosupSuite) {
+  pdkPanel.value?.focus()
+  void ecosup.requestSuitePreview(suite)
+}
 const { requestConfirmation } = useConfirmDialog()
 const { importPdk } = usePdkManager()
 
@@ -178,9 +209,64 @@ const mirrorPreferenceErrorKey = ref<'mirrorReadError' | 'mirrorWriteError'>(
 const categoryFilter = ref<CategoryFilter>('all')
 const statusFilter = ref<StatusFilter>('all')
 const importingResourceIds = ref<Set<string>>(new Set())
+const pdkPanel = ref<InstanceType<typeof PdkTierPanel>>()
+const cliCard = ref<InstanceType<typeof CliInstallerCard>>()
+const mcpCard = ref<InstanceType<typeof EccMcpConfigCard>>()
+
+const resourceStateFingerprint = computed(() =>
+  pluginStore.resources
+    .map(
+      (resource) =>
+        `${resource.id}:${resource.status}:${resource.installed_version ?? ''}:${resource.path ?? ''}`,
+    )
+    .join('|'),
+)
+
+watch(resourceStateFingerprint, (next, previous) => {
+  if (previous !== undefined && next !== previous) {
+    void mcpCard.value?.refreshStatus()
+  }
+})
+
+async function handleEnvironmentRefresh(): Promise<void> {
+  await Promise.all([
+    pluginStore.fetchTools({ silent: true }),
+    mcpCard.value?.refreshStatus(),
+  ])
+}
+
+async function refreshToolchain() {
+  await ecosup.refresh()
+  if (ecosup.mode === 'ecosup') await ecosup.checkUpdates()
+}
+
+async function handleToolbarRefresh(): Promise<void> {
+  await Promise.all([
+    pluginStore.refresh(),
+    refreshToolchain(),
+    cliCard.value?.refreshStatus(),
+    mcpCard.value?.refreshStatus(),
+  ])
+}
 
 const resourceRows = computed<ResourceRow[]>(() => {
-  return pluginStore.resources.map((resource) => {
+  const resources = ecosup.unsupportedPlatform
+    ? pluginStore.resources.filter(
+        (resource) =>
+          resource.type !== 'pdk' &&
+          resource.provider !== 'ecosup' &&
+          !resource.platform?.startsWith('linux') &&
+          resource.id !== 'tool:ecc',
+      )
+    : pluginStore.resources
+  return resources.map((resource) => {
+    if (resource.provider === 'ecosup') {
+      const component =
+        resource.pdk_origin === 'ecosup-archived'
+          ? undefined
+          : ecosup.componentProgressFor(resource.id)
+      return resourceToRow(resource, undefined, component, ecosup.busy)
+    }
     const progress = pluginStore.resourceProgress[resource.id]
     const detail = pluginStore.resourceErrors[resource.id]
     if (
@@ -216,6 +302,7 @@ const frontendSummary = computed(() => frontendReadiness(resourceRows.value))
 
 const showSuites = computed(
   () =>
+    !ecosup.unsupportedPlatform &&
     ['all', 'tools', 'pdks'].includes(categoryFilter.value) &&
     statusFilter.value === 'all' &&
     !searchQuery.value.trim(),
@@ -242,6 +329,14 @@ async function loadMirrorPreference() {
   }
 }
 
+function changeMirror(event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const mode = select.value
+  select.value = pluginStore.mirrorPreference
+  if (mode === 'auto' || mode === 'cnb' || mode === 'github')
+    void changeMirrorPreference(mode)
+}
+
 async function changeMirrorPreference(mode: ResourceMirrorMode) {
   mirrorBusy.value = true
   mirrorPreferenceErrorDetail.value = null
@@ -252,6 +347,17 @@ async function changeMirrorPreference(mode: ResourceMirrorMode) {
     mirrorPreferenceErrorDetail.value = String(error)
   } finally {
     mirrorBusy.value = false
+  }
+}
+
+const suites = ref<InstanceType<typeof PluginQuickSetupSuites>>()
+async function openSuites() {
+  clearFilters()
+  await nextTick()
+  const details = suites.value?.$el
+  if (details instanceof HTMLDetailsElement) {
+    details.open = true
+    details.scrollIntoView({ block: 'nearest' })
   }
 }
 
@@ -266,6 +372,9 @@ async function handleCardAction(
   action: PluginCardActionId,
 ): Promise<void> {
   switch (action) {
+    case 'review_plan':
+      if (row.resource.ecosup_suite) reviewPlan(row.resource.ecosup_suite)
+      return
     case 'install':
     case 'update':
     case 'replace':
@@ -288,16 +397,17 @@ async function handleCardAction(
   }
 }
 
-async function handleLocalImport(row: ResourceRow): Promise<void> {
-  if (importingResourceIds.value.has(row.id)) {
+async function handleLocalImport(row?: ResourceRow): Promise<void> {
+  const id = row?.id ?? 'pdk:ics55'
+  if (importingResourceIds.value.has(id)) {
     return
   }
 
   const next = new Set(importingResourceIds.value)
-  next.add(row.id)
+  next.add(id)
   importingResourceIds.value = next
   try {
-    if (row.type === 'pdk') {
+    if (!row || row.type === 'pdk') {
       if (await importPdk()) {
         void pluginStore.fetchTools({ silent: true })
       }
@@ -312,10 +422,10 @@ async function handleLocalImport(row: ResourceRow): Promise<void> {
       return
     }
 
-    await pluginStore.importLocalResource(row.id, path)
+    await pluginStore.importLocalResource(id, path)
   } finally {
     const done = new Set(importingResourceIds.value)
-    done.delete(row.id)
+    done.delete(id)
     importingResourceIds.value = done
   }
 }
@@ -382,78 +492,55 @@ async function openDocs(): Promise<void> {
 .resource-manager-view {
   --info-color: var(--accent-color);
   --info-bg: var(--accent-soft);
-  --dialog-inline-gutter: clamp(24px, 6vw, 96px);
-  --dialog-block-gutter: clamp(28px, 7vh, 64px);
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
   isolation: isolate;
   color: var(--text-primary);
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
 }
 
-/* ---- Scrim ---- */
-.manager-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
-}
-
-/* ---- Dialog ---- */
+/* ---- Full-window page shell ---- */
 .manager-dialog {
   position: relative;
-  z-index: 2;
   display: flex;
   flex-direction: column;
-  width: min(1280px, calc(100% - var(--dialog-inline-gutter)));
-  height: min(760px, calc(100% - var(--dialog-block-gutter)));
-  min-height: min(560px, calc(100% - var(--dialog-block-gutter)));
-  margin: 0 auto;
-  padding: clamp(24px, 3.2vh, 36px) clamp(24px, 3vw, 38px) clamp(24px, 3.4vh, 38px);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-}
-
-.manager-close {
-  position: absolute;
-  top: 38px;
-  right: 38px;
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  color: var(--text-secondary);
   background: transparent;
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-
-.manager-close:hover {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
 /* ---- Header ---- */
 .manager-header {
+  display: flex;
   flex: 0 0 auto;
-  padding-right: 42px;
-  margin-bottom: clamp(18px, 3vh, 28px);
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+}
+
+.manager-header-copy {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .manager-header h1 {
   margin: 0;
   color: var(--text-primary);
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 750;
+  line-height: 1.2;
   letter-spacing: 0;
 }
 
@@ -463,49 +550,57 @@ async function openDocs(): Promise<void> {
   font-size: 13px;
 }
 
-/* ---- Grid ---- */
-.manager-grid {
-  display: grid;
-  grid-template-columns: minmax(170px, 200px) minmax(0, 1fr);
-  gap: 12px;
-  min-height: 0;
-  margin-top: 14px;
-  overflow: hidden;
-  flex: 1 1 auto;
+.manager-header-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
 }
 
-.manager-content-panel {
+.mirror-source {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 16px;
-  overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
 }
 
-.resource-error {
-  margin-bottom: 8px;
-  padding: 8px 10px;
+.mirror-source select {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.manager-close {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  color: var(--danger-color);
-  background: var(--danger-bg);
-  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
 }
 
 .manager-storage-button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  margin-top: 10px;
-  padding: 5px 9px;
+  min-height: 30px;
+  padding: 5px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--bg-secondary);
   color: var(--text-primary);
   font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .manager-storage-button:hover:not(:disabled),
@@ -518,44 +613,75 @@ async function openDocs(): Promise<void> {
   cursor: wait;
 }
 
+/* ---- Scrollable body ---- */
+.manager-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.manager-top-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
+  gap: 12px;
+  align-items: stretch;
+  flex: 0 0 auto;
+}
+
+/* ---- Main Grid ---- */
+.manager-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+  flex: 1 0 auto;
+}
+
+.manager-content-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+}
+
+.resource-error {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--danger-color);
+  background: var(--danger-bg);
+  font-size: 12px;
+}
+
 /* ---- Responsive ---- */
-@media (max-width: 1240px) {
-  .manager-dialog {
-    --dialog-inline-gutter: 40px;
-    --dialog-block-gutter: 40px;
-    width: min(980px, calc(100% - var(--dialog-inline-gutter)));
-    height: calc(100% - var(--dialog-block-gutter));
-    min-height: 0;
-  }
-
+@media (max-width: 960px) {
   .manager-grid {
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    padding-right: 2px;
-  }
-
-  .manager-content-panel {
-    flex: 0 0 clamp(280px, 42vh, 420px);
-    min-height: 280px;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 767px) {
-  .resource-manager-view {
-    --dialog-inline-gutter: 24px;
-    --dialog-block-gutter: 24px;
+  .manager-header {
+    flex-wrap: wrap;
+    padding: 12px 14px;
   }
 
-  .manager-dialog {
-    width: calc(100% - 24px);
-    height: calc(100% - var(--dialog-block-gutter));
-    padding: 24px 18px;
+  .manager-body {
+    padding: 12px 14px 20px;
   }
 
-  .manager-close {
-    top: 24px;
-    right: 18px;
+  .manager-content-panel {
+    padding: 12px;
   }
 }
 </style>

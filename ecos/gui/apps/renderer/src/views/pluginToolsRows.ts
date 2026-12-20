@@ -1,3 +1,5 @@
+import type { EcosupComponentProgress } from '@ecos-studio/shared'
+import { formatBytes } from '@/utils/formatBytes'
 import { useI18n } from '@/i18n'
 import type { InstallProgress, ResourceAction, ResourceItem } from '@/api/plugin'
 import { CHECKSUM_MISSING_HINT, updateCheckFootnote } from './pluginResourceMeta'
@@ -7,6 +9,7 @@ const { t } = useI18n()
 export type ResourceType = 'tool' | 'pdk' | 'mpc'
 export type StatusKind = 'available' | 'installed' | 'update' | 'installing' | 'error'
 export type RowAction =
+  | 'review_plan'
   | 'install'
   | 'update'
   | 'replace'
@@ -47,6 +50,7 @@ export interface ResourceRow {
   dependencyLabel: string
   checksumHint: string | null
   updateCheckLabel: string | null
+  planBusy?: boolean
   progressPercent: number | null
   progressMessage: string | null
   actions: ResourceAction[]
@@ -303,6 +307,12 @@ function mapStatus(
 }
 
 export function rowActionForStatus(resource: ResourceItem): RowAction {
+  if (resource.provider === 'ecosup') {
+    if (resource.status === 'available') return 'review_plan'
+    if (resource.actions.includes('remove_reference')) return 'remove_reference'
+    if (resource.actions.includes('uninstall')) return 'uninstall'
+    return 'none'
+  }
   const actions = new Set<ResourceAction>(resource.actions)
 
   if (resource.status === 'installing') {
@@ -356,7 +366,13 @@ export function removalActionForRow(row: ResourceRow): RemovalRowAction | null {
 }
 
 export function canImportLocalResource(row: ResourceRow): boolean {
-  return (row.type === 'tool' || row.type === 'pdk') && row.statusKind !== 'installing'
+  return (
+    row.statusKind !== 'installing' &&
+    (row.type === 'pdk' ||
+      (row.type === 'tool' &&
+        row.resource.provider !== 'ecosup' &&
+        row.resource.source !== 'ecosup'))
+  )
 }
 
 function isCompilerToolchainRow(row: ResourceRow): boolean {
@@ -424,7 +440,29 @@ function dependencyLabel(resource: ResourceItem): string {
 export function resourceToRow(
   resource: ResourceItem,
   progress: InstallProgress | undefined,
+  component?: EcosupComponentProgress,
+  planBusy = false,
 ): ResourceRow {
+  if (component) {
+    const { status, downloadedBytes, totalBytes } = component
+    const phase =
+      status === 'downloading' || status === 'verifying' || status === 'extracting'
+        ? t(status)
+        : t('installing')
+    progress = {
+      resourceId: resource.id,
+      resourceName: resource.name,
+      tool: resource.name,
+      phase: 'installing',
+      progress: totalBytes ? downloadedBytes / totalBytes : 0,
+      message: [
+        phase,
+        totalBytes && formatBytes(downloadedBytes) + ' / ' + formatBytes(totalBytes),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }
+  }
   const progressPercent = progressPercentFor(progress)
   const progressMessage = progress?.message.trim() ? progress.message.trim() : null
   const size = formatResourceSize(resource.size, resource.size_partial)
@@ -473,6 +511,7 @@ export function resourceToRow(
     dependencyLabel: dependencyLabel(resource),
     checksumHint,
     updateCheckLabel,
+    planBusy,
     progressPercent,
     progressMessage,
     actions: resource.actions,
