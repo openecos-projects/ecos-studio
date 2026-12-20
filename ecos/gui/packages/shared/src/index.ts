@@ -1,4 +1,11 @@
 export { sanitizeDiagnosticText } from './utils/diagnosticText.ts'
+export {
+  clockConstraintCandidates,
+  hasCreateClock,
+  inspectClockConstraint,
+  reciprocalClockValue,
+  rewritePrimaryClockPeriod,
+} from './utils/clockInspector.ts'
 export type * from './contracts/experiment.ts'
 export * from './contracts/timingEstimate.ts'
 export * from './contracts/areaEstimate.ts'

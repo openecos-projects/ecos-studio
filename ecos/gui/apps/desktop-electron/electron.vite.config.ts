@@ -2,9 +2,11 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'electron-vite'
+import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import { aiKitAliases } from '../aiKitAliases'
 import { errorKitAliases } from '../errorKitAliases'
-import { createRendererViteConfig } from '../renderer/vite.shared'
+import { createRendererViteConfig, rendererVueOptions } from '../rendererViteConfig'
 
 const packageRoot = fileURLToPath(new URL('.', import.meta.url))
 const guiRoot = resolve(packageRoot, '../..')
@@ -68,6 +70,7 @@ export default defineConfig(({ command, mode }) => {
       ...createRendererViteConfig({
         command,
         mode,
+        plugins: [vue(rendererVueOptions), tailwindcss()],
         root: rendererRoot,
         aliasTarget: resolve(rendererRoot, 'src'),
         fsAllow: [workspaceRoot],

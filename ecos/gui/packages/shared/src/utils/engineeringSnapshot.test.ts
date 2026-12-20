@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { invalidSnapshotsV7, snapshotV7 } from '../../test/engineeringSnapshotV7'
 import type { EccQorSnapshotExtension } from '../contracts/eccRuntime.ts'
 import {
   ENGINEERING_SNAPSHOT_CHECKLIST_LIMIT,
@@ -187,6 +188,45 @@ describe('ECC canonical snapshot fixtures', () => {
     expect(parseEngineeringSnapshotJson(fixtureText(name))).toEqual({
       ok: false,
       issue: expect.objectContaining({ code, recovery }),
+    })
+  })
+})
+
+describe('Engineering Snapshot v7 consumer', () => {
+  it('parses persisted bytes and validates the workspace and artifact projection', () => {
+    const bytes = new TextEncoder().encode(JSON.stringify(snapshotV7))
+    const parsed = parseEngineeringSnapshotJson(bytes)
+    expect(parsed).toEqual(
+      validateEngineeringSnapshot(snapshotV7, snapshotV7.workspaceId),
+    )
+    expect(parsed).toMatchObject({
+      ok: true,
+      snapshot: {
+        schemaVersion: 7,
+        workspaceId: 'workspace-fixture-v7',
+        workspaceRevision: 2,
+        parameters: { design: 'gcd' },
+      },
+      sections: {
+        artifacts: { status: 'ready', data: snapshotV7.artifacts },
+        flow: { status: 'ready', data: snapshotV7.flow },
+      },
+    })
+  })
+
+  it.each(invalidSnapshotsV7)(
+    'rejects $name with rebuild recovery',
+    ({ snapshot, code }) => {
+      const failure = { ok: false, issue: { code, recovery: SNAPSHOT_REBUILD_REQUIRED } }
+      expect(validateEngineeringSnapshot(snapshot)).toEqual(failure)
+      expect(parseEngineeringSnapshotJson(JSON.stringify(snapshot))).toEqual(failure)
+    },
+  )
+
+  it('refuses an identity mismatch without offering a rebuild', () => {
+    expect(validateEngineeringSnapshot(snapshotV7, 'another-workspace')).toEqual({
+      ok: false,
+      issue: { code: 'ENGINEERING_WORKSPACE_ID_MISMATCH' },
     })
   })
 })

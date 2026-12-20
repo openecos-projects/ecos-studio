@@ -7,7 +7,7 @@ import {
   reciprocalClockValue,
   rewritePrimaryClockPeriod,
   type inspectClockConstraint,
-} from './clockInspector'
+} from '@ecos-studio/shared'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
 const props = defineProps<{

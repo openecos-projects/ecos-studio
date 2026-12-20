@@ -178,6 +178,17 @@ importers:
         specifier: '>=3.5.0'
         version: 3.5.26(typescript@5.9.3)
 
+  packages/error-core: {}
+
+  packages/error-ui:
+    dependencies:
+      '@ecos/error-core':
+        specifier: workspace:*
+        version: link:../error-core
+      vue:
+        specifier: '>=3.4.0'
+        version: 3.5.26(typescript@5.9.3)
+
   packages/shared:
     devDependencies:
       '@types/node':
