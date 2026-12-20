@@ -16,7 +16,7 @@ import {
   EXPECTED_ECC_COMMIT as commit,
 } from '@ecos-studio/shared'
 import { EcosupClient, parseEvent } from './ecosupClient'
-import { legacyBinding } from './ecosupDiscovery'
+import { legacyBinding, managedBinding } from './ecosupDiscovery'
 import { PdkTierService, missingTier, validateRequest } from './pdkTierService'
 const tmp: string[] = []
 function fake(body: string) {
@@ -391,7 +391,7 @@ const previewEvent = {
   cache_available_bytes: 500,
 }
 
-function setupStudio(busy: () => boolean = () => false) {
+function setupStudio(busy: () => boolean = () => false, seed?: string) {
   const { dir, file } = fake('')
   const active = {
     ...complete,
@@ -430,6 +430,7 @@ function setupStudio(busy: () => boolean = () => false) {
     install: string,
     resolve = 'echo ' + quote(previewEvent),
     proof = digest,
+    status: object = active,
   ) =>
     writeFileSync(
       file,
@@ -438,8 +439,8 @@ echo "$@" >> "$ECOS_HOME/calls"
 case "$*" in
   *resolve*) ${resolve};;
   *verify-manifest*) echo ${quote({ ...complete, digest: proof })};;
-  *install*) ${install};;
-  *status*) echo ${quote(active)};;
+  *install*|*"pdk add"*) ${install};;
+  *status*) echo ${quote(status)};;
   *) exit 1;;
 esac`,
     )
@@ -452,6 +453,7 @@ esac`,
     activate,
     emit: (event) => events.push(event),
     busy,
+    seed,
     mirror: async () => 'github',
   })
   const states = () =>
@@ -860,3 +862,166 @@ it.each(['darwin', 'win32'] as const)(
     })
   },
 )
+
+function networkFailure(state = 'unknown') {
+  return (
+    'echo ' +
+    quote({
+      protocol_version: 1,
+      event: 'error',
+      code: 'NETWORK',
+      message: 'offline',
+      recoverable: true,
+      previous_active_state: state,
+      previous_active_preserved: false,
+    })
+  )
+}
+
+it.each(['resolve', 'doctor', 'checkUpdates'])(
+  'reports offline %s as a read-only failure',
+  async (action) => {
+    const { service, file } = setupStudio()
+    writeFileSync(
+      file,
+      '#!/bin/sh\n' + networkFailure(action === 'doctor' ? 'replaced' : 'unknown'),
+    )
+    if (action === 'checkUpdates') await service.run({ action })
+    else await expect(service.run({ action })).rejects.toThrow('offline')
+    expect((await service.run({ action: 'status' })).lastResult).toMatchObject({
+      operation: action,
+      outcome: 'failed',
+      message: expect.stringContaining('offline'),
+    })
+  },
+)
+
+it.each(['preserved', 'restored', 'unknown', 'absent', 'replaced'])(
+  'checks the unchanged Studio pointer after an install error reporting %s',
+  async (state) => {
+    const { service, respond, active, pointer } = setupStudio()
+    writeFileSync(pointer, JSON.stringify(active))
+    respond(networkFailure(state))
+    await service.run({ action: 'resolve' })
+    await expect(service.run({ action: 'install' })).rejects.toThrow('offline')
+    expect((await service.run({ action: 'status' })).lastResult).toMatchObject({
+      outcome: state === 'replaced' ? 'needs_recovery' : 'failed',
+      previousActivePreserved: true,
+      previousActiveState: state,
+    })
+  },
+)
+
+it.each(['changed', 'unreadable'])(
+  'requires recovery if install leaves a %s pointer despite a preservation claim',
+  async (kind) => {
+    const { service, respond, active } = setupStudio()
+    const value = kind === 'changed' ? quote(active) : 'invalid'
+    respond(`echo ${value} > "$ECOS_HOME/state/active/studio.json"
+${networkFailure('preserved')}`)
+    await service.run({ action: 'resolve' })
+    await expect(service.run({ action: 'install' })).rejects.toThrow('offline')
+    expect((await service.run({ action: 'status' })).lastResult).toMatchObject({
+      outcome: 'needs_recovery',
+      previousActivePreserved: false,
+    })
+  },
+)
+
+it.each(['response', 'pointer'])(
+  'pins the %s binding across an external pointer swap for launch and pdk add',
+  async (source) => {
+    const { service, respond, calls, active, pointer, activate } = setupStudio()
+    const binding = 'b'.repeat(64)
+    const foreign = { ...active, binding: 'f'.repeat(64) }
+    writeFileSync(
+      pointer,
+      JSON.stringify(source === 'pointer' ? { ...active, binding } : foreign),
+    )
+    respond(
+      networkFailure(),
+      undefined,
+      digest,
+      source === 'response' ? { ...active, binding } : active,
+    )
+    await service.discover()
+    writeFileSync(pointer, JSON.stringify(foreign))
+    expect(activate.mock.calls[0][0].bindingId).toBe(binding)
+    expect(service.launch('/ecc').args?.slice(0, 5)).toEqual([
+      'exec',
+      '--binding',
+      binding,
+      '--',
+      '/usr/bin/env',
+    ])
+    await expect(service.run({ action: 'add', tier: 'extra' })).rejects.toThrow('offline')
+    expect(calls()).toContain(
+      'pdk add extra --profile studio --expected-binding ' + binding,
+    )
+    expect((await service.run({ action: 'status' })).lastResult).toMatchObject({
+      outcome: 'failed',
+      previousActivePreserved: true,
+      previousActiveState: 'unknown',
+    })
+  },
+)
+
+it('refuses malformed binding identifiers before verifying a managed profile', async () => {
+  const { service, dir } = setupStudio()
+  await expect(
+    managedBinding(service.client!, dir, {
+      protocol_version: 1,
+      event: 'complete',
+      ok: true,
+      binding: '../foreign',
+    }),
+  ).rejects.toThrow('Invalid Studio binding')
+})
+
+it('reuses a shared CLI PDK and its optional suites offline', async () => {
+  const { service, dir, respond, calls, active } = setupStudio()
+  const pdk = {
+    ownership: 'shared-readonly',
+    pdk_root: join(dir, 'shared pdk'),
+    pdk_profile: 'ics55-9t-full',
+  }
+  mkdirSync(pdk.pdk_root)
+  const cli = {
+    ...complete,
+    ...pdk,
+    profile: 'cli-stable',
+    snapshot_digest: digest,
+    trees: { 'ecos-agent': 'a'.repeat(64), 'riscv-toolchain': 'b'.repeat(64) },
+  }
+  writeFileSync(
+    join(dir, 'state/active/cli.json'),
+    JSON.stringify({ profile: cli.profile, snapshot_digest: digest }),
+  )
+  respond('echo ' + quote({ ...active, ...pdk, ecc_only: false }), undefined, digest, cli)
+  await service.discover()
+  expect((await service.run({ action: 'status' })).tier).toBe('full')
+  const args = `--profile studio --channel alpha --version v${version} --shared-pdk ${pdk.pdk_root} --with-agent --with-cpu-sim`
+  expect(calls()).toContain('--offline resolve ' + args)
+  expect(calls()).toContain(`--offline install ${args} --expected-snapshot ${digest}`)
+  expect(calls()).not.toMatch(/--pdk-profile|--ecc-only/)
+})
+
+it.each([
+  { withAgent: true },
+  { withCpuSim: true, preservePdk: true },
+  { withAgent: true, withCpuSim: true, tier: 'full' },
+])('previews and seeds an ECC-only upgrade with %o', async (options) => {
+  const { service, pointer, active, calls } = setupStudio(undefined, '/seed')
+  writeFileSync(pointer, JSON.stringify(active))
+  await service.discover()
+  expect((await service.run({ action: 'resolve' })).preview?.selection.eccOnly).toBe(true)
+  const { preview } = await service.run({ action: 'resolve', ...options })
+  const tier = options.tier ?? 'standard'
+  expect(preview?.selection).toMatchObject({ tier, eccOnly: false })
+  await service.run({ action: 'install', ...options, planId: preview?.planId })
+  const install = calls()
+    .split('\n')
+    .find((line) => line.includes(' install '))
+  expect(install).toContain('--pdk-profile ' + tier)
+  expect(install).toContain('--seed ecc-sizer=/seed')
+})

@@ -19,6 +19,10 @@ async function readRecord(state: string, directory: 'active' | 'bindings', id: s
   }
 }
 
+export function isBindingId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+}
+
 export async function readActiveBindingId(
   state: string,
   name: 'studio' | 'cli',
@@ -26,8 +30,7 @@ export async function readActiveBindingId(
   try {
     const pointer = await readRecord(state, 'active', name)
     if (pointer && pointer.binding === undefined) return
-    if (typeof pointer?.binding !== 'string' || !/^[a-f0-9]{64}$/.test(pointer.binding))
-      throw new Error('Invalid active binding')
+    if (!isBindingId(pointer?.binding)) throw new Error('Invalid active binding')
     return pointer.binding
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
@@ -56,8 +59,7 @@ export async function readProfileReceipt(
   const pointer = await readRecord(state, 'active', product).catch(() => undefined)
   if (!pointer) return
   if (pointer.binding === undefined && !requireBinding) return pointer
-  if (typeof pointer.binding !== 'string' || !/^[a-f0-9]{64}$/.test(pointer.binding))
-    return
+  if (!isBindingId(pointer.binding)) return
   const record = await readRecord(state, 'bindings', pointer.binding).catch(
     () => undefined,
   )

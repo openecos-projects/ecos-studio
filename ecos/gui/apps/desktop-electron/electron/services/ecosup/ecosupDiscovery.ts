@@ -10,7 +10,7 @@ import {
   type EcosupMigrationHint,
 } from '@ecos-studio/shared'
 import { checkCompatibility, runSelfCheck, type CliSpawnLike } from '../cliSelfCheck'
-import { readProfileReceipt } from './ecosupProfile'
+import { isBindingId, readActiveBindingId, readProfileReceipt } from './ecosupProfile'
 import { temporaryMount } from './paths'
 import type { EcosupClient } from './ecosupClient'
 
@@ -24,6 +24,7 @@ export interface EcosupBoundTool {
 }
 
 export interface Binding {
+  bindingId?: string
   bin: string
   env: NodeJS.ProcessEnv
   tools?: Record<string, EcosupBoundTool>
@@ -185,6 +186,10 @@ export async function verifiedSnapshot(
 }
 
 type Active = Awaited<ReturnType<EcosupClient['run']>> & {
+  binding?: unknown
+  ownership?: unknown
+  with_agent?: unknown
+  with_cpu_sim?: unknown
   ccs?: unknown
   ecc_only?: unknown
 }
@@ -206,6 +211,9 @@ export async function activeProfile(
       return
     return record
   }
+  const binding = isBindingId(result.binding)
+    ? result.binding
+    : await readActiveBindingId(state, profile)
   const active = await pointer(profile)
   const trees = { ...active?.trees, ...result.trees }
   const env = { ...result.env }
@@ -218,7 +226,7 @@ export async function activeProfile(
         trees[id] ??= cli.trees[id]
     }
   }
-  return { ccs: active?.ccs, ecc_only: active?.ecc_only, ...result, trees, env }
+  return { ccs: active?.ccs, ecc_only: active?.ecc_only, ...result, binding, trees, env }
 }
 
 async function riscvCompiler(root: string, preferred?: string) {
@@ -246,8 +254,11 @@ async function riscvCompiler(root: string, preferred?: string) {
 export async function managedBinding(
   client: EcosupClient,
   data: string,
-  result: Awaited<ReturnType<EcosupClient['run']>>,
+  result: Active,
 ): Promise<Binding> {
+  const bindingId = result.binding
+  if (bindingId !== undefined && !isBindingId(bindingId))
+    throw new Error('Invalid Studio binding')
   const digest = result.snapshot_digest
   if (!digest || result.profile !== 'studio-' + EXPECTED_ECC_BUNDLE_VERSION)
     throw new Error('Invalid Studio profile')
@@ -414,6 +425,7 @@ export async function managedBinding(
       : []
   env.ECOS_ECC_BIN = join(bin, 'ecc')
   return {
+    bindingId,
     bin,
     env,
     tools,

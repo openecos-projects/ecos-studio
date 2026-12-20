@@ -86,7 +86,10 @@ export function installSelection(
   source?: Binding | EcosupMigrationHint,
 ) {
   const previous = selectionOf(source)
+  // Adding either suite to an ECC-only profile installs the backend and a PDK.
+  const upgrade = previous.eccOnly && (request.withAgent || request.withCpuSim)
   const inherit =
+    !upgrade &&
     !request.tier &&
     (request.preservePdk ||
       (source?.ownership && source.ownership !== 'managed') ||
@@ -94,7 +97,7 @@ export function installSelection(
   const selection: EcosupSelection = {
     ...previous,
     tier: request.tier ?? previous.tier ?? (inherit ? undefined : 'standard'),
-    eccOnly: !request.tier && previous.eccOnly,
+    eccOnly: !request.tier && previous.eccOnly && !upgrade,
     withAgent: request.withAgent ?? previous.withAgent,
     withCpuSim: request.withCpuSim ?? previous.withCpuSim,
   }
