@@ -10,6 +10,7 @@
     @update:visible="handleVisibilityChange"
   >
     <div class="design-report-export-content">
+      <ReceiptActions :handle="workspaceHandle" :disabled="loading" />
       <!-- Top format tabs -->
       <div class="format-tabs-bar">
         <div class="format-tabs" role="tablist" aria-label="Export Format">
@@ -184,6 +185,7 @@
 </template>
 
 <script setup lang="ts">
+import ReceiptActions from './workbench-v2/ReceiptActions.vue'
 import { computed } from 'vue'
 import type {
   DesignReportData,
@@ -196,6 +198,7 @@ const props = defineProps<{
   content: string
   error: string
   loading: boolean
+  workspaceHandle?: string
   options: DesignReportExportOptions
   reportData: DesignReportData | null
   selectedFormat: DesignReportFormat

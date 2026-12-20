@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import type { BuiltinDemoTemplate } from '@ecos/ai-core/demos'
+import { courseLabs } from '../../../../../courseLabs'
+import { BUILTIN_DEMO_TEMPLATES, type BuiltinDemoTemplate } from '@ecos/ai-core/demos'
 import { AiDemoGallery } from '@ecos/ai-ui'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
 import DesktopAiDialog from '../DesktopAiDialog.vue'
@@ -80,6 +81,7 @@ function retryOpen() {
         </label>
       </div>
       <AiDemoGallery
+        :templates="[...BUILTIN_DEMO_TEMPLATES, ...courseLabs]"
         :busy="busy"
         :busy-template-id="busyTemplateId"
         show-rtl-studio-link

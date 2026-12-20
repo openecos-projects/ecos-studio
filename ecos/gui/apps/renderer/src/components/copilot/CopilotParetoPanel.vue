@@ -194,6 +194,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  measuredComparison,
   sweepCandidateSucceeded,
   type CopilotPolicy,
   type CopilotSweepCandidate,
@@ -211,6 +212,7 @@ const props = defineProps<{
   policy?: CopilotPolicy
   previewUnavailable?: string
 }>()
+const comparison = computed(() => measuredComparison(props.comparison))
 const emit = defineEmits<{ preview: [candidate: CopilotSweepCandidate] }>()
 const selectedId = ref<string | null>(null)
 const hoveredId = ref<string | null>(null)
@@ -232,8 +234,8 @@ function markerKind(candidate: CopilotSweepCandidate): string {
 }
 
 const rows = computed(() => [
-  { ...props.comparison.baseline, key: 'baseline', candidate: null, kind: 'baseline' },
-  ...props.comparison.candidates.map((candidate) => ({
+  { ...comparison.value.baseline, key: 'baseline', candidate: null, kind: 'baseline' },
+  ...comparison.value.candidates.map((candidate) => ({
     ...candidate,
     key: `candidate:${candidate.workspaceId}`,
     candidate,
@@ -244,7 +246,7 @@ const inspected = computed(
   () =>
     rows.value.find((row) => row.key === (hoveredId.value ?? selectedId.value)) ??
     rows.value.find(
-      (row) => row.candidate?.workspaceId === props.comparison.recommendedCandidateId,
+      (row) => row.candidate?.workspaceId === comparison.value.recommendedCandidateId,
     ) ??
     rows.value[0],
 )
@@ -280,7 +282,7 @@ const plot = computed(() => {
     x: minX === maxX ? 200 : 67 + ((value - minX) / (maxX - minX)) * 267,
     y: scaleY(wns),
   }))
-  const frontierIds = new Set(props.comparison.paretoFrontier)
+  const frontierIds = new Set(comparison.value.paretoFrontier)
   const frontier = points
     .filter(({ row }) => row.kind === 'pareto' && frontierIds.has(row.workspaceId))
     .sort((a, b) => a.x - b.x || a.y - b.y)
@@ -305,7 +307,7 @@ function select(id: string): void {
 }
 
 function previewDisabledReason(candidate: CopilotSweepCandidate): string {
-  if (candidate.workspaceId === props.comparison.baselineWorkspaceId)
+  if (candidate.workspaceId === comparison.value.baselineWorkspaceId)
     return '基线 Workspace 无需采纳'
   if (!sweepCandidateSucceeded(candidate)) return '候选运行失败或未完成，无法预览采纳'
   if (props.policy !== 'workspace-write') return '预览采纳需要 workspace-write 权限'

@@ -1,3 +1,4 @@
+import { courseLabs } from '../../../../courseLabs'
 import { lstat, mkdir, rmdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { getBuiltinDemoTemplate } from '@ecos/ai-core/demos'
@@ -41,7 +42,9 @@ export async function createDemoProject(
   input: DesktopDemoCreateProjectRequest,
   cli: EccRunner,
 ): Promise<DesktopDemoCreateProjectResult> {
-  const template = getBuiltinDemoTemplate(input.templateId)
+  const template =
+    courseLabs.find((lab) => lab.id === input.templateId) ??
+    getBuiltinDemoTemplate(input.templateId)
   if (!template) throw Error('Unknown demo template')
   const parent = await sourceRoot(input.targetDirectory)
   const pdk = input.pdkRoot === undefined ? undefined : await sourceRoot(input.pdkRoot)

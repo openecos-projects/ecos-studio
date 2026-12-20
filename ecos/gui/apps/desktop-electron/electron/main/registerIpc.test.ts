@@ -5698,3 +5698,43 @@ describe('registerIpc', () => {
     expect(electronLogger.warn).not.toHaveBeenCalled()
   })
 })
+
+it('authorizes experiment evidence only for the sender owning the backend session', async () => {
+  const { handlers, services } = registerHandlers()
+  const event = {
+    sender: Object.assign(new EventEmitter(), {
+      id: 7,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    }),
+  }
+  const session = { directory: '/work/demo', workspaceHandle: 'handle-1' }
+  services.eccRuntimeService.openWorkspace.mockResolvedValue(session)
+  await openBackendWorkspace(handlers, event, { directory: session.directory })
+  services.pdkInventoryService.listInstallations.mockResolvedValue([])
+  services.backendWorkspaceService.readEngineeringAnalysis.mockResolvedValue({
+    workspacePath: session.directory,
+    power: { emir: { technologyIsSynthetic: true } },
+  })
+  services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
+    ...session,
+    flow: { steps: [] },
+    parameters: {},
+  })
+  for (const channel of [
+    desktopApiIpcChannels.workspaceExportReceipt,
+    desktopApiIpcChannels.workspaceExperimentReadiness,
+  ]) {
+    const read = handlers.get(channel)!
+    await expect(read({ sender: { id: 8 } }, 'handle-1')).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(read(event, { directory: '/tmp' })).resolves.toMatchObject({ ok: false })
+    await expect(read(event, 'handle-1')).resolves.toMatchObject(
+      channel === desktopApiIpcChannels.workspaceExportReceipt
+        ? { markdown: expect.stringContaining('synthetic EMIR') }
+        : { activeSteps: [] },
+    )
+  }
+  expect(services.eccRuntimeService.workspaceSnapshot).toHaveBeenCalledTimes(2)
+})

@@ -278,3 +278,30 @@ it('exports exclusively to the native save destination and skips ECC on cancella
   ])
   expect(await readdir(workspacePath)).toEqual([])
 })
+
+it('blocks a utilization rescue on a fixed MPC frame before invoking ECC', async () => {
+  await writeFile(
+    join(projectPath, 'project.json'),
+    JSON.stringify({
+      schema_version: 1,
+      project_id: 'demo',
+      name: 'demo',
+      design_name: 'demo',
+      root_path: projectPath,
+      base_design: {},
+      objectives: {},
+      mpc: { resource_id: 'mpc-frame' },
+      workspaces: [{ workspace_id: 'ws', workspace_path: 'ws' }],
+    }),
+  )
+  await expect(
+    service.previewWorkspaceRepair({
+      projectPath,
+      workspacePath,
+      action: 'fork_candidate',
+      params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.55 } },
+      targetWorkspace: 'fork',
+    }),
+  ).rejects.toThrow('Fixed MPC frame')
+  expect(run).not.toHaveBeenCalled()
+})

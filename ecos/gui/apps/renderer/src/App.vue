@@ -144,6 +144,7 @@
     />
 
     <DesignReportExportDialog
+      :workspace-handle="workspaceSession.workspaceId"
       :content="generatedDesignReportContent"
       :error="designReportError"
       :loading="designReportLoading"

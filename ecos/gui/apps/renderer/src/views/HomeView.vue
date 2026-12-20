@@ -412,12 +412,23 @@
     @create="experiments.launchSweep"
   />
   <PreRunPreflightDialog
+    :handle="dialog === 'reset' ? undefined : workspaceSession.workspaceId"
+    :config="preflightInputs"
+    :range="runOptions"
     :visible="dialog !== null"
     :issues="dialog === 'reset' ? [] : checks"
     :can-run="dialog !== 'inspect'"
     :title="dialog === 'reset' ? w('reset') : undefined"
     :description="confirmationDescription"
-    :confirm-label="dialog === 'reset' ? w('reset') : undefined"
+    :confirm-label="
+      dialog === 'reset'
+        ? w('reset')
+        : fullRun
+          ? undefined
+          : runOptions.resume
+            ? w('resume')
+            : w('range')
+    "
     @close="dialog = null"
     @fix="fixIssue"
     @run="confirmPreflight"
@@ -450,7 +461,7 @@ import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
-import { useFlowRunner } from '@/composables/useFlowRunner'
+import { useFlowRunner, type FlowRunOptions } from '@/composables/useFlowRunner'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
 import { nextForkTargets, useStepForkAction } from '@/composables/useStepForkAction'
 import { requestHomeRunArtifactReset } from '@/composables/homeRunArtifacts'
@@ -708,7 +719,12 @@ const autoOpenedMacroKeys = new Set<string>()
 const showConfiguration = ref(false)
 const configurationEditor = ref<InstanceType<typeof WorkspaceDesignConfiguration>>()
 const source = ref<{ file: string; line: number; content: string }>()
+const runOptions = ref<FlowRunOptions>({})
 const dialog = ref<'run' | 'restart' | 'inspect' | 'reset' | null>(null)
+const fullRun = computed(
+  () =>
+    !runOptions.value.fromStep && !runOptions.value.toStep && !runOptions.value.resume,
+)
 const confirmationDescription = computed(() =>
   dialog.value === 'reset'
     ? label(
@@ -716,7 +732,7 @@ const confirmationDescription = computed(() =>
         '清除已保存的结果并重置工作区的所有步骤？',
       )
     : dialog.value === 'restart' ||
-        (dialog.value === 'run' && journey.value.state === 'finished')
+        (dialog.value === 'run' && fullRun.value && journey.value.state === 'finished')
       ? label('Rerunning will replace existing flow results.', '重跑将替换现有流程结果。')
       : undefined,
 )
@@ -1441,7 +1457,7 @@ async function handleViewerResumeFlow(step: string) {
     workspaceSession.value.workspaceRevision = refreshed
   void runAllFlow({ resume: true })
 }
-async function check(mode: 'run' | 'restart' | 'inspect') {
+async function check(mode: 'run' | 'restart' | 'inspect', options: FlowRunOptions = {}) {
   if ((busy.value && mode !== 'inspect') || actionPending.value) return
   const target = workspacePath.value
   const sessionId = workspaceSession.value.sessionId
@@ -1450,9 +1466,8 @@ async function check(mode: 'run' | 'restart' | 'inspect') {
     await readPreflight()
     if (target !== workspacePath.value || sessionId !== workspaceSession.value.sessionId)
       return
-    if (mode === 'run' && !checks.value.length && journey.value.state !== 'finished') {
-      await runAllFlow()
-    } else dialog.value = mode
+    runOptions.value = options
+    dialog.value = mode
   } catch (error) {
     report(error)
   } finally {
@@ -1498,8 +1513,13 @@ async function confirmPreflight() {
       return
     }
     await runAllFlow({
-      rerun: mode === 'restart' || journey.value.state === 'finished',
-      allowStaleResources: checks.value.some(({ id }) => id === 'stale'),
+      ...runOptions.value,
+      ...(mode === 'restart' || (journey.value.state === 'finished' && fullRun.value)
+        ? { rerun: true }
+        : {}),
+      ...(checks.value.some(({ id }) => id === 'stale')
+        ? { allowStaleResources: true }
+        : {}),
     })
   } catch (error) {
     report(error)
@@ -1695,7 +1715,7 @@ function action(
 ) {
   if (id === 'run') void check(stopped.value ? 'restart' : 'run')
   if (id === 'preflight') void check('inspect')
-  if (id === 'resume' && !busy.value) void runAllFlow({ resume: true })
+  if (id === 'resume' && !busy.value) void check('run', { resume: true })
   if (id === 'range' && !busy.value) rangeOpen.value = true
   if (id === 'reset' && !busy.value) dialog.value = 'reset'
   if (id === 'fork' && !busy.value) void forkWorkspace()
@@ -1711,15 +1731,15 @@ function runStep(action: StepRunAction) {
   if (!step || busy.value || !canRunStep.value) return
   if (action === 'runOnly') void runFlow({ step: step.id })
   else if (action === 'force') void runFlow({ step: step.id, rerun: true })
-  else if (action === 'runFrom') void runAllFlow({ fromStep: step.id })
-  else if (action === 'runTo') void runAllFlow({ toStep: step.id })
+  else if (action === 'runFrom') void check('run', { fromStep: step.id })
+  else if (action === 'runTo') void check('run', { toStep: step.id })
 }
 function runRange(from: string, to: string) {
   rangeOpen.value = false
   if (busy.value) return
   const start = steps.value.findIndex(({ id }) => id === from)
   if (start < 0 || steps.value.findIndex(({ id }) => id === to) < start) return
-  void runAllFlow({ fromStep: from, toStep: to })
+  void check('run', { fromStep: from, toStep: to })
 }
 function forkSelected() {
   const step = selectedNode.value

@@ -11,8 +11,8 @@ const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localS
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
 
 const showToast = vi.fn()
-const settingsGet = vi.fn(
-  async (_key: string): Promise<DesktopSettingsValue | null> => null,
+const settingsGet = vi.fn<(key: string) => Promise<DesktopSettingsValue | null>>(
+  async (): Promise<DesktopSettingsValue | null> => null,
 )
 const settingsSet = vi.fn(async (_key: string, value: DesktopSettingsValue) => {
   structuredClone(value)
@@ -150,8 +150,8 @@ const desktopBridge = {
     toggleMaximize: async () => undefined,
     close: async () => undefined,
     create: async () => undefined,
-    setTitle: async (_title: string) => undefined,
-    setZoomFactor: async (_factor: number) => undefined,
+    setTitle: async () => undefined,
+    setZoomFactor: async () => undefined,
     isMaximized: async () => false,
     onResized: () => () => undefined,
     onMaximizedChanged: () => () => undefined,
@@ -161,7 +161,7 @@ const desktopBridge = {
     setActionEnabled: async () => undefined,
   },
   system: {
-    openExternal: async (_url: string) => undefined,
+    openExternal: async () => undefined,
   },
   settings: {
     get: async <T extends DesktopSettingsValue = DesktopSettingsValue>(key: string) => {
@@ -182,6 +182,8 @@ const desktopBridge = {
     saveFile: async () => null,
   },
   workspace: {
+    experimentReadiness: vi.fn(),
+    exportReceipt: vi.fn(),
     readLayoutEditSummary: async () => null,
     resetLayoutEdits: async () => ({ workspace_revision: 1, geometry_manifest_path: '' }),
     openOrFocus: async () => ({ action: 'proceed' as const }),
@@ -196,7 +198,7 @@ const desktopBridge = {
     clearProjectRoot: async () => undefined,
     requestProjectPathAccess: async (path: string) => path,
     authorizeWaveform: async (path: string) => path,
-    openWaveformExternal: async (_path: string) => undefined,
+    openWaveformExternal: async () => undefined,
     readProjectTextFile: async () => '',
     readOptionalProjectTextFile: async () => null,
     readProjectTextFileTail: async () => null,

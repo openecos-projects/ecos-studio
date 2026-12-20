@@ -111,7 +111,7 @@ async function loadDesktopBridge() {
       checkConsistency(projectRoot: string): Promise<unknown>
       repairConsistency(projectRoot: string): Promise<unknown>
     }
-    workspace: {
+    workspace: Pick<DesktopApi['workspace'], 'experimentReadiness' | 'exportReceipt'> & {
       resetLayoutEdits(request: unknown): Promise<unknown>
       readLayoutEditSummary(request: unknown): Promise<unknown>
       openWaveformExternal(path: string): Promise<void>
@@ -1188,4 +1188,19 @@ it('only exposes typed local estimate operations', async () => {
     ['timingEstimate:whatIf', projection],
     ['timingEstimate:cancel'],
   ])
+})
+
+it('limits experiment IPC to a workspace handle', async () => {
+  const api = await loadDesktopBridge()
+  ipcRenderer.invoke.mockResolvedValue({ ok: true, value: {} })
+  await api.workspace.exportReceipt('ws')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspaceExportReceipt,
+    'ws',
+  )
+  await api.workspace.experimentReadiness('ws')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspaceExperimentReadiness,
+    'ws',
+  )
 })

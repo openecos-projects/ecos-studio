@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { scoutBadge } from '@/utils/evidenceBadges'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AiAutopilotTimeline,
@@ -260,6 +261,19 @@ function reconnect() {
         </div>
         <p v-if="loading" role="status">正在连接托管服务…</p>
         <template v-else-if="session">
+          <div v-if="session.scout" class="ai-row">
+            <span class="wb-pill">{{
+              scoutBadge(session.scout, session.config.noClock)
+            }}</span>
+            <span
+              v-if="
+                session.scout.status === 'failed' &&
+                !session.config.noClock &&
+                !Number.isFinite(session.scout.setupWnsNs)
+              "
+              >静态时序分析未完成</span
+            >
+          </div>
           <AiAutopilotTimeline
             :session="session"
             :persistence-mode="status?.persistenceMode ?? session.persistenceMode"

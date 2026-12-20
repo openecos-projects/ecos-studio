@@ -47,6 +47,8 @@ export const desktopApiIpcChannels = {
   shutdownCancel: 'shutdown:cancel',
   shutdownReviewOptions: 'shutdown:review-options',
   shutdownCompleteCleanup: 'shutdown:complete-cleanup',
+  workspaceExportReceipt: 'workspace:export-receipt',
+  workspaceExperimentReadiness: 'workspace:experiment-readiness',
   workspaceOpenOrFocus: 'workspace:open-or-focus',
   workspaceBindWindow: 'workspace:bind-window',
   workspaceUnbindWindow: 'workspace:unbind-window',

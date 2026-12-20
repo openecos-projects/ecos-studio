@@ -70,6 +70,8 @@ describe('desktop IPC channel constants', () => {
 
   it('defines readiness and project doctor channels', () => {
     expect(desktopApiIpcChannels).toMatchObject({
+      workspaceExportReceipt: 'workspace:export-receipt',
+      workspaceExperimentReadiness: 'workspace:experiment-readiness',
       previewWorkspaceRepair: 'workspace:preview-repair',
       applyWorkspaceRepair: 'workspace:apply-repair',
       exportDiagnosticBundle: 'diagnostics:export-bundle',

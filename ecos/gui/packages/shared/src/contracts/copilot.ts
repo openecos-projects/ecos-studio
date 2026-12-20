@@ -414,6 +414,48 @@ function parseSweepCandidate(value: unknown): CopilotSweepCandidate | null {
   }
 }
 
+const objectiveMetrics = new Map<string, keyof CopilotSweepMetrics>([
+  ['wns', 'wnsNs'],
+  ['tns', 'tnsNs'],
+  ['area', 'coreAreaUm2'],
+  ['drc', 'drcCount'],
+  ['wirelength', 'wirelengthUm'],
+  ['utilization', 'utilization'],
+])
+
+export function measuredComparison(
+  input: CopilotSweepComparison,
+): CopilotSweepComparison {
+  const keys = input.objectives.flatMap((name) => objectiveMetrics.get(name) ?? [])
+  const measured = input.candidates.filter((c) =>
+    keys.some((key) => Number.isFinite(c.metrics[key])),
+  )
+  const comparable = keys.some(
+    (key) =>
+      (measured.length > 1 || Number.isFinite(input.baseline.metrics[key])) &&
+      measured.every((c) => Number.isFinite(c.metrics[key])),
+  )
+  const eligible = new Set(comparable ? measured.map((c) => c.workspaceId) : [])
+  const recommended = input.candidates.find(
+    (c) =>
+      c.workspaceId === input.recommendedCandidateId &&
+      eligible.has(c.workspaceId) &&
+      sweepCandidateSucceeded(c),
+  )
+  return {
+    ...input,
+    candidates: input.candidates.map((c) =>
+      eligible.has(c.workspaceId) ? c : { ...c, paretoOptimal: false, rank: undefined },
+    ),
+    paretoFrontier: input.paretoFrontier.filter((id) => eligible.has(id)),
+    recommendedCandidateId: recommended?.workspaceId ?? null,
+    rationale:
+      input.recommendedCandidateId && !recommended
+        ? '可比较的实测指标不足，暂无推荐。'
+        : input.rationale,
+  }
+}
+
 function parseComparison(value: Record<string, unknown>): CopilotSweepComparison | null {
   const {
     baselineWorkspaceId,
@@ -448,7 +490,7 @@ function parseComparison(value: Record<string, unknown>): CopilotSweepComparison
     (recommendedCandidateId !== null && !ids.has(recommendedCandidateId))
   )
     return null
-  return {
+  return measuredComparison({
     baselineWorkspaceId,
     objectives,
     baseline,
@@ -457,7 +499,7 @@ function parseComparison(value: Record<string, unknown>): CopilotSweepComparison
     recommendedCandidateId,
     rationale,
     adoptRequiresConfirmation,
-  }
+  })
 }
 
 export function parseSweepComparison(payload: unknown): CopilotSweepComparison | null {

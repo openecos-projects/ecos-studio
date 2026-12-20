@@ -30,11 +30,20 @@
   <Dialog
     v-model:visible="rerunConfirmationVisible"
     modal
-    :header="t('flowRerunHeader', { target: runTargetLabel })"
+    :header="
+      needsRerunConfirmation
+        ? t('flowRerunHeader', { target: runTargetLabel })
+        : w('preflight')
+    "
     :style="{ width: 'min(420px, calc(100vw - 32px))' }"
     :draggable="false"
   >
-    <p class="flow-run-dialog-copy">
+    <ExperimentCard
+      v-if="physicalFlow && rerunConfirmationVisible"
+      ref="card"
+      :handle="workspaceSession.workspaceId"
+    />
+    <p v-if="needsRerunConfirmation" class="flow-run-dialog-copy">
       {{ t('flowRerunMessage', { target: runTargetLabel }) }}
     </p>
     <div class="flow-run-dialog-actions">
@@ -48,9 +57,10 @@
       <button
         type="button"
         class="flow-run-dialog-button is-primary"
+        :disabled="card?.loading"
         @click="confirmRerun"
       >
-        {{ t('flowRerunConfirm') }}
+        {{ needsRerunConfirmation ? t('flowRerunConfirm') : w('run') }}
       </button>
     </div>
   </Dialog>
@@ -59,6 +69,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import ExperimentCard from '../workbench-v2/ExperimentCard.vue'
+import { useWorkbenchI18n } from '../workbench-v2/workbenchV2I18n'
 import { normalizeLocalPath } from '@ecos-studio/shared'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { StateEnum } from '@/api/type'
@@ -73,6 +85,8 @@ import { flowNodeStatus, type FlowNodeStatus } from './flowStatus'
 
 const props = defineProps<{ step?: string; status?: FlowNodeStatus }>()
 
+const { w } = useWorkbenchI18n()
+const card = ref<InstanceType<typeof ExperimentCard>>()
 const rerunConfirmationVisible = ref(false)
 const preparingRerun = ref(false)
 const { currentStage } = useCurrentStage()
@@ -176,6 +190,9 @@ const hasFinishedStep = computed(() =>
     ? ['succeeded', 'warning', 'failed', 'skipped'].includes(props.status)
     : overallStatus.value === 'completed' || overallStatus.value === 'failed',
 )
+const physicalFlow = computed(
+  () => isHomeStage.value && currentProject.value?.designTool !== 'frontend',
+)
 const needsRerunConfirmation = computed(() =>
   isHomeStage.value ? hasFinishedFlow.value : hasFinishedStep.value,
 )
@@ -212,7 +229,7 @@ watch(
 
 async function handleRunRequest(): Promise<void> {
   if (flowRunControlBusy.value) return
-  if (needsRerunConfirmation.value) {
+  if (needsRerunConfirmation.value || physicalFlow.value) {
     rerunTarget.value = runTarget.value
     rerunConfirmationVisible.value = true
     return
@@ -225,7 +242,8 @@ async function confirmRerun(): Promise<void> {
   const visible = rerunConfirmationVisible.value
   rerunConfirmationVisible.value = false
   rerunTarget.value = null
-  if (visible && target && isCurrentRunTarget(target)) await executeRun(true, target)
+  if (visible && target && isCurrentRunTarget(target))
+    await executeRun(needsRerunConfirmation.value, target)
 }
 
 async function executeRun(rerun: boolean, target = runTarget.value): Promise<void> {
