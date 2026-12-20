@@ -288,7 +288,7 @@ jobs:
         with:
           extra-packages: >-
             ${{ matrix.journey == 'native-editing' &&
-                'xvfb jq at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl libgl1-mesa-dri' ||
+                'xvfb xauth x11-utils jq at-spi2-core dbus python3-gi python3-pil gir1.2-atspi-2.0 libx11-protocol-perl libgl1-mesa-dri' ||
                 'xvfb jq' }}
 
       - name: Set Up Native ECCDB
@@ -424,6 +424,28 @@ jobs:
             *) args=(exec vitest run --config vitest.e2e.config.ts "e2e/${{ matrix.journey }}.e2e.ts") ;;
           esac
           xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron "${args[@]}"
+
+      - name: Edit and Reopen Native Layouts with X11 Input
+        if: ${{ matrix.journey == 'native-editing' }}
+        timeout-minutes: 14
+        env:
+          LP_NUM_THREADS: '3'
+        run: |
+          set -euo pipefail
+          source ecos/scripts/chip-viewer-eccdb.sh
+          tests="$viewer_root/apps/chip-viewer-native/tests"
+          # Exercise the actual pointer and keyboard paths on a fresh display per case.
+          native_edit() {
+            local output="$ECOS_E2E_OUT/$1"
+            shift
+            xvfb-run -a -s '-screen 0 1600x1000x24' timeout 180s /usr/bin/python3 -E "$@" \
+              --binary "$ECOS_CHIP_VIEWER_BIN" --eccdb-library-dir "$ECCDB_BUILD_DIR" --output "$output"
+          }
+          for scenario in wires macros staged; do
+            native_edit "drag-$scenario" "$tests/native_drag_edit_e2e.py" --scenario "$scenario" --renderer egui-only
+          done
+          native_edit wire-controls "$tests/native_wire_edit_e2e.py" --def-file "$tests/fixtures/wire_move.def" \
+            --lef "$viewer_root/crates/chip-view-backend/tests/fixtures/placed_pin.lef"
 
       - name: Run Packaged Reproducible CLI Smoke
         if: ${{ matrix.journey == 'rtl2gds' }}

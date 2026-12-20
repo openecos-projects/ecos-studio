@@ -641,7 +641,10 @@ fn binary_embedded_drc_preserves_explicit_source_and_step_boundaries() {
     let bundle = binary_fixture::analysis_bundle(Some(2), 240);
     std::fs::copy(bundle.path(), &snapshot).unwrap();
     let malformed = binary_fixture::analysis_bundle(Some(u32::MAX), 240);
-    assert!(chip_view_backend::read_replay_drc(malformed.path().to_str().unwrap()).is_err());
+    let error = chip_view_backend::read_replay_drc(malformed.path().to_str().unwrap())
+        .err()
+        .expect("invalid DRC type symbol should fail");
+    assert!(error.what().contains("replay DRC table index"));
     record.manifest.shared_geometry = Some(
         serde_json::from_value(json!({
             "manifest": "design.edb", "clock_tree": false,

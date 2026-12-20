@@ -51,12 +51,47 @@ pub fn owner_variants_bundle_with_instance_name(instance_name: &[u8; 7]) -> Test
     build_bundle(BinaryCodec::None, chunks, true, 0)
 }
 
+// Native analysis checks the complete bundle directory before reading DRC.
+// These tables are empty and the read-only viewer skips the private payloads.
+fn add_empty_design_chunks(chunks: &mut Vec<Chunk>) {
+    let mut routing = Sections::new::<CompactRoutingHeader>();
+    let header = CompactRoutingHeader {
+        wires: routing.table::<WirePod>(&[]),
+        order: routing.table::<u32>(&[]),
+        segments: routing.table::<RouteSegmentPod>(&[]),
+        vias: routing.table::<RouteViaPod>(&[]),
+        patches: routing.table::<RoutePatchPod>(&[]),
+        points: routing.table::<RoutePointPod>(&[]),
+        archive: routing.add(&[]),
+    };
+    chunks.push(Chunk {
+        record_stride: size_of::<WirePod>() as u16,
+        ..Chunk::public(Kind::DesignCompactRouting, routing.finish(header))
+    });
+
+    let mut geometry = Sections::new::<GeometryHeader>();
+    let header = GeometryHeader {
+        records: geometry.table::<GeometryPod>(&[]),
+        points: geometry.table::<PointPod>(&[]),
+        archive: geometry.add(&[]),
+    };
+    chunks.push(Chunk {
+        record_stride: size_of::<GeometryPod>() as u16,
+        ..Chunk::public(Kind::DesignGeometryPod, geometry.finish(header))
+    });
+    for kind in [Kind::DesignPinAccessOpaque, Kind::DesignHierOpaque] {
+        chunks.push(Chunk::public(kind, Vec::new()));
+    }
+}
+
 fn build_bundle(
     codec: BinaryCodec,
     mut chunks: Vec<Chunk>,
     owner_variants: bool,
     net_pin_index: u32,
 ) -> TestFile {
+    add_empty_design_chunks(&mut chunks);
+
     let mut global = DesignGlobalPod::zeroed();
     global.design_name_sym = 1;
     global.dbu_per_micron = 1000;
