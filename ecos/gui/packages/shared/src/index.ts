@@ -1,3 +1,4 @@
+export { sanitizeDiagnosticText } from './utils/diagnosticText.ts'
 export type * from './contracts/experiment.ts'
 export * from './contracts/timingEstimate.ts'
 export * from './contracts/areaEstimate.ts'

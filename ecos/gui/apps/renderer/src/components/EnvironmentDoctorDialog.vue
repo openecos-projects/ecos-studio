@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import { writeDiagnosticText } from '@/utils/writeDiagnosticText'
 import { useI18n } from '@/i18n'
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -146,9 +147,7 @@ async function copyReport() {
     Array.from(row.cells, (cell) => cell.innerText.trim()).join('\t'),
   )
   try {
-    await navigator.clipboard.writeText(
-      [summaryElement.value.innerText.trim(), ...rows].join('\n'),
-    )
+    await writeDiagnosticText([summaryElement.value.innerText.trim(), ...rows].join('\n'))
     copyMessage.value = 'doctorCopied'
   } catch {
     copyMessage.value = 'doctorCopyFailed'

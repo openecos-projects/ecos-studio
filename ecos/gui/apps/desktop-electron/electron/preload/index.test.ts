@@ -111,7 +111,10 @@ async function loadDesktopBridge() {
       checkConsistency(projectRoot: string): Promise<unknown>
       repairConsistency(projectRoot: string): Promise<unknown>
     }
-    workspace: Pick<DesktopApi['workspace'], 'experimentReadiness' | 'exportReceipt'> & {
+    workspace: Pick<
+      DesktopApi['workspace'],
+      'previewSlim' | 'slimIntermediates' | 'experimentReadiness' | 'exportReceipt'
+    > & {
       resetLayoutEdits(request: unknown): Promise<unknown>
       readLayoutEditSummary(request: unknown): Promise<unknown>
       openWaveformExternal(path: string): Promise<void>
@@ -123,7 +126,7 @@ async function loadDesktopBridge() {
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
     }
-    diagnostics: import('@ecos-studio/shared').WorkspaceDiagnosticsApi
+    diagnostics: DesktopApi['diagnostics']
     workspaceResources: {
       resolveStepInfo(request: unknown): Promise<unknown>
     }
@@ -508,6 +511,11 @@ describe('preload desktop bridge contract', () => {
         request,
       )
     }
+    await diagnostics.copyText('summary')
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      desktopApiIpcChannels.copyDiagnosticText,
+      'summary',
+    )
     await diagnostics.checkWorkspaceReadiness({
       projectPath,
       workspacePath: '/project/ws',
@@ -1193,6 +1201,19 @@ it('only exposes typed local estimate operations', async () => {
 it('limits experiment IPC to a workspace handle', async () => {
   const api = await loadDesktopBridge()
   ipcRenderer.invoke.mockResolvedValue({ ok: true, value: {} })
+  await api.workspace.previewSlim('ws', 'old')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspacePreviewSlim,
+    'ws',
+    'old',
+  )
+  await api.workspace.slimIntermediates('ws', 'old', 'preview')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspaceSlimIntermediates,
+    'ws',
+    'old',
+    'preview',
+  )
   await api.workspace.exportReceipt('ws')
   expect(ipcRenderer.invoke).toHaveBeenCalledWith(
     desktopApiIpcChannels.workspaceExportReceipt,

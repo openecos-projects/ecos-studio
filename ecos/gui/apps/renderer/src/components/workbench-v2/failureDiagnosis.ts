@@ -1,3 +1,4 @@
+import { sanitizeDiagnosticText } from '@ecos-studio/shared'
 import { sizerOverflow } from './utilizationRescue'
 import type {
   DiagnosticConfidence,
@@ -339,17 +340,19 @@ export function diagnoseFailure(
 }
 
 export function formatDiagnosisReport(diagnosis: FailureDiagnosis): string {
-  return [
-    `#${diagnosis.fingerprint} · ${diagnosis.category}`,
-    diagnosis.code,
-    diagnosis.confidence,
-    diagnosis.causeStep ?? diagnosis.step,
-    diagnosis.substage,
-    diagnosis.summary,
-    diagnosis.location && `${diagnosis.location.file}:${diagnosis.location.line}`,
-    ...diagnosis.excerpt,
-    ...diagnosis.suggestions,
-  ]
-    .filter(Boolean)
-    .join('\n')
+  return sanitizeDiagnosticText(
+    [
+      `#${diagnosis.fingerprint} · ${diagnosis.category}`,
+      diagnosis.code,
+      diagnosis.confidence,
+      diagnosis.causeStep ?? diagnosis.step,
+      diagnosis.substage,
+      diagnosis.summary,
+      diagnosis.location && `${diagnosis.location.file}:${diagnosis.location.line}`,
+      ...diagnosis.excerpt,
+      ...diagnosis.suggestions,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  )
 }

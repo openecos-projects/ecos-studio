@@ -150,6 +150,7 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.productCommandExecute, request),
   },
   diagnostics: {
+    copyText: (text) => invokeDesktop(desktopApiIpcChannels.copyDiagnosticText, text),
     previewWorkspaceRepair: (input) =>
       invokeDesktop(desktopApiIpcChannels.previewWorkspaceRepair, input),
     applyWorkspaceRepair: (input) =>
@@ -391,6 +392,15 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.dialogPickRtlSources, options),
   },
   workspace: {
+    previewSlim: (handle, id) =>
+      invokeDesktop(desktopApiIpcChannels.workspacePreviewSlim, handle, id),
+    slimIntermediates: (handle, id, previewId) =>
+      invokeDesktop(
+        desktopApiIpcChannels.workspaceSlimIntermediates,
+        handle,
+        id,
+        previewId,
+      ),
     experimentReadiness: (handle) =>
       invokeDesktop(desktopApiIpcChannels.workspaceExperimentReadiness, handle),
     exportReceipt: (handle) =>

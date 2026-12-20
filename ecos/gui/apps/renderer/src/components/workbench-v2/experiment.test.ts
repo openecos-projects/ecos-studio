@@ -4,14 +4,17 @@ import { expect, it, vi } from 'vitest'
 import ExperimentCard from './ExperimentCard.vue'
 import ReceiptActions from './ReceiptActions.vue'
 
-const { experimentReadiness, exportReceipt, saveFile } = vi.hoisted(() => ({
-  experimentReadiness: vi.fn(),
-  exportReceipt: vi.fn(),
-  saveFile: vi.fn(),
-}))
+const { experimentReadiness, previewSlim, slimIntermediates, exportReceipt, saveFile } =
+  vi.hoisted(() => ({
+    experimentReadiness: vi.fn(),
+    previewSlim: vi.fn(),
+    slimIntermediates: vi.fn(),
+    exportReceipt: vi.fn(),
+    saveFile: vi.fn(),
+  }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
-    workspace: { experimentReadiness, exportReceipt },
+    workspace: { experimentReadiness, previewSlim, slimIntermediates, exportReceipt },
     dialog: { saveFile },
   }),
 }))
@@ -113,5 +116,41 @@ it('copies Markdown and saves exactly the chosen receipt through the native dial
   expect(wrapper.text()).toContain('export failed')
   expect(write).toHaveBeenCalledOnce()
   write.mockRestore()
+  wrapper.unmount()
+})
+
+it('opens a preview from disk warnings, cancels safely, confirms and refreshes project space', async () => {
+  const data = { ...readiness, slimCandidates: [{ id: 'old', name: 'Baseline' }] }
+  experimentReadiness
+    .mockResolvedValueOnce({ ...data, diskWatermark: 'yellow', diskUsedPercent: 70 })
+    .mockResolvedValueOnce({ ...data, diskWatermark: 'red', diskUsedPercent: 85 })
+    .mockResolvedValueOnce({ ...data, diskWatermark: 'green', diskUsedPercent: 69 })
+  previewSlim.mockResolvedValue({
+    previewId: 'plan',
+    targetPaths: ['route/output/top.odb'],
+    reclaimableBytes: 300,
+    preservedSummary: { files: 4 },
+  })
+  slimIntermediates.mockResolvedValue({ freedBytes: 300, preservedFiles: [] })
+  const wrapper = mount(ExperimentCard, { props: { handle: 'ws' } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('70% · Yellow')
+  await wrapper.setProps({ handle: 'ws2' })
+  await flushPromises()
+  expect(wrapper.text()).toContain('85% · Red')
+  expect(wrapper.get('button').text()).toContain('Free space')
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  expect(previewSlim).toHaveBeenCalledWith('ws2', 'old')
+  expect(wrapper.text()).toContain('route/output/top.odb')
+  await wrapper.get('button').trigger('click')
+  expect(slimIntermediates).not.toHaveBeenCalled()
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('button')[1].trigger('click')
+  await flushPromises()
+  expect(slimIntermediates).toHaveBeenCalledWith('ws2', 'old', 'plan')
+  expect(wrapper.text()).toContain('Freed 300 B')
+  expect(wrapper.text()).toContain('69% · Green')
   wrapper.unmount()
 })

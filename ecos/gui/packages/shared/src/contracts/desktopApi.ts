@@ -354,7 +354,7 @@ export interface DesktopApi {
     getEnvironmentDoctor(): Promise<EnvironmentDoctorResult>
   }
   productCommands: ProductCommandApi
-  diagnostics: WorkspaceDiagnosticsApi
+  diagnostics: WorkspaceDiagnosticsApi & { copyText(text: string): Promise<void> }
   workspaceCreationModel: WorkspaceCreationModelApi
   window: {
     minimize(): Promise<void>
@@ -417,6 +417,15 @@ export interface DesktopApi {
     ): Promise<PickedRtlSources | null>
   }
   workspace: import('./experiment.ts').ExperimentApi & {
+    previewSlim(
+      handle: string,
+      workspaceId: string,
+    ): Promise<import('./experiment.ts').WorkspaceSlimPreview>
+    slimIntermediates(
+      handle: string,
+      workspaceId: string,
+      previewId: string,
+    ): Promise<import('./experiment.ts').WorkspaceSlimResult>
     resetLayoutEdits(
       request: EccLayoutEditResetRequest,
     ): Promise<EccLayoutEditResetResult>

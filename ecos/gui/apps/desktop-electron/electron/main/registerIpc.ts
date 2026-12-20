@@ -1,6 +1,11 @@
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import type { TimingEstimateService } from '../services/timingEstimateService'
 import { readProjectManifest } from '../services/eccCli/persistedState'
+import {
+  previewSlim,
+  slimIntermediates,
+  slimCandidates,
+} from '../services/workspaceSlimService'
 import { experimentReadiness, exportReceipt } from '../services/experimentService'
 import { registerAreaEstimateIpc } from './registerAreaEstimateIpc'
 import type { AreaEstimateService } from '../services/areaEstimateService'
@@ -20,12 +25,16 @@ import { findWorkspaceStepGds, openGdsInKlayout } from '../services/klayoutServi
 import { isResourceMirrorMode } from '../services/mirrorFallbackPreference'
 import {
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   shell,
   type IpcMain,
   type IpcMainInvokeEvent,
 } from 'electron'
+import { homedir } from 'node:os'
+import { redactCopilotText } from '@ecos/ai-core/playbook'
+import { isCredentialVariable } from '../services/copilot/credentialResolver'
 import { randomUUID } from 'node:crypto'
 import { mkdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -34,6 +43,7 @@ import { StudioStorageService } from '../services/studioStorageService'
 import { studioMetaService } from '../services/studioMetaService'
 import type { ProjectInitializer } from '../services/projectManifestService'
 import {
+  sanitizeDiagnosticText,
   desktopApiEventChannels,
   desktopApiIpcChannels,
   type ChipViewerResumeFlowEvent,
@@ -224,6 +234,7 @@ const proposalWriteChannels = new Set<string>([
   desktopApiIpcChannels.copilotConfirmTuningLaunchProposal,
 ])
 const acceptedWorkChannels = new Set<string>([
+  desktopApiIpcChannels.workspaceSlimIntermediates,
   desktopApiIpcChannels.applyWorkspaceRepair,
   desktopApiIpcChannels.repairProjectDoctor,
   ...proposalWriteChannels,
@@ -254,7 +265,8 @@ export interface DesktopBridgeServices {
   aiRunner?: AiRunnerService
   sidecarSupervisors?: Record<SidecarName, ProcessSupervisor>
   chipViewerHealth?: ChipViewerHealthStateMachine
-  copilotService: CopilotIpcService
+  copilotService: CopilotIpcService &
+    Pick<import('../services/copilot/copilotService').CopilotService, 'runnerProfile'>
   eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
   cliInstallerService?: {
     status(): Promise<import('@ecos-studio/shared').CliInstallState>
@@ -1994,6 +2006,21 @@ export function registerIpc(
     }
     return result
   })
+  handle(desktopApiIpcChannels.copyDiagnosticText, async (_event, input) => {
+    if (typeof input !== 'string' || input.length > 8 * 1024 * 1024)
+      throw Error('Invalid diagnostic text')
+    const { key } = await services.copilotService.runnerProfile()
+    const secrets = Object.entries(process.env).flatMap(([name, value]) =>
+      value && isCredentialVariable(name) && /(?:KEY|TOKEN|SECRET)$/.test(name)
+        ? [value]
+        : [],
+    )
+    if (key) secrets.push(key)
+    clipboard.writeText(
+      sanitizeDiagnosticText(redactCopilotText(input, secrets), homedir()),
+    )
+  })
+
   handle(desktopApiIpcChannels.exportDiagnosticBundle, (_event, input) =>
     services.workspaceDiagnostics.exportDiagnosticBundle(diagnosticInput(input)),
   )
@@ -3029,16 +3056,14 @@ export function registerIpc(
         )
   })
 
-  async function experimentContext(event: IpcMainInvokeEvent, workspaceHandle: unknown) {
+  async function ownedExperiment(event: IpcMainInvokeEvent, workspaceHandle: unknown) {
     if (typeof workspaceHandle !== 'string') throw new Error('Invalid workspace handle.')
     const sub = workspaceHandleSubscriptions.get(workspaceHandle)
     if (!sub || sub.sender !== event.sender || sub.designTool !== 'backend')
       throw new Error('An owned backend workspace is required.')
-    const [snapshot, cli, installations] = await Promise.all([
-      services.eccRuntimeService.workspaceSnapshot({ workspaceHandle }),
-      services.cliInstallerService?.status().catch(() => undefined),
-      services.pdkInventoryService.listInstallations().catch(() => []),
-    ])
+    const snapshot = await services.eccRuntimeService.workspaceSnapshot({
+      workspaceHandle,
+    })
     if (
       !snapshot ||
       snapshot.workspaceHandle !== workspaceHandle ||
@@ -3048,13 +3073,63 @@ export function registerIpc(
     )
       throw new Error('Workspace session changed.')
     const project = await services.eccRuntimeService.discoverProject(snapshot.directory)
-    const manifest = project
-      ? await readProjectManifest(project.projectRoot).catch(() => undefined)
+    const scope = project && {
+      projectRoot: project.projectRoot,
+      currentDirectory: snapshot.directory,
+      isActive(directory: string) {
+        return (
+          workspaceHandleSubscriptions.get(workspaceHandle) !== sub ||
+          backendWorkspaceOpenClaims.has(directory) ||
+          Boolean(workspaceWindowRegistry.findWindow(directory)) ||
+          [...workspaceHandleSubscriptions.values()].some((session) =>
+            session.directories.has(directory),
+          )
+        )
+      },
+    }
+    return { snapshot, scope }
+  }
+  async function slimScope(event: IpcMainInvokeEvent, handle: unknown, id: unknown) {
+    if (typeof id !== 'string' || !id) throw Error('Invalid workspace ID')
+    const { scope } = await ownedExperiment(event, handle)
+    if (!scope) throw Error('An owned project is required')
+    return { scope, id }
+  }
+  handle(desktopApiIpcChannels.workspacePreviewSlim, async (event, handle, target) => {
+    const { scope, id } = await slimScope(event, handle, target)
+    return previewSlim(scope, id)
+  })
+  handle(
+    desktopApiIpcChannels.workspaceSlimIntermediates,
+    async (event, handle, target, previewId) => {
+      if (typeof previewId !== 'string' || !/^[a-f0-9]{64}$/.test(previewId))
+        throw Error('Invalid preview')
+      const { scope, id } = await slimScope(event, handle, target)
+      return slimIntermediates(scope, id, previewId)
+    },
+  )
+
+  async function experimentContext(event: IpcMainInvokeEvent, handle: unknown) {
+    const { snapshot, scope } = await ownedExperiment(event, handle)
+    const [cli, installations] = await Promise.all([
+      services.cliInstallerService?.status().catch(() => undefined),
+      services.pdkInventoryService.listInstallations().catch(() => []),
+    ])
+    const manifest = scope
+      ? await readProjectManifest(scope.projectRoot).catch(() => undefined)
       : undefined
     const analysis = await services.backendWorkspaceService
       .readEngineeringAnalysis({ workspacePath: snapshot.directory, domain: 'power' })
       .catch(() => undefined)
-    return { snapshot, cli, installations, manifest, emir: analysis?.power?.emir }
+    return {
+      snapshot,
+      cli,
+      installations,
+      manifest,
+      slimCandidates:
+        manifest && scope ? await slimCandidates(manifest, scope).catch(() => []) : [],
+      emir: analysis?.power?.emir,
+    }
   }
   handle(desktopApiIpcChannels.workspaceExperimentReadiness, async (event, handle) =>
     experimentReadiness(await experimentContext(event, handle)),

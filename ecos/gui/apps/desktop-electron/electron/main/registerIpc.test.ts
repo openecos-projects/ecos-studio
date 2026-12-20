@@ -26,6 +26,7 @@ interface MockBrowserWindow {
 }
 
 const {
+  writeClipboard,
   fromWebContents,
   getAllWindows,
   openExternal,
@@ -39,6 +40,7 @@ const {
   renameMock,
   statMock,
 } = vi.hoisted(() => ({
+  writeClipboard: vi.fn(),
   fromWebContents: vi.fn(),
   getAllWindows: vi.fn<() => MockBrowserWindow[]>(() => []),
   mkdirMock: vi.fn(),
@@ -65,6 +67,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 
 vi.mock('electron', () => ({
+  clipboard: { writeText: writeClipboard },
   BrowserWindow: {
     fromWebContents,
     getAllWindows,
@@ -116,6 +119,7 @@ function registerHandlers() {
   const services = {
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
     copilotService: {
+      runnerProfile: vi.fn(),
       discoverLocalModels: vi.fn(),
       fetchModels: vi.fn(),
       diagnoseAiProvider: vi.fn(),
@@ -5736,5 +5740,32 @@ it('authorizes experiment evidence only for the sender owning the backend sessio
         : { activeSteps: [] },
     )
   }
+  for (const channel of [
+    desktopApiIpcChannels.workspacePreviewSlim,
+    desktopApiIpcChannels.workspaceSlimIntermediates,
+  ]) {
+    const slim = handlers.get(channel)!
+    await expect(
+      slim({ sender: { id: 8 } }, 'handle-1', 'old', '1'.repeat(64)),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      slim(event, 'handle-1', { directory: '/tmp' }, '1'.repeat(64)),
+    ).resolves.toMatchObject({ ok: false })
+  }
   expect(services.eccRuntimeService.workspaceSnapshot).toHaveBeenCalledTimes(2)
+})
+
+it('copies diagnostics without exposing the configured opaque provider key or returning clipboard contents', async () => {
+  const { services, handlers } = registerHandlers()
+  services.copilotService.runnerProfile.mockResolvedValue({
+    key: 'opaque-provider-value',
+  })
+  const copy = handlers.get(desktopApiIpcChannels.copyDiagnosticText)!
+  await copy({ sender: { id: 7 } }, 'error opaque-provider-value /home/private/project')
+  expect(writeClipboard).toHaveBeenCalledWith('error [REDACTED] [HOME]')
+  services.copilotService.runnerProfile.mockRejectedValueOnce(Error('unavailable'))
+  await expect(
+    copy({ sender: { id: 7 } }, 'opaque-provider-value'),
+  ).resolves.toMatchObject({ ok: false })
+  expect(writeClipboard).toHaveBeenCalledOnce()
 })

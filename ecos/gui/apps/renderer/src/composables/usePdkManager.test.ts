@@ -125,6 +125,7 @@ const desktopBridge = {
   diagnostics: {
     previewWorkspaceRepair: vi.fn(),
     applyWorkspaceRepair: vi.fn(),
+    copyText: vi.fn(),
     exportDiagnosticBundle: vi.fn(),
     checkWorkspaceReadiness: vi.fn(),
     inspectProjectDoctor: vi.fn(),
@@ -182,6 +183,8 @@ const desktopBridge = {
     saveFile: async () => null,
   },
   workspace: {
+    previewSlim: vi.fn(),
+    slimIntermediates: vi.fn(),
     experimentReadiness: vi.fn(),
     exportReceipt: vi.fn(),
     readLayoutEditSummary: async () => null,
