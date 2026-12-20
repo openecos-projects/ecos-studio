@@ -10,6 +10,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  invalidSnapshotsV7,
+  snapshotV7,
+} from '../../../../../packages/shared/test/engineeringSnapshotV7'
 import { readPersistedEngineeringSnapshot } from './engineeringSnapshotReader'
 
 // The renderer never touches snapshot files; this reader is the backend
@@ -65,6 +69,32 @@ describe('readPersistedEngineeringSnapshot', () => {
     expect(snapshot.checklist.items[0]).toMatchObject({ id: 'synthesis.netlist' })
     expect(snapshot.timingPreview.issuesTruncated).toBe(true)
     expect(snapshot.signoffAssessment.status).toBe('blocked')
+  })
+
+  describe('persisted Engineering Snapshot v7', () => {
+    function persist(snapshot: unknown) {
+      writeFileSync(
+        join(directory, 'home', 'engineering-snapshot.json'),
+        JSON.stringify(snapshot),
+      )
+    }
+
+    it('reads the workspace configuration, step outputs and relative artifacts', async () => {
+      persist(snapshotV7)
+      await expect(
+        readPersistedEngineeringSnapshot(directory, snapshotV7.workspaceId),
+      ).resolves.toEqual(snapshotV7)
+    })
+
+    it.each(invalidSnapshotsV7)(
+      'rejects $name with $code',
+      async ({ snapshot, code }) => {
+        persist(snapshot)
+        await expect(
+          readPersistedEngineeringSnapshot(directory, snapshotV7.workspaceId),
+        ).rejects.toMatchObject({ message: code })
+      },
+    )
   })
 
   it.each(['Success', 'Failed'])('projects signoff risk for EMIR %s', async (state) => {

@@ -1,5 +1,10 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { joinLocalPath, type ProjectManifest } from '@ecos-studio/shared'
+import {
+  clockConstraintCandidates,
+  inspectClockConstraint,
+  joinLocalPath,
+  type ProjectManifest,
+} from '@ecos-studio/shared'
 import { studioSourcesApi } from '@/api/studioSources'
 import { workspaceParameters } from '@/components/project-hub/projectHubWorkspaces'
 import { getOptionalStudioSourcesApi } from '@/platform/desktop'
@@ -7,7 +12,6 @@ import { nextWorkspaceId } from '@/utils/backendProjectManagement'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
-import { clockConstraintCandidates, inspectClockConstraint } from './clockInspector'
 import { projectSourcePath } from './logSourceLinks'
 
 export function useClockInspector(

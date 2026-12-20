@@ -5,7 +5,7 @@ import {
   inspectClockConstraint,
   reciprocalClockValue,
   rewritePrimaryClockPeriod,
-} from './clockInspector'
+} from '@ecos-studio/shared'
 import { useClockInspector } from './useClockInspector'
 
 afterEach(() => vi.unstubAllGlobals())

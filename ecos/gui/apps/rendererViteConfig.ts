@@ -1,9 +1,11 @@
-/// <reference types="vitest/config" />
-import { aiKitAliases } from '../aiKitAliases'
-import { errorKitAliases } from '../errorKitAliases'
-import vue from '@vitejs/plugin-vue'
-import tailwindcss from '@tailwindcss/vite'
-import type { UserConfig } from 'vite'
+import type { ViteUserConfig as UserConfig } from 'vitest/config'
+import { aiKitAliases } from './aiKitAliases'
+import { errorKitAliases } from './errorKitAliases'
+
+// Each app resolves the Vite plugins from its own devDependencies.
+export const rendererVueOptions = {
+  template: { compilerOptions: { hoistStatic: true, cacheHandlers: true } },
+}
 
 export interface RendererViteBuildOptions {
   emptyOutDir?: boolean
@@ -18,6 +20,7 @@ export interface RendererViteConfigOptions {
   fsAllow: string[]
   includeTestConfig?: boolean
   mode: string
+  plugins: UserConfig['plugins']
   root?: string
 }
 
@@ -33,6 +36,7 @@ export function createRendererViteConfig({
   fsAllow,
   includeTestConfig = false,
   mode,
+  plugins,
   root,
 }: RendererViteConfigOptions): RendererUserConfig {
   const isProd = command === 'build' && mode !== 'development'
@@ -76,17 +80,7 @@ export function createRendererViteConfig({
         ...errorKitAliases,
       },
     },
-    plugins: [
-      vue({
-        template: {
-          compilerOptions: {
-            hoistStatic: true,
-            cacheHandlers: true,
-          },
-        },
-      }),
-      tailwindcss(),
-    ],
+    plugins,
     clearScreen: false,
     server: {
       port: 1420,

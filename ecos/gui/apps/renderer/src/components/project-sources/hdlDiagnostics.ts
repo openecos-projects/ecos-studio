@@ -1,4 +1,4 @@
-import { hasCreateClock } from '../workbench-v2/clockInspector'
+import { hasCreateClock } from '@ecos-studio/shared'
 
 interface Source {
   relativePath: string
