@@ -28,15 +28,24 @@ Run `python3 .github/scripts/check-version.py` with the pinned ECC checkout.
 It compares the GUI pin, gitlink, checkout HEAD and ECC CI provenance lock.
 Run `ECC_BIN=/absolute/path/to/ecc python3 .github/scripts/check-version.py`
 to check the binary from that CI run. Tag publication requires the binary
-probe, including commit, CLI and workspace versions (2), ICS55 v2 profiles
-and commands. An old alpha.12 binary without these fields blocks publication.
+probe. The seven fields are schema version 2, ECC version, source commit,
+CLI protocol version 2, workspace schema version 3, PDK schema `ics55-v2`
+and supported PDK profiles. Lite, standard and full are required. CCS is optional.
 Update the ECC pin, CI provenance and GUI constants together after upstream
 publishes a compatible build.
+
+The Linux build stages `resources/binaries/ecosup` and checks `--version`.
+To test this step alone, run `bash .github/scripts/build-binaries.sh --ecosup-only`.
+Set `ECOSUP_BIN` to a trusted executable or supply both `ECOSUP_DOWNLOAD_URL`
+(HTTPS) and `ECOSUP_SHA256`. Otherwise the build tries Cargo in
+`$ECOS_INSTALLER_ROOT/ecosup` (default `../ecos-installer/ecosup`), then
+the `ecosup-linux-x86_64` release asset and checksum or a CI artifact
+from `ECOSUP_RELEASE_REPO` (default `openecos-projects/ecos-installer`).
 
 The Linux build writes the Sizer tree and archive digests beside the seed.
 Verify the deb metadata and contents and run the AppImage runtime version
 probe. Confirm both nonempty files reach the merged release assets.
-Test each package with a clean HOME and XDG directories, a trusted ecosup
+Test each package with a clean HOME and XDG directories, the bundled `ecosup`
 and the candidate signed registry. Preview standard 9T, complete a GCD
 RTL-to-GDS run, exit Studio, then check `PATH="" ~/.local/bin/ecos-ecc
 --version` and verify the Sizer path persists. Repeat with a warm CLI

@@ -109,9 +109,76 @@ writeFileSync(root + '.json', JSON.stringify({
 JS
 }
 
+validate_ecosup_binary() {
+  if [[ ! -f "$1" || ! -x "$1" ]] || ! "$1" --version; then
+    printf 'Missing, non-executable or unusable ecosup: %s\n' "$1" >&2
+    return 1
+  fi
+}
+
+prepare_ecosup_binary() {
+  local installer="${ECOS_INSTALLER_ROOT:-$REPO_ROOT/../ecos-installer}"
+  local repo="${ECOSUP_RELEASE_REPO:-openecos-projects/ecos-installer}"
+  local asset=ecosup-linux-x86_64
+  local expected="" actual run_id branch
+  ECOSUP_TMP="$(mktemp -d)"
+  trap 'rm -rf "$ECOSUP_TMP"' EXIT
+  ECOSUP_SOURCE="$ECOSUP_TMP/$asset"
+
+  if [[ -n "${ECOSUP_BIN:-}" ]]; then
+    validate_ecosup_binary "$ECOSUP_BIN"
+    cp -- "$ECOSUP_BIN" "$ECOSUP_SOURCE"
+  elif [[ -n "${ECOSUP_DOWNLOAD_URL:-}" || -n "${ECOSUP_SHA256:-}" ]]; then
+    expected="${ECOSUP_SHA256:-}"
+    if [[ ! "${ECOSUP_DOWNLOAD_URL:-}" == https://* || ! "$expected" =~ ^[a-fA-F0-9]{64}$ ]]; then
+      echo 'Require HTTPS ECOSUP_DOWNLOAD_URL and 64-hex ECOSUP_SHA256' >&2
+      return 1
+    fi
+    curl --proto '=https' --proto-redir '=https' -fsSL -o "$ECOSUP_SOURCE" "$ECOSUP_DOWNLOAD_URL"
+  elif [[ -f "$installer/ecosup/Cargo.toml" ]] && command -v cargo >/dev/null; then
+    cargo build --manifest-path "$installer/ecosup/Cargo.toml" --release --locked \
+      --bin ecosup --target-dir "$ECOSUP_TMP/target"
+    cp "$ECOSUP_TMP/target/release/ecosup" "$ECOSUP_SOURCE"
+  elif command -v gh >/dev/null; then
+    if ! gh release download --repo "$repo" --pattern "$asset" --pattern "$asset.sha256" --dir "$ECOSUP_TMP" ||
+      [[ ! -f "$ECOSUP_SOURCE" || ! -f "$ECOSUP_SOURCE.sha256" ]]; then
+      rm -f "$ECOSUP_SOURCE" "$ECOSUP_SOURCE.sha256"
+      # Never execute artifacts from pull request jobs in a release build.
+      branch="$(gh api "repos/$repo" --jq '.default_branch')"
+      run_id="$(gh api "repos/$repo/actions/artifacts?name=$asset" \
+        --jq '[.artifacts[] | select(.expired == false) | .workflow_run.id][0] // empty')"
+      if [[ -z "$run_id" ]] || [[ "$(gh api "repos/$repo/actions/runs/$run_id" \
+        --jq '[.event,.conclusion,.head_branch] | join(" ")')" != "push success $branch" ]]; then
+        echo "No trusted ecosup artifact in $repo" >&2
+        return 1
+      fi
+      gh run download "$run_id" --repo "$repo" --name "$asset" --dir "$ECOSUP_TMP"
+    fi
+    expected="$(awk 'NR == 1 {print $1}' "$ECOSUP_SOURCE.sha256")"
+    [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]] || { echo 'Invalid ecosup checksum' >&2; return 1; }
+  else
+    echo 'Cannot resolve ecosup. Set ECOSUP_BIN or configure a verified download.' >&2
+    return 1
+  fi
+
+  if [[ -n "$expected" ]]; then
+    actual="$(sha256sum "$ECOSUP_SOURCE")"
+    [[ "${actual%% *}" == "${expected,,}" ]] || { echo 'ecosup SHA-256 mismatch' >&2; return 1; }
+  fi
+  chmod 755 "$ECOSUP_SOURCE"
+  validate_ecosup_binary "$ECOSUP_SOURCE"
+}
+
+stage_ecosup_binary() {
+  local target="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources/binaries/ecosup"
+  install -Dm755 "$ECOSUP_SOURCE" "$target"
+  validate_ecosup_binary "$target"
+}
+
 validate_packaged_binaries() {
   local binary_dir="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources/binaries"
   local missing=0
+  validate_ecosup_binary "$binary_dir/ecosup"
 
   local required_files=(
     "$binary_dir/chip-viewer-native"
@@ -137,12 +204,19 @@ validate_packaged_binaries() {
   fi
 }
 
+if [[ "${1:-}" == "--ecosup-only" ]]; then
+  prepare_ecosup_binary
+  stage_ecosup_binary
+  exit 0
+fi
+
 if [[ "${1:-}" == "--sizer-only" ]]; then
   prepare_sizer_runtime
   stage_sizer_runtime
   exit 0
 fi
 
+prepare_ecosup_binary
 build_chip_viewer
 prepare_sizer_runtime
 
@@ -155,6 +229,7 @@ fi
 rm -rf ecos/gui/apps/desktop-electron/resources
 mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
 cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
+stage_ecosup_binary
 stage_sizer_runtime
 bash ecos/scripts/stage-ecos-agent.sh
 validate_packaged_binaries

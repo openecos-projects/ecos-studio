@@ -968,6 +968,11 @@ export default {
   resourceCount: '{count} Resources',
   downloadSource: 'Download Source',
   mirrorAuto: 'Auto',
+  ecosLinuxRequired:
+    'The Studio GUI and Chip Viewer run natively on this platform. Running ECC and Yosys locally with the ICS55 9T PDK requires Linux x86_64.',
+  ecosRestored: 'The previous profile was restored.',
+  ecosAbsent: 'There was no previous active profile.',
+  ecosUnknown: 'The active profile could not be verified.',
   ecosDetecting: 'Checking the toolchain…',
   ecosCore: 'Core Toolchain',
   ecosAgent: 'ECOS Agent & Frontend Tools',

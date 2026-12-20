@@ -15,6 +15,7 @@ import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runAfterAppReady } from './appReady'
+import { resolveCliPassthrough } from '../services/ecosup/cliPassthrough'
 import { applyHeadlessDisplayHint, parseCliInvocation, runCliCommand } from './cliEntry'
 import { createMainWindow } from './createMainWindow'
 import { configureGpuMode } from './gpuMode'
@@ -1042,6 +1043,7 @@ function cliEccRuntimeOptions(): EccRuntimeEnvOptions {
  * embed it (slim packages).
  */
 function startCliInstallerStartupTasks(): void {
+  if (process.platform !== 'linux') return
   const cliInstaller = getDesktopServices().cliInstallerService
   if (!cliInstaller) return
   // Broadcast installer progress to every window: startup acquisition runs
@@ -1055,7 +1057,6 @@ function startCliInstallerStartupTasks(): void {
   })
   const tiers = getDesktopServices().tiers
   if (
-    process.platform === 'linux' &&
     !resolveExternalEccOverride() &&
     (app.isPackaged || process.env.ECOSUP_BIN || tiers.client)
   ) {
@@ -1101,16 +1102,19 @@ if (cliInvocation) {
   void app
     .whenReady()
     .then(async () => {
-      const resourceManager = new ResourceManagerService()
+      const runtime =
+        cliInvocation.command === 'ecc' && process.platform === 'linux'
+          ? await resolveCliPassthrough(
+              cliEccRuntimeOptions(),
+              new ResourceManagerService(),
+              (message) => electronLogger.warn('[cli] %s', message),
+            )
+          : undefined
       const exitCode = await runCliCommand(cliInvocation, {
         env: process.env,
         platform: process.platform,
-        resolveExecutable: () => resolveEccExecutable(cliEccRuntimeOptions()),
-        buildRuntimeEnv: async () =>
-          await resourceManager.createRuntimeEnv(
-            createEccRuntimeEnv(cliEccRuntimeOptions()),
-            { platform: process.platform },
-          ),
+        resolveExecutable: () => runtime?.executable ?? null,
+        buildRuntimeEnv: async () => runtime?.env ?? process.env,
       })
       app.exit(exitCode)
     })

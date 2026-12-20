@@ -19,6 +19,22 @@ async function readRecord(state: string, directory: 'active' | 'bindings', id: s
   }
 }
 
+export async function readActiveBindingId(
+  state: string,
+  name: 'studio' | 'cli',
+): Promise<string | undefined> {
+  try {
+    const pointer = await readRecord(state, 'active', name)
+    if (pointer && pointer.binding === undefined) return
+    if (typeof pointer?.binding !== 'string' || !/^[a-f0-9]{64}$/.test(pointer.binding))
+      throw new Error('Invalid active binding')
+    return pointer.binding
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+}
+
 // Compare the binding identity, not the timestamp. Two PDK views can
 // share a snapshot and profile, but have distinct binding hashes.
 export async function studioPointerIdentity(state: string) {

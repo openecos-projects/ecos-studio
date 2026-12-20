@@ -81,6 +81,8 @@ export interface EcosupTask {
   mirrorId?: string
   cancellable: boolean
 }
+type PreviousActiveState = 'preserved' | 'replaced' | 'restored' | 'absent' | 'unknown'
+
 export interface EcosupTaskResult {
   taskId: string
   operation: EcosupTaskOperation
@@ -88,6 +90,8 @@ export interface EcosupTaskResult {
   message?: string
   code?: string
   previousActivePreserved?: boolean
+  previousActiveState?: PreviousActiveState
+  taxonomyCode?: string
   completedAt: string
 }
 export interface EcosupMigrationHint extends EcosupSelection {
@@ -142,6 +146,7 @@ export interface EcosupState {
   updateInfo?: EcosupUpdateInfo
   revision?: number
   available: boolean
+  platform?: string
   dataRoot: string
   profile?: string
   snapshot?: string
@@ -187,6 +192,8 @@ export type EcosupEvent = { protocol_version: 1 } & (
       code: string
       recoverable: boolean
       previous_active_preserved: boolean
+      previous_active_state?: PreviousActiveState
+      taxonomy_code?: string
     }
   | {
       event: 'complete'

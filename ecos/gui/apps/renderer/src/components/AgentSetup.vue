@@ -52,6 +52,7 @@ async function install() {
       {{ id === 'pdk:ics55' ? 'ICS55 9T PDK' : id }}
     </span>
     <button
+      v-if="!ecosup.unsupportedPlatform"
       type="button"
       class="install"
       :disabled="ecosup.busy || checking || ecosup.mode === 'detecting'"

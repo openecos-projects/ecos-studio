@@ -284,3 +284,26 @@ it('shows the rejected disk estimate, full reuse stages and a single recovery re
   expect(panel.text()).not.toContain('Previous profile preserved')
   panel.unmount()
 })
+
+it.each(['darwin', 'win32'])(
+  'explains local toolchain requirements on %s without offering installation',
+  async (platform) => {
+    api.run.mockResolvedValue({
+      available: false,
+      dataRoot: '',
+      mode: 'unavailable',
+      platform,
+    })
+    const panel = mount(PdkTierPanel, {
+      slots: { default: '<button>Install ECC</button>' },
+    })
+    await flushPromises()
+    const notice = panel.get('[role="status"]').text()
+    expect(notice).toContain('GUI and Chip Viewer run natively')
+    expect(notice).toContain('ECC and Yosys')
+    expect(notice).toContain('ICS55 9T PDK')
+    expect(notice).toContain('Linux x86_64')
+    expect(panel.find('button').exists()).toBe(false)
+    panel.unmount()
+  },
+)

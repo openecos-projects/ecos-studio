@@ -28,7 +28,7 @@ import {
   readInstallRecord,
   resolveContainedSymlinkDir,
 } from './cliInstallerArtifacts'
-import { runSelfCheck, runVersionContractProbe, type CliSpawnLike } from './cliSelfCheck'
+import { runSelfCheck, type CliSpawnLike } from './cliSelfCheck'
 import { electronLogger } from './logger'
 
 export interface AcquisitionProgressEvent {
@@ -100,20 +100,13 @@ function isPidAlive(pid: number): boolean {
 
 const CORRUPT_LOCK_GRACE_MS = 10_000
 
-function normalizeBundleVersion(raw: string): string {
-  return raw.trim().replace(/^v/i, '')
-}
-
-function matchesExpectedBundleVersion(
-  actual: string,
-  expected: string,
-  allowDev = false,
-): boolean {
-  const normExpected = normalizeBundleVersion(expected)
-  // P1-16: NEVER unconditionally match empty expectedVersion; only permit 'dev' in explicit non-packaged dev mode!
-  if (!normExpected) return false
-  if (normExpected === 'dev') return allowDev
-  return normalizeBundleVersion(actual) === normExpected
+// Development bundles may omit the pinned identity only in explicit dev mode.
+function expectedBundleVersion(ctx: AcquisitionContext) {
+  const expected = ctx.expectedVersion.trim().replace(/^v/i, '')
+  if (expected === 'dev' && ctx.resolvePackagedBinariesDir() === null) return undefined
+  if (!expected || expected === 'dev')
+    throw new Error('Invalid expected ECC bundle version')
+  return expected
 }
 
 type InstallLockInspection =
@@ -570,35 +563,12 @@ async function acquireBundleInto(
     eccExecutable,
     runtimeEnv,
     ctx.selfCheckTimeoutMs,
-    ctx.expectedVersion,
+    expectedBundleVersion(ctx),
   )
   // Frozen invariant #10 (FI-13): self-check failure MUST refuse activation and preserve previous active binding.
   if (!selfCheck.ok) {
     throw new Error(
       `ECC bundle self-check failed (refusing activation): ${selfCheck.detail || 'unknown self-check failure'}`,
-    )
-  }
-  // P1-16: Wire strict 7-field ADR-D7 version contract probe + expectedVersion binding into activation path!
-  const contractProbe = await runVersionContractProbe(
-    ctx.spawnImpl,
-    eccExecutable,
-    runtimeEnv,
-    ctx.selfCheckTimeoutMs,
-  )
-  if (!contractProbe.ok) {
-    throw new Error(
-      `ECC bundle version contract probe failed (refusing activation): ${contractProbe.detail}`,
-    )
-  }
-  if (
-    !matchesExpectedBundleVersion(
-      contractProbe.contract.version,
-      ctx.expectedVersion,
-      ctx.resolvePackagedBinariesDir() === null,
-    )
-  ) {
-    throw new Error(
-      `ECC bundle version mismatch (refusing activation): expected ${ctx.expectedVersion}, got ${contractProbe.contract.version}`,
     )
   }
   const executableSha256 = await sha256File(eccExecutable)
@@ -676,22 +646,9 @@ async function finalizeStagedBundle(
             existingExe,
             existingEnv,
             ctx.selfCheckTimeoutMs,
+            expectedBundleVersion(ctx),
           )
-          if (liveCheck.ok) {
-            const contractCheck = await runVersionContractProbe(
-              ctx.spawnImpl,
-              existingExe,
-              existingEnv,
-              ctx.selfCheckTimeoutMs,
-            )
-            existingHealthy =
-              contractCheck.ok &&
-              matchesExpectedBundleVersion(
-                contractCheck.contract.version,
-                ctx.expectedVersion,
-                ctx.resolvePackagedBinariesDir() === null,
-              )
-          }
+          existingHealthy = liveCheck.ok
         }
       }
     }

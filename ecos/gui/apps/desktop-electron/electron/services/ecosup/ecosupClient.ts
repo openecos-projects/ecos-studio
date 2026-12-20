@@ -62,7 +62,12 @@ export function parseEvent(line: string): EngineEvent {
     (data.event === 'download_progress' && typeof data.resumed !== 'boolean') ||
     (data.event === 'error' &&
       (typeof data.recoverable !== 'boolean' ||
-        typeof data.previous_active_preserved !== 'boolean'))
+        typeof data.previous_active_preserved !== 'boolean' ||
+        (data.taxonomy_code !== undefined && typeof data.taxonomy_code !== 'string') ||
+        (data.previous_active_state !== undefined &&
+          !['preserved', 'replaced', 'restored', 'absent', 'unknown'].includes(
+            data.previous_active_state,
+          ))))
   )
     throw new Error('Invalid ecosup protocol v1 event')
   return data
@@ -116,6 +121,8 @@ export class EcosupClient {
             failure = Object.assign(new Error(event.code + ' ' + event.message), {
               code: event.code,
               previousActivePreserved: event.previous_active_preserved,
+              previousActiveState: event.previous_active_state,
+              taxonomyCode: event.taxonomy_code,
             })
           if (event.event === 'plan') plan = event
           if (event.event === 'complete') complete = event

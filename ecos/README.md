@@ -25,7 +25,7 @@ or portable **AppImage** from [Releases](https://github.com/openecos-projects/ec
 These are Alpha test builds. To install the Debian package, run
 `sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the actual filename.
 
-With a compatible `ecosup` on PATH, open **Resource Manager → ICS55 9T**.
+The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
 Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
 corners or **CCS** as needed. The regional routes use CNB and OSS in China

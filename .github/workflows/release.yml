@@ -96,6 +96,10 @@ jobs:
       - name: Build Electron release bundle
         env:
           GH_TOKEN: ${{ github.token }}
+          ECOSUP_BIN: ${{ vars.ECOSUP_BIN || env.ECOSUP_BIN }}
+          ECOSUP_DOWNLOAD_URL: ${{ vars.ECOSUP_DOWNLOAD_URL || env.ECOSUP_DOWNLOAD_URL }}
+          ECOSUP_SHA256: ${{ vars.ECOSUP_SHA256 || env.ECOSUP_SHA256 }}
+          ECOSUP_RELEASE_REPO: ${{ vars.ECOSUP_RELEASE_REPO || env.ECOSUP_RELEASE_REPO }}
         run: make build
 
       - name: Verify Linux packages
@@ -104,7 +108,10 @@ jobs:
           for package in build/ECOS-Studio_*.AppImage build/ECOS-Studio_*.deb; do
             test -s "$package" || { echo "Missing or empty $package" >&2; exit 1; }
             case "$package" in
-              *.deb) dpkg-deb --info "$package"; dpkg-deb --contents "$package" >/dev/null ;;
+              *.deb)
+                dpkg-deb --info "$package"
+                dpkg-deb --contents "$package" | grep -E '/resources/binaries/ecosup$'
+                ;;
               *.AppImage) test -x "$package"; "$package" --appimage-version ;;
             esac
           done

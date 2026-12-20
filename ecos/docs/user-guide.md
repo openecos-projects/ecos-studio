@@ -185,9 +185,10 @@ Global shortcuts on Linux:
 
 ### Command Line Tools
 
-Install a trusted Linux x86_64 `ecosup` with JSON protocol v1 in
-`~/.local/bin` or on PATH. You can also set `ECOSUP_BIN` to its absolute
-path before starting Studio. In **Resource Manager**, choose the installation
+Linux x86_64 packages include `ecosup`. For development builds, install
+a trusted `ecosup` with JSON protocol v1 in `~/.local/bin` or on PATH.
+Set `ECOSUP_BIN` to an absolute executable path to override discovery.
+In **Resource Manager**, choose the installation
 profile for ICS55 9T (`ics55-v2`), click **Preview**, check the destination,
 download, reuse and peak space, then click **Install**. Allow 15 GB for a
 cold full installation. The sizes below cover the PDK downloads only.

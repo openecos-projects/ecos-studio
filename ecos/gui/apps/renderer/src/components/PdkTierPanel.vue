@@ -61,6 +61,9 @@ defineExpose({ refresh: store.refresh, focus })
   <span v-if="mode === 'detecting'" role="status" class="muted">{{
     t('ecosDetecting')
   }}</span>
+  <section v-else-if="store.unsupportedPlatform" role="status" class="ecos-panel">
+    {{ t('ecosLinuxRequired') }}
+  </section>
   <slot v-else-if="!store.available || mode === 'legacy' || mode === 'unavailable'" />
   <button v-else-if="compact" class="ecos-link" type="button" @click="emit('open')">
     ICS55 9T · {{ state.tier || t('ecosChoose') }} →

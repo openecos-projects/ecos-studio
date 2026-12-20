@@ -921,6 +921,11 @@ export default {
   resourceCount: '{count} 项资源',
   downloadSource: '下载来源',
   mirrorAuto: '自动',
+  ecosLinuxRequired:
+    'Studio 图形界面和芯片查看器可在当前平台原生运行。在本地使用 ECC、Yosys 和 ICS55 9T PDK 需要 Linux x86_64。',
+  ecosRestored: '已恢复之前的配置。',
+  ecosAbsent: '之前没有启用的配置。',
+  ecosUnknown: '无法确认当前启用的配置。',
   ecosDetecting: '正在检测工具链…',
   ecosCore: '核心工具链',
   ecosAgent: 'ECOS Agent 与前端工具',

@@ -1,3 +1,4 @@
+import { EXPECTED_ECC_COMMIT } from '@ecos-studio/shared'
 import { EventEmitter } from 'node:events'
 import {
   chmodSync,
@@ -68,11 +69,11 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const validJson = JSON.stringify({
       schema_version: 2,
       version: '0.1.0',
-      commit: 'abc1234',
+      commit: EXPECTED_ECC_COMMIT,
       cli_protocol_version: 2,
       workspace_schema_version: 3,
       pdk_schema: 'ics55-v2',
-      supported_pdk_profiles: ['ics55-9t-standard'],
+      supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
     })
     expect(parseEccVersionContract(validJson)).toMatchObject({
       schema_version: 2,
@@ -84,11 +85,11 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
         JSON.stringify({
           schema_version: 2,
           version: '0.1.0',
-          commit: 'abc1234',
+          commit: EXPECTED_ECC_COMMIT,
           cli_protocol_version: 2,
           workspace_schema_version: 2,
           pdk_schema: 'ics55-v2',
-          supported_pdk_profiles: ['ics55-9t-standard'],
+          supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
         }),
       ),
     ).toBeNull()
@@ -156,11 +157,11 @@ describe('Stage B Desktop Reliability & Security (P1-16, P1-17, ADR-D7)', () => 
     const validD7 = JSON.stringify({
       schema_version: 2,
       version: '0.1.0',
-      commit: 'abc1234',
+      commit: EXPECTED_ECC_COMMIT,
       cli_protocol_version: 2,
       workspace_schema_version: 3,
-      pdk_schema: 'ics55-v1',
-      supported_pdk_profiles: ['ics55-9t-standard'],
+      pdk_schema: 'ics55-v2',
+      supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
     })
     const spawnImpl: CliSpawnLike = ((exe: string, args: readonly string[]) => {
       calls.push(exe)
