@@ -76,6 +76,19 @@ afterEach(() => {
 })
 
 describe('ResourceUpdateScheduler', () => {
+  it('ignores stale registry updates for ecosup-owned resources', async () => {
+    const service = createServiceStub()
+    service.listResources.mockResolvedValue(
+      makeResourceList([makeResource({ provider: 'ecosup', ecosup_suite: 'backend' })]),
+    )
+    const emit = vi.fn()
+    const scheduler = new ResourceUpdateScheduler({
+      resourceManagerService: service,
+      emit,
+    })
+    await scheduler.runCycle('startup')
+    expect(emit).not.toHaveBeenCalled()
+  })
   it('retries notifications when no renderer could receive the event', async () => {
     const service = createServiceStub()
     service.listResources.mockResolvedValue(makeResourceList([makeResource()]))

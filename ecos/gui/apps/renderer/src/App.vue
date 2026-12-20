@@ -63,6 +63,7 @@
     <Toast position="top-right" class="app-toast" />
     <AppConfirmDialog />
     <DesktopAiModals />
+    <MissingCornerNotice v-if="route.name !== 'PluginTools'" />
     <ChipViewerOpeningStatus />
 
     <!-- 全局新建工程向导 -->
@@ -287,6 +288,7 @@
 </template>
 
 <script setup lang="ts">
+import MissingCornerNotice from './components/MissingCornerNotice.vue'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { EcosErrorBoundary } from '@ecos/error-ui'
 import {

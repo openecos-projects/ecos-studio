@@ -50,6 +50,12 @@ export interface ManagedPdkInstallationRequest extends PdkImportRequest {
 }
 
 export class PdkInventoryService {
+  private activeEcosupRoot?: string
+
+  setActiveEcosupRoot(root?: string) {
+    this.activeEcosupRoot = root
+  }
+
   private operation: Promise<void> = Promise.resolve()
   private legacyCleanupComplete = false
   private readonly options: Required<
@@ -74,16 +80,25 @@ export class PdkInventoryService {
     }
   }
 
-  async importInstallation(request: PdkImportRequest): Promise<PdkInstallationSnapshot> {
+  async importInstallation(
+    request: PdkImportRequest & Pick<PdkInstallationRecord, 'origin'>,
+  ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const root = await canonicalDirectory(request.root)
       const inventory = await this.readInventory()
       const existing = inventory.installations.find(
         (installation) => installation.root === root,
       )
-      if (existing) return await this.snapshot(existing)
+      if (existing) {
+        if (request.origin && !isDeepStrictEqual(existing.origin, request.origin)) {
+          existing.origin = request.origin
+          await this.writeInventory(inventory)
+        }
+        return await this.snapshot(existing)
+      }
 
       const installation: PdkInstallationRecord = {
+        ...(request.origin && { origin: request.origin }),
         id: localInstallationId(request.familyId, root),
         familyId: requiredText(request.familyId, 'PDK Family ID'),
         displayName: requiredText(request.displayName, 'PDK display name'),
@@ -391,6 +406,11 @@ export class PdkInventoryService {
     const matching: PdkInstallationRecord[] = []
     for (const installation of inventory.installations) {
       if (installation.familyId !== requirement.familyId) continue
+      if (
+        installation.origin?.provider === 'ecosup' &&
+        installation.root !== this.activeEcosupRoot
+      )
+        continue
       const snapshot = await this.snapshot(installation)
       if (!installationSatisfiesRequirement(snapshot, requirement)) {
         continue
@@ -400,7 +420,8 @@ export class PdkInventoryService {
         matching.push(installation)
       }
     }
-    return matching.length === 1 ? matching[0]! : null
+    const active = matching.find((item) => item.root === this.activeEcosupRoot)
+    return active ?? (matching.length === 1 ? matching[0]! : null)
   }
 
   /** The Installation `bindInstallation` binds, after its eligibility checks. */
@@ -461,6 +482,8 @@ export class PdkInventoryService {
         (candidate) => candidate.id === request.installationId,
       )
       if (!installation) throw new Error('PDK Installation was not found')
+      if (installation.origin?.provider === 'ecosup')
+        throw new Error('This PDK view is managed by ecosup')
       if ((await this.snapshot(installation)).readiness !== 'missing') {
         throw new Error('Only a Missing PDK Installation can be located')
       }
@@ -501,6 +524,8 @@ export class PdkInventoryService {
         (candidate) => candidate.id === installationId,
       )
       if (!installation) throw new Error('PDK Installation was not found')
+      if (installation.origin?.provider === 'ecosup')
+        throw new Error('This PDK view is managed by ecosup')
       const removedBindings = inventory.bindings.filter(
         (binding) => binding.installationId === installation.id,
       )

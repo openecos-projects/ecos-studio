@@ -95,7 +95,8 @@ export class ResourceUpdateScheduler {
       const items: ResourceUpdatesDetectedItem[] = []
       const signatures: string[] = []
       for (const resource of list.resources) {
-        if (resource.status !== 'update_available') continue
+        if (resource.provider === 'ecosup' || resource.status !== 'update_available')
+          continue
         signatures.push(detectedSignature(resource))
         items.push({
           resource_id: resource.id,

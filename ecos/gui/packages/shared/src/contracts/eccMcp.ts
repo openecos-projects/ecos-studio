@@ -6,6 +6,7 @@ export type DesktopEccMcpAvailability =
   | 'ready'
   | 'unsupported_cli'
   | 'missing_cli'
+  | 'prerequisites_missing'
   | 'error'
 export type DesktopEccMcpMode = 'local' | 'cloud'
 export type DesktopEccMcpPolicy = 'read-only' | 'candidate' | 'workspace-write'
@@ -33,6 +34,8 @@ export interface DesktopEccMcpStatus {
   contractMajor?: number | null
   contractDigest?: string | null
   launch?: AgentLaunch | null
+  prerequisitesReady: boolean
+  missingPrerequisites: string[]
   localAvailable?: boolean
   cloudProxyAvailable?: boolean
   backendAvailable?: boolean

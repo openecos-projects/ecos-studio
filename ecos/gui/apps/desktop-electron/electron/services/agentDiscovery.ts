@@ -20,6 +20,7 @@ export interface DiscoveryOptions {
   devRoot?: string
   resourcesPath?: string
   userDataPath?: string
+  profileExecutable?: string
   managedExecutable?: () => Promise<string | null>
   env?: NodeJS.ProcessEnv
   projectRoot?: string
@@ -48,7 +49,7 @@ function inside(root: string, path: string) {
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
 }
 
-async function executable(file: string, projectRoot?: string) {
+export async function executable(file: string, projectRoot?: string) {
   try {
     await access(file, constants.X_OK)
     const target = await realpath(file)
@@ -192,15 +193,21 @@ export async function discoverAgent(options: DiscoveryOptions) {
     (await realpath(options.projectRoot).catch(() => options.projectRoot))
   const dirs = env.PATH.split(delimiter).filter(Boolean)
   const paths = (name: string) => dirs.map((dir) => join(dir, executableName(name)))
-  const override = environment.ECOS_AGENT_BIN
+  // A verified profile also exports ECOS_AGENT_BIN to children. Keep it
+  // classified as managed so discovery can still fall back to the zipapp.
+  const override =
+    environment.ECOS_AGENT_BIN === options.profileExecutable
+      ? undefined
+      : environment.ECOS_AGENT_BIN
   const sources: AgentLaunchSource[] =
     override !== undefined
       ? ['override']
       : options.devRoot
-        ? ['dev', 'path', 'legacy-alias', 'managed']
+        ? ['managed', 'dev', 'path', 'legacy-alias']
         : ['managed', 'zipapp', 'path', 'legacy-alias']
   const errors: string[] = []
   let incompatible = false
+  let attempted = false
   for (const source of sources) {
     try {
       let command: string | undefined
@@ -249,6 +256,7 @@ export async function discoverAgent(options: DiscoveryOptions) {
           : ['-I', await durableArchive(file, options.userDataPath)]
       }
       if (!command) continue
+      attempted = true
       if (
         !isAbsolute(command) ||
         temporary.test(command) ||
@@ -283,6 +291,6 @@ export async function discoverAgent(options: DiscoveryOptions) {
     'Install tool:ecos-agent in Resource Manager or set ECOS_AGENT_BIN.',
   ].join(' ')
   if (incompatible) throw new IncompatibleContract(message)
-  if (errors.length) throw Error(message)
+  if (errors.length && (attempted || override !== undefined)) throw Error(message)
   return null
 }

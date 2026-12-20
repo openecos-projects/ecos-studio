@@ -268,6 +268,10 @@ export interface DesktopBridgeServices {
   copilotService: CopilotIpcService &
     Pick<import('../services/copilot/copilotService').CopilotService, 'runnerProfile'>
   eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
+  tiers?: Pick<import('../services/ecosup/pdkTierService').PdkTierService, 'run'> & {
+    discover?(): Promise<void>
+    rediscover?(): Promise<void>
+  }
   cliInstallerService?: {
     status(): Promise<import('@ecos-studio/shared').CliInstallState>
     ensureBundle(options?: { installShim?: boolean }): Promise<string>
@@ -475,6 +479,7 @@ export interface DesktopBridgeServices {
   }
   resourceManagerService: {
     getStorageRoots?(): readonly string[]
+    getSharedDataRoots?(): readonly string[]
     getMirrorPreference(): Promise<ResourceMirrorMode>
     setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     listResources(): Promise<ResourceList>
@@ -503,6 +508,7 @@ export interface DesktopBridgeServices {
       force?: boolean
       refreshRegistry?: boolean
     }): Promise<unknown>
+    onManifestChanged?(listener: () => void | Promise<void>): () => void
     onRegistryChanged(listener: () => void): () => void
   }
   pdkInventoryService: {
@@ -1605,6 +1611,7 @@ export function registerIpc(
 
   const studioStorage = new StudioStorageService({
     resourceRoots: services.resourceManagerService.getStorageRoots?.(),
+    sharedDataRoots: services.resourceManagerService.getSharedDataRoots?.(),
     requireProjectManifest: true,
     openPath: (path) => shell.openPath(path),
     showItemInFolder: (path) => shell.showItemInFolder(path),
@@ -2591,10 +2598,12 @@ export function registerIpc(
   )
 
   handle(desktopApiIpcChannels.resourcesList, async () => {
+    await services.tiers?.discover?.().catch(() => undefined)
     return await services.resourceManagerService.listResources()
   })
 
   handle(desktopApiIpcChannels.resourcesGet, async (_event, resourceId) => {
+    await services.tiers?.discover?.().catch(() => undefined)
     return await services.resourceManagerService.getResource(resourceId as string)
   })
 
@@ -2665,66 +2674,92 @@ export function registerIpc(
     return await services.resourceManagerService.validatePdk(resourceId as string)
   })
 
-  handle(
-    desktopApiIpcChannels.resourcesRemovePdkReference,
-    async (_event, resourceId) => {
-      return await services.resourceManagerService.removePdkReference(
-        resourceId as string,
-      )
-    },
-  )
-
-  handle(desktopApiIpcChannels.resourcesImportPdkPath, async (_event, request) => {
-    return await services.resourceManagerService.importPdkPath(
-      (request as ResourceImportPdkRequest).path,
-    )
-  })
-
-  handle(desktopApiIpcChannels.resourcesImportLocalPath, async (_event, request) => {
-    const importRequest = request as ResourceImportLocalRequest
-    return await services.resourceManagerService.importLocalPath(
-      importRequest.resourceId,
-      importRequest.path,
-    )
-  })
-
-  handle(desktopApiIpcChannels.resourcesRefreshRegistry, async () => {
-    return await services.resourceManagerService.refreshRegistry()
-  })
-
-  handle(desktopApiIpcChannels.resourcesCheckUpdates, async (_event, options) => {
-    return await services.resourceManagerService.checkResourceUpdates(
-      options as { force?: boolean; refreshRegistry?: boolean } | undefined,
-    )
-  })
-
-  // Registry listings are served cache-first while a background refresh runs;
-  // broadcast a completed refresh so renderers can re-fetch stale listings.
-  services.resourceManagerService.onRegistryChanged(() => {
+  const broadcastResourcesChanged = (): void => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) {
         window.webContents.send(desktopApiEventChannels.resourcesChanged)
       }
     }
+  }
+
+  handle(
+    desktopApiIpcChannels.resourcesRemovePdkReference,
+    async (_event, resourceId) => {
+      const result = await services.resourceManagerService.removePdkReference(
+        resourceId as string,
+      )
+      broadcastResourcesChanged()
+      return result
+    },
+  )
+
+  handle(desktopApiIpcChannels.resourcesImportPdkPath, async (_event, request) => {
+    const result = await services.resourceManagerService.importPdkPath(
+      (request as ResourceImportPdkRequest).path,
+    )
+    broadcastResourcesChanged()
+    return result
   })
 
+  handle(desktopApiIpcChannels.resourcesImportLocalPath, async (_event, request) => {
+    const importRequest = request as ResourceImportLocalRequest
+    const result = await services.resourceManagerService.importLocalPath(
+      importRequest.resourceId,
+      importRequest.path,
+    )
+    broadcastResourcesChanged()
+    return result
+  })
+
+  handle(desktopApiIpcChannels.resourcesRefreshRegistry, async () => {
+    await services.tiers?.rediscover?.().catch(() => undefined)
+    return await services.resourceManagerService.refreshRegistry()
+  })
+
+  handle(desktopApiIpcChannels.resourcesCheckUpdates, async (_event, options) => {
+    const checkOptions = options as
+      | { force?: boolean; refreshRegistry?: boolean }
+      | undefined
+    if (checkOptions?.force || checkOptions?.refreshRegistry) {
+      await services.tiers?.rediscover?.().catch(() => undefined)
+    }
+    return await services.resourceManagerService.checkResourceUpdates(checkOptions)
+  })
+
+  // Registry listings are served cache-first while a background refresh runs;
+  // broadcast completed refreshes and runtime/manifest changes so renderers
+  // across panels and windows stay synchronized without manual reload.
+  services.resourceManagerService.onRegistryChanged(broadcastResourcesChanged)
+  services.resourceManagerService.onManifestChanged?.(broadcastResourcesChanged)
+
   handle(desktopApiIpcChannels.pdkInventoryList, async () => {
+    await services.tiers?.discover?.().catch(() => undefined)
     return await services.pdkInventoryService.listInstallations()
   })
   handle(desktopApiIpcChannels.pdkInventoryImport, async (_event, request) => {
-    return await services.pdkInventoryService.importInstallation(
-      request as PdkImportRequest,
-    )
+    const { root, displayName, familyId, version } = request as PdkImportRequest
+    const result = await services.pdkInventoryService.importInstallation({
+      root,
+      displayName,
+      familyId,
+      version,
+    })
+    broadcastResourcesChanged()
+    return result
   })
   handle(desktopApiIpcChannels.pdkInventoryLocate, async (_event, request) => {
-    return await services.pdkInventoryService.locateInstallation(
+    const result = await services.pdkInventoryService.locateInstallation(
       request as PdkLocateRequest,
     )
+    broadcastResourcesChanged()
+    return result
   })
   handle(desktopApiIpcChannels.pdkInventoryRemove, async (_event, installationId) => {
-    return await services.pdkInventoryService.removeInstallation(
+    const result = await services.pdkInventoryService.removeInstallation(
       String(installationId ?? ''),
     )
+    broadcastResourcesChanged()
+    return result
   })
   handle(desktopApiIpcChannels.pdkInventoryResolveBinding, async (_event, request) => {
     return await services.pdkInventoryService.resolveBinding(
@@ -3341,6 +3376,11 @@ export function registerIpc(
       throw new Error('ECC MCP discovery service is unavailable.')
     }
     return await services.eccMcpDiscoveryService.getStatus()
+  })
+
+  handle(desktopApiIpcChannels.ecosup, async (_event, request) => {
+    if (!services.tiers) throw new Error('ecosup unavailable')
+    return services.tiers.run(request)
   })
 
   handle(desktopApiIpcChannels.cliInstallerGetStatus, async () => {

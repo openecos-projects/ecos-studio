@@ -39,6 +39,7 @@ async function loadDesktopBridge() {
     areaEstimate: NonNullable<DesktopApi['areaEstimate']>
     aiRunner: NonNullable<DesktopApi['aiRunner']>
     copilot: DesktopCopilotApi
+    ecosup: DesktopApi['ecosup']
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
     eccMcp: { getStatus(): Promise<unknown> }
     chipViewer: DesktopApi['chipViewer']
@@ -1223,5 +1224,25 @@ it('limits experiment IPC to a workspace handle', async () => {
   expect(ipcRenderer.invoke).toHaveBeenCalledWith(
     desktopApiIpcChannels.workspaceExperimentReadiness,
     'ws',
+  )
+})
+
+it('exposes only typed ecosup requests and progress through the desktop bridge', async () => {
+  const { ecosup } = await loadDesktopBridge()
+  const request = { action: 'add', tier: 'extra' } as const
+  const guided = { action: 'install', withAgent: true } as const
+  await ecosup.run(guided)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(desktopApiIpcChannels.ecosup, guided)
+  await ecosup.run(request)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(desktopApiIpcChannels.ecosup, request)
+  const listener = vi.fn()
+  const stop = ecosup.onProgress(listener)
+  const callback = ipcRenderer.on.mock.calls.at(-1)![1]
+  callback({}, { event: 'stage' })
+  expect(listener).toHaveBeenCalledWith({ event: 'stage' })
+  stop()
+  expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
+    desktopApiEventChannels.ecosupProgress,
+    callback,
   )
 })

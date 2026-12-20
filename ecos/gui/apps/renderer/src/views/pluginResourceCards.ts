@@ -9,6 +9,7 @@ import type { ResourceRow } from './pluginToolsRows'
 const { t } = useI18n()
 
 export type PluginCardActionId =
+  | 'review_plan'
   | 'install'
   | 'update'
   | 'replace'
@@ -51,7 +52,16 @@ export function cardActionsForRow(
   }
 
   const primary = rowActionForStatus(row.resource)
-  if (primary === 'install' && row.statusKind !== 'error') {
+  if (primary === 'review_plan') {
+    actions.push({
+      id: 'review_plan',
+      label: t('ecosReview'),
+      icon: 'ri-file-list-line',
+      tone: 'primary',
+      iconOnly: false,
+      disabled: Boolean(row.planBusy || row.statusKind === 'installing'),
+    })
+  } else if (primary === 'install' && row.statusKind !== 'error') {
     actions.push({
       id: 'install',
       label: t('install'),
@@ -87,7 +97,7 @@ export function cardActionsForRow(
       iconOnly: false,
       disabled: false,
     })
-  } else if (row.statusKind === 'error') {
+  } else if (row.statusKind === 'error' && row.resource.provider !== 'ecosup') {
     actions.push({
       id: 'retry',
       label: t('retry'),

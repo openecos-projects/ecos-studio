@@ -18,9 +18,21 @@ The GCD workspace above shows completed implementation results and advisory
 warnings. Execution status and signoff readiness are explained in the
 [User Guide](docs/user-guide.md#monitoring-progress).
 
-## Download
+## Download ECOS Studio Alpha
 
-- [ECOS-Studio AppImage (amd64)](https://github.com/openecos-projects/ecos-studio/releases/latest/)
+For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
+or portable **AppImage** from [Releases](https://github.com/openecos-projects/ecos-studio/releases).
+These are Alpha test builds. To install the Debian package, run
+`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the actual filename.
+
+With a compatible `ecosup` on PATH, open **Resource Manager → ICS55 9T**.
+Preview the download and disk requirements, then choose **standard** (~195 MB,
+recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
+corners or **CCS** as needed. The regional routes use CNB and OSS in China
+and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
+components without downloading them twice. The packaged Sizer works as an
+offline seed and stays available to `ecos-ecc` after the AppImage exits.
+See the [installation guide](docs/user-guide.md#managing-resources).
 
 Download the AppImage from the release page, make it executable, and run it from
 a Linux x86_64 desktop with X11 or Wayland and glibc 2.34 or newer. In the
@@ -37,7 +49,7 @@ the [FAQ](docs/FAQ.md) for FUSE and virtual-machine startup issues.
 ## Using ECOS Studio
 
 1. Open **Resource Manager** to install or import the required tools and an
-   eligible PDK. The **Command line tools** card shows ECC runtime readiness.
+   eligible PDK. Preview the Studio profile before installing it.
 2. Open **Project Management** and create a backend project. Import RTL files
    or a filelist into the project's `rtl/` directory, or select a managed MPC
    template.
@@ -144,10 +156,9 @@ make build
 
 The build output is available through the repository root `build/` link. By
 default, the Linux release artifacts include an AppImage and deb package. The
-application downloads its pinned ECC runtime on first use; the desktop package
-does not embed that bundle. Install an eligible PDK and the tools required by your selected flow through
-Resource Manager; the default full flow needs Yosys/OSS CAD Suite and its
-configured LEC engine, normally Kepler Formal.
+desktop package includes Sizer. The default ecosup installation supplies ECC,
+Yosys, Kepler Formal and the selected PDK. Frontend resources and MPC templates
+remain available separately in Resource Manager.
 
 ## Documentation
 

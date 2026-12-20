@@ -85,7 +85,14 @@ Chip Viewer, and working with the experimental frontend
 
 ### Launching ECOS Studio
 
-**Linux (AppImage):**
+**Linux Alpha packages**
+
+For Debian or Ubuntu, download the amd64 `.deb` from
+[Releases](https://github.com/openecos-projects/ecos-studio/releases), run
+`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the exact file
+name and open ECOS Studio from the desktop menu.
+
+**Portable AppImage**
 
 Download the [AppImage](https://en.wikipedia.org/wiki/AppImage) from the
 [release page](https://github.com/openecos-projects/ecos-studio/releases/latest).
@@ -103,7 +110,7 @@ have different navigation and workspace setup screens.
 
 For source development, including the optional Nix development shell, follow
 the [development instructions](https://github.com/openecos-projects/ecos-studio/blob/main/ecos/README.md#development).
-Use the AppImage instructions above for the supported release installation.
+Use either Linux package described above.
 
 ### Home Screen
 
@@ -178,20 +185,50 @@ Global shortcuts on Linux:
 
 ### Command Line Tools
 
-The **Command line tools** card (on the home screen and in Resource Manager)
-manages the `ecos-ecc` host command that exposes the packaged RTL-to-GDS
-runtime on your shell.
+Install a trusted Linux x86_64 `ecosup` with JSON protocol v1 in
+`~/.local/bin` or on PATH. You can also set `ECOSUP_BIN` to its absolute
+path before starting Studio. In **Resource Manager**, choose the installation
+profile for ICS55 9T (`ics55-v2`), click **Preview**, check the destination,
+download, reuse and peak space, then click **Install**. Allow 15 GB for a
+cold full installation. The sizes below cover the PDK downloads only.
 
-The built-in terminal provides the command as `ecc`. Studio downloads its
-pinned ECC bundle on first use; wait for runtime readiness before creating a
-workspace or starting a flow. Installing the host shim lets you run the same
-CLI as `ecos-ecc` from a separate system terminal.
+| Selection | Approximate size | Timing coverage |
+|---|---:|---|
+| standard (default) | 195 MB | Five 1.2 V STA corners across HVT, LVT and SVT |
+| lite | 126 MB | SS, TT and FF core corners |
+| full | 578 MB | All 16 NLDM corners, including lower voltages |
+| CCS supplement | Varies | Current source models on top of any NLDM tier |
 
-- The status pill shows one of: _Unsupported_, _Development_, _Not installed_,
-  _Installing_, _Ready_, _Self-check failed_, _Failed_.
-- When installed, the card shows the version plus bundle and shim paths.
-- **Install / Reinstall** downloads and verifies the bundle (a progress bar
-  with percentage is shown); **Uninstall** removes it. Linux only.
+Choose **+ extra** for extended NLDM or **+ CCS** for current source models.
+When ECC reports a missing corner, click **Download missing corners** and
+retry the operation. Lite uses the standard supplement for WCL and ML.
+Existing projects retain their PDK binding. Select the new view in project
+settings if your project still references the previous view.
+
+The download selector maps Auto, CNB and GitHub to `ecosup --mirror auto`,
+`--mirror cn` (CNB with OSS backup) and `--mirror global` (GitHub Releases
+with OSS backup). For preloaded machines use `ecosup --offline install
+--profile studio --version v<compatible-ecc-version>`. Use **Verify integrity**
+for a full check. A failed signature or self-check prevents activation.
+
+Studio uses its own Alpha profile. The CLI can independently track Alpha
+(`stable` alias) or Nightly. Both reuse verified objects, trees and PDK views
+under `$XDG_DATA_HOME/ecos` (default `~/.local/share/ecos`) or `$ECOS_HOME/data`.
+Studio looks for compatible CLI installations at startup. Legacy
+`~/.config/ecc/ecc-receipt.json` is only a hint. Studio checks the versioned
+binary and leaves its directory in place. Running jobs keep their starting
+snapshot. The external terminal command is `~/.local/bin/ecos-ecc`.
+
+Both Linux packages include an offline Sizer seed. First use verifies it
+against the package digest and publishes it atomically to
+`trees/<tree_sha256>`. The GUI and terminal use the persistent tree after
+the AppImage unmounts. Other components still require a verified download
+or a compatible local installation.
+
+Without ecosup, **Command line tools** provides the legacy ECC bundle and
+shim controls. A matching version number alone cannot establish compatibility.
+If the runtime lacks CLI protocol 2 or 9T support, install a compatible
+Studio/ECC release. Explicit `ECOS_ECC_BIN_DIR` overrides remain read-only.
 
 ### Resource Manager
 
@@ -984,7 +1021,11 @@ the viewport as a PNG.
 
 ## ECC MCP (External Coding Agents)
 
-Open **Resource Manager → ECC MCP** to see the detected ecos-agent version, launch source, ECC backend, frontend, and cloud proxy availability. Choose a client and copy its configuration into the client’s MCP settings. The client launches `ecos-agent mcp` over standard input and output. Cloud proxy mode and standalone RTL tools work without a local ECC installation. To use a specific installation, set `ECOS_AGENT_BIN` to the absolute path of its executable before starting Studio.
+Studio Agent runs strictly locally. Copilot and ECC MCP require `ecos-agent`, `ecc` with Yosys, ECC Sizer and Kepler Formal, the ICS55 9T PDK (`ics55-v2`, lite or higher), `ecc-fe`, `slang` and `verilator`. Studio does not use the cloud MCP proxy.
+
+Open **Copilot** or **Resource Manager → ECC MCP** and select **Install missing components**. Studio uses `ecosup` to reuse compatible CLI tools and PDK trees, defaults to the standard PDK for a new installation, and rechecks readiness when setup finishes. You can also run `ecosup install --with-agent` before starting Studio. The RISC-V toolchain and CPU SoC simulation assets are optional. Without `ecosup`, use **Resource Manager → Setup Suites** and select **Recheck** after installation.
+
+Once ready, select **Configure MCP…**, choose a client and copy its configuration into the client's MCP settings. The client launches `ecos-agent mcp --mode local` over standard input and output. Studio prefers the managed Agent executable. The bundled Python archive requires Python 3.11 or newer.
 
 ## Frontend Design (Experimental)
 

@@ -93,6 +93,20 @@ stage_sizer_runtime() {
   mkdir -p "$(dirname "$target")"
   cp -a "$SIZER_RUNTIME_ROOT" "$target"
   validate_sizer_startup "$target"
+  # Record the identity of the exact staged payload outside its file tree.
+  local archive_sha
+  archive_sha="$(tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$target" -cf - . | gzip -n | sha256sum | cut -d' ' -f1)"
+  node --disable-warning=ExperimentalWarning --input-type=module - "$target" "$archive_sha" "$REPO_ROOT" <<'JS'
+import { writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const [, , root, archive_sha256, repo] = process.argv
+const { runtimeTreeDigest } = await import(pathToFileURL(
+  repo + '/ecos/gui/apps/desktop-electron/electron/services/ecosup/treeDigest.ts'
+))
+writeFileSync(root + '.json', JSON.stringify({
+  platform: 'linux-x86_64', archive_sha256, tree_sha256: runtimeTreeDigest(root)
+}))
+JS
 }
 
 validate_packaged_binaries() {

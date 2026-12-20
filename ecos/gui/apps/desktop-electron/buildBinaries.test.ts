@@ -25,6 +25,10 @@ function fixture(wrapper: string) {
     new URL('../../../../.github/scripts/build-binaries.sh', import.meta.url),
     script,
   )
+  const digestModule = 'electron/services/ecosup/treeDigest.ts'
+  const digestTarget = join(root, 'ecos/gui/apps/desktop-electron', digestModule)
+  mkdirSync(dirname(digestTarget), { recursive: true })
+  copyFileSync(new URL('./' + digestModule, import.meta.url), digestTarget)
   const source = join(root, 'source')
   for (const name of [
     'bin/Sizer',
@@ -67,6 +71,11 @@ set -euo pipefail
   expect(readFileSync(join(target, 'bin/Sizer'), 'utf8')).toBe(
     readFileSync(join(source, 'bin/Sizer'), 'utf8'),
   )
+  expect(JSON.parse(readFileSync(target + '.json', 'utf8'))).toEqual({
+    archive_sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    tree_sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    platform: 'linux-x86_64',
+  })
   expect(readFileSync(join(target, '../ecc'), 'utf8')).toBe('unrelated binary')
 })
 

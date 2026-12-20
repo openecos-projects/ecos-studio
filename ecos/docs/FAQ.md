@@ -5,10 +5,11 @@
 **Q: What is ECOS Studio?**
 
 ECOS Studio is a desktop environment for project and workspace management,
-RTL-to-GDS execution through ECC, and native layout viewing. The desktop
-package includes Chip Viewer; it downloads its pinned ECC runtime on first use.
-Resource Manager installs or imports the additional EDA tools, PDKs, and
-templates required by the selected flow.
+RTL-to-GDS execution through ECC, native layout viewing, and Agent-assisted
+workflows. The Alpha desktop package includes the Agent, Chip Viewer and an
+offline Sizer seed. [Set up ecosup](user-guide.md#managing-resources) to
+reuse compatible ECC CLI assets and choose ICS55 9T tiers. Resource Manager installs or imports the
+additional EDA tools, PDKs, and templates required by the selected flow.
 
 > [!NOTE]
 > IP integration and additional tool support are still in progress. Stay tuned for updates.
@@ -41,7 +42,8 @@ Yes, ECOS Studio is open-source software. See the [LICENSE](../../LICENSE) file 
 
 **Q: How do I install ECOS Studio?**
 
-Download the AppImage from the [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest) page, then run:
+On Debian and Ubuntu, install the recommended amd64 `.deb` with
+`sudo apt install ./<filename>.deb`. For the portable option, download the AppImage from the [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest) page, then run:
 
 > [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.
 

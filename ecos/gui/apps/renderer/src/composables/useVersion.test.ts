@@ -274,6 +274,10 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
         workspaceStepDirectory: '/tmp/Floorplan_ecc',
       }),
     },
+    ecosup: {
+      run: async () => ({ available: false, dataRoot: '' }),
+      onProgress: () => () => {},
+    },
     cliInstaller: {
       getStatus: async () => ({
         status: 'not-installed',

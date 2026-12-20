@@ -1,3 +1,4 @@
+import type { EcosupEvent } from '@ecos-studio/shared'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
   desktopApiEventChannels,
@@ -789,6 +790,14 @@ const desktopApi: DesktopApi = {
   },
   eccMcp: {
     getStatus: () => invokeDesktop(desktopApiIpcChannels.eccMcpGetStatus),
+  },
+  ecosup: {
+    run: (request) => invokeDesktop(desktopApiIpcChannels.ecosup, request),
+    onProgress: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.ecosupProgress,
+        (_event, payload: unknown) => listener(payload as EcosupEvent),
+      ),
   },
   cliInstaller: {
     getStatus: () => invokeDesktop(desktopApiIpcChannels.cliInstallerGetStatus),
