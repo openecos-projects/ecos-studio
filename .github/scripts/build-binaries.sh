@@ -136,19 +136,36 @@ prepare_ecosup_binary() {
     fi
     curl --proto '=https' --proto-redir '=https' -fsSL -o "$ECOSUP_SOURCE" "$ECOSUP_DOWNLOAD_URL"
   elif [[ -f "$installer/ecosup/Cargo.toml" ]] && command -v cargo >/dev/null; then
+    if [[ -z "${ECOSUP_TRUST_ROOT_JSON:-}" ]]; then
+      if [[ -n "${CI:-}" ]]; then
+        echo 'ECOSUP_TRUST_ROOT_JSON is required to build ecosup from source in CI' >&2
+        return 1
+      fi
+      echo 'Warning: ECOSUP_TRUST_ROOT_JSON is unset. Using development bootstrap-root.json for local use only.' >&2
+    fi
     cargo build --manifest-path "$installer/ecosup/Cargo.toml" --release --locked \
       --bin ecosup --target-dir "$ECOSUP_TMP/target"
     cp "$ECOSUP_TMP/target/release/ecosup" "$ECOSUP_SOURCE"
   elif command -v gh >/dev/null; then
-    if ! gh release download --repo "$repo" --pattern "$asset" --pattern "$asset.sha256" --dir "$ECOSUP_TMP" ||
-      [[ ! -f "$ECOSUP_SOURCE" || ! -f "$ECOSUP_SOURCE.sha256" ]]; then
+    local tag
+    for tag in ecosup-bootstrap ''; do
+      if gh release download ${tag:+"$tag"} --repo "$repo" --pattern "$asset" --pattern "$asset.sha256" --dir "$ECOSUP_TMP" &&
+        [[ -f "$ECOSUP_SOURCE" && -f "$ECOSUP_SOURCE.sha256" ]]; then
+        break
+      fi
+      # Never combine partial downloads from different sources.
       rm -f "$ECOSUP_SOURCE" "$ECOSUP_SOURCE.sha256"
-      # Never execute artifacts from pull request jobs in a release build.
+    done
+    if [[ ! -f "$ECOSUP_SOURCE" ]]; then
+      # Only the publisher on the default branch can supply a release binary.
       branch="$(gh api "repos/$repo" --jq '.default_branch')"
-      run_id="$(gh api "repos/$repo/actions/artifacts?name=$asset" \
-        --jq '[.artifacts[] | select(.expired == false) | .workflow_run.id][0] // empty')"
-      if [[ -z "$run_id" ]] || [[ "$(gh api "repos/$repo/actions/runs/$run_id" \
-        --jq '[.event,.conclusion,.head_branch] | join(" ")')" != "push success $branch" ]]; then
+      run_id="$(gh api "repos/$repo/actions/workflows/publish-ecosup.yml/runs?branch=$branch&status=success&per_page=20" |
+        jq -r --arg branch "$branch" '
+          first(.workflow_runs[] | select(
+            .conclusion == "success" and .head_branch == $branch and
+            (.event == "push" or .event == "workflow_dispatch")
+          ) | .id) // empty')"
+      if [[ -z "$run_id" ]]; then
         echo "No trusted ecosup artifact in $repo" >&2
         return 1
       fi

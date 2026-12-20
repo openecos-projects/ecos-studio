@@ -1,9 +1,11 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from textwrap import dedent
 import unittest
 
 
@@ -59,34 +61,140 @@ cp "$ENGINE" "$2"
         result = self.stage(ECOSUP_SHA256=digest.upper(), **env)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_release_or_trusted_ci_artifact_must_match_its_checksum(self):
+    def stage_github(self, release="", runs=(), digest=None):
         gh = self.binary.with_name("gh")
-        gh.write_text("""#!/bin/sh
+        gh.write_text("""#!/bin/bash
+set -eu
+echo "$*" >> "$ENGINE.calls"
+asset=ecosup-linux-x86_64
+repo=owner/installer
 case "$*" in
-  "api repos/owner/installer/actions/artifacts"*) echo 123; exit;;
-  "api repos/owner/installer/actions/runs/123"*) echo "$RUN"; exit;;
-  "api repos/owner/installer "*) echo main; exit;;
-  "release download --repo owner/installer "*) [ -z "$RUN" ] || exit 1;;
-  "run download 123 --repo owner/installer "*) ;;
+  "api repos/$repo --jq .default_branch") echo trunk; exit;;
+  "api repos/$repo/actions/workflows/publish-ecosup.yml/runs?branch=trunk&status=success&per_page=20")
+    echo "$RUNS"; exit;;
+  "release download ecosup-bootstrap --repo $repo --pattern $asset --pattern $asset.sha256 --dir "*)
+    if [[ "$RELEASE" != bootstrap ]]; then
+      cp "$ENGINE" "${!#}/$asset"
+      exit 0
+    fi;;
+  "release download --repo $repo --pattern $asset --pattern $asset.sha256 --dir "*)
+    [[ "$RELEASE" == latest ]] || exit 1;;
+  "run download 123 --repo $repo --name $asset --dir "*) ;;
   *) exit 2;;
 esac
-while [ "$1" != "--dir" ]; do shift; done
-cp "$ENGINE" "$2/ecosup-linux-x86_64"
-echo "$DIGEST  ecosup-linux-x86_64" > "$2/ecosup-linux-x86_64.sha256"
+test ! -e "${!#}/$asset"
+cp "$ENGINE" "${!#}/$asset"
+echo "$DIGEST  $asset" > "${!#}/$asset.sha256"
 """)
         gh.chmod(0o755)
         self.binary.write_bytes(self.engine)
-        env = dict(
+        log = self.binary.with_suffix(".calls")
+        log.write_text("")
+        result = self.stage(
             PATH=f"{gh.parent}:{os.environ['PATH']}",
             ENGINE=str(self.binary),
             ECOSUP_RELEASE_REPO="owner/installer",
             ECOS_INSTALLER_ROOT=str(gh.parent),
+            RELEASE=release,
+            RUNS=json.dumps({"workflow_runs": runs}),
+            DIGEST=digest or hashlib.sha256(self.engine).hexdigest(),
         )
-        digest = hashlib.sha256(self.engine).hexdigest()
-        self.assertNotEqual(self.stage(DIGEST="0" * 64, **env).returncode, 0)
-        untrusted = self.stage(RUN="pull_request success main", DIGEST=digest, **env)
-        self.assertNotEqual(untrusted.returncode, 0)
-        for run in ["", "push success main"]:
-            result = self.stage(RUN=run, DIGEST=digest, **env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(self.target.read_bytes(), self.engine)
+        return result, log.read_text().splitlines()
+
+    def test_prefers_bootstrap_and_retries_incomplete_release_without_tag(self):
+        for release, count in [("bootstrap", 1), ("latest", 2)]:
+            with self.subTest(release=release):
+                result, calls = self.stage_github(release)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), count)
+                self.assertTrue(calls[0].startswith("release download ecosup-bootstrap "))
+                if count == 2:
+                    self.assertTrue(calls[1].startswith("release download --repo "))
+                self.assertEqual(self.target.read_bytes(), self.engine)
+
+    def test_selects_first_trusted_publisher_run_or_fails_closed(self):
+        push = dict(event="push", conclusion="success", head_branch="trunk", id=123)
+        rejected = [
+            dict(push, event="pull_request", id=1),
+            dict(push, head_branch="feature", id=2),
+            dict(push, conclusion="failure", id=3),
+        ]
+        result, calls = self.stage_github(runs=rejected)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No trusted ecosup artifact", result.stderr)
+        self.assertFalse(any(call.startswith("run download") for call in calls))
+        self.assertFalse(self.target.exists())
+        for event in ["push", "workflow_dispatch"]:
+            with self.subTest(event=event):
+                runs = [*rejected, dict(push, event=event), dict(push, id=456)]
+                result, calls = self.stage_github(runs=runs)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(calls[-1].startswith("run download 123 "))
+                self.assertEqual(self.target.read_bytes(), self.engine)
+
+    def test_checksum_failure_never_falls_through_to_another_source(self):
+        run = dict(event="push", conclusion="success", head_branch="trunk", id=123)
+        for release in ["bootstrap", "latest", ""]:
+            with self.subTest(release=release):
+                result, _ = self.stage_github(release, [run], digest="0" * 64)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("SHA-256 mismatch", result.stderr)
+                self.assertFalse(self.target.exists())
+
+    def test_source_build_requires_explicit_trust_root_in_ci_and_warns_locally(self):
+        root = self.binary.parent
+        (root / "ecosup").mkdir()
+        (root / "ecosup/Cargo.toml").touch()
+        cargo = root / "cargo"
+        cargo.write_text("""#!/bin/sh
+set -eu
+while [ "$1" != "--target-dir" ]; do shift; done
+mkdir -p "$2/release"
+cp "$ENGINE" "$2/release/ecosup"
+""")
+        cargo.chmod(0o755)
+        self.binary.write_bytes(self.engine)
+        env = dict(PATH=f"{root}:{os.environ['PATH']}", ENGINE=str(self.binary),
+                   ECOS_INSTALLER_ROOT=str(root))
+        for ci in ["true", "1"]:
+            result = self.stage(CI=ci, **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ECOSUP_TRUST_ROOT_JSON", result.stderr)
+            self.assertFalse(self.target.exists())
+        local = self.stage(**env)
+        self.assertEqual(local.returncode, 0, local.stderr)
+        self.assertIn("development bootstrap-root.json", local.stderr)
+        trusted = self.stage(CI="1", ECOSUP_TRUST_ROOT_JSON='{"keys":{}}', **env)
+        self.assertEqual(trusted.returncode, 0, trusted.stderr)
+        self.assertNotIn("bootstrap-root.json", trusted.stderr)
+
+    def test_appimage_check_requires_executable_ecosup_and_cleans_up(self):
+        workflow = Path(__file__).parents[2] / "workflows/release.yml"
+        step = workflow.read_text().split("- name: Verify Linux packages", 1)[1]
+        script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
+        root = self.binary.parent
+        build = root / "build"
+        build.mkdir()
+        app = build / "ECOS-Studio_test.AppImage"
+        app.write_text("""#!/bin/sh
+set -eu
+[ "$1" != --appimage-version ] || exit 0
+[ "$*" = "--appimage-extract resources/binaries/ecosup" ]
+pwd > "$TMPDIR/extracted"
+mkdir -p squashfs-root/resources/binaries
+touch "squashfs-root/$2"
+chmod "$MODE" "squashfs-root/$2"
+""")
+        app.chmod(0o755)
+        (build / "ECOS-Studio_test.deb").write_bytes(b"deb")
+        dpkg = root / "dpkg-deb"
+        dpkg.write_text("#!/bin/sh\necho ./resources/binaries/ecosup\n")
+        dpkg.chmod(0o755)
+        for mode in ["644", "755"]:
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=root, capture_output=True, text=True,
+                    env=dict(PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root), MODE=mode),
+                )
+                self.assertEqual(result.returncode == 0, mode == "755", result.stderr)
+                self.assertFalse(Path((root / "extracted").read_text().strip()).exists())

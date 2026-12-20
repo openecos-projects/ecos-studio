@@ -112,7 +112,18 @@ jobs:
                 dpkg-deb --info "$package"
                 dpkg-deb --contents "$package" | grep -E '/resources/binaries/ecosup$'
                 ;;
-              *.AppImage) test -x "$package"; "$package" --appimage-version ;;
+              *.AppImage)
+                test -x "$package"
+                package="$(realpath "$package")"
+                "$package" --appimage-version
+                (
+                  tmp="$(mktemp -d)"
+                  trap 'rm -rf "$tmp"' EXIT
+                  cd "$tmp"
+                  "$package" --appimage-extract resources/binaries/ecosup
+                  test -x squashfs-root/resources/binaries/ecosup
+                )
+                ;;
             esac
           done
 
