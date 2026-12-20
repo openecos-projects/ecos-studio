@@ -58,12 +58,46 @@ export interface PostSynthTimingAnalysis {
 
 const round = (n: number, digits = 4) => Number(n.toFixed(digits))
 
+function pathScope(
+  groups: PostSynthSta['pathGroups'],
+  top: EccTimingMeasurementV1['criticalPaths'][number] | undefined,
+  delay: number,
+) {
+  // The top-N list can miss constrained groups. Use it only for the limiting path breakdown.
+  const constrained = groups.filter((g) => g.pathCount > 0)
+  const hasIo = constrained.some((g) => g.group !== 'reg2reg')
+  // Prefer the reported path when several groups tie on slack.
+  let limiting = constrained.find((g) => g.group === top?.pathGroup)
+  for (const group of constrained) {
+    if (
+      group.worstSlackNs != null &&
+      group.worstSlackNs < (limiting?.worstSlackNs ?? Infinity)
+    )
+      limiting = group
+  }
+  const ioLimited = limiting != null && limiting.group !== 'reg2reg'
+  let internalDelay = delay
+  if (ioLimited && top && top.pathGroup === limiting?.group) {
+    const { cellDelayNs, netDelayNs = 0 } = top
+    const logicAndNet = cellDelayNs + netDelayNs
+    if (
+      Number.isFinite(cellDelayNs) &&
+      cellDelayNs >= 0 &&
+      netDelayNs >= 0 &&
+      logicAndNet <= delay
+    )
+      internalDelay = logicAndNet
+  }
+  return { hasIo, hasPaths: constrained.length > 0, ioLimited, internalDelay }
+}
+
 // ICS55 9T, four routing layers. These are explicit planning assumptions in
 // percentage points, without calibration to a particular routed design.
 function reference(
   input: PostSynthTimingAnalysisInput,
   levels: number | null,
   delay: number,
+  internalDelay: number,
   period: number,
 ): PostSynthTimingAnalysis['postRouteReference'] {
   const area = input.measurement.areaMeasurement
@@ -78,14 +112,9 @@ function reference(
     input.congestionAssumption ?? 'typical'
   ]
   const center = round(22 + depth + size + fanout + template + congestion, 1)
-  // Fixed external I/O budgets do not grow with routing congestion.
-  const critical = input.measurement.criticalPaths[0]
-  const internal =
-    critical && critical.pathGroup !== 'reg2reg' && Number.isFinite(critical.cellDelayNs)
-      ? Math.min(delay, Math.max(0, critical.cellDelayNs + (critical.netDelayNs ?? 0)))
-      : delay
   function band(pct: number): TimingReferenceBand {
-    const path = delay + (internal * pct) / 100
+    // External I/O budgets stay fixed across routing scenarios.
+    const path = delay + internalDelay * (pct / 100)
     const slack = period - path
     return {
       netAndClockOverheadPct: round(pct, 1),
@@ -151,6 +180,31 @@ export function analyzePostSynthTiming(
   const delay = sta.clockPeriodNs - sta.setupWnsNs
   const levels = m.criticalPaths.reduce((n, p) => Math.max(n, p.logicLevels), 0)
   const maxLogicLevels = m.criticalPaths.length ? levels : null
+  const { hasIo, hasPaths, ioLimited, internalDelay } = pathScope(
+    sta.pathGroups,
+    m.criticalPaths[0],
+    delay,
+  )
+  if (!hasIo) {
+    const scope = hasPaths
+      ? '仅约束了内部寄存器间路径（reg2reg-only）'
+      : '未报告已约束的路径组'
+    result.disclaimer += `本次${scope}，参考频率不覆盖 I/O。`
+    suggest(
+      'IO_CONSTRAINTS_MISSING',
+      `${scope}。ICS55 9T 的签核频率常受 I/O 路径限制。请补充 set_input_delay 和 set_output_delay，再评估全芯片签核频率。`,
+    )
+  } else {
+    result.disclaimer += '本次包含已约束的 I/O 路径，请核对接口约束是否完整。'
+    if (ioLimited) {
+      result.disclaimer +=
+        internalDelay < delay
+          ? '互连与时钟开销仅计入片内单元和网络延迟，外部预算保持不变。'
+          : '未分离外部预算，按路径总延迟估算开销。'
+    }
+  }
+  result.disclaimer +=
+    'ICS55 9T 样本的综合角为 SS/125°C，布线后最差建立时间角为 TT/25°C，不能直接比较。'
   result.status = 'complete'
   result.measuredPostSynth = {
     corner: 'post_synthesis',
@@ -175,25 +229,12 @@ export function analyzePostSynthTiming(
           : 0,
     })),
   }
-  const bands = reference(input, maxLogicLevels, delay, period)
+  const bands = reference(input, maxLogicLevels, delay, internalDelay, period)
   result.postRouteReference = bands
   result.evidenceLevel =
-    bands && maxLogicLevels != null && !m.sdcSummary.isVirtualClock
+    bands && hasIo && maxLogicLevels != null && !m.sdcSummary.isVirtualClock
       ? 'zero_wireload_sta_plus_model'
       : 'limited_evidence'
-  if (
-    !sta.pathGroups.some(
-      (g) => g.pathCount > 0 && ['in2reg', 'reg2out', 'in2out'].includes(g.group),
-    )
-  ) {
-    result.evidenceLevel = 'limited_evidence'
-    result.disclaimer +=
-      '未约束 I/O，仅反映寄存器间路径（reg2reg-only），不能代表全芯片频率。'
-    suggest(
-      'IO_CONSTRAINTS_MISSING',
-      'ICS55 9T 签核常受 I/O 路径限制。请在 SDC 中按接口预算设置 set_input_delay 和 set_output_delay 后复测。',
-    )
-  }
   const features = m.areaMeasurement?.structureFeatures
   if (levels > 20 || m.criticalPaths.some((p) => p.bottleneckHint === 'logic_depth'))
     suggest(
@@ -207,11 +248,7 @@ export function analyzePostSynthTiming(
     m.criticalPaths.some((p) => p.bottleneckHint === 'high_fanout')
   )
     suggest('high_fanout', '按负载分区复制使能寄存器，检查高扇出网络的缓冲树。')
-  const worst = sta.pathGroups
-    .filter((g) => g.pathCount > 0 && g.worstSlackNs != null)
-    .sort((a, b) => Number(a.worstSlackNs) - Number(b.worstSlackNs))[0]
-  const dominant = worst?.group ?? m.criticalPaths[0]?.pathGroup
-  if (dominant && dominant !== 'reg2reg')
+  if (ioLimited)
     suggest('io_budget', '核对输入输出延迟预算，尝试在模块边界寄存输入或输出。')
   if (m.criticalPaths.some((p) => p.bottleneckHint === 'macro_arc'))
     suggest('macro_arc', '检查宏的时序弧，在宏端口前后增加寄存级。')

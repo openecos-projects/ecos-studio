@@ -13,6 +13,69 @@ const m: EccAreaMeasurementV1 = JSON.parse(
   readFileSync(new URL('./__tests__/area.json', import.meta.url), 'utf8'),
 )
 const input = { measurement: m, targetProfile: 'mpc-frame' as const }
+it('warns about fixed overhead below 1500 µm² without changing the capacity model', () => {
+  const warnings = (mappedStdCellAreaUm2: number) =>
+    estimate({
+      targetProfile: 'free',
+      measurement: { ...m, mappedStdCellAreaUm2 },
+    }).warnings.join()
+  expect(warnings(774)).toMatch(/边界.*Tap.*Endcap.*布线.*Die.*3 倍/)
+  expect(warnings(1499.99)).toContain('小模块')
+  expect(warnings(1500)).not.toContain('小模块')
+})
+
+// DELAY 4 policy checks from the ICS55 9T calibration report, before grid snapping.
+it.each([
+  ['gcd', 1081.44, 0.55, 1966.254545, 2336.994296],
+  ['ysyx_25080201', 19542.6, 0.55, 35532, 37055.994695],
+  ['picorv32a', 48357.36, 0.78, 61996.615385, 64004.544948],
+  ['tpu_top', 158473.8, 0.78, 203171.538462, 206793.502752],
+] as const)(
+  'reproduces the separate %s configured floorplan',
+  (topModule, mappedStdCellAreaUm2, util, core, die) => {
+    const measurement: EccAreaMeasurementV1 = {
+      ...m,
+      topModule,
+      mappedStdCellAreaUm2,
+      profileId: 'timing-opt-v1',
+      synthesisStrategy: 'DELAY 4',
+    }
+    const free = { measurement, targetProfile: 'free' as const }
+    const baseline = estimate(free)
+    expect(baseline).not.toHaveProperty('configuredFloorplanReference')
+    const result = estimate({ ...free, targetCoreUtilization: util })
+    if (!result.scenarios) throw Error()
+    const { configuredFloorplanReference: reference, ...capacity } = result
+    expect(capacity).toEqual(baseline)
+    expect(reference).toMatchObject({ targetCoreUtilization: util, marginPerSideUm: 2 })
+    expect(reference?.coreAreaUm2).toBeCloseTo(core, 5)
+    expect(reference?.dieAreaUm2).toBeCloseTo(die, 5)
+  },
+)
+
+it('requires an explicit free-block target and applies the margin on all sides', () => {
+  const free = { ...input, targetProfile: 'free' as const, targetCoreUtilization: 0.5 }
+  expect(
+    estimate({
+      ...free,
+      aspectRatio: 4,
+      measurement: { ...m, mappedStdCellAreaUm2: 800 },
+    }),
+  ).toMatchObject({
+    configuredFloorplanReference: { coreAreaUm2: 1600, dieAreaUm2: 84 * 24 },
+  })
+  for (const options of [
+    { ...free, targetCoreUtilization: null, overrideUtilizations: { recommended: 0.55 } },
+    { ...free, targetProfile: 'mpw' as const },
+    { ...free, targetProfile: 'mpc-frame' as const },
+    { ...free, hypotheticalMacros: [{ name: 'ram', widthUm: 5, heightUm: 5, count: 1 }] },
+    { ...free, measurement: { ...m, status: 'partial' as const } },
+  ])
+    expect(estimate(options)).not.toHaveProperty('configuredFloorplanReference')
+  for (const targetCoreUtilization of [0, 1.01, NaN])
+    expect(() => estimate({ ...free, targetCoreUtilization })).toThrow(RangeError)
+})
+
 it.each([0.25, 0.5, 1, 2, 4])('solves the row capacity equation for W/H %s', (r) => {
   const a = minimumRowArea(11111, 0.7, r)
   expect(
@@ -161,6 +224,19 @@ it('keeps configured free floorplan and small block caution separate from capaci
     (Math.sqrt(774 / 0.55) + 4) ** 2,
   )
   expect(plan.warnings.join()).toContain('3×')
+  expect(estimate({ ...free, targetCoreUtil: 0.01 })).toMatchObject({
+    configuredFloorplan: { targetCoreUtil: 0.01, coreAreaUm2: 77400 },
+  })
+  expect(
+    estimate({
+      ...free,
+      targetCoreUtil: 0.55,
+      measurement: {
+        ...measurement,
+        provenance: { ...measurement.provenance, pdkId: 'other' },
+      },
+    }),
+  ).not.toHaveProperty('configuredFloorplan')
   expect(
     estimate({
       ...free,

@@ -3,6 +3,7 @@ import {
   AI_CONTRACT_VERSION,
   AI_KIT_VERSION,
   BUILTIN_DEMO_TEMPLATES,
+  COURSE_LAB_TEMPLATES,
   filterBuiltinDemoTemplates,
   getBuiltinDemoTemplate,
   summarizeDemoTemplateSpecs,
@@ -181,6 +182,7 @@ describe('proposal policy', () => {
     'ecc_file_read',
     'ecc_waveform_inspect',
     'ecc_geometry_probe',
+    'ecc_pdk_inspect',
     'ecc_fastcheck',
     'ecc_geom_probe',
     'ecc_fe_check',
@@ -245,6 +247,8 @@ describe('proposal policy', () => {
     'ecc_sweep_create',
     'ecc_candidate_create',
     'ecc_candidate_run',
+    'ecc_area_estimate',
+    'ecc_timing_estimate',
     'ecc_sim_run',
     'ecc_fe_check',
   ])('budgets %s', (name) => {
@@ -1388,6 +1392,10 @@ describe('portable engineering demos', () => {
       'mpc66_tiny_soc',
       'dual_pll_ctrl',
     ])
+    expect(COURSE_LAB_TEMPLATES.map(({ id }) => id)).toEqual([
+      'uart_tx_lab',
+      'ysyx_util_rescue_lab',
+    ])
     expect(filterBuiltinDemoTemplates()).toEqual(BUILTIN_DEMO_TEMPLATES)
     expect(filterBuiltinDemoTemplates('all')).toEqual(BUILTIN_DEMO_TEMPLATES)
     expect(filterBuiltinDemoTemplates('peripheral').map(({ id }) => id)).toEqual([
@@ -1397,27 +1405,30 @@ describe('portable engineering demos', () => {
     expect(getBuiltinDemoTemplate('unknown')).toBeUndefined()
   })
 
-  it.each(BUILTIN_DEMO_TEMPLATES)('provides complete project inputs for $id', (demo) => {
-    const rtl = demo.files.filter((file) => file.kind === 'rtl')
-    const benches = demo.files.filter((file) => file.kind === 'testbench')
-    const list = demo.files.find((file) => file.path === 'filelist.f')
-    expect(rtl.length).toBeGreaterThan(0)
-    expect(benches.length).toBeGreaterThan(0)
-    expect(list?.kind).toBe('aux')
-    expect(new Set(demo.files.map((file) => file.path)).size).toBe(demo.files.length)
-    for (const file of demo.files) expect(file.content.trim()).not.toBe('')
-    expect(rtl.map((file) => file.path)).toEqual(
-      list?.content
-        .trim()
-        .split(/\s+/)
-        .map((name) => 'rtl/' + name),
-    )
-    for (const file of benches) expect(file.path).toMatch(/^(tb\/|tb_).*\.v$/)
-    expect(demo.topModule).toMatch(/^[a-zA-Z_]\w*$/)
-    const top = new RegExp('^module\\s+' + demo.topModule + '\\b', 'm')
-    expect(rtl.some((file) => top.test(file.content))).toBe(true)
-    expect(demo.defaultWorkspace.workspaceId).toMatch(/^ws_/)
-  })
+  it.each([...BUILTIN_DEMO_TEMPLATES, ...COURSE_LAB_TEMPLATES])(
+    'provides complete project inputs for $id',
+    (demo) => {
+      const rtl = demo.files.filter((file) => file.kind === 'rtl')
+      const benches = demo.files.filter((file) => file.kind === 'testbench')
+      const list = demo.files.find((file) => file.path === 'filelist.f')
+      expect(rtl.length).toBeGreaterThan(0)
+      expect(benches.length).toBeGreaterThan(0)
+      expect(list?.kind).toBe('aux')
+      expect(new Set(demo.files.map((file) => file.path)).size).toBe(demo.files.length)
+      for (const file of demo.files) expect(file.content.trim()).not.toBe('')
+      expect(rtl.map((file) => file.path)).toEqual(
+        list?.content
+          .trim()
+          .split(/\s+/)
+          .map((name) => 'rtl/' + name),
+      )
+      for (const file of benches) expect(file.path).toMatch(/^(tb\/|tb_).*\.v$/)
+      expect(demo.topModule).toMatch(/^[a-zA-Z_]\w*$/)
+      const top = new RegExp('^module\\s+' + demo.topModule + '\\b', 'm')
+      expect(rtl.some((file) => top.test(file.content))).toBe(true)
+      expect(demo.defaultWorkspace.workspaceId).toMatch(/^ws_/)
+    },
+  )
 
   it('distinguishes clock constraints and counts only synthesizable files', () => {
     const comb = getBuiltinDemoTemplate('comb_alu_no_clock')!

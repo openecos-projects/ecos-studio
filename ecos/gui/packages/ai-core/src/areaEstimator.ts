@@ -12,12 +12,15 @@ export interface PhysicalAreaEstimateInput {
   measurement: EccAreaMeasurementV1
   pdkGeometry?: EccPdkInspectV1
   targetProfile: 'mpc-frame' | 'mpw' | 'free'
-  targetCoreUtil?: number
   aspectRatio?: number
   targetFrequencyMhz?: number | null
   holdMarginNs?: number | null
   cellPaddingSites?: number | null
   signalIoCount?: number | null
+  /** Explicit floorplan.core_util fraction, independent of scenario utilization. */
+  targetCoreUtilization?: number | null
+  /** Studio's ICS55 floorplan option accepts fractions down to 1%. */
+  targetCoreUtil?: number
   overrideUtilizations?: Partial<Record<ScenarioName, number>>
   hypotheticalMacros?: (Macro & { name: string })[]
   scenarioMode?: 'measured_baseline' | 'fixed_mapping_projection'
@@ -253,6 +256,65 @@ function plan(
   }
 }
 
+interface FloorplanDiagnostics {
+  configuredFloorplan?: {
+    targetCoreUtil: number
+    coreAreaUm2: number
+    dieAreaUm2: number
+  }
+  configuredFloorplanReference?: {
+    targetCoreUtilization: number
+    coreAreaUm2: number
+    dieAreaUm2: number
+    marginPerSideUm: number
+  }
+}
+
+// Unsnapped, macro-free floorplan diagnostic. The four ICS55 9T benchmarks
+// used DELAY 4 mapped areas, without the capacity planner's mapping bias.
+function configuredFloorplan(
+  input: PhysicalAreaEstimateInput,
+  hardMacroCount: number,
+): FloorplanDiagnostics {
+  const { targetCoreUtil, targetCoreUtilization, measurement } = input
+  if (input.targetProfile !== 'free' || hardMacroCount > 0) return {}
+  const utilization = targetCoreUtilization ?? targetCoreUtil
+  if (utilization == null) return {}
+  const studio = targetCoreUtilization == null
+  if (studio) {
+    if (
+      measurement.provenance.pdkId.toLowerCase() !== 'ics55' ||
+      !(utilization > 0 && utilization <= 1)
+    )
+      return {}
+  } else {
+    if (
+      measurement.macroInventory.some(
+        (item) => item.category === 'io_pad' && item.count > 0,
+      )
+    )
+      return {}
+    if (!(utilization >= 0.1 && utilization <= 1))
+      throw new RangeError('Target core utilization must be between 0.1 and 1')
+  }
+  const coreAreaUm2 = measurement.mappedStdCellAreaUm2 / utilization
+  const ratio = clamp(input.aspectRatio ?? 1, 0.25, 4)
+  const marginPerSideUm = 2
+  const dieAreaUm2 =
+    (Math.sqrt(coreAreaUm2 * ratio) + 2 * marginPerSideUm) *
+    (Math.sqrt(coreAreaUm2 / ratio) + 2 * marginPerSideUm)
+  return studio
+    ? { configuredFloorplan: { targetCoreUtil: utilization, coreAreaUm2, dieAreaUm2 } }
+    : {
+        configuredFloorplanReference: {
+          targetCoreUtilization: utilization,
+          coreAreaUm2,
+          dieAreaUm2,
+          marginPerSideUm,
+        },
+      }
+}
+
 export function estimatePhysicalImplementation(input: PhysicalAreaEstimateInput) {
   const { measurement: m, pdkGeometry: g } = input
   const prior = input.priors?.areaEstimatorV1 ?? defaults
@@ -329,38 +391,20 @@ export function estimatePhysicalImplementation(input: PhysicalAreaEstimateInput)
   const hardMacroCount = macros.reduce((n, b) => n + b.count, 0)
   if (!m.mappedStdCellAreaUm2 && !hardMacroCount)
     return blocked('empty_design', 'EMPTY_DESIGN')
+  if (m.mappedStdCellAreaUm2 > 0 && m.mappedStdCellAreaUm2 < 1500)
+    warnings.push(
+      '小模块（映射标准单元面积 < 1500 µm²）的边界、Tap、Endcap 和布线固定开销占比高于中型模块，实际 Die 面积可能达到映射面积的约 3 倍或更高。' +
+        (m.provenance.pdkId.toLowerCase() === 'ics55'
+          ? 'ICS55 9T gcd 签核 Core 约为映射面积的 3×，仅供参考。'
+          : ''),
+    )
+  const floorplan = configuredFloorplan(input, hardMacroCount)
   const d = demand(input, p)
   const scenario = (name: ScenarioName) => plan(input, p, d, macros, name)
   const scenarios = {
     compact: scenario('compact'),
     recommended: scenario('recommended'),
     headroom: scenario('headroom'),
-  }
-  const ics55 = m.provenance.pdkId.toLowerCase() === 'ics55'
-  if (ics55 && m.mappedStdCellAreaUm2 > 0 && m.mappedStdCellAreaUm2 < 1500)
-    warnings.push(
-      '小模块（< 1,500 µm²）需预留周界、tap 和 endcap 固定开销。ICS55 9T gcd 签核 Core 约为映射面积的 3×，仅供参考。',
-    )
-  const util = input.targetCoreUtil
-  let configuredFloorplan:
-    | { targetCoreUtil: number; coreAreaUm2: number; dieAreaUm2: number }
-    | undefined
-  if (
-    ics55 &&
-    input.targetProfile === 'free' &&
-    !hardMacroCount &&
-    util != null &&
-    util > 0 &&
-    util <= 1
-  ) {
-    // Separate, unsnapped reference. Four DELAY 4 blocks: 5.5% core / 5.2% die MAPE.
-    const coreAreaUm2 = m.mappedStdCellAreaUm2 / util
-    const width = Math.sqrt(coreAreaUm2 * (input.aspectRatio ?? 1))
-    configuredFloorplan = {
-      targetCoreUtil: util,
-      coreAreaUm2,
-      dieAreaUm2: (width + 4) * (coreAreaUm2 / width + 4),
-    }
   }
   const rec = scenarios.recommended
   const ratio = rec.waterfall.macroAreaWithHaloUm2 / rec.coreBbox.areaUm2
@@ -467,11 +511,11 @@ export function estimatePhysicalImplementation(input: PhysicalAreaEstimateInput)
   return {
     ...base,
     ...d,
-    ...(configuredFloorplan && { configuredFloorplan }),
     estimateStatus: 'complete' as const,
     reasonCode: null,
     hardMacroCount,
     scenarios,
+    ...floorplan,
     ioMappingRequired,
     dieAreaUm2: die.areaUm2,
     riskMatrix,

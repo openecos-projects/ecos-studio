@@ -8,8 +8,14 @@ import {
 const fixture = (): EccTimingMeasurementV1 =>
   JSON.parse(readFileSync(new URL('./__tests__/timing.json', import.meta.url), 'utf8'))
 
-it('derates the measured delay in order and never reports signoff frequency', () => {
+it('keeps clock-only bands scoped to reg2reg and never reports signoff frequency', () => {
   const measurement = fixture()
+  measurement.postSynthSta!.pathGroups.push({
+    ...measurement.postSynthSta!.pathGroups[0],
+    group: 'reg2out',
+    pathCount: 0,
+    worstSlackNs: -1,
+  })
   const result = analyze({ measurement })
   expect(result).toMatchObject({
     status: 'complete',
@@ -30,6 +36,88 @@ it('derates the measured delay in order and never reports signoff frequency', ()
   expect(conservative.estimatedPathDelayNs).toBeGreaterThan(expected.estimatedPathDelayNs)
   expect(JSON.stringify(result)).not.toMatch(/confidence/i)
   expect(result.disclaimer).toContain('非签核 STA')
+  expect(result.disclaimer).toContain('reg2reg')
+  expect(result.disclaimer).toContain('SS/125°C')
+  expect(result.disclaimer).toContain('TT/25°C')
+  expect(result.rtlRecommendations).toContainEqual({
+    code: 'IO_CONSTRAINTS_MISSING',
+    message: expect.stringMatching(
+      /reg2reg.*ICS55 9T.*set_input_delay.*set_output_delay/,
+    ),
+  })
+  expect(result.rtlRecommendations.map((r) => r.code)).not.toContain('io_budget')
+})
+
+it.each(['in2reg', 'reg2out', 'in2out'] as const)(
+  'keeps the fixed %s budget out of net and CTS overhead',
+  (group) => {
+    const measurement = fixture()
+    const groups = measurement.postSynthSta!.pathGroups
+    groups.push({ ...groups[0], group, pathCount: 1 })
+    groups[0].worstSlackNs = 7
+    Object.assign(measurement.criticalPaths[0], {
+      pathGroup: group,
+      cellDelayNs: 1.2,
+      netDelayNs: 0.3,
+    })
+    const result = analyze({ measurement })
+    expect(result.evidenceLevel).toBe('zero_wireload_sta_plus_model')
+    expect(result.verifiedSignoffFmaxMhz).toBeNull()
+    expect(result.disclaimer).toContain('包含已约束的 I/O')
+    expect(result.rtlRecommendations.map((r) => r.code)).not.toContain(
+      'IO_CONSTRAINTS_MISSING',
+    )
+    const { optimistic, expected, conservative } = result.postRouteReference!
+    expect(optimistic.netAndClockOverheadPct).toBeCloseTo(
+      expected.netAndClockOverheadPct - 6,
+    )
+    expect(conservative.netAndClockOverheadPct).toBeCloseTo(
+      expected.netAndClockOverheadPct + 6,
+    )
+    for (const band of [optimistic, expected, conservative]) {
+      const delay = 3.58 + (1.5 * band.netAndClockOverheadPct) / 100
+      expect(band.estimatedPathDelayNs).toBeCloseTo(delay, 4)
+      expect(band.estimatedPostRouteWnsNs).toBeCloseTo(10 - delay, 4)
+      expect(band.estimatedPostRouteFmaxMhz).toBeCloseTo(1000 / delay, 2)
+    }
+  },
+)
+
+it('uses total delay when the worst I/O path has no matching breakdown', () => {
+  const measurement = fixture()
+  measurement.postSynthSta!.pathGroups[0].group = 'reg2out'
+  measurement.criticalPaths[0].cellDelayNs = 1
+  const io = { ...measurement.criticalPaths[0], pathGroup: 'reg2out' as const }
+  for (const criticalPaths of [
+    measurement.criticalPaths,
+    [],
+    [{ ...io, cellDelayNs: NaN }],
+    [{ ...io, cellDelayNs: 10 }],
+  ]) {
+    const result = analyze({ measurement: { ...measurement, criticalPaths } })
+    const band = result.postRouteReference!.expected
+    expect(band.estimatedPathDelayNs).toBeCloseTo(
+      3.58 * (1 + band.netAndClockOverheadPct / 100),
+      3,
+    )
+    if (!criticalPaths.length) expect(result.evidenceLevel).toBe('limited_evidence')
+  }
+})
+
+it('keeps full delay for a limiting internal path even with I/O constraints', () => {
+  const measurement = fixture()
+  const groups = measurement.postSynthSta!.pathGroups
+  groups.push({ ...groups[0], group: 'in2reg', worstSlackNs: 7 })
+  measurement.criticalPaths[0].cellDelayNs = 1
+  const result = analyze({ measurement })
+  expect(result.evidenceLevel).toBe('zero_wireload_sta_plus_model')
+  const band = result.postRouteReference!.expected
+  expect(band.estimatedPathDelayNs).toBeCloseTo(
+    3.58 * (1 + band.netAndClockOverheadPct / 100),
+    3,
+  )
+  measurement.sdcSummary.isVirtualClock = true
+  expect(analyze({ measurement }).evidenceLevel).toBe('limited_evidence')
 })
 
 it('shifts required times and slacks without inventing missing TNS or changing the measured netlist', () => {
@@ -101,7 +189,7 @@ it.each([
 })
 
 it.each(['in2reg', 'in2out', 'reg2out'] as const)(
-  'checks %s coverage and excludes external delay from routing overhead',
+  'uses the reported %s path to break a slack tie only when constrained',
   (group) => {
     const measurement = fixture()
     const path = measurement.criticalPaths[0]
