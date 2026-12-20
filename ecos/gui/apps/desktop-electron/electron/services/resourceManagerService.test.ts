@@ -10274,6 +10274,7 @@ describe('ResourceManagerService external bundle download', () => {
     archive: { path: string; sha256: string; size: number },
     fetchedUrls: string[],
     onFetchAsset?: (url: string) => Promise<void>,
+    variant?: boolean,
   ): ResourceManagerService {
     const primaryUrl = 'https://example.com/ecc-bundle.tar'
     const mirrorUrl = 'https://mirror.example/ecc-bundle.tar'
@@ -10296,6 +10297,16 @@ describe('ResourceManagerService external bundle download', () => {
                   sha256: archive.sha256,
                   size: archive.size,
                   strip_prefix: 'ecc-bundle-0.1.0-alpha.11',
+                  ...(variant
+                    ? {
+                        sha256: 'b'.repeat(64),
+                        size: 12,
+                        strip_prefix: 'github-only',
+                        cnb_sha256: archive.sha256,
+                        cnb_size: archive.size,
+                        cnb_strip_prefix: 'ecc-bundle-0.1.0-alpha.11',
+                      }
+                    : {}),
                 },
               },
             },
@@ -10315,6 +10326,7 @@ describe('ResourceManagerService external bundle download', () => {
         if (!fetchedUrls.includes(text)) fetchedUrls.push(text)
         await onFetchAsset?.(text)
         if (text === mirrorUrl) return new Response(await readFile(archive.path))
+        if (variant) return new Response('<html>bad!!!')
         return new Response(null, { status: 404 })
       }),
       resourcesDir: join(root, 'state', 'resources'),
@@ -10322,6 +10334,25 @@ describe('ResourceManagerService external bundle download', () => {
       pdksDir: join(root, 'data', 'pdks'),
     })
   }
+
+  it('retries a 200 HTML body with CNB-specific SHA, size and prefix and reports its identity', async () => {
+    const root = await createTempDir('ecos-cnb-')
+    const archive = await createEccBundleArchive(root)
+    const urls: string[] = []
+    const service = createMirrorDownloadService(root, archive, urls, undefined, true)
+    const destinationDir = join(root, 'out')
+    const result = await service.downloadRegistryAssetToDirectory({
+      resourceId: 'tool:ecc',
+      version: '0.1.0-alpha.11',
+      destinationDir,
+    })
+    expect(urls).toEqual([
+      'https://example.com/ecc-bundle.tar',
+      'https://mirror.example/ecc-bundle.tar',
+    ])
+    expect(result).toMatchObject({ sha256: archive.sha256, size: archive.size })
+    expect(await readFile(join(destinationDir, 'bin/ecc'), 'utf8')).toContain('#!/bin/sh')
+  })
 
   it('runs a queued CNB retry independently after an active GitHub-only install fails', async () => {
     const root = await createTempDir('ecos-resources-')
@@ -10582,4 +10613,267 @@ it('resolves only active managed ecos-agent executables and keeps them off tool 
     )
     expect(env.PATH).toBe('/bin')
   }
+})
+
+it('reflects ecosup-managed tools and PDKs in resource listings and dependency resolution without exposing destructive actions', async () => {
+  const root = await createTempDir('ecosup-resources-')
+  const eccDir = join(root, 'trees', 'ecc')
+  const yosysDir = join(root, 'trees', 'yosys')
+  const agentDir = join(root, 'trees', 'ecos-agent')
+  const sizerDir = join(root, 'trees', 'ecc-sizer')
+  const pdkDir = join(root, 'views', 'ics55-9t')
+  for (const dir of [eccDir, yosysDir, agentDir, sizerDir, pdkDir]) {
+    await mkdir(dir, { recursive: true })
+  }
+  const eccBin = join(eccDir, 'ecc')
+  const agentBin = join(agentDir, 'ecos-agent')
+  await writeFile(eccBin, '#!/bin/sh\n', { mode: 0o755 })
+  await writeFile(agentBin, '#!/bin/sh\n', { mode: 0o755 })
+  await writeFile(join(pdkDir, 'VERSION'), 'ics55-v2\n', 'utf8')
+
+  const registry = {
+    schema_version: 2,
+    tools: [
+      {
+        name: 'ecc',
+        display_name: 'ECOS Chip Compiler',
+        description: 'Backend flow',
+        category: 'backend',
+        homepage: 'https://example.com/ecc',
+        versions: [
+          {
+            version: '0.1.0-alpha.12',
+            platforms: {
+              'linux-x86_64': {
+                url: 'https://example.com/ecc.tar.gz',
+                sha256: 'a'.repeat(64),
+                size: 500,
+                packages: [],
+                supplemental_assets: [],
+                post_install: [],
+              },
+            },
+            requires: ['tool:yosys', 'pdk:ics55'],
+          },
+        ],
+      },
+      {
+        name: 'yosys',
+        display_name: 'Yosys',
+        description: 'Synthesis',
+        category: 'synthesis',
+        homepage: 'https://example.com/yosys',
+        versions: [
+          {
+            version: '20260827',
+            platforms: {
+              'linux-x86_64': {
+                url: 'https://example.com/yosys.tgz',
+                sha256: 'b'.repeat(64),
+                size: 700,
+                packages: [],
+                supplemental_assets: [],
+                post_install: [],
+              },
+            },
+            requires: [],
+          },
+        ],
+      },
+    ],
+    pdks: [
+      {
+        id: 'ics55',
+        display_name: 'ICsprout 55nm PDK',
+        versions: [
+          {
+            version: '2.0.0',
+            platforms: {
+              'all-platform': {
+                url: 'https://example.com/ics55.tar.gz',
+                sha256: 'c'.repeat(64),
+                size: 1000,
+                packages: [],
+                supplemental_assets: [],
+                post_install: [],
+              },
+            },
+            requires: [],
+          },
+        ],
+      },
+    ],
+    mpcs: [],
+  }
+
+  const service = new ResourceManagerService({
+    resourcesDir: join(root, 'state'),
+    toolsDir: join(root, 'tools'),
+    pdksDir: join(root, 'pdks'),
+    mpcsDir: join(root, 'mpcs'),
+    cacheDir: join(root, 'cache'),
+    registryUrl: 'https://registry.test/registry.json',
+    fetchImpl: async () =>
+      new Response(JSON.stringify(registry), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+  })
+
+  const onChanged = vi.fn()
+  service.onRegistryChanged(onChanged)
+
+  service.setEcosupEnabled(true, { ECOS_HOME: root })
+  expect(service.getStorageRoots()).toContain(join(root, 'cache'))
+  expect(service.getSharedDataRoots()).toContain(join(root, 'data'))
+  const before = (await service.listResources()).resources
+  expect(before.some((item) => item.id === 'pdk:ics55')).toBe(false)
+  expect(before.find((item) => item.id === 'tool:yosys')).toMatchObject({
+    provider: 'ecosup',
+    ecosup_suite: 'backend',
+    actions: [],
+  })
+  for (const id of ['tool:ecc', 'tool:ecos-agent', 'pdk:ics55', 'pdk:ics55:managed:2']) {
+    await expect(service.installResource(id)).rejects.toThrow('ecosup')
+    await expect(service.updateResource(id)).rejects.toThrow('ecosup')
+  }
+  expect(before.find((item) => item.id === 'tool:ecc')).toMatchObject({
+    status: 'available',
+    missing_requires: ['tool:yosys', 'pdk:ics55'],
+  })
+
+  const importedPdk = await service.getPdkInventoryService().importInstallation({
+    root: pdkDir,
+    origin: { provider: 'ecosup', viewDigest: 'a'.repeat(64) },
+    displayName: 'ICS55 9T standard',
+    familyId: 'ics55',
+    version: '2',
+  })
+
+  const runtime = {
+    pdkRoot: importedPdk.root,
+    tools: {
+      ecc: {
+        name: 'ecc',
+        version: '0.1.0-alpha.12',
+        path: eccDir,
+        executable: eccBin,
+        sha256: '1'.repeat(64),
+        size: 120,
+      },
+      yosys: {
+        name: 'yosys',
+        version: '0.45-slim',
+        path: yosysDir,
+        sha256: '2'.repeat(64),
+        size: 80,
+      },
+      'ecos-agent': {
+        name: 'ecos-agent',
+        version: '0.1.0',
+        path: agentDir,
+        executable: agentBin,
+        sha256: '3'.repeat(64),
+        size: 40,
+      },
+      'ecc-sizer': {
+        name: 'ecc-sizer',
+        version: '0.1.0',
+        path: sizerDir,
+        sha256: '4'.repeat(64),
+        size: 60,
+      },
+    },
+  }
+  await writeJsonAtomic(join(root, 'state/manifest.json'), {
+    schema_version: 1,
+    installed: {
+      'tool:ecc': {
+        type: 'tool',
+        name: 'ecc',
+        path: join(root, 'broken'),
+        version: 'legacy',
+        active: true,
+        managed: true,
+        executable: 'ecc',
+        detected_executables: ['ecc'],
+      },
+    },
+  })
+  service.setEcosupRuntime(runtime)
+  service.setEcosupRuntime(runtime)
+  expect(onChanged).toHaveBeenCalledTimes(1)
+
+  const after = (await service.listResources()).resources
+  expect(after.find((item) => item.id === 'tool:ecc')).toMatchObject({
+    status: 'installed',
+    source: 'ecosup',
+    installed_version: '0.1.0-alpha.12',
+    managed_root: null,
+    actions: [],
+    installed_requires: ['tool:yosys', 'pdk:ics55'],
+    missing_requires: [],
+  })
+  expect(after.find((item) => item.id === 'tool:ecc')?.checksum_missing).toBeUndefined()
+  expect(after.find((item) => item.id === 'tool:yosys')).toMatchObject({
+    status: 'installed',
+    source: 'ecosup',
+    installed_version: '0.45-slim',
+    actions: [],
+  })
+  expect(after.find((item) => item.id === 'tool:ecos-agent')).toMatchObject({
+    display_name: 'ECOS Agent',
+    category: 'agent',
+    status: 'installed',
+    source: 'ecosup',
+    actions: [],
+  })
+  expect(after.find((item) => item.id === 'tool:ecc-sizer')).toMatchObject({
+    display_name: 'ECC Sizer',
+    category: 'backend',
+    status: 'installed',
+    source: 'ecosup',
+    actions: [],
+  })
+
+  expect(after.find((item) => item.id === importedPdk.id)).toMatchObject({
+    pdk_origin: 'ecosup-active',
+    actions: ['validate'],
+  })
+  service.setEcosupRuntime({ ...runtime, pdkRoot: join(root, 'other') })
+  expect(await service.getResource(importedPdk.id)).toMatchObject({
+    pdk_origin: 'ecosup-archived',
+    actions: ['validate'],
+  })
+  await rm(agentBin)
+  const degraded = (await service.listResources()).resources
+  expect(degraded.find((item) => item.id === 'tool:ecos-agent')).toMatchObject({
+    status: 'invalid',
+    source: 'ecosup',
+    actions: [],
+  })
+})
+
+it('blocks indirect registry installation of managed dependencies', async () => {
+  const root = await createTempDir('ecosup-deps-')
+  const path = join(root, 'registry.json')
+  await writeYosysRegistry(path, { sha256: 'a'.repeat(64) })
+  const registry = JSON.parse(await readFile(path, 'utf8'))
+  const surfer = structuredClone(registry.tools[0])
+  surfer.name = 'surfer'
+  surfer.versions[0].requires = ['tool:yosys']
+  registry.tools.push(surfer)
+  await writeFile(path, JSON.stringify(registry))
+  const service = new ResourceManagerService({
+    registryUrl: 'file://' + path,
+    resourcesDir: join(root, 'state'),
+    toolsDir: join(root, 'tools'),
+    cacheDir: join(root, 'cache'),
+    pdksDir: join(root, 'pdks'),
+  })
+  service.setEcosupEnabled(true)
+  await expect(service.installResource('tool:surfer')).rejects.toThrow(
+    /tool:yosys.*ecosup/,
+  )
 })

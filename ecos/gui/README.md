@@ -58,8 +58,9 @@ runtime.
 
 ### External ECC runtime
 
-Packaged builds do not embed ECC; the CLI installer acquires the pinned bundle
-from the registry on first run. To use an ECC you installed yourself instead
+Packaged builds discover the Studio profile through `ecosup` and reuse verified
+CLI assets. See [installation and profiles](../docs/user-guide.md#managing-resources).
+For local integration testing set `ECOSUP_BIN` to the absolute engine path. To use an ECC you installed yourself instead
 (for example with `ecc-installer.sh`), point `ECOS_ECC_BIN_DIR` at the
 directory containing the `ecc` executable:
 
@@ -73,7 +74,7 @@ Studio never writes into it, startup drift repair is skipped, and uninstalling
 from the CLI tools card only removes the generated `ecos-ecc` shim. When the
 external runtime's version differs from the pinned bundle version the card
 shows a non-blocking warning. Unsetting the variable falls back to the managed
-bundle (or first-run download).
+Studio profile or the legacy installer when ecosup is absent.
 
 ```bash
 # Linux VM / sandbox-restricted environment

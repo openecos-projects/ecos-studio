@@ -338,6 +338,10 @@ const desktopBridge = {
       workspaceStepDirectory: '/tmp/Floorplan_ecc',
     }),
   },
+  ecosup: {
+    run: async () => ({ available: false, dataRoot: '' }),
+    onProgress: () => () => {},
+  },
   cliInstaller: {
     getStatus: async () => ({
       status: 'not-installed',

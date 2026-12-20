@@ -10,6 +10,7 @@ import type {
   ChipViewerSetOverlayRequest,
   ChipViewerSetOverlayResult,
 } from './chipViewerVisualIpc.ts'
+import type { EcosupEvent, EcosupRequest, EcosupState } from './ecosup.ts'
 import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
 import type {
   ChipViewerEditDomain,
@@ -567,6 +568,10 @@ export interface DesktopApi {
   copilot?: DesktopCopilotApi
   eccMcp?: {
     getStatus(): Promise<DesktopEccMcpStatus>
+  }
+  ecosup: {
+    run(request: EcosupRequest): Promise<EcosupState>
+    onProgress(listener: (event: EcosupEvent) => void): () => void
   }
   cliInstaller: {
     getStatus(): Promise<CliInstallState>

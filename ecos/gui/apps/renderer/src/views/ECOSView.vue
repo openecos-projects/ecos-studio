@@ -7,6 +7,7 @@ import { useRunnerWorkspace } from '@/modules/ai/runnerWorkspace'
 import type { RunnerActiveOperationSummary } from '@ecos-studio/shared'
 import DesktopStartHub from '@/modules/ai/entry/DesktopStartHub.vue'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
+import PdkTierPanel from '@/components/PdkTierPanel.vue'
 import DashboardActivityPanel from '@/components/dashboard/DashboardActivityPanel.vue'
 import DashboardProjectGrid from '@/components/dashboard/DashboardProjectGrid.vue'
 import DashboardQuickStartGrid from '@/components/dashboard/DashboardQuickStartGrid.vue'
@@ -282,7 +283,9 @@ function navigate(path: string): void {
           @open-resources="navigate('/tools')"
           @open-doctor="shell?.openDoctor()"
         />
-        <CliInstallerCard compact />
+        <PdkTierPanel compact @open="navigate('/tools')"
+          ><CliInstallerCard compact
+        /></PdkTierPanel>
       </footer>
     </div>
   </main>

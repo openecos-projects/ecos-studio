@@ -35,11 +35,21 @@ Enabling mainstream manufacturing processes.
 
 ---
 
-**Note:** This is the initial release of ECOS Studio components. We are starting by providing these foundational open-source tools to the community. More subprojects and advanced features will be added in the future. Please stay tuned for updates!
+## Download ECOS Studio Alpha
 
-## Download
+For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
+or portable **AppImage** from [Releases](https://github.com/openecos-projects/ecos-studio/releases).
+These are Alpha test builds. To install the Debian package, run
+`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the actual filename.
 
-- [ECOS-Studio AppImage (amd64)](https://github.com/openecos-projects/ecos-studio/releases/latest/)
+With a compatible `ecosup` on PATH, open **Resource Manager → ICS55 9T**.
+Preview the download and disk requirements, then choose **standard** (~195 MB,
+recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
+corners or **CCS** as needed. The regional routes use CNB and OSS in China
+and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
+components without downloading them twice. The packaged Sizer works as an
+offline seed and stays available to `ecos-ecc` after the AppImage exits.
+See the [installation guide](ecos/docs/user-guide.md#managing-resources).
 
 [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment. For Linux Desktop x86_64 users, you can download the latest ECOS Studio AppImage from the releases page.
 ```shell

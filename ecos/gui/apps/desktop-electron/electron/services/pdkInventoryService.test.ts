@@ -1338,3 +1338,42 @@ describe('PdkInventoryService workspace Installation preview', () => {
     )
   })
 })
+
+it('keeps exact project bindings while only the active verified view is auto-selected', async () => {
+  const root = await createTempDir()
+  const options = {
+    inventoryPath: join(root, 'inventory.json'),
+    verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+  }
+  const service = new PdkInventoryService(options)
+  const request = {
+    projectId: 'old',
+    projectRoot: root,
+    requirement: { familyId: 'ics55', version: null, manualConfig: null },
+  }
+  async function view(hash: string) {
+    const path = join(root, hash)
+    await mkdir(path)
+    await writeFile(join(path, 'VERSION'), 'ics55-v2')
+    const item = { displayName: 'ICS55', familyId: 'ics55', root: path }
+    const local = await service.importInstallation(item)
+    const verified = await service.importInstallation({
+      ...item,
+      origin: { provider: 'ecosup', viewDigest: hash.repeat(64) },
+    })
+    expect(verified.id).toBe(local.id)
+    service.setActiveEcosupRoot(verified.root)
+    return verified
+  }
+  const old = await view('a')
+  expect((await service.resolveBinding(request))?.installationId).toBe(old.id)
+  const next = await view('b')
+  const reloaded = new PdkInventoryService(options)
+  reloaded.setActiveEcosupRoot(next.root)
+  expect((await reloaded.resolveBinding(request))?.installationId).toBe(old.id)
+  expect(
+    (await reloaded.resolveBinding({ ...request, projectId: 'new' }))?.installationId,
+  ).toBe(next.id)
+  await expect(reloaded.removeInstallation(old.id)).rejects.toThrow('ecosup')
+  expect(await reloaded.listInstallations()).toHaveLength(2)
+})

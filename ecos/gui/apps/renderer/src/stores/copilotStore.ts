@@ -203,6 +203,12 @@ export const useCopilotStore = defineStore('copilot', () => {
     return turn?.state === 'running' ? turn : undefined
   })
   const clearing = ref(false)
+  const agentReady = computed(() => {
+    const agent = status.value?.eccMcp
+    return (
+      agent?.availability === 'ready' && agent.prerequisitesReady && agent.mcpSupported
+    )
+  })
   const busy = computed(() => Boolean(active.value || status.value?.activeRunId))
   let unsubscribe: (() => void) | undefined
   let refreshVersion = 0
@@ -307,7 +313,10 @@ export const useCopilotStore = defineStore('copilot', () => {
             : event.type === 'turn.aborted'
               ? 'aborted'
               : 'completed'
-        if (event.type === 'turn.error') turn.error = event.message
+        if (event.type === 'turn.error') {
+          turn.error = event.message
+          if (event.missingPrerequisites) void refresh()
+        }
         if (status.value) status.value.activeRunId = null
         break
     }
@@ -429,7 +438,15 @@ export const useCopilotStore = defineStore('copilot', () => {
     >,
   ): Promise<void> {
     const api = getOptionalDesktopApi()?.copilot
-    if (!api || busy.value || refreshing.value || clearing.value || !prompt.trim()) return
+    if (
+      !api ||
+      !agentReady.value ||
+      busy.value ||
+      refreshing.value ||
+      clearing.value ||
+      !prompt.trim()
+    )
+      return
     connect()
     error.value = ''
     const history = turns.value
@@ -667,6 +684,7 @@ export const useCopilotStore = defineStore('copilot', () => {
     refreshing,
     clearing,
     busy,
+    agentReady,
     visualBusy,
     setWidth,
     connect,

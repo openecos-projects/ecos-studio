@@ -117,6 +117,7 @@ type RegisteredHandler = (event: { sender: unknown }, ...args: unknown[]) => unk
 function registerHandlers() {
   const handlers = new Map<string, RegisteredHandler>()
   const services = {
+    tiers: { run: vi.fn() },
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
     copilotService: {
       runnerProfile: vi.fn(),
@@ -5768,4 +5769,14 @@ it('copies diagnostics without exposing the configured opaque provider key or re
     copy({ sender: { id: 7 } }, 'opaque-provider-value'),
   ).resolves.toMatchObject({ ok: false })
   expect(writeClipboard).toHaveBeenCalledOnce()
+})
+
+it('routes ecosup requests to the main-process tier service', async () => {
+  const { handlers, services } = registerHandlers()
+  const request = { action: 'add', tier: 'ccs' }
+  const guided = { action: 'install', withAgent: true } as const
+  await handlers.get(desktopApiIpcChannels.ecosup)!({ sender: {} }, guided)
+  expect(services.tiers.run).toHaveBeenCalledWith(guided)
+  await handlers.get(desktopApiIpcChannels.ecosup)!({ sender: {} }, request)
+  expect(services.tiers.run).toHaveBeenCalledWith(request)
 })

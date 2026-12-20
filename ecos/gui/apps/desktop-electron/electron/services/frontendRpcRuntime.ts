@@ -2,7 +2,10 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { EccRuntimeEvent } from '@ecos-studio/shared'
 import type { EccRpcSidecarLaunch } from './frontendRpc/sidecarProcess'
-import { explicitFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
+import {
+  explicitFrontendDevelopmentRoot,
+  resolveFrontendDevelopmentRoot,
+} from './frontendDevelopmentRoot'
 
 let legacyFrontendProtocolSequence = 0
 
@@ -232,9 +235,15 @@ export function createFrontendRpcLaunchResolver(
 export function createFrontendCliLaunchResolver(
   options: FrontendRpcLaunchResolverOptions = {},
 ): (env: NodeJS.ProcessEnv) => EccRpcSidecarLaunch {
-  const developmentRoot = explicitFrontendDevelopmentRoot(options.env)
+  const explicit = explicitFrontendDevelopmentRoot(options.env)
+  const discovered = resolveFrontendDevelopmentRoot({
+    env: options.env,
+    searchRoots: options.frontendRootSearchRoots,
+  })
 
   return (env) => {
+    const developmentRoot =
+      env.ECOS_FE_CLI && env.ECOS_FE_RUNTIME_SHA256 ? explicit : discovered
     const frontendRoot = developmentRoot ?? env.ECOS_FE_COMPILER_ROOT?.trim() ?? ''
     const configuredCommand = env.ECOS_FE_CLI?.trim() ?? ''
     const command = developmentRoot

@@ -28,6 +28,18 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
+      - name: Probe the pinned ECC runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id="$(jq -r .ecc_run_id .github/ecc-ci-toolchain.json)"
+          gh run download "$run_id" --repo openecos-projects/ecc \
+            --name ecc-cli-linux-x86_64 --dir "$RUNNER_TEMP/ecc"
+          tar -xf "$RUNNER_TEMP/ecc/ecc.tar" -C "$RUNNER_TEMP/ecc"
+          test -x "$RUNNER_TEMP/ecc/ecc"
+          echo "ECC_BIN=$RUNNER_TEMP/ecc/ecc" >> "$GITHUB_ENV"
+
       - name: Check version
         id: version
         uses: ./.github/actions/check-version
@@ -35,7 +47,7 @@ jobs:
           expected_tag: ${{ github.event.inputs.tag_name || github.ref_name }}
 
   build:
-    name: Build Linux AppImage
+    name: Build Linux AppImage and deb
     needs: check-version
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -86,26 +98,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: make build
 
-      - name: Verify AppImage artifact
+      - name: Verify Linux packages
         run: |
-          find -L build -type f -name '*.AppImage' | sort > /tmp/ecos-release-files.txt
-          if [ ! -s /tmp/ecos-release-files.txt ]; then
-            echo "ERROR: AppImage artifact not found in build/" >&2
-            echo "Build contents:" >&2
-            find -L build -maxdepth 4 -mindepth 1 -print | sed -n '1,200p' >&2
-            exit 1
-          fi
+          set -euo pipefail
+          for package in build/ECOS-Studio_*.AppImage build/ECOS-Studio_*.deb; do
+            test -s "$package" || { echo "Missing or empty $package" >&2; exit 1; }
+            case "$package" in
+              *.deb) dpkg-deb --info "$package"; dpkg-deb --contents "$package" >/dev/null ;;
+              *.AppImage) test -x "$package"; "$package" --appimage-version ;;
+            esac
+          done
 
-          echo "Built AppImage artifact:"
-          cat /tmp/ecos-release-files.txt
-
-      - name: Upload AppImage artifact
+      - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
           name: ecos-studio-release-linux
           if-no-files-found: error
           path: |
             build/**/*.AppImage
+            build/**/*.deb
 
   build-macos:
     name: Build macOS App
@@ -300,7 +311,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FULL_TAG: ${{ steps.version.outputs.full_tag }}
         run: |
-          mapfile -t ASSETS < <(find build/release -type f \( -name 'ECOS-Studio_*.AppImage' -o -name 'ECOS-Studio_*.dmg' -o -name 'ECOS-Studio_*.exe' \) | sort)
+          set -euo pipefail
+          mapfile -t ASSETS < <(find build/release -type f \( -name 'ECOS-Studio_*.AppImage' -o -name 'ECOS-Studio_*.deb' -o -name 'ECOS-Studio_*.dmg' -o -name 'ECOS-Studio_*.exe' \) | sort)
+          for ext in deb AppImage; do
+            test -n "$(find build/release -type f -name "ECOS-Studio_*.$ext" -size +0c -print -quit)"
+          done
           gh release create "$FULL_TAG" \
             --title "ECOS Studio $FULL_TAG" \
             --notes-file release-notes.md \

@@ -82,3 +82,69 @@ it.each(['verify', 'legacy record', 'unsupported option'])(
     expect(run).toHaveBeenCalledTimes(mode === 'verify' ? 1 : 2)
   },
 )
+
+it('invalidates nested imported inputs, managed state and verifier in-place upgrades', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pdk-signature-'))
+  try {
+    const root = join(dir, 'pdk')
+    await mkdir(join(root, 'IP'), { recursive: true })
+    const command = join(dir, 'ecc')
+    const paths = [
+      command,
+      join(root, 'VERSION'),
+      join(root, 'IP/tech.lef'),
+      join(root, 'IP/cell.lib'),
+    ]
+    for (const file of paths) await writeFile(file, 'v1')
+    const verify = vi.fn(async () => ({
+      techLef: paths[2],
+      cellLefs: [],
+      liberty: [paths[3]],
+    }))
+    const cached = createCachedPdkVerifier(() => command, verify)
+    await cached(root)
+    for (const file of paths) {
+      await writeFile(file, 'version-2')
+      await cached(root)
+    }
+    expect(verify).toHaveBeenCalledTimes(5)
+    const meta = join(root, '.ecos-view.json')
+    for (const view_sha256 of ['a', 'b']) {
+      await writeFile(meta, JSON.stringify({ view_sha256: view_sha256.repeat(64) }))
+      await cached(root)
+    }
+    expect(verify).toHaveBeenCalledTimes(7)
+    await writeFile(meta, '{"complete":false}')
+    await expect(cached(root)).rejects.toThrow('Incomplete')
+  } finally {
+    await rm(dir, { force: true, recursive: true })
+  }
+})
+
+it('passes the exact managed lite profile to ECC instead of assuming standard', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pdk-lite-'))
+  try {
+    await writeFile(join(root, '.ecos-view.json'), '{"pdk_profile":"ics55-9t-lite"}')
+    const run = vi.fn(async () => ({
+      stdout: JSON.stringify([
+        {
+          pdk: 'verify',
+          status: 'pass',
+          tech_lef_path: '/t',
+          lef_paths: ['/c'],
+          lib_paths: ['/l'],
+        },
+      ]),
+    }))
+    await verifyIcs55PdkRoot(
+      { run } as unknown as import('./cliProcess').EccCliProcess,
+      root,
+    )
+    expect(run).toHaveBeenCalledWith(
+      expect.arrayContaining(['--profile', 'lite']),
+      expect.anything(),
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

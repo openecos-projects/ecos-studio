@@ -570,6 +570,7 @@ async function acquireBundleInto(
     eccExecutable,
     runtimeEnv,
     ctx.selfCheckTimeoutMs,
+    ctx.expectedVersion,
   )
   // Frozen invariant #10 (FI-13): self-check failure MUST refuse activation and preserve previous active binding.
   if (!selfCheck.ok) {

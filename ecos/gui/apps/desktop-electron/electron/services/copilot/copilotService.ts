@@ -444,10 +444,10 @@ export class CopilotService {
       this.options.getEccStatus(),
       this.options.getEnv(),
     ])
-    if (!ecc.launch || !ecc.mcpSupported) throw Error('ecos-agent is unavailable.')
+    const launch = requireAgent(ecc)
     const turn: CopilotTurn = {
       context: { ...context, workspacePath, projectRoot },
-      launch: ecc.launch,
+      launch,
       env: childEnvironment(env, null),
       policy: config.policy,
       signal: AbortSignal.timeout(3_660_000),
@@ -566,7 +566,11 @@ export class CopilotService {
     let terminal: CopilotStreamPayload
     // Profile resolution and BYOK transport may both throw private provider data.
     let providerBoundary = true
+    let missingPrerequisites: string[] | undefined
     try {
+      const ecc = await abortable(this.options.getEccStatus(), signal)
+      if (!ecc.prerequisitesReady) missingPrerequisites = ecc.missingPrerequisites
+      const launch = requireAgent(ecc)
       const {
         config,
         key: activeKey,
@@ -670,9 +674,8 @@ export class CopilotService {
       } else {
         if (config.mode === 'local-cli')
           assertLocalCliAllowedByEgress(config.localCliTool, config.egressPolicy)
-        const [ecc, env, priors] = await abortable(
+        const [env, priors] = await abortable(
           Promise.all([
-            this.options.getEccStatus(),
             this.options.getEnv(),
             this.priors.getActivePriors({
               path: config.agentPriorsPath,
@@ -682,13 +685,10 @@ export class CopilotService {
           ]),
           signal,
         )
-        const mcpAvailable = Boolean(ecc.mcpSupported && ecc.launch)
-        if (!mcpAvailable && (config.mode === 'local-cli' || confirmation || preview))
-          throw new Error('MCP is unavailable. Check the ecos-agent installation.')
         // Preserve the configured runtime environment while keeping the provider credential in main.
         const childEnv = childEnvironment(env, key)
         const turn: CopilotTurn = {
-          launch: ecc.mcpSupported ? (ecc.launch ?? null) : null,
+          launch,
           env: childEnv,
           snapshot: situation.snapshot,
           priors,
@@ -790,10 +790,9 @@ export class CopilotService {
               ...config,
               authorizedIntranet,
               toolsEnabled:
-                mcpAvailable &&
-                ((request.role === 'coding_repair' &&
+                (request.role === 'coding_repair' &&
                   !!config.roleBindings?.coding_repair) ||
-                  toolsEnabled),
+                toolsEnabled,
               model: config.roleBindings?.[request.role ?? 'chat'] || config.model,
             },
             confirmation || preview ? null : key,
@@ -808,7 +807,11 @@ export class CopilotService {
     } catch (error) {
       // An interrupted credential at the end of a stream may still be partial.
       if (signal.aborted) terminal = { type: 'turn.aborted' }
-      else terminal = copilotFailure(error, key, providerBoundary)
+      else
+        terminal = {
+          ...copilotFailure(error, key, providerBoundary),
+          ...(missingPrerequisites ? { missingPrerequisites } : {}),
+        }
     }
     if (recorder && workspace && terminal.type !== 'turn.aborted') {
       recorder.record(terminal)
@@ -860,6 +863,20 @@ export class CopilotService {
     return path ? await realpath(path).catch(() => null) : null
   }
 }
+function requireAgent(status: DesktopEccMcpStatus) {
+  if (
+    status.availability !== 'ready' ||
+    !status.prerequisitesReady ||
+    !status.mcpSupported ||
+    !status.launch
+  )
+    throw Error(
+      status.detail ||
+        'Missing local components: ' + status.missingPrerequisites.join(', '),
+    )
+  return status.launch
+}
+
 function childEnvironment(env: NodeJS.ProcessEnv, key: string | null) {
   return Object.fromEntries(
     Object.entries(env).filter(

@@ -74,3 +74,48 @@ class MirroredVersionTests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(SystemExit, "invalid package path"):
                     check_versions(self.sync, "errorCoreVersion")
+
+
+class CheckVersionTests(unittest.TestCase):
+    def test_legacy_response_does_not_pass_with_same_semver(self):
+        check = runpy.run_path(".github/scripts/check-version.py")[
+            "validate_ecc_protocol"
+        ]
+        with self.assertRaisesRegex(SystemExit, "cli_protocol_version"):
+            check({"ecc": "0.1.0a12", "cli_contract": 1}, "0" * 40, "0.1.0-alpha.12")
+
+    def test_runtime_identity_and_capabilities(self):
+        source = Path("ecos/gui/packages/shared/src/constants/eccBundle.ts").read_text()
+        version = source.split("EXPECTED_ECC_BUNDLE_VERSION = '")[1].split("'")[0]
+        payload = {
+            "version": version,
+            "commit": json.loads(Path(".github/ecc-ci-toolchain.json").read_text())[
+                "ecc_sha"
+            ],
+            "cli_protocol_version": 2,
+            "schema_version": 2,
+            "workspace_schema_version": 3,
+            "pdk_schema": "ics55-v2",
+            "supported_pdk_profiles": [
+                "ics55-9t-" + tier for tier in ("lite", "standard", "full", "ccs")
+            ],
+        }
+        check = runpy.run_path(".github/scripts/check-version.py")[
+            "validate_ecc_protocol"
+        ]
+        for override in [
+            {},
+            {"commit": "0" * 40},
+            {"version": "0.0.1"},
+            {"cli_protocol_version": 1},
+            {"workspace_schema_version": 1},
+            {"pdk_schema": "ics55-v1"},
+            {"commands": []},
+            {"supported_pdk_profiles": ["ics55-9t-standard"]},
+        ]:
+            with self.subTest(override=override):
+                if override:
+                    with self.assertRaisesRegex(SystemExit, next(iter(override))):
+                        check(payload | override, payload["commit"], version)
+                else:
+                    check(payload, payload["commit"], version)

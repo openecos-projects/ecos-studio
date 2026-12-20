@@ -1,4 +1,9 @@
-import type { CliInstallSelfCheck } from '@ecos-studio/shared'
+import { pdkProfile } from './eccCli/pdkSignature'
+import {
+  EXPECTED_ECC_COMMIT,
+  normalizeEccVersion,
+  type CliInstallSelfCheck,
+} from '@ecos-studio/shared'
 
 /** Minimal child-process surface the self-check consumes. */
 export interface CliSelfCheckChild {
@@ -162,7 +167,8 @@ export function parseVersionFromSelfCheckDetail(detail: string | null): string |
  * failures (missing nix-ld, broken loaders) come back as a failed check
  * with the captured output.
  */
-export function runSelfCheck(
+function probe(
+  args: string[],
   spawnImpl: CliSpawnLike,
   executable: string,
   env: NodeJS.ProcessEnv,
@@ -176,25 +182,26 @@ export function runSelfCheck(
       resolve(result)
     }
     try {
-      const child = spawnImpl(executable, ['--version'], {
+      const child = spawnImpl(executable, args, {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: timeoutMs,
       })
       let output = ''
+      let diagnostics = ''
       child.stdout.on('data', (chunk: Buffer) => {
         output += chunk.toString()
       })
       child.stderr.on('data', (chunk: Buffer) => {
-        output += chunk.toString()
+        diagnostics += chunk.toString()
       })
       child.on('error', (error: Error) => {
         finish({ ok: false, detail: `${output}spawn failed: ${error.message}`.trim() })
       })
       child.on('close', (code: number | null) => {
-        const trimmed = output.trim()
+        const trimmed = (code === 0 ? output : output + diagnostics).trim()
         // P1-16: Empty --version output MUST NOT pass self-check even if exit code is 0.
-        if (code !== 0 || trimmed === '') {
+        if (code !== 0 || (args[0] === '--version' && trimmed === '')) {
           finish({
             ok: false,
             detail:
@@ -213,4 +220,65 @@ export function runSelfCheck(
       })
     }
   })
+}
+
+export function checkCapabilities(text: string, expectedVersion?: string) {
+  checkCompatibility(JSON.parse(text), expectedVersion)
+}
+
+export function checkCompatibility(info: unknown, expectedVersion?: string) {
+  const contract = parseEccVersionContract(JSON.stringify(info))
+  if (
+    !contract ||
+    (expectedVersion !== undefined &&
+      (normalizeEccVersion(contract.version) !== normalizeEccVersion(expectedVersion) ||
+        contract.commit !== EXPECTED_ECC_COMMIT))
+  ) {
+    throw new Error('Incompatible ECC source commit, CLI protocol or ICS55 9T capabilities')
+  }
+}
+
+export async function runSelfCheck(
+  spawnImpl: CliSpawnLike,
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  expectedVersion?: string,
+): Promise<CliInstallSelfCheck> {
+  const run = (args: string[]) => probe(args, spawnImpl, executable, env, timeoutMs)
+  const version = await run(['--version'])
+  if (!version.ok) return version
+  const protocol = await run(['version', '--json'])
+  if (!protocol.ok) return protocol
+  try {
+    checkCapabilities(protocol.detail ?? '', expectedVersion)
+  } catch (error) {
+    return { ok: false, detail: String(error) }
+  }
+  const pdk = env.ECC_PDK_ROOT || env.CHIPCOMPILER_ICS55_PDK_ROOT
+  const probes = [['doctor', '--json']]
+  if (pdk) {
+    try {
+      const profile = await pdkProfile(pdk)
+      probes.push([
+        'pdk',
+        'verify',
+        '--root',
+        pdk,
+        '--pdk',
+        'ics55',
+        '--profile',
+        profile ?? 'auto',
+        '--json',
+      ])
+    } catch (error) {
+      return { ok: false, detail: String(error) }
+    }
+  }
+  for (const args of probes) {
+    const result = await run(args)
+    if (!result.ok)
+      return { ok: false, detail: args[0] + ' failed: ' + (result.detail ?? 'no output') }
+  }
+  return version
 }

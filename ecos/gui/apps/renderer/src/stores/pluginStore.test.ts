@@ -296,6 +296,50 @@ describe('pluginStore', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps active downloads and queued progress through cleanup without rebinding registry listeners', async () => {
+    vi.useFakeTimers()
+    try {
+      const close = vi.fn()
+      vi.mocked(subscribeResourceProgress).mockReturnValue({ close })
+      vi.mocked(listResourcesApi).mockResolvedValue([])
+      vi.mocked(installResourceApi).mockResolvedValue({
+        status: 'started',
+        resource_id: 'tool:surfer',
+      })
+      const store = usePluginStore()
+      await store.fetchTools()
+      await store.installResource('tool:surfer')
+      const report = vi.mocked(subscribeResourceProgress).mock.calls[0]![1]
+      const item = {
+        resourceId: 'tool:surfer',
+        tool: 'surfer',
+        resourceName: 'surfer',
+        phase: 'downloading',
+        message: '',
+        progress: 0.1,
+      }
+      report(item)
+      report({ ...item, progress: 0.4 })
+      store.cleanup()
+      expect(close).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(200)
+      expect(store.installProgress.surfer?.progress).toBe(0.4)
+      report({ ...item, progress: 0.7 })
+      vi.advanceTimersByTime(200)
+      expect(store.installProgress.surfer?.progress).toBe(0.7)
+      report({ ...item, phase: 'done', progress: 1 })
+      await flushMicrotasks()
+      expect(close).toHaveBeenCalledOnce()
+      expect(store.resourceProgress['tool:surfer']).toBeUndefined()
+      expect(listResourcesApi).toHaveBeenCalledTimes(2)
+      expect(subscribeResourcesChanged).toHaveBeenCalledOnce()
+      store.$dispose()
+      expect(close).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('records pushed updates and re-fetches silently when they are detected', async () => {
     vi.mocked(listResourcesApi).mockResolvedValue([])
 

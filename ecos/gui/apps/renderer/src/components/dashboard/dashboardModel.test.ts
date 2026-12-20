@@ -355,3 +355,13 @@ describe('dashboard attention', () => {
     ).toEqual({ projectCount: 5, runningCount: 1, attentionCount: 3, completedCount: 2 })
   })
 })
+
+it('excludes optional CPU simulation and archived PDKs from core readiness', () => {
+  expect(
+    summarizeResourceReadiness([
+      { status: 'missing', ecosup_suite: 'cpu-sim' },
+      { status: 'invalid', pdk_origin: 'ecosup-archived' },
+      { status: 'installed' },
+    ]),
+  ).toEqual({ installed: 1, missing: 0, attention: 0, updates: 0, status: 'ready' })
+})

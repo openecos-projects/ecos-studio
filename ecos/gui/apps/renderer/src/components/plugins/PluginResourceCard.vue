@@ -31,6 +31,8 @@
         </p>
         <div
           v-if="
+            row.resource.pdk_origin === 'ecosup-active' ||
+            row.resource.pdk_origin === 'ecosup-archived' ||
             row.flowTags.length ||
             row.dependencyLabel ||
             row.checksumHint ||
@@ -38,6 +40,21 @@
           "
           class="plugin-card-tags"
         >
+          <span
+            v-if="
+              row.resource.pdk_origin === 'ecosup-active' ||
+              row.resource.pdk_origin === 'ecosup-archived'
+            "
+            class="resource-flow-tags"
+          >
+            <b>{{
+              t(
+                row.resource.pdk_origin === 'ecosup-active'
+                  ? 'ecosActivePdk'
+                  : 'ecosArchivedPdk',
+              )
+            }}</b>
+          </span>
           <span v-if="row.flowTags.length" class="resource-flow-tags">
             <b v-for="tag in row.flowTags.slice(0, 4)" :key="tag">{{ tag }}</b>
           </span>
@@ -198,7 +215,9 @@ const actions = computed(() =>
 const metaText = computed(() => cardMetaText(props.row))
 const homepageUrl = computed(() => homepageUrlFor(props.row))
 const versions = computed(() =>
-  props.row.type === 'pdk' && props.row.resource.source === 'registry'
+  props.row.type === 'pdk' &&
+  props.row.resource.provider !== 'ecosup' &&
+  props.row.resource.source === 'registry'
     ? props.row.resource.available_versions
     : [],
 )
@@ -209,7 +228,7 @@ const canRetryWithCnb = computed(() => {
     selectedVersion.value && resource.mirror_available_versions
       ? resource.mirror_available_versions.includes(selectedVersion.value)
       : resource.has_mirror
-  return props.row.hasDownloadError && hasMirror
+  return resource.provider !== 'ecosup' && props.row.hasDownloadError && hasMirror
 })
 const selectedSize = computed(() => {
   const sizes = props.row.resource.available_version_sizes
@@ -344,7 +363,11 @@ function onAction(id: PluginCardActionId): void {
 }
 
 .plugin-card-description.is-live {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
   color: var(--info-color);
+  font-variant-numeric: tabular-nums;
 }
 
 .plugin-card-tags {
@@ -491,8 +514,8 @@ function onAction(id: PluginCardActionId): void {
   --progress: 0;
   display: block;
   position: relative;
-  width: 62px;
-  height: 4px;
+  width: 120px;
+  height: 6px;
   overflow: hidden;
   border-radius: 999px;
   background: color-mix(in srgb, var(--info-color) 16%, var(--bg-secondary));

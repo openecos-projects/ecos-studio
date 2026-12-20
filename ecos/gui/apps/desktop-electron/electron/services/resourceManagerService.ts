@@ -1,10 +1,21 @@
-import {
-  canFailOver,
-  hasDownloadMirror,
-  isAbortError,
-  orderDownloadSources,
-} from './resourceDownloadPolicy'
 import { explicitFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
+import {
+  applyResourcePolicy,
+  mergeEcosupTools,
+  type ToolInventoryEntry,
+  type EcosupRuntimeInfo,
+  assertRegistryInstallAllowed,
+  isEcosupManagedResourceId,
+} from './resourceManagementPolicy'
+export type { EcosupBoundToolInfo, EcosupRuntimeInfo } from './resourceManagementPolicy'
+import { ecosRoots } from './ecosup/paths'
+import {
+  downloadVerifiedSource,
+  parseMirrors,
+  sourceDigests,
+  type MirrorMetadata,
+} from './resourceSources'
+import { hasDownloadMirror, isAbortError } from './resourceDownloadPolicy'
 import { pdkDownloadSize, pdkVersionSizes } from './resourceSizeAccounting'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
@@ -155,7 +166,7 @@ interface PlatformAssetUpdateSource {
   branch: string
 }
 
-interface PlatformAsset {
+interface PlatformAsset extends MirrorMetadata {
   url: string
   cnb_url?: string | null
   sha256: string
@@ -239,7 +250,7 @@ interface RegistryPostInstallStep {
   cwd: string
 }
 
-interface RegistrySupplementalAsset {
+interface RegistrySupplementalAsset extends MirrorMetadata {
   cnb_url?: string | null
   path: string
   url: string
@@ -359,18 +370,19 @@ const LEGACY_BUILTIN_MPC_ARCHIVE_URLS = new Set([
   BUILTIN_MPCS[0].versions[0].platforms[ALL_PLATFORM].url,
 ])
 
-interface ToolInventoryEntry {
-  type: 'tool'
-  name: string
-  version: string
-  path: string
-  installed_at: string
-  sha256: string
-  size?: number
-  detected_executables: string[]
-  executable: string
-  active: boolean
-  managed: boolean
+const ECOSUP_STANDALONE_TOOL_META: Readonly<
+  Record<string, { display_name: string; description: string; category: string }>
+> = {
+  'ecos-agent': {
+    display_name: 'ECOS Agent',
+    description: 'Local EDA Agent & ECC MCP runtime managed by ecosup.',
+    category: 'agent',
+  },
+  'ecc-sizer': {
+    display_name: 'ECC Sizer',
+    description: 'Gate sizing and timing optimization engine managed by ecosup.',
+    category: 'backend',
+  },
 }
 
 interface PdkInventoryEntry {
@@ -470,6 +482,7 @@ export interface RegistryAssetDownloadRequest {
 }
 
 export interface RegistryAssetDownloadResult {
+  acceptedDigests?: string[]
   version: string
   sha256: string
   size: number | null
@@ -506,6 +519,9 @@ export class ResourceManagerService {
   private externalDownloadPromise: Promise<void> = Promise.resolve()
   private readonly manifestChangeListeners = new Set<() => void | Promise<void>>()
   private readonly registryChangeListeners = new Set<() => void>()
+  private ecosupEnabled = false
+  private ecosupRoots?: ReturnType<typeof ecosRoots>
+  private ecosupRuntime: EcosupRuntimeInfo = { tools: {} }
 
   constructor(options: ResourceManagerServiceOptions = {}) {
     this.resourcesDir =
@@ -546,11 +562,41 @@ export class ResourceManagerService {
   }
 
   getStorageRoots(): readonly string[] {
-    return [this.toolsDir, this.pdksDir, this.mpcsDir, this.cacheDir]
+    return [
+      this.toolsDir,
+      this.pdksDir,
+      this.mpcsDir,
+      this.cacheDir,
+      ...(this.ecosupRoots ? [this.ecosupRoots.cache] : []),
+    ]
+  }
+
+  getSharedDataRoots(): readonly string[] {
+    return this.ecosupRoots ? [this.ecosupRoots.data] : []
+  }
+
+  setEcosupEnabled(enabled: boolean, env: NodeJS.ProcessEnv = process.env): void {
+    this.ecosupEnabled = enabled
+    this.ecosupRoots = enabled ? ecosRoots(env) : undefined
   }
 
   getPdkInventoryService(): PdkInventoryService {
     return this.pdkInventoryService
+  }
+
+  setEcosupRuntime(runtime: EcosupRuntimeInfo | null): void {
+    const next: EcosupRuntimeInfo = runtime
+      ? {
+          tools: Object.fromEntries(
+            Object.entries(runtime.tools).map(([key, value]) => [key, { ...value }]),
+          ),
+          ...(runtime.pdkRoot ? { pdkRoot: resolve(runtime.pdkRoot) } : {}),
+        }
+      : { tools: {} }
+    if (JSON.stringify(this.ecosupRuntime) === JSON.stringify(next)) return
+    this.pdkInventoryService.setActiveEcosupRoot(next.pdkRoot)
+    this.ecosupRuntime = next
+    this.notifyRegistryChanged()
   }
 
   async listResources(): Promise<ResourceList> {
@@ -570,7 +616,10 @@ export class ResourceManagerService {
     const pdkInstallations = await this.pdkInventoryService.listInstallations()
     const manifest = await this.readManifestForListing()
     const updateChecks = await this.readUpdateCheckCache()
-    const installedTools = getInstalledTools(manifest)
+    const installedTools = mergeEcosupTools(
+      this.ecosupRuntime,
+      getInstalledTools(manifest),
+    )
     const toolHealth = await checkInstalledToolHealth(installedTools)
     const installedMpcs = getInstalledMpcs(manifest)
     const resources: ResourceInfo[] = []
@@ -590,6 +639,7 @@ export class ResourceManagerService {
       )
     }
     for (const pdk of registry?.pdks ?? []) {
+      if (this.ecosupEnabled && isEcosupManagedResourceId('pdk:' + pdk.id)) continue
       resources.push(
         this.registryPdkToResource(pdk, registry, manifest, toolHealth, pdkInstallations),
       )
@@ -597,7 +647,7 @@ export class ResourceManagerService {
     for (const installation of pdkInstallations) {
       const pdk = this.findRegistryPdk(registry, installation.familyId)
       resources.push(
-        pdkSnapshotToResource(
+        this.pdkResource(
           installation,
           undefined,
           pdk,
@@ -641,13 +691,16 @@ export class ResourceManagerService {
       const installation =
         installations.find((candidate) => candidate.id === resourceId) ??
         (isPdkRegistryId(resourceId)
-          ? installations.find((candidate) => candidate.familyId === pdkId)
+          ? (installations.find(
+              (item) =>
+                item.familyId === pdkId && item.root === this.ecosupRuntime.pdkRoot,
+            ) ?? installations.find((candidate) => candidate.familyId === pdkId))
           : undefined)
       if (installation) {
         const state = await this.fetchRegistry()
         const updateChecks = await this.readUpdateCheckCache()
         const pdk = this.findRegistryPdk(state.registry, installation.familyId)
-        return pdkSnapshotToResource(
+        return this.pdkResource(
           installation,
           undefined,
           pdk,
@@ -744,6 +797,7 @@ export class ResourceManagerService {
 
     for (const entry of Object.values(manifest.installed)) {
       if (!isToolEntry(entry) || !entry.active) continue
+      if (this.ecosupRuntime.tools[entry.name]) continue
       const toolKind = normalizeToolName(entry.name)
       // Discovery controls managed-vs-PATH precedence independently of other tools.
       if (toolKind === 'ecos-agent') continue
@@ -936,6 +990,7 @@ export class ResourceManagerService {
     listener: ((event: ResourceJob) => void) | undefined,
     mirrorMode?: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
+    assertRegistryInstallAllowed(resourceId, this.ecosupEnabled)
     const mode = mirrorMode ?? (await this.getMirrorPreference())
     if (this.installCoordinator.hasActiveRoot(resourceId)) {
       this.publish(listener, {
@@ -1005,6 +1060,7 @@ export class ResourceManagerService {
       subscriber.signal,
     )
 
+    assertRegistryInstallAllowed(operation.resourceId, this.ecosupEnabled)
     if (this.installCoordinator.hasActiveOperation(operation.resourceId)) {
       this.publish(subscriber.publish, {
         resource_id: resourceId,
@@ -1068,13 +1124,16 @@ export class ResourceManagerService {
     mirrorMode: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
     const listener = context.publish
+    assertRegistryInstallAllowed(resourceId, this.ecosupEnabled)
     visiting.add(resourceId)
     try {
       throwIfAborted(context.signal)
       const state = await this.fetchRegistry(false, context.signal)
       throwIfAborted(context.signal)
       const manifest = await this.readManifest()
-      const toolHealth = await checkInstalledToolHealth(getInstalledTools(manifest))
+      const toolHealth = await checkInstalledToolHealth(
+        mergeEcosupTools(this.ecosupRuntime, getInstalledTools(manifest)),
+      )
       const pdkInstallations = await this.pdkInventoryService.listInstallations()
       const dependencies = this.registryRequiresForResource(
         state.registry,
@@ -1088,6 +1147,7 @@ export class ResourceManagerService {
           dependencyId,
           toolHealth,
           pdkInstallations,
+          this.ecosupRuntime,
         )
       })
 
@@ -1105,7 +1165,7 @@ export class ResourceManagerService {
         throwIfAborted(context.signal)
         const latestManifest = await this.readManifest()
         const latestToolHealth = await checkInstalledToolHealth(
-          getInstalledTools(latestManifest),
+          mergeEcosupTools(this.ecosupRuntime, getInstalledTools(latestManifest)),
         )
         const latestPdkInstallations = await this.pdkInventoryService.listInstallations()
         if (
@@ -1115,10 +1175,12 @@ export class ResourceManagerService {
             dependencyId,
             latestToolHealth,
             latestPdkInstallations,
+            this.ecosupRuntime,
           )
         ) {
           continue
         }
+        assertRegistryInstallAllowed(dependencyId, this.ecosupEnabled)
         const hasInstalledDependency = dependencyId.startsWith('pdk:')
           ? latestPdkInstallations.some(
               (installation) =>
@@ -1324,6 +1386,7 @@ export class ResourceManagerService {
     if (!asset?.sha256) throw new Error(`Missing SHA256 checksum for ${name}`)
     return {
       version: versionEntry.version,
+      acceptedDigests: sourceDigests(asset),
       sha256: asset.sha256,
       size: asset.size && asset.size > 0 ? asset.size : null,
     }
@@ -1438,12 +1501,12 @@ export class ResourceManagerService {
           message: `Downloading ${name} v${version}...`,
         })
         await mkdir(dirname(archivePath), { recursive: true })
-        await downloadAssetWithMirror(
-          resolvedAsset.url,
-          resolvedAsset.cnb_url,
+        const selected = await downloadAssetWithMirror(
+          resolvedAsset,
           archivePath,
           this.fetchImpl,
-          resolvedAsset.size,
+          this.sha256Verifier,
+          name,
           (progress) => {
             const totalLabel =
               progress.totalBytes === null ? '?' : formatBytes(progress.totalBytes)
@@ -1468,14 +1531,6 @@ export class ResourceManagerService {
           progress: 0,
           message: 'Verifying SHA256...',
         })
-        const verified = await this.sha256Verifier(
-          archivePath,
-          resolvedAsset.sha256,
-          signal,
-        )
-        if (!verified) {
-          throw new Error(`SHA256 verification failed for ${name}`)
-        }
         throwIfAborted(signal)
         await mkdir(request.destinationDir, { recursive: true })
         await this.withExtractProgress(
@@ -1488,7 +1543,7 @@ export class ResourceManagerService {
             await this.archiveExtractor(
               archivePath,
               request.destinationDir,
-              resolvedAsset.strip_prefix,
+              selected.strip_prefix,
               signal,
             )
           },
@@ -1509,8 +1564,8 @@ export class ResourceManagerService {
         )
         return {
           version,
-          sha256: resolvedAsset.sha256,
-          size: resolvedAsset.size && resolvedAsset.size > 0 ? resolvedAsset.size : null,
+          sha256: selected.sha256,
+          size: selected.size && selected.size > 0 ? selected.size : null,
         }
       } catch (error) {
         if (isAbortError(error) || signal.aborted) {
@@ -1588,7 +1643,7 @@ export class ResourceManagerService {
       displayName: scanned.name,
       root: scanned.canonicalPath,
     })
-    const resource = pdkSnapshotToResource(installation, scanned.detectedFiles)
+    const resource = this.pdkResource(installation, scanned.detectedFiles)
     return { ...resource, description: resource.description || scanned.description }
   }
 
@@ -1665,6 +1720,7 @@ export class ResourceManagerService {
       state.registry,
       manifest,
       pdkInstallations,
+      this.ecosupEnabled,
     )) {
       if (
         candidate.resourceId.startsWith('mpc:') &&
@@ -1820,7 +1876,7 @@ export class ResourceManagerService {
       displayName: scanned.name,
       root: scanned.canonicalPath,
     })
-    const resource = pdkSnapshotToResource(installation, scanned.detectedFiles)
+    const resource = this.pdkResource(installation, scanned.detectedFiles)
     return { ...resource, description: resource.description || scanned.description }
   }
 
@@ -1888,12 +1944,12 @@ export class ResourceManagerService {
         tempArchive,
         resolvedAsset.size,
       )
-      await downloadAssetWithMirror(
-        resolvedAsset.url,
-        resolvedAsset.cnb_url,
+      const selected = await downloadAssetWithMirror(
+        resolvedAsset,
         partialArchive,
         this.fetchImpl,
-        resolvedAsset.size,
+        this.sha256Verifier,
+        name,
         (progress) => {
           const totalLabel =
             progress.totalBytes === null ? '?' : formatBytes(progress.totalBytes)
@@ -1926,19 +1982,6 @@ export class ResourceManagerService {
         progress: 0,
         message: 'Verifying SHA256...',
       })
-      electronLogger.debug(
-        '[resources] Verifying %s with SHA256 %s',
-        resourceId,
-        resolvedAsset.sha256 || '(not provided)',
-      )
-      const verified = await this.sha256Verifier(
-        tempArchive,
-        resolvedAsset.sha256,
-        signal,
-      )
-      if (!verified) {
-        throw new Error(`SHA256 verification failed for ${name}`)
-      }
       throwIfAborted(signal)
       electronLogger.debug('[resources] Extracting %s into %s', resourceId, destination)
       await rm(tempExtract, { force: true, recursive: true })
@@ -1952,7 +1995,7 @@ export class ResourceManagerService {
           await this.archiveExtractor(
             tempArchive,
             tempExtract,
-            resolvedAsset.strip_prefix,
+            selected.strip_prefix,
             signal,
           )
         },
@@ -1978,14 +2021,14 @@ export class ResourceManagerService {
         version,
         path: destination,
         installed_at: utcNowIso(),
-        sha256: resolvedAsset.sha256,
+        sha256: selected.sha256,
         detected_executables: detected,
         executable,
         active: true,
         managed: true,
       }
-      if (resolvedAsset.size && resolvedAsset.size > 0) {
-        manifestEntry.size = resolvedAsset.size
+      if (selected.size && selected.size > 0) {
+        manifestEntry.size = selected.size
       }
       await replaceDirectoryWithRollback(
         tempExtract,
@@ -2101,7 +2144,7 @@ export class ResourceManagerService {
         action === 'update' &&
         target?.version === version &&
         target?.readiness === 'ready' &&
-        target.registrySha256 === resolvedAsset.sha256.toLowerCase() &&
+        sourceDigests(resolvedAsset).includes(target.registrySha256 ?? '') &&
         (await isExistingDirectory(target.root))
       ) {
         await context.commit(async () => undefined)
@@ -2149,12 +2192,12 @@ export class ResourceManagerService {
         resolvedAsset.size,
       )
       let archiveFraction = 0
-      await downloadAssetWithMirror(
-        resolvedAsset.url,
-        resolvedAsset.cnb_url,
+      const selected = await downloadAssetWithMirror(
+        resolvedAsset,
         partialArchive,
         this.fetchImpl,
-        resolvedAsset.size,
+        this.sha256Verifier,
+        pdkId,
         (progress) => {
           archiveFraction = progress.progress
           const totalLabel =
@@ -2198,19 +2241,6 @@ export class ResourceManagerService {
         progress: 0,
         message: 'Verifying SHA256...',
       })
-      electronLogger.debug(
-        '[resources] Verifying %s with SHA256 %s',
-        resourceId,
-        resolvedAsset.sha256 || '(not provided)',
-      )
-      const verified = await this.sha256Verifier(
-        tempArchive,
-        resolvedAsset.sha256,
-        signal,
-      )
-      if (!verified) {
-        throw new Error(`SHA256 verification failed for ${pdkId}`)
-      }
       throwIfAborted(signal)
       electronLogger.debug('[resources] Extracting %s into %s', resourceId, destination)
       await rm(tempExtract, { force: true, recursive: true })
@@ -2224,7 +2254,7 @@ export class ResourceManagerService {
           await this.archiveExtractor(
             tempArchive,
             tempExtract,
-            resolvedAsset.strip_prefix,
+            selected.strip_prefix,
             signal,
           )
         },
@@ -2293,7 +2323,7 @@ export class ResourceManagerService {
                 displayName: scanned.name || displayName,
                 root: destination,
                 version,
-                registrySha256: resolvedAsset.sha256,
+                registrySha256: selected.sha256,
               },
               signal,
             )
@@ -2411,12 +2441,12 @@ export class ResourceManagerService {
       })
       tempArchive = preparedArchive.completedArchivePath
       partialArchive = preparedArchive.partialArchivePath
-      await downloadAssetWithMirror(
-        asset.url,
-        asset.cnb_url,
+      const selected = await downloadAssetWithMirror(
+        asset,
         partialArchive,
         this.fetchImpl,
-        asset.size,
+        this.sha256Verifier,
+        mpcId,
         (progress) => {
           const totalLabel =
             progress.totalBytes === null ? '?' : formatBytes(progress.totalBytes)
@@ -2442,10 +2472,6 @@ export class ResourceManagerService {
         progress: 0,
         message: 'Verifying SHA256...',
       })
-      const verified = await this.sha256Verifier(tempArchive, asset.sha256, signal)
-      if (!verified) {
-        throw new Error(`SHA256 verification failed for ${mpcId}`)
-      }
       throwIfAborted(signal)
       await rm(tempExtract, { force: true, recursive: true })
       await this.withExtractProgress(
@@ -2458,7 +2484,7 @@ export class ResourceManagerService {
           await this.archiveExtractor(
             tempArchive,
             tempExtract,
-            asset.strip_prefix,
+            selected.strip_prefix,
             signal,
           )
         },
@@ -2471,9 +2497,9 @@ export class ResourceManagerService {
         id: mpcId,
         name: displayName,
         version,
-        sha256: asset.sha256,
+        sha256: selected.sha256,
         source: 'registry',
-        source_url: asset.url,
+        source_url: selected.url,
         path: destination,
         installed_at: utcNowIso(),
         managed: true,
@@ -2659,12 +2685,12 @@ export class ResourceManagerService {
       }
       publishAsset()
       try {
-        await downloadAssetWithMirror(
-          asset.url,
-          asset.cnb_url,
+        const selected = await downloadAssetWithMirror(
+          asset,
           temporaryPath,
           this.fetchImpl,
-          asset.size,
+          this.sha256Verifier,
+          `supplemental asset ${asset.path}`,
           (progress) => {
             assetFraction = progress.progress
             const totalLabel =
@@ -2680,15 +2706,9 @@ export class ResourceManagerService {
           mirrorMode,
         )
         const actualSize = await stat(temporaryPath).then((value) => value.size)
-        if (asset.size !== null && actualSize !== asset.size) {
+        if (selected.size !== null && actualSize !== selected.size) {
           throw new Error(
-            `Supplemental asset size mismatch for ${asset.path}: expected ${asset.size}, got ${actualSize}`,
-          )
-        }
-        const verified = await this.sha256Verifier(temporaryPath, asset.sha256, signal)
-        if (!verified) {
-          throw new Error(
-            `SHA256 verification failed for supplemental asset ${asset.path}`,
+            `Supplemental asset size mismatch for ${asset.path}: expected ${selected.size}, got ${actualSize}`,
           )
         }
         throwIfAborted(signal)
@@ -2742,12 +2762,12 @@ export class ResourceManagerService {
       }
       publishPackage()
       try {
-        await downloadAssetWithMirror(
-          packageAsset.url,
-          packageAsset.cnb_url,
+        const selected = await downloadAssetWithMirror(
+          packageAsset,
           temporaryPath,
           this.fetchImpl,
-          packageAsset.size,
+          this.sha256Verifier,
+          `PDK package ${packageAsset.path}`,
           (progress) => {
             packageFraction = progress.progress
             const totalLabel =
@@ -2766,21 +2786,11 @@ export class ResourceManagerService {
           this.mirrorFallback,
           mirrorMode,
         )
-        const verified = await this.sha256Verifier(
-          temporaryPath,
-          packageAsset.sha256,
-          signal,
-        )
-        if (!verified) {
-          throw new Error(
-            `SHA256 verification failed for PDK package ${packageAsset.path}`,
-          )
-        }
         throwIfAborted(signal)
         await this.archiveExtractor(
           temporaryPath,
           packageDestinations[index],
-          null,
+          selected.strip_prefix,
           signal,
         )
       } finally {
@@ -3149,6 +3159,15 @@ export class ResourceManagerService {
     }
   }
 
+  private pdkResource(...args: Parameters<typeof pdkSnapshotToResource>): ResourceInfo {
+    return applyResourcePolicy(
+      pdkSnapshotToResource(...args),
+      this.ecosupEnabled,
+      this.ecosupRuntime.pdkRoot,
+      args[0],
+    )
+  }
+
   private registryToolToResource(
     tool: RegistryTool,
     registry: ResourceRegistry | null,
@@ -3175,6 +3194,7 @@ export class ResourceManagerService {
       manifest,
       toolHealth,
       pdkInstallations,
+      this.ecosupRuntime,
     )
     let status: ResourceStatus = 'available'
     let actions: ResourceAction[] = ['install']
@@ -3183,6 +3203,14 @@ export class ResourceManagerService {
     if (this.installCoordinator.isActive(resourceId)) {
       status = 'installing'
       actions = []
+    } else if (local?.ecosupManaged) {
+      if (localHealth?.status !== 'ok') {
+        status = localHealth?.status ?? 'invalid'
+        actions = []
+      } else {
+        status = 'installed'
+        actions = []
+      }
     } else if (local) {
       if (localHealth?.status !== 'ok') {
         status = localHealth?.status ?? 'invalid'
@@ -3207,7 +3235,7 @@ export class ResourceManagerService {
       }
     }
 
-    return {
+    const resource: ResourceInfo = {
       id: resourceId,
       type: 'tool',
       name: tool.name,
@@ -3221,15 +3249,26 @@ export class ResourceManagerService {
         local?.active && localHealth?.status === 'ok' ? local.version : null,
       active: Boolean(local?.active && localHealth?.status === 'ok'),
       path: local?.path ?? null,
-      managed_root: local && !local.managed ? null : this.toolsDir,
+      managed_root:
+        local && (!local.managed || local.ecosupManaged) ? null : this.toolsDir,
       platform,
-      size: asset?.size ?? null,
+      size:
+        local?.ecosupManaged && local.size && local.size > 0
+          ? local.size
+          : (asset?.size ?? null),
       has_mirror: hasDownloadMirror(asset),
-      source: local && !local.managed ? 'local' : 'registry',
+      source: local?.ecosupManaged
+        ? 'ecosup'
+        : local && !local.managed
+          ? 'local'
+          : 'registry',
       homepage: tool.homepage,
       actions,
       ...(update ? { update_kind: update.kind } : {}),
-      ...(local?.managed && localHealth?.status === 'ok' && !readSha256(local.sha256)
+      ...(!local?.ecosupManaged &&
+      local?.managed &&
+      localHealth?.status === 'ok' &&
+      !readSha256(local.sha256)
         ? { checksum_missing: true }
         : {}),
       health: local
@@ -3244,6 +3283,7 @@ export class ResourceManagerService {
       installed_requires: requirementState.installed,
       missing_requires: requirementState.missing,
     }
+    return applyResourcePolicy(resource, this.ecosupEnabled)
   }
 
   private resolvePlatformAsset(asset: PlatformAsset): ResolvedPlatformAsset
@@ -3389,26 +3429,36 @@ export class ResourceManagerService {
       : toolHealth.status === 'ok'
         ? 'installed'
         : toolHealth.status
-    return {
+    const standaloneMeta = entry.ecosupManaged
+      ? ECOSUP_STANDALONE_TOOL_META[name]
+      : undefined
+    const resource: ResourceInfo = {
       id: resourceId,
       type: 'tool',
       name,
-      display_name: name,
-      description: '',
-      category: '',
+      display_name: standaloneMeta?.display_name ?? name,
+      description: standaloneMeta?.description ?? '',
+      category: standaloneMeta?.category ?? '',
       status,
       installed_version: entry.version,
       available_versions: [],
       active_version: entry.active && toolHealth.status === 'ok' ? entry.version : null,
       active: entry.active && toolHealth.status === 'ok',
       path: entry.path,
-      managed_root: this.toolsDir,
-      platform: null,
+      managed_root: entry.ecosupManaged ? null : this.toolsDir,
+      platform: entry.ecosupManaged ? currentPlatform() : null,
       size: entry.size && entry.size > 0 ? entry.size : null,
-      source: 'local',
+      source: entry.ecosupManaged ? 'ecosup' : 'local',
       homepage: '',
-      actions: entry.managed ? ['uninstall'] : ['remove_reference'],
-      ...(entry.managed && toolHealth.status === 'ok' && !readSha256(entry.sha256)
+      actions: entry.ecosupManaged
+        ? []
+        : entry.managed
+          ? ['uninstall']
+          : ['remove_reference'],
+      ...(!entry.ecosupManaged &&
+      entry.managed &&
+      toolHealth.status === 'ok' &&
+      !readSha256(entry.sha256)
         ? { checksum_missing: true }
         : {}),
       health: toolHealthInfo(entry, toolHealth),
@@ -3417,6 +3467,7 @@ export class ResourceManagerService {
       installed_requires: [],
       missing_requires: [],
     }
+    return applyResourcePolicy(resource, this.ecosupEnabled)
   }
 
   private registryPdkToResource(
@@ -3439,6 +3490,7 @@ export class ResourceManagerService {
       manifest,
       toolHealth,
       pdkInstallations,
+      this.ecosupRuntime,
     )
     return {
       id: resourceId,
@@ -3853,6 +3905,7 @@ function dependencyStateFor(
   manifest: ResourceManifest,
   toolHealth: ToolHealthByResourceId = {},
   pdkInstallations: readonly PdkInstallationSnapshot[] = [],
+  ecosupRuntime?: EcosupRuntimeInfo,
 ): { installed: string[]; missing: string[] } {
   const installed: string[] = []
   const missing: string[] = []
@@ -3864,6 +3917,7 @@ function dependencyStateFor(
         dependencyId,
         toolHealth,
         pdkInstallations,
+        ecosupRuntime,
       )
     )
       installed.push(dependencyId)
@@ -3878,10 +3932,34 @@ function resourceMatchesRegistryLock(
   resourceId: string,
   toolHealth: ToolHealthByResourceId = {},
   pdkInstallations: readonly PdkInstallationSnapshot[] = [],
+  ecosupRuntime?: EcosupRuntimeInfo,
 ): boolean {
   if (!registry) return false
+  if (ecosupRuntime) {
+    if (resourceId.startsWith('tool:')) {
+      const toolName = resourceId.slice('tool:'.length)
+      if (ecosupRuntime.tools[toolName] && toolHealth[resourceId]?.status === 'ok') {
+        return true
+      }
+    } else if (resourceId.startsWith('pdk:')) {
+      const pdkId = pdkIdFromResourceId(resourceId)
+      if (pdkId === DEFAULT_ICS55_FAMILY_ID && ecosupRuntime.pdkRoot) {
+        const expectedRoot = resolve(ecosupRuntime.pdkRoot)
+        if (
+          pdkInstallations.some(
+            (installation) =>
+              installation.familyId === pdkId &&
+              installation.readiness === 'ready' &&
+              resolve(installation.root) === expectedRoot,
+          )
+        ) {
+          return true
+        }
+      }
+    }
+  }
   const lock = registryLockForResource(registry, resourceId)
-  if (!lock || !lock.sha256) return false
+  if (!lock?.asset.sha256) return false
   if (resourceId.startsWith('pdk:')) {
     const pdkId = pdkIdFromResourceId(resourceId)
     return pdkInstallations.some(
@@ -3890,7 +3968,7 @@ function resourceMatchesRegistryLock(
         installation.version === lock.version &&
         installation.readiness === 'ready' &&
         installation.ownership === 'managed' &&
-        installation.registrySha256 === lock.sha256.toLowerCase(),
+        sourceDigests(lock.asset).includes(installation.registrySha256 ?? ''),
     )
   }
   if (!isInstalledResource(manifest, resourceId, toolHealth)) return false
@@ -3898,25 +3976,25 @@ function resourceMatchesRegistryLock(
   if (!entry) return false
   return (
     entry.version === lock.version &&
-    entry.sha256.toLowerCase() === lock.sha256.toLowerCase()
+    sourceDigests(lock.asset).includes(entry.sha256.toLowerCase())
   )
 }
 
 function registryLockForResource(
   registry: ResourceRegistry,
   resourceId: string,
-): { version: string; sha256: string } | null {
+): { version: string; asset: PlatformAsset } | null {
   if (resourceId.startsWith('tool:')) {
     const name = resourceId.slice('tool:'.length)
     const version = registry.tools.find((tool) => tool.name === name)?.versions[0]
     const { asset } = version ? selectPlatformAsset(version) : { asset: null }
-    return version && asset ? { version: version.version, sha256: asset.sha256 } : null
+    return version && asset ? { version: version.version, asset } : null
   }
   if (resourceId.startsWith('pdk:')) {
     const id = pdkIdFromResourceId(resourceId)
     const version = registry.pdks.find((pdk) => pdk.id === id)?.versions[0]
     const { asset } = version ? selectPlatformAsset(version) : { asset: null }
-    return version && asset ? { version: version.version, sha256: asset.sha256 } : null
+    return version && asset ? { version: version.version, asset } : null
   }
   return null
 }
@@ -4077,6 +4155,7 @@ function parsePlatformAssets(value: unknown): Record<string, PlatformAsset> {
     const asset = readRecord(assetValue)
     assets[platform] = {
       url: normalizeRegistryAssetUrl(readString(asset.url)),
+      ...parseMirrors(asset),
       cnb_url: readOptionalString(asset.cnb_url),
       sha256: readString(asset.sha256),
       sha256_url: readOptionalString(asset.sha256_url),
@@ -4106,6 +4185,7 @@ function parsePdkPackages(value: unknown): RegistryPdkPackage[] {
     return {
       path: readString(record.path).trim(),
       url: readString(record.url).trim(),
+      ...parseMirrors(record),
       cnb_url: readString(record.cnb_url).trim(),
       sha256: readString(record.sha256).trim().toLowerCase(),
       size: record.size == null ? null : readNumber(record.size),
@@ -4121,6 +4201,7 @@ function parseSupplementalAssets(value: unknown): RegistrySupplementalAsset[] {
     return {
       path: readString(record.path).trim(),
       url: readString(record.url).trim(),
+      ...parseMirrors(record),
       cnb_url: readOptionalString(record.cnb_url),
       sha256: readString(record.sha256).trim().toLowerCase(),
       size: record.size == null ? null : readNumber(record.size),
@@ -4542,10 +4623,12 @@ function collectUpdateCheckCandidates(
   registry: ResourceRegistry,
   manifest: ResourceManifest,
   pdkInstallations: readonly PdkInstallationSnapshot[],
+  ecosupEnabled: boolean,
 ): ResourceUpdateCheckCandidate[] {
   const candidates: ResourceUpdateCheckCandidate[] = []
 
   for (const tool of registry.tools) {
+    if (ecosupEnabled && isEcosupManagedResourceId('tool:' + tool.name)) continue
     const latest = tool.versions[0]
     const entry = manifest.installed[`tool:${tool.name}`]
     if (
@@ -4569,6 +4652,7 @@ function collectUpdateCheckCandidates(
   }
 
   for (const pdk of registry.pdks) {
+    if (ecosupEnabled && isEcosupManagedResourceId('pdk:' + pdk.id)) continue
     const latest = pdk.versions[0]
     if (!latest) continue
     const { asset } = selectPlatformAsset(latest)
@@ -4826,6 +4910,35 @@ async function assertStagedToolHealth(
 async function checkToolEntryHealth(
   entry: ToolInventoryEntry,
 ): Promise<ToolHealthStatus> {
+  if (entry.ecosupManaged) {
+    const rootExists = await isExistingDirectory(entry.path)
+    if (!rootExists) {
+      return {
+        status: 'missing',
+        path_exists: false,
+        required_markers: entry.executable ? [entry.executable] : [],
+        missing_markers: entry.executable ? [entry.executable] : [],
+      }
+    }
+    if (entry.executable) {
+      try {
+        await access(entry.executable, constants.X_OK)
+      } catch {
+        return {
+          status: 'invalid',
+          path_exists: true,
+          required_markers: [entry.executable],
+          missing_markers: [entry.executable],
+        }
+      }
+    }
+    return {
+      status: 'ok',
+      path_exists: true,
+      required_markers: entry.executable ? [entry.executable] : [],
+      missing_markers: [],
+    }
+  }
   const normalizedName = normalizeToolName(entry.name)
   const markerDefinitions = requiredToolHealthMarkers(normalizedName)
   const requiredMarkers = markerDefinitions.map((marker) => marker.path)
@@ -5311,54 +5424,37 @@ function pdkSizeAsset(asset: PlatformAsset | null) {
 }
 
 async function downloadAssetWithMirror(
-  url: string,
-  mirrorUrl: string | null | undefined,
+  asset: PlatformAsset | RegistrySupplementalAsset,
   destination: string,
   fetchImpl: typeof fetch,
-  expectedSize: number | null,
-  onProgress?: DownloadProgressListener,
-  signal?: AbortSignal,
-  hooks?: DownloadHooks,
-  mirrorFallback?: MirrorFallbackPreference,
-  mode: ResourceMirrorMode = 'auto',
-): Promise<void> {
-  const { first, second, mirror } = orderDownloadSources(
-    url,
-    mirrorUrl,
+  verify: Sha256Verifier,
+  label: string,
+  onProgress: DownloadProgressListener,
+  signal: AbortSignal | undefined,
+  hooks: DownloadHooks | undefined,
+  mirrorFallback: MirrorFallbackPreference,
+  mode: ResourceMirrorMode,
+) {
+  return downloadVerifiedSource(
+    asset,
+    destination,
+    (source) =>
+      downloadAsset(
+        source.url,
+        destination,
+        fetchImpl,
+        source.size,
+        onProgress,
+        signal,
+        hooks,
+      ),
+    verify,
+    label,
+    mirrorFallback,
     mode,
-    mirrorFallback?.prefersMirror(url) ?? false,
+    signal,
+    hooks?.onMirrorSwitch,
   )
-  const download = (source: string) =>
-    downloadAsset(source, destination, fetchImpl, expectedSize, onProgress, signal, hooks)
-
-  try {
-    await download(first)
-    if (mode === 'auto' && first === url) mirrorFallback?.clearFailover(url)
-  } catch (firstError) {
-    if (!canFailOver(second, firstError, signal)) throw firstError
-    await rm(destination, { force: true })
-    electronLogger.warn(
-      '[resources] Download failed for %s; trying %s: %s',
-      first,
-      second,
-      firstError,
-    )
-    if (second === mirror) hooks?.onMirrorSwitch?.(mirror)
-    try {
-      await download(second)
-      if (mode === 'auto') {
-        if (second === mirror) mirrorFallback?.recordFailover(url)
-        else mirrorFallback?.clearFailover(url)
-      }
-    } catch (secondError) {
-      if (isAbortError(secondError) || signal?.aborted) throw secondError
-      const message = (error: unknown) =>
-        error instanceof Error ? error.message : String(error)
-      throw new Error(`${message(firstError)}\n${message(secondError)}`, {
-        cause: secondError,
-      })
-    }
-  }
 }
 
 async function downloadAsset(

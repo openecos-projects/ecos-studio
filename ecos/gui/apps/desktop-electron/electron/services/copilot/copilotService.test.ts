@@ -70,6 +70,8 @@ function setup() {
       },
       commandSource: 'shim',
       eccVersion: '1',
+      prerequisitesReady: true,
+      missingPrerequisites: [],
       mcpSupported: true,
       detail: null,
       defaultCloudUrl: 'https://factory.openecos.com/eda',
@@ -122,6 +124,28 @@ function setup() {
 }
 
 describe('Copilot main service', () => {
+  it('blocks turns before launching an adapter and exposes missing prerequisites', async () => {
+    const { service, options, first } = setup()
+    const status = await options.getEccStatus()
+    options.getEccStatus = async () => ({
+      ...status,
+      availability: 'prerequisites_missing',
+      prerequisitesReady: false,
+      missingPrerequisites: ['slang'],
+    })
+    expect((await service.getStatus(first.caller)).eccMcp.missingPrerequisites).toEqual([
+      'slang',
+    ])
+    service.sendMessage(first.caller, { prompt: 'review' })
+    await vi.waitFor(() =>
+      expect(first.events).toEqual([
+        expect.objectContaining({ type: 'turn.error', missingPrerequisites: ['slang'] }),
+      ]),
+    )
+    expect(options.local.run).not.toHaveBeenCalled()
+    expect(options.byok.run).not.toHaveBeenCalled()
+  })
+
   it('exposes discovered models and runs loopback without reading a keyring', async () => {
     const { service, options, secrets, first } = setup()
     const baseUrl = 'http://127.0.0.1:11434/v1'

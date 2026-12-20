@@ -31,6 +31,7 @@ const candidate = {
 function setup() {
   const status = {
     config: { mode: 'byok', policy: 'workspace-write' },
+    eccMcp: { availability: 'ready', prerequisitesReady: true, mcpSupported: true },
     activeContext: context,
     activeRunId: null,
   } as CopilotStatus
@@ -148,6 +149,7 @@ describe('Copilot renderer store', () => {
 
   it('sends a separate confirmation and marks the original preview adopted', async () => {
     const { store, api, dispatch } = setup()
+    await store.refresh()
     await store.sendMessage('Preview')
     dispatch({ runId: 'r1', type: 'candidate.summary', candidate })
     dispatch({ runId: 'r1', type: 'turn.completed' })

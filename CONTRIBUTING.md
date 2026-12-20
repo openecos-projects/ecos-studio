@@ -261,7 +261,8 @@ manager and include a short rationale in the PR.
 
 ## Version and Release Notes
 
-The release workflow checks version consistency before building an AppImage.
+The release workflow checks ECC source identity, CLI protocol and ICS55 9T capabilities
+before building the Linux AppImage and deb packages.
 When changing release versions or package metadata, update all affected version
 surfaces together and run the version check through CI or the local action path
 when practical.

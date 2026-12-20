@@ -84,7 +84,9 @@ setup:
 .PHONY: setup-pdk
 setup-pdk:
 	@(cd pdk/icsprout55-pdk && { \
-		if [ -f release-files.sha256 ]; then \
+		if [ -f sha256/release-files.sha256 ]; then \
+			sha256sum --status --check sha256/release-files.sha256; \
+		elif [ -f release-files.sha256 ]; then \
 			sha256sum --status --check release-files.sha256; \
 		else \
 			for dir in $(foreach vt,H L R,$(foreach view,liberty gds,IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7C$(vt)/$(view))) IP/IO/ICsprout_55LLULP1233_IO_251013/gds; do \

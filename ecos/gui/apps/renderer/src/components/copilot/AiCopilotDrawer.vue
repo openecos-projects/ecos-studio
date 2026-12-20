@@ -30,7 +30,7 @@
           class="icon-button"
           aria-label="清空对话"
           title="清空对话"
-          :disabled="!store.turns.length || !canSend"
+          :disabled="!store.turns.length || !canManageHistory"
           @click="clearConversation"
         >
           <i class="ri-delete-bin-line" aria-hidden="true"></i>
@@ -76,19 +76,26 @@
     <div v-if="store.status" class="status">
       <span class="tag">{{ store.status.config.policy }}</span>
       <span
-        v-if="!store.status.eccMcp.mcpSupported"
+        v-if="['error', 'unsupported_cli'].includes(store.status.eccMcp.availability)"
         class="tag"
         :title="store.status.eccMcp.detail ?? undefined"
         >ECC MCP 不可用</span
       >
     </div>
+    <AgentSetup
+      v-if="store.status"
+      compact
+      :status="store.status.eccMcp"
+      :checking="store.refreshing"
+      @resources="openResources"
+    />
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
     <div v-if="store.threads.length && !showConfig" class="threads">
       <select
         aria-label="当前对话"
         :value="store.status?.selectedThreadId"
-        :disabled="!canSend"
+        :disabled="!canManageHistory"
         @change="store.selectThread(($event.target as HTMLSelectElement).value)"
       >
         <option v-for="item in store.threads" :key="item.id" :value="item.id">
@@ -97,7 +104,7 @@
       </select>
       <button
         type="button"
-        :disabled="!canSend"
+        :disabled="!canManageHistory"
         @click="store.createThread('对话 ' + (store.threads.length + 1))"
       >
         ＋ 新对话
@@ -107,7 +114,7 @@
           store.status?.selectedThreadId && store.status.selectedThreadId !== 'default'
         "
         type="button"
-        :disabled="!canSend"
+        :disabled="!canManageHistory"
         @click="removeThread"
       >
         删除
@@ -212,6 +219,7 @@
 </template>
 
 <script setup lang="ts">
+import { useEcosupStore } from '@/stores/ecosupStore'
 import { routerKey } from 'vue-router'
 import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -220,8 +228,10 @@ import { buildQuickPromptChips } from '@ecos/ai-core/playbook'
 import { AiQuickChips, AiProposalGuardBanner, AiJobTrackerCard } from '@ecos/ai-ui'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { getOptionalDesktopApi } from '@/platform/desktop'
 import { workspaceHealth } from '../flow-insights/stepAiDiagnosis'
 import { openDesktopEntry } from '@/modules/ai/entry/desktopAiActions'
+import AgentSetup from '../AgentSetup.vue'
 import CopilotModelBar from './CopilotModelBar.vue'
 import CopilotTurnCards from './CopilotTurnCards.vue'
 import { workspaceJobs } from './copilotCards'
@@ -246,7 +256,11 @@ const { draft } = storeToRefs(store)
 const notice = ref('')
 const scrollArea = ref<HTMLElement | null>(null)
 const context = computed(() => store.status?.activeContext)
-const canSend = computed(
+function openResources() {
+  store.open = false
+  void router?.push({ name: 'PluginTools' })
+}
+const canManageHistory = computed(
   () =>
     !store.busy &&
     !store.refreshing &&
@@ -255,6 +269,7 @@ const canSend = computed(
     !store.switchingMode &&
     Boolean(context.value?.workspacePath),
 )
+const canSend = computed(() => canManageHistory.value && store.agentReady)
 const workspaceLabel = computed(() => {
   const path = context.value?.workspacePath
   if (path) return context.value?.workspaceId ?? path.split(/[\\/]/).filter(Boolean).pop()
@@ -395,14 +410,34 @@ watch(
     if (value) showConfig.value = false
   },
 )
-onMounted(() => store.connect())
+const ecosup = useEcosupStore()
+watch(
+  () => ecosup.completion,
+  () => {
+    if (store.open) void store.refresh()
+  },
+)
+let unsubscribeResources: (() => void) | undefined
+
+onMounted(() => {
+  store.connect()
+  const api = getOptionalDesktopApi()
+  unsubscribeResources = api?.resources?.onChanged?.(() => {
+    if (store.open) void store.refresh()
+  })
+})
 onUnmounted(() => {
+  unsubscribeResources?.()
+  unsubscribeResources = undefined
   stopResize()
   store.disconnect()
 })
 </script>
 
 <style scoped>
+.agent-setup {
+  margin-inline: 14px;
+}
 .threads {
   display: flex;
   gap: 8px;

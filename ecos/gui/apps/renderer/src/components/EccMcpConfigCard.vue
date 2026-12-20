@@ -25,12 +25,24 @@
           ? status.eccVersion || 'detected (version unknown)'
           : 'unavailable'
       }}
-      · Frontend {{ status.frontendAvailable ? 'available' : 'unavailable' }} · Cloud
-      proxy
-      {{ status.cloudProxyAvailable ? 'available' : 'unavailable' }}
+      · Frontend {{ status.frontendAvailable ? 'available' : 'unavailable' }}
     </p>
     <code v-if="status?.command" class="ecc-mcp-card__command">{{ status.command }}</code>
-    <p v-if="status?.detail || checkFailed" class="ecc-mcp-card__detail">
+    <AgentSetup
+      v-if="status"
+      :status="status"
+      :checking="checking"
+      :hide-result="sharedPanel && ecosup.mode === 'ecosup'"
+      @resources="emit('resources')"
+    />
+    <p
+      v-if="
+        (status?.detail &&
+          !['missing_cli', 'prerequisites_missing'].includes(status.availability)) ||
+        checkFailed
+      "
+      class="ecc-mcp-card__detail"
+    >
       {{ checkFailed ? 'Could not check ECC MCP availability.' : status?.detail }}
     </p>
     <div class="ecc-mcp-card__actions">
@@ -40,7 +52,12 @@
       <button
         type="button"
         class="ecc-mcp-card__primary"
-        :disabled="checking || status?.availability !== 'ready' || !status.launch"
+        :disabled="
+          checking ||
+          status?.availability !== 'ready' ||
+          !status.prerequisitesReady ||
+          !status.launch
+        "
         @click="open = true"
       >
         Configure MCP…
@@ -55,23 +72,6 @@
       :style="{ width: 'min(42rem, 94vw)' }"
     >
       <div class="ecc-mcp-config">
-        <fieldset class="ecc-mcp-config__mode">
-          <legend>Mode</legend>
-          <label
-            ><input v-model="mode" type="radio" name="ecc-mcp-mode" value="local" />
-            Local</label
-          >
-          <label
-            ><input
-              v-model="mode"
-              type="radio"
-              name="ecc-mcp-mode"
-              value="cloud"
-              :disabled="!status?.cloudProxyAvailable"
-            />
-            Cloud</label
-          >
-        </fieldset>
         <label class="ecc-mcp-config__field">
           Policy
           <select v-model="policy">
@@ -80,16 +80,6 @@
             <option value="workspace-write">Workspace write</option>
           </select>
         </label>
-        <template v-if="mode === 'cloud'">
-          <label class="ecc-mcp-config__field">
-            Cloud URL
-            <input v-model.trim="cloudUrl" type="url" spellcheck="false" />
-          </label>
-          <p class="ecc-mcp-card__detail">
-            Set <code>{{ status?.defaultTokenEnv }}</code> in your client’s environment.
-          </p>
-        </template>
-
         <Tabs v-model:value="client" lazy>
           <TabList>
             <Tab v-for="item in clients" :key="item.id" :value="item.id">{{
@@ -132,7 +122,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { useEcosupStore } from '@/stores/ecosupStore'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import Tab from 'primevue/tab'
 import TabList from 'primevue/tablist'
@@ -141,21 +132,26 @@ import TabPanels from 'primevue/tabpanels'
 import Tabs from 'primevue/tabs'
 import {
   buildEccMcpClientSnippet,
-  ECC_MCP_DEFAULT_CLOUD_URL,
   type DesktopEccMcpAvailability,
   type DesktopEccMcpClientId,
-  type DesktopEccMcpMode,
   type DesktopEccMcpPolicy,
   type DesktopEccMcpStatus,
 } from '@ecos-studio/shared'
 import { fetchEccMcpStatus } from '@/api/eccMcp'
+import { getOptionalDesktopApi } from '@/platform/desktop'
 
-const availabilityLabels: Record<DesktopEccMcpAvailability, string> = {
+import AgentSetup from './AgentSetup.vue'
+import { useI18n } from '@/i18n'
+
+const emit = defineEmits<{ resources: [] }>()
+const { t } = useI18n()
+const availabilityLabels = computed<Record<DesktopEccMcpAvailability, string>>(() => ({
   ready: 'Ready',
   unsupported_cli: 'Unsupported contract',
-  missing_cli: 'Agent missing',
+  missing_cli: t('agentCliMissing'),
+  prerequisites_missing: t('agentMissing'),
   error: 'Check failed',
-}
+}))
 
 const clients: { id: DesktopEccMcpClientId; label: string }[] = [
   { id: 'claude-code', label: 'Claude Code' },
@@ -166,24 +162,25 @@ const status = ref<DesktopEccMcpStatus | null>(null)
 const checking = ref(false)
 const checkFailed = ref(false)
 const open = ref(false)
-const mode = ref<DesktopEccMcpMode>('local')
 const policy = ref<DesktopEccMcpPolicy>('read-only')
-const cloudUrl = ref<string>(ECC_MCP_DEFAULT_CLOUD_URL)
 const client = ref<DesktopEccMcpClientId>('claude-code')
 const copyMessage = ref('')
 
 const preview = computed(() => {
-  if (status.value?.availability !== 'ready' || !status.value.launch) return null
+  if (
+    status.value?.availability !== 'ready' ||
+    !status.value.prerequisitesReady ||
+    !status.value.launch
+  )
+    return null
   try {
     return {
       snippet: buildEccMcpClientSnippet({
         client: client.value,
-        mode: mode.value,
+        mode: 'local',
         policy: policy.value,
         command: status.value.launch.command,
         prefixArgs: status.value.launch.prefixArgs,
-        cloudUrl: cloudUrl.value,
-        tokenEnv: status.value.defaultTokenEnv,
       }),
     }
   } catch (error) {
@@ -200,20 +197,54 @@ watch([preview, open], () => {
   copyMessage.value = ''
 })
 
+let pendingRefresh = false
+
 async function refreshStatus(): Promise<void> {
-  if (checking.value) return
+  if (checking.value) {
+    pendingRefresh = true
+    return
+  }
   checking.value = true
   checkFailed.value = false
   try {
-    status.value = await fetchEccMcpStatus()
-    if (!status.value?.cloudProxyAvailable) mode.value = 'local'
+    do {
+      pendingRefresh = false
+      status.value = await fetchEccMcpStatus()
+      if (!status.value?.prerequisitesReady) open.value = false
+    } while (pendingRefresh)
   } catch {
+    pendingRefresh = false
     status.value = null
     checkFailed.value = true
   } finally {
     checking.value = false
   }
 }
+
+defineProps<{ sharedPanel?: boolean }>()
+const ecosup = useEcosupStore()
+watch(
+  () => ecosup.completion,
+  () => {
+    void refreshStatus()
+  },
+)
+let unsubscribeResources: (() => void) | undefined
+
+onMounted(() => {
+  const api = getOptionalDesktopApi()
+  unsubscribeResources = api?.resources?.onChanged?.(() => {
+    void refreshStatus()
+  })
+  void refreshStatus()
+})
+
+onUnmounted(() => {
+  unsubscribeResources?.()
+  unsubscribeResources = undefined
+})
+
+defineExpose({ refreshStatus })
 
 async function copy(text: string, kind: 'config' | 'command'): Promise<void> {
   const displayed = snippet.value
@@ -226,16 +257,16 @@ async function copy(text: string, kind: 'config' | 'command'): Promise<void> {
   }
   if (open.value && displayed === snippet.value) copyMessage.value = message
 }
-
-onMounted(refreshStatus)
 </script>
 
 <style scoped>
 .ecc-mcp-card {
   width: 100%;
-  padding: 0.875rem 1rem;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
   border: 1px solid var(--border-color);
-  border-radius: 0.625rem;
+  border-radius: 10px;
   background: var(--bg-secondary);
   color: var(--text-primary);
 }
@@ -306,17 +337,6 @@ onMounted(refreshStatus)
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
-}
-
-.ecc-mcp-config__mode {
-  display: flex;
-  gap: 1rem;
-}
-
-.ecc-mcp-config__mode label {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
 }
 
 .ecc-mcp-config__field {

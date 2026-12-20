@@ -112,3 +112,8 @@ it('namespaces the complete AI workspace contract', () => {
     'ai-workspace:open-candidate',
   ])
 })
+
+it('keeps ecosup request and progress channels stable', () => {
+  expect(desktopApiIpcChannels.ecosup).toBe('ecosup:request')
+  expect(desktopApiEventChannels.ecosupProgress).toBe('ecosup:progress')
+})

@@ -48,6 +48,14 @@
                   class="resource-share"
                   :style="{ width: breakdown.resources + '%' }"
                 ></span>
+                <span
+                  v-if="snapshot.sharedDataBytes !== undefined"
+                  class="shared-share"
+                  :style="{
+                    width:
+                      storageShare(snapshot.sharedDataBytes, snapshot.totalBytes) + '%',
+                  }"
+                ></span>
               </div>
               <dl class="storage-legend">
                 <div>
@@ -64,6 +72,12 @@
                   </dt>
                   <dd class="font-mono-tech tabular-nums">
                     {{ formatBytes(snapshot.resourceCacheBytes) }}
+                  </dd>
+                </div>
+                <div v-if="snapshot.sharedDataBytes !== undefined">
+                  <dt><span class="legend-dot shared-share"></span>{{ copy.shared }}</dt>
+                  <dd class="font-mono-tech tabular-nums">
+                    {{ formatBytes(snapshot.sharedDataBytes) }}
                   </dd>
                 </div>
               </dl>
@@ -360,6 +374,9 @@ watch(
 
 .project-share {
   background: var(--accent-color);
+}
+.shared-share {
+  background: var(--success-color, #3b9980);
 }
 .resource-share {
   background: var(--text-secondary);
