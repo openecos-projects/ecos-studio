@@ -2,7 +2,8 @@ import { copyFlowLogText } from '@/components/flowLogCopy'
 
 export async function copyText(text: string): Promise<boolean> {
   try {
-    return (await copyFlowLogText(text)).ok
+    return (await copyFlowLogText(text, (value) => navigator.clipboard.writeText(value)))
+      .ok
   } catch {
     return false
   }

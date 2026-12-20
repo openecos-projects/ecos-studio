@@ -51,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import { writeDiagnosticText } from '@/utils/writeDiagnosticText'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import type { CliInstallState } from '@ecos-studio/shared'
@@ -83,7 +84,7 @@ async function copyVersions(): Promise<void> {
     versions: versions.value,
     installer: installerStatus.value,
   })
-  await navigator.clipboard.writeText(text)
+  await writeDiagnosticText(text)
   copied.value = true
   setTimeout(() => {
     copied.value = false

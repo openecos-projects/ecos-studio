@@ -8,10 +8,25 @@ export interface ExperimentScope {
   emir: 'synthetic' | 'reported' | 'exploratory' | 'unverified' | 'excluded'
 }
 
+export interface WorkspaceSlimPreview {
+  previewId: string
+  reclaimableBytes: number
+  targetPaths: string[]
+  preservedSummary: { files: number }
+}
+
+export interface WorkspaceSlimResult {
+  freedBytes: number
+  preservedFiles: string[]
+}
+
 export interface ExperimentReadiness extends ExperimentScope {
   resumeStep?: string
   cores: number
   freeRamBytes: number
+  diskWatermark: 'green' | 'yellow' | 'red' | null
+  diskUsedPercent: number | null
+  slimCandidates: { id: string; name: string }[]
   freeDiskBytes: number | null
   cells: number | null
   fixedFrame: boolean

@@ -16,7 +16,9 @@ import '@ecos/ai-ui/styles/tokens.css'
 import { installScrollbarReveal } from './styles/scrollbarReveal'
 import 'remixicon/fonts/remixicon.css'
 import { DEFAULT_THEME_PRESET, getThemePreset } from './styles/themePresets'
+import { installRendererRecovery } from './utils/rendererRecovery'
 
+const recovery = installRendererRecovery()
 installScrollbarReveal()
 
 const app = createApp(App)
@@ -87,11 +89,13 @@ app.use(ToastService)
 app.config.errorHandler = (err, _instance, info) => {
   const summary = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
   console.error('[ECOS Studio UI Error]', { info, summary })
+  recovery.show(false)
 }
 
 router.onError((err, to) => {
   const summary = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
   console.error('[ECOS Studio Router Error]', { path: to?.fullPath ?? null, summary })
+  recovery.show(true)
 })
 
 app.use(pinia)

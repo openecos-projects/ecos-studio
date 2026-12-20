@@ -19,6 +19,7 @@ interface Context {
   installations: PdkInstallationSnapshot[]
   cli?: CliInstallState
   manifest?: ProjectManifest
+  slimCandidates?: ExperimentReadiness['slimCandidates']
   runtimeEcc?: string
   emir?: { available: boolean; exploratory: boolean; technologyIsSynthetic: boolean }
 }
@@ -149,12 +150,34 @@ function describe({ snapshot, installations, manifest, emir }: Context) {
   }
 }
 
+export function diskPressure(
+  blocks: number,
+  available: number,
+): Pick<ExperimentReadiness, 'diskUsedPercent' | 'diskWatermark'> {
+  if (
+    !Number.isFinite(blocks) ||
+    !Number.isFinite(available) ||
+    blocks <= 0 ||
+    available < 0 ||
+    available > blocks
+  )
+    return { diskUsedPercent: null, diskWatermark: null }
+  const diskUsedPercent = ((blocks - available) * 100) / blocks
+  return {
+    diskUsedPercent,
+    diskWatermark:
+      diskUsedPercent >= 85 ? 'red' : diskUsedPercent >= 70 ? 'yellow' : 'green',
+  }
+}
+
 export async function experimentReadiness(
   context: Context,
 ): Promise<ExperimentReadiness> {
   const { snapshot, cli } = context
   const { spec, design, params, installation, scope, max } = describe(context)
-  const disk = await statfs(snapshot.directory).catch(() => null)
+  const disk = await statfs(context.manifest?.root_path ?? snapshot.directory).catch(
+    () => null,
+  )
   return {
     ...scope,
     resumeStep: snapshot.flow.steps
@@ -163,6 +186,8 @@ export async function experimentReadiness(
       .find((name) => scope.activeSteps.includes(name)),
     cores: availableParallelism(),
     freeRamBytes: freemem(),
+    ...diskPressure(disk?.blocks ?? 0, disk?.bavail ?? 0),
+    slimCandidates: context.slimCandidates ?? [],
     freeDiskBytes: disk ? disk.bavail * disk.bsize : null,
     cells: max('cell_count', 'synthesis_cell_count', 'std_cell_count'),
     fixedFrame:

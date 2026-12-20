@@ -137,6 +137,7 @@
 </template>
 
 <script setup lang="ts">
+import { writeDiagnosticText } from '@/utils/writeDiagnosticText'
 import { useI18n } from '@/i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { formatResourceSize, type ResourceRow } from '@/views/pluginToolsRows'
@@ -178,7 +179,7 @@ async function copyDetails(): Promise<void> {
   const detail = props.row.errorDetail
   if (!detail) return
   try {
-    await navigator.clipboard.writeText(detail)
+    await writeDiagnosticText(detail)
     if (props.row.errorDetail !== detail) return
     copyState.value = 'copied'
   } catch {

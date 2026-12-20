@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { persistedStepName, type ExperimentReadiness } from '@ecos-studio/shared'
+import WorkspaceSlimCard from './WorkspaceSlimCard.vue'
+import { formatBytes } from '../storage/storageModel'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { sdcClockPeriods, type PreRunConfiguration } from './preRunChecks'
@@ -13,10 +15,17 @@ const props = defineProps<{
 const { label } = useWorkbenchI18n()
 const data = ref<ExperimentReadiness>()
 const loading = ref(true)
+const freed = ref<number>()
+const refresh = ref(0)
+function cleaned(bytes: number) {
+  freed.value = bytes
+  refresh.value++
+}
 defineExpose({ loading })
 watch(
-  () => props.handle,
-  async (handle, _, cleanup) => {
+  [() => props.handle, refresh],
+  async ([handle], previous, cleanup) => {
+    if (previous?.[0] !== handle) freed.value = undefined
     let current = true
     cleanup(() => {
       current = false
@@ -119,6 +128,9 @@ const macro = computed(() => {
     class="tech-card wb-card wb-stack accounts"
     :aria-label="label('Run summary', '开跑前三笔账')"
   >
+    <p v-if="freed !== undefined" role="status" class="wb-good">
+      {{ label('Freed', '已释放') }} {{ formatBytes(freed) }}
+    </p>
     <p v-if="loading" role="status">
       {{ label('Checking local resources…', '正在检查本机资源…') }}
     </p>
@@ -158,6 +170,12 @@ const macro = computed(() => {
               : label('Monitor peak memory.', '请监控内存峰值。')
           }}
         </p>
+        <WorkspaceSlimCard
+          :key="handle"
+          :handle="handle"
+          :data="data"
+          @cleaned="cleaned"
+        />
         <p :class="{ 'wb-warn': data.ecc !== 'ready' || data.pdk !== 'ready' }">
           {{ label('Offline', '离线') }} · ECC {{ data.ecc }} · PDK {{ data.pdk }}
         </p>

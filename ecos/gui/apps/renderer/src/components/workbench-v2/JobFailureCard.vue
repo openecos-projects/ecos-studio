@@ -8,6 +8,7 @@ import {
   type FailureDiagnosis,
   type FailureAction,
 } from './failureDiagnosis'
+import { copyFlowLogText } from '../flowLogCopy'
 import { copyText } from './workbenchExport'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
@@ -112,8 +113,9 @@ watch(
     feedback.value = ''
   },
 )
-async function copy(text: string) {
-  feedback.value = w((await copyText(text)) ? 'copied' : 'copyFailed')
+async function copy(text: string, report = false) {
+  const copied = report ? (await copyFlowLogText(text)).ok : await copyText(text)
+  feedback.value = w(copied ? 'copied' : 'copyFailed')
 }
 </script>
 
@@ -201,7 +203,7 @@ async function copy(text: string) {
       >
         {{ label('Copy CLI command', '复制 CLI 命令') }}
       </button>
-      <button class="wb-button" @click="copy(formatDiagnosisReport(diagnosis))">
+      <button class="wb-button" @click="copy(formatDiagnosisReport(diagnosis), true)">
         {{ w('report') }}
       </button>
       <span v-if="feedback">{{ feedback }}</span>

@@ -1137,6 +1137,31 @@ onUnmounted(() => {
 </script>
 
 <style>
+.renderer-recovery {
+  position: fixed;
+  z-index: 2147483647;
+  inset: auto 1rem 1rem;
+  margin-inline: auto;
+  max-width: 48rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--warning-color);
+  border-radius: 8px;
+  color: var(--text-primary, #222);
+  background: var(--bg-primary, white);
+  font-size: 14px;
+}
+.renderer-recovery button {
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
 /* Teleport 到 body，需非 scoped 才能作用在传送后的节点上 */
 .runtime-backend-overlay {
   position: fixed;

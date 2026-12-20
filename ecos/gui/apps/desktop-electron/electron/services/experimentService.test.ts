@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect, onTestFinished } from 'vitest'
 import type { EccWorkspaceRuntimeSnapshot } from '@ecos-studio/shared'
-import { experimentReadiness, exportReceipt } from './experimentService'
+import { diskPressure, experimentReadiness, exportReceipt } from './experimentService'
 
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'experiment-'))
@@ -158,4 +158,18 @@ it('distinguishes reported, exploratory and synthetic evidence and rejects inher
     expect(JSON.parse(json).evidenceScope.emir).toContain(mode)
     expect(json).not.toContain('constructor')
   }
+})
+
+it.each([
+  [6999, 'green'],
+  [7000, 'yellow'],
+  [8499, 'yellow'],
+  [8500, 'red'],
+  [10000, 'red'],
+])('classifies %i used blocks without rounding', (used, diskWatermark) => {
+  expect(diskPressure(10000, 10000 - used)).toEqual({
+    diskWatermark,
+    diskUsedPercent: used / 100,
+  })
+  expect(diskPressure(0, 0)).toEqual({ diskWatermark: null, diskUsedPercent: null })
 })

@@ -47,6 +47,7 @@ import StepDiagnosticPanel, {
 import { measurementCount } from '../step-dashboard/qorMetricPresentation'
 import StepMetricsPanel from '../step-dashboard/StepMetricsPanel.vue'
 import { useWorkbenchStepMetrics } from './useWorkbenchStepMetrics'
+import { copyFlowLogText } from '../flowLogCopy'
 import { copyText } from './workbenchExport'
 import type { StepGdsUnavailableReason } from '@/composables/useGdsViewLaunch'
 
@@ -286,10 +287,10 @@ function moveTab(direction: number) {
   showTab(tab)
   root.value?.querySelector<HTMLElement>(`[id="${tabId}-${tab}"]`)?.focus()
 }
-async function copy(value: string) {
+async function copy(value: string, path = false) {
   const step = props.step.id
   const tab = activeTab.value
-  const copied = await copyText(value)
+  const copied = path ? await copyText(value) : (await copyFlowLogText(value)).ok
   if (step === props.step.id && tab === activeTab.value)
     copyStatus.value = w(copied ? 'copied' : 'copyFailed')
 }
@@ -595,7 +596,7 @@ async function copy(value: string) {
             >
               {{ w('copy') }}
             </button>
-            <button type="button" class="wb-button" @click="copy(selectedPath)">
+            <button type="button" class="wb-button" @click="copy(selectedPath, true)">
               {{ t('flowReportCopyPath') }}
             </button>
           </div>
