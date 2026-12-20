@@ -224,6 +224,15 @@ export interface AutopilotConfigSnapshot {
   useMpc66: boolean
 }
 
+export interface AutopilotLlmExfiltrationConsent {
+  granted: true
+  purpose: 'rtl_repair'
+  provider: string
+  subjectUserId: string
+  fileSha256ByPath: Record<string, string>
+  expiresAt: string
+}
+
 export interface AutopilotSessionRecord {
   id: string
   ownerId: string
@@ -240,6 +249,7 @@ export interface AutopilotSessionRecord {
   rtlRecommendations?: PpaRtlAttributionRecommendation[]
   tuningSessionId?: string | null
   rtlPolicy: AutopilotRtlPolicy
+  llmExfiltrationConsent?: AutopilotLlmExfiltrationConsent | null
   targetFrequencyMhz: number | null
   config: AutopilotConfigSnapshot
   budget: AutopilotBudget

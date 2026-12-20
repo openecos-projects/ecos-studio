@@ -3,19 +3,39 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "a81077d2baabec0a217e525615c2c14839ce76ad",
+  "sourceCommit": "98880074e293a25de0f052a9013553b83cd66d2e",
   "files": [
     {
       "path": "ai-core/package.json",
       "sha256": "5c15351e6e40baece766fae09e4b86d2814cd0a21c8d3be70a45464c087b8ef6"
     },
     {
+      "path": "ai-core/src/__tests__/area.json",
+      "sha256": "dcc331df09e860b8b23acca03b32a91d408b932a6d2bb780864c0896aa626159"
+    },
+    {
+      "path": "ai-core/src/__tests__/timing.json",
+      "sha256": "8f160444517115d85b2fbba1da2a75c495716e4141cc7457e31f5ce4d8412ade"
+    },
+    {
       "path": "ai-core/src/agentPriors.ts",
-      "sha256": "2e3b847d42ebc5192c2d0a3b5f26c744f31beec7e1c401044ca31dca3174e1fc"
+      "sha256": "ac7c7898f71adabb6518e3858594358f1d3378a10c32fd1db2f812dbd72b9bab"
+    },
+    {
+      "path": "ai-core/src/areaEstimator.test.ts",
+      "sha256": "3e636eb7c15be95e5b58260487f20e7af9be6181de7ceb080426a9fcb69c2c42"
+    },
+    {
+      "path": "ai-core/src/areaEstimator.ts",
+      "sha256": "7825e599e6abe09ee8b5d3eda42f7320dd68d101ebf53f8554f8595159bca276"
+    },
+    {
+      "path": "ai-core/src/areaMeasurement.ts",
+      "sha256": "9c13e99b7500c2d04273969462b6b64046d96e7f1a9ef5a880c90dfec0f20c83"
     },
     {
       "path": "ai-core/src/autopilot.ts",
-      "sha256": "083b5631a538d24df3c4b54c4167b76071760a7e5d6b7ca86458609f32b36b4b"
+      "sha256": "c2d81aed52856614fff7c32306fc6c598722444e619702502a1b3ae899d80c74"
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
@@ -27,7 +47,7 @@
     },
     {
       "path": "ai-core/src/demoTemplates.ts",
-      "sha256": "69fd92e3c752656d6b5f2a60eeb3551eb99d8141af1f35f5d0f7de1038d0977f"
+      "sha256": "7bf24119c3ce644bad8834bbde5c914038cdb464ce76c9e2e2dcea371f9555e7"
     },
     {
       "path": "ai-core/src/designability.ts",
@@ -35,7 +55,7 @@
     },
     {
       "path": "ai-core/src/diagnosis.ts",
-      "sha256": "338a3057bd1474ce2c2525d5b08d31814f796784f66b9597ea2dd3617039827a"
+      "sha256": "44b311af006c61469f8e155bdf2ab6f6d2cb5dd6779628b856ebcb04f1cb532b"
     },
     {
       "path": "ai-core/src/eventNormalizer.ts",
@@ -43,11 +63,11 @@
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "e01f350f0ba9e0aebbad7f7a52b4e4218936f3f08c6c95e1f13c0e9b3feccb30"
+      "sha256": "60126f97fe7e6aa55a138e7188a7cc41214673400ad3ae57b14620bea5ff4bbc"
     },
     {
       "path": "ai-core/src/index.ts",
-      "sha256": "774890890070478e56b954d4cc5261220d633a99611f66b124324ebd71ef2506"
+      "sha256": "acbd4eef6c81db85406959ae55922177777c696d619be7a9349e8fd9999a9ee9"
     },
     {
       "path": "ai-core/src/intake.ts",
@@ -59,19 +79,39 @@
     },
     {
       "path": "ai-core/src/ppaSolver.ts",
-      "sha256": "c2ddc1e6cb12878c029a003b9eee9c2e062ad9e0ffbcd1d8a423fa1843241fa4"
+      "sha256": "ebdb617a4af429363105c7848425c853603890bc4796eb2060c758be274f7d57"
+    },
+    {
+      "path": "ai-core/src/proposalPolicy.test.ts",
+      "sha256": "c5ecf9e9a843c7bc37b0cd8d4c3cd2971d2a7ee06884e04392cf432bafc69b6a"
     },
     {
       "path": "ai-core/src/proposalPolicy.ts",
-      "sha256": "3a9e42af74faef9bad36ea3aa9acd2c82c16650cb13fee91b3b2eab86953090a"
+      "sha256": "e63b7780346291b3481420c8598bf3c90637855eac2d2d33c0c052fca48a5a30"
     },
     {
       "path": "ai-core/src/rtlStudio.ts",
       "sha256": "6b92452137a719b03d51c9eb2fb6a07d03ac34af733ccee11b32e2cb8178b71c"
     },
     {
+      "path": "ai-core/src/timingEstimator.test.ts",
+      "sha256": "3529470b6d3474017be81e5b9d6620d921a039e196d54e8025ab89c19b6197a0"
+    },
+    {
+      "path": "ai-core/src/timingEstimator.ts",
+      "sha256": "a331191ac910dc498437f69796e45b4d0bb831320aac5eadb5c38b8d26f9d0dd"
+    },
+    {
+      "path": "ai-core/src/timingMeasurement.ts",
+      "sha256": "190ac163601131f8fa2dfd7951c02e075a5c1079c39471fa071a1a95a46a68de"
+    },
+    {
       "path": "ai-core/src/tuning.ts",
       "sha256": "3e403c75a2b63fe6705309e97b868d34e9ef2a1fd5eece302da758655f2c8142"
+    },
+    {
+      "path": "ai-core/src/utilizationRescue.test.ts",
+      "sha256": "798e472e137c4e71bbc702438381900a3925cb16c8445e7988c96b1e1294a06d"
     },
     {
       "path": "ai-core/src/verilog.ts",
@@ -119,11 +159,11 @@
     },
     {
       "path": "ai-ui/src/components/AiDemoGallery.test.ts",
-      "sha256": "d2ef80b72dfe2a980da325cabf04d7840508c710fc8fb1c99a38fd201429c187"
+      "sha256": "dab13ba00bd3e5ec4758e83d70ff712502835c7be6dada6dfbec5f0371504650"
     },
     {
       "path": "ai-ui/src/components/AiDemoGallery.vue",
-      "sha256": "3dfae8ace77fc116fb1111ccf08d9b71d9fe1c0be53a88d003e7b759c8ee1222"
+      "sha256": "89c8d385e1f2677adadb35fb4ab3fdfd392074e11c684fa8106e23ce4c2ed613"
     },
     {
       "path": "ai-ui/src/components/AiDemoPreview.vue",
@@ -234,5 +274,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "f0b193022dac3e5a63ae772df0e36486adb9efedb98dcb7b552cdce7847a4e50"
+  "bundleSha256": "1f85abd0bcfac613c21b436344be5e119f34f8af92267dcb92e977fbab9cfec4"
 }

@@ -11,32 +11,6 @@ import { readWorkspaceFile, workspaceFiles } from './workspace-files.mjs'
 const aiSync = JSON.parse(readWorkspaceFile('packages/.ai-kit-sync.json'))
 const errorSync = JSON.parse(readWorkspaceFile('packages/.error-kit-sync.json'))
 
-// Studio owns these additions. Keep the offline estimators, measurement adapters,
-// reference data and tool policy tests outside the upstream AI Kit file list.
-const studioFiles = [
-  'ai-core/src/__tests__/area.json',
-  'ai-core/src/__tests__/timing.json',
-  'ai-core/src/areaEstimator.test.ts',
-  'ai-core/src/areaEstimator.ts',
-  'ai-core/src/areaMeasurement.ts',
-  'ai-core/src/proposalPolicy.test.ts',
-  'ai-core/src/timingEstimator.test.ts',
-  'ai-core/src/timingEstimator.ts',
-  'ai-core/src/timingMeasurement.ts',
-]
-
-// Reconcile these patches when syncing. Replacing any file with the upstream
-// bytes will remove it from the measured differences and fail this inventory.
-const studioPatches = [
-  'ai-core/src/agentPriors.ts', // ICS55 area estimation priors
-  'ai-core/src/diagnosis.ts', // utilization overflow detection and rescue
-  'ai-core/src/goldenFixtures.test.ts', // non-finite Pareto inputs
-  'ai-core/src/index.ts', // area and timing exports
-  'ai-core/src/ppaSolver.ts', // calibrated area estimates and Pareto filtering
-  'ai-core/src/proposalPolicy.ts', // PDK inspection and estimation tools
-  'ai-ui/src/components/AiDemoGallery.vue', // course lab metadata
-]
-
 describe('mirrored kit ownership', () => {
   it('keeps the published versions and schema constants in sync', () => {
     expect(ERROR_CORE_VERSION).toBe('1.0.0')
@@ -89,8 +63,8 @@ describe('mirrored kit ownership', () => {
     }
     expect({ missing: [...mirrored.keys()], local, patched }).toEqual({
       missing: [],
-      local: kit === 'ai' ? studioFiles : [],
-      patched: kit === 'ai' ? studioPatches : [],
+      local: [],
+      patched: [],
     })
   })
 })

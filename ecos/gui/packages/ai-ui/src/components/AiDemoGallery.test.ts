@@ -30,6 +30,23 @@ describe('AiDemoGallery', () => {
     expect(gallery.text()).not.toContain('AI RTL Studio')
   })
 
+  it('shows course goals and coverage only on annotated templates', () => {
+    const demo = BUILTIN_DEMO_TEMPLATES[0]
+    const lab = {
+      ...demo,
+      id: 'lab',
+      educationalGoal: '验证自检结果',
+      expectedEndStep: 'synthesis',
+      skippedChecks: ['STA', 'EMIR'],
+    }
+    const gallery = mount(AiDemoGallery, { props: { templates: [demo, lab] } })
+    const [standard, course] = gallery.findAll('article')
+    expect(standard.text()).not.toContain('课程实验')
+    expect(course.get('[title="验证自检结果"]').text()).toBe('课程实验')
+    expect(course.text()).toContain('目标终点 synthesis')
+    expect(course.text()).toContain('跳过或未覆盖 STA、EMIR · 不代表签核')
+  })
+
   it('filters by every category and restores the curated order', async () => {
     const gallery = mount(AiDemoGallery)
     const groups = [
