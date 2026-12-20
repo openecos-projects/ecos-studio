@@ -118,10 +118,16 @@ describe('ECC canonical snapshot fixtures', () => {
       'v6-invalid-missing-workspace-id.json',
       'v6-invalid-schema-version.json',
       'v6-valid.json',
+      'v7-invalid-artifact-absolute-reference.json',
+      'v7-invalid-artifact-availability.json',
+      'v7-invalid-artifact-parent-reference.json',
+      'v7-invalid-missing-workspace-id.json',
+      'v7-invalid-schema-version.json',
+      'v7-valid.json',
     ])
   })
 
-  it('accepts the valid fixture with every section ready', () => {
+  it('accepts the valid v6 fixture with every section ready', () => {
     const validated = parseEngineeringSnapshotJson(fixtureText('v6-valid.json'))
 
     expect(validated.ok).toBe(true)
@@ -158,6 +164,44 @@ describe('ECC canonical snapshot fixtures', () => {
     ).toMatchObject({ hotspotCount: 2, hotspotsTruncated: false })
   })
 
+  it('accepts the valid v7 fixture published by ECC with every section ready', () => {
+    const validated = parseEngineeringSnapshotJson(fixtureText('v7-valid.json'))
+
+    expect(validated.ok).toBe(true)
+    if (!validated.ok) return
+    expect(validated.snapshot).toMatchObject({
+      cause: 'workspace.created',
+      parameters: { design: 'gcd', frequency_mhz: 100 },
+      schemaVersion: 7,
+      workspaceId: 'workspace-fixture-v7',
+      workspaceRevision: 1,
+    })
+    for (const [name, section] of Object.entries(validated.sections)) {
+      expect(section.status, `section ${name}`).toBe('ready')
+    }
+    expect(
+      validated.sections.artifacts.status === 'ready' &&
+        validated.sections.artifacts.data.length,
+    ).toBeGreaterThan(0)
+    expect(
+      validated.sections.checklist.status === 'ready' &&
+        validated.sections.checklist.data.items[0],
+    ).toMatchObject({
+      id: 'sta.timing_signoff',
+      blocked: true,
+      state: 'failed',
+    })
+  })
+
+  it('keeps backward compatibility for ECC v7-invalid-schema-version.json (schemaVersion 6)', () => {
+    const validated = parseEngineeringSnapshotJson(
+      fixtureText('v7-invalid-schema-version.json'),
+    )
+    expect(validated.ok).toBe(true)
+    if (!validated.ok) return
+    expect(validated.snapshot.schemaVersion).toBe(6)
+  })
+
   it.each([
     [
       'v6-invalid-schema-version.json',
@@ -181,6 +225,26 @@ describe('ECC canonical snapshot fixtures', () => {
     ],
     [
       'v6-invalid-artifact-availability.json',
+      'ENGINEERING_ARTIFACT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-missing-workspace-id.json',
+      'ENGINEERING_SNAPSHOT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-artifact-absolute-reference.json',
+      'ENGINEERING_ARTIFACT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-artifact-parent-reference.json',
+      'ENGINEERING_ARTIFACT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-artifact-availability.json',
       'ENGINEERING_ARTIFACT_INVALID',
       SNAPSHOT_REBUILD_REQUIRED,
     ],
