@@ -945,6 +945,7 @@ export default {
   ecosUpgrade: '查看升级计划',
   ecosCliMismatch:
     'CLI {version} 的工具链版本不兼容，无法离线复用。Studio 将单独配置兼容的工具链。',
+  ecosOlderChannel: '当前频道提供的工具链 {version} 早于此 Studio 版本使用的工具链。',
   ecosStudioUpdate:
     '工具链 {version} 已发布。请升级 ECOS Studio 后使用，现有 PDK 将继续复用。',
   ecosUpdate: '工具链 {version} 已发布。请预览安装计划查看更新内容。',

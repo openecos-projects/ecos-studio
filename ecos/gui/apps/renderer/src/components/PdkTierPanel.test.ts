@@ -307,3 +307,17 @@ it.each(['darwin', 'win32'])(
     panel.unmount()
   },
 )
+
+it('identifies an older channel release without prompting a Studio upgrade', async () => {
+  api.run.mockResolvedValue({
+    available: true,
+    dataRoot: '/data',
+    mode: 'ecosup',
+    updateInfo: { status: 'channel_older', latestTag: 'v0.1.0-alpha.11' },
+  })
+  const panel = mount(PdkTierPanel)
+  await flushPromises()
+  expect(panel.text()).toContain('v0.1.0-alpha.11, an older release')
+  expect(panel.text()).not.toContain('Update ECOS Studio')
+  panel.unmount()
+})

@@ -112,7 +112,12 @@ export interface EcosupDiscoveryStatus {
   cliVersion?: string
 }
 export interface EcosupUpdateInfo {
-  status: 'up_to_date' | 'update_available' | 'incompatible_available' | 'error'
+  status:
+    | 'up_to_date'
+    | 'update_available'
+    | 'incompatible_available'
+    | 'channel_older'
+    | 'error'
   checkedAt: string
   currentVersion: string
   latestTag?: string
