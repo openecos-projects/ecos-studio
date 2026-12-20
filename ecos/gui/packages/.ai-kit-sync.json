@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "13104586869dc1e4e67aa6a8fb00868ebe9304f0",
+  "sourceCommit": "7b4de3a74cc1c932d35dfefe97d64db2f19440f5",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -83,7 +83,7 @@
     },
     {
       "path": "ai-core/src/proposalPolicy.test.ts",
-      "sha256": "c5ecf9e9a843c7bc37b0cd8d4c3cd2971d2a7ee06884e04392cf432bafc69b6a"
+      "sha256": "68c349d2c5a5452f139c6ed46c3857d531195953ce6830566973d57b054718f2"
     },
     {
       "path": "ai-core/src/proposalPolicy.ts",
@@ -274,5 +274,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "1f85abd0bcfac613c21b436344be5e119f34f8af92267dcb92e977fbab9cfec4"
+  "bundleSha256": "f56e45d4c3d26caf82823bde906969bed7b933d4db43d470466a87a8dadfad70"
 }

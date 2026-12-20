@@ -7,15 +7,14 @@ it('classifies every canonical tool in the host’s pinned MCP contract', () => 
     '../../../upstream/ecos-agent/mcp_contract.v1.json',
     import.meta.url,
   )
-  const web = existsSync(snapshot)
-  const contract = web
+  const contract = existsSync(snapshot)
     ? snapshot
     : new URL('../../../../../ecos-agent/contracts/mcp_contract.v1.json', import.meta.url)
   const { canonicalTools } = JSON.parse(readFileSync(contract, 'utf8')) as {
     canonicalTools: { name: string }[]
   }
   const names = new Set(canonicalTools.map((tool) => tool.name))
-  expect(names.size).toBe(web ? 28 : 31)
+  expect(names.size).toBe(31)
   for (const name of names) {
     expect(classifyToolProposalPolicy(name).requiresProposal).toBeTypeOf('boolean')
   }
