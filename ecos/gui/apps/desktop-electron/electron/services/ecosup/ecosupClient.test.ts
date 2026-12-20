@@ -34,10 +34,10 @@ const identity = {
   version,
   commit,
   cli_protocol_version: 2,
-  workspace_schema_version: 2,
+  schema_version: 2,
+  workspace_schema_version: 3,
   pdk_schema: 'ics55-v2',
   supported_pdk_profiles: ['lite', 'standard', 'full', 'ccs'].map((t) => 'ics55-9t-' + t),
-  commands: ['doctor', 'workspace create', 'pdk verify', 'check-update'],
 }
 const complete = { protocol_version: 1, event: 'complete', ok: true }
 it('streams split lines, mirror failover, stages and a final unterminated line', async () => {
@@ -236,11 +236,14 @@ esac`,
   expect(job.args?.at(-1)).toBe(command)
   service.report('{"missing_pdk_tier":"ics55-9t-nldm-extra"}')
   expect((await service.run({ action: 'status' })).missing).toBe('extra')
+  const studioPointer = join(dir, 'state/active/studio.json')
+  writeFileSync(studioPointer, JSON.stringify({ ...active, binding: bindingId }))
   expect(await service.run({ action: 'add', tier: 'extra' })).toMatchObject({
     tier: 'full',
     ccs: true,
     missing: undefined,
   })
+  rmSync(studioPointer)
   expect(job.args).toContain('ECC_PDK_ROOT=' + standard.pdk_root)
   expect(service.launch(command).args).toContain('ECC_PDK_ROOT=' + full.pdk_root)
   await service.run({ action: 'doctor' })
@@ -305,7 +308,17 @@ esac`,
   const calls = readFileSync(join(dir, 'calls'), 'utf8')
   expect(calls).toContain('--pdk-profile full --with-agent --with-cpu-sim')
   expect(calls).toMatch(/resolve .*--pdk-profile full --with-agent\n/)
-  expect(calls).toMatch(/install .*--pdk-profile full --with-agent\n/)
+  const lines = calls.split('\n')
+  const flags = '--profile studio --channel alpha --version v' + version
+  expect(lines).toContain(
+    `--json --mirror cn install ${flags} --pdk-profile full --with-agent --expected-snapshot ${digest}`,
+  )
+  expect(lines).toContain(
+    `--json --offline install ${flags} --pdk-profile standard --with-agent --expected-snapshot ${digest}`,
+  )
+  expect(lines).toContain(
+    `--json --mirror cn pdk add extra --profile studio --expected-binding ${bindingId}`,
+  )
   expect(calls).not.toMatch(/install .*--with-cpu-sim/)
   expect(calls).toContain('--json --offline install --profile studio')
   expect(calls).toContain('--json --mirror cn pdk add extra --profile studio')
@@ -342,6 +355,8 @@ it('rejects a same-version incompatible commit, missing capabilities, doctor or 
   for (const [payload, fail] of [
     [{ ...identity, commit: '0'.repeat(40) }, ''],
     [{ ...identity, supported_pdk_profiles: [] }, ''],
+    [{ ...identity, commands: [] }, ''],
+    [{ ...identity, workspace_schema_version: 2 }, ''],
     [identity, 'doctor'],
     [identity, 'pdk'],
   ] as const) {
@@ -796,3 +811,52 @@ it('rechecks runtime activity after guided resolve and keeps the verified previe
     true,
   )
 })
+
+it('validates and forwards structured error details while accepting older engines', async () => {
+  const error = {
+    protocol_version: 1,
+    event: 'error',
+    message: 'bad',
+    code: 'SHA_MISMATCH',
+    previous_active_preserved: false,
+    recoverable: true,
+  }
+  expect(parseEvent(JSON.stringify(error))).toEqual(error)
+  for (const state of ['preserved', 'restored', 'replaced', 'absent', 'unknown']) {
+    const event = { ...error, previous_active_state: state, taxonomy_code: 'integrity' }
+    const { client } = fake('echo ' + quote(event))
+    await expect(client.run(['install'], vi.fn())).rejects.toMatchObject({
+      previousActiveState: state,
+      taxonomyCode: 'integrity',
+      previousActivePreserved: false,
+    })
+  }
+  for (const bad of [
+    { previous_active_state: 'invalid' },
+    { taxonomy_code: 1 },
+    { previous_active_preserved: 'yes' },
+  ])
+    expect(() => parseEvent(JSON.stringify({ ...error, ...bad }))).toThrow(
+      'Invalid ecosup',
+    )
+})
+
+it.each(['darwin', 'win32'] as const)(
+  'reports %s as unavailable before startup discovery',
+  async (platform) => {
+    const { dir, file } = fake('exit 1')
+    const service = new PdkTierService({
+      env: { ECOS_HOME: dir, ECOSUP_BIN: file },
+      platform,
+      mirror: async () => 'auto',
+      emit: vi.fn(),
+      busy: () => false,
+      activate: vi.fn(),
+    })
+    expect(await service.run({ action: 'status' })).toMatchObject({
+      platform,
+      available: false,
+      mode: 'unavailable',
+    })
+  },
+)

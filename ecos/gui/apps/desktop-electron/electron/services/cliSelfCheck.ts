@@ -26,7 +26,7 @@ export interface EccVersionContract {
   readonly commit: string
   readonly cli_protocol_version: 2
   readonly workspace_schema_version: 3
-  readonly pdk_schema: string
+  readonly pdk_schema: 'ics55-v2'
   readonly supported_pdk_profiles: readonly string[]
 }
 
@@ -52,6 +52,12 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
   } catch {
     return null
   }
+  return versionContract(parsed)
+}
+
+const requiredProfiles = ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full']
+
+function versionContract(parsed: unknown): EccVersionContract | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const obj = parsed as Record<string, unknown>
   // P1-N18 / ADR-D7: Reject unexpected extra fields beyond the 7 frozen contract keys.
@@ -67,12 +73,12 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
   if (typeof obj.commit !== 'string' || !obj.commit.trim()) return null
   if (obj.cli_protocol_version !== 2) return null
   if (obj.workspace_schema_version !== 3) return null
-  if (typeof obj.pdk_schema !== 'string' || !obj.pdk_schema.trim()) return null
+  if (obj.pdk_schema !== 'ics55-v2') return null
+  const profiles = obj.supported_pdk_profiles
   if (
-    !Array.isArray(obj.supported_pdk_profiles) ||
-    !obj.supported_pdk_profiles.every(
-      (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
-    )
+    !Array.isArray(profiles) ||
+    !requiredProfiles.every((tier) => profiles.includes(tier)) ||
+    !profiles.every((tier) => requiredProfiles.includes(tier) || tier === 'ics55-9t-ccs')
   ) {
     return null
   }
@@ -83,7 +89,7 @@ export function parseEccVersionContract(raw: string | null): EccVersionContract 
     cli_protocol_version: 2,
     workspace_schema_version: 3,
     pdk_schema: obj.pdk_schema,
-    supported_pdk_profiles: obj.supported_pdk_profiles,
+    supported_pdk_profiles: profiles,
   }
 }
 
@@ -206,7 +212,7 @@ function probe(
             ok: false,
             detail:
               trimmed === ''
-                ? `ecc --version produced empty output (exit code ${code ?? 'null'})`
+                ? `ecc ${args.join(' ')} produced empty output (exit code ${code ?? 'null'})`
                 : trimmed,
           })
           return
@@ -227,14 +233,17 @@ export function checkCapabilities(text: string, expectedVersion?: string) {
 }
 
 export function checkCompatibility(info: unknown, expectedVersion?: string) {
-  const contract = parseEccVersionContract(JSON.stringify(info))
+  const contract = versionContract(info)
   if (
     !contract ||
     (expectedVersion !== undefined &&
-      (normalizeEccVersion(contract.version) !== normalizeEccVersion(expectedVersion) ||
+      (normalizeEccVersion(contract.version.replace(/^v/i, '')) !==
+        normalizeEccVersion(expectedVersion) ||
         contract.commit !== EXPECTED_ECC_COMMIT))
   ) {
-    throw new Error('Incompatible ECC source commit, CLI protocol or ICS55 9T capabilities')
+    throw new Error(
+      'Incompatible ECC source commit, CLI protocol or ICS55 9T capabilities',
+    )
   }
 }
 
@@ -248,10 +257,10 @@ export async function runSelfCheck(
   const run = (args: string[]) => probe(args, spawnImpl, executable, env, timeoutMs)
   const version = await run(['--version'])
   if (!version.ok) return version
-  const protocol = await run(['version', '--json'])
+  const protocol = await runVersionContractProbe(spawnImpl, executable, env, timeoutMs)
   if (!protocol.ok) return protocol
   try {
-    checkCapabilities(protocol.detail ?? '', expectedVersion)
+    checkCompatibility(protocol.contract, expectedVersion)
   } catch (error) {
     return { ok: false, detail: String(error) }
   }

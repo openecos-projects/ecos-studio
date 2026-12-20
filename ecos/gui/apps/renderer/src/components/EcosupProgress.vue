@@ -60,6 +60,13 @@ const stats = computed(() => {
 const failure = computed(
   () => result.value?.outcome === 'failed' || result.value?.outcome === 'needs_recovery',
 )
+const profileMessages = {
+  preserved: 'ecosPreserved',
+  replaced: 'ecosChanged',
+  restored: 'ecosRestored',
+  absent: 'ecosAbsent',
+  unknown: 'ecosUnknown',
+} as const
 const outcome = computed(() => {
   const r = result.value
   if (!r) return ''
@@ -79,11 +86,13 @@ const outcome = computed(() => {
     ),
     failure.value && r.code,
     failure.value && r.message,
-    r.previousActivePreserved === true
-      ? t('ecosPreserved')
-      : r.previousActivePreserved === false
-        ? t('ecosChanged')
-        : '',
+    r.previousActiveState
+      ? t(profileMessages[r.previousActiveState])
+      : r.previousActivePreserved === true
+        ? t('ecosPreserved')
+        : r.previousActivePreserved === false
+          ? t('ecosChanged')
+          : '',
   ]
     .filter(Boolean)
     .join(' ')

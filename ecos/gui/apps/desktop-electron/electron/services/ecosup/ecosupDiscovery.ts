@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { constants, accessSync, realpathSync, statSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, sep } from 'node:path'
 import {
@@ -221,6 +221,28 @@ export async function activeProfile(
   return { ccs: active?.ccs, ecc_only: active?.ecc_only, ...result, trees, env }
 }
 
+async function riscvCompiler(root: string, preferred?: string) {
+  const bin = join(root, 'bin')
+  const canonical = await realpath(root)
+  const names = (await readdir(bin)).sort()
+  let fallback: string | undefined
+  for (const name of names) {
+    const prefix = /^(riscv(?:32|64)?-[\w-]+-)gcc$/.exec(name)?.[1]
+    if (!prefix) continue
+    const path = join(bin, name)
+    try {
+      const file = await realpath(path)
+      if (!file.startsWith(canonical + sep) || !(await stat(file)).isFile()) continue
+      accessSync(file, constants.X_OK)
+    } catch {
+      continue
+    }
+    if (prefix === preferred) return path
+    fallback ??= path
+  }
+  return fallback
+}
+
 export async function managedBinding(
   client: EcosupClient,
   data: string,
@@ -310,8 +332,14 @@ export async function managedBinding(
       size,
     }
     if (id === 'ecc-fe') env.ECOS_FE_COMPILER_ROOT = env.CHIPCOMPILER_ECC_FE_ROOT = root
-    if (id === 'verilator') env.VERILATOR_ROOT = join(root, 'share/verilator')
+    if (id === 'verilator') {
+      const share = join(root, 'share/verilator')
+      if (result.env?.VERILATOR_ROOT && result.env.VERILATOR_ROOT !== share)
+        throw new Error('Incorrect VERILATOR_ROOT')
+      env.VERILATOR_ROOT = share
+    }
   }
+  const resourceRoots: string[] = []
   for (const id of [
     'riscv-toolchain',
     'ecc-fe-cpu-rtl',
@@ -322,7 +350,29 @@ export async function managedBinding(
     if (!result.trees?.[id]) continue
     const { root, version, sha256, size } = await verifyTree(id)
     tools[id] = { name: id, version, path: root, sha256, size }
+    if (id === 'riscv-toolchain') {
+      const prefix = result.env?.RISCV_PREFIX
+      const compiler = await riscvCompiler(root, prefix)
+      if (compiler) tools[id].executable = compiler
+      if (
+        prefix &&
+        compiler === join(root, 'bin', prefix + 'gcc') &&
+        !prefix.includes('/')
+      )
+        env.RISCV_PREFIX = prefix
+      for (const key of ['RISCV', 'RISCV_TOOLCHAIN'])
+        if (result.env?.[key] === root) env[key] = root
+    } else {
+      resourceRoots.push(root)
+      if (id === 'ecc-fe-soc-ysyx-am' && result.env?.ECOS_FE_SOC_ROOT === root)
+        env.ECOS_FE_SOC_ROOT = root
+    }
   }
+  if (
+    resourceRoots.length &&
+    result.env?.ECOS_FE_RESOURCE_ROOTS === resourceRoots.join(delimiter)
+  )
+    env.ECOS_FE_RESOURCE_ROOTS = result.env.ECOS_FE_RESOURCE_ROOTS
   if (
     (result.pdk_profile || result.pdk_root) &&
     (!tierName(result.pdk_profile) || !result.pdk_root)

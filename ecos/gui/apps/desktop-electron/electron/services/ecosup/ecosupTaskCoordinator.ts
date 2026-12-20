@@ -91,7 +91,12 @@ export class EcosupTaskCoordinator {
   finish(
     result: Pick<
       EcosupTaskResult,
-      'outcome' | 'message' | 'code' | 'previousActivePreserved'
+      | 'outcome'
+      | 'message'
+      | 'code'
+      | 'previousActivePreserved'
+      | 'previousActiveState'
+      | 'taxonomyCode'
     >,
   ) {
     if (!this.activeTask) return

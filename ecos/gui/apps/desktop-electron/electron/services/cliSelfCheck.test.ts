@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { parseVersionFromSelfCheckDetail } from './cliSelfCheck'
+import { EXPECTED_ECC_COMMIT } from '@ecos-studio/shared'
+import {
+  checkCompatibility,
+  parseEccVersionContract,
+  parseVersionFromSelfCheckDetail,
+} from './cliSelfCheck'
 
 describe('parseVersionFromSelfCheckDetail', () => {
   it('preserves PEP 440 prerelease versions', () => {
@@ -15,5 +20,40 @@ describe('parseVersionFromSelfCheckDetail', () => {
   it('returns null when no version is present', () => {
     expect(parseVersionFromSelfCheckDetail(null)).toBeNull()
     expect(parseVersionFromSelfCheckDetail('loader error')).toBeNull()
+  })
+})
+
+describe('ADR-D7 compatibility', () => {
+  const profiles = ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full']
+  const info = {
+    schema_version: 2,
+    version: '0.1.0a12',
+    commit: EXPECTED_ECC_COMMIT,
+    cli_protocol_version: 2,
+    workspace_schema_version: 3,
+    pdk_schema: 'ics55-v2',
+    supported_pdk_profiles: profiles,
+  }
+  it('accepts all three 9T tiers with or without CCS and matches Python prereleases', () => {
+    for (const supported_pdk_profiles of [profiles, [...profiles, 'ics55-9t-ccs']])
+      expect(() =>
+        checkCompatibility({ ...info, supported_pdk_profiles }, '0.1.0-alpha.12'),
+      ).not.toThrow()
+    expect(() => checkCompatibility(info, '0.1.0-alpha.13')).toThrow('Incompatible')
+  })
+  it('rejects extra fields, incorrect schemas and invalid tier lists in both paths', () => {
+    for (const change of [
+      { commands: [] },
+      { schema_version: 1 },
+      { workspace_schema_version: 2 },
+      { cli_protocol_version: 1 },
+      { pdk_schema: 'ics55-v1' },
+      { supported_pdk_profiles: profiles.slice(1) },
+      { supported_pdk_profiles: [...profiles, 'other'] },
+    ]) {
+      const value = { ...info, ...change }
+      expect(parseEccVersionContract(JSON.stringify(value))).toBeNull()
+      expect(() => checkCompatibility(value)).toThrow('Incompatible')
+    }
   })
 })

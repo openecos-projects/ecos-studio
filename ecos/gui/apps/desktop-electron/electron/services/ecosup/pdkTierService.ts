@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   EcosupState,
+  EcosupTaskResult,
   EcosupEvent,
   ResourceMirrorMode,
   PdkAddition,
@@ -14,7 +15,7 @@ import type {
   RuntimeManagementMode,
 } from '@ecos-studio/shared'
 import { EcosupTaskCoordinator, planFromEvent } from './ecosupTaskCoordinator'
-import { studioPointerIdentity } from './ecosupProfile'
+import { readActiveBindingId, studioPointerIdentity } from './ecosupProfile'
 import {
   inspectIncompatibleStudioProfile,
   inspectIncompatibleCliProfile,
@@ -73,7 +74,7 @@ export function missingTier(
 }
 
 interface Options {
-  enabled?: boolean
+  platform?: NodeJS.Platform
   external?: boolean
   env: NodeJS.ProcessEnv
   resources?: string
@@ -99,9 +100,19 @@ export class PdkTierService {
   private plan?: { preview: EcosupPlan; args: string[] }
   constructor(private readonly options: Options) {
     this.roots = ecosRoots(options.env)
+    if ((options.platform ?? process.platform) !== 'linux') {
+      this.mode = 'unavailable'
+      this.discoveryStatus = { kind: 'missing' }
+      return
+    }
+    if (options.external) {
+      this.mode = 'external'
+      this.discoveryStatus = { kind: 'ready' }
+      return
+    }
     const executable = findEngine(options.env, options.resources)
-    if (options.enabled !== false && !options.external && executable)
-      this.client = new EcosupClient(executable, options.env)
+    if (executable) this.client = new EcosupClient(executable, options.env)
+    else this.mode = 'unavailable'
   }
   launch(executable: string) {
     const env = this.binding?.env
@@ -145,6 +156,7 @@ export class PdkTierService {
   private state(): EcosupState {
     return {
       available: !!this.client,
+      platform: this.options.platform ?? process.platform,
       mode: this.mode,
       revision: this.tasks.revision,
       activeTask: this.tasks.activeTask,
@@ -198,10 +210,12 @@ export class PdkTierService {
   // create a separate Studio profile only if all inputs are available offline.
   private discovery?: Promise<void>
   discover() {
+    if ((this.options.platform ?? process.platform) !== 'linux') return Promise.resolve()
     this.discovery ??= this.discoverOnce()
     return this.discovery
   }
   async rediscover(): Promise<void> {
+    if ((this.options.platform ?? process.platform) !== 'linux') return
     if (this.tasks.activeTask || this.listing) return
     await this.discovery?.catch(() => undefined)
     if (this.tasks.activeTask || this.listing) return
@@ -270,7 +284,13 @@ export class PdkTierService {
             await verifiedSnapshot(client, this.roots.data, cli.snapshot_digest)
             if (await this.options.busy()) throw new Error('ECC is in use')
             const result = await client.run(
-              ['--offline', 'install', ...args],
+              [
+                '--offline',
+                'install',
+                ...args,
+                '--expected-snapshot',
+                cli.snapshot_digest,
+              ],
               () => {},
               undefined,
               cli.snapshot_digest,
@@ -376,8 +396,16 @@ export class PdkTierService {
         const selection = selectionOf(this.binding)
         if (request.tier === 'ccs') selection.ccs = ['all']
         else selection.tier = request.tier === 'extra' ? 'full' : request.tier
+        const bindingId = await readActiveBindingId(this.roots.state, 'studio')
         await mutate(
-          ['pdk', 'add', request.tier, '--profile', 'studio'],
+          [
+            'pdk',
+            'add',
+            request.tier,
+            '--profile',
+            'studio',
+            ...(bindingId ? ['--expected-binding', bindingId] : []),
+          ],
           selection,
           digest,
         )
@@ -418,7 +446,11 @@ export class PdkTierService {
           this.tasks.changed()
           if (this.options.seed && !selection.eccOnly)
             args.push('--seed', 'ecc-sizer=' + this.options.seed)
-          await mutate(['install', ...args], selection, plan.preview.snapshotDigest)
+          await mutate(
+            ['install', ...args, '--expected-snapshot', plan.preview.snapshotDigest],
+            selection,
+            plan.preview.snapshotDigest,
+          )
         }
       }
       this.tasks.finish({ outcome: 'succeeded' })
@@ -448,11 +480,16 @@ export class PdkTierService {
           cause = recoveryError
         }
       }
-      const failure = cause as Error & {
-        code?: string
-        previousActivePreserved?: boolean
-      }
-      const recovery = binding || !preserved || failure?.previousActivePreserved === false
+      const failure = cause as Error &
+        Pick<
+          EcosupTaskResult,
+          'code' | 'previousActivePreserved' | 'previousActiveState' | 'taxonomyCode'
+        >
+      const recovery =
+        binding ||
+        !preserved ||
+        (failure?.previousActivePreserved === false &&
+          failure.previousActiveState !== 'absent')
       this.tasks.finish({
         outcome: recovery ? 'needs_recovery' : cancelled ? 'cancelled' : 'failed',
         previousActivePreserved:
@@ -461,6 +498,8 @@ export class PdkTierService {
             : preserved,
         message: failure?.message ?? String(cause),
         code: failure?.code,
+        previousActiveState: failure?.previousActiveState,
+        taxonomyCode: failure?.taxonomyCode,
       })
       if (!cancelled) throw error
     }

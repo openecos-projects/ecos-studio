@@ -24,7 +24,7 @@ export function createStudioRuntime(
   let binding: Binding | undefined
   const tiers = new PdkTierService({
     external: !!external,
-    enabled: options.platform === 'linux' && !external,
+    platform: options.platform,
     env: options.env,
     resources: options.env.ECOS_ELECTRON_RESOURCES_PATH,
     seed: options.isPackaged ? seed : undefined,

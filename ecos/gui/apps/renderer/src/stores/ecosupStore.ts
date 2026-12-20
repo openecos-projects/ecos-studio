@@ -31,6 +31,12 @@ export const useEcosupStore = defineStore('ecosup', () => {
   const mode = computed(
     () => state.value.mode ?? (state.value.available ? 'ecosup' : 'unavailable'),
   )
+  const unsupportedPlatform = computed(
+    () =>
+      mode.value === 'unavailable' &&
+      !!state.value.platform &&
+      state.value.platform !== 'linux',
+  )
   const available = computed(() => state.value.available)
   const discovery = computed(() => state.value.discovery)
   const migration = computed(() => state.value.migration)
@@ -137,6 +143,8 @@ export const useEcosupStore = defineStore('ecosup', () => {
         finish(/cancel|abort/i.test(event.code) ? 'cancelled' : 'failed', event.message, {
           code: event.code,
           previousActivePreserved: event.previous_active_preserved,
+          previousActiveState: event.previous_active_state,
+          taxonomyCode: event.taxonomy_code,
         })
         return
       case 'complete':
@@ -318,6 +326,7 @@ export const useEcosupStore = defineStore('ecosup', () => {
   return {
     state,
     mode,
+    unsupportedPlatform,
     available,
     busy,
     activeTask,

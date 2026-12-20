@@ -54,8 +54,10 @@ export function applyEcosupBindingEnv(
   }
   const riscv = tools['riscv-toolchain']
   if (riscv) {
-    env.RISCV = env.RISCV_TOOLCHAIN = riscv.path
+    env.RISCV = verified.RISCV ?? riscv.path
+    env.RISCV_TOOLCHAIN = verified.RISCV_TOOLCHAIN ?? riscv.path
     env.RISCV_PREFIX =
+      verified.RISCV_PREFIX ??
       basename(riscv.executable ?? '').match(/^(riscv(?:32|64)?-[\w-]+-)gcc$/)?.[1] ??
       'riscv64-unknown-elf-'
     dirs.push(join(riscv.path, 'bin'))
@@ -66,8 +68,10 @@ export function applyEcosupBindingEnv(
     'ecc-fe-difftest-ref',
     'ecc-fe-examples',
   ].flatMap((id) => (tools[id] ? [tools[id].path] : []))
-  if (roots.length) env.ECOS_FE_RESOURCE_ROOTS = roots.join(delimiter)
-  if (tools['ecc-fe-soc-ysyx-am']) env.ECOS_FE_SOC_ROOT = tools['ecc-fe-soc-ysyx-am'].path
+  if (roots.length)
+    env.ECOS_FE_RESOURCE_ROOTS = verified.ECOS_FE_RESOURCE_ROOTS ?? roots.join(delimiter)
+  if (tools['ecc-fe-soc-ysyx-am'])
+    env.ECOS_FE_SOC_ROOT = verified.ECOS_FE_SOC_ROOT ?? tools['ecc-fe-soc-ysyx-am'].path
   if (dirs.length)
     env.PATH = [...new Set([...dirs, ...(env.PATH?.split(delimiter) ?? [])])].join(
       delimiter,

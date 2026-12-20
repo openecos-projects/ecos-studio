@@ -250,7 +250,16 @@ async function handleToolbarRefresh(): Promise<void> {
 }
 
 const resourceRows = computed<ResourceRow[]>(() => {
-  return pluginStore.resources.map((resource) => {
+  const resources = ecosup.unsupportedPlatform
+    ? pluginStore.resources.filter(
+        (resource) =>
+          resource.type !== 'pdk' &&
+          resource.provider !== 'ecosup' &&
+          !resource.platform?.startsWith('linux') &&
+          resource.id !== 'tool:ecc',
+      )
+    : pluginStore.resources
+  return resources.map((resource) => {
     if (resource.provider === 'ecosup') {
       const component =
         resource.pdk_origin === 'ecosup-archived'
@@ -293,6 +302,7 @@ const frontendSummary = computed(() => frontendReadiness(resourceRows.value))
 
 const showSuites = computed(
   () =>
+    !ecosup.unsupportedPlatform &&
     ['all', 'tools', 'pdks'].includes(categoryFilter.value) &&
     statusFilter.value === 'all' &&
     !searchQuery.value.trim(),

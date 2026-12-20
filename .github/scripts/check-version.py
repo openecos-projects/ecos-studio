@@ -115,8 +115,11 @@ def validate_ecc_protocol(payload: dict, commit: str, version: str) -> None:
         raise SystemExit(f"ERROR: unexpected ECC fields: {sorted(extra)}")
     profiles = payload.get("supported_pdk_profiles")
     required = {"ics55-9t-lite", "ics55-9t-standard", "ics55-9t-full"}
-    if (not isinstance(profiles, list) or not all(isinstance(p, str) for p in profiles)
-            or not required <= set(profiles) <= required | {"ics55-9t-ccs"}):
+    if (
+        not isinstance(profiles, list)
+        or not all(isinstance(p, str) for p in profiles)
+        or not required <= set(profiles) <= required | {"ics55-9t-ccs"}
+    ):
         raise SystemExit("ERROR: incomplete ECC supported_pdk_profiles")
 
 

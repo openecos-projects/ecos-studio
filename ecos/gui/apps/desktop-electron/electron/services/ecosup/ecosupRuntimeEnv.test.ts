@@ -91,3 +91,24 @@ it('keeps a dev compiler override and applies backend variables only for backend
   })
   expect(backend.PYTHONPATH).toBeUndefined()
 })
+
+it('uses a verified RISC-V prefix before deriving one from the selected GCC', () => {
+  const tools = {
+    'riscv-toolchain': {
+      name: 'riscv-toolchain',
+      version: '1',
+      sha256: 'abc',
+      path: '/tools',
+      executable: '/tools/bin/riscv64-elf-gcc',
+    },
+  }
+  const profile = { ...binding, tools }
+  expect(applyEcosupBindingEnv({}, profile, 'frontend').RISCV_PREFIX).toBe('riscv64-elf-')
+  expect(
+    applyEcosupBindingEnv(
+      {},
+      { ...profile, env: { RISCV_PREFIX: 'riscv32-elf-' } },
+      'frontend',
+    ).RISCV_PREFIX,
+  ).toBe('riscv32-elf-')
+})
