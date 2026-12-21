@@ -18,6 +18,7 @@ import { RunnerClient, disconnectRunnerClients } from './runnerClient'
 import { detectPersistenceCapability, ensureRunnerRunning } from './runnerLifecycle'
 import {
   RUNNER_PROTOCOL_VERSION,
+  validateIntent,
   type RunnerEvent,
   type SessionIntent,
 } from './runnerProtocol'
@@ -105,6 +106,55 @@ describe('user-level AI runner', () => {
     expect(executor).not.toHaveBeenCalled()
     chmodSync(paths.socketPath, 0o666)
     await expect(connect()).rejects.toThrow('Unsafe runner socket')
+  })
+
+  it('validates autopilot startMode and attachRunId before any work', () => {
+    const autopilot = {
+      projectRoot: '/design',
+      workspaceId: 'ws',
+      goalMode: 'safe_pass' as const,
+      rtlPolicy: 'never_edit' as const,
+    }
+    const base: SessionIntent = {
+      sessionId: 'session-1',
+      idempotencyKey: 'create-1',
+      projectRoot: '/design',
+      workspaceId: 'ws',
+      kind: 'autopilot',
+      autopilot,
+    }
+    for (const startMode of ['fresh', 'resume_existing', 'attach_active'] as const)
+      expect(
+        validateIntent({ ...base, autopilot: { ...autopilot, startMode } }),
+      ).toMatchObject({ kind: 'autopilot', autopilot: { startMode } })
+    expect(
+      validateIntent({
+        ...base,
+        autopilot: {
+          ...autopilot,
+          startMode: 'attach_active',
+          attachRunId: 'manual_run-1',
+        },
+      }),
+    ).toMatchObject({
+      autopilot: { startMode: 'attach_active', attachRunId: 'manual_run-1' },
+    })
+    expect(() =>
+      validateIntent({
+        ...base,
+        autopilot: { ...autopilot, startMode: 'bogus' as never },
+      }),
+    ).toThrow('Invalid runner input')
+    expect(() =>
+      validateIntent({
+        ...base,
+        autopilot: {
+          ...autopilot,
+          startMode: 'attach_active',
+          attachRunId: '../escape',
+        },
+      }),
+    ).toThrow('Invalid runner input')
   })
 
   it('requires a private socket, matching protocol and instance before any RPC', async () => {

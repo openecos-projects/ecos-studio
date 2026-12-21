@@ -1083,3 +1083,49 @@ it('exposes the fork preview, bundle export and agent handoff independently', as
     wrapper.unmount()
   }
 })
+
+it('shows accurate AI autopilot entry labels and tooltips for idle, resumable, running and active states', async () => {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
+    props: { ...headerProps },
+  })
+  try {
+    const controls = wrapper.get('.workbench-ai-controls')
+    expect(controls.attributes('role')).toBe('group')
+    expect(controls.attributes('aria-label')).toBe('AI Autopilot')
+    expect(wrapper.get('.identity').text()).not.toContain('AI Autopilot')
+    const entry = () => wrapper.get('.ai-autopilot-entry')
+    expect(entry().text().trim()).toBe('AI Autopilot 托管流片')
+    expect(entry().attributes('title')).toBe(
+      '进入独立 AI 自动编排页（摸底→实现→修复→签核）',
+    )
+    await entry().trigger('click')
+    expect(wrapper.emitted('autopilot')).toEqual([[]])
+
+    await wrapper.setProps({ resumable: true })
+    expect(entry().text().trim()).toBe('AI Autopilot 托管')
+    expect(entry().attributes('title')).toBe(
+      '进入独立 AI 自动编排页（支持从当前进度续接或全新托管）',
+    )
+    await wrapper.setProps({ resumable: false, status: 'failed' })
+    expect(entry().text().trim()).toBe('AI Autopilot 托管')
+
+    await wrapper.setProps({ status: 'running' })
+    expect(entry().text().trim()).toBe('交由 AI 接管')
+    expect(entry().attributes('title')).toBe(
+      '当前有手动 Flow 运行中：点击进入 AI Autopilot 页面，可一键接管当前运行，不会中断或重跑',
+    )
+    expect(entry().classes()).toContain('wb-warn')
+
+    await wrapper.setProps({
+      status: 'running',
+      activeAutopilot: { sessionId: 'ap-1', status: 'repairing' },
+    })
+    expect(entry().text()).toMatch(/AI 托管中\s+·\s+修复中/)
+    expect(entry().attributes('title')).toBe('点击查看当前 AI Autopilot 托管进度')
+    expect(entry().find('.ai-status-dot').exists()).toBe(true)
+    expect(entry().classes()).toContain('wb-good')
+  } finally {
+    wrapper.unmount()
+  }
+})

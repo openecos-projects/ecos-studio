@@ -17,6 +17,14 @@ export const AUTOPILOT_RTL_POLICIES = [
 export type AutopilotRtlPolicy = (typeof AUTOPILOT_RTL_POLICIES)[number]
 export const DEFAULT_AUTOPILOT_RTL_POLICY: AutopilotRtlPolicy = 'confirm_before_edit'
 
+export const AUTOPILOT_START_MODES = [
+  'fresh',
+  'resume_existing',
+  'attach_active',
+] as const
+export type AutopilotStartMode = (typeof AUTOPILOT_START_MODES)[number]
+export const DEFAULT_AUTOPILOT_START_MODE: AutopilotStartMode = 'fresh'
+
 export const AUTOPILOT_GOAL_MODES = [
   'safe_pass',
   'balanced_ppa',
@@ -240,6 +248,8 @@ export interface AutopilotSessionRecord {
   workspaceId: string | null
   status: AutopilotStatus
   currentStage: AutopilotStage
+  startMode?: AutopilotStartMode
+  attachedFromManualJob?: boolean
   goalMode: AutopilotGoalMode
   searchMode?: PpaSearchMode
   hardTargets?: DesignSpecTargets | null
@@ -392,6 +402,16 @@ const statusLabels: Record<AutopilotStatus, string> = {
   stopped_budget: '预算耗尽',
   cancelled: '已取消',
   failed: '失败',
+}
+
+const startModeLabels: Record<AutopilotStartMode, string> = {
+  fresh: '全新托管',
+  resume_existing: '从当前进度续接',
+  attach_active: '接管当前运行',
+}
+
+export function autopilotStartModeLabel(mode?: AutopilotStartMode): string {
+  return startModeLabels[mode ?? DEFAULT_AUTOPILOT_START_MODE]
 }
 
 export function autopilotStageIndex(stage: AutopilotStage): number {

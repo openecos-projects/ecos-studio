@@ -10,18 +10,24 @@ import {
   AiDeliveryScorecard,
 } from '@ecos/ai-ui'
 import {
+  DEFAULT_AUTOPILOT_RTL_POLICY,
+  LOCAL_SERVER_AUTOPILOT_BUDGET,
   autopilotStatusLabel,
   describePersistenceMode,
   isActiveAutopilotStatus,
+  type AutopilotStatus,
 } from '@ecos/ai-core/autopilot'
-import type {
-  AutopilotSessionSnapshot,
-  AutopilotStartRequest,
-  ProjectManifest,
-  RunnerPersistenceInfo,
+import {
+  normalizeLocalPath,
+  type AutopilotSessionSnapshot,
+  type AutopilotStartRequest,
+  type ProjectManifest,
+  type RunnerPersistenceInfo,
 } from '@ecos-studio/shared'
 import { aiRunnerApi } from '@/api/aiRunner'
 import { useWorkspace } from '@/composables/useWorkspace'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
 import { openDesktopEntry } from '../entry/desktopAiActions'
@@ -37,6 +43,123 @@ const openWorkspace = useRunnerWorkspace()
 const manifest = shallowRef<ProjectManifest>()
 const projectRoot = computed(() => manifest.value?.root_path)
 const workspaceId = ref('')
+const background = useBackgroundOperationStore()
+const backendSession = useBackendWorkspaceSession()
+const currentWorkspaceEntry = computed(
+  () =>
+    manifest.value?.workspaces.find(
+      (w) => w.workspace_id === workspaceId.value && w.status !== 'archived',
+    ) ?? null,
+)
+const backendOverview = computed(() => {
+  const path = currentWorkspaceEntry.value?.workspace_path
+  const committed = path ? backendSession.committedOverview?.(path) : null
+  if (committed) return committed
+  const data = backendSession.projection?.data
+  return data ?? null
+})
+const hasExistingProgress = computed(() => {
+  const entry = currentWorkspaceEntry.value
+  if (entry) {
+    if (
+      ['success', 'warning', 'failed', 'running', 'in_progress'].includes(
+        entry.status ?? '',
+      )
+    )
+      return true
+    if (Object.keys(entry.step_metrics ?? {}).length > 0) return true
+    if (Object.keys(entry.metrics_summary ?? {}).length > 0) return true
+  }
+  const overview = backendOverview.value
+  if (!overview) return false
+  const flow = overview.flow
+  const steps = flow && 'data' in flow ? flow.data.steps : []
+  if (steps.some((step) => step.state !== 'not-started' && step.state !== 'skipped'))
+    return true
+  const keyMetrics = overview.keyMetrics
+  if (keyMetrics && 'data' in keyMetrics && keyMetrics.data.items.length > 0) return true
+  return false
+})
+type ManualActiveRun = {
+  runId: string
+  state: string
+  description: string
+  source: 'operation' | 'manifest'
+}
+const activeAutopilotWorkspaceIds = computed(() => {
+  const ids = new Set<string>()
+  const workspace = workspaceId.value
+  if (!workspace) return ids
+  for (const item of sessions.value) {
+    if (
+      'goalMode' in item &&
+      isActiveAutopilotStatus(item.status) &&
+      item.workspaceId === workspace
+    )
+      ids.add(workspace)
+  }
+  for (const item of background.runnerSessions ?? []) {
+    if (
+      item.kind === 'autopilot' &&
+      item.workspaceId === workspace &&
+      (!projectRoot.value || item.projectRoot === projectRoot.value) &&
+      isActiveAutopilotStatus(item.status as AutopilotStatus)
+    )
+      ids.add(workspace)
+  }
+  return ids
+})
+const manualActiveRun = computed<ManualActiveRun | null>(() => {
+  const workspace = workspaceId.value
+  if (!workspace || activeAutopilotWorkspaceIds.value.has(workspace)) return null
+  const entry = currentWorkspaceEntry.value
+  const workspacePath = entry?.workspace_path ?? currentProject.value?.path ?? ''
+  const normalizedWorkspacePath = workspacePath ? normalizeLocalPath(workspacePath) : ''
+  const normalizedRoot = projectRoot.value ? normalizeLocalPath(projectRoot.value) : ''
+  const process = manifest.value?.runtime_processes?.[workspace]
+  const operation = (background.operations ?? []).find((item) => {
+    if (!['running', 'queued'].includes(item.state)) return false
+    if (
+      item.projectRoot &&
+      normalizedRoot &&
+      normalizeLocalPath(item.projectRoot) !== normalizedRoot
+    )
+      return false
+    if (
+      normalizedWorkspacePath &&
+      normalizeLocalPath(item.workspaceDirectory) === normalizedWorkspacePath
+    )
+      return true
+    return (
+      item.workspaceId === workspace &&
+      (!item.projectRoot ||
+        !normalizedRoot ||
+        normalizeLocalPath(item.projectRoot) === normalizedRoot)
+    )
+  })
+  if (operation) {
+    const runId =
+      typeof process?.run_id === 'string' && process.run_id
+        ? process.run_id
+        : operation.operationId
+    const step = operation.currentStep || operation.step || ''
+    const description = [step, operation.currentTool].filter(Boolean).join(' · ')
+    return {
+      runId,
+      state: operation.state,
+      description: description || '运行中的手动 Flow',
+      source: 'operation',
+    }
+  }
+  if (typeof process?.run_id === 'string' && process.run_id)
+    return {
+      runId: process.run_id,
+      state: 'running',
+      description: '运行中的 ECC 任务',
+      source: 'manifest',
+    }
+  return null
+})
 const status = shallowRef<RunnerPersistenceInfo>()
 const persistence = computed(
   () => status.value && describePersistenceMode(status.value.persistenceMode),
@@ -129,6 +252,23 @@ async function launch(input: AutopilotStartRequest) {
   const result = await perform(() => aiRunnerApi.startAutopilot(input))
   if (result) await select(result.sessionId)
 }
+function attachManualRun() {
+  const run = manualActiveRun.value
+  const root = projectRoot.value
+  const workspace = workspaceId.value
+  if (!run || !root || !workspace || busy.value || !status.value) return
+  void launch({
+    projectRoot: root,
+    workspaceId: workspace,
+    startMode: 'attach_active',
+    attachRunId: run.runId,
+    goalMode: 'safe_pass',
+    searchMode: 'quick_converge',
+    rtlPolicy: DEFAULT_AUTOPILOT_RTL_POLICY,
+    ppaPreflight: false,
+    budget: { ...LOCAL_SERVER_AUTOPILOT_BUDGET },
+  })
+}
 function retry() {
   if (
     session.value &&
@@ -211,6 +351,36 @@ function reconnect() {
         {{ error }}
         <button class="control" @click="reconnect">重试连接</button>
       </div>
+      <section
+        v-if="manualActiveRun"
+        class="attach-banner"
+        role="region"
+        aria-label="检测到运行中的手动任务"
+      >
+        <div class="attach-banner-copy">
+          <strong>检测到运行中的手动 Flow</strong>
+          <p>
+            检测到当前工作区 ({{ workspaceId }}) 正在后台运行手动 Flow（{{
+              manualActiveRun.runId
+            }}）。切到此页面不会中断该任务，也不会自动接管。
+          </p>
+          <small v-if="manualActiveRun.description">{{
+            manualActiveRun.description
+          }}</small>
+        </div>
+        <div class="attach-banner-actions">
+          <button
+            class="control attach-primary"
+            :disabled="busy || !status"
+            @click="attachManualRun"
+          >
+            立即交由 AI 接管当前运行
+          </button>
+          <button class="control" @click="router.push('/workspace/home')">
+            返回工作区查看实时日志
+          </button>
+        </div>
+      </section>
       <template v-if="manifest && projectRoot">
         <div class="row">
           <label
@@ -261,6 +431,18 @@ function reconnect() {
         </div>
         <p v-if="loading" role="status">正在连接托管服务…</p>
         <template v-else-if="session">
+          <div
+            v-if="session.attachedFromManualJob || session.startMode === 'attach_active'"
+            class="ai-row session-origin"
+          >
+            <span class="badge"><i class="ri-links-line" /> 已接管手动运行</span>
+          </div>
+          <div
+            v-else-if="session.startMode === 'resume_existing'"
+            class="ai-row session-origin"
+          >
+            <span class="badge"><i class="ri-history-line" /> 进度续接</span>
+          </div>
           <div v-if="session.scout" class="ai-row">
             <span class="wb-pill">{{
               scoutBadge(session.scout, session.config.noClock)
@@ -351,6 +533,8 @@ function reconnect() {
             :project-root="projectRoot"
             :workspace-id="workspaceId"
             :busy="busy || !status"
+            :manual-active-run-id="manualActiveRun?.runId ?? null"
+            :has-existing-progress="hasExistingProgress"
             @start="launch"
           />
         </template>
@@ -430,5 +614,38 @@ button:hover {
 }
 [role='alert'] {
   color: var(--error-color);
+}
+.attach-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning-color) 45%, var(--border-color));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning-color) 8%, var(--bg-secondary));
+}
+.attach-banner-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.attach-banner-copy p,
+.attach-banner-copy small {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.attach-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.attach-primary {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: var(--accent-contrast, #fff);
+  font-weight: 600;
 }
 </style>

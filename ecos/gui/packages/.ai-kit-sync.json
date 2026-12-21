@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "77337d1a22e4c8f632c5edac23361d4fbe17cd26",
+  "sourceCommit": "551f5d1619f78cf6c0ea15bcd23a641e1848e8c5",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -35,7 +35,7 @@
     },
     {
       "path": "ai-core/src/autopilot.ts",
-      "sha256": "c2d81aed52856614fff7c32306fc6c598722444e619702502a1b3ae899d80c74"
+      "sha256": "7de1447b75b828cbe8b1e5296b4dbf2a7e0c1c615809c9b44335f3f455c91c0a"
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
@@ -274,5 +274,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "f56e45d4c3d26caf82823bde906969bed7b933d4db43d470466a87a8dadfad70"
+  "bundleSha256": "96cb69ef180b0003b1d9507b803ef834fed41d6a6fd09a54dc97ba7fa36797f0"
 }

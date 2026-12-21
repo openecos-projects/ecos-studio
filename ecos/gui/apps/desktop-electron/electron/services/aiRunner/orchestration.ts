@@ -23,7 +23,9 @@ export interface ExecutionOptions {
   priorsLoader?: Pick<DesktopAgentPriorsLoader, 'getActivePriors'>
   pollMs?: number
 }
-type StepInput = Omit<EccStep, 'projectRoot' | 'runId' | 'launched'>
+type StepInput = Omit<EccStep, 'projectRoot' | 'runId' | 'launched'> & {
+  attachRunId?: string
+}
 export interface ExecutionContext extends RunnerTask {
   assess?: PpaPreflight
   job: RunnerJob
@@ -37,17 +39,42 @@ async function executeStep(ctx: ExecutionContext, input: StepInput, pollMs: numb
   if (previous) return previous
   const record = job.autopilot ?? job.tuning!
   const recovering = !!job.step
-  const step = (job.step ??= {
-    ...input,
-    projectRoot: session.projectRoot,
-    runId: runIdFor(session.sessionId, input.key),
-  })
+  let step = job.step
+  if (!step) {
+    if (input.attach) {
+      if (!input.attachRunId) throw Error('No active run to attach')
+      step = job.step = {
+        key: input.key,
+        workspaceId: input.workspaceId,
+        ...(input.sourceWorkspaceId
+          ? { sourceWorkspaceId: input.sourceWorkspaceId }
+          : {}),
+        ...(input.fromStep ? { fromStep: input.fromStep } : {}),
+        toStep: input.toStep,
+        sets: [...input.sets],
+        attach: true,
+        projectRoot: session.projectRoot,
+        runId: input.attachRunId,
+        launched: true,
+        ...(input.expectedRevision !== undefined
+          ? { expectedRevision: input.expectedRevision }
+          : {}),
+      }
+    } else {
+      const { attachRunId: _attachRunId, ...rest } = input
+      step = job.step = {
+        ...rest,
+        projectRoot: session.projectRoot,
+        runId: runIdFor(session.sessionId, input.key),
+      }
+    }
+  }
   if (step.key !== input.key) throw Error('Unexpected checkpoint')
   record.eccRunId = step.runId
   if (job.autopilot) job.autopilot.activeJobId = step.runId
   checkpoint('intent ' + step.key)
   let state = await ecc.inspect(step)
-  if (!state && !step.launched) {
+  if (!state && !step.launched && !step.attach) {
     // A detached CLI may still be registering after a crash. ECC also enforces unique run IDs.
     if (recovering) {
       await delay(pollMs, undefined, { signal })
@@ -92,6 +119,8 @@ function safeOperationalErrorMessage(error: unknown): string | null {
     return '未找到工作区版本快照，请重新打开该工作区后重试。'
   if (message.includes('Missing ECC run receipt'))
     return 'ECC 后台进程未在 60 秒内写入运行回执，请检查本机 ECC 环境与工作区日志。'
+  if (message.includes('No active run to attach'))
+    return '当前工作区没有正在运行的 ECC 任务可供接管，请改用「从当前进度续接」或「全新托管」。'
   if (message.includes('Project moved'))
     return '工程目录路径已变化或包含符号链接，请重新打开该工程。'
   if (message.includes('RTL selection too large'))

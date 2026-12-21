@@ -19,7 +19,8 @@
             :busy="busy"
             :layout="Boolean(latestLayout)"
             :stale="headerStatus === 'stale'"
-            @autopilot="router.push('/workspace/autopilot')"
+            :active-autopilot="activeAutopilot"
+            @autopilot="openAutopilot"
             @run="action('run')"
             @inspect="inspectStatus"
             @viewer="action('viewer')"
@@ -75,8 +76,9 @@
             </div>
           </details>
           <WorkspaceWorkbenchHeader
-            @autopilot="router.push('/workspace/autopilot')"
+            @autopilot="openAutopilot"
             :guided="copilot.experienceMode === 'beginner'"
+            :active-autopilot="activeAutopilot"
             :name="name"
             :pdk="configuration?.pdk"
             :frequency="clockFrequency"
@@ -548,7 +550,11 @@ import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
 import { useCopilotStore } from '@/stores/copilotStore'
 import DesktopAutoTuningSection from '@/modules/ai/tuning/DesktopAutoTuningSection.vue'
-import { autopilotStatusLabel, type AutopilotStatus } from '@ecos/ai-core/autopilot'
+import {
+  autopilotStatusLabel,
+  isActiveAutopilotStatus,
+  type AutopilotStatus,
+} from '@ecos/ai-core/autopilot'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import BeginnerWorkspaceGuide from '@/modules/ai/experience/BeginnerWorkspaceGuide.vue'
 import DesktopAutoClosureSection from '@/modules/ai/closure/DesktopAutoClosureSection.vue'
@@ -908,14 +914,27 @@ const baselineWorkspacePath = computed(
 )
 const background = useBackgroundOperationStore()
 const activeAutopilot = computed(() => {
+  const workspace = studioWorkspaceId.value
   const s = background.runnerSessions?.find(
-    (s) => s.kind === 'autopilot' && s.projectRoot === projectRoot.value,
+    (item) =>
+      item.kind === 'autopilot' &&
+      item.projectRoot === projectRoot.value &&
+      item.workspaceId === workspace &&
+      isActiveAutopilotStatus(item.status as AutopilotStatus),
   )
   return s && { ...s, status: s.status as AutopilotStatus }
 })
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
 )
+function openAutopilot() {
+  if (activeAutopilot.value)
+    void router.push({
+      path: '/workspace/autopilot',
+      query: { session: activeAutopilot.value.sessionId },
+    })
+  else void router.push('/workspace/autopilot')
+}
 const {
   result: readiness,
   busy: checking,

@@ -401,6 +401,23 @@ async function assessBeforeScout(ctx: ExecutionContext) {
   return false
 }
 
+function hydrateScoutFromOutcome(ctx: ExecutionContext, outcome: EccOutcome) {
+  const a = ctx.job.autopilot!
+  if (!a.scout || !a.inflationEstimate) {
+    scout(ctx, outcome)
+    return
+  }
+  if (a.scout.estimatedFmaxMhz == null && !a.config.noClock) {
+    const estimates = estimateScoutFrequency({
+      clockPeriodNs: outcome.clockPeriodNs ?? a.scout.clockPeriodNs ?? null,
+      setupWnsNs: outcome.metrics.setupWns,
+      measuredFrequencyMaxMhz: outcome.metrics.frequencyMaxMhz,
+    })
+    if (estimates.estimatedFmaxMhz)
+      Object.assign(a.scout, estimates, { mode: 'full_sta' })
+  }
+}
+
 export async function autopilotExecutor(ctx: ExecutionContext) {
   const { job } = ctx
   const a = job.autopilot!
@@ -460,48 +477,135 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
     stage(ctx, r.ok ? 'first_pass' : 'repair')
   }
   if (a.currentStage === 'first_pass') {
-    const estimate = a.inflationEstimate!
-    const util = Math.min(estimate.recommendedCoreUtil, estimate.plannedCoreUtil)
-    const sets = ['floorplan.core_util=' + util]
-    const { qorProfile, powerBudgetW } = buildPpaObjectiveContract(a)
-    const strategy = {
-      area_optimized: 'AREA 2',
-      low_power: 'AREA 6',
-      timing_critical: 'DELAY 4',
-      balanced: null,
-    }[qorProfile]
-    if (strategy) sets.push('qor.profile=' + qorProfile, 'synthesis.strategy=' + strategy)
-    if (powerBudgetW != null) sets.push('qor.power_budget_w=' + powerBudgetW)
-    if (!a.config.noClock && a.scout?.appliedFrequencyMhz)
-      sets.push('design.frequency_mhz=' + a.scout.appliedFrequencyMhz)
-    await ctx.run({
-      key: 'first_pass',
-      workspaceId: a.workspaceId,
-      fromStep: 'synthesis',
-      toStep: 'emir',
-      sets,
-    })
-    if (a.scout?.estimatedFmaxMhz == null && !a.config.noClock) {
-      const first = job.outcomes.first_pass
-      const estimates = estimateScoutFrequency({
-        clockPeriodNs: first.clockPeriodNs ?? a.scout?.clockPeriodNs ?? null,
-        setupWnsNs: first.metrics.setupWns,
-        measuredFrequencyMaxMhz: first.metrics.frequencyMaxMhz,
+    const startMode = a.startMode ?? 'fresh'
+    if (startMode === 'fresh') {
+      const estimate = a.inflationEstimate!
+      const util = Math.min(estimate.recommendedCoreUtil, estimate.plannedCoreUtil)
+      const sets = ['floorplan.core_util=' + util]
+      const { qorProfile, powerBudgetW } = buildPpaObjectiveContract(a)
+      const strategy = {
+        area_optimized: 'AREA 2',
+        low_power: 'AREA 6',
+        timing_critical: 'DELAY 4',
+        balanced: null,
+      }[qorProfile]
+      if (strategy)
+        sets.push('qor.profile=' + qorProfile, 'synthesis.strategy=' + strategy)
+      if (powerBudgetW != null) sets.push('qor.power_budget_w=' + powerBudgetW)
+      if (!a.config.noClock && a.scout?.appliedFrequencyMhz)
+        sets.push('design.frequency_mhz=' + a.scout.appliedFrequencyMhz)
+      await ctx.run({
+        key: 'first_pass',
+        workspaceId: a.workspaceId,
+        fromStep: 'synthesis',
+        toStep: 'emir',
+        sets,
       })
-      if (a.scout && estimates.estimatedFmaxMhz)
-        Object.assign(a.scout, estimates, { mode: 'full_sta' })
+      if (a.scout?.estimatedFmaxMhz == null && !a.config.noClock) {
+        const first = job.outcomes.first_pass
+        const estimates = estimateScoutFrequency({
+          clockPeriodNs: first.clockPeriodNs ?? a.scout?.clockPeriodNs ?? null,
+          setupWnsNs: first.metrics.setupWns,
+          measuredFrequencyMaxMhz: first.metrics.frequencyMaxMhz,
+        })
+        if (a.scout && estimates.estimatedFmaxMhz)
+          Object.assign(a.scout, estimates, { mode: 'full_sta' })
+      }
+      stage(ctx, 'repair')
+    } else if (job.outcomes.first_pass) {
+      hydrateScoutFromOutcome(ctx, job.outcomes.first_pass)
+      stage(ctx, 'repair')
+    } else if (startMode === 'attach_active') {
+      const liveRunId = (await ctx.ecc.activeRun?.(a.projectRoot, a.workspaceId))?.runId
+      const attachRunId = liveRunId ?? job.attachRunId
+      if (!attachRunId) throw Error('No active run to attach')
+      let outcome = await ctx.run({
+        key: 'first_pass',
+        workspaceId: a.workspaceId,
+        toStep: 'emir',
+        sets: [],
+        attach: true,
+        attachRunId,
+      })
+      if (!outcome.ok) {
+        const after = await ctx.ecc.workspaceOutcome?.(
+          a.projectRoot,
+          a.workspaceId,
+          'emir',
+        )
+        if (after?.state === 'partial') {
+          a.timeline.push({
+            id: randomUUID(),
+            timestamp: now(),
+            stage: 'first_pass',
+            level: 'action',
+            title: '已接管的阶段任务完成，继续执行剩余流程',
+            detail: '将保留已完成步骤，通过 --resume 续跑剩余后端与签核步骤。',
+          })
+          outcome = await ctx.run({
+            key: 'first_pass_resume',
+            workspaceId: a.workspaceId,
+            toStep: 'emir',
+            sets: [],
+          })
+          job.outcomes.first_pass = outcome
+        }
+      }
+      hydrateScoutFromOutcome(ctx, outcome)
+      stage(ctx, 'repair')
+    } else {
+      const existing = await ctx.ecc.workspaceOutcome?.(
+        a.projectRoot,
+        a.workspaceId,
+        'emir',
+      )
+      if (
+        existing &&
+        (existing.state === 'failed' || existing.state === 'completed') &&
+        existing.outcome
+      ) {
+        job.outcomes.first_pass = existing.outcome
+        a.timeline.push({
+          id: randomUUID(),
+          timestamp: now(),
+          stage: 'first_pass',
+          level: 'info',
+          title: '检测到工作区已有流程结果，直接进入 AI 诊断与签核评估',
+          detail:
+            existing.state === 'completed'
+              ? '沿用工作区已完成的流程进度。'
+              : '将直接针对已记录的失败步骤进行诊断与修复。',
+        })
+        hydrateScoutFromOutcome(ctx, existing.outcome)
+        stage(ctx, 'repair')
+      } else {
+        const outcome = await ctx.run({
+          key: 'first_pass',
+          workspaceId: a.workspaceId,
+          toStep: 'emir',
+          sets: [],
+        })
+        hydrateScoutFromOutcome(ctx, outcome)
+        stage(ctx, 'repair')
+      }
     }
-    stage(ctx, 'repair')
   }
   if (a.currentStage === 'repair') {
     if (!(await repair(ctx)) || !(await pareto(ctx))) return
     stage(ctx, 'harden')
   }
   if (a.currentStage === 'harden') {
+    const attached = job.outcomes.first_pass
+    const alreadyHardened =
+      a.startMode === 'attach_active' &&
+      a.repairRound === 0 &&
+      !job.outcomes.pareto &&
+      !!attached?.ok &&
+      attached.completed.includes('harden')
     await ctx.run({
       key: 'harden',
       workspaceId: a.workspaceId,
-      fromStep: 'harden',
+      fromStep: alreadyHardened ? undefined : 'harden',
       toStep: 'harden',
       sets: [],
     })
