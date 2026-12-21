@@ -590,6 +590,19 @@
         <header>
           <p class="manager-eyebrow">{{ t('projectsViewProjectRoot') }}</p>
           <h2 id="new-project-title">{{ t('projectsViewNewProjectDetail') }}</h2>
+          <button
+            type="button"
+            class="secondary-button mt-2"
+            data-testid="projects-new-simple-mode"
+            @click="openSimpleRtlIntakeFromProjects"
+          >
+            <i class="ri-flashlight-line" aria-hidden="true"></i>
+            <span>{{
+              locale === 'zh-CN'
+                ? '极简模式：选 RTL 一键建工程并跑后端'
+                : 'Simple Mode: Select RTL & Auto-Run'
+            }}</span>
+          </button>
         </header>
 
         <label class="form-field">
@@ -1108,6 +1121,7 @@ import {
   consumeWorkspaceManagementReturnRoute,
   requestWorkspaceWizard,
 } from '@/utils/workspaceNavigation'
+import { openDesktopEntry } from '@/modules/ai/entry/desktopAiActions'
 import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
 import ProjectSpecDraftSection from '@/components/project-hub/ProjectSpecDraftSection.vue'
 import { normalizeDesignSpecDraft } from '@/components/project-hub/projectSpecDraft'
@@ -1197,7 +1211,7 @@ import {
   removeProjectHistoryEntry,
 } from '@/utils/projectHistory'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { requestConfirmation } = useConfirmDialog()
 
 type BranchDraft = WorkspaceBranchDraft
@@ -2858,6 +2872,11 @@ function closeNewProjectDialog() {
   projectRootError.value = ''
   projectSpecDraft.value = null
   resetProjectMpcSpec()
+}
+
+function openSimpleRtlIntakeFromProjects() {
+  closeNewProjectDialog()
+  openDesktopEntry('local_intake')
 }
 
 function openProjectMpcSelection() {

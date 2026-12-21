@@ -37,6 +37,10 @@ function setup() {
   const copilot = {
     saveConfig: vi.fn(async (input) => input),
     getStatus: vi.fn(async () => status),
+    discoverLocalModels: vi.fn(async () => [model]),
+    discoverLocalConfigs: vi.fn(async () => []),
+    pickLocalConfigFile: vi.fn(async () => ({ canceled: true })),
+    importLocalConfig: vi.fn(async () => status.config),
     fetchModels: vi.fn(async () => ({ models: ['llama'] })),
     diagnoseAiProvider: vi.fn(async () => ({
       reachable: true,
@@ -61,7 +65,7 @@ function setup() {
   }
   bridge.mockReturnValue({ copilot })
   const wrapper = mount(CopilotConfigPopover, {
-    props: { status },
+    props: { status, initialView: 'advanced' },
     global: { plugins: [createPinia()] },
   })
   return {
@@ -163,4 +167,106 @@ it('checks connectivity before choosing a model and shows local routing', async 
   expect(wrapper.text()).toContain('已绕过代理')
   expect(wrapper.text()).toContain('HTTP 200')
   expect(copilot.saveConfig).not.toHaveBeenCalled()
+})
+
+describe('simple mode local model and config import', () => {
+  it('defaults to simple mode, shows no_models Ollama guidance, and imports local configs in one click', async () => {
+    const localConfig = {
+      id: 'cfg-1',
+      label: 'DeepSeek Flash (免费托管)',
+      sourceType: 'managed-env' as const,
+      sourcePath: '/var/tmp/ecc-web-yell-try-managed-ai.env',
+      provider: 'anthropic' as const,
+      baseUrl: 'https://api.wallvps.fun',
+      model: 'deepseek-flash',
+      hasApiKey: true,
+      networkScope: 'external' as const,
+    }
+    const status = {
+      config: {
+        mode: 'byok',
+        sourceKind: 'local-discovered',
+        localCliTool: 'claude',
+        egressPolicy: 'local_only',
+        policy: 'read-only',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: '',
+        byokProvider: 'openai-compatible',
+        credentialMode: 'none',
+        encryptionAvailable: false,
+        hasApiKey: false,
+      },
+      localModels: [
+        {
+          providerLabel: 'Ollama',
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: '',
+          transport: 'openai-compatible',
+          status: 'no_models',
+          networkScope: 'loopback',
+          requiresApiKey: false,
+        },
+      ],
+      localConfigs: [localConfig],
+      localClis: { claude: { availability: 'ready' } },
+    } as CopilotStatus
+    const importedConfig = {
+      ...status.config,
+      sourceKind: 'cloud-byok' as const,
+      egressPolicy: 'external_allowed' as const,
+      byokProvider: 'anthropic' as const,
+      baseUrl: 'https://api.wallvps.fun',
+      model: 'deepseek-flash',
+      credentialMode: 'file' as const,
+      hasApiKey: true,
+    }
+    const copilot = {
+      saveConfig: vi.fn(async (input) => ({ ...status.config, ...input })),
+      getStatus: vi.fn(async () => status),
+      discoverLocalModels: vi.fn(async () => status.localModels),
+      discoverLocalConfigs: vi.fn(async () => [localConfig]),
+      pickLocalConfigFile: vi.fn(async () => ({ canceled: true })),
+      importLocalConfig: vi.fn(async () => importedConfig),
+      fetchModels: vi.fn(async () => ({ models: ['qwen-local'] })),
+      diagnoseAiProvider: vi.fn(),
+      probeCapabilities: vi.fn(),
+    }
+    bridge.mockReturnValue({ copilot })
+    const wrapper = mount(CopilotConfigPopover, {
+      props: { status },
+      global: { plugins: [createPinia()] },
+    })
+    expect(wrapper.text()).toContain('检测到本机 Ollama 服务已运行')
+    expect(wrapper.text()).toContain('DeepSeek Flash (免费托管)')
+    const importBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('一键导入'))!
+    expect(importBtn.attributes('disabled')).toBeDefined()
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await importBtn.trigger('click')
+    await flushPromises()
+    expect(copilot.importLocalConfig).toHaveBeenCalledWith({
+      sourcePath: '/var/tmp/ecc-web-yell-try-managed-ai.env',
+      allowExternal: true,
+    })
+    expect(wrapper.text()).toContain('已导入并启用：deepseek-flash')
+
+    // Probing a custom local/intranet endpoint in simple mode
+    await wrapper
+      .get('[aria-label="本机或内网模型地址"]')
+      .setValue('http://10.19.20.5:8000')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('探测模型'))!
+      .trigger('click')
+    await flushPromises()
+    expect(copilot.fetchModels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseUrl: 'http://10.19.20.5:8000/v1',
+        allowPlaintextHttp: true,
+        egressPolicy: 'intranet_only',
+      }),
+    )
+    expect(wrapper.text()).toContain('qwen-local')
+  })
 })

@@ -40,19 +40,28 @@ async function hasOllama(env: NodeJS.ProcessEnv): Promise<boolean> {
   return false
 }
 
-function modelNames(body: string, tags: boolean): string[] {
+function modelNames(body: string, tags: boolean): { valid: boolean; names: string[] } {
   const json = JSON.parse(body)
-  const items = tags ? json?.models : json?.data
-  if (!Array.isArray(items)) return []
-  return items
-    .map((item) => (tags ? (item?.name ?? item?.model) : item?.id))
-    .filter(
-      (name): name is string =>
-        typeof name === 'string' &&
-        !!name.trim() &&
-        name.length <= 256 &&
-        !/\p{Cc}/u.test(name),
-    )
+  if (!json || typeof json !== 'object') return { valid: false, names: [] }
+  const items = tags ? json.models : json.data
+  if (!Array.isArray(items)) {
+    return {
+      valid: !tags && json.object === 'list' && items === null,
+      names: [],
+    }
+  }
+  return {
+    valid: true,
+    names: items
+      .map((item) => (tags ? (item?.name ?? item?.model) : item?.id))
+      .filter(
+        (name): name is string =>
+          typeof name === 'string' &&
+          !!name.trim() &&
+          name.length <= 256 &&
+          !/\p{Cc}/u.test(name),
+      ),
+  }
 }
 
 // Direct HTTP with no proxy, DNS, redirects, shared agent or ambient auth.
@@ -60,7 +69,7 @@ function probe(
   port: number,
   tags: boolean,
   signal: AbortSignal,
-): Promise<string[] | null> {
+): Promise<{ valid: boolean; names: string[] } | null> {
   return new Promise((resolve) => {
     const request = get(
       {
@@ -74,7 +83,7 @@ function probe(
         response.on('error', () => resolve(null))
         if (response.statusCode !== 200) {
           response.destroy()
-          resolve([])
+          resolve({ valid: false, names: [] })
           return
         }
         const chunks: Buffer[] = []
@@ -83,14 +92,14 @@ function probe(
           bytes += chunk.length
           if (bytes > 1024 * 1024) {
             response.destroy()
-            resolve([])
+            resolve({ valid: false, names: [] })
           } else chunks.push(chunk)
         })
         response.on('end', () => {
           try {
             resolve(modelNames(Buffer.concat(chunks).toString('utf8'), tags))
           } catch {
-            resolve([])
+            resolve({ valid: false, names: [] })
           }
         })
       },
@@ -116,6 +125,7 @@ export async function discoverLocalModels(
     ),
   ])
   let ollamaResponded = false
+  let ollamaValidApi = false
   const models = await Promise.all(
     [...ports].map(async ([port, providerLabel]) => {
       const isOllama = providerLabel === 'Ollama'
@@ -125,13 +135,20 @@ export async function discoverLocalModels(
       ])
       if (port === ollama && responses.some((result) => result !== null))
         ollamaResponded = true
-      return [...new Set(responses.flatMap((names) => names ?? []))].map((model) =>
-        discovered(port, providerLabel, model, 'ready'),
+      if (port === ollama && responses.some((result) => result?.valid))
+        ollamaValidApi = true
+      return [...new Set(responses.flatMap((result) => result?.names ?? []))].map(
+        (model) => discovered(port, providerLabel, model, 'ready'),
       )
     }),
   )
   const results = models.flat()
-  if (!ollamaResponded && (await installed))
+  if (
+    ollamaValidApi &&
+    !results.some((m) => m.baseUrl === `http://127.0.0.1:${ollama}/v1`)
+  )
+    results.push(discovered(ollama, 'Ollama', '', 'no_models'))
+  else if (!ollamaResponded && (await installed))
     results.push(discovered(ollama, 'Ollama', '', 'daemon_stopped'))
   return results
 }

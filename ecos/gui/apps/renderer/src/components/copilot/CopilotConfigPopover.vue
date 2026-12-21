@@ -1,257 +1,295 @@
 <template>
   <form class="config" aria-label="Copilot 设置" @submit.prevent="save">
     <div class="summary">
-      <strong>{{ title }}</strong
-      ><span class="badge">{{ policies[egress] }}</span>
-    </div>
-    <div v-if="endpointSource" class="badges">
-      <span
-        v-for="(label, key) in badges"
-        :key="key"
-        class="badge"
-        :data-ready="capabilities?.[key]"
-        >{{ capabilities ? (capabilities[key] ? '✓' : '×') : '·' }} {{ label }}</span
-      >
-      <span v-if="probe">{{ probe.latencyMs }} ms</span>
-    </div>
-    <p v-for="hint in hints" :key="hint" class="warning">{{ hint }}</p>
-    <label
-      >模型来源
-      <select v-model="source" aria-label="模型来源" @change="changeSource">
-        <option value="local-discovered">本机已部署模型（自动发现 · 推荐）</option>
-        <option value="intranet-server">局域网自建大模型</option>
-        <option value="local-cli">本机 CLI 订阅（Claude / Codex）</option>
-        <option value="cloud-byok">第三方 API Key</option>
-        <option value="offline">纯离线分析（无模型）</option>
-      </select>
-    </label>
-    <template v-if="source === 'local-discovered'">
-      <div class="summary">
-        <span>仅扫描本机 · 无需 Key</span
-        ><button type="button" :disabled="busy" @click="scan">重新扫描</button>
-      </div>
-      <p v-if="!local.length">未发现服务。请启动本机模型后重新扫描。</p>
-      <div class="models">
-        <button
-          v-for="item in local"
-          :key="item.baseUrl + item.model"
-          type="button"
-          class="model"
-          :disabled="busy || item.status !== 'ready'"
-          :aria-pressed="item.model === model && item.baseUrl === baseUrl"
-          @click="choose(item)"
-        >
-          <strong>{{ item.model || '服务未启动' }}</strong>
-          <small>{{ item.providerLabel }} · {{ item.baseUrl }}</small>
-        </button>
-      </div>
-    </template>
-    <template v-else-if="source === 'local-cli'">
+      <strong>{{ title }}</strong>
       <div class="row">
+        <span class="badge">{{ policies[egress] }}</span>
+        <div class="mode-switch" role="group" aria-label="模型配置视图">
+          <button
+            type="button"
+            :aria-pressed="configView === 'simple'"
+            @click="configView = 'simple'"
+          >
+            简单模式
+          </button>
+          <button
+            type="button"
+            :aria-pressed="configView === 'advanced'"
+            @click="configView = 'advanced'"
+          >
+            高级配置
+          </button>
+        </div>
+      </div>
+    </div>
+    <CopilotSimpleModelSetup
+      v-if="configView === 'simple'"
+      ref="simpleSetup"
+      :status="props.status"
+      @updated="syncFromSaved"
+    />
+    <template v-else>
+      <div v-if="endpointSource" class="badges">
+        <span
+          v-for="(label, key) in badges"
+          :key="key"
+          class="badge"
+          :data-ready="capabilities?.[key]"
+          >{{ capabilities ? (capabilities[key] ? '✓' : '×') : '·' }} {{ label }}</span
+        >
+        <span v-if="probe">{{ probe.latencyMs }} ms</span>
+      </div>
+      <p v-for="hint in hints" :key="hint" class="warning">{{ hint }}</p>
+      <label
+        >模型来源
+        <select v-model="source" aria-label="模型来源" @change="changeSource">
+          <option value="local-discovered">本机已部署模型（自动发现 · 推荐）</option>
+          <option value="intranet-server">局域网自建大模型</option>
+          <option value="local-cli">本机 CLI 订阅（Claude / Codex）</option>
+          <option value="cloud-byok">第三方 API Key</option>
+          <option value="offline">纯离线分析（无模型）</option>
+        </select>
+      </label>
+      <template v-if="source === 'local-discovered'">
+        <div class="summary">
+          <span>仅扫描本机 · 无需 Key</span
+          ><button type="button" :disabled="busy" @click="scan">重新扫描</button>
+        </div>
+        <p v-if="local.some((item) => item.status === 'no_models')">
+          检测到本机 Ollama 服务已运行，但尚未拉取模型（可执行 ollama pull 后重新扫描）。
+        </p>
+        <p v-else-if="!local.length">未发现服务。请启动本机模型后重新扫描。</p>
+        <div class="models">
+          <button
+            v-for="item in local"
+            :key="item.baseUrl + item.model"
+            type="button"
+            class="model"
+            :disabled="busy || item.status !== 'ready'"
+            :aria-pressed="item.model === model && item.baseUrl === baseUrl"
+            @click="choose(item)"
+          >
+            <strong>{{
+              item.model ||
+              (item.status === 'no_models' ? '服务已运行 · 未拉取模型' : '服务未启动')
+            }}</strong>
+            <small>{{ item.providerLabel }} · {{ item.baseUrl }}</small>
+          </button>
+        </div>
+      </template>
+      <template v-else-if="source === 'local-cli'">
+        <div class="row">
+          <label
+            >本机客户端<select v-model="localCliTool">
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+            </select></label
+          >
+          <span class="badge" :title="cli.detail ?? cli.version ?? ''">{{
+            readiness[cli.availability]
+          }}</span>
+        </div>
+        <p v-if="blocked" role="alert" class="warning">
+          已阻止 · Claude / Codex
+          默认连接公网服务，请改用本机或内网模型，或明确选择允许公网。
+        </p>
+      </template>
+      <p v-else-if="source === 'offline'">
+        不调用大模型。保留工作区诊断、PPA 求解器和本地工具。
+      </p>
+      <template v-else>
+        <div class="row">
+          <label v-if="source === 'cloud-byok'"
+            >服务预设<select v-model="preset" @change="selectPreset">
+              <option v-for="item in presets" :key="item.id" :value="item.id">
+                {{ item.label }}
+              </option>
+            </select></label
+          >
+          <label
+            >API 协议<select v-model="provider">
+              <option value="openai-compatible">OpenAI-compatible</option>
+              <option value="anthropic">Anthropic</option>
+            </select></label
+          >
+        </div>
         <label
-          >本机客户端<select v-model="localCliTool">
-            <option value="claude">Claude Code</option>
-            <option value="codex">Codex</option>
+          >服务地址<input
+            v-model.trim="baseUrl"
+            aria-label="服务地址"
+            required
+            maxlength="2048"
+            placeholder="http://10.x.x.x:8000/v1"
+            @input="resetEndpoint"
+        /></label>
+        <label v-if="source === 'intranet-server'" class="check"
+          ><input v-model="http" type="checkbox" />允许内网明文 HTTP</label
+        >
+        <label
+          >凭据方式<select
+            v-model="credential"
+            aria-label="凭据方式"
+            @change="apiKey = ''"
+          >
+            <option v-if="source === 'intranet-server'" value="none">无需 Key</option>
+            <option value="env">环境变量引用</option>
+            <option value="file">0600 凭据文件</option>
+            <option value="session_memory">仅本次会话临时 Key</option>
+            <option v-if="config.encryptionAvailable" value="keyring">系统加密</option>
           </select></label
         >
-        <span class="badge" :title="cli.detail ?? cli.version ?? ''">{{
-          readiness[cli.availability]
-        }}</span>
-      </div>
-      <p v-if="blocked" role="alert" class="warning">
-        已阻止 · Claude / Codex
-        默认连接公网服务，请改用本机或内网模型，或明确选择允许公网。
-      </p>
-    </template>
-    <p v-else-if="source === 'offline'">
-      不调用大模型。保留工作区诊断、PPA 求解器和本地工具。
-    </p>
-    <template v-else>
+        <p v-if="!config.encryptionAvailable">
+          系统加密不可用，可引用环境变量、0600 文件或使用会话临时 Key。
+        </p>
+        <label v-if="credential === 'env'"
+          >环境变量名称<input v-model.trim="env" required placeholder="ECOS_AI_API_KEY"
+        /></label>
+        <label v-else-if="credential === 'file'"
+          >凭据文件绝对路径<input
+            v-model.trim="file"
+            required
+            placeholder="/home/user/.config/ecos/key"
+        /></label>
+        <template v-else-if="credential !== 'none'">
+          <label
+            >API Key
+            {{ credential === 'session_memory' ? '· 仅保存在内存，退出后清除' : '' }}
+            <input
+              v-model.trim="apiKey"
+              type="password"
+              autocomplete="new-password"
+              maxlength="4096"
+              :placeholder="hasKey ? '已设置 · 输入以更换' : '输入 API Key'"
+            />
+          </label>
+          <button v-if="hasKey" type="button" :disabled="busy" @click="clearKey">
+            清除 Key
+          </button>
+        </template>
+        <button type="button" :disabled="busy || blocked || !baseUrl" @click="fetchList">
+          拉取模型列表 (/v1/models)
+        </button>
+        <select v-if="models.length" v-model="model" aria-label="模型列表">
+          <option value="">选择模型</option>
+          <option v-for="id in models" :key="id">{{ id }}</option>
+        </select>
+        <label
+          >模型 ID<input
+            v-model.trim="model"
+            required
+            maxlength="256"
+            placeholder="模型 ID"
+        /></label>
+      </template>
       <div class="row">
-        <label v-if="source === 'cloud-byok'"
-          >服务预设<select v-model="preset" @change="selectPreset">
-            <option v-for="item in presets" :key="item.id" :value="item.id">
-              {{ item.label }}
+        <label
+          >数据安全<select
+            v-model="egress"
+            aria-label="数据安全"
+            :disabled="source === 'offline'"
+          >
+            <option v-for="(label, id) in policies" :key="id" :value="id">
+              {{ label }}
             </option>
           </select></label
         >
         <label
-          >API 协议<select v-model="provider">
-            <option value="openai-compatible">OpenAI-compatible</option>
-            <option value="anthropic">Anthropic</option>
+          >ECC 权限<select v-model="policy" aria-label="ECC 权限">
+            <option>read-only</option>
+            <option>candidate</option>
+            <option>workspace-write</option>
           </select></label
         >
       </div>
-      <label
-        >服务地址<input
-          v-model.trim="baseUrl"
-          aria-label="服务地址"
-          required
-          maxlength="2048"
-          placeholder="http://10.x.x.x:8000/v1"
-          @input="resetEndpoint"
-      /></label>
-      <label v-if="source === 'intranet-server'" class="check"
-        ><input v-model="http" type="checkbox" />允许内网明文 HTTP</label
-      >
-      <label
-        >凭据方式<select v-model="credential" aria-label="凭据方式" @change="apiKey = ''">
-          <option v-if="source === 'intranet-server'" value="none">无需 Key</option>
-          <option value="env">环境变量引用</option>
-          <option value="file">0600 凭据文件</option>
-          <option value="session_memory">仅本次会话临时 Key</option>
-          <option v-if="config.encryptionAvailable" value="keyring">系统加密</option>
-        </select></label
-      >
-      <p v-if="!config.encryptionAvailable">
-        系统加密不可用，可引用环境变量、0600 文件或使用会话临时 Key。
+      <p v-if="blocked && endpointSource" class="warning">
+        当前数据策略阻止此连接，请检查服务范围和 HTTP 授权。
       </p>
-      <label v-if="credential === 'env'"
-        >环境变量名称<input v-model.trim="env" required placeholder="ECOS_AI_API_KEY"
-      /></label>
-      <label v-else-if="credential === 'file'"
-        >凭据文件绝对路径<input
-          v-model.trim="file"
-          required
-          placeholder="/home/user/.config/ecos/key"
-      /></label>
-      <template v-else-if="credential !== 'none'">
-        <label
-          >API Key
-          {{ credential === 'session_memory' ? '· 仅保存在内存，退出后清除' : '' }}
-          <input
-            v-model.trim="apiKey"
-            type="password"
-            autocomplete="new-password"
-            maxlength="4096"
-            :placeholder="hasKey ? '已设置 · 输入以更换' : '输入 API Key'"
-          />
-        </label>
-        <button v-if="hasKey" type="button" :disabled="busy" @click="clearKey">
-          清除 Key
-        </button>
-      </template>
-      <button type="button" :disabled="busy || blocked || !baseUrl" @click="fetchList">
-        拉取模型列表 (/v1/models)
-      </button>
-      <select v-if="models.length" v-model="model" aria-label="模型列表">
-        <option value="">选择模型</option>
-        <option v-for="id in models" :key="id">{{ id }}</option>
-      </select>
-      <label
-        >模型 ID<input
-          v-model.trim="model"
-          required
-          maxlength="256"
-          placeholder="模型 ID"
-      /></label>
-    </template>
-    <div class="row">
-      <label
-        >数据安全<select
-          v-model="egress"
-          aria-label="数据安全"
-          :disabled="source === 'offline'"
-        >
-          <option v-for="(label, id) in policies" :key="id" :value="id">
-            {{ label }}
-          </option>
-        </select></label
-      >
-      <label
-        >ECC 权限<select v-model="policy" aria-label="ECC 权限">
-          <option>read-only</option>
-          <option>candidate</option>
-          <option>workspace-write</option>
-        </select></label
-      >
-    </div>
-    <p v-if="blocked && endpointSource" class="warning">
-      当前数据策略阻止此连接，请检查服务范围和 HTTP 授权。
-    </p>
-    <details>
-      <summary>高级设置</summary>
-      <div class="advanced">
-        <template v-if="endpointSource">
-          <label
-            >自定义 CA 证书路径<input v-model.trim="ca" placeholder="/path/to/ca.pem"
-          /></label>
-          <label v-if="source !== 'local-discovered'"
-            >代理 URL<input v-model.trim="proxy" placeholder="http://127.0.0.1:7890"
-          /></label>
-          <div class="row">
+      <details>
+        <summary>高级设置</summary>
+        <div class="advanced">
+          <template v-if="endpointSource">
             <label
-              >对话 · chat<input
-                v-model.trim="chat"
-                :placeholder="model || '默认模型'" /></label
-            ><label
-              >代码修复 · coding_repair<input
-                v-model.trim="coding"
-                placeholder="默认模型"
+              >自定义 CA 证书路径<input v-model.trim="ca" placeholder="/path/to/ca.pem"
             /></label>
-          </div>
-        </template>
-        <label
-          >界面模式<select v-model="experience">
-            <option value="beginner">入门</option>
-            <option value="expert">专家</option>
-          </select></label
-        >
-        <label
-          >Agent Priors 文件或目录<input
-            v-model.trim="priors"
-            placeholder="默认读取 ECOS_AGENT_PRIORS_PATH"
-        /></label>
-        <small v-if="status.priorsStatus"
-          >{{ status.priorsStatus.sourceReleaseId || '默认先验' }} ·
-          {{ status.priorsStatus.matchLevel }}</small
-        >
-      </div>
-    </details>
-    <section v-if="diagnostic" role="status" class="diagnostic">
-      <strong
-        >{{ diagnostic.reachable ? '已连接' : '自检失败' }} ·
-        {{ diagnostic.latencyMs }} ms ·
-        {{ diagnostic.httpStatus ? 'HTTP ' + diagnostic.httpStatus : '无 HTTP 响应' }}
-        {{ diagnostic.errorCode }}</strong
-      >
-      <div v-if="diagnostic.detectedProxyUrl">
-        {{ diagnostic.proxyBypassed ? '已绕过代理' : '检测到代理' }} ·
-        {{ diagnostic.detectedProxyUrl }}
-      </div>
-      <details v-if="diagnostic.discoveredModels.length">
-        <summary>发现模型（最多 20 个）</summary>
-        {{ diagnostic.discoveredModels.join(' · ') }}
+            <label v-if="source !== 'local-discovered'"
+              >代理 URL<input v-model.trim="proxy" placeholder="http://127.0.0.1:7890"
+            /></label>
+            <div class="row">
+              <label
+                >对话 · chat<input
+                  v-model.trim="chat"
+                  :placeholder="model || '默认模型'" /></label
+              ><label
+                >代码修复 · coding_repair<input
+                  v-model.trim="coding"
+                  placeholder="默认模型"
+              /></label>
+            </div>
+          </template>
+          <label
+            >界面模式<select v-model="experience">
+              <option value="beginner">入门</option>
+              <option value="expert">专家</option>
+            </select></label
+          >
+          <label
+            >Agent Priors 文件或目录<input
+              v-model.trim="priors"
+              placeholder="默认读取 ECOS_AGENT_PRIORS_PATH"
+          /></label>
+          <small v-if="status.priorsStatus"
+            >{{ status.priorsStatus.sourceReleaseId || '默认先验' }} ·
+            {{ status.priorsStatus.matchLevel }}</small
+          >
+        </div>
       </details>
-      <p v-for="hint in diagnostic.fixHints" :key="hint">{{ hint }}</p>
-    </section>
-    <p v-if="message" role="status">{{ message }}</p>
-    <div class="actions">
-      <button
-        v-if="endpointSource"
-        type="button"
-        :disabled="busy || blocked || !model || !baseUrl"
-        @click="testConnection"
-      >
-        测试连接与能力自检 (5秒)
-      </button>
-      <button
-        v-if="endpointSource"
-        type="button"
-        :disabled="busy || blocked || !baseUrl"
-        @click="diagnose"
-      >
-        模型连通性一键自检
-      </button>
-      <button class="save" type="submit" :disabled="busy">保存设置</button>
-    </div>
+      <section v-if="diagnostic" role="status" class="diagnostic">
+        <strong
+          >{{ diagnostic.reachable ? '已连接' : '自检失败' }} ·
+          {{ diagnostic.latencyMs }} ms ·
+          {{ diagnostic.httpStatus ? 'HTTP ' + diagnostic.httpStatus : '无 HTTP 响应' }}
+          {{ diagnostic.errorCode }}</strong
+        >
+        <div v-if="diagnostic.detectedProxyUrl">
+          {{ diagnostic.proxyBypassed ? '已绕过代理' : '检测到代理' }} ·
+          {{ diagnostic.detectedProxyUrl }}
+        </div>
+        <details v-if="diagnostic.discoveredModels.length">
+          <summary>发现模型（最多 20 个）</summary>
+          {{ diagnostic.discoveredModels.join(' · ') }}
+        </details>
+        <p v-for="hint in diagnostic.fixHints" :key="hint">{{ hint }}</p>
+      </section>
+      <p v-if="message" role="status">{{ message }}</p>
+      <div class="actions">
+        <button
+          v-if="endpointSource"
+          type="button"
+          :disabled="busy || blocked || !model || !baseUrl"
+          @click="testConnection"
+        >
+          测试连接与能力自检 (5秒)
+        </button>
+        <button
+          v-if="endpointSource"
+          type="button"
+          :disabled="busy || blocked || !baseUrl"
+          @click="diagnose"
+        >
+          模型连通性一键自检
+        </button>
+        <button class="save" type="submit" :disabled="busy">保存设置</button>
+      </div>
+    </template>
   </form>
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import CopilotSimpleModelSetup from './CopilotSimpleModelSetup.vue'
 import {
   COPILOT_BYOK_PRESETS,
   type CopilotConfigSaveInput,
+  type CopilotPublicConfig,
   type CopilotStatus,
   type AiProviderDiagnostic,
   type CopilotSourceKind,
@@ -260,8 +298,13 @@ import {
   type CopilotCredentialMode,
 } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
-const props = defineProps<{ status: CopilotStatus }>()
+const props = defineProps<{
+  status: CopilotStatus
+  initialView?: 'simple' | 'advanced'
+}>()
 const store = useCopilotStore()
+const configView = ref<'simple' | 'advanced'>(props.initialView ?? 'simple')
+const simpleSetup = ref<{ submitQuick: () => Promise<void> }>()
 const config = computed(() => props.status.config)
 const initial = config.value
 const source = ref<CopilotSourceKind>(
@@ -453,6 +496,9 @@ async function perform(action: () => Promise<string>) {
   }
 }
 function save() {
+  if (configView.value === 'simple') {
+    return simpleSetup.value?.submitQuick()
+  }
   return perform(async () => {
     await store.saveConfig(payload())
     apiKey.value = ''
@@ -494,6 +540,20 @@ function testConnection() {
     probe.value = result
     return result.ok ? '自检完成' : (result.error ?? '自检失败')
   })
+}
+function syncFromSaved(saved?: CopilotPublicConfig) {
+  if (!saved) return
+  source.value =
+    saved.sourceKind ?? (saved.mode === 'local-cli' ? 'local-cli' : 'cloud-byok')
+  egress.value = saved.egressPolicy ?? 'local_only'
+  provider.value = saved.byokProvider
+  baseUrl.value = saved.baseUrl
+  model.value = saved.model
+  credential.value = saved.credentialMode ?? fallback
+  env.value = saved.credentialEnvVar ?? ''
+  file.value = saved.credentialFilePath ?? ''
+  http.value = !!saved.allowPlaintextHttp
+  dirty.value = false
 }
 </script>
 <style scoped>
@@ -609,5 +669,13 @@ p {
   margin-left: auto;
   background: var(--accent-color, #4868cb);
   color: white;
+}
+.mode-switch {
+  display: inline-flex;
+  gap: 4px;
+}
+.mode-switch button[aria-pressed='true'] {
+  border-color: var(--accent-color, #688ee8);
+  color: var(--accent-color, #4868cb);
 }
 </style>

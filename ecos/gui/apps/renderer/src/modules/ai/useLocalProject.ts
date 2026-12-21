@@ -5,7 +5,22 @@ import { useWorkspace } from '@/composables/useWorkspace'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
 import { workspaceRouteQueryFromProjectContext } from '@/utils/projectManifestRegistration'
 
-export function useLocalProject(close: () => void) {
+export type LocalProjectLaunchMode = 'workspace' | 'autopilot' | 'run'
+
+export interface UseLocalProjectOptions {
+  /** Sanctioned desktop flow runner invoked after opening when launch mode is `'run'`. */
+  runAllFlow?: (options?: { rerun?: boolean }) => Promise<unknown>
+}
+
+export function resolveLocalProjectLaunchMode(
+  modeOrAutopilot: boolean | LocalProjectLaunchMode = false,
+): LocalProjectLaunchMode {
+  if (modeOrAutopilot === true) return 'autopilot'
+  if (modeOrAutopilot === false) return 'workspace'
+  return modeOrAutopilot
+}
+
+export function useLocalProject(close: () => void, options?: UseLocalProjectOptions) {
   const { openProject } = useWorkspace()
   const router = useRouter()
   const busy = ref(false)
@@ -39,7 +54,11 @@ export function useLocalProject(close: () => void) {
     target.value = selection.paths[0]
     return true
   }
-  async function open(result: LocalRtlCreateProjectResult, autopilot = false) {
+  async function open(
+    result: LocalRtlCreateProjectResult,
+    modeOrAutopilot: boolean | LocalProjectLaunchMode = false,
+  ) {
+    const launchMode = resolveLocalProjectLaunchMode(modeOrAutopilot)
     created.value = result
     const path = joinLocalPath(result.projectPath, result.workspaceId)
     const projectContext = { projectRoot: result.projectPath, projectName: name.value }
@@ -49,12 +68,16 @@ export function useLocalProject(close: () => void) {
     )
     if (!opened) throw Error('工程已创建，请重试打开工作区 · ' + path)
     await router.push({
-      path: autopilot ? '/workspace/autopilot' : '/workspace/home',
-      query: autopilot
-        ? { launch: '1' }
-        : workspaceRouteQueryFromProjectContext(path, projectContext),
+      path: launchMode === 'autopilot' ? '/workspace/autopilot' : '/workspace/home',
+      query:
+        launchMode === 'autopilot'
+          ? { launch: '1' }
+          : workspaceRouteQueryFromProjectContext(path, projectContext),
     })
     close()
+    if (launchMode === 'run' && options?.runAllFlow) {
+      await options.runAllFlow({ rerun: false })
+    }
   }
   return { busy, error, target, name, created, suggestName, perform, pickTarget, open }
 }

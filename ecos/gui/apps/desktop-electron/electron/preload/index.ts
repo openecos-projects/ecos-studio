@@ -742,6 +742,12 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.applyMacroProposal, id),
     discoverLocalModels: () =>
       invokeDesktop(desktopApiIpcChannels.copilotDiscoverLocalModels),
+    discoverLocalConfigs: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotDiscoverLocalConfigs),
+    pickLocalConfigFile: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotPickLocalConfigFile),
+    importLocalConfig: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotImportLocalConfig, input),
     fetchModels: (input) =>
       invokeDesktop(desktopApiIpcChannels.copilotFetchModels, input),
     diagnoseAiProvider: (input) =>

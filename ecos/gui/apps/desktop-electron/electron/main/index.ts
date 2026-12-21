@@ -674,6 +674,19 @@ function getDesktopServices() {
       return services.aiRunner.launchConfirmedTuning(id, root, proposal)
     },
     discoverLocalModels,
+    pickLocalConfigFile: async () => {
+      const result = await dialog.showOpenDialog({
+        title: '选择本地 AI 模型配置文件（.env / .json / .toml）',
+        properties: ['openFile', 'showHiddenFiles'],
+        filters: [
+          { name: 'AI 配置文件', extensions: ['env', 'json', 'toml'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      })
+      return result.canceled || !result.filePaths[0]
+        ? { canceled: true }
+        : { canceled: false, filePath: result.filePaths[0] }
+    },
     viewer: chipViewerService,
     priors: new DesktopAgentPriorsLoader({
       runtime: () => appInfoService.priorsFingerprint(),
