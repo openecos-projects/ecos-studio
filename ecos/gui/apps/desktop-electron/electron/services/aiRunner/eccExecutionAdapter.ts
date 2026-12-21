@@ -51,6 +51,7 @@ export interface EccExecutionAdapter {
     rtlFiles?: string[]
     top?: string
     clock?: string
+    frequencyMhz?: number
     runtime: AgentPriorsRuntimeFingerprint
   }>
   fastcheck(files: DesktopRtlFile[], top?: string): Promise<boolean>
@@ -126,9 +127,10 @@ export class EccCliAdapter implements EccExecutionAdapter {
         const version = JSON.parse(
           (await this.command(root, ['version', '--json'])).stdout,
         )
-        if (typeof version.ecc === 'string') runtime.eccVersion = version.ecc
-        if (typeof version.build_commit === 'string')
-          runtime.buildCommit = version.build_commit
+        const eccVersion = version.ecc ?? version.version
+        const buildCommit = version.build_commit ?? version.commit
+        if (typeof eccVersion === 'string') runtime.eccVersion = eccVersion
+        if (typeof buildCommit === 'string') runtime.buildCommit = buildCommit
       } catch {
         // Unavailable runtime metadata leaves only the PDK fingerprint.
       }
@@ -136,9 +138,19 @@ export class EccCliAdapter implements EccExecutionAdapter {
     return {
       id,
       runtime,
-      rtlFiles: design.rtl_list,
+      rtlFiles: design.rtl_list?.length
+        ? design.rtl_list
+        : design.filelist
+          ? [design.filelist]
+          : [],
       top: design.top_module,
       clock: design.clock,
+      frequencyMhz:
+        typeof design.frequency_mhz === 'number' &&
+        Number.isFinite(design.frequency_mhz) &&
+        design.frequency_mhz > 0
+          ? design.frequency_mhz
+          : undefined,
     }
   }
   async fastcheck(files: DesktopRtlFile[], top?: string) {

@@ -87,6 +87,7 @@ export interface ProjectManifestBaseDesign {
   sdc?: string
   top_module?: string
   clock?: string
+  frequency_mhz?: number
   rtl_list?: string[]
   origin_verilog?: string
   origin_def?: string

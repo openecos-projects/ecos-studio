@@ -76,6 +76,34 @@ async function executeStep(ctx: ExecutionContext, input: StepInput, pollMs: numb
   return state
 }
 
+function safeOperationalErrorMessage(error: unknown): string | null {
+  const message = error instanceof Error ? error.message : ''
+  if (!message) return null
+  if (message.includes('Workspace busy'))
+    return '工作区正有其他 ECC 任务在运行，请等待完成或取消后重试。'
+  if (
+    message.includes('Invalid ECC workspace') ||
+    message.includes('Workspace unavailable')
+  )
+    return '当前工作区不可用或已归档，请重新选择有效工作区。'
+  if (message.includes('Invalid ECC process registry'))
+    return 'ECC 工程进程登记状态异常，请先检查或清理工作区运行状态。'
+  if (message.includes('Missing ECC revision'))
+    return '未找到工作区版本快照，请重新打开该工作区后重试。'
+  if (message.includes('Missing ECC run receipt'))
+    return 'ECC 后台进程未在 60 秒内写入运行回执，请检查本机 ECC 环境与工作区日志。'
+  if (message.includes('Project moved'))
+    return '工程目录路径已变化或包含符号链接，请重新打开该工程。'
+  if (message.includes('RTL selection too large'))
+    return '所选 RTL 源码总大小超过 16 MB 预检上限。'
+  if (
+    message.includes('Protected or unsupported RTL file') ||
+    message.includes('Workspace must be inside the project root')
+  )
+    return '工程 RTL 路径校验未通过，请检查工程配置中的 rtl_list。'
+  return null
+}
+
 export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecutor {
   const assess =
     options.assess ??
@@ -121,6 +149,7 @@ export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecu
               config.rtlFiles = project.rtlFiles
             config.topModule ??= project.top || null
             config.clockPort ??= project.clock || null
+            config.frequencyMhz ??= project.frequencyMhz ?? null
             validateStart(
               {
                 ...task.session.autopilot!,
@@ -128,6 +157,7 @@ export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecu
                   topModule: config.topModule,
                   rtlFiles: config.rtlFiles,
                   clockPort: config.clockPort,
+                  frequencyMhz: config.frequencyMhz,
                 },
               },
               'autopilot',
@@ -160,7 +190,15 @@ export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecu
       if (timeout.aborted || Date.now() >= job.deadline) {
         record.status = 'stopped_budget'
         record.stopReason = 'wall_budget_exceeded'
-      } else throw e
+      } else {
+        const safeMessage = safeOperationalErrorMessage(e)
+        if (safeMessage) {
+          record.status = 'failed'
+          record.errorMessage ??= safeMessage
+          return
+        }
+        throw e
+      }
     }
   }
 }

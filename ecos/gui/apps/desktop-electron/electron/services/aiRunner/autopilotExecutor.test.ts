@@ -5,6 +5,7 @@ import { DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
 import { outcome, rtl, TestRunner } from './runnerTestKit'
 import { disconnectRunnerClients, RunnerClient } from './runnerClient'
 import { systemdUserUnitText } from './runnerLifecycle'
+import { validateRtlSourcePath } from './runnerValidation'
 
 let h: TestRunner
 beforeEach(() => {
@@ -261,4 +262,73 @@ it('allows PPA preflight opt out', async () => {
   await h.client.startSession(h.auto({ ppaPreflight: false }))
   await h.wait('completed')
   expect(assess).not.toHaveBeenCalled()
+})
+
+it('runs autopilot for ECC projects referencing external filelists without failing validation', async () => {
+  const project = vi.fn(async () => ({
+    id: 'proj_minidemo',
+    top: 'asic_top',
+    clock: 'clk',
+    frequencyMhz: 50,
+    rtlFiles: ['/external/share/origin/filelist.f'],
+    runtime: { pdkId: 'ics55' },
+  }))
+  await h.start({ ecc: { ...h.ecc, project } })
+  const intent = h.auto({ config: undefined })
+  await h.client.startSession(intent)
+  const done = (await h.wait('completed')).autopilot!
+  expect(done.projectId).toBe('proj_minidemo')
+  expect(done.config.topModule).toBe('asic_top')
+  expect(done.config.clockPort).toBe('clk')
+  expect(done.config.frequencyMhz).toBe(50)
+  expect(done.config.rtlFiles).toEqual(['/external/share/origin/filelist.f'])
+  expect(h.ecc.fastcheck).not.toHaveBeenCalled()
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('pauses read-only when synthesis fails on external filelists and resumes on retry', async () => {
+  const project = vi.fn(async () => ({
+    id: 'proj_ext',
+    top: 'asic_top',
+    clock: 'clk',
+    rtlFiles: ['/external/share/origin/filelist.f'],
+    runtime: { pdkId: 'ics55' },
+  }))
+  await h.start({ ecc: { ...h.ecc, project } })
+  h.respond = (s) =>
+    s.key === 'scout'
+      ? { ...outcome, ok: false, failedStep: 'synthesis', category: 'rtl_syntax_or_port' }
+      : outcome
+  await h.client.startSession(
+    h.auto({ config: undefined, rtlPolicy: 'confirm_before_edit' }),
+  )
+  const paused = (await h.wait('awaiting_decision')).autopilot!
+  expect(paused.pendingDecision?.kind).toBe('preflight_fix')
+  expect(paused.rtlRecommendations?.[0].readOnly).toBe(true)
+  await h.client.submitDecision('auto', 'retry')
+  const done = (await h.wait('completed')).autopilot!
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('surfaces safe actionable message on busy workspace and rejects unsafe RTL source paths', async () => {
+  expect(() => validateRtlSourcePath(h.root, '../escape.v')).toThrow(
+    'Invalid runner input',
+  )
+  expect(() => validateRtlSourcePath(h.root, '/etc/passwd')).toThrow(
+    'Invalid runner input',
+  )
+  expect(() => validateRtlSourcePath(h.root, '/external/origin/filelist.f')).not.toThrow()
+  expect(() => validateRtlSourcePath(h.root, 'origin/filelist.f')).not.toThrow()
+
+  await h.start({
+    ecc: {
+      ...h.ecc,
+      prepare: vi.fn(async () => {
+        throw Error('Workspace busy with another run')
+      }),
+    },
+  })
+  await h.client.startSession(h.auto())
+  const failed = (await h.wait('failed')).autopilot!
+  expect(failed.errorMessage).toContain('工作区正有其他 ECC 任务在运行')
 })
