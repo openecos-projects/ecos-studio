@@ -5,7 +5,7 @@
   "kepler_archive": "kepler-formal-0.5.0-nightly.20260929-linux-x86_64.tar.gz",
   "kepler_sha256": "1e8ed98e1a635bc21497b63a89cf96410a7a5489d016ea29e7da69c96d9673ae",
   "designs_sha": "21c13c2c9912a3776c1768344a69e9b9009de10b",
-  "ecc_sha": "9dc07f5c2e61eae48c27b402c283e327ad3138d8",
+  "ecc_sha": "9a15e91e49c20b8b37bb157bc298786df17a7708",
   "ecc_run_head_sha": "c96c2c8bf90158909fbf45f1c38e476528d8e7dc",
   "ecc_run_id": "50263084993",
   "ecc_job_id": 155042305841,
