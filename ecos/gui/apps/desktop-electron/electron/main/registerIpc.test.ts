@@ -122,6 +122,9 @@ function registerHandlers() {
     copilotService: {
       runnerProfile: vi.fn(),
       discoverLocalModels: vi.fn(),
+      discoverLocalConfigs: vi.fn(),
+      pickLocalConfigFile: vi.fn(),
+      importLocalConfig: vi.fn(),
       fetchModels: vi.fn(),
       diagnoseAiProvider: vi.fn(),
       probeCapabilities: vi.fn(),

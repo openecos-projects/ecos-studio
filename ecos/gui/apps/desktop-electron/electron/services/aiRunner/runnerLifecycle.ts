@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { statSync } from 'node:fs'
 import type { RunnerPersistenceInfo } from '@ecos-studio/shared'
 import type { RunnerMeta } from './runnerProtocol'
 import { homedir, userInfo } from 'node:os'
@@ -40,18 +41,38 @@ export async function ensureRunnerRunning(
   options: LaunchOptions = {},
 ): Promise<RunnerClient> {
   const paths = options.paths ?? resolveRunnerPaths()
-  const client = new RunnerClient(paths.socketPath, options.windowId)
-  const ready = async () => {
+  const entry = options.entry ?? join(import.meta.dirname, 'runnerEntry.js')
+  const entryMtimeMs = (() => {
     try {
-      await client.connect()
-      if ((await client.ping()) === 'pong') return true
+      return statSync(entry).mtimeMs
+    } catch {
+      return 0
+    }
+  })()
+  const client = new RunnerClient(paths.socketPath, options.windowId)
+  const ready = async (allowRecycle = false) => {
+    try {
+      const meta = await client.connect()
+      if ((await client.ping()) !== 'pong') return false
+      if (allowRecycle && entryMtimeMs > 0 && meta.startedAt < entryMtimeMs) {
+        const sessions = await client.listSessions().catch(() => null)
+        const hasActive =
+          !sessions ||
+          sessions.some((s) => !['completed', 'failed', 'cancelled'].includes(s.status))
+        if (!hasActive) {
+          await client.shutdown().catch(() => {})
+          client.disconnect()
+          await new Promise((resolve) => setTimeout(resolve, 150))
+          return false
+        }
+      }
+      return true
     } catch {
       client.disconnect()
     }
     return false
   }
-  if (await ready()) return client
-  const entry = options.entry ?? join(import.meta.dirname, 'runnerEntry.js')
+  if (await ready(true)) return client
   const args = [entry, '--socket', paths.socketPath, '--state-dir', paths.stateDir]
   if (paths.receiptDir) args.push('--receipt-dir', paths.receiptDir)
   const child = spawn(process.execPath, args, {

@@ -44,6 +44,54 @@
               {{ t('workspaceSubtitle') }}
             </p>
             <div
+              v-if="canUseSimpleMode"
+              class="mt-4 grid gap-1.5 rounded-xl border border-(--border-color) bg-(--bg-primary)/75 p-1.5"
+              role="group"
+              data-testid="wizard-mode-switcher"
+              :aria-label="locale === 'zh-CN' ? '创建模式切换' : 'Creation Mode'"
+            >
+              <button
+                type="button"
+                class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors duration-200"
+                :class="
+                  wizardMode === 'simple'
+                    ? 'bg-(--accent-action) text-(--accent-text)'
+                    : 'text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)'
+                "
+                :aria-pressed="wizardMode === 'simple'"
+                :disabled="templateBusy || simpleIntakeBusy"
+                data-testid="wizard-mode-simple"
+                @click="wizardMode = 'simple'"
+              >
+                <i class="ri-flashlight-line shrink-0" aria-hidden="true"></i>
+                <span>{{
+                  locale === 'zh-CN'
+                    ? '极简模式（选 RTL 一键跑后端）'
+                    : 'Simple Mode (1-Click RTL)'
+                }}</span>
+              </button>
+              <button
+                type="button"
+                class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors duration-200"
+                :class="
+                  wizardMode === 'custom'
+                    ? 'bg-(--accent-action) text-(--accent-text)'
+                    : 'text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)'
+                "
+                :aria-pressed="wizardMode === 'custom'"
+                :disabled="simpleIntakeBusy"
+                data-testid="wizard-mode-custom"
+                @click="wizardMode = 'custom'"
+              >
+                <i class="ri-sliders-horizontal-line shrink-0" aria-hidden="true"></i>
+                <span>{{
+                  locale === 'zh-CN'
+                    ? '自定义配置（完整向导）'
+                    : 'Manual Setup (Full Wizard)'
+                }}</span>
+              </button>
+            </div>
+            <div
               v-if="sourceContext"
               class="mt-4 rounded-lg border border-(--accent-color)/35 bg-(--accent-color)/10 p-3 text-xs"
             >
@@ -57,15 +105,50 @@
           </div>
 
           <WizardStepIndicator
+            v-if="wizardMode === 'custom'"
             :steps="steps"
             :current-step="currentStep"
             :highest-step="highestStep"
             @select="handleStepClick"
           />
+          <div
+            v-else
+            class="rounded-xl border border-(--border-color) bg-(--bg-primary)/60 p-4 text-xs leading-5 text-(--text-secondary)"
+            data-testid="wizard-simple-sidebar-hint"
+          >
+            <p class="font-semibold text-(--text-primary)">
+              {{
+                locale === 'zh-CN'
+                  ? '选 RTL → 自动体检 → 一键运行'
+                  : 'Pick RTL → Auto-Inspect → Run'
+              }}
+            </p>
+            <p class="mt-2">
+              {{
+                locale === 'zh-CN'
+                  ? '自动识别顶层模块与时钟，自动创建工程和默认工作区，并立即启动 ECC 后端流程；随时可切回自定义完整向导。'
+                  : 'Auto-discovers top module and clock, creates project + default workspace, and starts the ECC flow immediately.'
+              }}
+            </p>
+          </div>
         </aside>
 
         <main class="flex min-w-0 flex-1 flex-col">
           <section
+            v-if="wizardMode === 'simple'"
+            class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-6 md:p-8"
+          >
+            <div class="mx-auto w-full max-w-4xl">
+              <SimpleRtlIntakeForm
+                show-switch-custom
+                @update:busy="simpleIntakeBusy = $event"
+                @close="emit('close')"
+                @switch-custom="wizardMode = 'custom'"
+              />
+            </div>
+          </section>
+          <section
+            v-else
             class="custom-scrollbar min-h-0 flex-1"
             :class="
               currentStep === 2
@@ -1662,6 +1745,7 @@
           </section>
 
           <footer
+            v-if="wizardMode === 'custom'"
             class="flex shrink-0 items-center justify-between gap-4 border-t border-(--border-color) bg-(--bg-primary) px-6 py-4 md:px-8"
           >
             <div class="flex min-w-0 items-center gap-4">
@@ -1819,6 +1903,7 @@ import WizardCreateCheck from './wizard/WizardCreateCheck.vue'
 import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
 import WizardFlowScopeStep from './wizard/WizardFlowScopeStep.vue'
 import WizardStepIndicator from './wizard/WizardStepIndicator.vue'
+import SimpleRtlIntakeForm from '@/modules/ai/intake/SimpleRtlIntakeForm.vue'
 import RtlImportStep from './RtlImportStep.vue'
 import WorkspaceMpcSelection from './WorkspaceMpcSelection.vue'
 import TopModuleField from './TopModuleField.vue'
@@ -1844,6 +1929,7 @@ interface Emits {
 interface Props {
   initialConfig?: WorkspaceWizardInitialConfig
   title?: string
+  initialMode?: 'simple' | 'custom'
 }
 type ProjectMode = 'select' | 'create'
 /** Canonical ECC flow step id. The live list is discovered from ECC, so this
@@ -1933,7 +2019,7 @@ interface SourceContext {
   startStep?: string
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const emit = defineEmits<Emits>()
 const props = defineProps<Props>()
 const wizardTitle = computed(() =>
@@ -2116,6 +2202,21 @@ const isReconfiguringWorkspace = computed(() =>
     props.initialConfig?.reconfigureWorkspace || props.title === 'Update Workspace',
   ),
 )
+const canUseSimpleMode = computed(
+  () =>
+    !standaloneWorkspace.value &&
+    !lockProjectContext.value &&
+    !isReconfiguringWorkspace.value &&
+    !props.initialConfig?.source_context &&
+    props.initialConfig?.designTool !== 'frontend',
+)
+const wizardMode = ref<'simple' | 'custom'>(
+  props.initialMode === 'simple' && canUseSimpleMode.value ? 'simple' : 'custom',
+)
+const simpleIntakeBusy = ref(false)
+watch(canUseSimpleMode, (allowed) => {
+  if (!allowed && wizardMode.value === 'simple') wizardMode.value = 'custom'
+})
 const timingDefinesClock = computed(() =>
   Boolean(
     isReconfiguringWorkspace.value &&
@@ -4611,7 +4712,7 @@ function syncWorkspaceConfig() {
 applySourceWorkspaceDefaults(props.initialConfig)
 
 function closeWizard() {
-  if (!templateBusy.value) emit('close')
+  if (!templateBusy.value && !simpleIntakeBusy.value) emit('close')
 }
 
 function handleWizardKeydown(event: KeyboardEvent) {

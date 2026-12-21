@@ -15,6 +15,9 @@ export type CopilotIpcService = Pick<
   | 'applyRtlProposal'
   | 'runFastcheck'
   | 'discoverLocalModels'
+  | 'discoverLocalConfigs'
+  | 'pickLocalConfigFile'
+  | 'importLocalConfig'
   | 'fetchModels'
   | 'diagnoseAiProvider'
   | 'probeCapabilities'
@@ -333,6 +336,31 @@ export function registerCopilotIpc(
   handle(channels.copilotDiscoverLocalModels, (event) => {
     caller(event)
     return service.discoverLocalModels()
+  })
+  handle(channels.copilotDiscoverLocalConfigs, (event) => {
+    caller(event)
+    return service.discoverLocalConfigs()
+  })
+  handle(channels.copilotPickLocalConfigFile, (event) => {
+    caller(event)
+    return service.pickLocalConfigFile()
+  })
+  handle(channels.copilotImportLocalConfig, (event, value) => {
+    caller(event)
+    const data = record(value, ['sourcePath', 'allowExternal', 'model'])
+    const sourcePath = text(data.sourcePath, 4096)
+    if (/\p{Cc}/u.test(sourcePath)) return invalid()
+    let allowExternal: boolean | undefined
+    if (data.allowExternal !== undefined) {
+      if (typeof data.allowExternal !== 'boolean') return invalid()
+      allowExternal = data.allowExternal
+    }
+    let model: string | undefined
+    if (data.model !== undefined) {
+      model = text(data.model, 256, true).trim()
+      if (/\p{Cc}/u.test(model)) return invalid()
+    }
+    return service.importLocalConfig({ sourcePath, allowExternal, model })
   })
   handle(channels.copilotFetchModels, (event, value) => {
     caller(event)

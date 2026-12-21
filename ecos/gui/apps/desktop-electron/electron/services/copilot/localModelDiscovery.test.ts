@@ -134,3 +134,21 @@ it('reports an installed CLI without executing it when the daemon is stopped', a
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('reports no_models when Ollama daemon responds 200 with an empty model list', async () => {
+  const ollama = await local((req, res) => {
+    res.end(
+      req.url === '/api/tags'
+        ? JSON.stringify({ models: [] })
+        : JSON.stringify({ data: [] }),
+    )
+  })
+  const models = await discoverLocalModels({ OLLAMA_HOST: ollama })
+  expect(models).toContainEqual(
+    expect.objectContaining({
+      providerLabel: 'Ollama',
+      status: 'no_models',
+      baseUrl: ollama + '/v1',
+    }),
+  )
+})

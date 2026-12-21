@@ -179,7 +179,25 @@ export interface DiscoveredLocalModel {
   transport: 'openai-compatible'
   requiresApiKey: false
   networkScope: 'loopback'
-  status: 'ready' | 'daemon_stopped'
+  status: 'ready' | 'daemon_stopped' | 'no_models'
+}
+
+export interface DiscoveredLocalConfig {
+  id: string
+  label: string
+  sourceType: 'managed-env' | 'claude-settings' | 'codex-config' | 'custom-file'
+  sourcePath: string
+  provider: CopilotByokProviderKind
+  baseUrl: string
+  model: string
+  hasApiKey: boolean
+  networkScope: 'loopback' | 'intranet' | 'external'
+}
+
+export interface ImportLocalConfigInput {
+  sourcePath: string
+  allowExternal?: boolean
+  model?: string
 }
 
 export interface CopilotStatus {
@@ -188,6 +206,7 @@ export interface CopilotStatus {
   priorsStatus?: CopilotPriorsStatus
   selectedThreadId?: string
   localModels?: DiscoveredLocalModel[]
+  localConfigs?: DiscoveredLocalConfig[]
   config: CopilotPublicConfig
   eccMcp: DesktopEccMcpStatus
   localClis: Record<CopilotLocalCliTool, CopilotLocalCliAvailability>
@@ -578,6 +597,9 @@ export interface CopilotStoredTurn {
 
 export interface DesktopCopilotApi {
   discoverLocalModels(): Promise<DiscoveredLocalModel[]>
+  discoverLocalConfigs(): Promise<DiscoveredLocalConfig[]>
+  pickLocalConfigFile(): Promise<{ canceled: boolean; config?: DiscoveredLocalConfig }>
+  importLocalConfig(input: ImportLocalConfigInput): Promise<CopilotPublicConfig>
   fetchModels(input?: CopilotConfigSaveInput): Promise<{ models: string[] }>
   diagnoseAiProvider(input?: CopilotConfigSaveInput): Promise<AiProviderDiagnostic>
   probeCapabilities(input?: CopilotConfigSaveInput): Promise<CopilotProbeResult>

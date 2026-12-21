@@ -77,6 +77,28 @@ export const useCopilotStore = defineStore('copilot', () => {
     if (status.value) status.value.localModels = models
     return models
   }
+  async function discoverLocalConfigs() {
+    const configs = await api().discoverLocalConfigs()
+    if (status.value) status.value.localConfigs = configs
+    return configs
+  }
+  async function pickLocalConfigFile() {
+    return api().pickLocalConfigFile()
+  }
+  async function importLocalConfig(
+    input: import('@ecos-studio/shared').ImportLocalConfigInput,
+  ) {
+    const config = await api().importLocalConfig(input)
+    if (status.value) {
+      status.value = {
+        ...status.value,
+        config,
+        capabilities: undefined,
+        hints: undefined,
+      }
+    }
+    return config
+  }
   async function probeCapabilities(input?: CopilotConfigSaveInput) {
     const result = await api().probeCapabilities(input)
     const c = status.value?.config
@@ -653,6 +675,9 @@ export const useCopilotStore = defineStore('copilot', () => {
     role,
     threads,
     discoverLocalModels,
+    discoverLocalConfigs,
+    pickLocalConfigFile,
+    importLocalConfig,
     diagnoseAiProvider: (input: CopilotConfigSaveInput) =>
       api().diagnoseAiProvider(input),
     probeCapabilities,

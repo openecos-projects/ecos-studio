@@ -2,14 +2,18 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildPhasedIntakeReport } from '@ecos/ai-core/intake'
+import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 import LocalRtlIntakeModal from './LocalRtlIntakeModal.vue'
-const { pick, inspect, create, openProject, push } = vi.hoisted(() => ({
+
+const { pick, inspect, create, openProject, push, runAllFlow } = vi.hoisted(() => ({
   pick: vi.fn(),
   inspect: vi.fn(),
   create: vi.fn(),
   openProject: vi.fn(),
   push: vi.fn(),
+  runAllFlow: vi.fn(),
 }))
+
 vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: {
     pickLocalRtl: pick,
@@ -18,16 +22,20 @@ vi.mock('@/api/aiWorkspace', () => ({
   },
 }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
+vi.mock('@/composables/useFlowRunner', () => ({ useFlowRunner: () => ({ runAllFlow }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 enableAutoUnmount(afterEach)
+
 const files = [
   {
     path: 'top.sv',
     content: 'module chip(input clk); endmodule module comb(input a); endmodule',
   },
 ]
+
 beforeEach(() => {
   vi.resetAllMocks()
+  consumeWorkspaceWizardRequest()
   pick
     .mockResolvedValueOnce({ paths: ['/git/src'] })
     .mockResolvedValue({ paths: ['/projects'] })
@@ -44,11 +52,17 @@ beforeEach(() => {
   }))
   create.mockResolvedValue({ projectPath: '/projects/chip', workspaceId: 'main' })
   openProject.mockResolvedValue(true)
+  runAllFlow.mockResolvedValue({ operationId: 'op-1', state: 'queued' })
 })
+
 it.each(['reference', 'copy'])(
-  'inspects native sources and opens the %s project with its context',
+  'inspects native sources, creates %s project, opens workspace, and auto-runs backend flow',
   async (mode) => {
     const modal = mount(LocalRtlIntakeModal)
+    expect(
+      modal.get<HTMLDetailsElement>('[data-testid="simple-advanced-options"]').element
+        .open,
+    ).toBe(false)
     await modal.findAll('button')[mode === 'copy' ? 2 : 1].trigger('click')
     await flushPromises()
     expect(pick).toHaveBeenCalledWith({ kind: mode === 'copy' ? 'files' : 'directory' })
@@ -76,9 +90,27 @@ it.each(['reference', 'copy'])(
       path: '/workspace/home',
       query: { projectRoot: '/projects/chip', workspaceId: 'main', projectName: 'chip' },
     })
+    expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ rerun: false })
     expect(modal.emitted('close')).toHaveLength(1)
   },
 )
+
+it('creates project without auto-running flow when user chooses create-only action', async () => {
+  const modal = mount(LocalRtlIntakeModal)
+  await modal.get('[data-testid="simple-pick-directory"]').trigger('click')
+  await flushPromises()
+  await modal.get('[data-testid="simple-create-only"]').trigger('click')
+  await flushPromises()
+  expect(create).toHaveBeenCalledOnce()
+  expect(openProject.mock.calls[0][0].path).toBe('/projects/chip/main')
+  expect(push).toHaveBeenCalledWith({
+    path: '/workspace/home',
+    query: { projectRoot: '/projects/chip', workspaceId: 'main', projectName: 'chip' },
+  })
+  expect(runAllFlow).not.toHaveBeenCalled()
+  expect(modal.emitted('close')).toHaveLength(1)
+})
+
 it('rechecks the selected top, omits clock parameters and blocks a mismatched contract', async () => {
   const modal = mount(LocalRtlIntakeModal)
   await modal.findAll('button')[1].trigger('click')
@@ -98,7 +130,9 @@ it('rechecks the selected top, omits clock parameters and blocks a mismatched co
   await flushPromises()
   expect(create.mock.calls[0][0]).toMatchObject({ topModule: 'comb', noClock: true })
   expect(create.mock.calls[0][0]).not.toHaveProperty('clockPort')
+  expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ rerun: false })
 })
+
 it('handles canceled picks and failed creation without closing', async () => {
   const modal = mount(LocalRtlIntakeModal)
   pick
@@ -115,9 +149,10 @@ it('handles canceled picks and failed creation without closing', async () => {
   await flushPromises()
   expect(modal.get('[role=alert]').text()).toContain('directory exists')
   expect(openProject).not.toHaveBeenCalled()
+  expect(runAllFlow).not.toHaveBeenCalled()
 })
 
-it('retries navigation without creating the same project twice', async () => {
+it('retries navigation without creating the same project twice and preserves auto-run mode', async () => {
   openProject.mockResolvedValueOnce(false)
   const modal = mount(LocalRtlIntakeModal)
   await modal.findAll('button')[1].trigger('click')
@@ -125,26 +160,35 @@ it('retries navigation without creating the same project twice', async () => {
   await modal.get('button.primary').trigger('click')
   await flushPromises()
   expect(modal.text()).toContain('重试打开工作区')
+  expect(runAllFlow).not.toHaveBeenCalled()
   await modal.get('button.primary').trigger('click')
   await flushPromises()
   expect(create).toHaveBeenCalledOnce()
   expect(openProject).toHaveBeenCalledTimes(2)
+  expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ rerun: false })
   expect(modal.emitted('close')).toHaveLength(1)
 })
 
-it('offers Autopilot setup after a successful import', async () => {
+it('offers Autopilot setup after a successful import without triggering direct flow run', async () => {
   const modal = mount(LocalRtlIntakeModal)
   await modal.findAll('button')[1].trigger('click')
   await flushPromises()
-  await modal
-    .findAll('button')
-    .find((b) => b.text().includes('启动 AI Autopilot'))!
-    .trigger('click')
+  await modal.get('[data-testid="simple-create-autopilot"]').trigger('click')
   await flushPromises()
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ importMode: 'copy' }))
   expect(openProject.mock.calls[0][0].path).toBe('/projects/chip/main')
   expect(push).toHaveBeenCalledWith({
     path: '/workspace/autopilot',
     query: { launch: '1' },
+  })
+  expect(runAllFlow).not.toHaveBeenCalled()
+})
+
+it('switches cleanly from simple intake modal to the full custom backend wizard', async () => {
+  const modal = mount(LocalRtlIntakeModal)
+  await modal.get('[data-testid="simple-switch-custom"]').trigger('click')
+  expect(modal.emitted('close')).toHaveLength(1)
+  expect(consumeWorkspaceWizardRequest()).toEqual({
+    initialConfig: { designTool: 'backend' },
   })
 })

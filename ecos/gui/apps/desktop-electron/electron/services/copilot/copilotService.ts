@@ -9,6 +9,8 @@ import type {
   WorkspaceRtlPatch,
   CopilotRtlDiffProposal,
   CopilotMacroPlacementProposal,
+  DiscoveredLocalConfig,
+  ImportLocalConfigInput,
 } from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
@@ -46,6 +48,12 @@ import type { LayoutTarget } from '@ecos/ai-core'
 import { assertLocalCliAllowedByEgress } from './networkPolicy'
 import type { ChipViewerService } from '../chipViewerService'
 import type { DiscoveredLocalModel } from './localModelDiscovery'
+import {
+  buildImportConfigSaveInput,
+  discoverLocalConfigs as defaultDiscoverLocalConfigs,
+  parseLocalModelConfigFile,
+  writeManagedCredentialFile,
+} from './localConfigImport'
 import type { CopilotSecretStore } from './copilotSecretStore'
 import type { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
 import type { LocalCliCopilotAdapter } from './localCliCopilotAdapter'
@@ -63,6 +71,9 @@ export interface CopilotCaller {
 interface Options {
   timingEstimate?: TimingEstimateService
   discoverLocalModels?(): Promise<DiscoveredLocalModel[]>
+  discoverLocalConfigs?(): Promise<DiscoveredLocalConfig[]>
+  pickLocalConfigFile?(): Promise<{ canceled: boolean; filePath?: string }>
+  credentialsDir?: string
   applyRtlPatch?: typeof applyRtlPatch
   importMacro?(path: string, proposal: CopilotMacroPlacementProposal): Promise<void>
   settings: Pick<SettingsStore, 'get' | 'set'>
@@ -165,6 +176,42 @@ export class CopilotService {
   async discoverLocalModels() {
     return (await this.options.discoverLocalModels?.().catch(() => [])) ?? []
   }
+  async discoverLocalConfigs(): Promise<DiscoveredLocalConfig[]> {
+    const loader =
+      this.options.discoverLocalConfigs ?? (() => defaultDiscoverLocalConfigs())
+    return (await loader().catch(() => [])) ?? []
+  }
+  async pickLocalConfigFile(): Promise<{
+    canceled: boolean
+    config?: DiscoveredLocalConfig
+  }> {
+    if (!this.options.pickLocalConfigFile) return { canceled: true }
+    const picked = await this.options.pickLocalConfigFile()
+    if (picked.canceled || !picked.filePath) return { canceled: true }
+    const parsed = await parseLocalModelConfigFile(picked.filePath, 'custom-file')
+    if (!parsed) {
+      throw Error('未在该文件中识别到有效的模型配置（支持 .env / .json / .toml 格式）。')
+    }
+    return { canceled: false, config: parsed.candidate }
+  }
+  async importLocalConfig(input: ImportLocalConfigInput): Promise<CopilotPublicConfig> {
+    const parsed = await parseLocalModelConfigFile(input.sourcePath, 'custom-file')
+    if (!parsed) throw Error('无法读取或解析所选模型配置文件。')
+    const encryptionAvailable = this.options.secrets.encryptionAvailable()
+    let credentialFilePath: string | undefined
+    if (parsed.apiKey && !encryptionAvailable) {
+      credentialFilePath = await writeManagedCredentialFile(
+        parsed.apiKey,
+        `${parsed.candidate.provider}|${parsed.candidate.baseUrl}`,
+        this.options.credentialsDir,
+      )
+    }
+    const saveInput = buildImportConfigSaveInput(parsed, input, {
+      encryptionAvailable,
+      credentialFilePath,
+    })
+    return this.profiles.save(saveInput)
+  }
 
   private async loadPriors(
     context: CopilotWindowContext,
@@ -240,18 +287,21 @@ export class CopilotService {
             command: null,
             detail: '数据策略已阻止 CLI 启动',
           }
-    const [eccMcp, claude, codex, activeContext, localModels] = await Promise.all([
-      this.options.getEccStatus(),
-      cli('claude'),
-      cli('codex'),
-      this.context(caller),
-      this.discoverLocalModels(),
-    ])
+    const [eccMcp, claude, codex, activeContext, localModels, localConfigs] =
+      await Promise.all([
+        this.options.getEccStatus(),
+        cli('claude'),
+        cli('codex'),
+        this.context(caller),
+        this.discoverLocalModels(),
+        this.discoverLocalConfigs(),
+      ])
     return {
       ...status,
       selectedThreadId: this.threadId(caller, activeContext.workspacePath),
       priorsStatus: await this.loadPriors(activeContext, status.config.agentPriorsPath),
       ...(localModels ? { localModels } : {}),
+      ...(localConfigs ? { localConfigs } : {}),
       eccMcp: {
         ...eccMcp,
         detail: eccMcp.detail === null ? null : redactSecrets(eccMcp.detail, null),
