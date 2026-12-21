@@ -2,10 +2,11 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
+import type { AutopilotStartRequest } from '@ecos-studio/shared'
 import { outcome, rtl, TestRunner } from './runnerTestKit'
 import { disconnectRunnerClients, RunnerClient } from './runnerClient'
 import { systemdUserUnitText } from './runnerLifecycle'
-import { validateRtlSourcePath } from './runnerValidation'
+import { validateRtlSourcePath, validateStart } from './runnerValidation'
 
 let h: TestRunner
 beforeEach(() => {
@@ -331,4 +332,256 @@ it('surfaces safe actionable message on busy workspace and rejects unsafe RTL so
   await h.client.startSession(h.auto())
   const failed = (await h.wait('failed')).autopilot!
   expect(failed.errorMessage).toContain('工作区正有其他 ECC 任务在运行')
+})
+
+it('validates startMode and attachRunId strictly in the autopilot whitelist', () => {
+  const request: AutopilotStartRequest = {
+    projectRoot: h.root,
+    workspaceId: 'main',
+    goalMode: 'safe_pass',
+    rtlPolicy: 'never_edit',
+  }
+  for (const startMode of ['fresh', 'resume_existing', 'attach_active'] as const)
+    expect(() => validateStart({ ...request, startMode }, 'autopilot')).not.toThrow()
+  expect(() =>
+    validateStart(
+      { ...request, startMode: 'attach_active', attachRunId: 'manual_run-1' },
+      'autopilot',
+    ),
+  ).not.toThrow()
+  expect(() =>
+    validateStart({ ...request, startMode: 'bogus' as never }, 'autopilot'),
+  ).toThrow('Invalid runner input')
+  for (const attachRunId of ['', '../escape', 'bad/run', 'run id', 'x'.repeat(97)])
+    expect(() =>
+      validateStart({ ...request, startMode: 'attach_active', attachRunId }, 'autopilot'),
+    ).toThrow('Invalid runner input')
+  expect(() =>
+    validateStart(
+      { ...request, extra: true } as unknown as AutopilotStartRequest,
+      'autopilot',
+    ),
+  ).toThrow('Invalid runner input')
+})
+
+it('attaches to a running manual ECC job without launching or preparing it, then repairs and delivers', async () => {
+  const assess = vi.fn()
+  const attachRunId = 'manual_attach_1'
+  h.results.set(attachRunId, 'running')
+  await h.start({ assess })
+  await h.client.startSession(h.auto({ startMode: 'attach_active', attachRunId }))
+  await vi.waitFor(() =>
+    expect(h.ecc.inspect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'first_pass',
+        runId: attachRunId,
+        attach: true,
+        launched: true,
+        sets: [],
+        toStep: 'emir',
+      }),
+    ),
+  )
+  expect(h.ecc.prepare).not.toHaveBeenCalled()
+  expect(h.ecc.launch).not.toHaveBeenCalled()
+  expect(h.ecc.fastcheck).not.toHaveBeenCalled()
+  expect(assess).not.toHaveBeenCalled()
+  h.results.set(attachRunId, {
+    ...outcome,
+    ok: false,
+    metrics: { ...outcome.metrics, holdWns: -1 },
+  })
+  const done = (await h.wait('completed')).autopilot!
+  expect(done.startMode).toBe('attach_active')
+  expect(done.attachedFromManualJob).toBe(true)
+  expect(done.timeline[0]).toMatchObject({
+    stage: 'first_pass',
+    level: 'action',
+    title: '已接管当前运行中的 ECC 任务',
+  })
+  expect([...new Set(done.timeline.map((e) => e.stage))]).toEqual(
+    expect.arrayContaining(['first_pass', 'repair', 'harden', 'delivery']),
+  )
+  expect(h.ecc.prepare.mock.calls.every(([s]) => s.key !== 'first_pass')).toBe(true)
+  expect(h.launched.map((s) => s.key)).toEqual(['repair-1', 'harden'])
+  expect(done.repairHistory[0]).toMatchObject({
+    round: 1,
+    category: 'hold_timing',
+    status: 'succeeded',
+  })
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('resolves attach_active from the ECC active run registry and resumes already hardened output', async () => {
+  const activeRun = vi.fn(async () => ({ runId: 'manual_live_1' }))
+  const attachRunId = 'manual_live_1'
+  h.results.set(attachRunId, outcome)
+  await h.start({ ecc: { ...h.ecc, activeRun } })
+  await h.client.startSession(h.auto({ startMode: 'attach_active' }))
+  const done = (await h.wait('completed')).autopilot!
+  expect(activeRun).toHaveBeenCalledWith(h.root, 'main')
+  expect(h.ecc.inspect).toHaveBeenCalledWith(
+    expect.objectContaining({
+      key: 'first_pass',
+      runId: attachRunId,
+      attach: true,
+      launched: true,
+    }),
+  )
+  expect(h.ecc.launch.mock.calls.every(([s]) => s.key !== 'first_pass')).toBe(true)
+  expect(h.launched).toHaveLength(1)
+  expect(h.launched[0]).toMatchObject({
+    key: 'harden',
+    fromStep: undefined,
+    toStep: 'harden',
+  })
+  expect(done.startMode).toBe('attach_active')
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('reports a friendly error when attach_active finds no running ECC job', async () => {
+  const activeRun = vi.fn(async () => null)
+  await h.start({ ecc: { ...h.ecc, activeRun } })
+  await h.client.startSession(h.auto({ startMode: 'attach_active' }))
+  const failed = (await h.wait('failed')).autopilot!
+  expect(activeRun).toHaveBeenCalledWith(h.root, 'main')
+  expect(failed.startMode).toBe('attach_active')
+  expect(failed.attachedFromManualJob).toBe(true)
+  expect(failed.timeline[0]).toMatchObject({
+    title: '已接管当前运行中的 ECC 任务',
+  })
+  expect(failed.errorMessage).toBe(
+    '当前工作区没有正在运行的 ECC 任务可供接管，请改用「从当前进度续接」或「全新托管」。',
+  )
+  expect(h.ecc.prepare).not.toHaveBeenCalled()
+  expect(h.ecc.launch).not.toHaveBeenCalled()
+})
+
+it('resumes a partial workspace with --resume and skips preflight and scout', async () => {
+  const assess = vi.fn()
+  const workspaceOutcome = vi.fn(async () => ({
+    state: 'partial' as const,
+    outcome: { ...outcome, ok: false, completed: ['synthesis', 'lec'] },
+  }))
+  await h.start({ assess, ecc: { ...h.ecc, workspaceOutcome } })
+  await h.client.startSession(h.auto({ startMode: 'resume_existing' }))
+  const done = (await h.wait('completed')).autopilot!
+  expect(workspaceOutcome).toHaveBeenCalledWith(h.root, 'main', 'emir')
+  expect(assess).not.toHaveBeenCalled()
+  expect(h.ecc.fastcheck).not.toHaveBeenCalled()
+  expect(h.ecc.prepare.mock.calls[0][0]).toMatchObject({
+    key: 'first_pass',
+    toStep: 'emir',
+    sets: [],
+  })
+  expect(h.launched[0]).toMatchObject({ key: 'first_pass', toStep: 'emir', sets: [] })
+  expect(h.launched[0].fromStep).toBeUndefined()
+  expect(done.startMode).toBe('resume_existing')
+  expect(done.attachedFromManualJob).toBe(false)
+  expect(done.timeline[0]).toMatchObject({
+    stage: 'first_pass',
+    level: 'info',
+    title: '已从当前工作区进度续接托管',
+  })
+  expect(done.timeline.some((e) => e.stage === 'preflight' || e.stage === 'scout')).toBe(
+    false,
+  )
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('enters repair directly when resume_existing finds a failed existing flow outcome', async () => {
+  const existing = {
+    ...outcome,
+    ok: false,
+    metrics: { ...outcome.metrics, holdWns: -1 },
+  }
+  const workspaceOutcome = vi.fn(async () => ({
+    state: 'failed' as const,
+    outcome: existing,
+  }))
+  await h.start({ ecc: { ...h.ecc, workspaceOutcome } })
+  await h.client.startSession(h.auto({ startMode: 'resume_existing' }))
+  const done = (await h.wait('completed')).autopilot!
+  expect(done.timeline).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        stage: 'first_pass',
+        title: '检测到工作区已有流程结果，直接进入 AI 诊断与签核评估',
+        detail: '将直接针对已记录的失败步骤进行诊断与修复。',
+      }),
+    ]),
+  )
+  expect(h.ecc.inspect).not.toHaveBeenCalledWith(
+    expect.objectContaining({ key: 'first_pass' }),
+  )
+  expect(h.launched.map((s) => s.key)).toEqual(['repair-1', 'harden'])
+  expect(done.repairHistory).toHaveLength(1)
+  expect(done.repairHistory[0]).toMatchObject({
+    round: 1,
+    category: 'hold_timing',
+    status: 'succeeded',
+  })
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('enters diagnosis and delivery directly when resume_existing finds a completed flow outcome', async () => {
+  const workspaceOutcome = vi.fn(async () => ({
+    state: 'completed' as const,
+    outcome,
+  }))
+  await h.start({ ecc: { ...h.ecc, workspaceOutcome } })
+  await h.client.startSession(h.auto({ startMode: 'resume_existing' }))
+  const done = (await h.wait('completed')).autopilot!
+  expect(done.timeline).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        stage: 'first_pass',
+        title: '检测到工作区已有流程结果，直接进入 AI 诊断与签核评估',
+        detail: '沿用工作区已完成的流程进度。',
+      }),
+    ]),
+  )
+  expect(done.repairHistory).toEqual([])
+  expect(h.ecc.inspect).not.toHaveBeenCalledWith(
+    expect.objectContaining({ key: 'first_pass' }),
+  )
+  expect(h.launched).toHaveLength(1)
+  expect(h.launched[0]).toMatchObject({ fromStep: 'harden', toStep: 'harden' })
+  expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('resumes remaining steps when an attached partial manual run finishes cleanly before emir', async () => {
+  const attachRunId = 'manual_partial_1'
+  const activeRun = vi.fn(async () => ({ runId: attachRunId }))
+  const partialOutcome = {
+    ...outcome,
+    ok: false,
+    completed: ['synthesis'],
+    failedStep: 'emir',
+  }
+  h.results.set(attachRunId, partialOutcome)
+  const workspaceOutcome = vi.fn(async () => ({
+    state: 'partial' as const,
+    outcome: partialOutcome,
+  }))
+  await h.start({ ecc: { ...h.ecc, activeRun, workspaceOutcome } })
+  await h.client.startSession(
+    h.auto({ startMode: 'attach_active', attachRunId: 'stale_operation_id' }),
+  )
+  const done = (await h.wait('completed')).autopilot!
+  expect(h.ecc.inspect).toHaveBeenCalledWith(
+    expect.objectContaining({
+      key: 'first_pass',
+      runId: attachRunId,
+      attach: true,
+    }),
+  )
+  expect(h.launched.map((s) => s.key)).toEqual(['first_pass_resume', 'harden'])
+  expect(h.launched[0].fromStep).toBeUndefined()
+  expect(done.timeline).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ title: '已接管的阶段任务完成，继续执行剩余流程' }),
+    ]),
+  )
+  expect(done.delivery?.readyForTapeout).toBe(true)
 })

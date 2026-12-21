@@ -35,7 +35,11 @@ export const base = {
   updatedAt: '2026-01-01T01:00:00Z',
   rtlRecommendations: [recommendation],
 }
-export function bridge(sessions: unknown[], persistenceMode = 'detached_daemon') {
+export function bridge(
+  sessions: unknown[],
+  persistenceMode = 'detached_daemon',
+  manifestDocument: unknown = manifest,
+) {
   const off = vi.fn()
   const api = {
     listSessions: vi.fn(async () => sessions),
@@ -56,8 +60,8 @@ export function bridge(sessions: unknown[], persistenceMode = 'detached_daemon')
     unsubscribe: vi.fn(async () => {}),
   }
   const projectManagement = {
-    discoverProject: vi.fn(async () => manifest),
-    readManifest: vi.fn(async () => manifest),
+    discoverProject: vi.fn(async () => manifestDocument),
+    readManifest: vi.fn(async () => manifestDocument),
   }
   Object.defineProperty(window, 'ecosDesktop', {
     configurable: true,

@@ -17,6 +17,7 @@ export type {
 export type {
   AutopilotRtlPolicy,
   AutopilotGoalMode,
+  AutopilotStartMode,
   AutopilotStage,
   AutopilotStatus,
   AutopilotStopReason,
@@ -61,6 +62,7 @@ import type {
   AutopilotRtlPolicy,
   AutopilotSessionRecord,
   AutopilotStage,
+  AutopilotStartMode,
   AutopilotStatus,
 } from '@ecos/ai-core/autopilot'
 import type {
@@ -99,6 +101,8 @@ export interface AutopilotStartRequest extends RunnerProject {
   workspaceId: string
   goalMode: AutopilotGoalMode
   searchMode?: PpaSearchMode
+  startMode?: AutopilotStartMode
+  attachRunId?: string
   rtlPolicy: AutopilotRtlPolicy
   targetFrequencyMhz?: number
   hardTargets?: RunnerDesignSpecTargets

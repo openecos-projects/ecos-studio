@@ -12,7 +12,13 @@ import { EccCliProcess, EccCliCommandError } from '../eccCli/cliProcess'
 import { readProjectManifest } from '../eccCli/persistedState'
 import { isPathWithinRoot } from '../pathScope'
 import { missing, withSourceDirectory } from '../studioSourcesJail'
-import { engineering, flowOutcome, readMetrics } from './eccEvidence'
+import {
+  engineering,
+  flowOutcome,
+  readMetrics,
+  workspaceOutcome as workspaceOutcomeEvidence,
+  type WorkspaceOutcome,
+} from './eccEvidence'
 import { identifier, safeText } from './runnerValidation'
 
 export interface EccStep {
@@ -24,6 +30,7 @@ export interface EccStep {
   fromStep?: string
   toStep: string
   sets: string[]
+  attach?: boolean
   launched?: boolean
   expectedRevision?: number
 }
@@ -61,6 +68,12 @@ export interface EccExecutionAdapter {
   cancel(step: EccStep): Promise<void>
   baseline(root: string, id: string): Promise<WorkspaceMetricsSummary | null>
   cleanup(root: string, id: string, parent: string, revision: number): Promise<void>
+  activeRun?(root: string, workspaceId: string): Promise<{ runId: string } | null>
+  workspaceOutcome?(
+    root: string,
+    workspaceId: string,
+    toStep: string,
+  ): Promise<WorkspaceOutcome>
 }
 
 export async function workspace(root: string, id: string) {
@@ -161,6 +174,17 @@ export class EccCliAdapter implements EccExecutionAdapter {
     const w = await workspace(root, id)
     if (!w) throw Error('Unknown source workspace')
     return (await readMetrics(w.dir, id)).metrics
+  }
+  async activeRun(root: string, id: string) {
+    const w = await workspace(root, id)
+    if (!w?.active) return null
+    identifier(w.active.run_id)
+    return { runId: w.active.run_id }
+  }
+  async workspaceOutcome(root: string, id: string, toStep: string) {
+    const w = await workspace(root, id)
+    if (!w) return { state: 'idle_empty' as const }
+    return workspaceOutcomeEvidence(w.dir, id, toStep)
   }
   async prepare(s: EccStep) {
     const { projectRoot: root, workspaceId: id, sourceWorkspaceId: source } = s

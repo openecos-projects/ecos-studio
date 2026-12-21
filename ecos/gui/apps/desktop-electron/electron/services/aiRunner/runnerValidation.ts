@@ -1,4 +1,8 @@
-import { AUTOPILOT_GOAL_MODES, AUTOPILOT_RTL_POLICIES } from '@ecos/ai-core/autopilot'
+import {
+  AUTOPILOT_GOAL_MODES,
+  AUTOPILOT_RTL_POLICIES,
+  AUTOPILOT_START_MODES,
+} from '@ecos/ai-core/autopilot'
 import { PPA_SEARCH_MODES, PPA_PREFERENCES } from '@ecos/ai-core/ppa'
 import {
   isForbiddenTuningParam,
@@ -121,7 +125,7 @@ export function validateStart(
     'projectRoot budget idempotencyKey ' +
       (tuning
         ? 'sourceWorkspaceId label plannerMode targets'
-        : 'workspaceId goalMode searchMode rtlPolicy targetFrequencyMhz hardTargets useMpc66 config ppaPreflight'),
+        : 'workspaceId goalMode searchMode startMode attachRunId rtlPolicy targetFrequencyMhz hardTargets useMpc66 config ppaPreflight'),
   )
   safeText(input.projectRoot, 4096)
   check(isAbsolute(input.projectRoot))
@@ -149,6 +153,9 @@ export function validateStart(
         AUTOPILOT_GOAL_MODES.includes(input.goalMode),
     )
     if (input.searchMode !== undefined) check(PPA_SEARCH_MODES.includes(input.searchMode))
+    if (input.startMode !== undefined)
+      check(AUTOPILOT_START_MODES.includes(input.startMode))
+    if (input.attachRunId !== undefined) identifier(input.attachRunId)
     if (input.hardTargets !== undefined) targets(input.hardTargets)
     const c = input.config === undefined ? {} : input.config
     fields(c, 'topModule rtlFiles clockPort noClock frequencyMhz')

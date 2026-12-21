@@ -3,13 +3,18 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia } from 'pinia'
-import { buildAutopilotDecisionCopilotPrompt } from '@ecos/ai-core/autopilot'
+import {
+  buildAutopilotDecisionCopilotPrompt,
+  DEFAULT_AUTOPILOT_RTL_POLICY,
+} from '@ecos/ai-core/autopilot'
 import { useCopilotStore } from '@/stores/copilotStore'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { activeEntry } from '../entry/desktopAiActions'
 import {
   base,
   bridge,
   click,
+  manifest,
   solution,
   projectRoot,
   recommendation,
@@ -66,8 +71,12 @@ async function render(
   rows: unknown[],
   query = '?session=ap-123',
   mode = 'detached_daemon',
+  options: {
+    manifestDocument?: unknown
+    operations?: Record<string, unknown>[]
+  } = {},
 ) {
-  const { api, off } = bridge(rows, mode)
+  const { api, off } = bridge(rows, mode, options.manifestDocument)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -77,6 +86,10 @@ async function render(
   })
   await router.push('/workspace/autopilot' + query)
   const pinia = createPinia()
+  if (options.operations) {
+    const background = useBackgroundOperationStore(pinia)
+    background.operations = options.operations as never
+  }
   const view = mount(WorkspaceAutopilotView, { global: { plugins: [pinia, router] } })
   await flushPromises()
   return { view, router, api, off, copilot: useCopilotStore(pinia) }
@@ -200,4 +213,159 @@ it('resolves a dashboard tuning link to the owning project panel', async () => {
     workspaceId: 'main',
   })
   expect(api.subscribe).not.toHaveBeenCalled()
+})
+
+it('detects a running manual flow and defaults to attach_active with its runId', async () => {
+  const manualManifest = {
+    ...manifest,
+    runtime_processes: { main: { run_id: 'manual-run-42' } },
+  }
+  const { view, api, router } = await render([], '?launch=1', 'detached_daemon', {
+    manifestDocument: manualManifest,
+  })
+  const banner = view.get('[role="region"][aria-label="检测到运行中的手动任务"]')
+  expect(banner.text()).toContain(
+    '检测到当前工作区 (main) 正在后台运行手动 Flow（manual-run-42）。切到此页面不会中断该任务，也不会自动接管。',
+  )
+  const modeSelect = view.get('select[aria-label="启动方式"]')
+  expect((modeSelect.element as HTMLSelectElement).value).toBe('attach_active')
+  expect(modeSelect.attributes('disabled')).toBeDefined()
+  expect(view.findAll('input[type=checkbox]')).toHaveLength(1)
+  expect(view.get('button[type=submit]').text()).toContain(
+    '接管当前运行并启动 AI Autopilot',
+  )
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectRoot,
+      workspaceId: 'main',
+      startMode: 'attach_active',
+      attachRunId: 'manual-run-42',
+      rtlPolicy: DEFAULT_AUTOPILOT_RTL_POLICY,
+      ppaPreflight: false,
+    }),
+  )
+  api.startAutopilot.mockClear()
+  await click(view, '立即交由 AI 接管当前运行')
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectRoot,
+      workspaceId: 'main',
+      startMode: 'attach_active',
+      attachRunId: 'manual-run-42',
+      rtlPolicy: DEFAULT_AUTOPILOT_RTL_POLICY,
+      ppaPreflight: false,
+    }),
+  )
+  await click(view, '返回工作区查看实时日志')
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/workspace/home'))
+})
+
+it('detects running manual flow operations from the background store and hides attach under active autopilot ownership', async () => {
+  const operations = [
+    {
+      operationId: 'op-manual-9',
+      projectRoot,
+      workspaceDirectory: projectRoot + '/build/main',
+      workspaceId: 'main',
+      state: 'running',
+      currentStep: 'sta',
+      currentTool: 'ecc',
+    },
+  ]
+  const { view, api } = await render([], '?launch=1', 'detached_daemon', {
+    operations,
+  })
+  const banner = view.get('[role="region"][aria-label="检测到运行中的手动任务"]')
+  expect(banner.text()).toContain('op-manual-9')
+  expect(banner.text()).toContain('sta · ecc')
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startMode: 'attach_active',
+      attachRunId: 'op-manual-9',
+      ppaPreflight: false,
+    }),
+  )
+  view.unmount()
+  const owned = await render(
+    [
+      {
+        ...running,
+        id: 'ap-owner',
+        sessionId: 'ap-owner',
+        workspaceId: 'main',
+        status: 'running_first_pass',
+        currentStage: 'first_pass',
+        pendingDecision: null,
+      },
+    ],
+    '?launch=1',
+    'detached_daemon',
+    { operations },
+  )
+  expect(
+    owned.view.find('[role="region"][aria-label="检测到运行中的手动任务"]').exists(),
+  ).toBe(false)
+})
+
+it('defaults existing workspace progress to resume_existing and allows switching to fresh', async () => {
+  const progressedManifest = {
+    ...manifest,
+    workspaces: [
+      {
+        workspace_id: 'main',
+        workspace_path: projectRoot + '/build/main',
+        status: 'failed',
+      },
+      {
+        workspace_id: 'winner',
+        workspace_path: projectRoot + '/build/winner',
+        status: 'ready',
+      },
+    ],
+  }
+  const { view, api } = await render([], '?launch=1', 'detached_daemon', {
+    manifestDocument: progressedManifest,
+  })
+  expect(view.find('[role="region"][aria-label="检测到运行中的手动任务"]').exists()).toBe(
+    false,
+  )
+  const modeSelect = view.get('select[aria-label="启动方式"]')
+  expect((modeSelect.element as HTMLSelectElement).value).toBe('resume_existing')
+  expect(view.get('button[type=submit]').text()).toContain('从当前进度续接 AI Autopilot')
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startMode: 'resume_existing',
+      ppaPreflight: true,
+    }),
+  )
+  expect(api.startAutopilot.mock.calls[0][0]).not.toHaveProperty('attachRunId')
+  api.startAutopilot.mockClear()
+  await modeSelect.setValue('fresh')
+  expect(view.get('button[type=submit]').text()).toContain('启动 AI Autopilot')
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({ startMode: 'fresh' }),
+  )
+  expect(api.startAutopilot.mock.calls[0][0]).not.toHaveProperty('attachRunId')
+})
+
+it('badges attached and resumed sessions accurately', async () => {
+  const attached = await render([
+    { ...running, startMode: 'attach_active', attachedFromManualJob: true },
+  ])
+  expect(attached.view.text()).toContain('已接管手动运行')
+  attached.view.unmount()
+  const resumed = await render([{ ...running, startMode: 'resume_existing' }])
+  expect(resumed.view.text()).toContain('进度续接')
 })

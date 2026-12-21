@@ -87,38 +87,67 @@ export async function readMetrics(dir: string, id: string) {
 }
 interface Step {
   name: string
-  state: string
+  state?: string
   failure?: unknown
   checklist_status?: { blocked?: boolean; status?: string }
 }
-export async function flowOutcome(
-  dir: string,
-  runId: string,
-  toStep: string,
-  workspaceId = basename(dir),
-): Promise<EccOutcome | undefined> {
-  identifier(runId)
-  const result = await readEvidence(join(dir, 'log', runId + '.run.json'), 65536)
-  const flow = await readEvidence(join(dir, 'home', 'flow.json'))
-  if (result && (result.run_id !== runId || result.workspace_id !== workspaceId))
-    throw Error('ECC result identity mismatch')
-  if (!result && flow?.run_id !== runId) return
-  const steps: Step[] = flow?.steps ?? []
-  const end = steps.findIndex((s) => persistedStepName(s.name) === toStep)
-  const selected = steps.slice(0, end + 1)
-  const failed = selected.find(
-    (s) =>
-      /fail|error|interrupt|cancel/i.test(s.state) ||
-      s.checklist_status?.blocked ||
-      s.checklist_status?.status === 'blocked',
+interface RunResult {
+  run_id?: string
+  workspace_id?: string
+  state?: string
+  error?: unknown
+  through_step?: string
+  [key: string]: unknown
+}
+export interface WorkspaceOutcome {
+  state: 'idle_empty' | 'partial' | 'failed' | 'completed'
+  outcome?: EccOutcome
+}
+const SUCCESS_STATE_RE = /^(success|succeeded|completed?|reused|warning)$/i
+const FAILED_STATE_RE = /fail|error|interrupt|cancel|incomplete|invalid/i
+const PENDING_STATE_RE = /running|ongoing|unstart|pending/i
+const UNSTART_STATE_RE = /^unstart$/i
+const SKIPPED_STATE_RE = /^skipped$/i
+function stateOf(step: Step) {
+  return typeof step.state === 'string' ? step.state : ''
+}
+function stepSuccess(step: Step) {
+  return SUCCESS_STATE_RE.test(stateOf(step))
+}
+function stepSkipped(step: Step) {
+  return SKIPPED_STATE_RE.test(stateOf(step))
+}
+function stepFailed(step: Step) {
+  return (
+    FAILED_STATE_RE.test(stateOf(step)) ||
+    Boolean(step.checklist_status?.blocked) ||
+    step.checklist_status?.status === 'blocked'
   )
-  if (!result && !failed && (end < 0 || /running|ongoing|unstart/.test(steps[end].state)))
-    return
-  const success = (s: Step) =>
-    /^(success|succeeded|completed?|reused|warning)$/i.test(s.state)
+}
+function flowRunEnd(steps: Step[], result?: RunResult) {
+  const through =
+    result && typeof result.through_step === 'string'
+      ? persistedStepName(result.through_step)
+      : null
+  if (through) {
+    const index = steps.findIndex((s) => persistedStepName(s.name) === through)
+    if (index >= 0) return index
+  }
+  for (let i = steps.length - 1; i >= 0; i--)
+    if (!stepSkipped(steps[i]) && !UNSTART_STATE_RE.test(stateOf(steps[i]))) return i
+  return -1
+}
+async function buildOutcome(
+  dir: string,
+  workspaceId: string,
+  toStep: string,
+  selected: Step[],
+  failed: Step | undefined,
+  result?: RunResult,
+): Promise<EccOutcome> {
   const known = ECC_FLOW_STEPS.map(persistedStepName)
   const completed = selected
-    .filter(success)
+    .filter(stepSuccess)
     .map((s) => persistedStepName(s.name))
     .filter(
       (name) =>
@@ -127,10 +156,10 @@ export async function flowOutcome(
     )
   const ok =
     (!result || result.state === 'succeeded') &&
-    end >= 0 &&
     !failed &&
+    selected.some((s) => persistedStepName(s.name) === toStep) &&
     completed.includes(toStep) &&
-    selected.every((s) => success(s) || s.state === 'skipped')
+    selected.every((s) => stepSuccess(s) || stepSkipped(s))
   const details = await readMetrics(dir, workspaceId)
   const step = failed ? persistedStepName(failed.name) : toStep
   // Prefer structured DiagnosticRecord v2 / failure.code over free-text EDA log regexes.
@@ -153,6 +182,52 @@ export async function flowOutcome(
     failedStep: ok ? undefined : step.replace(/[^a-zA-Z_@]/g, '').slice(0, 64),
     category,
   }
+}
+export async function flowOutcome(
+  dir: string,
+  runId: string,
+  toStep: string,
+  workspaceId = basename(dir),
+): Promise<EccOutcome | undefined> {
+  identifier(runId)
+  const result: RunResult | undefined = await readEvidence(
+    join(dir, 'log', runId + '.run.json'),
+    65536,
+  )
+  const flow = await readEvidence(join(dir, 'home', 'flow.json'))
+  if (result && (result.run_id !== runId || result.workspace_id !== workspaceId))
+    throw Error('ECC result identity mismatch')
+  if (!result && flow?.run_id !== runId) return
+  const steps: Step[] = Array.isArray(flow?.steps) ? flow.steps : []
+  const end = steps.findIndex((s) => persistedStepName(s.name) === toStep)
+  // A terminal run receipt is authoritative even when the manual run targeted a
+  // wider range than the autopilot step, so evaluate the steps it actually ran.
+  const limit = result ? Math.max(end, flowRunEnd(steps, result)) : end
+  const selected = steps.slice(0, limit + 1)
+  const failed = selected.find(stepFailed)
+  if (!result && !failed && (end < 0 || PENDING_STATE_RE.test(stateOf(steps[end]))))
+    return
+  return buildOutcome(dir, workspaceId, toStep, selected, failed, result)
+}
+export async function workspaceOutcome(
+  dir: string,
+  workspaceId: string,
+  toStep: string,
+): Promise<WorkspaceOutcome> {
+  const flow = await readEvidence(join(dir, 'home', 'flow.json'))
+  const steps: Step[] = Array.isArray(flow?.steps) ? flow.steps : []
+  if (
+    !steps.length ||
+    steps.every((s) => stepSkipped(s) || UNSTART_STATE_RE.test(stateOf(s)))
+  )
+    return { state: 'idle_empty' }
+  const end = steps.findIndex((s) => persistedStepName(s.name) === toStep)
+  const selected = steps.slice(0, Math.max(end, flowRunEnd(steps)) + 1)
+  const failed = selected.find(stepFailed)
+  const outcome = await buildOutcome(dir, workspaceId, toStep, selected, failed)
+  if (failed) return { state: 'failed', outcome }
+  if (outcome.ok) return { state: 'completed', outcome }
+  return { state: 'partial', outcome }
 }
 
 function extractStructuredDiagnosticCode(payload: unknown): string | null {

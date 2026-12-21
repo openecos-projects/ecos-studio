@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { autopilotStatusLabel, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import type { JourneyState } from '@/components/workbench-v2/workspaceJourney'
 import { useCopilotStore } from '@/stores/copilotStore'
 
@@ -9,6 +10,7 @@ const props = defineProps<{
   layout: boolean
   workspacePath?: string
   stale?: boolean
+  activeAutopilot?: { sessionId: string; status: string } | null
 }>()
 const emit = defineEmits<{
   autopilot: []
@@ -57,6 +59,18 @@ const action = computed(() => {
   }
   return { stage: 2, label: '运行后端流程', run: () => emit('run'), disabled: props.busy }
 })
+const autopilotLabel = computed(() => {
+  if (props.activeAutopilot) return '查看 AI 托管中'
+  if (props.state === 'running') return '交由 AI 接管当前运行'
+  return 'AI Autopilot 托管流片'
+})
+const autopilotTitle = computed(() => {
+  if (props.activeAutopilot)
+    return `当前工作区 AI Autopilot 托管中（${autopilotStatusLabel(props.activeAutopilot.status as AutopilotStatus)}），点击查看当前 AI Autopilot 托管进度`
+  if (props.state === 'running')
+    return '当前有手动 Flow 运行中：点击进入 AI Autopilot 页面，可一键接管当前运行，不会中断或重跑'
+  return '进入独立 AI 自动编排页（支持从当前进度续接或全新托管）'
+})
 </script>
 <template>
   <section class="guide wb-row" aria-label="流片极简">
@@ -77,7 +91,9 @@ const action = computed(() => {
     >
       {{ action.label }}
     </button>
-    <button class="wb-button" @click="emit('autopilot')">AI Autopilot 托管流片</button>
+    <button class="wb-button" :title="autopilotTitle" @click="emit('autopilot')">
+      {{ autopilotLabel }}
+    </button>
     <button
       class="wb-button"
       :disabled="store.switchingMode || !store.status"

@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import type {
   AutopilotSessionSnapshot,
   AutopilotStartRequest,
+  AutopilotTimelineEntry,
   TuningStartRequest,
   TuningSessionSnapshot,
   CopilotPublicConfig,
@@ -31,6 +33,7 @@ export interface RunnerJob {
   priors?: ResolvedAgentPriors
   step?: EccStep
   outcomes: Record<string, EccOutcome>
+  attachRunId?: string
   patchedRound?: number
   patch?: AutopilotRtlPatchProposal
   decision?: string
@@ -67,22 +70,48 @@ export function createJob(
   if (intent.autopilot) {
     const a: AutopilotStartRequest = intent.autopilot
     const budget = { ...LOCAL_SERVER_AUTOPILOT_BUDGET, ...a.budget }
+    const startMode = a.startMode ?? 'fresh'
+    const timeline: AutopilotTimelineEntry[] = []
+    if (startMode === 'attach_active') {
+      timeline.push({
+        id: randomUUID(),
+        timestamp: stamp,
+        stage: 'first_pass',
+        level: 'action',
+        title: '已接管当前运行中的 ECC 任务',
+        detail: 'AI 将持续观察当前任务直至完成，结束后自动进入诊断、修复与签核流程。',
+      })
+    } else if (startMode === 'resume_existing') {
+      timeline.push({
+        id: randomUUID(),
+        timestamp: stamp,
+        stage: 'first_pass',
+        level: 'info',
+        title: '已从当前工作区进度续接托管',
+        detail: '将保留已完成步骤，直接沿当前进度续跑或诊断修复，跳过重复综合摸底。',
+      })
+    }
     return {
       deadline: now + budget.maxWallSec * 1000,
       outcomes: {},
+      ...(a.attachRunId ? { attachRunId: a.attachRunId } : {}),
       autopilot: {
         ...base,
         rtlRecommendations: [],
         workspaceId,
         goalMode: a.goalMode,
         searchMode: a.searchMode ?? 'quick_converge',
+        startMode,
+        attachedFromManualJob: startMode === 'attach_active',
         rtlPolicy: a.rtlPolicy,
         targetFrequencyMhz:
           a.targetFrequencyMhz ?? a.hardTargets?.targetFrequencyMhz ?? null,
         hardTargets: a.hardTargets,
         budget,
-        currentStage: 'preflight',
-        activeJobId: null,
+        status: startMode === 'fresh' ? 'queued' : 'running_first_pass',
+        currentStage: startMode === 'fresh' ? 'preflight' : 'first_pass',
+        activeJobId: a.attachRunId ?? null,
+        eccRunId: a.attachRunId ?? null,
         config: {
           topModule: null,
           rtlFiles: [],
@@ -98,7 +127,7 @@ export function createJob(
         repairHistory: [],
         pendingDecision: null,
         rtlBackups: [],
-        timeline: [],
+        timeline,
         delivery: null,
         paretoSolutions: [],
       },
