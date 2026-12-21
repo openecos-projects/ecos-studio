@@ -13,8 +13,25 @@ import {
   type TuningStartRequest,
   type TuningCandidateProposal,
 } from '@ecos-studio/shared'
+import { isPathWithinRoot } from '../pathScope'
 import { workspaceRelativePath } from '../studioSourcesJail'
 import { checkRtlPath } from '../rtlPatch'
+
+const RTL_SOURCE_FILE_RE = /\.(?:sv|v|vh|svh|f|flist)$/i
+
+export function validateRtlSourcePath(projectRoot: string, path: string) {
+  safeText(path, 4096)
+  if (path.includes('\0') || path.split(/[/\\]/).includes('..')) {
+    throw Error('Invalid runner input')
+  }
+  const isFilelist = /\.(?:f|flist)$/i.test(path)
+  if (isAbsolute(path) && !isPathWithinRoot(path, projectRoot)) {
+    check(RTL_SOURCE_FILE_RE.test(path))
+    return
+  }
+  const rel = workspaceRelativePath(projectRoot, path)
+  if (!isFilelist) checkRtlPath(rel)
+}
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error('Invalid runner input')
@@ -148,8 +165,7 @@ export function validateStart(
     if (c.rtlFiles !== undefined) {
       check(Array.isArray(c.rtlFiles) && c.rtlFiles.length <= 512)
       for (const path of c.rtlFiles) {
-        safeText(path, 4096)
-        checkRtlPath(workspaceRelativePath(input.projectRoot, path))
+        validateRtlSourcePath(input.projectRoot, path)
       }
     }
   }

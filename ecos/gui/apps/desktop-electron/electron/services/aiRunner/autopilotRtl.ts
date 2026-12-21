@@ -1,5 +1,5 @@
 import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { buildPhasedIntakeReport, redactCopilotText } from '@ecos/ai-core'
 import type {
@@ -7,6 +7,7 @@ import type {
   AutopilotPendingDecision,
   DesktopRtlFile,
 } from '@ecos-studio/shared'
+import { isPathWithinRoot } from '../pathScope'
 import { checkRtlPath, sha256 } from '../rtlPatch'
 import { discoverLocalRtlFiles } from '../ai/localRtlIntakeService'
 import {
@@ -193,13 +194,70 @@ async function apply(ctx: ExecutionContext) {
   ctx.checkpoint('RTL backup verified')
 }
 
+function usesExternalOrFilelistRtl(root: string, rtlFiles: string[]): boolean {
+  return rtlFiles.some(
+    (path) =>
+      /\.(?:f|flist)$/i.test(path) || (isAbsolute(path) && !isPathWithinRoot(path, root)),
+  )
+}
+
 export async function preflight(ctx: ExecutionContext, repair = false) {
   const a = ctx.job.autopilot!
   if (ctx.job.patch) {
     await apply(ctx)
     return true
   }
+  if (usesExternalOrFilelistRtl(a.projectRoot, a.config.rtlFiles)) {
+    a.config.noClock = ctx.session.autopilot?.config?.noClock ?? !a.config.clockPort
+    if (!repair || ctx.job.decision === 'retry') {
+      a.timeline.push({
+        id: randomUUID(),
+        timestamp: new Date().toISOString(),
+        stage: a.currentStage,
+        level: 'info',
+        title: 'Fastcheck',
+        detail:
+          '使用工程配置的外部 RTL / Filelist，已跳过单文件预检并交由 ECC 综合直接校验（外部源码保持只读）。',
+      })
+      return true
+    }
+    a.rtlRecommendations = [
+      {
+        id: 'rtl-preflight',
+        category: 'fanout_or_structure',
+        readOnly: true,
+        title: '检查外部 RTL / Filelist 语法与接口',
+        summary: '外部 RTL 或 Filelist 在综合阶段未通过，外部源码保持只读。',
+        suggestedAction:
+          '请修改外部 RTL 源码或 filelist 后重新运行，或切换专家模式排查日志。',
+        evidence: ['ECC synthesis'],
+        studioPromptHint: '请检查综合日志中的外部 RTL 报错。',
+      },
+    ]
+    pause(a, 'preflight_fix', '外部 RTL / Filelist 综合未通过，请修改源码后重试。', [
+      expert,
+      {
+        id: 'retry',
+        kind: 'continue_anyway',
+        label: '重新检查',
+        description: '重新运行 ECC 综合。',
+      },
+    ])
+    return false
+  }
   const files = await discover(a)
+  if (!files.length && a.config.topModule && !repair) {
+    a.config.noClock = ctx.session.autopilot?.config?.noClock ?? !a.config.clockPort
+    a.timeline.push({
+      id: randomUUID(),
+      timestamp: new Date().toISOString(),
+      stage: a.currentStage,
+      level: 'info',
+      title: 'Fastcheck',
+      detail: '工程顶层已由 ECC 托管，跳过目录扫描并交由 ECC 综合直接校验。',
+    })
+    return true
+  }
   const report = buildPhasedIntakeReport({
     files,
     topModule: a.config.topModule,
