@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { useCopilotStore } from '@/stores/copilotStore'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { activeEntry } from '../entry/desktopAiActions'
 import {
   base,
@@ -69,7 +70,12 @@ async function render(rows: unknown[], standalone?: boolean) {
     global: { plugins: [pinia] },
   })
   await flushPromises()
-  return { view, api, copilot: useCopilotStore(pinia) }
+  return {
+    view,
+    api,
+    copilot: useCopilotStore(pinia),
+    background: useBackgroundOperationStore(pinia),
+  }
 }
 it('starts collapsed, launches an isolated deep search with the four hour default and optional limits', async () => {
   const { view, api } = await render([])
@@ -161,4 +167,20 @@ it('shows the tuning panel directly in standalone mode without an active session
   expect(view.get('[aria-label=自动调参]').isVisible()).toBe(true)
   await click(view, '启动调参')
   expect(view.find('dialog').exists()).toBe(true)
+})
+
+it('refreshes tuning sessions when background runner reports a matching projectRoot with trailing slashes', async () => {
+  const { api, background } = await render([], true)
+  api.listSessions.mockClear()
+  background.runnerSessions = [
+    {
+      kind: 'tuning',
+      projectRoot: projectRoot + '/',
+      workspaceId: 'main',
+      sessionId: 'tune-new',
+      status: 'running_round',
+    },
+  ] as typeof background.runnerSessions
+  await flushPromises()
+  expect(api.listSessions).toHaveBeenCalledOnce()
 })

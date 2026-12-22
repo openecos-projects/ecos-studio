@@ -732,7 +732,10 @@ it('scopes running jobs to the workspace and routes suggested actions to Studio'
     await button.trigger('click')
   await flushPromises()
   expect(focus).toHaveBeenCalledWith({ kind: 'net', name: 'reset', stepId: 'place' })
-  expect(push).toHaveBeenCalledWith({ path: '/workspace/place', query: {} })
+  expect(push).toHaveBeenCalledWith({
+    path: '/workspace/home',
+    query: { tab: 'flow', step: 'place' },
+  })
   expect(push).toHaveBeenCalledWith(
     expect.objectContaining({
       path: '/workspace/projects',

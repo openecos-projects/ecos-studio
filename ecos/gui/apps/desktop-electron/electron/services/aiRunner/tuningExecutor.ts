@@ -170,12 +170,28 @@ function prune(ctx: ExecutionContext, outcome: EccOutcome, step: string) {
     })
   }
 }
+async function targetStep(ctx: ExecutionContext, workspaceId: string, preferred: string) {
+  const t = ctx.job.tuning!
+  const fallback = persistedStepName(preferred)
+  const resolved = await ctx.ecc.resolveTargetStep?.(
+    t.projectRoot,
+    workspaceId,
+    preferred,
+  )
+  return persistedStepName(resolved ?? fallback)
+}
 async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
   const t = ctx.job.tuning!
   const { enableStagePruning, enableSynthesisScreen, enablePreRouteCongestionGate } =
     t.budget
   const from = persistedStepName(c.fromStep ?? t.targets.fromStep)
-  const to = persistedStepName(t.targets.toStep)
+  const to = await targetStep(
+    ctx,
+    c.parentWorkspaceId ?? t.sourceWorkspaceId,
+    t.targets.toStep,
+  )
+  if (steps.indexOf(to) < steps.indexOf(from)) throw Error('flow_range_invalid')
+  c.toStep = to
   const stages = []
   if (enableStagePruning) {
     if (enableSynthesisScreen && from === 'synthesis' && to !== from)
@@ -295,10 +311,17 @@ export async function tuningExecutor(ctx: ExecutionContext) {
   const t = job.tuning!
   if (job.harden) {
     t.hardenJobId = runIdFor(t.id, 'harden')
+    const candidate = t.rounds
+      .flatMap((r) => r.proposedCandidates)
+      .find((c) => c.workspaceId === job.harden)
+    const finalStep = persistedStepName(
+      candidate?.currentStep ?? candidate?.toStep ?? t.targets.toStep,
+    )
     const result = await ctx.run({
       key: 'harden',
       workspaceId: job.harden,
       expectedRevision:
+        job.outcomes[job.harden + '-' + finalStep]?.revision ??
         job.outcomes[job.harden + '-' + persistedStepName(t.targets.toStep)]?.revision,
       sets: [],
       toStep: 'harden',

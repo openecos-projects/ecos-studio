@@ -825,17 +825,25 @@ function getDesktopServices() {
       defaultPdk: async () =>
         selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,
       closure: new AutoClosureService({
+        defaultPdk: async () =>
+          selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,
         create: (root, id, settings) =>
           createIntakeWorkspace(eccCliProcess, root, id, settings),
         start: async (directory) => {
           const { workspaceHandle, workspaceRevision } =
             await eccRuntimeService.openWorkspace({ directory })
-          if (workspaceRevision === undefined) throw Error('Missing workspace revision')
-          await eccRuntimeService.startFlowOperation({
-            workspaceHandle,
-            expectedWorkspaceRevision: workspaceRevision,
-            idempotencyKey: randomUUID(),
-          })
+          try {
+            if (workspaceRevision === undefined) throw Error('Missing workspace revision')
+            await eccRuntimeService.startFlowOperation({
+              workspaceHandle,
+              expectedWorkspaceRevision: workspaceRevision,
+              idempotencyKey: randomUUID(),
+            })
+          } finally {
+            await eccRuntimeService
+              .releaseWorkspace({ workspaceHandle })
+              .catch(() => undefined)
+          }
         },
         baseline: async (root, workspaceId) => {
           await eccRuntimeService.mutateProjectManifest(root, {

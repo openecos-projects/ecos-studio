@@ -2,16 +2,18 @@
 import { watch } from 'vue'
 import { AiRtlIntakeReport } from '@ecos/ai-ui'
 import PpaSummaryView from '@/views/area/PpaSummaryView.vue'
-import { useLocalRtlIntake } from './useLocalRtlIntake'
+import { useLocalRtlIntake, type SimpleIntakeExistingProject } from './useLocalRtlIntake'
 
 const props = withDefaults(
   defineProps<{
     showSwitchCustom?: boolean
     showError?: boolean
+    existingProject?: SimpleIntakeExistingProject | null
   }>(),
   {
     showSwitchCustom: false,
     showError: true,
+    existingProject: null,
   },
 )
 
@@ -23,6 +25,11 @@ const emit = defineEmits<{
 }>()
 
 const {
+  projectContext,
+  usingProjectSource,
+  projectLoading,
+  workspaceId,
+  workspaceIdLocked,
   busy,
   error,
   target,
@@ -51,8 +58,12 @@ const {
   pickTarget,
   inspect,
   pick,
+  useProjectRtl,
   create,
-} = useLocalRtlIntake(() => emit('close'))
+} = useLocalRtlIntake(
+  () => emit('close'),
+  () => props.existingProject,
+)
 
 watch(busy, (value) => emit('update:busy', value), { immediate: true })
 watch(error, (value) => emit('update:error', value), { immediate: true })
@@ -70,7 +81,7 @@ function onAdvancedToggle(event: Event) {
         :class="{ active: activeStep === 1, done: activeStep > 1 }"
         :aria-current="activeStep === 1 ? 'step' : undefined"
       >
-        <span>1</span>选 RTL 源码
+        <span>1</span>{{ usingProjectSource ? '复用项目 RTL 源码' : '选 RTL 源码' }}
       </li>
       <li
         class="step-pill"
@@ -81,20 +92,56 @@ function onAdvancedToggle(event: Event) {
       </li>
     </ol>
 
-    <section class="step-card" aria-label="选择本地 RTL">
+    <section
+      class="step-card"
+      :aria-label="usingProjectSource ? '复用当前项目 RTL' : '选择本地 RTL'"
+    >
       <div class="card-head">
-        <strong>第 1 步 · 选择本地 RTL</strong>
-        <span class="simple-note">支持 Verilog / SystemVerilog · 自动识别顶层与时钟</span>
+        <strong>{{
+          usingProjectSource ? '第 1 步 · 复用当前项目 RTL' : '第 1 步 · 选择本地 RTL'
+        }}</strong>
+        <span class="simple-note">{{
+          usingProjectSource
+            ? '默认复用当前项目已导入的 RTL 源码，无需重新选择'
+            : '支持 Verilog / SystemVerilog · 自动识别顶层与时钟'
+        }}</span>
       </div>
-      <fieldset class="source-fieldset" :disabled="busy || !!created">
+      <fieldset class="source-fieldset" :disabled="busy || projectLoading || !!created">
+        <div
+          v-if="usingProjectSource && projectContext"
+          class="simple-row"
+          data-testid="simple-project-rtl-banner"
+        >
+          <span class="summary-chip accent"
+            >当前项目 · {{ projectContext.projectName }}</span
+          >
+          <span class="simple-note">
+            {{
+              projectLoading
+                ? '正在读取当前项目配置…'
+                : `${projectContext.projectRoot} · ${inspection?.files.length ?? 0} 个文件`
+            }}
+          </span>
+        </div>
         <div class="simple-row">
+          <button
+            v-if="!usingProjectSource && projectContext"
+            type="button"
+            class="ai-btn"
+            data-testid="simple-reuse-project-rtl"
+            @click="useProjectRtl"
+          >
+            <i class="ri-arrow-go-back-line" aria-hidden="true" />
+            恢复复用当前项目 RTL
+          </button>
           <button
             type="button"
             class="ai-btn"
             data-testid="simple-pick-directory"
             @click="pick('directory')"
           >
-            <i class="ri-folder-open-line" aria-hidden="true" /> 选择本地目录
+            <i class="ri-folder-open-line" aria-hidden="true" />
+            {{ usingProjectSource ? '改选其他本地目录（新建工程）' : '选择本地目录' }}
           </button>
           <button
             type="button"
@@ -102,9 +149,10 @@ function onAdvancedToggle(event: Event) {
             data-testid="simple-pick-files"
             @click="pick('files')"
           >
-            <i class="ri-file-code-line" aria-hidden="true" /> 选择 RTL 文件
+            <i class="ri-file-code-line" aria-hidden="true" />
+            {{ usingProjectSource ? '改选其他 RTL 文件（新建工程）' : '选择 RTL 文件' }}
           </button>
-          <span class="simple-note">
+          <span v-if="!usingProjectSource" class="simple-note">
             {{
               paths.length
                 ? `${paths[0]} · ${inspection?.files.length ?? 0} 个文件`
@@ -112,7 +160,10 @@ function onAdvancedToggle(event: Event) {
             }}
           </span>
         </div>
-        <details v-if="paths.length && inspection?.files.length" class="file-details">
+        <details
+          v-if="(usingProjectSource || paths.length) && inspection?.files.length"
+          class="file-details"
+        >
           <summary>查看已扫描文件（{{ inspection.files.length }} 个）</summary>
           <div v-for="file in inspection.files" :key="file.path" class="simple-note">
             {{ file.relativePath }} {{ file.testbench ? '· 测试台，不参与综合' : '' }}
@@ -121,8 +172,12 @@ function onAdvancedToggle(event: Event) {
       </fieldset>
     </section>
 
-    <p v-if="busy && !report" role="status" class="simple-status">
-      正在读取本地源码并识别结构…
+    <p v-if="(busy || projectLoading) && !report" role="status" class="simple-status">
+      {{
+        usingProjectSource
+          ? '正在读取当前项目 RTL 并自动识别结构…'
+          : '正在读取本地源码并识别结构…'
+      }}
     </p>
 
     <section v-if="report" class="step-card" aria-label="体检摘要">
@@ -141,7 +196,14 @@ function onAdvancedToggle(event: Event) {
       </div>
 
       <div class="summary-badges" data-testid="simple-summary-badges">
-        <span class="summary-chip">工程 {{ name || '待命名' }}</span>
+        <span class="summary-chip">{{
+          usingProjectSource
+            ? `项目 ${projectContext?.projectName || name || '当前项目'}`
+            : `工程 ${name || '待命名'}`
+        }}</span>
+        <span v-if="usingProjectSource" class="summary-chip">
+          工作区 {{ workspaceId || '自动编号' }}
+        </span>
         <span v-if="!hasMultipleTopCandidates" class="summary-chip">
           顶层 {{ top || '待识别' }}
         </span>
@@ -154,7 +216,7 @@ function onAdvancedToggle(event: Event) {
                 : '时钟待确认'
           }}
         </span>
-        <span class="summary-chip">
+        <span v-if="!usingProjectSource" class="summary-chip">
           {{
             target ||
             (suggestedParent
@@ -218,55 +280,78 @@ function onAdvancedToggle(event: Event) {
         <span class="simple-note">{{ advancedSummary }}</span>
       </summary>
       <fieldset class="advanced-body" :disabled="busy || !!created">
-        <div class="simple-fields">
-          <label class="mode-card">
-            <input type="radio" value="reference" v-model="mode" />
-            <span>
-              <strong>原位引用本地目录</strong>
-              <small class="simple-note">直接关联现有代码目录，保持与本地 Git 同步</small>
+        <template v-if="usingProjectSource">
+          <div class="simple-row">
+            <label class="inline-field">
+              <span>工作区名称</span>
+              <input
+                class="ai-input"
+                aria-label="工作区名称"
+                data-testid="simple-workspace-id"
+                v-model.trim="workspaceId"
+                :readonly="workspaceIdLocked"
+                maxlength="80"
+                placeholder="自动编号（如 ws_0001）"
+              />
+            </label>
+            <span class="simple-note">
+              将新建在当前项目目录 {{ projectContext?.projectRoot }} 下
             </span>
-          </label>
-          <label class="mode-card">
-            <input type="radio" value="copy" v-model="mode" />
-            <span>
-              <strong>复制到独立受管工程目录</strong>
-              <small class="simple-note">复制一份源码到新工程，避免误改原文件</small>
-            </span>
-          </label>
-        </div>
+          </div>
+        </template>
+        <template v-else>
+          <div class="simple-fields">
+            <label class="mode-card">
+              <input type="radio" value="reference" v-model="mode" />
+              <span>
+                <strong>原位引用本地目录</strong>
+                <small class="simple-note"
+                  >直接关联现有代码目录，保持与本地 Git 同步</small
+                >
+              </span>
+            </label>
+            <label class="mode-card">
+              <input type="radio" value="copy" v-model="mode" />
+              <span>
+                <strong>复制到独立受管工程目录</strong>
+                <small class="simple-note">复制一份源码到新工程，避免误改原文件</small>
+              </span>
+            </label>
+          </div>
 
-        <div class="simple-row">
-          <label class="inline-field">
-            <span>工程名</span>
-            <input
-              class="ai-input"
-              aria-label="工程名"
-              v-model.trim="name"
-              maxlength="80"
-              placeholder="根据顶层自动填写"
-            />
-          </label>
-          <button
-            type="button"
-            class="ai-btn"
-            data-testid="simple-pick-target"
-            @click="
-              perform(async () => {
-                await pickTarget(suggestedParent)
-              })
-            "
-          >
-            选择目标目录
-          </button>
-          <span class="simple-note">
-            {{
-              target ||
-              (suggestedParent
-                ? suggestedParent + '（创建时确认）'
-                : '新工程将建在所选目录下')
-            }}
-          </span>
-        </div>
+          <div class="simple-row">
+            <label class="inline-field">
+              <span>工程名</span>
+              <input
+                class="ai-input"
+                aria-label="工程名"
+                v-model.trim="name"
+                maxlength="80"
+                placeholder="根据顶层自动填写"
+              />
+            </label>
+            <button
+              type="button"
+              class="ai-btn"
+              data-testid="simple-pick-target"
+              @click="
+                perform(async () => {
+                  await pickTarget(suggestedParent)
+                })
+              "
+            >
+              选择目标目录
+            </button>
+            <span class="simple-note">
+              {{
+                target ||
+                (suggestedParent
+                  ? suggestedParent + '（创建时确认）'
+                  : '新工程将建在所选目录下')
+              }}
+            </span>
+          </div>
+        </template>
 
         <div class="simple-fields">
           <label v-if="!hasMultipleTopCandidates" class="inline-field">
@@ -347,23 +432,34 @@ function onAdvancedToggle(event: Event) {
           type="button"
           class="ai-btn primary"
           data-testid="simple-create-and-run"
-          :disabled="busy || (!valid && !created)"
-          title="自动创建工程与默认工作区，并立即启动 ECC 后端 RTL-to-GDS 全流程（不依赖 AI 模型）"
+          :disabled="busy || projectLoading || (!valid && !created)"
+          :title="
+            usingProjectSource
+              ? '在当前项目下新建工作区，并立即启动 ECC 后端 RTL-to-GDS 全流程（不依赖 AI 模型）'
+              : '自动创建工程与默认工作区，并立即启动 ECC 后端 RTL-to-GDS 全流程（不依赖 AI 模型）'
+          "
           @click="create('run')"
         >
           <i class="ri-play-fill" aria-hidden="true" />
-          {{ created ? '重试打开工作区' : '一键建工程并自动运行后端' }}
+          {{
+            created
+              ? '重试打开工作区'
+              : usingProjectSource
+                ? '一键创建工作区并自动运行后端'
+                : '一键建工程并自动运行后端'
+          }}
         </button>
         <button
-          v-if="!created || mode === 'copy'"
+          v-if="!created || usingProjectSource || mode === 'copy'"
           type="button"
           class="ai-btn secondary"
           data-testid="simple-create-autopilot"
-          :disabled="busy || (!valid && !created)"
+          :disabled="busy || projectLoading || (!valid && !created)"
           @click="create('autopilot')"
         >
           <i class="ri-sparkling-line" aria-hidden="true" />
-          启动 AI Autopilot 自动流片<span v-if="mode === 'reference' && !created"
+          启动 AI Autopilot 自动流片<span
+            v-if="!usingProjectSource && mode === 'reference' && !created"
             >（复制源码到新工程）</span
           >
         </button>
@@ -373,10 +469,12 @@ function onAdvancedToggle(event: Event) {
           type="button"
           class="link-btn"
           data-testid="simple-create-only"
-          :disabled="busy || (!valid && !created)"
+          :disabled="busy || projectLoading || (!valid && !created)"
           @click="create('workspace')"
         >
-          仅创建工程，稍后手动运行
+          {{
+            usingProjectSource ? '仅创建工作区，稍后手动运行' : '仅创建工程，稍后手动运行'
+          }}
         </button>
         <button
           v-if="props.showSwitchCustom"

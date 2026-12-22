@@ -127,13 +127,19 @@ it('sends refinement with current edits to a configured model and adds files to 
     prompt: 'improve reset',
     draft: { files: [{ content: rtl.content + '\n// edit' }] },
   })
-  await modal
-    .findAll('button')
-    .find((b) => b.text() === '添加到当前工程')!
-    .trigger('click')
+  expect(modal.text()).not.toContain('新工程配置')
+  expect(modal.text()).not.toContain('新工程名')
+  expect(modal.text()).not.toContain('选择目标目录')
+  expect(modal.text()).not.toContain('交给 Autopilot')
+  const primary = modal.get('footer .primary')
+  expect(primary.text()).toBe('应用到当前工程')
+  await primary.trigger('click')
   await flushPromises()
   expect(applyDraft).toHaveBeenCalledWith({ projectRoot: '/existing', files: [rtl, tb] })
   expect(pickLocalRtl).not.toHaveBeenCalled()
+  expect(modal.get('[role=status]').text()).toContain(
+    '已写入当前项目目录，请在项目管理源码页确认设计 RTL 配置',
+  )
   const done = modal.findAll('button').find((button) => button.text() === '完成')
   expect(done).toBeDefined()
   await done!.trigger('click')
@@ -160,10 +166,7 @@ it('rechecks local edits without a model and keeps the draft after a write confl
     }),
   )
   applyDraft.mockRejectedValueOnce(Error('FILE_CONTENT_CHANGED'))
-  await modal
-    .findAll('button')
-    .find((b) => b.text() === '添加到当前工程')!
-    .trigger('click')
+  await modal.get('footer .primary').trigger('click')
   await flushPromises()
   expect(modal.get('[role=alert]').text()).toContain('FILE_CONTENT_CHANGED')
   expect(modal.find('[role=tabpanel] textarea').exists()).toBe(true)

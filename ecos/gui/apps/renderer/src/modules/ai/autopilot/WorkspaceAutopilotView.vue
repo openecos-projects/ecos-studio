@@ -210,11 +210,13 @@ const manualActiveRun = computed(() => {
   )
     return null
   if (recentlyCancelled.value) return null
+  const normalizedRoot = projectRoot.value ? normalizeLocalPath(projectRoot.value) : ''
   if (
+    normalizedRoot &&
     background.runnerSessions?.some(
       (item) =>
         item.kind === 'autopilot' &&
-        item.projectRoot === projectRoot.value &&
+        normalizeLocalPath(item.projectRoot) === normalizedRoot &&
         item.workspaceId === workspaceId.value &&
         ownsWorkspace(item.status as AutopilotStatus),
     )
@@ -225,10 +227,26 @@ const manualActiveRun = computed(() => {
 const active = computed(
   () => !!session.value && isActiveAutopilotStatus(session.value.status),
 )
+function positiveNumber(value: unknown): number | null {
+  const num = typeof value === 'string' && value.trim() ? Number(value) : value
+  return typeof num === 'number' && Number.isFinite(num) && num > 0 ? num : null
+}
+const useMpc66 = computed(() => manifest.value?.mpc?.contract_version === 'mpc66_v1')
+const defaultFrequencyMhz = computed(() => {
+  const design = manifest.value?.base_design
+  const params = design?.parameters
+  return (
+    positiveNumber(params?.frequency_max) ??
+    positiveNumber(params?.['Frequency max [MHz]']) ??
+    positiveNumber(params?.['design.frequency_mhz']) ??
+    positiveNumber(design?.frequency_mhz)
+  )
+})
 const sessionWorkspacePath = computed(
   () =>
     manifest.value?.workspaces.find(
-      (entry) => entry.workspace_id === session.value?.workspaceId,
+      (entry) =>
+        entry.workspace_id === session.value?.workspaceId && entry.status !== 'archived',
     )?.workspace_path,
 )
 const designContext = computed(() => {
@@ -237,7 +255,10 @@ const designContext = computed(() => {
   const top = config?.topModule ?? design?.top_module
   const clock = config?.clockPort ?? design?.clock
   const frequency =
-    session.value?.targetFrequencyMhz ?? config?.frequencyMhz ?? design?.frequency_mhz
+    session.value?.targetFrequencyMhz ??
+    config?.frequencyMhz ??
+    design?.frequency_mhz ??
+    defaultFrequencyMhz.value
   return [
     top && '顶层 ' + top,
     config?.noClock || (!config && !clock) ? '无时钟' : clock && '时钟 ' + clock,
@@ -521,8 +542,43 @@ function attachManualRun() {
     searchMode: 'quick_converge',
     rtlPolicy: DEFAULT_AUTOPILOT_RTL_POLICY,
     ppaPreflight: false,
+    useMpc66: useMpc66.value,
     budget: { ...LOCAL_SERVER_AUTOPILOT_BUDGET },
   })
+}
+async function returnToWorkspace(
+  targetWorkspaceId = session.value?.workspaceId || workspaceId.value,
+  targetProjectRoot = session.value?.projectRoot || projectRoot.value,
+) {
+  const currentPath = currentProject.value?.path
+  const targetEntry = targetWorkspaceId
+    ? manifest.value?.workspaces.find(
+        (w) => w.workspace_id === targetWorkspaceId && w.status !== 'archived',
+      )
+    : undefined
+  const sameWorkspace =
+    Boolean(targetEntry?.workspace_path && currentPath) &&
+    normalizeLocalPath(targetEntry!.workspace_path) === normalizeLocalPath(currentPath!)
+  if (targetProjectRoot && targetWorkspaceId && !sameWorkspace) {
+    try {
+      await openWorkspace(targetProjectRoot, targetWorkspaceId, {})
+      return
+    } catch {
+      // Fall back to the active workspace home when the target workspace is no longer available.
+    }
+  }
+  await router.push('/workspace/home')
+}
+function askCopilot(prompt: string) {
+  const sessionPath = sessionWorkspacePath.value
+  const currentPath = currentProject.value?.path
+  const targetPath =
+    sessionPath &&
+    currentPath &&
+    normalizeLocalPath(sessionPath) === normalizeLocalPath(currentPath)
+      ? currentPath
+      : sessionPath
+  copilot.openWithPrompt(prompt, targetPath)
 }
 function retry() {
   if (
@@ -546,7 +602,7 @@ async function decide(optionId: string, offline = false) {
   )
   if (result && optionId === 'switch_expert') {
     await copilot.setExperienceMode('expert')
-    await router.push('/workspace/home')
+    await returnToWorkspace(result.workspaceId, result.projectRoot)
     return
   }
   if (result) {
@@ -597,7 +653,7 @@ function reconnect() {
           <span v-if="persistence" class="badge" :title="persistence.detail"
             ><i class="ri-server-line" /> {{ persistence.label }}</span
           >
-          <button class="control" @click="router.push('/workspace/home')">
+          <button class="control" @click="returnToWorkspace()">
             <i class="ri-arrow-left-line" /> 返回 Workspace
           </button>
         </div>
@@ -636,7 +692,7 @@ function reconnect() {
           >
             立即交由 AI 接管当前运行
           </button>
-          <button class="control" @click="router.push('/workspace/home')">
+          <button class="control" @click="returnToWorkspace(workspaceId, projectRoot)">
             返回工作区查看实时日志
           </button>
         </div>
@@ -738,7 +794,7 @@ function reconnect() {
             :status="session.status"
             :busy="busy"
             @choose="decide"
-            @ask-ai="copilot.openWithPrompt($event)"
+            @ask-ai="askCopilot"
             @provide-credentials="credential?.focus()"
             @fallback-offline="decide('fallback_offline', true)"
           />
@@ -805,6 +861,8 @@ function reconnect() {
             :busy="busy || !status"
             :manual-active-run-id="manualActiveRun?.runId ?? null"
             :has-existing-progress="hasExistingProgress"
+            :use-mpc66="useMpc66"
+            :default-frequency-mhz="defaultFrequencyMhz"
             @start="launch"
           />
         </template>

@@ -43,12 +43,23 @@ export interface AreaEstimateResult {
     disclaimer: string
   } | null
 }
+export interface AreaApplyProjectCoreUtilRequest {
+  projectRoot: string
+  coreUtil: number
+}
+export interface AreaApplyProjectCoreUtilResult {
+  projectRoot: string
+  coreUtil: number
+}
 export interface AreaEstimateApi {
   run(input: AreaRunRequest): Promise<AreaEstimateResult>
   whatIf(input: AreaWhatIfRequest): Promise<AreaEstimateResult>
   cancel(): Promise<void>
   pickDirectory(): Promise<string | null>
   pickFiles(): Promise<AreaRtlFile[]>
+  applyProjectCoreUtil?(
+    input: AreaApplyProjectCoreUtilRequest,
+  ): Promise<AreaApplyProjectCoreUtilResult>
 }
 
 export function parseAreaRun(input: unknown): AreaRunRequest {

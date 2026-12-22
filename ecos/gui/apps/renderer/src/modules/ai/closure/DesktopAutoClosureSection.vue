@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { AiAutoClosurePanel } from '@ecos/ai-ui'
 import type {
   AutoClosurePreset9T,
@@ -81,6 +81,9 @@ function invalidate() {
   generation++
   clearTimeout(timer)
 }
+onMounted(() => {
+  if (!store.status) void store.refresh()
+})
 onUnmounted(invalidate)
 async function request(
   task: (root: string) => Promise<DesktopAutoClosureStatusResult | void>,
@@ -169,10 +172,6 @@ function launch(payload: AutoClosureSweepPayload, recipes: AutoClosurePreset9T[]
   )
 }
 function promote(workspaceId: string) {
-  if (policy.value !== 'workspace-write') {
-    error.value = '设为流片基线需要 workspace-write 权限，请在 Copilot 设置中确认。'
-    return
-  }
   return request(
     (projectRoot) => aiWorkspaceApi.selectBaseline({ projectRoot, workspaceId }),
     'write',
@@ -207,15 +206,25 @@ function layout(workspaceId: string) {
         >
           用 Native Chip Viewer 打开最优版图
         </button>
+        <button
+          v-if="
+            policy === 'read-only' &&
+            status?.bestWorkspaceId &&
+            status.bestWorkspaceId !== status.baselineWorkspaceId
+          "
+          class="wb-button"
+          :disabled="busy || promoting === status.bestWorkspaceId"
+          @click="promote(status.bestWorkspaceId)"
+        >
+          {{ promoting === status.bestWorkspaceId ? '设置中…' : '设为基线' }}
+        </button>
         <template v-if="policy === 'read-only'">
           <button class="wb-button" @click="store.openSettings()">切换权限设置</button>
           <span class="wb-muted"
             >在高级设置的 ECC 权限中选择「候选」或「工作区写入」。</span
           >
         </template>
-        <span v-else class="wb-muted"
-          >{{ policy }} · 提升基线需要 workspace-write 权限</span
-        >
+        <span v-else class="wb-muted">并发探索权限：{{ policy }}</span>
       </template>
     </div>
     <template v-if="expanded && projectRoot">

@@ -1,4 +1,4 @@
-import { dirname, join, sep } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { dialog, type IpcMainInvokeEvent } from 'electron'
 import {
   desktopApiIpcChannels as channels,
@@ -7,6 +7,7 @@ import {
 } from '@ecos-studio/shared'
 import {
   createProjectFromIntake,
+  createWorkspaceFromIntake,
   createDraftProject,
   inspectLocalRtl,
   type EccRunner,
@@ -19,6 +20,7 @@ import {
 import { createDemoProject } from '../services/ai/demoTemplateService'
 import type { AutoClosureService } from '../services/ai/autoClosureService'
 import { readProjectManifest } from '../services/eccCli/persistedState'
+import { isPathWithinRoot } from '../services/pathScope'
 import { sourceRoot } from '../services/studioSourcesJail'
 
 export interface AiWorkspaceServices {
@@ -79,8 +81,7 @@ export function registerAiWorkspaceIpc(
   }
   async function authorize(s: AiWorkspaceServices, path: string) {
     const root = await sourceRoot(path)
-    if (root !== path || (await s.authorize(root)) !== root)
-      throw Error('Unauthorized project')
+    if ((await s.authorize(root)) !== root) throw Error('Unauthorized project')
     return root
   }
   on<'pickLocalRtl'>(
@@ -114,12 +115,26 @@ export function registerAiWorkspaceIpc(
       return { canceled, paths: canceled ? [] : filePaths }
     },
   )
-  on<'inspectLocalRtl'>(channels.aiWorkspaceInspectLocalRtl, (input, _s, allowed) => {
-    sources(input.sourcePaths, allowed)
-    if (input.runVerification !== undefined && typeof input.runVerification !== 'boolean')
-      throw Error('Invalid verification flag')
-    return inspectLocalRtl(input, undefined, _s.assess)
-  })
+  on<'inspectLocalRtl'>(
+    channels.aiWorkspaceInspectLocalRtl,
+    async (input, s, allowed) => {
+      if (
+        input.runVerification !== undefined &&
+        typeof input.runVerification !== 'boolean'
+      )
+        throw Error('Invalid verification flag')
+      if (input.projectRoot !== undefined) {
+        const projectRoot = await authorize(s, input.projectRoot)
+        return inspectLocalRtl(
+          { ...input, projectRoot, sourcePaths: [] },
+          undefined,
+          s.assess,
+        )
+      }
+      sources(input.sourcePaths, allowed)
+      return inspectLocalRtl(input, undefined, s.assess)
+    },
+  )
   function requireDestination(
     input: { targetDirectory: string; pdkRoot?: string },
     allowed: Grants,
@@ -145,6 +160,21 @@ export function registerAiWorkspaceIpc(
   on<'createProjectFromIntake'>(
     channels.aiWorkspaceCreateProjectFromIntake,
     async (input, s, allowed) => {
+      if (input.existingProjectRoot !== undefined) {
+        const existingProjectRoot = await authorize(s, input.existingProjectRoot)
+        if (input.pdkRoot !== undefined && !allowed.get(input.pdkRoot)?.has('pdk')) {
+          throw Error('Select project destination and PDK via the dialog')
+        }
+        return createWorkspaceFromIntake(
+          {
+            ...input,
+            existingProjectRoot,
+            sourcePaths: [],
+            pdkRoot: input.pdkRoot ?? (await s.defaultPdk()),
+          },
+          s.cli,
+        )
+      }
       sources(input.sourcePaths, allowed)
       requireDestination(input, allowed)
       const result = await createProjectFromIntake(
@@ -176,7 +206,10 @@ export function registerAiWorkspaceIpc(
       input.files.length > 32 ||
       input.files.some((f) =>
         workspaces.some((w) =>
-          join(projectRoot, f.path).startsWith(w.workspace_path + sep),
+          isPathWithinRoot(
+            resolve(projectRoot, f.path),
+            resolve(projectRoot, w.workspace_path),
+          ),
         ),
       )
     )
@@ -198,14 +231,9 @@ export function registerAiWorkspaceIpc(
   on<'autoClosureStatus'>(channels.aiWorkspaceAutoClosureStatus, async (input, s) =>
     s.closure.status(await authorize(s, input.projectRoot)),
   )
-  on<'selectBaseline'>(channels.aiWorkspaceSelectBaseline, async (input, s) => {
-    if ((await s.policy()) !== 'workspace-write')
-      throw Error('Baseline promotion requires workspace-write')
-    return s.closure.selectBaseline(
-      await authorize(s, input.projectRoot),
-      input.workspaceId,
-    )
-  })
+  on<'selectBaseline'>(channels.aiWorkspaceSelectBaseline, async (input, s) =>
+    s.closure.selectBaseline(await authorize(s, input.projectRoot), input.workspaceId),
+  )
   on<'openCandidate'>(channels.aiWorkspaceOpenCandidate, async (input, s) =>
     s.closure.openCandidate(await authorize(s, input.projectRoot), input.workspaceId),
   )

@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
-import type { ProjectManifest } from '@ecos-studio/shared'
+import { normalizeLocalPath, type ProjectManifest } from '@ecos-studio/shared'
 import { useWorkbenchOverview } from '@/components/workbench-v2/useWorkbenchOverview'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
@@ -39,15 +39,17 @@ const { specMetrics, recipeMetrics } = useWorkbenchOverview(
 const activeTuning = computed(() =>
   findActiveTuning(background.runnerSessions, projectRoot.value, workspaceId.value),
 )
-const activeAutopilot = computed(() =>
-  background.runnerSessions?.find(
+const activeAutopilot = computed(() => {
+  const normalizedRoot = projectRoot.value ? normalizeLocalPath(projectRoot.value) : ''
+  if (!normalizedRoot || !workspaceId.value) return undefined
+  return background.runnerSessions?.find(
     (item) =>
       item.kind === 'autopilot' &&
-      item.projectRoot === projectRoot.value &&
+      normalizeLocalPath(item.projectRoot) === normalizedRoot &&
       item.workspaceId === workspaceId.value &&
       isActiveAutopilotStatus(item.status as AutopilotStatus),
-  ),
-)
+  )
+})
 const closureRecommended = computed(() =>
   shouldRecommendClosure(
     specMetrics.value,
@@ -129,7 +131,11 @@ async function openCandidate(id: string, signoff = false) {
   try {
     await openWorkspace(root, id, signoff ? { tab: 'signoff' } : {})
   } catch (error) {
-    if (projectRoot.value === root) openError.value = String(error)
+    if (
+      projectRoot.value &&
+      normalizeLocalPath(projectRoot.value) === normalizeLocalPath(root)
+    )
+      openError.value = String(error)
   }
 }
 </script>

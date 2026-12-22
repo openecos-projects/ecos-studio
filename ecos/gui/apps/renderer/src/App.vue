@@ -50,7 +50,11 @@
           />
         </div>
         <AiCopilotDrawer
-          :workspace-path="currentProject?.path ?? null"
+          :workspace-path="
+            currentProject?.designTool === 'frontend'
+              ? null
+              : (currentProject?.path ?? null)
+          "
           :active-step="copilotStep"
         />
       </div>

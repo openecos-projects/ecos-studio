@@ -16,9 +16,11 @@ import { readProjectManifest } from '../eccCli/persistedState'
 import { offlineTemplate } from './rtlTemplates'
 import {
   createProjectFromIntake,
+  createWorkspaceFromIntake,
   createDraftProject,
   discoverLocalRtlFiles,
   inspectLocalRtl,
+  resolveProjectRtlSources,
 } from './localRtlIntakeService'
 
 let root: string, src: string
@@ -271,3 +273,97 @@ it('preflights verified design sources only after intake selection', async () =>
     }),
   )
 }, 70000)
+
+it('reuses existing project RTL from ecc.toml, filelist and nested subdirectories without basename collision', async () => {
+  const proj = join(root, 'existing_proj')
+  await mkdir(join(proj, 'rtl', 'sub_a'), { recursive: true })
+  await mkdir(join(proj, 'rtl', 'sub_b'), { recursive: true })
+  await writeFile(
+    join(proj, 'rtl', 'sub_a', 'unit.v'),
+    'module sub_a(input a, output y); assign y = a; endmodule',
+  )
+  await writeFile(
+    join(proj, 'rtl', 'sub_b', 'unit.v'),
+    'module top_mod(input clk, input a, output reg y); wire w; sub_a u0(.a(a), .y(w)); always @(posedge clk) y <= w; endmodule',
+  )
+  await writeFile(join(proj, 'rtl', 'sources.f'), 'sub_a/unit.v\nsub_b/unit.v\n')
+  await writeFile(
+    join(proj, 'ecc.toml'),
+    '[design]\nname = "existing_proj"\ntop = "top_mod"\nrtl = ["rtl/sources.f"]\nclock_port = "clk"\nfrequency_mhz = 80\n',
+  )
+
+  const sourcesList = await resolveProjectRtlSources(proj)
+  expect(sourcesList).toEqual([
+    join(proj, 'rtl', 'sub_a', 'unit.v'),
+    join(proj, 'rtl', 'sub_b', 'unit.v'),
+  ])
+
+  const inspected = await inspectLocalRtl({
+    projectRoot: proj,
+    sourcePaths: [],
+    runVerification: false,
+  })
+  expect(inspected.files.map((f) => f.relativePath)).toEqual([
+    'rtl/sub_a/unit.v',
+    'rtl/sub_b/unit.v',
+  ])
+  expect(inspected.topCandidates).toEqual(['top_mod'])
+  expect(inspected.clockCandidates).toEqual(['clk'])
+})
+
+it('creates a new workspace inside an existing project without re-initializing the project', async () => {
+  const proj = join(root, 'npc_proj')
+  await mkdir(join(proj, 'rtl'), { recursive: true })
+  await mkdir(join(proj, 'ws_0001'), { recursive: true })
+  const draft = offlineTemplate('sync_counter_8bit')
+  await writeFile(join(proj, 'rtl', 'counter.v'), draft.files[0].content)
+  await writeFile(
+    join(proj, 'ecc.toml'),
+    `[design]\nname = "npc_proj"\ntop = "${draft.topModule}"\nrtl = ["rtl/counter.v"]\nclock_port = "clk"\nfrequency_mhz = 100\n[pdk]\nroot = "/pdk/ics55"\n`,
+  )
+  await writeFile(
+    join(proj, 'project.json'),
+    JSON.stringify({
+      version: 1,
+      project_id: 'npc_proj',
+      name: 'npc_proj',
+      design_name: 'npc_proj',
+      root_path: proj,
+      base_design: { rtl_list: ['rtl/counter.v'] },
+      workspaces: [{ workspace_id: 'ws_0001', workspace_path: join(proj, 'ws_0001') }],
+    }),
+  )
+  const run = vi.fn<
+    (
+      args: readonly string[],
+    ) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+  >(async () => ({ exitCode: 0, stdout: '', stderr: '' }))
+
+  const result = await createWorkspaceFromIntake(
+    {
+      projectName: 'npc_proj',
+      targetDirectory: proj,
+      existingProjectRoot: proj,
+      importMode: 'reference',
+      sourcePaths: [],
+      topModule: draft.topModule,
+      clockPort: 'clk',
+      frequencyMhz: 150,
+      noClock: false,
+      mpcContract: 'generic',
+    },
+    { run },
+  )
+
+  expect(result).toEqual({ projectPath: proj, workspaceId: 'ws_0002' })
+  // Project settings already match (top, rtl, clock_port, pdk.root), so only workspace create runs with frequency override.
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls[0][0].slice(0, 5)).toEqual([
+    'workspace',
+    'create',
+    'ws_0002',
+    '--project',
+    proj,
+  ])
+  expect(run.mock.calls[0][0]).toContain('design.frequency_mhz=150')
+})

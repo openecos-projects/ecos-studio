@@ -6,7 +6,11 @@ import {
   type TuningSessionReceipt,
   type TuningCandidateProposal,
 } from '@ecos/ai-core/tuning'
-import type { TuningSessionSnapshot, TuningStartRequest } from '@ecos-studio/shared'
+import {
+  normalizeLocalPath,
+  type TuningSessionSnapshot,
+  type TuningStartRequest,
+} from '@ecos-studio/shared'
 import { aiRunnerApi } from '@/api/aiRunner'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -61,10 +65,13 @@ watch(
   { immediate: true },
 )
 watch(
-  () =>
-    background.runnerSessions?.find(
-      (s) => s.projectRoot === props.projectRoot && s.kind === 'tuning',
-    )?.sessionId,
+  () => {
+    const normalizedRoot = props.projectRoot ? normalizeLocalPath(props.projectRoot) : ''
+    if (!normalizedRoot) return undefined
+    return background.runnerSessions?.find(
+      (s) => normalizeLocalPath(s.projectRoot) === normalizedRoot && s.kind === 'tuning',
+    )?.sessionId
+  },
   (id) => {
     if (id && !sessions.value.some((s) => s.id === id)) void refresh()
   },

@@ -16,6 +16,10 @@ import { workspaceRouteQueryFromProjectContext } from '@/utils/projectManifestRe
 
 export type LocalProjectLaunchMode = 'workspace' | 'autopilot' | 'run'
 
+export type LocalProjectTarget = LocalRtlCreateProjectResult & {
+  workspacePath?: string
+}
+
 export interface UseLocalProjectOptions {
   /** Sanctioned desktop flow runner invoked after opening when launch mode is `'run'`. */
   runAllFlow?: (options?: { rerun?: boolean }) => Promise<unknown>
@@ -36,7 +40,7 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
   const error = ref('')
   const target = ref('')
   const name = ref('')
-  const created = ref<LocalRtlCreateProjectResult>()
+  const created = ref<LocalProjectTarget>()
   function suggestName(top: string) {
     name.value = (/^\p{L}/u.test(top) ? top : 'chip_' + top)
       .replaceAll('$', '_')
@@ -64,12 +68,17 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
     return true
   }
   async function open(
-    result: LocalRtlCreateProjectResult,
+    result: LocalProjectTarget,
     modeOrAutopilot: boolean | LocalProjectLaunchMode = false,
   ) {
     const launchMode = resolveLocalProjectLaunchMode(modeOrAutopilot)
     created.value = result
-    const path = joinLocalPath(result.projectPath, result.workspaceId)
+    const explicitWorkspacePath =
+      'workspacePath' in result && typeof result.workspacePath === 'string'
+        ? result.workspacePath.trim()
+        : ''
+    const path =
+      explicitWorkspacePath || joinLocalPath(result.projectPath, result.workspaceId)
     const projectContext = { projectRoot: result.projectPath, projectName: name.value }
     const lastOpened = new Date()
     const opened = await openProject(
@@ -122,15 +131,19 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
     } catch {
       // Ignore when Pinia or the background operation store is unavailable in tests.
     }
+    const routeQuery = {
+      ...workspaceRouteQueryFromProjectContext(path, projectContext),
+      ...(result.workspaceId ? { workspaceId: result.workspaceId } : {}),
+    }
     await router.push({
       path: launchMode === 'autopilot' ? '/workspace/autopilot' : '/workspace/home',
       query:
         launchMode === 'autopilot'
           ? {
-              ...workspaceRouteQueryFromProjectContext(path, projectContext),
+              ...routeQuery,
               launch: '1',
             }
-          : workspaceRouteQueryFromProjectContext(path, projectContext),
+          : routeQuery,
     })
     close()
     if (launchMode === 'run' && options?.runAllFlow) {
