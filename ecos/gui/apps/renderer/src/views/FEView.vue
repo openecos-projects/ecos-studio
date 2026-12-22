@@ -466,6 +466,7 @@ function statusBadgeClass(status: ProjectStatus): string {
     failed: 'bg-(--danger-bg) text-(--danger-color)',
     running: 'bg-(--accent-soft) text-(--text-primary)',
     in_progress: 'bg-(--warn-bg) text-(--warn-color)',
+    cancelled: 'bg-(--bg-tertiary) text-(--text-secondary)',
     not_started: 'bg-(--bg-tertiary) text-(--text-secondary)',
   }
   return map[status] || 'bg-(--bg-tertiary) text-(--text-secondary)'
@@ -476,6 +477,7 @@ function statusLabel(status: ProjectStatus): string {
     success: 'Success',
     warning: 'Completed with warnings',
     failed: 'Failed',
+    cancelled: 'Cancelled',
     running: 'Running',
     in_progress: 'In Progress',
     not_started: 'Not Started',

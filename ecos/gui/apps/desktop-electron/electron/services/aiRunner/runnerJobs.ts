@@ -99,6 +99,12 @@ export function createJob(
         ...base,
         rtlRecommendations: [],
         workspaceId,
+        plannerModel:
+          intent.profile?.sourceKind === 'local-cli'
+            ? intent.profile.localCliTool
+            : intent.profile?.sourceKind === 'offline'
+              ? null
+              : intent.profile?.model || null,
         goalMode: a.goalMode,
         searchMode: a.searchMode ?? 'quick_converge',
         startMode,

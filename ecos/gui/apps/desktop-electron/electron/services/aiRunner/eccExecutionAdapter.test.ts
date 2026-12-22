@@ -1,8 +1,9 @@
+import { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { EccCliProcess } from '../eccCli/cliProcess'
+import { EccCliCommandError, type EccCliProcess } from '../eccCli/cliProcess'
 import { EccCliAdapter, type EccStep } from './eccExecutionAdapter'
 
 let root: string
@@ -15,11 +16,15 @@ const cli = {
   })),
   spawnDetached: vi.fn<EccCliProcess['spawnDetached']>(),
 }
-const ecc = new EccCliAdapter(cli)
+let ecc: EccCliAdapter
 function write(path: string, value: unknown) {
   writeFileSync(join(root, path), JSON.stringify(value))
 }
-function manifest(path: string, runtimeProcesses?: Record<string, unknown>) {
+function manifest(
+  path: string,
+  runtimeProcesses?: Record<string, unknown>,
+  skip_steps?: string[],
+) {
   write('project.json', {
     schema_version: 1,
     project_id: 'sample',
@@ -28,12 +33,16 @@ function manifest(path: string, runtimeProcesses?: Record<string, unknown>) {
     root_path: root,
     base_design: { top_module: 'core', rtl_list: ['rtl/core.v'], pdk: 'ics55' },
     objectives: {},
-    workspaces: [{ workspace_id: 'main', workspace_path: path, status: 'ready' }],
+    workspaces: [
+      { workspace_id: 'main', workspace_path: path, status: 'ready', skip_steps },
+    ],
     ...(runtimeProcesses ? { runtime_processes: runtimeProcesses } : {}),
   })
 }
 beforeEach(() => {
   vi.clearAllMocks()
+  cli.spawnDetached.mockImplementation(async () => new ChildProcess())
+  ecc = new EccCliAdapter(cli)
   root = mkdtempSync(join(tmpdir(), 'ecc-adapter-'))
   step = {
     projectRoot: root,
@@ -74,7 +83,7 @@ it('pins the design and runtime, batches overrides, then launches the expected r
     'place.target_density=0.6',
   ])
   await expect(ecc.launch({ ...step, expectedRevision: 2 })).rejects.toThrow(
-    'Candidate changed',
+    'revision_conflict',
   )
   await ecc.launch(step)
   expect(cli.spawnDetached).toHaveBeenCalledOnce()
@@ -200,7 +209,12 @@ it('classifies existing workspace flow outcomes for resume decisions', async () 
   const partial = await ecc.workspaceOutcome(root, 'main', 'emir')
   expect(partial).toMatchObject({
     state: 'partial',
-    outcome: { ok: false, completed: ['synthesis'] },
+    outcome: {
+      ok: false,
+      completed: ['synthesis'],
+      signoff: undefined,
+      failedStep: undefined,
+    },
   })
   write('build/home/flow.json', {
     steps: [
@@ -264,3 +278,138 @@ it('uses --resume for restarts without fromStep and --from for explicit stage st
   expect(fromArgs).toEqual(expect.arrayContaining(['--from', 'synthesis']))
   expect(fromArgs).not.toContain('--resume')
 })
+
+it('uses the completed receipt if inspect and reconcile both miss the exited process', async () => {
+  const runId = '11111111-1111-4111-8111-111111111111'
+  manifest('build', {
+    main: {
+      schema_version: 1,
+      run_id: runId,
+      pid: 4242,
+      pgid: 4242,
+      process_start_id: 'start-1',
+      boot_id: 'boot-1',
+      host_id: 'host-1',
+      workspace_path: join(root, 'build'),
+      started_at: 1,
+      runtime_id: 'runtime-1',
+      log_path: `log/${runId}.log`,
+    },
+  })
+  cli.run.mockRejectedValueOnce(new EccCliCommandError(22, '', ''))
+  cli.run.mockRejectedValueOnce(new EccCliCommandError(1, 'process_not_found', ''))
+  write('build/home/flow.json', { steps: [{ name: 'emir', state: 'Success' }] })
+  write(`build/log/${runId}.run.json`, {
+    run_id: runId,
+    workspace_id: 'main',
+    state: 'succeeded',
+  })
+  await expect(ecc.inspect({ ...step, runId })).resolves.toMatchObject({ ok: true })
+  expect(cli.run.mock.calls.map(([args]) => args[1])).toEqual(['inspect', 'reconcile'])
+})
+
+it('reports and consumes an early failed child exit with a bounded redacted launch log', async () => {
+  const child = new ChildProcess()
+  const logFile = join(root, 'build/log/r1.launch.log')
+  cli.spawnDetached.mockResolvedValueOnce(child)
+  await ecc.launch(step)
+  expect(cli.spawnDetached.mock.calls[0][1]).toEqual({ cwd: root, logFile })
+  writeFileSync(
+    logFile,
+    'x'.repeat(8192) + '\nkind=error error=flow_range_invalid token=private-token',
+  )
+  child.emit('exit', 1, null)
+  await expect(ecc.inspect(step)).rejects.toMatchObject({
+    exitCode: 1,
+    code: 'flow_range_invalid',
+  })
+  await expect(ecc.inspect(step)).resolves.toBeUndefined()
+
+  cli.spawnDetached.mockResolvedValueOnce(child)
+  await ecc.launch(step)
+  child.emit('exit', 1, null)
+  await expect(ecc.inspect(step)).rejects.toThrow('[REDACTED]')
+})
+
+it('resolves targets using manifest skips, explicit skipped steps and the available topology', async () => {
+  manifest('build', undefined, ['emir', 'post_floorplan'])
+  await expect(ecc.resolveTargetStep(root, 'main', 'emir')).resolves.toBe(
+    'power_analysis',
+  )
+  await expect(ecc.resolveTargetStep(root, 'main', 'post_floorplan')).resolves.toBe(
+    'pre_floorplan',
+  )
+  write('build/home/flow.json', {
+    steps: [
+      { name: 'synthesis', state: 'Unstart' },
+      { name: 'pre_floorplan', state: 'Pending' },
+      { name: 'macro_placement', state: 'Unstart' },
+      { name: 'post_floorplan', state: 'Skipped' },
+      { name: 'sta', state: 'Unstart' },
+    ],
+  })
+  await expect(ecc.resolveTargetStep(root, 'main', 'post_floorplan')).resolves.toBe(
+    'pre_floorplan',
+  )
+  await expect(ecc.resolveTargetStep(root, 'main', 'emir')).resolves.toBe('sta')
+})
+
+it.each([false, true])(
+  'preserves QoR PASS through advisory signoff unless blocked (%s)',
+  async (blocked) => {
+    manifest('build', undefined, ['emir'])
+    write('build/home/engineering-snapshot.json', {
+      workspaceId: 'main',
+      signoffAssessment: {
+        status: 'attention',
+        groups: [
+          {
+            status: blocked ? 'blocked' : 'attention',
+            summary: 'Review the advisory EMIR report',
+          },
+        ],
+        risks: [],
+      },
+    })
+    write('build/home/qor_report.json', {
+      schema_version: 3,
+      scoring_engine: 'qor-v3',
+      design: 'core',
+      workspace: 'main',
+      timestamp: '2026-09-09T00:00:00.000Z',
+      profile: 'balanced',
+      tclk_ns: 20,
+      feasibility: { status: 'PASS', gates: [] },
+      evidence: { index: 100, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
+      qor_record: Object.fromEntries(
+        ['timing', 'interconnect', 'area', 'power', 'robustness'].map((key) => [
+          key,
+          { key, value: 99, state: 'PASS', features: [] },
+        ]),
+      ),
+      scalar_summary: { score: 99, status: 'GREEN', profile: 'balanced', weights: {} },
+      diagnoses: [],
+      inflation: {
+        i_place: null,
+        i_route: null,
+        i_total: null,
+        congestion_severity: 0,
+        compatibility_status: 'INCOMPATIBLE',
+      },
+      flow_steps: {},
+      config_warnings: [],
+    })
+    write('build/home/flow.json', {
+      run_id: 'r1',
+      steps: [{ name: 'harden', state: 'Success' }],
+    })
+    const outcome = await ecc.inspect({ ...step, toStep: 'harden' })
+    expect(outcome).toMatchObject({
+      ok: true,
+      signoff: blocked ? 'PHYSICAL_FAIL' : 'PASS',
+      signoffAssessmentStatus: 'attention',
+      attentionNotes: blocked ? [] : ['Review the advisory EMIR report'],
+      skippedSteps: ['emir'],
+    })
+  },
+)

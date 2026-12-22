@@ -1,3 +1,6 @@
+import { EccCliCommandError } from '../eccCli/cliProcess'
+import { desktopText } from '../errorEnvelope'
+import { redactSecrets } from '../copilot/copilotRedaction'
 import { createPpaPreflight, type PpaPreflight } from '../ai/ppaPreflight'
 import { validateStart } from './runnerValidation'
 import { sha256 } from '../rtlPatch'
@@ -103,10 +106,15 @@ async function executeStep(ctx: ExecutionContext, input: StepInput, pollMs: numb
   return state
 }
 
-function safeOperationalErrorMessage(error: unknown): string | null {
+export function safeOperationalErrorMessage(error: unknown, key?: string): string | null {
   const message = error instanceof Error ? error.message : ''
   if (!message) return null
-  if (message.includes('Workspace busy'))
+  const reason = error instanceof EccCliCommandError ? (error.code ?? message) : message
+  if (reason.includes('flow_range_invalid'))
+    return 'ECC 流程范围无效，请检查工作区的流程步骤与跳过配置。'
+  if (reason.includes('revision_conflict'))
+    return '工作区版本已变化，请刷新工作区后重试。'
+  if (reason.includes('workspace_busy') || /workspace busy/i.test(message))
     return '工作区正有其他 ECC 任务在运行，请等待完成或取消后重试。'
   if (
     message.includes('Invalid ECC workspace') ||
@@ -130,7 +138,9 @@ function safeOperationalErrorMessage(error: unknown): string | null {
     message.includes('Workspace must be inside the project root')
   )
     return '工程 RTL 路径校验未通过，请检查工程配置中的 rtl_list。'
-  return null
+  return error instanceof EccCliCommandError
+    ? 'ECC 命令执行失败：' + desktopText(redactSecrets(message, key ?? null))
+    : null
 }
 
 export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecutor {
@@ -178,6 +188,11 @@ export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecu
               config.rtlFiles = project.rtlFiles
             config.topModule ??= project.top || null
             config.clockPort ??= project.clock || null
+            if (
+              task.session.autopilot?.config?.noClock === undefined &&
+              !config.clockPort
+            )
+              config.noClock = true
             config.frequencyMhz ??= project.frequencyMhz ?? null
             validateStart(
               {
@@ -220,7 +235,7 @@ export function createRunnerExecutor(options: ExecutionOptions): RunnerTaskExecu
         record.status = 'stopped_budget'
         record.stopReason = 'wall_budget_exceeded'
       } else {
-        const safeMessage = safeOperationalErrorMessage(e)
+        const safeMessage = safeOperationalErrorMessage(e, task.ephemeralKey)
         if (safeMessage) {
           record.status = 'failed'
           record.errorMessage ??= safeMessage

@@ -878,3 +878,37 @@ it('never forwards credential resolver exceptions before a key has been resolved
   await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
   expect(JSON.stringify(first.events)).not.toContain('hidden-profile-error')
 })
+
+it('clears credential fields that belong to a different credential mode', async () => {
+  const { service, settings, first } = setup()
+  await settings.set('copilot.config', {
+    mode: 'byok',
+    credentialMode: 'env',
+    credentialEnvVar: 'ECOS_AI_API_KEY',
+    credentialFilePath: 'ECOS_AI_API_KEY',
+  })
+  await expect(service.getStatus(first.caller)).resolves.toMatchObject({
+    config: {
+      credentialMode: 'env',
+      credentialFilePath: '',
+      credentialEnvVar: 'ECOS_AI_API_KEY',
+    },
+  })
+  await expect(
+    service.saveConfig({
+      credentialMode: 'file',
+      credentialFilePath: '/tmp/model-key',
+      credentialEnvVar: 'ECOS_AI_API_KEY',
+    }),
+  ).resolves.toMatchObject({ credentialFilePath: '/tmp/model-key', credentialEnvVar: '' })
+  await expect(
+    service.saveConfig({
+      credentialMode: 'env',
+      credentialEnvVar: 'ECOS_AI_API_KEY',
+      credentialFilePath: 'ECOS_AI_API_KEY',
+    }),
+  ).resolves.toMatchObject({
+    credentialFilePath: '',
+    credentialEnvVar: 'ECOS_AI_API_KEY',
+  })
+})

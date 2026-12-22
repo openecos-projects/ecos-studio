@@ -47,7 +47,7 @@ describe('useLocalProject', () => {
       expect.objectContaining({
         id: '/projects/gcd_top/main',
         path: '/projects/gcd_top/main',
-        name: 'main',
+        name: 'gcd_top · main',
       }),
       { projectContext: { projectRoot: '/projects/gcd_top', projectName: 'gcd_top' } },
     )
@@ -95,7 +95,12 @@ describe('useLocalProject', () => {
 
     expect(push).toHaveBeenCalledWith({
       path: '/workspace/autopilot',
-      query: { launch: '1' },
+      query: {
+        launch: '1',
+        projectRoot: '/projects/uart',
+        projectName: 'uart',
+        workspaceId: 'main',
+      },
     })
     expect(close).toHaveBeenCalledOnce()
     expect(runAllFlow).not.toHaveBeenCalled()

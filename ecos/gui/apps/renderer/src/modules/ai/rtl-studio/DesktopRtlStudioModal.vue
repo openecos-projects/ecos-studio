@@ -48,12 +48,19 @@ const draft = shallowRef<DesktopRtlStudioDraft>()
 const draftContract = ref<DesktopRtlContract>('generic')
 const clock = ref('')
 const noClock = ref(false)
-const ppaPreflight = ref(true)
+const ppaPreflight = ref(false)
 const frequency = ref(100)
 const edited = ref(false)
 const simulated = ref(false)
 const saved = ref(false)
 
+function choosePreset(item: (typeof RTL_STUDIO_PRESETS)[number]) {
+  if (offline.value && !hasTemplate(item.id)) {
+    settings.value = true
+    return
+  }
+  select(item)
+}
 function hasTemplate(id: string): id is DesktopRtlTemplate {
   return id === 'pwm_generator_8bit' || Object.hasOwn(RTL_STUDIO_OFFLINE_TEMPLATES, id)
 }
@@ -287,12 +294,13 @@ function apply(current = false, autopilot = false) {
             v-for="item in RTL_STUDIO_PRESETS"
             :key="item.id"
             class="ai-btn"
-            :disabled="busy || (offline && !hasTemplate(item.id))"
+            :disabled="busy"
             :aria-pressed="preset.id === item.id && (offline || prompt === item.prompt)"
             :title="item.subtitle"
-            @click="select(item)"
+            @click="choosePreset(item)"
           >
-            {{ item.title }}{{ offline && !hasTemplate(item.id) ? ' · 需模型' : '' }}
+            {{ item.title
+            }}{{ offline && !hasTemplate(item.id) ? ' · 打开模型设置' : '' }}
           </button>
         </div>
         <textarea
@@ -373,32 +381,6 @@ function apply(current = false, autopilot = false) {
               {{ finding.file }}:{{ finding.line }} · {{ finding.message }}
             </div>
           </details>
-          <AiRtlDraftPreview
-            :files="files"
-            :top-module="draft.topModule"
-            :clock-port="clock"
-            :no-clock="noClock"
-            :mpc66-check="report?.mpc66Check"
-            :fastcheck-summary="
-              edited
-                ? null
-                : { ...draft.fastcheck, diagnostics: draft.fastcheck.diagnostics ?? [] }
-            "
-            :simulation="diagnostics"
-            :simulation-available="draft.simulation.simulatorAvailable"
-            :busy="busy"
-            :can-refine="!offline && !!model"
-            primary-apply-label="打开工程并进入工作区"
-            :secondary-apply-label="projectRoot ? '添加到当前工程' : undefined"
-            @update-file="edit"
-            @simulate="simulate"
-            @refine="generate"
-            @apply-primary="apply()"
-            @apply-secondary="apply(true)"
-          />
-          <button class="ai-btn" :disabled="busy" @click="apply(false, true)">
-            交给 Autopilot 全自动流片
-          </button>
           <strong>新工程配置</strong>
           <div class="ai-fields">
             <label
@@ -444,6 +426,32 @@ function apply(current = false, autopilot = false) {
               仅新增文件，不覆盖已有文件</span
             >
           </div>
+          <AiRtlDraftPreview
+            :files="files"
+            :top-module="draft.topModule"
+            :clock-port="clock"
+            :no-clock="noClock"
+            :mpc66-check="report?.mpc66Check"
+            :fastcheck-summary="
+              edited
+                ? null
+                : { ...draft.fastcheck, diagnostics: draft.fastcheck.diagnostics ?? [] }
+            "
+            :simulation="diagnostics"
+            :simulation-available="draft.simulation.simulatorAvailable"
+            :busy="busy"
+            :can-refine="!offline && !!model"
+            primary-apply-label="打开工程并进入工作区"
+            :secondary-apply-label="projectRoot ? '添加到当前工程' : undefined"
+            @update-file="edit"
+            @simulate="simulate"
+            @refine="generate"
+            @apply-primary="apply()"
+            @apply-secondary="apply(true)"
+          />
+          <button class="ai-btn" :disabled="busy" @click="apply(false, true)">
+            交给 Autopilot 全自动流片
+          </button>
         </template>
       </template>
     </template>

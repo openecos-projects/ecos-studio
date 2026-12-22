@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -78,7 +78,6 @@ describe('localConfigImport', () => {
       hasApiKey: true,
     })
 
-    const { mkdir } = await import('node:fs/promises')
     await mkdir(claudeDir, { recursive: true })
     await mkdir(codexDir, { recursive: true })
     await writeFile(
@@ -154,4 +153,24 @@ describe('localConfigImport', () => {
       credentialFilePath: keyFile,
     })
   })
+})
+
+it('discovers the documented user config and accepts other paths only when supplied', async () => {
+  const home = await makeDir()
+  const config = join(home, '.config', 'ecos-studio')
+  await mkdir(config, { recursive: true })
+  const text = (model: string) =>
+    'AI_MANAGED_PROVIDER_KIND=anthropic\nAI_MANAGED_BASE_URL=https://example.com\nAI_MANAGED_MODEL=' +
+    model
+  await writeFile(join(config, 'ai.env'), text('user'))
+  const extra = join(home, 'custom.env')
+  await writeFile(extra, text('custom'))
+  expect(
+    (await discoverLocalConfigs({ home })).map((candidate) => candidate.model),
+  ).toEqual(['user'])
+  expect(
+    (await discoverLocalConfigs({ home, extraPaths: [extra] })).map(
+      (candidate) => candidate.model,
+    ),
+  ).toEqual(['user', 'custom'])
 })

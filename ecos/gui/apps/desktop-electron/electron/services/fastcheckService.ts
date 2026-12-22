@@ -139,7 +139,13 @@ export async function runFastcheck(
       const args =
         engine === 'slang'
           ? ['--lint-only', '--error-limit', '50', '--diag-json', json]
-          : ['--lint-only', '--no-timing', '-Wall', '-Wno-DECLFILENAME']
+          : [
+              '--lint-only',
+              '--no-timing',
+              '-Wno-DECLFILENAME',
+              '-Wno-BADVLTPRAGMA',
+              '-Wno-fatal',
+            ]
       args.push(...[...includes].map((d) => '-I./' + d))
       if (top) args.push(engine === 'slang' ? '--top' : '--top-module', top)
       let stderr = ''

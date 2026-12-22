@@ -1,3 +1,4 @@
+import { extractProviderText } from './providerProbe'
 import { describe, it, expect, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -141,6 +142,50 @@ it('checks native Anthropic blocks, API headers and rejects invalid JSON output'
     streaming: true,
     toolCalling: true,
     structuredOutput: false,
+    vision: true,
+  })
+})
+
+it('extracts only ordered text blocks from reasoning providers', async () => {
+  expect(
+    extractProviderText(
+      {
+        choices: [
+          {
+            message: {
+              reasoning_content: 'hidden',
+              content: [
+                { type: 'text', text: 'one' },
+                { type: 'image_url' },
+                { type: 'text', text: 'two' },
+              ],
+            },
+          },
+        ],
+      },
+      'openai-compatible',
+    ),
+  ).toBe('one\ntwo')
+  const request = vi.fn<typeof fetch>(async (_url, init) => {
+    const body = JSON.parse(String(init?.body))
+    if (body.stream) return new Response('data: {"type":"message_start"}\n\n')
+    return Response.json({
+      content: [
+        { type: 'thinking', thinking: 'hidden' },
+        body.tools
+          ? { type: 'tool_use', name: 'ping' }
+          : { type: 'text', text: '{"ok":true}' },
+      ],
+    })
+  })
+  const result = await probeProviderCapabilities(
+    { ...input, provider: 'anthropic' },
+    request,
+  )
+  expect(result.capabilities).toMatchObject({
+    streaming: true,
+    toolCalling: true,
+    structuredOutput: true,
     vision: true,
   })
 })

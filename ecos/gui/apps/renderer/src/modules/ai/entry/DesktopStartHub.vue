@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref, inject } from 'vue'
 import { AiStartHub, type AiStartHubCard } from '@ecos/ai-ui'
+import { BUILTIN_DEMO_TEMPLATES } from '@ecos/ai-core/demos'
+import { courseLabs } from '../../../../../courseLabs'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { openDesktopEntry, type DesktopEntry } from './desktopAiActions'
 
 const shell = inject(SHELL_ACTIONS_KEY, null)
+const demoCount = BUILTIN_DEMO_TEMPLATES.length + courseLabs.length
 const cards = [
   {
     id: 'rtl_studio',
@@ -19,17 +22,15 @@ const cards = [
     id: 'local_intake',
     icon: 'file',
     title: '本地 RTL 自动流片',
-    description:
-      '直选本地 Verilog / SV 目录，原位引用或复制隔离。5 秒分阶段体检，随后校验工具链。',
+    description: '自动识别顶层与时钟，一键创建工作区并进入 ECC 后端流片。',
     ctaLabel: '选择本地源码',
   },
   {
     id: 'local_example',
     icon: 'settings',
     title: '内置示例极速体验',
-    description:
-      '内置 7 个 55nm 示范工程（GCD、UART、ALU、无时钟、MPC66、双 PLL 摆宏），离线零下载一键流片。',
-    ctaLabel: '浏览 7 个示范用例',
+    description: `内置 ${demoCount} 个 55nm 示范工程与课程实验，可离线启动流片。`,
+    ctaLabel: `浏览 ${demoCount} 个示范用例`,
   },
 ] satisfies (AiStartHubCard & { id: DesktopEntry })[]
 const key = 'ecos.desktop.startHub.collapsed'

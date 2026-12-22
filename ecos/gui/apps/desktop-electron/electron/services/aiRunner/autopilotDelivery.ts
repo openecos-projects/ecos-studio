@@ -20,7 +20,12 @@ export function delivery(
     const status =
       observed === false || (failedStep && match.test(failedStep))
         ? 'fail'
-        : id === 'timing' && a.config.noClock
+        : (id === 'timing' && a.config.noClock) ||
+            (id === 'emir' &&
+              result.skippedSteps?.includes('emir') &&
+              m.irDropMv == null &&
+              result.irDropRatio == null &&
+              result.emViolations == null)
           ? 'na'
           : observed === null || !completed.some((step) => match.test(step))
             ? 'warn'
@@ -101,7 +106,7 @@ export function delivery(
     submissionId: null,
     chipCardSlug: null,
     nextSteps: readyForTapeout
-      ? ['复核签核报告和版图。']
+      ? ['复核签核报告和版图。', ...(result.attentionNotes ?? [])]
       : ['复核未通过或缺失的签核证据和设计目标。'],
   }
 }

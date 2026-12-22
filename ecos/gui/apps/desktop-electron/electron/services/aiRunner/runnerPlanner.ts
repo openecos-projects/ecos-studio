@@ -1,5 +1,9 @@
 import { redactCopilotText } from '@ecos/ai-core'
 import { providerUrl } from '../copilot/copilotProviderStream'
+import {
+  extractProviderText,
+  parseStructuredJsonWithRepair,
+} from '../copilot/providerProbe'
 import { providerRequest } from '../copilot/providerTransport'
 import { StructuredCliAdapter } from './structuredCliAdapter'
 import type { ExecutionContext } from './orchestration'
@@ -75,7 +79,7 @@ export async function plan(ctx: ExecutionContext, evidence: unknown, max: number
         body: JSON.stringify({
           model: p.model,
           temperature: 0,
-          max_tokens: 1500,
+          max_tokens: 4096,
           messages: [{ role: 'user', content: prompt }],
         }),
       },
@@ -95,8 +99,12 @@ export async function plan(ctx: ExecutionContext, evidence: unknown, max: number
         chunks.push(value)
       }
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      const raw = anthropic ? data.content[0].text : data.choices[0].message.content
-      const parsed: unknown = JSON.parse(raw)
+      const raw = extractProviderText(data, p.byokProvider)
+      if (!raw || data?.error) return
+      const parsed = parseStructuredJsonWithRepair(raw, (v): v is unknown[] =>
+        Array.isArray(v),
+      )
+      if (!parsed) return
       const text = JSON.stringify(parsed)
       if (text === redactCopilotText(text, secrets)) return validate(parsed)
     } finally {

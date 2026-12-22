@@ -49,6 +49,8 @@ const status = computed(() => {
     return { label: zh.value ? '失败' : 'Failed', tone: 'error', step: step.value }
   if (warning.value)
     return { label: zh.value ? '警告' : 'Warning', tone: 'warning', step: step.value }
+  if (props.resume?.project.status === 'cancelled')
+    return { label: t('flowStepCancelled'), tone: 'idle', step: step.value }
   if (props.resume?.project.status === 'success')
     return { label: t('dashboardCompleted'), tone: 'completed' }
   if (props.resume?.project.status === 'in_progress')

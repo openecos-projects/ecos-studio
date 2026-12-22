@@ -89,8 +89,8 @@ describe('dashboard flow data', () => {
         [{ ...step, state: 'cancelled', checklistStatus: undefined }],
         [],
         [],
-      )[0]?.checkState,
-    ).toBe('warning')
+      )[0],
+    ).toMatchObject({ status: 'cancelled', checkState: 'unavailable' })
   })
 
   it('keeps execution, checklist and missing resource states independent', () => {

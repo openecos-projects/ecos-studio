@@ -4,10 +4,12 @@ import {
   parseQorReport,
   persistedStepName,
   type WorkspaceMetricsSummary,
+  type EccWorkspaceInspectSignoffResult,
 } from '@ecos-studio/shared'
 import { inspectStepFailureEvidence } from '@ecos/ai-core'
 import { withSourceDirectory, missing, readSourceText } from '../studioSourcesJail'
 import type { EccOutcome } from './eccExecutionAdapter'
+import { desktopText } from '../errorEnvelope'
 import { identifier } from './runnerValidation'
 
 export async function readEvidence(path: string, max = 16 * 1024 * 1024) {
@@ -45,7 +47,33 @@ export async function readMetrics(dir: string, id: string) {
   const ratio = (value: number | null) => (value && value > 1.5 ? value / 100 : value)
   const dynamic = max('power_analysis_dynamic_uw') ?? max('synthesis_power_dynamic_uw')
   const leakage = max('power_analysis_leakage_uw') ?? max('synthesis_power_leakage_uw')
-  const assessment = snap?.signoffAssessment?.status
+  const assessment: EccWorkspaceInspectSignoffResult | undefined = snap?.signoffAssessment
+  const groups = Array.isArray(assessment?.groups) ? assessment.groups : []
+  const risks = Array.isArray(assessment?.risks) ? assessment.risks : []
+  const blocked =
+    assessment?.status === 'blocked' ||
+    groups.some((group) => group.status === 'blocked') ||
+    risks.some(
+      (risk) =>
+        risk.severity === 'blocked' ||
+        risk.details?.some(
+          (detail) => detail.policy === 'block' && detail.state === 'failed',
+        ),
+    )
+  const attentionNotes = [
+    ...new Set(
+      [
+        ...risks
+          .filter((risk) => risk.severity === 'warning')
+          .map((risk) => risk.summary || risk.title),
+        ...groups
+          .filter((group) => group.status === 'attention')
+          .map((group) => group.summary),
+      ]
+        .filter((note) => typeof note === 'string' && note.trim())
+        .map(desktopText),
+    ),
+  ]
   const util = max('std_cell_utilization', 'final_std_util', 'final_utilization')
   const metrics: WorkspaceMetricsSummary = {
     setupWns: metric('min', 'sta_setup_wns', 'setup_wns'),
@@ -77,12 +105,9 @@ export async function readMetrics(dir: string, id: string) {
     cellArea: max('synthesis_cell_area', 'std_cell_area'),
     cellCount: max('cell_count', 'synthesis_cell_count', 'std_cell_count'),
     clockPeriodNs: report?.tclk_ns ?? null,
-    signoff:
-      assessment === 'blocked'
-        ? 'PHYSICAL_FAIL'
-        : assessment != null && assessment !== 'ready'
-          ? undefined
-          : report?.feasibility.status,
+    signoffAssessmentStatus: assessment?.status,
+    attentionNotes,
+    signoff: blocked ? 'PHYSICAL_FAIL' : report?.feasibility.status,
   }
 }
 interface Step {
@@ -105,11 +130,11 @@ export interface WorkspaceOutcome {
 }
 const SUCCESS_STATE_RE = /^(success|succeeded|completed?|reused|warning)$/i
 const FAILED_STATE_RE = /fail|error|interrupt|cancel|incomplete|invalid/i
-const PENDING_STATE_RE = /running|ongoing|unstart|pending/i
-const UNSTART_STATE_RE = /^unstart$/i
+const PENDING_STATE_RE = /running|ongoing|unstart|pending|not[-_]started/i
+const UNSTART_STATE_RE = /^(?:unstart(?:ed)?|pending|not[-_]started)?$/i
 const SKIPPED_STATE_RE = /^skipped$/i
 function stateOf(step: Step) {
-  return typeof step.state === 'string' ? step.state : ''
+  return typeof step.state === 'string' ? step.state.trim() : ''
 }
 function stepSuccess(step: Step) {
   return SUCCESS_STATE_RE.test(stateOf(step))
@@ -117,6 +142,49 @@ function stepSuccess(step: Step) {
 function stepSkipped(step: Step) {
   return SKIPPED_STATE_RE.test(stateOf(step))
 }
+function skippedSteps(steps: Step[], configured: unknown): string[] {
+  return [
+    ...new Set(
+      [
+        ...(Array.isArray(configured)
+          ? configured.filter((name) => typeof name === 'string')
+          : []),
+        ...steps.filter(stepSkipped).map((step) => step.name),
+      ].map(persistedStepName),
+    ),
+  ]
+}
+
+export async function resolveTargetStep(
+  dir: string,
+  preferred: string,
+  configured: unknown,
+) {
+  const flow = await readEvidence(join(dir, 'home', 'flow.json'))
+  const steps: Step[] = Array.isArray(flow?.steps) ? flow.steps : []
+  const skipped = skippedSteps(steps, configured)
+  const catalog = ECC_FLOW_STEPS.map(persistedStepName)
+  const target = persistedStepName(preferred)
+  const available = steps.length
+    ? steps.map((step) => persistedStepName(step.name))
+    : catalog
+  const end = available.indexOf(target)
+  // A scout can stop before macro placement when post-floorplan is unavailable.
+  const candidates =
+    target === 'post_floorplan'
+      ? ['post_floorplan', 'pre_floorplan', 'synthesis']
+      : (end >= 0
+          ? available.slice(0, end + 1)
+          : catalog.slice(0, catalog.indexOf(target) + 1)
+        ).reverse()
+  const resolved = candidates.find(
+    (step) =>
+      catalog.includes(step) && available.includes(step) && !skipped.includes(step),
+  )
+  if (!resolved) throw Error('flow_range_invalid')
+  return resolved
+}
+
 function stepFailed(step: Step) {
   return (
     FAILED_STATE_RE.test(stateOf(step)) ||
@@ -188,6 +256,7 @@ export async function flowOutcome(
   runId: string,
   toStep: string,
   workspaceId = basename(dir),
+  configuredSkips?: string[],
 ): Promise<EccOutcome | undefined> {
   identifier(runId)
   const result: RunResult | undefined = await readEvidence(
@@ -207,12 +276,16 @@ export async function flowOutcome(
   const failed = selected.find(stepFailed)
   if (!result && !failed && (end < 0 || PENDING_STATE_RE.test(stateOf(steps[end]))))
     return
-  return buildOutcome(dir, workspaceId, toStep, selected, failed, result)
+  return {
+    ...(await buildOutcome(dir, workspaceId, toStep, selected, failed, result)),
+    skippedSteps: skippedSteps(steps, configuredSkips),
+  }
 }
 export async function workspaceOutcome(
   dir: string,
   workspaceId: string,
   toStep: string,
+  configuredSkips?: string[],
 ): Promise<WorkspaceOutcome> {
   const flow = await readEvidence(join(dir, 'home', 'flow.json'))
   const steps: Step[] = Array.isArray(flow?.steps) ? flow.steps : []
@@ -224,10 +297,16 @@ export async function workspaceOutcome(
   const end = steps.findIndex((s) => persistedStepName(s.name) === toStep)
   const selected = steps.slice(0, Math.max(end, flowRunEnd(steps)) + 1)
   const failed = selected.find(stepFailed)
-  const outcome = await buildOutcome(dir, workspaceId, toStep, selected, failed)
+  const outcome = {
+    ...(await buildOutcome(dir, workspaceId, toStep, selected, failed)),
+    skippedSteps: skippedSteps(steps, configuredSkips),
+  }
   if (failed) return { state: 'failed', outcome }
   if (outcome.ok) return { state: 'completed', outcome }
-  return { state: 'partial', outcome }
+  return {
+    state: 'partial',
+    outcome: { ...outcome, signoff: undefined, failedStep: undefined },
+  }
 }
 
 function extractStructuredDiagnosticCode(payload: unknown): string | null {

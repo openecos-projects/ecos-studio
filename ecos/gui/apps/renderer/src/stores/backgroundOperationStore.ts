@@ -130,7 +130,10 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     const runtime = desktopApi.ecc?.runtime
     if (runtime) {
       unsubscribe ??= runtime.onOperationProjectionInvalidated((event) => {
-        if (event.generation > generation.value) void refresh()
+        if (event.generation > generation.value) {
+          void refresh()
+          if (runnerSessions.value.length) void refreshRunnerSessions()
+        }
       })
     }
     if (desktopApi.shutdown) {

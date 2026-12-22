@@ -68,3 +68,25 @@ describe('recentProjectSnapshot', () => {
     expect(recentProjectFreshness(false, undefined)).toBeUndefined()
   })
 })
+
+it('stores a cancelled workspace status and its step for recent projects', () => {
+  const overview = {
+    flow: {
+      status: 'ready',
+      data: {
+        steps: [
+          { name: 'Synthesis', state: 'cancelled' },
+          { name: 'Place', state: 'not-started' },
+        ],
+      },
+    },
+    configuration: { status: 'unavailable' },
+    keyMetrics: { status: 'unavailable' },
+  } as WorkspaceOverviewCore
+  expect(recentProjectSnapshot(overview)).toMatchObject({
+    status: 'cancelled',
+    currentStep: 'Synthesis',
+    completedSteps: 0,
+    totalSteps: 2,
+  })
+})

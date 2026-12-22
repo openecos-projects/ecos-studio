@@ -16,6 +16,8 @@ const statusKeys = new Map<string, MessageKey>([
   ['attention', 'analysisStatusAttention'],
   ['unavailable', 'dashboardUnavailable'],
   ['skipped', 'flowStepSkipped'],
+  ['cancelled', 'flowStepCancelled'],
+  ['canceled', 'flowStepCancelled'],
   ['unknown', 'analysisStatusUnknown'],
   ['blocked', 'flowKpiBlocked'],
   ['not_verified', 'analysisStatusNotVerified'],

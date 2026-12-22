@@ -96,7 +96,10 @@ import {
 import { ProjectWorkspaceImportService } from '../services/projectWorkspaceImportService'
 import { ResourceManagerService } from '../services/resourceManagerService'
 import { ResourceUpdateScheduler } from '../services/resourceUpdateScheduler'
-import type { PdkInventoryService } from '../services/pdkInventoryService'
+import {
+  selectDefaultIcs55Pdk,
+  type PdkInventoryService,
+} from '../services/pdkInventoryService'
 import { ProjectEccConfigService } from '../services/projectEccConfigService'
 import { SettingsStore } from '../services/settingsStore'
 import { ShellPtyService } from '../services/shellPtyService'
@@ -820,10 +823,7 @@ function getDesktopServices() {
       authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
       register: (root) => workspaceService.registerProjectManagementReadRoot(root),
       defaultPdk: async () =>
-        (await pdkInventoryService.listInstallations()).find(
-          (p) =>
-            p.familyId === 'ics55' && p.readiness === 'ready' && p.supportsEccDefaults,
-        )?.root,
+        selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,
       closure: new AutoClosureService({
         create: (root, id, settings) =>
           createIntakeWorkspace(eccCliProcess, root, id, settings),

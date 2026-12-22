@@ -188,7 +188,10 @@ export function flowSection(
         )
         const checklistStatusRecord = record(step.checklist_status)
         const checklist = record(step.checklist)
-        const state = normalizeFlowState(String(liveStep?.state ?? step.state ?? ''))
+        const state = normalizeFlowState(
+          String(liveStep?.state ?? step.state ?? ''),
+          failure,
+        )
         const rawChecklistStatus =
           stringValue(checklistStatusRecord, 'status') || stringValue(checklist, 'status')
         const checklistStatus =

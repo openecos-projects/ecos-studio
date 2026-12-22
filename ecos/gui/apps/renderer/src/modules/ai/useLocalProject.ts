@@ -63,7 +63,15 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
     const path = joinLocalPath(result.projectPath, result.workspaceId)
     const projectContext = { projectRoot: result.projectPath, projectName: name.value }
     const opened = await openProject(
-      { id: path, path, name: result.workspaceId, lastOpened: new Date() },
+      {
+        id: path,
+        path,
+        name:
+          name.value && name.value !== result.workspaceId
+            ? `${name.value} · ${result.workspaceId}`
+            : name.value || result.workspaceId,
+        lastOpened: new Date(),
+      },
       { projectContext },
     )
     if (!opened) throw Error('工程已创建，请重试打开工作区 · ' + path)
@@ -71,7 +79,10 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
       path: launchMode === 'autopilot' ? '/workspace/autopilot' : '/workspace/home',
       query:
         launchMode === 'autopilot'
-          ? { launch: '1' }
+          ? {
+              ...workspaceRouteQueryFromProjectContext(path, projectContext),
+              launch: '1',
+            }
           : workspaceRouteQueryFromProjectContext(path, projectContext),
     })
     close()

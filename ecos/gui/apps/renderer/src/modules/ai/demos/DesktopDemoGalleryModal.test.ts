@@ -42,12 +42,17 @@ it('offers nine demos and goes straight from a card to the picker and Autopilot'
   expect(pick).toHaveBeenCalledWith({ kind: 'target' })
   expect(create).toHaveBeenCalledWith({ templateId: 'gcd', targetDirectory: '/projects' })
   expect(openProject).toHaveBeenCalledWith(
-    expect.objectContaining({ path: '/projects/gcd-2/ws_gcd', name: 'ws_gcd' }),
+    expect.objectContaining({ path: '/projects/gcd-2/ws_gcd', name: 'gcd-2 · ws_gcd' }),
     { projectContext: { projectRoot: '/projects/gcd-2', projectName: 'gcd-2' } },
   )
   expect(push).toHaveBeenCalledWith({
     path: '/workspace/autopilot',
-    query: { launch: '1' },
+    query: {
+      launch: '1',
+      projectRoot: '/projects/gcd-2',
+      projectName: 'gcd-2',
+      workspaceId: 'ws_gcd',
+    },
   })
   expect(modal.emitted('close')).toHaveLength(1)
 })
@@ -99,7 +104,12 @@ it('allows cancellation, shows errors, and avoids creating another project on op
   expect(openProject).toHaveBeenCalledTimes(2)
   expect(push).toHaveBeenCalledWith({
     path: '/workspace/autopilot',
-    query: { launch: '1' },
+    query: {
+      launch: '1',
+      projectRoot: '/projects/gcd-2',
+      projectName: 'gcd-2',
+      workspaceId: 'ws_gcd',
+    },
   })
 })
 

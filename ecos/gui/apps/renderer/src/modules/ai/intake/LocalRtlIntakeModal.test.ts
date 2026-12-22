@@ -179,7 +179,12 @@ it('offers Autopilot setup after a successful import without triggering direct f
   expect(openProject.mock.calls[0][0].path).toBe('/projects/chip/main')
   expect(push).toHaveBeenCalledWith({
     path: '/workspace/autopilot',
-    query: { launch: '1' },
+    query: {
+      launch: '1',
+      projectRoot: '/projects/chip',
+      projectName: 'chip',
+      workspaceId: 'main',
+    },
   })
   expect(runAllFlow).not.toHaveBeenCalled()
 })

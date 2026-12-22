@@ -130,3 +130,42 @@ it('classifies HTTP 503 without passing the server response through', async () =
   })
   expect(JSON.stringify(result)).not.toContain('hidden-')
 })
+
+it('parses a fenced RTL response after an Anthropic thinking block', async () => {
+  const server = createServer((_req, res) => {
+    res.end(
+      JSON.stringify({
+        content: [
+          { type: 'thinking', thinking: 'internal' },
+          { type: 'text', text: '```json\n{"rtl":"module top; endmodule"}\n```' },
+        ],
+      }),
+    )
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error()
+    const gateway = new AiProviderGateway({
+      turn: vi.fn().mockResolvedValue({
+        key: null,
+        config: {
+          baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+          byokProvider: 'anthropic',
+          egressPolicy: 'local_only',
+          mode: 'byok',
+          model: 'reasoner',
+        },
+      }),
+    })
+    await expect(
+      gateway.structured(
+        'Generate a mock module',
+        (v): v is { rtl: string } =>
+          !!v && typeof v === 'object' && 'rtl' in v && typeof v.rtl === 'string',
+      ),
+    ).resolves.toEqual({ rtl: 'module top; endmodule' })
+  } finally {
+    server.close()
+  }
+})

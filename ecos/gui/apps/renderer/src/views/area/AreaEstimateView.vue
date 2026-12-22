@@ -56,7 +56,7 @@ const {
     <main class="planner stack">
       <header class="toolbar between">
         <div>
-          <small>② 仿真 + 10 秒快速面积 / 时序体检 · ICS55 9T</small>
+          <small>② 仿真 + 快速面积 / 时序参考 · ICS55 9T</small>
           <h1>RTL 快速评估</h1>
         </div>
         <div class="modes">

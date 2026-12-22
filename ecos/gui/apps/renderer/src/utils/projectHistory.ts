@@ -272,6 +272,7 @@ function asProjectStatus(value: unknown): ProjectStatus | undefined {
     value === 'success' ||
     value === 'warning' ||
     value === 'failed' ||
+    value === 'cancelled' ||
     value === 'running' ||
     value === 'in_progress' ||
     value === 'not_started'

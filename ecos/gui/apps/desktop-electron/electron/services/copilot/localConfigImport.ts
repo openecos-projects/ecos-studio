@@ -347,9 +347,7 @@ export async function discoverLocalConfigs(
   const home = options.home ?? options.env?.HOME ?? homedir()
   const env = options.env ?? process.env
   const targets: Array<{ path: string; type: DiscoveredLocalConfig['sourceType'] }> = [
-    { path: '/var/tmp/ecc-web-yell-try-managed-ai.env', type: 'managed-env' },
     { path: join(home, '.config', 'ecos-studio', 'ai.env'), type: 'managed-env' },
-    { path: join(home, '.config', 'ecos-studio', 'managed-ai.env'), type: 'managed-env' },
     { path: join(home, '.claude', 'settings.json'), type: 'claude-settings' },
     { path: join(home, '.codex', 'config.toml'), type: 'codex-config' },
     ...(options.extraPaths ?? []).map((path) => ({

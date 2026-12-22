@@ -6,6 +6,7 @@ export type FlowNodeStatus =
   | 'succeeded'
   | 'warning'
   | 'failed'
+  | 'cancelled'
   | 'skipped'
 
 export interface FlowStatusNode {
@@ -23,6 +24,7 @@ export interface FlowStatusSummary {
   succeeded: number
   warning: number
   failed: number
+  cancelled: number
   skipped: number
 }
 
@@ -49,6 +51,9 @@ export function flowNodeStatus(value: string | null | undefined): FlowNodeStatus
     case 'failure':
     case 'error':
       return 'failed'
+    case 'cancelled':
+    case 'canceled':
+      return 'cancelled'
     case 'skipped':
     case 'skip':
       return 'skipped'
@@ -64,6 +69,7 @@ export function flowStatusSummary(nodes: readonly FlowStatusNode[]): FlowStatusS
     succeeded: 0,
     warning: 0,
     failed: 0,
+    cancelled: 0,
     skipped: 0,
   }
   for (const node of nodes) summary[node.status] += 1
@@ -77,6 +83,7 @@ export function statusLabel(status: FlowNodeStatus): string {
     running: 'flowStepRunning',
     warning: 'flowStepWarning',
     failed: 'flowStepFailed',
+    cancelled: 'flowStepCancelled',
     skipped: 'flowStepSkipped',
     queued: 'flowStepQueued',
   } as const

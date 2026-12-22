@@ -24,6 +24,7 @@ describe('flow status presentation', () => {
     expect(flowNodeStatus('Warning')).toBe('warning')
     expect(flowNodeStatus('Ongoing')).toBe('running')
     expect(flowNodeStatus('Invalid')).toBe('failed')
+    expect(flowNodeStatus('Cancelled')).toBe('cancelled')
     expect(flowNodeStatus('Unstart')).toBe('queued')
   })
 
@@ -33,6 +34,13 @@ describe('flow status presentation', () => {
       { id: 'w', label: 'W', status: 'warning', runtime: '', peakMemoryMb: null },
       { id: 'b', label: 'B', status: 'running', runtime: '', peakMemoryMb: null },
       { id: 'c', label: 'C', status: 'failed', runtime: '', peakMemoryMb: null },
+      {
+        id: 'cancel',
+        label: 'Cancelled',
+        status: 'cancelled',
+        runtime: '',
+        peakMemoryMb: null,
+      },
       { id: 'd', label: 'D', status: 'queued', runtime: '', peakMemoryMb: null },
       { id: 'e', label: 'E', status: 'skipped', runtime: '', peakMemoryMb: null },
     ]
@@ -43,6 +51,7 @@ describe('flow status presentation', () => {
       succeeded: 1,
       warning: 1,
       failed: 1,
+      cancelled: 1,
       skipped: 1,
     })
     expect(initialSelectedNodeId(nodes)).toBe('b')

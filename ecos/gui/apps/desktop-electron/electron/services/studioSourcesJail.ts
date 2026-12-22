@@ -131,11 +131,12 @@ export async function readSourceText(
   path: string,
   maxBytes: number,
   verify: () => Promise<void>,
+  tail = false,
 ) {
   const initial = await lstat(path)
   if (!initial.isFile() || initial.isSymbolicLink())
     throw new Error('Expected a regular project source file')
-  if (initial.size > maxBytes)
+  if (!tail && initial.size > maxBytes)
     throw new Error('Project source file exceeds the size limit')
   const handle = await open(
     path,
@@ -155,22 +156,28 @@ export async function readSourceText(
     ) {
       throw new Error('Project source file changed while opening')
     }
-    if (stat.size > maxBytes)
+    if (!tail && stat.size > maxBytes)
       throw new Error('Project source file exceeds the size limit')
-    const buffer = Buffer.alloc(stat.size + 1)
+    const offset = tail ? Math.max(0, stat.size - maxBytes) : 0
+    const buffer = Buffer.alloc(stat.size - offset + (tail ? 0 : 1))
     let length = 0
     while (length < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length)
+      const { bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+        offset + length,
+      )
       if (!bytesRead) break
       length += bytesRead
     }
-    if (length === buffer.length)
+    if (!tail && length === buffer.length)
       throw new Error('Project source file grew while reading')
     const bytes = buffer.subarray(0, length)
     if (bytes.includes(0)) throw new Error('Project source must be a text file')
     let content: string
     try {
-      content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      content = new TextDecoder('utf-8', { fatal: !tail, ignoreBOM: true }).decode(bytes)
     } catch {
       throw new Error('Project source must be UTF-8 text')
     }

@@ -370,6 +370,7 @@ const completedSteps = computed(
 )
 const issues = computed(() =>
   steps.value.filter((step) => {
+    if (step.status === 'cancelled') return false
     const diagnostic = badges.value.get(step.id)
     if (diagnostic) return diagnostic.state !== 'blocked'
     return (

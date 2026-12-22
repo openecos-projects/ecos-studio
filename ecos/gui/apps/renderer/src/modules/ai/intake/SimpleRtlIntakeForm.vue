@@ -311,8 +311,11 @@ function onAdvancedToggle(event: Event) {
             />检查 MPC66 v1 五端口契约
           </label>
           <label class="ai-choice">
-            <input type="checkbox" v-model="ppaPreflight" :disabled="busy" />体检时运行 10
-            秒快速 PPA 评估
+            <input
+              type="checkbox"
+              v-model="ppaPreflight"
+              :disabled="busy"
+            />体检时运行快速 PPA 估算（可选，仅作参考）
           </label>
           <button
             v-if="inspection && top"
