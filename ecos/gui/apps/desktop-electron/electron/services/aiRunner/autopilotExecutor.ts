@@ -138,6 +138,16 @@ function diagnose(
         ? 'setup_timing'
         : 'flow_or_infra'
 }
+function mergeSets(base: readonly string[], overrides: readonly string[]): string[] {
+  const out = new Map<string, string>()
+  for (const entry of [...base, ...overrides]) {
+    const idx = entry.indexOf('=')
+    if (idx <= 0) continue
+    out.set(entry.slice(0, idx), entry)
+  }
+  return [...out.values()]
+}
+
 async function targetStep(
   ctx: ExecutionContext,
   workspaceId: string,
@@ -247,18 +257,16 @@ async function repair(ctx: ExecutionContext) {
       (x) => x.id === (timing ? 'timing_9t' : 'congestion_9t'),
     )!.sets
     if (category === 'hold_timing')
-      sets = [
-        ...sets,
+      sets = mergeSets(sets, [
         'cts.skew_bound=' + (a.repairRound % 2 === 1 ? '0.04' : '0.05'),
         'timing_opt.hold_margin=' + (0.12 + a.repairRound * 0.02).toFixed(2),
-      ]
+      ])
     if (category === 'setup_timing')
-      sets = [
-        ...sets,
-        'synthesis.strategy=DELAY 6',
-        'route.enable_timing=true',
+      sets = mergeSets(sets, [
+        ...(a.repairRound >= 1 ? ['synthesis.strategy=DELAY 6'] : []),
+        'route.RT.-enable_timing=1',
         'qor.profile=timing_critical',
-      ]
+      ])
     if (category === 'drc_or_congestion' && primarySymptom === 'area_over_target') {
       const targetUtil = Math.min(
         0.65,
@@ -267,13 +275,14 @@ async function repair(ctx: ExecutionContext) {
           Number(
             (
               a.inflationEstimate?.recommendedCoreUtil ??
-              (m.coreUtilization ?? 0.45) + 0.05
+              (m.coreUtilization ?? 0.55) + 0.05
             ).toFixed(2),
           ),
         ),
       )
       sets = [
         'synthesis.strategy=AREA 2',
+        'timing_opt.hold_margin=0.05',
         'floorplan.core_util=' + targetUtil,
         'qor.profile=area_optimized',
       ]
@@ -282,13 +291,13 @@ async function repair(ctx: ExecutionContext) {
       primarySymptom === 'power_over_target'
     ) {
       sets = [
-        'synthesis.strategy=AREA 2',
+        'synthesis.strategy=' + (a.repairRound >= 1 ? 'AREA 6' : 'AREA 2'),
         'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
         'qor.profile=low_power',
       ]
     }
     if (category === 'emir_ir_drop')
-      sets = [...sets, 'qor.profile=low_power', 'synthesis.strategy=AREA 6']
+      sets = mergeSets(sets, ['qor.profile=low_power', 'synthesis.strategy=AREA 6'])
     const structural =
       category === 'rtl_hard_bottleneck' || category === 'rtl_syntax_or_port'
     if (structural) a.rtlRecommendations = [structuralAdvice(category)]
@@ -572,12 +581,15 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
       const { qorProfile, powerBudgetW } = buildPpaObjectiveContract(a)
       const strategy = {
         area_optimized: 'AREA 2',
-        low_power: 'AREA 6',
+        low_power: 'AREA 2',
         timing_critical: 'DELAY 4',
         balanced: null,
       }[qorProfile]
       if (strategy)
         sets.push('qor.profile=' + qorProfile, 'synthesis.strategy=' + strategy)
+      if (qorProfile === 'timing_critical')
+        sets.push('timing_opt.hold_margin=0.05', 'cts.skew_bound=0.06')
+      else if (qorProfile === 'area_optimized') sets.push('timing_opt.hold_margin=0.05')
       if (powerBudgetW != null) sets.push('qor.power_budget_w=' + powerBudgetW)
       if (!a.config.noClock && a.scout?.appliedFrequencyMhz)
         sets.push('design.frequency_mhz=' + a.scout.appliedFrequencyMhz)

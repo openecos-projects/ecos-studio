@@ -6,6 +6,7 @@ const parameters: RecipeParameter[] = [
   { key: 'place.target_density', current: 0.65, step: 'placement' },
   { key: 'floorplan.core_util', current: 0.42, step: 'preFloorplan' },
   { key: 'place.cell_padding_sites', current: 0, step: 'placement', integer: true },
+  { key: 'timing_opt.hold_margin', current: 0.1, step: 'timingOptimization' },
 ]
 describe('PPA recipes', () => {
   it('recommends recipes for negative setup slack, congestion and area headroom', () => {
@@ -26,8 +27,11 @@ describe('PPA recipes', () => {
       ['area', true, 'preFloorplan'],
     ])
     expect(recipes[0]?.changes.find(({ key }) => key === 'cts.max_fanout')).toMatchObject(
-      { proposed: 8, current: 32, step: 'CTS' },
+      { proposed: 16, current: 32, step: 'CTS' },
     )
+    expect(
+      recipes[0]?.changes.find(({ key }) => key === 'timing_opt.hold_margin'),
+    ).toMatchObject({ proposed: 0.05, current: 0.1, step: 'timingOptimization' })
     expect(
       recipes[1]?.changes.find(({ key }) => key === 'place.cell_padding_sites'),
     ).toMatchObject({ proposed: 1, current: 0 })
@@ -42,7 +46,7 @@ describe('PPA recipes', () => {
           ({ key }) => key === 'cts.max_fanout',
         )?.proposed,
     )
-    expect(fanout).toEqual([18, 8, 6])
+    expect(fanout).toEqual([22, 16, 8])
     expect(
       buildPpaRecipes(parameters, { dieMode: 'die_size' })[2].changes.map(
         ({ key }) => key,

@@ -20,7 +20,7 @@ export function enabled(ctx: ExecutionContext) {
 }
 
 const ALLOWED_PLANNER_SET_RE =
-  /^(?:floorplan\.(?:core_util|aspect_ratio)|(?:placement:)?place\.(?:target_density|stop_overflow|cell_padding_sites|routability_opt_flag|timing_objective_lane)|(?:cts:)?cts\.(?:max_fanout|skew_bound)|synthesis\.strategy|(?:timing_optimization:)?(?:timing_opt|sizer)\.(?:hold_margin|vt_suffixes)|route\.enable_timing|qor\.profile)=/
+  /^(?:floorplan\.(?:core_util|aspect_ratio)|(?:placement:)?place\.(?:target_density|stop_overflow|cell_padding_sites|routability_opt_flag|timing_objective_lane)|(?:cts:)?cts\.(?:max_fanout|skew_bound)|synthesis\.strategy|(?:timing_optimization:)?(?:timing_opt|sizer)\.(?:hold_margin|vt_suffixes)|route\.(?:RT\.-)?enable_timing|qor\.profile)=/
 
 // Send only numeric evidence and a bounded catalog of permitted knobs. The model
 // cannot specify paths, tool calls, workspace identities or executable commands.
@@ -41,7 +41,7 @@ export async function plan(ctx: ExecutionContext, evidence: unknown, max: number
   const prompt = redactCopilotText(
     'Return only a JSON array of 1 to ' +
       max +
-      ' PPA proposals [{"label":"...","rationale":"...","sets":["floorplan.core_util=0.45","placement:place.target_density=0.55","placement:place.cell_padding_sites=1","placement:place.routability_opt_flag=true","cts.max_fanout=8"]}]. Permitted calibrated ICS55 9T knobs: floorplan.core_util (0.1-0.65), floorplan.aspect_ratio, placement:place.target_density (0.25-0.68), placement:place.stop_overflow, placement:place.cell_padding_sites (0-4), placement:place.routability_opt_flag (true/false), placement:place.timing_objective_lane (timing/timing_slew_cap/balanced/wirelength), cts.max_fanout, cts.skew_bound, synthesis.strategy (DELAY 4/6, AREA 2/6, BALANCE 2), timing_opt.hold_margin, timing_opt.vt_suffixes (["_9TLVT","_9TSVT"] or ["_9THVT","_9TSVT"]), route.enable_timing (true/false), qor.profile (balanced/timing_critical/low_power/area_optimized). ' +
+      ' PPA proposals [{"label":"...","rationale":"...","sets":["floorplan.core_util=0.55","placement:place.target_density=0.65","timing_opt.hold_margin=0.05","placement:place.routability_opt_flag=1","cts.max_fanout=16"]}]. Permitted calibrated ICS55 9T knobs: floorplan.core_util (0.1-0.65; 0.55 balanced sweet spot, 0.42 congestion relief, <=0.25 tiny MPC66), floorplan.aspect_ratio, placement:place.target_density (0.25-0.75; typically core_util+0.10), placement:place.stop_overflow (0.08-0.12), placement:place.cell_padding_sites (0-4; 1 default), placement:place.routability_opt_flag (1/0 integer), placement:place.timing_objective_lane (timing_only/timing_slew_cap), cts.max_fanout (16 default), cts.skew_bound (0.06 timing, 0.04-0.05 hold repair), synthesis.strategy (DELAY 4/6, AREA 2/6; avoid BALANCE 2), timing_opt.hold_margin (0.05 setup/area optimal, 0.14-0.16 hold repair), timing_opt.vt_suffixes (["_9TLVT","_9TSVT"] only on setup fail, ["_9THVT","_9TSVT"] for low power), route.RT.-enable_timing (1/0), qor.profile (balanced/timing_critical/low_power/area_optimized). ' +
       JSON.stringify(evidence),
     secrets,
   )

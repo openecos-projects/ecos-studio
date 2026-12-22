@@ -216,7 +216,11 @@ export function validateProposals(
       else if (knob === 'synthesis.strategy')
         check(/^(?:DELAY (?:\d|1[0-3])|AREA (?:\d|1[0-2])|BALANCE [0-7])$/.test(value))
       else if (knob === 'place.timing_objective_lane')
-        check(['timing', 'timing_slew_cap', 'balanced', 'wirelength'].includes(value))
+        check(
+          ['timing_only', 'timing', 'timing_slew_cap', 'balanced', 'wirelength'].includes(
+            value,
+          ),
+        )
       else if (knob === 'timing_opt.vt_suffixes' || knob === 'sizer.vt_suffixes') {
         let parsed: unknown
         try {
@@ -232,7 +236,13 @@ export function validateProposals(
               (item) => typeof item === 'string' && /^_9T(?:LVT|SVT|HVT)$/.test(item),
             ),
         )
-      } else if (['route.enable_timing', 'place.routability_opt_flag'].includes(knob))
+      } else if (
+        [
+          'route.RT.-enable_timing',
+          'route.enable_timing',
+          'place.routability_opt_flag',
+        ].includes(knob)
+      )
         check(['true', 'false', '0', '1'].includes(value))
       else {
         check(/^\d{1,6}(?:\.\d{1,9})?$/.test(value))
