@@ -248,8 +248,7 @@ function apply(current = false, autopilot = false) {
   >
     <template v-if="saved">
       <p role="status">
-        已将 RTL 与测试台写入
-        {{ projectRoot }}。当前工作区保持原配置，可在设计配置中选择新源码。
+        已写入当前项目目录，请在项目管理源码页确认设计 RTL 配置（{{ projectRoot }}）。
       </p>
       <button class="ai-btn primary" @click="emit('close')">完成</button>
     </template>
@@ -381,51 +380,57 @@ function apply(current = false, autopilot = false) {
               {{ finding.file }}:{{ finding.line }} · {{ finding.message }}
             </div>
           </details>
-          <strong>新工程配置</strong>
-          <div class="ai-fields">
-            <label
-              >新工程名<input
-                class="ai-input"
-                v-model.trim="name"
-                maxlength="80"
-                :disabled="busy"
-            /></label>
-            <label class="ai-choice"
-              ><span
-                ><input type="checkbox" v-model="noClock" :disabled="busy" /> 无时钟</span
-              ></label
-            >
-            <template v-if="!noClock">
+          <template v-if="!projectRoot">
+            <strong>新工程配置</strong>
+            <div class="ai-fields">
               <label
-                >时钟端口<input class="ai-input" v-model.trim="clock" :disabled="busy"
-              /></label>
-              <label
-                >目标频率 (MHz)<input
+                >新工程名<input
                   class="ai-input"
-                  type="number"
-                  min="0"
-                  v-model.number="frequency"
+                  v-model.trim="name"
+                  maxlength="80"
                   :disabled="busy"
               /></label>
-            </template>
-          </div>
-          <div class="ai-row">
-            <button
-              class="ai-btn"
-              :disabled="busy"
-              @click="
-                perform(async () => {
-                  await pickTarget()
-                })
-              "
-            >
-              选择目标目录
-            </button>
-            <span class="ai-note"
-              >{{ target || '打开时选择新工程的父目录' }} ·
-              仅新增文件，不覆盖已有文件</span
-            >
-          </div>
+              <label class="ai-choice"
+                ><span
+                  ><input type="checkbox" v-model="noClock" :disabled="busy" />
+                  无时钟</span
+                ></label
+              >
+              <template v-if="!noClock">
+                <label
+                  >时钟端口<input class="ai-input" v-model.trim="clock" :disabled="busy"
+                /></label>
+                <label
+                  >目标频率 (MHz)<input
+                    class="ai-input"
+                    type="number"
+                    min="0"
+                    v-model.number="frequency"
+                    :disabled="busy"
+                /></label>
+              </template>
+            </div>
+            <div class="ai-row">
+              <button
+                class="ai-btn"
+                :disabled="busy"
+                @click="
+                  perform(async () => {
+                    await pickTarget()
+                  })
+                "
+              >
+                选择目标目录
+              </button>
+              <span class="ai-note"
+                >{{ target || '打开时选择新工程的父目录' }} ·
+                仅新增文件，不覆盖已有文件</span
+              >
+            </div>
+          </template>
+          <p v-else class="ai-note">
+            目标项目：{{ projectRoot }} · 仅新增文件，不覆盖已有文件
+          </p>
           <AiRtlDraftPreview
             :files="files"
             :top-module="draft.topModule"
@@ -441,15 +446,18 @@ function apply(current = false, autopilot = false) {
             :simulation-available="draft.simulation.simulatorAvailable"
             :busy="busy"
             :can-refine="!offline && !!model"
-            primary-apply-label="打开工程并进入工作区"
-            :secondary-apply-label="projectRoot ? '添加到当前工程' : undefined"
+            :primary-apply-label="projectRoot ? '应用到当前工程' : '打开工程并进入工作区'"
             @update-file="edit"
             @simulate="simulate"
             @refine="generate"
-            @apply-primary="apply()"
-            @apply-secondary="apply(true)"
+            @apply-primary="apply(Boolean(projectRoot))"
           />
-          <button class="ai-btn" :disabled="busy" @click="apply(false, true)">
+          <button
+            v-if="!projectRoot"
+            class="ai-btn"
+            :disabled="busy"
+            @click="apply(false, true)"
+          >
             交给 Autopilot 全自动流片
           </button>
         </template>

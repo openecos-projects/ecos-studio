@@ -8,8 +8,8 @@
           </button>
           <h1 id="project-manager-title">{{ hubT('hub') }}</h1>
           <small
-            >① 选模板 / 建工程 → ② 仿真 + 快速面积 / 时序参考 → ③ 一键 Signoff → ④
-            版图与交付</small
+            >① 建工程 / 导入 RTL → ② 快速面积 / 时序评估（可选） → ③ 新建工作区并运行后端
+            → ④ 版图检视与 Signoff 交付</small
           >
         </div>
       </header>

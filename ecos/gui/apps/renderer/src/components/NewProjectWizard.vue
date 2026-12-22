@@ -118,16 +118,24 @@
           >
             <p class="font-semibold text-(--text-primary)">
               {{
-                locale === 'zh-CN'
-                  ? '选 RTL → 自动体检 → 一键运行'
-                  : 'Pick RTL → Auto-Inspect → Run'
+                simpleExistingProject
+                  ? locale === 'zh-CN'
+                    ? '复用项目 RTL → 自动体检 → 一键新建工作区'
+                    : 'Reuse Project RTL → Auto-Inspect → Run'
+                  : locale === 'zh-CN'
+                    ? '选 RTL → 自动体检 → 一键运行'
+                    : 'Pick RTL → Auto-Inspect → Run'
               }}
             </p>
             <p class="mt-2">
               {{
-                locale === 'zh-CN'
-                  ? '自动识别顶层模块与时钟，自动创建工程和默认工作区，并立即启动 ECC 后端流程；随时可切回自定义完整向导。'
-                  : 'Auto-discovers top module and clock, creates project + default workspace, and starts the ECC flow immediately.'
+                simpleExistingProject
+                  ? locale === 'zh-CN'
+                    ? '默认复用当前项目已配置的 RTL 源码与参数，自动体检后直接新建工作区并启动 ECC 后端流程；也可改选其他本地 RTL 或切回自定义完整向导。'
+                    : 'Reuses the current project RTL sources and defaults to create a new workspace and start the ECC flow immediately, or pick external RTL instead.'
+                  : locale === 'zh-CN'
+                    ? '自动识别顶层模块与时钟，自动创建工程和默认工作区，并立即启动 ECC 后端流程；随时可切回自定义完整向导。'
+                    : 'Auto-discovers top module and clock, creates project + default workspace, and starts the ECC flow immediately.'
               }}
             </p>
           </div>
@@ -141,6 +149,7 @@
             <div class="mx-auto w-full max-w-4xl">
               <SimpleRtlIntakeForm
                 show-switch-custom
+                :existing-project="simpleExistingProject"
                 @update:busy="simpleIntakeBusy = $event"
                 @close="emit('close')"
                 @switch-custom="wizardMode = 'custom'"
@@ -1881,7 +1890,10 @@ import { getDesktopApi } from '@/platform/desktop'
 import { studioSourcesApi } from '@/api/studioSources'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import { loadProjectHistory } from '@/utils/projectHistory'
-import { readProjectManagementManifest } from '@/utils/projectManagementRead'
+import {
+  discoverProjectForWorkspace,
+  readProjectManagementManifest,
+} from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
 import { FLOW_START_DISABLED_STEPS, getStepMetadata, sameFlowStepName } from '@/api/type'
 import {
@@ -1904,6 +1916,7 @@ import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
 import WizardFlowScopeStep from './wizard/WizardFlowScopeStep.vue'
 import WizardStepIndicator from './wizard/WizardStepIndicator.vue'
 import SimpleRtlIntakeForm from '@/modules/ai/intake/SimpleRtlIntakeForm.vue'
+import type { SimpleIntakeExistingProject } from '@/modules/ai/intake/useLocalRtlIntake'
 import RtlImportStep from './RtlImportStep.vue'
 import WorkspaceMpcSelection from './WorkspaceMpcSelection.vue'
 import TopModuleField from './TopModuleField.vue'
@@ -2049,6 +2062,14 @@ onMounted(() => {
   if (!lockProjectContext.value) void loadProjectHistoryEntries()
   if (projectContext.value.mode === 'select') {
     void applyProjectDefaultsForProject(projectContext.value.project_root)
+  }
+  if (
+    !projectContext.value.project_root &&
+    projectContext.value.mode !== 'create' &&
+    currentProject?.value?.path &&
+    currentProject.value.designTool !== 'frontend'
+  ) {
+    void loadActiveWorkspaceProject(currentProject.value.path)
   }
 })
 
@@ -2421,6 +2442,9 @@ watch(staParallelCornerLimit, (maximum) => {
 const projectManifestError = ref('')
 const selectedProjectIsFrontend = ref(false)
 const isLoadingProjectManifest = ref(false)
+const loadedProjectManifest = ref<ProjectManifest | null>(null)
+const loadedProjectManifestRoot = ref('')
+const activeWorkspaceProject = ref<ProjectManifest | null>(null)
 let projectManifestLoadGeneration = 0
 const mpcDieAreaValidation = computed(() =>
   validateMpcDieArea(
@@ -2455,7 +2479,99 @@ const {
   locatePdk,
   validatePdk,
 } = usePdkManager()
-const { showToast } = useWorkspace()
+const { currentProject, showToast } = useWorkspace()
+
+function buildSimpleExistingProjectFromManifest(
+  manifest: ProjectManifest | null,
+  overrides: {
+    projectRoot: string
+    projectName: string
+    workspaceName?: string
+    workspaceNameLocked?: boolean
+    loading?: boolean
+  },
+): SimpleIntakeExistingProject {
+  const params = isRecord(manifest?.base_design.parameters)
+    ? manifest.base_design.parameters
+    : {}
+  const topModule = manifest
+    ? firstString(
+        params.top_module,
+        params.Top,
+        params['Top Module'],
+        manifest.base_design.top_module,
+      )
+    : ''
+  const clockPort = manifest
+    ? firstString(params.clock, params.Clock, manifest.base_design.clock)
+    : ''
+  const frequencyMhz = manifest
+    ? firstNumber(
+        params.frequency_max,
+        params['Frequency max [MHz]'],
+        params['design.frequency_mhz'],
+      )
+    : null
+  return {
+    projectRoot: overrides.projectRoot,
+    projectName: manifest?.name?.trim() || overrides.projectName,
+    workspaceName:
+      overrides.workspaceName ||
+      (manifest ? nextWorkspaceNameForProject(manifest) : undefined),
+    workspaceNameLocked: overrides.workspaceNameLocked,
+    topModule: topModule || undefined,
+    clockPort: clockPort || undefined,
+    frequencyMhz: frequencyMhz && frequencyMhz > 0 ? frequencyMhz : undefined,
+    mpc: Boolean(manifest?.mpc),
+    loading: overrides.loading,
+  }
+}
+
+const simpleExistingProject = computed<SimpleIntakeExistingProject | null>(() => {
+  if (standaloneWorkspace.value || selectedProjectIsFrontend.value) return null
+  if (
+    projectContext.value.mode === 'select' &&
+    projectContext.value.project_root.trim()
+  ) {
+    const root = normalizePath(projectContext.value.project_root)
+    const manifestReady =
+      !isLoadingProjectManifest.value &&
+      normalizePath(loadedProjectManifestRoot.value) === root
+    const manifest = manifestReady ? loadedProjectManifest.value : null
+    return buildSimpleExistingProjectFromManifest(manifest, {
+      projectRoot: root,
+      projectName: projectContext.value.project_name || getFileName(root),
+      workspaceName: workspaceName.value.trim() || undefined,
+      workspaceNameLocked: lockWorkspaceDirectory.value,
+      loading: !manifestReady,
+    })
+  }
+  if (
+    projectContext.value.mode !== 'create' &&
+    activeWorkspaceProject.value &&
+    activeWorkspaceProject.value.project_type !== 'frontend'
+  ) {
+    const manifest = activeWorkspaceProject.value
+    const root = normalizePath(manifest.root_path)
+    return buildSimpleExistingProjectFromManifest(manifest, {
+      projectRoot: root,
+      projectName: manifest.name || getFileName(root),
+    })
+  }
+  return null
+})
+
+async function loadActiveWorkspaceProject(workspacePath: string) {
+  if (!getDesktopApi().projectManagement?.discoverProject) return
+  try {
+    const manifest = await discoverProjectForWorkspace(workspacePath)
+    if (manifest && manifest.project_type !== 'frontend') {
+      activeWorkspaceProject.value = manifest
+    }
+  } catch {
+    // Ignore when the active workspace is standalone or project management API is unavailable.
+  }
+}
 const selectedPdkId = ref<string>(
   props.initialConfig?.pdk_installation_id ??
     props.initialConfig?.source_config?.pdk_installation_id ??
@@ -3412,6 +3528,8 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   projectMpc.value = null
   projectPresetParameters.value = {}
   projectManifestError.value = ''
+  loadedProjectManifest.value = null
+  loadedProjectManifestRoot.value = ''
   isLoadingProjectManifest.value = true
 
   let manifest: ProjectManifest | null = null
@@ -3421,6 +3539,7 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
     if (loadGeneration !== projectManifestLoadGeneration) return
     console.warn('Failed to read project manifest for New Workspace defaults.', error)
     projectManifestError.value = t('workspaceProjectManifestError')
+    loadedProjectManifestRoot.value = normalizePath(projectRoot)
     isLoadingProjectManifest.value = false
     syncWorkspaceConfig()
     return
@@ -3432,6 +3551,8 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   }
   if (manifest?.project_type === 'frontend') {
     selectedProjectIsFrontend.value = true
+    loadedProjectManifest.value = manifest
+    loadedProjectManifestRoot.value = normalizePath(projectRoot)
     isLoadingProjectManifest.value = false
     const initialConfig =
       initialProjectRoot(props.initialConfig) === normalizePath(projectRoot)
@@ -3459,6 +3580,8 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
     await applyProjectManifestDefaults(manifest)
     if (loadGeneration !== projectManifestLoadGeneration) return
   }
+  loadedProjectManifest.value = manifest
+  loadedProjectManifestRoot.value = normalizePath(projectRoot)
   projectMpc.value = manifest?.mpc ?? null
   projectPresetParameters.value = isRecord(manifest?.base_design.parameters)
     ? { ...manifest.base_design.parameters }
@@ -3817,6 +3940,8 @@ function setProjectMode(mode: ProjectMode) {
     importedDesignSource.value = null
     projectPresetParameters.value = {}
     projectManifestError.value = ''
+    loadedProjectManifest.value = null
+    loadedProjectManifestRoot.value = ''
     isLoadingProjectManifest.value = false
     delete projectContext.value.project_id
     if (!hasInitialConfigValue('pdk_requirement')) {

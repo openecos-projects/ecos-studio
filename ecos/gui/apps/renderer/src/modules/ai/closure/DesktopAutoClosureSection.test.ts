@@ -10,8 +10,11 @@ const { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate, sto
     openCandidate: vi.fn(),
     store: {
       experienceMode: 'beginner',
-      status: { config: { policy: 'candidate' } },
+      status: { config: { policy: 'candidate' } } as {
+        config: { policy: 'read-only' | 'candidate' | 'workspace-write' }
+      } | null,
       openSettings: vi.fn(),
+      refresh: vi.fn(),
     },
   }))
 vi.mock('@/api/aiWorkspace', () => ({
@@ -35,7 +38,7 @@ const props = { projectRoot: '/project', metrics: { setupWnsNs: -0.1 } }
 beforeEach(() => {
   vi.resetAllMocks()
   store.experienceMode = 'beginner'
-  store.status.config.policy = 'candidate'
+  store.status = { config: { policy: 'candidate' } }
   autoClosureStatus.mockResolvedValue(status)
   launchAutoClosure.mockResolvedValue(status)
   selectBaseline.mockResolvedValue({ ...status, baselineWorkspaceId: winner.workspaceId })
@@ -58,12 +61,18 @@ it('launches only selected mirrored recipes with the candidate prefix and no clo
   expect(section.emitted('refresh')).toHaveLength(1)
   expect(section.get('.winner-banner').text()).toContain(winner.workspaceId)
   await section.get('.winner-banner button').trigger('click')
-  expect(selectBaseline).not.toHaveBeenCalled()
-  expect(section.text()).toContain('workspace-write')
+  await flushPromises()
+  expect(selectBaseline).toHaveBeenCalledWith({
+    projectRoot: '/project',
+    workspaceId: winner.workspaceId,
+  })
+  expect(section.emitted('refresh')).toHaveLength(2)
+  expect(section.text()).toContain('当前基线')
+  expect(section.text()).not.toContain('workspace-write')
 })
 it('keeps expert workbench compact and delegates promotion, switching and native viewer', async () => {
   store.experienceMode = 'expert'
-  store.status.config.policy = 'workspace-write'
+  store.status = { config: { policy: 'workspace-write' } }
   const section = mount(DesktopAutoClosureSection, { props })
   expect(autoClosureStatus).not.toHaveBeenCalled()
   expect(section.text()).not.toMatch(/RTL Studio|导入本地 RTL|RTL 快速评估/)
@@ -80,8 +89,8 @@ it('keeps expert workbench compact and delegates promotion, switching and native
   await buttons[2].trigger('click')
   expect(openCandidate).toHaveBeenCalledWith(request)
 })
-it('disables launches for read-only policy and discards responses after project changes', async () => {
-  store.status.config.policy = 'read-only'
+it('disables launches for read-only policy, still allows baseline promotion, and discards responses after project changes', async () => {
+  store.status = { config: { policy: 'read-only' } }
   const delayed = Promise.withResolvers<typeof status>()
   autoClosureStatus
     .mockReturnValueOnce(delayed.promise)
@@ -98,6 +107,27 @@ it('disables launches for read-only policy and discards responses after project 
   await flushPromises()
   expect(section.text()).not.toContain(winner.workspaceId)
   expect(autoClosureStatus).toHaveBeenLastCalledWith({ projectRoot: '/other' })
+})
+
+it('refreshes Copilot status on mount when status is null and promotes baseline under read-only policy', async () => {
+  store.status = null
+  mount(DesktopAutoClosureSection, { props })
+  await flushPromises()
+  expect(store.refresh).toHaveBeenCalledOnce()
+
+  store.status = { config: { policy: 'read-only' } }
+  const readOnlySection = mount(DesktopAutoClosureSection, { props })
+  await flushPromises()
+  const promoteButton = readOnlySection
+    .findAll('button')
+    .find((button) => button.text() === '设为基线')
+  expect(promoteButton).toBeDefined()
+  await promoteButton!.trigger('click')
+  await flushPromises()
+  expect(selectBaseline).toHaveBeenCalledWith({
+    projectRoot: '/project',
+    workspaceId: winner.workspaceId,
+  })
 })
 
 it('polls active candidates until completion and stops when collapsed', async () => {

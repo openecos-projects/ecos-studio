@@ -1,7 +1,15 @@
 import { computed, ref, shallowRef, watch } from 'vue'
-import type { RunnerJobSnapshot, RunnerSessionRef } from '@ecos-studio/shared'
+import {
+  normalizeLocalPath,
+  type RunnerJobSnapshot,
+  type RunnerSessionRef,
+} from '@ecos-studio/shared'
 import { aiRunnerApi } from '@/api/aiRunner'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+
+function sameProjectRoot(left: string | undefined, right: string | undefined) {
+  return Boolean(left && right && normalizeLocalPath(left) === normalizeLocalPath(right))
+}
 
 export function useRunnerSessions<T extends RunnerJobSnapshot>(
   root: () => string | undefined,
@@ -49,7 +57,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
     if (id && !selected.value) void refresh()
   })
   function update(snapshot: RunnerJobSnapshot) {
-    if (!accepts(snapshot) || snapshot.projectRoot !== root()) return
+    if (!accepts(snapshot) || !sameProjectRoot(snapshot.projectRoot, root())) return
     const previous = sessions.value.find((s) => s.sessionId === snapshot.sessionId)
     if (previous && previous.updatedAt > snapshot.updatedAt) return
     projectSessions.value = [
@@ -66,7 +74,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
       const rows = await aiRunnerApi.listSessions({ projectRoot })
       if (seq !== readSequence) return
       projectSessions.value = rows
-        .filter((s) => s.projectRoot === projectRoot)
+        .filter((s) => sameProjectRoot(s.projectRoot, projectRoot))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       if (!selected.value) select()
     } catch (e) {
@@ -139,7 +147,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
       }
       const off = aiRunnerApi.onEvent((event) => {
         if (
-          event.projectRoot !== projectRoot ||
+          !sameProjectRoot(event.projectRoot, projectRoot) ||
           event.sessionId !== sessionId ||
           event.seq <= cursor
         )
@@ -181,7 +189,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
         version === generation &&
         result &&
         accepts(result) &&
-        result.projectRoot === root()
+        sameProjectRoot(result.projectRoot, root())
       ) {
         update(result)
         selectedId.value = result.sessionId

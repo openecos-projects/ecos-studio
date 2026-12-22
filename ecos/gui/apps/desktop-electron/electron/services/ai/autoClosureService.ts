@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { parse as parseToml } from 'smol-toml'
 import {
   buildIcs55_9tClosureRecipes,
   buildIcs55_9tSweepRequest,
@@ -20,6 +21,7 @@ import {
   sourceRoot,
   withSourceDirectory,
 } from '../studioSourcesJail'
+import { isPathWithinRoot } from '../pathScope'
 import { readProjectManifest, readWorkspaceFlowFile } from '../eccCli/persistedState'
 import { workspaceFlowStepStatus } from '../workspaceQorAnalysis'
 
@@ -32,6 +34,53 @@ interface Runner {
   start(directory: string): Promise<void>
   baseline(root: string, id: string): Promise<void>
   open(directory: string): Promise<ChipViewerOpenResult>
+  defaultPdk?: () => Promise<string | undefined>
+}
+async function readEccTomlPdk(root: string): Promise<{ name?: string; root?: string }> {
+  const raw = await text(root, 'ecc.toml', 256 * 1024)
+  if (raw === null) return {}
+  try {
+    const parsed = parseToml(raw)
+    const pdk =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>).pdk
+        : null
+    if (!pdk || typeof pdk !== 'object' || Array.isArray(pdk)) return {}
+    const record = pdk as Record<string, unknown>
+    const name =
+      typeof record.name === 'string' && record.name.trim()
+        ? record.name.trim()
+        : undefined
+    const pdkRoot =
+      typeof record.root === 'string' && record.root.trim()
+        ? record.root.trim()
+        : undefined
+    return { name, root: pdkRoot }
+  } catch {
+    return {}
+  }
+}
+async function canonicalExistingOrResolved(
+  base: string,
+  target: string,
+): Promise<string> {
+  const resolved = resolve(base, target)
+  return await realpath(resolved).catch(() => resolved)
+}
+async function resolveCandidateDir(
+  root: string,
+  workspacePath: string | undefined,
+  workspaceId: string,
+): Promise<string> {
+  const raw = workspacePath ? resolve(root, workspacePath) : join(root, workspaceId)
+  const canonical = await realpath(raw).catch((error) => {
+    if (missing(error)) return raw
+    throw error
+  })
+  if (!isPathWithinRoot(canonical, root) || canonical === root) {
+    throw Error('Candidate path mismatch')
+  }
+  return canonical
 }
 async function text(dir: string, name: string, max = 1024 * 1024) {
   return withSourceDirectory(
@@ -150,19 +199,40 @@ export class AutoClosureService {
     this.launching.add(root)
     try {
       const manifest = await readProjectManifest(root)
-      const pdk = manifest.base_design.pdk_root
-      if (manifest.base_design.pdk !== 'ics55' || !pdk) throw Error('ICS55 PDK required')
-      const version = await text(pdk, 'VERSION', 128)
-      if (
-        version !== null
-          ? version.trim() !== 'ics55-v2'
-          : !(
-              await lstat(join(pdk, 'IP/STD_cell/ICsprout55_SC9T_BASIC_SVT')).catch(
-                () => null,
-              )
-            )?.isDirectory()
-      )
-        throw Error('ICS55 9T required')
+      const base = manifest.base_design
+      const explicitPdk = base.pdk?.trim().toLowerCase()
+      const requirementFamily = base.pdk_requirement?.familyId?.trim().toLowerCase()
+      const eccPdk =
+        !base.pdk_root?.trim() || (!explicitPdk && !requirementFamily)
+          ? await readEccTomlPdk(root)
+          : {}
+      const isIcs55 =
+        explicitPdk === 'ics55' ||
+        requirementFamily === 'ics55' ||
+        (!explicitPdk && !requirementFamily && eccPdk.name?.toLowerCase() === 'ics55')
+      if (!isIcs55) throw Error('ICS55 PDK required')
+      const rawPdk =
+        base.pdk_root?.trim() || eccPdk.root || (await this.runner.defaultPdk?.())?.trim()
+      if (rawPdk) {
+        const pdk = await realpath(resolve(root, rawPdk)).catch(() => null)
+        if (!pdk) throw Error('ICS55 PDK required')
+        const version = await text(pdk, 'VERSION', 128)
+        if (
+          version !== null
+            ? version.trim() !== 'ics55-v2'
+            : !(
+                await lstat(join(pdk, 'IP/STD_cell/ICsprout55_SC9T_BASIC_SVT')).catch(
+                  () => null,
+                )
+              )?.isDirectory()
+        )
+          throw Error('ICS55 9T required')
+      } else if (base.pdk_requirement?.version?.trim()) {
+        if (base.pdk_requirement.version.trim() !== 'ics55-v2')
+          throw Error('ICS55 9T required')
+      } else {
+        throw Error('ICS55 PDK required')
+      }
       // Never take arbitrary ECC --set arguments from the renderer.
       const presets = buildIcs55_9tClosureRecipes({ coreUtil: input.coreUtil }).filter(
         (r) => recipes.includes(r.id),
@@ -202,7 +272,14 @@ export class AutoClosureService {
         existing.push(row)
         await persist(root, existing)
       }
-      for (const row of batch) await this.runner.start(join(root, row.workspaceId))
+      const updatedManifest = await readProjectManifest(root)
+      for (const row of batch) {
+        const w = updatedManifest.workspaces.find(
+          (entry) => entry.workspace_id === row.workspaceId,
+        )
+        const dir = await resolveCandidateDir(root, w?.workspace_path, row.workspaceId)
+        await this.runner.start(dir)
+      }
       return await this.status(root)
     } finally {
       this.launching.delete(root)
@@ -214,14 +291,16 @@ export class AutoClosureService {
     const candidates: DesktopClosureCandidate[] = []
     for (const m of await readMapping(root)) {
       const w = manifest.workspaces.find((w) => w.workspace_id === m.workspaceId)
-      const dir = join(root, m.workspaceId)
-      if (w && w.workspace_path !== dir) throw Error('Candidate path mismatch')
+      const dir = await resolveCandidateDir(root, w?.workspace_path, m.workspaceId)
       const parsed = w
         ? parseQorReport(
             await text(join(dir, 'home'), 'qor_report.json', 4 * 1024 * 1024),
           )
         : null
-      const report = parsed?.workspace === dir ? parsed : null
+      const reportWorkspace = parsed?.workspace
+        ? await canonicalExistingOrResolved(root, parsed.workspace)
+        : null
+      const report = parsed && reportWorkspace === dir ? parsed : null
       const metrics = w?.metrics_summary
       candidates.push({
         ...m,
@@ -261,24 +340,36 @@ export class AutoClosureService {
       baselineWorkspaceId: manifest.qor_baseline?.workspace_id ?? null,
     }
   }
-  private async candidate(root: string, id: string) {
-    const row = (await this.status(root)).candidates.find((c) => c.workspaceId === id)
+  private async candidate(projectRoot: string, id: string) {
+    const root = await sourceRoot(projectRoot)
+    const [statusResult, manifest] = await Promise.all([
+      this.status(root),
+      readProjectManifest(root),
+    ])
+    const row = statusResult.candidates.find((c) => c.workspaceId === id)
+    const w = manifest.workspaces.find((entry) => entry.workspace_id === id)
+    if (!row || row.status === 'missing' || !w) throw Error('Unknown candidate')
+    const rawDir = resolve(root, w.workspace_path)
+    const info = await lstat(rawDir).catch(() => null)
+    const dir = await realpath(rawDir).catch(() => null)
     if (
-      !row ||
-      row.status === 'missing' ||
-      (await realpath(join(root, id))) !== join(root, id)
+      !info?.isDirectory() ||
+      info.isSymbolicLink() ||
+      !dir ||
+      !isPathWithinRoot(dir, root) ||
+      dir === root
     )
       throw Error('Unknown candidate')
-    return row
+    return { root, row, dir }
   }
   async selectBaseline(root: string, id: string) {
-    if (!eligible(await this.candidate(root, id)))
-      throw Error('Candidate has no passing QoR report')
-    await this.runner.baseline(root, id)
-    return this.status(root)
+    const { root: canonicalRoot, row } = await this.candidate(root, id)
+    if (!eligible(row)) throw Error('Candidate has no passing QoR report')
+    await this.runner.baseline(canonicalRoot, id)
+    return this.status(canonicalRoot)
   }
   async openCandidate(root: string, id: string) {
-    await this.candidate(root, id)
-    return this.runner.open(join(root, id))
+    const { dir } = await this.candidate(root, id)
+    return this.runner.open(dir)
   }
 }

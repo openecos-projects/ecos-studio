@@ -28,10 +28,10 @@ watch(
   },
 )
 const stages = [
-  '选模板 / 建工程',
-  '仿真 + 快速面积 / 时序参考',
-  '一键 Signoff',
-  '版图与交付',
+  '建工程 / 导入 RTL',
+  '快速面积 / 时序评估',
+  '运行后端 / AI 托管',
+  '版图与 Signoff 交付',
 ]
 const action = computed(() => {
   if (props.state === 'failed')
@@ -57,7 +57,7 @@ const action = computed(() => {
       disabled: props.busy,
     }
   }
-  return { stage: 2, label: '运行后端流程', run: () => emit('run'), disabled: props.busy }
+  return { stage: 3, label: '运行后端流程', run: () => emit('run'), disabled: props.busy }
 })
 const autopilotLabel = computed(() => {
   if (props.activeAutopilot) return '查看 AI 托管中'

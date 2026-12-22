@@ -16,6 +16,16 @@ describe('App workspace actions', () => {
     // No footer: the dialog closes via the header X / ESC through the same guard.
     expect(source).not.toContain('<template #footer>')
   })
+
+  it('passes null workspace-path to AiCopilotDrawer when a frontend workspace is active', () => {
+    const start = source.indexOf('<AiCopilotDrawer')
+    const end = source.indexOf('/>', start)
+    const copilotTag = source.slice(start, end)
+
+    expect(copilotTag).toContain("currentProject?.designTool === 'frontend'")
+    expect(copilotTag).toContain('? null')
+    expect(copilotTag).toContain('(currentProject?.path ?? null)')
+  })
 })
 
 describe('workspace update', () => {

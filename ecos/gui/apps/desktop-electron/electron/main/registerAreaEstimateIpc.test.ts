@@ -91,3 +91,64 @@ it('authorizes a picked directory for one sender and wires all timing operations
   })
   await expect(invoke('timingEstimate:run', input)).rejects.toBe(stop)
 })
+
+it('authorizes project-management read roots directly without picking a directory and persists project core_util', async () => {
+  const runtime = { executable: () => '/unused', environment: () => ({}) }
+  const area = new AreaEstimateService(runtime)
+  const timing = new TimingEstimateService(runtime)
+  const handlers = new Map<
+    string,
+    Parameters<Parameters<typeof registerAreaEstimateIpc>[0]>[1]
+  >()
+  const authorizeProject = vi.fn(async (path: string) => {
+    if (path === '/projects/alu') return '/projects/alu'
+    throw new Error('denied')
+  })
+  const applyProjectCoreUtil = vi.fn(async () => undefined)
+  registerAreaEstimateIpc(
+    (channel, fn) => handlers.set(channel, fn),
+    area,
+    () => undefined,
+    async (path) =>
+      path === '/projects/alu/ws_0001' ? { projectRoot: '/projects/alu' } : null,
+    timing,
+    { authorizeProject, applyProjectCoreUtil },
+  )
+  const event = { sender: { id: 9 } } as IpcMainInvokeEvent
+  const invoke = async (channel: string, ...args: unknown[]) =>
+    handlers.get(channel)!(event, ...args)
+
+  const stop = new Error('authorized-project')
+  vi.spyOn(timing, 'run').mockImplementation(async (_id, _request, resolve) => {
+    expect(await resolve('/projects/alu')).toBe('/projects/alu')
+    expect(await resolve('/projects/alu/ws_0001')).toBe('/projects/alu')
+    throw stop
+  })
+  await expect(
+    invoke('timingEstimate:run', {
+      workspacePath: '/projects/alu',
+      targetProfile: 'free',
+    }),
+  ).rejects.toBe(stop)
+
+  await expect(
+    invoke('areaEstimate:applyProjectCoreUtil', {
+      projectRoot: '/projects/other',
+      coreUtil: 0.55,
+    }),
+  ).rejects.toThrow(/授权/)
+  await expect(
+    invoke('areaEstimate:applyProjectCoreUtil', {
+      projectRoot: '/projects/alu',
+      coreUtil: 1.5,
+    }),
+  ).rejects.toThrow(/core_util/)
+
+  await expect(
+    invoke('areaEstimate:applyProjectCoreUtil', {
+      projectRoot: '/projects/alu',
+      coreUtil: 0.523456,
+    }),
+  ).resolves.toEqual({ projectRoot: '/projects/alu', coreUtil: 0.5235 })
+  expect(applyProjectCoreUtil).toHaveBeenCalledWith(event, '/projects/alu', 0.5235)
+})

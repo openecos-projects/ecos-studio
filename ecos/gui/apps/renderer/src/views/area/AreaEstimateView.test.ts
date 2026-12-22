@@ -24,12 +24,16 @@ enableAutoUnmount(afterEach)
 const run = vi.fn(),
   whatIf = vi.fn(),
   pickDirectory = vi.fn(),
+  applyProjectCoreUtil = vi.fn(),
   timingRun = vi.fn(),
   timingWhatIf = vi.fn(),
   timingCancel = vi.fn(),
   pickFiles = vi.fn(),
   cancel = vi.fn(),
   update = vi.fn(),
+  openProject = vi.fn(),
+  readManifest = vi.fn(),
+  discoverProject = vi.fn(),
   invalidateWorkspaceResources = vi.fn(),
   askCopilot = vi.fn()
 const steps = [{ name: 'pre_floorplan' }]
@@ -45,13 +49,25 @@ vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
     currentProject,
     workspaceSession,
+    openProject,
     invalidateWorkspaceResources,
   }),
 }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
-    areaEstimate: { run, whatIf, pickFiles, pickDirectory, cancel },
+    areaEstimate: {
+      run,
+      whatIf,
+      pickFiles,
+      pickDirectory,
+      cancel,
+      applyProjectCoreUtil,
+    },
     timingEstimate: { run: timingRun, whatIf: timingWhatIf, cancel: timingCancel },
+    projectManagement: {
+      readManifest,
+      discoverProject,
+    },
   }),
 }))
 const readSnapshot = vi.fn(async () => ({
@@ -124,6 +140,13 @@ beforeEach(() => {
   currentProject.value = undefined
   run.mockResolvedValue(report())
   whatIf.mockResolvedValue(report('complete', 200))
+  applyProjectCoreUtil.mockImplementation(async ({ projectRoot, coreUtil }) => ({
+    projectRoot,
+    coreUtil,
+  }))
+  openProject.mockResolvedValue(true)
+  readManifest.mockResolvedValue(null)
+  discoverProject.mockResolvedValue(null)
   pickDirectory.mockReset()
 })
 async function mountAssessment(path = '/area-estimate') {
@@ -510,9 +533,24 @@ it.each([
     target: '/projects/alu/build/other',
   },
 ])(
-  'evaluates a managed project at $target without opening it',
+  'evaluates a managed project at $target directly without folder picker and applies core_util to project defaults',
   async ({ openPath, workspacePath, target }) => {
     if (openPath) currentProject.value = { name: 'Different project', path: openPath }
+    readManifest.mockResolvedValueOnce({
+      version: 1,
+      project_id: 'alu',
+      name: 'ALU',
+      design_name: 'alu',
+      root_path: '/projects/alu',
+      base_design: {
+        top_module: 'alu_top',
+        clock: 'clk',
+        parameters: { frequency_max: 120 },
+      },
+      workspaces: workspacePath
+        ? [{ workspace_id: 'other', workspace_path: workspacePath }]
+        : [],
+    })
     const query = new URLSearchParams({
       from: 'projects',
       projectRoot: '/projects/alu',
@@ -529,36 +567,72 @@ it.each([
     expect(view.get('form h2').text()).toBe('ALU')
     expect(view.get('form').text()).toContain(target)
     expect(view.get('form button.primary').text()).toBe('当前项目一键预估')
-    expect(view.get('form').text()).toContain('在系统目录选择器中确认项目目录')
-    pickDirectory.mockResolvedValueOnce('/projects/alu')
+    expect(view.get('form').text()).not.toContain('系统目录选择器')
+    // Prefilled from project.json even without an open active workspace
+    expect(readManifest).toHaveBeenCalledWith('/projects/alu')
+
     await view.get('form').trigger('submit')
     await flushPromises()
     expect(readSnapshot).not.toHaveBeenCalled()
-    expect(pickDirectory).toHaveBeenCalledOnce()
+    expect(pickDirectory).not.toHaveBeenCalled()
     expect(timingRun).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ workspacePath: '/projects/alu' }),
+      expect.objectContaining({
+        workspacePath: '/projects/alu',
+        topModule: 'alu_top',
+        clockPort: 'clk',
+        targetFrequencyMhz: 120,
+      }),
     )
-    expect(recentPpa.get(target)?.[0]).toMatchObject({
+    expect(recentPpa.get('/projects/alu')?.[0]).toMatchObject({
       workspace: target,
       revision: undefined,
     })
-    expect(view.text()).toContain('在项目管理中打开工作区后可直接写回推荐 core_util')
-    expect(view.find('section button.primary').exists()).toBe(false)
+
+    // Project-default apply button is always available without opening/creating a workspace
+    await view.get('[data-testid="area-apply-project-default"]').trigger('click')
+    await flushPromises()
+    const expectedUtil = Number(
+      timingReport().physicalEstimate!.scenarios!.recommended.recommendedCoreUtil.toFixed(
+        4,
+      ),
+    )
+    expect(applyProjectCoreUtil).toHaveBeenCalledWith({
+      projectRoot: '/projects/alu',
+      coreUtil: expectedUtil,
+    })
+    expect(view.text()).toContain(`已写回项目默认 floorplan.core_util = ${expectedUtil}`)
+    if (workspacePath) {
+      expect(view.find('[data-testid="area-apply-target-workspace"]').exists()).toBe(true)
+      expect(view.find('[data-testid="area-create-workspace-with-util"]').exists()).toBe(
+        false,
+      )
+    } else {
+      expect(view.find('[data-testid="area-create-workspace-with-util"]').exists()).toBe(
+        true,
+      )
+    }
     expect(update).not.toHaveBeenCalled()
   },
 )
 
-it('keeps the requested project when directory authorization is cancelled or the selection differs', async () => {
-  const view = await mountView('/area-estimate?from=projects&projectRoot=/projects/alu')
-  pickDirectory.mockResolvedValueOnce(null).mockResolvedValueOnce('/different')
+it('applies recommended core_util directly to a selected project workspace by opening it on demand', async () => {
+  update.mockResolvedValueOnce({ workspaceRevision: 9 })
+  const { view, router } = await mountAssessment(
+    '/area-estimate?from=projects&projectRoot=/projects/alu&projectName=ALU&workspacePath=/projects/alu/ws_0001&workspaceId=ws_0001',
+  )
+  await flushPromises()
   await view.get('form').trigger('submit')
   await flushPromises()
-  expect(timingRun).not.toHaveBeenCalled()
-  await view.get('form').trigger('submit')
+  await view.get('[data-testid="area-apply-target-workspace"]').trigger('click')
   await flushPromises()
-  expect(timingRun).not.toHaveBeenCalled()
-  expect(view.get('[role=alert]').text()).toContain('请选择上方显示的项目目录')
-  expect(view.get('form').text()).toContain('/projects/alu')
+  expect(openProject).toHaveBeenCalledWith(
+    expect.objectContaining({ path: '/projects/alu/ws_0001' }),
+    { projectContext: { projectRoot: '/projects/alu', projectName: 'ALU' } },
+  )
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ workspaceHandle: 'handle', expectedWorkspaceRevision: 7 }),
+  )
+  expect(router.currentRoute.value.path).toBe('/workspace/home')
 })
 
 it('uses a matching open workspace revision when entering from project management', async () => {
@@ -583,4 +657,71 @@ it('uses a matching open workspace revision when entering from project managemen
     expect.objectContaining({ workspaceHandle: 'handle', expectedWorkspaceRevision: 7 }),
   )
   expect(router.currentRoute.value.path).toBe('/workspace/home')
+})
+
+it('opens the target workspace before asking Copilot when entering from project management', async () => {
+  const result = timingReport()
+  timingRun.mockResolvedValueOnce(result)
+  currentProject.value = { name: 'Different project', path: '/w' }
+  const view = await mountView(
+    '/area-estimate?from=projects&projectRoot=/projects/alu&projectName=ALU&workspacePath=/projects/alu/ws_0001&workspaceId=ws_0001',
+  )
+  await flushPromises()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+
+  const askButton = view.get<HTMLButtonElement>('[data-testid="area-ask-copilot-latest"]')
+  expect(askButton.element.disabled).toBe(false)
+  expect(askButton.attributes('title')).toBeUndefined()
+
+  openProject.mockResolvedValueOnce(false)
+  await askButton.trigger('click')
+  await flushPromises()
+  expect(openProject).toHaveBeenCalledTimes(1)
+  expect(askCopilot).not.toHaveBeenCalled()
+
+  openProject.mockImplementationOnce(async (project) => {
+    currentProject.value = { name: project.name, path: project.path }
+    return true
+  })
+  await askButton.trigger('click')
+  await flushPromises()
+  expect(openProject).toHaveBeenLastCalledWith(
+    expect.objectContaining({ path: '/projects/alu/ws_0001' }),
+    { projectContext: { projectRoot: '/projects/alu', projectName: 'ALU' } },
+  )
+  expect(askCopilot).toHaveBeenCalledExactlyOnceWith({
+    prompt: optimizationPrompt(summarizePpa(result)),
+    workspacePath: '/projects/alu/ws_0001',
+  })
+})
+
+it('disables the AI analysis button with a clear tooltip when a project has no workspace', async () => {
+  readManifest.mockResolvedValueOnce({
+    version: 1,
+    project_id: 'alu',
+    name: 'ALU',
+    design_name: 'alu',
+    root_path: '/projects/alu',
+    base_design: {
+      top_module: 'alu_top',
+      clock: 'clk',
+      parameters: { frequency_max: 120 },
+    },
+    workspaces: [],
+  })
+  const view = await mountView(
+    '/area-estimate?from=projects&projectRoot=/projects/alu&projectName=ALU',
+  )
+  await flushPromises()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+
+  const askButton = view.get<HTMLButtonElement>('[data-testid="area-ask-copilot-latest"]')
+  expect(askButton.element.disabled).toBe(true)
+  expect(askButton.attributes('title')).toBe('请先新建并打开工作区后使用 AI 分析')
+  await askButton.trigger('click')
+  await flushPromises()
+  expect(openProject).not.toHaveBeenCalled()
+  expect(askCopilot).not.toHaveBeenCalled()
 })

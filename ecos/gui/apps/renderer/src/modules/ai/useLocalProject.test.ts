@@ -178,4 +178,37 @@ describe('useLocalProject', () => {
     )
     expect(rememberSpy).toHaveBeenCalledWith('/projects/gcd_top')
   })
+
+  it('prefers explicit result.workspacePath for non-flat workspace layouts', async () => {
+    const close = vi.fn()
+    const local = useLocalProject(close, { runAllFlow })
+    local.suggestName('gcd_demo')
+
+    await local.open(
+      {
+        projectPath: '/projects/gcd_demo',
+        workspaceId: 'ws_gcd',
+        workspacePath: '/projects/gcd_demo/runs/ws_gcd',
+      },
+      'workspace',
+    )
+
+    expect(openProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '/projects/gcd_demo/runs/ws_gcd',
+        path: '/projects/gcd_demo/runs/ws_gcd',
+        name: 'gcd_demo · ws_gcd',
+      }),
+      { projectContext: { projectRoot: '/projects/gcd_demo', projectName: 'gcd_demo' } },
+    )
+    expect(push).toHaveBeenCalledWith({
+      path: '/workspace/home',
+      query: {
+        projectRoot: '/projects/gcd_demo',
+        workspaceId: 'ws_gcd',
+        projectName: 'gcd_demo',
+      },
+    })
+    expect(close).toHaveBeenCalledOnce()
+  })
 })

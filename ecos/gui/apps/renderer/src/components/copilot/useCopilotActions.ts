@@ -1,8 +1,11 @@
 import type { AiActionSuggestion } from '@ecos/ai-core'
+import { normalizeLocalPath } from '@ecos-studio/shared'
 import { inject, ref } from 'vue'
 import { routerKey } from 'vue-router'
+import { sameFlowStepName } from '@/api/type'
 import { buildChipViewerOpenRequest } from '../drawingAreaChipViewer'
 import { getOptionalDesktopApi } from '@/platform/desktop'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
 import { projectSourcePath } from '../workbench-v2/logSourceLinks'
@@ -11,7 +14,17 @@ import { workbenchQuery } from '../workbench-v2/workbenchNavigation'
 export function useCopilotActions(workspace: () => string | null | undefined) {
   const router = inject(routerKey, null)
   const store = useCopilotStore()
+  const session = useBackendWorkspaceSession()
   const actionError = ref('')
+  function resolveFlowStep(step: string, source: string): string {
+    const flow =
+      session.workspacePath &&
+      normalizeLocalPath(session.workspacePath) === normalizeLocalPath(source)
+        ? session.projection.data?.flow
+        : undefined
+    const steps = flow && 'data' in flow ? flow.data?.steps : undefined
+    return steps?.find((item) => sameFlowStepName(item.stepId, step))?.stepId ?? step
+  }
   async function dispatch(action: AiActionSuggestion, source = workspace()) {
     if (!source || source !== workspace()) return
     const layout = action.kind === 'jump_layout'
@@ -38,7 +51,12 @@ export function useCopilotActions(workspace: () => string | null | undefined) {
             query: workbenchQuery(query, 'logs', { step }),
           })
         } else if (step && /^[\w@-]+$/.test(step)) {
-          await router.push({ path: '/workspace/' + step, query })
+          await router.push({
+            path: '/workspace/home',
+            query: workbenchQuery(query, 'flow', {
+              step: resolveFlowStep(step, source),
+            }),
+          })
         }
       } else if (action.kind === 'jump_layout' || action.kind === 'open_file') {
         const api = getOptionalDesktopApi()

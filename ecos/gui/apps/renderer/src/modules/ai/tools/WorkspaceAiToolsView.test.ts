@@ -223,3 +223,18 @@ it.each(['openWorkspace', 'openSignoff'] as const)(
     })
   },
 )
+
+it('matches active Autopilot runner sessions even when projectRoot has trailing slashes', async () => {
+  const { view, background } = await render()
+  background.runnerSessions = [
+    {
+      kind: 'autopilot',
+      projectRoot: projectRoot + '/',
+      workspaceId: 'main',
+      sessionId: 'ap-slash',
+      status: 'running_first_pass',
+    },
+  ] as typeof background.runnerSessions
+  await nextTick()
+  expect(view.text()).toContain('AI Autopilot · 托管中')
+})

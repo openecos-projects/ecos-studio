@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { normalizeLocalPath } from '@ecos-studio/shared'
 import { useAskCopilot } from '@/composables/useAskCopilot'
+import { useWorkspace } from '@/composables/useWorkspace'
 import AreaReport from './AreaReport.vue'
 import PpaSummaryView from './PpaSummaryView.vue'
 import TimingResults from './TimingResults.vue'
@@ -20,11 +22,14 @@ const {
   util,
   activeWorkspace,
   projectEntry,
+  resolvedProjectRoot,
+  targetWorkspace,
   projectName,
   workspace,
   isActiveTarget,
-  needsProjectDirectorySelection,
   canApplyToActiveWorkspace,
+  canApplyToProjectDefaults,
+  projectSavedCoreUtil,
   useProject,
   ppaRuns,
   rtl,
@@ -59,8 +64,17 @@ const {
   submit,
   project,
   apply,
+  applyToProject,
+  applyToWorkspace,
+  createWorkspaceWithRecommendation,
 } = useRtlAssessment()
 const { askCopilot } = useAskCopilot()
+const { openProject } = useWorkspace()
+const openingCopilotWorkspace = ref(false)
+let unmounted = false
+onUnmounted(() => {
+  unmounted = true
+})
 const current = computed(() => ppaRuns.value?.[0])
 const latest = computed(() => current.value?.estimate)
 const previous = computed(() => ppaRuns.value?.[1])
@@ -75,13 +89,72 @@ const conditionsChanged = computed(
       latest.value.target !== previous.value.estimate.target ||
       current.value?.targetProfile !== previous.value.targetProfile),
 )
+const canAskCopilot = computed(() =>
+  Boolean(latest.value && (isActiveTarget.value || targetWorkspace.value)),
+)
+const askCopilotTitle = computed(() =>
+  !loading.value && !canAskCopilot.value
+    ? '请先新建并打开工作区后使用 AI 分析'
+    : undefined,
+)
 
-function askAboutLatest() {
-  if (latest.value && workspace.value)
+async function askAboutLatest() {
+  if (!latest.value || openingCopilotWorkspace.value) return
+  const prompt = optimizationPrompt(latest.value)
+  if (isActiveTarget.value && workspace.value) {
     askCopilot({
-      prompt: optimizationPrompt(latest.value),
-      workspacePath: workspace.value,
+      prompt,
+      workspacePath: activeWorkspace.value ?? workspace.value,
     })
+    return
+  }
+  const targetWs = targetWorkspace.value
+  if (!targetWs) return
+  if (
+    activeWorkspace.value &&
+    normalizeLocalPath(activeWorkspace.value) === normalizeLocalPath(targetWs.path)
+  ) {
+    askCopilot({
+      prompt,
+      workspacePath: activeWorkspace.value,
+    })
+    return
+  }
+  if (typeof openProject !== 'function') return
+  const previousActive = activeWorkspace.value
+  openingCopilotWorkspace.value = true
+  try {
+    const projectContext = resolvedProjectRoot.value
+      ? {
+          projectRoot: resolvedProjectRoot.value,
+          projectName: projectName.value ?? '',
+        }
+      : undefined
+    const opened = await openProject(
+      {
+        id: targetWs.path,
+        path: targetWs.path,
+        name: `${projectName.value || targetWs.id} · ${targetWs.id}`,
+        lastOpened: new Date(),
+      },
+      projectContext ? { projectContext } : {},
+    )
+    if (!opened || unmounted) return
+    await nextTick()
+    if (unmounted) return
+    const workspacePath =
+      activeWorkspace.value &&
+      (normalizeLocalPath(activeWorkspace.value) === normalizeLocalPath(targetWs.path) ||
+        activeWorkspace.value !== previousActive)
+        ? activeWorkspace.value
+        : targetWs.path
+    askCopilot({
+      prompt,
+      workspacePath,
+    })
+  } finally {
+    openingCopilotWorkspace.value = false
+  }
 }
 </script>
 <template>
@@ -89,7 +162,7 @@ function askAboutLatest() {
     <main class="planner stack">
       <header class="toolbar between">
         <div>
-          <small>② 仿真 + 快速面积 / 时序参考 · ICS55 9T</small>
+          <small>② 快速面积 / 时序评估 · ICS55 9T</small>
           <h1>RTL 快速评估</h1>
         </div>
         <div class="toolbar">
@@ -150,7 +223,13 @@ function askAboutLatest() {
           <button v-if="!timing" type="submit" form="rtl-assessment" :disabled="locked">
             重新评估
           </button>
-          <button type="button" :disabled="locked" @click="askAboutLatest">
+          <button
+            type="button"
+            data-testid="area-ask-copilot-latest"
+            :disabled="locked || !canAskCopilot || openingCopilotWorkspace"
+            :title="askCopilotTitle"
+            @click="askAboutLatest"
+          >
             让 AI 分析并优化关键路径
           </button>
         </div>
@@ -212,15 +291,11 @@ function askAboutLatest() {
         <div v-else class="stack">
           <small>PROJECT / RTL</small>
           <h2>{{ projectName }}</h2>
-          <span v-if="projectEntry">项目目录 {{ projectEntry.projectRoot }}</span>
-          <span v-if="workspace !== projectEntry?.projectRoot">{{ workspace }}</span>
-          <p v-if="needsProjectDirectorySelection">
-            首次评估时，请在系统目录选择器中确认项目目录。
-          </p>
-          <p v-else>使用项目 RTL 和已绑定的宏库进行综合。</p>
-          <p v-if="projectEntry && !isActiveTarget">
-            在项目管理中打开工作区后可直接写回推荐 core_util，或新建工作区时参考此参数。
-          </p>
+          <span v-if="resolvedProjectRoot">项目目录 {{ resolvedProjectRoot }}</span>
+          <span v-if="workspace && workspace !== resolvedProjectRoot">{{
+            workspace
+          }}</span>
+          <p>使用当前项目 RTL 和已绑定的宏库在临时目录只读综合，不会新建或改动工作区。</p>
         </div>
         <fieldset :disabled="locked">
           <template v-if="mode !== 'area'">
@@ -407,31 +482,105 @@ function askAboutLatest() {
           </aside>
         </template>
         <template #apply="{ label }">
-          <div v-if="useProject && (!projectEntry || isActiveTarget)" class="toolbar">
-            <button
-              type="button"
-              class="primary"
-              :disabled="
-                locked ||
-                updating ||
-                !!error ||
-                !canApplyToActiveWorkspace ||
-                timing?.timingAnalysis.requiresResynthesisForVerification ||
-                estimate.physicalEstimate.requiresResynthesisForVerification
-              "
-              @click="apply"
-            >
-              {{
-                saving
-                  ? '应用中…'
-                  : `应用${selectedScenario === 'recommended' ? '推荐' : label} core_util 并返回工作区`
-              }}
-            </button>
+          <div v-if="useProject" class="toolbar">
+            <template v-if="!projectEntry || isActiveTarget">
+              <button
+                type="button"
+                class="primary"
+                data-testid="area-apply-active-workspace"
+                :disabled="
+                  locked ||
+                  updating ||
+                  !!error ||
+                  !canApplyToActiveWorkspace ||
+                  timing?.timingAnalysis.requiresResynthesisForVerification ||
+                  estimate.physicalEstimate.requiresResynthesisForVerification
+                "
+                @click="apply"
+              >
+                {{
+                  saving
+                    ? '应用中…'
+                    : `应用${selectedScenario === 'recommended' ? '推荐' : label} core_util 并返回工作区`
+                }}
+              </button>
+              <button
+                v-if="canApplyToProjectDefaults"
+                type="button"
+                data-testid="area-apply-project-default"
+                :disabled="
+                  locked ||
+                  updating ||
+                  !!error ||
+                  timing?.timingAnalysis.requiresResynthesisForVerification ||
+                  estimate.physicalEstimate.requiresResynthesisForVerification
+                "
+                @click="applyToProject"
+              >
+                同时写回项目默认配置
+              </button>
+              <span v-if="!hasFloorplan"
+                >当前流程没有 Floorplan 步骤，无法应用 core_util。</span
+              >
+              <span v-else-if="revision == null">请重新打开工作区以获取版本信息。</span>
+            </template>
+            <template v-else>
+              <button
+                v-if="canApplyToProjectDefaults"
+                type="button"
+                class="primary"
+                data-testid="area-apply-project-default"
+                :disabled="
+                  locked ||
+                  updating ||
+                  !!error ||
+                  timing?.timingAnalysis.requiresResynthesisForVerification ||
+                  estimate.physicalEstimate.requiresResynthesisForVerification
+                "
+                @click="applyToProject"
+              >
+                {{
+                  saving
+                    ? '应用中…'
+                    : `写回项目默认配置（${selectedScenario === 'recommended' ? '推荐' : label} core_util）`
+                }}
+              </button>
+              <button
+                v-if="targetWorkspace"
+                type="button"
+                data-testid="area-apply-target-workspace"
+                :disabled="
+                  locked ||
+                  updating ||
+                  !!error ||
+                  timing?.timingAnalysis.requiresResynthesisForVerification ||
+                  estimate.physicalEstimate.requiresResynthesisForVerification
+                "
+                @click="applyToWorkspace"
+              >
+                应用到工作区 {{ targetWorkspace.id }} 并打开
+              </button>
+              <button
+                v-else
+                type="button"
+                data-testid="area-create-workspace-with-util"
+                :disabled="
+                  locked ||
+                  updating ||
+                  !!error ||
+                  timing?.timingAnalysis.requiresResynthesisForVerification ||
+                  estimate.physicalEstimate.requiresResynthesisForVerification
+                "
+                @click="createWorkspaceWithRecommendation"
+              >
+                使用推荐参数新建工作区
+              </button>
+            </template>
+            <span v-if="projectSavedCoreUtil != null" role="status">
+              已写回项目默认 floorplan.core_util =
+              {{ projectSavedCoreUtil }}（后续新建工作区自动继承）。
+            </span>
             <span v-if="saveError" class="warning" role="alert">{{ saveError }}</span>
-            <span v-if="!hasFloorplan"
-              >当前流程没有 Floorplan 步骤，无法应用 core_util。</span
-            >
-            <span v-else-if="revision == null">请重新打开工作区以获取版本信息。</span>
           </div>
         </template>
       </AreaReport>

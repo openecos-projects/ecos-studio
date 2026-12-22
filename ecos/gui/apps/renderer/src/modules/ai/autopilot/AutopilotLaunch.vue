@@ -18,6 +18,8 @@ const props = defineProps<{
   busy: boolean
   manualActiveRunId?: string | null
   hasExistingProgress?: boolean
+  useMpc66?: boolean
+  defaultFrequencyMhz?: number | null
 }>()
 const emit = defineEmits<{ start: [request: AutopilotStartRequest] }>()
 const goalMode = ref<AutopilotGoalMode>('safe_pass')
@@ -25,9 +27,30 @@ const searchMode = ref<PpaSearchMode>('quick_converge')
 const rtlPolicy = ref<AutopilotRtlPolicy>(DEFAULT_AUTOPILOT_RTL_POLICY)
 const ppaPreflight = ref(false)
 const confirmed = ref(false)
-const frequency = ref<number | null>(null)
+function validDefaultFrequency(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+const frequency = ref<number | null>(validDefaultFrequency(props.defaultFrequencyMhz))
+const frequencyEdited = ref(false)
 const limits = ref<DesignSpecTargets | null>(null)
 const seconds = ref<number | null>(LOCAL_SERVER_AUTOPILOT_BUDGET.maxWallSec)
+watch(
+  () => props.projectRoot,
+  () => {
+    frequencyEdited.value = false
+    frequency.value = validDefaultFrequency(props.defaultFrequencyMhz)
+  },
+)
+watch(
+  () => props.defaultFrequencyMhz,
+  (next) => {
+    if (!frequencyEdited.value) frequency.value = validDefaultFrequency(next)
+  },
+)
+function onFrequencyUpdate(value: number | null | undefined) {
+  frequencyEdited.value = true
+  frequency.value = value ?? null
+}
 function preferredStartMode(): AutopilotStartMode {
   if (props.manualActiveRunId) return 'attach_active'
   if (props.hasExistingProgress) return 'resume_existing'
@@ -98,6 +121,7 @@ function launch() {
       : {}),
     rtlPolicy: rtlPolicy.value,
     ppaPreflight: startMode.value === 'attach_active' ? false : ppaPreflight.value,
+    useMpc66: Boolean(props.useMpc66),
     goalMode: goalMode.value,
     searchMode: searchMode.value,
     budget: {
@@ -111,7 +135,7 @@ function launch() {
 </script>
 <template>
   <details>
-    <summary>③ 一键 Signoff · 查看托管流程</summary>
+    <summary>③ 运行后端 / AI 托管 · 查看托管流程</summary>
     <ol class="roadmap" aria-label="托管流程">
       <li v-for="(stage, i) in AUTOPILOT_STAGES" :key="stage" :data-stage="stage">
         <span>0{{ i + 1 }}</span
@@ -151,7 +175,8 @@ function launch() {
       v-model:goal-mode="goalMode"
       v-model:search-mode="searchMode"
       v-model:rtl-policy="rtlPolicy"
-      v-model:target-frequency-mhz="frequency"
+      :target-frequency-mhz="frequency"
+      @update:target-frequency-mhz="onFrequencyUpdate"
       v-model:max-wall-sec="seconds"
       v-model:hard-targets="limits"
       show-wall-budget

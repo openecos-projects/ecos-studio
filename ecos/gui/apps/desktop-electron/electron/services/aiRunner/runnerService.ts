@@ -11,6 +11,7 @@ import type {
   AutopilotStartRequest,
   TuningStartRequest,
 } from '@ecos-studio/shared'
+import { isPathWithinRoot } from '../pathScope'
 import { sha256 } from '../rtlPatch'
 import { runWithWindowScope } from '../windowScopeContext'
 import type { CopilotProfiles } from '../copilot/copilotProfiles'
@@ -158,7 +159,7 @@ export class AiRunnerService {
         [...roots].map(async (projectRoot) => {
           if (
             recent.some(
-              (path) => path === projectRoot || path.startsWith(projectRoot + '/'),
+              (path) => isAbsolute(path) && isPathWithinRoot(path, projectRoot),
             ) ||
             (await this.authorize(windowId, projectRoot).catch(() => null)) ===
               projectRoot

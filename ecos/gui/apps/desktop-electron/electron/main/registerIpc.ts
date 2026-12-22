@@ -559,6 +559,11 @@ export interface DesktopBridgeServices {
     workspaceInfo(workspaceHandle: string, step: string, id: string): Promise<unknown>
   }
   eccRuntimeService: {
+    applyProjectSettings?(
+      projectRoot: string,
+      sets: readonly string[],
+      unsets: readonly string[],
+    ): Promise<void>
     cancelOperation(request: EccRuntimeOperationRequest): Promise<unknown>
     candidateCapabilities(request: EccCandidateCapabilitiesRequest): Promise<unknown>
     candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
@@ -1126,6 +1131,22 @@ export function registerIpc(
     (id) => services.getAuthorizedWorkspaceRoot(id),
     (path) => services.eccRuntimeService.discoverProject(path),
     services.timingEstimate,
+    {
+      authorizeProject: (path) =>
+        services.workspaceService.authorizeProjectManagementReadRoot(path),
+      applyProjectCoreUtil: async (event, projectRoot, coreUtil) => {
+        requireBackendMutationAllowed(event)
+        if (!services.eccRuntimeService.applyProjectSettings) {
+          throw new Error('项目配置写入服务不可用')
+        }
+        await services.eccRuntimeService.applyProjectSettings(
+          projectRoot,
+          [`floorplan.core_util=${coreUtil}`],
+          [],
+        )
+        invalidateBackendWorkspaceForSender(event.sender)
+      },
+    },
   )
   registerAiRunnerIpc(handle, services.aiRunner)
   registerCopilotIpc(registerWorkspaceHandler, services.copilotService)

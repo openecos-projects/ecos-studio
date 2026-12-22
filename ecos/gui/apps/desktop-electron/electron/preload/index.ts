@@ -700,6 +700,8 @@ const desktopApi: DesktopApi = {
     whatIf: (input) => invokeDesktop(desktopApiIpcChannels.areaEstimateWhatIf, input),
     cancel: () => invokeDesktop(desktopApiIpcChannels.areaEstimateCancel),
     pickFiles: () => invokeDesktop(desktopApiIpcChannels.areaEstimatePickFiles),
+    applyProjectCoreUtil: (input) =>
+      invokeDesktop(desktopApiIpcChannels.areaEstimateApplyProjectCoreUtil, input),
   },
   aiRunner: {
     getStatus: () => invokeDesktop(desktopApiIpcChannels.aiRunnerGetStatus),

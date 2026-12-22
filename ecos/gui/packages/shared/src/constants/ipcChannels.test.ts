@@ -27,7 +27,7 @@ describe('desktop IPC channel constants', () => {
     for (const value of values) {
       if (value.startsWith('areaEstimate:')) {
         expect(value).toMatch(
-          /^areaEstimate:(?:run|whatIf|cancel|pickDirectory|pickFiles)$/,
+          /^areaEstimate:(?:run|whatIf|cancel|pickDirectory|pickFiles|applyProjectCoreUtil)$/,
         )
       } else if (value.startsWith('timingEstimate:')) {
         expect(value).toMatch(/^timingEstimate:(?:run|whatIf|cancel)$/)

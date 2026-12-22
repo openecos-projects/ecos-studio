@@ -1,10 +1,11 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { normalizeLocalPath, summarizePpa } from '@ecos-studio/shared'
+import { joinLocalPath, normalizeLocalPath, summarizePpa } from '@ecos-studio/shared'
 import type {
   AreaEstimateResult,
   AreaOptions,
   AreaRtlFile,
+  ProjectManifest,
   TimingEstimateResult,
   TimingWhatIfRequest,
 } from '@ecos-studio/shared'
@@ -13,8 +14,32 @@ import { useWorkspace } from '@/composables/useWorkspace'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { updateWorkspaceConfigurationApi } from '@/api/workspace'
 import { useNotificationStore } from '@/stores/notificationStore'
+import {
+  discoverProjectForWorkspace,
+  readProjectManagementManifest,
+} from '@/utils/projectManagementRead'
+import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
 import type { TimingProfile } from '@ecos/ai-core'
 import { recentPpa, recordPpa } from './quickPpa'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function firstString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+function firstPositiveNumber(...values: unknown[]): number | '' {
+  for (const value of values) {
+    const parsed = typeof value === 'number' ? value : Number(value)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return ''
+}
 
 export function useRtlAssessment() {
   const modes = {
@@ -68,7 +93,7 @@ export function useRtlAssessment() {
   const route = useRoute()
   const router = useRouter()
   const notifications = useNotificationStore()
-  const { currentProject, workspaceSession, invalidateWorkspaceResources } =
+  const { currentProject, workspaceSession, openProject, invalidateWorkspaceResources } =
     useWorkspace()
   const activeWorkspace = computed(() =>
     currentProject.value?.designTool === 'frontend'
@@ -90,14 +115,26 @@ export function useRtlAssessment() {
       workspaceId: queryString('workspaceId'),
     }
   })
+  const projectManifest = shallowRef<ProjectManifest | null>(null)
+  const discoveredProjectRoot = ref<string>()
+  const resolvedProjectRoot = computed(
+    () => projectEntry.value?.projectRoot ?? discoveredProjectRoot.value,
+  )
   const workspace = computed(
     () => projectEntry.value?.workspacePath ?? activeWorkspace.value,
   )
   const projectName = computed(
-    () => projectEntry.value?.projectName ?? currentProject.value?.name,
+    () =>
+      projectEntry.value?.projectName ??
+      projectManifest.value?.name ??
+      currentProject.value?.name,
   )
   const isActiveTarget = computed(() =>
-    Boolean(workspace.value && workspace.value === activeWorkspace.value),
+    Boolean(
+      workspace.value &&
+      activeWorkspace.value &&
+      normalizeLocalPath(workspace.value) === normalizeLocalPath(activeWorkspace.value),
+    ),
   )
   const activeTargetHandle = computed(() => {
     const session = workspaceSession.value
@@ -105,16 +142,25 @@ export function useRtlAssessment() {
       ? session.workspaceId
       : undefined
   })
-  const pickedDirectory = ref('')
-  // The native picker grants a directory as-is. ECC reads RTL from the project root.
-  const projectDirectory = computed(() =>
-    isActiveTarget.value ? undefined : projectEntry.value?.projectRoot,
-  )
-  const needsProjectDirectorySelection = computed(() => {
-    const path = projectDirectory.value
-    return Boolean(
-      path && normalizeLocalPath(pickedDirectory.value) !== normalizeLocalPath(path),
-    )
+  const targetWorkspace = computed(() => {
+    const entry = projectEntry.value
+    if (entry?.workspaceId && entry.workspacePath !== entry.projectRoot) {
+      return { id: entry.workspaceId, path: entry.workspacePath }
+    }
+    const manifest = projectManifest.value
+    if (!manifest?.workspaces?.length) return null
+    const baselineId = manifest.qor_baseline?.workspace_id
+    const picked =
+      manifest.workspaces.find(
+        (ws) => ws.workspace_id === baselineId && ws.status !== 'archived',
+      ) ?? manifest.workspaces.find((ws) => ws.status !== 'archived')
+    if (!picked) return null
+    return {
+      id: picked.workspace_id,
+      path: picked.workspace_path.startsWith('/')
+        ? picked.workspace_path
+        : joinLocalPath(manifest.root_path, picked.workspace_path),
+    }
   })
   const useProject = ref(!!workspace.value)
   watch(
@@ -123,9 +169,14 @@ export function useRtlAssessment() {
       if (path) useProject.value = true
     },
   )
-  const ppaRuns = computed(() =>
-    useProject.value && workspace.value ? recentPpa.get(workspace.value) : undefined,
-  )
+  const ppaRuns = computed(() => {
+    if (!useProject.value) return undefined
+    const ws = workspace.value
+    const root = resolvedProjectRoot.value
+    return (
+      (ws ? recentPpa.get(ws) : undefined) ?? (root ? recentPpa.get(root) : undefined)
+    )
+  })
   const rtl = ref(''),
     files = ref<AreaRtlFile[]>([]),
     top = ref(''),
@@ -148,8 +199,16 @@ export function useRtlAssessment() {
   const error = ref(''),
     revision = ref<number>()
   const hasFloorplan = ref(false)
+  const projectSavedCoreUtil = ref<number | null>(null)
   const canApplyToActiveWorkspace = computed(() =>
     Boolean(activeTargetHandle.value && hasFloorplan.value && revision.value != null),
+  )
+  const canApplyToProjectDefaults = computed(() =>
+    Boolean(
+      useProject.value &&
+      resolvedProjectRoot.value &&
+      typeof getDesktopApi().areaEstimate?.applyProjectCoreUtil === 'function',
+    ),
   )
   const saveError = ref('')
   const locked = computed(() => busy.value || loading.value || saving.value)
@@ -175,6 +234,7 @@ export function useRtlAssessment() {
     selectedScenario.value = 'recommended'
     updating.value = false
     saveError.value = ''
+    projectSavedCoreUtil.value = null
     error.value = ''
     macro.value = false
   }
@@ -192,6 +252,7 @@ export function useRtlAssessment() {
   watch(
     [
       workspace,
+      () => projectEntry.value?.projectRoot,
       activeTargetHandle,
       () => (activeTargetHandle.value ? workspaceSession.value.sessionId : undefined),
       useProject,
@@ -204,31 +265,77 @@ export function useRtlAssessment() {
       noClock.value = false
       revision.value = undefined
       hasFloorplan.value = false
+      projectManifest.value = null
+      discoveredProjectRoot.value = undefined
       loading.value = false
       if (!workspace.value) useProject.value = false
-      const handle = activeTargetHandle.value
-      if (!useProject.value || !handle) return
+      if (!useProject.value) return
       const token = sequence
-      loading.value = true
-      try {
-        const session = workspaceSession.value
-        const data = await getWorkspaceRuntimeSnapshotApi(handle)
-        if (token !== sequence) return
-        if (data.directory !== workspace.value) throw Error('工作区已切换，请重试。')
-        revision.value =
-          data.engineeringSnapshot?.workspaceRevision ?? session.workspaceRevision
-        hasFloorplan.value = data.flow.steps.some(
-          (step) => step.name === 'pre_floorplan' || step.name === 'floorplan',
-        )
-        const p = data.parameters
-        top.value = String(p['Top module'] ?? p.top_module ?? '')
-        clock.value = String(p.Clock ?? p.clock ?? '')
-        freq.value = Number(p['Frequency max [MHz]'] ?? p.frequency_max) || ''
-      } catch (e) {
-        if (token === sequence) error.value = message(e)
-        return
-      } finally {
-        if (token === sequence) loading.value = false
+      const handle = activeTargetHandle.value
+      const entryRoot = projectEntry.value?.projectRoot
+      if (handle) {
+        loading.value = true
+        try {
+          const session = workspaceSession.value
+          const data = await getWorkspaceRuntimeSnapshotApi(handle)
+          if (token !== sequence) return
+          if (data.directory !== workspace.value) throw Error('工作区已切换，请重试。')
+          revision.value =
+            data.engineeringSnapshot?.workspaceRevision ?? session.workspaceRevision
+          hasFloorplan.value = data.flow.steps.some(
+            (step) => step.name === 'pre_floorplan' || step.name === 'floorplan',
+          )
+          const p = data.parameters
+          top.value = String(p['Top module'] ?? p.top_module ?? '')
+          clock.value = String(p.Clock ?? p.clock ?? '')
+          freq.value = Number(p['Frequency max [MHz]'] ?? p.frequency_max) || ''
+          if (!entryRoot && getDesktopApi().projectManagement?.discoverProject) {
+            const manifest = await discoverProjectForWorkspace(data.directory).catch(
+              () => null,
+            )
+            if (token === sequence && manifest) {
+              projectManifest.value = manifest
+              discoveredProjectRoot.value = manifest.root_path
+            }
+          }
+        } catch (e) {
+          if (token === sequence) error.value = message(e)
+          return
+        } finally {
+          if (token === sequence) loading.value = false
+        }
+      } else if (entryRoot && getDesktopApi().projectManagement?.readManifest) {
+        loading.value = true
+        try {
+          const manifest = await readProjectManagementManifest(entryRoot).catch(
+            () => null,
+          )
+          if (token !== sequence) return
+          projectManifest.value = manifest
+          if (manifest) {
+            const params = isRecord(manifest.base_design.parameters)
+              ? manifest.base_design.parameters
+              : {}
+            top.value = firstString(
+              params.top_module,
+              params.Top,
+              params['Top Module'],
+              manifest.base_design.top_module,
+            )
+            clock.value = firstString(
+              params.clock,
+              params.Clock,
+              manifest.base_design.clock,
+            )
+            freq.value = firstPositiveNumber(
+              params.frequency_max,
+              params['Frequency max [MHz]'],
+              params['design.frequency_mhz'],
+            )
+          }
+        } finally {
+          if (token === sequence) loading.value = false
+        }
       }
       if (autoRun) {
         autoRun = false
@@ -246,7 +353,7 @@ export function useRtlAssessment() {
       if (path && sequence === token) {
         loading.value = false
         clearFiles()
-        pickedDirectory.value = directory.value = path
+        directory.value = path
       }
     } catch (e) {
       if (token === sequence) error.value = message(e)
@@ -293,22 +400,15 @@ export function useRtlAssessment() {
     reset()
     const token = sequence
     const workspacePath = useProject.value ? workspace.value : undefined
+    const projectRoot = useProject.value ? resolvedProjectRoot.value : undefined
     const workspaceRevision = revision.value
-    const directoryToAuthorize = workspacePath ? projectDirectory.value : undefined
     try {
-      if (directoryToAuthorize && needsProjectDirectorySelection.value) {
-        loading.value = true
-        const picked = await api().pickDirectory()
-        if (token !== sequence || !picked) return
-        pickedDirectory.value = picked
-        if (directory.value !== picked) directory.value = ''
-        if (normalizeLocalPath(picked) !== normalizeLocalPath(directoryToAuthorize))
-          throw Error('请选择上方显示的项目目录。')
-        loading.value = false
-      }
       busy.value = true
-      const source = workspacePath
-        ? { workspacePath: directoryToAuthorize ? pickedDirectory.value : workspacePath }
+      const runTarget = isActiveTarget.value
+        ? workspacePath
+        : (projectRoot ?? workspacePath)
+      const source = runTarget
+        ? { workspacePath: runTarget }
         : directory.value
           ? { workspacePath: directory.value }
           : {
@@ -344,13 +444,18 @@ export function useRtlAssessment() {
           result.measurement.areaMeasurement?.clocks.assumedFrequencyMhz ??
           freq.value
         setTiming(result)
-        if (workspacePath)
-          recordPpa(workspacePath, {
+        if (workspacePath || projectRoot) {
+          const runRecord = {
             estimate: summarizePpa(result),
-            workspace: workspacePath,
+            workspace: workspacePath ?? projectRoot!,
             revision: workspaceRevision,
             targetProfile: request.targetProfile,
-          })
+          }
+          if (workspacePath) recordPpa(workspacePath, runRecord)
+          if (projectRoot && projectRoot !== workspacePath) {
+            recordPpa(projectRoot, runRecord)
+          }
+        }
       }
     } catch (e) {
       if (token === sequence)
@@ -367,6 +472,7 @@ export function useRtlAssessment() {
     const token = ++sequence
     updating.value = true
     saveError.value = ''
+    projectSavedCoreUtil.value = null
     error.value = ''
     try {
       const changes: TimingWhatIfRequest = {
@@ -399,27 +505,34 @@ export function useRtlAssessment() {
       if (token === sequence) updating.value = false
     }
   }
-  async function apply() {
+  function selectedRecommendedCoreUtil(): number | null {
     const result = estimate.value?.physicalEstimate
     const recommended = result?.scenarios?.[selectedScenario.value].recommendedCoreUtil
-    const handle = activeTargetHandle.value
     if (
       !recommended ||
-      !canApplyToActiveWorkspace.value ||
-      !handle ||
       !useProject.value ||
-      revision.value == null ||
       result?.requiresResynthesisForVerification ||
       timing.value?.timingAnalysis.requiresResynthesisForVerification ||
       !!error.value ||
       updating.value ||
       locked.value
     )
+      return null
+    return Number(recommended.toFixed(4))
+  }
+  async function apply() {
+    const coreUtil = selectedRecommendedCoreUtil()
+    const handle = activeTargetHandle.value
+    if (
+      !coreUtil ||
+      !canApplyToActiveWorkspace.value ||
+      !handle ||
+      revision.value == null
+    )
       return
     const token = sequence
     saving.value = true
     saveError.value = ''
-    const coreUtil = Number(recommended.toFixed(4))
     try {
       const saved = await updateWorkspaceConfigurationApi({
         commandId: crypto.randomUUID(),
@@ -448,9 +561,128 @@ export function useRtlAssessment() {
       saving.value = false
     }
   }
+  async function applyToProject() {
+    const coreUtil = selectedRecommendedCoreUtil()
+    const projectRoot = resolvedProjectRoot.value
+    const applyProject = getDesktopApi().areaEstimate?.applyProjectCoreUtil
+    if (!coreUtil || !projectRoot || !applyProject) return
+    const token = sequence
+    saving.value = true
+    saveError.value = ''
+    try {
+      const saved = await applyProject({ projectRoot, coreUtil })
+      if (token !== sequence) return
+      projectSavedCoreUtil.value = saved.coreUtil
+      notifications.addNotification({
+        title: '已更新项目默认配置',
+        message: `已将项目默认 floorplan.core_util 更新为 ${saved.coreUtil}，后续新建工作区将自动继承。`,
+        severity: 'info',
+      })
+    } catch (e) {
+      if (token === sequence) saveError.value = message(e)
+    } finally {
+      saving.value = false
+    }
+  }
+  async function applyToWorkspace() {
+    const coreUtil = selectedRecommendedCoreUtil()
+    const targetWs = targetWorkspace.value
+    const entry = projectEntry.value
+    if (!coreUtil || !targetWs || !entry || typeof openProject !== 'function') return
+    const token = sequence
+    saving.value = true
+    saveError.value = ''
+    try {
+      const opened = await openProject(
+        {
+          id: targetWs.path,
+          path: targetWs.path,
+          name: `${projectName.value || targetWs.id} · ${targetWs.id}`,
+          lastOpened: new Date(),
+        },
+        {
+          projectContext: {
+            projectRoot: entry.projectRoot,
+            projectName: projectName.value ?? '',
+          },
+        },
+      )
+      if (!opened) throw Error('未能打开目标工作区，请重试。')
+      if (token !== sequence) return
+      const session = workspaceSession.value
+      const handle = session.state === 'active' ? session.workspaceId : undefined
+      if (!handle) throw Error('工作区会话未就绪，请打开工作区后重试。')
+      const snapshot = await getWorkspaceRuntimeSnapshotApi(handle)
+      if (token !== sequence) return
+      const targetHasFloorplan = snapshot.flow.steps.some(
+        (step) => step.name === 'pre_floorplan' || step.name === 'floorplan',
+      )
+      const targetRevision =
+        snapshot.engineeringSnapshot?.workspaceRevision ?? session.workspaceRevision
+      if (!targetHasFloorplan) {
+        throw Error('目标工作区流程不包含 Floorplan 步骤，无法写入 core_util。')
+      }
+      if (targetRevision == null) {
+        throw Error('未获取到目标工作区版本信息，请重试。')
+      }
+      const saved = await updateWorkspaceConfigurationApi({
+        commandId: crypto.randomUUID(),
+        workspaceHandle: handle,
+        expectedWorkspaceRevision: targetRevision,
+        configuration: {
+          design: {},
+          pdk: {},
+          parameters: { 'floorplan.core_util': coreUtil },
+        },
+      })
+      if (token !== sequence) return
+      if (!('workspaceRevision' in saved) || typeof saved.workspaceRevision !== 'number')
+        throw Error('未收到工作区更新版本，请刷新后重试。')
+      workspaceSession.value.workspaceRevision = saved.workspaceRevision
+      invalidateWorkspaceResources('all')
+      notifications.addNotification({
+        title: '已更新工作区配置',
+        message: `已将 ${targetWs.id} 的 floorplan.core_util 更新为 ${coreUtil}，已进入工作区（未自动启动流程）。`,
+        severity: 'info',
+      })
+      await router.push('/workspace/home')
+    } catch (e) {
+      if (token === sequence) saveError.value = message(e)
+    } finally {
+      saving.value = false
+    }
+  }
+  function createWorkspaceWithRecommendation() {
+    const coreUtil = selectedRecommendedCoreUtil()
+    const entry = projectEntry.value
+    if (!coreUtil || !entry) return
+    requestWorkspaceWizard({
+      initialConfig: {
+        designTool: 'backend',
+        managedWorkspaceRoot: entry.projectRoot,
+        parameters: {
+          design: projectManifest.value?.design_name || entry.projectName || '',
+          utilization: coreUtil,
+          ...(top.value ? { top_module: top.value } : {}),
+          ...(!noClock.value && clock.value ? { clock: clock.value } : {}),
+          ...(!noClock.value && typeof freq.value === 'number' && freq.value > 0
+            ? { frequency_max: freq.value }
+            : {}),
+        },
+        project_context: {
+          mode: 'select',
+          project_name: entry.projectName || '',
+          project_root: entry.projectRoot,
+          project_json_path: joinLocalPath(entry.projectRoot, 'project.json'),
+          project_id: projectManifest.value?.project_id,
+        },
+      },
+    })
+  }
 
   watch(selectedScenario, () => {
     saveError.value = ''
+    projectSavedCoreUtil.value = null
   })
   return {
     modes,
@@ -466,11 +698,14 @@ export function useRtlAssessment() {
     util,
     activeWorkspace,
     projectEntry,
+    resolvedProjectRoot,
+    targetWorkspace,
     projectName,
     workspace,
     isActiveTarget,
-    needsProjectDirectorySelection,
     canApplyToActiveWorkspace,
+    canApplyToProjectDefaults,
+    projectSavedCoreUtil,
     useProject,
     ppaRuns,
     rtl,
@@ -505,5 +740,8 @@ export function useRtlAssessment() {
     submit,
     project,
     apply,
+    applyToProject,
+    applyToWorkspace,
+    createWorkspaceWithRecommendation,
   }
 }

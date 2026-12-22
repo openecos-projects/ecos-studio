@@ -22,6 +22,8 @@ export interface LocalRtlInspectRequest {
   ppaPreflight?: boolean
   targetFrequencyMhz?: number
   sourcePaths: readonly string[]
+  /** Authorized existing project root whose RTL sources are inspected directly. */
+  projectRoot?: string
   runVerification?: boolean
   topModule?: string
   mpcContract?: DesktopRtlContract
@@ -50,6 +52,10 @@ export interface LocalRtlCreateProjectRequest {
   projectName: string
   /** Selected parent directory. A new projectName child is created exclusively. */
   targetDirectory: string
+  /** When set, creates a new workspace inside this authorized existing project instead of initializing a new project. */
+  existingProjectRoot?: string
+  /** Optional target workspace id when creating inside an existing project. */
+  workspaceId?: string
   importMode: LocalRtlImportMode
   sourcePaths: readonly string[]
   topModule: string

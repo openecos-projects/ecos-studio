@@ -257,3 +257,77 @@ it.each([true, false])(
     expect(request.mock.calls[0][2].body).not.toContain(h.root)
   },
 )
+
+it('resolves skipped emir target step cleanly so candidates succeed and harden uses resolved revision', async () => {
+  const completedWithoutEmir = outcome.completed.filter((step) => step !== 'emir')
+  const resolveTargetStep = vi.fn(
+    async (_root: string, _workspaceId: string, preferred: string) =>
+      preferred === 'emir' ? 'power_analysis' : preferred,
+  )
+  await h.start({ ecc: { ...h.ecc, resolveTargetStep } })
+  h.respond = (s) =>
+    s.toStep === 'emir'
+      ? {
+          ...outcome,
+          ok: false,
+          failedStep: 'emir',
+          completed: completedWithoutEmir,
+          skippedSteps: ['emir'],
+        }
+      : {
+          ...outcome,
+          ok: true,
+          completed: completedWithoutEmir,
+          skippedSteps: ['emir'],
+          revision: 7,
+        }
+  await h.client.startSession(
+    h.tune({
+      targets: {
+        objective: 'balanced',
+        fromStep: 'synthesis',
+        toStep: 'emir',
+        targetFrequencyMhz: 100,
+      },
+      budget: { maxRounds: 1, candidatesPerRound: 1 },
+    }),
+  )
+  const t = (await h.wait('completed', 'tune')).tuning!
+  expect(resolveTargetStep).toHaveBeenCalledWith(h.root, 'main', 'emir')
+  expect(h.launched.map((s) => s.toStep)).toEqual([
+    'synthesis',
+    'timing_optimization',
+    'power_analysis',
+  ])
+  expect(t.status).toBe('succeeded')
+  expect(t.rounds[0].proposedCandidates[0]).toMatchObject({
+    status: 'succeeded',
+    toStep: 'power_analysis',
+  })
+  expect(t.bestCandidateWorkspaceId).toBeTruthy()
+  await h.client.hardenTuningCandidate('tune', t.bestCandidateWorkspaceId!)
+  await h.wait('completed', 'tune')
+  expect(h.launched.at(-1)).toMatchObject({
+    toStep: 'harden',
+    workspaceId: t.bestCandidateWorkspaceId,
+    expectedRevision: 7,
+  })
+})
+
+it('fails tuning with an operational message when target step resolution produces an invalid range', async () => {
+  const resolveTargetStep = vi.fn(async () => 'synthesis')
+  await h.start({ ecc: { ...h.ecc, resolveTargetStep } })
+  await h.client.startSession(
+    h.tune({
+      targets: {
+        objective: 'balanced',
+        fromStep: 'sta',
+        toStep: 'emir',
+      },
+      budget: { maxRounds: 1, candidatesPerRound: 1 },
+    }),
+  )
+  const failed = (await h.wait('failed', 'tune')).tuning!
+  expect(failed.errorMessage).toContain('流程范围无效')
+  expect(h.launched).toHaveLength(0)
+})

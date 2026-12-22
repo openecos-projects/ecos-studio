@@ -209,3 +209,177 @@ it('uses completed ECC steps when project.json is stale and rejects stale passin
     /passing/,
   )
 })
+
+it('resolves PDK root from ecc.toml or defaultPdk when manifest base_design.pdk_root is empty', async () => {
+  const pdkDir = await mkdtemp(join(tmpdir(), 'closure-pdk-'))
+  try {
+    await writeFile(join(pdkDir, 'VERSION'), 'ics55-v2')
+    const workspaces: {
+      workspace_id: string
+      workspace_path: string
+      status: string
+      metrics_summary: { wns: number }
+    }[] = []
+    const manifest: Record<string, unknown> = {
+      schema_version: 1,
+      project_id: 'test',
+      name: 'test',
+      design_name: 'test',
+      root_path: root,
+      base_design: { pdk: 'ics55', pdk_root: '' },
+      objectives: {},
+      workspaces,
+      qor_baseline: null,
+    }
+    const save = () => writeFile(join(root, 'project.json'), JSON.stringify(manifest))
+    const runner = {
+      create: vi.fn(async (_root: string, id: string) => {
+        const path = join(root, id)
+        await mkdir(join(path, 'home'), { recursive: true })
+        workspaces.push({
+          workspace_id: id,
+          workspace_path: path,
+          status: 'running',
+          metrics_summary: { wns: 1 },
+        })
+        await save()
+      }),
+      start: vi.fn(async () => {}),
+      open: vi.fn(async () => ({
+        geometryManifestPath: 'layout',
+        workspaceStepDirectory: 'home',
+        spawned: true,
+      })),
+      baseline: vi.fn(async () => {}),
+    }
+
+    // 1. manifest base_design.pdk === 'ics55' with empty pdk_root -> fallback to ecc.toml
+    await save()
+    await writeFile(
+      join(root, 'ecc.toml'),
+      `[pdk]\nname = "ics55"\nroot = ${JSON.stringify(pdkDir)}\n`,
+    )
+    const fromToml = new AutoClosureService(runner)
+    await fromToml.launch({
+      projectRoot: root,
+      policy: 'candidate',
+      prefix: 'toml_pdk',
+      recipes: ['balanced', 'compact'],
+    })
+    expect(runner.create).toHaveBeenCalledTimes(2)
+
+    // 2. manifest pdk_requirement.familyId === 'ics55' without pdk/pdk_root or ecc.toml -> fallback to defaultPdk()
+    await rm(join(root, 'ecc.toml'))
+    manifest.base_design = {
+      pdk_requirement: { familyId: 'ics55', version: null, manualConfig: null },
+    }
+    await save()
+    const defaultPdk = vi.fn(async () => pdkDir)
+    const fromDefault = new AutoClosureService({ ...runner, defaultPdk })
+    await fromDefault.launch({
+      projectRoot: root,
+      policy: 'candidate',
+      prefix: 'default_pdk',
+      recipes: ['balanced', 'compact'],
+    })
+    expect(defaultPdk).toHaveBeenCalledOnce()
+
+    // 3. Rejects non-9T fallback PDK
+    await writeFile(join(pdkDir, 'VERSION'), 'ics55-v1')
+    await expect(
+      fromDefault.launch({
+        projectRoot: root,
+        policy: 'candidate',
+        prefix: 'v1_pdk',
+        recipes: ['balanced', 'compact'],
+      }),
+    ).rejects.toThrow(/9T/)
+  } finally {
+    await rm(pdkDir, { recursive: true, force: true })
+  }
+})
+
+it('supports non-flat workspace_path layouts and canonicalized qor_report workspace paths', async () => {
+  const workspaces: {
+    workspace_id: string
+    workspace_path: string
+    status: string
+    metrics_summary: { wns: number }
+  }[] = []
+  const manifest = {
+    schema_version: 1,
+    project_id: 'test',
+    name: 'test',
+    design_name: 'test',
+    root_path: root,
+    base_design: { pdk: 'ics55', pdk_root: root },
+    objectives: {},
+    workspaces,
+    qor_baseline: null as { workspace_id: string } | null,
+  }
+  const save = () => writeFile(join(root, 'project.json'), JSON.stringify(manifest))
+  await save()
+  const runner = {
+    create: vi.fn(async (_root: string, id: string) => {
+      const rel = join('runs', id)
+      await mkdir(join(root, rel, 'home'), { recursive: true })
+      workspaces.push({
+        workspace_id: id,
+        workspace_path: rel,
+        status: 'running',
+        metrics_summary: { wns: 0.25 },
+      })
+      await save()
+    }),
+    start: vi.fn(async () => {}),
+    open: vi.fn(async () => ({
+      geometryManifestPath: 'layout',
+      workspaceStepDirectory: 'home',
+      spawned: true,
+    })),
+    baseline: vi.fn(async (_root: string, id: string) => {
+      manifest.qor_baseline = { workspace_id: id }
+      await save()
+    }),
+  }
+  const service = new AutoClosureService(runner)
+  await service.launch({
+    projectRoot: root,
+    policy: 'candidate',
+    prefix: 'nested',
+    recipes: ['balanced', 'relaxed'],
+  })
+  expect(runner.start).toHaveBeenCalledWith(join(root, 'runs', 'cand_nested_balanced'))
+  expect(runner.start).toHaveBeenCalledWith(join(root, 'runs', 'cand_nested_relaxed'))
+
+  const linkDir = await mkdtemp(join(tmpdir(), 'closure-link-'))
+  try {
+    const rootLink = join(linkDir, 'proj-link')
+    await symlink(root, rootLink)
+    workspaces[0].status = 'success'
+    workspaces[1].status = 'success'
+    // First report uses relative workspace path; second uses symlink alias with trailing slash
+    await writeFile(
+      join(root, workspaces[0].workspace_path, 'home', 'qor_report.json'),
+      report(workspaces[0].workspace_path, 82),
+    )
+    await writeFile(
+      join(root, workspaces[1].workspace_path, 'home', 'qor_report.json'),
+      report(join(rootLink, workspaces[1].workspace_path) + '/', 91),
+    )
+    await save()
+
+    const status = await service.status(root)
+    expect(status.candidates.map((c) => c.score)).toEqual([82, 91])
+    expect(status.bestWorkspaceId).toBe('cand_nested_relaxed')
+
+    const promoted = await service.selectBaseline(root + '/', 'cand_nested_relaxed')
+    expect(promoted.baselineWorkspaceId).toBe('cand_nested_relaxed')
+    expect(runner.baseline).toHaveBeenCalledWith(root, 'cand_nested_relaxed')
+
+    await service.openCandidate(root + '/', 'cand_nested_relaxed')
+    expect(runner.open).toHaveBeenCalledWith(join(root, 'runs', 'cand_nested_relaxed'))
+  } finally {
+    await rm(linkDir, { recursive: true, force: true })
+  }
+})

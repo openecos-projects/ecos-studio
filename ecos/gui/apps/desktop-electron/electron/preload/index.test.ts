@@ -1184,6 +1184,8 @@ it('only exposes typed local estimate operations', async () => {
   await areaEstimate.cancel()
   await areaEstimate.pickFiles()
   await areaEstimate.pickDirectory()
+  const projectCoreUtil = { projectRoot: '/p', coreUtil: 0.55 }
+  await areaEstimate.applyProjectCoreUtil?.(projectCoreUtil)
   await timingEstimate.run(input)
   await timingEstimate.whatIf(projection)
   await timingEstimate.cancel()
@@ -1193,6 +1195,7 @@ it('only exposes typed local estimate operations', async () => {
     ['areaEstimate:cancel'],
     ['areaEstimate:pickFiles'],
     ['areaEstimate:pickDirectory'],
+    ['areaEstimate:applyProjectCoreUtil', projectCoreUtil],
     ['timingEstimate:run', input],
     ['timingEstimate:whatIf', projection],
     ['timingEstimate:cancel'],

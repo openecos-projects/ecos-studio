@@ -91,6 +91,8 @@ async function render(
   })
   await router.push('/workspace/autopilot' + query)
   const pinia = createPinia()
+  const copilot = useCopilotStore(pinia)
+  copilot.setWorkspace(currentProject.value?.path ?? null)
   if (options.operations) {
     const background = useBackgroundOperationStore(pinia)
     background.operations = options.operations as never
@@ -108,7 +110,14 @@ async function render(
   }
   const view = mount(WorkspaceAutopilotView, { global: { plugins: [pinia, router] } })
   await flushPromises()
-  return { view, router, api, off, copilot: useCopilotStore(pinia) }
+  return {
+    view,
+    router,
+    api,
+    off,
+    copilot,
+    background: useBackgroundOperationStore(pinia),
+  }
 }
 it.each(['confirm_before_edit', 'auto_fix_with_fastcheck', 'never_edit'])(
   'only requires manual confirmation for automatic RTL edits (%s)',
@@ -581,4 +590,154 @@ it('refreshes status, repair rounds and live step progress after accepting a rec
   expect(view.text()).toContain('实时播报 · 第 2 轮修复')
   expect(view.text()).toContain('design.frequency_mhz=85')
   expect(view.text()).toContain('修复 2 / 5 轮')
+})
+
+it('opens the session workspace on return and switch_expert when it differs from the current workspace', async () => {
+  const expertDecision = {
+    ...decision,
+    options: [
+      {
+        id: 'switch_expert',
+        kind: 'switch_expert',
+        label: '停止托管并打开专家工作区',
+        description: '切换到专家工作区',
+      },
+    ],
+  } as const
+  const siblingSession = {
+    ...running,
+    id: 'ap-winner',
+    sessionId: 'ap-winner',
+    workspaceId: 'winner',
+    pendingDecision: expertDecision,
+  }
+  const { view, router, api, copilot } = await render(
+    [siblingSession],
+    '?session=ap-winner',
+  )
+  const openPromptSpy = vi.spyOn(copilot, 'openWithPrompt')
+
+  await click(view, '问问 AI 怎么选')
+  expect(openPromptSpy).toHaveBeenCalledWith(
+    expect.any(String),
+    projectRoot + '/build/winner',
+  )
+  expect(copilot.open).toBe(false)
+
+  await click(view, '返回 Workspace')
+  expect(openProject).toHaveBeenCalledWith(
+    expect.objectContaining({ path: projectRoot + '/build/winner' }),
+    expect.anything(),
+  )
+  expect(router.currentRoute.value).toMatchObject({
+    path: '/workspace/home',
+    query: expect.objectContaining({ workspaceId: 'winner' }),
+  })
+  view.unmount()
+  openProject.mockClear()
+
+  const candidateManifest = {
+    ...manifest,
+    workspaces: [
+      ...manifest.workspaces,
+      { workspace_id: 'cand_auto_99', workspace_path: projectRoot + '/cand_auto_99' },
+    ],
+  }
+  const candidateSession = {
+    ...running,
+    id: 'ap-cand',
+    sessionId: 'ap-cand',
+    workspaceId: 'cand_auto_99',
+    pendingDecision: expertDecision,
+  }
+  const second = await render([candidateSession], '?session=ap-cand')
+  window.ecosDesktop!.projectManagement!.readManifest = vi.fn(
+    async () => candidateManifest,
+  ) as never
+  second.api.submitDecision.mockResolvedValue({
+    ...candidateSession,
+    status: 'cancelled',
+    pendingDecision: null,
+  })
+  await click(second.view, '停止托管并打开专家工作区')
+  expect(second.api.submitDecision).toHaveBeenCalledWith({
+    projectRoot,
+    sessionId: 'ap-cand',
+    optionId: 'switch_expert',
+  })
+  expect(openProject).toHaveBeenCalledWith(
+    expect.objectContaining({ path: projectRoot + '/cand_auto_99' }),
+    expect.anything(),
+  )
+  expect(second.router.currentRoute.value).toMatchObject({
+    path: '/workspace/home',
+    query: expect.objectContaining({ workspaceId: 'cand_auto_99' }),
+  })
+  void api
+})
+
+it('passes useMpc66 and project default frequency to AutopilotLaunch and normalizes projectRoot for runner ownership', async () => {
+  const mpcManifest = {
+    ...manifest,
+    mpc: {
+      resource_id: 'mpc66',
+      display_name: 'MPC66',
+      installed_version: '1.0.0',
+      path: '/kits/mpc66',
+      spec_path: '/kits/mpc66/macro.json',
+      contract_version: 'mpc66_v1',
+      design: { index: 0, design_name: 'slot' },
+      core_template: {},
+    },
+    base_design: {
+      top_module: 'gcd',
+      clock: 'clk',
+      parameters: { frequency_max: 240 },
+    },
+  }
+  const operations = [
+    {
+      operationId: 'op-manual-trail',
+      projectRoot,
+      workspaceDirectory: projectRoot + '/build/main',
+      workspaceId: 'main',
+      state: 'running',
+    },
+  ]
+  const { view, api, background } = await render([], '?launch=1', 'detached_daemon', {
+    manifestDocument: mpcManifest,
+    operations,
+  })
+  background.runnerSessions = [
+    {
+      kind: 'autopilot',
+      projectRoot: projectRoot + '/',
+      workspaceId: 'main',
+      sessionId: 'ap-live',
+      status: 'running_first_pass',
+    },
+  ] as typeof background.runnerSessions
+  await flushPromises()
+  expect(view.find('[role="region"][aria-label="检测到运行中的手动任务"]').exists()).toBe(
+    false,
+  )
+
+  const goalSelect = view
+    .findAll('select')
+    .find((s) => s.find('option[value="target_frequency"]').exists())!
+  await goalSelect.setValue('target_frequency')
+  const freqInput = view.get('input[type=number][max="10000"]')
+  expect((freqInput.element as HTMLInputElement).value).toBe('240')
+
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectRoot,
+      workspaceId: 'main',
+      useMpc66: true,
+      goalMode: 'target_frequency',
+      targetFrequencyMhz: 240,
+    }),
+  )
 })
