@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useAskCopilot } from '@/composables/useAskCopilot'
 import AreaReport from './AreaReport.vue'
+import PpaSummaryView from './PpaSummaryView.vue'
 import TimingResults from './TimingResults.vue'
+import { comparePpa, optimizationPrompt } from './quickPpa'
 import { useRtlAssessment } from './useRtlAssessment'
 const {
   modes,
@@ -17,6 +21,7 @@ const {
   currentProject,
   workspace,
   useProject,
+  ppaRuns,
   rtl,
   files,
   top,
@@ -33,9 +38,9 @@ const {
   count,
   estimate,
   busy,
+  loading,
   updating,
   saving,
-  applied,
   error,
   revision,
   hasFloorplan,
@@ -50,6 +55,29 @@ const {
   project,
   apply,
 } = useRtlAssessment()
+const { askCopilot } = useAskCopilot()
+const current = computed(() => ppaRuns.value?.[0])
+const latest = computed(() => current.value?.estimate)
+const previous = computed(() => ppaRuns.value?.[1])
+const deltas = computed(() =>
+  latest.value && previous.value ? comparePpa(latest.value, previous.value.estimate) : [],
+)
+const conditionsChanged = computed(
+  () =>
+    latest.value &&
+    previous.value &&
+    (latest.value.profile !== previous.value.estimate.profile ||
+      latest.value.target !== previous.value.estimate.target ||
+      current.value?.targetProfile !== previous.value.targetProfile),
+)
+
+function askAboutLatest() {
+  if (latest.value && workspace.value)
+    askCopilot({
+      prompt: optimizationPrompt(latest.value),
+      workspacePath: workspace.value,
+    })
+}
 </script>
 <template>
   <div>
@@ -59,25 +87,61 @@ const {
           <small>② 仿真 + 快速面积 / 时序参考 · ICS55 9T</small>
           <h1>RTL 快速评估</h1>
         </div>
-        <div class="modes">
-          <button
-            type="button"
-            :aria-pressed="useProject"
-            :disabled="!workspace || locked"
-            @click="useProject = true"
-          >
-            当前项目
-          </button>
-          <button
-            type="button"
-            :aria-pressed="!useProject"
-            :disabled="locked"
-            @click="useProject = false"
-          >
-            独立 RTL 快速试算
-          </button>
+        <div class="toolbar">
+          <RouterLink v-if="workspace" class="workspace-return" to="/workspace/home">
+            ← 返回工作区
+          </RouterLink>
+          <div class="modes">
+            <button
+              type="button"
+              :aria-pressed="useProject"
+              :disabled="!workspace || locked"
+              @click="useProject = true"
+            >
+              当前项目
+            </button>
+            <button
+              type="button"
+              :aria-pressed="!useProject"
+              :disabled="locked"
+              @click="useProject = false"
+            >
+              独立 RTL 快速试算
+            </button>
+          </div>
         </div>
       </header>
+      <section v-if="latest" class="panel ppa-history" aria-label="工作区快速评估记录">
+        <div class="toolbar">
+          <details v-if="!timing">
+            <summary>上次快速评估摘要</summary>
+            <PpaSummaryView :estimate="latest" />
+          </details>
+          <span
+            v-if="!loading && revision != null && current?.revision !== revision"
+            class="warning"
+          >
+            历史结果 · 工作区配置已变更，请重新评估。
+          </span>
+          <button v-if="!timing" type="submit" form="rtl-assessment" :disabled="locked">
+            重新评估
+          </button>
+          <button type="button" :disabled="locked" @click="askAboutLatest">
+            让 AI 分析并优化关键路径
+          </button>
+        </div>
+        <div v-if="previous" class="toolbar">
+          <b>RTL Before → After</b>
+          <span
+            v-for="item in deltas"
+            :key="item.label"
+            :class="{ low: item.better, warning: item.better === false }"
+          >
+            {{ item.label }} {{ item.value }}
+          </span>
+          <span v-if="conditionsChanged">两次评估条件不同，差值仅供参考。</span>
+        </div>
+      </section>
       <div class="cards" role="group" aria-label="评估模式">
         <button
           v-for="(label, key) in modes"
@@ -91,7 +155,7 @@ const {
           {{ label }}
         </button>
       </div>
-      <form class="panel input-grid" @submit.prevent="submit">
+      <form id="rtl-assessment" class="panel input-grid" @submit.prevent="submit">
         <div v-if="!useProject" class="stack">
           <div class="toolbar between">
             <b>RTL 源码{{ directory ? '' : ' · 合计 ≤ 2 MiB' }}</b
@@ -126,7 +190,6 @@ const {
           <h2>{{ currentProject?.name }}</h2>
           <span>{{ workspace }}</span>
           <p>使用项目 RTL 和已绑定的宏库，按当前工作区参数综合。</p>
-          <RouterLink to="/workspace/home">返回工作区</RouterLink>
         </div>
         <fieldset :disabled="locked">
           <template v-if="mode !== 'area'">
@@ -315,10 +378,12 @@ const {
         <template #apply="{ label }">
           <div v-if="useProject" class="toolbar">
             <button
+              type="button"
               class="primary"
               :disabled="
                 locked ||
-                applied ||
+                updating ||
+                !!error ||
                 !hasFloorplan ||
                 revision == null ||
                 timing?.timingAnalysis.requiresResynthesisForVerification ||
@@ -326,9 +391,11 @@ const {
               "
               @click="apply"
             >
-              {{ applied ? '已应用' : '应用'
-              }}{{ selectedScenario === 'recommended' ? '推荐' : label }}
-              core_util 到当前项目
+              {{
+                saving
+                  ? '应用中…'
+                  : `应用${selectedScenario === 'recommended' ? '推荐' : label} core_util 并返回工作区`
+              }}
             </button>
             <span v-if="saveError" class="warning" role="alert">{{ saveError }}</span>
             <span v-if="!hasFloorplan"
@@ -342,3 +409,22 @@ const {
   </div>
 </template>
 <style scoped src="./area.css"></style>
+<style scoped>
+.workspace-return {
+  padding: 7px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-weight: 600;
+  text-decoration: none;
+}
+.ppa-history {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+}
+.ppa-history summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+</style>

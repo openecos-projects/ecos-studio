@@ -92,6 +92,14 @@
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <div v-if="!canSend" class="context readiness-notice" role="status">
       <span>{{ readinessNotice }}</span>
+      <button
+        v-if="!store.agentReady && !store.refreshing && store.status"
+        type="button"
+        class="tag"
+        @click="store.refresh()"
+      >
+        重新检测
+      </button>
       <button type="button" class="tag" @click="store.openSettings()">
         打开模型设置
       </button>
@@ -216,7 +224,13 @@
         <button v-if="store.busy" type="button" class="send" @click="store.stop()">
           <i class="ri-stop-circle-line" aria-hidden="true"></i> 停止
         </button>
-        <button v-else type="submit" class="send" :disabled="!canSend || !draft.trim()">
+        <button
+          v-else
+          type="submit"
+          class="send"
+          :disabled="!canSend || !draft.trim()"
+          :title="sendButtonTitle"
+        >
           <i class="ri-arrow-up-line" aria-hidden="true"></i> 发送
         </button>
       </div>
@@ -285,6 +299,16 @@ const readinessNotice = computed(() => {
   if (store.clearing || store.resolvingProposal) return '请等待当前操作完成。'
   if (store.busy) return '请等待当前回复完成。'
   if (store.refreshing) return '正在刷新 Copilot 状态。'
+  const agent = store.status.eccMcp
+  if (agent?.missingPrerequisites?.length) {
+    const names = agent.missingPrerequisites
+      .map((id) => (id === 'pdk:ics55' ? 'ICS55 9T PDK' : id))
+      .join('、')
+    return `缺少本地组件（${names}），ECC Agent 暂不可用。`
+  }
+  if (agent && ['error', 'unsupported_cli'].includes(agent.availability)) {
+    return agent.detail ? `ECC Agent 不可用：${agent.detail}` : 'ECC Agent 不可用。'
+  }
   const config = store.status.config
   if (
     config.sourceKind === 'offline' ||
@@ -292,6 +316,11 @@ const readinessNotice = computed(() => {
   )
     return '请先配置可用模型。'
   return '请等待 ECC Agent 就绪。'
+})
+const sendButtonTitle = computed(() => {
+  if (!canSend.value) return readinessNotice.value
+  if (!draft.value.trim()) return '请先输入提问内容'
+  return '发送'
 })
 const workspaceLabel = computed(() => {
   const path = context.value?.workspacePath

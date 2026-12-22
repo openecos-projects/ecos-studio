@@ -89,8 +89,14 @@ export function createStudioRuntime(
   }
   async function agentEnvironment(base: NodeJS.ProcessEnv) {
     const env = applyEcosupBindingEnv(base, binding, 'backend')
-    env.ECC_PDK_ROOT ||= env.CHIPCOMPILER_ICS55_PDK_ROOT
-    if (!env.ECC_PDK_ROOT) {
+    let resolvedPdk: string | undefined
+    for (const candidate of [env.ECC_PDK_ROOT, env.CHIPCOMPILER_ICS55_PDK_ROOT]) {
+      if (candidate && (await isNineTrackPdk(candidate))) {
+        resolvedPdk = candidate
+        break
+      }
+    }
+    if (!resolvedPdk) {
       const inventory = await resources.getPdkInventoryService().listInstallations()
       for (const item of inventory) {
         if (
@@ -99,10 +105,15 @@ export function createStudioRuntime(
           item.readiness === 'ready' &&
           (await isNineTrackPdk(item.root))
         ) {
-          env.ECC_PDK_ROOT = env.CHIPCOMPILER_ICS55_PDK_ROOT = item.root
+          resolvedPdk = item.root
           break
         }
       }
+    }
+    if (resolvedPdk) {
+      env.ECC_PDK_ROOT = env.CHIPCOMPILER_ICS55_PDK_ROOT = resolvedPdk
+    } else {
+      env.ECC_PDK_ROOT ||= env.CHIPCOMPILER_ICS55_PDK_ROOT
     }
     // Agent v1 discovers Verilator on PATH and filters the Sizer and Kepler
     // root variables before spawning ECC. Keep their binaries reachable.

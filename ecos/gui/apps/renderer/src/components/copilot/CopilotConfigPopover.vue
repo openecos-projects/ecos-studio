@@ -20,6 +20,14 @@
             高级配置
           </button>
         </div>
+        <button
+          v-if="store.showConfig"
+          type="button"
+          aria-label="完成设置"
+          @click="store.showConfig = false"
+        >
+          完成
+        </button>
       </div>
     </div>
     <CopilotSimpleModelSetup

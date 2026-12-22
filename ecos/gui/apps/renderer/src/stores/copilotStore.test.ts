@@ -174,4 +174,34 @@ describe('Copilot renderer store', () => {
       requiresConfirmation: false,
     })
   })
+
+  it('refreshes status and resets coding_repair role after importing a local config', async () => {
+    const { store, api } = setup()
+    const imported = {
+      mode: 'byok',
+      sourceKind: 'cloud-byok',
+      policy: 'workspace-write',
+      model: 'deepseek-flash',
+      byokProvider: 'anthropic',
+      baseUrl: 'https://api.example.test',
+      localCliTool: 'claude',
+      credentialMode: 'file',
+      hasApiKey: true,
+      encryptionAvailable: false,
+      roleBindings: { chat: '', coding_repair: '' },
+    }
+    ;(api.copilot as Record<string, unknown>).importLocalConfig = vi.fn(
+      async () => imported,
+    )
+    await store.refresh()
+    store.role = 'coding_repair'
+    const callsBefore = api.copilot.getStatus.mock.calls.length
+    const saved = await store.importLocalConfig({
+      sourcePath: '/tmp/ai.env',
+      allowExternal: true,
+    })
+    expect(saved).toEqual(imported)
+    expect(store.role).toBe('chat')
+    expect(api.copilot.getStatus.mock.calls.length).toBeGreaterThan(callsBefore)
+  })
 })

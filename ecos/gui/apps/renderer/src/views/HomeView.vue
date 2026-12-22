@@ -26,16 +26,6 @@
             @viewer="action('viewer')"
             @signoff="reviewSignoff"
           />
-          <ProjectQuickPpaPanel
-            v-if="workspacePath && tab === 'flow'"
-            :key="workspacePath"
-            :workspace-path="workspacePath"
-            :project-root="projectRoot"
-            :revision="revision"
-            :configuration="configuration"
-            :floorplan="steps.some((s) => ['floorplan', 'pre_floorplan'].includes(s.id))"
-            :disabled="busy"
-          />
           <details open class="tools-disclosure">
             <summary>AI 调参与收敛工具</summary>
             <div class="ai-workspace-tools">
@@ -72,11 +62,13 @@
                 :overflow="recipeMetrics.overflow"
                 @refresh="action('refresh')"
                 @open-workspace="openRepairedWorkspace"
+                @rtl-assessment="router.push('/area-estimate')"
               />
             </div>
           </details>
           <WorkspaceWorkbenchHeader
             @autopilot="openAutopilot"
+            @rtl-assessment="router.push('/area-estimate')"
             :guided="copilot.experienceMode === 'beginner'"
             :active-autopilot="activeAutopilot"
             :name="name"
@@ -445,7 +437,6 @@
 </template>
 
 <script setup lang="ts">
-import ProjectQuickPpaPanel from './area/ProjectQuickPpaPanel.vue'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { parsePersistedStepFailure, type RemediationAction } from '@ecos-studio/shared'
 import {

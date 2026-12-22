@@ -71,3 +71,52 @@ it('exposes the candidate ECC during first verification and rolls back either ac
   expect(options.externalEccBinDir).toBe(first.bin)
   expect(runtime.profileBinding()).toBe(first)
 })
+
+it('falls back to a ready 9T PDK from inventory when inherited PDK env points to legacy v1', async ({
+  onTestFinished,
+}) => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-runtime-pdk-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const legacyV1 = join(root, 'pdk-v1')
+  const managedV2 = join(root, 'pdk-v2')
+  await mkdir(legacyV1)
+  await mkdir(managedV2)
+  await writeFile(join(managedV2, 'VERSION'), 'ics55-v2\n')
+  const options: EccRuntimeEnvOptions = {
+    appPath: root,
+    cwd: root,
+    userDataPath: root,
+    env: { HOME: root, CHIPCOMPILER_ICS55_PDK_ROOT: legacyV1 },
+    platform: 'linux',
+    isPackaged: false,
+  }
+  const resources = new ResourceManagerService({
+    resourcesDir: join(root, 'resources'),
+    pdksDir: join(root, 'pdks'),
+    verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+  })
+  await resources.getPdkInventoryService().importInstallation({
+    root: managedV2,
+    displayName: 'ICS55 9T 2.0.0',
+    familyId: 'ics55',
+    version: '2.0.0',
+  })
+  const installer = new CliInstallerService({
+    resourceManager: resources,
+    env: options.env,
+  })
+  onTestFinished(() => installer.dispose())
+  const runtime = createStudioRuntime(
+    options,
+    undefined,
+    resources,
+    installer,
+    () => false,
+  )
+  const resolved = await runtime.agentEnvironment({
+    PATH: '/usr/bin',
+    CHIPCOMPILER_ICS55_PDK_ROOT: legacyV1,
+  })
+  expect(resolved.ECC_PDK_ROOT).toBe(managedV2)
+  expect(resolved.CHIPCOMPILER_ICS55_PDK_ROOT).toBe(managedV2)
+})

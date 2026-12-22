@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, enableAutoUnmount } from '@vue/test-utils'
 import { ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import {
+  summarizePpa,
+  type AreaEstimateResult,
+  type TimingEstimateResult,
+} from '@ecos-studio/shared'
 import timingFixture from '../../../../../packages/ai-core/src/__tests__/timing.json'
 import {
   analyzePostSynthTiming,
@@ -10,7 +16,9 @@ import {
   type EccAreaMeasurementV1,
 } from '@ecos/ai-core'
 import fixture from '../../../../../packages/ai-core/src/__tests__/area.json'
+import { useNotificationStore } from '@/stores/notificationStore'
 import AreaEstimateView from './AreaEstimateView.vue'
+import { optimizationPrompt, recentPpa } from './quickPpa'
 
 enableAutoUnmount(afterEach)
 const run = vi.fn(),
@@ -21,7 +29,9 @@ const run = vi.fn(),
   timingCancel = vi.fn(),
   pickFiles = vi.fn(),
   cancel = vi.fn(),
-  update = vi.fn()
+  update = vi.fn(),
+  invalidateWorkspaceResources = vi.fn(),
+  askCopilot = vi.fn()
 const steps = [{ name: 'pre_floorplan' }]
 const currentProject = ref<{ name: string; path: string }>()
 const workspaceSession = ref({
@@ -29,12 +39,12 @@ const workspaceSession = ref({
   sessionId: 's',
   workspaceRevision: 7,
 })
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: { run: '1' } }) }))
+vi.mock('@/composables/useAskCopilot', () => ({ useAskCopilot: () => ({ askCopilot }) }))
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
     currentProject,
     workspaceSession,
-    invalidateWorkspaceResources: vi.fn(),
+    invalidateWorkspaceResources,
   }),
 }))
 vi.mock('@/platform/desktop', () => ({
@@ -57,7 +67,7 @@ vi.mock('@/api/workspace', () => ({
 function report(
   status: EccAreaMeasurementV1['status'] = 'complete',
   targetFrequencyMhz = 100,
-) {
+): AreaEstimateResult {
   const measurement = { ...fixture, status } as EccAreaMeasurementV1
   const physicalEstimate = estimatePhysicalImplementation({
     measurement,
@@ -79,7 +89,10 @@ function report(
       : null,
   }
 }
-function timingReport(mode: 'combined' | 'timing' = 'combined', frequency?: number) {
+function timingReport(
+  mode: 'combined' | 'timing' = 'combined',
+  frequency?: number,
+): TimingEstimateResult {
   const measurement = timingFixture as EccTimingMeasurementV1
   return {
     ...report(),
@@ -100,6 +113,8 @@ function timingReport(mode: 'combined' | 'timing' = 'combined', frequency?: numb
   }
 }
 beforeEach(() => {
+  recentPpa.clear()
+  useNotificationStore().clear()
   workspaceSession.value.workspaceRevision = 7
   timingRun.mockResolvedValue(timingReport())
   timingWhatIf.mockResolvedValue(timingReport('combined', 400))
@@ -108,11 +123,26 @@ beforeEach(() => {
   run.mockResolvedValue(report())
   whatIf.mockResolvedValue(report('complete', 200))
 })
-function mountView() {
-  return mount(AreaEstimateView, { global: { stubs: { RouterLink: true } } })
+async function mountAssessment(path = '/area-estimate') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/area-estimate', component: AreaEstimateView },
+      { path: '/workspace/home', component: { template: '<div />' } },
+    ],
+  })
+  await router.push(path)
+  const view = mount(AreaEstimateView, {
+    attachTo: document.body,
+    global: { plugins: [router] },
+  })
+  return { view, router }
+}
+async function mountView(path?: string) {
+  return (await mountAssessment(path)).view
 }
 it('renders local measurements, scenario waterfall, all risks and offline fit, then reprojects without ECC', async () => {
-  const view = mountView()
+  const view = await mountView()
   await view.findAll('.mode')[1].trigger('click')
   await view.get('textarea').setValue('module test; endmodule')
   await view.get('form').trigger('submit')
@@ -152,7 +182,7 @@ it.each([
   ['unresolved_blackbox', 'UNRESOLVED_MACRO_GEOMETRY'],
 ] as const)('hides die totals and fit for %s', async (status, reason) => {
   run.mockResolvedValue(report(status))
-  const view = mountView()
+  const view = await mountView()
   await view.findAll('.mode')[1].trigger('click')
   await view.get('textarea').setValue('module test; endmodule')
   await view.get('form').trigger('submit')
@@ -161,11 +191,14 @@ it.each([
   expect(view.text()).not.toContain('预估 Die')
   expect(view.text()).not.toContain('area_only')
 })
-it('submits the active workspace with its clock settings and applies only core_util with a revision guard', async () => {
+it('applies only core_util with a revision guard, confirms the update and returns to the workspace', async () => {
   currentProject.value = { name: 'demo', path: '/w' }
-  update.mockResolvedValue({ workspaceRevision: 8 })
-  const view = mountView()
+  const pending = Promise.withResolvers<{ workspaceRevision: number }>()
+  update.mockReturnValueOnce(pending.promise)
+  const { view, router } = await mountAssessment('/area-estimate?run=1')
   await flushPromises()
+  expect(view.get('header a').text()).toBe('← 返回工作区')
+  expect(view.get('header a').attributes('href')).toBe('/workspace/home')
   expect(timingRun).toHaveBeenCalledWith(
     expect.objectContaining({
       workspacePath: '/w',
@@ -174,8 +207,16 @@ it('submits the active workspace with its clock settings and applies only core_u
       targetFrequencyMhz: 100,
     }),
   )
-  await view.get('section button.primary').trigger('click')
-  await flushPromises()
+  const apply = view.get('section button.primary')
+  expect(apply.text()).toBe('应用推荐 core_util 并返回工作区')
+  await apply.trigger('click')
+  expect(apply.text()).toBe('应用中…')
+  expect(router.currentRoute.value.path).toBe('/area-estimate')
+  const coreUtil = Number(
+    timingReport().physicalEstimate!.scenarios!.recommended.recommendedCoreUtil.toFixed(
+      4,
+    ),
+  )
   expect(update).toHaveBeenCalledWith(
     expect.objectContaining({
       workspaceHandle: 'handle',
@@ -183,20 +224,107 @@ it('submits the active workspace with its clock settings and applies only core_u
       configuration: {
         design: {},
         pdk: {},
-        parameters: {
-          'floorplan.core_util': Number(
-            timingReport().physicalEstimate!.scenarios?.recommended.recommendedCoreUtil.toFixed(
-              4,
-            ),
-          ),
-        },
+        parameters: { 'floorplan.core_util': coreUtil },
       },
     }),
   )
-  expect(view.text()).toContain('已应用推荐')
+  pending.resolve({ workspaceRevision: 8 })
+  await flushPromises()
+  expect(workspaceSession.value.workspaceRevision).toBe(8)
+  expect(invalidateWorkspaceResources).toHaveBeenCalledExactlyOnceWith('all')
+  expect(useNotificationStore().notifications.value).toEqual([
+    expect.objectContaining({
+      title: '已更新工作区配置',
+      message: `已将 floorplan.core_util 更新为 ${coreUtil}，已返回工作区（未自动启动流程）。`,
+      severity: 'info',
+    }),
+  ])
+  expect(router.currentRoute.value.path).toBe('/workspace/home')
+  expect(timingRun).toHaveBeenCalledOnce()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('stays on the assessment after a rejected save and blocks applying a timing projection', async () => {
+  currentProject.value = { name: 'demo', path: '/w' }
+  update.mockRejectedValueOnce(Error('工作区配置版本已变更'))
+  const { view, router } = await mountAssessment('/area-estimate?run=1')
+  await flushPromises()
+  await view.get('section button.primary').trigger('click')
+  await flushPromises()
+  expect(view.text()).toContain('工作区配置版本已变更')
+  expect(router.currentRoute.value.path).toBe('/area-estimate')
+  expect(workspaceSession.value.workspaceRevision).toBe(7)
+  expect(invalidateWorkspaceResources).not.toHaveBeenCalled()
+  expect(useNotificationStore().notifications.value).toEqual([])
   await view.get('[aria-label=时序目标频率]').setValue('400')
   await flushPromises()
   expect(view.get('section button.primary').attributes('disabled')).toBeDefined()
+})
+
+it('restores the last workspace summary without synthesis and compares a new run with it', async () => {
+  currentProject.value = { name: 'demo', path: '/w' }
+  const before = timingReport()
+  const after = timingReport('combined', 200)
+  after.measurement = {
+    ...after.measurement,
+    profileId: 'timing-opt-v1',
+    areaMeasurement: {
+      ...after.measurement.areaMeasurement!,
+      mappedStdCellAreaUm2:
+        before.measurement.areaMeasurement!.mappedStdCellAreaUm2 * 0.9,
+    },
+  }
+  timingRun.mockResolvedValueOnce(before).mockResolvedValueOnce(after)
+  const first = await mountView()
+  await flushPromises()
+  expect(timingRun).not.toHaveBeenCalled()
+  await first.get('form').trigger('submit')
+  await flushPromises()
+  expect(recentPpa.get('/w')).toEqual([
+    {
+      estimate: summarizePpa(before),
+      workspace: '/w',
+      revision: 7,
+      targetProfile: 'mpc-frame',
+    },
+  ])
+  expect(first.text()).not.toContain('RTL Before → After')
+  first.unmount()
+
+  workspaceSession.value.workspaceRevision = 8
+  const view = await mountView()
+  await flushPromises()
+  expect(timingRun).toHaveBeenCalledOnce()
+  const history = view.get('[aria-label="工作区快速评估记录"]')
+  expect(history.get('summary').text()).toBe('上次快速评估摘要')
+  expect(history.text()).toContain('工作区配置已变更')
+  const [rerun, optimize] = history.findAll<HTMLButtonElement>('button')
+  expect(rerun.text()).toBe('重新评估')
+  expect(optimize.text()).toBe('让 AI 分析并优化关键路径')
+  await optimize.trigger('click')
+  expect(askCopilot).toHaveBeenLastCalledWith({
+    prompt: optimizationPrompt(summarizePpa(before)),
+    workspacePath: '/w',
+  })
+  await view.get('[aria-label=时序策略]').setValue('timing-opt-v1')
+  const form = view.get<HTMLFormElement>('form').element
+  expect(rerun.element.form).toBe(form)
+  // Happy DOM reports a step mismatch for the valid default aspect ratio.
+  form.noValidate = true
+  rerun.element.click()
+  await flushPromises()
+  expect(timingRun).toHaveBeenCalledTimes(2)
+  expect(history.text()).toContain('RTL Before → After')
+  expect(history.text()).toContain('ΔMapped Area -10.00 %')
+  expect(history.text()).toContain('两次评估条件不同，差值仅供参考。')
+  expect(history.text()).not.toContain('工作区配置已变更')
+  await history.get('button').trigger('click')
+  expect(askCopilot).toHaveBeenLastCalledWith({
+    prompt: optimizationPrompt(summarizePpa(after)),
+    workspacePath: '/w',
+  })
+  await view.get('header button[aria-pressed=false]').trigger('click')
+  expect(view.find('[aria-label="工作区快速评估记录"]').exists()).toBe(false)
 })
 it('keeps picked sources in order and offers cancellation while running', async () => {
   const files = [
@@ -205,7 +333,7 @@ it('keeps picked sources in order and offers cancellation while running', async 
   ]
   pickFiles.mockResolvedValue(files)
   run.mockImplementation(() => new Promise(() => {}))
-  const view = mountView()
+  const view = await mountView()
   await view.findAll('.mode')[1].trigger('click')
   await view.get('form button[type=button]').trigger('click')
   await flushPromises()
@@ -219,7 +347,7 @@ it('requires a floorplanning flow to apply core_util', async () => {
   currentProject.value = { name: 'demo', path: '/w' }
   steps[0].name = 'synthesis'
   try {
-    const view = mountView()
+    const view = await mountView('/area-estimate?run=1')
     await flushPromises()
     expect(view.get('section button.primary').attributes('disabled')).toBeDefined()
     expect(view.text()).toContain('没有 Floorplan')
@@ -229,7 +357,7 @@ it('requires a floorplanning flow to apply core_util', async () => {
 })
 
 it('defaults to one combined run with expandable measured paths and reprojects both reports', async () => {
-  const view = mountView()
+  const view = await mountView()
   expect(view.findAll('.mode')[0].attributes('aria-pressed')).toBe('true')
   await view.get('[aria-label="RTL 编辑器"]').setValue('module test; endmodule')
   await view.get('form').trigger('submit')
@@ -279,7 +407,7 @@ it('defaults to one combined run with expandable measured paths and reprojects b
 it('uses the local directory and SDC in timing-only mode without area controls', async () => {
   timingRun.mockResolvedValue(timingReport('timing'))
   pickDirectory.mockResolvedValue('/design')
-  const view = mountView()
+  const view = await mountView()
   await view.findAll('.mode')[2].trigger('click')
   await view.findAll('form button[type=button]')[1].trigger('click')
   await flushPromises()
@@ -307,7 +435,7 @@ it('switches the waterfall, preserves per-scenario utilization and applies the s
   currentProject.value = { name: 'demo', path: '/w' }
   timingWhatIf.mockResolvedValue(timingReport())
   update.mockResolvedValue({ workspaceRevision: 8 })
-  const view = mountView()
+  const view = await mountView('/area-estimate?run=1')
   await flushPromises()
   for (const name of ['compact', 'recommended', 'headroom']) {
     await view.get('input[value=' + name + ']').setValue()
@@ -335,7 +463,7 @@ it('switches the waterfall, preserves per-scenario utilization and applies the s
 it('discards a delayed timing projection after selecting area-only mode', async () => {
   const pending = Promise.withResolvers<ReturnType<typeof timingReport>>()
   timingWhatIf.mockReturnValueOnce(pending.promise)
-  const view = mountView()
+  const view = await mountView()
   await view.get('[aria-label="RTL 编辑器"]').setValue('module test; endmodule')
   await view.get('form').trigger('submit')
   await flushPromises()
@@ -360,7 +488,7 @@ it('keeps combined area available when STA cannot constrain paths', async () => 
     measurement,
     timingAnalysis: analyzePostSynthTiming({ measurement }),
   })
-  const view = mountView()
+  const view = await mountView()
   await view.get('[aria-label="RTL 编辑器"]').setValue('module test; endmodule')
   await view.get('form').trigger('submit')
   await flushPromises()

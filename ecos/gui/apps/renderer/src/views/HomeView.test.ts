@@ -268,6 +268,7 @@ async function render(query = '?keep=1', withFlowCards = false) {
     routes: [
       { path: '/workspace', component: HomeView },
       { path: '/workspace/projects', component: { template: '<div />' } },
+      { path: '/area-estimate', component: { template: '<div />' } },
     ],
   })
   await router.push('/workspace' + query)
@@ -297,6 +298,33 @@ async function render(query = '?keep=1', withFlowCards = false) {
   await flushPromises()
   return { wrapper, router }
 }
+
+it.each(['.tools-disclosure', '.workbench-more'])(
+  'opens the standalone RTL assessment from %s without inline results or an auto-run query',
+  async (selector) => {
+    const { wrapper, router } = await render('?tab=flow')
+    try {
+      expect(wrapper.find('[aria-label="项目快速面积与时序评估"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="工作区快速评估记录"]').exists()).toBe(false)
+      expect(wrapper.findComponent(WorkspaceWorkbenchHeader).exists()).toBe(true)
+      expect(wrapper.findComponent(WorkspaceFlowDashboard).exists()).toBe(true)
+      if (selector === '.workbench-more') {
+        wrapper.get('details.tools-disclosure').element.removeAttribute('open')
+        await wrapper.get('.workbench-more summary').trigger('click')
+      }
+      await wrapper
+        .get(selector)
+        .findAll('button')
+        .find((button) => button.text() === 'RTL 快速评估')!
+        .trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.fullPath).toBe('/area-estimate')
+      expect(runAllFlow).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 function layoutThumbnail(step: string): HomeLayoutThumbnail {
   return {

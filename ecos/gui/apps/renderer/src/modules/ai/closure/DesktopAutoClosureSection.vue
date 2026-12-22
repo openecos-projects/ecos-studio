@@ -24,6 +24,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   openWorkspace: [id: string, signoff?: boolean]
   refresh: []
+  rtlAssessment: []
 }>()
 const store = useCopilotStore()
 const policy = computed(() => store.status?.config.policy ?? 'candidate')
@@ -197,6 +198,7 @@ function layout(workspaceId: string) {
       <button class="wb-button" @click="openDesktopEntry('local_intake')">
         导入本地 RTL
       </button>
+      <button class="wb-button" @click="emit('rtlAssessment')">RTL 快速评估</button>
       <button
         v-if="projectRoot"
         class="wb-button"

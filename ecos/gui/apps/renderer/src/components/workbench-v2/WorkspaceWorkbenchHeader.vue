@@ -78,6 +78,7 @@ const emit = defineEmits<{
   switchWorkspace: [id: string]
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
   toggleSpec: []
+  rtlAssessment: []
 }>()
 const menu = ref<HTMLDetailsElement>()
 const menuTrigger = ref<HTMLElement>()
@@ -264,6 +265,12 @@ function switchWorkspace(event: Event, selectedId?: string) {
         <details ref="menu" class="workbench-more" @keydown.esc.prevent.stop="closeMenu">
           <summary ref="menuTrigger" class="wb-button">{{ w('moreShort') }}</summary>
           <div class="wb-stack surface-popover">
+            <button
+              class="wb-button"
+              @click="selectMenuAction(() => emit('rtlAssessment'))"
+            >
+              RTL 快速评估
+            </button>
             <button
               v-if="status === 'failed'"
               class="wb-button"
