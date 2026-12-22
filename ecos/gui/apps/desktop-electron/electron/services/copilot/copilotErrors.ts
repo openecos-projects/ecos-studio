@@ -28,6 +28,19 @@ export function copilotFailure(
   let message = 'Copilot turn failed.'
   if (blocked) message = 'Copilot endpoint blocked by egress policy.'
   else if (http) message = 'Copilot provider returned HTTP ' + http[1] + '.'
+  else if (/tool round limit/i.test(raw))
+    message = 'Copilot reached the tool round limit. Narrow the request and retry.'
+  else if (
+    /tool calling disabled|tool[ _-](?:permission|policy)[ _-]denied|tool.{0,100}(?:denied|blocked) by (?:tool )?policy|workspace write access required|requires workspace-write policy|insufficient ECC permissions/i.test(
+      raw,
+    )
+  )
+    message = 'Copilot tool access denied. Check the tool permissions for this workspace.'
+  else if (
+    (error instanceof Error && error.name === 'TimeoutError') ||
+    /timed out|timeout|MCP did not reply within/i.test(raw)
+  )
+    message = 'Copilot request timed out. Narrow the request or retry.'
   else if (provider)
     message = 'Copilot request failed. Check the provider configuration and connection.'
   else if (raw && !readEnvelope(error)) message = desktopText(redactSecrets(raw, key))

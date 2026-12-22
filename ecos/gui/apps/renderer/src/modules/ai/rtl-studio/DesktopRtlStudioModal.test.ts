@@ -23,6 +23,7 @@ const {
 vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: { generateDraft, simulateDraft, applyDraft, pickLocalRtl },
 }))
+vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
 vi.mock('@/stores/copilotStore', () => ({
   useCopilotStore: () => ({ status: { config } }),

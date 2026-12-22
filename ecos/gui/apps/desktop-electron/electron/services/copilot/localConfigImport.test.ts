@@ -30,7 +30,7 @@ describe('localConfigImport', () => {
       envFile,
       [
         'AI_MANAGED_PROVIDER_KIND=anthropic',
-        'AI_MANAGED_BASE_URL=https://api.wallvps.fun',
+        'AI_MANAGED_BASE_URL=https://api.example.com',
         'AI_MANAGED_MODEL=deepseek-flash',
         'AI_MANAGED_MODEL_LABEL=DeepSeek Flash (免费托管)',
         'AI_MANAGED_API_KEY=sk-secret-test-key-12345',
@@ -42,7 +42,7 @@ describe('localConfigImport', () => {
     expect(parsed!.candidate).toMatchObject({
       label: 'DeepSeek Flash (免费托管)',
       provider: 'anthropic',
-      baseUrl: 'https://api.wallvps.fun',
+      baseUrl: 'https://api.example.com',
       model: 'deepseek-flash',
       hasApiKey: true,
       networkScope: 'external',
@@ -59,7 +59,7 @@ describe('localConfigImport', () => {
       join(dir, 'claude-settings.json'),
       JSON.stringify({
         env: {
-          ANTHROPIC_BASE_URL: 'http://10.19.20.5:8080',
+          ANTHROPIC_BASE_URL: 'http://192.0.2.10:8080',
           ANTHROPIC_AUTH_TOKEN: 'tok-claude-lan',
           ANTHROPIC_MODEL: 'claude-lan-model',
         },
@@ -72,9 +72,9 @@ describe('localConfigImport', () => {
     )
     expect(parsedClaude?.candidate).toMatchObject({
       provider: 'anthropic',
-      baseUrl: 'http://10.19.20.5:8080',
+      baseUrl: 'http://192.0.2.10:8080',
       model: 'claude-lan-model',
-      networkScope: 'intranet',
+      networkScope: 'external',
       hasApiKey: true,
     })
 

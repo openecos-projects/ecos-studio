@@ -57,7 +57,19 @@ import {
 import { missingTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
 import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
+import { processNotFound } from './eccCli/cliProcess'
 import { readWorkspaceFlowFile } from './eccCli/persistedState'
+
+// ECC can unregister the active run between reading the manifest and inspecting
+// the process. Re-read once after that race, keeping revision checks intact.
+async function readOverviewSource<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read()
+  } catch (error) {
+    if (processNotFound(error)) return read().catch(() => null)
+    return null
+  }
+}
 
 interface BackendWorkspaceServiceOptions {
   workspaceRootProvider: {
@@ -719,26 +731,20 @@ export class BackendWorkspaceService {
   }
 
   private async readManifest(workspaceRoot: string): Promise<ProjectManifest | null> {
-    try {
-      return await this.options.projectManagementReadService.readManifest(
-        dirname(workspaceRoot),
-      )
-    } catch {
-      return null
-    }
+    return readOverviewSource(() =>
+      this.options.projectManagementReadService.readManifest(dirname(workspaceRoot)),
+    )
   }
 
   private async readEngineeringSnapshot(
     workspaceRoot: string,
   ): Promise<ProjectEngineeringSnapshotReadResult | null> {
-    try {
-      return await this.options.projectManagementReadService.readEngineeringSnapshot({
+    return readOverviewSource(() =>
+      this.options.projectManagementReadService.readEngineeringSnapshot({
         projectRoot: dirname(workspaceRoot),
         workspacePath: workspaceRoot,
-      })
-    } catch {
-      return null
-    }
+      }),
+    )
   }
 
   private async readWorkspaceFlow(workspaceRoot: string) {

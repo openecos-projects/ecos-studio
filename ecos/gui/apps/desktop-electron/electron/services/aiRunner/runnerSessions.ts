@@ -133,6 +133,11 @@ export class RunnerSessions {
           record.errorMessage ??= '执行失败，请检查 ECC 工作区和运行记录。'
         }
         if (next?.autopilot) {
+          for (const attempt of next.autopilot.repairHistory) {
+            if (attempt.status !== 'running') continue
+            attempt.status = 'cancelled'
+            attempt.finishedAt = record.finishedAt
+          }
           next.autopilot.activeJobId = null
           next.autopilot.pendingDecision = null
         }

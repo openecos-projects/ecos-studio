@@ -209,7 +209,10 @@ export class ByokMcpCopilotAdapter {
           this.fetchImpl,
           Boolean(apiKey),
         )
-      for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      let emittedText = ''
+      let synthesizing = false
+      for (let round = 0; ; round++) {
+        turn.signal.throwIfAborted()
         const signal = AbortSignal.any([turn.signal, AbortSignal.timeout(60_000)])
         let response = await fetchRound(signal)
         if (
@@ -247,13 +250,34 @@ export class ByokMcpCopilotAdapter {
         const reply = await readProviderTurn(
           response.body,
           config.byokProvider,
-          (text) => turn.emit({ type: 'text.delta', text }),
+          (text) => {
+            emittedText += text
+            turn.emit({ type: 'text.delta', text })
+          },
           signal,
         )
-        if (!reply.calls.length) return
+        if (synthesizing) {
+          if (!reply.text.trim())
+            turn.emit({
+              type: 'text.delta',
+              text: '模型完成了工具查询，但未生成最终文字结论，请缩小范围或重试。',
+            })
+          return
+        }
+        // Each previous round contributed tool results. Do not append unanswered
+        // tool calls to the history sent for the final text-only response.
+        if (!reply.calls.length && (round === 0 || emittedText.trim())) return
         if (!toolsEnabled || !mcp) throw Error('Tool calling disabled.')
-        if (round === MAX_TOOL_ROUNDS)
-          throw new Error('Copilot reached the tool round limit.')
+        if (!reply.calls.length || round === MAX_TOOL_ROUNDS) {
+          synthesizing = true
+          toolsEnabled = false
+          messages.push({
+            role: 'user',
+            content:
+              'Tool calls are closed. Give a concise final answer using the collected tool results. State any remaining uncertainty.',
+          })
+          continue
+        }
         messages.push(
           anthropic
             ? { role: 'assistant', content: reply.anthropicContent }

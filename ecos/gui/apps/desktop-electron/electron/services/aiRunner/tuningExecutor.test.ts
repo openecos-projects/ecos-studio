@@ -1,7 +1,10 @@
 import * as transport from '../copilot/providerTransport'
 import { beforeEach, afterEach, it, vi, expect } from 'vitest'
 import { TestRunner, outcome } from './runnerTestKit'
-import { selectParetoFrontier } from '@ecos/ai-core/ppa'
+import {
+  estimateBackendInflationSafetyWindow,
+  selectParetoFrontier,
+} from '@ecos/ai-core/ppa'
 
 let h: TestRunner
 beforeEach(() => {
@@ -11,6 +14,36 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await h.dispose()
 })
+
+it.each([0.4997, undefined])(
+  'plans approval from configured utilization %s when placement metrics are missing',
+  async (configured) => {
+    h.ecc.baseline.mockResolvedValue({ ...outcome.metrics, coreUtilization: null })
+    await h.start({ ecc: { ...h.ecc, configuredCoreUtil: async () => configured } })
+    await h.client.startSession(
+      h.tune({ plannerMode: 'step_approval', budget: { candidatesPerRound: 4 } }),
+    )
+    const job = await h.wait('awaiting_approval', 'tune')
+    const t = job.tuning!
+    const round = t.rounds[0]
+    expect(t.inflationEstimate).toEqual(
+      estimateBackendInflationSafetyWindow({
+        priors: job.priors,
+        plannedCoreUtil: configured,
+        timingTight: false,
+      }),
+    )
+    if (configured) expect(round.analysisSummary).not.toContain('默认先验')
+    else expect(round.analysisSummary).toContain('默认先验')
+    expect(round.pendingProposals).toHaveLength(4)
+    for (const proposal of round.pendingProposals!) {
+      expect(proposal.sets).toContainEqual(
+        expect.stringMatching(/^floorplan\.core_util=/),
+      )
+      for (const set of proposal.sets) expect(proposal.rationale).toContain(set)
+    }
+  },
+)
 
 it('screens synthesis, prunes congestion, stops on stagnation and hardens a retained candidate', async () => {
   await h.start()

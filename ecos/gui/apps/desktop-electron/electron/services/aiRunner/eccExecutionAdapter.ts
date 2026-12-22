@@ -7,8 +7,13 @@ import type {
   DesktopRtlFile,
   WorkspaceMetricsSummary,
 } from '@ecos-studio/shared'
+import {
+  parseWorkspaceParametersText,
+  WORKSPACE_CONFIG_BASENAME,
+  JSON_PARAMETERS_BASENAME,
+} from '../workspaceParametersFile'
 import { verifyRtl } from '../ai/rtlChecks'
-import { EccCliProcess, EccCliCommandError } from '../eccCli/cliProcess'
+import { EccCliProcess, EccCliCommandError, processNotFound } from '../eccCli/cliProcess'
 import { readProjectManifest } from '../eccCli/persistedState'
 import { isPathWithinRoot } from '../pathScope'
 import { redactCredentials } from '../errorEnvelope'
@@ -71,6 +76,7 @@ export interface EccExecutionAdapter {
   launch(step: EccStep): Promise<void>
   inspect(step: EccStep): Promise<'running' | EccOutcome | undefined>
   cancel(step: EccStep): Promise<void>
+  configuredCoreUtil?(root: string, id: string): Promise<number | undefined>
   baseline(root: string, id: string): Promise<WorkspaceMetricsSummary | null>
   cleanup(root: string, id: string, parent: string, revision: number): Promise<void>
   resolveTargetStep?(
@@ -125,13 +131,20 @@ function processArgs(s: EccStep) {
   return [...args(s), '--run-id', s.runId]
 }
 
-function processNotFound(error: unknown) {
-  return (
-    error instanceof EccCliCommandError &&
-    (error.exitCode === 22 ||
-      error.code === 'process_not_found' ||
-      error.message.includes('process_not_found'))
-  )
+function coreUtil(params?: Record<string, unknown>) {
+  if (!params) return
+  const nested = (section: unknown, key: string) =>
+    section && typeof section === 'object'
+      ? (section as Record<string, unknown>)[key]
+      : undefined
+  const raw =
+    params['floorplan.core_util'] ??
+    nested(params.floorplan, 'core_util') ??
+    params.core_utilization ??
+    nested(params.core, 'utilization') ??
+    nested(params.core, 'utilitization')
+  const value = typeof raw === 'string' ? Number(raw) : raw
+  return typeof value === 'number' && value > 0 && value <= 1 ? value : undefined
 }
 
 export class EccCliAdapter implements EccExecutionAdapter {
@@ -202,6 +215,34 @@ export class EccCliAdapter implements EccExecutionAdapter {
     const w = await workspace(root, id)
     if (!w) throw Error('Unknown source workspace')
     return (await readMetrics(w.dir, id)).metrics
+  }
+  async configuredCoreUtil(root: string, id: string) {
+    const w = await workspace(root, id)
+    if (!w) throw Error('Unknown source workspace')
+    const params = await withSourceDirectory(
+      join(w.dir, 'home'),
+      async (home, verify) => {
+        for (const [file, format] of [
+          [WORKSPACE_CONFIG_BASENAME, 'toml'],
+          [JSON_PARAMETERS_BASENAME, 'json'],
+        ] as const) {
+          try {
+            const { content } = await readSourceText(
+              join(home, file),
+              4 * 1024 * 1024,
+              verify,
+            )
+            return parseWorkspaceParametersText(content, format, w.dir)
+          } catch (error) {
+            if (!missing(error)) throw error
+          }
+        }
+      },
+    )
+    const configured = coreUtil(params) ?? coreUtil(w.entry.parameter_patch)
+    if (configured != null) return configured
+    const snapshot = await engineering(w.dir, id)
+    return coreUtil(snapshot?.workspaceSpec?.parameters) ?? coreUtil(snapshot?.parameters)
   }
   async activeRun(root: string, id: string) {
     const w = await workspace(root, id)

@@ -25,11 +25,7 @@ import {
   tryCleanupTempInstallsLocked,
   sha256File,
 } from './cliInstallerAcquisition'
-import {
-  type CliSpawnLike,
-  parseVersionFromSelfCheckDetail,
-  runSelfCheck,
-} from './cliSelfCheck'
+import { type CliSpawnLike, runSelfCheckWithVersion } from './cliSelfCheck'
 import { CliInstallerEnvWriter } from './cliInstallerEnv'
 import {
   resolveDataHome,
@@ -304,13 +300,12 @@ export class CliInstallerService {
    */
   private async externalStatus(externalBinDir: string): Promise<CliInstallState> {
     const executable = join(externalBinDir, executableNameFor(this.platform))
-    const selfCheck = await runSelfCheck(
+    const { selfCheck, installedVersion } = await runSelfCheckWithVersion(
       this.spawnImpl,
       executable,
       await this.envWriter.buildRuntimeEnv(),
       this.selfCheckTimeoutMs,
     )
-    const installedVersion = parseVersionFromSelfCheckDetail(selfCheck.detail)
     const shimPath = this.installedShimPath()
     return {
       expectedVersion: this.expectedVersion,

@@ -27,10 +27,13 @@ import { enabled, plan } from './runnerPlanner'
 
 const now = () => new Date().toISOString()
 const steps = ECC_FLOW_STEPS.map(persistedStepName)
-function proposals(t: TuningSessionSnapshot): TuningCandidateProposal[] {
+function proposals(
+  t: TuningSessionSnapshot,
+  plannedCoreUtil?: number,
+): TuningCandidateProposal[] {
   const m = t.bestMetrics ?? t.baselineMetrics
   const recipes = buildIcs55_9tClosureRecipes(
-    { coreUtil: m?.coreUtilization },
+    { coreUtil: plannedCoreUtil },
     { setupWnsNs: m?.setupWns, holdWnsNs: m?.holdWns, drcCount: m?.drcCount },
   )
   const congested =
@@ -61,22 +64,20 @@ function proposals(t: TuningSessionSnapshot): TuningCandidateProposal[] {
     const delta =
       (direction * 0.03 + [0, -0.05, 0.04, -0.08][index]) / (1 + t.stagnationCount)
     const next = Math.max(0.25, Math.min(0.8, base + delta - 0.01 * t.currentRound))
+    const sets = [
+      ...(t.targets.fromStep === 'synthesis'
+        ? ['synthesis.strategy=' + strategies[(primary + index + t.currentRound - 1) % 4]]
+        : []),
+      ...recipe.sets.map((v) =>
+        v.startsWith('floorplan.core_util=')
+          ? 'floorplan.core_util=' + next.toFixed(3)
+          : v,
+      ),
+    ]
     return {
       label: recipe.title + ' ' + (index + 1),
-      rationale: recipe.summary,
-      sets: [
-        ...(t.targets.fromStep === 'synthesis'
-          ? [
-              'synthesis.strategy=' +
-                strategies[(primary + index + t.currentRound - 1) % 4],
-            ]
-          : []),
-        ...recipe.sets.map((v) =>
-          v.startsWith('floorplan.core_util=')
-            ? 'floorplan.core_util=' + next.toFixed(3)
-            : v,
-        ),
-      ],
+      rationale: recipe.title + '，本轮采用 ' + sets.join('、') + '。',
+      sets,
       parentWorkspaceId: t.bestCandidateWorkspaceId ?? t.sourceWorkspaceId,
     }
   })
@@ -85,9 +86,18 @@ async function newRound(ctx: ExecutionContext) {
   const t = ctx.job.tuning!
   t.status = 'planning'
   const m = t.bestMetrics ?? t.baselineMetrics
+  const previous = t.bestEffectiveParams?.['floorplan.core_util']
+  const plannedCoreUtil =
+    m?.coreUtilization ??
+    (typeof previous === 'number'
+      ? previous
+      : await ctx.ecc.configuredCoreUtil?.(
+          t.projectRoot,
+          t.bestCandidateWorkspaceId ?? t.sourceWorkspaceId,
+        ))
   t.inflationEstimate = estimateBackendInflationSafetyWindow({
     priors: ctx.job.priors,
-    plannedCoreUtil: m?.coreUtilization,
+    plannedCoreUtil,
     timingTight: (m?.setupWns ?? 0) < 0,
   })
   const managed = enabled(ctx) && ['auto', 'managed_llm'].includes(t.plannerMode)
@@ -102,11 +112,14 @@ async function newRound(ctx: ExecutionContext) {
     roundIndex: ++t.currentRound,
     plannerUsed: proposed ? 'managed_llm' : 'deterministic',
     fallbackReason: managed && !proposed ? '模型不可用或提案未通过校验。' : null,
-    analysisSummary: t.inflationEstimate.summary,
+    analysisSummary:
+      plannedCoreUtil == null
+        ? '未测得或配置 core_util，以下估算基于默认先验。' + t.inflationEstimate.summary
+        : t.inflationEstimate.summary,
     createdAt: now(),
     improved: false,
     proposedCandidates: [],
-    pendingProposals: proposed ?? proposals(t),
+    pendingProposals: proposed ?? proposals(t, plannedCoreUtil),
   }
   t.rounds.push(round)
   if (t.plannerMode === 'step_approval') t.status = 'awaiting_approval'

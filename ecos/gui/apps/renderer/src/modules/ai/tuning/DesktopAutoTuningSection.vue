@@ -20,7 +20,10 @@ const props = defineProps<{
   requestedId?: string
   standalone?: boolean
 }>()
-const emit = defineEmits<{ openWorkspace: [workspaceId: string] }>()
+const emit = defineEmits<{
+  openWorkspace: [workspaceId: string]
+  selectSession: [sessionId: string]
+}>()
 const expanded = ref(false)
 const launching = ref(false)
 const copilot = useCopilotStore()
@@ -42,6 +45,12 @@ const {
   (s) => isActiveTuningStatus(s.status),
   () => props.requestedId,
   true,
+)
+watch(
+  () => selected.value?.sessionId,
+  (id) => {
+    if (id && id !== props.requestedId) emit('selectSession', id)
+  },
 )
 const active = computed(() => sessions.value.find((s) => isActiveTuningStatus(s.status)))
 watch(

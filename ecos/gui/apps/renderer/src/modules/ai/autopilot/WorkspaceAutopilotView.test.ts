@@ -331,6 +331,63 @@ it('detects running manual flow operations from the background store and hides a
   ).toBe(false)
 })
 
+it('does not offer a cancelled repair run for takeover when the job ID is cleared', async () => {
+  vi.stubGlobal(
+    'confirm',
+    vi.fn(() => true),
+  )
+  try {
+    const repair = { ...running, status: 'repairing', pendingDecision: null }
+    const { view, api } = await render(
+      [{ ...repair, activeJobId: 'repair-run' }],
+      '?session=' + sessionId,
+      'detached_daemon',
+      {
+        manifestDocument: {
+          ...manifest,
+          runtime_processes: { main: { run_id: 'repair-run' } },
+        },
+      },
+    )
+    api.cancelSession.mockResolvedValue({ ...repair, status: 'cancelled' })
+    await click(view, '取消')
+    expect(api.cancelSession).toHaveBeenCalledWith(input)
+    expect(view.find('.attach-banner').exists()).toBe(false)
+    expect(view.text()).not.toContain('接管当前运行')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('temporarily suppresses an unidentified operation after cancellation on reload', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const updatedAt = new Date(Date.now() - 7000).toISOString()
+    const { view } = await render(
+      [{ ...running, status: 'cancelled', updatedAt }],
+      '?launch=1',
+      'detached_daemon',
+      {
+        operations: [
+          {
+            operationId: 'op-42',
+            projectRoot,
+            workspaceDirectory: projectRoot + '/build/main',
+            workspaceId: 'main',
+            state: 'running',
+          },
+        ],
+      },
+    )
+    expect(view.find('.attach-banner').exists()).toBe(false)
+    expect(view.get('button[type=submit]').text()).not.toContain('接管')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(view.get('.attach-banner').text()).toContain('op-42')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('defaults existing workspace progress to resume_existing and allows switching to fresh', async () => {
   const progressedManifest = {
     ...manifest,

@@ -70,6 +70,15 @@ export class EccCliCommandError extends Error {
   }
 }
 
+export function processNotFound(error: unknown) {
+  return (
+    error instanceof EccCliCommandError &&
+    (error.exitCode === 22 ||
+      error.code === 'process_not_found' ||
+      (!error.code && /\bprocess_not_found\b/.test(error.message)))
+  )
+}
+
 function jsonCommandError(stdout: string): { code: string; message: string } | undefined {
   if (!stdout.startsWith('[') && !stdout.startsWith('{')) return
   try {

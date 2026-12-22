@@ -1,19 +1,22 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { rememberProjectHistoryEntry } from '@/utils/projectHistory'
 import { resolveLocalProjectLaunchMode, useLocalProject } from './useLocalProject'
 
-const { pickLocalRtl, openProject, push, runAllFlow } = vi.hoisted(() => ({
+const { pickLocalRtl, openProject, push, runAllFlow, showToast } = vi.hoisted(() => ({
   pickLocalRtl: vi.fn(),
   openProject: vi.fn(),
   push: vi.fn(),
   runAllFlow: vi.fn(),
+  showToast: vi.fn(),
 }))
 
 vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: { pickLocalRtl },
 }))
+vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
 vi.mock('@/composables/useWorkspace', () => ({
-  useWorkspace: () => ({ openProject }),
+  useWorkspace: () => ({ openProject, showToast }),
 }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
@@ -106,6 +109,17 @@ describe('useLocalProject', () => {
     expect(runAllFlow).not.toHaveBeenCalled()
   })
 
+  it('warns without interrupting launch when the history write fails', async () => {
+    vi.mocked(rememberProjectHistoryEntry).mockRejectedValueOnce(Error('write failed'))
+    const local = useLocalProject(vi.fn())
+    await local.open({ projectPath: '/projects/alu', workspaceId: 'main' })
+    expect(rememberProjectHistoryEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/projects/alu', name: 'alu' }),
+    )
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }))
+    expect(push).toHaveBeenCalledOnce()
+  })
+
   it('records created project and surfaces an error if openProject returns false', async () => {
     openProject.mockResolvedValueOnce(false)
     const close = vi.fn()
@@ -121,6 +135,7 @@ describe('useLocalProject', () => {
       workspaceId: 'main',
     })
     expect(local.error.value).toContain('/projects/alu/main')
+    expect(rememberProjectHistoryEntry).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     expect(runAllFlow).not.toHaveBeenCalled()
   })

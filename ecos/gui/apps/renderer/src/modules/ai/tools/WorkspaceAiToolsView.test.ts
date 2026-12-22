@@ -110,6 +110,33 @@ it('loads closure from the tab query and selects the requested tuning session wh
   expect(router.currentRoute.value.query).toEqual({ tab: 'closure' })
 })
 
+it('keeps the tuning deep link in sync after launching and switching sessions', async () => {
+  const { view, router, api } = await render('?workspaceId=main&tuning=' + tuningId, [
+    tuningSession,
+  ])
+  const panel = view.getComponent(AiAutoTuningPanel)
+  expect(panel.props('selectedSessionId')).toBe(tuningId)
+  const nextId = 'tune-43'
+  api.startTuning.mockResolvedValue({
+    ...tuningSession,
+    id: nextId,
+    sessionId: nextId,
+    status: 'running_round',
+  })
+  await click(view, '启动调参')
+  await view.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(panel.props('selectedSessionId')).toBe(nextId)
+  expect(router.currentRoute.value.query).toEqual({ workspaceId: 'main', tuning: nextId })
+
+  await panel.get('select').setValue(tuningId)
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({
+    workspaceId: 'main',
+    tuning: tuningId,
+  })
+})
+
 it('shows live badges scoped to the workspace and opens the active Autopilot session', async () => {
   const { view, router, background, backend } = await render('?tuning=' + tuningId, [
     tuningSession,

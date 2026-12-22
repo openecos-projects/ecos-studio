@@ -100,6 +100,7 @@ import {
 } from './legacyMigration'
 import {
   assertEccCliPlatformSupported,
+  processNotFound,
   EccCliCommandError,
   EccCliProcess,
   type EccCliProcessOptions,
@@ -2160,7 +2161,11 @@ export class EccCliRuntimeService {
           '--no-wait',
         ])
         .catch((error) => {
-          if (!(error instanceof EccCliCommandError) || error.exitCode !== 20) throw error
+          if (
+            !processNotFound(error) &&
+            (!(error instanceof EccCliCommandError) || error.exitCode !== 20)
+          )
+            throw error
         })
       await this.refreshOperation(tracked)
     } catch (error) {
@@ -2321,7 +2326,7 @@ export class EccCliRuntimeService {
       ])
       return true
     } catch (error) {
-      if (error instanceof EccCliCommandError && error.exitCode === 22) return false
+      if (processNotFound(error)) return false
       throw error
     }
   }
