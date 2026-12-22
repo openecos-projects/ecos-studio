@@ -101,10 +101,13 @@ it.skipIf(process.env.ECOS_E2E_FRONTEND_RUNTIME !== '1')(
         },
         [root, rtl, suite],
       )
-      await page.getByText('Frontend Design', { exact: true }).click()
+      await page.getByText('Frontend RTL Design', { exact: true }).click()
       const click = (name: string) =>
         page.locator('button').filter({ hasText: name }).click()
-      await page.getByText('New Workspace', { exact: true }).click()
+      await page
+        .locator('main > header')
+        .getByText('New Workspace', { exact: true })
+        .click()
       await click('Create Project')
       await page.getByPlaceholder('Choose where to create the project...').click()
       await page.getByPlaceholder('e.g. project_fe').fill('counter')

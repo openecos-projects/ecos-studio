@@ -3,8 +3,8 @@
     visible
     modal
     :draggable="false"
-    :closable="!saving"
-    :close-on-escape="!saving"
+    :closable="!saving && !toolBusy"
+    :close-on-escape="!saving && !toolBusy"
     aria-label="Review setup"
     :style="{ width: 'min(810px, calc(100vw - 48px))' }"
     :pt="{
@@ -95,28 +95,47 @@
         </svg>
       </section>
       <section class="checks">
-        <h3>Review checks</h3>
-        <div v-for="row in rows" :key="row.name" class="item">
-          <i aria-hidden="true" :class="row.icon"></i>
-          <div>
-            <strong>{{ row.name }}</strong>
-            <small
-              >{{ row.hint
-              }}<span v-if="warnings[row.tool]" :title="warnings[row.tool]">
-                · Tool unavailable</span
-              ></small
-            >
-          </div>
-          <input
-            v-if="'key' in row"
-            type="checkbox"
-            role="switch"
-            :aria-label="row.name"
-            v-model="draft[row.key]"
-            :disabled="locked"
-          />
-          <span v-else class="auto">{{ row.auto }}</span>
+        <div class="switcher">
+          <h3>{{ showTools ? 'Review tools' : 'Review checks' }}</h3>
+          <button type="button" :disabled="toolBusy" @click="showTools = !showTools">
+            <i
+              aria-hidden="true"
+              :class="showTools ? 'ri-arrow-left-line' : 'ri-tools-line'"
+            ></i>
+            {{ showTools ? 'Checks' : 'Manage tools' }}
+          </button>
         </div>
+        <FrontendReviewTools
+          v-if="showTools"
+          v-model:busy="toolBusy"
+          :checks="checks"
+          :warnings="warnings"
+          :disabled="disabled || readOnly || saving"
+          :recheck="recheck"
+        />
+        <template v-else>
+          <div v-for="row in rows" :key="row.name" class="item">
+            <i aria-hidden="true" :class="row.icon"></i>
+            <div>
+              <strong>{{ row.name }}</strong>
+              <small
+                >{{ row.hint
+                }}<span v-if="warnings[row.tool]" :title="warnings[row.tool]">
+                  · Tool unavailable</span
+                ></small
+              >
+            </div>
+            <input
+              v-if="'key' in row"
+              type="checkbox"
+              role="switch"
+              :aria-label="row.name"
+              v-model="draft[row.key]"
+              :disabled="locked"
+            />
+            <span v-else class="auto">{{ row.auto }}</span>
+          </div>
+        </template>
       </section>
     </div>
     <template #footer v-if="previous">
@@ -133,7 +152,7 @@
           <i aria-hidden="true" class="ri-information-line"></i> Tool status reflects
           saved settings.
         </div>
-        <button :disabled="saving" @click="emit('close')">
+        <button :disabled="saving || toolBusy" @click="emit('close')">
           {{ readOnly ? 'Close' : 'Cancel' }}
         </button>
         <template v-if="!readOnly">
@@ -151,6 +170,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
+import FrontendReviewTools from './FrontendReviewTools.vue'
 import Dialog from 'primevue/dialog'
 import {
   frontendReviewSettings,
@@ -165,12 +185,17 @@ const props = defineProps<{ root: string; topModule?: string; disabled: boolean 
 const emit = defineEmits<{ close: []; saved: [run: boolean] }>()
 const draft = ref(frontendReviewSettings({}))
 const previous = ref<FrontendReviewSettings>()
+const showTools = ref(false)
+const toolBusy = ref(false)
+const checks = ref<Record<string, { status: string; path?: string }>>({})
 const warnings = ref<Record<string, string>>({})
 const error = ref('')
 const toolError = ref('')
 const saving = ref(false)
 const readOnly = ref(false)
-const locked = computed(() => saving.value || readOnly.value || props.disabled)
+const locked = computed(
+  () => saving.value || toolBusy.value || readOnly.value || props.disabled,
+)
 const dirty = computed(() =>
   reviewSettingKeys.some((key) => previous.value?.[key] !== draft.value[key]),
 )
@@ -256,28 +281,37 @@ const rows = computed(
     ] as const,
 )
 
+async function recheck() {
+  const result = await resolveWorkspaceStepInfoApi({
+    step: 'review',
+    id: 'frontend_review_settings',
+  })
+  if (result.response !== 'available')
+    throw new Error(result.message.join(' ') || 'Review settings unavailable.')
+  const info = result.info
+  if (info.root !== props.root || !info.settings || typeof info.settings !== 'object')
+    throw new Error('Reopen Review setup in the active workspace.')
+  readOnly.value = info.readOnly === true
+  toolError.value = String(info.toolError || '')
+  warnings.value = {}
+  checks.value = {}
+  if (Array.isArray(info.tools))
+    for (const tool of info.tools) {
+      checks.value[tool.check] = tool
+      if (tool.status !== 'pass')
+        warnings.value[tool.check] =
+          tool.error || tool.remediation_cmd || tool.remediation || tool.status
+    }
+  if (!previous.value) {
+    previous.value = frontendReviewSettings(info.settings as Record<string, unknown>)
+    draft.value = { ...previous.value }
+  } else if (toolError.value) throw new Error(toolError.value)
+}
+
 async function load() {
   error.value = ''
   try {
-    const result = await resolveWorkspaceStepInfoApi({
-      step: 'review',
-      id: 'frontend_review_settings',
-    })
-    if (result.response !== 'available')
-      throw new Error(result.message.join(' ') || 'Review settings unavailable.')
-    const info = result.info
-    if (info.root !== props.root || !info.settings || typeof info.settings !== 'object')
-      throw new Error('Reopen Review setup in the active workspace.')
-    readOnly.value = info.readOnly === true
-    toolError.value = String(info.toolError || '')
-    if (Array.isArray(info.tools))
-      for (const tool of info.tools) {
-        if (tool.status !== 'pass')
-          warnings.value[tool.check] =
-            tool.error || tool.remediation_cmd || tool.remediation || tool.status
-      }
-    previous.value = frontendReviewSettings(info.settings as Record<string, unknown>)
-    draft.value = { ...previous.value }
+    await recheck()
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
@@ -432,8 +466,18 @@ svg {
   gap: 12px;
   padding: 9px 0;
 }
-.item:first-of-type {
-  margin-top: 6px;
+.switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.switcher button {
+  font-size: 12px;
+  color: var(--accent-color);
+  height: 27px;
+  padding: 0 9px;
 }
 .item:last-child {
   padding-bottom: 0;

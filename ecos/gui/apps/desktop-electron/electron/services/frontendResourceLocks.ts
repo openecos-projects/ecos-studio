@@ -3,8 +3,8 @@ import { electronLogger } from './logger'
 
 // Same release channel used by ECC-FE's resource manager.
 const CLI_REGISTRY = 'https://emin017.github.io/ecos-registry/tool-registry.json'
-const RELEASES =
-  'https://github.com/openecos-projects/ecos-resource-assets/releases/download'
+const PUBLISHER = 'https://github.com/openecos-projects/ecos-resource-assets/releases'
+const RELEASES = PUBLISHER + '/download'
 const FRONTEND_PACKAGES = new Set([
   'ecc-fe',
   'ecc-fe-soc-ysyx-am',
@@ -92,4 +92,73 @@ export async function reconcileFrontendLocks(
       error instanceof Error ? error.message : String(error),
     )
   }
+}
+
+// The default mirror has not yet published the optional crossing tools.
+// Match the versions used by ECC-FE acceptance. The standard installer still
+// verifies each archive against the published release digest before extraction.
+const crossingTools = [
+  {
+    name: 'clockcross',
+    display_name: 'ClockCross',
+    description: 'Clock and reset domain crossing checks for ECC-FE Review.',
+    version: '0.1.0',
+    sha256: 'cf2e9738ae7ef40cec9127db5ee475af3d0a101ecdc9c12cf4ec7725f51a619e',
+    size: 10213231,
+  },
+  {
+    name: 'rtl-buddy-cdc',
+    display_name: 'rtl-buddy-cdc',
+    description: 'Supplemental crossing checks using Yosys and SDC constraints.',
+    version: '0.8.2',
+    sha256: 'ff9a2d29fbe4f97e9aacb033d70eaf3c99cde71a04fab23a0250d7fac5569f6a',
+    size: 17652004,
+  },
+]
+
+export function includeCrossingTools(
+  tools: ResourceRegistry['tools'],
+  platform: string,
+): ResourceRegistry['tools'] {
+  const names = new Set(tools.map((tool) => tool.name))
+  if (platform !== 'linux-x86_64' || !names.has('ecc-fe') || !names.has('yosys'))
+    return tools
+  const result = [...tools]
+  for (const {
+    name,
+    display_name,
+    description,
+    version,
+    sha256,
+    size,
+  } of crossingTools) {
+    if (names.has(name)) continue
+    const tag = name + '-v' + version
+    const prefix = tag + '-' + platform
+    result.push({
+      name,
+      display_name,
+      description,
+      category: 'frontend',
+      homepage: PUBLISHER + '/tag/' + tag,
+      versions: [
+        {
+          version,
+          requires: ['tool:yosys'],
+          platforms: {
+            [platform]: {
+              url: RELEASES + '/' + tag + '/' + prefix + '.tar.gz',
+              sha256,
+              size,
+              strip_prefix: prefix,
+              packages: [],
+              supplemental_assets: [],
+              post_install: [],
+            },
+          },
+        },
+      ],
+    })
+  }
+  return result
 }

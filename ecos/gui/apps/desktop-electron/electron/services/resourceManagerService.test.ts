@@ -2155,6 +2155,63 @@ describe('ResourceManagerService', () => {
     expect(env.PATH?.split(':')).toEqual([join(ossRoot, 'bin'), '/usr/bin'])
   })
 
+  it('resolves Review tools and prioritizes standalone Slang for frontend workspaces', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const registryPath = join(root, 'registry.json')
+    await writeYosysRegistry(registryPath)
+    const dirs = testResourceDirs(root)
+    const service = new ResourceManagerService({
+      ...dirs,
+      registryUrl: 'file://' + registryPath,
+    })
+    const installed: Record<string, unknown> = {}
+    for (const name of ['slang', 'clockcross', 'rtl-buddy-cdc', 'yosys']) {
+      const path = join(dirs.toolsDir, name, '1')
+      await mkdir(join(path, 'bin'), { recursive: true })
+      const executables = name === 'yosys' ? ['bin/yosys', 'bin/slang'] : ['bin/' + name]
+      for (const file of executables)
+        await writeFile(join(path, file), '#!/bin/sh\n', { mode: 0o755 })
+      installed['tool:' + name] = {
+        type: 'tool',
+        name,
+        version: '1',
+        path,
+        executable: executables[0],
+        detected_executables: executables,
+        active: true,
+        managed: true,
+      }
+    }
+    await mkdir(dirs.resourcesDir, { recursive: true })
+    await writeFile(
+      join(dirs.resourcesDir, 'manifest.json'),
+      JSON.stringify({ schema_version: 1, installed }),
+    )
+    const options = { platform: 'linux', designTool: 'frontend' } as const
+    const env = await service.createRuntimeEnv({ PATH: '/usr/bin' }, options)
+    expect(env.ECOS_SLANG).toBe(join(dirs.toolsDir, 'slang/1/bin/slang'))
+    expect(env.ECOS_CLOCKCROSS).toBe(join(dirs.toolsDir, 'clockcross/1/bin/clockcross'))
+    expect(env.ECOS_RTL_BUDDY_CDC).toBe(
+      join(dirs.toolsDir, 'rtl-buddy-cdc/1/bin/rtl-buddy-cdc'),
+    )
+    const explicit = await service.createRuntimeEnv(
+      { ECOS_CLOCKCROSS: '/custom/clockcross' },
+      options,
+    )
+    expect(explicit.ECOS_CLOCKCROSS).toBe('/custom/clockcross')
+    const backend = await service.createRuntimeEnv(
+      {},
+      { platform: 'linux', designTool: 'backend' },
+    )
+    expect(backend.ECOS_CLOCKCROSS).toBeUndefined()
+    const sta = join(root, 'local-opensta')
+    await mkdir(join(sta, 'bin'), { recursive: true })
+    await writeFile(join(sta, 'bin/sta'), '#!/bin/sh\n', { mode: 0o755 })
+    await service.importLocalPath('tool:sta', sta)
+    const refreshed = await service.createRuntimeEnv({}, options)
+    expect(refreshed.PATH?.split(':')).toContain(join(sta, 'bin'))
+  })
+
   it('prefers standalone Verilator regardless of Resource Manager manifest order', async () => {
     const root = await createTempDir('ecos-resources-')
     const resourcesDir = join(root, 'state', 'resources')
@@ -9649,7 +9706,17 @@ describe('ResourceManagerService', () => {
     await mkdir(join(first, 'prtech'), { recursive: true })
     await mkdir(join(second, 'IP'), { recursive: true })
     await mkdir(join(second, 'prtech'), { recursive: true })
-    const service = new ResourceManagerService(testResourceDirs(root))
+    // getResource also loads registry metadata. Keep this local inventory test offline.
+    const registryPath = join(root, 'registry.json')
+    await writeIcs55Registry(registryPath, {
+      url: 'https://example.invalid/ics55.tar',
+      sha256: 'a'.repeat(64),
+      size: 20,
+    })
+    const service = new ResourceManagerService({
+      ...testResourceDirs(root),
+      registryUrl: 'file://' + registryPath,
+    })
 
     const firstResource = await service.importPdkPath(first)
     const duplicate = await service.importPdkPath(first)

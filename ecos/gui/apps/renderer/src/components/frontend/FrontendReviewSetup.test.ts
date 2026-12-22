@@ -3,15 +3,21 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FrontendReviewSetup from './FrontendReviewSetup.vue'
 
-const { read, update, pick } = vi.hoisted(() => ({
-  read: vi.fn(),
-  update: vi.fn(),
-  pick: vi.fn(),
-}))
+const { read, update, pick, install, onProgress, pickDirectory, importLocalPath } =
+  vi.hoisted(() => ({
+    read: vi.fn(),
+    install: vi.fn(),
+    onProgress: vi.fn(),
+    pickDirectory: vi.fn(),
+    importLocalPath: vi.fn(),
+    update: vi.fn(),
+    pick: vi.fn(),
+  }))
 vi.mock('@/api/workspaceResources', () => ({ resolveWorkspaceStepInfoApi: read }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
-    dialog: { pickFiles: pick },
+    dialog: { pickFiles: pick, pickDirectory },
+    resources: { install, onProgress, importLocalPath },
     workspace: { updateFrontendReview: update },
   }),
 }))
@@ -104,5 +110,83 @@ describe('Review setup', () => {
     const stale = await open({ root: '/other' })
     expect(stale.get('[role=alert]').text()).toContain('active workspace')
     expect(stale.find('.primary').exists()).toBe(false)
+  })
+})
+
+describe('Review tool management', () => {
+  const missing = {
+    check: 'clockcross',
+    status: 'attention',
+    remediation_cmd: 'untrusted hint',
+  }
+  it('installs the fixed resource, checks the runtime again and preserves the draft', async () => {
+    const off = vi.fn()
+    onProgress.mockReturnValue(off)
+    const w = await open({ tools: [missing] })
+    await w.get('#review_sdc').setValue('draft.sdc')
+    await w.get('.switcher button').trigger('click')
+    let finish!: () => void
+    install.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    )
+    await w.get('[aria-label="Install ClockCross"]').trigger('click')
+    expect(install).toHaveBeenCalledWith({ resourceId: 'tool:clockcross' })
+    expect(w.get('footer .primary').attributes('disabled')).toBeDefined()
+    read.mockResolvedValue({
+      response: 'available',
+      info: {
+        root,
+        settings: {},
+        tools: [
+          {
+            check: 'clockcross',
+            status: 'pass',
+            path: '/tools/clockcross/0.1.0/bin/clockcross',
+          },
+        ],
+      },
+    })
+    finish()
+    await flushPromises()
+    expect(off).toHaveBeenCalledOnce()
+    expect(w.get('.ready').text()).toBe('Ready')
+    expect(w.text()).toContain('…/0.1.0/bin/clockcross')
+    expect(w.find('[title="/tools/clockcross/0.1.0/bin/clockcross"]').exists()).toBe(true)
+    await w.get('.switcher button').trigger('click')
+    expect(w.text()).not.toContain('Tool unavailable')
+    expect((w.get('#review_sdc').element as HTMLInputElement).value).toBe('draft.sdc')
+    expect(update).not.toHaveBeenCalled()
+  })
+  it('imports a trusted local OpenSTA root only after the directory picker returns a path', async () => {
+    const w = await open()
+    await w.get('.switcher button').trigger('click')
+    const button = w.get('[aria-label="Import OpenSTA"]')
+    pickDirectory.mockResolvedValueOnce(null).mockResolvedValueOnce('/opt/opensta')
+    await button.trigger('click')
+    await flushPromises()
+    expect(importLocalPath).not.toHaveBeenCalled()
+    await button.trigger('click')
+    await flushPromises()
+    expect(importLocalPath).toHaveBeenCalledWith({
+      resourceId: 'tool:sta',
+      path: '/opt/opensta',
+    })
+    expect(w.text()).toContain('Registered')
+    expect(w.find('.ready').exists()).toBe(false)
+  })
+  it('reports install and runtime errors without claiming success', async () => {
+    const w = await open({ tools: [missing] })
+    await w.get('.switcher button').trigger('click')
+    install.mockRejectedValueOnce(new Error('Download failed'))
+    const button = w.get('[aria-label="Install ClockCross"]')
+    await button.trigger('click')
+    await flushPromises()
+    expect(w.get('[role=alert]').text()).toContain('Download failed')
+    await button.trigger('click')
+    await flushPromises()
+    expect(w.get('[role=alert]').text()).toContain('still unavailable')
+    expect(w.find('.ready').exists()).toBe(false)
   })
 })

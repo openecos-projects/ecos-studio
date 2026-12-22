@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { includeCrossingTools } from './frontendResourceLocks'
 import { ResourceManagerService, type ResourceRegistry } from './resourceManagerService'
 
 const studio = 'https://release.openecos.com/tools/registry.json'
@@ -127,4 +128,35 @@ it.each(['offline', 'mismatch', 'redirect'])(
 it('never contacts the CLI registry for a custom registry', async () => {
   const assets = await refresh({ custom: true })
   expect(assets.map((asset) => asset.sha256)).toEqual([previous, previous, previous])
+})
+
+it('fills only missing crossing releases on supported frontend registries', () => {
+  const entry = (name: string) => ({
+    name,
+    display_name: name,
+    description: '',
+    category: 'frontend',
+    homepage: '',
+    versions: [],
+  })
+  const tools = [entry('ecc-fe'), entry('yosys'), entry('clockcross')]
+  const resolved = includeCrossingTools(tools, 'linux-x86_64')
+  expect(resolved.map((t) => t.name)).toEqual([
+    'ecc-fe',
+    'yosys',
+    'clockcross',
+    'rtl-buddy-cdc',
+  ])
+  expect(resolved[2]).toBe(tools[2])
+  expect(resolved[3].versions[0]).toMatchObject({
+    requires: ['tool:yosys'],
+    platforms: {
+      'linux-x86_64': {
+        sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        post_install: [],
+      },
+    },
+  })
+  expect(includeCrossingTools(tools, 'darwin-arm64')).toEqual(tools)
+  expect(includeCrossingTools([tools[0]], 'linux-x86_64')).toHaveLength(1)
 })
