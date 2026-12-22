@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, provide, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, provide, shallowRef, watch } from 'vue'
 import { sectionBadgesKey } from '@/components/frontend/frontendSections'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import {
@@ -27,8 +27,10 @@ import { clearStepDashboardDataCache } from '../composables/useStepDashboardData
 import { useWorkspace } from '../composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { isActiveWorkspaceRoute } from '@/utils/workspaceNavigation'
 
-const { currentProject, workspaceSession } = useWorkspace()
+const { currentProject, workspaceSession, restoreActiveWorkspaceFileScope } =
+  useWorkspace()
 provide(sectionBadgesKey, shallowRef({}))
 const route = useRoute()
 const backendWorkspaceSession = useBackendWorkspaceSession()
@@ -37,6 +39,8 @@ const showLeftSidebar = computed(() => route.path !== '/workspace/projects')
 const workspaceViewKey = computed(() =>
   frontendSourceDraftScope(currentProject.value?.path, workspaceSession.value.sessionId),
 )
+let wrapperActive = true
+let restoreToken = 0
 
 watch(
   () =>
@@ -52,6 +56,7 @@ watch(
       state === 'active' &&
       (sessionId !== previousSessionId || previousState !== 'active')
     if (pathChanged || activeSessionReplaced) {
+      restoreToken += 1
       if (pathChanged || sessionId !== previousSessionId) {
         clearFrontendSourceDraftSession(
           frontendSourceDraftScope(previousPath, previousSessionId),
@@ -72,18 +77,54 @@ watch(
   },
 )
 
+function restoreScopeAndStartBackendSession(path: string): void {
+  const token = ++restoreToken
+  const isBackend = currentProject.value?.designTool !== 'frontend'
+  const sessionId = workspaceSession.value.sessionId
+  void (async () => {
+    await restoreActiveWorkspaceFileScope?.()
+    if (
+      token !== restoreToken ||
+      !wrapperActive ||
+      !isActiveWorkspaceRoute(route.path) ||
+      currentProject.value?.path !== path ||
+      workspaceSession.value.sessionId !== sessionId
+    ) {
+      return
+    }
+    if (isBackend) {
+      void backendWorkspaceSession.start(path)
+    }
+  })()
+}
+
+watch(
+  () => isActiveWorkspaceRoute(route.path),
+  (active, wasActive) => {
+    if (!active || wasActive) return
+    const path = currentProject.value?.path
+    if (!path) return
+    restoreScopeAndStartBackendSession(path)
+  },
+)
+
 onMounted(() => {
   const path = currentProject.value?.path
-  if (path && currentProject.value?.designTool !== 'frontend') {
-    void backendWorkspaceSession.start(path)
+  if (path && isActiveWorkspaceRoute(route.path)) {
+    restoreScopeAndStartBackendSession(path)
   }
 })
 
 onBeforeRouteLeave(() => {
+  wrapperActive = false
   clearFrontendSourceDraftSession(workspaceViewKey.value)
   backendWorkspaceSession.dispose()
   clearStepDashboardDataCache()
   clearHomeSnapshotCache()
+})
+
+onUnmounted(() => {
+  wrapperActive = false
 })
 </script>
 

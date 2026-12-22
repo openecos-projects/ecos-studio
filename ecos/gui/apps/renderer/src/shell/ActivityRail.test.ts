@@ -72,4 +72,24 @@ describe('ActivityRail', () => {
     expect(wrapper.find('.shell-live-dot').exists()).toBe(false)
     expect(wrapper.find('.rail-warning').exists()).toBe(false)
   })
+
+  it('highlights the retained workspace with its name in the tooltip on non-workspace pages', async () => {
+    const { wrapper, router } = await mountRail('/projects')
+    await wrapper.setProps({
+      workspaceOpen: true,
+      workspaceName: 'gcd / ws_0036',
+    })
+    const workspace = wrapper.get('button[aria-label="Active Workspace"]')
+    expect(workspace.attributes('disabled')).toBeUndefined()
+    expect(workspace.attributes('aria-current')).toBeUndefined()
+    expect(workspace.classes()).toContain('has-retained-workspace')
+    expect(workspace.attributes('title')).toBe('Active Workspace: gcd / ws_0036')
+
+    await workspace.trigger('click')
+    expect(wrapper.emitted('open-workspace')).toHaveLength(1)
+
+    await router.push('/workspace/home')
+    expect(workspace.attributes('aria-current')).toBe('page')
+    expect(workspace.classes()).not.toContain('has-retained-workspace')
+  })
 })

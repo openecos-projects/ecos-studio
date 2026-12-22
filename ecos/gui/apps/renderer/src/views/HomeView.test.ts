@@ -54,6 +54,10 @@ const workspaceSession = ref({
 })
 const openProject = vi.fn()
 const refresh = vi.fn()
+const sessionStart = vi.fn()
+const sessionStatus = ref<
+  'idle' | 'loading' | 'refreshing' | 'ready' | 'stale' | 'error' | undefined
+>(undefined)
 const runFlow = vi.fn()
 const runAllFlow = vi.fn()
 const running = ref(false)
@@ -161,7 +165,11 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => ({
     workspaceContextId: 'demo',
     refresh,
+    start: sessionStart,
     projection: {
+      get status() {
+        return sessionStatus.value
+      },
       get data() {
         return overview.value
       },
@@ -235,6 +243,8 @@ beforeEach(() => {
   running.value = false
   openProject.mockReset()
   refresh.mockReset()
+  sessionStart.mockReset()
+  sessionStatus.value = undefined
   runFlow.mockReset()
   workspaceSession.value.workspaceRevision = 1
   runAllFlow.mockReset()
@@ -1892,6 +1902,43 @@ it('dispatches the four managed run actions for the selected persisted step', as
       [{ toStep: 'synthesis' }],
     ])
     expect(runFlow).toHaveBeenLastCalledWith({ step: 'synthesis', rerun: true })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each(['idle', 'error', 'stale'] as const)(
+  'recovers a %s backend workspace session when HomeView mounts',
+  async (status) => {
+    sessionStatus.value = status
+    const { wrapper } = await render('?tab=flow')
+    try {
+      expect(sessionStart).toHaveBeenCalledExactlyOnceWith(workspacePath, {
+        forceRefresh: true,
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it('refreshes a ready backend workspace session on mount when AI Autopilot is active', async () => {
+  managedProject()
+  sessionStatus.value = 'ready'
+  runnerSessions.value = [
+    {
+      kind: 'autopilot',
+      projectRoot,
+      workspaceId: 'ws_0001',
+      status: 'repairing',
+      sessionId: 'ap-1',
+    },
+  ]
+  const { wrapper } = await render('?tab=flow')
+  try {
+    expect(sessionStart).toHaveBeenCalledExactlyOnceWith(workspacePath, {
+      forceRefresh: true,
+    })
   } finally {
     wrapper.unmount()
   }

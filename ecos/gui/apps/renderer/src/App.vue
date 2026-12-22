@@ -4,7 +4,7 @@
     <div class="app-container">
       <!-- 全局顶部菜单栏 -->
       <TopBar
-        :project-name="isWelcome ? null : currentProject?.name"
+        :project-name="currentProject?.name ?? null"
         :workspace-path="currentProject?.path ?? null"
         :has-workspace="hasWorkspace"
         :backend-workspace="backendWorkspace"
@@ -13,12 +13,14 @@
         :signoff-export-disabled="workspaceFlowRunning"
         :workspace-update-disabled="workspaceFlowRunning"
         @open-command-palette="shellActions.openCommandPalette"
+        @open-workspace="openActiveWorkspace"
         @menu-action="handleMenuAction"
       />
       <!-- 页面内容 -->
       <div ref="appMain" class="app-main">
         <ActivityRail
           :workspace-open="Boolean(currentProject?.path)"
+          :workspace-name="activeWorkspaceLabel || currentProject?.name || null"
           :active-count="backgroundOperations.activeCount"
           :resources-need-attention="resourcesNeedAttention"
           @open-workspace="openActiveWorkspace"
@@ -48,14 +50,16 @@
           />
         </div>
         <AiCopilotDrawer
-          :workspace-path="isWelcome ? null : (currentProject?.path ?? null)"
+          :workspace-path="currentProject?.path ?? null"
           :active-step="copilotStep"
         />
       </div>
       <StatusBar
         :terminal-expanded="terminalExpanded"
+        :active-workspace-label="activeWorkspaceLabel || null"
         @toggle-terminal="shellActions.toggleTerminal"
         @open-background-tasks="topBar?.openBackgroundTasks()"
+        @open-workspace="openActiveWorkspace"
       />
     </div>
 
@@ -378,17 +382,21 @@ import {
 } from '@/utils/projectManifestRegistration'
 import {
   type WorkspaceWizardInitialConfig,
+  clearLastActiveWorkspaceRoute,
   consumeWorkspaceWizardRequest,
+  formatRetainedWorkspaceLabel,
   isActiveWorkspaceRoute,
+  rememberLastActiveWorkspaceRoute,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
+import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
+import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
 
 const router = useRouter()
 const themeStore = useThemeStore()
 const pluginStore = usePluginStore()
 const userGuide = useUserGuideStore()
 const route = useRoute()
-const isWelcome = computed(() => route.path === '/')
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
 const copilotStep = computed(() => {
   const step = route.params.step
@@ -412,6 +420,66 @@ const { runAllFlow, isRunning } = useFlowRunner()
 const backgroundOperations = useBackgroundOperationStore()
 const hasWorkspace = computed(
   () => isWorkspaceRoute.value && Boolean(currentProject.value?.path),
+)
+const activeWorkspaceManifestOwner = ref('')
+let activeWorkspaceManifestToken = 0
+
+watch(
+  () => normalizeLocalPath(currentProject.value?.path ?? ''),
+  (workspacePath) => {
+    const token = ++activeWorkspaceManifestToken
+    activeWorkspaceManifestOwner.value = ''
+    if (!workspacePath) return
+    void discoverProjectForWorkspace(workspacePath)
+      .then((manifest) => {
+        if (token !== activeWorkspaceManifestToken) return
+        const listed = manifest?.workspaces.some(
+          (workspace) => normalizeLocalPath(workspace.workspace_path) === workspacePath,
+        )
+        activeWorkspaceManifestOwner.value = listed ? (manifest?.name || '').trim() : ''
+      })
+      .catch(() => {
+        if (token === activeWorkspaceManifestToken)
+          activeWorkspaceManifestOwner.value = ''
+      })
+  },
+  { immediate: true },
+)
+
+const workspaceRouteTitle = useWorkspaceTitle({
+  workspacePath: computed(() => currentProject.value?.path ?? null),
+  fallbackName: computed(() => currentProject.value?.name ?? null),
+})
+
+const activeWorkspaceLabel = computed(() => {
+  if (!currentProject.value?.path && !currentProject.value?.name) return ''
+  if (isWorkspaceRoute.value && workspaceRouteTitle.value) {
+    return workspaceRouteTitle.value
+  }
+  return formatRetainedWorkspaceLabel({
+    workspacePath: currentProject.value?.path,
+    fallbackName: currentProject.value?.name,
+    owner: activeWorkspaceManifestOwner.value,
+  })
+})
+
+watch(
+  () => [route.fullPath, normalizeLocalPath(currentProject.value?.path ?? '')] as const,
+  ([, workspacePath], previous) => {
+    const previousWorkspacePath = previous?.[1] ?? ''
+    if (!workspacePath) {
+      clearLastActiveWorkspaceRoute()
+      return
+    }
+    if (previousWorkspacePath && previousWorkspacePath !== workspacePath) {
+      clearLastActiveWorkspaceRoute()
+      return
+    }
+    if (isActiveWorkspaceRoute(route.path)) {
+      rememberLastActiveWorkspaceRoute(route, workspacePath)
+    }
+  },
+  { immediate: true },
 )
 const backendWorkspace = computed(
   () => hasWorkspace.value && currentProject.value?.designTool !== 'frontend',

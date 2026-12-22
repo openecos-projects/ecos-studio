@@ -1182,12 +1182,15 @@ import { mutateProjectManifest } from '@/api/projectManifest'
 import { studioMetaApi } from '@/api/studioMeta'
 import { readWorkspaceStepOutputsApi } from '@/api/workspace'
 import { FLOW_START_DISABLED_STEPS } from '@/api/type'
+import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
+import { isActiveTuningStatus, type TuningSessionStatus } from '@ecos/ai-core/tuning'
 import {
   type DesignSpecTargets,
   type EccWorkspaceStepOutputsResult,
   type ProjectManifest,
   type ProjectManifestMpc,
   type ProjectManifestType,
+  type RunnerActiveOperationSummary,
 } from '@ecos-studio/shared'
 import {
   buildProjectManagementProject,
@@ -1217,17 +1220,19 @@ import {
   type MpcSpecDesign,
 } from '@/utils/mpcSpec'
 import {
+  discoverProjectForWorkspace,
   importProjectManagementWorkspace,
   listProjectManagementEntries,
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
 import {
   loadProjectHistory,
+  projectHistoryVersion,
   rememberProjectHistoryEntry,
   removeProjectHistoryEntry,
 } from '@/utils/projectHistory'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { requestConfirmation } = useConfirmDialog()
 
 type BranchDraft = WorkspaceBranchDraft
@@ -1245,7 +1250,8 @@ const PROJECT_MANIFEST_READ_CONCURRENCY = 2
 
 const route = useRoute()
 const router = useRouter()
-const { openProject, showToast, currentProject } = useWorkspace()
+const { openProject, showToast, currentProject, restoreActiveWorkspaceFileScope } =
+  useWorkspace()
 const projectComparisonSession = useBackendProjectComparisonSession()
 const backgroundOperations = useBackgroundOperationStore()
 const doctorRoot = ref('')
@@ -1316,12 +1322,238 @@ const deleteWorkspaceDialog = ref<HTMLElement | null>(null)
 const deleteProjectDialog = ref<HTMLElement | null>(null)
 const modalFocusReturnTarget = ref<HTMLElement | null>(null)
 
+let internalHistoryMutationCount = 0
+let acknowledgedHistoryVersion = projectHistoryVersion?.value ?? 0
+let projectHistoryReloadSequence = 0
+let projectHistoryReady = false
+const pendingRunnerHistorySyncRoots = new Set<string>()
+const manifestReloadInFlight = new Map<string, Promise<void>>()
+const manifestReloadPending = new Map<string, boolean>()
+
+async function runWithInternalHistoryMutation<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  internalHistoryMutationCount += 1
+  try {
+    const result = await operation()
+    acknowledgedHistoryVersion =
+      projectHistoryVersion?.value ?? acknowledgedHistoryVersion
+    return result
+  } finally {
+    internalHistoryMutationCount -= 1
+  }
+}
+
+function isActiveRunnerSession(session: RunnerActiveOperationSummary): boolean {
+  if (session.kind === 'autopilot') {
+    return (
+      String(session.status) === 'cancelling' ||
+      isActiveAutopilotStatus(session.status as AutopilotStatus)
+    )
+  }
+  if (session.kind === 'tuning') {
+    return isActiveTuningStatus(session.status as TuningSessionStatus)
+  }
+  return false
+}
+
+function activeRunnerSessionForWorkspace(
+  projectRoot: string,
+  workspaceId: string,
+): RunnerActiveOperationSummary | undefined {
+  const normalizedRoot = normalizePath(projectRoot)
+  if (!normalizedRoot || !workspaceId) return undefined
+  return (backgroundOperations.runnerSessions ?? []).find(
+    (session) =>
+      normalizePath(session.projectRoot) === normalizedRoot &&
+      session.workspaceId === workspaceId &&
+      isActiveRunnerSession(session),
+  )
+}
+
+function runnerSessionFlowLabel(session: RunnerActiveOperationSummary): string {
+  if (locale.value === 'zh-CN') {
+    return session.kind === 'tuning' ? 'AI 自动调参运行中' : 'AI Autopilot 运行中'
+  }
+  return session.kind === 'tuning'
+    ? `AI Tuning ${t('flowStepRunning')}`
+    : `AI Autopilot ${t('flowStepRunning')}`
+}
+
+async function reloadProjectHistoryFromStore(): Promise<void> {
+  const sequence = ++projectHistoryReloadSequence
+  const history = await runWithInternalHistoryMutation(() => loadProjectHistory())
+  if (sequence !== projectHistoryReloadSequence) return
+  const previousPaths = new Set(
+    projectHistory.value.map((project) => normalizePath(project.path)),
+  )
+  projectHistory.value = history
+  if (!selectedProjectId.value && history.length > 0) {
+    const added = history.find((item) => !previousPaths.has(normalizePath(item.path)))
+    void selectProject((added ?? history[0])!.id)
+  }
+}
+
+async function syncRunnerProjectsIntoHistory(
+  sessions: readonly RunnerActiveOperationSummary[] | undefined,
+): Promise<void> {
+  if (!sessions?.length) return
+  const knownPaths = new Set(
+    projectHistory.value.map((project) => normalizePath(project.path)),
+  )
+  const missingRoots = [
+    ...new Set(
+      sessions
+        .filter(isActiveRunnerSession)
+        .map((session) => normalizePath(session.projectRoot))
+        .filter(
+          (root) =>
+            Boolean(root) &&
+            !knownPaths.has(root) &&
+            !pendingRunnerHistorySyncRoots.has(root),
+        ),
+    ),
+  ]
+  if (!missingRoots.length) return
+
+  for (const root of missingRoots) pendingRunnerHistorySyncRoots.add(root)
+  try {
+    for (const root of missingRoots) {
+      try {
+        const manifest = await readProjectManagementManifest(root)
+        if (!manifest) continue
+        const entry = projectFromManifest(manifest, root)
+        const updatedHistory = await runWithInternalHistoryMutation(() =>
+          rememberProjectHistoryEntry(entry),
+        )
+        projectManifests.value = {
+          ...projectManifests.value,
+          [entry.path]: manifest,
+        }
+        if (Array.isArray(updatedHistory)) {
+          projectHistory.value = updatedHistory
+        } else if (
+          !projectHistory.value.some((item) => normalizePath(item.path) === entry.path)
+        ) {
+          projectHistory.value = [entry, ...projectHistory.value]
+        }
+        if (!selectedProjectId.value) {
+          void selectProject(entry.id)
+        }
+      } catch (error) {
+        console.warn(`Failed to sync AI runner project into history: ${root}`, error)
+      }
+    }
+  } finally {
+    for (const root of missingRoots) pendingRunnerHistorySyncRoots.delete(root)
+  }
+}
+
+async function syncCurrentWorkspaceProjectIntoHistory(): Promise<void> {
+  const activeWorkspacePath = currentProject?.value?.path
+  if (!activeWorkspacePath || typeof discoverProjectForWorkspace !== 'function') return
+  try {
+    const manifest = await discoverProjectForWorkspace(activeWorkspacePath)
+    if (!manifest) return
+    const entry = projectFromManifest(manifest, manifest.root_path)
+    if (
+      projectHistory.value.some(
+        (item) => normalizePath(item.path) === normalizePath(entry.path),
+      )
+    ) {
+      return
+    }
+    const updatedHistory = await runWithInternalHistoryMutation(() =>
+      rememberProjectHistoryEntry(entry),
+    )
+    projectManifests.value = {
+      ...projectManifests.value,
+      [entry.path]: manifest,
+    }
+    if (Array.isArray(updatedHistory)) {
+      projectHistory.value = updatedHistory
+    } else {
+      projectHistory.value = [entry, ...projectHistory.value]
+    }
+  } catch (error) {
+    console.warn('Failed to sync active workspace project into history.', error)
+  }
+}
+
+async function reloadManifestForProject(
+  projectRoot: string,
+  options: { refreshComparisonOnWorkspaceChange?: boolean } = {},
+): Promise<void> {
+  const normalizedRoot = normalizePath(projectRoot)
+  if (!normalizedRoot) return
+  if (manifestReloadInFlight.has(normalizedRoot)) {
+    manifestReloadPending.set(
+      normalizedRoot,
+      Boolean(
+        manifestReloadPending.get(normalizedRoot) ||
+        options.refreshComparisonOnWorkspaceChange,
+      ),
+    )
+    return await manifestReloadInFlight.get(normalizedRoot)
+  }
+  const task = (async () => {
+    try {
+      const manifest = await readProjectManagementManifest(normalizedRoot)
+      if (!manifest) return
+      const existingKey =
+        Object.keys(projectManifests.value).find(
+          (key) => normalizePath(key) === normalizedRoot,
+        ) ?? normalizedRoot
+      const previous = projectManifests.value[existingKey]
+      if (previous && JSON.stringify(previous) === JSON.stringify(manifest)) {
+        return
+      }
+      const previousWorkspaceIds = new Set(
+        (previous?.workspaces ?? []).map((workspace) => workspace.workspace_id),
+      )
+      const hasNewWorkspace = manifest.workspaces.some(
+        (workspace) => !previousWorkspaceIds.has(workspace.workspace_id),
+      )
+      projectManifests.value = {
+        ...projectManifests.value,
+        [existingKey]: manifest,
+      }
+      if (
+        options.refreshComparisonOnWorkspaceChange &&
+        hasNewWorkspace &&
+        normalizePath(comparisonProjectRoot.value ?? '') === normalizedRoot &&
+        typeof projectComparisonSession.refresh === 'function'
+      ) {
+        void projectComparisonSession.refresh()
+      }
+    } catch (error) {
+      console.warn(`Failed to refresh project manifest: ${normalizedRoot}`, error)
+    }
+  })()
+  manifestReloadInFlight.set(normalizedRoot, task)
+  try {
+    await task
+  } finally {
+    manifestReloadInFlight.delete(normalizedRoot)
+    const pendingRefreshComparison = manifestReloadPending.get(normalizedRoot)
+    if (pendingRefreshComparison !== undefined) {
+      manifestReloadPending.delete(normalizedRoot)
+      void reloadManifestForProject(normalizedRoot, {
+        refreshComparisonOnWorkspaceChange: pendingRefreshComparison,
+      })
+    }
+  }
+}
+
 onMounted(async () => {
   document.addEventListener('pointerdown', handleWorkspacePopoverPointerDown)
   document.addEventListener('keydown', handleWorkspacePopoverKeydown)
   window.addEventListener('resize', updateWorkspaceFlowPopoverPosition)
   window.addEventListener('scroll', updateWorkspaceFlowPopoverPosition, true)
-  projectHistory.value = await loadProjectHistory()
+  projectHistory.value = await runWithInternalHistoryMutation(() => loadProjectHistory())
+  projectHistoryReady = true
+  await syncCurrentWorkspaceProjectIntoHistory()
+  await syncRunnerProjectsIntoHistory(backgroundOperations.runnerSessions)
   await refreshProjectManifests()
   const focused = await applyRouteProjectFocus()
   if (!focused && !selectedProjectId.value) {
@@ -1452,7 +1684,18 @@ function workspaceListFlowHint(
     return workspace.flowStatusHint
   if (workspace.status === 'archived')
     return { state: 'skipped', label: t('analysisStatusArchived') }
-  return workspaceFlowHint(visibleWorkspaceFlows.value[projectRoot]?.[workspace.id])
+  const flowHint = workspaceFlowHint(
+    visibleWorkspaceFlows.value[projectRoot]?.[workspace.id],
+  )
+  if (flowHint.state === 'running') return flowHint
+  const activeRunner = activeRunnerSessionForWorkspace(projectRoot, workspace.id)
+  if (activeRunner) {
+    return {
+      state: 'running',
+      label: runnerSessionFlowLabel(activeRunner),
+    }
+  }
+  return flowHint
 }
 
 function projectCardMatchesSearch(project: ProjectCard, query: string): boolean {
@@ -1875,6 +2118,73 @@ watch(projectSources, () => {
   void refreshProjectManifests()
 })
 
+watch(
+  () => projectHistoryVersion?.value ?? 0,
+  (version) => {
+    if (internalHistoryMutationCount > 0) return
+    if (version <= acknowledgedHistoryVersion) return
+    acknowledgedHistoryVersion = version
+    void reloadProjectHistoryFromStore()
+  },
+)
+
+watch(
+  () => backgroundOperations.runnerSessions,
+  (sessions) => {
+    if (!projectHistoryReady) return
+    void syncRunnerProjectsIntoHistory(sessions)
+  },
+  { deep: true },
+)
+
+const selectedProjectRunnerSessionKey = computed(() => {
+  const root = normalizePath(selectedProject.value.path)
+  if (!root || selectedProject.value.projectType === 'frontend') return ''
+  const matching = (backgroundOperations.runnerSessions ?? [])
+    .filter((session) => normalizePath(session.projectRoot) === root)
+    .map(
+      (session) =>
+        `${session.sessionId}:${session.kind}:${session.workspaceId}:${session.status}:${session.stage ?? ''}:${session.round}:${session.seq}`,
+    )
+    .sort()
+  return `${root}\u0000${matching.join('|')}`
+})
+
+watch(selectedProjectRunnerSessionKey, (nextKey, previousKey) => {
+  if (!nextKey || !previousKey || nextKey === previousKey) return
+  const nextRoot = nextKey.split('\u0000')[0]
+  const previousRoot = previousKey.split('\u0000')[0]
+  if (!nextRoot || nextRoot !== previousRoot) return
+  void reloadManifestForProject(nextRoot, { refreshComparisonOnWorkspaceChange: true })
+})
+
+watch(
+  () => projectComparisonSession.generation,
+  (generation, previousGeneration) => {
+    const root = comparisonProjectRoot.value
+    if (!root || typeof generation !== 'number' || generation < 0) return
+    if (previousGeneration === undefined || generation === previousGeneration) return
+    void reloadManifestForProject(root)
+  },
+)
+
+watch(
+  () => projectComparisonSession.projection?.data,
+  (comparison) => {
+    const root = comparisonProjectRoot.value
+    if (!root || !comparison) return
+    if (
+      comparison.workspaceSnapshots?.status === 'ready' ||
+      comparison.workspaceSnapshots?.status === 'partial'
+    ) {
+      workspaceFlowStates.value = {
+        ...workspaceFlowStates.value,
+        [root]: comparison.workspaceSnapshots.data.flowStates,
+      }
+    }
+  },
+)
+
 async function selectProject(projectId: string, requestedWorkspaceId?: string) {
   if (
     selectedProjectId.value !== projectId &&
@@ -2011,36 +2321,40 @@ function readWorkspaceStepOutputsWithAccess(
     const normalizedProjectRoot = normalizePath(projectRoot)
     const normalizedWorkspacePath = normalizePath(workspacePath)
 
-    await desktopApi.workspace.registerProjectRoot(normalizedWorkspacePath)
-    await desktopApi.workspace.registerProjectReadRoot(normalizedProjectRoot)
     try {
-      return await readWorkspaceStepOutputsApi(normalizedWorkspacePath)
-    } catch (runtimeError) {
-      let snapshotText: string | null
+      await desktopApi.workspace.registerProjectRoot(normalizedWorkspacePath)
+      await desktopApi.workspace.registerProjectReadRoot(normalizedProjectRoot)
       try {
-        snapshotText = await readOptionalProjectTextFile(
-          'home/engineering-snapshot.json',
-          { projectPath: normalizedWorkspacePath },
-        )
-      } catch {
-        throw runtimeError
-      }
-      if (!snapshotText) throw runtimeError
-      try {
-        const snapshot = JSON.parse(snapshotText) as Record<string, unknown>
-        const stepOutputs = snapshot.stepOutputs
-        if (
-          !stepOutputs ||
-          typeof stepOutputs !== 'object' ||
-          Array.isArray(stepOutputs) ||
-          !Array.isArray((stepOutputs as Record<string, unknown>).steps)
-        ) {
+        return await readWorkspaceStepOutputsApi(normalizedWorkspacePath)
+      } catch (runtimeError) {
+        let snapshotText: string | null
+        try {
+          snapshotText = await readOptionalProjectTextFile(
+            'home/engineering-snapshot.json',
+            { projectPath: normalizedWorkspacePath },
+          )
+        } catch {
           throw runtimeError
         }
-        return stepOutputs as EccWorkspaceStepOutputsResult
-      } catch {
-        throw runtimeError
+        if (!snapshotText) throw runtimeError
+        try {
+          const snapshot = JSON.parse(snapshotText) as Record<string, unknown>
+          const stepOutputs = snapshot.stepOutputs
+          if (
+            !stepOutputs ||
+            typeof stepOutputs !== 'object' ||
+            Array.isArray(stepOutputs) ||
+            !Array.isArray((stepOutputs as Record<string, unknown>).steps)
+          ) {
+            throw runtimeError
+          }
+          return stepOutputs as EccWorkspaceStepOutputsResult
+        } catch {
+          throw runtimeError
+        }
       }
+    } finally {
+      await restoreActiveWorkspaceFileScope?.()
     }
   })
 
@@ -2619,6 +2933,7 @@ async function loadSelectedProjectWorkspaceData() {
 }
 
 async function importProject() {
+  let registeredImportedRoot = false
   try {
     const desktopApi = getDesktopApi()
     const directory = await desktopApi.dialog.pickDirectory({
@@ -2626,10 +2941,13 @@ async function importProject() {
     })
     if (!directory) return
 
+    registeredImportedRoot = true
     await desktopApi.workspace.registerProjectRoot(directory)
     const project = await loadProjectFromRoot(directory)
     const manifest = await readProjectManifest(project.path)
-    projectHistory.value = await rememberProjectHistoryEntry(project)
+    projectHistory.value = await runWithInternalHistoryMutation(() =>
+      rememberProjectHistoryEntry(project),
+    )
     backgroundOperations.rememberProject(project.path)
     projectManifests.value = {
       ...projectManifests.value,
@@ -2645,6 +2963,10 @@ async function importProject() {
       summary: t('projectsViewProjectNotImported'),
       detail: t('projectsViewSelectAFolderThatContainsAValid'),
     })
+  } finally {
+    if (registeredImportedRoot) {
+      await restoreActiveWorkspaceFileScope?.()
+    }
   }
 }
 
@@ -2838,7 +3160,9 @@ async function nextAvailableWorkspaceId(
 }
 
 async function removeProjectFromHistory(project: Project) {
-  projectHistory.value = await removeProjectHistoryEntry(project.path)
+  projectHistory.value = await runWithInternalHistoryMutation(() =>
+    removeProjectHistoryEntry(project.path),
+  )
   backgroundOperations.forgetProject(project.path)
   const nextManifests = { ...projectManifests.value }
   delete nextManifests[project.path]
@@ -3175,8 +3499,8 @@ async function applyProjectManifestForProject(
     [projectRoot]: manifest,
     [normalizedRoot]: manifest,
   }
-  projectHistory.value = await rememberProjectHistoryEntry(
-    projectFromManifest(manifest, normalizedRoot),
+  projectHistory.value = await runWithInternalHistoryMutation(() =>
+    rememberProjectHistoryEntry(projectFromManifest(manifest, normalizedRoot)),
   )
   backgroundOperations.rememberProject(normalizedRoot)
   if (
@@ -3227,9 +3551,9 @@ function projectFromManifest(manifest: ProjectManifest, fallbackRoot: string): P
     name: manifest.name || basenamePath(path) || 'project',
     path,
     lastOpened: new Date(),
-    projectType: manifest.project_type,
-    pdk: manifest.base_design.pdk,
-    topModule: manifest.base_design.top_module,
+    projectType: manifest.project_type ?? 'backend',
+    pdk: manifest.base_design?.pdk,
+    topModule: manifest.base_design?.top_module,
     status: projectStatusFromManifest(manifest),
   }
 }

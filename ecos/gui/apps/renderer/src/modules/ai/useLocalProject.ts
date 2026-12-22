@@ -1,13 +1,17 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { getActivePinia } from 'pinia'
 import {
+  isProjectManifestType,
   joinLocalPath,
   normalizeLocalPath,
   type LocalRtlCreateProjectResult,
 } from '@ecos-studio/shared'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { rememberProjectHistoryEntry } from '@/utils/projectHistory'
+import { readProjectManagementManifest } from '@/utils/projectManagementRead'
 import { workspaceRouteQueryFromProjectContext } from '@/utils/projectManifestRegistration'
 
 export type LocalProjectLaunchMode = 'workspace' | 'autopilot' | 'run'
@@ -82,15 +86,27 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
     )
     if (!opened) throw Error('工程已创建，请重试打开工作区 · ' + path)
     // openProject records the workspace. Project Hub discovers its manifest by root.
+    const manifest = await readProjectManagementManifest(result.projectPath).catch(
+      () => null,
+    )
+    const historyRoot = manifest?.root_path
+      ? normalizeLocalPath(manifest.root_path)
+      : result.projectPath
+    const fallbackName =
+      projectContext.projectName.trim() ||
+      normalizeLocalPath(result.projectPath).split('/').at(-1) ||
+      result.workspaceId
     try {
       await rememberProjectHistoryEntry({
-        id: result.projectPath,
-        path: result.projectPath,
-        name:
-          projectContext.projectName.trim() ||
-          normalizeLocalPath(result.projectPath).split('/').at(-1) ||
-          result.workspaceId,
+        id: historyRoot,
+        path: historyRoot,
+        name: manifest?.name?.trim() || fallbackName,
         lastOpened,
+        projectType: isProjectManifestType(manifest?.project_type)
+          ? manifest.project_type
+          : 'backend',
+        pdk: manifest?.base_design?.pdk,
+        topModule: manifest?.base_design?.top_module,
       })
     } catch {
       showToast({
@@ -98,6 +114,13 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
         summary: '工作区已打开，但未能保存工程历史',
         detail: result.projectPath,
       })
+    }
+    try {
+      if (getActivePinia()) {
+        useBackgroundOperationStore().rememberProject(historyRoot)
+      }
+    } catch {
+      // Ignore when Pinia or the background operation store is unavailable in tests.
     }
     await router.push({
       path: launchMode === 'autopilot' ? '/workspace/autopilot' : '/workspace/home',

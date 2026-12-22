@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import type { DesignRuntimeEvent, DesktopApi } from '@ecos-studio/shared'
 import type { Project } from '@/types'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const {
   createRuntimeEventClientMock,
@@ -3879,5 +3881,131 @@ describe('useWorkspace openProject', () => {
     ).resolves.toBe(false)
 
     expect(desktopApi.workspace.discardFailedWorkspaceCreate).not.toHaveBeenCalled()
+  })
+
+  it('remembers enclosing managed projects in project_history and background store on openProject', async () => {
+    setActivePinia(createPinia())
+    const background = useBackgroundOperationStore()
+    background.forgetProject('/work/ai-proj')
+    const rememberSpy = vi.spyOn(background, 'rememberProject')
+
+    const readManifest = vi.fn(async (root: string) =>
+      root === '/work/ai-proj'
+        ? {
+            schema_version: 1 as const,
+            project_type: 'backend' as const,
+            project_id: 'proj_ai',
+            name: 'ai-proj',
+            design_name: 'gcd',
+            description: '',
+            root_path: '/work/ai-proj',
+            created_at: '2026-12-22T00:00:00.000Z',
+            updated_at: '2026-12-22T00:00:00.000Z',
+            base_design: { pdk: 'ics55', top_module: 'gcd_top', parameters: {} },
+            objectives: { primary: 'timing', directions: {} },
+            workspaces: [],
+            mpc: null,
+            best_workspace: null,
+            qor_baseline: null,
+          }
+        : null,
+    )
+    desktopApi.projectManagement = {
+      readManifest,
+      discoverProject: vi.fn(async () => null),
+    } as unknown as DesktopApi['projectManagement']
+
+    const workspace = useWorkspace()
+    loadWorkspaceApiMock.mockResolvedValueOnce({
+      response: 'success',
+      data: {
+        directory: '/work/ai-proj/main',
+        workspace_handle: 'workspace-ai-main',
+      },
+    })
+
+    await expect(
+      workspace.openProject(
+        {
+          id: '/work/ai-proj/main',
+          name: 'ai-proj · main',
+          path: '/work/ai-proj/main',
+          lastOpened: new Date('2026-12-22T00:00:00.000Z'),
+        },
+        { projectContext: { projectRoot: '/work/ai-proj', projectName: 'ai-proj' } },
+      ),
+    ).resolves.toBe(true)
+
+    expect(settingsData.get('project_history')).toEqual([
+      expect.objectContaining({
+        id: '/work/ai-proj',
+        path: '/work/ai-proj',
+        name: 'ai-proj',
+        projectType: 'backend',
+        pdk: 'ics55',
+        topModule: 'gcd_top',
+      }),
+    ])
+    expect(rememberSpy).toHaveBeenCalledWith('/work/ai-proj')
+    setActivePinia(undefined as never)
+  })
+
+  it('swallows project_history write errors during openProject without failing open', async () => {
+    const workspace = useWorkspace()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(desktopApi.settings.set).mockImplementation(async (key, value) => {
+      if (key === 'project_history') throw new Error('history disk full')
+      settingsData.set(key, value)
+    })
+    loadWorkspaceApiMock.mockResolvedValueOnce({
+      response: 'success',
+      data: {
+        directory: '/work/managed/main',
+        workspace_handle: 'workspace-managed-main',
+      },
+    })
+
+    await expect(
+      workspace.openProject(
+        {
+          id: '/work/managed/main',
+          name: 'managed · main',
+          path: '/work/managed/main',
+          lastOpened: new Date('2026-12-22T00:00:00.000Z'),
+        },
+        { projectContext: { projectRoot: '/work/managed', projectName: 'managed' } },
+      ),
+    ).resolves.toBe(true)
+
+    expect(workspace.currentProject.value?.path).toBe('/work/managed/main')
+    warnSpy.mockRestore()
+  })
+
+  it('quietly restores a bound workspace on non-workspace routes without redirecting on failure', async () => {
+    const workspace = useWorkspace()
+    routerMock.currentRoute.value = { path: '/projects', query: {} }
+    vi.mocked(desktopApi.workspace.getBoundPath).mockResolvedValueOnce('/work/bound-ws')
+    loadWorkspaceApiMock.mockResolvedValueOnce({
+      response: 'success',
+      data: {
+        directory: '/work/bound-ws',
+        workspace_handle: 'workspace-bound',
+      },
+    })
+
+    await workspace.loadRecentProjects()
+
+    expect(workspace.currentProject.value?.path).toBe('/work/bound-ws')
+    expect(routerMock.replace).not.toHaveBeenCalled()
+
+    await workspace.closeProject()
+    routerMock.currentRoute.value = { path: '/projects', query: {} }
+    vi.mocked(desktopApi.workspace.getBoundPath).mockResolvedValueOnce('/work/broken-ws')
+    loadWorkspaceApiMock.mockRejectedValueOnce(new Error('sidecar unavailable'))
+
+    await workspace.loadRecentProjects()
+
+    expect(workspace.currentProject.value).toBeNull()
+    expect(routerMock.replace).not.toHaveBeenCalled()
   })
 })

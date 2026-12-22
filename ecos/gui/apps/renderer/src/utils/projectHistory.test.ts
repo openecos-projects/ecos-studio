@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   loadProjectHistory,
+  projectHistoryVersion,
   rememberProjectHistoryEntry,
+  rememberProjectHistoryFromManifest,
   removeProjectHistoryEntry,
 } from './projectHistory'
 import type { Project } from '@/types'
@@ -299,6 +301,40 @@ describe('project history', () => {
     await expect(loadProjectHistory()).resolves.toEqual([])
     expect(settings.get('project_history')).toEqual([])
     expect(settingsGet).not.toHaveBeenCalledWith('recent_projects')
+  })
+
+  it('bumps projectHistoryVersion on history writes and builds entries from manifests', async () => {
+    const startVersion = projectHistoryVersion.value
+    const openedAt = new Date('2026-07-03T12:00:00.000Z')
+    const backendManifest = {
+      ...gcdManifest(),
+      schema_version: 1 as const,
+      project_type: 'backend' as const,
+      description: '',
+    }
+
+    const history = await rememberProjectHistoryFromManifest(
+      backendManifest,
+      '/projects/fallback',
+      openedAt,
+    )
+
+    expect(projectHistoryVersion.value).toBe(startVersion + 1)
+    expect(history).toEqual([
+      expect.objectContaining({
+        id: '/projects/gcd',
+        name: 'gcd',
+        path: '/projects/gcd',
+        lastOpened: openedAt,
+        projectType: 'backend',
+        pdk: 'ics55',
+        topModule: 'gcd',
+        status: 'not_started',
+      }),
+    ])
+
+    await removeProjectHistoryEntry('/projects/gcd')
+    expect(projectHistoryVersion.value).toBe(startVersion + 2)
   })
 })
 

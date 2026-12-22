@@ -217,7 +217,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus, WorkspaceConfig } from '../types'
 import NewProjectWizard from '../components/NewProjectWizard.vue'
@@ -241,11 +241,15 @@ const {
   loadRecentProjects,
   removeRecentProject,
   snapshotCurrentProject,
+  restoreActiveWorkspaceFileScope,
   showToast,
 } = useWorkspace()
 
 const showWizard = ref(false)
 const showAllProjects = ref(false)
+let registeredProjectManagementRoot = false
+let openedOrCreatedWorkspace = false
+let unmounted = false
 type ProjectWorkspaceInitialConfig = Partial<WorkspaceConfig> & {
   managedWorkspaceRoot?: string
   deriveDirectoryFromDesign?: boolean
@@ -273,6 +277,18 @@ onMounted(async () => {
   await prefillWorkspaceDirectory()
 })
 
+onUnmounted(() => {
+  unmounted = true
+  if (
+    registeredProjectManagementRoot &&
+    !openedOrCreatedWorkspace &&
+    currentProject?.value?.path
+  ) {
+    registeredProjectManagementRoot = false
+    void restoreActiveWorkspaceFileScope?.()
+  }
+})
+
 const goBack = () => {
   router.push('/')
 }
@@ -280,6 +296,8 @@ const goBack = () => {
 const handleOpenProject = async () => {
   const success = await openProject()
   if (!success || !currentProject.value?.path) return
+  openedOrCreatedWorkspace = true
+  registeredProjectManagementRoot = false
 
   const projectContext = await resolveOpenProjectContext(currentProject.value.path)
   await registerProjectManagedWorkspace({
@@ -296,6 +314,8 @@ const handleOpenProject = async () => {
 const handleOpenRecent = async (project: Project) => {
   const success = await openProject(project)
   if (!success) return
+  openedOrCreatedWorkspace = true
+  registeredProjectManagementRoot = false
 
   const workspacePath = currentProject.value?.path ?? project.path
   const projectContext = await resolveOpenProjectContext(workspacePath)
@@ -326,6 +346,10 @@ const resetWizard = () => {
 
 const closeWizard = () => {
   resetWizard()
+  if (!openedOrCreatedWorkspace && currentProject?.value?.path) {
+    registeredProjectManagementRoot = false
+    void restoreActiveWorkspaceFileScope?.()
+  }
   if (queryString(route.query.projectRoot)) {
     router.push('/projects')
   }
@@ -390,6 +414,13 @@ async function registerProjectRootForProjectManagement(
   try {
     const desktopApi = getDesktopApi()
     await desktopApi.workspace.registerProjectRoot(projectRoot)
+    if (unmounted) {
+      if (!openedOrCreatedWorkspace && currentProject?.value?.path) {
+        void restoreActiveWorkspaceFileScope?.()
+      }
+      return
+    }
+    registeredProjectManagementRoot = true
   } catch (error) {
     console.warn('Failed to register project root for workspace defaults.', error)
   }
@@ -419,6 +450,8 @@ const handleWizardCreate = async (config: WorkspaceConfig, openStepConfig = fals
   resetWizard()
   const success = await newProject(config)
   if (!success) return
+  openedOrCreatedWorkspace = true
+  registeredProjectManagementRoot = false
 
   const workspacePath = currentProject.value?.path ?? config.directory
   const projectContext = projectContextFromWorkspaceConfig(config)

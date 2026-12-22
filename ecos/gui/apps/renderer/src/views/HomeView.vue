@@ -520,8 +520,13 @@ import '@/components/project-hub/projectHub.css'
 const { w, label, sweepCreatedLabel } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()
-const { currentProject, workspaceSession, invalidateWorkspaceResources, showToast } =
-  useWorkspace()
+const {
+  currentProject,
+  workspaceSession,
+  invalidateWorkspaceResources,
+  restoreActiveWorkspaceFileScope,
+  showToast,
+} = useWorkspace()
 const session = useBackendWorkspaceSession()
 const workspacePath = computed(() => currentProject.value?.path)
 const copilot = useCopilotStore()
@@ -1290,8 +1295,49 @@ function dismissDrawerOnEscape(event: KeyboardEvent) {
     void navigate('flow')
   }
 }
+let isViewActive = true
+let recoveredOnMount = false
+function recoverBackendWorkspaceSession(): void {
+  if (!isViewActive || recoveredOnMount) return
+  const path = workspacePath.value
+  if (!path || currentProject.value?.designTool === 'frontend') return
+  const status = session.projection?.status
+  const needsRecovery = status === 'idle' || status === 'error' || status === 'stale'
+  const shouldSyncActiveAutopilot = status === 'ready' && Boolean(activeAutopilot.value)
+  if (!needsRecovery && !shouldSyncActiveAutopilot) return
+  recoveredOnMount = true
+  const startRecovery = () => {
+    if (!isViewActive || workspacePath.value !== path) return
+    const latestStatus = session.projection?.status
+    if (latestStatus === 'loading' || latestStatus === 'refreshing') return
+    if (typeof session.start === 'function') {
+      void session.start(path, { forceRefresh: true })
+      return
+    }
+    void session.refresh?.()
+  }
+  if (typeof restoreActiveWorkspaceFileScope === 'function') {
+    void restoreActiveWorkspaceFileScope().finally(startRecovery)
+    return
+  }
+  startRecovery()
+}
+watch(
+  () => activeAutopilot.value?.sessionId,
+  (sessionId) => {
+    if (!sessionId || !isViewActive || recoveredOnMount) return
+    if (session.projection?.status === 'ready') {
+      recoverBackendWorkspaceSession()
+    }
+  },
+)
 onMounted(() => {
+  isViewActive = true
+  recoveredOnMount = false
   void background.refreshRunnerSessions?.()
+  void nextTick(() => {
+    recoverBackendWorkspaceSession()
+  })
   document.addEventListener('pointerdown', trackDrawerPointer, true)
   document.addEventListener('pointermove', updateDrawerPointer, true)
   document.addEventListener('pointerup', updateDrawerPointer, true)
@@ -1300,6 +1346,7 @@ onMounted(() => {
   document.addEventListener('keydown', dismissDrawerOnEscape)
 })
 onUnmounted(() => {
+  isViewActive = false
   document.removeEventListener('pointerdown', trackDrawerPointer, true)
   document.removeEventListener('pointermove', updateDrawerPointer, true)
   document.removeEventListener('pointerup', updateDrawerPointer, true)

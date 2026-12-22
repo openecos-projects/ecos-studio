@@ -9,10 +9,14 @@ import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const isMac = /Mac/i.test(navigator.platform)
 
-defineProps<{ terminalExpanded?: boolean }>()
+const props = defineProps<{
+  terminalExpanded?: boolean
+  activeWorkspaceLabel?: string | null
+}>()
 const emit = defineEmits<{
   'toggle-terminal': []
   'open-background-tasks': []
+  'open-workspace': []
 }>()
 
 const { locale, t, toggleLocale } = useI18n()
@@ -22,6 +26,7 @@ const router = useRouter()
 const sweepQueue = useSweepQueueStore()
 const hubT = useProjectHubI18n()
 const guiVersion = computed(() => versions.value?.gui ?? '')
+const workspaceLabel = computed(() => props.activeWorkspaceLabel?.trim() ?? '')
 
 function openSweepQueue() {
   const task = sweepQueue.tasks.find(
@@ -41,6 +46,17 @@ function openSweepQueue() {
       <span class="status-text"
         >ECOS Studio{{ guiVersion ? ` v${guiVersion}` : '' }}</span
       >
+      <button
+        v-if="workspaceLabel"
+        class="status-chip status-workspace"
+        type="button"
+        :title="`${t('shellActiveWorkspace')}: ${workspaceLabel}`"
+        :aria-label="`${t('shellActiveWorkspace')}: ${workspaceLabel}`"
+        @click="emit('open-workspace')"
+      >
+        <i class="ri-cpu-line" aria-hidden="true" />
+        <span class="status-workspace-label">{{ workspaceLabel }}</span>
+      </button>
       <button
         v-if="background.activeCount"
         class="status-chip"
@@ -140,6 +156,24 @@ function openSweepQueue() {
 }
 .status-chip i {
   font-size: 13px;
+}
+
+.status-workspace {
+  max-width: min(36vw, 320px);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+}
+
+.status-workspace i {
+  flex-shrink: 0;
+  color: var(--accent-color);
+}
+
+.status-workspace-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .locale-active {
   color: var(--text-primary);
