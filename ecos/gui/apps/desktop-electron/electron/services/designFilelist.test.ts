@@ -50,7 +50,7 @@ describe('parseFilelistContent', () => {
 })
 
 describe('formatFilelistEntry', () => {
-  it('leaves a path without whitespace unquoted', () => {
+  it('leaves a path without whitespace or comment markers unquoted', () => {
     expect(formatFilelistEntry('src/file.v')).toBe('src/file.v')
   })
 
@@ -62,10 +62,44 @@ describe('formatFilelistEntry', () => {
     expect(formatFilelistEntry('src/a "b.v')).toBe("'src/a \"b.v'")
   })
 
-  it('rejects a whitespace path containing both quote types', () => {
-    expect(() => formatFilelistEntry(`src/a "b' c.v`)).toThrow(
-      'path has whitespace and both quote types',
-    )
+  it('quotes a # path without whitespace so it round-trips', () => {
+    const entry = formatFilelistEntry('src/my#file.v')
+    expect(entry).toBe('"src/my#file.v"')
+    expect(parseFilelistContent(entry)[0]).toEqual({
+      kind: 'file',
+      raw: entry,
+      path: 'src/my#file.v',
+    })
+  })
+
+  it('quotes a // path without whitespace so it round-trips', () => {
+    const entry = formatFilelistEntry('src/a//b.v')
+    expect(entry).toBe('"src/a//b.v"')
+    expect(parseFilelistContent(entry)[0]).toEqual({
+      kind: 'file',
+      raw: entry,
+      path: 'src/a//b.v',
+    })
+  })
+
+  it('round-trips a path combining whitespace, #, and a single quote', () => {
+    const entry = formatFilelistEntry("src/my # 'file.v")
+    expect(entry).toBe('"src/my # \'file.v"')
+    expect(parseFilelistContent(entry)[0]).toEqual({
+      kind: 'file',
+      raw: entry,
+      path: "src/my # 'file.v",
+    })
+  })
+
+  it('round-trips a # path containing a double quote', () => {
+    const entry = formatFilelistEntry('src/a"#file.v')
+    expect(entry).toBe("'src/a\"#file.v'")
+    expect(parseFilelistContent(entry)[0]).toEqual({
+      kind: 'file',
+      raw: entry,
+      path: 'src/a"#file.v',
+    })
   })
 
   it('round-trips a quoted path containing # and whitespace', () => {
@@ -73,5 +107,11 @@ describe('formatFilelistEntry', () => {
     expect(entry).toBe('"src/my #file.v"')
     const lines = parseFilelistContent(entry)
     expect(lines[0]).toEqual({ kind: 'file', raw: entry, path: 'src/my #file.v' })
+  })
+
+  it('rejects a path that needs quoting and contains both quote types', () => {
+    expect(() => formatFilelistEntry(`src/a "b' c.v`)).toThrow(
+      'needs quoting but contains both quote types',
+    )
   })
 })

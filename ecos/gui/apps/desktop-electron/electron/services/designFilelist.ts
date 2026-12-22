@@ -64,11 +64,15 @@ export function resolveFilelistPath(entryPath: string, filelistDir: string): str
 }
 
 export function formatFilelistEntry(relativePath: string): string {
-  if (!/\s/.test(relativePath)) return relativePath
+  // Quoting keeps parseFilelistContent() from reading the entry as a comment
+  // (#, //) or splitting it at whitespace.
+  const needsQuotes =
+    /\s/.test(relativePath) || relativePath.includes('#') || relativePath.includes('//')
+  if (!needsQuotes) return relativePath
   if (!relativePath.includes('"')) return `"${relativePath}"`
   if (!relativePath.includes("'")) return `'${relativePath}'`
   throw new Error(
-    `Cannot add to filelist: path has whitespace and both quote types: ${relativePath}`,
+    `Cannot add to filelist: path needs quoting but contains both quote types: ${relativePath}`,
   )
 }
 
