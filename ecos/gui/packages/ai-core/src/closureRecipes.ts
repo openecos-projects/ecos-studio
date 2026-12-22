@@ -91,6 +91,8 @@ const PARAM_LABELS: Readonly<Record<string, string>> = {
   'floorplan.core_util': '核心区利用率',
   'placement:place.target_density': '目标布局密度',
   'placement:place.stop_overflow': '布局溢出阈值',
+  'placement:place.cell_padding_sites': '单元水平间距 (Sites)',
+  'placement:place.routability_opt_flag': '布线拥塞感知优化',
   'cts.max_fanout': '时钟最大扇出',
 }
 
@@ -136,12 +138,18 @@ export function buildIcs55_9tClosureRecipes(
     (isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0)
   const hasDrcViolation = isFiniteNumber(metrics?.drcCount) && metrics.drcCount > 0
 
-  // Adapt congestion recipe gently if current core_util is already below 0.35
+  // Adapt congestion recipe gently if current core_util is already below 0.35 without clamping low util upward
   const currentUtil = isFiniteNumber(params?.coreUtil) ? params.coreUtil : null
   const congestionUtil =
     currentUtil !== null && currentUtil <= 0.35
-      ? round2(clamp(currentUtil - 0.05, 0.25, 0.35))
+      ? currentUtil <= 0.25
+        ? round2(clamp(currentUtil, 0.1, 0.25))
+        : round2(clamp(currentUtil - 0.05, 0.2, 0.35))
       : 0.35
+  const congestionDensity =
+    currentUtil !== null && currentUtil <= 0.3
+      ? round2(clamp(congestionUtil + 0.12, 0.25, 0.45))
+      : 0.45
 
   const balancedRecommended = !hasTimingViolation && !hasDrcViolation
   const timingRecommended = hasTimingViolation
@@ -196,7 +204,7 @@ export function buildIcs55_9tClosureRecipes(
       suffix: 'congestion_9t',
       title: '9T 拥塞与 DRC 保守',
       badge: '专治 DRC',
-      summary: `适度放松核心利用率（${congestionUtil}）与目标密度（0.45），预留更宽布线通道以清零 DRC 与拥塞热点。`,
+      summary: `适度放松核心利用率（${congestionUtil}）与目标密度（${congestionDensity}），开启布线拥塞感知并保留单元间距以清零 DRC 与热点。`,
       tradeoff: '芯片面积会适度增大，但布线成功率与 DRC 洁净度最高。',
       recommended: congestionRecommended,
       ...(hasDrcViolation
@@ -205,7 +213,9 @@ export function buildIcs55_9tClosureRecipes(
       fromStep: 'Floorplan',
       params: {
         'floorplan.core_util': congestionUtil,
-        'placement:place.target_density': 0.45,
+        'placement:place.target_density': congestionDensity,
+        'placement:place.cell_padding_sites': 1,
+        'placement:place.routability_opt_flag': true,
         'cts.max_fanout': 12,
         'placement:place.stop_overflow': 0.12,
       },

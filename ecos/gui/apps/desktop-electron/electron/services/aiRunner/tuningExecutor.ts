@@ -63,7 +63,15 @@ function proposals(
     const recipe = recipes[((congested ? 2 : fast ? 1 : 0) + index) % recipes.length]
     const delta =
       (direction * 0.03 + [0, -0.05, 0.04, -0.08][index]) / (1 + t.stagnationCount)
-    const next = Math.max(0.25, Math.min(0.8, base + delta - 0.01 * t.currentRound))
+    const minUtil = congested || base < 0.25 ? 0.15 : 0.25
+    const next = Math.max(minUtil, Math.min(0.65, base + delta - 0.01 * t.currentRound))
+    const qorProfile = fast
+      ? 'timing_critical'
+      : t.targets.objective === 'area' || t.targets.ppaPreference === 'min_area'
+        ? 'area_optimized'
+        : t.targets.objective === 'power' || t.targets.ppaPreference === 'min_power'
+          ? 'low_power'
+          : 'balanced'
     const sets = [
       ...(t.targets.fromStep === 'synthesis'
         ? ['synthesis.strategy=' + strategies[(primary + index + t.currentRound - 1) % 4]]
@@ -73,6 +81,7 @@ function proposals(
           ? 'floorplan.core_util=' + next.toFixed(3)
           : v,
       ),
+      'qor.profile=' + qorProfile,
     ]
     return {
       label: recipe.title + ' ' + (index + 1),

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { buildPpaRecipes, intensities, type RecipeParameter } from './ppaRecipes'
 const parameters: RecipeParameter[] = [
-  { key: 'cts.max_fanout', current: 32, step: 'CTS', range: [10, 100], integer: true },
+  { key: 'cts.max_fanout', current: 32, step: 'CTS', range: [6, 100], integer: true },
   { key: 'place.stop_overflow', current: 0.12, step: 'placement' },
   { key: 'place.target_density', current: 0.65, step: 'placement' },
   { key: 'floorplan.core_util', current: 0.42, step: 'preFloorplan' },
+  { key: 'place.cell_padding_sites', current: 0, step: 'placement', integer: true },
 ]
 describe('PPA recipes', () => {
   it('recommends recipes for negative setup slack, congestion and area headroom', () => {
@@ -25,23 +26,35 @@ describe('PPA recipes', () => {
       ['area', true, 'preFloorplan'],
     ])
     expect(recipes[0]?.changes.find(({ key }) => key === 'cts.max_fanout')).toMatchObject(
-      { proposed: 16, current: 32, step: 'CTS' },
+      { proposed: 8, current: 32, step: 'CTS' },
     )
+    expect(
+      recipes[1]?.changes.find(({ key }) => key === 'place.cell_padding_sites'),
+    ).toMatchObject({ proposed: 1, current: 0 })
+    expect(
+      recipes[2]?.changes.find(({ key }) => key === 'place.target_density')?.proposed,
+    ).toBeLessThanOrEqual(0.68)
   })
-  it('scales intensity monotonically while respecting schema bounds', () => {
+  it('scales intensity monotonically while respecting schema bounds and 9T density caps', () => {
     const fanout = intensities.map(
       (intensity) =>
         buildPpaRecipes(parameters, {}, intensity)[0].changes.find(
           ({ key }) => key === 'cts.max_fanout',
         )?.proposed,
     )
-    expect(fanout).toEqual([22, 16, 10])
+    expect(fanout).toEqual([18, 8, 6])
     expect(
       buildPpaRecipes(parameters, { dieMode: 'die_size' })[2].changes.map(
         ({ key }) => key,
       ),
     ).toEqual(['place.target_density'])
-    expect(buildPpaRecipes([{ ...parameters[0], current: 10 }])[0].changes).toEqual([])
+    expect(
+      buildPpaRecipes([
+        { key: 'floorplan.core_util', current: 0.65, step: 'preFloorplan' },
+        { key: 'place.target_density', current: 0.68, step: 'placement' },
+      ])[2].changes,
+    ).toEqual([])
+    expect(buildPpaRecipes([{ ...parameters[0], current: 6 }])[0].changes).toEqual([])
     expect(buildPpaRecipes([]).every(({ changes }) => changes.length === 0)).toBe(true)
   })
 })
