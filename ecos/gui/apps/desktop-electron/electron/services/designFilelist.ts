@@ -107,15 +107,19 @@ function extractPathValue(line: string): string {
 }
 
 function stripInlineComment(line: string): string {
-  const hashIndex = line.indexOf('#')
-  const slashIndex = line.indexOf('//')
-  let cutIndex = -1
-
-  if (hashIndex >= 0) cutIndex = hashIndex
-  if (slashIndex >= 0 && (cutIndex < 0 || slashIndex < cutIndex)) {
-    cutIndex = slashIndex
+  let quote: '"' | "'" | null = null
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (quote) {
+      if (char === quote) quote = null
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === '#') return line.slice(0, index)
+    if (char === '/' && line[index + 1] === '/') return line.slice(0, index)
   }
-
-  if (cutIndex < 0) return line
-  return line.slice(0, cutIndex)
+  return line
 }
