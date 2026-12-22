@@ -166,15 +166,22 @@ it('rebuilds the exact 9T presets in main with an already-mapped candidate prefi
     coreUtil: 0.3,
   })
   expect(runner.create).toHaveBeenCalledWith(root, 'cand_closure_9t_timing_9t', [
-    'floorplan.core_util=0.42',
-    'placement:place.target_density=0.5',
-    'cts.max_fanout=6',
-    'placement:place.stop_overflow=0.06',
+    'floorplan.core_util=0.55',
+    'placement:place.target_density=0.65',
+    'timing_opt.hold_margin=0.05',
+    'cts.skew_bound=0.06',
+    'cts.max_fanout=16',
+    'placement:place.stop_overflow=0.08',
+    'qor.profile=timing_critical',
   ])
   expect(runner.create).toHaveBeenCalledWith(
     root,
     'cand_closure_9t_congestion_9t',
-    expect.arrayContaining(['floorplan.core_util=0.25']),
+    expect.arrayContaining([
+      'floorplan.core_util=0.25',
+      'placement:place.routability_opt_flag=1',
+      'placement:place.timing_objective_lane=timing_slew_cap',
+    ]),
   )
   expect(runner.start).toHaveBeenCalledTimes(2)
 })

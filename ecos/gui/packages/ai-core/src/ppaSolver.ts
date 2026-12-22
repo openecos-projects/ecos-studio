@@ -227,6 +227,7 @@ const coreKnobs = new Set([
   'cts.skew_bound',
   'cts.max_fanout',
   'cts.buffer_type',
+  'route.RT.-enable_timing',
   'route.enable_timing',
   'route.top_layer',
   'route.bottom_layer',

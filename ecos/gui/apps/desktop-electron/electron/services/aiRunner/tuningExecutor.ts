@@ -51,14 +51,14 @@ function proposals(
   const previous = t.bestEffectiveParams?.['floorplan.core_util']
   const base = typeof previous === 'number' ? previous : util
   const direction = congested || fast ? -1 : t.targets.objective === 'area' ? 1 : 0
-  const strategies = ['DELAY 4', 'BALANCE 2', 'AREA 2', 'AREA 6']
+  const strategies = ['DELAY 4', 'AREA 2', 'DELAY 6', 'AREA 6']
   const primary = fast
     ? 0
     : t.targets.objective === 'area' || t.targets.ppaPreference === 'min_area'
-      ? 2
+      ? 1
       : t.targets.objective === 'power' || t.targets.ppaPreference === 'min_power'
         ? 3
-        : 1
+        : 0
   return Array.from({ length: t.budget.candidatesPerRound }, (_, index) => {
     const recipe = recipes[((congested ? 2 : fast ? 1 : 0) + index) % recipes.length]
     const delta =
@@ -76,11 +76,13 @@ function proposals(
       ...(t.targets.fromStep === 'synthesis'
         ? ['synthesis.strategy=' + strategies[(primary + index + t.currentRound - 1) % 4]]
         : []),
-      ...recipe.sets.map((v) =>
-        v.startsWith('floorplan.core_util=')
-          ? 'floorplan.core_util=' + next.toFixed(3)
-          : v,
-      ),
+      ...recipe.sets
+        .filter((v) => !v.startsWith('qor.profile='))
+        .map((v) =>
+          v.startsWith('floorplan.core_util=')
+            ? 'floorplan.core_util=' + next.toFixed(3)
+            : v,
+        ),
       'qor.profile=' + qorProfile,
     ]
     return {

@@ -222,9 +222,11 @@ it.each([true, false])(
       ? [
           'floorplan.core_util=0.53',
           'placement:place.cell_padding_sites=1',
-          'placement:place.routability_opt_flag=true',
+          'placement:place.routability_opt_flag=1',
+          'placement:place.timing_objective_lane=timing_slew_cap',
+          'route.RT.-enable_timing=1',
           'synthesis.strategy=DELAY 6',
-          'timing_opt.hold_margin=0.14',
+          'timing_opt.hold_margin=0.05',
           'qor.profile=timing_critical',
         ]
       : ['floorplan.core_util=800']

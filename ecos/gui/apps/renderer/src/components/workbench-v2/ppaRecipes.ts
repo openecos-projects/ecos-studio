@@ -39,6 +39,7 @@ const knobs = {
   density: ['place.target_density', 'place'],
   overflow: ['place.stop_overflow', 'place'],
   cellPadding: ['place.cell_padding_sites', 'place'],
+  holdMargin: ['timing_opt.hold_margin', 'timingOptimization'],
   fanout: ['cts.max_fanout', 'CTS'],
 } as const
 
@@ -104,7 +105,7 @@ export function buildPpaRecipes(
       recommended: (metrics.setupWns ?? 0) < 0,
       tradeoff: timing,
       changes: [
-        ...change('overflow', timing, (value) => Math.min(value, 0.06), 0.02, 1),
+        ...change('overflow', timing, (value) => Math.min(value, 0.08), 0.04, 1),
         ...change(
           'density',
           timing,
@@ -112,7 +113,8 @@ export function buildPpaRecipes(
           0.35,
           1,
         ),
-        ...change('fanout', timing, (value) => Math.min(value, 8), 6, 200),
+        ...change('fanout', timing, (value) => Math.min(value, 16), 8, 200),
+        ...change('holdMargin', timing, (value) => Math.min(value, 0.05), 0.04, 0.25),
       ],
     },
     {
@@ -134,18 +136,12 @@ export function buildPpaRecipes(
           0.25,
           1,
         ),
-        ...change(
-          'cellPadding',
-          congestion,
-          (value) => (value < 2 ? Math.min(2, Math.max(1, value + 1)) : value),
-          1,
-          4,
-        ),
+        ...change('cellPadding', congestion, (value) => (value < 1 ? 1 : value), 1, 4),
         ...change(
           'fanout',
           congestion,
-          (value) => (value > 12 || value < 10 ? 12 : value),
-          8,
+          (value) => (value > 16 || value < 12 ? 16 : value),
+          12,
           200,
         ),
       ],

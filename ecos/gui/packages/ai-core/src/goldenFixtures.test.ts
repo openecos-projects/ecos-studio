@@ -1022,22 +1022,41 @@ describe('phased intake', () => {
 })
 
 describe('ICS55 9T recipes', () => {
-  it('selects congestion relief, preserves Web defaults and maps candidate prefixes once', () => {
+  it('selects congestion relief, uses calibrated ICS55 9T defaults and maps candidate prefixes once', () => {
     const recipes = buildIcs55_9tClosureRecipes({ coreUtil: 0.33 }, { drcCount: 2 })
     expect(recipes.map((r) => r.id)).toEqual([
       'balanced_9t',
       'timing_9t',
       'congestion_9t',
     ])
+    expect(recipes[0].sets).toEqual([
+      'floorplan.core_util=0.55',
+      'placement:place.target_density=0.65',
+      'cts.max_fanout=16',
+      'placement:place.stop_overflow=0.08',
+      'qor.profile=balanced',
+    ])
+    expect(recipes[1].sets).toEqual([
+      'floorplan.core_util=0.55',
+      'placement:place.target_density=0.65',
+      'timing_opt.hold_margin=0.05',
+      'cts.skew_bound=0.06',
+      'cts.max_fanout=16',
+      'placement:place.stop_overflow=0.08',
+      'qor.profile=timing_critical',
+    ])
     expect(recipes[2].recommended).toBe(true)
     expect(recipes[2].sets).toContain('floorplan.core_util=0.28')
     expect(recipes[2].sets).toContain('placement:place.cell_padding_sites=1')
-    expect(recipes[2].sets).toContain('placement:place.routability_opt_flag=true')
+    expect(recipes[2].sets).toContain('placement:place.routability_opt_flag=1')
+    expect(recipes[2].sets).toContain(
+      'placement:place.timing_objective_lane=timing_slew_cap',
+    )
     const sparse = buildIcs55_9tClosureRecipes({ coreUtil: 0.15 }, { drcCount: 4 })[2]
     expect(sparse.sets).toContain('floorplan.core_util=0.15')
-    expect(sparse.sets).toContain('placement:place.target_density=0.27')
+    expect(sparse.sets).toContain('placement:place.target_density=0.25')
     expect(sparse.sets).toContain('placement:place.cell_padding_sites=1')
-    expect(sparse.sets).toContain('placement:place.routability_opt_flag=true')
+    expect(sparse.sets).toContain('placement:place.routability_opt_flag=1')
     const request = buildIcs55_9tSweepRequest(recipes)
     expect(request).toMatchObject({ from: 'Floorplan', prefix: 'closure_9t' })
     expect(buildIcs55_9tSweepRequest(recipes, { policy: 'candidate' })).toEqual({

@@ -93,7 +93,11 @@ const PARAM_LABELS: Readonly<Record<string, string>> = {
   'placement:place.stop_overflow': '布局溢出阈值',
   'placement:place.cell_padding_sites': '单元水平间距 (Sites)',
   'placement:place.routability_opt_flag': '布线拥塞感知优化',
+  'placement:place.timing_objective_lane': '布局时序优化模式',
+  'timing_opt.hold_margin': '保持时间裕量 (ns)',
   'cts.max_fanout': '时钟最大扇出',
+  'cts.skew_bound': '时钟偏斜上限 (ns)',
+  'qor.profile': 'QoR 评分偏好',
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -138,18 +142,18 @@ export function buildIcs55_9tClosureRecipes(
     (isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0)
   const hasDrcViolation = isFiniteNumber(metrics?.drcCount) && metrics.drcCount > 0
 
-  // Adapt congestion recipe gently if current core_util is already below 0.35 without clamping low util upward
+  // Adapt congestion recipe gently if current core_util is already <= 0.42 without clamping tiny MPC66 util upward
   const currentUtil = isFiniteNumber(params?.coreUtil) ? params.coreUtil : null
   const congestionUtil =
-    currentUtil !== null && currentUtil <= 0.35
+    currentUtil !== null && currentUtil <= 0.42
       ? currentUtil <= 0.25
         ? round2(clamp(currentUtil, 0.1, 0.25))
-        : round2(clamp(currentUtil - 0.05, 0.2, 0.35))
-      : 0.35
+        : round2(clamp(currentUtil - 0.05, 0.2, 0.42))
+      : 0.42
   const congestionDensity =
-    currentUtil !== null && currentUtil <= 0.3
-      ? round2(clamp(congestionUtil + 0.12, 0.25, 0.45))
-      : 0.45
+    currentUtil !== null && currentUtil <= 0.42
+      ? round2(clamp(congestionUtil + 0.1, 0.25, 0.52))
+      : 0.52
 
   const balancedRecommended = !hasTimingViolation && !hasDrcViolation
   const timingRecommended = hasTimingViolation
@@ -162,16 +166,20 @@ export function buildIcs55_9tClosureRecipes(
       title: '9T 均衡稳健',
       badge: '默认推荐',
       summary:
-        '平衡核心利用率（0.45）、目标布局密度（0.55）与 CTS 扇出（8），适合绝大多数 ICS55 9T 设计首轮收敛。',
-      tradeoff: '面积、时序与布线拥塞均衡，无明显偏科代价。',
+        '平衡核心利用率（0.55）、目标布局密度（0.65）与 CTS 扇出（16），实测兼顾芯片面积、功耗与主频，适合绝大多数 ICS55 9T 设计首轮收敛。',
+      tradeoff:
+        '面积、功耗与时序均衡，避免过低利用率造成的面积浪费或过高利用率触发拥塞悬崖。',
       recommended: balancedRecommended,
-      ...(balancedRecommended ? { recommendReason: 'ICS55 9T 黄金基线推荐配置' } : {}),
+      ...(balancedRecommended
+        ? { recommendReason: 'ICS55 9T 实测校准黄金基线配置' }
+        : {}),
       fromStep: 'Floorplan',
       params: {
-        'floorplan.core_util': 0.45,
-        'placement:place.target_density': 0.55,
-        'cts.max_fanout': 8,
+        'floorplan.core_util': 0.55,
+        'placement:place.target_density': 0.65,
+        'cts.max_fanout': 16,
         'placement:place.stop_overflow': 0.08,
+        'qor.profile': 'balanced',
       },
     }),
     makePreset({
@@ -180,8 +188,9 @@ export function buildIcs55_9tClosureRecipes(
       title: '9T 高频冲刺',
       badge: '专治 Setup',
       summary:
-        '收紧 CTS 最大扇出（6）与布局溢出阈值（0.06），适度降低局部密度以压缩关键路径延迟。',
-      tradeoff: '时钟树缓冲器略增，布局耗时与动态功耗可能小幅上升。',
+        '采用实测最优利用率（0.55）与 Hold 裕量（0.05 ns），收紧 CTS 偏斜上限（0.06 ns）以释放 Setup 余量并减少缓冲器膨胀。',
+      tradeoff:
+        '将 Hold 裕量校准至 0.05 ns 以换取更高主频与更小缓冲器开销，若出现残余 Hold 违例再针对性抬升。',
       recommended: timingRecommended,
       ...(timingRecommended
         ? {
@@ -193,10 +202,13 @@ export function buildIcs55_9tClosureRecipes(
         : {}),
       fromStep: 'Floorplan',
       params: {
-        'floorplan.core_util': 0.42,
-        'placement:place.target_density': 0.5,
-        'cts.max_fanout': 6,
-        'placement:place.stop_overflow': 0.06,
+        'floorplan.core_util': 0.55,
+        'placement:place.target_density': 0.65,
+        'timing_opt.hold_margin': 0.05,
+        'cts.skew_bound': '0.06',
+        'cts.max_fanout': 16,
+        'placement:place.stop_overflow': 0.08,
+        'qor.profile': 'timing_critical',
       },
     }),
     makePreset({
@@ -204,8 +216,9 @@ export function buildIcs55_9tClosureRecipes(
       suffix: 'congestion_9t',
       title: '9T 拥塞与 DRC 保守',
       badge: '专治 DRC',
-      summary: `适度放松核心利用率（${congestionUtil}）与目标密度（${congestionDensity}），开启布线拥塞感知并保留单元间距以清零 DRC 与热点。`,
-      tradeoff: '芯片面积会适度增大，但布线成功率与 DRC 洁净度最高。',
+      summary: `适度放松核心利用率（${congestionUtil}）与目标密度（${congestionDensity}），开启布线拥塞感知并结合单元间距与 slew/cap 联合优化以清零 DRC 与热点。`,
+      tradeoff:
+        '芯片面积会适度增大，但布线成功率、电气洁净度（TDRC）与 DRC 清零表现最优。',
       recommended: congestionRecommended,
       ...(hasDrcViolation
         ? { recommendReason: `检测到 ${metrics.drcCount} 项 DRC 违例` }
@@ -215,9 +228,10 @@ export function buildIcs55_9tClosureRecipes(
         'floorplan.core_util': congestionUtil,
         'placement:place.target_density': congestionDensity,
         'placement:place.cell_padding_sites': 1,
-        'placement:place.routability_opt_flag': true,
-        'cts.max_fanout': 12,
-        'placement:place.stop_overflow': 0.12,
+        'placement:place.routability_opt_flag': 1,
+        'placement:place.timing_objective_lane': 'timing_slew_cap',
+        'cts.max_fanout': 16,
+        'placement:place.stop_overflow': 0.1,
       },
     }),
   ]

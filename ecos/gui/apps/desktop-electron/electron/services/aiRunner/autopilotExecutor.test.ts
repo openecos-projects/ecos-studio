@@ -798,3 +798,51 @@ it('leaves awaiting_decision immediately and records timeline entries across rep
     expect.objectContaining({ title: '第 2 轮修复完成', stage: 'repair' }),
   )
 })
+
+it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or invalid booleans', async () => {
+  await h.start()
+  h.respond = (step) => {
+    if (step.key === 'first_pass') {
+      return {
+        ...outcome,
+        ok: false,
+        failedStep: 'sta',
+        category: 'setup_timing',
+        metrics: { ...outcome.metrics, setupWns: -0.35, holdWns: 0.08 },
+      }
+    }
+    if (step.key === 'repair-1') {
+      return {
+        ...outcome,
+        ok: false,
+        failedStep: 'sta',
+        category: 'hold_timing',
+        metrics: { ...outcome.metrics, setupWns: 0.2, holdWns: -0.04 },
+      }
+    }
+    return outcome
+  }
+  await h.client.startSession(h.auto({ goalMode: 'min_power' }))
+  const done = (await h.wait('completed')).autopilot!
+  const firstPass = h.launched.find((s) => s.key === 'first_pass')!
+  expect(firstPass.sets).toContain('synthesis.strategy=AREA 2')
+  expect(firstPass.sets).not.toContain('synthesis.strategy=AREA 6')
+
+  const setupRepair = done.repairHistory[0]
+  expect(setupRepair.category).toBe('setup_timing')
+  expect(setupRepair.appliedSets).toContain('route.RT.-enable_timing=1')
+  expect(setupRepair.appliedSets).toContain('timing_opt.hold_margin=0.05')
+  expect(setupRepair.appliedSets).not.toContain('route.enable_timing=true')
+  expect(
+    setupRepair.appliedSets.filter((s) => s.startsWith('qor.profile=')),
+  ).toHaveLength(1)
+
+  const holdRepair = done.repairHistory[1]
+  expect(holdRepair.category).toBe('hold_timing')
+  expect(
+    holdRepair.appliedSets.filter((s) => s.startsWith('timing_opt.hold_margin=')),
+  ).toEqual(['timing_opt.hold_margin=0.14'])
+  expect(holdRepair.appliedSets.filter((s) => s.startsWith('cts.skew_bound='))).toEqual([
+    'cts.skew_bound=0.04',
+  ])
+})
