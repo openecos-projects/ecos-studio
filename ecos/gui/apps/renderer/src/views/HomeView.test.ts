@@ -1943,3 +1943,80 @@ it('refreshes a ready backend workspace session on mount when AI Autopilot is ac
     wrapper.unmount()
   }
 })
+
+it('treats an actively running detached AI Autopilot as running and live-polls workspace progress', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    managedProject()
+    sessionStatus.value = 'ready'
+    overview.value = {
+      identity: { workspaceName: 'NPC' },
+      revision: {
+        status: 'ready',
+        data: { workspaceId: 'ws_0001', workspaceRevision: 55 },
+        issues: [],
+      },
+      configuration: {
+        status: 'ready',
+        data: {
+          pdk: 'ics55',
+          design: 'NPC',
+          topModule: 'NPC',
+          clock: 'clock',
+          frequencyMaxMhz: 85,
+          dieArea: 32000,
+          coreUtilization: 0.55,
+          maxFanout: 12,
+          mpcDisplayName: null,
+          mpcConstraints: null,
+        },
+        issues: [],
+      },
+      flow: {
+        status: 'ready',
+        data: {
+          steps: [
+            { stepId: 'synthesis', name: 'Synthesis', state: 'succeeded', order: 0 },
+            { stepId: 'placement', name: 'Placement', state: 'running', order: 1 },
+            { stepId: 'sta', name: 'STA', state: 'not-started', order: 2 },
+          ],
+        },
+        issues: [],
+      },
+    }
+    projectedSteps.value = [
+      { stepId: 'synthesis', name: 'Synthesis', state: 'succeeded', order: 0 },
+      { stepId: 'placement', name: 'Placement', state: 'running', order: 1 },
+      { stepId: 'sta', name: 'STA', state: 'not-started', order: 2 },
+    ]
+    outcomes.push({
+      ...completedRun,
+      state: 'failed',
+      currentStep: 'sta',
+      error: { code: 'flow_failed', message: 'Old STA failure', step: 'sta' },
+    })
+    runnerSessions.value = [
+      {
+        kind: 'autopilot',
+        projectRoot,
+        workspaceId: 'ws_0001',
+        status: 'repairing',
+        sessionId: 'ap-repair-2',
+      },
+    ]
+    const { wrapper } = await render('?tab=flow')
+    try {
+      const header = wrapper.getComponent(WorkspaceWorkbenchHeader)
+      expect(header.props('status')).toBe('running')
+      expect(header.props('frequency')).toBe(85)
+      expect(header.props('busy')).toBe(true)
+      refresh.mockClear()
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(refresh).toHaveBeenCalledWith({ silent: true })
+    } finally {
+      wrapper.unmount()
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})

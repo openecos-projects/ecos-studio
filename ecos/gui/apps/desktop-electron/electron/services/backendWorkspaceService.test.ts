@@ -3719,4 +3719,83 @@ describe('BackendWorkspaceService', () => {
       await rm(tempProject, { recursive: true, force: true })
     }
   })
+
+  it('invalidates cached overview on checkForUpdates when live flow.json transitions a step without a revision bump', async () => {
+    const tempProject = await mkdtemp(join(tmpdir(), 'ecos-ws-check-flow-'))
+    const workspaceRoot = join(tempProject, 'main')
+    try {
+      await mkdir(join(workspaceRoot, 'home'), { recursive: true })
+      const snapshot = engineeringSnapshot()
+      snapshot.workspaceRevision = 12
+      snapshot.flow = {
+        steps: [
+          { name: 'synthesis', state: 'Success', tool: 'yosys' },
+          { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+        ],
+      }
+      await writeFile(
+        join(workspaceRoot, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 3,
+          steps: [
+            {
+              name: 'synthesis',
+              directory: '01_synthesis_yosys',
+              state: 'Success',
+              tool: 'yosys',
+            },
+            {
+              name: 'placement',
+              directory: '06_placement_dreamplace',
+              state: 'Unstart',
+              tool: 'dreamplace',
+            },
+          ],
+        }),
+      )
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: persistedReadService(snapshot),
+        workspaceRootProvider: {
+          getProjectRoot: vi.fn().mockResolvedValue(workspaceRoot),
+        },
+      })
+      await runWithWindowScope(76, () => service.getOverview())
+      await writeFile(
+        join(workspaceRoot, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 3,
+          steps: [
+            {
+              name: 'synthesis',
+              directory: '01_synthesis_yosys',
+              state: 'Success',
+              tool: 'yosys',
+            },
+            {
+              name: 'placement',
+              directory: '06_placement_dreamplace',
+              state: 'Ongoing',
+              tool: 'dreamplace',
+            },
+          ],
+        }),
+      )
+      const listener = vi.fn()
+      service.onInvalidated(listener)
+      await service.checkForUpdates(76)
+      expect(listener).toHaveBeenCalledOnce()
+      const next = await runWithWindowScope(76, () => service.getOverview())
+      expect(next.overview.flow).toMatchObject({
+        status: 'ready',
+        data: {
+          steps: [
+            { stepId: 'synthesis', state: 'succeeded' },
+            { stepId: 'placement', state: 'running' },
+          ],
+        },
+      })
+    } finally {
+      await rm(tempProject, { recursive: true, force: true })
+    }
+  })
 })

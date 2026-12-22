@@ -1,5 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { LOCAL_SERVER_AUTOPILOT_BUDGET } from '@ecos/ai-core/autopilot'
-import type { TuningCandidateProposal } from '@ecos-studio/shared'
+import type {
+  AutopilotStage,
+  AutopilotStatus,
+  TuningCandidateProposal,
+} from '@ecos-studio/shared'
 import { createJob, type RunnerJob } from './runnerJobs'
 import { safeOperationalErrorMessage } from './orchestration'
 import { validateProposals, stepRange } from './runnerValidation'
@@ -31,6 +36,15 @@ interface ActiveTask {
 
 function terminal(status: SessionStatus) {
   return status === 'failed' || status === 'completed' || status === 'cancelled'
+}
+
+const resumingAutopilotStatuses: Record<AutopilotStage, AutopilotStatus> = {
+  preflight: 'preflight',
+  scout: 'scouting',
+  first_pass: 'running_first_pass',
+  repair: 'diagnosing',
+  harden: 'hardening',
+  delivery: 'hardening',
 }
 
 export class RunnerSessions {
@@ -280,7 +294,17 @@ export class RunnerSessions {
       throw Error('No credentials requested')
     this.keys.set(id, key)
     const job = structuredClone(session.job)
-    job.autopilot!.pendingDecision = null
+    const a = job.autopilot!
+    a.pendingDecision = null
+    a.status = resumingAutopilotStatuses[a.currentStage]
+    a.timeline.push({
+      id: randomUUID(),
+      timestamp: new Date().toISOString(),
+      stage: a.currentStage,
+      level: 'action',
+      title: '已补充临时凭据',
+      detail: '继续执行当前托管阶段。',
+    })
     return this.launch(id, job)
   }
 
@@ -345,11 +369,28 @@ export class RunnerSessions {
         decision === 'provide_credentials'
       )
         throw Error('No pending decision')
+      const chosen = a.pendingDecision.options.find((o) => o.id === decision)
       if (decision === 'fallback_offline') {
         job.offline = true
         a.plannerModel = null
       } else job.decision = decision
       a.pendingDecision = null
+      a.status =
+        decision === 'switch_expert'
+          ? 'cancelled'
+          : resumingAutopilotStatuses[a.currentStage]
+      a.timeline.push({
+        id: randomUUID(),
+        timestamp: new Date().toISOString(),
+        stage: a.currentStage,
+        level: 'action',
+        title: decision === 'switch_expert' ? '已切换至专家模式' : '已确认继续方案',
+        detail: chosen
+          ? `${chosen.label}${chosen.description ? ` · ${chosen.description}` : ''}`
+          : decision === 'fallback_offline'
+            ? '改用离线确定性引擎继续'
+            : decision,
+      })
       return this.launch(id, job)
     }
     const task = this.active.get(id)

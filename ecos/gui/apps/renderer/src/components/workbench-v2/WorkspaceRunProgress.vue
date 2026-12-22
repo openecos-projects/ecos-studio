@@ -13,9 +13,16 @@ const now = ref(Date.now())
 const observedStart = now.value
 const timer = setInterval(() => (now.value = Date.now()), 1000)
 onUnmounted(() => clearInterval(timer))
+const liveOperation = computed(() =>
+  props.operation && ['running', 'queued'].includes(props.operation.state)
+    ? props.operation
+    : undefined,
+)
 const elapsed = computed(() => {
   const timestamp =
-    props.operation?.state === 'running' ? props.operation.createdAt : observedStart
+    liveOperation.value?.state === 'running'
+      ? liveOperation.value.createdAt
+      : observedStart
   const start = timestamp < 1e12 ? timestamp * 1000 : timestamp
   const seconds = Math.max(0, Math.floor((now.value - start) / 1000))
   return [
@@ -27,17 +34,17 @@ const elapsed = computed(() => {
     .join(':')
 })
 const hint = computed(() => {
-  const progress = props.operation?.liveProgress
+  const progress = liveOperation.value?.liveProgress
   if (!progress) return props.tail?.trimEnd().split('\n').pop()
   const hpwl = progress.metrics.hpwl
   return hpwl === undefined ? progress.message : `${progress.message} · HPWL ${hpwl}`
 })
 const step = computed(
   () =>
-    props.operation?.ongoingSteps?.join(', ') ||
+    liveOperation.value?.ongoingSteps?.join(', ') ||
     props.journey.current?.label ||
-    props.operation?.currentStep ||
-    props.operation?.step ||
+    liveOperation.value?.currentStep ||
+    liveOperation.value?.step ||
     props.journey.current?.id,
 )
 </script>

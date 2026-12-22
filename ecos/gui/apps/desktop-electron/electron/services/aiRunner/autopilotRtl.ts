@@ -24,6 +24,7 @@ export function pause(
   summary: string,
   options: AutopilotPendingDecision['options'],
 ) {
+  const timestamp = new Date().toISOString()
   a.status = kind === 'credentials_needed' ? 'awaiting_credentials' : 'awaiting_decision'
   a.pendingDecision = {
     id: randomUUID(),
@@ -31,10 +32,18 @@ export function pause(
     title: summary,
     summary,
     reason: summary,
-    createdAt: new Date().toISOString(),
+    createdAt: timestamp,
     recommendedOptionId: options[0].id,
     options,
   }
+  a.timeline.push({
+    id: randomUUID(),
+    timestamp,
+    stage: a.currentStage,
+    level: 'warn',
+    title: kind === 'credentials_needed' ? '暂停等待模型凭据' : '暂停等待确认',
+    detail: summary,
+  })
 }
 export const expert = {
   id: 'switch_expert',

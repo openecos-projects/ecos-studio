@@ -33,6 +33,36 @@ const log = computed(() =>
     (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
   ),
 )
+const paused = computed(
+  () =>
+    props.session.status === 'awaiting_decision' ||
+    props.session.status === 'awaiting_credentials',
+)
+const broadcastTitle = computed(() => {
+  if (props.broadcastDetail && active.value && !paused.value) {
+    return props.session.repairRound > 0
+      ? `实时播报 · 第 ${props.session.repairRound} 轮修复`
+      : `${autopilotStageLabel(props.session.currentStage)} · 实时播报`
+  }
+  return log.value.at(-1)?.title || '实时播报'
+})
+const repairStatusLabels = {
+  queued: '排队中',
+  running: '进行中',
+  succeeded: '已通过',
+  failed: '未通过',
+  cancelled: '已取消',
+} as const
+const repairStatusStates = {
+  queued: 'pending',
+  running: 'active',
+  succeeded: 'done',
+  failed: 'failed',
+  cancelled: 'waiting',
+} as const
+const repairRounds = computed(() =>
+  [...(props.session.repairHistory ?? [])].sort((a, b) => b.round - a.round),
+)
 const now = ref(Date.now())
 watchEffect((cleanup) => {
   if (!active.value || typeof window === 'undefined') return
@@ -96,9 +126,25 @@ function duration(seconds: number) {
       >
     </div>
     <div class="inset" aria-live="polite" v-if="broadcastDetail || log.length">
-      <strong>{{ log.at(-1)?.title || '实时播报' }}</strong>
+      <strong>{{ broadcastTitle }}</strong>
       <p>{{ broadcastDetail || log.at(-1)?.detail }}</p>
     </div>
+    <ul v-if="repairRounds.length" class="repair-rounds" aria-label="修复轮次">
+      <li
+        v-for="attempt in repairRounds"
+        :key="attempt.round"
+        :data-repair-round="attempt.round"
+        :data-state="repairStatusStates[attempt.status]"
+      >
+        <span class="round-head">
+          <strong>第 {{ attempt.round }} 轮修复</strong>
+          <span class="pill" :data-state="repairStatusStates[attempt.status]">{{
+            repairStatusLabels[attempt.status]
+          }}</span>
+        </span>
+        <small>{{ attempt.actionSummary }}</small>
+      </li>
+    </ul>
     <p v-if="session.errorMessage" role="alert">{{ session.errorMessage }}</p>
     <details v-if="log.length">
       <summary>运行记录（{{ log.length }}）</summary>
@@ -201,5 +247,30 @@ function duration(seconds: number) {
 }
 .row {
   font-variant-numeric: tabular-nums;
+}
+.repair-rounds {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.repair-rounds li {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--ecos-ai-radius);
+  background: var(--ecos-ai-surface-alt);
+  border-left: 3px solid currentColor;
+}
+.round-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.repair-rounds small {
+  color: var(--ecos-ai-text-muted);
+  word-break: break-word;
 }
 </style>

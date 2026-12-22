@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
+  isObsoleteFlowStepName,
   normalizeFlowState,
   parsePersistedStepFailure,
   type BackendWorkspaceOverviewResult,
@@ -267,7 +268,7 @@ function snapshotSectionRegressed(
       current.staleSnapshot?.sections[section].status === 'ready' ||
       current.staleSnapshot?.sections[section].status === 'partial'
     if (!previousAvailable) return false
-    if (!currentAvailable) return true
+    if (!currentAvailable) return section === 'flow' || !allowDerivedSectionReset
     const currentHasData = snapshotSectionItemCount(current, section) > 0
     const previousHasData = snapshotSectionItemCount(previous, section) > 0
     const staleHasData = current.staleSnapshot
@@ -343,12 +344,16 @@ export class BackendWorkspaceService {
   async checkForUpdates(windowId: number): Promise<void> {
     const context = this.contexts.get(windowId)
     if (!context?.workspaceRoot || !context.snapshot?.ok) return
-    const latest = await this.readEngineeringSnapshot(context.workspaceRoot)
+    const [latest, liveFlow] = await Promise.all([
+      this.readEngineeringSnapshot(context.workspaceRoot),
+      this.readWorkspaceFlow(context.workspaceRoot),
+    ])
     if (!latest?.ok) return
     const current = context.snapshot.snapshot
     if (
       latest.snapshot.workspaceId === current.workspaceId &&
-      latest.snapshot.workspaceRevision === current.workspaceRevision
+      latest.snapshot.workspaceRevision === current.workspaceRevision &&
+      liveFlowMatchesCachedOverview(context.cache?.overview.flow, liveFlow ?? undefined)
     ) {
       // A snapshot watcher cannot observe referenced artifact files. Bump only
       // the renderer artifact token on focus; the committed overview and any
@@ -1078,6 +1083,26 @@ function artifactSection(
           ? [snapshot.issue]
           : [{ code: 'ENGINEERING_ARTIFACT_INVALID' }],
   }
+}
+
+function liveFlowMatchesCachedOverview(
+  cachedFlow: WorkspaceOverviewCore['flow'] | undefined,
+  liveFlow?: {
+    steps: ReadonlyArray<{ name: string; state: string; failure?: PersistedStepFailure }>
+  },
+): boolean {
+  if (!liveFlow) return true
+  if (cachedFlow?.status !== 'ready' && cachedFlow?.status !== 'partial') return false
+  const cachedByStep = new Map(
+    cachedFlow.data.steps.map((step) => [step.stepId.trim().toLowerCase(), step.state]),
+  )
+  for (const step of liveFlow.steps) {
+    if (isObsoleteFlowStepName(step.name)) continue
+    const key = step.name.trim().toLowerCase()
+    const nextState = normalizeFlowState(step.state, step.failure)
+    if (cachedByStep.get(key) !== nextState) return false
+  }
+  return true
 }
 
 function eventLoopDelayMs(): Promise<number> {

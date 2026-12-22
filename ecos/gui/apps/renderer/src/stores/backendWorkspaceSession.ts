@@ -20,6 +20,10 @@ interface BackendWorkspaceSessionStartOptions {
   forceRefresh?: boolean
 }
 
+interface BackendWorkspaceRefreshOptions {
+  silent?: boolean
+}
+
 function queryIssue(error: unknown): ReadIssue {
   return {
     code: 'BACKEND_WORKSPACE_QUERY_FAILED',
@@ -37,6 +41,7 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
   const workspaceContextId = ref<string | null>(null)
   const generation = ref(-1)
   let requestSequence = 0
+  let inFlightSilentRefresh: Promise<void> | null = null
   const workspacePath = ref<string | null>(null)
   let unsubscribe: (() => void) | null = null
   let unregisterRenderTask: (() => void) | null = null
@@ -66,9 +71,24 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
     }
   }
 
-  async function refresh(): Promise<void> {
-    const sequence = ++requestSequence
+  async function refresh(options: BackendWorkspaceRefreshOptions = {}): Promise<void> {
     const committed = projection.value.data
+    if (options.silent && committed) {
+      if (inFlightSilentRefresh) return await inFlightSilentRefresh
+      const sequence = ++requestSequence
+      const task = (async () => {
+        try {
+          commit(await getDesktopApi().backendWorkspace.refreshOverview(), sequence)
+        } catch {
+          // Keep the last committed overview during transient background poll errors.
+        }
+      })().finally(() => {
+        if (inFlightSilentRefresh === task) inFlightSilentRefresh = null
+      })
+      inFlightSilentRefresh = task
+      return await task
+    }
+    const sequence = ++requestSequence
     projection.value = committed
       ? { data: committed, status: 'refreshing' }
       : { data: null, status: 'loading' }

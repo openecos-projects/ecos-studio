@@ -32,6 +32,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
   const loading = ref(false)
   let generation = 0
   let readSequence = 0
+  let scheduleFollowUpSync: (() => void) | undefined
   function select() {
     const id = requested()
     selectedId.value =
@@ -104,16 +105,36 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
       let sequence = 0
       let cursor = 0
       let timer: ReturnType<typeof setTimeout>
+      const followUps = new Set<ReturnType<typeof setTimeout>>()
+      const clearFollowUps = () => {
+        for (const id of followUps) clearTimeout(id)
+        followUps.clear()
+      }
       const retrieve = async () => {
         const version = ++sequence
         try {
           const snapshot = await (isAutopilot
             ? aiRunnerApi.getAutopilot(input)
             : aiRunnerApi.getTuning(input))
-          if (!disposed && version === sequence && snapshot.sessionId === sessionId)
+          if (
+            !disposed &&
+            version === sequence &&
+            snapshot &&
+            snapshot.sessionId === sessionId
+          )
             update(snapshot)
         } catch (e) {
           if (!disposed) error.value = String(e)
+        }
+      }
+      scheduleFollowUpSync = () => {
+        clearFollowUps()
+        for (const delayMs of [250, 1500]) {
+          const id = setTimeout(() => {
+            followUps.delete(id)
+            if (!disposed && selected.value && active(selected.value)) void retrieve()
+          }, delayMs)
+          followUps.add(id)
         }
       }
       const off = aiRunnerApi.onEvent((event) => {
@@ -124,6 +145,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
         )
           return
         cursor = event.seq
+        clearFollowUps()
         clearTimeout(timer)
         timer = setTimeout(retrieve, 50)
       })
@@ -133,9 +155,11 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
       // Recover missed events after a transport reconnect or daemon restart.
       const poll = setInterval(() => {
         if (selected.value && active(selected.value)) void retrieve()
-      }, 15000)
+      }, 3000)
       cleanup(() => {
         disposed = true
+        scheduleFollowUpSync = undefined
+        clearFollowUps()
         clearTimeout(timer)
         clearInterval(poll)
         off()
@@ -161,6 +185,7 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
       ) {
         update(result)
         selectedId.value = result.sessionId
+        if (active(result)) scheduleFollowUpSync?.()
         return result
       }
     } catch (e) {
