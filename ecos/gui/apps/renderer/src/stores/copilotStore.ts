@@ -96,7 +96,9 @@ export const useCopilotStore = defineStore('copilot', () => {
         capabilities: undefined,
         hints: undefined,
       }
+      if (!config.roleBindings?.coding_repair) role.value = 'chat'
     }
+    await refresh()
     return config
   }
   async function probeCapabilities(input?: CopilotConfigSaveInput) {

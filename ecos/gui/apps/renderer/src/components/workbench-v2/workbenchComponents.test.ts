@@ -330,6 +330,7 @@ it('keeps primary commands and metric links in two compact rows', async () => {
 
     const menu = actions.get('details')
     expect(menu.findAll('button').map((button) => button.text())).toEqual([
+      'RTL 快速评估',
       'Run Range',
       'Fork',
       'Compare vs Baseline',
@@ -337,6 +338,10 @@ it('keeps primary commands and metric links in two compact rows', async () => {
       'Refresh',
       'Reset Flow',
     ])
+    await menu.get('summary').trigger('click')
+    await menu.get('button').trigger('click')
+    expect(wrapper.emitted('rtlAssessment')).toEqual([[]])
+    expect(menu.attributes('open')).toBeUndefined()
     expect(menu.text()).not.toContain('Edit Project Config')
     const baseline = () =>
       menu

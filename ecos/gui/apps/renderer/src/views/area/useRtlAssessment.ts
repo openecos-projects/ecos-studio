@@ -1,5 +1,6 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { summarizePpa } from '@ecos-studio/shared'
 import type {
   AreaEstimateResult,
   AreaOptions,
@@ -11,7 +12,9 @@ import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { updateWorkspaceConfigurationApi } from '@/api/workspace'
+import { useNotificationStore } from '@/stores/notificationStore'
 import type { TimingProfile } from '@ecos/ai-core'
+import { recentPpa, recordPpa } from './quickPpa'
 
 export function useRtlAssessment() {
   const modes = {
@@ -63,6 +66,8 @@ export function useRtlAssessment() {
   }
 
   const route = useRoute()
+  const router = useRouter()
+  const notifications = useNotificationStore()
   const { currentProject, workspaceSession, invalidateWorkspaceResources } =
     useWorkspace()
   const workspace = computed(() =>
@@ -71,6 +76,9 @@ export function useRtlAssessment() {
       : currentProject.value?.path,
   )
   const useProject = ref(!!workspace.value)
+  const ppaRuns = computed(() =>
+    useProject.value && workspace.value ? recentPpa.get(workspace.value) : undefined,
+  )
   const rtl = ref(''),
     files = ref<AreaRtlFile[]>([]),
     top = ref(''),
@@ -89,8 +97,7 @@ export function useRtlAssessment() {
   const busy = ref(false),
     updating = ref(false),
     loading = ref(false),
-    saving = ref(false),
-    applied = ref(false)
+    saving = ref(false)
   const error = ref(''),
     revision = ref<number>()
   const hasFloorplan = ref(false)
@@ -117,7 +124,6 @@ export function useRtlAssessment() {
     timing.value = undefined
     selectedScenario.value = 'recommended'
     updating.value = false
-    applied.value = false
     saveError.value = ''
     error.value = ''
     macro.value = false
@@ -230,19 +236,20 @@ export function useRtlAssessment() {
     if (locked.value) return
     reset()
     const token = sequence
+    const workspacePath = useProject.value ? workspace.value : undefined
+    const workspaceRevision = revision.value
     busy.value = true
     try {
-      const source =
-        useProject.value && workspace.value
-          ? { workspacePath: workspace.value }
-          : directory.value
-            ? { workspacePath: directory.value }
-            : {
-                files: [
-                  { path: files.value[0]?.path ?? 'design.sv', content: rtl.value },
-                  ...files.value.slice(1).map((f) => ({ ...f })),
-                ],
-              }
+      const source = workspacePath
+        ? { workspacePath }
+        : directory.value
+          ? { workspacePath: directory.value }
+          : {
+              files: [
+                { path: files.value[0]?.path ?? 'design.sv', content: rtl.value },
+                ...files.value.slice(1).map((f) => ({ ...f })),
+              ],
+            }
       const request = {
         ...source,
         ...options(),
@@ -270,9 +277,19 @@ export function useRtlAssessment() {
           result.measurement.areaMeasurement?.clocks.assumedFrequencyMhz ??
           freq.value
         setTiming(result)
+        if (workspacePath)
+          recordPpa(workspacePath, {
+            estimate: summarizePpa(result),
+            workspace: workspacePath,
+            revision: workspaceRevision,
+            targetProfile: request.targetProfile,
+          })
       }
     } catch (e) {
-      if (token === sequence) error.value = message(e)
+      if (token === sequence)
+        error.value = message(e).includes('不支持 timing-estimate')
+          ? '当前 ECC 不支持 timing-estimate。请更新 ECC 或通过 ECC_TIMING_ESTIMATE_BIN 指定支持时序评估的程序。'
+          : message(e)
     } finally {
       if (token === sequence) busy.value = false
     }
@@ -282,7 +299,6 @@ export function useRtlAssessment() {
     if (!snapshotId || locked.value) return
     const token = ++sequence
     updating.value = true
-    applied.value = false
     saveError.value = ''
     error.value = ''
     try {
@@ -334,6 +350,7 @@ export function useRtlAssessment() {
     const token = sequence
     saving.value = true
     saveError.value = ''
+    const coreUtil = Number(recommended.toFixed(4))
     try {
       const saved = await updateWorkspaceConfigurationApi({
         commandId: crypto.randomUUID(),
@@ -342,7 +359,7 @@ export function useRtlAssessment() {
         configuration: {
           design: {},
           pdk: {},
-          parameters: { 'floorplan.core_util': Number(recommended.toFixed(4)) },
+          parameters: { 'floorplan.core_util': coreUtil },
         },
       })
       if (token !== sequence) return
@@ -350,7 +367,12 @@ export function useRtlAssessment() {
         throw Error('未收到工作区更新版本，请刷新后重试。')
       workspaceSession.value.workspaceRevision = revision.value = saved.workspaceRevision
       invalidateWorkspaceResources('all')
-      applied.value = true
+      notifications.addNotification({
+        title: '已更新工作区配置',
+        message: `已将 floorplan.core_util 更新为 ${coreUtil}，已返回工作区（未自动启动流程）。`,
+        severity: 'info',
+      })
+      await router.push('/workspace/home')
     } catch (e) {
       if (token === sequence) saveError.value = message(e)
     } finally {
@@ -359,7 +381,6 @@ export function useRtlAssessment() {
   }
 
   watch(selectedScenario, () => {
-    applied.value = false
     saveError.value = ''
   })
   return {
@@ -377,6 +398,7 @@ export function useRtlAssessment() {
     currentProject,
     workspace,
     useProject,
+    ppaRuns,
     rtl,
     files,
     top,
@@ -393,9 +415,9 @@ export function useRtlAssessment() {
     count,
     estimate,
     busy,
+    loading,
     updating,
     saving,
-    applied,
     error,
     revision,
     hasFloorplan,

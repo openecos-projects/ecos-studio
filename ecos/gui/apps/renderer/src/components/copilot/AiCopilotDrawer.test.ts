@@ -911,4 +911,90 @@ it('explains why chat is disabled and opens model settings from the notice', asy
     .find((button) => button.text() === '打开模型设置')!
     .trigger('click')
   expect(store.showConfig).toBe(true)
+  wrapper.unmount()
+})
+
+it('reports missing local prerequisites explicitly and enables sending after one-click import refresh', async () => {
+  const { wrapper, store, copilot } = setup()
+  const readyStatus = await copilot.getStatus()
+  const localConfig = {
+    id: 'cfg-1',
+    label: 'Claude Code 配置 · deepseek-flash',
+    sourceType: 'claude-settings' as const,
+    sourcePath: '/home/user/.claude/settings.json',
+    provider: 'anthropic' as const,
+    baseUrl: 'https://api.example.test',
+    model: 'deepseek-flash',
+    hasApiKey: true,
+    networkScope: 'external' as const,
+  }
+  const importedConfig = {
+    ...readyStatus.config,
+    sourceKind: 'cloud-byok' as const,
+    egressPolicy: 'external_allowed' as const,
+    byokProvider: 'anthropic' as const,
+    baseUrl: 'https://api.example.test',
+    model: 'deepseek-flash',
+    credentialMode: 'file' as const,
+    hasApiKey: true,
+  }
+  ;(copilot as Record<string, unknown>).importLocalConfig = vi.fn(
+    async () => importedConfig,
+  )
+  ;(copilot as Record<string, unknown>).discoverLocalModels = vi.fn(async () => [])
+  ;(copilot as Record<string, unknown>).discoverLocalConfigs = vi.fn(async () => [
+    localConfig,
+  ])
+  copilot.getStatus
+    .mockResolvedValueOnce({
+      ...readyStatus,
+      localConfigs: [localConfig],
+      eccMcp: {
+        availability: 'prerequisites_missing',
+        prerequisitesReady: false,
+        mcpSupported: false,
+        missingPrerequisites: ['pdk:ics55'],
+      },
+    } as unknown as typeof readyStatus)
+    .mockResolvedValue({
+      ...readyStatus,
+      config: importedConfig,
+      localConfigs: [localConfig],
+      eccMcp: {
+        availability: 'ready',
+        prerequisitesReady: true,
+        mcpSupported: true,
+        missingPrerequisites: [],
+      },
+    } as unknown as typeof readyStatus)
+  store.open = true
+  await flushPromises()
+  expect(wrapper.get('.readiness-notice').text()).toContain('ICS55 9T PDK')
+  expect(wrapper.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(
+    true,
+  )
+
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === '打开模型设置')!
+    .trigger('click')
+  await wrapper.get('.simple-setup input[type="checkbox"]').setValue(true)
+  await wrapper
+    .findAll('.simple-setup button')
+    .find((button) => button.text().includes('一键导入'))!
+    .trigger('click')
+  await flushPromises()
+  expect(wrapper.find('.readiness-notice').exists()).toBe(false)
+  expect(wrapper.get<HTMLButtonElement>('button[type="submit"]').element.title).toBe(
+    '请先输入提问内容',
+  )
+  await wrapper.get('textarea').setValue('检查当前工作区')
+  expect(store.showConfig).toBe(false)
+  const submit = wrapper.get<HTMLButtonElement>('button[type="submit"]')
+  expect(submit.element.disabled).toBe(false)
+  await wrapper.get('.composer').trigger('submit')
+  expect(copilot.sendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ prompt: '检查当前工作区' }),
+  )
+  wrapper.unmount()
 })

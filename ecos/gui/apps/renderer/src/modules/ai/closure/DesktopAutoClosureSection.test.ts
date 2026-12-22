@@ -66,6 +66,12 @@ it('keeps expert workbench compact and delegates promotion, switching and native
   store.status.config.policy = 'workspace-write'
   const section = mount(DesktopAutoClosureSection, { props })
   expect(autoClosureStatus).not.toHaveBeenCalled()
+  await section
+    .findAll('button')
+    .find((button) => button.text() === 'RTL 快速评估')!
+    .trigger('click')
+  expect(section.emitted('rtlAssessment')).toHaveLength(1)
+  expect(autoClosureStatus).not.toHaveBeenCalled()
   await section.get('button[aria-expanded=false]').trigger('click')
   await flushPromises()
   const request = { projectRoot: '/project', workspaceId: winner.workspaceId }
