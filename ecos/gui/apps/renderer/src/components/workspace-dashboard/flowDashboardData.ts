@@ -79,6 +79,7 @@ function dashboardStepCheckState(
   step: FlowStepSummary,
   checklist: ChecklistFinding[],
 ): StepCheckState {
+  if (step.state === 'cancelled') return 'unavailable'
   const status = reconcileAdvisoryStepChecklistStatus(
     step.stepId,
     step.state,
@@ -92,7 +93,7 @@ function dashboardStepCheckState(
       return 'blocked'
     }
     if (
-      ['failed', 'cancelled', 'warning'].includes(step.state) ||
+      ['failed', 'warning'].includes(step.state) ||
       advisoryStepHasAnomaly(step.stepId, true, checklist)
     ) {
       return 'warning'

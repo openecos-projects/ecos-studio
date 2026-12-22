@@ -8,7 +8,11 @@ const { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate, sto
     launchAutoClosure: vi.fn(),
     selectBaseline: vi.fn(),
     openCandidate: vi.fn(),
-    store: { experienceMode: 'beginner', status: { config: { policy: 'candidate' } } },
+    store: {
+      experienceMode: 'beginner',
+      status: { config: { policy: 'candidate' } },
+      openSettings: vi.fn(),
+    },
   }))
 vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate },
@@ -83,6 +87,11 @@ it('disables launches for read-only policy and discards responses after project 
     .mockResolvedValue({ candidates: [] })
   const section = mount(DesktopAutoClosureSection, { props })
   expect(section.get('.launch-btn').attributes('disabled')).toBeDefined()
+  await section
+    .findAll('button')
+    .find((button) => button.text() === '切换权限设置')!
+    .trigger('click')
+  expect(store.openSettings).toHaveBeenCalledOnce()
   await section.setProps({ projectRoot: '/other' })
   delayed.resolve(status)
   await flushPromises()

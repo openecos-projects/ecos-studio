@@ -59,3 +59,29 @@ it('returns an unavailable check when neither local engine exists', async () => 
     vi.mocked(access).mockReset()
   }
 })
+
+it.skipIf(!existsSync(join(suite, 'bin')))(
+  'keeps legacy Verilator pragmas and width warnings advisory',
+  async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'rtl-advisory-'))
+    try {
+      const content =
+        'module top(input [3:0] a, output y); /*verilator -xinit: zeros*/\nassign y = a;\nendmodule\n'
+      await writeFile(join(projectRoot, 'top.v'), content)
+      const result = await runFastcheck(
+        { projectRoot, overrides: [{ path: 'top.v', content }], top: 'top' },
+        { ...process.env, CHIPCOMPILER_OSS_CAD_DIR: suite },
+      )
+      expect(result.engines).toContainEqual(
+        expect.objectContaining({
+          engine: 'verilator',
+          available: true,
+          passed: true,
+        }),
+      )
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true })
+    }
+  },
+  60000,
+)

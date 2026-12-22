@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { PdkInventoryService } from './pdkInventoryService'
+import type { PdkInstallationSnapshot } from '@ecos-studio/shared'
+import { PdkInventoryService, selectDefaultIcs55Pdk } from './pdkInventoryService'
 import { writeJsonAtomic } from './pdkInventoryMigration'
 
 const tempDirectories: string[] = []
@@ -1376,4 +1377,30 @@ it('keeps exact project bindings while only the active verified view is auto-sel
   ).toBe(next.id)
   await expect(reloaded.removeInstallation(old.id)).rejects.toThrow('ecosup')
   expect(await reloaded.listInstallations()).toHaveLength(2)
+})
+
+it('prefers the newest ready managed ICS55 PDK with ECC defaults', () => {
+  const pdk = (root: string, overrides: Partial<PdkInstallationSnapshot> = {}) =>
+    ({
+      root,
+      familyId: 'ics55',
+      readiness: 'ready',
+      supportsEccDefaults: true,
+      ownership: 'imported',
+      version: null,
+      ...overrides,
+    }) as PdkInstallationSnapshot
+  expect(
+    selectDefaultIcs55Pdk([
+      pdk('/legacy'),
+      pdk('/newer-import', { version: '3.0.0' }),
+      pdk('/managed-old', { version: '1.5.0', ownership: 'managed' }),
+      pdk('/managed-new', { version: '2.0.0', ownership: 'managed' }),
+      pdk('/unsupported', {
+        version: '9.0.0',
+        ownership: 'managed',
+        supportsEccDefaults: false,
+      }),
+    ])?.root,
+  ).toBe('/managed-new')
 })

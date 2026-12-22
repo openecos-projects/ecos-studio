@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { BUILTIN_DEMO_TEMPLATES } from '@ecos/ai-core/demos'
+import { courseLabs } from '../../../../../courseLabs'
 import { mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
@@ -14,8 +16,10 @@ it('opens desktop entries and delegates the expert action to the shell wizard', 
   const hub = mount(DesktopStartHub, {
     global: { provide: { [SHELL_ACTIONS_KEY]: { openNewBackendWizard } } },
   })
-  expect(hub.text()).toContain('原位引用或复制隔离')
-  expect(hub.text()).toContain('浏览 7 个示范用例')
+  expect(hub.text()).toContain('自动识别顶层与时钟，一键创建工作区并进入 ECC 后端流片')
+  expect(hub.text()).toContain(
+    `浏览 ${BUILTIN_DEMO_TEMPLATES.length + courseLabs.length} 个示范用例`,
+  )
   expect(hub.text()).not.toMatch(/上传|额度|下单/)
   for (const [index, id] of ['rtl_studio', 'local_intake', 'local_example'].entries()) {
     await hub.findAll('.choice')[index].trigger('click')

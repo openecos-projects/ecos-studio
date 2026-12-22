@@ -1601,7 +1601,7 @@ it('keeps design spec read-only in the workspace drawer and routes editing to Pr
   }
 })
 
-it('offers Resume for a stopped workspace loaded from disk', async () => {
+it('offers Resume for a cancelled workspace loaded from disk', async () => {
   projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'cancelled', order: 1 }]
   const { wrapper } = await render()
   try {
@@ -1610,7 +1610,8 @@ it('offers Resume for a stopped workspace loaded from disk', async () => {
         .findAll('.workbench-command-actions > button')
         .map((button) => button.text()),
     ).toEqual(['Run Full Flow', 'Resume'])
-    expect(wrapper.get('.run-status').text()).toContain('Run stopped')
+    expect(wrapper.get('details.tools-disclosure').attributes('open')).toBeDefined()
+    expect(wrapper.get('.run-status').text()).toContain('Cancelled')
     expect(wrapper.get('.run-status').attributes('title')).toContain('STA')
     await wrapper.get('.run-status').trigger('click')
     await flushPromises()

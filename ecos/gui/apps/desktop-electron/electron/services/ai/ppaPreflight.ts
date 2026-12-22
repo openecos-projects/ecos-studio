@@ -24,7 +24,7 @@ export function designFiles(files: DesktopRtlFile[]) {
 }
 export function createPpaPreflight(runtime: EstimateRuntime) {
   // Separate from the interactive What-If snapshot.
-  const service = new TimingEstimateService({ ...runtime, timeoutMs: 10000 })
+  const service = new TimingEstimateService({ ...runtime, timeoutMs: 30000 })
   let sequence = 0
   const assess: PpaPreflight = async (request, signal) => {
     const id = ++sequence
@@ -41,9 +41,8 @@ export function createPpaPreflight(runtime: EstimateRuntime) {
       signal?.throwIfAborted()
       const envelope = readEnvelope(e)
       const legacy = (e as NodeJS.ErrnoException)?.code
-      // Preserve the existing local ten-second deadline result.
       if (legacy === 'ECC_TIMING_ESTIMATE_TIMEOUT')
-        return { error: '体检超过 10 秒，已停止。' }
+        return { error: '快速 PPA 评估超时，已跳过（不影响后续流程）。' }
       const error =
         envelope?.code === 'resource.wall_timeout'
           ? '体检超过资源时限，已停止。'

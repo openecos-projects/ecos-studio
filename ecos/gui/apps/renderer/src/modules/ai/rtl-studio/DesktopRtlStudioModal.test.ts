@@ -176,7 +176,12 @@ it('hands the imported project to launch setup without starting a session', asyn
   expect(openProject.mock.calls[0][0].path).toBe('/work/chip/main')
   expect(push).toHaveBeenCalledWith({
     path: '/workspace/autopilot',
-    query: { launch: '1' },
+    query: {
+      launch: '1',
+      projectRoot: '/work/chip',
+      projectName: 'sync_counter_8bit',
+      workspaceId: 'main',
+    },
   })
 })
 it('keeps attribution guidance in the model prompt without submitting it', async () => {
@@ -190,4 +195,27 @@ it('keeps attribution guidance in the model prompt without submitting it', async
     '检查关键路径',
   )
   expect(generateDraft).not.toHaveBeenCalled()
+})
+
+it('offers model settings from an offline model-only preset', async () => {
+  const modal = mount(DesktopRtlStudioModal, {
+    global: { stubs: { CopilotConfigPopover: true } },
+  })
+  await modal
+    .findAll('button')
+    .find((button) => button.text().includes('打开模型设置'))!
+    .trigger('click')
+  expect(modal.find('copilot-config-popover-stub').exists()).toBe(true)
+})
+
+it('shows new project settings before the project and Autopilot actions', async () => {
+  const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
+  await flushPromises()
+  const text = modal.text()
+  expect(text.indexOf('新工程配置')).toBeGreaterThanOrEqual(0)
+  expect(text.indexOf('打开工程并进入工作区')).toBeGreaterThan(text.indexOf('新工程配置'))
+  expect(text.indexOf('交给 Autopilot 全自动流片')).toBeGreaterThan(
+    text.indexOf('新工程配置'),
+  )
+  expect(modal.get('input[type=checkbox]').element).toHaveProperty('checked', false)
 })

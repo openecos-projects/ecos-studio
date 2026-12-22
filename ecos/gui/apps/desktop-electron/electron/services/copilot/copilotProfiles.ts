@@ -81,8 +81,8 @@ function restore(stored: Record<string, unknown>): Config {
         : fresh || sourceKind === 'intranet-server'
           ? 'none'
           : 'keyring',
-    credentialEnvVar: string(stored.credentialEnvVar),
-    credentialFilePath: string(stored.credentialFilePath),
+    credentialEnvVar: mode === 'file' ? '' : string(stored.credentialEnvVar),
+    credentialFilePath: mode === 'env' ? '' : string(stored.credentialFilePath),
     proxyUrl: string(stored.proxyUrl),
     customCaCertPath: string(stored.customCaCertPath),
     agentPriorsPath: string(stored.agentPriorsPath),
@@ -141,6 +141,8 @@ function updated(previous: Config, input: CopilotConfigSaveInput): Config {
   if (next.sourceKind === 'offline') next.egressPolicy = 'local_only'
   if (next.sourceKind === 'offline' || next.mode === 'local-cli')
     next.credentialMode = 'none'
+  if (next.credentialMode === 'env') next.credentialFilePath = ''
+  if (next.credentialMode === 'file') next.credentialEnvVar = ''
   if (next.mode === 'byok' && next.sourceKind !== 'offline') {
     const url = validateCopilotEndpoint(next.baseUrl, next.allowPlaintextHttp)
     if (next.sourceKind === 'local-discovered' && !isLoopback(url))

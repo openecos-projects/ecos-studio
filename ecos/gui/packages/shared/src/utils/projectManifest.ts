@@ -121,6 +121,7 @@ export interface ProjectManifestWorkspace {
   created_at: string
   updated_at: string
   parameter_patch: Record<string, unknown>
+  skip_steps?: string[]
   metrics_summary?: ProjectManifestMetricSummary
   step_metrics?: Record<string, Record<string, unknown>>
 }

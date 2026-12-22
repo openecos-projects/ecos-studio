@@ -33,7 +33,13 @@ const props = defineProps<{
   pdk?: string
   frequency?: number | null
   items: TelemetryItem[]
-  status?: 'running' | 'failed' | 'stopped' | 'stale' | 'awaiting_manual_macros'
+  status?:
+    | 'running'
+    | 'failed'
+    | 'stopped'
+    | 'cancelled'
+    | 'stale'
+    | 'awaiting_manual_macros'
   statusStep?: string
   statusDetail?: string
   journey?: ReturnType<typeof buildWorkspaceJourney>

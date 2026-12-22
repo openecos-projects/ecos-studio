@@ -11,11 +11,13 @@ import { verifyRtl } from '../ai/rtlChecks'
 import { EccCliProcess, EccCliCommandError } from '../eccCli/cliProcess'
 import { readProjectManifest } from '../eccCli/persistedState'
 import { isPathWithinRoot } from '../pathScope'
-import { missing, withSourceDirectory } from '../studioSourcesJail'
+import { redactCredentials } from '../errorEnvelope'
+import { missing, readSourceText, withSourceDirectory } from '../studioSourcesJail'
 import {
   engineering,
   flowOutcome,
   readMetrics,
+  resolveTargetStep,
   workspaceOutcome as workspaceOutcomeEvidence,
   type WorkspaceOutcome,
 } from './eccEvidence'
@@ -44,6 +46,9 @@ export interface EccOutcome {
   clockPeriodNs?: number | null
   revision?: number
   signoff?: string
+  signoffAssessmentStatus?: string
+  attentionNotes?: string[]
+  skippedSteps?: string[]
   cellArea?: number | null
   irDropRatio?: number | null
   emViolations?: number | null
@@ -68,6 +73,11 @@ export interface EccExecutionAdapter {
   cancel(step: EccStep): Promise<void>
   baseline(root: string, id: string): Promise<WorkspaceMetricsSummary | null>
   cleanup(root: string, id: string, parent: string, revision: number): Promise<void>
+  resolveTargetStep?(
+    root: string,
+    workspaceId: string,
+    preferredStep: string,
+  ): Promise<string>
   activeRun?(root: string, workspaceId: string): Promise<{ runId: string } | null>
   workspaceOutcome?(
     root: string,
@@ -115,7 +125,25 @@ function processArgs(s: EccStep) {
   return [...args(s), '--run-id', s.runId]
 }
 
+function processNotFound(error: unknown) {
+  return (
+    error instanceof EccCliCommandError &&
+    (error.exitCode === 22 ||
+      error.code === 'process_not_found' ||
+      error.message.includes('process_not_found'))
+  )
+}
+
 export class EccCliAdapter implements EccExecutionAdapter {
+  private readonly launches = new Map<
+    string,
+    {
+      code: number | null
+      signal: string | null
+      logFile: string
+    }
+  >()
+
   constructor(
     private readonly cli: Pick<
       EccCliProcess,
@@ -184,7 +212,12 @@ export class EccCliAdapter implements EccExecutionAdapter {
   async workspaceOutcome(root: string, id: string, toStep: string) {
     const w = await workspace(root, id)
     if (!w) return { state: 'idle_empty' as const }
-    return workspaceOutcomeEvidence(w.dir, id, toStep)
+    return workspaceOutcomeEvidence(w.dir, id, toStep, w.entry.skip_steps)
+  }
+  async resolveTargetStep(root: string, id: string, preferredStep: string) {
+    const w = await workspace(root, id)
+    if (!w) throw Error('Workspace unavailable')
+    return resolveTargetStep(w.dir, preferredStep, w.entry.skip_steps)
   }
   async prepare(s: EccStep) {
     const { projectRoot: root, workspaceId: id, sourceWorkspaceId: source } = s
@@ -212,9 +245,9 @@ export class EccCliAdapter implements EccExecutionAdapter {
       ])
       w = await workspace(root, id)
     }
+    if (w?.active) throw Error('Workspace busy')
     if (
       !w ||
-      w.active ||
       (source && (w.entry.source_workspace_id !== source || w.dir !== join(root, id)))
     )
       throw Error('Workspace unavailable')
@@ -242,12 +275,15 @@ export class EccCliAdapter implements EccExecutionAdapter {
   }
   async launch(s: EccStep) {
     const w = await workspace(s.projectRoot, s.workspaceId)
-    if (!w || w.active) throw Error('ECC workspace busy')
+    if (!w) throw Error('Workspace unavailable')
+    if (w.active) throw Error('Workspace busy')
+    identifier(s.runId)
     const id = s.workspaceId
     const current = await revision(w.dir, id)
     if (s.expectedRevision !== undefined && String(s.expectedRevision) !== current)
-      throw Error('Candidate changed since ranking')
-    await this.cli.spawnDetached(
+      throw Error('revision_conflict')
+    const logFile = join(w.dir, 'log', s.runId + '.launch.log')
+    const child = await this.cli.spawnDetached(
       [
         'run',
         ...args(s),
@@ -264,8 +300,19 @@ export class EccCliAdapter implements EccExecutionAdapter {
         '--to',
         s.toStep,
       ],
-      { cwd: s.projectRoot },
+      { cwd: s.projectRoot, logFile },
     )
+    const launch = { code: null as number | null, signal: null as string | null, logFile }
+    this.launches.set(s.runId, launch)
+    const exited = (code: number | null, signal: string | null) => {
+      launch.code = code
+      launch.signal = signal
+      if (code === 0 && this.launches.get(s.runId) === launch)
+        this.launches.delete(s.runId)
+    }
+    if (child.exitCode != null || child.signalCode != null)
+      exited(child.exitCode, child.signalCode)
+    else child.once('exit', exited)
   }
   async inspect(s: EccStep) {
     const w = await workspace(s.projectRoot, s.workspaceId)
@@ -276,18 +323,51 @@ export class EccCliAdapter implements EccExecutionAdapter {
         await this.command(s.projectRoot, ['process', 'inspect', ...processArgs(s)])
         return 'running' as const
       } catch (e) {
-        if (!(e instanceof EccCliCommandError && e.exitCode === 22)) throw e
-        await this.command(s.projectRoot, [
-          'process',
-          'reconcile',
-          ...processArgs(s),
-          '--no-wait',
-        ])
+        if (!processNotFound(e)) throw e
+        try {
+          await this.command(s.projectRoot, [
+            'process',
+            'reconcile',
+            ...processArgs(s),
+            '--no-wait',
+          ])
+        } catch (error) {
+          if (!processNotFound(error)) throw error
+        }
       }
     }
-    return flowOutcome(w.dir, s.runId, s.toStep, s.workspaceId)
+    const outcome = await flowOutcome(
+      w.dir,
+      s.runId,
+      s.toStep,
+      s.workspaceId,
+      w.entry.skip_steps,
+    )
+    const launch = this.launches.get(s.runId)
+    if (outcome) this.launches.delete(s.runId)
+    else if (launch && (launch.code != null || launch.signal != null)) {
+      this.launches.delete(s.runId)
+      const log = await withSourceDirectory(
+        join(w.dir, 'log'),
+        async (_dir, verify) =>
+          (await readSourceText(launch.logFile, 4096, verify, true)).content,
+      ).catch(() => '')
+      const lines = redactCredentials(log.trim()).split(/\r?\n/)
+      const diagnostic = lines.findLast((line) =>
+        /^kind=error\b|^\s*[[{].*"kind"\s*:\s*"error"/.test(line),
+      )
+      const message = diagnostic ?? lines.join('\n')
+      throw new EccCliCommandError(
+        launch.code ?? 1,
+        launch.signal ? 'ECC 启动进程因 ' + launch.signal + ' 终止。' : '',
+        message,
+      )
+    }
+    return outcome
   }
   async cancel(s: EccStep) {
+    const launch = this.launches.get(s.runId)
+    this.launches.delete(s.runId)
     // The detached process can still be registering when the window requests cancellation.
     const deadline = Date.now() + 10000
     do {
@@ -298,7 +378,12 @@ export class EccCliAdapter implements EccExecutionAdapter {
           await this.command(s.projectRoot, ['process', 'cancel', ...processArgs(s)])
         return
       }
-      if (!s.launched || (await flowOutcome(w.dir, s.runId, s.toStep, s.workspaceId)))
+      if (
+        !s.launched ||
+        launch?.code != null ||
+        launch?.signal != null ||
+        (await flowOutcome(w.dir, s.runId, s.toStep, s.workspaceId, w.entry.skip_steps))
+      )
         return
       await delay(200)
     } while (Date.now() < deadline)

@@ -894,3 +894,21 @@ it('shares Resource Manager progress and cancellation with an open drawer', asyn
   expect(ecosup.busy).toBe(false)
   wrapper.unmount()
 })
+
+it('explains why chat is disabled and opens model settings from the notice', async () => {
+  const { wrapper, store, copilot } = setup()
+  const status = await copilot.getStatus()
+  copilot.getStatus.mockResolvedValue({
+    ...status,
+    activeContext: { ...status.activeContext, workspacePath: null },
+  } as unknown as typeof status)
+  await wrapper.setProps({ workspacePath: null })
+  store.open = true
+  await flushPromises()
+  expect(wrapper.text()).toContain('请先打开一个后端工作区')
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === '打开模型设置')!
+    .trigger('click')
+  expect(store.showConfig).toBe(true)
+})

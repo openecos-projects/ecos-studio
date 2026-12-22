@@ -1450,6 +1450,7 @@ export default {
   flowStepWarning: 'Completed with warnings',
   flowStepPending: 'Pending',
   flowStepFailed: 'Failed',
+  flowStepCancelled: 'Cancelled',
   flowStepSkipped: 'Skipped',
   flowStepQueued: 'Queued',
   flowKpiOverview: 'Flow status overview',

@@ -216,7 +216,15 @@ function layout(workspaceId: string) {
         >
           用 Native Chip Viewer 打开最优版图
         </button>
-        <span class="wb-muted">{{ policy }} · 提升基线需要 workspace-write 权限</span>
+        <template v-if="policy === 'read-only'">
+          <button class="wb-button" @click="store.openSettings()">切换权限设置</button>
+          <span class="wb-muted"
+            >在高级设置的 ECC 权限中选择「候选」或「工作区写入」。</span
+          >
+        </template>
+        <span v-else class="wb-muted"
+          >{{ policy }} · 提升基线需要 workspace-write 权限</span
+        >
       </template>
     </div>
     <template v-if="expanded && projectRoot">

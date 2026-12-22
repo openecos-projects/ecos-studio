@@ -139,7 +139,7 @@ describe('NewProjectWizard simple mode integration', () => {
       mpcContract: 'generic',
     })
     expect(mocks.openProject).toHaveBeenCalledWith(
-      expect.objectContaining({ path: '/projects/gcd/main', name: 'main' }),
+      expect.objectContaining({ path: '/projects/gcd/main', name: 'gcd · main' }),
       { projectContext: { projectRoot: '/projects/gcd', projectName: 'gcd' } },
     )
     expect(mocks.push).toHaveBeenCalledWith({

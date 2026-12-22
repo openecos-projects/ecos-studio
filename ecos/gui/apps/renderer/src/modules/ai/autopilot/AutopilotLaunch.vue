@@ -23,7 +23,7 @@ const emit = defineEmits<{ start: [request: AutopilotStartRequest] }>()
 const goalMode = ref<AutopilotGoalMode>('safe_pass')
 const searchMode = ref<PpaSearchMode>('quick_converge')
 const rtlPolicy = ref<AutopilotRtlPolicy>(DEFAULT_AUTOPILOT_RTL_POLICY)
-const ppaPreflight = ref(true)
+const ppaPreflight = ref(false)
 const confirmed = ref(false)
 const frequency = ref<number | null>(null)
 const limits = ref<DesignSpecTargets | null>(null)
@@ -70,11 +70,24 @@ const submitLabel = computed(() => {
   if (startMode.value === 'resume_existing') return '从当前进度续接 AI Autopilot'
   return '启动 AI Autopilot'
 })
+const needsConfirmation = computed(
+  () =>
+    startMode.value !== 'attach_active' && rtlPolicy.value === 'auto_fix_with_fastcheck',
+)
+const disabledReason = computed(() => {
+  if (props.busy) return '正在连接或提交托管任务。'
+  if (!props.workspaceId) return '请先选择工作区。'
+  if (startMode.value === 'attach_active' && !props.manualActiveRunId)
+    return '当前没有可接管的运行任务。'
+  if (goalMode.value === 'target_frequency' && !(Number(frequency.value) > 0))
+    return '请先填写目标主频。'
+  if (needsConfirmation.value && !confirmed.value)
+    return '请先勾选确认自动修改 RTL 策略。'
+  return ''
+})
 function launch() {
-  if (!confirmed.value || props.busy || !props.workspaceId) return
-  if (startMode.value === 'attach_active' && !props.manualActiveRunId) return
+  if (disabledReason.value) return
   const target = goalMode.value === 'target_frequency' ? frequency.value : null
-  if (goalMode.value === 'target_frequency' && !target) return
   confirmed.value = false
   emit('start', {
     projectRoot: props.projectRoot,
@@ -160,7 +173,7 @@ function launch() {
         模型可参与规划与修复。
       </p>
       <p>签核完成后，请复核交付成绩单及最终版图。</p>
-      <label
+      <label v-if="needsConfirmation"
         ><input
           type="checkbox"
           v-model="confirmed"
@@ -169,19 +182,11 @@ function launch() {
         />我已确认本次会话的 RTL 修改策略</label
       >
       <label v-if="startMode !== 'attach_active'"
-        ><input v-model="ppaPreflight" type="checkbox" :disabled="busy" />启动前做 10
-        秒快速 PPA 体检，发现风险时暂停确认</label
+        ><input v-model="ppaPreflight" type="checkbox" :disabled="busy" />启动前运行快速
+        PPA 估算（可选，仅作参考、不阻塞启动）</label
       >
-      <button
-        :disabled="
-          busy ||
-          !confirmed ||
-          !workspaceId ||
-          (startMode === 'attach_active' && !manualActiveRunId) ||
-          (goalMode === 'target_frequency' && !frequency)
-        "
-        type="submit"
-      >
+      <p v-if="disabledReason" class="mode-hint" role="status">{{ disabledReason }}</p>
+      <button :disabled="!!disabledReason" type="submit">
         <i class="ri-play-fill" /> {{ submitLabel }}
       </button>
     </aside>

@@ -1,6 +1,7 @@
 import { LOCAL_SERVER_AUTOPILOT_BUDGET } from '@ecos/ai-core/autopilot'
 import type { TuningCandidateProposal } from '@ecos-studio/shared'
 import { createJob, type RunnerJob } from './runnerJobs'
+import { safeOperationalErrorMessage } from './orchestration'
 import { validateProposals, stepRange } from './runnerValidation'
 import type {
   PersistenceMode,
@@ -254,9 +255,15 @@ export class RunnerSessions {
             : 'completed'
         this.transition(id, status, undefined, session.job)
       }
-    } catch {
-      if (this.active.has(id))
-        this.transition(id, signal.aborted ? 'cancelled' : 'failed')
+    } catch (error) {
+      if (this.active.has(id)) {
+        const job = this.snapshot(id).job
+        const record = job?.autopilot ?? job?.tuning
+        if (record && !signal.aborted)
+          record.errorMessage ??=
+            safeOperationalErrorMessage(error, this.keys.get(id)) ?? undefined
+        this.transition(id, signal.aborted ? 'cancelled' : 'failed', undefined, job)
+      }
     } finally {
       this.active.delete(id)
     }
@@ -335,6 +342,7 @@ export class RunnerSessions {
         throw Error('No pending decision')
       if (decision === 'fallback_offline') {
         job.offline = true
+        a.plannerModel = null
       } else job.decision = decision
       a.pendingDecision = null
       return this.launch(id, job)

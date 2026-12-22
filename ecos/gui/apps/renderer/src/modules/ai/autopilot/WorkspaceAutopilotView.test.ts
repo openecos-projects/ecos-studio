@@ -8,6 +8,7 @@ import {
   DEFAULT_AUTOPILOT_RTL_POLICY,
 } from '@ecos/ai-core/autopilot'
 import { useCopilotStore } from '@/stores/copilotStore'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { activeEntry } from '../entry/desktopAiActions'
 import {
@@ -21,10 +22,12 @@ import {
 } from '../runnerTestKit'
 import WorkspaceAutopilotView from './WorkspaceAutopilotView.vue'
 
-const { openProject, currentProject } = vi.hoisted(() => ({
+const { openProject, currentProject, readFlow } = vi.hoisted(() => ({
+  readFlow: vi.fn(),
   openProject: vi.fn(async () => true),
   currentProject: { value: { path: '/work/gcd/build/main' } },
 }))
+vi.mock('@/api/workspaceResources', () => ({ readWorkspaceFlowResourceApi: readFlow }))
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({ currentProject, openProject }),
 }))
@@ -74,6 +77,7 @@ async function render(
   options: {
     manifestDocument?: unknown
     operations?: Record<string, unknown>[]
+    flowStates?: string[]
   } = {},
 ) {
   const { api, off } = bridge(rows, mode, options.manifestDocument)
@@ -90,12 +94,23 @@ async function render(
     const background = useBackgroundOperationStore(pinia)
     background.operations = options.operations as never
   }
+  if (options.flowStates) {
+    useBackendWorkspaceSession(pinia).projection = {
+      status: 'ready',
+      data: {
+        flow: {
+          status: 'ready',
+          data: { steps: options.flowStates.map((state) => ({ state })) },
+        },
+      },
+    } as never
+  }
   const view = mount(WorkspaceAutopilotView, { global: { plugins: [pinia, router] } })
   await flushPromises()
   return { view, router, api, off, copilot: useCopilotStore(pinia) }
 }
 it.each(['confirm_before_edit', 'auto_fix_with_fastcheck', 'never_edit'])(
-  'requires fresh confirmation for %s and launches with the local budget',
+  'only requires manual confirmation for automatic RTL edits (%s)',
   async (policy) => {
     const { view, api } = await render([running], '?launch=1', 'systemd_user')
     expect(view.text()).toContain('systemd --user 后台常驻')
@@ -104,9 +119,12 @@ it.each(['confirm_before_edit', 'auto_fix_with_fastcheck', 'never_edit'])(
     expect(view.findAll('[data-stage]')).toHaveLength(6)
     expect(api.subscribe).not.toHaveBeenCalled()
     await view.findAll('select').at(-1)!.setValue(policy)
-    await view.get('form').trigger('submit')
-    expect(api.startAutopilot).not.toHaveBeenCalled()
-    await view.get('input[type=checkbox]').setValue(true)
+    if (policy === 'auto_fix_with_fastcheck') {
+      await view.get('form').trigger('submit')
+      expect(api.startAutopilot).not.toHaveBeenCalled()
+      expect(view.text()).toContain('请先勾选确认自动修改 RTL 策略')
+      await view.get('input[type=checkbox][required]').setValue(true)
+    }
     await view.get('form').trigger('submit')
     expect(api.startAutopilot).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -116,7 +134,8 @@ it.each(['confirm_before_edit', 'auto_fix_with_fastcheck', 'never_edit'])(
         budget: { maxWallSec: 14400, maxRepairRounds: 5 },
       }),
     )
-    expect(view.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    if (policy === 'auto_fix_with_fastcheck')
+      expect(view.get('button[type=submit]').attributes('disabled')).toBeDefined()
   },
 )
 it('rejects a query for another project without subscribing or exposing details', async () => {
@@ -230,11 +249,10 @@ it('detects a running manual flow and defaults to attach_active with its runId',
   const modeSelect = view.get('select[aria-label="启动方式"]')
   expect((modeSelect.element as HTMLSelectElement).value).toBe('attach_active')
   expect(modeSelect.attributes('disabled')).toBeDefined()
-  expect(view.findAll('input[type=checkbox]')).toHaveLength(1)
+  expect(view.findAll('input[type=checkbox]')).toHaveLength(0)
   expect(view.get('button[type=submit]').text()).toContain(
     '接管当前运行并启动 AI Autopilot',
   )
-  await view.get('input[type=checkbox]').setValue(true)
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
@@ -281,7 +299,6 @@ it('detects running manual flow operations from the background store and hides a
   const banner = view.get('[role="region"][aria-label="检测到运行中的手动任务"]')
   expect(banner.text()).toContain('op-manual-9')
   expect(banner.text()).toContain('sta · ecc')
-  await view.get('input[type=checkbox]').setValue(true)
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
@@ -338,20 +355,18 @@ it('defaults existing workspace progress to resume_existing and allows switching
   const modeSelect = view.get('select[aria-label="启动方式"]')
   expect((modeSelect.element as HTMLSelectElement).value).toBe('resume_existing')
   expect(view.get('button[type=submit]').text()).toContain('从当前进度续接 AI Autopilot')
-  await view.get('input[type=checkbox]').setValue(true)
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
     expect.objectContaining({
       startMode: 'resume_existing',
-      ppaPreflight: true,
+      ppaPreflight: false,
     }),
   )
   expect(api.startAutopilot.mock.calls[0][0]).not.toHaveProperty('attachRunId')
   api.startAutopilot.mockClear()
   await modeSelect.setValue('fresh')
   expect(view.get('button[type=submit]').text()).toContain('启动 AI Autopilot')
-  await view.get('input[type=checkbox]').setValue(true)
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
@@ -368,4 +383,50 @@ it('badges attached and resumed sessions accurately', async () => {
   attached.view.unmount()
   const resumed = await render([{ ...running, startMode: 'resume_existing' }])
   expect(resumed.view.text()).toContain('进度续接')
+})
+
+it('shows progress and requires confirmation before cancelling', async () => {
+  readFlow.mockResolvedValue({
+    run_id: 'run-live',
+    steps: [
+      { name: 'synthesis', state: 'Success' },
+      { name: 'routing', state: 'Ongoing' },
+      { name: 'harden', state: 'Unstart' },
+    ],
+  })
+  vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
+  try {
+    const { view, api } = await render([
+      {
+        ...running,
+        activeJobId: 'run-live',
+        status: 'running_first_pass',
+        pendingDecision: null,
+        plannerModel: 'test-reasoner',
+      },
+    ])
+    expect(view.text()).toContain('已完成 1 / 3 步')
+    expect(view.text()).toContain('模型 test-reasoner')
+    expect(view.text()).toContain('查看工作区实时日志')
+    await click(view, '取消')
+    expect(api.cancelSession).not.toHaveBeenCalled()
+    await click(view, '取消')
+    expect(api.cancelSession).toHaveBeenCalledWith(input)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('defaults a new workspace with mixed unstarted and skipped steps to fresh', async () => {
+  const { view, api } = await render([], '?launch=1', 'detached_daemon', {
+    flowStates: ['', ' Unstart ', 'Not_Started', 'unstarted', 'pending', 'SKIPPED'],
+  })
+  expect(view.find('select[aria-label="启动方式"]').exists()).toBe(false)
+  await view.get('form').trigger('submit')
+  expect(api.startAutopilot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startMode: 'fresh',
+      ppaPreflight: false,
+    }),
+  )
 })

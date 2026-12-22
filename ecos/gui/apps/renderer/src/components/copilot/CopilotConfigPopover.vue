@@ -341,8 +341,10 @@ const credential = ref<CopilotCredentialMode>(
     ? fallback
     : initial.credentialMode,
 )
-const env = ref(initial.credentialEnvVar ?? '')
-const file = ref(initial.credentialFilePath ?? '')
+const env = ref(initial.credentialMode === 'file' ? '' : (initial.credentialEnvVar ?? ''))
+const file = ref(
+  initial.credentialMode === 'env' ? '' : (initial.credentialFilePath ?? ''),
+)
 const http = ref(!!initial.allowPlaintextHttp)
 const apiKey = ref('')
 const hasKey = computed(
@@ -472,8 +474,8 @@ function payload(): CopilotConfigSaveInput {
           byokProvider: provider.value,
           model: model.value,
           credentialMode: credential.value,
-          credentialEnvVar: env.value,
-          credentialFilePath: file.value,
+          credentialEnvVar: credential.value === 'env' ? env.value : '',
+          credentialFilePath: credential.value === 'file' ? file.value : '',
           allowPlaintextHttp: http.value,
           customCaCertPath: ca.value,
           proxyUrl: proxy.value,
@@ -550,8 +552,8 @@ function syncFromSaved(saved?: CopilotPublicConfig) {
   baseUrl.value = saved.baseUrl
   model.value = saved.model
   credential.value = saved.credentialMode ?? fallback
-  env.value = saved.credentialEnvVar ?? ''
-  file.value = saved.credentialFilePath ?? ''
+  env.value = saved.credentialMode === 'file' ? '' : (saved.credentialEnvVar ?? '')
+  file.value = saved.credentialMode === 'env' ? '' : (saved.credentialFilePath ?? '')
   http.value = !!saved.allowPlaintextHttp
   dirty.value = false
 }

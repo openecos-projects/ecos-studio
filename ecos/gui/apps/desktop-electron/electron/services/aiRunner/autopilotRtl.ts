@@ -201,63 +201,40 @@ function usesExternalOrFilelistRtl(root: string, rtlFiles: string[]): boolean {
   )
 }
 
-export async function preflight(ctx: ExecutionContext, repair = false) {
+function synthesisDecision(a: AutopilotSessionSnapshot, failedStep = 'synthesis') {
+  pause(
+    a,
+    'preflight_fix',
+    (failedStep === 'synthesis'
+      ? 'ECC 综合未通过'
+      : 'ECC 步骤 ' + failedStep + ' 未通过') +
+      '，请在工作区修改 RTL 或检查综合日志后重试',
+    [
+      { ...expert, label: '停止托管并打开专家工作区' },
+      {
+        id: 'retry',
+        kind: 'continue_anyway',
+        label: '已修改源码，重新综合',
+        description: '使用工作区中的最新源码重新运行 ECC 综合。',
+      },
+    ],
+  )
+  return false
+}
+
+export async function preflight(
+  ctx: ExecutionContext,
+  repair = false,
+  failedStep?: string,
+) {
   const a = ctx.job.autopilot!
   if (ctx.job.patch) {
     await apply(ctx)
     return true
   }
-  if (usesExternalOrFilelistRtl(a.projectRoot, a.config.rtlFiles)) {
-    a.config.noClock = ctx.session.autopilot?.config?.noClock ?? !a.config.clockPort
-    if (!repair || ctx.job.decision === 'retry') {
-      a.timeline.push({
-        id: randomUUID(),
-        timestamp: new Date().toISOString(),
-        stage: a.currentStage,
-        level: 'info',
-        title: 'Fastcheck',
-        detail:
-          '使用工程配置的外部 RTL / Filelist，已跳过单文件预检并交由 ECC 综合直接校验（外部源码保持只读）。',
-      })
-      return true
-    }
-    a.rtlRecommendations = [
-      {
-        id: 'rtl-preflight',
-        category: 'fanout_or_structure',
-        readOnly: true,
-        title: '检查外部 RTL / Filelist 语法与接口',
-        summary: '外部 RTL 或 Filelist 在综合阶段未通过，外部源码保持只读。',
-        suggestedAction:
-          '请修改外部 RTL 源码或 filelist 后重新运行，或切换专家模式排查日志。',
-        evidence: ['ECC synthesis'],
-        studioPromptHint: '请检查综合日志中的外部 RTL 报错。',
-      },
-    ]
-    pause(a, 'preflight_fix', '外部 RTL / Filelist 综合未通过，请修改源码后重试。', [
-      expert,
-      {
-        id: 'retry',
-        kind: 'continue_anyway',
-        label: '重新检查',
-        description: '重新运行 ECC 综合。',
-      },
-    ])
-    return false
-  }
-  const files = await discover(a)
-  if (!files.length && a.config.topModule && !repair) {
-    a.config.noClock = ctx.session.autopilot?.config?.noClock ?? !a.config.clockPort
-    a.timeline.push({
-      id: randomUUID(),
-      timestamp: new Date().toISOString(),
-      stage: a.currentStage,
-      level: 'info',
-      title: 'Fastcheck',
-      detail: '工程顶层已由 ECC 托管，跳过目录扫描并交由 ECC 综合直接校验。',
-    })
-    return true
-  }
+  if (repair && ctx.job.decision === 'retry') return true
+  const external = usesExternalOrFilelistRtl(a.projectRoot, a.config.rtlFiles)
+  const files = external ? [] : await discover(a)
   const report = buildPhasedIntakeReport({
     files,
     topModule: a.config.topModule,
@@ -267,39 +244,37 @@ export async function preflight(ctx: ExecutionContext, repair = false) {
   const top = a.config.topModule ?? info.recommendedTop
   a.config.topModule = top
   a.config.clockPort ??= info.clockPort
-  a.config.noClock = ctx.session.autopilot?.config?.noClock ?? info.noClockRecommended
-  a.config.rtlFiles = files.map((f) => f.path)
+  a.config.noClock =
+    ctx.session.autopilot?.config?.noClock ??
+    (external ? !a.config.clockPort : info.noClockRecommended)
+  if (!external) a.config.rtlFiles = files.map((file) => file.path)
   a.config.excludedTestbenches = info.testbenchFiles
-  const design = files.filter((f) => !info.testbenchFiles.includes(f.path))
-  const passed = design.length && (await ctx.ecc.fastcheck(design, top ?? undefined))
-  a.timeline.push({
-    id: randomUUID(),
-    timestamp: new Date().toISOString(),
-    stage: a.currentStage,
-    level: passed ? 'info' : 'warn',
-    title: 'Fastcheck',
-    detail: report.designability.summary,
-  })
-  if (
-    (!repair || ctx.job.decision === 'retry') &&
-    passed &&
-    info.state === 'pass' &&
-    report.mpc66Check?.passed !== false
-  )
-    return true
-  a.rtlRecommendations = [
-    {
-      id: 'rtl-preflight',
-      category: 'fanout_or_structure',
-      readOnly: true,
-      title: '检查 RTL 语法与接口',
-      summary: '静态检查或综合未通过。',
-      suggestedAction: '检查模块声明、端口和综合语法。',
-      evidence: ['Fastcheck / synthesis'],
-      studioPromptHint: '请检查 RTL 语法与端口。',
-    },
-  ]
-  if (a.rtlPolicy !== 'never_edit')
+  const design = files.filter((file) => !info.testbenchFiles.includes(file.path))
+  if (!repair) {
+    const ready =
+      (design.length > 0 || external) &&
+      top &&
+      /^[a-zA-Z_][\w$]{0,255}$/.test(top) &&
+      (!a.config.useMpc66 || report.mpc66Check?.passed !== false)
+    const detail = ready
+      ? '基础结构校验通过，直接进入 ECC 综合校验（前端静态检查不阻塞流程）。'
+      : 'RTL 基础结构校验未通过，请检查源文件、顶层模块和 MPC66 接口。'
+    a.timeline.push({
+      id: randomUUID(),
+      timestamp: new Date().toISOString(),
+      stage: a.currentStage,
+      level: ready ? 'info' : 'warn',
+      title: 'RTL 基础结构校验',
+      detail,
+    })
+    if (!ready) {
+      a.status = 'failed'
+      a.stopReason = 'unrecoverable_failure'
+      a.errorMessage = detail
+    }
+    return Boolean(ready)
+  }
+  if ((!failedStep || failedStep === 'synthesis') && a.rtlPolicy !== 'never_edit')
     for (const file of design) {
       const patchedContent = fix(file.content)
       if (
@@ -321,10 +296,9 @@ export async function preflight(ctx: ExecutionContext, repair = false) {
       if (
         intake.structure.state !== 'pass' ||
         intake.mpc66Check?.passed === false ||
-        !(await ctx.ecc.fastcheck(
-          candidate,
-          top ?? intake.structure.recommendedTop ?? undefined,
-        ))
+        !(await ctx.ecc
+          .fastcheck(candidate, top ?? intake.structure.recommendedTop ?? undefined)
+          .catch(() => false))
       )
         continue
       a.config.topModule ??= intake.structure.recommendedTop
@@ -354,14 +328,5 @@ export async function preflight(ctx: ExecutionContext, repair = false) {
       await apply(ctx)
       return true
     }
-  pause(a, 'preflight_fix', '请检查 RTL 后重试', [
-    expert,
-    {
-      id: 'retry',
-      kind: 'continue_anyway',
-      label: '重新检查',
-      description: '重新执行 Fastcheck',
-    },
-  ])
-  return false
+  return synthesisDecision(a, failedStep)
 }

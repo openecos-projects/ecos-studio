@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { compareReleaseVersions } from './ecosup/ecosupUpdates'
 import { isDeepStrictEqual } from 'node:util'
 import { homedir } from 'node:os'
 import { mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
@@ -47,6 +48,28 @@ export interface ManagedPdkInstallationRequest extends PdkImportRequest {
   id: string
   registrySha256: string
   version: string
+}
+
+export function selectDefaultIcs55Pdk(installations: PdkInstallationSnapshot[]) {
+  return installations
+    .filter(
+      (pdk) =>
+        pdk.familyId === 'ics55' && pdk.readiness === 'ready' && pdk.supportsEccDefaults,
+    )
+    .sort(
+      (a, b) =>
+        Number(b.ownership === 'managed') - Number(a.ownership === 'managed') ||
+        comparePdkVersions(b.version, a.version),
+    )[0]
+}
+
+function comparePdkVersions(a: string | null, b: string | null) {
+  if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b))
+  try {
+    return compareReleaseVersions(a, b)
+  } catch {
+    return a.localeCompare(b, 'en', { numeric: true })
+  }
 }
 
 export class PdkInventoryService {

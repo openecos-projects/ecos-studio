@@ -16,12 +16,37 @@ const toolHint =
 const pixel =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
+export function extractProviderText(
+  response: unknown,
+  provider: CopilotByokProviderKind,
+): string | undefined {
+  const data = object(response)
+  const anthropic = provider === 'anthropic'
+  const choice = Array.isArray(data.choices) ? object(data.choices[0]) : {}
+  const content = anthropic ? data.content : object(choice.message).content
+  if (!anthropic && typeof content === 'string') return content
+  if (!Array.isArray(content)) return
+  const text = content
+    .map(object)
+    .flatMap((part) =>
+      part.type === 'text' && typeof part.text === 'string' ? [part.text] : [],
+    )
+  if (text.length) return text.join('\n')
+  const fallback = object(content[0]).text
+  if (anthropic && typeof fallback === 'string') return fallback
+}
+
+export function stripJsonFence(text: string) {
+  const trimmed = text.trim()
+  return trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? trimmed
+}
+
 export function parseStructuredJsonWithRepair<T>(
   rawText: string,
   validator: (v: unknown) => v is T,
 ): T | null {
   if (typeof rawText !== 'string') return null
-  const raw = rawText.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')
+  const raw = stripJsonFence(rawText)
   const start = raw.search(/[[{]/)
   const end = Math.max(raw.lastIndexOf('}'), raw.lastIndexOf(']'))
   const text = start >= 0 && end >= start ? raw.slice(start, end + 1) : raw
@@ -182,7 +207,7 @@ export async function probeProviderCapabilities(
         const raw = await request(input, url, signal, fetchImpl, {
           model: input.model,
           stream,
-          max_tokens: stream || kind === 'vision' ? 1 : 32,
+          max_tokens: stream ? 1 : anthropic ? 512 : kind === 'vision' ? 1 : 32,
           messages: [
             {
               role: 'user',
@@ -220,21 +245,22 @@ export async function probeProviderCapabilities(
           return
         }
         const response = JSON.parse(raw)
-        const message = anthropic ? response.content?.[0] : response.choices?.[0]?.message
-        if (!message || response.error) return
+        if (!response || response.error) return
+        const message = response.choices?.[0]?.message
         capabilities[kind] =
           kind === 'structuredOutput'
             ? !!parseStructuredJsonWithRepair(
-                anthropic ? message.text : message.content,
+                extractProviderText(response, input.provider) ?? '',
                 (v): v is object => !!v && typeof v === 'object' && !Array.isArray(v),
               )
             : kind === 'toolCalling'
               ? anthropic
-                ? response.content.some(
-                    (part: { type: string }) => part.type === 'tool_use',
+                ? Array.isArray(response.content) &&
+                  response.content.some(
+                    (part: { type: string }) => part?.type === 'tool_use',
                   )
-                : !!message.tool_calls?.length
-              : true
+                : !!message?.tool_calls?.length
+              : !!extractProviderText(response, input.provider)?.trim()
       }
       const [chat] = await Promise.allSettled([
         run('streaming'),
@@ -274,10 +300,7 @@ export async function requestProviderCompletion(
       messages: [{ role: 'user', content: prompt }],
     })
     const response = JSON.parse(raw)
-    const content: unknown =
-      input.provider === 'anthropic'
-        ? response?.content?.[0]?.text
-        : response?.choices?.[0]?.message?.content
+    const content = extractProviderText(response, input.provider)
     if (response?.error || typeof content !== 'string')
       throw Error('Invalid model response')
     return content

@@ -117,6 +117,7 @@ export interface AutopilotStartRequest extends RunnerProject {
   idempotencyKey?: string
 }
 export interface AutopilotSessionSnapshot extends AutopilotSessionRecord, RunnerSnapshot {
+  plannerModel?: string | null
   workspaceId: string
   searchMode: PpaSearchMode
 }

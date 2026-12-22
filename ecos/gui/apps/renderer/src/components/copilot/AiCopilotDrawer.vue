@@ -90,6 +90,12 @@
       @resources="openResources"
     />
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <div v-if="!canSend" class="context readiness-notice" role="status">
+      <span>{{ readinessNotice }}</span>
+      <button type="button" class="tag" @click="store.openSettings()">
+        打开模型设置
+      </button>
+    </div>
     <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
     <div v-if="store.threads.length && !showConfig" class="threads">
       <select
@@ -251,7 +257,7 @@ import { renderCopilotMarkdown } from './copilotMarkdown'
 const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
 const router = inject(routerKey, null)
 const store = useCopilotStore()
-const showConfig = ref(false)
+const { showConfig } = storeToRefs(store)
 const { draft } = storeToRefs(store)
 const notice = ref('')
 const scrollArea = ref<HTMLElement | null>(null)
@@ -270,6 +276,23 @@ const canManageHistory = computed(
     Boolean(context.value?.workspacePath),
 )
 const canSend = computed(() => canManageHistory.value && store.agentReady)
+const readinessNotice = computed(() => {
+  if (!props.workspacePath && !context.value?.workspacePath)
+    return '请先打开一个后端工作区。'
+  if (!store.status || !context.value?.workspacePath)
+    return '正在等待工作区的 Copilot 上下文就绪。'
+  if (store.switchingMode) return '正在切换使用模式。'
+  if (store.clearing || store.resolvingProposal) return '请等待当前操作完成。'
+  if (store.busy) return '请等待当前回复完成。'
+  if (store.refreshing) return '正在刷新 Copilot 状态。'
+  const config = store.status.config
+  if (
+    config.sourceKind === 'offline' ||
+    (config.mode === 'byok' && !config.model?.trim())
+  )
+    return '请先配置可用模型。'
+  return '请等待 ECC Agent 就绪。'
+})
 const workspaceLabel = computed(() => {
   const path = context.value?.workspacePath
   if (path) return context.value?.workspaceId ?? path.split(/[\\/]/).filter(Boolean).pop()
@@ -548,6 +571,12 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.context.readiness-notice {
+  flex-wrap: wrap;
+}
+.readiness-notice span:first-of-type {
+  white-space: normal;
 }
 .notice {
   margin: 4px 14px;

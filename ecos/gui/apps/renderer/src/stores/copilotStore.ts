@@ -214,6 +214,12 @@ export const useCopilotStore = defineStore('copilot', () => {
     }
   }
 
+  const showConfig = ref(false)
+  function openSettings() {
+    open.value = true
+    showConfig.value = true
+  }
+
   const width = ref(420)
   const status = ref<CopilotStatus | null>(null)
   const turns = ref<CopilotTurnView[]>([])
@@ -672,6 +678,8 @@ export const useCopilotStore = defineStore('copilot', () => {
     launchedTuningId,
     draft,
     openWithPrompt,
+    openSettings,
+    showConfig,
     role,
     threads,
     discoverLocalModels,

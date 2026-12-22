@@ -93,6 +93,7 @@ const messages = {
   openLogs: ['Open Live Logs', '打开实时日志'],
   stop: ['Stop', '停止'],
   stopped: ['Run stopped', '运行已停止'],
+  cancelled: ['Cancelled', '已取消'],
   restart: ['Restart', '重新运行'],
   prev: ['◀ Prev', '◀ 上一步'],
   next: ['Next ▶', '下一步 ▶'],

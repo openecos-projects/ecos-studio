@@ -1,8 +1,11 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
 import type { AutopilotStartRequest } from '@ecos-studio/shared'
+import { EccCliCommandError } from '../eccCli/cliProcess'
 import { outcome, rtl, TestRunner } from './runnerTestKit'
 import { disconnectRunnerClients, RunnerClient } from './runnerClient'
 import { systemdUserUnitText } from './runnerLifecycle'
@@ -18,6 +21,10 @@ afterEach(async () => {
 const broken = rtl.replace('= a;', '= a')
 function breakSource() {
   writeFileSync(h.file, broken)
+  h.respond = () =>
+    source() === broken
+      ? { ...outcome, ok: false, failedStep: 'synthesis', category: 'rtl_syntax_or_port' }
+      : outcome
 }
 function source() {
   return readFileSync(h.file, 'utf8')
@@ -71,7 +78,11 @@ it('never edits RTL or produces a backup under never_edit', async () => {
   await h.start()
   await h.client.startSession(h.auto())
   const a = (await h.wait('awaiting_decision')).autopilot!
-  expect(a.rtlRecommendations?.[0].readOnly).toBe(true)
+  expect(a.pendingDecision?.options.map((option) => option.label)).toEqual([
+    '停止托管并打开专家工作区',
+    '已修改源码，重新综合',
+  ])
+  expect(h.launched.map(({ key }) => key)).toEqual(['scout'])
   expect(a.rtlBackups).toEqual([])
   expect(source()).toBe(broken)
 })
@@ -141,7 +152,7 @@ it.each([true, false])(
     if (offline) await h.client.submitDecision('auto', 'fallback_offline')
     else await h.client.resumeWithCredentials('auto', 'sk-resumed-memory-456')
     const a = (await h.wait('completed')).autopilot!
-    expect(a.rtlBackups).toHaveLength(1)
+    expect(a.rtlBackups).toHaveLength(0)
     expect(h.launched.map((s) => s.key)).toEqual([
       'scout',
       'first_pass',
@@ -241,7 +252,7 @@ it('only hardens the selected Pareto workspace', async () => {
   expect(h.launched.filter((s) => s.key === 'pareto')).toHaveLength(1)
 })
 
-it('holds scout for PPA warnings until acknowledged, without skipping physical gates', async () => {
+it('records optional PPA warnings and proceeds to all physical gates', async () => {
   const assess = vi.fn(async () => ({
     estimate: {
       hints: ['unmapped_memory'],
@@ -249,18 +260,22 @@ it('holds scout for PPA warnings until acknowledged, without skipping physical g
     } as import('@ecos-studio/shared').PpaSummary,
   }))
   await h.start({ assess })
-  await h.client.startSession(h.auto())
-  const a = (await h.wait('awaiting_decision')).autopilot!
-  expect(a.pendingDecision?.summary).toContain('unmapped_memory')
-  expect(h.launched).toEqual([])
-  await h.client.submitDecision('auto', 'continue_ppa')
-  expect((await h.wait('completed')).autopilot?.delivery?.gates).toHaveLength(6)
+  await h.client.startSession(h.auto({ ppaPreflight: true }))
+  const a = (await h.wait('completed')).autopilot!
+  expect(a.pendingDecision).toBeNull()
+  expect(a.timeline).toContainEqual(
+    expect.objectContaining({
+      level: 'warn',
+      detail: expect.stringContaining('unmapped_memory'),
+    }),
+  )
+  expect(a.delivery?.gates).toHaveLength(6)
   expect(assess).toHaveBeenCalledOnce()
 })
 it('allows PPA preflight opt out', async () => {
   const assess = vi.fn()
   await h.start({ assess })
-  await h.client.startSession(h.auto({ ppaPreflight: false }))
+  await h.client.startSession(h.auto())
   await h.wait('completed')
   expect(assess).not.toHaveBeenCalled()
 })
@@ -305,7 +320,7 @@ it('pauses read-only when synthesis fails on external filelists and resumes on r
   )
   const paused = (await h.wait('awaiting_decision')).autopilot!
   expect(paused.pendingDecision?.kind).toBe('preflight_fix')
-  expect(paused.rtlRecommendations?.[0].readOnly).toBe(true)
+  expect(paused.pendingDecision?.summary).toContain('ECC 综合未通过')
   await h.client.submitDecision('auto', 'retry')
   const done = (await h.wait('completed')).autopilot!
   expect(done.delivery?.readyForTapeout).toBe(true)
@@ -429,12 +444,7 @@ it('resolves attach_active from the ECC active run registry and resumes already 
     }),
   )
   expect(h.ecc.launch.mock.calls.every(([s]) => s.key !== 'first_pass')).toBe(true)
-  expect(h.launched).toHaveLength(1)
-  expect(h.launched[0]).toMatchObject({
-    key: 'harden',
-    fromStep: undefined,
-    toStep: 'harden',
-  })
+  expect(h.launched).toHaveLength(0)
   expect(done.startMode).toBe('attach_active')
   expect(done.delivery?.readyForTapeout).toBe(true)
 })
@@ -576,7 +586,7 @@ it('resumes remaining steps when an attached partial manual run finishes cleanly
       attach: true,
     }),
   )
-  expect(h.launched.map((s) => s.key)).toEqual(['first_pass_resume', 'harden'])
+  expect(h.launched.map((s) => s.key)).toEqual(['first_pass_resume'])
   expect(h.launched[0].fromStep).toBeUndefined()
   expect(done.timeline).toEqual(
     expect.arrayContaining([
@@ -584,4 +594,133 @@ it('resumes remaining steps when an attached partial manual run finishes cleanly
     ]),
   )
   expect(done.delivery?.readyForTapeout).toBe(true)
+})
+
+it('resolves scout and signoff ranges and publishes advisory delivery notes for skipped EMIR', async () => {
+  const resolveTargetStep = vi.fn(async (_root, _id, preferred) =>
+    preferred === 'post_floorplan' ? 'pre_floorplan' : 'power_analysis',
+  )
+  await h.start({ ecc: { ...h.ecc, resolveTargetStep } })
+  h.respond = () => ({
+    ...outcome,
+    completed: outcome.completed.filter((step) => step !== 'emir'),
+    metrics: { ...outcome.metrics, irDropMv: null },
+    skippedSteps: ['emir'],
+    attentionNotes: ['复核所用电源分析模型'],
+  })
+  h.ecc.fastcheck.mockRejectedValue(new Error('Verilator unavailable'))
+  await h.client.startSession(h.auto())
+  const a = (await h.wait('completed')).autopilot!
+  expect(h.ecc.fastcheck).not.toHaveBeenCalled()
+  expect(h.launched.map((step) => step.toStep)).toEqual([
+    'pre_floorplan',
+    'power_analysis',
+    'harden',
+  ])
+  expect(a.delivery).toMatchObject({ readyForTapeout: true, signoffGateStatus: 'pass' })
+  expect(a.delivery?.gates).toContainEqual(
+    expect.objectContaining({ id: 'emir', status: 'na' }),
+  )
+  expect(a.delivery?.nextSteps).toContain('复核所用电源分析模型')
+})
+
+it.each([
+  ['flow_range_invalid', '流程范围无效'],
+  ['revision_conflict', '工作区版本已变化'],
+  ['workspace_busy', '工作区正有其他 ECC 任务'],
+  ['parameter failed token=secret-value', '[REDACTED]'],
+])('surfaces operational ECC errors (%s)', async (error, message) => {
+  h.ecc.launch.mockRejectedValue(
+    new EccCliCommandError(1, '', 'kind=error error=' + error),
+  )
+  await h.start()
+  await h.client.startSession(h.auto())
+  const job = await h.wait('failed')
+  expect(job.autopilot?.errorMessage).toContain(message)
+  expect(job.autopilot?.errorMessage).not.toContain('secret-value')
+})
+
+it('clears attached partial evidence before a failed resume launch', async () => {
+  const runId = 'manual_part'
+  h.results.set(runId, {
+    ...outcome,
+    ok: false,
+    completed: ['synthesis'],
+    failedStep: 'emir',
+    signoff: 'PHYSICAL_FAIL',
+  })
+  h.ecc.launch.mockRejectedValue(new EccCliCommandError(1, '', 'flow_range_invalid'))
+  await h.start({
+    ecc: {
+      ...h.ecc,
+      workspaceOutcome: async () => ({ state: 'partial' }),
+    },
+  })
+  await h.client.startSession(h.auto({ startMode: 'attach_active', attachRunId: runId }))
+  const job = await h.wait('failed')
+  expect(job.outcomes.first_pass).toBeUndefined()
+  expect(job.step?.key).toBe('first_pass_resume')
+  expect(job.autopilot?.errorMessage).toContain('流程范围无效')
+})
+
+it('uses an Anthropic planner proposal from fenced text after a thinking block', async () => {
+  const set = 'floorplan.core_util=0.37'
+  const planner = createServer((request, response) => {
+    request.resume()
+    response.end(
+      JSON.stringify({
+        content: [
+          { type: 'thinking', thinking: 'private reasoning' },
+          {
+            type: 'text',
+            text:
+              '```json\n' +
+              JSON.stringify([
+                { label: 'Lower density', rationale: 'Allow hold buffers', sets: [set] },
+              ]) +
+              '\n```',
+          },
+        ],
+      }),
+    )
+  }).listen(0, '127.0.0.1')
+  await once(planner, 'listening')
+  try {
+    const address = planner.address()
+    if (!address || typeof address === 'string') throw Error()
+    await h.start()
+    h.respond = (step) =>
+      step.key === 'first_pass'
+        ? { ...outcome, ok: false, category: 'hold_timing' }
+        : outcome
+    const intent = h.auto()
+    intent.profile = {
+      sourceKind: 'local-discovered',
+      model: 'reasoner',
+      localCliTool: 'codex',
+      byokProvider: 'anthropic',
+      baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+      credentialKind: 'none',
+      egressPolicy: 'local_only',
+    }
+    await h.client.startSession(intent)
+    const job = await h.wait('completed')
+    expect(job.autopilot?.repairHistory[0].appliedSets).toEqual([set])
+    expect(JSON.stringify(job)).not.toContain('private reasoning')
+  } finally {
+    planner.close()
+  }
+})
+
+it('continues past an opt-in assessment transport error', async () => {
+  const assess = vi.fn().mockRejectedValue(new Error('assessment transport unavailable'))
+  await h.start({ assess })
+  await h.client.startSession(h.auto({ ppaPreflight: true }))
+  const { autopilot } = await h.wait('completed')
+  expect(autopilot?.timeline).toContainEqual(
+    expect.objectContaining({
+      title: '快速 PPA 估算',
+      level: 'warn',
+    }),
+  )
 })

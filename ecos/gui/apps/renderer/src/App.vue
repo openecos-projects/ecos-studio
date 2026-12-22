@@ -304,6 +304,7 @@ import { useAppMenuActions } from '@/composables/useAppMenuActions'
 import { useAppWindowClose } from '@/composables/useAppWindowClose'
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useDesignReportExport } from '@/composables/useDesignReportExport'
+import { useWorkspaceDeepLink } from '@/composables/useWorkspaceDeepLink'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useFlowRunner } from '@/composables/useFlowRunner'
 import {
@@ -462,6 +463,7 @@ const {
   showToast,
 })
 const desktopApi = ref<DesktopApi | null>(getOptionalDesktopApi())
+useWorkspaceDeepLink(computed(() => Boolean(desktopApi.value)))
 
 function updatePdkNameDialogVisibility(visible: boolean): void {
   if (!visible) cancelPdkName()

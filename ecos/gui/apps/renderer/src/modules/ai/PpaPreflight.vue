@@ -7,8 +7,8 @@ defineProps<{ busy: boolean; result?: PpaPreflightResult; goal?: number }>()
 <template>
   <section class="ai-note" aria-label="签核前快速评估">
     <label
-      ><input type="checkbox" v-model="enabled" :disabled="busy" /> 体检时运行 10 秒快速
-      PPA 评估 · 仅检查设计 RTL</label
+      ><input type="checkbox" v-model="enabled" :disabled="busy" /> 体检时运行快速 PPA
+      估算（可选，仅作参考）</label
     >
     <template v-if="enabled">
       <p v-if="result?.error" role="alert">{{ result.error }} 可继续原流程。</p>

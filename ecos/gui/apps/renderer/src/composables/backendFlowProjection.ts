@@ -1,4 +1,4 @@
-import { eccFlowStepKey } from '@ecos-studio/shared'
+import { eccFlowStepKey, normalizeFlowState } from '@ecos-studio/shared'
 import type {
   DesignRuntimeEvent,
   EccRuntimeStepSnapshot,
@@ -8,41 +8,8 @@ import type {
 
 function normalizeState(value: unknown, fallback: FlowStepState): FlowStepState {
   if (typeof value !== 'string') return fallback
-  switch (value.trim().toLowerCase()) {
-    case 'success':
-    case 'succeeded':
-    case 'completed':
-    case 'complete':
-      return 'succeeded'
-    case 'warning':
-      return 'warning'
-    case 'ongoing':
-    case 'running':
-      return 'running'
-    case 'incomplete':
-      return 'failed'
-    case 'invalid':
-    case 'failed':
-    case 'failure':
-    case 'error':
-      return 'failed'
-    case 'blocked':
-      return 'blocked'
-    case 'pending':
-    case 'unstart':
-    case 'unstarted':
-    case 'not_started':
-    case 'not-started':
-    case 'not started':
-      return 'not-started'
-    case 'skipped':
-      return 'skipped'
-    case 'cancelled':
-    case 'canceled':
-      return 'cancelled'
-    default:
-      return fallback
-  }
+  const state = normalizeFlowState(value)
+  return state === 'unknown' ? fallback : state
 }
 
 function checklistStatusValue(
@@ -73,7 +40,7 @@ export function projectRuntimeFlowSteps(
         order,
         peakMemoryMb: step.peakMemory,
         ...(runtimeSeconds === null ? {} : { runtimeSeconds }),
-        state: normalizeState(step.state, 'unknown'),
+        state: normalizeFlowState(step.state, step.failure),
         stepId: step.name,
         ...(step.tool ? { toolId: step.tool } : {}),
         ...(() => {
@@ -105,7 +72,7 @@ export function projectBackendFlowSteps(
       (step) =>
         !isObsoleteBackendFlowStep(step.stepId) && !isObsoleteBackendFlowStep(step.name),
     )
-    .map((step) => ({ ...step }))
+    .map((step) => ({ ...step, state: normalizeFlowState(step.state, step.failure) }))
 
   for (const event of runtimeEvents) {
     if (event.designTool !== 'backend') continue

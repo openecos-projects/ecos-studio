@@ -36,7 +36,7 @@
             :floorplan="steps.some((s) => ['floorplan', 'pre_floorplan'].includes(s.id))"
             :disabled="busy"
           />
-          <details :open="copilot.experienceMode !== 'beginner'" class="tools-disclosure">
+          <details open class="tools-disclosure">
             <summary>AI 调参与收敛工具</summary>
             <div class="ai-workspace-tools">
               <DesktopAutoTuningSection
@@ -833,7 +833,8 @@ const journey = computed(() =>
     ),
     manualMacroBlocked: manualMacroBlocked.value,
     failed:
-      latest.value?.state === 'failed' || (!latest.value && Boolean(persistedRoot.value)),
+      (latest.value?.state === 'failed' && !isStoppedOperation(latest.value)) ||
+      (!latest.value && Boolean(persistedRoot.value)),
   }),
 )
 watch(
@@ -1195,6 +1196,7 @@ const resumable = computed(() => {
 })
 const headerStatus = computed(() => {
   if (journey.value.state === 'running') return 'running'
+  if (latest.value?.state === 'cancelled' || journey.value.stopped) return 'cancelled'
   if (journey.value.awaitingMacros) return 'awaiting_manual_macros'
   if (stopped.value) return 'stopped'
   if (journey.value.state === 'failed') return 'failed'
@@ -1212,7 +1214,7 @@ watch([headerStatus, issues], ([status, currentIssues]) => {
     statusPanel.value = undefined
 })
 const statusStep = computed(() =>
-  headerStatus.value === 'stopped'
+  headerStatus.value === 'stopped' || headerStatus.value === 'cancelled'
     ? journey.value.stopped?.id || latest.value?.currentStep || latest.value?.step
     : diagnosis.value?.causeStep || diagnosis.value?.step,
 )
@@ -1237,6 +1239,7 @@ const statusDetail = computed(() => {
         .filter(Boolean)
         .join(' · ')
     case 'stopped':
+    case 'cancelled':
       return [
         statusStepLabel.value,
         latest.value?.error?.message,
@@ -1322,6 +1325,7 @@ function dismissDrawerOnEscape(event: KeyboardEvent) {
   }
 }
 onMounted(() => {
+  void background.refreshRunnerSessions?.()
   document.addEventListener('pointerdown', trackDrawerPointer, true)
   document.addEventListener('pointermove', updateDrawerPointer, true)
   document.addEventListener('pointerup', updateDrawerPointer, true)

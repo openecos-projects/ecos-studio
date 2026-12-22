@@ -1387,6 +1387,7 @@ export default {
   flowStepWarning: '完成，有警告',
   flowStepPending: '等待中',
   flowStepFailed: '失败',
+  flowStepCancelled: '已取消',
   flowStepSkipped: '已跳过',
   flowStepQueued: '已排队',
   flowKpiOverview: '流程状态概览',

@@ -234,7 +234,7 @@ it.each(['unmapped_memory', 'unresolved_blackbox'])(
   },
 )
 
-it('stops preflight after ten seconds even if the runtime is still resolving', async () => {
+it('stops preflight after thirty seconds even if the runtime is still resolving', async () => {
   vi.useFakeTimers()
   try {
     const assess = createPpaPreflight({
@@ -242,10 +242,12 @@ it('stops preflight after ten seconds even if the runtime is still resolving', a
       executable: () => null,
     })
     const pending = assess({ ...input, targetProfile: 'free' })
-    await vi.advanceTimersByTimeAsync(9999)
+    await vi.advanceTimersByTimeAsync(29999)
     expect(assess.isRunning()).toBe(true)
     await vi.advanceTimersByTimeAsync(1)
-    expect(await pending).toEqual({ error: '体检超过 10 秒，已停止。' })
+    expect(await pending).toEqual({
+      error: '快速 PPA 评估超时，已跳过（不影响后续流程）。',
+    })
     expect(assess.isRunning()).toBe(false)
   } finally {
     vi.useRealTimers()

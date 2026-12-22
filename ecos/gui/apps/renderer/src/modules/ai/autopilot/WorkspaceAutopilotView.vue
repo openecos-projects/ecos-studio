@@ -18,12 +18,15 @@ import {
   type AutopilotStatus,
 } from '@ecos/ai-core/autopilot'
 import {
+  normalizeFlowState,
   normalizeLocalPath,
   type AutopilotSessionSnapshot,
   type AutopilotStartRequest,
   type ProjectManifest,
   type RunnerPersistenceInfo,
 } from '@ecos-studio/shared'
+import { readWorkspaceFlowResourceApi } from '@/api/workspaceResources'
+import { getStepMetadata } from '@/api/type'
 import { aiRunnerApi } from '@/api/aiRunner'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -53,32 +56,25 @@ const currentWorkspaceEntry = computed(
 )
 const backendOverview = computed(() => {
   const path = currentWorkspaceEntry.value?.workspace_path
-  const committed = path ? backendSession.committedOverview?.(path) : null
+  if (!path) return null
+  const committed = backendSession.committedOverview?.(path)
   if (committed) return committed
-  const data = backendSession.projection?.data
-  return data ?? null
+  return normalizeLocalPath(path) === normalizeLocalPath(currentProject.value?.path ?? '')
+    ? (backendSession.projection?.data ?? null)
+    : null
 })
 const hasExistingProgress = computed(() => {
-  const entry = currentWorkspaceEntry.value
-  if (entry) {
-    if (
-      ['success', 'warning', 'failed', 'running', 'in_progress'].includes(
-        entry.status ?? '',
-      )
-    )
-      return true
-    if (Object.keys(entry.step_metrics ?? {}).length > 0) return true
-    if (Object.keys(entry.metrics_summary ?? {}).length > 0) return true
-  }
-  const overview = backendOverview.value
-  if (!overview) return false
-  const flow = overview.flow
-  const steps = flow && 'data' in flow ? flow.data.steps : []
-  if (steps.some((step) => step.state !== 'not-started' && step.state !== 'skipped'))
+  const status = (currentWorkspaceEntry.value?.status ?? '').trim().toLowerCase()
+  if (['success', 'warning', 'failed', 'running', 'in_progress'].includes(status))
     return true
-  const keyMetrics = overview.keyMetrics
-  if (keyMetrics && 'data' in keyMetrics && keyMetrics.data.items.length > 0) return true
-  return false
+  const flow = backendOverview.value?.flow
+  const steps = flow && 'data' in flow ? flow.data.steps : []
+  return steps.some(
+    (step) =>
+      !['not-started', 'skipped', 'unknown'].includes(
+        normalizeFlowState(step.state ?? ''),
+      ),
+  )
 })
 type ManualActiveRun = {
   runId: string
@@ -188,6 +184,110 @@ const {
   (s) => isActiveAutopilotStatus(s.status),
   requested,
 )
+const active = computed(
+  () => !!session.value && isActiveAutopilotStatus(session.value.status),
+)
+const sessionWorkspacePath = computed(
+  () =>
+    manifest.value?.workspaces.find(
+      (entry) => entry.workspace_id === session.value?.workspaceId,
+    )?.workspace_path,
+)
+const designContext = computed(() => {
+  const config = session.value?.config
+  const design = manifest.value?.base_design
+  const top = config?.topModule ?? design?.top_module
+  const clock = config?.clockPort ?? design?.clock
+  const frequency =
+    session.value?.targetFrequencyMhz ?? config?.frequencyMhz ?? design?.frequency_mhz
+  return [
+    top && '顶层 ' + top,
+    config?.noClock || (!config && !clock) ? '无时钟' : clock && '时钟 ' + clock,
+    frequency && frequency + ' MHz',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+const plannerModel = computed(() => {
+  if (session.value) return session.value.plannerModel
+  const config = copilot.status?.config
+  if (config?.sourceKind === 'offline') return null
+  return config?.sourceKind === 'local-cli' ? config.localCliTool : config?.model
+})
+const broadcastDetail = ref('')
+watch(
+  [
+    active,
+    () => session.value?.activeJobId,
+    sessionWorkspacePath,
+    () => currentProject.value?.path,
+  ],
+  ([running, runId, sessionPath, currentPath], _, onCleanup) => {
+    broadcastDetail.value = ''
+    if (
+      !running ||
+      !runId ||
+      !currentPath ||
+      !sessionPath ||
+      normalizeLocalPath(sessionPath) !== normalizeLocalPath(currentPath)
+    )
+      return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    onCleanup(() => {
+      stopped = true
+      clearTimeout(timer)
+    })
+    async function poll() {
+      try {
+        const flow = await readWorkspaceFlowResourceApi()
+        if (
+          stopped ||
+          !flow ||
+          (flow.run_id && flow.run_id !== runId) ||
+          !Array.isArray(flow.steps)
+        )
+          return
+        const steps = flow.steps.flatMap((step) =>
+          typeof step?.name === 'string' && typeof step.state === 'string'
+            ? [{ name: step.name as string, state: normalizeFlowState(step.state) }]
+            : [],
+        )
+        const included = steps.filter((step) => step.state !== 'skipped')
+        const current = included.find((step) => step.state === 'running')
+        const done = included.filter((step) =>
+          ['succeeded', 'warning'].includes(step.state),
+        ).length
+        const progress = `已完成 ${done} / ${included.length} 步`
+        broadcastDetail.value = current
+          ? `正在执行：${getStepMetadata(current.name)?.label ?? current.name}（${progress}）`
+          : included.length
+            ? progress
+            : ''
+      } catch {
+        // The flow may be replaced while a step finishes. Retry on the next poll.
+      } finally {
+        if (!stopped) timer = setTimeout(() => void poll(), 2000)
+      }
+    }
+    void poll()
+  },
+  { immediate: true },
+)
+function openLiveLogs() {
+  const running = session.value
+  if (running)
+    void perform(() =>
+      openWorkspace(running.projectRoot, running.workspaceId, { tab: 'logs' }),
+    )
+}
+function confirmCancellation() {
+  if (
+    active.value &&
+    window.confirm('确定要取消当前正在运行的 AI Autopilot 托管任务吗？')
+  )
+    void cancel()
+}
 // Dashboard links use one session URL. Resolve ownership before opening the tuning panel.
 watch(requestedSession, (record) => {
   if (record && 'sourceWorkspaceId' in record)
@@ -241,11 +341,21 @@ async function inspect() {
     error.value = String(e)
   }
 }
-onMounted(inspect)
+onMounted(() => {
+  void inspect()
+  if (!copilot.status) void copilot.refresh()
+})
 function select(id: string) {
   return router.replace({
     path: '/workspace/autopilot',
-    query: id ? { session: id } : { launch: '1' },
+    query: {
+      projectRoot: projectRoot.value,
+      workspaceId: id
+        ? (sessions.value.find((item) => item.sessionId === id)?.workspaceId ??
+          workspaceId.value)
+        : workspaceId.value,
+      ...(id ? { session: id } : { launch: '1' }),
+    },
   })
 }
 async function launch(input: AutopilotStartRequest) {
@@ -383,6 +493,15 @@ function reconnect() {
       </section>
       <template v-if="manifest && projectRoot">
         <div class="row">
+          <span v-if="designContext">{{ designContext }}</span>
+          <span class="badge">{{
+            plannerModel ? '模型 ' + plannerModel : '离线确定性引擎 · 可直接运行'
+          }}</span>
+          <button v-if="active" class="control" :disabled="busy" @click="openLiveLogs">
+            查看工作区实时日志
+          </button>
+        </div>
+        <div class="row">
           <label
             >Workspace
             <select
@@ -460,7 +579,8 @@ function reconnect() {
             :session="session"
             :persistence-mode="status?.persistenceMode ?? session.persistenceMode"
             :busy="busy"
-            @cancel="cancel"
+            :broadcast-detail="broadcastDetail"
+            @cancel="confirmCancellation"
             @retry="retry"
           />
           <AiAutopilotDecisionCard

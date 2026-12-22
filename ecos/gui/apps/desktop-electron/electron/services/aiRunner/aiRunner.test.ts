@@ -12,6 +12,7 @@ import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EccCliCommandError } from '../eccCli/cliProcess'
 import { ShutdownCoordinator } from '../../main/shutdownCoordinator'
 import { emptyShutdownBlockers, hasShutdownBlockers } from '../../main/shutdownBlockers'
 import { RunnerClient, disconnectRunnerClients } from './runnerClient'
@@ -249,6 +250,34 @@ describe('user-level AI runner', () => {
     expect(recovered.status).toBe('recovering')
     expect(recovered.events.at(-2)?.status).toBe('awaiting_decision')
     expect(executor).not.toHaveBeenCalled()
+  })
+
+  it('persists a safe ECC failure message from a throwing task executor', async () => {
+    await start(async () => {
+      throw new EccCliCommandError(
+        1,
+        '',
+        'kind=error error=revision_conflict token=private',
+      )
+    })
+    const client = await connect()
+    const session = await client.startSession({
+      ...intent,
+      projectRoot: root,
+      kind: 'autopilot',
+      autopilot: {
+        projectRoot: root,
+        workspaceId: intent.workspaceId,
+        goalMode: 'safe_pass',
+        rtlPolicy: 'never_edit',
+      },
+    })
+    await vi.waitFor(async () => {
+      const failed = await client.getSnapshot(session.sessionId)
+      expect(failed.status).toBe('failed')
+      expect(failed.job?.autopilot?.errorMessage).toContain('工作区版本已变化')
+      expect(JSON.stringify(failed)).not.toContain('token=private')
+    })
   })
 
   it('cancels only on explicit request and handles executor failures without exposing errors', async () => {

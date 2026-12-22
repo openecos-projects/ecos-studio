@@ -138,6 +138,20 @@ function diagnose(
         ? 'setup_timing'
         : 'flow_or_infra'
 }
+async function targetStep(
+  ctx: ExecutionContext,
+  workspaceId: string,
+  preferred = 'emir',
+) {
+  return (
+    (await ctx.ecc.resolveTargetStep?.(
+      ctx.session.projectRoot,
+      workspaceId,
+      preferred,
+    )) ?? preferred
+  )
+}
+
 async function repair(ctx: ExecutionContext) {
   const { job, session } = ctx
   const a = job.autopilot!
@@ -149,7 +163,7 @@ async function repair(ctx: ExecutionContext) {
         workspaceId: a.workspaceId,
         key: 'repair-' + round,
         fromStep: previous.fromStep,
-        toStep: 'emir',
+        toStep: await targetStep(ctx, a.workspaceId),
         sets: previous.appliedSets,
       })
       previous.status = result.ok ? 'succeeded' : 'failed'
@@ -216,7 +230,10 @@ async function repair(ctx: ExecutionContext) {
       category === 'rtl_hard_bottleneck' || category === 'rtl_syntax_or_port'
     if (structural) a.rtlRecommendations = [structuralAdvice(category)]
     if (category === 'rtl_syntax_or_port') {
-      if (job.patchedRound !== a.repairRound && !(await preflight(ctx, true)))
+      if (
+        job.patchedRound !== a.repairRound &&
+        !(await preflight(ctx, true, r.failedStep))
+      )
         return false
       sets = []
     } else if (
@@ -298,7 +315,7 @@ async function pareto(ctx: ExecutionContext) {
       sourceWorkspaceId: base,
       sets,
       fromStep: 'synthesis',
-      toStep: 'emir',
+      toStep: await targetStep(ctx, base),
     })
     if (r.ok) solutions.push({ workspaceId: id, sets, r })
   }
@@ -350,10 +367,10 @@ async function pareto(ctx: ExecutionContext) {
 
 async function assessBeforeScout(ctx: ExecutionContext) {
   const { job, assess, signal } = ctx
-  if (!assess || ctx.session.autopilot?.ppaPreflight === false) return true
+  if (!assess) return
   if (job.decision === 'continue_ppa') {
     delete job.decision
-    return true
+    return
   }
   const a = job.autopilot!
   const c = a.config
@@ -367,7 +384,10 @@ async function assessBeforeScout(ctx: ExecutionContext) {
       targetFrequencyMhz: a.targetFrequencyMhz ?? c.frequencyMhz ?? undefined,
     },
     signal,
-  )
+  ).catch(() => ({
+    estimate: undefined,
+    error: '快速 PPA 评估失败，已跳过（不影响后续流程）。',
+  }))
   signal.throwIfAborted()
   const detail =
     error ??
@@ -385,20 +405,9 @@ async function assessBeforeScout(ctx: ExecutionContext) {
     timestamp: now(),
     stage: 'preflight',
     level: error || estimate?.hints.length ? 'warn' : 'info',
-    title: '10 秒快速 PPA 体检',
+    title: '快速 PPA 估算',
     detail,
   })
-  if (!estimate?.hints.length) return true
-  pause(a, 'preflight_fix', detail, [
-    expert,
-    {
-      id: 'continue_ppa',
-      kind: 'continue_anyway',
-      label: '知悉风险，继续运行',
-      description: '继续后端流程，仍须通过全部物理签核检查。',
-    },
-  ])
-  return false
 }
 
 function hydrateScoutFromOutcome(ctx: ExecutionContext, outcome: EccOutcome) {
@@ -429,7 +438,8 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
   stage(ctx, a.currentStage)
   if (a.currentStage === 'preflight') {
     if (!(await preflight(ctx))) return
-    if (!(await assessBeforeScout(ctx))) return
+    if (ctx.session.autopilot?.ppaPreflight === true) await assessBeforeScout(ctx)
+    if (job.decision === 'continue_ppa') delete job.decision
     stage(ctx, 'scout')
   }
   if (a.currentStage === 'scout') {
@@ -437,7 +447,7 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
       key: 'scout',
       workspaceId: a.workspaceId,
       fromStep: 'synthesis',
-      toStep: 'post_floorplan',
+      toStep: await targetStep(ctx, a.workspaceId, 'post_floorplan'),
       sets: [],
     })
     scout(ctx, r)
@@ -498,7 +508,7 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
         key: 'first_pass',
         workspaceId: a.workspaceId,
         fromStep: 'synthesis',
-        toStep: 'emir',
+        toStep: await targetStep(ctx, a.workspaceId),
         sets,
       })
       if (a.scout?.estimatedFmaxMhz == null && !a.config.noClock) {
@@ -512,28 +522,30 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
           Object.assign(a.scout, estimates, { mode: 'full_sta' })
       }
       stage(ctx, 'repair')
-    } else if (job.outcomes.first_pass) {
-      hydrateScoutFromOutcome(ctx, job.outcomes.first_pass)
-      stage(ctx, 'repair')
     } else if (startMode === 'attach_active') {
-      const liveRunId = (await ctx.ecc.activeRun?.(a.projectRoot, a.workspaceId))?.runId
-      const attachRunId = liveRunId ?? job.attachRunId
-      if (!attachRunId) throw Error('No active run to attach')
-      let outcome = await ctx.run({
-        key: 'first_pass',
-        workspaceId: a.workspaceId,
-        toStep: 'emir',
-        sets: [],
-        attach: true,
-        attachRunId,
-      })
-      if (!outcome.ok) {
-        const after = await ctx.ecc.workspaceOutcome?.(
-          a.projectRoot,
-          a.workspaceId,
-          'emir',
-        )
-        if (after?.state === 'partial') {
+      const toStep = await targetStep(ctx, a.workspaceId)
+      let outcome: EccOutcome | undefined = job.outcomes.first_pass_resume
+      if (!outcome && job.step?.key !== 'first_pass_resume') {
+        outcome = job.outcomes.first_pass
+        if (!outcome) {
+          const liveRunId = (await ctx.ecc.activeRun?.(a.projectRoot, a.workspaceId))
+            ?.runId
+          const attachRunId = job.step?.runId ?? liveRunId ?? job.attachRunId
+          if (!attachRunId) throw Error('No active run to attach')
+          outcome = await ctx.run({
+            key: 'first_pass',
+            workspaceId: a.workspaceId,
+            toStep,
+            sets: [],
+            attach: true,
+            attachRunId,
+          })
+        }
+        if (
+          !outcome.ok &&
+          (await ctx.ecc.workspaceOutcome?.(a.projectRoot, a.workspaceId, toStep))
+            ?.state === 'partial'
+        ) {
           a.timeline.push({
             id: randomUUID(),
             timestamp: now(),
@@ -542,22 +554,27 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
             title: '已接管的阶段任务完成，继续执行剩余流程',
             detail: '将保留已完成步骤，通过 --resume 续跑剩余后端与签核步骤。',
           })
-          outcome = await ctx.run({
-            key: 'first_pass_resume',
-            workspaceId: a.workspaceId,
-            toStep: 'emir',
-            sets: [],
-          })
-          job.outcomes.first_pass = outcome
+          delete job.outcomes.first_pass
+          outcome = undefined
         }
       }
+      outcome ??= await ctx.run({
+        key: 'first_pass_resume',
+        workspaceId: a.workspaceId,
+        toStep,
+        sets: [],
+      })
+      job.outcomes.first_pass = outcome
       hydrateScoutFromOutcome(ctx, outcome)
+      stage(ctx, 'repair')
+    } else if (job.outcomes.first_pass) {
+      hydrateScoutFromOutcome(ctx, job.outcomes.first_pass)
       stage(ctx, 'repair')
     } else {
       const existing = await ctx.ecc.workspaceOutcome?.(
         a.projectRoot,
         a.workspaceId,
-        'emir',
+        await targetStep(ctx, a.workspaceId),
       )
       if (
         existing &&
@@ -582,7 +599,7 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
         const outcome = await ctx.run({
           key: 'first_pass',
           workspaceId: a.workspaceId,
-          toStep: 'emir',
+          toStep: await targetStep(ctx, a.workspaceId),
           sets: [],
         })
         hydrateScoutFromOutcome(ctx, outcome)
@@ -602,13 +619,15 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
       !job.outcomes.pareto &&
       !!attached?.ok &&
       attached.completed.includes('harden')
-    await ctx.run({
-      key: 'harden',
-      workspaceId: a.workspaceId,
-      fromStep: alreadyHardened ? undefined : 'harden',
-      toStep: 'harden',
-      sets: [],
-    })
+    if (alreadyHardened) job.outcomes.harden = attached
+    else
+      await ctx.run({
+        key: 'harden',
+        workspaceId: a.workspaceId,
+        fromStep: 'harden',
+        toStep: 'harden',
+        sets: [],
+      })
     stage(ctx, 'delivery')
   }
   a.delivery = delivery(a, job.outcomes.harden)
