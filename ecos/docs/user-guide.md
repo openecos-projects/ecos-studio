@@ -1009,7 +1009,10 @@ Three steps (the left step strip allows going back):
    **General RTL:** choose Verilog/SystemVerilog sources or a filelist, set the
    top module, and optionally provide a clock port and target frequency. It
    needs no CPU adapter, SoC harness, toolchain, or test suite. This profile runs
-   **Prepare → RTL Review → Elaboration → Lint**; simulation is not included.
+   **Prepare → RTL Review → Elaboration → Lint** by default. To add **Sim**,
+   select **Generate automatic stimulus** or use **Choose Suite** to import a
+   trusted ECC-FE JSON suite. A suite can execute test code. Keep testbenches
+   and headers relative to the suite file.
 
    **CPU Core:**
 
@@ -1033,7 +1036,7 @@ Three steps (the left step strip allows going back):
 
 - **Left icon rail** — Home, Prepare, Src, Review, Elab, Lint, Sim, Wave (Src
   and Wave are fullscreen views; the others are flow steps). Status badges as in
-  the flow overview. General RTL omits the CPU simulation and waveform steps.
+  the flow overview. General RTL shows Sim when verification is configured.
 - **Flow Overview** (collapsible) — Done / Run / Fail / Wait counters, a total progress
   bar, the step list with per-step peak memory and runtime, and (on Home) the
   run-mode dropdown (**Run Frontend Flow** / **ReRun Frontend Flow**) plus the
@@ -1064,7 +1067,37 @@ lists), contracts status, and the runtime plan.
 
 ### RTL Review
 
-A left rail switches review modes:
+Open **Configure** to select clock constraints (SDC) and a Liberty cell
+library. The library enables mapping and area estimation. Enable EQY to
+check equivalence. OpenSTA timing and power also require clock constraints.
+For power, supply both the VCD activity file and its scope, or leave both
+empty to use estimated activity.
+
+1. Open **Manage tools** to check what ECC-FE can use with the saved settings.
+   Use **Install** for missing Yosys, ClockCross or rtl-buddy-cdc packages.
+   Yosys includes EQY. To import a trusted local installation, select the
+   folder containing `bin/eqy` or `bin/sta`. **Recheck tools** preserves
+   unsaved edits. **Ready** means the tool is available.
+2. Return to **Checks** and select **Save & run** after changing settings.
+   Use **Run review** when the settings are unchanged. Saved project runs
+   keep their original settings.
+3. In **Checks**, expand a row to read its evidence. ClockCross lists clock
+   domain crossings (CDC) separately from reset domain crossings (RDC).
+   rtl-buddy-cdc gives an additional advisory result. Read the activity
+   source next to the power estimate.
+
+![Single-clock counter with seven passing Review checks and estimated power](asset/frontend-review-counter.png)
+
+Use **Needs attention** to isolate issues. In this two-clock example,
+ClockCross finds one unsynchronized crossing. Equivalence is inconclusive
+and the timing analysis requires one named clock, so timing and power
+have only partial results. Check the freshness warning before relying on
+earlier results.
+
+![Two-clock design with a CDC violation and partial timing and power results](asset/frontend-review-crossings.png)
+
+Use **Diagnostics** to inspect findings and jump to available source locations.
+**Analysis** contains the detailed review modes:
 
 - **Source Scan** — RTL rule violations (severity-colored, waived markers);
   click an issue to jump to source.
@@ -1073,8 +1106,7 @@ A left rail switches review modes:
 - **Modules** — Yosys module risk-ranking cards (risk level plus
   cells/mux/arith/mem/fanout/fanin/depth/score).
 
-The **Review** tab contains the review views; use the **QoR** tab for the
-step's quality gates and measured results.
+Use **QoR** to inspect the quality gates and measured results.
 
 ### Elaboration (Elab)
 
@@ -1094,7 +1126,14 @@ step's quality gates and measured results.
 
 ### Simulation (Sim)
 
-Simulation, cases, and waveforms in this section apply to the CPU Core profile.
+For **General RTL**, automatic stimulus uses the clock and reset polarity
+you specify (for example, `rst_n:low`). With **None (sample only)**, a
+successful run confirms sampling. Output correctness needs an independent
+comparison. Use a suite for multiple clocks. Inspect the results and log
+for each case and seed to distinguish build failures, timeouts and failed
+output checks.
+
+The following controls apply to **CPU Core**.
 
 - **Suite** dropdown; choosing `cpu_tests` reveals a **Mode** dropdown
   (Selected / All) and a **Cases** multi-select (run Prepare first to load CPU
