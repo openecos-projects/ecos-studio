@@ -2,13 +2,12 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { EccRuntimeEvent } from '@ecos-studio/shared'
 import type { EccRpcSidecarLaunch } from './frontendRpc/sidecarProcess'
-import { resolveFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
+import { explicitFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
 
 let legacyFrontendProtocolSequence = 0
 
 export interface FrontendRpcLaunchResolverOptions {
   env?: NodeJS.ProcessEnv
-  frontendRootSearchRoots?: string[]
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -223,32 +222,38 @@ function frontendRootCommand(frontendRoot: string): string {
 export function createFrontendRpcLaunchResolver(
   options: FrontendRpcLaunchResolverOptions = {},
 ): (env: NodeJS.ProcessEnv) => EccRpcSidecarLaunch {
-  const developmentRoot = resolveFrontendDevelopmentRoot({
-    env: options.env,
-    searchRoots: options.frontendRootSearchRoots,
-  })
+  const resolveCli = createFrontendCliLaunchResolver(options)
+  return (env) => {
+    const launch = resolveCli(env)
+    return { ...launch, args: [...launch.args, 'rpc', 'serve', '--stdio'] }
+  }
+}
+
+export function createFrontendCliLaunchResolver(
+  options: FrontendRpcLaunchResolverOptions = {},
+): (env: NodeJS.ProcessEnv) => EccRpcSidecarLaunch {
+  const developmentRoot = explicitFrontendDevelopmentRoot(options.env)
 
   return (env) => {
     const frontendRoot = developmentRoot ?? env.ECOS_FE_COMPILER_ROOT?.trim() ?? ''
-    const developmentCommand = developmentRoot ? frontendRootCommand(developmentRoot) : ''
     const configuredCommand = env.ECOS_FE_CLI?.trim() ?? ''
-    const command =
-      developmentCommand ||
-      configuredCommand ||
-      (frontendRoot ? frontendRootCommand(frontendRoot) : '') ||
-      (frontendRoot ? resolvePythonCommand(env, frontendRoot) : 'ecc-fe')
+    const command = developmentRoot
+      ? frontendRootCommand(developmentRoot) || resolvePythonCommand(env, developmentRoot)
+      : configuredCommand ||
+        (frontendRoot ? frontendRootCommand(frontendRoot) : '') ||
+        (frontendRoot ? resolvePythonCommand(env, frontendRoot) : 'ecc-fe')
     const pythonMode = isPythonCommand(command)
-    const args = [
-      ...(pythonMode ? ['-m', 'fecompiler.cli.main'] : []),
-      'rpc',
-      'serve',
-      '--stdio',
-    ]
+    const args = pythonMode ? ['-m', 'fecompiler.cli.main'] : []
 
+    const launchEnv = frontendEnvironment(env, frontendRoot, pythonMode)
+    if (developmentRoot) {
+      launchEnv.ECOS_FE_CLI = command
+      delete launchEnv.ECOS_FE_RUNTIME_SHA256
+    }
     return {
       args,
       command,
-      env: frontendEnvironment(env, frontendRoot, pythonMode),
+      env: launchEnv,
     }
   }
 }

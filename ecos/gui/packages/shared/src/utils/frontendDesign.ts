@@ -23,6 +23,8 @@ export function frontendDesignKindFromConfig(config?: {
   )
 }
 
-export function frontendFlowSteps(kind: FrontendDesignKind) {
-  return kind === 'generic_rtl' ? genericRtlFlowSteps : cpuCoreFlowSteps
+export function frontendFlowSteps(kind: FrontendDesignKind, includeSimulation = false) {
+  return kind === 'generic_rtl' && !includeSimulation
+    ? genericRtlFlowSteps
+    : cpuCoreFlowSteps
 }

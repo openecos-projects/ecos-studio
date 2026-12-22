@@ -48,20 +48,23 @@ export async function readFrontendProjectWorkspaceData(
   projectRoot: string,
   manifest: ProjectManifest,
 ): Promise<FrontendProjectWorkspaceData> {
-  const allowedSteps = new Set<string>(
-    frontendFlowSteps(frontendDesignKindFromConfig(manifest.base_design)),
-  )
-  const specs = projectManagementFrontendWorkspaceStepAnalysisSpecs.filter((spec) =>
-    allowedSteps.has(spec.step),
-  )
-  const paths = projectManagementFrontendWorkspaceSummaryPaths.filter(
-    (path) => !path.startsWith('sim_') || allowedSteps.has('sim'),
-  )
   const entries = await mapWithConcurrency(
     manifest.workspaces,
     PROJECT_READ_CONCURRENCY,
     async (workspace) => {
       try {
+        const allowedSteps = new Set<string>(
+          frontendFlowSteps(
+            frontendDesignKindFromConfig(manifest.base_design),
+            workspace.end_step === 'sim',
+          ),
+        )
+        const specs = projectManagementFrontendWorkspaceStepAnalysisSpecs.filter((spec) =>
+          allowedSteps.has(spec.step),
+        )
+        const paths = projectManagementFrontendWorkspaceSummaryPaths.filter(
+          (path) => !path.startsWith('sim_') || allowedSteps.has('sim'),
+        )
         const result = await readProjectManagementWorkspaceTexts(
           projectRoot,
           workspace.workspace_path,

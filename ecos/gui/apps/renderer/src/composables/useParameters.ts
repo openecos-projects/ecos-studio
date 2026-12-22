@@ -64,6 +64,12 @@ export interface ParametersData {
   toolchain_id?: string
   test_suite_id?: string
   input_filelist?: string
+  testbench_stimulus?: string
+  testbench_reset?: string
+  testbench_reference?: string
+  testbench_suite?: string
+  testbench_strict?: boolean
+  design_parameters?: string[]
   sim_program_names?: string[]
   sim_all_tests?: boolean
 }
@@ -87,6 +93,12 @@ export interface FrontendConfigData {
   cpuFilelist: string
   socFilelist: string
   inputFilelist: string
+  testbenchStimulus?: string
+  testbenchReset?: string
+  testbenchReference?: string
+  testbenchSuite?: string
+  testbenchStrict?: boolean
+  designParameters?: string[]
   simProgramNames: string[]
   simAllTests: boolean
 }
@@ -352,6 +364,14 @@ function normalizeParametersData(raw: ParameterRecord | ParametersData): Paramet
       record.test_suite_id != null ? String(record.test_suite_id) : undefined,
     input_filelist:
       record.input_filelist != null ? String(record.input_filelist) : undefined,
+    testbench_stimulus: String(record.testbench_stimulus ?? ''),
+    testbench_reset: String(record.testbench_reset ?? ''),
+    testbench_reference: String(record.testbench_reference ?? ''),
+    testbench_suite: String(record.testbench_suite ?? ''),
+    testbench_strict: ['true', '1'].includes(
+      String(record.testbench_strict).toLowerCase(),
+    ),
+    design_parameters: normalizeStringArray(record.design_parameters),
     sim_program_names: normalizeStringArray(record.sim_program_names),
     sim_all_tests: Boolean(record.sim_all_tests),
   }
@@ -410,6 +430,16 @@ export function transformParametersToConfig(data: ParametersData): ConfigData {
       cpuFilelist: data.cpu_filelist || '',
       socFilelist: data.soc_filelist || '',
       inputFilelist: data.input_filelist || '',
+      ...(data.frontend_design_kind === 'generic_rtl'
+        ? {
+            testbenchStimulus: data.testbench_stimulus || '',
+            testbenchReset: data.testbench_reset || '',
+            testbenchReference: data.testbench_reference || '',
+            testbenchSuite: data.testbench_suite || '',
+            testbenchStrict: data.testbench_strict,
+            designParameters: [...(data.design_parameters || [])],
+          }
+        : {}),
       simProgramNames: [...(data.sim_program_names || [])],
       simAllTests: Boolean(data.sim_all_tests),
     },
@@ -454,7 +484,21 @@ export function transformConfigToParameters(config: ConfigData): ParametersData 
     out.clock = config.clock
     out.frequency_max = config.frequencyMax
     out.input_filelist = config.frontend.inputFilelist
-    if (out.frontend_design_kind === 'generic_rtl') return out
+    if (out.frontend_design_kind === 'generic_rtl') {
+      if (config.frontend.testbenchStimulus)
+        out.testbench_stimulus = config.frontend.testbenchStimulus
+      if (config.frontend.testbenchReset)
+        out.testbench_reset = config.frontend.testbenchReset
+      if (config.frontend.testbenchReference)
+        out.testbench_reference = config.frontend.testbenchReference
+      if (config.frontend.testbenchSuite) {
+        out.testbench_suite = config.frontend.testbenchSuite
+        out.testbench_strict = Boolean(config.frontend.testbenchStrict)
+      }
+      if (config.frontend.designParameters?.length)
+        out.design_parameters = [...config.frontend.designParameters]
+      return out
+    }
     out.frontend_core_id = config.frontend.coreId
     out.core_id = config.frontend.coreId
     out.cpu_wrapper_id = config.frontend.cpuWrapperId

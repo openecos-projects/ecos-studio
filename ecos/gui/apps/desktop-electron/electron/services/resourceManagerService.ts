@@ -57,6 +57,7 @@ import {
 } from './pdkInventoryService'
 import { fetchGitHubBranchHead, parseGitHubArchiveCommit } from './mpcUpdateProbe'
 import { isUpdateCheckStale } from './resourceUpdatePolicy'
+import { reconcileFrontendLocks } from './frontendResourceLocks'
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
   validateMpcSpec,
@@ -289,7 +290,7 @@ interface RegistryMpc {
   versions: RegistryMpcVersion[]
 }
 
-interface ResourceRegistry {
+export interface ResourceRegistry {
   schema_version: number
   tools: RegistryTool[]
   pdks: RegistryPdk[]
@@ -670,6 +671,7 @@ export class ResourceManagerService {
     let activeYosysRoot: string | null = null
     let activeSurferRoot: string | null = null
     const frontendResourceRoots: string[] = []
+    const frontendResourceHashes: string[] = []
     let activeSocRoot: string | null = null
     let standaloneVerilator: { executable: string; resourceRoot: string } | null = null
     let bundledVerilator: { executable: string; resourceRoot: string } | null = null
@@ -691,6 +693,7 @@ export class ResourceManagerService {
 
       if (isFrontendResourceTool(toolKind)) {
         frontendResourceRoots.push(entry.path)
+        frontendResourceHashes.push(readSha256(entry.sha256) ?? '')
         if (toolKind.startsWith('ecc-fe-soc-')) {
           activeSocRoot = entry.path
         }
@@ -796,6 +799,10 @@ export class ResourceManagerService {
       env.ECOS_SURFER_ASSETS_PATH = activeSurferRoot
     }
     if (frontendResourceRoots.length > 0) {
+      if (options.designTool === 'frontend') {
+        // The sidecar compares its launch environment, even for in-place updates.
+        env.ECOS_FE_RESOURCE_SHA256S = frontendResourceHashes.join(',')
+      }
       env.ECOS_FE_RESOURCE_ROOTS = mergePathList(
         env.ECOS_FE_RESOURCE_ROOTS ?? '',
         frontendResourceRoots,
@@ -4270,7 +4277,17 @@ async function readRegistryFromUrl(
   if (!response.ok) {
     throw new Error(`Registry request failed with ${response.status}: ${url}`)
   }
-  return parseRegistry(await response.json())
+  const registry = parseRegistry(await response.json())
+  if (url === DEFAULT_REGISTRY_URL) {
+    await reconcileFrontendLocks(
+      registry,
+      currentPlatform(),
+      fetchImpl,
+      parseRegistry,
+      signal,
+    )
+  }
+  return registry
 }
 
 function getInstalledTools(

@@ -205,6 +205,7 @@ function registerHandlers() {
         projectRoot: '/work',
       })),
       retainProjectDirectoryReplacement: vi.fn(),
+      updateFrontendReview: vi.fn(),
       writeProjectTextFile: vi.fn(),
       importMacroLocationFile: vi.fn(),
     },
@@ -826,6 +827,16 @@ describe('registerIpc', () => {
     ).resolves.toMatchObject({ error: { message: 'Workspace path must be a string' } })
   })
 
+  it('routes Review updates through the guarded workspace service', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { root: '/work/demo', settings: { review_sdc: 'top.sdc' } }
+    await handlers.get(desktopApiIpcChannels.workspaceUpdateFrontendReview)?.(
+      { sender: { id: 7 } },
+      request,
+    )
+    expect(services.workspaceService.updateFrontendReview).toHaveBeenCalledWith(request)
+    expect(services.shutdownCoordinator.beginAcceptedWork).toHaveBeenCalledWith(7)
+  })
   it('tracks an accepted mutating command until its handler settles', async () => {
     const { handlers, services } = registerHandlers()
     const finish = vi.fn()
@@ -2963,6 +2974,26 @@ describe('registerIpc', () => {
           workspaceRevision: 5,
         }),
       }),
+    )
+  })
+
+  it('routes Review outcomes through the current workspace resource service', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { step: 'review', id: 'frontend_review_scope' }
+    const response = {
+      ...request,
+      response: 'available',
+      info: { scope: { outcomes: { power: 'skipped' } } },
+    }
+    services.workspaceResourceService.resolveStepInfo.mockResolvedValue(response)
+    await expect(
+      handlers.get(desktopApiIpcChannels.workspaceResourcesResolveStepInfo)?.(
+        { sender: { id: 42 } },
+        request,
+      ),
+    ).resolves.toEqual(response)
+    expect(services.workspaceResourceService.resolveStepInfo).toHaveBeenCalledWith(
+      request,
     )
   })
 

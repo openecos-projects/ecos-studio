@@ -668,3 +668,11 @@ export {
   isJsonValue,
 } from './contracts/workspaceRepair.ts'
 export { wirelengthDivisor } from './wirelength.ts'
+
+export {
+  frontendReviewSettings,
+  reviewInputError,
+  reviewSettingKeys,
+  type FrontendReviewSettings,
+  type FrontendReviewUpdate,
+} from './types/frontendReview.ts'

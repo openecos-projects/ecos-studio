@@ -9,6 +9,8 @@
         :key="sourceDraftScope"
         :project-path="currentProject?.path"
         :active-source="activeSource"
+        :finding="sourceFinding"
+        @back-to-review="router.push('/workspace/review')"
         :file-icon="fileIcon"
         :short-path="shortPath"
         :source-artifacts="sourceArtifacts"
@@ -17,7 +19,7 @@
         :source-focus-target="sourceFocusTarget"
         :source-items="sourceItems"
         @open-source="openSource"
-        @select-source="activeSource = $event"
+        @select-source="selectSourceTab"
         @refresh="refresh"
       />
 
@@ -42,6 +44,18 @@
   </div>
 
   <div v-show="!isGlobalSrcView && !isGlobalWaveView" class="frontend-workspace">
+    <FrontendReviewSetup
+      v-if="isReviewStep && reviewSetupOpen"
+      :root="currentProject?.path || ''"
+      :top-module="config.topModule"
+      :disabled="
+        runBusy ||
+        !workspaceRuntimeReady ||
+        isFlowExecutionActiveForWorkspace(currentProject?.path || '')
+      "
+      @close="reviewSetupOpen = false"
+      @saved="onReviewSaved"
+    />
     <header class="frontend-header">
       <div class="frontend-header-title">
         <h1 :title="stepTitle">{{ stepTitle }}</h1>
@@ -77,6 +91,15 @@
         </button>
       </div>
       <div v-else class="header-actions">
+        <button
+          v-if="isReviewStep"
+          type="button"
+          class="icon-action setup-btn"
+          :disabled="!workspaceRuntimeReady"
+          @click="reviewSetupOpen = true"
+        >
+          <i aria-hidden="true" class="ri-equalizer-line"></i> Configure
+        </button>
         <button
           v-if="!isSimStep && !isGlobalSrcView"
           type="button"
@@ -305,7 +328,13 @@
 
           <section v-if="isSimStep" class="sim-run-card">
             <div class="sim-run-head">
-              <div class="sim-controls">
+              <div v-if="isGenericRtl" class="min-w-0 text-sm">
+                <strong>RTL verification</strong>
+                <div v-if="config.frontend.testbenchSuite" class="break-all">
+                  {{ config.frontend.testbenchSuite }}
+                </div>
+              </div>
+              <div v-else class="sim-controls">
                 <label class="sim-select-field">
                   <span>Suite</span>
                   <select v-model="simSuite" :disabled="runBusy">
@@ -375,7 +404,10 @@
                 >
               </button>
             </div>
-            <div v-if="simSuite === 'coremark'" class="coremark-compile-panel">
+            <div
+              v-if="!isGenericRtl && simSuite === 'coremark'"
+              class="coremark-compile-panel"
+            >
               <div class="coremark-compile-grid">
                 <label class="sim-select-field">
                   <span>Preset</span>
@@ -460,7 +492,17 @@
               </label>
               <div class="coremark-compile-summary">{{ coremarkCompileSummary }}</div>
             </div>
-            <div class="sim-run-context" :class="simResultFreshness.state">
+            <div v-if="isGenericRtl && detail?.sim?.replay_cmd" class="text-xs">
+              <span>Replay simulation in a terminal</span>
+              <code class="mt-1 block cursor-text break-all select-all">{{
+                detail.sim.replay_cmd
+              }}</code>
+            </div>
+            <div
+              v-else-if="!isGenericRtl"
+              class="sim-run-context"
+              :class="simResultFreshness.state"
+            >
               <div>
                 <span>Current Selection</span>
                 <strong>{{ simContextLabel(currentSimRunContext) }}</strong>
@@ -478,6 +520,12 @@
                 <strong>{{ simRunSubtitle }}</strong>
               </div>
             </div>
+            <FrontendSimulationChecks
+              v-if="!runBusy && !stepStaleReason && !simResultIsStale"
+              :generic-rtl="isGenericRtl"
+              :report="detail?.summary?.report"
+              :cases="cases"
+            />
           </section>
 
           <div v-if="shouldShowStepTabs" class="frontend-step-tabs">
@@ -996,6 +1044,53 @@
               :qor="currentStepQor"
               :step-label="humanStepTitle"
             />
+
+            <FrontendReviewDiagnostics
+              v-else-if="activeTab === 'diagnostics'"
+              v-model:query="reviewFilters.query"
+              v-model:severity="reviewFilters.severity"
+              v-model:selected-key="reviewFilters.key"
+              :issues="reviewFindings"
+              :report="reviewReport"
+              :state="currentStep?.state || detail?.state || 'Unstart'"
+              :running="currentStepQorRunning"
+              :stale-reason="stepStaleReason"
+              @open="openReviewIssue"
+            />
+            <FrontendReviewChecks
+              v-else-if="activeTab === 'checks'"
+              :key="workspaceSession.sessionId"
+              :report="reviewReport"
+              :state="currentStep?.state || detail?.state || 'Unstart'"
+              :running="currentStepQorRunning"
+              :stale-reason="stepStaleReason"
+            >
+              <template #yosys_precheck>
+                <button
+                  v-if="reviewStructuralProbe"
+                  class="check-link"
+                  type="button"
+                  @click="openReviewMode('yosys')"
+                >
+                  <i class="ri-search-eye-line"></i> Inspect Yosys diagnostics
+                </button>
+              </template>
+              <template #clockcross>
+                <button
+                  v-for="issue in crossingIssues"
+                  :key="reviewIssueKey(issue)"
+                  class="check-link"
+                  type="button"
+                  @click="openReviewIssue(issue)"
+                >
+                  <i :class="problemIcon(issue.severity)"></i>
+                  {{ issue.waived ? 'Waived · ' : '' }}{{ issue.title }}
+                  <span v-if="reviewIssueSource(issue)">{{
+                    reviewIssueLocationLabel(issue)
+                  }}</span>
+                </button>
+              </template>
+            </FrontendReviewChecks>
 
             <section v-else-if="activeTab === 'review'" class="review-panel">
               <div v-if="!reviewReport" class="empty-panel">
@@ -1626,8 +1721,17 @@
             <section v-else-if="activeTab === 'cases'" class="cases-panel">
               <div class="sim-cases-workspace">
                 <div class="sim-cases-main">
-                  <section v-if="cases.length" class="sim-insight-grid">
-                    <div class="sim-insight-card">
+                  <section
+                    v-if="
+                      cases.length &&
+                      (!isGenericRtl || simRegression.has_baseline || simHistory.length)
+                    "
+                    class="sim-insight-grid"
+                  >
+                    <div
+                      v-if="!isGenericRtl || simRegression.has_baseline"
+                      class="sim-insight-card"
+                    >
                       <header>
                         <span>Run Regression</span>
                       </header>
@@ -1705,14 +1809,15 @@
                       <thead>
                         <tr>
                           <th>Case</th>
-                          <th>Status</th>
-                          <th>Cycles</th>
-                          <th>Outcome</th>
-                          <th>Difftest</th>
-                          <th>Code</th>
+                          <th>Execution</th>
+                          <th>{{ isGenericRtl ? 'Seed' : 'Cycles' }}</th>
+                          <th>{{ isGenericRtl ? 'Check' : 'Outcome' }}</th>
+                          <th v-if="isGenericRtl">Parameters</th>
+                          <th v-if="!isGenericRtl">Difftest</th>
+                          <th v-if="!isGenericRtl">Code</th>
                           <th>RC</th>
                           <th>Wave</th>
-                          <th>Image</th>
+                          <th v-if="!isGenericRtl">Image</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1750,55 +1855,79 @@
                               class="case-status"
                               :class="testCase.ok ? 'ok' : 'failed'"
                             >
-                              {{ testCase.ok ? 'PASS' : 'FAIL' }}
+                              {{
+                                isGenericRtl && testCase.status
+                                  ? testCase.status.toUpperCase()
+                                  : testCase.ok
+                                    ? 'PASS'
+                                    : 'FAIL'
+                              }}
                             </span>
                           </td>
-                          <td>{{ caseCycles(testCase) }}</td>
-                          <td>
-                            <span class="path-pill">{{ caseTermination(testCase) }}</span>
-                          </td>
-                          <td>
-                            <button
-                              v-if="
-                                caseDifftestPc(testCase) && testCase.program?.disassembly
-                              "
-                              type="button"
-                              class="path-pill path-button difftest-jump"
-                              :title="`Open disassembly at ${caseDifftestPc(testCase)}`"
-                              @click.stop="
-                                openDisassembly(testCase, caseDifftestPc(testCase))
-                              "
-                            >
-                              <i class="ri-focus-3-line"></i>
-                              {{ caseDifftestStatus(testCase) }}
-                              <small>{{ caseDifftestPc(testCase) }}</small>
-                            </button>
-                            <span v-else class="path-pill">{{
-                              caseDifftestStatus(testCase)
-                            }}</span>
-                          </td>
-                          <td>
-                            <button
-                              v-if="testCase.program?.disassembly"
-                              type="button"
-                              class="case-icon-action"
-                              :class="{
-                                active:
+                          <template v-if="isGenericRtl">
+                            <td>{{ testCase.seed ?? '—' }}</td>
+                            <td>{{ testCase.failure?.kind || testCase.kind || '—' }}</td>
+                            <td>
+                              {{ testCase.design_parameters?.applied?.join(', ') || '—' }}
+                              <small
+                                v-if="testCase.design_parameters?.not_applied?.length"
+                              >
+                                Unapplied
+                                {{ testCase.design_parameters.not_applied.join(', ') }}
+                              </small>
+                            </td>
+                          </template>
+                          <template v-else>
+                            <td>{{ caseCycles(testCase) }}</td>
+                            <td>
+                              <span class="path-pill">{{
+                                caseTermination(testCase)
+                              }}</span>
+                            </td>
+                            <td>
+                              <button
+                                v-if="
+                                  caseDifftestPc(testCase) &&
+                                  testCase.program?.disassembly
+                                "
+                                type="button"
+                                class="path-pill path-button difftest-jump"
+                                :title="`Open disassembly at ${caseDifftestPc(testCase)}`"
+                                @click.stop="
+                                  openDisassembly(testCase, caseDifftestPc(testCase))
+                                "
+                              >
+                                <i class="ri-focus-3-line"></i>
+                                {{ caseDifftestStatus(testCase) }}
+                                <small>{{ caseDifftestPc(testCase) }}</small>
+                              </button>
+                              <span v-else class="path-pill">{{
+                                caseDifftestStatus(testCase)
+                              }}</span>
+                            </td>
+                            <td>
+                              <button
+                                v-if="testCase.program?.disassembly"
+                                type="button"
+                                class="case-icon-action"
+                                :class="{
+                                  active:
+                                    disassemblyPanelOpen &&
+                                    selectedCase?.name === testCase.name,
+                                }"
+                                :title="
                                   disassemblyPanelOpen &&
-                                  selectedCase?.name === testCase.name,
-                              }"
-                              :title="
-                                disassemblyPanelOpen &&
-                                selectedCase?.name === testCase.name
-                                  ? 'Hide disassembly'
-                                  : `Open ${testCase.name} disassembly`
-                              "
-                              @click.stop="toggleDisassembly(testCase)"
-                            >
-                              <i class="ri-code-s-slash-line"></i>
-                            </button>
-                            <span v-else class="path-pill">-</span>
-                          </td>
+                                  selectedCase?.name === testCase.name
+                                    ? 'Hide disassembly'
+                                    : `Open ${testCase.name} disassembly`
+                                "
+                                @click.stop="toggleDisassembly(testCase)"
+                              >
+                                <i class="ri-code-s-slash-line"></i>
+                              </button>
+                              <span v-else class="path-pill">-</span>
+                            </td>
+                          </template>
                           <td>{{ testCase.returncode ?? '-' }}</td>
                           <td>
                             <button
@@ -1813,7 +1942,7 @@
                             </button>
                             <span v-else class="path-pill">-</span>
                           </td>
-                          <td>
+                          <td v-if="!isGenericRtl">
                             <span class="path-pill" :title="testCase.image || ''">
                               {{ testCase.image ? fileName(testCase.image) : '-' }}
                             </span>
@@ -1908,7 +2037,9 @@
                     <small>{{ problem.detail }}</small>
                   </span>
                   <em class="problem-target">
-                    {{ problem.sourcePath ? 'Src' : 'Log' }}
+                    {{
+                      problem.sourcePath ? 'Src' : problem.reviewIssue ? 'Review' : 'Log'
+                    }}
                   </em>
                 </button>
                 <div v-if="!consoleProblems.length" class="console-empty">
@@ -1962,6 +2093,8 @@
 
 <script setup lang="ts">
 import {
+  difftestCounts,
+  type FrontendDifftest,
   genericRtlConfigItems,
   preparedFrontendSourceItems,
 } from '@/utils/frontendDesignPresentation'
@@ -2017,6 +2150,16 @@ import {
   frontendSourceDraftScope,
   frontendSourceDraftSession,
 } from '@/components/frontendSourceDraftStore'
+import FrontendReviewSetup from '@/components/frontend/FrontendReviewSetup.vue'
+import FrontendReviewDiagnostics from '@/components/frontend/FrontendReviewDiagnostics.vue'
+import {
+  initialReviewFilters,
+  resolveReviewSource,
+  type ReviewFinding,
+  type RtlReviewIssue,
+} from '@/components/frontend/reviewDiagnostics'
+import FrontendReviewChecks from '@/components/frontend/FrontendReviewChecks.vue'
+import FrontendSimulationChecks from '@/components/frontend/FrontendSimulationChecks.vue'
 import FrontendSrcWorkspace from '@/components/frontend/FrontendSrcWorkspace.vue'
 import FrontendWaveWorkspace from '@/components/frontend/FrontendWaveWorkspace.vue'
 import FrontendWorkspaceQorPanel from '@/components/frontend/FrontendWorkspaceQorPanel.vue'
@@ -2040,6 +2183,11 @@ interface PathItem {
 }
 
 interface SimCase {
+  kind?: string
+  seed?: number
+  status?: string
+  compile_log?: string
+  design_parameters?: { applied?: string[]; not_applied?: string[] }
   name: string
   ok: boolean
   suite?: string
@@ -2049,6 +2197,8 @@ interface SimCase {
   report_log?: string
   run_log?: string
   wave?: string
+  waves?: string[]
+  top?: string
   run_id?: string
   program?: {
     source?: string
@@ -2072,9 +2222,7 @@ interface SimCaseMetrics {
   termination?: string
   trap_code?: number | null
   timeout_accepted?: boolean
-  difftest?: {
-    enabled?: boolean
-    status?: string
+  difftest?: FrontendDifftest & {
     last_pc?: string | null
     last_npc?: string | null
     first_mismatch?: { message?: string; pc?: string | null } | null
@@ -2117,6 +2265,7 @@ interface SimHistoryRun {
 }
 
 interface SimReport {
+  replay_cmd?: string
   run_id?: string
   suite?: string
   regression?: SimRegression
@@ -2142,7 +2291,7 @@ interface FrontendStepDetail {
   reports: PathItem[]
   artifacts: PathItem[]
   info?: Record<string, unknown>
-  provenance?: Record<string, unknown>
+  provenance?: { inputs?: { source?: { soc_wrapper_top?: string } } }
 }
 
 interface WaveSelection {
@@ -2217,13 +2366,23 @@ interface PrepareReport {
   reports?: Record<string, unknown>
 }
 
-type TabId = 'summary' | 'review' | 'elab' | 'lint' | 'cases' | 'qor' | 'src'
+type TabId =
+  | 'summary'
+  | 'diagnostics'
+  | 'checks'
+  | 'review'
+  | 'elab'
+  | 'lint'
+  | 'cases'
+  | 'qor'
+  | 'src'
 type ConsoleTabId = 'problems' | 'log'
 type RunPhase = 'idle' | 'queued' | 'running' | 'refreshing'
 type ReviewMode = 'source' | 'yosys' | 'modules'
 type CoremarkCompilePreset = 'balanced' | 'speed' | 'size' | 'debug' | 'custom'
 
 interface ConsoleProblem {
+  reviewIssue?: ReviewFinding
   severity: 'error' | 'warning' | 'info'
   title: string
   detail: string
@@ -2241,25 +2400,6 @@ interface DiagnosticCount {
 
 interface SourcePathItem extends PathItem {
   diagnostics?: DiagnosticCount
-}
-
-interface RtlReviewIssue {
-  severity: 'error' | 'warning' | 'info'
-  category: string
-  title: string
-  detail: string
-  source?: string
-  line?: number
-  column?: number
-  evidence?: Record<string, unknown>
-  recommendation?: string
-  fingerprint?: string
-  confidence?: string
-  origin?: string
-  ownership?: string
-  status?: string
-  waived?: boolean
-  waiver?: { reason?: string }
 }
 
 interface RtlReviewReport {
@@ -2498,6 +2638,7 @@ const runJobId = ref('')
 const logLoading = ref(false)
 const error = ref('')
 const detail = ref<FrontendStepDetail | null>(null)
+const reviewSetupOpen = ref(false)
 const activeTab = ref<TabId>('summary')
 const selectedCase = ref<SimCase | null>(null)
 const disassemblyPanelOpen = ref(false)
@@ -2516,6 +2657,8 @@ const consoleCollapsed = ref(!initialConsoleStepIsSim)
 const consoleHeight = ref(CONSOLE_DEFAULT_HEIGHT)
 const consoleResizing = ref(false)
 const consoleTab = ref<ConsoleTabId>(initialConsoleStepIsSim ? 'log' : 'problems')
+const reviewFilters = ref(initialReviewFilters())
+const sourceFinding = ref<ReviewFinding | null>(null)
 const reviewMode = ref<ReviewMode>('source')
 const lintScope = ref<'actionable' | 'all'>('actionable')
 const sourceFocusTarget = ref<{
@@ -2756,6 +2899,29 @@ const detailIsSimStep = computed(
 const waveItems = computed<WaveSelection[]>(() =>
   detailIsSimStep.value ? detailWaveItems.value : fallbackWaveItems.value,
 )
+// The waveform root is usually the testbench, not the design instantiated inside it.
+const activeWaveScope = computed(() => {
+  const path = normalizeWorkspacePath(activeWaveform.value?.path || '')
+  if (!path) return ''
+  const testCase = cases.value.find((item) =>
+    [item.wave, ...(Array.isArray(item.waves) ? item.waves : [])].some(
+      (file) => typeof file === 'string' && normalizeWorkspacePath(file) === path,
+    ),
+  )
+  const wrapper = detail.value?.provenance?.inputs?.source?.soc_wrapper_top
+  const candidates = [
+    testCase?.top,
+    isGenericRtl.value ? undefined : wrapper,
+    config.topModule,
+  ]
+  return candidates.find((name) => typeof name === 'string' && name.trim())?.trim() ?? ''
+})
+const activeWaveKey = computed(() =>
+  JSON.stringify([
+    normalizeWorkspacePath(activeWaveform.value?.path || ''),
+    activeWaveScope.value,
+  ]),
+)
 const selectedCpuRunCases = computed(() => cpuRunCasesForSelection())
 const cpuCaseSelectionLabel = computed(() => {
   if (!selectedCpuRunCases.value.length) return 'Select CPU test cases'
@@ -2786,6 +2952,7 @@ const simResultIsStale = computed(
 const simRunSubtitle = computed(() => {
   if (runBusy.value) return `Running ${runningSimSuiteLabel.value}`
   if (!cases.value.length) return 'No simulation result yet'
+  if (isGenericRtl.value) return `${passedCases.value}/${totalCases.value} cases passed`
   return simResultFreshness.value.message
 })
 const selectedDisassemblyPath = computed(
@@ -3046,6 +3213,9 @@ const availableLogs = computed(() => {
   const selected = selectedCase.value
   if (!selected) return logs
   const caseLogs = [
+    selected.compile_log
+      ? { label: `${selected.name} compile log`, path: selected.compile_log }
+      : null,
     selected.log ? { label: `${selected.name} log`, path: selected.log } : null,
     selected.report_log
       ? { label: `${selected.name} report log`, path: selected.report_log }
@@ -3133,7 +3303,7 @@ const humanSummaryMetrics = computed(() => {
         label: 'Failed',
         value: numberLabel(Math.max(0, totalCases.value - passedCases.value)),
       },
-      { label: 'Suite', value: simSuiteLabel.value },
+      { label: isGenericRtl ? 'Simulation' : 'Suite', value: simSuiteLabel.value },
     ]
   }
   if (isElabStep.value && elabReport.value) {
@@ -3273,12 +3443,49 @@ const humanNextAction = computed<{
 const reviewReport = computed<RtlReviewReport | null>(() => {
   const review = detail.value?.review
   if (!review) return null
-  if (review.path || review.issues?.length || review.source_files?.length) return review
+  if (
+    review.path ||
+    review.summary ||
+    review.issues?.length ||
+    review.source_files?.length
+  )
+    return review
   return null
 })
 const reviewIssues = computed(() =>
   normalizeReviewIssues(reviewReport.value?.issues || []),
 )
+const reviewFindings = computed(() => {
+  const paths = sourceArtifacts.value.map((item) => item.path)
+  const priority = { error: 0, warning: 1, info: 2 }
+  return reviewIssues.value
+    .map((issue): ReviewFinding => {
+      const source = reviewIssueSource(issue)
+      const location = resolveReviewSource(
+        source,
+        paths,
+        currentProject.value?.path || '',
+      )
+      const domain =
+        issue.evidence?.from_domain && issue.evidence?.to_domain
+          ? [issue.evidence.from_domain, issue.evidence.to_domain].join(' → ')
+          : ''
+      return {
+        ...issue,
+        ...location,
+        key: reviewIssueKey(issue),
+        location: source
+          ? shortPath(location.target || source) + (issue.line ? ':' + issue.line : '')
+          : '',
+        evidenceLabel: [domain, reviewEvidenceLabel(issue)].filter(Boolean).join(' · '),
+      }
+    })
+    .sort(
+      (a, b) =>
+        Number(!!a.waived) - Number(!!b.waived) ||
+        priority[a.severity] - priority[b.severity],
+    )
+})
 const reviewActionableIssues = computed(() =>
   reviewIssues.value.filter(
     (issue) =>
@@ -3292,6 +3499,11 @@ const reviewResolvedIssues = computed(() =>
 )
 const sourceScanIssues = computed(() =>
   reviewIssues.value.filter((issue) => !isYosysIssue(issue)),
+)
+const crossingIssues = computed(() =>
+  reviewIssues.value.filter(
+    (issue) => issue.category === 'cdc' || issue.category === 'rdc',
+  ),
 )
 const reviewYosysIssues = computed(() =>
   reviewIssues.value.filter((issue) => isYosysIssue(issue)),
@@ -3490,7 +3702,7 @@ const reviewSummaryTiles = computed(() => {
     {
       label: 'Status',
       value: titleCase(String(summary.status || 'pending')),
-      tone: reviewActionableIssues.value.length ? 'warning' : 'ok',
+      tone: summary.status === 'clean' ? 'ok' : 'warning',
     },
     {
       label: 'Actionable',
@@ -3836,7 +4048,7 @@ const consoleProblems = computed<ConsoleProblem[]>(() => {
       detail: `${simContextLabel(resultSimRunContext.value || currentSimRunContext.value)} is displayed, but ${simContextLabel(currentSimRunContext.value)} is selected.`,
     })
   }
-  for (const issue of reviewIssues.value.filter((item) => !item.waived).slice(0, 30)) {
+  for (const issue of reviewFindings.value.filter((item) => !item.waived).slice(0, 30)) {
     problems.push(reviewIssueToProblem(issue))
   }
   for (const diagnostic of reviewYosysDiagnostics.value.slice(0, 30)) {
@@ -3889,9 +4101,11 @@ const visibleTabs = computed(() => {
     return [{ id: 'summary' as TabId, label: 'Wave', icon: 'ri-pulse-line' }]
   }
   const tabs: Array<{ id: TabId; label: string; icon: string }> = []
-  if (isReviewStep.value)
-    tabs.push({ id: 'review', label: 'Review', icon: 'ri-search-eye-line' })
-  else if (isElabStep.value)
+  if (isReviewStep.value) {
+    tabs.push({ id: 'checks', label: 'Checks', icon: 'ri-list-check-3' })
+    tabs.push({ id: 'diagnostics', label: 'Diagnostics', icon: 'ri-search-eye-line' })
+    tabs.push({ id: 'review', label: 'Analysis', icon: 'ri-node-tree' })
+  } else if (isElabStep.value)
     tabs.push({ id: 'elab', label: 'Elab', icon: 'ri-node-tree' })
   else if (isLintStep.value) tabs.push({ id: 'lint', label: 'Lint', icon: 'ri-bug-line' })
   else if (isSimStep.value)
@@ -4045,7 +4259,7 @@ async function loadDetail(context?: DetailLoadContext): Promise<void> {
       activeTab.value = 'cases'
     }
     if (isReviewStep.value && activeTab.value === 'summary') {
-      activeTab.value = 'review'
+      activeTab.value = 'checks'
     }
     if (isElabStep.value && activeTab.value === 'summary') {
       activeTab.value = 'elab'
@@ -4115,6 +4329,22 @@ async function loadWaveCaseFallback(
       console.warn('Failed to load waveform cases from workspace resources:', err)
     }
     return null
+  }
+}
+
+async function onReviewSaved(run: boolean) {
+  reviewSetupOpen.value = false
+  activeTab.value = 'checks'
+  invalidateWorkspaceResources(['parameters', 'flow', 'step'])
+  if (run) await runCurrentStep()
+  else {
+    await refresh()
+    showToast({
+      severity: 'success',
+      summary: 'Review settings saved',
+      detail: 'Run RTL Review to update the results.',
+      life: 4000,
+    })
   }
 }
 
@@ -4339,7 +4569,7 @@ function normalizeWorkspacePath(path: string): string {
 }
 
 function simRunPayload(suiteOverride?: SimSuite) {
-  if (!isSimStep.value) return {}
+  if (!isSimStep.value || isGenericRtl.value) return {}
   const suite = suiteOverride || simSuite.value
   if (suite === 'coremark') {
     return {
@@ -4400,7 +4630,8 @@ function simResultFreshnessText(): {
   state: 'empty' | 'fresh' | 'stale' | 'running'
   message: string
 } {
-  if (!isSimStep.value) return { state: 'empty', message: 'No simulation context' }
+  if (!isSimStep.value || isGenericRtl.value)
+    return { state: 'empty', message: 'No simulation context' }
   if (runBusy.value)
     return { state: 'running', message: `Running ${runningSimSuiteLabel.value}` }
   const result = resultSimRunContext.value
@@ -4512,6 +4743,11 @@ function toggleCpuCase(name: string): void {
 }
 
 function simSuiteLabelFor(suite: SimSuite): string {
+  if (isGenericRtl.value) {
+    const mode = config.frontend.testbenchStimulus
+    if (mode === 'auto') return 'Auto Stimulus'
+    return mode && mode !== 'off' ? 'Generated Stimulus' : 'RTL Suite'
+  }
   return simSuites.find((item) => item.id === suite)?.label || 'CPU Tests'
 }
 
@@ -4567,9 +4803,13 @@ function caseTermination(testCase: SimCase): string {
 }
 
 function caseDifftestStatus(testCase: SimCase): string {
-  return titleCase(
-    String(testCase.metrics?.difftest?.status || 'disabled').replace(/_/g, ' '),
-  )
+  const result = testCase.metrics?.difftest
+  if (result?.enabled === false) return 'Disabled'
+  const status = titleCase(String(result?.status || 'unknown').replace(/_/g, ' '))
+  const counts = difftestCounts(result)
+  if (!counts) return result?.status === 'passed' ? 'Unconfirmed' : status
+  if (counts.compared === 0 && result?.status === 'passed') return 'No comparisons'
+  return `${status} · ${counts.compared} compared`
 }
 
 function caseDifftestPc(testCase: SimCase): string {
@@ -4645,10 +4885,19 @@ function isReadableReportPath(path: string): boolean {
   return /\.(log|txt|rpt|md|csv|html?)$/i.test(path)
 }
 
+function selectSourceTab(item: FrontendSourceSelection | null) {
+  if (item?.path !== activeSource.value?.path) {
+    sourceFinding.value = null
+    sourceFocusTarget.value = null
+  }
+  activeSource.value = item
+}
+
 async function openSource(
   item: PathItem,
   position?: { line: number; column: number },
 ): Promise<void> {
+  sourceFinding.value = null
   activeSource.value = toSourceSelection(item)
   sourceFocusTarget.value = position
     ? { path: item.path, ...position, token: ++sourceFocusToken }
@@ -4810,7 +5059,8 @@ async function loadCurrentWaveform(): Promise<void> {
   const wave = activeWaveform.value
   const frame = surferFrame.value
   if (!wave || !frame?.contentWindow) return
-  const waveKey = normalizeWorkspacePath(wave.path)
+  const waveKey = activeWaveKey.value
+  const initialScope = activeWaveScope.value
   if (
     surferReady.value &&
     (loadedWaveformKey === waveKey || pendingWaveformKey === waveKey)
@@ -4848,11 +5098,11 @@ async function loadCurrentWaveform(): Promise<void> {
     if (!response.ok) {
       throw new Error(`Cannot load waveform: ${response.status} ${response.statusText}`)
     }
-    activeWaveformLoadId = `${waveKey}#${token}`
+    activeWaveformLoadId = `${normalizeWorkspacePath(wave.path)}#${token}`
     frame.contentWindow.postMessage(
       {
         command: 'LoadUrl',
-        initialScope: 'ecos_sim_top',
+        initialScope,
         loadId: activeWaveformLoadId,
         name: fileName(wave.path),
         url: waveformUrl,
@@ -4965,7 +5215,7 @@ function isSourceArtifactPath(path: string): boolean {
 
 function problemLinesFromLog(content: string): string[] {
   const pattern =
-    /(%Error|%Warning|fatal error|error:|warning:|failed|failure|timeout|bad trap|not found|missing image|cannot load)/i
+    /(%Error|%Warning|fatal error|error:|warning:|failed|failure|timeout|bad trap|not found|missing image|cannot load|undefined reference to|undefined symbol:)/i
   return content
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -5004,13 +5254,20 @@ function problemIcon(severity: ConsoleProblem['severity']): string {
 }
 
 function problemTooltip(problem: ConsoleProblem): string {
-  const location = problem.sourcePath
-    ? `${problem.sourcePath}:${problem.line || 1}:${problem.column || 1}`
-    : problem.path || ''
+  const location = problem.reviewIssue
+    ? problem.reviewIssue.location
+    : problem.sourcePath
+      ? `${problem.sourcePath}:${problem.line || 1}:${problem.column || 1}`
+      : problem.path || ''
   return [problem.title, location, problem.detail].filter(Boolean).join('\n')
 }
 
 function openProblem(problem: ConsoleProblem): void {
+  if (problem.reviewIssue) {
+    reviewFilters.value = initialReviewFilters()
+    openReviewIssue(problem.reviewIssue)
+    return
+  }
   consoleCollapsed.value = false
   if (problem.title === 'Simulation results out of date') {
     activeTab.value = 'cases'
@@ -5040,6 +5297,7 @@ function normalizeReviewIssues(items: RtlReviewIssue[]): RtlReviewIssue[] {
       line: reviewIssueLine(item),
       column: reviewIssueColumn(item),
       evidence: item.evidence || {},
+      anchor: String(item.anchor || ''),
       recommendation: String(item.recommendation || ''),
       fingerprint: String(item.fingerprint || ''),
       confidence: String(item.confidence || ''),
@@ -5062,15 +5320,15 @@ function reviewIssueMeta(issue: RtlReviewIssue): string {
     .join(' · ')
 }
 
-function reviewIssueToProblem(issue: RtlReviewIssue): ConsoleProblem {
-  const source = reviewIssueSource(issue)
+function reviewIssueToProblem(issue: ReviewFinding): ConsoleProblem {
   return {
     severity: issue.severity,
+    reviewIssue: issue,
     title: `RTL Review · ${issue.title}`,
     detail: issue.recommendation || issue.detail,
-    sourcePath: source ? resolveDiagnosticSourcePath(source) : '',
-    line: reviewIssueLine(issue) || 1,
-    column: reviewIssueColumn(issue) || 1,
+    sourcePath: issue.target,
+    line: issue.line,
+    column: issue.column,
   }
 }
 
@@ -5187,13 +5445,19 @@ function lintDiagnosticKey(diagnostic: LintDiagnostic): string {
 }
 
 function reviewIssueKey(issue: RtlReviewIssue): string {
-  return [
-    issue.severity,
-    issue.category,
-    issue.title,
-    reviewIssueSource(issue),
-    reviewIssueLine(issue),
-  ].join(':')
+  return (
+    issue.fingerprint ||
+    [
+      issue.severity,
+      issue.category,
+      issue.title,
+      reviewIssueSource(issue),
+      reviewIssueLine(issue),
+      reviewIssueColumn(issue),
+      issue.origin,
+      issue.detail,
+    ].join(':')
+  )
 }
 
 function moduleRiskReason(module: ModuleRisk): string {
@@ -5259,19 +5523,26 @@ function titleCase(value: string): string {
 }
 
 function openReviewIssue(issue: RtlReviewIssue): void {
-  const source = resolveDiagnosticSourcePath(reviewIssueSource(issue))
-  if (source) {
-    openSourceAt(source, reviewIssueLine(issue) || 1, reviewIssueColumn(issue) || 1)
+  const finding = reviewFindings.value.find((item) => item.key === reviewIssueKey(issue))
+  if (!finding) return
+  if (activeTab.value !== 'diagnostics') reviewFilters.value = initialReviewFilters()
+  reviewFilters.value.key = finding.key
+  consoleCollapsed.value = true
+  if (!finding.target) {
+    activeTab.value = 'diagnostics'
     return
   }
-  consoleTab.value = 'problems'
-  consoleCollapsed.value = false
+  sourceFinding.value = finding
+  const source = sourceArtifacts.value.find(
+    (item) => normalizeWorkspacePath(item.path) === finding.target,
+  )
+  focusSource(finding.target, source, finding.line || 1, finding.column || 1)
 }
 
 function reviewIssueLocationLabel(issue: RtlReviewIssue): string {
-  const source = resolveDiagnosticSourcePath(reviewIssueSource(issue))
+  const source = reviewIssueSource(issue)
   const line = reviewIssueLine(issue)
-  return `${shortPath(source || reviewIssueSource(issue))}${line ? `:${line}` : ''}`
+  return shortPath(source) + (line ? ':' + line : '')
 }
 
 function yosysDiagnosticLocationLabel(diagnostic: YosysDiagnostic): string {
@@ -5356,13 +5627,11 @@ function reviewIssueSource(issue: Partial<RtlReviewIssue>): string {
 
 function reviewIssueLine(issue: Partial<RtlReviewIssue>): number {
   const evidence = issue.evidence || {}
-  return (
-    firstPositiveNumber(
-      issue.line,
-      evidence.line,
-      lineFromText(issue.detail),
-      lineFromText(issue.recommendation),
-    ) || 1
+  return firstPositiveNumber(
+    issue.line,
+    evidence.line,
+    lineFromText(issue.detail),
+    lineFromText(issue.recommendation),
   )
 }
 
@@ -5494,7 +5763,15 @@ function openSourceAt(path: string, line: number, column: number): void {
       diagnosticMatchesPath(targetPath, item.path),
     ) ||
     reviewSourceArtifacts.value.find((item) => diagnosticMatchesPath(path, item.path))
-  const resolvedTarget = normalizeWorkspacePath(source?.path || targetPath)
+  focusSource(normalizeWorkspacePath(source?.path || targetPath), source, line, column)
+}
+
+function focusSource(
+  resolvedTarget: string,
+  source: PathItem | undefined,
+  line: number,
+  column: number,
+) {
   activeSource.value = source
     ? toSourceSelection(source)
     : { label: fileName(resolvedTarget), path: resolvedTarget }
@@ -5524,8 +5801,8 @@ function defaultTabForCurrentStep(): TabId {
   if (isGlobalWaveView.value) return 'summary'
   if (isSimStep.value && visibleTabs.value.some((tab) => tab.id === 'cases'))
     return 'cases'
-  if (isReviewStep.value && visibleTabs.value.some((tab) => tab.id === 'review'))
-    return 'review'
+  if (isReviewStep.value && visibleTabs.value.some((tab) => tab.id === 'checks'))
+    return 'checks'
   if (isElabStep.value && visibleTabs.value.some((tab) => tab.id === 'elab'))
     return 'elab'
   if (isLintStep.value && visibleTabs.value.some((tab) => tab.id === 'lint'))
@@ -5614,10 +5891,12 @@ function uniquePathItems(items: PathItem[]): PathItem[] {
   return result
 }
 
-watch([parametersLoaded, isGenericRtl, () => route.params.step], () => {
+watch([parametersLoaded, isGenericRtl, steps, () => route.params.step], () => {
   if (
     parametersLoaded.value &&
     isGenericRtl.value &&
+    steps.value.length > 0 &&
+    !steps.value.some((step) => step.name.toLowerCase() === 'sim') &&
     ['sim', 'wave'].includes(String(route.params.step || '').toLowerCase())
   ) {
     void router.replace({ path: '/workspace/home', query: route.query })
@@ -5640,7 +5919,12 @@ onBeforeUnmount(() => {
 
 watch(
   () => [currentProject.value?.path, workspaceSession.value.sessionId],
-  () => liveRuntimeStepOverrides.clear(),
+  () => {
+    reviewSetupOpen.value = false
+    reviewFilters.value = initialReviewFilters()
+    sourceFinding.value = null
+    liveRuntimeStepOverrides.clear()
+  },
 )
 
 watch(runtimeEvents, (events) => consumeRuntimeStepEvents(events), {
@@ -5682,13 +5966,18 @@ watch(
 watch(
   () => String(route.params.step || ''),
   (step) => {
+    reviewSetupOpen.value = false
     detail.value = null
     logContent.value = ''
     selectedCase.value = null
     disassemblyPanelOpen.value = false
     disassemblyTarget.value = { address: '', token: 0 }
     selectedLogPath.value = ''
-    activeTab.value = defaultTabForCurrentStep()
+    activeTab.value =
+      isReviewStep.value && sourceFinding.value
+        ? 'diagnostics'
+        : defaultTabForCurrentStep()
+    if (!isGlobalSrcView.value) sourceFinding.value = null
     if (step.trim().toLowerCase() === FrontendStepEnum.SIM) {
       consoleCollapsed.value = false
       consoleTab.value = 'log'
@@ -5705,7 +5994,12 @@ watch(
 )
 
 watch(
-  () => [route.query.path, route.query.case, waveItems.value.length],
+  () => [
+    route.query.path,
+    route.query.case,
+    waveItems.value.length,
+    activeWaveScope.value,
+  ],
   () => {
     if (!isGlobalWaveView.value) return
     syncWaveSelectionFromRoute()
@@ -5914,6 +6208,12 @@ h2 {
   background: var(--bg-secondary);
 }
 
+.setup-btn {
+  padding: 0 12px;
+}
+.setup-btn:enabled:hover {
+  border-color: var(--accent-color);
+}
 .icon-action.compact {
   width: 30px;
   height: 30px;
@@ -6926,6 +7226,42 @@ button:disabled {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 9px;
+}
+
+.detail-content:has(.review-checks, .review-panel, .diagnostics) {
+  gap: 9px;
+  overflow-y: auto;
+}
+
+@media (max-height: 790px) {
+  .detail-content:has(.review-checks, .diagnostics) {
+    gap: 6px;
+    padding-block: 8px;
+  }
+
+  .detail-content:has(.review-checks, .diagnostics) .frontend-subflow-strip {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+.tab-content:has(.review-checks, .diagnostics) {
+  min-height: 270px;
+}
+
+.tab-content:has(.review-panel) {
+  min-height: 436px;
+}
+
+.check-link {
+  display: block;
+  text-align: left;
+  margin-top: 8px;
+  color: var(--accent-color);
+}
+
+.check-link:hover {
+  text-decoration: underline;
 }
 
 .review-panel {
@@ -8104,6 +8440,26 @@ button:disabled {
   background: var(--bg-primary);
 }
 
+/* Keep case actions reachable when the console and run controls fill the panel. */
+.detail-content:has(.cases-panel) {
+  --sim-insight-height: 156px;
+  overflow-y: auto;
+}
+
+.tab-content:has(.cases-panel) {
+  min-height: 144px;
+}
+
+.tab-content:has(.sim-insight-grid) {
+  min-height: calc(144px + 8px + var(--sim-insight-height));
+}
+
+@media (max-height: 960px) {
+  .sim-insight-grid {
+    order: 1;
+  }
+}
+
 .cases-panel {
   display: flex;
   flex-direction: column;
@@ -8145,7 +8501,7 @@ button:disabled {
   grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.75fr);
   gap: 8px;
   flex: 0 0 auto;
-  max-height: 156px;
+  max-height: var(--sim-insight-height);
 }
 
 .sim-insight-card {
@@ -8815,8 +9171,12 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
-  .sim-insight-grid {
-    max-height: 280px;
+  .detail-content:has(.cases-panel) {
+    --sim-insight-height: 280px;
+  }
+
+  .tab-content:has(.review-panel) {
+    min-height: 850px;
   }
 
   .review-overview {

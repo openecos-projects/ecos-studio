@@ -8,7 +8,12 @@ export function frontendInputsRequireBackup(
 ): boolean {
   if (frontendDesignKindFromConfig(config) !== 'generic_rtl') return false
   const root = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '')
-  return [config.filelist, config.origin_verilog, ...config.rtl_list].some((value) => {
+  return [
+    config.filelist,
+    config.origin_verilog,
+    ...config.rtl_list,
+    String(config.parameters?.testbench_suite ?? ''),
+  ].some((value) => {
     const source = value?.replace(/\\/g, '/')
     return source === root || source?.startsWith(`${root}/`)
   })
@@ -32,6 +37,29 @@ export function genericRtlInputIssues(config: Partial<WorkspaceConfig>): string[
     issues.push('Include at least one .v or .sv source file.')
   if (sources.some((file) => !/\.(v|sv|vh|svh)$/i.test(file)))
     issues.push('Only Verilog and SystemVerilog source or header files are supported.')
+  if (config.parameters?.testbench_stimulus === 'auto') {
+    const reset = String(config.parameters.testbench_reset ?? '').trim()
+    const clock = String(config.parameters.clock ?? '').trim()
+    if (config.parameters.testbench_suite || config.parameters.testbench_top)
+      issues.push('Choose automatic stimulus or a testbench, not both.')
+    if (reset && !/^[a-zA-Z_][a-zA-Z0-9_$]*:(low|high)$/.test(reset))
+      issues.push('Specify reset as PORT:low or PORT:high.')
+    if (reset && !clock) issues.push('Enter a clock port to use a reset.')
+    if (clock && config.parameters.testbench_reference === 'adder')
+      issues.push(
+        'The unsigned adder reference requires combinational RTL with inputs a, b and output y.',
+      )
+  }
+  const overrides = config.parameters?.design_parameters
+  if (
+    overrides !== undefined &&
+    (!Array.isArray(overrides) ||
+      overrides.some(
+        (item) => typeof item !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_$]*=.+$/.test(item),
+      ))
+  ) {
+    issues.push('Enter each design parameter as NAME=value.')
+  }
   return issues
 }
 

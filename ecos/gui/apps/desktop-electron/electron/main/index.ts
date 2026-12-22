@@ -71,6 +71,10 @@ import {
   SurferProtocolService,
 } from '../services/surferProtocolService'
 import { bindWindowEvents } from '../services/windowService'
+import {
+  createReviewDoctor,
+  createReviewScopeReader,
+} from '../services/frontendReviewScope'
 import { WorkspaceResourceService } from '../services/workspaceResourceService'
 import { WorkspaceService } from '../services/workspaceService'
 import { WorkspaceCreationJournal } from '../services/workspaceCreationJournal'
@@ -304,6 +308,10 @@ function getDesktopServices() {
     readGrantProvider: projectReadGrantStore,
   })
   const workspaceResourceService = new WorkspaceResourceService({
+    reviewDoctor: createReviewDoctor(runtimeEnv, () => runtimeEnvProvider('frontend')),
+    readReviewScope: createReviewScopeReader(runtimeEnv, () =>
+      runtimeEnvProvider('frontend'),
+    ),
     projectScopeProvider: projectScopeService,
   })
   const frontendRpcCore = new EccRpcRuntimeService({
@@ -324,9 +332,6 @@ function getDesktopServices() {
         },
         resolveLaunch: createFrontendRpcLaunchResolver({
           env: runtimeEnv,
-          frontendRootSearchRoots: app.isPackaged
-            ? []
-            : [process.cwd(), app.getAppPath()],
         }),
       }),
   })

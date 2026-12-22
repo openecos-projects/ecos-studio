@@ -54,8 +54,9 @@ const PROJECT_MANIFEST_PROFILES: Record<ProjectManifestType, ProjectManifestProf
 export function projectManifestProfileFor(
   projectType: ProjectManifestType,
   designKind?: FrontendDesignKind,
+  includeSimulation = false,
 ): ProjectManifestProfile {
-  if (projectType === 'frontend' && designKind === 'generic_rtl') {
+  if (projectType === 'frontend' && designKind === 'generic_rtl' && !includeSimulation) {
     return {
       projectType,
       flowSteps: genericRtlFlowSteps,

@@ -440,7 +440,7 @@
                             {
                               value: 'generic_rtl',
                               label: 'General RTL',
-                              detail: 'Review, elaboration, and lint for standalone RTL.',
+                              detail: 'Static checks and optional testbench simulation.',
                             },
                           ] as const"
                           :key="option.value"
@@ -510,6 +510,12 @@
                   v-model:frequency="config.parameters.frequency_max"
                   v-model:filelist="config.filelist"
                   v-model:rtl-files="config.rtl_list"
+                  v-model:stimulus="config.parameters.testbench_stimulus"
+                  v-model:reset="config.parameters.testbench_reset"
+                  v-model:reference="config.parameters.testbench_reference"
+                  v-model:suite="config.parameters.testbench_suite"
+                  v-model:strict="config.parameters.testbench_strict"
+                  v-model:overrides="config.parameters.design_parameters"
                   :issues="genericIssues"
                 />
                 <div v-else-if="catalogLoading" class="state-panel">
@@ -1087,8 +1093,41 @@
                       monospace
                     />
                     <ReviewItem
+                      v-if="config.parameters.testbench_suite"
+                      label="Verification Suite"
+                      :value="config.parameters.testbench_suite"
+                      wide
+                      monospace
+                    />
+                    <template v-if="generatedStimulus">
+                      <ReviewItem
+                        label="Stimulus"
+                        :value="config.parameters.testbench_stimulus || ''"
+                      />
+                      <ReviewItem
+                        label="Output comparison"
+                        :value="config.parameters.testbench_reference || 'off'"
+                      />
+                      <ReviewItem
+                        v-if="config.parameters.testbench_reset"
+                        label="Reset"
+                        :value="config.parameters.testbench_reset"
+                      />
+                    </template>
+                    <ReviewItem
+                      v-if="config.parameters.design_parameters?.length"
+                      label="Design Parameters"
+                      :value="config.parameters.design_parameters.join(', ')"
+                      wide
+                      monospace
+                    />
+                    <ReviewItem
                       label="Flow"
-                      value="prepare → review → elab → lint"
+                      :value="
+                        config.parameters.testbench_suite || generatedStimulus
+                          ? 'prepare → review → elab → lint → sim'
+                          : 'prepare → review → elab → lint'
+                      "
                       wide
                     />
                   </ReviewSection>
@@ -1241,6 +1280,12 @@ interface FrontendParameters extends Record<string, unknown> {
   design: string
   description: string
   top_module: string
+  testbench_stimulus?: string
+  testbench_reset?: string
+  testbench_reference?: string
+  testbench_suite?: string
+  testbench_strict?: boolean
+  design_parameters?: string[]
   cpu_top_module: string
   clock: string
   frequency_max: number
@@ -1394,6 +1439,10 @@ const config = ref<FrontendWorkspaceConfig>(
 
 const designKind = computed(() => frontendDesignKindFromConfig(config.value))
 const isCpuCore = computed(() => designKind.value === 'cpu_core')
+const generatedStimulus = computed(() => {
+  const mode = config.value.parameters.testbench_stimulus
+  return Boolean(mode && mode !== 'off')
+})
 const genericIssues = computed(() => genericRtlInputIssues(config.value))
 const designKindLocked = computed(() =>
   Boolean(
@@ -1634,7 +1683,11 @@ const validationSummary = computed(() => {
   if (!isCpuCore.value)
     return genericIssues.value.length
       ? 'Complete the RTL inputs to continue.'
-      : 'Run Prepare, RTL Review, Elaboration, and Lint. Source files and the top module are checked by ECC-FE.'
+      : generatedStimulus.value
+        ? 'Run static checks and simulate with generated stimulus.'
+        : config.value.parameters.testbench_suite
+          ? 'Run static checks and the selected verification suite.'
+          : 'Run Prepare, RTL Review, Elaboration, and Lint.'
   if (validationBusy.value) return 'waiting for frontend runtime'
   if (validation.value?.summary) return validation.value.summary
   return 'Select a CPU source, SoC harness, toolchain, and test suite.'
@@ -2418,6 +2471,11 @@ const createProject = () => {
   )
     return
   syncParameters()
+  const cpuParameters = Object.fromEntries(
+    Object.entries(config.value.parameters).filter(
+      ([key]) => !key.startsWith('testbench_') && key !== 'design_parameters',
+    ),
+  )
   emit('create', {
     ...config.value,
     designTool: 'frontend',
@@ -2429,7 +2487,7 @@ const createProject = () => {
         ? [...selectedCpuRtlFiles.value]
         : [],
     parameters: {
-      ...config.value.parameters,
+      ...cpuParameters,
       cpu_top_module:
         selectedCore.value.id === CUSTOM_FILELIST_ID ? configuredCpuTopModule.value : '',
       cpu_filelist:

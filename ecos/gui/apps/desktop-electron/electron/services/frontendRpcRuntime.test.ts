@@ -49,10 +49,27 @@ describe('createFrontendRpcLaunchResolver', () => {
     const launch = resolveLaunch({
       ECOS_FE_CLI: '/resources/ecc-fe/bin/ecc-fe',
       ECOS_FE_COMPILER_ROOT: '/resources/ecc-fe',
+      ECOS_FE_RUNTIME_SHA256: 'a'.repeat(64),
     })
 
     expect(launch.command).toBe('/resources/ecc-fe/bin/ecc-fe')
+    expect(launch.env?.ECOS_FE_RUNTIME_SHA256).toBe('a'.repeat(64))
     expect(launch.args).toEqual(['rpc', 'serve', '--stdio'])
+  })
+
+  it('uses Python for an explicit source tree without claiming the installed build', () => {
+    const root = createFrontendRoot(false)
+    const resolveLaunch = createFrontendRpcLaunchResolver({
+      env: { ECOS_FE_DEV_ROOT: root },
+    })
+    const launch = resolveLaunch({
+      ECOS_FE_CLI: '/installed/ecc-fe',
+      ECOS_FE_RUNTIME_SHA256: 'a'.repeat(64),
+    })
+    expect(launch.args.slice(0, 2)).toEqual(['-m', 'fecompiler.cli.main'])
+    expect(launch.env?.ECOS_FE_CLI).toBe(launch.command)
+    expect(launch.env?.ECOS_FE_RUNTIME_SHA256).toBeUndefined()
+    expect(launch.env?.PYTHONPATH).toBe(root)
   })
 
   it('runs Python overrides in module mode with an explicit PYTHONPATH', () => {

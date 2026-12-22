@@ -3,6 +3,7 @@ import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
 } from '../../../../packages/shared/src/constants/ipcChannels.ts'
+import { isResourceStalenessError } from '../../../../packages/shared/src/utils/resourceStaleness.ts'
 import type {
   DesktopApi,
   DesignRuntimeEvent,
@@ -61,6 +62,15 @@ async function invokeDesktop<T = unknown>(
 ): Promise<T> {
   const result = await ipcRenderer.invoke(channel, ...args)
   if (isDesktopBridgeErrorResult(result)) {
+    // Electron contextBridge drops code and details on Error instances. The
+    // FE runner needs both fields to show the resource confirmation dialog.
+    if (
+      (channel === desktopApiIpcChannels.designRuntimeFlowRunStep ||
+        channel === desktopApiIpcChannels.designRuntimeFlowRun) &&
+      isResourceStalenessError(result.error)
+    ) {
+      throw result.error
+    }
     throw toErrorFromIpcResult(result)
   }
   return result as T
@@ -355,6 +365,8 @@ const desktopApi: DesktopApi = {
       ),
     readProjectBinaryFile: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceReadProjectBinaryFile, path),
+    updateFrontendReview: (update) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceUpdateFrontendReview, update),
     writeProjectTextFile: (path, content) =>
       invokeDesktop(desktopApiIpcChannels.workspaceWriteProjectTextFile, path, content),
     importMacroLocationFile: (sourcePath) =>

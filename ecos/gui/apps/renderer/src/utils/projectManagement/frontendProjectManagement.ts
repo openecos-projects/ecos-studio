@@ -36,7 +36,10 @@ export function buildFrontendProjectManagementProject(
 ): ProjectManagementProject {
   const base = buildBackendProjectManagementProject(project, null)
   const designKind = frontendDesignKindFromConfig(manifest.base_design)
-  const flowSteps = frontendFlowSteps(designKind)
+  const flowSteps = frontendFlowSteps(
+    designKind,
+    manifest.workspaces.some((item) => item.end_step === 'sim'),
+  )
   const lineage = sortWorkspacesByLineage(manifest.workspaces)
   const workspaces = lineage.map(({ workspace, depth }) =>
     buildFrontendWorkspace(

@@ -101,6 +101,40 @@ describe('frontend design profiles and persisted projects', () => {
     ).toThrow('locked to cpu_core')
   })
 
+  it('tracks generated simulation and returns to lint when it is disabled', () => {
+    const register = (testbench_stimulus: string) => ({
+      projectRoot: '/projects/rtl',
+      workspacePath: '/projects/rtl/ws_0002',
+      config: { parameters: { testbench_stimulus } },
+    })
+    const manifest = registerWorkspaceInManifest(generic(), register('auto'))
+    const reopened = parseProjectManifest(serializeProjectManifest(manifest))
+    expect(reopened.workspaces.map((w) => w.end_step)).toEqual(['lint', 'sim'])
+    const cleared = registerWorkspaceInManifest(reopened, register('off'))
+    expect(cleared.workspaces[1]?.end_step).toBe('lint')
+  })
+
+  it('adds simulation to RTL workspaces that import a suite', () => {
+    const registration = {
+      projectRoot: '/projects/rtl',
+      workspacePath: '/projects/rtl/ws_0002',
+      config: {
+        parameters: {
+          testbench_suite: '/test/suite.json',
+          design_parameters: ['WIDTH=8'],
+        },
+      },
+    }
+    const manifest = registerWorkspaceInManifest(generic(), registration)
+    const reopened = parseProjectManifest(serializeProjectManifest(manifest))
+    expect(reopened.workspaces.map((w) => w.end_step)).toEqual(['lint', 'sim'])
+    const cleared = registerWorkspaceInManifest(reopened, {
+      ...registration,
+      config: { parameters: { testbench_suite: '' } },
+    })
+    expect(cleared.workspaces[1]?.end_step).toBe('lint')
+  })
+
   it('rejects simulation as a generic project endpoint', () => {
     expect(() =>
       registerWorkspaceInManifest(generic(), {

@@ -1975,6 +1975,7 @@ describe('ResourceManagerService', () => {
             name: 'ecc-fe-soc-ysyx-am',
             version: '0.1.0-alpha.0-ecos',
             path: eccFeSocRoot,
+            sha256: 'b'.repeat(64),
             executable: '',
             detected_executables: [],
             active: true,
@@ -2086,6 +2087,12 @@ describe('ResourceManagerService', () => {
     expect(env.ECOS_FE_COMPILER_ROOT).toBe(eccFeRoot)
     expect(env.ECOS_FE_RESOURCE_ROOTS).toBe(`${eccFeSocRoot}:${eccFeExamplesRoot}`)
     expect(env.ECOS_FE_SOC_ROOT).toBe(eccFeSocRoot)
+    expect(env.ECOS_FE_RESOURCE_SHA256S).toBeUndefined()
+    const frontend = await service.createRuntimeEnv(baseEnv, {
+      platform: 'linux',
+      designTool: 'frontend',
+    })
+    expect(frontend.ECOS_FE_RESOURCE_SHA256S).toBe('b'.repeat(64) + ',')
     expect(env.RISCV_PREFIX).toBe('riscv32-unknown-elf-')
     expect(env.RISCV).toBe(riscvRoot)
     expect(env.RISCV_TOOLCHAIN).toBe(riscvRoot)

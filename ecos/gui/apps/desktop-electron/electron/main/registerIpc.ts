@@ -109,6 +109,7 @@ import {
   type WorkspaceDirectoryReplacement,
   type WorkspaceOpenOrFocusResult,
   type WorkspaceResourceIndex,
+  type FrontendReviewUpdate,
   type WorkspaceStepInfoRequest,
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
@@ -193,6 +194,7 @@ const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.studioSourcesWriteFile,
   desktopApiIpcChannels.studioSourcesScaffoldTemplate,
   desktopApiIpcChannels.projectManifestMutate,
+  desktopApiIpcChannels.workspaceUpdateFrontendReview,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
   desktopApiIpcChannels.workspaceResetLayoutEdits,
   desktopApiIpcChannels.workspaceImportMacroLocationFile,
@@ -386,6 +388,7 @@ export interface DesktopBridgeServices {
     restoreProjectDirectoryReplacement(replacementId: string): Promise<void>
     finalizeProjectDirectoryReplacement(replacementId: string): Promise<void>
     retainProjectDirectoryReplacement(replacementId: string): Promise<void>
+    updateFrontendReview(update: FrontendReviewUpdate): Promise<void>
     writeProjectTextFile(path: string, content: string): Promise<void>
     importMacroLocationFile(sourcePath: string): Promise<void>
     listProjectDirectory(path: string): Promise<DesktopProjectDirectoryEntry[]>
@@ -2151,6 +2154,11 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.workspaceReadProjectBinaryFile, async (_event, path) => {
     return await services.workspaceService.readProjectBinaryFile(path as string)
+  })
+
+  handle(desktopApiIpcChannels.workspaceUpdateFrontendReview, async (event, update) => {
+    requireBackendMutationAllowed(event)
+    await services.workspaceService.updateFrontendReview(update as FrontendReviewUpdate)
   })
 
   handle(

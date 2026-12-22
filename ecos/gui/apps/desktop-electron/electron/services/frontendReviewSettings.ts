@@ -1,0 +1,75 @@
+import { randomUUID } from 'node:crypto'
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import {
+  frontendReviewSettings,
+  reviewSettingKeys,
+  reviewInputError,
+  type FrontendReviewSettings,
+  type FrontendReviewUpdate,
+} from '@ecos-studio/shared'
+
+// ECC-FE project runs retain their creation parameters. Only direct workspaces are editable.
+export async function isFixedReviewRun(root: string): Promise<boolean> {
+  if (basename(dirname(root)) !== 'runs') return false
+  const project = dirname(dirname(root))
+  try {
+    return (
+      (await stat(join(project, 'ecc-fe.toml'))).isFile() &&
+      (await stat(join(project, '.ecc-fe', 'template'))).isDirectory()
+    )
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw err
+  }
+}
+
+function validateSettings(value: FrontendReviewSettings) {
+  const defaults = frontendReviewSettings({})
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Object.keys(value).length !== reviewSettingKeys.length ||
+    !reviewSettingKeys.every(
+      (key) => Object.hasOwn(value, key) && typeof value[key] === typeof defaults[key],
+    )
+  ) {
+    throw new Error('Invalid Review configuration.')
+  }
+  return frontendReviewSettings(value)
+}
+
+export async function saveReviewSettings(
+  path: string,
+  update: FrontendReviewUpdate,
+  assertIdle: () => Promise<void>,
+) {
+  const previous = validateSettings(update.previous)
+  const settings = validateSettings(update.settings)
+  const problem = reviewInputError(settings)
+  if (problem) throw new Error(problem)
+  const raw = await readFile(path, 'utf8')
+  const parameters = JSON.parse(raw)
+  if (parameters?.['Design Tool'] !== 'frontend')
+    throw new Error('Select an ECC-FE workspace.')
+  const current = frontendReviewSettings(parameters)
+  for (const key of reviewSettingKeys) {
+    if (previous[key] !== current[key])
+      throw new Error('Review settings changed. Reopen the configuration to reload them.')
+    if (settings[key] !== current[key]) parameters[key] = settings[key]
+  }
+  if (reviewSettingKeys.every((key) => settings[key] === current[key])) return
+  const temp = path + '.tmp-' + randomUUID()
+  try {
+    await writeFile(temp, JSON.stringify(parameters, null, 2) + '\n', {
+      mode: (await stat(path)).mode & 0o777,
+      flag: 'wx',
+    })
+    await assertIdle()
+    if ((await readFile(path, 'utf8')) !== raw)
+      throw new Error('Workspace parameters changed. Reload and try again.')
+    await rename(temp, path)
+  } finally {
+    await rm(temp, { force: true })
+  }
+}

@@ -29,6 +29,8 @@ interface SimulationDetail {
 
 const testState = vi.hoisted(() => ({
   authorizeWaveform: vi.fn(),
+
+  config: { frontend: { designKind: 'generic_rtl' }, topModule: 'design_top' },
   getWorkspaceResourceIndexApi: vi.fn(),
   loadFrontendStepDetailApi: vi.fn(),
   onRuntimeEvent: vi.fn(() => vi.fn()),
@@ -59,7 +61,7 @@ vi.mock('@/composables/useFlowRunner', () => ({
 
 vi.mock('@/composables/useParameters', () => ({
   useParameters: () => ({
-    config: reactive({ frontend: {} }),
+    config: reactive(testState.config),
     isLoaded: testState.parametersLoaded,
     isLoading: testState.parametersLoading,
   }),
@@ -119,6 +121,10 @@ let wrapper: VueWrapper | null = null
 
 describe('FrontendWorkspaceView waveform hydration', () => {
   beforeEach(() => {
+    testState.config.frontend.designKind = 'generic_rtl'
+    testState.authorizeWaveform.mockResolvedValue(
+      'ecos-surfer://viewer/waveform/test.vcd',
+    )
     testState.currentProject = ref(project('/workspace/a', 'A'))
     testState.parametersLoaded = ref(true)
     testState.parametersLoading = ref(false)
@@ -152,6 +158,7 @@ describe('FrontendWorkspaceView waveform hydration', () => {
 
   afterEach(() => {
     wrapper?.unmount()
+    vi.unstubAllGlobals()
     wrapper = null
     vi.unstubAllGlobals()
   })
@@ -278,6 +285,66 @@ describe('FrontendWorkspaceView waveform hydration', () => {
     expect(wave.props('waveformError')).toContain('after reloading')
   })
 
+  it('loads the testbench for each waveform even when case names match', async () => {
+    const first = { ...caseFor('A'), top: 'first_tb' }
+    const second = { ...caseFor('A'), wave: '/workspace/a/other.vcd', top: 'second_tb' }
+    testState.loadFrontendStepDetailApi.mockResolvedValue({
+      ...simDetail('A'),
+      cases: [first, second],
+    })
+    const viewer = await openViewer()
+    expect(viewer.lastLoad()).toMatchObject({ initialScope: 'first_tb' })
+
+    const route = testState.route as { query: { path: string } }
+    route.query = { path: second.wave }
+    await flushPromises()
+    expect(viewer.lastLoad()).toMatchObject({ initialScope: 'second_tb' })
+  })
+
+  it('matches secondary wave files by normalized path and ignores unrelated cases', async () => {
+    testState.loadFrontendStepDetailApi.mockResolvedValue({
+      ...simDetail('A'),
+      cases: [{ ...caseFor('A'), waves: ['out/extra.fst'], top: 'suite_tb' }],
+    })
+    const viewer = await openViewer()
+    const route = testState.route as { query: { path: string } }
+    route.query = { path: 'out\\extra.fst' }
+    await flushPromises()
+    expect(viewer.lastLoad()).toMatchObject({ initialScope: 'suite_tb' })
+    route.query = { path: 'other/extra.fst' }
+    await flushPromises()
+    expect(viewer.lastLoad()).toMatchObject({ initialScope: 'design_top' })
+  })
+
+  it('uses the recorded SoC wrapper when the CPU case omits the top', async () => {
+    testState.config.frontend.designKind = 'cpu_core'
+    testState.loadFrontendStepDetailApi.mockResolvedValue({
+      ...simDetail('A'),
+      cases: [caseFor('A')],
+      provenance: { inputs: { source: { soc_wrapper_top: 'soc_harness' } } },
+    })
+    const viewer = await openViewer()
+    expect(viewer.lastLoad()).toMatchObject({ initialScope: 'soc_harness' })
+  })
+
+  it('updates the scope if the report arrives after the requested wave was loaded', async () => {
+    const pending = deferred<SimulationDetail>()
+    const wave = caseFor('A')
+    testState.loadFrontendStepDetailApi.mockReturnValue(pending.promise)
+    const viewer = await openViewer()
+    const route = testState.route as { query: { path: string } }
+    route.query = { path: wave.wave }
+    await flushPromises()
+    const initial = viewer.lastLoad()
+    expect(initial).toMatchObject({ initialScope: 'design_top' })
+    viewer.send('SurferWaveformLoaded', initial.loadId)
+    const reported = { ...wave, top: 'late_tb' }
+    pending.resolve({ ...simDetail('A'), cases: [reported] })
+    await flushPromises()
+    expect(viewer.lastLoad()).toMatchObject({ initialScope: 'late_tb' })
+    expect(viewer.lastLoad().loadId).not.toEqual(initial.loadId)
+  })
+
   it('keeps workspace B state when workspace A detail resolves last', async () => {
     const detailA = deferred<SimulationDetail>()
     const detailB = deferred<SimulationDetail>()
@@ -352,6 +419,29 @@ describe('FrontendWorkspaceView waveform hydration', () => {
     expectCurrentWaveState('B')
   })
 })
+
+async function openViewer() {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
+  wrapper = mountView()
+  await flushPromises()
+  const postMessage = vi.fn()
+  const contentWindow = markRaw({ postMessage })
+  const send = (command: string, loadId?: string) =>
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: contentWindow as unknown as Window,
+        data: { source: 'ecos-surfer', command, loadId },
+      }),
+    )
+  wrapper.findComponent(WaveWorkspaceStub).vm.$emit('frame-change', { contentWindow })
+  send('SurferReady')
+  await flushPromises()
+  return {
+    send,
+    lastLoad: () =>
+      postMessage.mock.calls.filter(([data]) => data.command === 'LoadUrl').pop()?.[0],
+  }
+}
 
 function deferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void

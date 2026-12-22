@@ -234,6 +234,7 @@ const saving = computed(
   () => localSaveInFlight.value || activeDraft.value?.saveToken !== undefined,
 )
 const busy = computed(() => loading.value || saving.value || lintRunning.value)
+defineExpose({ isDirty, busy })
 const canSave = computed(() =>
   Boolean(
     isDirty.value &&
@@ -316,7 +317,17 @@ async function reloadSource(): Promise<void> {
 onBeforeUnmount(() => {
   componentDisposed = true
   loadToken += 1
-  disposeEditor()
+  // Monaco 0.55 queues word highlighting for 50 ms after focus or cursor changes.
+  // Let it finish before disposal on rapid navigation (e.g. Undo then Back).
+  const retiringEditor = editor
+  const retiringModel = releaseSourceBindings()
+  editor = null
+  if (retiringEditor) {
+    setTimeout(() => {
+      retiringEditor.dispose()
+      retiringModel?.dispose()
+    }, 50)
+  }
   monaco = null
   applyTheme = null
 })
@@ -735,16 +746,22 @@ function resetLint(): void {
   setDiagnostics([])
 }
 
-function disposeSourceModel(): void {
+function releaseSourceBindings() {
   modelChangeSubscription?.dispose()
   modelChangeSubscription = null
   if (monaco && sourceModel) {
     monaco.editor.setModelMarkers(sourceModel, DIAGNOSTIC_MARKER_OWNER, [])
   }
-  editor?.setModel(null)
-  sourceModel?.dispose()
+  const model = sourceModel
   sourceModel = null
   activeModelPath = ''
+  return model
+}
+
+function disposeSourceModel(): void {
+  const model = releaseSourceBindings()
+  editor?.setModel(null)
+  model?.dispose()
 }
 
 function disposeEditor(): void {

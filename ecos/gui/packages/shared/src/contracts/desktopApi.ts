@@ -10,6 +10,8 @@ import type {
   ChipViewerTheme,
   ChipViewerThemeRequest,
 } from './chipViewerIpc.ts'
+
+import type { FrontendReviewUpdate } from '../types/frontendReview.ts'
 import type { DesignRuntimeApi } from './designRuntime.ts'
 import type { ProductCommandApi } from './productCommands.ts'
 import type { WorkspaceCreationModelApi } from './workspaceCreationModel.ts'
@@ -421,6 +423,7 @@ export interface DesktopApi {
       maxBytes: number,
     ): Promise<DesktopProjectTextFileChunk | null>
     readProjectBinaryFile(path: string): Promise<Uint8Array>
+    updateFrontendReview(update: FrontendReviewUpdate): Promise<void>
     writeProjectTextFile(path: string, content: string): Promise<void>
     importMacroLocationFile(sourcePath: string): Promise<void>
     listProjectDirectory(path: string): Promise<DesktopProjectDirectoryEntry[]>

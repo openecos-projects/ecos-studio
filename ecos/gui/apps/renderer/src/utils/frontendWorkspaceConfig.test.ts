@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { genericRtlConfigItems } from './frontendDesignPresentation'
 import {
   frontendWorkspaceOptions,
   frontendInputsRequireBackup,
@@ -133,6 +134,36 @@ describe('frontend workspace creation and reconfiguration', () => {
     expect(saved).not.toHaveProperty('sim_program_names')
   })
 
+  it('round trips an RTL suite and validates design parameters', () => {
+    const parameters = {
+      'Design Tool': 'frontend',
+      Design: 'counter',
+      'Top module': 'counter',
+      frontend_design_kind: 'generic_rtl',
+      testbench_suite: '/rtl/suite.json',
+      testbench_strict: true,
+      design_parameters: ['WIDTH=8'],
+    }
+    const saved = transformConfigToParameters(
+      transformParametersToConfig(parseParametersData(JSON.stringify(parameters))),
+    )
+    expect(saved).toMatchObject(parameters)
+    const config = {
+      frontend_design_kind: 'generic_rtl' as const,
+      filelist: '/rtl/design.f',
+      parameters: { ...saved },
+    }
+    expect(frontendWorkspaceOptions(config, '/workspace').parameters).toMatchObject(
+      parameters,
+    )
+    expect(
+      genericRtlInputIssues({
+        ...config,
+        parameters: { ...saved, design_parameters: ['WIDTH'] },
+      }),
+    ).toContain('Enter each design parameter as NAME=value.')
+  })
+
   it('rejects ambiguous inputs and header-only RTL selections before creation', () => {
     const parameters = { top_module: 'counter', frequency_max: 100 }
     expect(
@@ -217,5 +248,60 @@ describe('generic RTL inputs during workspace replacement', () => {
         base.directory,
       ),
     ).toBe(false)
+  })
+})
+
+describe('generated RTL stimulus', () => {
+  const parameters = {
+    'Design Tool': 'frontend',
+    'Top module': 'dut',
+    Clock: 'clk',
+    frontend_design_kind: 'generic_rtl' as const,
+    testbench_stimulus: 'auto',
+    testbench_reset: 'rst_n:low',
+    testbench_reference: 'off',
+  }
+  it('retains reset polarity and output comparison settings when reopened', () => {
+    const config = transformParametersToConfig(
+      parseParametersData(JSON.stringify(parameters)),
+    )
+    const saved = transformConfigToParameters(config)
+    expect(saved).toMatchObject(parameters)
+    expect(
+      frontendWorkspaceOptions({ parameters: { ...saved }, rtl_list: ['dut.sv'] }, '/ws')
+        .parameters,
+    ).toMatchObject(parameters)
+    expect(genericRtlConfigItems(config)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Flow',
+          value: expect.stringContaining('Simulation'),
+        }),
+        expect.objectContaining({ label: 'Reset', value: 'rst_n:low' }),
+      ]),
+    )
+  })
+
+  it('validates reset syntax and prevents incompatible clock and testbench settings', () => {
+    function issues(extra: Record<string, unknown>) {
+      return genericRtlInputIssues({
+        rtl_list: ['dut.sv'],
+        parameters: {
+          ...parameters,
+          top_module: 'dut',
+          clock: 'clk',
+          frequency_max: 100,
+          ...extra,
+        },
+      })
+    }
+    expect(issues({})).toEqual([])
+    expect(issues({ testbench_reset: 'rst_n' }).join()).toContain('PORT:low')
+    expect(issues({ clock: '' }).join()).toContain('clock port')
+    expect(issues({ testbench_reference: 'adder' }).join()).toContain('combinational')
+    expect(issues({ testbench_suite: 'suite.json' }).join()).toContain('testbench')
+    expect(
+      issues({ clock: '', testbench_reset: '', testbench_reference: 'adder' }),
+    ).toEqual([])
   })
 })
