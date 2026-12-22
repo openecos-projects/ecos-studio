@@ -35,8 +35,15 @@ interface Options {
   paths?: RunnerPaths
   entry?: string
 }
+interface WindowSubscription {
+  root: string
+  afterSeq: number
+  token: symbol
+  emit: (event: AiRunnerEvent) => void
+}
+
 export class AiRunnerService {
-  private listeners = new Map<number, Map<string, symbol>>()
+  private listeners = new Map<number, Map<string, WindowSubscription>>()
   private clients = new Map<number, Promise<RunnerClient>>()
   constructor(private readonly options: Options) {}
   clearWindow(windowId: number) {
@@ -64,11 +71,48 @@ export class AiRunnerService {
       }))()
     this.clients.set(id, pending)
     try {
-      return await pending
+      const client = await pending
+      await this.resubscribeWindow(id, client)
+      return client
     } catch (error) {
       if (this.clients.get(id) === pending) this.clients.delete(id)
       throw error
     }
+  }
+  private attachWindowSubscription(
+    windowId: number,
+    client: RunnerClient,
+    sessionId: string,
+    entry: WindowSubscription,
+  ) {
+    let pending = Promise.resolve()
+    return client.subscribe(sessionId, entry.afterSeq, (event) => {
+      entry.afterSeq = Math.max(entry.afterSeq, event.seq)
+      pending = pending
+        .then(async () => {
+          if (
+            (await this.authorize(windowId, entry.root)) === entry.root &&
+            client.connected &&
+            this.listeners.get(windowId)?.get(event.sessionId)?.token === entry.token
+          )
+            entry.emit({ ...event, projectRoot: entry.root })
+        })
+        .catch(() => {})
+    })
+  }
+  private async resubscribeWindow(windowId: number, client: RunnerClient) {
+    const subscriptions = this.listeners.get(windowId)
+    if (!subscriptions?.size) return
+    await Promise.all(
+      [...subscriptions.entries()].map(async ([sessionId, entry]) => {
+        if (this.listeners.get(windowId)?.get(sessionId)?.token !== entry.token) return
+        try {
+          await this.attachWindowSubscription(windowId, client, sessionId, entry)
+        } catch {
+          // Ignore sessions that expired or left scope before reconnect.
+        }
+      }),
+    )
   }
   private async profile() {
     const { config: c, key } = await this.options.profiles
@@ -321,23 +365,17 @@ export class AiRunnerService {
         const { root, client } = await own(input, 'afterSeq')
         if (!Number.isSafeInteger(input.afterSeq) || input.afterSeq < 0)
           throw Error('Invalid event cursor')
-        const subscriptions = this.listeners.get(id) ?? new Map<string, symbol>()
+        const subscriptions =
+          this.listeners.get(id) ?? new Map<string, WindowSubscription>()
         this.listeners.set(id, subscriptions)
-        const token = Symbol()
-        subscriptions.set(input.sessionId, token)
-        let pending = Promise.resolve()
-        return client.subscribe(input.sessionId, input.afterSeq, (event) => {
-          pending = pending
-            .then(async () => {
-              if (
-                (await authorize(root)) === root &&
-                client.connected &&
-                this.listeners.get(id)?.get(event.sessionId) === token
-              )
-                emit({ ...event, projectRoot: root })
-            })
-            .catch(() => {})
-        })
+        const entry: WindowSubscription = {
+          root,
+          afterSeq: input.afterSeq,
+          token: Symbol(),
+          emit,
+        }
+        subscriptions.set(input.sessionId, entry)
+        return this.attachWindowSubscription(id, client, input.sessionId, entry)
       },
       unsubscribe: async (input) => {
         const { client } = await own(input)

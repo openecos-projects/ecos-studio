@@ -153,6 +153,51 @@ describe('Autopilot timeline', () => {
     expect(card.text()).toContain('关闭窗口会中断任务')
     expect(button(card, '取消托管').element.disabled).toBe(true)
   })
+  it('shows live repair round broadcast heading and repair history rounds', () => {
+    const card = mount(AiAutopilotTimeline, {
+      props: {
+        session: {
+          ...session,
+          status: 'repairing',
+          repairRound: 2,
+          repairHistory: [
+            {
+              round: 1,
+              category: 'setup_timing',
+              diagnosisSummary: 'setup_timing',
+              actionSummary: 'floorplan.core_util=0.55',
+              fromStep: 'synthesis',
+              appliedSets: ['floorplan.core_util=0.55'],
+              jobId: 'r1',
+              status: 'failed',
+              createdAt,
+              finishedAt: updatedAt,
+            },
+            {
+              round: 2,
+              category: 'setup_timing',
+              diagnosisSummary: 'setup_timing',
+              actionSummary: 'design.frequency_mhz=85',
+              fromStep: 'synthesis',
+              appliedSets: ['design.frequency_mhz=85'],
+              jobId: 'r2',
+              status: 'running',
+              createdAt: updatedAt,
+              finishedAt: null,
+            },
+          ],
+        },
+        broadcastDetail: '第 2 轮修复 · 正在执行：Placement（已完成 5 / 21 步）',
+      },
+    })
+    expect(card.get('[aria-live] strong').text()).toBe('实时播报 · 第 2 轮修复')
+    expect(card.get('[aria-live] p').text()).toContain('Placement（已完成 5 / 21 步）')
+    const rounds = card.findAll('[data-repair-round]')
+    expect(rounds.map((r) => r.attributes('data-repair-round'))).toEqual(['2', '1'])
+    expect(rounds[0].text()).toContain('design.frequency_mhz=85')
+    expect(rounds[0].text()).toContain('进行中')
+    expect(rounds[1].text()).toContain('未通过')
+  })
 })
 describe('Autopilot decision', () => {
   it('previews the unified diff and emits advice separately from consent', async () => {

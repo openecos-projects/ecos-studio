@@ -488,3 +488,97 @@ it('defaults a new workspace with mixed unstarted and skipped steps to fresh', a
     }),
   )
 })
+
+it('refreshes status, repair rounds and live step progress after accepting a recommended decision', async () => {
+  const frequencyDecision = {
+    id: 'freq-1',
+    kind: 'frequency_compromise',
+    title: '关键路径受限，是否降低频率？',
+    summary: '关键路径受限，是否降低频率？',
+    reason: 'Setup timing violation',
+    createdAt: base.createdAt,
+    recommendedOptionId: 'relax_frequency',
+    options: [
+      {
+        id: 'relax_frequency',
+        kind: 'relax_frequency',
+        label: '85 MHz',
+        description: '降低频率后重新签核。',
+        proposedFrequencyMhz: 85,
+      },
+    ],
+  } as const
+  const pausedSession = {
+    ...running,
+    status: 'awaiting_decision',
+    repairRound: 1,
+    targetFrequencyMhz: 100,
+    pendingDecision: frequencyDecision,
+    repairHistory: [
+      {
+        round: 1,
+        category: 'setup_timing',
+        diagnosisSummary: 'setup_timing',
+        actionSummary: 'floorplan.core_util=0.55',
+        fromStep: 'synthesis',
+        appliedSets: ['floorplan.core_util=0.55'],
+        jobId: 'repair-1-run',
+        status: 'failed',
+        createdAt: base.createdAt,
+        finishedAt: base.updatedAt,
+      },
+    ],
+    timeline: [
+      {
+        id: 't1',
+        timestamp: base.createdAt,
+        stage: 'repair',
+        level: 'info',
+        title: 'repair',
+        detail: '执行 repair',
+      },
+    ],
+  }
+  const resumedRepair = {
+    ...pausedSession,
+    status: 'repairing',
+    pendingDecision: null,
+    repairRound: 2,
+    targetFrequencyMhz: 85,
+    activeJobId: 'repair-2-run',
+    updatedAt: '2026-01-01T02:00:00Z',
+    repairHistory: [
+      ...pausedSession.repairHistory,
+      {
+        round: 2,
+        category: 'setup_timing',
+        diagnosisSummary: 'setup_timing',
+        actionSummary: 'design.frequency_mhz=85',
+        fromStep: 'synthesis',
+        appliedSets: ['design.frequency_mhz=85'],
+        jobId: 'repair-2-run',
+        status: 'running',
+        createdAt: '2026-01-01T02:00:00Z',
+        finishedAt: null,
+      },
+    ],
+  }
+  readFlow.mockResolvedValue({
+    run_id: 'repair-2-run',
+    steps: [
+      { name: 'synthesis', state: 'Success' },
+      { name: 'placement', state: 'Ongoing' },
+      { name: 'sta', state: 'Unstart' },
+    ],
+  })
+  const { view, api } = await render([pausedSession])
+  api.submitDecision.mockResolvedValue(resumedRepair)
+  api.getAutopilot.mockResolvedValue(resumedRepair)
+  await click(view, '85 MHz')
+  await vi.waitFor(() =>
+    expect(view.text()).toContain('第 2 轮修复 · 正在执行：Place（已完成 1 / 3 步）'),
+  )
+  expect(view.text()).toContain('实时播报 · 第 2 轮修复')
+  expect(view.text()).toContain('design.frequency_mhz=85')
+  expect(view.text()).toContain('修复 2 / 5 轮')
+})

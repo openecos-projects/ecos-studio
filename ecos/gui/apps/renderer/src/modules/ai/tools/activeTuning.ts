@@ -1,5 +1,8 @@
 import { isActiveTuningStatus, type TuningSessionStatus } from '@ecos/ai-core/tuning'
-import type { RunnerActiveOperationSummary } from '@ecos-studio/shared'
+import {
+  normalizeLocalPath,
+  type RunnerActiveOperationSummary,
+} from '@ecos-studio/shared'
 
 export function findActiveTuning(
   sessions: RunnerActiveOperationSummary[] | undefined,
@@ -7,10 +10,11 @@ export function findActiveTuning(
   workspaceId: string | undefined,
 ) {
   if (!projectRoot || !workspaceId) return
+  const normalizedRoot = normalizeLocalPath(projectRoot)
   return sessions?.find(
     (item) =>
       item.kind === 'tuning' &&
-      item.projectRoot === projectRoot &&
+      normalizeLocalPath(item.projectRoot) === normalizedRoot &&
       item.workspaceId === workspaceId &&
       isActiveTuningStatus(item.status as TuningSessionStatus),
   )

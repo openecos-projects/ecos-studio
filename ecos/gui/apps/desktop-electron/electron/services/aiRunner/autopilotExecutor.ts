@@ -169,6 +169,28 @@ async function repair(ctx: ExecutionContext) {
       previous.status = result.ok ? 'succeeded' : 'failed'
       previous.afterMetrics = result.metrics
       previous.finishedAt = now()
+      const metrics: Record<string, string | number | boolean | null> = {}
+      if (result.metrics.frequencyMaxMhz != null)
+        metrics.frequencyMaxMhz = result.metrics.frequencyMaxMhz
+      if (result.metrics.setupWns != null) metrics.setupWns = result.metrics.setupWns
+      if (result.metrics.holdWns != null) metrics.holdWns = result.metrics.holdWns
+      if (result.metrics.drcCount != null) metrics.drcCount = result.metrics.drcCount
+      a.timeline.push({
+        id: randomUUID(),
+        timestamp: previous.finishedAt,
+        stage: 'repair',
+        level: result.ok ? 'success' : 'warn',
+        title: `第 ${round} 轮修复${result.ok ? '完成' : '未通过'}`,
+        detail: result.ok
+          ? `已应用 ${previous.actionSummary}`
+          : [
+              result.failedStep ? `停在步骤 ${result.failedStep}` : '流程未通过签核检查',
+              previous.actionSummary ? `参数：${previous.actionSummary}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+        ...(Object.keys(metrics).length ? { metrics } : {}),
+      })
       ctx.checkpoint('repair ' + round)
     }
     const r =
@@ -319,6 +341,7 @@ async function repair(ctx: ExecutionContext) {
     }
     delete job.decision
     const round = ++a.repairRound
+    const createdAt = now()
     a.repairHistory.push({
       round,
       category,
@@ -329,8 +352,16 @@ async function repair(ctx: ExecutionContext) {
       jobId: runIdFor(a.id, 'repair-' + round),
       status: 'running',
       beforeMetrics: m,
-      createdAt: now(),
+      createdAt,
       finishedAt: null,
+    })
+    a.timeline.push({
+      id: randomUUID(),
+      timestamp: createdAt,
+      stage: 'repair',
+      level: 'action',
+      title: `启动第 ${round} 轮修复`,
+      detail: sets.length ? `应用参数：${sets.join(', ')}` : '重新执行流程修复',
     })
     a.status = 'repairing'
     ctx.checkpoint('repair plan')

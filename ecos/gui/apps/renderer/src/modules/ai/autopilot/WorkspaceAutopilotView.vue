@@ -38,7 +38,7 @@ import { activeEntry, useRunnerWorkspace } from '../runnerWorkspace'
 import { useRunnerSessions } from '../useRunnerSessions'
 import AutopilotLaunch from './AutopilotLaunch.vue'
 
-const { currentProject } = useWorkspace()
+const { currentProject, restoreActiveWorkspaceFileScope } = useWorkspace()
 const router = useRouter()
 const route = useRoute()
 const copilot = useCopilotStore()
@@ -253,17 +253,107 @@ const plannerModel = computed(() => {
   return config?.sourceKind === 'local-cli' ? config.localCliTool : config?.model
 })
 const broadcastDetail = ref('')
+function syncCurrentWorkspaceOverview() {
+  const sessionPath = sessionWorkspacePath.value
+  const currentPath = currentProject.value?.path
+  if (
+    !sessionPath ||
+    !currentPath ||
+    normalizeLocalPath(sessionPath) !== normalizeLocalPath(currentPath) ||
+    typeof window === 'undefined' ||
+    !window.ecosDesktop?.backendWorkspace
+  )
+    return
+  if (backendSession.projection?.status !== 'idle') {
+    void backendSession.refresh?.({ silent: true })
+  }
+}
+function liveAutopilotFallbackDetail(current: AutopilotSessionSnapshot): string {
+  if (
+    current.status === 'awaiting_decision' ||
+    current.status === 'awaiting_credentials'
+  ) {
+    return ''
+  }
+  const latestRepair = current.repairHistory?.at(-1)
+  if (current.status === 'repairing' && current.repairRound > 0) {
+    const action = latestRepair?.actionSummary
+    return action
+      ? `第 ${current.repairRound} 轮修复已启动（${action}），正在等待 ECC 步骤进度…`
+      : `第 ${current.repairRound} 轮修复已启动，正在等待 ECC 步骤进度…`
+  }
+  if (current.status === 'diagnosing') return '正在分析最新结果并规划下一步修复方案…'
+  if (current.activeJobId) return '已提交 ECC 运行任务，正在读取实时步骤进度…'
+  return ''
+}
+watch(
+  [
+    () => session.value?.status,
+    () => session.value?.activeJobId,
+    () => session.value?.repairRound,
+    () => session.value?.workspaceId,
+  ],
+  (
+    [_nextStatus, _nextJob, _nextRound, nextWorkspace],
+    [prevStatus, prevJob, prevRound, prevWorkspace],
+  ) => {
+    if (
+      prevStatus === undefined &&
+      prevJob === undefined &&
+      prevRound === undefined &&
+      prevWorkspace === undefined
+    )
+      return
+    void background.refreshRunnerSessions?.()
+    if (
+      nextWorkspace &&
+      prevWorkspace &&
+      nextWorkspace !== prevWorkspace &&
+      currentProject.value?.path
+    ) {
+      void discoverProjectForWorkspace(currentProject.value.path)
+        .then((updated) => {
+          if (updated) manifest.value = updated
+        })
+        .catch(() => {})
+    }
+    syncCurrentWorkspaceOverview()
+  },
+)
 watch(
   [
     active,
+    () => session.value?.status,
     () => session.value?.activeJobId,
+    () => session.value?.repairRound,
+    () => session.value?.repairHistory?.at(-1)?.actionSummary,
     sessionWorkspacePath,
     () => currentProject.value?.path,
   ],
-  ([running, runId, sessionPath, currentPath], _, onCleanup) => {
-    broadcastDetail.value = ''
+  (
+    [
+      running,
+      currentStatus,
+      runId,
+      repairRound,
+      _actionSummary,
+      sessionPath,
+      currentPath,
+    ],
+    _,
+    onCleanup,
+  ) => {
+    const currentSession = session.value
+    const paused =
+      currentStatus === 'awaiting_decision' || currentStatus === 'awaiting_credentials'
+    const fallback =
+      running && currentSession && !paused
+        ? liveAutopilotFallbackDetail(currentSession)
+        : ''
+    broadcastDetail.value = fallback
     if (
       !running ||
+      paused ||
       !runId ||
       !currentPath ||
       !sessionPath ||
@@ -271,6 +361,8 @@ watch(
     )
       return
     let stopped = false
+    let scopeRestored = false
+    let lastFlowSignature = ''
     let timer: ReturnType<typeof setTimeout>
     onCleanup(() => {
       stopped = true
@@ -278,14 +370,22 @@ watch(
     })
     async function poll() {
       try {
+        if (!scopeRestored && typeof restoreActiveWorkspaceFileScope === 'function') {
+          scopeRestored = true
+          await restoreActiveWorkspaceFileScope().catch(() => undefined)
+        }
         const flow = await readWorkspaceFlowResourceApi()
         if (
           stopped ||
           !flow ||
           (flow.run_id && flow.run_id !== runId) ||
           !Array.isArray(flow.steps)
-        )
+        ) {
+          if (!stopped && fallback && !broadcastDetail.value) {
+            broadcastDetail.value = fallback
+          }
           return
+        }
         const steps = flow.steps.flatMap((step) =>
           typeof step?.name === 'string' && typeof step.state === 'string'
             ? [{ name: step.name as string, state: normalizeFlowState(step.state) }]
@@ -296,12 +396,19 @@ watch(
         const done = included.filter((step) =>
           ['succeeded', 'warning'].includes(step.state),
         ).length
+        const signature = `${String(flow.run_id ?? '')}:${current?.name ?? ''}:${done}/${included.length}`
+        if (lastFlowSignature && signature !== lastFlowSignature) {
+          syncCurrentWorkspaceOverview()
+        }
+        lastFlowSignature = signature
         const progress = `已完成 ${done} / ${included.length} 步`
+        const roundPrefix =
+          repairRound && repairRound > 0 ? `第 ${repairRound} 轮修复 · ` : ''
         broadcastDetail.value = current
-          ? `正在执行：${getStepMetadata(current.name)?.label ?? current.name}（${progress}）`
+          ? `${roundPrefix}正在执行：${getStepMetadata(current.name)?.label ?? current.name}（${progress}）`
           : included.length
-            ? progress
-            : ''
+            ? `${roundPrefix}${progress}`
+            : fallback
       } catch {
         // The flow may be replaced while a step finishes. Retry on the next poll.
       } finally {
@@ -440,6 +547,11 @@ async function decide(optionId: string, offline = false) {
   if (result && optionId === 'switch_expert') {
     await copilot.setExperienceMode('expert')
     await router.push('/workspace/home')
+    return
+  }
+  if (result) {
+    void background.refreshRunnerSessions?.()
+    syncCurrentWorkspaceOverview()
   }
 }
 function choose(workspaceId: string) {

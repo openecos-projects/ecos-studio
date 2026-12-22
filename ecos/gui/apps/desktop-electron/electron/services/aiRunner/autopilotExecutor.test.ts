@@ -746,3 +746,55 @@ it('continues past an opt-in assessment transport error', async () => {
     }),
   )
 })
+
+it('leaves awaiting_decision immediately and records timeline entries across repair rounds and decision resume', async () => {
+  await h.start()
+  h.respond = (step) => {
+    if (step.key === 'first_pass' || step.key === 'repair-1') {
+      return {
+        ...outcome,
+        ok: false,
+        failedStep: 'sta',
+        category: 'setup_timing',
+        metrics: { ...outcome.metrics, setupWns: -0.6, frequencyMaxMhz: 95 },
+      }
+    }
+    return outcome
+  }
+  await h.client.startSession(h.auto())
+  const paused = (await h.wait('awaiting_decision')).autopilot!
+  expect(paused.pendingDecision?.kind).toBe('frequency_compromise')
+  expect(paused.timeline).toContainEqual(
+    expect.objectContaining({ title: '启动第 1 轮修复', stage: 'repair' }),
+  )
+  expect(paused.timeline).toContainEqual(
+    expect.objectContaining({ title: '第 1 轮修复未通过', stage: 'repair' }),
+  )
+  expect(paused.timeline).toContainEqual(
+    expect.objectContaining({ title: '暂停等待确认', stage: 'repair' }),
+  )
+
+  const resumed = (await h.client.submitDecision('auto', 'relax_frequency')).job!
+    .autopilot!
+  expect(resumed.status).not.toBe('awaiting_decision')
+  expect(resumed.pendingDecision).toBeNull()
+  expect(resumed.timeline).toContainEqual(
+    expect.objectContaining({
+      title: '已确认继续方案',
+      detail: expect.stringContaining('85 MHz'),
+    }),
+  )
+
+  const done = (await h.wait('completed')).autopilot!
+  expect(done.targetFrequencyMhz).toBe(85)
+  expect(done.repairHistory).toHaveLength(2)
+  expect(done.timeline).toContainEqual(
+    expect.objectContaining({
+      title: '启动第 2 轮修复',
+      detail: expect.stringContaining('design.frequency_mhz=85'),
+    }),
+  )
+  expect(done.timeline).toContainEqual(
+    expect.objectContaining({ title: '第 2 轮修复完成', stage: 'repair' }),
+  )
+})

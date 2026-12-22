@@ -400,7 +400,11 @@
 
 <script setup lang="ts">
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
-import { parsePersistedStepFailure, type RemediationAction } from '@ecos-studio/shared'
+import {
+  normalizeLocalPath,
+  parsePersistedStepFailure,
+  type RemediationAction,
+} from '@ecos-studio/shared'
 import {
   flowDiagnosticBadges,
   rootFailure,
@@ -745,11 +749,6 @@ const {
   currentWorkspaceFlowExecutionActive,
   loadFailedLog,
 } = useWorkbenchLogView(workspacePath, stepId)
-const running = computed(() =>
-  Boolean(active.value || isRunning.value || currentWorkspaceFlowExecutionActive.value),
-)
-const workspaceBusy = computed(() => running.value || actionPending.value)
-const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
 const {
   checks,
   manifest,
@@ -762,6 +761,65 @@ const {
   computed(() => freshness.value?.status),
   computed(() => false),
 )
+const studio = useWorkbenchStudioMeta({
+  path: workspacePath,
+  sessionId: () => workspaceSession.value.sessionId,
+  identity: computed(() => overview.value?.identity),
+  manifest,
+  report,
+})
+const {
+  context: projectContext,
+  workspaceId: studioWorkspaceId,
+  metadata: studioMetadata,
+  saving: savingAnnotation,
+  annotation,
+  snapshots,
+} = studio
+const projectRoot = computed(
+  () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
+)
+const background = useBackgroundOperationStore()
+const activeAutopilot = computed(() => {
+  const workspace = studioWorkspaceId.value
+  const normalizedRoot = projectRoot.value ? normalizeLocalPath(projectRoot.value) : ''
+  if (!workspace || !normalizedRoot) return undefined
+  const s = background.runnerSessions?.find(
+    (item) =>
+      item.kind === 'autopilot' &&
+      normalizeLocalPath(item.projectRoot) === normalizedRoot &&
+      item.workspaceId === workspace &&
+      isActiveAutopilotStatus(item.status as AutopilotStatus),
+  )
+  return s && { ...s, status: s.status as AutopilotStatus }
+})
+const activeTuning = computed(() =>
+  findActiveTuning(background.runnerSessions, projectRoot.value, studioWorkspaceId.value),
+)
+const autopilotExecuting = computed(() =>
+  Boolean(
+    activeAutopilot.value &&
+    !['awaiting_decision', 'awaiting_credentials'].includes(activeAutopilot.value.status),
+  ),
+)
+const tuningExecuting = computed(() =>
+  Boolean(activeTuning.value && activeTuning.value.status !== 'awaiting_approval'),
+)
+const hasOngoingFlowStep = computed(() =>
+  steps.value.some((step) => step.state === 'running'),
+)
+const running = computed(() =>
+  Boolean(
+    active.value ||
+    isRunning.value ||
+    currentWorkspaceFlowExecutionActive.value ||
+    autopilotExecuting.value ||
+    tuningExecuting.value ||
+    hasOngoingFlowStep.value,
+  ),
+)
+const workspaceBusy = computed(() => running.value || actionPending.value)
+const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
 const overviewSteps = computed(() => sectionData(overview.value?.flow)?.steps ?? [])
 const persistedRoot = computed(() =>
   rootFailure(overviewSteps.value, latest.value?.error?.step),
@@ -840,21 +898,6 @@ watch(
   },
   { immediate: true },
 )
-const studio = useWorkbenchStudioMeta({
-  path: workspacePath,
-  sessionId: () => workspaceSession.value.sessionId,
-  identity: computed(() => overview.value?.identity),
-  manifest,
-  report,
-})
-const {
-  context: projectContext,
-  workspaceId: studioWorkspaceId,
-  metadata: studioMetadata,
-  saving: savingAnnotation,
-  annotation,
-  snapshots,
-} = studio
 const baselineId = computed(
   () =>
     manifest.value?.qor_baseline?.workspace_id ??
@@ -866,24 +909,6 @@ const baselineWorkspacePath = computed(
     manifest.value?.workspaces.find(
       ({ workspace_id }) => workspace_id === baselineId.value,
     )?.workspace_path,
-)
-const background = useBackgroundOperationStore()
-const activeAutopilot = computed(() => {
-  const workspace = studioWorkspaceId.value
-  const s = background.runnerSessions?.find(
-    (item) =>
-      item.kind === 'autopilot' &&
-      item.projectRoot === projectRoot.value &&
-      item.workspaceId === workspace &&
-      isActiveAutopilotStatus(item.status as AutopilotStatus),
-  )
-  return s && { ...s, status: s.status as AutopilotStatus }
-})
-const projectRoot = computed(
-  () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
-)
-const activeTuning = computed(() =>
-  findActiveTuning(background.runnerSessions, projectRoot.value, studioWorkspaceId.value),
 )
 const closureRecommended = computed(() =>
   shouldRecommendClosure(
@@ -1297,6 +1322,34 @@ function dismissDrawerOnEscape(event: KeyboardEvent) {
 }
 let isViewActive = true
 let recoveredOnMount = false
+let externalSyncInFlight = false
+function syncExternalWorkspaceProgress(): void {
+  if (!isViewActive || externalSyncInFlight) return
+  const path = workspacePath.value
+  if (!path || currentProject.value?.designTool === 'frontend') return
+  const status = session.projection?.status
+  if (status === 'loading') return
+  externalSyncInFlight = true
+  const runSync = async () => {
+    if (!isViewActive || workspacePath.value !== path) return
+    if (status === 'idle' || status === 'error' || status === 'stale') {
+      if (typeof session.start === 'function') {
+        await session.start(path, { forceRefresh: true })
+        return
+      }
+    }
+    await session.refresh?.({ silent: true })
+  }
+  void (
+    typeof restoreActiveWorkspaceFileScope === 'function'
+      ? restoreActiveWorkspaceFileScope()
+          .catch(() => undefined)
+          .then(runSync)
+      : runSync()
+  ).finally(() => {
+    externalSyncInFlight = false
+  })
+}
 function recoverBackendWorkspaceSession(): void {
   if (!isViewActive || recoveredOnMount) return
   const path = workspacePath.value
@@ -1323,13 +1376,84 @@ function recoverBackendWorkspaceSession(): void {
   startRecovery()
 }
 watch(
-  () => activeAutopilot.value?.sessionId,
-  (sessionId) => {
-    if (!sessionId || !isViewActive || recoveredOnMount) return
-    if (session.projection?.status === 'ready') {
-      recoverBackendWorkspaceSession()
+  [
+    () => activeAutopilot.value?.sessionId,
+    () => activeAutopilot.value?.status,
+    () => activeAutopilot.value?.round,
+    () => activeAutopilot.value?.seq,
+    () => activeTuning.value?.sessionId,
+    () => activeTuning.value?.status,
+    () => activeTuning.value?.round,
+  ],
+  (
+    [
+      nextAutoId,
+      nextAutoStatus,
+      nextAutoRound,
+      nextAutoSeq,
+      nextTuneId,
+      nextTuneStatus,
+      nextTuneRound,
+    ],
+    [
+      prevAutoId,
+      prevAutoStatus,
+      prevAutoRound,
+      prevAutoSeq,
+      prevTuneId,
+      prevTuneStatus,
+      prevTuneRound,
+    ],
+  ) => {
+    if (!isViewActive) return
+    if (nextAutoId && !prevAutoId && !recoveredOnMount) {
+      if (session.projection?.status === 'ready') {
+        recoverBackendWorkspaceSession()
+        return
+      }
     }
+    const changed =
+      nextAutoId !== prevAutoId ||
+      nextAutoStatus !== prevAutoStatus ||
+      nextAutoRound !== prevAutoRound ||
+      nextAutoSeq !== prevAutoSeq ||
+      nextTuneId !== prevTuneId ||
+      nextTuneStatus !== prevTuneStatus ||
+      nextTuneRound !== prevTuneRound
+    if (!changed) return
+    if (
+      prevAutoId === undefined &&
+      prevTuneId === undefined &&
+      nextAutoId === undefined &&
+      nextTuneId === undefined
+    )
+      return
+    syncExternalWorkspaceProgress()
+    void readPreflight()
   },
+)
+watch(revision, (next, previous) => {
+  if (next && previous && next !== previous) void readPreflight()
+})
+const externalFlowActive = computed(
+  () =>
+    autopilotExecuting.value ||
+    tuningExecuting.value ||
+    (hasOngoingFlowStep.value && !active.value && !isRunning.value),
+)
+watch(
+  [externalFlowActive, workspacePath],
+  ([activeExternal, path], _, onCleanup) => {
+    if (!activeExternal || !path || currentProject.value?.designTool === 'frontend')
+      return
+    const timer = setInterval(() => {
+      if (!isViewActive || (typeof document !== 'undefined' && document.hidden)) return
+      void background.refreshRunnerSessions?.()
+      syncExternalWorkspaceProgress()
+    }, 3000)
+    onCleanup(() => clearInterval(timer))
+  },
+  { immediate: true },
 )
 onMounted(() => {
   isViewActive = true
