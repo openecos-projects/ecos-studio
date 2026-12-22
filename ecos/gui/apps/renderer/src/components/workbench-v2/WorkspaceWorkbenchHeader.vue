@@ -51,6 +51,8 @@ const props = defineProps<{
   busy: boolean
   guided?: boolean
   activeAutopilot?: { sessionId: string; status: string } | null
+  activeTuning?: { sessionId: string; status: string; currentRound?: number } | null
+  closureRecommended?: boolean
   resumable: boolean
   rangeAvailable: boolean
   viewerAvailable: boolean
@@ -78,7 +80,7 @@ const emit = defineEmits<{
   switchWorkspace: [id: string]
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
   toggleSpec: []
-  rtlAssessment: []
+  aiTools: []
 }>()
 const menu = ref<HTMLDetailsElement>()
 const menuTrigger = ref<HTMLElement>()
@@ -237,6 +239,22 @@ function switchWorkspace(event: Event, selectedId?: string) {
           </button>
         </template>
         <button
+          type="button"
+          class="wb-button ai-tools-entry"
+          :class="{
+            'wb-good': activeTuning,
+            'wb-warn': !activeTuning && closureRecommended,
+          }"
+          @click="emit('aiTools')"
+        >
+          <span v-if="activeTuning" class="ai-status-dot" aria-hidden="true" />
+          AI 调参与收敛
+          <template v-if="activeTuning">
+            · {{ activeTuning.status === 'awaiting_approval' ? '待批准' : '进行中' }}
+          </template>
+          <template v-else-if="closureRecommended"> · 建议收敛</template>
+        </button>
+        <button
           v-show="status !== 'running'"
           class="wb-button flow-run-start-button"
           :class="{ 'wb-primary': !guided }"
@@ -265,12 +283,6 @@ function switchWorkspace(event: Event, selectedId?: string) {
         <details ref="menu" class="workbench-more" @keydown.esc.prevent.stop="closeMenu">
           <summary ref="menuTrigger" class="wb-button">{{ w('moreShort') }}</summary>
           <div class="wb-stack surface-popover">
-            <button
-              class="wb-button"
-              @click="selectMenuAction(() => emit('rtlAssessment'))"
-            >
-              RTL 快速评估
-            </button>
             <button
               v-if="status === 'failed'"
               class="wb-button"
@@ -394,7 +406,8 @@ function switchWorkspace(event: Event, selectedId?: string) {
   padding-inline-start: 6px;
   border-inline-start: 1px solid var(--border-color);
 }
-.ai-autopilot-entry {
+.ai-autopilot-entry,
+.ai-tools-entry {
   display: inline-flex;
   align-items: center;
   gap: 4px;

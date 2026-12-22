@@ -20,10 +20,12 @@ const props = defineProps<{
   selectedWorkspacePath?: string
   selectedWorkspaceLabel?: string
   busy?: boolean
+  showRtlStudio?: boolean
 }>()
 const emit = defineEmits<{
   saved: [relativePath: string]
   'open-diff': []
+  'open-rtl-studio': []
   'create-verification-branch': []
   'refresh-workspace': []
 }>()
@@ -296,6 +298,14 @@ async function save() {
           <span v-if="active.readonly" class="source-type">{{ t('readOnly') }}</span>
         </div>
         <div class="source-actions">
+          <button
+            v-if="showRtlStudio"
+            type="button"
+            :disabled="actionsDisabled"
+            @click="emit('open-rtl-studio')"
+          >
+            RTL Studio 生成源码
+          </button>
           <button
             v-if="active"
             type="button"

@@ -18,8 +18,13 @@ const {
   timing,
   selectedScenario,
   util,
-  currentProject,
+  activeWorkspace,
+  projectEntry,
+  projectName,
   workspace,
+  isActiveTarget,
+  needsProjectDirectorySelection,
+  canApplyToActiveWorkspace,
   useProject,
   ppaRuns,
   rtl,
@@ -88,7 +93,26 @@ function askAboutLatest() {
           <h1>RTL 快速评估</h1>
         </div>
         <div class="toolbar">
-          <RouterLink v-if="workspace" class="workspace-return" to="/workspace/home">
+          <RouterLink
+            v-if="projectEntry"
+            class="workspace-return"
+            :to="{
+              path: '/projects',
+              query: {
+                projectRoot: projectEntry.projectRoot,
+                ...(projectEntry.workspaceId
+                  ? { workspaceId: projectEntry.workspaceId }
+                  : {}),
+              },
+            }"
+          >
+            ← 返回项目管理
+          </RouterLink>
+          <RouterLink
+            v-else-if="activeWorkspace"
+            class="workspace-return"
+            to="/workspace/home"
+          >
             ← 返回工作区
           </RouterLink>
           <div class="modes">
@@ -187,9 +211,16 @@ function askAboutLatest() {
         </div>
         <div v-else class="stack">
           <small>PROJECT / RTL</small>
-          <h2>{{ currentProject?.name }}</h2>
-          <span>{{ workspace }}</span>
-          <p>使用项目 RTL 和已绑定的宏库，按当前工作区参数综合。</p>
+          <h2>{{ projectName }}</h2>
+          <span v-if="projectEntry">项目目录 {{ projectEntry.projectRoot }}</span>
+          <span v-if="workspace !== projectEntry?.projectRoot">{{ workspace }}</span>
+          <p v-if="needsProjectDirectorySelection">
+            首次评估时，请在系统目录选择器中确认项目目录。
+          </p>
+          <p v-else>使用项目 RTL 和已绑定的宏库进行综合。</p>
+          <p v-if="projectEntry && !isActiveTarget">
+            在项目管理中打开工作区后可直接写回推荐 core_util，或新建工作区时参考此参数。
+          </p>
         </div>
         <fieldset :disabled="locked">
           <template v-if="mode !== 'area'">
@@ -376,7 +407,7 @@ function askAboutLatest() {
           </aside>
         </template>
         <template #apply="{ label }">
-          <div v-if="useProject" class="toolbar">
+          <div v-if="useProject && (!projectEntry || isActiveTarget)" class="toolbar">
             <button
               type="button"
               class="primary"
@@ -384,8 +415,7 @@ function askAboutLatest() {
                 locked ||
                 updating ||
                 !!error ||
-                !hasFloorplan ||
-                revision == null ||
+                !canApplyToActiveWorkspace ||
                 timing?.timingAnalysis.requiresResynthesisForVerification ||
                 estimate.physicalEstimate.requiresResynthesisForVerification
               "

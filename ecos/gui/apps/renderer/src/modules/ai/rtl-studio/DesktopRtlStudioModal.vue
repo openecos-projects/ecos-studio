@@ -251,7 +251,7 @@ function apply(current = false, autopilot = false) {
         已将 RTL 与测试台写入
         {{ projectRoot }}。当前工作区保持原配置，可在设计配置中选择新源码。
       </p>
-      <button class="ai-btn primary" @click="emit('close')">返回工作区</button>
+      <button class="ai-btn primary" @click="emit('close')">完成</button>
     </template>
     <template v-else-if="created">
       <button class="ai-btn" :disabled="busy" @click="apply()">重试打开工作区</button>

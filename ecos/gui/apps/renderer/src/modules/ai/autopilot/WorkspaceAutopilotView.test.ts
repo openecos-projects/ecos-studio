@@ -86,6 +86,7 @@ async function render(
     routes: [
       { path: '/workspace/autopilot', component: WorkspaceAutopilotView },
       { path: '/workspace/home', component: {} },
+      { path: '/workspace/ai-tools', component: {} },
     ],
   })
   await router.push('/workspace/autopilot' + query)
@@ -225,7 +226,7 @@ it('resolves a dashboard tuning link to the owning project panel', async () => {
   const { router, api } = await render([
     { ...base, sessionId, sourceWorkspaceId: 'main' },
   ])
-  expect(router.currentRoute.value.path).toBe('/workspace/home')
+  expect(router.currentRoute.value.path).toBe('/workspace/ai-tools')
   expect(router.currentRoute.value.query).toEqual({
     tuning: sessionId,
     projectRoot,

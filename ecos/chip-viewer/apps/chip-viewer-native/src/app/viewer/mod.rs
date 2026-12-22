@@ -2268,7 +2268,7 @@ impl LoadedViewer {
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
         if let Some(map) = minimap_rect {
-            self.paint_minimap(ui, map, world, canvas, viewport, visibility_hash);
+            self.paint_minimap(ui, map, world, canvas, viewport);
         }
     }
 

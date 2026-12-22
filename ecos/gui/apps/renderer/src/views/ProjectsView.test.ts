@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { activeEntry } from '@/modules/ai/entry/desktopAiActions'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
@@ -248,6 +249,7 @@ function historyProject(index: number) {
 describe('ProjectsView background lifecycle integration', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    activeEntry.value = undefined
     testState.openProject.mockReset()
     testState.studioMeta = null
     testState.waitForSweepOperation.mockReset()
@@ -298,6 +300,69 @@ describe('ProjectsView background lifecycle integration', () => {
     testState.readMpcSpecApi.mockReset()
     testState.pickDirectory.mockReset()
     testState.pickDirectory.mockResolvedValue('/projects/demo')
+  })
+
+  it.each(['active', 'archived', 'no-workspace'] as const)(
+    'opens RTL assessment for a backend project with selection %s',
+    async (status) => {
+      const manifest = await readProjectManagementManifest('/projects/demo')
+      if (!manifest) throw new Error('Missing test manifest')
+      testState.route.query = { projectRoot: '/projects/demo', workspaceId: 'ws_0001' }
+      const first = manifest.workspaces[0]
+      testState.projectManifestOverride = {
+        ...manifest,
+        workspaces:
+          status === 'no-workspace'
+            ? []
+            : [
+                { ...first, status },
+                {
+                  ...first,
+                  workspace_id: 'ws_0002',
+                  workspace_path: '/projects/demo/ws_0002',
+                },
+              ],
+      }
+      const wrapper = mountHub()
+      try {
+        await flushPromises()
+        await wrapper
+          .get('.hub-project-actions [data-testid=projects-rtl-assessment]')
+          .trigger('click')
+        const id = status === 'active' ? 'ws_0001' : 'ws_0002'
+        expect(testState.routerPush).toHaveBeenCalledExactlyOnceWith({
+          path: '/area-estimate',
+          query: {
+            from: 'projects',
+            projectRoot: '/projects/demo',
+            projectName: 'demo',
+            ...(status === 'no-workspace'
+              ? {}
+              : { workspaceId: id, workspacePath: '/projects/demo/' + id }),
+          },
+        })
+        expect(testState.openProject).not.toHaveBeenCalled()
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
+
+  it('opens RTL Studio for the backend project from its Sources tab', async () => {
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      await wrapper.findAll('.hub-tabs button')[1]!.trigger('click')
+      const sources = wrapper.getComponent({ name: 'ProjectSourcesPanel' })
+      expect(sources.props('showRtlStudio')).toBe(true)
+      sources.vm.$emit('open-rtl-studio')
+      expect(activeEntry.value).toEqual({
+        id: 'rtl_studio',
+        projectRoot: '/projects/demo',
+      })
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('imports a workspace through the main-owned import API', async () => {
@@ -566,6 +631,7 @@ describe('ProjectsView background lifecycle integration', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Frontend')
+    expect(wrapper.find('[data-testid=projects-rtl-assessment]').exists()).toBe(false)
     expect(wrapper.text()).toContain('prepare')
     expect(wrapper.text()).toContain('sim')
     expect(readFrontendProjectWorkspaceData).toHaveBeenCalledWith(projectRoot, manifest)
@@ -968,6 +1034,26 @@ describe('ProjectsView background lifecycle integration', () => {
       await flushPromises()
       expect(wrapper.find('.new-project-dialog').exists()).toBe(true)
     }
+
+    it.each([
+      ['projects-new-simple-mode', 'local_intake', '导入本地 RTL'],
+      ['projects-new-rtl-studio', 'rtl_studio', 'RTL Studio · AI 生成新项目'],
+    ])(
+      'opens the creation shortcut %s inside the dialog header',
+      async (testId, id, label) => {
+        const wrapper = shallowMount(ProjectsView)
+        try {
+          await openNewProjectDialog(wrapper)
+          const action = wrapper.get(`.new-project-dialog header [data-testid=${testId}]`)
+          expect(action.text()).toContain(label)
+          await action.trigger('click')
+          expect(wrapper.find('.new-project-dialog').exists()).toBe(false)
+          expect(activeEntry.value).toEqual({ id })
+        } finally {
+          wrapper.unmount()
+        }
+      },
+    )
 
     it('keeps the dialog open and shows an error when project creation fails', async () => {
       testState.mutateProjectManifest.mockRejectedValue(new Error('ecc cli unavailable'))

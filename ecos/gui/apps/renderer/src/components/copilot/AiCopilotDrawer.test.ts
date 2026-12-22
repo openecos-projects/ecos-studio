@@ -998,3 +998,20 @@ it('reports missing local prerequisites explicitly and enables sending after one
   )
   wrapper.unmount()
 })
+
+it('keeps RTL creation shortcuts out of the context bar and routes launched tuning to AI tools', async () => {
+  const { store, wrapper, push } = setup()
+  try {
+    store.open = true
+    await flushPromises()
+    expect(wrapper.get('.context[title]').text()).not.toMatch(/RTL Studio|本地 RTL/)
+    store.launchedTuningId = 'tune-42'
+    await flushPromises()
+    expect(push).toHaveBeenCalledExactlyOnceWith({
+      path: '/workspace/ai-tools',
+      query: { tuning: 'tune-42' },
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})

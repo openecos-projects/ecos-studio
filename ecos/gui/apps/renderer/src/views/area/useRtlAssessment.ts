@@ -1,6 +1,6 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { summarizePpa } from '@ecos-studio/shared'
+import { normalizeLocalPath, summarizePpa } from '@ecos-studio/shared'
 import type {
   AreaEstimateResult,
   AreaOptions,
@@ -70,12 +70,59 @@ export function useRtlAssessment() {
   const notifications = useNotificationStore()
   const { currentProject, workspaceSession, invalidateWorkspaceResources } =
     useWorkspace()
-  const workspace = computed(() =>
+  const activeWorkspace = computed(() =>
     currentProject.value?.designTool === 'frontend'
       ? undefined
       : currentProject.value?.path,
   )
+  function queryString(key: string) {
+    const value = route.query[key]
+    return typeof value === 'string' && value ? value : undefined
+  }
+  const projectEntry = computed(() => {
+    const projectRoot = queryString('projectRoot')
+    if (route.query.from !== 'projects' || !projectRoot) return
+    return {
+      projectRoot,
+      projectName:
+        queryString('projectName') ?? projectRoot.split(/[/\\]/).filter(Boolean).pop(),
+      workspacePath: queryString('workspacePath') ?? projectRoot,
+      workspaceId: queryString('workspaceId'),
+    }
+  })
+  const workspace = computed(
+    () => projectEntry.value?.workspacePath ?? activeWorkspace.value,
+  )
+  const projectName = computed(
+    () => projectEntry.value?.projectName ?? currentProject.value?.name,
+  )
+  const isActiveTarget = computed(() =>
+    Boolean(workspace.value && workspace.value === activeWorkspace.value),
+  )
+  const activeTargetHandle = computed(() => {
+    const session = workspaceSession.value
+    return isActiveTarget.value && session.state === 'active'
+      ? session.workspaceId
+      : undefined
+  })
+  const pickedDirectory = ref('')
+  // The native picker grants a directory as-is. ECC reads RTL from the project root.
+  const projectDirectory = computed(() =>
+    isActiveTarget.value ? undefined : projectEntry.value?.projectRoot,
+  )
+  const needsProjectDirectorySelection = computed(() => {
+    const path = projectDirectory.value
+    return Boolean(
+      path && normalizeLocalPath(pickedDirectory.value) !== normalizeLocalPath(path),
+    )
+  })
   const useProject = ref(!!workspace.value)
+  watch(
+    () => projectEntry.value?.workspacePath,
+    (path) => {
+      if (path) useProject.value = true
+    },
+  )
   const ppaRuns = computed(() =>
     useProject.value && workspace.value ? recentPpa.get(workspace.value) : undefined,
   )
@@ -101,6 +148,9 @@ export function useRtlAssessment() {
   const error = ref(''),
     revision = ref<number>()
   const hasFloorplan = ref(false)
+  const canApplyToActiveWorkspace = computed(() =>
+    Boolean(activeTargetHandle.value && hasFloorplan.value && revision.value != null),
+  )
   const saveError = ref('')
   const locked = computed(() => busy.value || loading.value || saving.value)
   let sequence = 0
@@ -140,7 +190,12 @@ export function useRtlAssessment() {
     if (busy.value) void cancel()
   })
   watch(
-    [workspace, () => workspaceSession.value.sessionId, useProject],
+    [
+      workspace,
+      activeTargetHandle,
+      () => (activeTargetHandle.value ? workspaceSession.value.sessionId : undefined),
+      useProject,
+    ],
     async () => {
       if (busy.value) void cancel()
       busy.value = false
@@ -151,12 +206,13 @@ export function useRtlAssessment() {
       hasFloorplan.value = false
       loading.value = false
       if (!workspace.value) useProject.value = false
-      if (!useProject.value) return
+      const handle = activeTargetHandle.value
+      if (!useProject.value || !handle) return
       const token = sequence
       loading.value = true
       try {
         const session = workspaceSession.value
-        const data = await getWorkspaceRuntimeSnapshotApi(session.workspaceId)
+        const data = await getWorkspaceRuntimeSnapshotApi(handle)
         if (token !== sequence) return
         if (data.directory !== workspace.value) throw Error('工作区已切换，请重试。')
         revision.value =
@@ -190,7 +246,7 @@ export function useRtlAssessment() {
       if (path && sequence === token) {
         loading.value = false
         clearFiles()
-        directory.value = path
+        pickedDirectory.value = directory.value = path
       }
     } catch (e) {
       if (token === sequence) error.value = message(e)
@@ -238,10 +294,21 @@ export function useRtlAssessment() {
     const token = sequence
     const workspacePath = useProject.value ? workspace.value : undefined
     const workspaceRevision = revision.value
-    busy.value = true
+    const directoryToAuthorize = workspacePath ? projectDirectory.value : undefined
     try {
+      if (directoryToAuthorize && needsProjectDirectorySelection.value) {
+        loading.value = true
+        const picked = await api().pickDirectory()
+        if (token !== sequence || !picked) return
+        pickedDirectory.value = picked
+        if (directory.value !== picked) directory.value = ''
+        if (normalizeLocalPath(picked) !== normalizeLocalPath(directoryToAuthorize))
+          throw Error('请选择上方显示的项目目录。')
+        loading.value = false
+      }
+      busy.value = true
       const source = workspacePath
-        ? { workspacePath }
+        ? { workspacePath: directoryToAuthorize ? pickedDirectory.value : workspacePath }
         : directory.value
           ? { workspacePath: directory.value }
           : {
@@ -291,7 +358,7 @@ export function useRtlAssessment() {
           ? '当前 ECC 不支持 timing-estimate。请更新 ECC 或通过 ECC_TIMING_ESTIMATE_BIN 指定支持时序评估的程序。'
           : message(e)
     } finally {
-      if (token === sequence) busy.value = false
+      if (token === sequence) busy.value = loading.value = false
     }
   }
   async function project() {
@@ -335,9 +402,11 @@ export function useRtlAssessment() {
   async function apply() {
     const result = estimate.value?.physicalEstimate
     const recommended = result?.scenarios?.[selectedScenario.value].recommendedCoreUtil
+    const handle = activeTargetHandle.value
     if (
       !recommended ||
-      !hasFloorplan.value ||
+      !canApplyToActiveWorkspace.value ||
+      !handle ||
       !useProject.value ||
       revision.value == null ||
       result?.requiresResynthesisForVerification ||
@@ -354,7 +423,7 @@ export function useRtlAssessment() {
     try {
       const saved = await updateWorkspaceConfigurationApi({
         commandId: crypto.randomUUID(),
-        workspaceHandle: workspaceSession.value.workspaceId,
+        workspaceHandle: handle,
         expectedWorkspaceRevision: revision.value,
         configuration: {
           design: {},
@@ -395,8 +464,13 @@ export function useRtlAssessment() {
     timing,
     selectedScenario,
     util,
-    currentProject,
+    activeWorkspace,
+    projectEntry,
+    projectName,
     workspace,
+    isActiveTarget,
+    needsProjectDirectorySelection,
+    canApplyToActiveWorkspace,
     useProject,
     ppaRuns,
     rtl,

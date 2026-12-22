@@ -18,6 +18,7 @@ const props = defineProps<{
   projectRoot?: string
   workspaceId?: string
   requestedId?: string
+  standalone?: boolean
 }>()
 const emit = defineEmits<{ openWorkspace: [workspaceId: string] }>()
 const expanded = ref(false)
@@ -99,7 +100,7 @@ function showLaunch() {
 </script>
 <template>
   <section v-if="projectRoot && workspaceId" class="tuning">
-    <div class="wb-row">
+    <div v-if="!standalone" class="wb-row">
       <slot />
       <button class="wb-button" :aria-expanded="expanded" @click="expanded = !expanded">
         <i :class="expanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'" /> AI
@@ -110,7 +111,7 @@ function showLaunch() {
         >
       </button>
     </div>
-    <template v-if="expanded">
+    <template v-if="standalone || expanded">
       <p v-if="error && !launching" role="alert">
         {{ error }}
         <button class="wb-button" @click="reconnect">刷新</button>

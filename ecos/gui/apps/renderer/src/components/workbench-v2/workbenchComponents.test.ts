@@ -139,7 +139,7 @@ it('shows manual macro placement and resume actions in the header even when inte
       'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
     )
     await wrapper.get('.run-status').trigger('click')
-    await wrapper.findAll('.workbench-command-actions > button')[1]!.trigger('click')
+    await wrapper.get('.flow-run-start-button + button').trigger('click')
     expect(wrapper.emitted('inspectStatus')).toEqual([[]])
     expect(wrapper.emitted('action')).toEqual([['resume']])
   } finally {
@@ -316,6 +316,7 @@ it('keeps primary commands and metric links in two compact rows', async () => {
   try {
     const actions = wrapper.get('.workbench-command-actions')
     expect(actions.findAll(':scope > button').map((button) => button.text())).toEqual([
+      'AI 调参与收敛',
       'Run Full Flow',
       'Open Chip Viewer',
     ])
@@ -324,13 +325,12 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     expect(wrapper.emitted('action')).toEqual([['run']])
     expect(actions.get('details').text()).toContain('Resume (--resume)')
     await wrapper.setProps({ resumable: true, status: 'stopped' })
-    await actions.findAll(':scope > button')[1]!.trigger('click')
+    await actions.get('.flow-run-start-button + button').trigger('click')
     expect(wrapper.emitted('action')).toEqual([['run'], ['resume']])
     expect(wrapper.get('.identity').text()).toContain('Run stopped')
 
     const menu = actions.get('details')
     expect(menu.findAll('button').map((button) => button.text())).toEqual([
-      'RTL 快速评估',
       'Run Range',
       'Fork',
       'Compare vs Baseline',
@@ -340,7 +340,7 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     ])
     await menu.get('summary').trigger('click')
     await menu.get('button').trigger('click')
-    expect(wrapper.emitted('rtlAssessment')).toEqual([[]])
+    expect(wrapper.emitted('action')).toEqual([['run'], ['resume'], ['range']])
     expect(menu.attributes('open')).toBeUndefined()
     expect(menu.text()).not.toContain('Edit Project Config')
     const baseline = () =>
@@ -1134,3 +1134,42 @@ it('shows accurate AI autopilot entry labels and tooltips for idle, resumable, r
     wrapper.unmount()
   }
 })
+
+it.each([true, false])(
+  'places AI tools immediately before Run Full Flow in guided mode %s',
+  async (guided) => {
+    const wrapper = mount(WorkspaceWorkbenchHeader, {
+      global: headerGlobal,
+      props: {
+        name: 'Demo',
+        items: [],
+        busy: false,
+        guided,
+        rangeAvailable: true,
+        resumable: false,
+        viewerAvailable: false,
+        score: workbenchSpecScorecard(undefined, {}),
+        specPanelOpen: false,
+        closureRecommended: true,
+      },
+    })
+    try {
+      const entry = wrapper.get('.ai-tools-entry')
+      expect(entry.isVisible()).toBe(true)
+      expect(entry.element.nextElementSibling).toBe(
+        wrapper.get('.flow-run-start-button').element,
+      )
+      expect(entry.text()).toMatch(/AI 调参与收敛\s+· 建议收敛/)
+      expect(wrapper.find('.ai-autopilot-entry').exists()).toBe(!guided)
+      expect(wrapper.get('.workbench-more').text()).not.toContain('RTL 快速评估')
+      await wrapper.setProps({
+        activeTuning: { sessionId: 'tune-42', status: 'awaiting_approval' },
+      })
+      expect(entry.text()).toContain('待批准')
+      await entry.trigger('click')
+      expect(wrapper.emitted('aiTools')).toEqual([[]])
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)

@@ -292,7 +292,7 @@ function confirmCancellation() {
 watch(requestedSession, (record) => {
   if (record && 'sourceWorkspaceId' in record)
     void router.replace({
-      path: '/workspace/home',
+      path: '/workspace/ai-tools',
       query: {
         tuning: record.sessionId,
         projectRoot: record.projectRoot,
