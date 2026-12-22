@@ -94,6 +94,9 @@ const requestedId = computed(() =>
 const tab = computed<Tab>(() =>
   !requestedId.value && route.query.tab === 'closure' ? 'closure' : 'tuning',
 )
+function selectTuningSession(id: string) {
+  void router.replace({ query: { ...route.query, tuning: id }, hash: route.hash })
+}
 function selectTab(id: Tab) {
   if (tab.value === id) return
   void router.replace({
@@ -208,6 +211,7 @@ async function openCandidate(id: string, signoff = false) {
             :project-root="projectRoot"
             :workspace-id="workspaceId"
             :requested-id="requestedId"
+            @select-session="selectTuningSession"
             @open-workspace="openCandidate"
           />
           <DesktopAutoClosureSection

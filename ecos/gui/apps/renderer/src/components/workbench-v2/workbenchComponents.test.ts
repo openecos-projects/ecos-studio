@@ -188,36 +188,45 @@ it('opens saved snapshots from Parameters and forwards both drawer actions', asy
   }
 })
 
-it('can hide empty run history while retaining run rows', async () => {
-  const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
-  try {
-    expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
-    await wrapper.setProps({ hideWhenEmpty: true })
-    expect(wrapper.find('section').exists()).toBe(false)
-    await wrapper.setProps({
-      runs: [
-        {
-          operationId: 'run',
-          kind: 'flow',
-          origin: 'gui',
-          state: 'succeeded',
-          createdAt: 100,
-          updatedAt: 200,
-          currentStep: 'sta',
-          currentTool: '',
-          error: null,
-          result: null,
-          rerun: false,
-          step: '',
-          workspaceId: 'gcd',
-        },
-      ],
-    })
-    expect(wrapper.get('tbody tr').text()).toContain('sta')
-  } finally {
-    wrapper.unmount()
-  }
-})
+it.each([
+  ['seconds', 1797915746.599, 1797915759.801],
+  ['milliseconds', 1797915746599, 1797915759801],
+] as const)(
+  'hides empty run history and displays epoch %s correctly',
+  async (_, createdAt, updatedAt) => {
+    const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
+    try {
+      expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
+      await wrapper.setProps({ hideWhenEmpty: true })
+      expect(wrapper.find('section').exists()).toBe(false)
+      await wrapper.setProps({
+        runs: [
+          {
+            operationId: 'run',
+            kind: 'flow',
+            origin: 'gui',
+            state: 'succeeded',
+            createdAt,
+            updatedAt,
+            currentStep: 'sta',
+            currentTool: '',
+            error: null,
+            result: null,
+            rerun: false,
+            step: '',
+            workspaceId: 'gcd',
+          },
+        ],
+      })
+      const cells = wrapper.get('tbody tr').findAll('td')
+      expect(cells[0].text()).toBe(new Date(1797915746599).toLocaleString())
+      expect(cells[1].text()).toBe('sta')
+      expect(cells[4].text()).toBe('13.2 s')
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 it('puts the sibling selector in the title row and shows baseline and lock markers', async () => {
   const { locale, setLocale } = useI18n()

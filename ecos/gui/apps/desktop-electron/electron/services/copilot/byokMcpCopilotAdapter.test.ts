@@ -102,6 +102,57 @@ function tool(name: string, args: unknown, id = 'call') {
 }
 
 describe('BYOK MCP adapter', () => {
+  it.each([
+    { rounds: 8, extraCall: true, answer: 'Timing is met.' },
+    { rounds: 1, extraCall: false, answer: 'Slack is negative.' },
+    { rounds: 1, extraCall: false, answer: '  ' },
+  ])(
+    'synthesizes once after $rounds tool rounds (answer "$answer")',
+    async ({ rounds, extraCall, answer }) => {
+      const { adapter, mcp, turn, request, events } = setup({ policy: 'candidate' })
+      const name = 'ecc_tune_session'
+      mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+      for (let i = 0; i < rounds; i++)
+        request.mockResolvedValueOnce(sse(tool(name, { action: 'status' }, String(i))))
+      request
+        .mockResolvedValueOnce(
+          sse(extraCall ? tool(name, {}, 'excess') : openAi({ content: '  ' }, 'stop')),
+        )
+        .mockResolvedValueOnce(sse(openAi({ content: answer }, 'stop')))
+      await adapter.run(turn, config, 'key')
+      expect(mcp.callTool).toHaveBeenCalledTimes(rounds)
+      expect(request).toHaveBeenCalledTimes(rounds + 2)
+      const body = JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body))
+      expect(body).not.toHaveProperty('tools')
+      expect(
+        body.messages.filter((m: { role: string }) => m.role === 'tool'),
+      ).toHaveLength(rounds)
+      expect(body.messages.at(-1)).toMatchObject({
+        role: 'user',
+        content: expect.stringContaining('final answer'),
+      })
+      expect(events.at(-1)).toEqual({
+        type: 'text.delta',
+        text: answer.trim() || expect.stringContaining('重试'),
+      })
+    },
+  )
+
+  it('does not request recovery if an earlier tool round already emitted text', async () => {
+    const { adapter, turn, request, events } = setup()
+    request
+      .mockResolvedValueOnce(
+        sse(
+          openAi({ content: 'Preview follows.' }),
+          tool('ecc_candidate_adopt', { workspaceId: 'ws', candidateId: 'cand' }),
+        ),
+      )
+      .mockResolvedValueOnce(sse(openAi({}, 'stop')))
+    await adapter.run(turn, config, 'key')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(events).toContainEqual({ type: 'text.delta', text: 'Preview follows.' })
+  })
+
   it('allows keyless HTTPS intranet use only with explicit authorization', async () => {
     const { adapter, turn, request } = setup()
     const intranet = { ...config, baseUrl: 'https://192.168.10.2/v1' }
@@ -556,6 +607,16 @@ describe('BYOK MCP adapter', () => {
         ),
       )
       .mockResolvedValueOnce(sse({ type: 'message_stop' }))
+      .mockResolvedValueOnce(
+        sse(
+          {
+            type: 'content_block_start',
+            index: 0,
+            content_block: { type: 'text', text: 'Focused.' },
+          },
+          { type: 'message_stop' },
+        ),
+      )
     await adapter.run(
       turn,
       { ...config, byokProvider: 'anthropic', baseUrl: 'https://203.0.113.2' },
@@ -568,6 +629,9 @@ describe('BYOK MCP adapter', () => {
     })
     const { messages, system, max_tokens } = JSON.parse(
       String(request.mock.calls[1]?.[1]?.body),
+    )
+    expect(JSON.parse(String(request.mock.calls[2]?.[1]?.body))).not.toHaveProperty(
+      'tools',
     )
     expect(system).toContain('EDA copilot')
     expect(max_tokens).toBe(4096)
@@ -585,11 +649,16 @@ describe('BYOK MCP adapter', () => {
   })
 
   it('caps repeated provider tool calls at eight rounds', async () => {
-    const { turn, adapter, request, mcp } = setup()
+    const { turn, adapter, request, mcp, events } = setup()
     request.mockImplementation(async () =>
       sse(tool('ecc_candidate_adopt', { workspaceId: 'ws', candidateId: 'cand' })),
     )
-    await expect(adapter.run(turn, config, 'key')).rejects.toThrow('round limit')
+    await adapter.run(turn, config, 'key')
+    expect(events.at(-1)).toMatchObject({
+      type: 'text.delta',
+      text: expect.stringContaining('重试'),
+    })
+    expect(request).toHaveBeenCalledTimes(10)
     expect(mcp.callTool).toHaveBeenCalledTimes(8)
     expect(mcp.close).toHaveBeenCalledOnce()
   })

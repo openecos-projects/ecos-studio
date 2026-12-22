@@ -13,6 +13,7 @@ const { pick, create, openProject, push } = vi.hoisted(() => ({
 vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: { pickLocalRtl: pick, createDemoProject: create },
 }))
+vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 enableAutoUnmount(afterEach)

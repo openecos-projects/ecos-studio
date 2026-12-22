@@ -4,6 +4,7 @@ import {
   checkCompatibility,
   parseEccVersionContract,
   parseVersionFromSelfCheckDetail,
+  pdkFailureSummary,
 } from './cliSelfCheck'
 
 describe('parseVersionFromSelfCheckDetail', () => {
@@ -15,6 +16,19 @@ describe('parseVersionFromSelfCheckDetail', () => {
   it('preserves semver prerelease and build suffixes', () => {
     expect(parseVersionFromSelfCheckDetail('ecc 0.1.0-alpha.12')).toBe('0.1.0-alpha.12')
     expect(parseVersionFromSelfCheckDetail('ecc 1.0.0+build.7')).toBe('1.0.0+build.7')
+  })
+
+  it('never reads PDK release paths as ECC versions', () => {
+    const detail =
+      'pdk failed: [{"pdk":"show","path":"/pdks/v2-2026.10.28-525ac37"},{"kind":"error","reason":"Ambiguous PDK manifests: found checksums in both the root and sha256/"}]'
+    expect(parseVersionFromSelfCheckDetail(detail)).toBeNull()
+    expect(parseVersionFromSelfCheckDetail('/tools/ecc/1.2.3')).toBeNull()
+    expect(pdkFailureSummary(detail)).toContain('Ambiguous PDK manifests')
+    expect(pdkFailureSummary(detail)).not.toMatch(/2026|\[/)
+    expect(pdkFailureSummary('pdk failed: [{')).toContain('请检查')
+    expect(pdkFailureSummary('[{"error":"missing checksum"}]')).toContain(
+      'missing checksum',
+    )
   })
 
   it('returns null when no version is present', () => {

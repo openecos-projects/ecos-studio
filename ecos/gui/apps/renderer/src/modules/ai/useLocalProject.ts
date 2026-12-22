@@ -1,8 +1,13 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { joinLocalPath, type LocalRtlCreateProjectResult } from '@ecos-studio/shared'
+import {
+  joinLocalPath,
+  normalizeLocalPath,
+  type LocalRtlCreateProjectResult,
+} from '@ecos-studio/shared'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
+import { rememberProjectHistoryEntry } from '@/utils/projectHistory'
 import { workspaceRouteQueryFromProjectContext } from '@/utils/projectManifestRegistration'
 
 export type LocalProjectLaunchMode = 'workspace' | 'autopilot' | 'run'
@@ -21,7 +26,7 @@ export function resolveLocalProjectLaunchMode(
 }
 
 export function useLocalProject(close: () => void, options?: UseLocalProjectOptions) {
-  const { openProject } = useWorkspace()
+  const { openProject, showToast } = useWorkspace()
   const router = useRouter()
   const busy = ref(false)
   const error = ref('')
@@ -62,6 +67,7 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
     created.value = result
     const path = joinLocalPath(result.projectPath, result.workspaceId)
     const projectContext = { projectRoot: result.projectPath, projectName: name.value }
+    const lastOpened = new Date()
     const opened = await openProject(
       {
         id: path,
@@ -70,11 +76,29 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
           name.value && name.value !== result.workspaceId
             ? `${name.value} · ${result.workspaceId}`
             : name.value || result.workspaceId,
-        lastOpened: new Date(),
+        lastOpened,
       },
       { projectContext },
     )
     if (!opened) throw Error('工程已创建，请重试打开工作区 · ' + path)
+    // openProject records the workspace. Project Hub discovers its manifest by root.
+    try {
+      await rememberProjectHistoryEntry({
+        id: result.projectPath,
+        path: result.projectPath,
+        name:
+          projectContext.projectName.trim() ||
+          normalizeLocalPath(result.projectPath).split('/').at(-1) ||
+          result.workspaceId,
+        lastOpened,
+      })
+    } catch {
+      showToast({
+        severity: 'warn',
+        summary: '工作区已打开，但未能保存工程历史',
+        detail: result.projectPath,
+      })
+    }
     await router.push({
       path: launchMode === 'autopilot' ? '/workspace/autopilot' : '/workspace/home',
       query:

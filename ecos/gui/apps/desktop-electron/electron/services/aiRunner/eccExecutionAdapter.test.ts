@@ -67,6 +67,25 @@ beforeEach(() => {
   })
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
+it('reads configured utilization separately from absent placement metrics', async () => {
+  writeFileSync(
+    join(root, 'build/home/params.toml'),
+    '[params]\n"floorplan.core_util" = 0.4997\n',
+  )
+  expect((await ecc.baseline(root, 'main')).coreUtilization).toBeNull()
+  expect(await ecc.configuredCoreUtil(root, 'main')).toBe(0.4997)
+})
+
+it('uses the workspace spec when params.toml is absent and rejects linked parameters', async () => {
+  write('build/home/engineering-snapshot.json', {
+    workspaceId: 'main',
+    workspaceSpec: { parameters: { 'floorplan.core_util': 0.42 } },
+  })
+  expect(await ecc.configuredCoreUtil(root, 'main')).toBe(0.42)
+  symlinkSync(join(root, 'project.json'), join(root, 'build/home/params.toml'))
+  await expect(ecc.configuredCoreUtil(root, 'main')).rejects.toThrow(/regular/)
+})
+
 it('pins the design and runtime, batches overrides, then launches the expected revision', async () => {
   expect(await ecc.project(root, true)).toMatchObject({
     id: 'sample',

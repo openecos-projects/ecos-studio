@@ -67,6 +67,28 @@ it('pins priors, repairs hold offline, then requires all six signoff gates', asy
   ])
   expect(a.delivery?.readyForTapeout).toBe(true)
 })
+it('closes the active repair in the durable receipt on cancellation', async () => {
+  await h.start()
+  h.respond = (s) =>
+    s.key === 'first_pass'
+      ? { ...outcome, ok: false, metrics: { ...outcome.metrics, holdWns: -1 } }
+      : s.key === 'repair-1'
+        ? 'running'
+        : outcome
+  await h.client.startSession(h.auto())
+  await vi.waitFor(() => expect(h.launched.at(-1)?.key).toBe('repair-1'))
+  await h.client.cancelSession('auto')
+  const a = (await h.wait('cancelled')).autopilot!
+  expect(h.ecc.cancel).toHaveBeenCalledWith(h.launched.at(-1))
+  expect(a.activeJobId).toBeNull()
+  expect(a.finishedAt).toBeTruthy()
+  expect(a.repairHistory).toMatchObject([
+    { round: 1, status: 'cancelled', finishedAt: a.finishedAt },
+  ])
+  await h.server!.close()
+  await h.start()
+  expect((await h.wait('cancelled')).autopilot?.repairHistory).toEqual(a.repairHistory)
+})
 it('keeps missing gate evidence out of successful tapeout', async () => {
   await h.start()
   h.respond = () => ({ ...outcome, completed: ['synthesis', 'harden'] })

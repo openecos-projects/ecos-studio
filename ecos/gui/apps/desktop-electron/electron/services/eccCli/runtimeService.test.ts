@@ -2433,6 +2433,26 @@ describe('ECC CLI live flow projection', () => {
     ).toBe(false)
   })
 
+  it('reports an exited ECC process as idle and propagates other inspection failures', async () => {
+    const service = new EccCliRuntimeService({
+      resolveLaunch: vi.fn(),
+      runtimeId: 'runtime-1',
+    })
+    const inspect = () => service.isProjectProcessAlive('/project', 'ws_1', 'run-1')
+    const run = vi.spyOn(EccCliProcess.prototype, 'run')
+    for (const error of [
+      new EccCliCommandError(22, '', ''),
+      new EccCliCommandError(1, 'process_not_found', ''),
+      new EccCliCommandError(1, '', '[{"kind":"error","error":"process_not_found"}]'),
+    ]) {
+      run.mockRejectedValueOnce(error)
+      await expect(inspect()).resolves.toBe(false)
+    }
+    const failure = new EccCliCommandError(1, 'permission denied', '')
+    run.mockRejectedValueOnce(failure)
+    await expect(inspect()).rejects.toBe(failure)
+  })
+
   it('refreshes after watcher readiness and through process polling fallback', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-runtime-live-flow-'))
     temporaryDirectories.push(projectRoot)

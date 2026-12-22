@@ -82,32 +82,12 @@ type ManualActiveRun = {
   description: string
   source: 'operation' | 'manifest'
 }
-const activeAutopilotWorkspaceIds = computed(() => {
-  const ids = new Set<string>()
+function ownsWorkspace(status: AutopilotStatus | 'cancelling') {
+  return status === 'cancelling' || isActiveAutopilotStatus(status)
+}
+const workspaceRun = computed<ManualActiveRun | null>(() => {
   const workspace = workspaceId.value
-  if (!workspace) return ids
-  for (const item of sessions.value) {
-    if (
-      'goalMode' in item &&
-      isActiveAutopilotStatus(item.status) &&
-      item.workspaceId === workspace
-    )
-      ids.add(workspace)
-  }
-  for (const item of background.runnerSessions ?? []) {
-    if (
-      item.kind === 'autopilot' &&
-      item.workspaceId === workspace &&
-      (!projectRoot.value || item.projectRoot === projectRoot.value) &&
-      isActiveAutopilotStatus(item.status as AutopilotStatus)
-    )
-      ids.add(workspace)
-  }
-  return ids
-})
-const manualActiveRun = computed<ManualActiveRun | null>(() => {
-  const workspace = workspaceId.value
-  if (!workspace || activeAutopilotWorkspaceIds.value.has(workspace)) return null
+  if (!workspace) return null
   const entry = currentWorkspaceEntry.value
   const workspacePath = entry?.workspace_path ?? currentProject.value?.path ?? ''
   const normalizedWorkspacePath = workspacePath ? normalizeLocalPath(workspacePath) : ''
@@ -133,6 +113,7 @@ const manualActiveRun = computed<ManualActiveRun | null>(() => {
         normalizeLocalPath(item.projectRoot) === normalizedRoot)
     )
   })
+  if (operation?.cancelRequested) return null
   if (operation) {
     const runId =
       typeof process?.run_id === 'string' && process.run_id
@@ -184,6 +165,63 @@ const {
   (s) => isActiveAutopilotStatus(s.status),
   requested,
 )
+const workspaceSessions = computed(() =>
+  sessions.value.filter((item) => item.workspaceId === workspaceId.value),
+)
+// A terminal snapshot can drop activeJobId before ECC clears the operation or manifest.
+const cancelledRunIds = ref(new Set<string>())
+watch([projectRoot, workspaceId], () => cancelledRunIds.value.clear())
+watch(session, (current, previous) => {
+  if (
+    current?.status !== 'cancelled' ||
+    current.workspaceId !== workspaceId.value ||
+    previous?.sessionId !== current.sessionId ||
+    !ownsWorkspace(previous.status)
+  )
+    return
+  if (previous.activeJobId) cancelledRunIds.value.add(previous.activeJobId)
+  if (workspaceRun.value) cancelledRunIds.value.add(workspaceRun.value.runId)
+})
+
+// On a reload or delayed background update the original job ID may be unavailable.
+const cancellationGraceMs = 30_000
+const recentlyCancelled = ref(false)
+watch(
+  () => workspaceSessions.value.find((item) => item.status === 'cancelled')?.updatedAt,
+  (updatedAt, _, cleanup) => {
+    const age = updatedAt ? Date.now() - Date.parse(updatedAt) : Infinity
+    recentlyCancelled.value = age >= 0 && age < cancellationGraceMs
+    if (!recentlyCancelled.value) return
+    const timer = setTimeout(() => {
+      recentlyCancelled.value = false
+    }, cancellationGraceMs - age)
+    cleanup(() => clearTimeout(timer))
+  },
+)
+const manualActiveRun = computed(() => {
+  const run = workspaceRun.value
+  if (!run || loading.value || cancelledRunIds.value.has(run.runId)) return null
+  if (
+    workspaceSessions.value.some(
+      (item) =>
+        ownsWorkspace(item.status) ||
+        (item.status === 'cancelled' && item.activeJobId === run.runId),
+    )
+  )
+    return null
+  if (recentlyCancelled.value) return null
+  if (
+    background.runnerSessions?.some(
+      (item) =>
+        item.kind === 'autopilot' &&
+        item.projectRoot === projectRoot.value &&
+        item.workspaceId === workspaceId.value &&
+        ownsWorkspace(item.status as AutopilotStatus),
+    )
+  )
+    return null
+  return run
+})
 const active = computed(
   () => !!session.value && isActiveAutopilotStatus(session.value.status),
 )

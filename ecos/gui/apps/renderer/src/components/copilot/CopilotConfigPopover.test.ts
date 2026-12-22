@@ -177,7 +177,7 @@ describe('simple mode local model and config import', () => {
       sourceType: 'managed-env' as const,
       sourcePath: '/var/tmp/ecc-web-yell-try-managed-ai.env',
       provider: 'anthropic' as const,
-      baseUrl: 'https://api.wallvps.fun',
+      baseUrl: 'https://api.example.com',
       model: 'deepseek-flash',
       hasApiKey: true,
       networkScope: 'external' as const,
@@ -215,7 +215,7 @@ describe('simple mode local model and config import', () => {
       sourceKind: 'cloud-byok' as const,
       egressPolicy: 'external_allowed' as const,
       byokProvider: 'anthropic' as const,
-      baseUrl: 'https://api.wallvps.fun',
+      baseUrl: 'https://api.example.com',
       model: 'deepseek-flash',
       credentialMode: 'file' as const,
       hasApiKey: true,
@@ -251,22 +251,25 @@ describe('simple mode local model and config import', () => {
     })
     expect(wrapper.text()).toContain('已导入并启用：deepseek-flash')
 
-    // Probing a custom local/intranet endpoint in simple mode
-    await wrapper
-      .get('[aria-label="本机或内网模型地址"]')
-      .setValue('http://10.19.20.5:8000')
-    await wrapper
-      .findAll('button')
-      .find((b) => b.text().includes('探测模型'))!
-      .trigger('click')
-    await flushPromises()
-    expect(copilot.fetchModels).toHaveBeenCalledWith(
-      expect.objectContaining({
-        baseUrl: 'http://10.19.20.5:8000/v1',
-        allowPlaintextHttp: true,
-        egressPolicy: 'intranet_only',
-      }),
-    )
+    // TEST-NET-1 is outside the private ranges used by the endpoint classifier.
+    for (const [baseUrl, egressPolicy] of [
+      ['http://192.0.2.10:8000', 'external_allowed'],
+      ['http://model.example.internal:8000', 'intranet_only'],
+    ] as const) {
+      await wrapper.get('[aria-label="本机或内网模型地址"]').setValue(baseUrl)
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text().includes('探测模型'))!
+        .trigger('click')
+      await flushPromises()
+      expect(copilot.fetchModels).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          baseUrl: baseUrl + '/v1',
+          allowPlaintextHttp: egressPolicy === 'intranet_only',
+          egressPolicy,
+        }),
+      )
+    }
     expect(wrapper.text()).toContain('qwen-local')
   })
 })

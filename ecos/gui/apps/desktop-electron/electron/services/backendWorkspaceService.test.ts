@@ -6,6 +6,7 @@ import {
   type WorkspaceResourceIndex,
 } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
+import { EccCliCommandError } from './eccCli/cliProcess'
 import { BackendWorkspaceService } from './backendWorkspaceService'
 import { flowSection } from './backendWorkspaceOverviewProjection'
 import { electronLogger } from './logger'
@@ -3219,6 +3220,25 @@ describe('BackendWorkspaceService', () => {
     )
     expect(detail.workspaceRevision).toBe(6)
   })
+
+  it.each(['readManifest', 'readEngineeringSnapshot'] as const)(
+    'refreshes after process_not_found during %s',
+    async (source) => {
+      const reads = persistedReadService(engineeringSnapshot())
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: reads,
+        workspaceRootProvider: workspaceRootProvider(),
+      })
+      const initial = await runWithWindowScope(59, () => service.getOverview())
+      reads[source].mockRejectedValueOnce(
+        new EccCliCommandError(1, '', '[{"kind":"error","error":"process_not_found"}]'),
+      )
+      const refreshed = await runWithWindowScope(59, () => service.refreshOverview())
+      expect(refreshed.generation).toBe(initial.generation + 1)
+      expect(refreshed.overview.revision).toEqual(initial.overview.revision)
+      expect(reads[source]).toHaveBeenCalledTimes(3)
+    },
+  )
 
   it('retains the last verified revision when the Project Manifest is transiently invalid', async () => {
     const snapshot = engineeringSnapshot()

@@ -21,6 +21,7 @@ vi.mock('@/api/aiWorkspace', () => ({
     createProjectFromIntake: create,
   },
 }))
+vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
 vi.mock('@/composables/useFlowRunner', () => ({ useFlowRunner: () => ({ runAllFlow }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))

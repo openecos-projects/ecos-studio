@@ -163,8 +163,45 @@ export function runVersionContractProbe(
  */
 export function parseVersionFromSelfCheckDetail(detail: string | null): string | null {
   if (!detail) return null
-  const match = detail.match(/\d+\.\d+\.\d+(?:(?:-|\+|\.)[0-9A-Za-z.-]+|(?:a|b|rc)\d+)?/)
-  return match ? match[0] : null
+  const match = detail
+    .trim()
+    .match(
+      /^ecc(?:,? version)?[ \t]+v?(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+|[-.][0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/i,
+    )
+  return match?.[1] ?? null
+}
+
+export function pdkFailureSummary(detail: string | null): string {
+  const raw = detail?.replace(/^pdk failed:\s*/i, '').trim() ?? ''
+  const hint = '请检查 PDK 根目录和校验清单后重试。'
+  let reason = ''
+  try {
+    const payload: unknown = JSON.parse(raw)
+    const entries = Array.isArray(payload) ? payload : [payload]
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue
+      const message = [
+        entry.reason,
+        entry.message,
+        entry.error?.message,
+        entry.error,
+      ].find((value) => typeof value === 'string' && value.trim())
+      if (message) {
+        reason = message
+        if (entry.kind === 'error' || entry.reason) break
+      }
+    }
+  } catch {
+    // Never expose an incomplete JSON document or a list of filesystem paths.
+    if (!raw.startsWith('[') && !raw.startsWith('{')) reason = raw
+  }
+  if (/Ambiguous PDK manifests/i.test(raw))
+    return 'PDK 校验失败：Ambiguous PDK manifests。请检查 PDK 根目录与 sha256/ 下是否存在重复的校验清单。'
+  const line = reason
+    .trim()
+    .split(/[\r\n]/, 1)[0]
+    .slice(0, 160)
+  return line ? 'PDK 校验失败：' + line + '。' + hint : 'PDK 校验失败。' + hint
 }
 
 /**
@@ -254,15 +291,36 @@ export async function runSelfCheck(
   timeoutMs: number,
   expectedVersion?: string,
 ): Promise<CliInstallSelfCheck> {
+  return (
+    await runSelfCheckWithVersion(spawnImpl, executable, env, timeoutMs, expectedVersion)
+  ).selfCheck
+}
+
+export async function runSelfCheckWithVersion(
+  spawnImpl: CliSpawnLike,
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  expectedVersion?: string,
+): Promise<{ selfCheck: CliInstallSelfCheck; installedVersion: string | null }> {
   const run = (args: string[]) => probe(args, spawnImpl, executable, env, timeoutMs)
   const version = await run(['--version'])
-  if (!version.ok) return version
+  if (!version.ok) return { selfCheck: version, installedVersion: null }
   const protocol = await runVersionContractProbe(spawnImpl, executable, env, timeoutMs)
-  if (!protocol.ok) return protocol
+  if (!protocol.ok)
+    return {
+      selfCheck: protocol,
+      installedVersion: parseVersionFromSelfCheckDetail(version.detail),
+    }
+  const installedVersion = protocol.contract.version.trim().replace(/^v/i, '')
+  const failure = (detail: string) => ({
+    selfCheck: { ok: false, detail },
+    installedVersion,
+  })
   try {
     checkCompatibility(protocol.contract, expectedVersion)
   } catch (error) {
-    return { ok: false, detail: String(error) }
+    return failure(String(error))
   }
   const pdk = env.ECC_PDK_ROOT || env.CHIPCOMPILER_ICS55_PDK_ROOT
   const probes = [['doctor', '--json']]
@@ -281,13 +339,17 @@ export async function runSelfCheck(
         '--json',
       ])
     } catch (error) {
-      return { ok: false, detail: String(error) }
+      return failure(String(error))
     }
   }
   for (const args of probes) {
     const result = await run(args)
     if (!result.ok)
-      return { ok: false, detail: args[0] + ' failed: ' + (result.detail ?? 'no output') }
+      return failure(
+        args[0] === 'pdk'
+          ? pdkFailureSummary(result.detail)
+          : args[0] + ' failed: ' + (result.detail ?? 'no output'),
+      )
   }
-  return version
+  return { selfCheck: version, installedVersion }
 }

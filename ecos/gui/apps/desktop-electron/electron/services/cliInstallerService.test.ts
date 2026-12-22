@@ -144,6 +144,7 @@ function createService(
     spawnResult?: FakeSpawnResult | (() => FakeSpawnResult)
     resourceManager?: CliInstallerResourceManager
     expectedVersion?: string
+    contractVersion?: string
     externalBinDir?: string | null
     runtimeInUse?: () => boolean | Promise<boolean>
   } = {},
@@ -154,7 +155,7 @@ function createService(
   const resourceManager = options.resourceManager ?? createResourceManagerDouble()
   const spawn = createSpawnDouble(
     options.spawnResult ?? { code: 0, output: 'ecc 1.0' },
-    options.expectedVersion ?? STUB_VERSION,
+    options.contractVersion ?? options.expectedVersion ?? STUB_VERSION,
   )
   const service = new CliInstallerService({
     resourceManager,
@@ -796,7 +797,8 @@ describe('CliInstallerService', () => {
     const { service } = createService({
       externalBinDir: externalBin,
       expectedVersion: '1.0.0',
-      spawnResult: { code: 0, output: 'ecc 2.0.0' },
+      contractVersion: '2.0.0',
+      spawnResult: { code: 0, output: 'ecc 1.0.0' },
     })
 
     const status = await service.status()
@@ -813,12 +815,45 @@ describe('CliInstallerService', () => {
     const { service } = createService({
       externalBinDir: externalBin,
       expectedVersion: '0.1.0-alpha.12',
+      contractVersion: '0.1.0a12',
       spawnResult: { code: 0, output: 'ecc 0.1.0a12' },
     })
 
     const status = await service.status()
     expect(status.installedVersion).toBe('0.1.0a12')
     expect(status.warning).toBeNull()
+  })
+
+  it('retains the contract version and summarizes a failed PDK check', async () => {
+    const root = createTempDir('ecos-cli-installer-external-pdk-')
+    const payload = JSON.stringify([
+      {
+        pdk: 'show',
+        root: '/pdks/v2-2026.10.28-525ac37',
+        files: Array(500).fill('/pdks/abc'),
+      },
+      {
+        kind: 'error',
+        error: 'pdk_invalid',
+        reason: 'Ambiguous PDK manifests: found checksums in both the root and sha256/',
+      },
+    ])
+    let probes = 0
+    const { service } = createService({
+      externalBinDir: createExternalEccBinDir(root),
+      resourceManager: createResourceManagerDouble({
+        createRuntimeEnv: async () => ({ ECC_PDK_ROOT: root }),
+      }),
+      spawnResult: () =>
+        ++probes === 4 ? { code: 1, output: payload } : { code: 0, output: 'ecc 2.0.0' },
+    })
+    const status = await service.status()
+    expect(status.status).toBe('self-check-failed')
+    expect(status.installedVersion).toBe(STUB_VERSION)
+    expect(status.warning).toBeNull()
+    expect(status.error).toContain('Ambiguous PDK manifests')
+    expect(status.error).not.toContain('/pdks')
+    expect(status.error!.length).toBeLessThan(200)
   })
 
   it('reports an external runtime self-check failure', async () => {
