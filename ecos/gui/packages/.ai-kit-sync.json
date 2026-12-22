@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "551f5d1619f78cf6c0ea15bcd23a641e1848e8c5",
+  "sourceCommit": "e162cec1663aa45efc0a9542aac958c40bf9f650",
   "files": [
     {
       "path": "ai-core/package.json",
