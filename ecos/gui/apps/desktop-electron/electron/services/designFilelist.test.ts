@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseFilelistContent } from './designFilelist'
+import { formatFilelistEntry, parseFilelistContent } from './designFilelist'
 
 describe('parseFilelistContent', () => {
   it('keeps # inside a double-quoted path', () => {
@@ -46,5 +46,32 @@ describe('parseFilelistContent', () => {
       raw: '"src/file.v" # comment',
       path: 'src/file.v',
     })
+  })
+})
+
+describe('formatFilelistEntry', () => {
+  it('leaves a path without whitespace unquoted', () => {
+    expect(formatFilelistEntry('src/file.v')).toBe('src/file.v')
+  })
+
+  it('quotes a whitespace path with double quotes', () => {
+    expect(formatFilelistEntry('src/my file.v')).toBe('"src/my file.v"')
+  })
+
+  it('quotes a whitespace path containing " with single quotes', () => {
+    expect(formatFilelistEntry('src/a "b.v')).toBe("'src/a \"b.v'")
+  })
+
+  it('rejects a whitespace path containing both quote types', () => {
+    expect(() => formatFilelistEntry(`src/a "b' c.v`)).toThrow(
+      'path has whitespace and both quote types',
+    )
+  })
+
+  it('round-trips a quoted path containing # and whitespace', () => {
+    const entry = formatFilelistEntry('src/my #file.v')
+    expect(entry).toBe('"src/my #file.v"')
+    const lines = parseFilelistContent(entry)
+    expect(lines[0]).toEqual({ kind: 'file', raw: entry, path: 'src/my #file.v' })
   })
 })

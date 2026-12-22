@@ -64,10 +64,12 @@ export function resolveFilelistPath(entryPath: string, filelistDir: string): str
 }
 
 export function formatFilelistEntry(relativePath: string): string {
-  if (/\s/.test(relativePath)) {
-    return `"${relativePath}"`
-  }
-  return relativePath
+  if (!/\s/.test(relativePath)) return relativePath
+  if (!relativePath.includes('"')) return `"${relativePath}"`
+  if (!relativePath.includes("'")) return `'${relativePath}'`
+  throw new Error(
+    `Cannot add to filelist: path has whitespace and both quote types: ${relativePath}`,
+  )
 }
 
 export function appendFilelistEntry(
