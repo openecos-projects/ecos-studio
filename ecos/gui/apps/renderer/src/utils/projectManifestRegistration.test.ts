@@ -246,6 +246,48 @@ describe('projectManifestRegistration', () => {
     )
   })
 
+  it('remembers backend projects in project history with manifest metadata', async () => {
+    const config = {
+      directory: '/projects/gcd/ws_0001',
+      designTool: 'backend',
+      pdk: 'ics55',
+      pdk_root: '',
+      origin_def: '',
+      origin_verilog: '',
+      rtl_list: [],
+      parameters: { design: 'gcd' },
+      project_context: {
+        mode: 'select',
+        project_name: 'gcd',
+        project_root: '/projects/gcd',
+        project_json_path: '/projects/gcd/project.json',
+      },
+    } as WorkspaceConfig
+    mutateProjectManifest.mockResolvedValue({
+      root_path: '/projects/gcd',
+      name: 'gcd',
+      project_type: 'backend',
+      base_design: { pdk: 'ics55', top_module: 'gcd_top' },
+    })
+
+    await registerProjectManagedWorkspace({
+      workspacePath: config.directory,
+      config,
+      projectContext: projectContextFromWorkspaceConfig(config),
+    })
+
+    expect(rememberProjectHistoryEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '/projects/gcd',
+        path: '/projects/gcd',
+        name: 'gcd',
+        projectType: 'backend',
+        pdk: 'ics55',
+        topModule: 'gcd_top',
+      }),
+    )
+  })
+
   it('registers branch lineage from the wizard source context', async () => {
     await registerProjectManagedWorkspace({
       workspacePath: '/projects/gcd/ws_0003',

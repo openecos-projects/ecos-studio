@@ -211,19 +211,20 @@ export async function registerProjectManagedWorkspace(
         config: input.config,
       },
     })
-    if (input.config?.designTool === 'frontend') {
-      try {
-        await rememberProjectHistoryEntry({
-          id: manifest.root_path,
-          name: manifest.name,
-          path: manifest.root_path,
-          lastOpened: new Date(),
-          projectType: 'frontend',
-          topModule: manifest.base_design.top_module,
-        })
-      } catch (error) {
-        console.warn('Failed to remember frontend project history entry.', error)
-      }
+    try {
+      const manifestRoot = normalizePath(manifest?.root_path || registeredProjectRoot)
+      const projectType = manifest?.project_type ?? (isFrontend ? 'frontend' : 'backend')
+      await rememberProjectHistoryEntry({
+        id: manifestRoot,
+        name: manifest?.name || projectName,
+        path: manifestRoot,
+        lastOpened: new Date(),
+        projectType,
+        pdk: manifest?.base_design?.pdk,
+        topModule: manifest?.base_design?.top_module,
+      })
+    } catch (error) {
+      console.warn('Failed to remember project history entry.', error)
     }
   } catch (error) {
     console.warn('Failed to update project manifest after workspace creation.', error)

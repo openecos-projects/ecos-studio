@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { defineComponent, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -19,11 +19,13 @@ import {
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
 
 const project = ref<{ path: string; designTool: 'frontend' | 'backend' } | null>(null)
+const restoreActiveWorkspaceFileScope = vi.fn<() => Promise<void>>(async () => {})
 vi.mock('@/composables/useWorkspace', () => {
   return {
     useWorkspace: () => ({
       currentProject: project,
       workspaceSession: useWorkspaceLifecycle().session,
+      restoreActiveWorkspaceFileScope,
     }),
   }
 })
@@ -152,4 +154,124 @@ it('retains source drafts across frontend routes and releases them on workspace 
     lifecycle.closeSession()
     clearAllFrontendSourceDrafts()
   }
+})
+
+it('restores Electron file scope before starting backend workspace session on mount and when returning from /workspace/projects', async () => {
+  restoreActiveWorkspaceFileScope.mockReset()
+  const order: string[] = []
+  let resolveRestore!: () => void
+  restoreActiveWorkspaceFileScope.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        order.push('restore-start')
+        resolveRestore = () => {
+          order.push('restore-done')
+          resolve()
+        }
+      }),
+  )
+
+  const emptyView = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/workspace',
+        component: WorkspaceViewWrapper,
+        children: [
+          { path: 'home', component: emptyView },
+          { path: 'projects', component: emptyView },
+        ],
+      },
+    ],
+  })
+  await router.push('/workspace/home')
+  project.value = { path: '/work/backend', designTool: 'backend' }
+  const pinia = createPinia()
+  const startSpy = vi
+    .spyOn(useBackendWorkspaceSession(pinia), 'start')
+    .mockImplementation(async () => {
+      order.push('session-start')
+    })
+
+  const wrapper = mount(
+    { template: '<router-view />' },
+    {
+      global: {
+        plugins: [pinia, router],
+        stubs: { FrontendLeftSidebar: true },
+      },
+    },
+  )
+
+  try {
+    expect(order).toEqual(['restore-start'])
+    expect(startSpy).not.toHaveBeenCalled()
+
+    resolveRestore()
+    await flushPromises()
+    expect(order).toEqual(['restore-start', 'restore-done', 'session-start'])
+    expect(startSpy).toHaveBeenCalledTimes(1)
+    expect(startSpy).toHaveBeenCalledWith('/work/backend')
+
+    restoreActiveWorkspaceFileScope.mockResolvedValueOnce(undefined)
+    await router.push('/workspace/projects')
+    await router.push('/workspace/home')
+    await flushPromises()
+    expect(restoreActiveWorkspaceFileScope).toHaveBeenCalledTimes(2)
+    expect(startSpy).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+    project.value = null
+    restoreActiveWorkspaceFileScope.mockReset()
+    restoreActiveWorkspaceFileScope.mockResolvedValue(undefined)
+  }
+})
+
+it('skips backend session start if unmounted before file scope restoration finishes', async () => {
+  restoreActiveWorkspaceFileScope.mockReset()
+  let resolveRestore!: () => void
+  restoreActiveWorkspaceFileScope.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveRestore = resolve
+      }),
+  )
+
+  const emptyView = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/workspace',
+        component: WorkspaceViewWrapper,
+        children: [{ path: 'home', component: emptyView }],
+      },
+    ],
+  })
+  await router.push('/workspace/home')
+  project.value = { path: '/work/backend', designTool: 'backend' }
+  const pinia = createPinia()
+  const startSpy = vi
+    .spyOn(useBackendWorkspaceSession(pinia), 'start')
+    .mockResolvedValue(undefined)
+
+  const wrapper = mount(
+    { template: '<router-view />' },
+    {
+      global: {
+        plugins: [pinia, router],
+        stubs: { FrontendLeftSidebar: true },
+      },
+    },
+  )
+
+  wrapper.unmount()
+  resolveRestore()
+  await flushPromises()
+  expect(startSpy).not.toHaveBeenCalled()
+
+  project.value = null
+  restoreActiveWorkspaceFileScope.mockReset()
+  restoreActiveWorkspaceFileScope.mockResolvedValue(undefined)
 })

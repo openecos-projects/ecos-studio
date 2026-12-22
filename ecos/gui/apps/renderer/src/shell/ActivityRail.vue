@@ -3,8 +3,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from '@/i18n'
 import { isActiveWorkspaceRoute } from '@/utils/workspaceNavigation'
 
-defineProps<{
+const props = defineProps<{
   workspaceOpen: boolean
+  workspaceName?: string | null
   activeCount: number
   resourcesNeedAttention: boolean
 }>()
@@ -34,6 +35,19 @@ function isCurrent(path: string): boolean {
   )
 }
 
+function isRetainedWorkspaceItem(path: string): boolean {
+  return path === '/workspace/home' && props.workspaceOpen && !isCurrent(path)
+}
+
+function itemTitle(item: (typeof items)[number]): string {
+  if (item.path === '/workspace/home') {
+    if (!props.workspaceOpen) return t('shellNoWorkspace')
+    const workspaceName = props.workspaceName?.trim()
+    return workspaceName ? `${t(item.label)}: ${workspaceName}` : t(item.label)
+  }
+  return t(item.label)
+}
+
 function navigate(path: string): void {
   if (path === '/workspace/home') emit('open-workspace')
   else void router.push(path)
@@ -43,26 +57,11 @@ function navigate(path: string): void {
 <template>
   <nav class="activity-rail shell-chrome" :aria-label="t('shellGlobalNavigation')">
     <div class="rail-group">
-      <span
-        v-for="item in items"
-        :key="item.path"
-        :title="
-          t(
-            item.path === '/workspace/home' && !workspaceOpen
-              ? 'shellNoWorkspace'
-              : item.label,
-          )
-        "
-      >
+      <span v-for="item in items" :key="item.path" :title="itemTitle(item)">
         <button
           type="button"
-          :title="
-            t(
-              item.path === '/workspace/home' && !workspaceOpen
-                ? 'shellNoWorkspace'
-                : item.label,
-            )
-          "
+          :class="{ 'has-retained-workspace': isRetainedWorkspaceItem(item.path) }"
+          :title="itemTitle(item)"
           :aria-label="t(item.label)"
           :aria-description="
             item.path === '/workspace/home' && !workspaceOpen
@@ -167,6 +166,22 @@ function navigate(path: string): void {
   height: 22px;
   border-radius: 0 4px 4px 0;
   background: var(--accent-color);
+}
+
+.activity-rail button.has-retained-workspace {
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+  color: var(--accent-color);
+}
+
+.activity-rail button.has-retained-workspace::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  width: 3px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent-color);
+  opacity: 0.85;
 }
 
 .activity-rail button:disabled i {

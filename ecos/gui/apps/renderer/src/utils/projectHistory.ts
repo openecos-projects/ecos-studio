@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import {
   isProjectManifestType,
   type DesktopSettingsValue,
@@ -11,6 +12,8 @@ import { readProjectManagementManifest } from './projectManagementRead'
 const PROJECT_HISTORY_SETTING_KEY = 'project_history'
 const LEGACY_RECENT_PROJECTS_SETTING_KEY = 'recent_projects'
 const PROJECT_ROOT_READ_CONCURRENCY = 2
+
+export const projectHistoryVersion = ref(0)
 
 interface SerializedProjectHistoryEntry {
   id: string
@@ -54,6 +57,28 @@ export async function rememberProjectHistoryEntry(project: Project): Promise<Pro
   return nextHistory
 }
 
+export async function rememberProjectHistoryFromManifest(
+  manifest: ProjectManifest,
+  fallbackRoot = '',
+  lastOpened: Date = new Date(),
+): Promise<Project[]> {
+  const path = normalizePath(manifest.root_path || fallbackRoot)
+  const basename = path.split('/').filter(Boolean).pop() ?? ''
+  const projectType = isProjectManifestType(manifest.project_type)
+    ? manifest.project_type
+    : 'backend'
+  return await rememberProjectHistoryEntry({
+    id: path,
+    name: manifest.name || basename || 'project',
+    path,
+    lastOpened,
+    projectType,
+    pdk: manifest.base_design?.pdk,
+    topModule: manifest.base_design?.top_module,
+    status: projectStatusFromManifest(manifest),
+  })
+}
+
 export async function removeProjectHistoryEntry(
   projectIdOrPath: string,
 ): Promise<Project[]> {
@@ -73,6 +98,7 @@ async function saveProjectHistory(projects: Project[]): Promise<void> {
     PROJECT_HISTORY_SETTING_KEY,
     projects.map(serializeProjectHistoryEntry),
   )
+  projectHistoryVersion.value += 1
 }
 
 async function forgetGoneProjectHistory(history: Project[]): Promise<Project[]> {
@@ -251,6 +277,22 @@ function deserializeProjectHistoryEntry(value: unknown): Project | null {
     topModule: asString(value.topModule),
     status: asProjectStatus(value.status),
   }
+}
+
+function projectStatusFromManifest(manifest: ProjectManifest): ProjectStatus {
+  if (Object.keys(manifest.runtime_processes ?? {}).length > 0) return 'running'
+  if (manifest.project_type !== 'frontend') return 'not_started'
+  const workspaces = Array.isArray(manifest.workspaces) ? manifest.workspaces : []
+  if (workspaces.some((workspace) => workspace.status === 'failed')) return 'failed'
+  if (
+    workspaces.length > 0 &&
+    workspaces.every((workspace) => ['success', 'warning'].includes(workspace.status))
+  ) {
+    return workspaces.some((workspace) => workspace.status === 'warning')
+      ? 'warning'
+      : 'success'
+  }
+  return 'not_started'
 }
 
 function normalizePath(path: string): string {

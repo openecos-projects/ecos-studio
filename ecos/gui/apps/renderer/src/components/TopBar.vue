@@ -45,7 +45,21 @@
     </div>
 
     <div class="topbar-center" data-window-drag-region>
-      <span v-if="titleLabel" class="project-name">{{ titleLabel }}</span>
+      <span v-if="isWorkspaceRoute && titleLabel" class="project-name">{{
+        titleLabel
+      }}</span>
+      <button
+        v-else-if="titleLabel"
+        type="button"
+        class="project-name-return"
+        :title="`${t('shellActiveWorkspace')}: ${titleLabel}`"
+        :aria-label="`${t('shellActiveWorkspace')}: ${titleLabel}`"
+        @mousedown.stop
+        @click="emit('open-workspace')"
+      >
+        <i class="ri-cpu-line" aria-hidden="true" />
+        <span class="project-name-return-label">{{ titleLabel }}</span>
+      </button>
     </div>
 
     <!-- 右侧：窗口控制按钮 -->
@@ -157,7 +171,7 @@
 <script setup lang="ts">
 import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
-import { ref, onMounted, onUnmounted, computed, toRef } from 'vue'
+import { ref, onMounted, onUnmounted, computed, toRef, watch } from 'vue'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { useI18n } from '@/i18n'
 import ThemePaletteButton from './ThemePaletteButton.vue'
@@ -167,8 +181,12 @@ import { getDesktopApi } from '@/platform/desktop'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import BackgroundTasksButton from '@/components/BackgroundTasksButton.vue'
 import ShutdownStatusButton from '@/components/ShutdownStatusButton.vue'
-import { isActiveWorkspaceRoute } from '@/utils/workspaceNavigation'
+import {
+  formatRetainedWorkspaceLabel,
+  isActiveWorkspaceRoute,
+} from '@/utils/workspaceNavigation'
 import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
+import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
 // ---- 类型定义 ----
 interface DropdownItem {
   label?: string
@@ -202,13 +220,56 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'menu-action', action: AppMenuAction): void
   (e: 'open-command-palette'): void
+  (e: 'open-workspace'): void
 }>()
+
+const hasRetainedWorkspace = computed(() =>
+  Boolean(props.workspacePath?.trim() || props.projectName?.trim()),
+)
+
+const retainedManifestOwner = ref('')
+let manifestResolutionToken = 0
+
+function normalizeSlashPath(path: string): string {
+  const normalized = path.trim().replace(/\\/g, '/')
+  if (normalized.endsWith('/') && normalized.length > 1) return normalized.slice(0, -1)
+  return normalized
+}
+
+watch(
+  () => normalizeSlashPath(props.workspacePath ?? ''),
+  (workspacePath) => {
+    const token = ++manifestResolutionToken
+    retainedManifestOwner.value = ''
+    if (!workspacePath) return
+    void discoverProjectForWorkspace(workspacePath)
+      .then((manifest) => {
+        if (token !== manifestResolutionToken) return
+        const listed = manifest?.workspaces.some(
+          (workspace) => normalizeSlashPath(workspace.workspace_path) === workspacePath,
+        )
+        retainedManifestOwner.value = listed ? (manifest?.name || '').trim() : ''
+      })
+      .catch(() => {
+        if (token === manifestResolutionToken) retainedManifestOwner.value = ''
+      })
+  },
+  { immediate: true },
+)
 
 const workspaceTitle = useWorkspaceTitle({
   workspacePath: toRef(props, 'workspacePath'),
   fallbackName: toRef(props, 'projectName'),
 })
-const titleLabel = computed(() => (isWorkspaceRoute.value ? workspaceTitle.value : ''))
+const titleLabel = computed(() => {
+  if (isWorkspaceRoute.value) return workspaceTitle.value
+  if (!hasRetainedWorkspace.value) return ''
+  return formatRetainedWorkspaceLabel({
+    workspacePath: props.workspacePath,
+    fallbackName: props.projectName,
+    owner: retainedManifestOwner.value,
+  })
+})
 
 const { t } = useI18n()
 const copilot = useCopilotStore()
@@ -636,6 +697,56 @@ const handleClose = async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+
+.project-name-return {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(34vw, 360px);
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.project-name-return i {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--accent-color);
+}
+
+.project-name-return-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-name-return:hover {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.project-name-return:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.project-name-return:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
 }
 
 /* 右侧窗口控制 */

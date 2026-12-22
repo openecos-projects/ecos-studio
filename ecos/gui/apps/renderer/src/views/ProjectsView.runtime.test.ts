@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/utils/projectManagementRead', () => ({
+  discoverProjectForWorkspace: vi.fn(async () => null),
   listProjectManagementEntries: mocks.listProjectManagementEntries,
   readProjectManagementManifest: mocks.readProjectManagementManifest,
 }))
@@ -127,6 +128,30 @@ describe('ProjectsView runtime mounting', () => {
     expect(wrapper.find('.resource-manager-view').exists()).toBe(true)
     expect(wrapper.find('#project-manager-title').text()).toBe('Project Hub')
     expect(wrapper.find('.project-hub').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('reactively displays a newly AI-launched local project while Project Hub is already mounted', async () => {
+    await rememberProjectHistoryEntry({
+      id: '/projects/gcd',
+      name: 'gcd',
+      path: '/projects/gcd',
+      lastOpened: new Date(0),
+    })
+    const wrapper = await mountHub()
+    expect(wrapper.findAll('.project-tree-row strong').map((row) => row.text())).toEqual([
+      'gcd',
+    ])
+
+    const local = useLocalProject(vi.fn())
+    local.suggestName('uart_ai')
+    await local.open({ projectPath: '/projects/uart_ai', workspaceId: 'main' })
+    await flushPromises()
+
+    expect(wrapper.findAll('.project-tree-row strong').map((row) => row.text())).toEqual([
+      'uart_ai',
+      'gcd',
+    ])
     wrapper.unmount()
   })
 })

@@ -86,6 +86,48 @@ describe('TopBar title', () => {
     testState.route.path = '/workspace/demo'
     testState.route.query = {}
   })
+
+  it.each(['/', '/projects', '/workspace/projects', '/tools', '/ecc'])(
+    'shows a clickable retained workspace pill on %s and emits open-workspace',
+    async (routePath) => {
+      testState.route.path = routePath
+      testState.route.query = {
+        projectRoot: '/work/unrelated',
+        projectName: 'unrelated',
+      }
+      const wrapper = mount(TopBar, {
+        props: {
+          hasWorkspace: false,
+          workspacePath: '/work/gcd/ws_0036',
+          projectName: 'ws_0036',
+        },
+      })
+
+      const returnButton = wrapper.get('.topbar-center button.project-name-return')
+      expect(returnButton.text()).toBe('gcd / ws_0036')
+      expect(returnButton.attributes('title')).toContain('gcd / ws_0036')
+      await returnButton.trigger('click')
+      expect(wrapper.emitted('open-workspace')).toHaveLength(1)
+
+      wrapper.unmount()
+    },
+  )
+
+  it('renders a static project-name span rather than a return button while on an active workspace route', () => {
+    testState.route.path = '/workspace/home'
+    const wrapper = mount(TopBar, {
+      props: {
+        hasWorkspace: true,
+        workspacePath: '/work/gcd/ws_0036',
+        projectName: 'ws_0036',
+      },
+    })
+
+    expect(wrapper.get('.topbar-center .project-name').text()).toBe('gcd / ws_0036')
+    expect(wrapper.find('.topbar-center button.project-name-return').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
 })
 
 describe('TopBar signoff export menu', () => {

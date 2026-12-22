@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
+  normalizeFlowState,
+  parsePersistedStepFailure,
   type BackendWorkspaceOverviewResult,
   type BackendWorkspaceArtifactRequest,
   type BackendWorkspaceArtifactResult,
@@ -15,6 +17,8 @@ import {
   type BackendWorkspaceStepDetailRequest,
   type BackendWorkspaceStepDetailResult,
   type EngineeringSnapshotValidationResult,
+  type FlowStepState,
+  type PersistedStepFailure,
   type ProjectManifest,
   type ReadIssue,
   type ReadSection,
@@ -119,7 +123,101 @@ export interface BackendWorkspaceInvalidation {
 
 const NOT_MIGRATED_ISSUE: ReadIssue = { code: 'BACKEND_SECTION_NOT_MIGRATED' }
 const SNAPSHOT_SECTIONS = ['artifacts', 'flow', 'metrics', 'signoff'] as const
+const TRANSIENT_READ_RETRY_DELAY_MS = 75
+const TRANSIENT_SNAPSHOT_ISSUE_CODES = new Set([
+  'ENGINEERING_SNAPSHOT_MISSING',
+  'ENGINEERING_SNAPSHOT_READ_FAILED',
+  'ENGINEERING_SNAPSHOT_INVALID_JSON',
+])
 type ValidEngineeringSnapshot = Extract<EngineeringSnapshotValidationResult, { ok: true }>
+
+function isTransientSnapshotFailure(
+  snapshot: ProjectEngineeringSnapshotReadResult | null,
+): boolean {
+  return (
+    !snapshot || (!snapshot.ok && TRANSIENT_SNAPSHOT_ISSUE_CODES.has(snapshot.issue.code))
+  )
+}
+
+function delayMs(milliseconds: number): Promise<void> {
+  return new Promise((resolveDelay) => {
+    setTimeout(resolveDelay, milliseconds)
+  })
+}
+
+function isCompletedFlowState(state: FlowStepState): boolean {
+  return state === 'succeeded' || state === 'warning'
+}
+
+function isFinishedFlowState(state: FlowStepState): boolean {
+  return (
+    state === 'succeeded' ||
+    state === 'warning' ||
+    state === 'failed' ||
+    state === 'cancelled'
+  )
+}
+
+function stepStatesFromSnapshot(
+  snapshot: ValidEngineeringSnapshot,
+): Map<string, FlowStepState> {
+  const states = new Map<string, FlowStepState>()
+  const value = snapshot.sections.flow
+  if (value.status !== 'ready' && value.status !== 'partial') return states
+  const steps = value.data.steps
+  if (!Array.isArray(steps)) return states
+  for (const raw of steps) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+    const entry = raw as Record<string, unknown>
+    if (typeof entry.name !== 'string') continue
+    states.set(
+      entry.name.trim().toLowerCase(),
+      normalizeFlowState(
+        String(entry.state ?? ''),
+        parsePersistedStepFailure(entry.failure),
+      ),
+    )
+  }
+  return states
+}
+
+function workspaceResetOrRerun(
+  previous: ValidEngineeringSnapshot,
+  current: ValidEngineeringSnapshot,
+  liveFlow?: {
+    steps: ReadonlyArray<{ name: string; state: string; failure?: PersistedStepFailure }>
+  },
+): boolean {
+  if (current.snapshot.workspaceRevision <= previous.snapshot.workspaceRevision) {
+    return false
+  }
+  if (current.snapshot.stalePredecessor) return true
+  const previousStates = stepStatesFromSnapshot(previous)
+  const currentStates = stepStatesFromSnapshot(current)
+  if (liveFlow) {
+    for (const step of liveFlow.steps) {
+      currentStates.set(
+        step.name.trim().toLowerCase(),
+        normalizeFlowState(step.state, step.failure),
+      )
+    }
+  }
+  let previousCompleted = 0
+  let currentCompleted = 0
+  for (const state of previousStates.values()) {
+    if (isCompletedFlowState(state)) previousCompleted += 1
+  }
+  for (const state of currentStates.values()) {
+    if (isCompletedFlowState(state)) currentCompleted += 1
+  }
+  if (currentCompleted < previousCompleted) return true
+  for (const [stepName, previousState] of previousStates) {
+    if (!isFinishedFlowState(previousState)) continue
+    const nextState = currentStates.get(stepName)
+    if (nextState === 'not-started' || nextState === 'running') return true
+  }
+  return false
+}
 
 function unavailable<T>(): ReadSection<T> {
   return { status: 'unavailable', issues: [NOT_MIGRATED_ISSUE] }
@@ -154,7 +252,11 @@ function snapshotSectionRegressed(
   current: ValidEngineeringSnapshot & {
     staleSnapshot?: ValidEngineeringSnapshot
   },
+  liveFlow?: {
+    steps: ReadonlyArray<{ name: string; state: string; failure?: PersistedStepFailure }>
+  },
 ): boolean {
+  const allowDerivedSectionReset = workspaceResetOrRerun(previous, current, liveFlow)
   return SNAPSHOT_SECTIONS.some((section) => {
     const previousStatus = previous.sections[section].status
     const currentStatus = current.sections[section].status
@@ -164,15 +266,16 @@ function snapshotSectionRegressed(
       currentStatus === 'partial' ||
       current.staleSnapshot?.sections[section].status === 'ready' ||
       current.staleSnapshot?.sections[section].status === 'partial'
+    if (!previousAvailable) return false
+    if (!currentAvailable) return true
     const currentHasData = snapshotSectionItemCount(current, section) > 0
     const previousHasData = snapshotSectionItemCount(previous, section) > 0
     const staleHasData = current.staleSnapshot
       ? snapshotSectionItemCount(current.staleSnapshot, section) > 0
       : false
-    return (
-      previousAvailable &&
-      (!currentAvailable || (previousHasData && !currentHasData && !staleHasData))
-    )
+    if (!previousHasData || currentHasData || staleHasData) return false
+    if (section === 'flow') return true
+    return !allowDerivedSectionReset
   })
 }
 
@@ -606,11 +709,28 @@ export class BackendWorkspaceService {
     const previousSnapshot = context.snapshot
     const previousWorkspaceRoot = context.workspaceRoot
     const workspaceRoot = await this.options.workspaceRootProvider.getProjectRoot()
-    const [manifest, snapshot, liveFlow] = await Promise.all([
+    let [manifest, snapshot, liveFlow] = await Promise.all([
       this.readManifest(workspaceRoot),
       this.readEngineeringSnapshot(workspaceRoot),
       this.readWorkspaceFlow(workspaceRoot),
     ])
+    const retryManifest =
+      !manifest && Boolean(previousSnapshot?.ok && previousWorkspaceRoot)
+    const retrySnapshot =
+      !snapshot?.ok &&
+      Boolean(previousSnapshot?.ok) &&
+      isTransientSnapshotFailure(snapshot)
+    if (retryManifest || retrySnapshot) {
+      await delayMs(TRANSIENT_READ_RETRY_DELAY_MS)
+      const [retriedManifest, retriedSnapshot] = await Promise.all([
+        retryManifest ? this.readManifest(workspaceRoot) : Promise.resolve(manifest),
+        retrySnapshot
+          ? this.readEngineeringSnapshot(workspaceRoot)
+          : Promise.resolve(snapshot),
+      ])
+      manifest = retriedManifest
+      snapshot = retriedSnapshot
+    }
     if (!manifest && previousSnapshot?.ok && previousWorkspaceRoot) {
       throw new Error('PROJECT_MANIFEST_READ_FAILED')
     }
@@ -645,7 +765,7 @@ export class BackendWorkspaceService {
       ) {
         throw new Error('ENGINEERING_SNAPSHOT_REVISION_REGRESSION')
       }
-      if (snapshotSectionRegressed(previousSnapshot, snapshot)) {
+      if (snapshotSectionRegressed(previousSnapshot, snapshot, liveFlow ?? undefined)) {
         throw new Error('ENGINEERING_SNAPSHOT_SECTION_INVALID')
       }
     }

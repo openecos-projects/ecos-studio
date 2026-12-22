@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   steps: null as any,
   session: null as any,
   loading: null as any,
+  error: null as any,
+  refreshFlowStages: vi.fn(),
   getStepDetail: vi.fn(),
 }))
 vi.mock('@/composables/useBackendFlowStages', () => ({
@@ -22,7 +24,8 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
       })),
     ),
     isLoading: state.loading,
-    error: ref(null),
+    error: state.error,
+    refreshFlowStages: state.refreshFlowStages,
   }),
 }))
 vi.mock('@/composables/useHomeSnapshots', () => ({
@@ -50,6 +53,8 @@ import WorkspaceFlowDashboard from './WorkspaceFlowDashboard.vue'
 describe('workspace flow diagram', () => {
   beforeEach(() => {
     state.loading = ref(false)
+    state.error = ref(null)
+    state.refreshFlowStages.mockReset()
     state.layoutThumbnails = ref([])
     state.steps = ref(
       [
@@ -797,5 +802,92 @@ describe('workspace flow diagram', () => {
       expect(viewport.classes()).not.toContain('is-panning')
     }
     wrapper.unmount()
+  })
+
+  it('renders all 21 snake_case NPC steps when sta and power_analysis run in parallel', async () => {
+    const npcSteps = [
+      'synthesis',
+      'pre_floorplan',
+      'macro_placement',
+      'post_floorplan',
+      'preplace',
+      'placement',
+      'diff_sizing',
+      'cts',
+      'legalization',
+      'timing_optimization',
+      'routing',
+      'filler',
+      'lvs',
+      'drc',
+      'antenna_check',
+      'post_route_lec',
+      'rcx',
+      'sta',
+      'power_analysis',
+      'emir',
+      'harden',
+    ]
+    state.steps.value = npcSteps.map((stepId, order) => ({
+      stepId,
+      name: stepId,
+      order,
+      state:
+        stepId === 'sta' || stepId === 'power_analysis'
+          ? 'running'
+          : stepId === 'emir' || stepId === 'harden'
+            ? 'not-started'
+            : 'succeeded',
+    }))
+    const wrapper = render()
+    try {
+      await wrapper.setProps({ inlineDetails: true, minimalToolbar: true })
+      expect(wrapper.find('.flow-empty').exists()).toBe(false)
+      expect(wrapper.findAll('.flow-step-card')).toHaveLength(21)
+      expect(wrapper.find('.signoff-milestone').exists()).toBe(true)
+      expect(
+        wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
+      ).toEqual(['floorplan', 'placement', 'routing', 'verification'])
+      expect(
+        wrapper.findAll('.is-active-lane').map((lane) => lane.attributes('data-lane')),
+      ).toEqual(['verification'])
+      expect(
+        wrapper.findAll('path.is-active.is-flowing').map((edge) => edge.text()),
+      ).toEqual(expect.arrayContaining(['rcx → sta', 'filler → power_analysis']))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps the Flow DAG visible alongside a non-blocking alert when a refresh error occurs', async () => {
+    state.error.value = 'ENGINEERING_SNAPSHOT_SECTION_INVALID'
+    const wrapper = render()
+    try {
+      expect(wrapper.find('.flow-empty').exists()).toBe(false)
+      expect(wrapper.find('.flow-scroll').exists()).toBe(true)
+      expect(wrapper.findAll('.flow-step-card')).toHaveLength(12)
+      expect(wrapper.findAll('.flow-edges > path').length).toBeGreaterThan(0)
+      const banner = wrapper.get('.flow-stale-banner[role="alert"]')
+      expect(banner.text()).toContain('ENGINEERING_SNAPSHOT_SECTION_INVALID')
+      await banner.get('button.flow-stale-refresh').trigger('click')
+      expect(state.refreshFlowStages).toHaveBeenCalledOnce()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows the empty error state only when no flow steps are available', () => {
+    state.steps.value = []
+    state.error.value = 'BACKEND_WORKSPACE_QUERY_FAILED'
+    const wrapper = render()
+    try {
+      expect(wrapper.find('.flow-scroll').exists()).toBe(false)
+      expect(wrapper.find('.flow-stale-banner').exists()).toBe(false)
+      expect(wrapper.get('.flow-empty[role="alert"]').text()).toContain(
+        'BACKEND_WORKSPACE_QUERY_FAILED',
+      )
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

@@ -1,20 +1,27 @@
 // @vitest-environment happy-dom
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { rememberProjectHistoryEntry } from '@/utils/projectHistory'
 import { resolveLocalProjectLaunchMode, useLocalProject } from './useLocalProject'
 
-const { pickLocalRtl, openProject, push, runAllFlow, showToast } = vi.hoisted(() => ({
-  pickLocalRtl: vi.fn(),
-  openProject: vi.fn(),
-  push: vi.fn(),
-  runAllFlow: vi.fn(),
-  showToast: vi.fn(),
-}))
+const { pickLocalRtl, openProject, push, runAllFlow, showToast, readManifest } =
+  vi.hoisted(() => ({
+    pickLocalRtl: vi.fn(),
+    openProject: vi.fn(),
+    push: vi.fn(),
+    runAllFlow: vi.fn(),
+    showToast: vi.fn(),
+    readManifest: vi.fn(),
+  }))
 
 vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: { pickLocalRtl },
 }))
 vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
+vi.mock('@/utils/projectManagementRead', () => ({
+  readProjectManagementManifest: readManifest,
+}))
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({ openProject, showToast }),
 }))
@@ -25,6 +32,8 @@ vi.mock('vue-router', () => ({
 describe('useLocalProject', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    setActivePinia(undefined as never)
+    readManifest.mockRejectedValue(new Error('projectManagement unavailable'))
     openProject.mockResolvedValue(true)
     push.mockResolvedValue(undefined)
     runAllFlow.mockResolvedValue({ operationId: 'op-run', state: 'queued' })
@@ -138,5 +147,35 @@ describe('useLocalProject', () => {
     expect(rememberProjectHistoryEntry).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     expect(runAllFlow).not.toHaveBeenCalled()
+  })
+
+  it('enriches project history from the created manifest and un-hides forgotten background tasks', async () => {
+    setActivePinia(createPinia())
+    const background = useBackgroundOperationStore()
+    background.forgetProject('/projects/gcd_top')
+    const rememberSpy = vi.spyOn(background, 'rememberProject')
+    readManifest.mockResolvedValueOnce({
+      root_path: '/projects/gcd_top',
+      name: 'GCD AI Project',
+      project_type: 'backend',
+      base_design: { pdk: 'ics55', top_module: 'gcd_top' },
+      workspaces: [],
+    })
+
+    const local = useLocalProject(vi.fn())
+    local.suggestName('gcd_top')
+    await local.open({ projectPath: '/projects/gcd_top', workspaceId: 'main' })
+
+    expect(rememberProjectHistoryEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '/projects/gcd_top',
+        path: '/projects/gcd_top',
+        name: 'GCD AI Project',
+        projectType: 'backend',
+        pdk: 'ics55',
+        topModule: 'gcd_top',
+      }),
+    )
+    expect(rememberSpy).toHaveBeenCalledWith('/projects/gcd_top')
   })
 })
