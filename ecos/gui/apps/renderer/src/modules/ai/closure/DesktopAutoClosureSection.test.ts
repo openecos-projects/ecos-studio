@@ -66,12 +66,7 @@ it('keeps expert workbench compact and delegates promotion, switching and native
   store.status.config.policy = 'workspace-write'
   const section = mount(DesktopAutoClosureSection, { props })
   expect(autoClosureStatus).not.toHaveBeenCalled()
-  await section
-    .findAll('button')
-    .find((button) => button.text() === 'RTL 快速评估')!
-    .trigger('click')
-  expect(section.emitted('rtlAssessment')).toHaveLength(1)
-  expect(autoClosureStatus).not.toHaveBeenCalled()
+  expect(section.text()).not.toMatch(/RTL Studio|导入本地 RTL|RTL 快速评估/)
   await section.get('button[aria-expanded=false]').trigger('click')
   await flushPromises()
   const request = { projectRoot: '/project', workspaceId: winner.workspaceId }
@@ -122,4 +117,16 @@ it('polls active candidates until completion and stops when collapsed', async ()
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('refreshes and shows the panel directly on the dedicated page in expert mode', async () => {
+  store.experienceMode = 'expert'
+  const section = mount(DesktopAutoClosureSection, {
+    props: { projectRoot: '/project', standalone: true },
+  })
+  await flushPromises()
+  expect(autoClosureStatus).toHaveBeenCalledExactlyOnceWith({ projectRoot: '/project' })
+  expect(section.find('button[aria-expanded]').exists()).toBe(false)
+  expect(section.get('.launch-btn').isVisible()).toBe(true)
+  expect(section.text()).not.toMatch(/RTL Studio|导入本地 RTL|RTL 快速评估/)
 })

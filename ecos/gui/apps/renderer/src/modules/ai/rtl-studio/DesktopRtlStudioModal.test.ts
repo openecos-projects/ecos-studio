@@ -133,6 +133,10 @@ it('sends refinement with current edits to a configured model and adds files to 
   await flushPromises()
   expect(applyDraft).toHaveBeenCalledWith({ projectRoot: '/existing', files: [rtl, tb] })
   expect(pickLocalRtl).not.toHaveBeenCalled()
+  const done = modal.findAll('button').find((button) => button.text() === '完成')
+  expect(done).toBeDefined()
+  await done!.trigger('click')
+  expect(modal.emitted('close')).toHaveLength(1)
 })
 
 it('rechecks local edits without a model and keeps the draft after a write conflict', async () => {

@@ -26,49 +26,11 @@
             @viewer="action('viewer')"
             @signoff="reviewSignoff"
           />
-          <details open class="tools-disclosure">
-            <summary>AI 调参与收敛工具</summary>
-            <div class="ai-workspace-tools">
-              <DesktopAutoTuningSection
-                :key="'tuning-' + workspacePath"
-                :project-root="projectRoot"
-                :workspace-id="studioWorkspaceId"
-                :requested-id="
-                  typeof route.query.tuning === 'string' ? route.query.tuning : undefined
-                "
-                @open-workspace="openRepairedWorkspace"
-              >
-                <button
-                  v-if="activeAutopilot"
-                  class="wb-button wb-pill"
-                  @click="
-                    router.push({
-                      path: '/workspace/autopilot',
-                      query: { session: activeAutopilot.sessionId },
-                    })
-                  "
-                >
-                  <i class="ri-rocket-line" />Autopilot ·
-                  {{ activeAutopilot.workspaceId }} ·
-                  {{ autopilotStatusLabel(activeAutopilot.status) }}
-                </button>
-              </DesktopAutoTuningSection>
-              <DesktopAutoClosureSection
-                :key="workspacePath"
-                :project-root="projectRoot"
-                :workspace-id="studioWorkspaceId"
-                :metrics="specMetrics"
-                :core-util="recipeMetrics.utilization"
-                :overflow="recipeMetrics.overflow"
-                @refresh="action('refresh')"
-                @open-workspace="openRepairedWorkspace"
-                @rtl-assessment="router.push('/area-estimate')"
-              />
-            </div>
-          </details>
           <WorkspaceWorkbenchHeader
             @autopilot="openAutopilot"
-            @rtl-assessment="router.push('/area-estimate')"
+            @ai-tools="openAiTools"
+            :active-tuning="activeTuning"
+            :closure-recommended="closureRecommended"
             :guided="copilot.experienceMode === 'beginner'"
             :active-autopilot="activeAutopilot"
             :name="name"
@@ -540,15 +502,11 @@ import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogVi
 import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
 import { useCopilotStore } from '@/stores/copilotStore'
-import DesktopAutoTuningSection from '@/modules/ai/tuning/DesktopAutoTuningSection.vue'
-import {
-  autopilotStatusLabel,
-  isActiveAutopilotStatus,
-  type AutopilotStatus,
-} from '@ecos/ai-core/autopilot'
+import { findActiveTuning } from '@/modules/ai/tools/activeTuning'
+import { shouldRecommendClosure } from '@/modules/ai/closure/closureRecommendation'
+import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import BeginnerWorkspaceGuide from '@/modules/ai/experience/BeginnerWorkspaceGuide.vue'
-import DesktopAutoClosureSection from '@/modules/ai/closure/DesktopAutoClosureSection.vue'
 import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
 import WorkspaceAnnotationEditor from '@/components/project-hub/WorkspaceAnnotationEditor.vue'
@@ -919,6 +877,23 @@ const activeAutopilot = computed(() => {
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
 )
+const activeTuning = computed(() =>
+  findActiveTuning(background.runnerSessions, projectRoot.value, studioWorkspaceId.value),
+)
+const closureRecommended = computed(() =>
+  shouldRecommendClosure(
+    specMetrics.value,
+    recipeMetrics.value.utilization,
+    recipeMetrics.value.overflow,
+  ),
+)
+function openAiTools() {
+  const tuning = activeTuning.value?.sessionId
+  void router.push({
+    path: '/workspace/ai-tools',
+    ...(tuning ? { query: { tuning } } : {}),
+  })
+}
 function openAutopilot() {
   if (activeAutopilot.value)
     void router.push({
@@ -1848,26 +1823,6 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 </script>
 
 <style scoped>
-.tools-disclosure {
-  flex: none;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.tools-disclosure summary {
-  cursor: pointer;
-  margin-bottom: 2px;
-}
-.ai-workspace-tools {
-  display: flex;
-  align-items: center;
-  gap: 0 8px;
-  flex-wrap: wrap;
-  flex: none;
-  min-width: 0;
-}
-.ai-workspace-tools > :has([aria-expanded='true']) {
-  width: 100%;
-}
 .workbench-v2-shell {
   position: relative;
   height: 100%;

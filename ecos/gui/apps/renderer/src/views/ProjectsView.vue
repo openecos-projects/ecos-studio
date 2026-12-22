@@ -284,6 +284,15 @@
                   <i class="ri-file-add-line" aria-hidden="true"></i>
                   <span>{{ t('projectsViewImportWorkspace') }}</span>
                 </button>
+                <button
+                  v-if="selectedProject.projectType === 'backend' && selectedProject.path"
+                  type="button"
+                  class="project-toolbar-action"
+                  data-testid="projects-rtl-assessment"
+                  @click="openRtlAssessment"
+                >
+                  RTL 快速评估
+                </button>
               </div>
             </header>
             <nav class="hub-tabs" :aria-label="hubT('hub')">
@@ -359,6 +368,8 @@
                 :key="selectedProject.path"
                 ref="projectSourcesPanel"
                 :project-root="selectedProject.path"
+                :show-rtl-studio="selectedProject.projectType === 'backend'"
+                @open-rtl-studio="openDesktopEntry('rtl_studio', selectedProject.path)"
                 :initial-file="sourceGuard.deepLink ? hubRoute.initialFile : undefined"
                 :initial-line="sourceGuard.deepLink ? hubRoute.initialLine : undefined"
                 :selected-workspace-path="sourceGuard.workspace?.workspacePath"
@@ -597,11 +608,16 @@
             @click="openSimpleRtlIntakeFromProjects"
           >
             <i class="ri-flashlight-line" aria-hidden="true"></i>
-            <span>{{
-              locale === 'zh-CN'
-                ? '极简模式：选 RTL 一键建工程并跑后端'
-                : 'Simple Mode: Select RTL & Auto-Run'
-            }}</span>
+            <span>导入本地 RTL · 极简建工程并跑后端</span>
+          </button>
+          <button
+            type="button"
+            class="secondary-button mt-2"
+            data-testid="projects-new-rtl-studio"
+            @click="openNewProjectRtlStudio"
+          >
+            <i class="ri-magic-line" aria-hidden="true"></i>
+            <span>RTL Studio · AI 生成新项目</span>
           </button>
         </header>
 
@@ -1211,7 +1227,7 @@ import {
   removeProjectHistoryEntry,
 } from '@/utils/projectHistory'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { requestConfirmation } = useConfirmDialog()
 
 type BranchDraft = WorkspaceBranchDraft
@@ -2877,6 +2893,30 @@ function closeNewProjectDialog() {
 function openSimpleRtlIntakeFromProjects() {
   closeNewProjectDialog()
   openDesktopEntry('local_intake')
+}
+
+function openNewProjectRtlStudio() {
+  closeNewProjectDialog()
+  openDesktopEntry('rtl_studio')
+}
+
+function openRtlAssessment() {
+  const project = selectedProject.value
+  const workspace =
+    selectedWorkspace.value?.status !== 'archived'
+      ? selectedWorkspace.value
+      : project.workspaces.find((item) => item.status !== 'archived')
+  void router.push({
+    path: '/area-estimate',
+    query: {
+      from: 'projects',
+      projectRoot: project.path,
+      projectName: project.name,
+      ...(workspace
+        ? { workspacePath: workspace.workspacePath, workspaceId: workspace.id }
+        : {}),
+    },
+  })
 }
 
 function openProjectMpcSelection() {

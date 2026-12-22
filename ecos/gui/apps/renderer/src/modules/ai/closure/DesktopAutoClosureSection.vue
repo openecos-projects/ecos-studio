@@ -12,7 +12,7 @@ import type {
 } from '@ecos-studio/shared'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
 import { useCopilotStore } from '@/stores/copilotStore'
-import { openDesktopEntry } from '../entry/desktopAiActions'
+import { shouldRecommendClosure } from './closureRecommendation'
 
 const props = defineProps<{
   projectRoot?: string
@@ -20,26 +20,22 @@ const props = defineProps<{
   metrics?: ClosureRecipeMetrics
   coreUtil?: number | null
   overflow?: number | null
+  standalone?: boolean
 }>()
 const emit = defineEmits<{
   openWorkspace: [id: string, signoff?: boolean]
   refresh: []
-  rtlAssessment: []
 }>()
 const store = useCopilotStore()
 const policy = computed(() => store.status?.config.policy ?? 'candidate')
-const expanded = ref(false)
+const disclosureOpen = ref(false)
+const expanded = computed(() => Boolean(props.standalone || disclosureOpen.value))
 const status = shallowRef<DesktopAutoClosureStatusResult>()
 const busy = ref(false)
 const promoting = ref<string>()
 const error = ref('')
-const needsClosure = computed(
-  () =>
-    (props.metrics?.setupWnsNs ?? 0) < 0 ||
-    (props.metrics?.holdWnsNs ?? 0) < 0 ||
-    (props.metrics?.drcCount ?? 0) > 0 ||
-    (props.coreUtil ?? 0) >= 0.75 ||
-    (props.overflow ?? 0) > 0,
+const needsClosure = computed(() =>
+  shouldRecommendClosure(props.metrics, props.coreUtil, props.overflow),
 )
 const recommended = computed(
   () => needsClosure.value && store.experienceMode === 'beginner',
@@ -133,19 +129,19 @@ watch(
     busy.value = false
     status.value = undefined
     error.value = ''
-    expanded.value = false
+    disclosureOpen.value = false
   },
 )
 watch(
   () => store.experienceMode,
   (mode) => {
-    if (mode === 'expert') expanded.value = false
+    if (mode === 'expert') disclosureOpen.value = false
   },
 )
 watch(
   [() => props.projectRoot, recommended],
   ([root, recommend]) => {
-    if (root && recommend) expanded.value = true
+    if (root && recommend) disclosureOpen.value = true
   },
   { immediate: true },
 )
@@ -192,23 +188,16 @@ function layout(workspaceId: string) {
 <template>
   <section class="closure-section">
     <div class="wb-row">
-      <button class="wb-button" @click="openDesktopEntry('rtl_studio', projectRoot)">
-        RTL Studio
-      </button>
-      <button class="wb-button" @click="openDesktopEntry('local_intake')">
-        导入本地 RTL
-      </button>
-      <button class="wb-button" @click="emit('rtlAssessment')">RTL 快速评估</button>
       <button
-        v-if="projectRoot"
+        v-if="projectRoot && !standalone"
         class="wb-button"
         :aria-expanded="expanded"
-        @click="expanded = !expanded"
+        @click="disclosureOpen = !disclosureOpen"
       >
         <i :class="expanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'" /> ICS55
         9T 自动收敛 {{ needsClosure ? '· 建议探索配方' : '' }}
       </button>
-      <template v-if="expanded">
+      <template v-if="expanded && projectRoot">
         <button class="wb-button" :disabled="busy" @click="refresh">刷新候选</button>
         <button
           v-if="status?.bestWorkspaceId"

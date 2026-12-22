@@ -35,6 +35,7 @@ const run = vi.fn(),
 const steps = [{ name: 'pre_floorplan' }]
 const currentProject = ref<{ name: string; path: string }>()
 const workspaceSession = ref({
+  state: 'active',
   workspaceId: 'handle',
   sessionId: 's',
   workspaceRevision: 7,
@@ -53,12 +54,13 @@ vi.mock('@/platform/desktop', () => ({
     timingEstimate: { run: timingRun, whatIf: timingWhatIf, cancel: timingCancel },
   }),
 }))
+const readSnapshot = vi.fn(async () => ({
+  directory: '/w',
+  flow: { steps },
+  parameters: { top_module: 'alu', clock: 'clk', frequency_max: 100 },
+}))
 vi.mock('@/api/workspaceResources', () => ({
-  getWorkspaceRuntimeSnapshotApi: async () => ({
-    directory: '/w',
-    flow: { steps },
-    parameters: { top_module: 'alu', clock: 'clk', frequency_max: 100 },
-  }),
+  getWorkspaceRuntimeSnapshotApi: () => readSnapshot(),
 }))
 vi.mock('@/api/workspace', () => ({
   updateWorkspaceConfigurationApi: (value: unknown) => update(value),
@@ -122,6 +124,7 @@ beforeEach(() => {
   currentProject.value = undefined
   run.mockResolvedValue(report())
   whatIf.mockResolvedValue(report('complete', 200))
+  pickDirectory.mockReset()
 })
 async function mountAssessment(path = '/area-estimate') {
   const router = createRouter({
@@ -129,6 +132,7 @@ async function mountAssessment(path = '/area-estimate') {
     routes: [
       { path: '/area-estimate', component: AreaEstimateView },
       { path: '/workspace/home', component: { template: '<div />' } },
+      { path: '/projects', component: { template: '<div />' } },
     ],
   })
   await router.push(path)
@@ -496,4 +500,87 @@ it('keeps combined area available when STA cannot constrain paths', async () => 
   expect(view.text()).toContain('检查顶层')
   expect(view.find('.kpis').exists()).toBe(false)
   expect(view.findAll('.scenario-card')).toHaveLength(3)
+})
+
+it.each([
+  { openPath: undefined, workspacePath: undefined, target: '/projects/alu' },
+  {
+    openPath: '/w',
+    workspacePath: '/projects/alu/build/other',
+    target: '/projects/alu/build/other',
+  },
+])(
+  'evaluates a managed project at $target without opening it',
+  async ({ openPath, workspacePath, target }) => {
+    if (openPath) currentProject.value = { name: 'Different project', path: openPath }
+    const query = new URLSearchParams({
+      from: 'projects',
+      projectRoot: '/projects/alu',
+      projectName: 'ALU',
+      ...(workspacePath ? { workspacePath, workspaceId: 'other' } : {}),
+    })
+    const view = await mountView('/area-estimate?' + query)
+    await flushPromises()
+    const link = view.get('header a')
+    expect(link.text()).toBe('← 返回项目管理')
+    expect(link.attributes('href')).toBe(
+      '/projects?projectRoot=/projects/alu' + (workspacePath ? '&workspaceId=other' : ''),
+    )
+    expect(view.get('form h2').text()).toBe('ALU')
+    expect(view.get('form').text()).toContain(target)
+    expect(view.get('form button.primary').text()).toBe('当前项目一键预估')
+    expect(view.get('form').text()).toContain('在系统目录选择器中确认项目目录')
+    pickDirectory.mockResolvedValueOnce('/projects/alu')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(readSnapshot).not.toHaveBeenCalled()
+    expect(pickDirectory).toHaveBeenCalledOnce()
+    expect(timingRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ workspacePath: '/projects/alu' }),
+    )
+    expect(recentPpa.get(target)?.[0]).toMatchObject({
+      workspace: target,
+      revision: undefined,
+    })
+    expect(view.text()).toContain('在项目管理中打开工作区后可直接写回推荐 core_util')
+    expect(view.find('section button.primary').exists()).toBe(false)
+    expect(update).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps the requested project when directory authorization is cancelled or the selection differs', async () => {
+  const view = await mountView('/area-estimate?from=projects&projectRoot=/projects/alu')
+  pickDirectory.mockResolvedValueOnce(null).mockResolvedValueOnce('/different')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(timingRun).not.toHaveBeenCalled()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(timingRun).not.toHaveBeenCalled()
+  expect(view.get('[role=alert]').text()).toContain('请选择上方显示的项目目录')
+  expect(view.get('form').text()).toContain('/projects/alu')
+})
+
+it('uses a matching open workspace revision when entering from project management', async () => {
+  currentProject.value = { name: 'Workspace', path: '/w' }
+  update.mockResolvedValueOnce({ workspaceRevision: 8 })
+  const { view, router } = await mountAssessment(
+    '/area-estimate?from=projects&projectRoot=/projects/alu&workspacePath=/w&workspaceId=main',
+  )
+  await flushPromises()
+  expect(view.get('form h2').text()).toBe('alu')
+  expect(view.get('header a').attributes('href')).toBe(
+    '/projects?projectRoot=/projects/alu&workspaceId=main',
+  )
+  expect(readSnapshot).toHaveBeenCalledOnce()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(pickDirectory).not.toHaveBeenCalled()
+  expect(recentPpa.get('/w')?.[0]?.revision).toBe(7)
+  await view.get('section button.primary').trigger('click')
+  await flushPromises()
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ workspaceHandle: 'handle', expectedWorkspaceRevision: 7 }),
+  )
+  expect(router.currentRoute.value.path).toBe('/workspace/home')
 })

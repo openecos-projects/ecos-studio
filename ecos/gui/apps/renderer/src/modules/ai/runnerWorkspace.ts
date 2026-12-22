@@ -11,7 +11,7 @@ export function useRunnerWorkspace() {
     projectRoot: string,
     id: string,
     query: Record<string, string>,
-    autopilot = false,
+    target: boolean | 'tuning' = false,
   ) => {
     const origin = currentProject.value
     const route = router.currentRoute.value
@@ -37,7 +37,12 @@ export function useRunnerWorkspace() {
     }
     if (router.currentRoute.value === route)
       await router.push({
-        path: autopilot ? '/workspace/autopilot' : '/workspace/home',
+        path:
+          target === 'tuning'
+            ? '/workspace/ai-tools'
+            : target
+              ? '/workspace/autopilot'
+              : '/workspace/home',
         query: { ...projectContext, workspaceId: id, ...query },
       })
   }

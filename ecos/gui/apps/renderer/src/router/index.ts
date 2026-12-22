@@ -66,6 +66,11 @@ const routes: RouteRecordRaw[] = [
         name: 'WorkspaceAutopilot',
         component: () => import('../modules/ai/autopilot/WorkspaceAutopilotView.vue'),
       },
+      {
+        path: 'ai-tools',
+        name: 'WorkspaceAiTools',
+        component: () => import('../modules/ai/tools/WorkspaceAiToolsView.vue'),
+      },
       // 动态步骤路由：匹配所有 flow 步骤
       // 路由验证放宽，允许任何步骤路径（由 flow.json 动态决定）
       {

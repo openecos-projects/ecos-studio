@@ -51,8 +51,8 @@ async function resumeRunner(s: RunnerActiveOperationSummary) {
     await openRunnerWorkspace(
       s.projectRoot,
       s.workspaceId,
-      { session: s.sessionId },
-      true,
+      s.kind === 'tuning' ? { tuning: s.sessionId } : { session: s.sessionId },
+      s.kind === 'tuning' ? 'tuning' : true,
     )
   } catch (e) {
     resumeError.value = String(e)

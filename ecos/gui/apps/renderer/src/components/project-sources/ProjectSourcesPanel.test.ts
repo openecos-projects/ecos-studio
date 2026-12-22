@@ -138,6 +138,25 @@ describe('ProjectSourcesPanel', () => {
     },
   )
 
+  it('offers RTL Studio in the source actions when enabled and emits the project action', async () => {
+    const wrapper = mount(ProjectSourcesPanel, {
+      props: { projectRoot: root },
+      global: { stubs: { ProjectSourceEditor: true } },
+    })
+    try {
+      await flushPromises()
+      const buttons = () => wrapper.get('.source-actions').findAll('button')
+      expect(buttons().some((button) => button.text().includes('RTL Studio'))).toBe(false)
+      await wrapper.setProps({ showRtlStudio: true })
+      await buttons()
+        .find((button) => button.text() === 'RTL Studio 生成源码')!
+        .trigger('click')
+      expect(wrapper.emitted('open-rtl-studio')).toEqual([[]])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('opens a specified constraint before the default RTL file', async () => {
     const wrapper = mount(ProjectSourcesPanel, {
       props: { projectRoot: root, initialFile: sdc, initialLine: 8 },

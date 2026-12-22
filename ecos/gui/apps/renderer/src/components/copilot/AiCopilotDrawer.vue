@@ -137,13 +137,6 @@
     <div class="context" :title="context?.workspacePath ?? undefined">
       <i class="ri-folder-3-line" aria-hidden="true"></i>
       <span>{{ workspaceLabel }}</span>
-      <button
-        type="button"
-        @click="openDesktopEntry('rtl_studio', context?.projectRoot ?? undefined)"
-      >
-        RTL Studio
-      </button>
-      <button type="button" @click="openDesktopEntry('local_intake')">本地 RTL</button>
       <span v-if="activeStep && context?.workspacePath" class="tag">{{
         activeStep
       }}</span>
@@ -250,7 +243,6 @@ import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { getOptionalDesktopApi } from '@/platform/desktop'
 import { workspaceHealth } from '../flow-insights/stepAiDiagnosis'
-import { openDesktopEntry } from '@/modules/ai/entry/desktopAiActions'
 import AgentSetup from '../AgentSetup.vue'
 import CopilotModelBar from './CopilotModelBar.vue'
 import CopilotTurnCards from './CopilotTurnCards.vue'
@@ -453,7 +445,7 @@ watch(
   () => store.launchedTuningId,
   async (id) => {
     if (!id) return
-    if (router) await router.push({ path: '/workspace/home', query: { tuning: id } })
+    if (router) await router.push({ path: '/workspace/ai-tools', query: { tuning: id } })
   },
 )
 watch(

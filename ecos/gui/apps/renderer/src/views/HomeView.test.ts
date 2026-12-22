@@ -34,6 +34,15 @@ import {
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
 import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 
+const runnerSessions = ref<
+  {
+    kind: string
+    projectRoot: string
+    workspaceId: string
+    status: string
+    sessionId: string
+  }[]
+>([])
 const workspacePath = '/projects/demo/ws_0001'
 const workspaceHandle = 'handle-demo'
 const projectRoot = '/projects/demo'
@@ -160,7 +169,10 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
   }),
 }))
 vi.mock('@/stores/backgroundOperationStore', () => ({
-  useBackgroundOperationStore: () => ({ operations: [] }),
+  useBackgroundOperationStore: () => ({
+    operations: [],
+    runnerSessions: runnerSessions.value,
+  }),
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => running.value,
@@ -216,6 +228,7 @@ beforeEach(() => {
   resetSharedFlowLogWorkspaceState()
   vi.unstubAllGlobals()
   manifest.value = null
+  runnerSessions.value = []
   outcomes.length = 0
   desktop.diagnostics.checkWorkspaceReadiness.mockReset()
   currentProject.value = { path: workspacePath }
@@ -268,7 +281,7 @@ async function render(query = '?keep=1', withFlowCards = false) {
     routes: [
       { path: '/workspace', component: HomeView },
       { path: '/workspace/projects', component: { template: '<div />' } },
-      { path: '/area-estimate', component: { template: '<div />' } },
+      { path: '/workspace/ai-tools', component: { template: '<div />' } },
     ],
   })
   await router.push('/workspace' + query)
@@ -299,26 +312,60 @@ async function render(query = '?keep=1', withFlowCards = false) {
   return { wrapper, router }
 }
 
-it.each(['.tools-disclosure', '.workbench-more'])(
-  'opens the standalone RTL assessment from %s without inline results or an auto-run query',
-  async (selector) => {
+it.each([false, true])(
+  'opens dedicated AI tools from Flow with active tuning %s',
+  async (active) => {
+    managedProject()
+    if (active)
+      runnerSessions.value = [
+        {
+          kind: 'tuning',
+          projectRoot: '/different',
+          workspaceId: 'ws_0001',
+          status: 'running',
+          sessionId: 'other-project',
+        },
+        {
+          kind: 'tuning',
+          projectRoot,
+          workspaceId: 'elsewhere',
+          status: 'running',
+          sessionId: 'other-workspace',
+        },
+        {
+          kind: 'tuning',
+          projectRoot,
+          workspaceId: 'ws_0001',
+          status: 'cancelled',
+          sessionId: 'finished',
+        },
+        {
+          kind: 'tuning',
+          projectRoot,
+          workspaceId: 'ws_0001',
+          status: 'awaiting_approval',
+          sessionId: 'tune-42',
+        },
+      ]
     const { wrapper, router } = await render('?tab=flow')
     try {
-      expect(wrapper.find('[aria-label="项目快速面积与时序评估"]').exists()).toBe(false)
-      expect(wrapper.find('[aria-label="工作区快速评估记录"]').exists()).toBe(false)
-      expect(wrapper.findComponent(WorkspaceWorkbenchHeader).exists()).toBe(true)
+      expect(wrapper.find('.tools-disclosure').exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'DesktopAutoTuningSection' }).exists()).toBe(
+        false,
+      )
+      expect(wrapper.findComponent({ name: 'DesktopAutoClosureSection' }).exists()).toBe(
+        false,
+      )
       expect(wrapper.findComponent(WorkspaceFlowDashboard).exists()).toBe(true)
-      if (selector === '.workbench-more') {
-        wrapper.get('details.tools-disclosure').element.removeAttribute('open')
-        await wrapper.get('.workbench-more summary').trigger('click')
-      }
-      await wrapper
-        .get(selector)
-        .findAll('button')
-        .find((button) => button.text() === 'RTL 快速评估')!
-        .trigger('click')
+      const button = wrapper.get('.ai-tools-entry')
+      expect(button.text()).toContain('AI 调参与收敛')
+      expect(button.text().includes('待批准')).toBe(active)
+      await button.trigger('click')
       await flushPromises()
-      expect(router.currentRoute.value.fullPath).toBe('/area-estimate')
+      expect(router.currentRoute.value).toMatchObject({
+        path: '/workspace/ai-tools',
+        query: active ? { tuning: 'tune-42' } : {},
+      })
       expect(runAllFlow).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
@@ -1336,8 +1383,8 @@ it('sets the passing workspace as the project baseline in one click', async () =
     expect(wrapper.getComponent(WorkspaceFlowDashboard).props('minimalToolbar')).toBe(
       true,
     )
-    expect(wrapper.find('.workbench-command-actions button').text()).toBe('Run Full Flow')
-    expect(wrapper.findAll('.workbench-command-actions > button')).toHaveLength(1)
+    expect(wrapper.get('.flow-run-start-button').text()).toBe('Run Full Flow')
+    expect(wrapper.findAll('.workbench-command-actions > button')).toHaveLength(2)
 
     outcomes.push(completedRun)
     emitStepEvent('flow.completed', 'sta')
@@ -1637,8 +1684,7 @@ it('offers Resume for a cancelled workspace loaded from disk', async () => {
       wrapper
         .findAll('.workbench-command-actions > button')
         .map((button) => button.text()),
-    ).toEqual(['Run Full Flow', 'Resume'])
-    expect(wrapper.get('details.tools-disclosure').attributes('open')).toBeDefined()
+    ).toEqual(['AI 调参与收敛', 'Run Full Flow', 'Resume'])
     expect(wrapper.get('.run-status').text()).toContain('Cancelled')
     expect(wrapper.get('.run-status').attributes('title')).toContain('STA')
     await wrapper.get('.run-status').trigger('click')

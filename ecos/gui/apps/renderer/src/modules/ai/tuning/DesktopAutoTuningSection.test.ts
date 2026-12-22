@@ -61,11 +61,11 @@ const session = {
     },
   ],
 }
-async function render(rows: unknown[]) {
+async function render(rows: unknown[], standalone?: boolean) {
   const { api } = bridge(rows)
   const pinia = createPinia()
   const view = mount(DesktopAutoTuningSection, {
-    props: { projectRoot, workspaceId: 'main' },
+    props: { projectRoot, workspaceId: 'main', standalone },
     global: { plugins: [pinia] },
   })
   await flushPromises()
@@ -153,4 +153,12 @@ it('exports only the mirrored receipt with the session filename', async () => {
     adoptRequiresConfirmation: true,
   })
   expect(receipt).not.toHaveProperty('rounds')
+})
+
+it('shows the tuning panel directly in standalone mode without an active session', async () => {
+  const { view } = await render([], true)
+  expect(view.find('button[aria-expanded]').exists()).toBe(false)
+  expect(view.get('[aria-label=自动调参]').isVisible()).toBe(true)
+  await click(view, '启动调参')
+  expect(view.find('dialog').exists()).toBe(true)
 })
