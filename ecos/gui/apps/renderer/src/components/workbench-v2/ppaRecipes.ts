@@ -38,6 +38,7 @@ const knobs = {
   util: ['floorplan.core_util', 'preFloorplan'],
   density: ['place.target_density', 'place'],
   overflow: ['place.stop_overflow', 'place'],
+  cellPadding: ['place.cell_padding_sites', 'place'],
   fanout: ['cts.max_fanout', 'CTS'],
 } as const
 
@@ -72,7 +73,8 @@ export function buildPpaRecipes(
     const { current, range } = parameter
     const desired = target(current)
     if (desired === current) return []
-    const precision = parameter.integer || knob === 'fanout' ? 1 : 1000
+    const precision =
+      parameter.integer || knob === 'fanout' || knob === 'cellPadding' ? 1 : 1000
     const min = Math.ceil(Math.max(lower, range?.[0] ?? lower) * precision)
     const max = Math.floor(Math.min(upper, range?.[1] ?? upper) * precision)
     if (min > max) return []
@@ -102,15 +104,15 @@ export function buildPpaRecipes(
       recommended: (metrics.setupWns ?? 0) < 0,
       tradeoff: timing,
       changes: [
-        ...change('overflow', timing, (value) => Math.min(value, 0.07), 0.02, 1),
+        ...change('overflow', timing, (value) => Math.min(value, 0.06), 0.02, 1),
         ...change(
           'density',
           timing,
-          (value) => (value > 0.55 ? value - 0.08 : value),
+          (value) => (value > 0.48 ? value - 0.08 : value),
           0.35,
           1,
         ),
-        ...change('fanout', timing, (value) => Math.min(value, 16), 8, 200),
+        ...change('fanout', timing, (value) => Math.min(value, 8), 6, 200),
       ],
     },
     {
@@ -118,8 +120,34 @@ export function buildPpaRecipes(
       recommended: (metrics.drcCount ?? 0) > 0 || (metrics.overflow ?? 0) > 0,
       tradeoff: congestion,
       changes: [
-        ...change('util', congestion, (value) => value - 0.08, 0.2, 1),
-        ...change('density', congestion, (value) => value - 0.1, 0.2, 1),
+        ...change(
+          'util',
+          congestion,
+          (value) => (value > 0.15 ? value - 0.08 : value),
+          0.15,
+          1,
+        ),
+        ...change(
+          'density',
+          congestion,
+          (value) => (value > 0.25 ? value - 0.1 : value),
+          0.25,
+          1,
+        ),
+        ...change(
+          'cellPadding',
+          congestion,
+          (value) => (value < 2 ? Math.min(2, Math.max(1, value + 1)) : value),
+          1,
+          4,
+        ),
+        ...change(
+          'fanout',
+          congestion,
+          (value) => (value > 12 || value < 10 ? 12 : value),
+          8,
+          200,
+        ),
       ],
     },
     {
@@ -132,9 +160,21 @@ export function buildPpaRecipes(
       tradeoff: area,
       changes: [
         ...(!metrics.dieMode || metrics.dieMode === 'die_util'
-          ? change('util', area, (value) => value + 0.08, 0.01, 0.75)
+          ? change(
+              'util',
+              area,
+              (value) => (value < 0.65 ? value + 0.08 : value),
+              0.01,
+              0.65,
+            )
           : []),
-        ...change('density', area, (value) => value + 0.08, 0.1, 0.75),
+        ...change(
+          'density',
+          area,
+          (value) => (value < 0.68 ? value + 0.08 : value),
+          0.1,
+          0.68,
+        ),
       ],
     },
   ]

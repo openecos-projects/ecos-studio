@@ -218,7 +218,16 @@ it('accepts an unedited deterministic proposal after approval', async () => {
 it.each([true, false])(
   'only accepts schema-checked, bounded model knobs (valid %s)',
   async (valid) => {
-    const sets = [valid ? 'floorplan.core_util=0.53' : 'floorplan.core_util=800']
+    const sets = valid
+      ? [
+          'floorplan.core_util=0.53',
+          'placement:place.cell_padding_sites=1',
+          'placement:place.routability_opt_flag=true',
+          'synthesis.strategy=DELAY 6',
+          'timing_opt.hold_margin=0.14',
+          'qor.profile=timing_critical',
+        ]
+      : ['floorplan.core_util=800']
     const content = JSON.stringify([{ label: 'test', rationale: 'spacing', sets }])
     const request = vi
       .spyOn(transport, 'providerRequest')
@@ -242,6 +251,9 @@ it.each([true, false])(
     expect(request).toHaveBeenCalledOnce()
     expect(round.plannerUsed).toBe(valid ? 'managed_llm' : 'deterministic')
     expect(h.launched[0].sets.includes(sets[0])).toBe(valid)
+    if (valid) {
+      expect(h.launched[0].sets).toEqual(sets)
+    }
     expect(request.mock.calls[0][2].body).not.toContain(h.root)
   },
 )

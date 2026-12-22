@@ -210,6 +210,12 @@ async function repair(ctx: ExecutionContext) {
       return false
     }
     const m = r.metrics
+    const symptoms = diagnosePpaSymptoms({
+      metrics: m,
+      targets: { ...a.hardTargets, targetFrequencyMhz: a.targetFrequencyMhz },
+      priors: ctx.job.priors,
+    })
+    const primarySymptom = symptoms[0]?.kind
     const recipes = buildIcs55_9tClosureRecipes(
       { coreUtil: m.coreUtilization },
       { setupWnsNs: m.setupWns, holdWnsNs: m.holdWns, drcCount: m.drcCount },
@@ -221,9 +227,44 @@ async function repair(ctx: ExecutionContext) {
     if (category === 'hold_timing')
       sets = [
         ...sets,
+        'cts.skew_bound=' + (a.repairRound % 2 === 1 ? '0.04' : '0.05'),
         'timing_opt.hold_margin=' + (0.12 + a.repairRound * 0.02).toFixed(2),
       ]
-    if (category === 'setup_timing') sets = [...sets, 'synthesis.strategy=DELAY 6']
+    if (category === 'setup_timing')
+      sets = [
+        ...sets,
+        'synthesis.strategy=DELAY 6',
+        'route.enable_timing=true',
+        'qor.profile=timing_critical',
+      ]
+    if (category === 'drc_or_congestion' && primarySymptom === 'area_over_target') {
+      const targetUtil = Math.min(
+        0.65,
+        Math.max(
+          0.42,
+          Number(
+            (
+              a.inflationEstimate?.recommendedCoreUtil ??
+              (m.coreUtilization ?? 0.45) + 0.05
+            ).toFixed(2),
+          ),
+        ),
+      )
+      sets = [
+        'synthesis.strategy=AREA 2',
+        'floorplan.core_util=' + targetUtil,
+        'qor.profile=area_optimized',
+      ]
+    } else if (
+      category === 'drc_or_congestion' &&
+      primarySymptom === 'power_over_target'
+    ) {
+      sets = [
+        'synthesis.strategy=AREA 2',
+        'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
+        'qor.profile=low_power',
+      ]
+    }
     if (category === 'emir_ir_drop')
       sets = [...sets, 'qor.profile=low_power', 'synthesis.strategy=AREA 6']
     const structural =
@@ -262,13 +303,19 @@ async function repair(ctx: ExecutionContext) {
     } else {
       const proposed = await plan(ctx, { category, metrics: m }, 1)
       if (proposed) sets = proposed[0].sets
-      else if (previous)
+      else if (previous) {
+        const currentUtil = m.coreUtilization ?? 0.45
+        const minUtil = currentUtil <= 0.25 ? 0.12 : 0.25
+        const stepped = Math.max(
+          minUtil,
+          Math.min(currentUtil, 0.45) - 0.05 * a.repairRound,
+        )
         sets = sets.map((v) =>
           v.startsWith('floorplan.core_util=')
-            ? 'floorplan.core_util=' +
-              Math.max(0.25, 0.45 - 0.05 * a.repairRound).toFixed(2)
+            ? 'floorplan.core_util=' + stepped.toFixed(2)
             : v,
         )
+      }
     }
     delete job.decision
     const round = ++a.repairRound
@@ -303,11 +350,10 @@ async function pareto(ctx: ExecutionContext) {
   ]
   if (a.searchMode === 'deep_pareto') {
     const id = 'cand_auto_' + sha256(a.id).slice(0, 12)
+    const recUtil = a.inflationEstimate?.recommendedCoreUtil ?? 0.5
+    const minParetoUtil = recUtil <= 0.25 ? 0.15 : 0.25
     const sets = [
-      'floorplan.core_util=' +
-        Math.max(0.25, (a.inflationEstimate?.recommendedCoreUtil ?? 0.5) - 0.05).toFixed(
-          2,
-        ),
+      'floorplan.core_util=' + Math.max(minParetoUtil, recUtil - 0.05).toFixed(2),
     ]
     const r = await ctx.run({
       key: 'pareto',

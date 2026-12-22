@@ -2514,7 +2514,7 @@ function createInitialConfig(
       top_module: '',
       clock: commonClockNames[0],
       frequency_max: 50,
-      max_fanout: 32,
+      max_fanout: 8,
       clock_tree: false,
       replay_enabled: false,
       manual_macro_placement: false,
@@ -2522,10 +2522,10 @@ function createInitialConfig(
       die_area_mode: dieAreaMode.value,
       die_width: 100,
       die_height: 100,
-      utilization: 0.3,
+      utilization: 0.45,
       margin: 2,
-      target_density: 0.2,
-      target_overflow: 0.1,
+      target_density: 0.55,
+      target_overflow: 0.08,
       ...source_config?.parameters,
       ...initialConfig?.parameters,
       geometry_snapshot: initialGeometrySnapshot(initialConfig) ?? true,
@@ -2642,12 +2642,14 @@ async function readProjectManifestForProject(
 
 const SYSTEM_PARAMETER_DEFAULTS: Record<string, number> = {
   frequency_max: 50,
-  max_fanout: 32,
+  max_fanout: 8,
   sta_max_parallel_corners: 1,
   die_width: 100,
   die_height: 100,
-  utilization: 0.3,
+  utilization: 0.45,
   margin: 2,
+  target_density: 0.55,
+  target_overflow: 0.08,
 }
 
 function initialDesignInputType(startStep: FlowStepName): DesignInputKey {

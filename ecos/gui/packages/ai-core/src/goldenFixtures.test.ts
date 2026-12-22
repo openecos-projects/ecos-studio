@@ -1031,6 +1031,13 @@ describe('ICS55 9T recipes', () => {
     ])
     expect(recipes[2].recommended).toBe(true)
     expect(recipes[2].sets).toContain('floorplan.core_util=0.28')
+    expect(recipes[2].sets).toContain('placement:place.cell_padding_sites=1')
+    expect(recipes[2].sets).toContain('placement:place.routability_opt_flag=true')
+    const sparse = buildIcs55_9tClosureRecipes({ coreUtil: 0.15 }, { drcCount: 4 })[2]
+    expect(sparse.sets).toContain('floorplan.core_util=0.15')
+    expect(sparse.sets).toContain('placement:place.target_density=0.27')
+    expect(sparse.sets).toContain('placement:place.cell_padding_sites=1')
+    expect(sparse.sets).toContain('placement:place.routability_opt_flag=true')
     const request = buildIcs55_9tSweepRequest(recipes)
     expect(request).toMatchObject({ from: 'Floorplan', prefix: 'closure_9t' })
     expect(buildIcs55_9tSweepRequest(recipes, { policy: 'candidate' })).toEqual({
