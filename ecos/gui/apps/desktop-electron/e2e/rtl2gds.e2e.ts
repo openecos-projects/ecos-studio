@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/launch'
 import { prepareDesign, type E2EDesign } from './support/design'
@@ -399,7 +399,7 @@ describe('product e2e: backend rtl2gds journey', () => {
 
   it.skipIf(!process.env.ECOS_E2E_LIT_SUITE)(
     'passes the signoff-lit artifact gate',
-    () => {
+    async () => {
       const suite = process.env.ECOS_E2E_LIT_SUITE
       if (!suite) {
         console.log('ECOS_E2E_LIT_SUITE unset; skipping the signoff-lit gate')
@@ -409,6 +409,16 @@ describe('product e2e: backend rtl2gds journey', () => {
       if (!existsSync(litCase)) {
         throw new Error(`Missing signoff-lit case for design ${design.name}: ${litCase}`)
       }
+      const outputPath = join(design.projectRoot, 'signoff.tar.gz')
+      await launched!.page.evaluate(
+        (payload) =>
+          window.ecosDesktop.productCommands.execute({
+            command: 'workspace.exportSignoff',
+            payload,
+          }),
+        { workspaceHandle: workspace!.workspaceHandle, outputPath },
+      )
+      expect((await stat(outputPath)).size).toBeGreaterThan(0)
       const escapedName = design.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const result = spawnSync(
         'bash',
