@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import { isUnsupportedTuningKey } from '@ecos/ai-core'
 import {
   isWorkspaceRepairAction,
   validRepairWorkspaceId,
@@ -16,6 +17,7 @@ import { jumpLabel, type DiagnosticJump } from './diagnosticActions'
 import {
   buildNoticeConfigPlan,
   buildRepairConfigPlan,
+  extractActionParameters,
   localizeReadinessSummary,
   localizeStepNotice,
   repairParameterMeta,
@@ -80,20 +82,23 @@ const sourceWorkspaceId = computed(
 
 const fixedFrame = computed(() =>
   Boolean(
-    props.diagnosis?.overflowPct &&
-    (props.workspaceParams?.fixedFrame ||
-      props.workspaceParams?.['floorplan.die_builder.mode'] === 'mpc-frame' ||
-      /mpc-frame/i.test(props.diagnosis.rawSummary ?? '')),
+    props.workspaceParams?.fixedFrame ||
+    props.workspaceParams?.['floorplan.die_builder.mode'] === 'die_size' ||
+    props.workspaceParams?.['floorplan.die_builder.mode'] === 'mpc-frame' ||
+    /mpc-frame/i.test(props.diagnosis?.rawSummary ?? ''),
   ),
 )
 const configPlan = computed(() =>
-  props.diagnosis && !fixedFrame.value
-    ? buildRepairConfigPlan(props.diagnosis, props.workspaceParams)
+  props.diagnosis
+    ? buildRepairConfigPlan(props.diagnosis, {
+        ...props.workspaceParams,
+        fixedFrame: fixedFrame.value,
+      })
     : undefined,
 )
 
 const rescue = computed(() =>
-  fixedFrame.value
+  fixedFrame.value || configPlan.value
     ? undefined
     : rescuePlan(
         props.workspaceParams?.['floorplan.core_util'],
@@ -597,11 +602,19 @@ function noticeAction(notice: PersistedStepNotice) {
   }
 }
 
-const primaryAction = computed(() => props.diagnosis?.actions[0])
+// Action buttons must not re-enable a stale patch which was withheld from the editor.
+const visibleActions = computed(() =>
+  (props.diagnosis?.actions ?? []).filter(
+    (action) =>
+      !Object.keys(extractActionParameters(action)).some(
+        (key) =>
+          isUnsupportedTuningKey(key) || key.split(':').at(-1) === 'floorplan.core_util',
+      ),
+  ),
+)
+const primaryAction = computed(() => visibleActions.value[0])
 const secondaryActions = computed(() =>
-  (props.diagnosis?.actions ?? [])
-    .slice(1)
-    .filter((action) => action.ui_target !== 'agent'),
+  visibleActions.value.slice(1).filter((action) => action.ui_target !== 'agent'),
 )
 const coordsAction = computed(() =>
   props.diagnosis?.actions.find((action) => action.ui_target === 'chip_viewer.coords'),
@@ -732,7 +745,10 @@ const hasContent = computed(() =>
           {{ suggestion }}
         </p>
 
-        <p v-if="fixedFrame" class="wb-warn">
+        <p
+          v-if="fixedFrame && diagnosis.category === 'physical_capacity'"
+          class="wb-warn"
+        >
           {{
             label(
               'Fixed frame. Check area limits before changing utilization.',

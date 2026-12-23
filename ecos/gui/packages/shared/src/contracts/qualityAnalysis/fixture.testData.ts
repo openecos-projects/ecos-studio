@@ -177,3 +177,97 @@ export function qualityReportFixture(
     },
   }
 }
+
+/** Authorized, single-change example. Keep the original fixture as a v1 legacy report. */
+export function qualityTuningFixture(
+  workspaceId = 'ws_current',
+  workspaceRevision = 1,
+  trialWorkspaceId = 'ws_trial',
+) {
+  const report = qualityReportFixture(workspaceId, workspaceRevision)
+  const key = 'timing_opt.hold_margin'
+  const objective = 'sta_setup_wns'
+  const from = 0.1
+  const to = 0.05
+  report.states = {
+    execution: 'completed',
+    gate: 'passed',
+    evidence: 'complete',
+    delivery: 'not_requested',
+    eligibility: 'review',
+  }
+  report.metrics = { [objective]: 0.01 }
+  report.history.total = report.history.sampled = 2
+  report.history.workspaces[0].states = { ...report.states }
+  report.history.workspaces.push({
+    ...report.history.workspaces[0],
+    workspaceId: trialWorkspaceId,
+    sourceWorkspaceId: workspaceId,
+    match: 'verified',
+  })
+  report.parameters.complete = true
+  report.parameters.records.push({
+    key,
+    step: null,
+    type: 'float',
+    unit: 'ns',
+    firstAffected: 'timing_opt',
+    outputOnly: false,
+    source: 'workspace',
+    status: 'resolved',
+    current: from,
+    resolved: from,
+    config: from,
+    range: [0, null],
+  })
+  report.comparison.objectives = [objective]
+  report.comparison.catalog.push({ metric: objective, unit: 'ns', direction: 'maximize' })
+  report.comparison.points[0] = {
+    ...report.comparison.points[0],
+    status: 'screen',
+    parameterChanges: 0,
+    metrics: { ...report.metrics },
+  }
+  report.comparison.points.push({
+    ...report.comparison.points[0],
+    workspaceId: trialWorkspaceId,
+    match: 'verified',
+    parameterChanges: 1,
+    pareto: true,
+    metrics: { [objective]: 0.02 },
+  })
+  report.comparison.experiments.push({
+    workspaceId: trialWorkspaceId,
+    key,
+    from,
+    to,
+    type: 'verify',
+    improved: [objective],
+    regressed: [],
+    repeats: 1,
+    conflicts: 0,
+    checks: ['isolate_parameter', 'remeasure_objectives'],
+  })
+  report.comparison.nextAction = 'verify_one_change'
+  const tuning: NonNullable<QualityAnalysisReport['tuning']> = {
+    ruleVersion: 'ecc.tuning/1',
+    decisionDigest: '2'.repeat(64),
+    action: 'verify_project',
+    reasons: ['project_verified'],
+    selection: { source: 'project', key, from, to, workspaceId: trialWorkspaceId },
+    references: [
+      {
+        source: 'project',
+        key,
+        value: to,
+        workspaceId: trialWorkspaceId,
+        disposition: 'supports',
+        reason: 'project_verified',
+        origin: null,
+        samples: 1,
+      },
+    ],
+    omitted: 0,
+  }
+  return { ...report, tuning }
+}

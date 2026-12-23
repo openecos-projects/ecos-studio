@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { QualityAnalysisReport } from '@ecos-studio/shared'
 import { analysisLabel } from '../analysisI18n'
 import { duration } from '../analysisFormat'
+import RecordedParameter from './RecordedParameter.vue'
 import {
   formatValue,
   qualityLabel,
@@ -11,26 +12,39 @@ import {
 } from './qualityLabels'
 
 type Finding = QualityAnalysisReport['findings'][number]
-type Destination = 'timing' | 'physical' | 'power' | 'stages' | 'tuning'
+type Destination = 'timing' | 'physical' | 'power' | 'stages' | 'resources' | 'parameters'
 
-function destination(entry: Finding): Destination | undefined {
+type Target = [Destination, string?] | 'scope' | 'coverage' | 'overview'
+function destination(entry: Finding): Target | undefined {
   switch (entry.action) {
-    case 'inspect_io_constraints':
     case 'review_hold_paths':
+      return ['timing', 'hold']
     case 'review_setup_paths':
+      return ['timing', 'setup']
+    case 'inspect_io_constraints':
     case 'inspect_drv':
-      return 'timing'
+      return ['timing']
     case 'review_power_model':
-      return 'power'
+      return ['power']
     case 'inspect_geometry':
-      return entry.code === 'flow_failure' ? 'stages' : 'physical'
+      return entry.code === 'flow_failure' ? ['stages'] : ['physical', 'drc']
     case 'trace_connectivity':
+      return ['physical', 'lvs']
     case 'review_antenna':
     case 'check_equivalence':
-      return 'physical'
+      return ['physical']
     case 'inspect_resource_limits':
+      return ['resources']
     case 'verify_parameters':
-      return 'tuning'
+      return ['parameters']
+    case 'inspect_tool_failure':
+    case 'verify_scope':
+      return 'scope'
+    case 'verify_coverage':
+    case 'verify_artifacts':
+      return 'coverage'
+    case 'review_gate':
+      return 'overview'
     default:
       return undefined
   }
@@ -38,6 +52,7 @@ function destination(entry: Finding): Destination | undefined {
 const props = defineProps<{ report: QualityAnalysisReport; locale: QualityLocale }>()
 const emit = defineEmits<{
   select: [page: Destination, key?: string]
+  overview: []
 }>()
 const label = (en: string, zh: string) => (props.locale === 'zh' ? zh : en)
 const t = (code: string) => qualityLabel(props.locale, code)
@@ -59,9 +74,19 @@ function highestReading(key: Reading) {
 }
 const longest = computed(() => highestReading('currentSeconds'))
 const largest = computed(() => highestReading('currentPeakRssMiB'))
+const execution = ref<HTMLDetailsElement>()
+const coverage = ref<HTMLDetailsElement>()
 function follow(entry: Finding) {
-  const page = destination(entry)
-  if (page) emit('select', page)
+  const target = destination(entry)
+  if (!target) return
+  if (Array.isArray(target)) return emit('select', ...target)
+  if (target === 'overview') return emit('overview')
+  const details = target === 'scope' ? execution.value : coverage.value
+  if (details) {
+    details.open = true
+    details.querySelector('summary')?.focus({ preventScroll: true })
+    details.scrollIntoView?.({ block: 'start' })
+  }
 }
 const scope = computed(() => props.report.scope)
 const spanRows = computed(
@@ -86,29 +111,37 @@ const destinations = computed(
       {
         page: 'timing',
         label: 'Setup WS',
+        check: 'setup',
         value: formatValue(props.report.timing.setup.wnsNs, 'ns'),
       },
       {
         page: 'timing',
         label: 'Hold WS',
+        check: 'hold',
         value: formatValue(props.report.timing.hold.wnsNs, 'ns'),
       },
       {
         page: 'physical',
         label: 'DRC',
+        check: 'drc',
         value: formatValue(props.report.evidence.physical.drc.total),
       },
       {
         page: 'physical',
         label: 'LVS',
+        check: 'lvs',
         value: formatValue(props.report.evidence.physical.lvs.total),
       },
       {
         page: 'power',
+        check: undefined,
         label: label('Power', '总功耗'),
         value: formatValue(props.report.evidence.power.totalUw, 'µW'),
       },
     ] as const,
+)
+const parameters = computed(
+  () => new Map(props.report.parameters.records.map((record) => [record.key, record])),
 )
 const changed = computed(() =>
   props.report.parameters.records.filter(
@@ -126,7 +159,8 @@ const changed = computed(() =>
         :key="item.label"
         class="ea-btn qa-metric"
         type="button"
-        @click="emit('select', item.page)"
+        :data-metric="item.check"
+        @click="emit('select', item.page, item.check)"
       >
         <span class="qa-kicker">{{ item.label }} ↗</span>
         <strong>{{ item.value }}</strong>
@@ -134,7 +168,9 @@ const changed = computed(() =>
     </div>
     <section class="ea-card">
       <div class="ea-toolbar">
-        <h3>{{ label('What needs attention', '需要处理的问题') }}</h3>
+        <h3>
+          {{ label('Recorded constraints and observations', '调优约束与观察记录') }}
+        </h3>
         <div class="ea-row">
           <button
             v-for="kind of filters"
@@ -154,6 +190,14 @@ const changed = computed(() =>
           </button>
         </div>
       </div>
+      <p class="ea-muted">
+        {{
+          label(
+            'Check the original gate or step record first. Parameter links show recorded values and do not imply a recommendation.',
+            '调整参数前，请核对原门禁或步骤记录。关联参数用于追溯取值来源，不代表调参建议。',
+          )
+        }}
+      </p>
       <div class="ea-queue ea-stack" v-if="rows.length">
         <article
           v-for="entry of rows"
@@ -173,7 +217,7 @@ const changed = computed(() =>
                 reading(entry.value, entry.unit)
               }}</b>
               <span class="ea-muted" v-if="entry.threshold != null">
-                {{ label('Required', '要求') }} {{ entry.operator }}
+                {{ label('Recorded limit', '原记录要求') }} {{ entry.operator }}
                 {{ reading(entry.threshold, entry.unit) }}
               </span>
             </div>
@@ -181,12 +225,21 @@ const changed = computed(() =>
               {{ label('Affected steps', '受影响步骤') }} ·
               {{ entry.affectedSteps.join(' → ') }}
             </div>
-            <div class="qa-source" :title="entry.id">
-              {{ [entry.gate, entry.source].filter(Boolean).join(' · ') }}
+            <div class="qa-origin">
+              <span v-if="entry.gate"
+                >{{ label('Gate', '门禁') }}
+                <code class="qa-source">{{ entry.gate }}</code></span
+              >
+              <span
+                >{{ label('Source', '来源') }}
+                <code class="qa-source" :title="entry.id">{{
+                  entry.source || '—'
+                }}</code></span
+              >
             </div>
           </div>
           <div class="ea-stack">
-            <strong>{{ label('Next check', '下一步核查') }}</strong>
+            <strong>{{ label('Evidence to check', '核查依据') }}</strong>
             <div v-if="destination(entry)">
               <button
                 type="button"
@@ -199,15 +252,14 @@ const changed = computed(() =>
             </div>
             <span v-else>{{ t(entry.action) }}</span>
             <div class="qa-tags" v-if="entry.relatedKeys.length">
-              <button
-                type="button"
-                class="ea-link"
+              <RecordedParameter
                 v-for="key of entry.relatedKeys.slice(0, 2)"
                 :key="key"
-                @click="emit('select', 'tuning', key)"
-              >
-                {{ key }} ↗
-              </button>
+                :name="key"
+                :record="parameters.get(key)"
+                :locale="locale"
+                @inspect="emit('select', 'parameters', $event)"
+              />
             </div>
             <details v-if="entry.relatedKeys.length > 2">
               <summary>
@@ -215,15 +267,14 @@ const changed = computed(() =>
                 {{ entry.relatedKeys.length - 2 }}
               </summary>
               <div class="qa-tags">
-                <button
-                  type="button"
-                  class="ea-link"
+                <RecordedParameter
                   v-for="key of entry.relatedKeys.slice(2)"
                   :key="key"
-                  @click="emit('select', 'tuning', key)"
-                >
-                  {{ key }} ↗
-                </button>
+                  :name="key"
+                  :record="parameters.get(key)"
+                  :locale="locale"
+                  @inspect="emit('select', 'parameters', $event)"
+                />
               </div>
             </details>
           </div>
@@ -240,14 +291,17 @@ const changed = computed(() =>
     </section>
     <section class="ea-card">
       <div class="ea-toolbar">
-        <h3>{{ label('Learn from this project', '用本项目的历史结果规划下一轮') }}</h3>
-        <button type="button" class="ea-btn qa-primary" @click="emit('select', 'tuning')">
-          {{ label('Estimate resources & compare PPA', '预估资源与对比 PPA') }} →
+        <h3>{{ label('Measured step costs', '步骤实测开销') }}</h3>
+        <button
+          type="button"
+          class="ea-btn qa-primary"
+          data-action="resources"
+          @click="emit('select', 'resources')"
+        >
+          {{ label('View project history & estimates', '查看项目历史与资源预估') }} →
         </button>
       </div>
       <span class="ea-muted">
-        {{ label('Workspaces sampled, including this one', '已采样工作区，含当前') }} ·
-        {{ report.history.sampled }} / {{ report.history.total }} ·
         {{ label('Recorded steps', '步骤记录') }} {{ report.history.steps.length }} ·
         {{ label('Verified peers', '已验证可比的工作区') }}
         {{ report.history.workspaces.filter((w) => w.match === 'verified').length }}
@@ -283,18 +337,17 @@ const changed = computed(() =>
           >{{ label('Parameter overrides or conflicts', '覆盖或来源冲突的参数') }} ·
           {{ changed.length }}</span
         >
-        <button
+        <RecordedParameter
           v-for="row of changed.slice(0, 4)"
           :key="row.key"
-          type="button"
-          class="ea-link"
-          @click="emit('select', 'tuning', row.key)"
-        >
-          {{ row.key }} ↗
-        </button>
+          :name="row.key"
+          :record="row"
+          :locale="locale"
+          @inspect="emit('select', 'parameters', $event)"
+        />
       </div>
     </section>
-    <details class="ea-card">
+    <details ref="execution" class="ea-card">
       <summary>
         {{ label('Execution scope', '执行范围') }} · {{ scope.completedSteps.length }} /
         {{ scope.requestedSteps.length }} ·
@@ -305,6 +358,10 @@ const changed = computed(() =>
         }}
       </summary>
       <dl class="qa-steps">
+        <dt>{{ label('Recorded run status', '执行记录') }}</dt>
+        <dd>{{ t(report.states.execution) }}</dd>
+        <dt>{{ label('Step range', '起止步骤') }}</dt>
+        <dd>{{ scope.startStep ?? '—' }} → {{ scope.endStep ?? '—' }}</dd>
         <template v-for="[name, steps] of spanRows" :key="name">
           <dt>{{ name }}</dt>
           <dd>{{ steps.join(' → ') || '—' }}</dd>
@@ -317,7 +374,7 @@ const changed = computed(() =>
         <dd class="qa-source">{{ scope.source }}</dd>
       </dl>
     </details>
-    <details class="ea-card">
+    <details ref="coverage" class="ea-card">
       <summary>
         {{ label('Evidence gaps and provenance', '证据缺口与来源') }} ·
         {{ report.issues.length }}
@@ -331,7 +388,11 @@ const changed = computed(() =>
           </div>
         </div>
         <dl class="qa-steps">
-          <dt>{{ label('Rule version', '规则版本') }}</dt>
+          <dt>{{ label('Evidence coverage', '证据覆盖') }}</dt>
+          <dd>{{ t(report.states.evidence) }}</dd>
+          <dt>{{ label('Analysis version', '分析版本') }}</dt>
+          <dd class="qa-source">{{ report.analysisVersion }}</dd>
+          <dt>{{ label('Comparison rules', '对照规则版本') }}</dt>
           <dd>{{ report.comparison.ruleVersion }}</dd>
           <dt>{{ label('Data digest', '数据指纹') }}</dt>
           <dd class="qa-source">{{ report.comparison.dataDigest }}</dd>
@@ -357,6 +418,13 @@ const changed = computed(() =>
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(170px, 2fr);
   gap: 12px;
+}
+.qa-origin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 .qa-finding .ea-link {
   max-width: 100%;

@@ -311,10 +311,7 @@ export function buildClosureBlockers(
       severity: 'warn',
       domainTab: 'physical',
       title: t('earlyWarning') + ' · ' + earlyWarning.severity,
-      detail: [...earlyWarning.reasons, earlyWarning.recommendedAction]
-        .filter(Boolean)
-        .join(' · '),
-      paramStep: earlyWarning.rerunFromStep ?? 'placement',
+      detail: earlyWarning.reasons.join(' · '),
       layoutStep: 'placement',
     })
   }

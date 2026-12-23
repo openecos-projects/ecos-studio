@@ -37,6 +37,7 @@ export interface WorkspaceConfigurationSummary {
   topModule: string
   dieArea: number | null
   coreUtilization: number | null
+  fixedOutline?: boolean
   siteWidthDbu?: number
   maxFanout: number | null
   clock: string

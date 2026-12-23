@@ -1,3 +1,5 @@
+import { isConfirmedCongestion, nextCoreUtilForCongestion } from '@ecos/ai-core'
+
 export const intensities = ['conservative', 'balanced', 'aggressive'] as const
 export type RecipeIntensity = (typeof intensities)[number]
 export type RecipeId = 'timing' | 'congestion' | 'area'
@@ -27,6 +29,8 @@ export interface RecipeMetrics {
   setupWns?: number | null
   drcCount?: number | null
   overflow?: number | null
+  routeLaTotalOverflow?: number | null
+  fixedOutline?: boolean
   utilization?: number | null
   dieArea?: number | null
   maxDieArea?: number | null
@@ -61,6 +65,33 @@ export function buildPpaRecipes(
     'A more compact floorplan may increase congestion and reduce timing margin.',
     '更紧凑的布局可能增加拥塞并减少时序裕量。',
   )
+  function congestionChange(): RecipeChange[] {
+    const [key, earliestAffectedStep] = knobs.util
+    const parameter = parameters.find((param) => param.key === key)
+    if (!parameter || parameter.integer) return []
+    const proposed = nextCoreUtilForCongestion(
+      parameter.current,
+      metrics,
+      metrics.dieMode === 'die_size',
+    )
+    if (
+      proposed == null ||
+      proposed < (parameter.range?.[0] ?? 0) ||
+      proposed > (parameter.range?.[1] ?? 1)
+    )
+      return []
+    // A density increment has a physical meaning independent of the UI intensity.
+    return [
+      {
+        key,
+        current: parameter.current,
+        proposed,
+        tradeoff: congestion,
+        earliestAffectedStep,
+        step: parameter.step,
+      },
+    ]
+  }
   function change(
     knob: keyof typeof knobs,
     tradeoff: string,
@@ -119,16 +150,10 @@ export function buildPpaRecipes(
     },
     {
       id: 'congestion',
-      recommended: (metrics.drcCount ?? 0) > 0 || (metrics.overflow ?? 0) > 0,
+      recommended: isConfirmedCongestion(metrics),
       tradeoff: congestion,
       changes: [
-        ...change(
-          'util',
-          congestion,
-          (value) => (value > 0.15 ? value - 0.08 : value),
-          0.15,
-          1,
-        ),
+        ...congestionChange(),
         ...change(
           'density',
           congestion,
@@ -149,21 +174,11 @@ export function buildPpaRecipes(
     {
       id: 'area',
       recommended:
-        (metrics.utilization ?? 1) < 0.45 ||
-        (metrics.dieArea != null &&
-          metrics.maxDieArea != null &&
-          metrics.dieArea > metrics.maxDieArea),
+        metrics.dieArea != null &&
+        metrics.maxDieArea != null &&
+        metrics.dieArea > metrics.maxDieArea,
       tradeoff: area,
       changes: [
-        ...(!metrics.dieMode || metrics.dieMode === 'die_util'
-          ? change(
-              'util',
-              area,
-              (value) => (value < 0.65 ? value + 0.08 : value),
-              0.01,
-              0.65,
-            )
-          : []),
         ...change(
           'density',
           area,

@@ -5,15 +5,21 @@ import {
   limits,
   nonBlankNumber,
   type Constraint,
-  type Experiment,
+  type EvidencePage,
   type Query,
   type TuningProps,
 } from './tuningModel'
 import MeasuredChanges from './MeasuredChanges.vue'
 import PpaTradeoffs from './PpaTradeoffs.vue'
+import TuningDecision from './TuningDecision.vue'
 
 const props = defineProps<TuningProps & { baseline?: { id: string } }>()
-const emit = defineEmits<{ preview: [changes: Query]; draft: [experiment: Experiment] }>()
+const emit = defineEmits<{
+  preview: [changes: Query]
+  inspect: [digest: string]
+  evidence: [page: EvidencePage]
+  origin: [key: string]
+}>()
 const { t, term, metric } = useTuningLabels(props)
 const comparison = computed(() => props.report.comparison)
 const baselineList = useId()
@@ -127,8 +133,10 @@ const invalid = computed(
 
 function preview() {
   if (props.pending || invalid.value) return
+  id.value = id.value.trim()
+  for (const c of rules.value) c.value = String(Number(c.value))
   emit('preview', {
-    compare: id.value.trim() || undefined,
+    compare: id.value || undefined,
     objectives: [...objectives.value],
     constraints: rules.value.map((c) => ({ ...c, value: Number(c.value) })),
   })
@@ -138,19 +146,12 @@ function preview() {
 <template>
   <div class="ea-stack">
     <section class="ea-card">
-      <header class="ea-toolbar">
-        <h3>{{ t('Choose a baseline and goals', '选择基线与优化目标') }}</h3>
-        <span class="ea-muted"
-          >{{ t('Current', '当前') }} · {{ report.workspaceId }} · r{{
-            report.workspaceRevision
-          }}</span
-        >
-      </header>
+      <h3>{{ t('Tuning goals and constraints', '调优目标与约束') }}</h3>
       <form @submit.prevent="preview">
         <fieldset class="ea-stack" :disabled="pending">
           <div class="ea-row">
             <label class="ea-row qt-grow">
-              {{ t('Baseline', '历史基线') }}
+              {{ t('Baseline (optional)', '历史基线（可选）') }}
               <input
                 ref="baselineField"
                 v-model="id"
@@ -269,20 +270,22 @@ function preview() {
                 class="ea-btn qt-action"
                 :disabled="invalid || pending"
               >
-                {{ t('Recalculate', '重新对比') }}
+                {{ t('Update analysis', '更新分析') }}
               </button>
             </div>
           </div>
           <div class="ea-muted">
             {{
               t(
-                'Goals and constraints filter candidates. Signoff requirements stay unchanged.',
-                '目标与约束仅用于筛选候选，原有签核要求保持不变。',
+                'ECC evaluates the selected goals and constraints using project measurements. No parameters are saved.',
+                'ECC 按所选目标和约束分析项目实测数据。更新分析不会保存参数。',
               )
             }}
           </div>
           <div
-            v-if="byKey.has('sta_setup_wns') || byKey.has('sta_hold_wns')"
+            v-if="
+              objectives.some((id) => id === 'sta_setup_wns' || id === 'sta_hold_wns')
+            "
             class="qt-note"
           >
             {{
@@ -292,7 +295,10 @@ function preview() {
               )
             }}
           </div>
-          <div v-if="byKey.has('power_analysis_computed_total_uw')" class="qt-note">
+          <div
+            v-if="objectives.includes('power_analysis_computed_total_uw')"
+            class="qt-note"
+          >
             {{
               t(
                 'Total power sums dynamic and leakage estimates. Verify switching activity before comparing.',
@@ -336,17 +342,20 @@ function preview() {
       {{
         t(
           'Edits pending. The results below use the previous selection.',
-          '待重新对比。下方结果仍对应上一次选择。',
+          '目标或基线尚未更新。下方结果仍对应上一次选择。',
         )
       }}
     </div>
-    <div class="ea-note" role="status">{{ term(comparison.nextAction) }}</div>
-    <MeasuredChanges
+    <TuningDecision
       :report="report"
       :locale="locale"
-      :disabled="dirty || pending"
-      @draft="emit('draft', $event)"
+      :disabled="dirty || invalid || pending"
+      :stale="stale"
+      @inspect="emit('inspect', $event)"
+      @evidence="emit('evidence', $event)"
+      @origin="emit('origin', $event)"
     />
+    <MeasuredChanges :report="report" :locale="locale" />
     <PpaTradeoffs
       :report="report"
       :locale="locale"
@@ -358,6 +367,10 @@ function preview() {
         {{ t('Rule and data versions', '规则与数据版本') }} · {{ comparison.ruleVersion }}
       </summary>
       <div class="ea-stack">
+        <div v-if="report.tuning">
+          {{ t('ECC decision', 'ECC 建议') }} · {{ report.tuning.ruleVersion }} ·
+          <code>{{ report.tuning.decisionDigest }}</code>
+        </div>
         <div>
           {{ t('Measurements', '实测数据') }} · <code>{{ comparison.dataDigest }}</code>
         </div>

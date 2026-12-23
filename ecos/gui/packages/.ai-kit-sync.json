@@ -23,7 +23,7 @@
     },
     {
       "path": "ai-core/src/areaEstimator.test.ts",
-      "sha256": "e712d881d1c9a160667fc64861f10dfa60529678f49aaafd1f77d472d1a5ed32"
+      "sha256": "9268e65e11014144027c0292a33bfed4d5cbc61fdd14dcf739711a0537965b7c"
     },
     {
       "path": "ai-core/src/areaEstimator.ts",
@@ -39,7 +39,7 @@
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "404616e75a376befd8ec555876b0cf731f6c0c4b3c52e43696547a777adf3778"
+      "sha256": "4702c219a8b3a7291810a530bcc771b836c04a1a02438c0111e15d49280f23b4"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -55,7 +55,7 @@
     },
     {
       "path": "ai-core/src/diagnosis.ts",
-      "sha256": "44b311af006c61469f8e155bdf2ab6f6d2cb5dd6779628b856ebcb04f1cb532b"
+      "sha256": "96309c14b6f180b9e0da006f0083a9523e233a1fe6bcb3f61fee0452cfd72341"
     },
     {
       "path": "ai-core/src/eventNormalizer.ts",
@@ -63,23 +63,31 @@
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "f47d51e1cc58ea38f8b5101e85bad197d46852b7f9109297f2a72d89c4299b99"
+      "sha256": "82d6c026058ab1b7e9323f605943ace07428fd5923a35fd15c552b2a4ee4b0e9"
     },
     {
       "path": "ai-core/src/index.ts",
-      "sha256": "acbd4eef6c81db85406959ae55922177777c696d619be7a9349e8fd9999a9ee9"
+      "sha256": "e4b921ec361ac617b789305a1a3fa5af935d0452630f5c738a58448120f0ba58"
     },
     {
       "path": "ai-core/src/intake.ts",
       "sha256": "dae77e83a171fe9fc36e74a33d8af025f8289840d7c1d2daab54fc28c1cb1a85"
     },
     {
+      "path": "ai-core/src/physicalEvidence.test.ts",
+      "sha256": "3b216dae28ddc1e3e2c3b2e0e483bab6d21e50da4dc7725726cfb4562b10d0a5"
+    },
+    {
+      "path": "ai-core/src/physicalEvidence.ts",
+      "sha256": "e00a3bf6200ade5da4152bb2e3cf85ac48b3f18a17689197e91e34daf1bba8ab"
+    },
+    {
       "path": "ai-core/src/playbook.ts",
-      "sha256": "cfec4fc3fc6ee93eaa522be783b867ef2b0983741673e9537568dfb31ba6d811"
+      "sha256": "4a9b5e75f8e5e698e3ae04175ae0d85f38d0e9be3fbfacbd7c6924fda1b174cc"
     },
     {
       "path": "ai-core/src/ppaSolver.ts",
-      "sha256": "81b79584239d00a44cc72ccdf516d1df3df98cfda969fa7745ec3bf97e7a66aa"
+      "sha256": "2104eb200edb834403a8b3cb21bcf8c41a9ed5c62f54497763da408d97074a53"
     },
     {
       "path": "ai-core/src/proposalPolicy.test.ts",
@@ -107,11 +115,11 @@
     },
     {
       "path": "ai-core/src/tuning.ts",
-      "sha256": "3e403c75a2b63fe6705309e97b868d34e9ef2a1fd5eece302da758655f2c8142"
+      "sha256": "82995100720a70bafe533965581faa9917343ebfd93e928321569aa94e7a71c7"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
-      "sha256": "798e472e137c4e71bbc702438381900a3925cb16c8445e7988c96b1e1294a06d"
+      "sha256": "50a50d6702cf48dfb014c8955e83b13a084e7066af3bf865613f6297700e1d07"
     },
     {
       "path": "ai-core/src/verilog.ts",
@@ -135,11 +143,11 @@
     },
     {
       "path": "ai-ui/src/components/AiAutoClosurePanel.vue",
-      "sha256": "e3eaea291392a7d721d5e09f8a1a1ec9edd4c42bbec587159e39819cefcb7b33"
+      "sha256": "454ef63d7e9cfcf4c93a57b673060e527314eb5a1b01bbbee1961f9bafc3dbbd"
     },
     {
       "path": "ai-ui/src/components/AiAutoTuningPanel.vue",
-      "sha256": "52b8c82f8ab1f386de4bf0a71d571585d8ee9ae0effb3b3f2bb002f9ec41b252"
+      "sha256": "cb36c57de9d74ec250c50c0ca220ccc92a4eb46439eccbe642ae214187a9173f"
     },
     {
       "path": "ai-ui/src/components/AiAutopilotDecisionCard.vue",
@@ -195,7 +203,7 @@
     },
     {
       "path": "ai-ui/src/components/AiPhase2Cards.test.ts",
-      "sha256": "9e70c6ba487eee981c783c9e510d68a456d6a581e469aaba15cf535291c19154"
+      "sha256": "89126b7b37b3b28433928d4239e0266072aaaf137822b40d9ca0fe9bc5873a06"
     },
     {
       "path": "ai-ui/src/components/AiPhase3Cards.test.ts",
@@ -274,5 +282,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "bd6238472cd8e62121a605662ef94968b3b87c2aaf5bedefebd54c2cf9bc1619"
+  "bundleSha256": "ccd53e0df01d3afffaba52b5fceb1c6e6f28b7dba434fca690ea2884eecadd98"
 }

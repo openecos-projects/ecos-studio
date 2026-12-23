@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
 import { activeEntry } from '@/modules/ai/entry/desktopAiActions'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -984,30 +985,39 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(request()).toEqual({ projects: [] })
   })
 
-  it('opens quality analysis for the selected backend workspace', async () => {
-    vi.mocked(loadProjectHistory).mockResolvedValue([historyProject(1)])
-    testState.openProject.mockResolvedValue(true)
-    const wrapper = mountHub()
-    await flushPromises()
-    try {
-      const button = wrapper
-        .findAll('.hub-project-actions button')
-        .find((b) => b.text() === 'Chip quality & tuning')
-      await button!.trigger('click')
+  it.each([
+    ['en', 'Project tuning'],
+    ['zh-CN', '项目调优'],
+  ] as const)(
+    'opens project tuning for the selected backend workspace in %s',
+    async (locale, label) => {
+      vi.mocked(loadProjectHistory).mockResolvedValue([historyProject(1)])
+      testState.openProject.mockResolvedValue(true)
+      const { setLocale } = useI18n()
+      setLocale(locale)
+      const wrapper = mountHub()
       await flushPromises()
-      expect(testState.routerPush).toHaveBeenCalledWith({
-        path: '/workspace/home',
-        query: expect.objectContaining({
-          workspaceId: 'ws_0001',
-          projectRoot: '/projects/project-1',
-          tab: 'analysis',
-          analysisTab: 'quality',
-        }),
-      })
-    } finally {
-      wrapper.unmount()
-    }
-  })
+      try {
+        const button = wrapper
+          .findAll('.hub-project-actions button')
+          .find((b) => b.text() === label)
+        await button!.trigger('click')
+        await flushPromises()
+        expect(testState.routerPush).toHaveBeenCalledWith({
+          path: '/workspace/home',
+          query: expect.objectContaining({
+            workspaceId: 'ws_0001',
+            projectRoot: '/projects/project-1',
+            tab: 'analysis',
+            analysisTab: 'quality',
+          }),
+        })
+      } finally {
+        wrapper.unmount()
+        setLocale('en')
+      }
+    },
+  )
 
   it('keeps project actions in the sidebar and switches workspace actions with the selected project', async () => {
     vi.mocked(loadProjectHistory).mockResolvedValue([

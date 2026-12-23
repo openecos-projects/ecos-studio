@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AgentPriorsRuntimeFingerprint } from '@ecos/ai-core'
+import { isUnsupportedTuningKey, type AgentPriorsRuntimeFingerprint } from '@ecos/ai-core'
 import { lstat, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import type {
@@ -26,12 +26,15 @@ import { missing, readSourceText, withSourceDirectory } from '../studioSourcesJa
 import {
   engineering,
   flowOutcome,
+  readEvidence,
   readMetrics,
   resolveTargetStep,
   workspaceOutcome as workspaceOutcomeEvidence,
   type WorkspaceOutcome,
 } from './eccEvidence'
 import { identifier, safeText } from './runnerValidation'
+import { floorplanSettings, type FloorplanSettings } from './floorplanSettings'
+import { tuningParameters, type TuningParameters } from './tuningParameters'
 
 export interface EccStep {
   key: string
@@ -45,6 +48,7 @@ export interface EccStep {
   attach?: boolean
   launched?: boolean
   expectedRevision?: number
+  expectedSourceRevision?: number
 }
 export interface EccOutcome {
   ok: boolean
@@ -89,6 +93,12 @@ export interface EccExecutionAdapter {
   inspect(step: EccStep): Promise<'running' | EccOutcome | undefined>
   cancel(step: EccStep): Promise<void>
   configuredCoreUtil?(root: string, id: string): Promise<number | undefined>
+  configuredFloorplan?(root: string, id: string): Promise<FloorplanSettings>
+  tuningParameters?(
+    root: string,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<TuningParameters>
   baseline(root: string, id: string): Promise<WorkspaceMetricsSummary | null>
   cleanup(root: string, id: string, parent: string, revision: number): Promise<void>
   resolveTargetStep?(
@@ -109,12 +119,16 @@ export async function workspace(root: string, id: string) {
   if ((await realpath(root)) !== root) throw Error('Project moved')
   const manifest = await readProjectManifest(root)
   if (manifest.runtime_process_issues?.length) throw Error('Invalid ECC process registry')
-  const entry = manifest.workspaces.find((w) => w.workspace_id === id)
+  const [entry, duplicate] = manifest.workspaces.filter((w) => w.workspace_id === id)
+  if (duplicate) throw Error('Invalid ECC workspace')
   if (!entry) return
   const dir = resolve(root, entry.workspace_path)
   // Registered ECC workspaces can live under build/, which is excluded from RTL discovery.
   if (
     dir === root ||
+    manifest.workspaces.some(
+      (w) => w !== entry && resolve(root, w.workspace_path) === dir,
+    ) ||
     !isPathWithinRoot(dir, root) ||
     relative(root, dir)
       .split(sep)
@@ -129,7 +143,7 @@ export async function workspace(root: string, id: string) {
   } catch (e) {
     if (!missing(e)) throw e
   }
-  return { dir, entry, active: manifest.runtime_processes?.[id] }
+  return { dir, entry, active: manifest.runtime_processes?.[id], manifest }
 }
 async function revision(dir: string, id: string) {
   const value = (await engineering(dir, id))?.workspaceRevision
@@ -143,20 +157,34 @@ function processArgs(s: EccStep) {
   return [...args(s), '--run-id', s.runId]
 }
 
-function coreUtil(params?: Record<string, unknown>) {
-  if (!params) return
-  const nested = (section: unknown, key: string) =>
-    section && typeof section === 'object'
-      ? (section as Record<string, unknown>)[key]
-      : undefined
-  const raw =
-    params['floorplan.core_util'] ??
-    nested(params.floorplan, 'core_util') ??
-    params.core_utilization ??
-    nested(params.core, 'utilization') ??
-    nested(params.core, 'utilitization')
-  const value = typeof raw === 'string' ? Number(raw) : raw
-  return typeof value === 'number' && value > 0 && value <= 1 ? value : undefined
+export async function readConfiguredFloorplan(root: string, id: string) {
+  const w = await workspace(root, id)
+  if (!w) throw Error('Unknown source workspace')
+  const params = await withSourceDirectory(join(w.dir, 'home'), async (home, verify) => {
+    for (const [file, format] of [
+      [WORKSPACE_CONFIG_BASENAME, 'toml'],
+      [JSON_PARAMETERS_BASENAME, 'json'],
+    ] as const) {
+      try {
+        const { content } = await readSourceText(
+          join(home, file),
+          4 * 1024 * 1024,
+          verify,
+        )
+        return parseWorkspaceParametersText(content, format, w.dir)
+      } catch (error) {
+        if (!missing(error)) throw error
+      }
+    }
+  })
+  const snapshot = await engineering(w.dir, id)
+  return floorplanSettings(
+    w.manifest,
+    params,
+    w.entry.parameter_patch,
+    snapshot?.workspaceSpec?.parameters,
+    snapshot?.parameters,
+  )
 }
 
 export class EccCliAdapter implements EccExecutionAdapter {
@@ -229,32 +257,24 @@ export class EccCliAdapter implements EccExecutionAdapter {
     return (await readMetrics(w.dir, id)).metrics
   }
   async configuredCoreUtil(root: string, id: string) {
+    return (await this.configuredFloorplan(root, id)).plannedCoreUtil
+  }
+  configuredFloorplan = readConfiguredFloorplan
+  async tuningParameters(root: string, id: string, signal?: AbortSignal) {
     const w = await workspace(root, id)
-    if (!w) throw Error('Unknown source workspace')
-    const params = await withSourceDirectory(
-      join(w.dir, 'home'),
-      async (home, verify) => {
-        for (const [file, format] of [
-          [WORKSPACE_CONFIG_BASENAME, 'toml'],
-          [JSON_PARAMETERS_BASENAME, 'json'],
-        ] as const) {
-          try {
-            const { content } = await readSourceText(
-              join(home, file),
-              4 * 1024 * 1024,
-              verify,
-            )
-            return parseWorkspaceParametersText(content, format, w.dir)
-          } catch (error) {
-            if (!missing(error)) throw error
-          }
-        }
-      },
+    if (!w) throw Error('Workspace unavailable')
+    const flow = await readEvidence(join(w.dir, 'home', 'flow.json'))
+    // --workspace omits unset step-scoped options. The project catalog includes
+    // them all. Always intersect its firstAffected with this workspace's flow.
+    const { stdout } = await this.cli.run(
+      ['param', 'list', '--all', '--project', root, '--json'],
+      { cwd: root, timeoutMs: 30000, signal },
     )
-    const configured = coreUtil(params) ?? coreUtil(w.entry.parameter_patch)
-    if (configured != null) return configured
-    const snapshot = await engineering(w.dir, id)
-    return coreUtil(snapshot?.workspaceSpec?.parameters) ?? coreUtil(snapshot?.parameters)
+    try {
+      return tuningParameters(JSON.parse(stdout), flow?.steps, w.entry.skip_steps)
+    } catch {
+      throw Error('missing_tuning_catalog')
+    }
   }
   async activeRun(root: string, id: string) {
     const w = await workspace(root, id)
@@ -273,8 +293,11 @@ export class EccCliAdapter implements EccExecutionAdapter {
     return resolveTargetStep(w.dir, preferredStep, w.entry.skip_steps)
   }
   async prepare(s: EccStep) {
+    if (s.sets.some((set) => isUnsupportedTuningKey(set.split('=')[0])))
+      throw Error('unsupported_tuning_setting')
     const { projectRoot: root, workspaceId: id, sourceWorkspaceId: source } = s
     let w = await workspace(root, id)
+    if (w && s.expectedSourceRevision != null) throw Error('Workspace target exists')
     if (!w) {
       const path = join(root, id)
       if (
@@ -283,8 +306,16 @@ export class EccCliAdapter implements EccExecutionAdapter {
         })
       )
         throw Error('Workspace target exists')
-      if (source && !(await workspace(root, source)))
-        throw Error('Unknown source workspace')
+      if (source) {
+        const parent = await workspace(root, source)
+        if (!parent) throw Error('Unknown source workspace')
+        if (parent.active) throw Error('Workspace busy')
+        if (
+          s.expectedSourceRevision != null &&
+          String(s.expectedSourceRevision) !== (await revision(parent.dir, source))
+        )
+          throw Error('revision_conflict')
+      }
       const command = source
         ? ['workspace', 'fork', source, id, '--from', s.fromStep ?? 'synthesis']
         : ['workspace', 'create', id, '--path', path]

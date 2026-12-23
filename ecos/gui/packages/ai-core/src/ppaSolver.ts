@@ -3,6 +3,12 @@ import {
   mappingUtilization,
   type PhysicalAreaEstimateInput,
 } from './areaEstimator.js'
+import {
+  ICS55_DEFAULT_CORE_UTIL,
+  isConfirmedCongestion,
+  supportsTuningProposal,
+  type RoutingEvidence,
+} from './physicalEvidence.js'
 import { DEFAULT_RESOLVED_AGENT_PRIORS, type ResolvedAgentPriors } from './agentPriors.js'
 
 export interface DesignSpecTargets {
@@ -17,7 +23,10 @@ export interface DesignSpecTargets {
   notes?: string | null
 }
 
-export interface WorkspaceMetricsSummary {
+export interface WorkspaceMetricsSummary extends RoutingEvidence {
+  /** Resolved floorplan setting, never inferred from the measured layout. */
+  plannedCoreUtil?: number | null
+  stdCellUtilizationStage?: string | null
   setupWns: number | null
   holdWns: number | null
   drcCount: number | null
@@ -62,6 +71,8 @@ export const PPA_SEARCH_MODES = ['quick_converge', 'deep_pareto'] as const
 export type PpaSearchMode = (typeof PPA_SEARCH_MODES)[number]
 export const PPA_SYMPTOM_KINDS = [
   'congestion_cliff',
+  'physical_violations',
+  'density_risk',
   'residual_hold',
   'tdrc_violations',
   'setup_shortfall',
@@ -85,6 +96,7 @@ export interface PpaKnobTierSummary {
 }
 
 export interface PpaInflationEstimate {
+  source?: 'measured' | 'estimated'
   plannedCoreUtil: number
   estimatedGrowthFactor: number
   predictedFinalStdUt: number
@@ -106,6 +118,11 @@ export interface PpaPruneEvidence {
   setupWnsNs: number | null
   thresholdDetail: string
   summary: string
+}
+
+export interface PpaPreRouteWarning extends Omit<PpaPruneEvidence, 'reason'> {
+  reason: 'pre_route_risk'
+  autoStop: false
 }
 
 export interface PpaSymptomDiagnosis {
@@ -227,8 +244,6 @@ const coreKnobs = new Set([
   'cts.skew_bound',
   'cts.max_fanout',
   'cts.buffer_type',
-  'route.RT.-enable_timing',
-  'route.enable_timing',
   'route.top_layer',
   'route.bottom_layer',
 ])
@@ -250,6 +265,7 @@ export function classifyAvailablePpaKnobs(
   const core = new Set<string>()
   const ppa = new Set<string>()
   for (const row of catalog) {
+    if (!supportsTuningProposal(row)) continue
     for (const value of [row.param, row.id, row.knob_id]) {
       if (typeof value !== 'string') continue
       const key = value.slice(value.lastIndexOf(':') + 1).trim()
@@ -297,6 +313,8 @@ export function estimateBackendInflationSafetyWindow(input: {
   priors?: ResolvedAgentPriors
   cellCount?: number | null
   plannedCoreUtil?: number | null
+  stdCellUtilization?: number | null
+  fixedOutline?: boolean
   timingTight?: boolean
   holdMarginNs?: number | null
   cellPaddingSites?: number | null
@@ -312,8 +330,11 @@ export function estimateBackendInflationSafetyWindow(input: {
     })
   const cells =
     input.physicalInput?.measurement.mappedStdCellCount ?? input.cellCount ?? 0
-  const util = input.plannedCoreUtil ?? 0.7
-  const plannedCoreUtil = mappingUtilization(util)
+  const util = mappingUtilization(input.plannedCoreUtil ?? input.physicalInput?.targetCoreUtilization ??
+    input.physicalInput?.targetCoreUtil ?? ICS55_DEFAULT_CORE_UTIL)
+  const plannedCoreUtil = util > 0 && util <= 1 ? util : ICS55_DEFAULT_CORE_UTIL
+  const measured = input.stdCellUtilization != null && Number.isFinite(input.stdCellUtilization) &&
+    input.stdCellUtilization >= 0 ? input.stdCellUtilization : null
   const model = (input.priors ?? DEFAULT_RESOLVED_AGENT_PRIORS).inflationModel
   const { modifierDeltas: deltas, mpc66Tiny: tiny } = model
   const matches = (b: (typeof model.scaleBuckets)[number]) =>
@@ -341,7 +362,7 @@ export function estimateBackendInflationSafetyWindow(input: {
     : 0
   const limits = tinyMpc66 ? tiny : model
   // For a measured mapping the canonical demand already includes boundary buffers.
-  const estimatedGrowthFactor =
+  const estimatedGrowthFactor = measured != null ? measured / plannedCoreUtil :
     physical?.scenarios && physical.aProdSyn > 0
       ? physical.dEndUm2 / physical.aProdSyn
       : clamp(
@@ -349,39 +370,30 @@ export function estimateBackendInflationSafetyWindow(input: {
           model.minGrowthFactor,
           limits.maxGrowthFactor,
         )
-  const predictedFinalStdUt =
+  const predictedFinalStdUt = measured ??
     Math.round(plannedCoreUtil * estimatedGrowthFactor * 10000) / 10000
-  const recommendedCoreUtil =
-    physical?.scenarios?.recommended.recommendedCoreUtil ??
-    Math.round(
-      clamp(
-        limits.targetFinalStdUt / estimatedGrowthFactor,
-        limits.minRecommendedCoreUtil,
-        limits.maxRecommendedCoreUtil,
-      ) * 100,
-    ) / 100
+  // The estimate is an advisory measurement. Only independent routing evidence
+  // can authorize a one-step layout change in a candidate.
+  const recommendedCoreUtil = plannedCoreUtil
   const riskLevel =
     predictedFinalStdUt >= (bucket?.cliffStdUt ?? model.cliffStdUt)
       ? 'cliff'
       : predictedFinalStdUt >= (bucket?.watchStdUt ?? model.watchStdUt)
         ? 'watch'
         : 'safe'
-  const shouldAdjust =
-    riskLevel !== 'safe' &&
-    plannedCoreUtil - recommendedCoreUtil >= model.adjustMinDelta - Number.EPSILON
+  const summary = measured != null
+    ? `实测标准单元利用率 ${percent(measured)}，已包含当前阶段的后端增长。`
+    : (tinyMpc66 ? '已计入 MPC66 固定 I/O 缓冲预留。' : '') +
+      `预计后端面积增长至 ${estimatedGrowthFactor} 倍，终态标准单元利用率 ${percent(predictedFinalStdUt)}。`
   return {
+    source: measured == null ? 'estimated' : 'measured',
     plannedCoreUtil,
     estimatedGrowthFactor,
     predictedFinalStdUt,
     recommendedCoreUtil,
     riskLevel,
-    shouldAdjust,
-    summary:
-      (tinyMpc66 ? '已计入 MPC66 固定 I/O 缓冲预留（132 个输出端口）。' : '') +
-      `预计后端面积增长至 ${estimatedGrowthFactor} 倍，终态标准单元利用率 ${percent(predictedFinalStdUt)}。` +
-      (shouldAdjust
-        ? `建议将 core_util 降至 ${recommendedCoreUtil}。`
-        : '可保持当前 core_util。'),
+    shouldAdjust: false,
+    summary: summary + (input.fixedOutline ? '保留固定外形。' : '仅供风险评估，保持当前布图配置。'),
   }
 }
 
@@ -444,7 +456,7 @@ function canonicalPersistedStepToken(input: string): string {
   return insertion ? 'lec@' + token : token
 }
 
-export function evaluatePreRouteCongestionGate(input: {
+export interface PreRouteReadings {
   priors?: ResolvedAgentPriors
   stdCellUtilization?: number | null
   coreUtilization?: number | null
@@ -453,7 +465,15 @@ export function evaluatePreRouteCongestionGate(input: {
   clockPeriodNs?: number | null
   completedSteps?: readonly string[]
   currentStep?: string | null
-}): PpaPruneEvidence | null {
+}
+
+/** Legacy clients use a non-null return to cancel a live job. Risk signals alone cannot do that. */
+export function evaluatePreRouteCongestionGate(input: PreRouteReadings): PpaPruneEvidence | null {
+  void input
+  return null
+}
+
+export function readPreRouteWarning(input: PreRouteReadings): PpaPreRouteWarning | null {
   const completed = new Set(input.completedSteps?.map(canonicalPersistedStepToken))
   const { stdUtGuard, congestionLimit, setupWnsPeriodRatioGuard, triggerStages } = (
     input.priors ?? DEFAULT_RESOLVED_AGENT_PRIORS
@@ -461,7 +481,7 @@ export function evaluatePreRouteCongestionGate(input: {
   const lastStage = triggerStages
     .map(canonicalPersistedStepToken)
     .find((step) => completed.has(step))
-  if (!lastStage || completed.has('routing')) return null
+  if (!lastStage || completed.has('routing') || completed.has('final_route')) return null
 
   const {
     stdCellUtilization = null,
@@ -488,13 +508,14 @@ export function evaluatePreRouteCongestionGate(input: {
   if (!reasons.length) return null
   const thresholdDetail = reasons.join('，')
   return {
-    reason: 'pruned_pre_route_congestion',
-    stage: input.currentStep ?? lastStage,
+    reason: 'pre_route_risk',
+    autoStop: false,
+    stage: lastStage,
     stdCellUtilization,
     congestionSeverity,
     setupWnsNs,
     thresholdDetail,
-    summary: `布线前剪枝，${thresholdDetail}。`,
+    summary: `布线前风险提示，${thresholdDetail}。继续运行并检查布线实测结果。`,
   }
 }
 
@@ -532,35 +553,34 @@ export function diagnosePpaSymptoms(input: {
 
   // Emit critical diagnoses first, preserving the order of repair within each severity.
   const symptoms: PpaSymptomDiagnosis[] = []
-  const congestion: string[] = []
-  if (stdCellUtilization != null && stdCellUtilization >= stdUtGuard)
-    congestion.push(`stdUt ${stdCellUtilization} ≥ ${stdUtGuard}`)
-  if ((drcCount ?? 0) > (maxDrcCount ?? 0))
-    congestion.push(`DRC ${drcCount} > ${maxDrcCount ?? 0}`)
-  if ((lvsCount ?? 0) > 0) congestion.push(`LVS ${lvsCount} > 0`)
-  if ((congestionSeverity ?? 0) > congestionLimit)
-    congestion.push(`拥塞严重度 ${congestionSeverity} > ${congestionLimit}`)
-  if (congestion.length) {
+  const confirmed = isConfirmedCongestion(metrics)
+  const physical: string[] = []
+  if (drcCount != null && drcCount > (maxDrcCount ?? 0))
+    physical.push(`DRC ${drcCount} > ${maxDrcCount ?? 0}`)
+  if (lvsCount != null && lvsCount > 0) physical.push(`LVS ${lvsCount} > 0`)
+  if (confirmed) physical.push(`路由分层溢出 ${metrics.routeLaTotalOverflow}`)
+  if (physical.length) {
     symptoms.push({
-      kind: 'congestion_cliff',
+      kind: confirmed ? 'congestion_cliff' : 'physical_violations',
       severity: 'critical',
-      recommendedFromStep: 'pre_floorplan',
-      summary: '存在布线拥塞风险，建议降低初始利用率并检查物理违规。',
-      evidence: congestion,
+      recommendedFromStep: confirmed && !metrics.fixedOutline ? 'pre_floorplan' : 'routing',
+      summary: confirmed ? '路由分层溢出且最终 DRC 有多项违例，检查热点与布线通道。'
+        : '核对物理规则、连通性与违例位置，保留当前外形。',
+      evidence: physical,
     })
   }
-  if ((holdWns ?? 0) < (minHoldWnsNs ?? 0)) {
+  if (holdWns != null && holdWns < (minHoldWnsNs ?? 0)) {
     symptoms.push({
       kind: 'residual_hold',
       severity: 'critical',
       recommendedFromStep: 'cts',
       summary: '保持时间余量不足，建议检查时钟偏斜与 Hold 裕量。',
-      evidence: [`Hold WNS ${holdWns ?? '缺失，按 0'} ns < ${minHoldWnsNs ?? 0} ns`],
+      evidence: [`Hold WNS ${holdWns} ns < ${minHoldWnsNs ?? 0} ns`],
     })
   }
   const setup: string[] = []
-  if ((setupWns ?? 0) < (minSetupWnsNs ?? 0)) {
-    setup.push(`Setup WNS ${setupWns ?? '缺失，按 0'} ns < ${minSetupWnsNs ?? 0} ns`)
+  if (setupWns != null && setupWns < (minSetupWnsNs ?? 0)) {
+    setup.push(`Setup WNS ${setupWns} ns < ${minSetupWnsNs ?? 0} ns`)
   }
   if (
     targetFrequencyMhz != null &&
@@ -605,6 +625,18 @@ export function diagnosePpaSymptoms(input: {
       evidence: [`总功耗 ${powerTotalUw / 1000} mW > ${maxPowerMw} mW`],
     })
   }
+  const warnings: string[] = []
+  if (stdCellUtilization != null && stdCellUtilization >= stdUtGuard)
+    warnings.push(`stdUt ${stdCellUtilization} ≥ ${stdUtGuard}`)
+  if ((congestionSeverity ?? 0) > congestionLimit)
+    warnings.push(`拥塞严重度 ${congestionSeverity} > ${congestionLimit}`)
+  if (!confirmed && warnings.length) symptoms.push({
+    kind: 'density_risk',
+    severity: 'advisory',
+    recommendedFromStep: 'routing',
+    summary: '密度或拥塞风险仅供参考，请核对布线和 DRC 实测结果。',
+    evidence: warnings,
+  })
   if (
     setupWns != null &&
     clockPeriodNs != null &&
@@ -870,9 +902,10 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     design: 'arm9',
     group: 'congestion',
     cells: 18628,
-    expectedSymptom: 'congestion_cliff',
+    expectedSymptom: 'physical_violations',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.9298,
       congestionSeverity: 0.5,
       setupWns: -0.395,
@@ -889,9 +922,10 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     design: 'blake2s',
     group: 'congestion',
     cells: 19662,
-    expectedSymptom: 'congestion_cliff',
+    expectedSymptom: 'physical_violations',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.90347,
       congestionSeverity: 0.5,
       setupWns: 1.001,
@@ -908,9 +942,10 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     design: 'double_fpu',
     group: 'congestion',
     cells: 48622,
-    expectedSymptom: 'congestion_cliff',
+    expectedSymptom: 'physical_violations',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.87705,
       congestionSeverity: 0.5,
       setupWns: 1.337,
@@ -930,6 +965,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'residual_hold',
     r09Baseline: {
       coreUtilization: 0.4,
+      plannedCoreUtil: 0.4,
       stdCellUtilization: 0.51285,
       congestionSeverity: 0.00182,
       setupWns: 2.145,
@@ -949,6 +985,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'residual_hold',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.81376,
       congestionSeverity: 0.15,
       setupWns: 2.15,
@@ -968,6 +1005,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'residual_hold',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.89974,
       congestionSeverity: 0.15,
       setupWns: 1.879,
@@ -987,6 +1025,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'tdrc_violations',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.89586,
       congestionSeverity: 0.15,
       setupWns: 1.794,
@@ -1006,6 +1045,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'tdrc_violations',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.92889,
       congestionSeverity: 0.15,
       setupWns: 1.623,
@@ -1025,6 +1065,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'timing_over_provisioned',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.83596,
       congestionSeverity: 0.15,
       setupWns: 1.999,
@@ -1044,6 +1085,7 @@ export const R09_DIAGNOSTIC_TARGETS: readonly R09DiagnosticTarget[] = [
     expectedSymptom: 'timing_over_provisioned',
     r09Baseline: {
       coreUtilization: 0.7,
+      plannedCoreUtil: 0.7,
       stdCellUtilization: 0.76519,
       congestionSeverity: 0.15,
       setupWns: 2.617,

@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAnalysisI18n } from '../analysisI18n'
-import { qualityLabel, qualityTone } from './qualityLabels'
 import { useQualityReport, type QualitySource } from './useQualityReport'
 import QualityDiagnostics from './QualityDiagnostics.vue'
 import QualityTiming from './QualityTiming.vue'
@@ -9,18 +8,24 @@ import QualityPhysical from './QualityPhysical.vue'
 import QualityPower from './QualityPower.vue'
 import QualityStages from './QualityStages.vue'
 import QualityTuning from './tuning/QualityTuning.vue'
+import type { TuningSection, EvidencePage } from './tuning/tuningModel'
 import '../analysisTheme.css'
 import './qualityTheme.css'
+
+const sections = ['comparison', 'resources', 'parameters'] as const
+const evidencePages = ['diagnostics', 'timing', 'physical', 'power', 'stages'] as const
+type Page = TuningSection | EvidencePage
 
 const props = defineProps<{
   source: QualitySource
   revision?: number
+  initialSection?: TuningSection
 }>()
 const emit = defineEmits<{ overview: [] }>()
 const { locale: language } = useAnalysisI18n()
 const locale = computed(() => (language.value === 'zh-CN' ? 'zh' : 'en'))
 const label = (en: string, zh: string) => (locale.value === 'zh' ? zh : en)
-const t = (code: string) => qualityLabel(locale.value, code)
+const title = computed(() => label('Project tuning', '项目调优'))
 const {
   report,
   request,
@@ -32,32 +37,52 @@ const {
   locating,
   locationError,
 } = useQualityReport(props.source, props.revision)
-const pages = ['diagnostics', 'timing', 'physical', 'power', 'stages', 'tuning'] as const
-type Page = (typeof pages)[number]
-const page = ref<Page>('diagnostics')
+
+// Keep the last active form mounted while inspecting its source evidence.
+const section = ref<TuningSection>(props.initialSection ?? 'comparison')
+const evidence = ref<EvidencePage>()
+const page = computed(() => evidence.value ?? section.value)
 const pageTitle = computed(() => ({
-  diagnostics: label('Findings', '诊断'),
+  comparison: label('Goals & guidance', '目标与建议'),
+  resources: label('History & resources', '项目历史与资源'),
+  parameters: label('Parameter preview', '调参预览'),
+  diagnostics: label('Constraints', '调优约束'),
   timing: label('Timing paths', '时序路径'),
   physical: label('Physical checks', '物理验证'),
   power: label('Power & EMIR', '功耗与 EMIR'),
   stages: label('Stage trends', '阶段演进'),
-  tuning: label('Project history & tuning', '项目历史与调参'),
 }))
 const focusKey = ref<string>()
-const tuningMounted = ref(false)
+const physicalCheck = ref<'drc' | 'lvs'>()
+const timingCheck = ref<'setup' | 'hold'>()
+const navigation = ref<HTMLElement>()
 function select(tab: Page, key?: string) {
-  page.value = tab
-  focusKey.value = key
-  if (tab === 'tuning') tuningMounted.value = true
+  focusKey.value = tab === 'parameters' ? key : undefined
+  physicalCheck.value = key === 'drc' || key === 'lvs' ? key : undefined
+  timingCheck.value = key === 'setup' || key === 'hold' ? key : undefined
+  if (tab === 'comparison' || tab === 'parameters' || tab === 'resources') {
+    section.value = tab
+    evidence.value = undefined
+  } else {
+    evidence.value = tab
+  }
 }
+watch(
+  () => props.initialSection,
+  (tab) => select(tab ?? 'comparison'),
+)
+watch(page, () => navigation.value?.scrollIntoView?.({ block: 'nearest' }), {
+  flush: 'post',
+})
+
 const errorText = computed(() => ({
   access: label(
     'This workspace is no longer available to your session.',
     '当前会话已无法访问这个工作区。',
   ),
   unsupported: label(
-    'This ECC runtime does not support chip quality reports. Use the engineering overview or upgrade ECC.',
-    '当前 ECC 版本未提供芯片质量报告。可返回工程总览，或升级 ECC 后重试。',
+    'This ECC runtime does not support project tuning. Use the engineering overview or upgrade ECC.',
+    '当前 ECC 版本不支持项目调优。可返回工程总览，或升级 ECC 后重试。',
   ),
   stale: label(
     'The workspace changed. Refresh the baseline before previewing edits.',
@@ -81,27 +106,45 @@ const errorText = computed(() => ({
   ),
 }))
 const locked = computed(() => pending.value || error.value === 'stale')
-const states = ['execution', 'gate', 'evidence', 'delivery', 'eligibility'] as const
 </script>
 
 <template>
-  <section class="ea-view qa-workbench" :aria-label="label('Chip quality', '芯片质量')">
-    <header class="ea-toolbar">
-      <div>
-        <h2 class="qa-heading">{{ label('Chip quality', '芯片质量') }}</h2>
-        <div v-if="report" class="ea-row ea-muted">
-          <b>{{ report.workspaceId }}</b>
-          <span>{{ label('Revision', '版本') }} {{ report.workspaceRevision }}</span>
-          <span
-            >{{ report.scope.startStep ?? '—' }} → {{ report.scope.endStep ?? '—' }}</span
-          >
-          <span>{{ report.analysisVersion }}</span>
+  <section class="ea-view qa-workbench" :aria-label="title">
+    <header class="ea-toolbar qa-header">
+      <div class="qa-identity">
+        <div class="ea-row">
+          <h2 class="qa-heading">{{ title }}</h2>
+          <template v-if="report">
+            <span class="qa-baseline">
+              {{ report.workspaceId }} · {{ label('Revision', '版本') }}
+              {{ report.workspaceRevision }}
+            </span>
+            <span class="ea-muted">
+              {{ label('Project sample', '项目样本') }}
+              {{ report.history.sampled }} / {{ report.history.total }}
+              {{ label('workspaces, including this one', '个工作区（含当前）') }}
+            </span>
+          </template>
         </div>
+        <p class="ea-muted">
+          {{
+            label(
+              'Preview only. No parameter changes or runs. See QoR for scores and the original checks for signoff.',
+              '仅预览调优方案，不修改参数或运行流程。评分见 QoR，签核请核对原始检查记录。',
+            )
+          }}
+        </p>
       </div>
       <div class="ea-row">
-        <span class="ea-muted">{{
-          label('Read only · no reruns', '只读分析 · 不触发重跑')
-        }}</span>
+        <button
+          v-if="report"
+          type="button"
+          class="ea-link"
+          data-action="qor"
+          @click="emit('overview')"
+        >
+          {{ label('View QoR', '查看 QoR') }} →
+        </button>
         <button
           type="button"
           class="ea-btn"
@@ -130,38 +173,41 @@ const states = ['execution', 'gate', 'evidence', 'delivery', 'eligibility'] as c
           label('Showing the last successful report.', '下方保留上一次成功读取的报告。')
         }}</strong>
       </div>
-      <button type="button" class="ea-btn" @click="emit('overview')">
+      <button v-if="!report" type="button" class="ea-btn" @click="emit('overview')">
         {{ label('Engineering overview', '返回工程总览') }}
       </button>
     </div>
     <template v-if="report">
-      <dl class="qa-states">
-        <div
-          v-for="name of states"
-          :key="name"
-          :data-state="name"
-          :data-tone="qualityTone(report.states[name])"
-        >
-          <dt>{{ t(name) }}</dt>
-          <dd class="ea-value ea-dot">{{ t(report.states[name]) }}</dd>
+      <div ref="navigation" class="ea-toolbar qa-navigation">
+        <div class="ea-tabs qa-main" role="group" :aria-label="title">
+          <button
+            v-for="tab of sections"
+            :key="tab"
+            type="button"
+            :data-quality-tab="tab"
+            :aria-pressed="tab === page"
+            @click="select(tab)"
+          >
+            {{ pageTitle[tab] }}
+          </button>
         </div>
-      </dl>
-      <div
-        class="ea-tabs qa-pages"
-        role="group"
-        :aria-label="label('Quality report sections', '质量报告分区')"
-      >
-        <button
-          v-for="tab of pages"
-          :key="tab"
-          type="button"
-          :data-quality-tab="tab"
-          :aria-pressed="tab === page"
-          @click="select(tab)"
-        >
-          {{ pageTitle[tab] }}
-          <span v-if="tab === 'tuning'"> · {{ report.history.sampled }}</span>
-        </button>
+        <div class="qa-evidence" role="group" :aria-label="label('Evidence', '证据')">
+          <span class="qa-kicker">{{ label('Evidence', '依据') }}</span>
+          <button
+            v-for="tab of evidencePages"
+            :key="tab"
+            type="button"
+            class="ea-link"
+            :data-quality-tab="tab"
+            :aria-pressed="tab === page"
+            @click="select(tab)"
+          >
+            {{ pageTitle[tab] }}
+            <span v-if="tab === 'diagnostics' && report.findings.length">
+              · {{ report.findings.length }}</span
+            >
+          </button>
+        </div>
       </div>
       <div
         v-if="locationError && (page === 'timing' || page === 'physical')"
@@ -181,10 +227,12 @@ const states = ['execution', 'gate', 'evidence', 'delivery', 'eligibility'] as c
         :report="report"
         :locale="locale"
         @select="select"
+        @overview="emit('overview')"
       />
       <QualityTiming
         v-if="page === 'timing'"
         :timing="report.timing"
+        :initial-check="timingCheck"
         :comparison="report.comparison"
         :locale="locale"
         :disabled="locked || locating"
@@ -193,6 +241,7 @@ const states = ['execution', 'gate', 'evidence', 'delivery', 'eligibility'] as c
       <QualityPhysical
         v-if="page === 'physical'"
         :physical="report.evidence.physical"
+        :initial-check="physicalCheck"
         :locale="locale"
         :disabled="locked || locating"
         @locate="locate"
@@ -208,13 +257,16 @@ const states = ['execution', 'gate', 'evidence', 'delivery', 'eligibility'] as c
         :locale="locale"
       />
       <QualityTuning
-        v-if="tuningMounted"
-        v-show="page === 'tuning'"
+        v-show="!evidence"
         :report="report"
         :request="request"
         :pending="locked"
+        :stale="error === 'stale'"
         :locale="locale"
+        :section="section"
         :focus-key="focusKey"
+        @update:section="select"
+        @evidence="select"
         @preview="preview"
       />
     </template>
@@ -222,42 +274,59 @@ const states = ['execution', 'gate', 'evidence', 'delivery', 'eligibility'] as c
 </template>
 
 <style scoped>
-.qa-states {
+.qa-identity {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-radius: 9px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  padding-block: 10px;
-  row-gap: 8px;
+  gap: 4px;
 }
-.qa-states div {
-  min-width: 0;
-  padding-inline: 14px;
-  border-inline-start: 1px solid var(--border-subtle);
+.qa-baseline {
+  padding: 2px 7px;
+  background: var(--bg-tertiary);
+  border-radius: 5px;
+  font-weight: 550;
 }
-.qa-states div:first-child {
-  border: 0;
+.qa-navigation {
+  scroll-margin-block-start: 14px;
 }
-.qa-states dd {
-  font-size: 14px;
-  white-space: normal;
-  padding-block-start: 2px;
-}
-.qa-pages button:last-child {
-  color: var(--accent-ink);
-  margin-inline-start: auto;
+.qa-main button {
   font-weight: 650;
+  padding: 5px 12px;
 }
-@container analysis (max-width: 745px) {
-  .qa-states {
-    grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+.qa-evidence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.qa-evidence .qa-kicker {
+  border-inline-end: 1px solid var(--border-color);
+  padding-inline-end: 10px;
+  margin-inline-end: 3px;
+}
+.qa-evidence button {
+  padding: 5px 8px;
+  color: var(--text-secondary);
+}
+.qa-evidence button[aria-pressed='true'] {
+  font-weight: 650;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+@container analysis (max-width: 610px) {
+  .qa-header {
+    align-items: start;
   }
-  .qa-states div {
-    border: 0;
+  .qa-main {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
   }
-  .qa-pages button:last-child {
-    margin: 0;
+  .qa-main button,
+  .qa-evidence button {
+    padding-inline: 5px;
+  }
+  .qa-evidence .qa-kicker {
+    display: none;
   }
 }
 </style>

@@ -9,7 +9,7 @@ import {
   isProtectedWorkspaceParameter,
 } from '@ecos/ai-core/tuning'
 import { isAbsolute } from 'node:path'
-import { redactCopilotText } from '@ecos/ai-core'
+import { isUnsupportedTuningKey, redactCopilotText } from '@ecos/ai-core'
 import {
   ECC_FLOW_STEPS,
   persistedStepName,
@@ -207,7 +207,11 @@ export function validateProposals(
             ].includes(parts[0])),
       )
       check(!seen.has(knob) && extra === undefined && value)
-      check(!isForbiddenTuningParam(name) && !isProtectedWorkspaceParameter(knob, value))
+      check(
+        !isUnsupportedTuningKey(name) &&
+          !isForbiddenTuningParam(name) &&
+          !isProtectedWorkspaceParameter(knob, value),
+      )
       seen.add(knob)
       if (knob === 'qor.profile')
         check(
@@ -236,13 +240,7 @@ export function validateProposals(
               (item) => typeof item === 'string' && /^_9T(?:LVT|SVT|HVT)$/.test(item),
             ),
         )
-      } else if (
-        [
-          'route.RT.-enable_timing',
-          'route.enable_timing',
-          'place.routability_opt_flag',
-        ].includes(knob)
-      )
+      } else if (knob === 'place.routability_opt_flag')
         check(['true', 'false', '0', '1'].includes(value))
       else {
         check(/^\d{1,6}(?:\.\d{1,9})?$/.test(value))

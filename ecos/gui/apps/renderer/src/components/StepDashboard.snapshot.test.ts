@@ -170,7 +170,8 @@ describe('StepDashboard committed Snapshot rendering', () => {
         state === 'warning' ? '[aria-label="步骤诊断"]' : '[aria-label="失败诊断"]',
       )
       expect(card.get('[aria-label="已知案例"]').text()).toContain('标准单元密度过高')
-      expect(card.text()).toContain('floorplan.core_util')
+      expect(card.text()).toContain('最终 DRC 总数')
+      expect(card.text()).not.toContain('floorplan.core_util')
       await card
         .findAll('button')
         .find((b) => b.text().includes('问问 AI 排查'))!
@@ -187,12 +188,10 @@ describe('StepDashboard committed Snapshot rendering', () => {
           }).triage!.quickPrompt,
         )
       expect(store.turns).toHaveLength(0)
-      await card
-        .findAll('button')
-        .find((b) => b.text().includes('应用修复'))!
-        .trigger('click')
-      expect(store.draft).toContain('floorplan.core_util')
-      expect(store.draft).toContain('等待确认')
+      expect(card.findAll('button').some((b) => b.text().includes('应用修复'))).toBe(
+        false,
+      )
+      expect(store.draft).not.toContain('floorplan.core_util')
       wrapper.unmount()
       setActivePinia(undefined)
     },

@@ -45,7 +45,9 @@ beforeEach(() => {
 })
 it('launches only selected mirrored recipes with the candidate prefix and no cloud quota', async () => {
   autoClosureStatus.mockResolvedValue({ candidates: [] })
-  const section = mount(DesktopAutoClosureSection, { props })
+  const section = mount(DesktopAutoClosureSection, {
+    props: { ...props, workspaceId: 'source' },
+  })
   await flushPromises()
   expect(section.text()).not.toMatch(/配额|额度/)
   await section.get('.launch-btn').trigger('click')
@@ -53,6 +55,7 @@ it('launches only selected mirrored recipes with the candidate prefix and no clo
   expect(launchAutoClosure).toHaveBeenCalledWith(
     expect.objectContaining({
       projectRoot: '/project',
+      sourceWorkspaceId: 'source',
       policy: 'candidate',
       prefix: 'cand_closure_9t',
       recipes: ['balanced_9t', 'timing_9t', 'congestion_9t'],

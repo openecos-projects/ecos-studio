@@ -46,10 +46,7 @@
           </div>
           <i class="ri-function-line" aria-hidden="true" />
         </header>
-        <p class="qor-detail-method">
-          The total is the authoritative QoR score emitted by the runtime. It combines the
-          five normalized dimensions below; the runtime status bands classify the result.
-        </p>
+        <p class="qor-detail-method">{{ t('qorScoreSource') }}</p>
         <dl class="qor-detail-dimension-list">
           <div v-for="dimension in detail.scoring.dimensions" :key="dimension.name">
             <dt>{{ dimension.name }}</dt>
@@ -129,7 +126,7 @@
           class="qor-detail-subsection"
         >
           <strong
-            >Pre-route early warning ·
+            >{{ t('earlyWarning') }} ·
             {{ detail.scoring.preRouteEarlyWarning.severity }}</strong
           >
           <ul>
@@ -138,11 +135,9 @@
               :key="reason"
             >
               <span>{{ reason }}</span>
-              <em v-if="detail.scoring.preRouteEarlyWarning.rerunFromStep">
-                rerun from {{ detail.scoring.preRouteEarlyWarning.rerunFromStep }}
-              </em>
             </li>
           </ul>
+          <p>{{ t('preRouteAdvice') }}</p>
         </div>
         <div v-if="detail.scoring.criticalPathAnatomy" class="qor-detail-subsection">
           <strong>Critical path anatomy</strong>
@@ -166,19 +161,26 @@
           </ul>
         </div>
         <div v-if="detail.scoring.prescriptions?.length" class="qor-detail-subsection">
-          <strong>Prescriptions</strong>
+          <strong>{{ t('prescriptions') }} · {{ t('qorReference') }}</strong>
+          <p class="qor-detail-method">{{ t('qorTuningNote') }}</p>
           <ul>
             <li
               v-for="item in detail.scoring.prescriptions"
               :key="`${item.priorityRank}-${item.rootCauseCode}`"
             >
               <span
-                >#{{ item.priorityRank }} {{ item.title }} ·
-                {{ formatRootCauseTitle(item.rootCauseCode) }}</span
+                >{{ item.title }} · {{ formatRootCauseTitle(item.rootCauseCode) }}</span
               >
               <em
-                >{{ item.rerunFromStep ? `from ${item.rerunFromStep} · ` : ''
-                }}{{ item.expectedImpact ?? item.confidence }}</em
+                >{{
+                  item.rerunFromStep
+                    ? `${t('rerunFrom')} · ${item.rerunFromStep} · `
+                    : ''
+                }}{{
+                  item.expectedImpact
+                    ? `${t('expectedImpact')} · ${item.expectedImpact}`
+                    : item.confidence
+                }}</em
               >
             </li>
           </ul>
@@ -217,12 +219,14 @@ import {
   formatRootCauseTitle,
 } from '@/views/project-management/diagnosisFormat'
 import Dialog from 'primevue/dialog'
+import { useAnalysisI18n } from '@/components/workbench-v2/analysis/analysisI18n'
 import {
   formatQorValue,
   formatQorScore,
   type HomeQorDetailModel,
 } from './qorComparisonData'
 
+const { t } = useAnalysisI18n()
 defineProps<{
   detail: HomeQorDetailModel | null
   emptyLabel: string

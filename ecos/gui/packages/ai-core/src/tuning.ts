@@ -1,3 +1,4 @@
+import { isUnsupportedTuningKey } from './physicalEvidence.js'
 import { redactCopilotText } from './playbook.js'
 import type {
   StaPathAttribution,
@@ -8,6 +9,7 @@ import type {
   PpaParetoSolution,
   PpaPreference,
   PpaPruneEvidence,
+  PpaPreRouteWarning,
   PpaRtlAttributionRecommendation,
   PpaSearchMode,
 } from './ppaSolver.js'
@@ -143,6 +145,7 @@ export interface TuningCandidateRecord extends TuningCandidateProposal {
   status: TuningCandidateStatus
   pruneReason?: string | null
   pruneDetails?: PpaPruneEvidence | null
+  preRouteWarning?: PpaPreRouteWarning | null
   funnelStage?: 'synthesis_screen' | 'full_candidate' | 'incremental_refine'
   directionTag?: string | null
   cleanedUp?: boolean
@@ -318,6 +321,7 @@ export function isForbiddenTuningParam(rawKey: string): boolean {
     .trim()
     .toLowerCase()
   return (
+    isUnsupportedTuningKey(key) ||
     forbiddenKeys.has(key) ||
     isProtectedWorkspaceParameter(key, '') ||
     /(^|[._-])(macros?|rtl|lib|files?)([._-]|$)/.test(key)
@@ -410,7 +414,7 @@ export function rankTuningCandidates(
   candidates: readonly TuningCandidateRecord[],
   targets: TuningTargetSpec,
 ): TuningCandidateRecord[] {
-  const ranked = candidates.map((candidate) => ({
+  const ranked = candidates.filter(candidate => candidate.status === 'succeeded' && candidate.funnelStage !== 'synthesis_screen').map((candidate) => ({
     candidate,
     goal: evaluateTuningGoal(candidate.metrics, targets),
   }))

@@ -3,8 +3,9 @@ import { computed, ref, useId, watch } from 'vue'
 import PreviewCost from './PreviewCost.vue'
 import {
   limits,
+  catalogPreviewAvailable,
   splitOverride,
-  type Experiment,
+  type ParameterDraft,
   type Query,
   type TuningProps,
 } from './tuningModel'
@@ -12,21 +13,33 @@ import { useTuningLabels } from './tuningLabels'
 import ParameterOrigins from './ParameterOrigins.vue'
 
 const props = defineProps<
-  TuningProps & { selection?: { key: string; experiment?: Experiment } }
+  TuningProps & { selection?: { key: string }; replacement?: string }
 >()
-const emit = defineEmits<{ preview: [changes: Query]; resource: [step: string] }>()
+const emit = defineEmits<{
+  preview: [changes: Query]
+  resource: [step: string]
+  accept: [digest: string]
+  dismiss: []
+}>()
 const { t, term, value } = useTuningLabels(props)
 const catalogId = useId()
 const catalog = computed(
   () => new Map(props.report.parameters.records.map((row) => [row.key, row])),
 )
 const preview = computed(() => props.report.parameters.preview)
+const draftOptions = computed(() =>
+  props.report.parameters.records.filter(catalogPreviewAvailable),
+)
 const focus = ref<{ key: string }>()
-const draft = ref<{ key: string; value: string }[]>([])
+const draft = defineModel<ParameterDraft[]>('draft', { required: true })
 const confirmed = computed(() => JSON.stringify(props.request.overrides ?? []))
 const entries = computed(() => draft.value.map((row) => row.key.trim() + '=' + row.value))
 const dirty = computed(() => confirmed.value !== JSON.stringify(entries.value))
-const conflict = ref<Experiment>()
+const alternative = computed(() =>
+  props.replacement && props.replacement === props.report.tuning?.decisionDigest
+    ? props.report.tuning.selection
+    : null,
+)
 const full = computed(() => draft.value.length >= limits.overrides)
 const issue = computed(() => {
   const keys = new Set<string>()
@@ -43,44 +56,31 @@ const issue = computed(() => {
 
 function reset() {
   draft.value = (props.request.overrides ?? []).map(splitOverride)
-  conflict.value = undefined
 }
 
 function changeKey(index: number) {
   draft.value[index].value = ''
-  conflict.value = undefined
 }
 
 function remove(index: number) {
   draft.value.splice(index, 1)
-  conflict.value = undefined
 }
 
-function add(key = '', experiment?: Experiment) {
-  if (props.pending) return
-  conflict.value = undefined
-  const previous = draft.value.find((row) => row.key.trim() === key)
-  if (previous && key) {
-    if (experiment && previous.value !== String(experiment.to))
-      conflict.value = experiment
+function add(key = '') {
+  if (
+    props.pending ||
+    full.value ||
+    (key && draft.value.some((row) => row.key.trim() === key))
+  )
     return
-  }
-  if (full.value) {
-    conflict.value = experiment
-    return
-  }
-  draft.value.push({ key, value: experiment ? String(experiment.to) : '' })
+  draft.value.push({ key, value: '' })
 }
 
-watch(confirmed, reset, { immediate: true })
 watch(
   () => props.selection,
   (request) => {
     if (!request) return
     focus.value = { key: request.key }
-    if (request.experiment && request.experiment.to !== '[redacted]') {
-      add(request.key, request.experiment)
-    }
   },
   { immediate: true },
 )
@@ -93,6 +93,36 @@ function submit() {
 
 <template>
   <div class="ea-stack">
+    <div
+      v-if="alternative && replacement"
+      role="alert"
+      class="ea-note ea-stack"
+      data-tone="warn"
+    >
+      <strong>{{ t('Draft kept unchanged', '已保留现有草稿') }}</strong>
+      <div>
+        {{
+          t(
+            'Previewing this suggestion will replace every draft entry with',
+            '单独预览将替换草稿中的全部条目，仅保留',
+          )
+        }}
+        <code>{{ alternative.key }}={{ value(alternative.to) }}</code>
+      </div>
+      <div class="ea-row">
+        <button type="button" class="ea-btn" @click="emit('dismiss')">
+          {{ t('Keep draft', '保留草稿') }}
+        </button>
+        <button
+          type="button"
+          class="ea-btn qt-action"
+          :disabled="pending || stale"
+          @click="emit('accept', replacement)"
+        >
+          {{ t('Replace draft and preview', '替换草稿并预览') }}
+        </button>
+      </div>
+    </div>
     <ParameterOrigins
       :locale="locale"
       :report="report"
@@ -115,7 +145,7 @@ function submit() {
       <form @submit.prevent="submit">
         <fieldset :disabled="pending" class="ea-stack">
           <datalist :id="catalogId">
-            <option v-for="r in report.parameters.records" :key="r.key" :value="r.key">
+            <option v-for="r in draftOptions" :key="r.key" :value="r.key">
               {{ r.type }} {{ r.unit }}
             </option>
           </datalist>
@@ -134,7 +164,6 @@ function submit() {
               v-model="row.value"
               class="qt-input qt-grow"
               :aria-label="t('Proposed value', '候选值') + ' ' + (i + 1)"
-              @change="conflict = undefined"
             >
               <option value="" disabled>{{ t('Select a value', '选择候选值') }}</option>
               <option
@@ -155,7 +184,6 @@ function submit() {
                   .filter(Boolean)
                   .join(' · ')
               "
-              @input="conflict = undefined"
             />
             <span v-if="catalog.get(row.key)?.unit">{{
               catalog.get(row.key)?.unit
@@ -176,15 +204,6 @@ function submit() {
             >
               {{ t('Remove', '移除') }}
             </button>
-          </div>
-          <div v-if="conflict" role="alert" class="ea-note" data-tone="warn">
-            {{
-              t(
-                'Draft kept unchanged. Check for duplicates or row limits.',
-                '已保留草稿，请检查重复参数或条数限制。',
-              )
-            }}
-            <code>{{ conflict.key }}={{ value(conflict.to) }}</code>
           </div>
           <div v-if="issue" role="status" class="ea-muted">{{ issue }}</div>
           <div class="ea-toolbar">
@@ -239,8 +258,8 @@ function submit() {
       <span class="ea-muted">
         {{
           t(
-            'Validation checks parameter settings and dependencies. PPA and signoff require new measurements.',
-            '校验范围为参数设置和流程依赖。新的 PPA 与签核结果仍需实测。',
+            'The preview checks parameter settings and dependencies. New PPA results require a new measurement.',
+            '校验范围为参数设置和流程依赖。调整后的 PPA 需要重新实测。',
           )
         }}
       </span>

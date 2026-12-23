@@ -9,7 +9,9 @@ import {
 } from '@ecos/ai-core/closure'
 import {
   DEFAULT_ICS55_DATA_VERSION,
+  ECC_FLOW_STEPS,
   parseQorReport,
+  persistedStepName,
   type DesktopAutoClosureLaunchRequest,
   type DesktopAutoClosureStatusResult,
   type DesktopClosureRecipe,
@@ -26,13 +28,32 @@ import { isPathWithinRoot } from '../pathScope'
 import { isIcs55Family, isIcs55ReleaseCandidate, isIcs55V2Release } from '../ics55Pdk'
 import { readProjectManifest, readWorkspaceFlowFile } from '../eccCli/persistedState'
 import { workspaceFlowStepStatus } from '../workspaceQorAnalysis'
+import {
+  readConfiguredFloorplan,
+  workspace,
+  type EccStep,
+} from '../aiRunner/eccExecutionAdapter'
+import { floorplanSettings, recipeMetrics } from '../aiRunner/floorplanSettings'
+import { readMetrics } from '../aiRunner/eccEvidence'
+import type { TuningParameters } from '../aiRunner/tuningParameters'
 
 // Keep the original Track B ids readable for existing projects and callers.
-const utilization = { balanced: 0.5, relaxed: 0.42, compact: 0.58 }
+const legacyRecipes = {
+  balanced: 'balanced_9t',
+  relaxed: 'congestion_9t',
+  compact: 'timing_9t',
+} as const
+function recipeId(recipe: DesktopClosureRecipe) {
+  return recipe === 'balanced' || recipe === 'relaxed' || recipe === 'compact'
+    ? legacyRecipes[recipe]
+    : recipe
+}
 const kitIds = new Set<string>(buildIcs55_9tClosureRecipes().map((r) => r.id))
 type Mapping = Pick<DesktopClosureCandidate, 'workspaceId' | 'recipe'>
 interface Runner {
   create(root: string, id: string, settings: string[]): Promise<void>
+  fork?(step: EccStep): Promise<void>
+  tuningParameters?(root: string, id: string): Promise<TuningParameters>
   start(directory: string): Promise<void>
   baseline(root: string, id: string): Promise<void>
   open(directory: string): Promise<ChipViewerOpenResult>
@@ -95,7 +116,8 @@ async function text(dir: string, name: string, max = 1024 * 1024) {
 }
 function validRecipe(value: unknown): value is DesktopClosureRecipe {
   return (
-    typeof value === 'string' && (Object.hasOwn(utilization, value) || kitIds.has(value))
+    typeof value === 'string' &&
+    (Object.hasOwn(legacyRecipes, value) || kitIds.has(value))
   )
 }
 async function readMapping(root: string): Promise<Mapping[]> {
@@ -140,14 +162,8 @@ async function persist(root: string, candidates: Mapping[]) {
 function finite(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
-// Project manifests can remain not_started after a complete CLI run. Check the
-// current flow before allowing a saved QoR report to participate in ranking.
-async function persistedStatus(
-  home: string,
-  fallback: DesktopClosureCandidate['status'],
-): Promise<DesktopClosureCandidate['status']> {
-  if (fallback === 'missing' || fallback === 'archived') return fallback
-  const flow = await withSourceDirectory(home, async (dir, verify) => {
+function persistedFlow(home: string) {
+  return withSourceDirectory(home, async (dir, verify) => {
     const path = join(dir, 'flow.json')
     if (!(await lstat(path)).isFile()) throw Error('Expected regular flow file')
     const result = await readWorkspaceFlowFile(path)
@@ -157,6 +173,49 @@ async function persistedStatus(
     if (missing(err)) return null
     throw err
   })
+}
+async function closureSource(root: string, id: string) {
+  const source = await workspace(root, id)
+  if (!source || source.active) throw Error('Closure source unavailable')
+  const flow = await persistedFlow(join(source.dir, 'home'))
+  if (
+    !flow ||
+    flow.steps.some((step) => workspaceFlowStepStatus(step.state) === 'running')
+  )
+    throw Error('Closure source unavailable')
+  const { metrics, revision } = await readMetrics(source.dir, id, flow.steps)
+  if (!revision) throw Error('Missing ECC revision')
+  const settings = await readConfiguredFloorplan(root, id)
+  const restart = (from: string) => {
+    const target = from === 'Floorplan' ? 'pre_floorplan' : persistedStepName(from)
+    const order = ECC_FLOW_STEPS.map(persistedStepName)
+    const targetIndex = order.indexOf(target)
+    // Keep the completed prefix. An incomplete stage is never reused.
+    for (const step of flow.steps) {
+      const name = persistedStepName(step.name)
+      if (name === target) return target
+      const state = workspaceFlowStepStatus(step.state)
+      if (
+        step.checklistBlocked ||
+        !['success', 'warning', 'reused', 'skipped'].includes(state ?? '')
+      ) {
+        if (order.indexOf(name) < 0 || order.indexOf(name) > targetIndex)
+          throw Error('Closure source step unavailable')
+        return name
+      }
+    }
+    throw Error('Closure source step unavailable')
+  }
+  return { metrics, revision, settings, restart, last: flow.steps.at(-1)?.name }
+}
+// Project manifests can remain not_started after a complete CLI run. Check the
+// current flow before allowing a saved QoR report to participate in ranking.
+async function persistedStatus(
+  home: string,
+  fallback: DesktopClosureCandidate['status'],
+): Promise<DesktopClosureCandidate['status']> {
+  if (fallback === 'missing' || fallback === 'archived') return fallback
+  const flow = await persistedFlow(home)
   if (!flow) return fallback
   const states = flow.steps.map((s) =>
     s.checklistBlocked ? 'failed' : workspaceFlowStepStatus(s.state),
@@ -190,8 +249,13 @@ export class AutoClosureService {
       recipes.length > 3 ||
       new Set(recipes).size !== recipes.length ||
       !recipes.every(validRecipe) ||
+      new Set(recipes.map(recipeId)).size !== recipes.length ||
+      (input.sourceWorkspaceId !== undefined &&
+        (!this.runner.fork ||
+          !input.sourceWorkspaceId ||
+          typeof input.sourceWorkspaceId !== 'string')) ||
       (input.coreUtil != null &&
-        (finite(input.coreUtil) === null || input.coreUtil < 0 || input.coreUtil > 1)) ||
+        (finite(input.coreUtil) === null || input.coreUtil <= 0 || input.coreUtil > 1)) ||
       typeof input.prefix !== 'string' ||
       !/^[_a-zA-Z][\w-]{0,42}$/.test(input.prefix) ||
       !['candidate', 'workspace-write'].includes(input.policy)
@@ -236,9 +300,19 @@ export class AutoClosureService {
         throw Error('ICS55 PDK required')
       }
       // Never take arbitrary ECC --set arguments from the renderer.
-      const presets = buildIcs55_9tClosureRecipes({ coreUtil: input.coreUtil }).filter(
-        (r) => recipes.includes(r.id),
-      )
+      const source = input.sourceWorkspaceId
+        ? await closureSource(root, input.sourceWorkspaceId)
+        : null
+      const parameters = input.sourceWorkspaceId
+        ? await this.runner.tuningParameters?.(root, input.sourceWorkspaceId)
+        : undefined
+      const configured = source?.settings ?? floorplanSettings(manifest)
+      const current = configured.plannedCoreUtil ?? (source ? null : input.coreUtil)
+      const names = recipes.map(recipeId)
+      const presets = buildIcs55_9tClosureRecipes(
+        { coreUtil: current, fixedOutline: configured.fixedOutline },
+        recipeMetrics(source?.metrics),
+      ).filter((r) => names.includes(r.id))
       const { prefix, variants } = buildIcs55_9tSweepRequest(presets, {
         prefix: input.prefix,
         policy: input.policy,
@@ -263,14 +337,47 @@ export class AutoClosureService {
         )
           throw Error('Candidate already exists')
       }
-      for (const row of batch) {
+      // Check the entire batch before the first fork. No partially-created trials
+      // if a tool no longer consumes a previously supported parameter.
+      const plans = batch.map((row) => {
         const recipe = row.recipe
-        const settings =
-          recipe === 'balanced' || recipe === 'relaxed' || recipe === 'compact'
-            ? ['floorplan.core_util=' + utilization[recipe]]
-            : variants.find((v) => v.suffix === recipe)?.sets
-        if (!settings) throw Error('Invalid closure recipe')
-        await this.runner.create(root, row.workspaceId, settings)
+        const selected = recipeId(recipe)
+        const settings = variants.find((v) => v.suffix === selected)?.sets
+        const preset = presets.find((p) => p.id === selected)
+        if (!settings || !preset) throw Error('Invalid closure recipe')
+        const fromStep = source?.restart(preset.fromStep)
+        if (
+          parameters &&
+          fromStep &&
+          source?.last &&
+          parameters.select(settings, fromStep, source.last).length !== settings.length
+        )
+          throw Error('Closure parameters unavailable for source flow')
+        return { row, settings, fromStep }
+      })
+      for (const { row, settings, fromStep } of plans) {
+        if (source) {
+          await this.runner.fork!({
+            key: 'closure',
+            runId: randomUUID(),
+            projectRoot: root,
+            sourceWorkspaceId: input.sourceWorkspaceId,
+            expectedSourceRevision: source.revision,
+            workspaceId: row.workspaceId,
+            fromStep,
+            toStep: 'harden',
+            sets: settings,
+          })
+        } else {
+          // A legacy caller may supply its own explicit ratio with no source to inherit.
+          if (
+            !configured.fixedOutline &&
+            configured.plannedCoreUtil == null &&
+            input.coreUtil != null
+          )
+            settings.unshift('floorplan.core_util=' + input.coreUtil)
+          await this.runner.create(root, row.workspaceId, settings)
+        }
         existing.push(row)
         await persist(root, existing)
       }

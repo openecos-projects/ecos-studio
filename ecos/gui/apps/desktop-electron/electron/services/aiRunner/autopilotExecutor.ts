@@ -18,6 +18,7 @@ import {
 import { estimateScoutFrequency } from '@ecos/ai-core/autopilot'
 import { evaluateTuningGoal, mergeTuningTargets } from '@ecos/ai-core/tuning'
 import { structuralAdvice } from './pareto'
+import { recipeMetrics, recipeSettings } from './floorplanSettings'
 import { buildPlannerQorContext, enabled, plan } from './runnerPlanner'
 import { preflight, pause, expert } from './autopilotRtl'
 import { delivery } from './autopilotDelivery'
@@ -63,7 +64,10 @@ function scout(ctx: ExecutionContext, r: EccOutcome) {
       : estimate.recommendedBalancedMhz) ??
     a.config.frequencyMhz
   const area =
-    m.dieArea ?? (r.cellCount ? (r.cellCount * 2.2) / (m.coreUtilization || 0.45) : null)
+    m.dieArea ??
+    (r.cellArea && m.plannedCoreUtil && !m.fixedOutline && !a.config.useMpc66
+      ? r.cellArea / m.plannedCoreUtil
+      : null)
   const ratio =
     area === null || !a.config.useMpc66
       ? null
@@ -92,7 +96,9 @@ function scout(ctx: ExecutionContext, r: EccOutcome) {
   a.inflationEstimate = estimateBackendInflationSafetyWindow({
     priors: ctx.job.priors,
     cellCount: r.cellCount,
-    plannedCoreUtil: m.coreUtilization,
+    plannedCoreUtil: m.plannedCoreUtil,
+    stdCellUtilization: m.stdCellUtilization,
+    fixedOutline: m.fixedOutline || a.config.useMpc66,
     timingTight: (m.setupWns ?? 1) < 0,
     useMpc66: a.config.useMpc66,
   })
@@ -120,7 +126,7 @@ function diagnose(
     targets: { ...a.hardTargets, targetFrequencyMhz: a.targetFrequencyMhz },
     priors: ctx.job.priors,
   })
-  switch (symptoms[0]?.kind) {
+  switch (symptoms.find((item) => item.kind !== 'density_risk')?.kind) {
     case 'residual_hold':
       return 'hold_timing'
     case 'setup_shortfall':
@@ -128,6 +134,7 @@ function diagnose(
     case 'area_over_target':
     case 'power_over_target':
     case 'congestion_cliff':
+    case 'physical_violations':
     case 'tdrc_violations':
       return 'drc_or_congestion'
   }
@@ -264,11 +271,10 @@ async function repair(ctx: ExecutionContext) {
       targets: { ...a.hardTargets, targetFrequencyMhz: a.targetFrequencyMhz },
       priors: ctx.job.priors,
     })
-    const primarySymptom = symptoms[0]?.kind
-    const recipes = buildIcs55_9tClosureRecipes(
-      { coreUtil: m.coreUtilization },
-      { setupWnsNs: m.setupWns, holdWnsNs: m.holdWns, drcCount: m.drcCount },
-    )
+    const primarySymptom = symptoms.find((item) => item.kind !== 'density_risk')?.kind
+    const settings = await recipeSettings(ctx.ecc, a.projectRoot, a.workspaceId, m)
+    if (a.config.useMpc66) settings.fixedOutline = true
+    const recipes = buildIcs55_9tClosureRecipes(settings, recipeMetrics(m))
     const timing = category === 'setup_timing' || category === 'hold_timing'
     let sets = recipes.find(
       (x) => x.id === (timing ? 'timing_9t' : 'congestion_9t'),
@@ -278,31 +284,10 @@ async function repair(ctx: ExecutionContext) {
         'cts.skew_bound=' + (a.repairRound % 2 === 1 ? '0.04' : '0.05'),
         'timing_opt.hold_margin=' + (0.12 + a.repairRound * 0.02).toFixed(2),
       ])
-    if (category === 'setup_timing')
-      sets = mergeSets(sets, [
-        ...(a.repairRound >= 1 ? ['synthesis.strategy=DELAY 6'] : []),
-        'route.RT.-enable_timing=1',
-        'qor.profile=timing_critical',
-      ])
+    if (category === 'setup_timing' && a.repairRound >= 1)
+      sets = mergeSets(sets, ['synthesis.strategy=DELAY 6'])
     if (category === 'drc_or_congestion' && primarySymptom === 'area_over_target') {
-      const targetUtil = Math.min(
-        0.65,
-        Math.max(
-          0.42,
-          Number(
-            (
-              a.inflationEstimate?.recommendedCoreUtil ??
-              (m.coreUtilization ?? 0.55) + 0.05
-            ).toFixed(2),
-          ),
-        ),
-      )
-      sets = [
-        'synthesis.strategy=AREA 2',
-        'timing_opt.hold_margin=0.05',
-        'floorplan.core_util=' + targetUtil,
-        'qor.profile=area_optimized',
-      ]
+      sets = ['synthesis.strategy=AREA 2', 'timing_opt.hold_margin=0.05']
     } else if (
       category === 'drc_or_congestion' &&
       primarySymptom === 'power_over_target'
@@ -310,11 +295,9 @@ async function repair(ctx: ExecutionContext) {
       sets = [
         'synthesis.strategy=' + (a.repairRound >= 1 ? 'AREA 6' : 'AREA 2'),
         'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
-        'qor.profile=low_power',
       ]
     }
-    if (category === 'emir_ir_drop')
-      sets = mergeSets(sets, ['qor.profile=low_power', 'synthesis.strategy=AREA 6'])
+    if (category === 'emir_ir_drop') sets = mergeSets(sets, ['synthesis.strategy=AREA 6'])
     const structural =
       category === 'rtl_hard_bottleneck' || category === 'rtl_syntax_or_port'
     if (structural) a.rtlRecommendations = [structuralAdvice(category)]
@@ -356,19 +339,18 @@ async function repair(ctx: ExecutionContext) {
         1,
       )
       if (proposed) sets = proposed[0].sets
-      else if (previous) {
-        const currentUtil = m.coreUtilization ?? 0.45
-        const minUtil = currentUtil <= 0.25 ? 0.12 : 0.25
-        const stepped = Math.max(
-          minUtil,
-          Math.min(currentUtil, 0.45) - 0.05 * a.repairRound,
-        )
-        sets = sets.map((v) =>
-          v.startsWith('floorplan.core_util=')
-            ? 'floorplan.core_util=' + stepped.toFixed(2)
-            : v,
-        )
-      }
+    }
+    let fromStep = 'synthesis'
+    if (sets.length && ctx.ecc.tuningParameters) {
+      const parameters = await ctx.ecc.tuningParameters(
+        a.projectRoot,
+        a.workspaceId,
+        ctx.signal,
+      )
+      ctx.tuningScope = { source: a.workspaceId, parameters }
+      sets = parameters.select(sets, fromStep, await targetStep(ctx, a.workspaceId))
+      if (!sets.length) throw Error('no_supported_tuning_setting')
+      fromStep = parameters.restart(sets, fromStep)
     }
     delete job.decision
     const round = ++a.repairRound
@@ -378,7 +360,7 @@ async function repair(ctx: ExecutionContext) {
       category,
       diagnosisSummary: category,
       actionSummary: sets.join(', ') || 'RTL Fastcheck',
-      fromStep: 'synthesis',
+      fromStep,
       appliedSets: sets,
       jobId: runIdFor(a.id, 'repair-' + round),
       status: 'running',
@@ -412,10 +394,11 @@ async function pareto(ctx: ExecutionContext) {
   ]
   if (a.searchMode === 'deep_pareto') {
     const id = 'cand_auto_' + sha256(a.id).slice(0, 12)
-    const recUtil = a.inflationEstimate?.recommendedCoreUtil ?? 0.5
-    const minParetoUtil = recUtil <= 0.25 ? 0.15 : 0.25
+    // A Pareto comparison changes logic synthesis while retaining the source floorplan.
     const sets = [
-      'floorplan.core_util=' + Math.max(minParetoUtil, recUtil - 0.05).toFixed(2),
+      a.goalMode === 'min_area' || a.goalMode === 'min_power'
+        ? 'synthesis.strategy=AREA 6'
+        : 'synthesis.strategy=DELAY 6',
     ]
     const r = await ctx.run({
       key: 'pareto',
@@ -551,12 +534,25 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
     stage(ctx, 'scout')
   }
   if (a.currentStage === 'scout') {
+    let sets: string[] = []
+    if (!job.step && !job.outcomes.scout && !a.config.useMpc66) {
+      const baseline = await ctx.ecc.baseline(a.projectRoot, a.workspaceId)
+      const settings = await recipeSettings(
+        ctx.ecc,
+        a.projectRoot,
+        a.workspaceId,
+        baseline,
+      )
+      sets = buildIcs55_9tClosureRecipes(settings, recipeMetrics(baseline))
+        .find((recipe) => recipe.id === 'balanced_9t')!
+        .sets.filter((set) => set.startsWith('floorplan.core_util='))
+    }
     const r = await ctx.run({
       key: 'scout',
       workspaceId: a.workspaceId,
       fromStep: 'synthesis',
       toStep: await targetStep(ctx, a.workspaceId, 'post_floorplan'),
-      sets: [],
+      sets,
     })
     scout(ctx, r)
     const safe = a.scout!.recommendedSafeMhz
@@ -597,9 +593,7 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
   if (a.currentStage === 'first_pass') {
     const startMode = a.startMode ?? 'fresh'
     if (startMode === 'fresh') {
-      const estimate = a.inflationEstimate!
-      const util = Math.min(estimate.recommendedCoreUtil, estimate.plannedCoreUtil)
-      const sets = ['floorplan.core_util=' + util]
+      const sets: string[] = []
       const { qorProfile, powerBudgetW } = buildPpaObjectiveContract(a)
       const strategy = {
         area_optimized: 'AREA 2',

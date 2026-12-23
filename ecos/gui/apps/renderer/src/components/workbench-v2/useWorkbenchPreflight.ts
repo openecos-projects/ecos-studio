@@ -120,7 +120,10 @@ export function useWorkbenchPreflight(
         numeric(values?.frequency_max ?? values?.['design.frequency_mhz'])
       workspaceParams.value = {
         ...specParams,
-        ...(projectData?.mpc || model?.parameters?.die_area_mode === 'width_height'
+        ...(projectData?.mpc ||
+        def?.trim() ||
+        config.value?.fixedOutline ||
+        model?.parameters?.die_area_mode === 'width_height'
           ? { fixedFrame: true }
           : {}),
         ...(coreUtil !== undefined ? { 'floorplan.core_util': coreUtil } : {}),

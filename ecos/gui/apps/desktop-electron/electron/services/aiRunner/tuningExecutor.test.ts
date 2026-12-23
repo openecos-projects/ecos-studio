@@ -1,6 +1,7 @@
 import * as transport from '../copilot/providerTransport'
 import { beforeEach, afterEach, it, vi, expect } from 'vitest'
 import { TestRunner, outcome } from './runnerTestKit'
+import { tuningParameters } from './tuningParameters'
 import {
   estimateBackendInflationSafetyWindow,
   selectParetoFrontier,
@@ -18,7 +19,13 @@ afterEach(async () => {
 it.each([0.4997, undefined])(
   'plans approval from configured utilization %s when placement metrics are missing',
   async (configured) => {
-    h.ecc.baseline.mockResolvedValue({ ...outcome.metrics, coreUtilization: null })
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      dieArea: null,
+      coreUtilization: null,
+      stdCellUtilization: null,
+      drcCount: null,
+    })
     await h.start({ ecc: { ...h.ecc, configuredCoreUtil: async () => configured } })
     await h.client.startSession(
       h.tune({ plannerMode: 'step_approval', budget: { candidatesPerRound: 4 } }),
@@ -37,15 +44,15 @@ it.each([0.4997, undefined])(
     else expect(round.analysisSummary).toContain('默认先验')
     expect(round.pendingProposals).toHaveLength(4)
     for (const proposal of round.pendingProposals!) {
-      expect(proposal.sets).toContainEqual(
-        expect.stringMatching(/^floorplan\.core_util=/),
-      )
+      expect(
+        proposal.sets.filter((set) => set.startsWith('floorplan.core_util=')),
+      ).toEqual(configured == null ? ['floorplan.core_util=0.45'] : [])
       for (const set of proposal.sets) expect(proposal.rationale).toContain(set)
     }
   },
 )
 
-it('screens synthesis, prunes congestion, stops on stagnation and hardens a retained candidate', async () => {
+it('screens synthesis, records congestion without pruning, stops on stagnation and hardens a retained candidate', async () => {
   await h.start()
   h.respond = (s) =>
     s.workspaceId.endsWith('_2') && s.toStep === 'timing_optimization'
@@ -68,11 +75,15 @@ it('screens synthesis, prunes congestion, stops on stagnation and hardens a reta
   expect(t.status).toBe('stopped_stagnation')
   expect(t.rounds).toHaveLength(3)
   expect(t.rounds[0].proposedCandidates[1]).toMatchObject({
-    pruneDetails: { reason: 'pruned_pre_route_congestion' },
-    cleanedUp: true,
+    status: 'succeeded',
+    preRouteWarning: {
+      reason: 'pre_route_risk',
+      autoStop: false,
+      congestionSeverity: 0.95,
+    },
   })
   expect(h.launched.filter((s) => s.toStep === 'synthesis')).toHaveLength(6)
-  expect(h.launched.filter((s) => s.toStep === 'sta')).toHaveLength(3)
+  expect(h.launched.filter((s) => s.toStep === 'sta')).toHaveLength(6)
   expect(
     h.launched.every((s) => /^cand_tune_[a-f0-9]+_r\d+_\d+$/.test(s.workspaceId)),
   ).toBe(true)
@@ -108,6 +119,11 @@ it('persists editable approvals across restart, rejects unsafe knobs and applies
   await expect(
     h.client.approveTuningRound('tune', [{ ...proposal, sets: ['design.rtl=../../x'] }]),
   ).rejects.toThrow('Invalid runner input')
+  await expect(
+    h.client.approveTuningRound('tune', [
+      { ...proposal, sets: ['route.RT.-enable_timing=1'] },
+    ]),
+  ).rejects.toThrow('Invalid runner input')
   await h.client.approveTuningRound('tune', [proposal])
   await expect(h.client.approveTuningRound('tune', [proposal])).rejects.toThrow(
     'No pending approval',
@@ -117,8 +133,49 @@ it('persists editable approvals across restart, rejects unsafe knobs and applies
   expect(h.launched).toHaveLength(1)
   expect(h.launched[0].sets).toEqual(proposal.sets)
 })
+
+it('prevents a stale plan from resizing a now-fixed frame before any edit', async () => {
+  const settings = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ics55: true,
+      fixedOutline: false,
+      plannedCoreUtil: 0.5,
+    })
+    .mockResolvedValue({
+      ics55: true,
+      fixedOutline: true,
+      plannedCoreUtil: 0.5,
+    })
+  h.ecc.baseline.mockResolvedValue({
+    ...outcome.metrics,
+    drcCount: 3,
+    routeLaTotalOverflow: 31,
+  })
+  await h.start({ ecc: { ...h.ecc, configuredFloorplan: settings } })
+  await h.client.startSession(h.tune({ budget: { maxRounds: 1, candidatesPerRound: 1 } }))
+  const failed = (await h.wait('failed', 'tune')).tuning!
+  expect(failed.errorMessage).toContain('布图配置')
+  expect(h.ecc.prepare).not.toHaveBeenCalled()
+  expect(h.launched).toHaveLength(0)
+})
+
+it('does not inject a default ratio on an existing design with only die area evidence', async () => {
+  h.ecc.baseline.mockResolvedValue({
+    ...outcome.metrics,
+    coreUtilization: null,
+    stdCellUtilization: null,
+    drcCount: null,
+  })
+  await h.start()
+  await h.client.startSession(h.tune({ budget: { maxRounds: 1, candidatesPerRound: 3 } }))
+  await h.wait('completed', 'tune')
+  expect(h.launched.flatMap((s) => s.sets).join(' ')).not.toContain('floorplan.')
+})
+
 it('stops at L1 for an impossible area goal', async () => {
   await h.start()
+  h.respond = () => ({ ...outcome, cellArea: 2000 })
   await h.client.startSession(
     h.tune({
       targets: {
@@ -215,21 +272,27 @@ it('accepts an unedited deterministic proposal after approval', async () => {
   )
 })
 
-it.each([true, false])(
-  'only accepts schema-checked, bounded model knobs (valid %s)',
-  async (valid) => {
-    const sets = valid
-      ? [
-          'floorplan.core_util=0.53',
-          'placement:place.cell_padding_sites=1',
-          'placement:place.routability_opt_flag=1',
-          'placement:place.timing_objective_lane=timing_slew_cap',
-          'route.RT.-enable_timing=1',
-          'synthesis.strategy=DELAY 6',
-          'timing_opt.hold_margin=0.05',
-          'qor.profile=timing_critical',
-        ]
-      : ['floorplan.core_util=800']
+it.each([
+  null,
+  'floorplan.core_util=800',
+  'floorplan.core_util=0.15',
+  'pre_floorplan:floorplan.core_util=0.15',
+  'floorplan.aspect_ratio=2',
+  'route.RT.-enable_timing=1',
+  'route.enable_timing=true',
+  'qor.profile=timing_critical',
+])(
+  'only accepts bounded model knobs without floorplan or unsupported overrides (%s)',
+  async (forbidden) => {
+    const valid = forbidden == null
+    const sets = [
+      'placement:place.cell_padding_sites=1',
+      'placement:place.routability_opt_flag=1',
+      'placement:place.timing_objective_lane=timing_slew_cap',
+      'synthesis.strategy=DELAY 6',
+      'timing_opt.hold_margin=0.05',
+    ]
+    if (forbidden) sets.unshift(forbidden)
     const content = JSON.stringify([{ label: 'test', rationale: 'spacing', sets }])
     const request = vi
       .spyOn(transport, 'providerRequest')
@@ -257,8 +320,189 @@ it.each([true, false])(
       expect(h.launched[0].sets).toEqual(sets)
     }
     expect(request.mock.calls[0][2].body).not.toContain(h.root)
+    expect(request.mock.calls[0][2].body).not.toContain('enable_timing')
   },
 )
+
+it.each([
+  { util: 0.5, routeLaTotalOverflow: null, drcCount: 11089, expected: null },
+  { util: 0.5, routeLaTotalOverflow: 0, drcCount: 11089, expected: null },
+  { util: 0.5, routeLaTotalOverflow: 200, drcCount: 1, expected: null },
+  { util: 0.5, routeLaTotalOverflow: 200, drcCount: 2, expected: 0.45 },
+  { util: 0.45, routeLaTotalOverflow: 12, drcCount: 3, expected: 0.4 },
+  { util: 0.42, routeLaTotalOverflow: 12, drcCount: 3, expected: null },
+  { util: 0.4, routeLaTotalOverflow: 12, drcCount: 3, expected: null },
+  { util: 0.2, routeLaTotalOverflow: 12, drcCount: 3, expected: null },
+])(
+  'carries a measured, single-step congestion decision through execution: $util, LA $routeLaTotalOverflow, DRC $drcCount',
+  async ({ util, routeLaTotalOverflow, drcCount, expected }) => {
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      setupWns: -1,
+      congestionSeverity: 1,
+      plannedCoreUtil: util,
+      coreUtilization: 0.844,
+      stdCellUtilization: 0.867,
+      routeLaTotalOverflow,
+      drcCount,
+      routeDrTotalViolationCount: 500,
+    })
+    await h.start({ ecc: { ...h.ecc, configuredCoreUtil: async () => util } })
+    await h.client.startSession(
+      h.tune({ budget: { maxRounds: 1, candidatesPerRound: 3 } }),
+    )
+    const t = (await h.wait('completed', 'tune')).tuning!
+    expect(t.inflationEstimate).toMatchObject({
+      plannedCoreUtil: util,
+      source: 'measured',
+      predictedFinalStdUt: 0.867,
+      shouldAdjust: false,
+    })
+    const overrides = h.launched
+      .flatMap((s) => s.sets)
+      .filter((s) => s.startsWith('floorplan.core_util='))
+    expect(overrides).toEqual(expected == null ? [] : ['floorplan.core_util=' + expected])
+  },
+)
+
+it.each(['fixed', 'other_pdk'] as const)(
+  'preserves %s even with confirmed congestion',
+  async (mode) => {
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      routeLaTotalOverflow: 150,
+      drcCount: 10,
+      plannedCoreUtil: 0.55,
+    })
+    await h.start({
+      ecc: {
+        ...h.ecc,
+        configuredFloorplan: async () => ({
+          ics55: mode !== 'other_pdk',
+          fixedOutline: mode === 'fixed',
+          plannedCoreUtil: 0.55,
+        }),
+      },
+    })
+    await h.client.startSession(
+      h.tune({
+        targets: { objective: 'area', fromStep: 'synthesis', toStep: 'sta' },
+        budget: { maxRounds: 1, candidatesPerRound: 3 },
+      }),
+    )
+    await h.wait('completed', 'tune')
+    expect(h.launched.flatMap((s) => s.sets).join(' ')).not.toContain('floorplan.')
+  },
+)
+
+it.each(['routing', 'timing_optimization'] as const)(
+  'protects the committed prefix at %s and skips output-only trials',
+  async (fromStep) => {
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      recommendable: true,
+      native: 'unknown',
+      consumption: 'unknown',
+    }
+    const select = tuningParameters([
+      { param: 'placement:place.target_density', firstAffected: 'placement', support },
+      { param: 'floorplan.core_util', firstAffected: 'pre_floorplan', support },
+      { param: 'cts.max_fanout', firstAffected: 'cts', support },
+      { param: 'timing_opt.hold_margin', firstAffected: 'timing_optimization', support },
+      {
+        param: 'qor.profile',
+        firstAffected: null,
+        support: { ...support, recommendable: false },
+      },
+    ])
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      routeLaTotalOverflow: 150,
+      drcCount: 10,
+      plannedCoreUtil: 0.55,
+    })
+    await h.start({ ecc: { ...h.ecc, tuningParameters: async () => select } })
+    await h.client.startSession(
+      h.tune({
+        targets: { objective: 'timing', fromStep, toStep: 'sta' },
+        budget: { maxRounds: 1, candidatesPerRound: 3 },
+      }),
+    )
+    if (fromStep === 'routing') {
+      expect((await h.wait('failed', 'tune')).tuning?.errorMessage).toContain(
+        '最早生效步骤',
+      )
+      expect(h.ecc.prepare).not.toHaveBeenCalled()
+      expect(h.launched).toHaveLength(0)
+      return
+    }
+    await h.wait('completed', 'tune')
+    expect(h.launched.flatMap((step) => step.sets)).toEqual([
+      'timing_opt.hold_margin=0.05',
+    ])
+    expect(h.launched[0]).toMatchObject({ fromStep, sourceWorkspaceId: 'main' })
+  },
+)
+
+it('replays pre-route risk with the measured checkpoint and retains the later signoff evidence', async () => {
+  const measured = 0.6901799505609223
+  const baseline = {
+    ...outcome.metrics,
+    setupWns: -0.1,
+    coreUtilization: 0.49761140157647493,
+    plannedCoreUtil: 0.5,
+  }
+  h.ecc.baseline.mockResolvedValue(baseline)
+  h.respond = (s) =>
+    s.toStep === 'timing_optimization'
+      ? {
+          ...outcome,
+          cellCount: 20792,
+          completed: ['synthesis', 'placement', 'timing_optimization'],
+          metrics: {
+            ...baseline,
+            stdCellUtilization: measured,
+            stdCellUtilizationStage: 'timing_optimization',
+            congestionSeverity: 1,
+            drcCount: null,
+            lvsCount: null,
+          },
+          preRouteEarlyWarning: {
+            triggered: true,
+            severity: 'PRUNE',
+            reasons: ['congestion severity 1.000 exceeds limit 0.350'],
+            std_ut_guard: 0.909,
+            congestion_limit: 0.35,
+            setup_wns_period_ratio_guard: -0.25,
+            recommended_action: 'Prune candidate early',
+            rerun_from_step: 'pre_floorplan',
+          },
+        }
+      : { ...outcome, metrics: { ...outcome.metrics, setupWns: 0.038, holdWns: 0.088 } }
+  await h.start()
+  await h.client.startSession(h.tune({ budget: { maxRounds: 1, candidatesPerRound: 1 } }))
+  const c = (await h.wait('completed', 'tune')).tuning!.rounds[0].proposedCandidates[0]
+  expect(c.status).toBe('succeeded')
+  expect(c.pruneDetails).toBeFalsy()
+  expect(c.preRouteWarning).toMatchObject({
+    reason: 'pre_route_risk',
+    autoStop: false,
+    stdCellUtilization: measured,
+  })
+  expect(c.metrics).toMatchObject({
+    setupWns: 0.038,
+    holdWns: 0.088,
+    drcCount: 0,
+    lvsCount: 0,
+  })
+  expect(h.launched.map((s) => s.toStep)).toEqual([
+    'synthesis',
+    'timing_optimization',
+    'sta',
+  ])
+  expect(h.launched.flatMap((s) => s.sets).join(' ')).not.toContain('floorplan.')
+})
 
 it('resolves skipped emir target step cleanly so candidates succeed and harden uses resolved revision', async () => {
   const completedWithoutEmir = outcome.completed.filter((step) => step !== 'emir')
@@ -266,7 +510,21 @@ it('resolves skipped emir target step cleanly so candidates succeed and harden u
     async (_root: string, _workspaceId: string, preferred: string) =>
       preferred === 'emir' ? 'power_analysis' : preferred,
   )
-  await h.start({ ecc: { ...h.ecc, resolveTargetStep } })
+  const flow = [
+    'synthesis',
+    'placement',
+    'timing_optimization',
+    'routing',
+    'sta',
+    'power_analysis',
+  ].map((name) => ({ name, state: 'Success' }))
+  const parameters = tuningParameters(
+    [{ param: 'synthesis.strategy', firstAffected: 'synthesis' }],
+    flow,
+  )
+  await h.start({
+    ecc: { ...h.ecc, resolveTargetStep, tuningParameters: async () => parameters },
+  })
   h.respond = (s) =>
     s.toStep === 'emir'
       ? {
@@ -334,7 +592,7 @@ it('fails tuning with an operational message when target step resolution produce
   expect(h.launched).toHaveLength(0)
 })
 
-it('prunes timing_optimization candidates on ECC preRouteEarlyWarning PRUNE and forwards path-free qorContext to the planner', async () => {
+it('continues after a legacy ECC preRouteEarlyWarning PRUNE and forwards path-free qorContext to the planner', async () => {
   const { buildPlannerQorContext } = await import('./runnerPlanner')
   const context = buildPlannerQorContext({
     ...outcome,
@@ -361,7 +619,7 @@ it('prunes timing_optimization candidates on ECC preRouteEarlyWarning PRUNE and 
         summary: 'Reduce density',
         rerun_from_step: 'floorplan',
         recommended_recipe: 'congestion_9t',
-        param_patch: { 'floorplan.core_util': 0.42 },
+        param_patch: { 'floorplan.core_util': 0.42, 'route.RT.-enable_timing': '1' },
         cli_command: 'ecc run --project /secret/path',
         expected_impact: '+0.20 ns',
         guardrails: ['Keep std_ut <= 0.70'],
@@ -379,6 +637,11 @@ it('prunes timing_optimization candidates on ECC preRouteEarlyWarning PRUNE and 
   })
   expect(JSON.stringify(context)).not.toContain('/secret/path')
   expect(JSON.stringify(context)).not.toContain('cli_command')
+  expect(JSON.stringify(context)).not.toContain('enable_timing')
+  expect(JSON.stringify(context)).not.toContain('floorplan.core_util')
+  expect(JSON.stringify(context)).not.toContain('Relax floorplan')
+  expect(JSON.stringify(context)).not.toContain('recommendedRecipe')
+  expect(context?.preRouteEarlyWarning?.automaticStop).toBe(false)
 
   await h.start()
   h.respond = (s) =>
@@ -404,10 +667,12 @@ it('prunes timing_optimization candidates on ECC preRouteEarlyWarning PRUNE and 
   )
   const t = (await h.wait('completed', 'tune')).tuning!
   expect(t.rounds[0].proposedCandidates[0]).toMatchObject({
-    status: 'pruned',
-    pruneDetails: {
-      reason: 'pruned_pre_route_congestion',
-      summary: 'Lower floorplan.core_util before route',
+    status: 'succeeded',
+    preRouteWarning: {
+      reason: 'pre_route_risk',
+      autoStop: false,
+      thresholdDetail: 'std_ut 0.74 > 0.70',
     },
   })
+  expect(h.launched.at(-1)?.toStep).toBe('sta')
 })

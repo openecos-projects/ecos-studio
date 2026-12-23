@@ -55,7 +55,20 @@ const range: Decoder<[number, number | null]> = (value, field) => {
   return [finite(value[0], field), maybeNumber(value[1], field)]
 }
 
-const record = project(
+// A saved configuration is not proof that the native implementation consumed it.
+// The catalog, source pin, run observation and measured effect are independent.
+const parameterSupport = project({
+  schemaVersion: (value: unknown): 1 => (value === 1 ? value : invalid('schemaVersion')),
+  catalogued: (value: unknown): true => (value === true ? value : invalid('catalogued')),
+  native: choice('supported', 'unsupported', 'unknown'),
+  basis: choice('source', 'unknown'),
+  sourceVersion: maybeText,
+  consumption: choice('observed', 'not_consumed', 'unknown'),
+  improved: nullable(flag),
+  recommendable: flag,
+})
+
+const readRecord = project(
   {
     key: text,
     step: maybeText,
@@ -85,8 +98,36 @@ const record = project(
     choices: strings,
     recordedAt: strings,
     drift: strings,
+    support: parameterSupport,
   },
 )
+
+const record: typeof readRecord = (value, field) => {
+  const row = readRecord(value, field)
+  const support = row.support
+  if (!support) return row
+  if (support.basis === 'source') {
+    if (
+      support.native === 'unknown' ||
+      !support.sourceVersion ||
+      !/^[0-9a-f]{40}$/.test(support.sourceVersion)
+    )
+      return invalid('sourceVersion')
+  } else if (support.native !== 'unknown' || support.sourceVersion !== null) {
+    return invalid('basis')
+  }
+  if (support.improved !== null && support.consumption !== 'observed')
+    return invalid('improved')
+  if (
+    support.recommendable &&
+    (row.outputOnly ||
+      support.native === 'unsupported' ||
+      support.consumption === 'not_consumed')
+  ) {
+    return invalid('recommendable')
+  }
+  return row
+}
 
 const change = project(
   {

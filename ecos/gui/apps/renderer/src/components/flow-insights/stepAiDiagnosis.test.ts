@@ -13,7 +13,7 @@ function dashboard(metrics: Pick<EccEngineeringMetric, 'id' | 'value' | 'unit'>[
 }
 
 describe('offline step diagnosis', () => {
-  it('offers a bounded repair, fallback and log navigation from a measured failure', () => {
+  it('offers density checks and log navigation without changing the floorplan from a single warning', () => {
     const data = dashboard([
       { id: 'effective_std_cell_utilization', value: 91, unit: 'percent' },
     ])
@@ -25,13 +25,8 @@ describe('offline step diagnosis', () => {
     })
     expect(triage?.plainConclusion).toContain('先说结论')
     expect(triage?.knownCase?.caseId).toBe('ics55_density_cliff')
-    expect(triage?.recommendedNextStep).toContain('布图规划')
-    expect(triage?.fallbackStep).toBeTruthy()
-    expect(triage?.repairFields?.[0]).toMatchObject({
-      key: 'floorplan.core_util',
-      currentValue: 0.67,
-      recommendedValue: 0.52,
-    })
+    expect(triage?.recommendedNextStep).toContain('最终 DRC')
+    expect(triage?.repairFields?.length ?? 0).toBe(0)
     expect(triage?.actions).toContainEqual(expect.objectContaining({ id: 'logs' }))
     expect(
       buildStepAiDiagnosis({
@@ -45,7 +40,6 @@ describe('offline step diagnosis', () => {
     { id: 'stdCellUtilization', value: 91, unit: '%' },
     { id: 'std_cell_utilization', value: 0.91, unit: 'ratio' },
     { id: 'effective_std_cell_utilization', value: 2.1, unit: 'ratio' },
-    { id: 'core_utilization', value: 91, unit: 'percent' },
   ])('recognizes high $id in $unit', (metric) => {
     const { triage } = buildStepAiDiagnosis({
       stepId: 'place',
@@ -55,6 +49,7 @@ describe('offline step diagnosis', () => {
     expect(triage?.knownCase?.caseId).toBe('ics55_density_cliff')
   })
   it.each([
+    { id: 'core_utilization', value: 91, unit: 'percent' },
     { id: 'effective_std_cell_utilization', value: 1, unit: 'percent' },
     { id: 'core_utilization', value: 1, unit: 'percent' },
     { id: 'core_physical_occupancy', value: 0.97, unit: 'ratio' },

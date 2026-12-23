@@ -38,29 +38,18 @@
     </small>
     <div
       v-if="insights.preRouteEarlyWarning?.triggered"
-      class="dash-early-warning"
-      :class="
-        insights.preRouteEarlyWarning.severity === 'PRUNE' ? 'is-prune' : 'is-watch'
-      "
+      class="dash-early-warning is-watch"
       role="status"
     >
       <div class="dash-early-warning-head">
         <strong
-          >Pre-route early warning · {{ insights.preRouteEarlyWarning.severity }}</strong
+          >{{ t('earlyWarning') }} · {{ insights.preRouteEarlyWarning.severity }}</strong
         >
-        <small v-if="insights.preRouteEarlyWarning.rerunFromStep">
-          Rerun from {{ insights.preRouteEarlyWarning.rerunFromStep }}
-        </small>
       </div>
       <p v-if="insights.preRouteEarlyWarning.reasons.length">
         {{ insights.preRouteEarlyWarning.reasons.join(' · ') }}
       </p>
-      <p
-        v-if="insights.preRouteEarlyWarning.recommendedAction"
-        class="dash-early-warning-action"
-      >
-        {{ insights.preRouteEarlyWarning.recommendedAction }}
-      </p>
+      <p class="dash-early-warning-action">{{ t('preRouteAdvice') }}</p>
     </div>
     <div v-if="insights.dimensions.length > 0" class="dash-qphys-list">
       <div
@@ -125,20 +114,23 @@
       </p>
     </div>
     <div v-if="insights.prescriptions?.length" class="dash-prescriptions">
-      <strong class="dash-subsection-label">Prescriptions</strong>
+      <strong class="dash-subsection-label">
+        {{ t('prescriptions') }} · {{ t('qorReference') }}
+      </strong>
+      <p>{{ t('qorTuningNote') }}</p>
       <details
         v-for="item in insights.prescriptions"
         :key="`${item.priorityRank}-${item.rootCauseCode}-${item.title}`"
       >
         <summary>
-          #{{ item.priorityRank }} {{ item.title }}
+          {{ item.title }}
           <small class="tone-neutral">
             {{ formatRootCauseTitle(item.rootCauseCode) }} · {{ item.confidence }}
           </small>
         </summary>
         <p>{{ item.summary }}</p>
         <p v-if="item.rerunFromStep" class="dash-prescription-meta">
-          Rerun from: <code>{{ item.rerunFromStep }}</code>
+          {{ t('rerunFrom') }} · <code>{{ item.rerunFromStep }}</code>
         </p>
         <div
           v-if="formatParamPatchEntries(item.paramPatch).length"
@@ -152,10 +144,10 @@
           >
         </div>
         <p v-if="item.expectedImpact" class="dash-prescription-impact">
-          Expected impact: {{ item.expectedImpact }}
+          {{ t('expectedImpact') }} · {{ item.expectedImpact }}
         </p>
         <p v-if="item.guardrails.length" class="dash-prescription-guardrails">
-          Guardrails: {{ item.guardrails.join(' · ') }}
+          {{ t('guardrails') }} · {{ item.guardrails.join(' · ') }}
         </p>
       </details>
     </div>
@@ -188,7 +180,7 @@
           >
             <p>{{ detail.hypothesis }}</p>
             <small v-if="detail.rerunFromStep">
-              Rerun from: {{ detail.rerunFromStep }}
+              {{ t('rerunFrom') }} · {{ detail.rerunFromStep }}
             </small>
             <div
               v-if="formatParamPatchEntries(detail.paramPatch).length"
@@ -270,6 +262,7 @@
 
 <script setup lang="ts">
 import { localizedStatus } from '@/i18n/statusLabel'
+import { useAnalysisI18n } from '@/components/workbench-v2/analysis/analysisI18n'
 import { computed } from 'vue'
 import type { DashboardQorInsights } from './projectDashboard'
 import {
@@ -282,6 +275,7 @@ import {
 } from './diagnosisFormat'
 import { dashboardToneClass, formatScore } from './projectDashboard'
 
+const { t } = useAnalysisI18n()
 const props = defineProps<{
   workspaceName?: string
   insights: DashboardQorInsights
@@ -434,11 +428,6 @@ function formatPower(totalUw: number | null, budgetUw: number | null): string {
   font-size: 11px;
 }
 
-.dash-early-warning.is-prune {
-  border-color: color-mix(in srgb, var(--danger-color) 45%, transparent);
-  background: color-mix(in srgb, var(--danger-color) 10%, transparent);
-}
-
 .dash-early-warning-head {
   display: flex;
   flex-wrap: wrap;
@@ -448,10 +437,6 @@ function formatPower(totalUw: number | null, budgetUw: number | null): string {
 
 .dash-early-warning-head strong {
   color: var(--warn-color);
-}
-
-.dash-early-warning.is-prune .dash-early-warning-head strong {
-  color: var(--danger-color);
 }
 
 .dash-early-warning p {

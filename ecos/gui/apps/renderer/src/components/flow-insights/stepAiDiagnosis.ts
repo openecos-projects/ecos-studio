@@ -33,7 +33,7 @@ function utilizationRatio(value: number, unit: Metric['unit']) {
 
 function measurements(metrics: Metric[]): CaseEvidence {
   const result: CaseEvidence = {}
-  let coreUtilization: number | undefined
+  let effective: number | undefined
   for (const { id, value, unit } of metrics) {
     if (value == null || !Number.isFinite(value)) continue
     const key = id.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -45,13 +45,13 @@ function measurements(metrics: Metric[]): CaseEvidence {
       )
     } else if (/drc(count|violations|violationcount|errors)$/.test(key)) {
       result.drcCount = Math.max(result.drcCount ?? 0, value)
-    } else if (key === 'coreutilization') {
-      coreUtilization = utilizationRatio(value, unit)
+    } else if (key === 'effectivestdcellutilization') {
+      effective = utilizationRatio(value, unit)
     } else if (/(std(cell)?ut(il(ization)?)?|^utilization)(pct|percent)?$/.test(key)) {
       result.stdCellUtilization = utilizationRatio(value, unit)
     }
   }
-  result.stdCellUtilization ??= coreUtilization
+  if (effective != null) result.stdCellUtilization = effective
   return result
 }
 

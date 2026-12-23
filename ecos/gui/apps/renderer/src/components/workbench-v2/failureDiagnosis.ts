@@ -148,8 +148,8 @@ function guidance(
       return [
         'open_params',
         label(
-          'Lower floorplan.core_util or enlarge die area, then rerun from Pre Floorplan.',
-          '降低核心利用率 (floorplan.core_util) 或增大芯片面积，并从 Pre Floorplan 重跑。',
+          'Check cell utilization, routing bottlenecks and fixed outlines before changing the floorplan.',
+          '调整布图前请检查标准单元利用率、布线瓶颈及固定外形。',
         ),
       ]
     case 'design_data':

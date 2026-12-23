@@ -162,6 +162,15 @@ export const workspaceId: Decoder<string> = (value, field) => {
     : invalid(field)
 }
 
+export const parameterKey: Decoder<string> = (value, field) => {
+  const key = text(value, field)
+  return key.length <= QUALITY_ANALYSIS_LIMITS.parameterKeyLength &&
+    /^[a-zA-Z][a-zA-Z0-9_.:@-]*$/.test(key) &&
+    !key.includes('..')
+    ? key
+    : invalid(field)
+}
+
 export const metric: Decoder<string> = (value, field) => {
   const id = text(value, field)
   return id.length <= QUALITY_ANALYSIS_LIMITS.metricLength &&

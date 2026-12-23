@@ -142,9 +142,9 @@
         <section
           v-if="recommendation"
           class="dash-recommend"
-          aria-label="Recommended workspace"
+          :aria-label="t('qorBestWorkspace')"
         >
-          <span class="dash-eyebrow">Recommended workspace</span>
+          <span class="dash-eyebrow">{{ t('qorBestWorkspace') }}</span>
           <div class="dash-recommend-headline">
             <button
               type="button"
@@ -185,9 +185,9 @@
         <section
           v-else
           class="dash-recommend is-empty"
-          aria-label="Recommended workspace"
+          :aria-label="t('qorBestWorkspace')"
         >
-          <span class="dash-eyebrow">Recommended workspace</span>
+          <span class="dash-eyebrow">{{ t('qorBestWorkspace') }}</span>
           <p class="dash-recommend-reason">No workspace has an eligible QoR score yet.</p>
         </section>
 
@@ -519,6 +519,7 @@ import type { ProjectStepFindingsProjectionState } from '@/stores/backendProject
 import ProjectQorScoreChart from '@/components/ProjectQorScoreChart.vue'
 import ProjectStepAnalysisPanel from '@/components/ProjectStepAnalysisPanel.vue'
 import ProjectQorSnapshotPanel from './ProjectQorSnapshotPanel.vue'
+import { useAnalysisI18n } from '@/components/workbench-v2/analysis/analysisI18n'
 import FrontendProjectAnalysisPanel from './FrontendProjectAnalysisPanel.vue'
 import {
   type ProjectManagementProject,
@@ -597,6 +598,7 @@ const emit = defineEmits<{
   'new-project': []
 }>()
 
+const { t } = useAnalysisI18n()
 const dashboardSort = ref<MetricTableSortState | null>(null)
 const attentionExpanded = ref(false)
 const baselineConfirmId = ref<string | null>(null)

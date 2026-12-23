@@ -1,3 +1,5 @@
+import { isUnsupportedTuningKey } from '@ecos/ai-core'
+
 const diagnosisTitles = new Map([
   ['diag.timing.over_provisioned', 'Timing · Over-provisioned'],
   ['diag.timing.setup', 'Timing · Setup'],
@@ -129,7 +131,11 @@ export function formatParamPatchEntries(
   patch: Record<string, string | number | boolean | string[]> | null | undefined,
 ): string[] {
   if (!patch) return []
-  return Object.entries(patch).map(([key, value]) =>
-    Array.isArray(value) ? `${key}=${JSON.stringify(value)}` : `${key}=${String(value)}`,
-  )
+  return Object.entries(patch)
+    .filter(([key]) => !isUnsupportedTuningKey(key))
+    .map(([key, value]) =>
+      Array.isArray(value)
+        ? `${key}=${JSON.stringify(value)}`
+        : `${key}=${String(value)}`,
+    )
 }

@@ -222,13 +222,22 @@ describe('ProjectQorSnapshotPanel', () => {
       'Setup WNS -0.42 ns on ss_125/RCworst',
     )
     expect(wrapper.get('.dash-qor-potential').text()).toContain('Quality potential 78.4')
-    expect(wrapper.get('.dash-early-warning').classes()).toContain('is-prune')
+    expect(wrapper.get('.dash-early-warning').classes()).toContain('is-watch')
+    expect(wrapper.get('.dash-early-warning').text()).toContain(
+      'This warning does not stop the run',
+    )
+    expect(wrapper.text()).not.toContain('Lower floorplan.core_util')
     expect(wrapper.get('.dash-early-warning').text()).toContain(
       'std_ut 0.72 exceeds guard 0.70',
     )
     expect(wrapper.get('.dash-critical-path').text()).toContain('Logic-dominated')
     expect(wrapper.get('.dash-critical-path').text()).toContain('18 levels')
     expect(wrapper.get('.dash-critical-path').text()).toContain('Cell 71% / Net 29%')
+    expect(wrapper.get('.dash-prescriptions').text()).toContain('QoR diagnostic clues')
+    expect(wrapper.get('.dash-prescriptions').text()).toContain('For reference only')
+    expect(wrapper.get('.dash-prescriptions').text()).toContain(
+      'Engineering Analysis → Project tuning',
+    )
     expect(wrapper.get('.dash-prescriptions').text()).toContain(
       'Reduce critical-path logic delay',
     )

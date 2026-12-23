@@ -14,6 +14,7 @@ import {
 type Timing = QualityAnalysisReport['timing']
 const props = defineProps<{
   timing: Timing
+  initialCheck?: 'setup' | 'hold'
   comparison: QualityAnalysisReport['comparison']
   locale: QualityLocale
   disabled: boolean
@@ -38,6 +39,7 @@ function filterWorst(side: (typeof checks)[number]) {
   corner.value = props.timing[side].wnsCorner ?? ''
   mode.value = side
 }
+if (props.initialCheck) filterWorst(props.initialCheck)
 const filtered = computed(() =>
   props.timing.paths.filter(
     (row) =>
@@ -51,6 +53,7 @@ const corners = computed(() => [
   ...new Set([
     ...props.timing.corners.map((row) => row.corner),
     ...props.timing.paths.map((row) => row.corner),
+    ...checks.flatMap((side) => props.timing[side].wnsCorner ?? []),
   ]),
 ])
 watch([mode, corner, () => props.timing], () => {

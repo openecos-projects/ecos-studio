@@ -32,6 +32,27 @@ export function useWorkbenchOverview(
   const comparison = computed(() => qor.value.comparison)
   const { sta, drc, drcRelated, dbTrends } = useFlowInsights()
   const flowInsights = computed(() => sectionData(overview.value?.flowInsights))
+  const routeLaTotalOverflow = computed(() => {
+    const stale = overview.value?.resultFreshness?.staleStepIds ?? []
+    if (stale.some((id) => ['route', 'routing', 'drc'].includes(stepToken(id))))
+      return null
+    const steps = sectionData(overview.value?.flow)?.steps ?? []
+    const completed = steps
+      .filter((step) => ['succeeded', 'warning'].includes(step.state))
+      .map((step) => stepToken(step.stepId))
+    return completed.includes('drc') &&
+      (completed.includes('route') || completed.includes('routing'))
+      ? (drcRelated.value?.routeLaOverflow ?? null)
+      : null
+  })
+  const fixedOutline = computed(
+    () =>
+      !!(
+        configuration.value?.fixedOutline ||
+        configuration.value?.mpcConstraints ||
+        configuration.value?.mpcDisplayName
+      ),
+  )
   const { summary: power } = usePowerSummary()
   const { summary: lvs } = useLvsSummary()
   const { summary: antenna } = useAntennaSummary()
@@ -53,12 +74,16 @@ export function useWorkbenchOverview(
         resolveFlowDieArea(dbTrends.value, comparison.value) ??
         null,
       drcCount: drc.value?.totalCount,
+      routeLaTotalOverflow: routeLaTotalOverflow.value,
+      fixedOutline: fixedOutline.value,
       powerMw: totalPowerUw.value == null ? undefined : totalPowerUw.value / 1000,
     }
   })
   const recipeMetrics = computed(() => ({
     setupWns: sta.value?.worstSetup?.wns,
     drcCount: drc.value?.totalCount,
+    routeLaTotalOverflow: routeLaTotalOverflow.value,
+    fixedOutline: fixedOutline.value,
     overflow:
       drcRelated.value?.routeLaOverflow ??
       flowInsights.value?.congestion.find(({ mapKind }) => mapKind === 'egr')?.total,

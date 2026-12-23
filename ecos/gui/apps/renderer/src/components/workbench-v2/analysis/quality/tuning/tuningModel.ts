@@ -9,10 +9,16 @@ export const limits = QUALITY_ANALYSIS_LIMITS
 export type Query = QualityAnalysisRequest
 export type TuningReport = Pick<
   QualityAnalysisReport,
-  'workspaceId' | 'workspaceRevision' | 'history' | 'comparison' | 'parameters'
+  'workspaceId' | 'workspaceRevision' | 'history' | 'comparison' | 'parameters' | 'tuning'
 >
+export type Decision = NonNullable<TuningReport['tuning']>
+export type TuningSection = 'comparison' | 'parameters' | 'resources'
+export type EvidencePage = 'timing' | 'physical' | 'power' | 'stages' | 'diagnostics'
+export type ParameterDraft = { key: string; value: string }
+
 export interface TuningProps {
   focusKey?: string
+  stale?: boolean
   report: TuningReport
   request: Query
   pending: boolean
@@ -24,6 +30,16 @@ export type Distribution = NonNullable<ResourceStep['elapsedSeconds']>
 export type Comparison = TuningReport['comparison']
 export type Experiment = Comparison['experiments'][number]
 export type Constraint = Comparison['constraints'][number]
+
+/** Keep nonfunctional settings visible for provenance and manual ECC checks. */
+export function catalogPreviewAvailable(
+  record: TuningReport['parameters']['records'][number],
+) {
+  return (
+    record.support?.native !== 'unsupported' &&
+    record.support?.consumption !== 'not_consumed'
+  )
+}
 
 /** A tab can change only its own inputs. Empty fields clear the corresponding option. */
 export function buildQuery(current: Query, changes: Query): Query {

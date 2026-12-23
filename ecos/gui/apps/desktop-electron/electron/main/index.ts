@@ -7,6 +7,7 @@ import { createPpaPreflight } from '../services/ai/ppaPreflight'
 import { DesktopRtlStudioService } from '../services/ai/rtlStudioService'
 import { AutoClosureService } from '../services/ai/autoClosureService'
 import { AiRunnerService } from '../services/aiRunner/runnerService'
+import { EccCliAdapter } from '../services/aiRunner/eccExecutionAdapter'
 import { DesktopAgentPriorsLoader } from '../services/aiRunner/agentPriorsLoader'
 import type { PdkTierService } from '../services/ecosup/pdkTierService'
 import { applyEcosupBindingEnv } from '../services/ecosup/ecosupRuntimeEnv'
@@ -836,6 +837,9 @@ function getDesktopServices() {
           selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,
         create: (root, id, settings) =>
           createIntakeWorkspace(eccCliProcess, root, id, settings),
+        fork: (step) => new EccCliAdapter(eccCliProcess).prepare(step),
+        tuningParameters: (root, id) =>
+          new EccCliAdapter(eccCliProcess).tuningParameters(root, id),
         start: async (directory) => {
           const { workspaceHandle, workspaceRevision } =
             await eccRuntimeService.openWorkspace({ directory })

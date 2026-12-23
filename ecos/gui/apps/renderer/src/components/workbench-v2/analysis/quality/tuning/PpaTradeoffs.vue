@@ -49,9 +49,7 @@ const frontiers = computed(() =>
     }
   }),
 )
-const hasCandidate = computed(() =>
-  comparison.value.points.some((p) => p.status === 'candidate' && p.pareto),
-)
+const selectedTrial = computed(() => props.report.tuning?.selection?.workspaceId)
 
 watch(
   comparison,
@@ -144,24 +142,20 @@ function pointLabel(p: Point) {
     </h3>
     <div v-if="comparison.objectives.length" class="ea-stack">
       <div class="ea-row">
-        <strong>{{ t('Active objectives', '已选目标') }}</strong>
+        <strong>{{
+          report.tuning
+            ? t('Active objectives', '已选目标')
+            : t('Legacy comparison objectives', '旧版对照目标')
+        }}</strong>
         <span v-for="key in comparison.objectives" :key="key" class="ea-pill">{{
           metric(key)
         }}</span>
       </div>
-      <div v-if="!hasCandidate" class="ea-note" data-tone="warn">
-        {{
-          t(
-            'No delivery candidate on the Pareto frontier.',
-            '暂无进入 Pareto 前沿的交付候选。',
-          )
-        }}
-      </div>
       <div class="ea-muted">
         {{
           t(
-            'Each group has a separate frontier. Rings indicate non-dominated points in that group only.',
-            '各组独立计算前沿。圆环仅标记组内未被其他点支配的方案。',
+            'Rings show non-dominated measurements within each group. ECC considers constraints and the available evidence separately when selecting a change.',
+            '圆环标记各组内的 Pareto 前沿。ECC 还会结合约束和证据判断是否提出参数调整。',
           )
         }}
       </div>
@@ -262,7 +256,7 @@ function pointLabel(p: Point) {
           <tr>
             <th>{{ t('Workspace', '工作区') }}</th>
             <th>{{ t('Group', '组别') }}</th>
-            <th>{{ t('Gate', '门禁') }}</th>
+            <th>{{ t('Recorded gate', '已有门禁记录') }}</th>
             <th v-for="key in columns" :key="key" :title="key">
               {{ metric(key) }} · {{ units.get(key) }}
             </th>
@@ -288,6 +282,9 @@ function pointLabel(p: Point) {
                 {{ p.workspaceId }}
               </button>
               <span class="qt-note">{{ term(p.match) }}</span>
+              <span v-if="p.workspaceId === selectedTrial" class="qt-note">{{
+                t('Guidance source', '建议依据')
+              }}</span>
             </th>
             <td>{{ term(p.status) }} <strong v-if="p.pareto"> · Pareto</strong></td>
             <td>
@@ -316,8 +313,11 @@ function pointLabel(p: Point) {
     <div v-if="selected" class="qt-panel ea-stack" aria-live="polite">
       <header class="ea-toolbar">
         <strong
-          >{{ selected.workspaceId }} · {{ term(selected.match) }} ·
-          {{ term(selected.status) }}</strong
+          >{{ selected.workspaceId }}
+          <template v-if="workspaces.has(selected.workspaceId)">
+            · r{{ workspaces.get(selected.workspaceId)?.workspaceRevision }}</template
+          >
+          · {{ term(selected.match) }} · {{ term(selected.status) }}</strong
         >
         <button
           v-if="selected.workspaceId !== report.workspaceId"

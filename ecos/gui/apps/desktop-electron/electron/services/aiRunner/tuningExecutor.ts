@@ -1,4 +1,4 @@
-import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core'
+import { buildIcs55_9tClosureRecipes, isConfirmedCongestion } from '@ecos/ai-core'
 import {
   ECC_FLOW_STEPS,
   persistedStepName,
@@ -13,10 +13,11 @@ import { runIdFor } from './runnerIds'
 import type { ExecutionContext } from './orchestration'
 import {
   estimateBackendInflationSafetyWindow,
-  evaluatePreRouteCongestionGate,
+  readPreRouteWarning,
   buildReadOnlyRtlRecommendations,
   selectParetoFrontier,
 } from '@ecos/ai-core/ppa'
+import { canChangeFloorplan, recipeMetrics, recipeSettings } from './floorplanSettings'
 import { structuralAdvice } from './pareto'
 import {
   evaluateTuningGoal,
@@ -29,28 +30,16 @@ const now = () => new Date().toISOString()
 const steps = ECC_FLOW_STEPS.map(persistedStepName)
 function proposals(
   t: TuningSessionSnapshot,
-  plannedCoreUtil?: number,
+  settings: Awaited<ReturnType<typeof recipeSettings>>,
+  select: (sets: readonly string[]) => string[],
 ): TuningCandidateProposal[] {
   const m = t.bestMetrics ?? t.baselineMetrics
-  const recipes = buildIcs55_9tClosureRecipes(
-    { coreUtil: plannedCoreUtil },
-    { setupWnsNs: m?.setupWns, holdWnsNs: m?.holdWns, drcCount: m?.drcCount },
-  )
-  const congested =
-    (m?.drcCount ?? 0) > 0 ||
-    t.rounds
-      .at(-1)
-      ?.proposedCandidates.some(
-        (c) => c.pruneDetails?.reason === 'pruned_pre_route_congestion',
-      )
+  const recipes = buildIcs55_9tClosureRecipes(settings, recipeMetrics(m))
+  const congested = isConfirmedCongestion(m)
   const fast =
     t.targets.objective === 'timing' ||
     t.targets.ppaPreference === 'max_frequency' ||
     (m?.setupWns ?? 0) < 0
-  const util = t.inflationEstimate?.recommendedCoreUtil ?? 0.5
-  const previous = t.bestEffectiveParams?.['floorplan.core_util']
-  const base = typeof previous === 'number' ? previous : util
-  const direction = congested || fast ? -1 : t.targets.objective === 'area' ? 1 : 0
   const strategies = ['DELAY 4', 'AREA 2', 'DELAY 6', 'AREA 6']
   const primary = fast
     ? 0
@@ -59,62 +48,71 @@ function proposals(
       : t.targets.objective === 'power' || t.targets.ppaPreference === 'min_power'
         ? 3
         : 0
-  return Array.from({ length: t.budget.candidatesPerRound }, (_, index) => {
+  const trials: TuningCandidateProposal[] = []
+  for (
+    let index = 0;
+    index < t.budget.candidatesPerRound + recipes.length &&
+    trials.length < t.budget.candidatesPerRound;
+    index++
+  ) {
     const recipe = recipes[((congested ? 2 : fast ? 1 : 0) + index) % recipes.length]
-    const delta =
-      (direction * 0.03 + [0, -0.05, 0.04, -0.08][index]) / (1 + t.stagnationCount)
-    const minUtil = congested || base < 0.25 ? 0.15 : 0.25
-    const next = Math.max(minUtil, Math.min(0.65, base + delta - 0.01 * t.currentRound))
-    const qorProfile = fast
-      ? 'timing_critical'
-      : t.targets.objective === 'area' || t.targets.ppaPreference === 'min_area'
-        ? 'area_optimized'
-        : t.targets.objective === 'power' || t.targets.ppaPreference === 'min_power'
-          ? 'low_power'
-          : 'balanced'
-    const sets = [
-      ...(t.targets.fromStep === 'synthesis'
-        ? ['synthesis.strategy=' + strategies[(primary + index + t.currentRound - 1) % 4]]
+    const sets = select([
+      ...(persistedStepName(t.targets.fromStep) === 'synthesis'
+        ? [
+            'synthesis.strategy=' +
+              strategies[(primary + index + t.currentRound - 1) % strategies.length],
+          ]
         : []),
-      ...recipe.sets
-        .filter((v) => !v.startsWith('qor.profile='))
-        .map((v) =>
-          v.startsWith('floorplan.core_util=')
-            ? 'floorplan.core_util=' + next.toFixed(3)
-            : v,
-        ),
-      'qor.profile=' + qorProfile,
-    ]
-    return {
+      ...recipe.sets,
+    ])
+    if (!sets.length || trials.some((trial) => trial.sets.join('\n') === sets.join('\n')))
+      continue
+    trials.push({
       label: recipe.title + ' ' + (index + 1),
       rationale: recipe.title + '，本轮采用 ' + sets.join('、') + '。',
       sets,
       parentWorkspaceId: t.bestCandidateWorkspaceId ?? t.sourceWorkspaceId,
-    }
-  })
+    })
+  }
+  return trials
 }
 async function newRound(ctx: ExecutionContext) {
   const t = ctx.job.tuning!
   t.status = 'planning'
   const m = t.bestMetrics ?? t.baselineMetrics
-  const previous = t.bestEffectiveParams?.['floorplan.core_util']
-  const plannedCoreUtil =
-    m?.coreUtilization ??
-    (typeof previous === 'number'
-      ? previous
-      : await ctx.ecc.configuredCoreUtil?.(
-          t.projectRoot,
-          t.bestCandidateWorkspaceId ?? t.sourceWorkspaceId,
-        ))
+  const parentWorkspaceId = t.bestCandidateWorkspaceId ?? t.sourceWorkspaceId
+  const parameters = await ctx.ecc.tuningParameters?.(
+    t.projectRoot,
+    parentWorkspaceId,
+    ctx.signal,
+  )
+  const through = await targetStep(ctx, parentWorkspaceId, t.targets.toStep)
+  const select = (sets: readonly string[]) =>
+    parameters?.select(sets, t.targets.fromStep, through) ?? [...sets]
+  if (parameters) ctx.tuningScope = { source: parentWorkspaceId, parameters }
+  const settings = await recipeSettings(
+    ctx.ecc,
+    t.projectRoot,
+    parentWorkspaceId,
+    m,
+    t.bestEffectiveParams?.['floorplan.core_util'],
+  )
+  // A later fork cannot consume an area change without invalidating the reused prefix.
+  if (!canChangeFloorplan(t.targets.fromStep)) settings.fixedOutline = true
+  const plannedCoreUtil = settings.coreUtil
   t.inflationEstimate = estimateBackendInflationSafetyWindow({
     priors: ctx.job.priors,
     plannedCoreUtil,
+    stdCellUtilization: m?.stdCellUtilization,
+    fixedOutline: settings.fixedOutline,
     timingTight: (m?.setupWns ?? 0) < 0,
   })
   const managed = enabled(ctx) && ['auto', 'managed_llm'].includes(t.plannerMode)
-  const latestOutcome = Object.values(ctx.job.outcomes).at(-1)
+  const latestOutcome = Object.entries(ctx.job.outcomes)
+    .reverse()
+    .find(([key]) => key.startsWith(parentWorkspaceId + '-'))?.[1]
   const qorContext = buildPlannerQorContext(latestOutcome)
-  const proposed = managed
+  const modelProposals = managed
     ? await plan(
         ctx,
         {
@@ -126,19 +124,23 @@ async function newRound(ctx: ExecutionContext) {
         t.budget.candidatesPerRound,
       )
     : undefined
+  const proposed = modelProposals?.filter((p) => select(p.sets).length === p.sets.length)
   const round: TuningRoundRecord = {
     roundIndex: ++t.currentRound,
-    plannerUsed: proposed ? 'managed_llm' : 'deterministic',
-    fallbackReason: managed && !proposed ? '模型不可用或提案未通过校验。' : null,
+    plannerUsed: proposed?.length ? 'managed_llm' : 'deterministic',
+    fallbackReason: managed && !proposed?.length ? '模型不可用或提案未通过校验。' : null,
     analysisSummary:
-      plannedCoreUtil == null
+      plannedCoreUtil == null && m?.stdCellUtilization == null && !settings.fixedOutline
         ? '未测得或配置 core_util，以下估算基于默认先验。' + t.inflationEstimate.summary
         : t.inflationEstimate.summary,
     createdAt: now(),
     improved: false,
     proposedCandidates: [],
-    pendingProposals: proposed ?? proposals(t, plannedCoreUtil),
+    pendingProposals: proposed?.length
+      ? proposed.map((p) => ({ ...p, parentWorkspaceId }))
+      : proposals(t, settings, select),
   }
+  if (!round.pendingProposals?.length) throw Error('no_supported_tuning_setting')
   t.rounds.push(round)
   if (t.plannerMode === 'step_approval') t.status = 'awaiting_approval'
   ctx.checkpoint('round ' + round.roundIndex)
@@ -148,7 +150,8 @@ function prune(ctx: ExecutionContext, outcome: EccOutcome, step: string) {
   const t = ctx.job.tuning!
   const m = outcome.metrics
   const area = t.targets.maxDieAreaUm2
-  const lowerBound = outcome.cellArea ?? m.dieArea
+  // A previous floorplan's die area is not a lower bound on a new synthesis.
+  const lowerBound = outcome.cellArea
   if (step === 'synthesis' && area != null && lowerBound != null && lowerBound > area) {
     return {
       stage: step,
@@ -160,42 +163,33 @@ function prune(ctx: ExecutionContext, outcome: EccOutcome, step: string) {
       summary: '综合面积超出目标',
     }
   }
-  if (step === 'timing_optimization') {
-    if (
-      outcome.preRouteEarlyWarning?.triggered &&
-      outcome.preRouteEarlyWarning.severity === 'PRUNE'
-    ) {
-      const warning = outcome.preRouteEarlyWarning
-      return {
-        stage: step,
-        reason: 'pruned_pre_route_congestion' as const,
-        stdCellUtilization: m.stdCellUtilization ?? null,
-        congestionSeverity: m.congestionSeverity ?? null,
-        setupWnsNs: m.setupWns,
-        thresholdDetail:
-          warning.reasons.join('; ') ||
-          `std_ut>${warning.std_ut_guard} / cong>${warning.congestion_limit}`,
-        summary: warning.recommended_action ?? '布线前早期预警触发剪枝',
-      }
-    }
-    const estimate = estimateBackendInflationSafetyWindow({
-      priors: ctx.job.priors,
-      cellCount: outcome.cellCount,
-      plannedCoreUtil: m.coreUtilization,
-    })
-    return evaluatePreRouteCongestionGate({
-      priors: ctx.job.priors,
-      ...m,
-      stdCellUtilization:
-        m.stdCellUtilization ??
-        (m.coreUtilization != null ? estimate.predictedFinalStdUt : null),
-      setupWnsNs: m.setupWns,
-      clockPeriodNs: outcome.clockPeriodNs,
-      completedSteps: outcome.completed,
-      currentStep: step,
-    })
+}
+function recordPreRouteRisk(ctx: ExecutionContext, outcome: EccOutcome) {
+  const m = outcome.metrics
+  const measured = readPreRouteWarning({
+    priors: ctx.job.priors,
+    ...m,
+    setupWnsNs: m.setupWns,
+    clockPeriodNs: outcome.clockPeriodNs,
+    completedSteps: outcome.completed,
+    currentStep: 'timing_optimization',
+  })
+  if (measured || outcome.completed.includes('routing')) return measured
+  // Preserve a legacy QoR PRUNE as evidence only. Never run its suggested action.
+  const warning = outcome.preRouteEarlyWarning
+  if (!warning?.triggered) return null
+  return {
+    stage: 'timing_optimization',
+    reason: 'pre_route_risk' as const,
+    autoStop: false as const,
+    stdCellUtilization: m.stdCellUtilization ?? null,
+    congestionSeverity: m.congestionSeverity ?? null,
+    setupWnsNs: m.setupWns,
+    thresholdDetail: warning.reasons.join('，'),
+    summary: 'QoR 布线前风险提示。继续运行并检查布线实测结果。',
   }
 }
+
 async function targetStep(ctx: ExecutionContext, workspaceId: string, preferred: string) {
   const t = ctx.job.tuning!
   const fallback = persistedStepName(preferred)
@@ -218,12 +212,19 @@ async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
   )
   if (steps.indexOf(to) < steps.indexOf(from)) throw Error('flow_range_invalid')
   c.toStep = to
+  const source = c.parentWorkspaceId ?? t.sourceWorkspaceId
+  if (!ctx.job.step && ctx.tuningScope?.source !== source && ctx.ecc.tuningParameters)
+    ctx.tuningScope = {
+      source,
+      parameters: await ctx.ecc.tuningParameters(t.projectRoot, source, ctx.signal),
+    }
   const stages = []
   if (enableStagePruning) {
     if (enableSynthesisScreen && from === 'synthesis' && to !== from)
       stages.push('synthesis')
     if (
       enablePreRouteCongestionGate &&
+      (ctx.tuningScope?.parameters.includes('timing_optimization') ?? true) &&
       steps.indexOf(from) <= steps.indexOf('timing_optimization') &&
       steps.indexOf(to) > steps.indexOf('timing_optimization')
     )
@@ -251,6 +252,8 @@ async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
       c.failureSummary = outcome.failedStep ?? 'ECC failed'
       break
     }
+    if (step === 'timing_optimization')
+      c.preRouteWarning = recordPreRouteRisk(ctx, outcome)
     if (index < stages.length - 1) c.pruneDetails = prune(ctx, outcome, step)
     if (c.pruneDetails) {
       c.status = 'pruned'

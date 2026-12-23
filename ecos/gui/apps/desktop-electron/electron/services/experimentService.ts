@@ -13,6 +13,7 @@ import {
 } from '@ecos-studio/shared'
 import { workspaceEntryForDirectory } from './eccCli/persistedState'
 import { workspaceSourceDigest } from './experimentDigest'
+import { floorplanSettings } from './aiRunner/floorplanSettings'
 
 interface Context {
   snapshot: EccWorkspaceRuntimeSnapshot
@@ -189,10 +190,8 @@ export async function experimentReadiness(
     ...diskPressure(disk?.blocks ?? 0, disk?.bavail ?? 0),
     slimCandidates: context.slimCandidates ?? [],
     freeDiskBytes: disk ? disk.bavail * disk.bsize : null,
-    cells: max('cell_count', 'synthesis_cell_count', 'std_cell_count'),
-    fixedFrame:
-      Boolean(context.manifest?.mpc) ||
-      params['floorplan.die_builder.mode'] === 'mpc-frame',
+    cells: max('synthesis_cell_count') ?? max('cell_count', 'std_cell_count'),
+    fixedFrame: floorplanSettings(context.manifest, params).fixedOutline,
     gateEquivalents:
       max('gate_equivalent_nand2', 'synthesis_gate_equivalents', 'gate_equivalents') ??
       finite(params.gateEquivalentNand2) ??

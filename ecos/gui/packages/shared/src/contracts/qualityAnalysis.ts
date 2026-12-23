@@ -22,6 +22,7 @@ import {
 import { comparison, history, parameters, states } from './qualityAnalysis/experiments.ts'
 import type { QualityAnalysisRequest } from './qualityAnalysis/request.ts'
 import { evidence, timing } from './qualityAnalysis/measurements.ts'
+import { consistentTuning, matchesTuningQuery, tuning } from './qualityAnalysis/tuning.ts'
 
 export {
   QUALITY_ANALYSIS_LIMITS,
@@ -68,22 +69,26 @@ const finding = project({
   relatedKeys: strings,
 })
 
-const readReport = project({
-  schemaVersion: (value: unknown): 1 => (value === 1 ? value : invalid('schemaVersion')),
-  workspaceId,
-  workspaceRevision: count,
-  analysisVersion: version,
-  scope,
-  states,
-  findings: list(finding),
-  metrics: byMetric(finite),
-  timing,
-  evidence,
-  parameters,
-  comparison,
-  history,
-  issues: list(project({ code: text, step: maybeText, source: text })),
-})
+const readReport = project(
+  {
+    schemaVersion: (value: unknown): 1 =>
+      value === 1 ? value : invalid('schemaVersion'),
+    workspaceId,
+    workspaceRevision: count,
+    analysisVersion: version,
+    scope,
+    states,
+    findings: list(finding),
+    metrics: byMetric(finite),
+    timing,
+    evidence,
+    parameters,
+    comparison,
+    history,
+    issues: list(project({ code: text, step: maybeText, source: text })),
+  },
+  { tuning },
+)
 
 export type QualityAnalysisReport = ReturnType<typeof readReport>
 
@@ -101,6 +106,7 @@ export type QualityAnalysisResult =
 
 export function parseQualityAnalysisReport(value: unknown): QualityAnalysisReport {
   const report = readReport(value)
+  if (!consistentTuning(report)) return invalid('tuning')
   withinBytes(JSON.stringify(report), QUALITY_ANALYSIS_LIMITS.reportBytes, 'report')
   return report
 }
@@ -138,6 +144,8 @@ export function validateQualitySelection(
   registered: ReadonlySet<string>,
 ): 'stale' | 'invalid' | null {
   if (
+    !consistentTuning(report) ||
+    !matchesTuningQuery(report, query) ||
     report.workspaceId !== workspaceId ||
     query.compare === workspaceId ||
     report.comparison.baselineId !== (query.compare ?? null)

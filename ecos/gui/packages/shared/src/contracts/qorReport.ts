@@ -252,6 +252,7 @@ export interface QorReportStageTrajectory {
 
 export interface QorReportPreRouteEarlyWarning {
   triggered: boolean
+  automatic_stop?: false
   severity: QorReportEarlyWarningSeverity
   reasons: string[]
   std_ut_guard: number
@@ -635,6 +636,7 @@ function isPreRouteEarlyWarning(value: unknown): value is QorReportPreRouteEarly
   if (!isRecord(value)) return false
   return (
     typeof value.triggered === 'boolean' &&
+    (value.automatic_stop === undefined || value.automatic_stop === false) &&
     EARLY_WARNING_SEVERITIES.includes(value.severity as QorReportEarlyWarningSeverity) &&
     isStringArray(value.reasons) &&
     isFiniteNumber(value.std_ut_guard) &&

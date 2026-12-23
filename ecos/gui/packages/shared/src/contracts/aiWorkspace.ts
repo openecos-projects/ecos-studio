@@ -148,6 +148,8 @@ export interface DesktopAutoClosureRequest {
 }
 export type DesktopClosureRecipe = ClosureRecipe9TId | 'balanced' | 'relaxed' | 'compact'
 export interface DesktopAutoClosureLaunchRequest extends DesktopAutoClosureRequest {
+  /** Inherit the registered source's floorplan and reuse its completed prefix. */
+  sourceWorkspaceId?: string
   prefix: string
   policy: 'candidate' | 'workspace-write'
   recipes?: DesktopClosureRecipe[]

@@ -234,11 +234,12 @@ it('surfaces V5 TIMING_FAIL closure gap, GATE_LEC, and pre-route early warnings 
       id: 'early-warning',
       severity: 'warn',
       domainTab: 'physical',
-      detail: 'std_ut 0.69 approaching guard · Inspect placement density',
+      detail: 'std_ut 0.69 approaching guard',
     }),
   )
 
   const warning = c.qorSnapshotExtension.preRouteEarlyWarning
+  expect(rows.find((row) => row.id === 'early-warning')?.paramStep).toBeUndefined()
   if (!warning) throw new Error('missing early warning fixture')
   warning.severity = 'PRUNE'
   const pruneRows = buildClosureBlockers(null, c, null, [])

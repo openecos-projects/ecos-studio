@@ -125,7 +125,7 @@ describe('StepDiagnosticPanel', () => {
       expect(wrapper.text()).toContain('Physical capacity')
       expect(wrapper.text()).toContain('111.82%')
       expect(wrapper.text()).toContain('Current: 0.8')
-      expect(wrapper.text()).toContain('Recommended: 0.6')
+      expect(wrapper.text()).toContain('Recommended: 0.75')
       expect(wrapper.text()).toContain('pre_floorplan')
 
       const candidateInput = wrapper.get<HTMLInputElement>('#step-repair-candidate-id')
@@ -134,7 +134,7 @@ describe('StepDiagnosticPanel', () => {
       const paramInput = wrapper.get<HTMLInputElement>(
         'input[id="repair-param-floorplan.core_util"]',
       )
-      expect(paramInput.element.value).toBe('0.6')
+      expect(paramInput.element.value).toBe('0.75')
 
       // Invalid value blocks save button
       await paramInput.setValue('1.5')
@@ -232,12 +232,12 @@ describe('StepDiagnosticPanel', () => {
       expect(previewWorkspaceRepair).toHaveBeenCalledWith({
         ...repairContext,
         action: 'set_param',
-        params: { key: 'floorplan.core_util', value: 0.6 },
+        params: { key: 'floorplan.core_util', value: 0.75 },
       })
       expect(applyWorkspaceRepair).toHaveBeenCalledWith({
         ...repairContext,
         action: 'set_param',
-        params: { key: 'floorplan.core_util', value: 0.6 },
+        params: { key: 'floorplan.core_util', value: 0.75 },
         expectedFingerprint: 'fp-inplace',
       })
       expect(wrapper.emitted('repairedAndRun')).toEqual([
@@ -303,7 +303,7 @@ describe('StepDiagnosticPanel', () => {
   })
 
   it('provides inline guided config and actions across routing congestion, OOM, STA timing, stale reports, notices, and readiness', async () => {
-    // 1. Routing congestion exposes both core_util and target_density + Locate in Chip Viewer
+    // 1. A routing error alone leaves the outline unchanged.
     const routingDiag = diagnoseFailure({
       step: 'routing',
       persistedFailure: {
@@ -339,14 +339,14 @@ describe('StepDiagnosticPanel', () => {
       expect(routingWrapper.text()).toContain('Physical capacity')
       expect(
         routingWrapper.find('input[id="repair-param-floorplan.core_util"]').exists(),
-      ).toBe(true)
+      ).toBe(false)
       expect(
         routingWrapper
           .find('input[id="repair-param-placement:place.target_density"]')
           .exists(),
       ).toBe(true)
       expect(routingWrapper.text()).toContain('Locate in Chip Viewer')
-      expect(routingWrapper.text()).toContain('pre_floorplan')
+      expect(routingWrapper.text()).toContain('placement')
     } finally {
       routingWrapper.unmount()
     }
@@ -537,7 +537,7 @@ it.each([
       workspaceParams: { 'floorplan.core_util': 0.78, 'design.frequency_mhz': 200 },
     },
   })
-  expect(wrapper.text()).toContain('+42%')
+  expect(wrapper.text()).toContain('+7%')
   expect(wrapper.text()).toContain('fixed frame')
   previewWorkspaceRepair.mockResolvedValue({
     availability: 'available',
@@ -556,7 +556,7 @@ it.each([
     action: 'fork_candidate',
     expectedFingerprint: 'fp',
     targetWorkspace: 'ws_0006_fix',
-    params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.55 } },
+    params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.73 } },
   })
   expect(wrapper.emitted('repairedAndRun')?.[0]).toEqual([
     {
@@ -578,7 +578,7 @@ it('stops before apply when the rescue preview points at the source workspace', 
     props: {
       step: makeStep(),
       repairContext,
-      diagnosis: makeUtilizationDiagnosis(),
+      diagnosis: { ...makeUtilizationDiagnosis(), actions: [] },
       workspaceParams: { 'floorplan.core_util': 0.78 },
     },
   })
@@ -596,16 +596,23 @@ it('stops before apply when the rescue preview points at the source workspace', 
   wrapper.unmount()
 })
 
-it('prevents automatic expansion of fixed frames', () => {
-  const wrapper = mount(StepDiagnosticPanel, {
-    props: {
-      step: makeStep(),
-      diagnosis: makeUtilizationDiagnosis(),
-      repairContext,
-      workspaceParams: { fixedFrame: true, 'floorplan.core_util': 0.78 },
-    },
-  })
-  expect(wrapper.text()).toContain('Fixed frame')
-  expect(wrapper.text()).not.toContain('Fork low-utilization')
-  wrapper.unmount()
-})
+it.each([{ fixedFrame: true }, { 'floorplan.die_builder.mode': 'die_size' }])(
+  'prevents automatic expansion of fixed frames %o',
+  (frame) => {
+    const wrapper = mount(StepDiagnosticPanel, {
+      props: {
+        step: makeStep(),
+        diagnosis: makeUtilizationDiagnosis(),
+        repairContext,
+        workspaceParams: { ...frame, 'floorplan.core_util': 0.78 },
+      },
+    })
+    expect(wrapper.text()).toContain('Fixed frame')
+    expect(wrapper.text()).not.toContain('Fork low-utilization')
+    expect(wrapper.text()).not.toContain('core_util = 0.6')
+    expect(wrapper.find('input[id="repair-param-floorplan.core_util"]').exists()).toBe(
+      false,
+    )
+    wrapper.unmount()
+  },
+)
