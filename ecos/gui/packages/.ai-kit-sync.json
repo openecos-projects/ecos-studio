@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "571b0ad1470beef9c9ae00f88e2dfc0ee7b780a1",
+  "sourceCommit": "cb105e3b5e04acea3f467617432ab7d126bd0d90",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -115,15 +115,15 @@
     },
     {
       "path": "ai-core/src/tuning.ts",
-      "sha256": "a24b74b737e541fb0fda3c546ba02ef06a9e958b10a5aede5263430fa85ad79b"
+      "sha256": "c6f3db35a66b3888300ee7c96739f264d0c5f3fae3e3561620cffeb10d2318eb"
     },
     {
       "path": "ai-core/src/tuningSupport.test.ts",
-      "sha256": "b78c7dec24583b233ff1dadf70b314607354834520e64d99feffd6b543fd4464"
+      "sha256": "5e416e8b6c3bfe8bd1a451639543208dff484e0b28ccfb95ffd3ac4b70e3fbbc"
     },
     {
       "path": "ai-core/src/tuningSupport.ts",
-      "sha256": "1c300c9cc25ef3e815f454c563e89ffcdde3e452bfa2e9b84f7e76383bdd4f2d"
+      "sha256": "fb9212e894e926f2cb63d09cfaae16d5b0c4037a65a1b880bd666aec0626573f"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
@@ -290,5 +290,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "49ad741d8a3ddce244a6d497749ce9766f3c28fb724cbfc2bcf94b5fe701dc39"
+  "bundleSha256": "110eac9d448b42085d769649207c06a9a830d014adca1759c62bce053382f272"
 }

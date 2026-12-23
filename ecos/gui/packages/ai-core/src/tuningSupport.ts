@@ -70,7 +70,11 @@ const legacyModelInput =
 
 export function isUnsupportedTuningKey(key: string): boolean {
   const name = unqualified(key)
-  return nonDesignControl(name) || retiredRoutingOption.test(name) || legacyModelInput.test(name)
+  return (
+    nonDesignControl(name) ||
+    retiredRoutingOption.test(name) ||
+    legacyModelInput.test(name)
+  )
 }
 
 /** Eligibility is distinct from observing consumption or measuring improvement. */
@@ -84,16 +88,19 @@ export function supportsTuningProposal(row: CatalogEntry, key?: string): boolean
     row.outputOnly === true ||
     row.reporting_only === true ||
     row.recommendable === false
-  ) return false
+  )
+    return false
   if (row.support === undefined) return !keys.some(isUnsupportedTuningKey)
-  if (!row.support || typeof row.support !== 'object' || Array.isArray(row.support)) return false
+  if (!row.support || typeof row.support !== 'object' || Array.isArray(row.support))
+    return false
   const support = row.support as CatalogEntry
   return (
     support.schemaVersion === 1 &&
     support.catalogued === true &&
     support.recommendable === true &&
     (support.native === 'supported' ||
-      (support.native === 'unknown' && !keys.some(k => retiredRoutingOption.test(unqualified(k))))) &&
+      (support.native === 'unknown' &&
+        !keys.some((k) => retiredRoutingOption.test(unqualified(k))))) &&
     (support.consumption === 'observed' || support.consumption === 'unknown')
   )
 }
@@ -116,7 +123,7 @@ function tuningIndex(catalog: readonly unknown[]) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const row = item as CatalogEntry
     const fields = names(row)
-    const scoped = fields.find(name => name.includes(':'))
+    const scoped = fields.find((name) => name.includes(':'))
     const prefix = scoped?.slice(0, scoped.indexOf(':') + 1) ?? ''
     for (const name of new Set(fields.map(unqualified))) {
       add(exact, prefix + name, row)
@@ -126,14 +133,17 @@ function tuningIndex(catalog: readonly unknown[]) {
   return (key: string) => {
     if (!/^(?:[\w@-]+:)?-?[\w.-]+$/.test(key)) return undefined
     const row = key.includes(':')
-      ? exact.has(key) ? exact.get(key) : exact.get(unqualified(key))
+      ? exact.has(key)
+        ? exact.get(key)
+        : exact.get(unqualified(key))
       : byName.get(key)
     return row && supportsTuningProposal(row, key) ? row : undefined
   }
 }
 
 export function resolveTuningParameter(
-  catalog: readonly unknown[], key: string,
+  catalog: readonly unknown[],
+  key: string,
 ): CatalogEntry | undefined {
   return tuningIndex(catalog)(key)
 }
@@ -142,5 +152,5 @@ export function createTuningParameterFilter(
   catalog: readonly unknown[],
 ): (key: string) => boolean {
   const resolve = tuningIndex(catalog)
-  return key => !!resolve(key)
+  return (key) => !!resolve(key)
 }

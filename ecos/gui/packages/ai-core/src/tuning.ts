@@ -13,7 +13,12 @@ import type {
   PpaSearchMode,
 } from './ppaSolver.js'
 
-export { DISPLAY_PLOT_PARAM_KEYS, isProtectedWorkspaceParameter, isProtectedTuningKey, isForbiddenTuningParam } from './tuningSupport.js'
+export {
+  DISPLAY_PLOT_PARAM_KEYS,
+  isProtectedWorkspaceParameter,
+  isProtectedTuningKey,
+  isForbiddenTuningParam,
+} from './tuningSupport.js'
 
 export type TuningObjective = 'balanced' | 'timing' | 'area' | 'power'
 export type TuningPlannerMode = 'auto' | 'managed_llm' | 'deterministic' | 'step_approval'
