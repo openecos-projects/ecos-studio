@@ -71,3 +71,69 @@ it('counts only enabled differential runs with positive comparisons as verified 
   expect(wrapper.text()).toContain('1379 instructions compared / 1392 committed')
   expect(wrapper.text()).toContain('counts available for 3/6 cases')
 })
+
+it('distinguishes disabled comparisons from failures', () => {
+  const wrapper = mount(FrontendSimulationChecks, {
+    props: { genericRtl: false, cases: [{ metrics: { difftest: { enabled: false } } }] },
+  })
+  expect(wrapper.text()).toBe('Difftest disabled')
+})
+
+it('shows commit coverage and the first mismatch for the selected case', async () => {
+  const difftest = {
+    enabled: true,
+    source: 'rvfi',
+    checked: ['pc', 'gpr'],
+    unchecked: ['memory'],
+    skipped: { boot: 13 },
+    commits: 1391,
+    compared: 1378,
+  }
+  const selectedCase = { name: 'add.soc', ok: true, metrics: { difftest } }
+  const wrapper = mount(FrontendSimulationChecks, {
+    props: { genericRtl: false, cases: [selectedCase], selectedCase },
+  })
+  const summary = wrapper.get('details')
+  expect(summary.text()).toContain('1378 compared / 1391 committed')
+  expect(summary.text()).toContain('Skipped 13 boot')
+  expect(summary.text()).toContain('Checked pc, gpr')
+  expect(summary.text()).toContain('Unchecked memory')
+  const failure = {
+    name: 'sub.soc',
+    ok: false,
+    failure: { kind: 'difftest_mismatch' },
+    metrics: {
+      difftest: {
+        enabled: true,
+        first_mismatch: {
+          seq: 0,
+          pc: '0x14',
+          field: 'gpr',
+          expected: '0x0',
+          actual: '0x1',
+        },
+      },
+    },
+  }
+  await wrapper.setProps({ selectedCase: failure, cases: [failure] })
+  expect(wrapper.get('details').attributes('open')).toBeDefined()
+  expect(wrapper.text()).toContain('First mismatch #0 at PC 0x14')
+  expect(wrapper.text()).toContain('gpr expected 0x0, got 0x1')
+  expect(wrapper.text()).toContain('Inspect the instruction')
+  expect(wrapper.text()).not.toContain('Skipped 13')
+})
+
+it('explains an unverified RTL case even without a stimulus report', () => {
+  const wrapper = mount(FrontendSimulationChecks, {
+    props: {
+      genericRtl: true,
+      cases: [{}],
+      selectedCase: {
+        name: 'silent',
+        ok: false,
+        failure: { kind: 'pass_pattern_missing' },
+      },
+    },
+  })
+  expect(wrapper.text()).toContain('suite pass pattern')
+})

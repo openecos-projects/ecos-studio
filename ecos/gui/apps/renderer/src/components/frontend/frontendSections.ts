@@ -44,6 +44,16 @@ export function info(label: string): SectionBadge {
   return { label, tone: 'muted' }
 }
 
+export const reviewChecks = [
+  ['yosys_precheck', 'Yosys structure'],
+  ['clockcross', 'ClockCross CDC / RDC'],
+  ['rtl_buddy_cdc', 'rtl-buddy-cdc (advisory)'],
+  ['mapping', 'Mapping & area'],
+  ['equivalence', 'EQY equivalence'],
+  ['timing', 'OpenSTA timing'],
+  ['power', 'OpenSTA power'],
+] as const
+
 export const outcomes = {
   passed: ['Passed', 'good', 'ri-checkbox-circle-line'],
   violations: ['Violations', 'bad', 'ri-error-warning-line'],

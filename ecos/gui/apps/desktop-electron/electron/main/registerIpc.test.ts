@@ -829,7 +829,19 @@ describe('registerIpc', () => {
 
   it('routes Review updates through the guarded workspace service', async () => {
     const { handlers, services } = registerHandlers()
-    const request = { root: '/work/demo', settings: { review_sdc: 'top.sdc' } }
+    const request = {
+      root: '/work/demo',
+      settings: {
+        review_sdc: '/work/demo/home/review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc',
+      },
+      generatedSdc: {
+        clock: 'clk',
+        frequencyMHz: 100,
+        inputDelayNs: 1,
+        outputDelayNs: 1,
+        inputs: ['en'],
+      },
+    }
     await handlers.get(desktopApiIpcChannels.workspaceUpdateFrontendReview)?.(
       { sender: { id: 7 } },
       request,

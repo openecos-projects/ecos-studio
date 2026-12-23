@@ -1068,11 +1068,48 @@ views together.
 
 ### RTL Review
 
+**Review run** shows whether the step succeeded. **Checks** counts the
+individual checks that passed. A successful run can have skipped checks
+or optional checks marked **Not requested**. Use **Set up** on a row to
+go to its setting. **Recorded checks** refers to the last report when
+ECC-FE cannot confirm its freshness.
+
+**Run all 7** checks the saved configuration and starts RTL Review when
+all seven checks are enabled and ready. Otherwise it opens setup with
+all checks selected. Choose a single-clock SDC file and a Liberty library,
+then select **Save & run all 7**. ECC-FE checks the saved files and tools
+before running. If a dependency is missing, the settings stay saved.
+Correct the file or use **Manage tools**, then retry.
+
 Open **Configure** to select clock constraints (SDC) and a Liberty cell
 library. The library enables mapping and area estimation. Enable EQY to
 check equivalence. OpenSTA timing and power also require clock constraints.
 For power, supply both the VCD activity file and its scope, or leave both
 empty to use estimated activity.
+
+For single-clock timing and power, select **Create SDC** beside **Clock
+constraints**. Confirm the module and clock input from the Review netlist.
+Before the first Review, Studio can use the CPU interface definition when
+available. Otherwise, run a basic Review first or choose an existing file
+with the folder button. Set the frequency in MHz and the input and output
+delays in ns. Replace the example 1 ns delays with your interface budget.
+At 100 MHz, the preview should show a 10 ns period.
+
+**Generate & use** adds the constraints to the draft. Enable **OpenSTA
+timing** and **OpenSTA power** as needed. Both use the same SDC and Liberty
+library. **Save** creates a new file under `home/` without replacing the
+old one. **Cancel** discards the draft. Review the timing coverage and
+power activity assumptions in the results.
+
+For **Mapping & area**, select **Set up** or **Choose from PDK** beside
+**Liberty library**. Choose the installed ICS55 version that matches your
+target. **Use recommended** selects the typical 1.2 V, 25 °C library
+(SVT on ICS55 2.0.0, H7CR on 1.10.102) for an initial area estimate when
+a unique match is available. To use a different corner, choose the cell
+library, process corner, voltage and temperature, then **Use selected**.
+The options reflect the files in that installation. Use the folder button
+for other libraries. Check that mapping shows **Auto**, then **Save** to
+keep the setting without running Review.
 
 1. Open **Manage tools** to check what ECC-FE can use with the saved settings.
    Use **Install** for missing Yosys, ClockCross or rtl-buddy-cdc packages.
@@ -1080,7 +1117,7 @@ empty to use estimated activity.
    folder containing `bin/eqy` or `bin/sta`. **Recheck tools** preserves
    unsaved edits. **Ready** means the tool is available.
 2. Return to **Checks** and select **Save & run** after changing settings.
-   Select **RTL Review** and **Run** to repeat the full review. Saved project runs
+   Select **RTL Review** and **Run** to repeat the configured checks. Saved project runs
    keep their original settings.
 3. In **Checks**, expand a row to read its evidence. ClockCross lists clock
    domain crossings (CDC) separately from reset domain crossings (RDC).
@@ -1163,9 +1200,17 @@ The following controls apply to **CPU Core**.
   Size / Debug / Custom), optimization level, ISA, ABI, iterations, data size,
   extra CFLAGS, and a float-reporting checkbox, plus a build summary.
 - A run-context card shows the current selection, displayed result, and result
-  freshness.
+  freshness. Reopening a workspace restores the suite and mode from the last
+  result. Selected CPU tests are restored only if every name is still available.
+  Refreshing the view keeps your manual choices.
 
 ### Cases and Waveforms
+
+For multiple results, use **Find a case**, the status filter, or **Failures
+first** to narrow or reorder the table. These controls leave the next run
+unchanged. Select a CPU case and expand **Comparison details** to inspect
+reported instruction counts, skipped commits, checked fields and the first
+mismatch when differential testing is enabled.
 
 The **Cases** tab lists regression results:
 
@@ -1194,7 +1239,10 @@ The **Src** view is a fullscreen source workspace:
 
 The **Wave** view lists waveform files per case on the left and embeds the
 **Surfer** waveform viewer on the right (loading and error overlays included).
-**Open** launches the waveform in an external Surfer application.
+Hide the waveform list to widen the viewer or use the fullscreen button to
+focus on one waveform. **Src + Wave** keeps the editor alongside the viewer
+and stacks the two panes in narrower windows. **Open** launches the waveform
+in an external Surfer application.
 
 ---
 

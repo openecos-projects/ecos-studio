@@ -171,7 +171,19 @@ describe('preload desktop bridge contract', () => {
 
   it('forwards Review settings', async () => {
     const bridge = await loadDesktopBridge()
-    const request = { root: '/work/demo', settings: { review_power: true } }
+    const request = {
+      root: '/work/demo',
+      settings: {
+        review_sdc: '/work/demo/home/review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc',
+      },
+      generatedSdc: {
+        clock: 'clk',
+        frequencyMHz: 100,
+        inputDelayNs: 1,
+        outputDelayNs: 1,
+        inputs: ['en'],
+      },
+    }
     ipcRenderer.invoke.mockResolvedValueOnce(undefined)
     await bridge.workspace.updateFrontendReview(request)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(

@@ -1,3 +1,5 @@
+import type { FrontendSdc } from './frontendSdc.ts'
+
 // Direct ECC-FE workspaces store these keys in home/parameters.json.
 const defaults = {
   review_liberty: '',
@@ -14,6 +16,7 @@ export interface FrontendReviewUpdate {
   root: string
   previous: FrontendReviewSettings
   settings: FrontendReviewSettings
+  generatedSdc?: FrontendSdc
 }
 
 export const reviewSettingKeys = Object.keys(defaults) as (keyof FrontendReviewSettings)[]

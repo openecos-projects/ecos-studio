@@ -45,7 +45,8 @@
 
   <div v-show="!isGlobalSrcView && !isGlobalWaveView" class="frontend-workspace">
     <FrontendReviewSetup
-      v-if="isReviewStep && reviewSetupOpen"
+      v-if="isReviewStep && reviewSetupFocus"
+      :initial-focus="reviewSetupFocus"
       :root="currentProject?.path || ''"
       :top-module="config.topModule"
       :disabled="
@@ -53,8 +54,9 @@
         !workspaceRuntimeReady ||
         isFlowExecutionActiveForWorkspace(currentProject?.path || '')
       "
-      @close="reviewSetupOpen = false"
+      @close="reviewSetupFocus = ''"
       @saved="onReviewSaved"
+      @persisted="invalidateReviewSettings"
     />
     <header class="frontend-header">
       <div class="frontend-header-title">
@@ -96,9 +98,23 @@
           type="button"
           class="icon-action setup-btn"
           :disabled="!workspaceRuntimeReady"
-          @click="reviewSetupOpen = true"
+          @click="reviewSetupFocus = 'default'"
         >
           <i aria-hidden="true" class="ri-equalizer-line"></i> Configure
+        </button>
+        <button
+          v-if="isReviewStep && !runBusy"
+          type="button"
+          class="icon-action setup-btn all-checks"
+          :disabled="
+            !workspaceRuntimeReady ||
+            isFlowExecutionActiveForWorkspace(currentProject?.path || '')
+          "
+          title="Check inputs and tools, then run all seven RTL checks"
+          @click="reviewSetupFocus = 'all'"
+        >
+          <i class="ri-play-list-2-line" aria-hidden="true"></i> Run all
+          {{ reviewChecks.length }}
         </button>
         <button
           v-if="!isSimStep && !isGlobalSrcView"
@@ -301,10 +317,23 @@
         <div v-else class="detail-content">
           <section v-if="!isGlobalSrcView && !isGlobalWaveView" class="step-compact-meta">
             <div>
-              <span>{{ snapshot ? 'Full Review' : 'Status' }}</span>
+              <span>{{
+                snapshot ? 'Full Review' : isReviewStep ? 'Review run' : 'Status'
+              }}</span>
               <strong :class="stateClass(currentStepDisplayState)">{{
                 currentStepDisplayState
               }}</strong>
+            </div>
+            <div
+              v-if="reviewPassed !== null"
+              class="review-count"
+              :title="reviewScope.warning.value || undefined"
+              :class="{
+                limited: reviewPassed < reviewChecks.length || reviewScope.warning.value,
+              }"
+            >
+              <span>{{ reviewScope.warning.value ? 'Recorded checks' : 'Checks' }}</span>
+              <strong>{{ reviewPassed }}/{{ reviewChecks.length }} passed</strong>
             </div>
             <div>
               <span>Runtime</span>
@@ -357,7 +386,11 @@
               <div v-else class="sim-controls">
                 <label class="sim-select-field">
                   <span>Suite</span>
-                  <select v-model="simSuite" :disabled="runBusy">
+                  <select
+                    v-model="simSuite"
+                    :disabled="runBusy"
+                    @change="selectionInitialized = true"
+                  >
                     <option v-for="suite in simSuites" :key="suite.id" :value="suite.id">
                       {{ suite.label }}
                     </option>
@@ -365,7 +398,11 @@
                 </label>
                 <label v-if="simSuite === 'cpu_tests'" class="sim-select-field compact">
                   <span>Mode</span>
-                  <select v-model="simCpuMode" :disabled="runBusy">
+                  <select
+                    v-model="simCpuMode"
+                    :disabled="runBusy"
+                    @change="selectionInitialized = true"
+                  >
                     <option value="selected">Selected</option>
                     <option value="all">All</option>
                   </select>
@@ -545,6 +582,9 @@
               :generic-rtl="isGenericRtl"
               :report="detail?.summary?.report"
               :cases="cases"
+              :selected-case="
+                selectedCase && visibleCases.includes(selectedCase) ? selectedCase : null
+              "
             />
           </section>
 
@@ -560,6 +600,14 @@
               <i :class="tab.icon"></i>
               <span>{{ tab.label }}</span>
             </button>
+            <FrontendCaseFilters
+              v-if="activeTab === 'cases' && cases.length > 1"
+              v-model:query="resultQuery"
+              v-model:status="resultStatus"
+              v-model:failures-first="failuresFirst"
+              :shown="visibleCases.length"
+              :total="cases.length"
+            />
           </div>
 
           <div
@@ -1135,6 +1183,7 @@
             <FrontendReviewChecks
               v-else-if="activeTab === 'checks' || (isReviewStep && selectedSection)"
               :section="selectedSection"
+              @configure="reviewSetupFocus = $event"
               :snapshot="snapshot"
               :key="workspaceSession.sessionId + ':' + (selectedSection || '')"
               :report="displayedReport"
@@ -1891,6 +1940,12 @@
                     <i class="ri-file-list-3-line"></i>
                     <span>No simulation case result yet.</span>
                   </div>
+                  <div v-else-if="!visibleCases.length" class="no-matches" role="status">
+                    No matching cases
+                    <button type="button" class="check-link" @click="resetResultFilters">
+                      Clear filters
+                    </button>
+                  </div>
                   <div v-else class="cases-table-wrap">
                     <table class="cases-table">
                       <thead>
@@ -1909,7 +1964,7 @@
                       </thead>
                       <tbody>
                         <tr
-                          v-for="testCase in cases"
+                          v-for="testCase in visibleCases"
                           :key="testCase.name"
                           :class="{
                             selected: selectedCase?.name === testCase.name,
@@ -2228,10 +2283,13 @@ import {
 import {
   SIM_SUITE_IDS,
   simContextsEqual,
+  restoreSimSelection,
+  filterSimResults,
   type SimRunContext,
   type SimSuite,
 } from '@/utils/simRunContext'
 import { getDesktopApi } from '@/platform/desktop'
+import FrontendCaseFilters from '@/components/frontend/FrontendCaseFilters.vue'
 import FrontendDisassemblyViewer from '@/components/frontend/FrontendDisassemblyViewer.vue'
 import {
   frontendSourceDraftScope,
@@ -2252,6 +2310,8 @@ import {
   prepareStatusTone,
   stageSections,
   sectionLink,
+  reviewChecks,
+  checkOutcome,
   info,
   prepareBadges,
   reviewBadges,
@@ -2327,11 +2387,7 @@ interface SimCaseMetrics {
   termination?: string
   trap_code?: number | null
   timeout_accepted?: boolean
-  difftest?: FrontendDifftest & {
-    last_pc?: string | null
-    last_npc?: string | null
-    first_mismatch?: { message?: string; pc?: string | null } | null
-  }
+  difftest?: FrontendDifftest
   [key: string]: unknown
 }
 
@@ -2744,7 +2800,7 @@ const runJobId = ref('')
 const logLoading = ref(false)
 const error = ref('')
 const detail = ref<FrontendStepDetail | null>(null)
-const reviewSetupOpen = ref(false)
+const reviewSetupFocus = ref('')
 const activeTab = ref<TabId>('summary')
 const selectedCase = ref<SimCase | null>(null)
 const disassemblyPanelOpen = ref(false)
@@ -2938,6 +2994,24 @@ const runningSimSuiteLabel = computed(() =>
   simSuiteLabelFor(runningSimSuite.value || simSuite.value),
 )
 const cases = computed(() => detail.value?.cases || [])
+const resultQuery = ref('')
+const resultStatus = ref<'all' | 'passed' | 'failed'>('all')
+const failuresFirst = ref(false)
+const visibleCases = computed(() =>
+  cases.value.length < 2
+    ? cases.value
+    : filterSimResults(
+        cases.value,
+        resultQuery.value,
+        resultStatus.value,
+        failuresFirst.value,
+      ),
+)
+function resetResultFilters() {
+  resultQuery.value = ''
+  resultStatus.value = 'all'
+  failuresFirst.value = false
+}
 const totalCases = computed(() => cases.value.length)
 const passedCases = computed(() => cases.value.filter((testCase) => testCase.ok).length)
 const simReport = computed<SimReport>(() => detail.value?.sim || {})
@@ -3672,6 +3746,18 @@ const reviewScope = provideReviewScope({
   get staleReason() {
     return stepStaleReason.value
   },
+})
+const reviewPassed = computed(() => {
+  const scope = reviewScope.scope.value
+  if (
+    !isReviewStep.value ||
+    runBusy.value ||
+    !scope ||
+    reviewScope.stale.value ||
+    currentStepDisplayState.value.toLowerCase() !== 'success'
+  )
+    return null
+  return reviewChecks.filter(([key]) => checkOutcome(scope, key) === 'passed').length
 })
 publishSectionBadges(() => {
   const badges = fullStepBadges()
@@ -4569,11 +4655,26 @@ async function loadWaveCaseFallback(
   }
 }
 
-async function onReviewSaved(run: boolean) {
-  reviewSetupOpen.value = false
+function invalidateReviewSettings() {
   snapshots.value = {}
-  activeTab.value = 'checks'
   invalidateWorkspaceResources(['parameters', 'flow', 'step'])
+}
+
+async function onReviewSaved(run: boolean) {
+  reviewSetupFocus.value = ''
+  // A route change dismisses pending resource confirmations. Finish navigation
+  // before the full Review captures its run context.
+  if (section.value) {
+    const session = workspaceSession.value.sessionId
+    const failure = await router.replace(sectionLink('review', route.query))
+    if (session !== workspaceSession.value.sessionId) return
+    if (failure || !isReviewStep.value || section.value) {
+      invalidateReviewSettings()
+      return
+    }
+  }
+  activeTab.value = 'checks'
+  invalidateReviewSettings()
   if (run) await runCurrentStep()
   else {
     await refresh()
@@ -4859,6 +4960,10 @@ function simRunPayload(suiteOverride?: SimSuite) {
 function cpuRunCasesForSelection(): string[] {
   if (simCpuMode.value === 'all') return []
   if (selectedCpuCases.value.length) return selectedCpuCases.value
+  return cpuDefaults()
+}
+
+function cpuDefaults(): string[] {
   if (defaultCpuTests.value.length) return defaultCpuTests.value
   return availableCpuTests.value.slice(0, 1)
 }
@@ -4925,12 +5030,20 @@ function simCasesForSuite(suite: SimSuite): string[] {
   return selectedCpuRunCases.value
 }
 
+const selectionInitialized = ref(false)
 function syncDefaultCpuSelection(): void {
-  if (!isSimStep.value || selectedCpuCases.value.length) return
-  const defaults = defaultCpuTests.value.length
-    ? defaultCpuTests.value
-    : availableCpuTests.value.slice(0, 1)
-  selectedCpuCases.value = defaults
+  if (!isSimStep.value || isGenericRtl.value || selectionInitialized.value) return
+  if (!resultSimRunContext.value && !cpuDefaults().length) return
+  const saved = restoreSimSelection(
+    resultSimRunContext.value,
+    availableCpuTests.value,
+    defaultCpuTests.value,
+  )
+  simSuite.value = saved.suite
+  simCpuMode.value = saved.mode
+  selectedCpuCases.value =
+    saved.suite === 'cpu_tests' && saved.mode === 'selected' ? saved.cases : cpuDefaults()
+  selectionInitialized.value = true
 }
 
 function syncWaveSelectionFromRoute(): void {
@@ -4997,6 +5110,7 @@ function caseNameForWaveArtifact(item: PathItem): string {
 }
 
 function toggleCpuCase(name: string): void {
+  selectionInitialized.value = true
   if (runBusy.value) return
   selectedCpuCases.value = selectedCpuCases.value.includes(name)
     ? selectedCpuCases.value.filter((item) => item !== name)
@@ -5043,6 +5157,8 @@ function runFailureDetail(messages: string[] | undefined, step: string): string 
 
 function caseIssue(testCase: SimCase): string {
   if (testCase.failure?.first_error) return testCase.failure.first_error
+  const mismatch = testCase.metrics?.difftest?.first_mismatch
+  if (mismatch?.message) return mismatch.message
   if (testCase.failure?.message) return testCase.failure.message
   const missing = testCase.validation?.missing_markers || []
   if (missing.length) {
@@ -6170,7 +6286,7 @@ onBeforeUnmount(() => {
 })
 
 watch([() => currentProject.value?.path, () => workspaceSession.value.sessionId], () => {
-  reviewSetupOpen.value = false
+  reviewSetupFocus.value = ''
   snapshots.value = {}
   reviewFilters.value = initialReviewFilters()
   sourceFinding.value = null
@@ -6202,6 +6318,11 @@ watch(
 watch(
   sourceDraftScope,
   (scope) => {
+    selectionInitialized.value = false
+    simSuite.value = 'cpu_tests'
+    simCpuMode.value = 'selected'
+    selectedCpuCases.value = []
+    resetResultFilters()
     activeSource.value = frontendSourceDraftSession(scope).sourceTabs.activeTab.value
     sourceFocusTarget.value = null
     activeWaveform.value = null
@@ -6216,7 +6337,7 @@ watch(
 watch(
   () => String(route.params.step || ''),
   (step) => {
-    reviewSetupOpen.value = false
+    reviewSetupFocus.value = ''
     detail.value = null
     logContent.value = ''
     selectedCase.value = null
@@ -6317,13 +6438,13 @@ watch(visibleTabs, () => {
   grid-template-columns: minmax(0, 1fr);
 }
 .frontend-inspection--split {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 }
 .frontend-inspection--split > :first-child {
   border-inline-end: 1px solid var(--border-subtle);
 }
 
-@container (max-width: 960px) {
+@container (max-width: 1440px) {
   .frontend-inspection--split {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: repeat(2, minmax(0, 1fr));
@@ -6334,8 +6455,12 @@ watch(visibleTabs, () => {
     border-bottom: 1px solid var(--border-subtle);
   }
 
-  .frontend-inspection :deep(.source-layout),
-  .frontend-inspection :deep(.wave-workspace-layout) {
+  .frontend-inspection--split :deep(.editor-wrap) {
+    min-height: 0;
+  }
+}
+@container (max-width: 960px) {
+  .frontend-inspection :deep(.source-layout) {
     grid-template-columns: minmax(6rem, 25%) minmax(0, 1fr);
   }
 }
@@ -6478,6 +6603,10 @@ h2 {
 
 .setup-btn {
   padding: 0 12px;
+}
+.all-checks {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
 }
 .setup-btn:enabled:hover {
   border-color: var(--accent-color);
@@ -6804,6 +6933,12 @@ button:disabled {
   white-space: nowrap;
 }
 
+.step-compact-meta .review-count.limited {
+  background: var(--warn-bg);
+}
+.step-compact-meta .review-count.limited :is(strong, span) {
+  color: var(--warn-color);
+}
 .step-compact-meta .runtime-value {
   display: inline-block;
   width: 16ch;
@@ -7178,6 +7313,7 @@ button:disabled {
 }
 
 .frontend-step-tabs {
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   border-bottom: 1px solid var(--border-subtle);
@@ -8719,6 +8855,17 @@ button:disabled {
   color: var(--danger-color);
 }
 
+.no-matches {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 58px;
+  color: var(--text-secondary);
+}
+.no-matches .check-link {
+  margin: 0;
+}
 .cases-table-wrap {
   flex: 1;
   min-height: 0;
@@ -8982,7 +9129,7 @@ button:disabled {
 
 .cases-table th,
 .cases-table td {
-  padding: 9px 10px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--border-subtle);
   text-align: left;
 }

@@ -56,6 +56,10 @@ describe('Review checks', () => {
     ])
     expect(w.text()).toContain('1 of 7 passed')
     expect(w.text()).toContain('Missing SDC')
+    expect(w.get('[data-check=equivalence] .guidance').text()).toContain(
+      'Configure → Manage tools',
+    )
+    expect(w.get('[data-check=timing] .guidance').text()).toContain('ran out of time')
     expect(w.text()).toContain('Power (W) 0')
     const report = w.get('[data-check=clockcross] .report')
     expect(w.find('pre').exists()).toBe(false)
@@ -279,4 +283,52 @@ describe('Review checks', () => {
     expect(w.text()).toContain('Run RTL Review')
     expect(read).toHaveBeenCalledTimes(2)
   })
+})
+
+it('keeps the original OpenSTA errors next to the matching recovery guidance', async () => {
+  const timing = 'Error: timing.v line 4388, syntax error'
+  const power = 'OpenSTA did not complete (exit -11)'
+  read.mockResolvedValue(
+    available({
+      scope: {
+        checks: {
+          timing: { status: 'tool_error', reason: timing },
+          power: { status: 'tool_error', reason: power },
+        },
+        outcomes: { timing: 'failed', power: 'failed' },
+      },
+    }),
+  )
+  const w = mount(FrontendReviewChecks, { props })
+  await flushPromises()
+  expect(w.get('[data-check=timing] .guidance').text()).toContain('generated netlist')
+  expect(w.get('[data-check=power] .guidance').text()).toContain('stopped')
+  expect(w.text()).toContain(timing)
+  expect(w.text()).toContain(power)
+})
+
+it('summarizes omitted checks and links to the relevant settings', async () => {
+  const checks = {
+    ...scope.checks,
+    rtl_buddy_cdc: { status: 'skipped', reason: 'rtl-buddy-cdc requires review.sdc' },
+    timing: { status: 'not_requested' },
+  }
+  const outcomes = { ...scope.outcomes, timing: 'not_requested' }
+  read.mockResolvedValue(available({ scope: { ...scope, checks, outcomes } }))
+  const w = mount(FrontendReviewChecks, { props })
+  await flushPromises()
+  expect(w.get('header').text()).toContain('1 skipped · 2 not requested')
+  expect(w.get('[data-check=rtl_buddy_cdc] .reason').text()).toContain(
+    'Missing clock constraints',
+  )
+  expect(w.get('[data-check=mapping] .reason').text()).toContain('Liberty')
+  expect(w.get('[data-check=timing] .reason').text()).toContain('Liberty and SDC')
+  for (const key of ['mapping', 'rtl_buddy_cdc', 'equivalence', 'timing'])
+    await w.get('[data-check=' + key + '] button').trigger('click')
+  expect(w.emitted('configure')).toEqual([
+    ['review_liberty'],
+    ['review_sdc'],
+    ['tools'],
+    ['review_timing'],
+  ])
 })

@@ -14,6 +14,7 @@
         <span v-if="!warning && props.state.toLowerCase() === 'success'" class="count"
           >{{ passed }} of {{ rows.length }} passed</span
         >
+        <span v-if="!warning && omitted" class="omitted">· {{ omitted }}</span>
         <button
           v-if="attention.length"
           type="button"
@@ -56,9 +57,19 @@
             >
             <span v-if="row.measure.activity">{{ row.measure.activity }}</span>
           </span>
-          <span v-else class="reason" :title="row.reason || row.note">{{
-            row.note
-          }}</span>
+          <span v-else class="explanation">
+            <span class="reason" :title="row.reason || row.note">{{ row.note }}</span>
+            <button
+              v-if="row.focus"
+              type="button"
+              class="configure-check"
+              :aria-label="'Configure ' + row.label"
+              @click.stop.prevent="emit('configure', row.focus)"
+            >
+              {{ row.focus === 'tools' ? 'Tools' : 'Set up' }}
+              <i class="ri-arrow-right-line" aria-hidden="true"></i>
+            </button>
+          </span>
         </summary>
         <div class="evidence">
           <div v-if="row.measure?.parts" class="breakdown">
@@ -87,6 +98,7 @@
               >{{ item.label }} <b>{{ item.value }}</b></span
             >
           </div>
+          <p v-if="row.guidance" class="guidance">{{ row.guidance }}</p>
           <p v-if="row.reason" class="full-reason">{{ row.reason }}</p>
           <slot v-if="target !== 'clockcross'" :name="row.id" />
           <details
@@ -112,19 +124,35 @@ import { record, text, reviewMeasurements } from './reviewMeasurements'
 import { useReviewScope, type ReviewRun } from './useReviewScope'
 
 import { reviewTarget } from './selectedReview'
-import { checkOutcome, outcomes } from './frontendSections'
+import { checkOutcome, outcomes, reviewChecks } from './frontendSections'
 
 const props = defineProps<ReviewRun & { section?: string }>()
 const target = computed(() => props.section && reviewTarget(props.section))
-const definitions = [
-  ['yosys_precheck', 'Yosys structure'],
-  ['clockcross', 'ClockCross CDC / RDC'],
-  ['rtl_buddy_cdc', 'rtl-buddy-cdc (advisory)'],
-  ['mapping', 'Mapping & area'],
-  ['equivalence', 'EQY equivalence'],
-  ['timing', 'OpenSTA timing'],
-  ['power', 'OpenSTA power'],
-] as const
+const emit = defineEmits<{ configure: [focus: string] }>()
+const setupHints: Record<string, { note: string; focus: string }> = {
+  rtl_buddy_cdc: {
+    note: 'Advisory disabled · Enable with SDC',
+    focus: 'review_rtl_buddy_cdc',
+  },
+  mapping: { note: 'Select a Liberty cell library', focus: 'review_liberty' },
+  equivalence: { note: 'EQY disabled · Requires Liberty', focus: 'review_equivalence' },
+  timing: { note: 'Timing disabled · Requires Liberty and SDC', focus: 'review_timing' },
+  power: { note: 'Power disabled · Requires Liberty and SDC', focus: 'review_power' },
+}
+
+function setupHint(id: string, outcome: keyof typeof outcomes, reason: string) {
+  if (outcome === 'not_requested') return setupHints[id]
+  if (outcome === 'unavailable')
+    return { note: 'Check tool availability', focus: 'tools' }
+  if (outcome === 'skipped') {
+    if (/missing SDC|requires review\.sdc/i.test(reason))
+      return { note: 'Missing clock constraints (SDC)', focus: 'review_sdc' }
+    return {
+      note: reason || 'Check the prerequisites',
+      focus: /liberty|mapping/i.test(reason) ? 'review_liberty' : 'default',
+    }
+  }
+}
 
 const fields = {
   gate: 'Gate',
@@ -168,10 +196,34 @@ watch([() => props.report, () => props.state, () => props.running], () => {
   focused.value = false
 })
 
+function reviewGuidance(
+  id: string,
+  outcome: keyof typeof outcomes,
+  reason: string,
+  missingTool: string,
+) {
+  if (outcome === 'unavailable')
+    return `Open Configure → Manage tools and verify the path to ${missingTool || 'the required tool'} before running Review again.`
+  if (outcome === 'timeout')
+    return 'The check ran out of time. Inspect the last log entry for progress or a stalled tool before retrying.'
+  if (outcome === 'skipped' && /missing SDC/i.test(reason))
+    return 'Provide clock constraints in an SDC file and check the selected constraints in Configure.'
+  if (
+    (id === 'timing' || id === 'power') &&
+    (outcome === 'failed' || outcome === 'partial')
+  ) {
+    if (/\.v\b.*syntax error/i.test(reason))
+      return 'OpenSTA could not read the generated netlist. Check the reported line, mapping output and OpenSTA version.'
+    if (/OpenSTA did not complete/i.test(reason))
+      return 'OpenSTA stopped before producing a complete result. Inspect the log and verify the tool version, libraries and constraints.'
+  }
+  return ''
+}
+
 const rows = computed(() => {
   const checks = record(scope.value?.checks)
   const snapshot = record(props.report)
-  return definitions.map(([id, label]) => {
+  return reviewChecks.map(([id, label]) => {
     const check = record(checks?.[id])
     const native = text(check?.status)
     const outcome = checkOutcome(scope.value, id)
@@ -185,6 +237,7 @@ const rows = computed(() => {
     const detail = record(snapshot?.[id])
     const report = detail && Object.keys(detail).length ? detail : check
     const reason = text(check?.reason)
+    const hint = setupHint(id, outcome, reason)
     // OpenSTA prefixes the failing corner's explanation with its full Liberty path.
     const corner =
       id === 'timing' && Array.isArray(detail?.corners)
@@ -197,7 +250,8 @@ const rows = computed(() => {
         : undefined
     const note =
       text(corner?.reason) ||
-      reason ||
+      (hint?.focus === 'review_sdc' ? hint.note : reason) ||
+      hint?.note ||
       (outcome === 'partial' && check?.blackbox_instances
         ? 'Black boxes ' + String(check.blackbox_instances)
         : '') ||
@@ -222,6 +276,8 @@ const rows = computed(() => {
       tone,
       icon,
       note,
+      focus: hint?.focus,
+      guidance: reviewGuidance(id, outcome, reason, text(check?.missing_tool)),
       reason,
       facts,
       native,
@@ -235,6 +291,14 @@ const visibleRows = computed(() =>
 )
 const attention = computed(() =>
   rows.value.filter((row) => row.outcome !== 'passed' && row.outcome !== 'not_requested'),
+)
+const omitted = computed(() =>
+  ['skipped', 'not_requested']
+    .flatMap((key) => {
+      const n = rows.value.filter((row) => row.outcome === key).length
+      return n ? [n + (key === 'skipped' ? ' skipped' : ' not requested')] : []
+    })
+    .join(' · '),
 )
 const passed = computed(() => rows.value.filter((row) => row.outcome === 'passed').length)
 </script>
@@ -278,6 +342,7 @@ header span,
 }
 header {
   min-height: 36px;
+  flex-wrap: wrap;
 }
 header button {
   display: inline-flex;
@@ -293,7 +358,8 @@ header button {
   cursor: pointer;
   margin-left: auto;
 }
-.count + button {
+.count + button,
+.omitted + button {
   margin-left: 4px;
 }
 header button:hover,
@@ -452,7 +518,7 @@ b.bad {
   font-size: 14px;
 }
 .individual .readings,
-.individual .reason {
+.individual .explanation {
   grid-column: 1 / -1;
   padding-left: 22px;
   white-space: normal;
@@ -479,7 +545,7 @@ b.bad {
     gap: 3px 8px;
   }
   .readings,
-  .reason {
+  .explanation {
     grid-column: 1/-1;
     padding-left: 22px;
     white-space: normal;
@@ -488,10 +554,45 @@ b.bad {
     flex-wrap: wrap;
   }
 }
+.explanation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.configure-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font: inherit;
+  font-weight: 550;
+  border: none;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.configure-check:hover {
+  background: var(--accent-soft);
+  text-decoration: underline;
+}
+.configure-check:focus-visible {
+  outline: 2px solid currentColor;
+}
+.individual .reason {
+  white-space: normal;
+}
 .reason {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.guidance {
+  margin-top: 6px;
+  color: var(--text-primary);
 }
 .full-reason {
   padding: 5px 0 0;

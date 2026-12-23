@@ -81,8 +81,22 @@ export const genericRtlGuideItems = [
 export interface FrontendDifftest {
   enabled?: boolean
   status?: string
-  compared?: number
-  commits?: number
+  compared?: number | null
+  commits?: number | null
+  source?: string
+  checked?: string[]
+  unchecked?: string[]
+  skipped?: Record<string, number>
+  last_pc?: string | null
+  last_npc?: string | null
+  first_mismatch?: {
+    message?: string
+    pc?: string | null
+    seq?: number
+    field?: string
+    expected?: string
+    actual?: string
+  } | null
 }
 
 export function difftestCounts(result?: FrontendDifftest) {

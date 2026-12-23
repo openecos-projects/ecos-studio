@@ -669,6 +669,7 @@ export {
 } from './contracts/workspaceRepair.ts'
 export { wirelengthDivisor } from './wirelength.ts'
 
+export { frontendSdcText, type FrontendSdc } from './types/frontendSdc.ts'
 export {
   frontendReviewSettings,
   reviewInputError,

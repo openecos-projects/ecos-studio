@@ -5,8 +5,13 @@ import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
 import FrontendWorkspaceView from './FrontendWorkspaceView.vue'
+import FrontendReviewSetup from '@/components/frontend/FrontendReviewSetup.vue'
+const runStep = vi.hoisted(() => vi.fn())
+vi.mock('@/api/flow', () => ({ runStepApi: runStep }))
 
 const loadResourceIndex = vi.hoisted(() => vi.fn())
+const readReview = vi.hoisted(() => vi.fn())
+const loadDetail = vi.hoisted(() => vi.fn())
 const frontendConfig = reactive({ designKind: 'cpu', simProgramNames: [] })
 const flowSteps = [
   { name: 'prepare', tool: 'frontend', state: 'Success', runtime: '1.2 s' },
@@ -17,10 +22,10 @@ const query = { workspace: 'demo' }
 
 vi.mock('@/api/workspaceResources', () => ({
   getWorkspaceResourceIndexApi: loadResourceIndex,
-  resolveWorkspaceStepInfoApi: vi.fn(),
+  resolveWorkspaceStepInfoApi: readReview,
 }))
 vi.mock('@/api/frontendDetail', () => ({
-  loadFrontendStepDetailApi: vi.fn(async () => null),
+  loadFrontendStepDetailApi: loadDetail,
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => false,
@@ -56,6 +61,7 @@ vi.mock('@/platform/desktop', () => ({
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
+  loadDetail.mockReset().mockResolvedValue(null)
   frontendConfig.designKind = 'cpu'
   loadResourceIndex.mockResolvedValue({ status: 'available', flow: { steps: flowSteps } })
 })
@@ -74,7 +80,11 @@ async function mountWorkbench(path = '/workspace/home') {
     attachTo: document.body,
     global: {
       plugins: [router],
-      stubs: { FrontendSourceEditor: true, MonacoLogViewer: true },
+      stubs: {
+        FrontendSourceEditor: true,
+        MonacoLogViewer: true,
+        FrontendReviewSetup: true,
+      },
     },
   })
   await flushPromises()
@@ -171,4 +181,138 @@ describe('FrontendWorkspaceView compact workbench', () => {
     )
     expect(split.findComponent(FrontendExperimentalBanner).exists()).toBe(false)
   })
+})
+
+describe('simulation results', () => {
+  function savedSim(mode: string, names: string[]) {
+    loadDetail.mockResolvedValue({
+      step: 'sim',
+      tool: 'verilator',
+      state: 'Success',
+      logs: [],
+      reports: [],
+      artifacts: [],
+      summary: {
+        suite_id: 'cpu_tests',
+        cpu_test_mode: mode,
+        available_cpu_tests: ['add', 'sub', 'mul'],
+        default_cpu_tests: ['add'],
+      },
+      cases: names.map((name) => ({ name, ok: name !== 'sub.soc' })),
+    })
+  }
+
+  it('opens an all-case run without a stale warning and preserves manual selection on refresh', async () => {
+    savedSim('all', ['add.soc', 'sub.soc', 'mul.soc'])
+    const { wrapper } = await mountWorkbench('/workspace/sim')
+    const mode = wrapper.get<HTMLSelectElement>('.sim-select-field.compact select')
+    expect(mode.element.value).toBe('all')
+    expect(wrapper.text()).toContain('Matches current selection')
+    await mode.setValue('selected')
+    await wrapper.get('.refresh-btn').trigger('click')
+    await flushPromises()
+    expect(mode.element.value).toBe('selected')
+    expect(wrapper.text()).toContain('Results out of date')
+  })
+
+  it('restores selected catalog names and keeps result filters separate from the next run', async () => {
+    savedSim('selected', ['mul.soc', 'sub.soc'])
+    const { wrapper } = await mountWorkbench('/workspace/sim')
+    expect(wrapper.text()).toContain('CPU Tests · mul, sub')
+    const rows = () =>
+      wrapper.findAll('.cases-table tbody tr').map((row) => row.get('strong').text())
+    await wrapper.get('[aria-label="Failures first"]').trigger('click')
+    expect(rows()).toEqual(['sub.soc', 'mul.soc'])
+    await wrapper.get('[aria-label="Filter results"]').setValue('passed')
+    expect(rows()).toEqual(['mul.soc'])
+    await wrapper.get('[aria-label="Search results"]').setValue('SUB')
+    expect(wrapper.text()).toContain('No matching cases')
+    await wrapper.get('[aria-label="Filter results"]').setValue('all')
+    expect(rows()).toEqual(['sub.soc'])
+    expect(wrapper.text()).toContain('Matches current selection')
+  })
+
+  it('keeps the mismatch visible when a saved case is missing from the catalog', async () => {
+    savedSim('selected', ['removed.soc'])
+    const { wrapper } = await mountWorkbench('/workspace/sim')
+    expect(wrapper.get('.sim-run-context').text()).toContain('CPU Tests · add')
+    expect(wrapper.text()).toContain('Results out of date')
+  })
+})
+
+describe('RTL Review coverage', () => {
+  it.each([
+    { freshness: 'fresh', stale: false, label: 'Checks' },
+    { freshness: 'unknown', stale: false, label: 'Recorded checks' },
+    { freshness: 'stale', stale: true, label: '' },
+  ])(
+    'distinguishes $freshness reports from the execution status',
+    async ({ freshness, stale, label }) => {
+      const review = { name: 'review', tool: 'fe', state: 'Success', runtime: '1 s' }
+      loadResourceIndex.mockResolvedValue({
+        status: 'available',
+        flow: { steps: [review] },
+      })
+      loadDetail.mockResolvedValue({
+        ...review,
+        step: 'review',
+        summary: { report: { issues: [] } },
+        logs: [],
+        reports: [],
+        artifacts: [],
+      })
+      const scope = {
+        checks: {
+          yosys_precheck: { status: 'success' },
+          clockcross: { status: 'completed' },
+        },
+        outcomes: { yosys_precheck: 'passed', clockcross: 'passed' },
+      }
+      readReview.mockResolvedValue({
+        response: 'available',
+        info: { scope, freshness, stale },
+      })
+      const { wrapper } = await mountWorkbench('/workspace/review')
+      if (stale) expect(wrapper.find('.review-count').exists()).toBe(false)
+      else {
+        expect(wrapper.get('.review-count span').text()).toBe(label)
+        expect(wrapper.get('.review-count strong').text()).toBe('2/7 passed')
+      }
+      if (freshness === 'unknown')
+        expect(wrapper.text()).toContain('Run freshness unknown')
+    },
+  )
+})
+
+it('leaves the single-check route before starting a full Review so resource confirmations survive', async () => {
+  const review = { name: 'review', tool: 'fe', state: 'Unstart', runtime: '' }
+  loadResourceIndex.mockResolvedValue({ status: 'available', flow: { steps: [review] } })
+  loadDetail.mockResolvedValue({
+    ...review,
+    step: 'review',
+    summary: {},
+    logs: [],
+    reports: [],
+    artifacts: [],
+  })
+  const { wrapper, router } = await mountWorkbench('/workspace/review')
+  await router.replace({
+    path: '/workspace/review',
+    query: { ...query, feSection: 'timing' },
+  })
+  await flushPromises()
+  expect(wrapper.get('.run-btn').text()).toBe('Run Timing')
+  let routeAtRun
+  runStep.mockImplementationOnce(async () => {
+    routeAtRun = router.currentRoute.value.query
+    return { data: { state: 'Success' }, message: [] }
+  })
+  await wrapper.get('.all-checks').trigger('click')
+  const setup = wrapper.getComponent(FrontendReviewSetup)
+  expect(setup.props('initialFocus')).toBe('all')
+  setup.vm.$emit('saved', true)
+  await flushPromises()
+  expect(runStep).toHaveBeenCalledOnce()
+  expect(runStep.mock.calls[0][0].data.step).toBe('review')
+  expect(routeAtRun).toEqual(query)
 })

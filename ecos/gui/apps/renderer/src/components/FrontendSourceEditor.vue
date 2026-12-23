@@ -60,7 +60,14 @@
 
       <div v-if="error" class="source-error">
         <i class="ri-error-warning-line"></i>
-        <span>{{ error }}</span>
+        <details v-if="externalAccessDenied">
+          <summary>
+            External source unavailable. Reopen the workspace and choose Allow Access only
+            if you trust the listed paths.
+          </summary>
+          {{ error }}
+        </details>
+        <span v-else>{{ error }}</span>
       </div>
 
       <div
@@ -197,6 +204,7 @@ const editorHost = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const localSaveInFlight = ref(false)
 const error = ref('')
+const externalAccessDenied = ref(false)
 const { t } = useI18n()
 const { requestConfirmation } = useConfirmDialog()
 const draftScope = frontendSourceDraftScope(
@@ -239,15 +247,19 @@ const canSave = computed(() =>
   Boolean(
     isDirty.value &&
     !busy.value &&
+    !externalAccessDenied.value &&
     !sourceTruncated.value &&
     sourceModel &&
     activeModelPath === activeSource.value?.path,
   ),
 )
-const canLint = computed(() => Boolean(activeSource.value?.path && !busy.value))
+const canLint = computed(() =>
+  Boolean(activeSource.value?.path && !busy.value && !externalAccessDenied.value),
+)
 const sourceStateText = computed(() => {
   if (saving.value) return 'Saving'
   if (loading.value) return 'Loading'
+  if (externalAccessDenied.value) return 'Not loaded'
   return isDirty.value ? 'Unsaved' : 'Saved'
 })
 const lintCounts = computed(() => countVerilatorDiagnostics(diagnostics.value))
@@ -416,6 +428,7 @@ async function loadSource({ reload = false } = {}): Promise<void> {
   }
 
   loading.value = true
+  externalAccessDenied.value = false
   error.value = ''
   editor?.updateOptions({ readOnly: true })
   try {
@@ -456,11 +469,16 @@ async function loadSource({ reload = false } = {}): Promise<void> {
   } catch (err) {
     if (token === loadToken) {
       error.value = err instanceof Error ? err.message : String(err)
+      externalAccessDenied.value = error.value.includes(
+        'Refusing to grant access outside current project',
+      )
     }
   } finally {
     if (token === loadToken) {
       loading.value = false
-      editor?.updateOptions({ readOnly: sourceTruncated.value })
+      editor?.updateOptions({
+        readOnly: sourceTruncated.value || externalAccessDenied.value,
+      })
     }
   }
 }
@@ -468,7 +486,13 @@ async function loadSource({ reload = false } = {}): Promise<void> {
 async function saveSource(): Promise<void> {
   const sourcePath = activeSource.value?.path
   const targetModel = sourceModel
-  if (!sourcePath || !targetModel || activeModelPath !== sourcePath) return
+  if (
+    externalAccessDenied.value ||
+    !sourcePath ||
+    !targetModel ||
+    activeModelPath !== sourcePath
+  )
+    return
   if (sourceTruncated.value) {
     error.value =
       'This source file is displayed as a truncated tail and cannot be saved safely.'
@@ -889,13 +913,22 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.source-error summary {
+  cursor: pointer;
+}
+.source-error details {
+  user-select: text;
+  max-height: 6em;
+  overflow: auto;
+}
 .source-error {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.08);
+  color: var(--danger-color);
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--danger-color) 8%, transparent);
   font-size: 11px;
 }
 

@@ -203,6 +203,25 @@ it.skipIf(process.env.ECOS_E2E_FRONTEND_RUNTIME !== '1')(
       expect(
         await checks.locator('[data-check="timing"] .outcome').innerText(),
       ).toContain('Not requested')
+      const setup = page.getByRole('dialog', { name: 'Review setup' })
+      await checks.getByRole('button', { name: 'Configure OpenSTA timing' }).click()
+      await setup.locator('#review_timing').waitFor()
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.id))
+        .toBe('review_timing')
+      await setup.getByRole('button', { name: 'Cancel' }).click()
+      await setup.waitFor({ state: 'hidden' })
+      const settingsPath = join(workspace, 'home', 'parameters.json')
+      const original = await readFile(settingsPath, 'utf8')
+      await page.getByRole('button', { name: 'Run all 7', exact: true }).click()
+      const all = setup.getByRole('button', { name: 'Save & run all 7' })
+      await all.waitFor()
+      expect(await all.isDisabled()).toBe(true)
+      expect(await setup.locator('footer').innerText()).toContain('Liberty')
+      expect(await setup.locator('footer').innerText()).toContain('SDC')
+      await setup.getByRole('button', { name: 'Cancel' }).click()
+      await setup.waitFor({ state: 'hidden' })
+      expect(await readFile(settingsPath, 'utf8')).toBe(original)
       // Drill down without adding execution steps or changing the run scope.
       const flow = page.locator('aside[aria-label="Frontend flow overview"]')
       const progress = flow.locator('[aria-label="Frontend flow status summary"]')

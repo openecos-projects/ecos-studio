@@ -123,6 +123,88 @@ describe('WorkspaceService', () => {
     })
     expect(await readdir(join(root, 'home'))).toEqual(['parameters.json'])
   })
+  it('creates a new local Review SDC without overwriting a user file or accepting arbitrary Tcl', async () => {
+    const root = await createTempDir('ecos-review-sdc-')
+    const home = join(root, 'home')
+    await mkdir(home)
+    const path = join(home, 'parameters.json')
+    const raw = JSON.stringify({ 'Design Tool': 'frontend', other: 123 })
+    await writeFile(path, raw)
+    const { service } = createWorkspaceService(root, path)
+    const previous = frontendReviewSettings({})
+    const name = 'review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc'
+    const target = join(home, name)
+    const generatedSdc = {
+      clock: 'clk',
+      frequencyMHz: 100,
+      inputDelayNs: 1,
+      outputDelayNs: 1,
+      inputs: ['reset', 'data*'],
+    }
+    const settings = { ...previous, review_sdc: target }
+    const update = { root, previous, settings, generatedSdc }
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        settings: { ...settings, review_sdc: join(root, name) },
+      }),
+    ).rejects.toThrow('path')
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        generatedSdc: { ...generatedSdc, clock: 'clk; exit' },
+      }),
+    ).rejects.toThrow('ports')
+    await writeFile(target, 'user constraints')
+    await expect(service.updateFrontendReview(update)).rejects.toThrow('EEXIST')
+    expect(await readFile(target, 'utf8')).toBe('user constraints')
+    expect(await readFile(path, 'utf8')).toBe(raw)
+    const newTarget = target.replace('412fd348', '612fd348')
+    await service.updateFrontendReview({
+      ...update,
+      settings: { ...settings, review_sdc: newTarget },
+    })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+      ...JSON.parse(raw),
+      review_sdc: newTarget,
+    })
+    expect(await readFile(newTarget, 'utf8')).toContain(
+      'create_clock -name CLK_clk -period 10 [get_ports clk]',
+    )
+  })
+  it('discards a newly created SDC if the workspace changes before commit', async () => {
+    const root = await createTempDir('ecos-review-race-')
+    const home = join(root, 'home')
+    await mkdir(home)
+    const path = join(home, 'parameters.json')
+    const raw = JSON.stringify({ 'Design Tool': 'frontend' })
+    await writeFile(path, raw)
+    const { service, projectScopeProvider } = createWorkspaceService(root, path)
+    vi.mocked(projectScopeProvider.getProjectRoot)
+      .mockResolvedValueOnce(root)
+      .mockResolvedValueOnce(root)
+      .mockResolvedValueOnce('/other')
+    const previous = frontendReviewSettings({})
+    await expect(
+      service.updateFrontendReview({
+        root,
+        previous,
+        settings: {
+          ...previous,
+          review_sdc: join(home, 'review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc'),
+        },
+        generatedSdc: {
+          clock: 'clock',
+          frequencyMHz: 100,
+          inputDelayNs: 1,
+          outputDelayNs: 1,
+          inputs: ['en'],
+        },
+      }),
+    ).rejects.toThrow('workspace changed')
+    expect(await readFile(path, 'utf8')).toBe(raw)
+    expect(await readdir(home)).toEqual(['parameters.json'])
+  })
   it('blocks Review edits in a running workspace, another workspace, and a saved CLI run', async () => {
     const project = await createTempDir('ecos-fe-review-lock-')
     const root = join(project, 'runs', 'full')

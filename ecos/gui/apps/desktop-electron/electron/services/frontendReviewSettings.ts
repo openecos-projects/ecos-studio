@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import {
   frontendReviewSettings,
+  frontendSdcText,
   reviewSettingKeys,
   reviewInputError,
   type FrontendReviewSettings,
@@ -59,6 +60,20 @@ export async function saveReviewSettings(
     if (settings[key] !== current[key]) parameters[key] = settings[key]
   }
   if (reviewSettingKeys.every((key) => settings[key] === current[key])) return
+  // Only create a new sibling of the already authorized parameters file.
+  // The selected manual path is never a write target.
+  const generated = update.generatedSdc
+  const target = settings.review_sdc
+  if (
+    generated !== undefined &&
+    (!generated ||
+      target === current.review_sdc ||
+      !/^review-[0-9a-f-]{36}\.sdc$/.test(basename(target)) ||
+      target !== join(dirname(path), basename(target)))
+  )
+    throw new Error('Invalid generated Review SDC path.')
+  const content = generated && frontendSdcText(generated)
+  let created = false
   const temp = path + '.tmp-' + randomUUID()
   try {
     await writeFile(temp, JSON.stringify(parameters, null, 2) + '\n', {
@@ -66,9 +81,22 @@ export async function saveReviewSettings(
       flag: 'wx',
     })
     await assertIdle()
+    if (content) {
+      const file = await open(target, 'wx', 0o600)
+      created = true
+      try {
+        await file.writeFile(content, 'utf8')
+      } finally {
+        await file.close()
+      }
+      await assertIdle()
+    }
     if ((await readFile(path, 'utf8')) !== raw)
       throw new Error('Workspace parameters changed. Reload and try again.')
     await rename(temp, path)
+  } catch (error) {
+    if (created) await rm(target, { force: true })
+    throw error
   } finally {
     await rm(temp, { force: true })
   }
