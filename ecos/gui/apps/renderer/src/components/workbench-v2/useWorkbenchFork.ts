@@ -87,6 +87,7 @@ export function useWorkbenchFork(options: {
       'place.target_density': 'target_density',
       'place.stop_overflow': 'target_overflow',
       'cts.max_fanout': 'max_fanout',
+      'timing_opt.hold_margin': 'hold_margin',
     } as const
     const values = Object.fromEntries(
       option.changes.flatMap(({ key, proposed }) =>

@@ -18,7 +18,12 @@ import {
 import { estimateScoutFrequency } from '@ecos/ai-core/autopilot'
 import { evaluateTuningGoal, mergeTuningTargets } from '@ecos/ai-core/tuning'
 import { structuralAdvice } from './pareto'
-import { recipeMetrics, recipeSettings } from './floorplanSettings'
+import {
+  allowsHoldRepair,
+  HOLD_RECIPE_ID,
+  recipeMetrics,
+  recipeSettings,
+} from './floorplanSettings'
 import { buildPlannerQorContext, enabled, plan } from './runnerPlanner'
 import { preflight, pause, expert } from './autopilotRtl'
 import { delivery } from './autopilotDelivery'
@@ -276,10 +281,15 @@ async function repair(ctx: ExecutionContext) {
     if (a.config.useMpc66) settings.fixedOutline = true
     const recipes = buildIcs55_9tClosureRecipes(settings, recipeMetrics(m))
     const timing = category === 'setup_timing' || category === 'hold_timing'
-    let sets = recipes.find(
+    const hold =
+      category === 'hold_timing'
+        ? recipes.find((x) => x.id === HOLD_RECIPE_ID)
+        : undefined
+    const fallback = recipes.find(
       (x) => x.id === (timing ? 'timing_9t' : 'congestion_9t'),
-    )!.sets
-    if (category === 'hold_timing')
+    )
+    let sets = (hold ?? fallback)?.sets ?? []
+    if (category === 'hold_timing' && !hold)
       sets = mergeSets(sets, [
         'cts.skew_bound=' + (a.repairRound % 2 === 1 ? '0.04' : '0.05'),
         'timing_opt.hold_margin=' + (0.12 + a.repairRound * 0.02).toFixed(2),
@@ -292,12 +302,10 @@ async function repair(ctx: ExecutionContext) {
       category === 'drc_or_congestion' &&
       primarySymptom === 'power_over_target'
     ) {
-      sets = [
-        'synthesis.strategy=' + (a.repairRound >= 1 ? 'AREA 6' : 'AREA 2'),
-        'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
-      ]
+      sets = ['synthesis.strategy=' + (a.repairRound >= 1 ? 'AREA 6' : 'AREA 2')]
     }
     if (category === 'emir_ir_drop') sets = mergeSets(sets, ['synthesis.strategy=AREA 6'])
+    let approvedFrequency = false
     const structural =
       category === 'rtl_hard_bottleneck' || category === 'rtl_syntax_or_port'
     if (structural) a.rtlRecommendations = [structuralAdvice(category)]
@@ -331,6 +339,7 @@ async function repair(ctx: ExecutionContext) {
       }
       a.targetFrequencyMhz = mhz
       sets = ['design.frequency_mhz=' + mhz]
+      approvedFrequency = true
     } else {
       const qorContext = buildPlannerQorContext(r)
       const proposed = await plan(
@@ -338,10 +347,15 @@ async function repair(ctx: ExecutionContext) {
         { category, metrics: m, ...(qorContext ? { qorContext } : {}) },
         1,
       )
-      if (proposed) sets = proposed[0].sets
+      const safe = (set: string) =>
+        (category !== 'hold_timing' && (m.holdWns ?? 0) >= 0) ||
+        allowsHoldRepair(set, settings.holdMargin)
+      if (proposed?.[0]?.sets.every(safe)) sets = proposed[0].sets
+      else sets = sets.filter(safe)
+      if (!sets.length) throw Error('no_supported_tuning_setting')
     }
     let fromStep = 'synthesis'
-    if (sets.length && ctx.ecc.tuningParameters) {
+    if (sets.length && !approvedFrequency && ctx.ecc.tuningParameters) {
       const parameters = await ctx.ecc.tuningParameters(
         a.projectRoot,
         a.workspaceId,
@@ -543,9 +557,11 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
         a.workspaceId,
         baseline,
       )
-      sets = buildIcs55_9tClosureRecipes(settings, recipeMetrics(baseline))
-        .find((recipe) => recipe.id === 'balanced_9t')!
-        .sets.filter((set) => set.startsWith('floorplan.core_util='))
+      const balanced = buildIcs55_9tClosureRecipes(
+        settings,
+        recipeMetrics(baseline),
+      ).find((recipe) => recipe.id === 'balanced_9t')
+      sets = balanced?.sets.filter((set) => set.startsWith('floorplan.core_util=')) ?? []
     }
     const r = await ctx.run({
       key: 'scout',
@@ -603,9 +619,12 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
       }[qorProfile]
       if (strategy)
         sets.push('qor.profile=' + qorProfile, 'synthesis.strategy=' + strategy)
-      if (qorProfile === 'timing_critical')
-        sets.push('timing_opt.hold_margin=0.05', 'cts.skew_bound=0.06')
-      else if (qorProfile === 'area_optimized') sets.push('timing_opt.hold_margin=0.05')
+      if (
+        (qorProfile === 'timing_critical' || qorProfile === 'area_optimized') &&
+        (job.outcomes.scout?.metrics.holdWns ?? 0) >= 0
+      )
+        sets.push('timing_opt.hold_margin=0.05')
+      if (qorProfile === 'timing_critical') sets.push('cts.skew_bound=0.06')
       if (powerBudgetW != null) sets.push('qor.power_budget_w=' + powerBudgetW)
       if (!a.config.noClock && a.scout?.appliedFrequencyMhz)
         sets.push('design.frequency_mhz=' + a.scout.appliedFrequencyMhz)

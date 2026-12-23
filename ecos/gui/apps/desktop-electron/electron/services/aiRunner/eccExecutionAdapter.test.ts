@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EccCliCommandError, type EccCliProcess } from '../eccCli/cliProcess'
 import { EccCliAdapter, type EccStep } from './eccExecutionAdapter'
+import { allowsHoldRepair, floorplanSettings } from './floorplanSettings'
 import { tuningParameters } from './tuningParameters'
 
 let root: string
@@ -162,14 +163,108 @@ it('allows old catalog metadata on a full run only and rejects malformed catalog
 })
 
 it.each(['route.RT.-enable_timing', 'routing:route.enable_timing'])(
-  'prevents replay of retired %s before invoking ECC',
+  'prevents replay of retired %s before any mutation',
   async (key) => {
+    cli.run.mockResolvedValueOnce({
+      stdout: JSON.stringify([{ param: key }]),
+      stderr: '',
+      exitCode: 0,
+    })
     await expect(ecc.prepare({ ...step, sets: [key + '=1'] })).rejects.toThrow(
       'unsupported_tuning_setting',
     )
-    expect(cli.run).not.toHaveBeenCalled()
+    expect(cli.run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([
+      ['param', 'list'],
+    ])
   },
 )
+it('uses the active catalog for future native support and quarantines ambiguous or disabled settings', async () => {
+  const supported = {
+    schemaVersion: 1,
+    catalogued: true,
+    native: 'supported',
+    recommendable: true,
+    consumption: 'unknown',
+  }
+  const routing = {
+    param: 'route.RT.-enable_timing',
+    support: supported,
+    firstAffected: 'routing',
+  }
+  const calibration = {
+    param: 'timing_opt.vt_suffixes',
+    support: { ...supported, recommendable: false },
+    firstAffected: 'preplace',
+  }
+  const rows = [routing, calibration]
+  const sets = ['routing:route.RT.-enable_timing=1', 'timing_opt.vt_suffixes=["_9TSVT"]']
+  expect(tuningParameters(rows).select(sets, 'synthesis', 'sta')).toEqual([sets[0]])
+  expect(
+    tuningParameters([
+      ...rows,
+      {
+        param: 'route.alias',
+        display_key: routing.param,
+        firstAffected: 'routing',
+        support: calibration.support,
+      },
+    ]).select(sets, 'synthesis', 'sta'),
+  ).toEqual([])
+  cli.run.mockResolvedValueOnce({ stdout: JSON.stringify(rows), stderr: '', exitCode: 0 })
+  await expect(
+    ecc.prepare({ ...step, workspaceId: 'child', sourceWorkspaceId: 'main', sets }),
+  ).rejects.toThrow('unsupported_tuning_setting')
+  expect(cli.run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([
+    ['param', 'list'],
+  ])
+  cli.run.mockResolvedValueOnce({ stdout: JSON.stringify(rows), stderr: '', exitCode: 0 })
+  await ecc.prepare({ ...step, sets: [sets[0]] })
+  expect(cli.run.mock.calls.at(-1)?.[0].slice(-4)).toEqual([
+    '--step',
+    'routing',
+    '--set',
+    'route.RT.-enable_timing=1',
+  ])
+})
+
+it('limits explicit clock and scoring settings to initial or approved configuration, honoring explicit native vetoes', async () => {
+  const support = {
+    schemaVersion: 1,
+    catalogued: true,
+    native: 'unknown',
+    recommendable: false,
+    consumption: 'unknown',
+  }
+  const param = 'design.frequency_mhz'
+  const clock = param + '=80'
+  const scoring = 'qor.profile=balanced'
+  const catalog = (native = 'unknown') =>
+    cli.run.mockResolvedValueOnce({
+      stdout: JSON.stringify([
+        { param, support: { ...support, native } },
+        { param: 'qor.profile', support },
+      ]),
+      stderr: '',
+      exitCode: 0,
+    })
+  catalog('unsupported')
+  await expect(
+    ecc.prepare({ ...step, key: 'first_pass', sets: [clock, scoring] }),
+  ).rejects.toThrow('unsupported_tuning_setting')
+  catalog()
+  await expect(
+    ecc.prepare({ ...step, key: 'repair-1', sets: [clock, scoring] }),
+  ).rejects.toThrow('unsupported_tuning_setting')
+  catalog()
+  await expect(
+    ecc.prepare({ ...step, key: 'first_pass', sets: [clock, scoring] }),
+  ).resolves.toBeUndefined()
+  catalog()
+  await expect(
+    ecc.prepare({ ...step, key: 'repair-1', sets: [clock] }),
+  ).resolves.toBeUndefined()
+  expect(cli.run.mock.calls.filter(([args]) => args[1] === 'apply')).toHaveLength(2)
+})
 
 it('refuses to fork from a changed revision without invoking ECC', async () => {
   await expect(
@@ -182,6 +277,35 @@ it('refuses to fork from a changed revision without invoking ECC', async () => {
   ).rejects.toThrow('revision_conflict')
   expect(cli.run).not.toHaveBeenCalled()
 })
+
+it('keeps the effective step margin during an automatic Hold repair', () => {
+  const current = floorplanSettings(undefined, {
+    'timing_opt.hold_margin': 0.05,
+    step_params: { timing_optimization: { 'timing_opt.hold_margin': 0.2 } },
+  })
+  expect(current.holdMargin).toBe(0.2)
+  for (const key of [
+    'timing_opt.hold_margin',
+    'timing_optimization:timing_opt.hold_margin',
+    'sizer.hold_stage.hold_margin',
+  ]) {
+    expect(allowsHoldRepair(key + '=0.14', current.holdMargin)).toBe(false)
+    expect(allowsHoldRepair(key + '=0.25', current.holdMargin)).toBe(true)
+    expect(allowsHoldRepair(key + '=', 0)).toBe(false)
+    expect(allowsHoldRepair(key + '=0.25=0.05', current.holdMargin)).toBe(false)
+  }
+})
+
+it.each([0, 0.2])(
+  'reads a configured Sizer hold margin of %s from the workspace',
+  async (margin) => {
+    writeFileSync(
+      join(root, 'build/home/params.toml'),
+      '[params.config_overrides.sizer.hold_stage]\nhold_margin = ' + margin + '\n',
+    )
+    expect((await ecc.configuredFloorplan(root, 'main')).holdMargin).toBe(margin)
+  },
+)
 
 it.each([
   ['size = [253.0,253.8]', true],
@@ -385,9 +509,14 @@ it('pins the design and runtime, batches overrides, then launches the expected r
     rtlFiles: ['rtl/core.v'],
     runtime: { pdkId: 'ics55', eccVersion: '3.0', buildCommit: 'abcd' },
   })
+  cli.run.mockResolvedValueOnce({
+    stdout: JSON.stringify(step.sets.map((set) => ({ param: set.split('=')[0] }))),
+    stderr: '',
+    exitCode: 0,
+  })
   await ecc.prepare(step)
-  expect(cli.run.mock.calls[1][0]).toContain('floorplan.core_util=0.5')
-  expect(cli.run.mock.calls[2][0].slice(-4)).toEqual([
+  expect(cli.run.mock.calls[2][0]).toContain('floorplan.core_util=0.5')
+  expect(cli.run.mock.calls[3][0].slice(-4)).toEqual([
     '--step',
     'placement',
     '--set',

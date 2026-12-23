@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "8958659e4b6c9f4bad30a30f6d79ca787cec9b2f",
+  "sourceCommit": "c600d9f4ea96e994fd53b37a607b4871194214c8",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -39,7 +39,7 @@
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "780a05ff6f0a43e69230bd56a0c8103dac71365137aafde2bce83cc95e214c71"
+      "sha256": "a28123acdd7ee6c0bd03e2630f2c4cc87eeca1bddb5ca34ececb064fbf5c7962"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -75,11 +75,11 @@
     },
     {
       "path": "ai-core/src/physicalEvidence.test.ts",
-      "sha256": "9eff0336cdf228e7e8547bc607d3476d58585280f1431000baaed6b969cc1d2c"
+      "sha256": "6c54e8dfc15fb318f1276f954b4041d5b415840b212c20f66771e41a4e91f535"
     },
     {
       "path": "ai-core/src/physicalEvidence.ts",
-      "sha256": "7b53384eb0af6dce9eb7e25772b250ab51a73647b238af914c71a5bbe58b78dd"
+      "sha256": "24d598f59f433fd7e817d4ac339278a2b2f70b535edb9629e0575eabafd9332b"
     },
     {
       "path": "ai-core/src/playbook.ts",
@@ -115,7 +115,15 @@
     },
     {
       "path": "ai-core/src/tuning.ts",
-      "sha256": "429881a97d308f717316b40e3a1a3386b0d41d6cbee503d04413ad507625c628"
+      "sha256": "c6f3db35a66b3888300ee7c96739f264d0c5f3fae3e3561620cffeb10d2318eb"
+    },
+    {
+      "path": "ai-core/src/tuningSupport.test.ts",
+      "sha256": "5e416e8b6c3bfe8bd1a451639543208dff484e0b28ccfb95ffd3ac4b70e3fbbc"
+    },
+    {
+      "path": "ai-core/src/tuningSupport.ts",
+      "sha256": "fb9212e894e926f2cb63d09cfaae16d5b0c4037a65a1b880bd666aec0626573f"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
@@ -143,11 +151,11 @@
     },
     {
       "path": "ai-ui/src/components/AiAutoClosurePanel.vue",
-      "sha256": "754f9db3915fcf33f538b807204ff9e945cdf71240fa43bc1d269ef3f373f5b3"
+      "sha256": "e81c5b4e92225c3a8bc85f9bc84d5ebbbc63d33b01bc5cf526b515b98ea16521"
     },
     {
       "path": "ai-ui/src/components/AiAutoTuningPanel.vue",
-      "sha256": "bbf1044d4d697b6c73e2e51e338e0a8c11720778452542b16acdb6828d587b77"
+      "sha256": "f8628e1b453e5e44a676fbdd8a0397e1897598d2e2710345a337b8efe93782f5"
     },
     {
       "path": "ai-ui/src/components/AiAutopilotDecisionCard.vue",
@@ -203,7 +211,7 @@
     },
     {
       "path": "ai-ui/src/components/AiPhase2Cards.test.ts",
-      "sha256": "17867259fffe76020cb9e9471cfb73bd448309a46c54ee39770137632d39c12c"
+      "sha256": "d24a3190a64ff5caa53a9a2d7355cca7cc127976e34138cde1d7d34caba65e48"
     },
     {
       "path": "ai-ui/src/components/AiPhase3Cards.test.ts",
@@ -282,5 +290,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "08977c1d760e095309c322ed546485bd67c0dc4c0108c62a13dcfc6807e55d63"
+  "bundleSha256": "eefea72dee5bc4c5e55665c0883469531b4086f87539a95f892b2b6142a2931b"
 }

@@ -16,6 +16,7 @@ export interface StagedParameterChange {
   persistedStepId: string
   param: string
   applies?: string
+  firstAffected?: string | null
   baseRevision: number | null
   committedValue: unknown
   after: unknown
@@ -100,6 +101,12 @@ export function createStepConfigSession() {
       baseline: cloneParameterValue(baseline),
       metadata: { ...metadata },
     })
+    // An open draft can survive an ECC refresh. Keep the staged value but
+    // use the latest flow boundary when the user confirms invalidation.
+    for (const [key, meta] of Object.entries(metadata)) {
+      const staged = overrides.get(overrideKey(persistedStepId, key))
+      if (staged) staged.firstAffected = meta.firstAffected
+    }
   }
 
   function draftFor(step: StepEnum) {
@@ -138,6 +145,7 @@ export function createStepConfigSession() {
         persistedStepId: entry.persistedStepId,
         param,
         applies: meta.applies,
+        firstAffected: meta.firstAffected,
         baseRevision: entry.revision,
         committedValue: cloneParameterValue(liveValue),
         after: cloneParameterValue(after),

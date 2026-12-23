@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import { engineeringStage } from '../workspaceJourney'
 import type {
   OverviewProps,
@@ -44,6 +45,9 @@ watch(
   () => (compare.value = false),
 )
 const ext = computed(() => props.comparison?.qorSnapshotExtension)
+const allowed = useTuningEligibility(() =>
+  Boolean(ext.value?.prescriptions?.some((item) => item.paramPatch)),
+)
 const blockers = computed(() =>
   buildClosureBlockers(
     props.snapshot,
@@ -412,9 +416,12 @@ const available = computed(() => {
               </span>
             </div>
             <div class="ea-muted">{{ item.summary }}</div>
-            <div v-if="formatParamPatchEntries(item.paramPatch).length" class="ea-row">
+            <div
+              v-if="formatParamPatchEntries(item.paramPatch, allowed).length"
+              class="ea-row"
+            >
               <code
-                v-for="entry in formatParamPatchEntries(item.paramPatch)"
+                v-for="entry in formatParamPatchEntries(item.paramPatch, allowed)"
                 :key="entry"
                 class="ea-pill"
                 >{{ entry }}</code

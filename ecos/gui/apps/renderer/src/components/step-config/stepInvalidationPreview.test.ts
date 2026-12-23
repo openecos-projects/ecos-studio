@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import { getStepMetadata, StepEnum } from '@/api/type'
+import { createStepConfigSession } from './stepConfigSession'
+import { toStepParameterMeta } from './stepConfigMetadata'
 import {
   computeDownstreamInvalidation,
   needsInvalidationConfirmation,
@@ -67,6 +69,50 @@ it('resets the executed suffix for a top-layer edit made before Routing runs', (
     'macro_placement',
     'post_floorplan',
   ])
+})
+
+it('carries the actual Sizer reader through draft edits and refreshes while preserving the edited value', () => {
+  const session = createStepConfigSession()
+  const param = 'timing_opt.hold_margin'
+  const step = StepEnum.TIMING_OPT
+  const load = (firstAffected?: string) =>
+    session.load(
+      step,
+      'timing_optimization',
+      1,
+      { [param]: 0.1 },
+      {
+        [param]: toStepParameterMeta({
+          param,
+          value: 0.1,
+          type: 'float',
+          description: 'Hold',
+          default: 0.1,
+          applies: 'timing_optimization',
+          support: {
+            schemaVersion: 1,
+            catalogued: true,
+            native: 'supported',
+            consumption: 'unknown',
+            recommendable: true,
+          },
+          firstAffected,
+        }),
+      },
+    )
+  const preview = () => computeDownstreamInvalidation(session.changesFor(step), stages)
+  load('timing_optimization')
+  session.updateDraft(step, { [param]: 0.05 })
+  expect(preview().earliestStepId).toBe('timing_optimization')
+  expect(preview().affectedSteps.map((stage) => stage.stepId)).not.toContain('preplace')
+  load('preplace')
+  expect(session.draftFor(step)).toEqual({ [param]: 0.05 })
+  expect(preview().earliestStepId).toBe('preplace')
+  for (const unknown of ['missing_step', undefined]) {
+    load(unknown)
+    expect(preview().impactUnknown).toBe(true)
+    expect(needsInvalidationConfirmation(preview())).toBe(true)
+  }
 })
 
 it.each([

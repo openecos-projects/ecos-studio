@@ -2678,6 +2678,15 @@ function isTerminal(state: EccRuntimeOperation['state']): boolean {
   return ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(state)
 }
 
+function parameterCapability(record: Record<string, string>) {
+  return {
+    ...(record.support_literal !== undefined
+      ? { support: parseJsonLiteral(record.support_literal) }
+      : {}),
+    ...(record.first_affected ? { firstAffected: record.first_affected } : {}),
+  }
+}
+
 function buildCatalog(
   parameterOutput: string,
   flowOutput: string,
@@ -2699,6 +2708,7 @@ function buildCatalog(
       default: parseJsonLiteral(record.default_literal),
       appliesTo: record.applies_to,
       backendMapping: parseJsonLiteral(record.maps_to_literal),
+      ...parameterCapability(record),
       ...(record.display_key ? { display_key: record.display_key } : {}),
       ...(record.knob_id ? { knob_id: record.knob_id } : {}),
       ...(record.range_literal ? { range: parseJsonLiteral(record.range_literal) } : {}),
@@ -2796,6 +2806,7 @@ function parseWorkspaceParameterRecords(output: string): {
         default: parseJsonLiteral(record.default_literal!),
         description: record.description ?? '',
         param: record.id!,
+        ...parameterCapability(record),
         ...(Array.isArray(range) ? { range } : {}),
         ...(record.source ? { source: record.source } : {}),
         type: record.type!,

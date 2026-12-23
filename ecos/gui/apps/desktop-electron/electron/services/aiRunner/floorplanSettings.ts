@@ -6,13 +6,29 @@ import {
   type WorkspaceMetricsSummary,
 } from '@ecos-studio/shared'
 import { isIcs55Family, isIcs55V2Release } from '../ics55Pdk'
+import { isObjectiveSetting } from '../eccCli/tuningCatalog'
 import type { EccExecutionAdapter, EccStep } from './eccExecutionAdapter'
 import type { ExecutionContext } from './orchestration'
 
 export interface FloorplanSettings {
   plannedCoreUtil?: number
+  holdMargin?: number | null
   fixedOutline: boolean
   ics55: boolean
+}
+
+// This optional preset is supplied only by kits that support Hold repair.
+export const HOLD_RECIPE_ID: string = 'hold_closure_9t'
+
+const HOLD_SETTING =
+  /^(?:timing_optimization:)?(?:timing_opt|sizer(?:\.hold_stage)?)\.hold_margin=/
+
+export function allowsHoldRepair(set: string, current?: number | null) {
+  if (!HOLD_SETTING.test(set)) return true
+  const value = set.slice(set.indexOf('=') + 1).trim()
+  if (!value || current === null) return false
+  const target = Number(value)
+  return Number.isFinite(target) && target >= (current ?? 0)
 }
 
 function param(input: unknown, path: string): unknown {
@@ -33,8 +49,25 @@ export function floorplanSettings(
   const family = base?.pdk_requirement?.familyId ?? base?.pdk
   const records = [...sources, base?.parameters]
   let plannedCoreUtil: number | undefined
+  let holdMargin: number | null | undefined
   let fixedOutline = !!(project?.mpc || base?.origin_def?.trim())
   for (const record of records) {
+    if (holdMargin === undefined) {
+      const margin =
+        param(record, 'timing_optimization:timing_opt.hold_margin') ??
+        param(record, 'step_params.timing_optimization.timing_opt.hold_margin') ??
+        param(record, 'timing_opt.hold_margin') ??
+        param(record, 'sizer.hold_stage.hold_margin') ??
+        param(record, 'config_overrides.sizer.hold_stage.hold_margin')
+      if (margin != null) {
+        const number =
+          typeof margin === 'string' && margin.trim() ? Number(margin) : margin
+        holdMargin =
+          typeof number === 'number' && Number.isFinite(number) && number >= 0
+            ? number
+            : null
+      }
+    }
     const modes = [
       param(record, 'floorplan.die_builder.mode'),
       param(record, 'config_overrides.floorplan.die_builder.mode'),
@@ -63,6 +96,7 @@ export function floorplanSettings(
   }
   return {
     plannedCoreUtil,
+    ...(holdMargin === undefined ? {} : { holdMargin }),
     fixedOutline,
     ics55: isIcs55Family(family) && (!version || isIcs55V2Release(version)),
   }
@@ -84,16 +118,19 @@ export function canChangeFloorplan(fromStep: string) {
 }
 
 /** Sessions can survive an upgrade. Revalidate before any new workspace or batch edit. */
-export async function checkPendingSettings(ctx: ExecutionContext, step: EccStep) {
+export async function checkPendingSettings(
+  ctx: ExecutionContext,
+  step: Omit<EccStep, 'runId'>,
+) {
   const keys = step.sets.map((set) => set.split('=')[0])
-  if (keys.some(isUnsupportedTuningKey)) throw Error('unsupported_tuning_setting')
   const repair = !!ctx.job.autopilot && step.key.startsWith('repair-')
-  if (
-    (ctx.job.tuning || repair) &&
-    step.sets.length &&
-    step.fromStep &&
-    ctx.ecc.tuningParameters
-  ) {
+  const changesDesign = keys.filter(
+    (key) => !ctx.job.autopilot || !isObjectiveSetting(step, key),
+  )
+  if (!ctx.ecc.tuningParameters && changesDesign.some(isUnsupportedTuningKey))
+    throw Error('unsupported_tuning_setting')
+  if ((ctx.job.tuning || repair) && changesDesign.length && ctx.ecc.tuningParameters) {
+    if (!step.fromStep) throw Error('no_supported_tuning_setting')
     const source = step.sourceWorkspaceId ?? step.workspaceId
     if (ctx.tuningScope?.source !== source) {
       ctx.tuningScope = {
@@ -114,11 +151,17 @@ export async function checkPendingSettings(ctx: ExecutionContext, step: EccStep)
       throw Error('no_supported_tuning_setting')
   }
   const changes = keys.filter((key) => key.split(':').at(-1)?.startsWith('floorplan.'))
-  if (!changes.length) return
   const { tuning, autopilot, outcomes } = ctx.job
   const metrics = tuning
     ? (tuning.bestMetrics ?? tuning.baselineMetrics)
     : (autopilot?.repairHistory.at(-1)?.beforeMetrics ?? outcomes.scout?.metrics)
+  const approved = tuning?.rounds.at(-1)?.plannerUsed === 'user_approved'
+  const checkHold =
+    !approved &&
+    ((metrics?.holdWns ?? 0) < 0 ||
+      (repair && autopilot?.repairHistory.at(-1)?.category === 'hold_timing')) &&
+    step.sets.some((set) => HOLD_SETTING.test(set))
+  if (!changes.length && !checkHold) return
   const settings = await recipeSettings(
     ctx.ecc,
     step.projectRoot,
@@ -126,13 +169,16 @@ export async function checkPendingSettings(ctx: ExecutionContext, step: EccStep)
     metrics,
     tuning?.bestEffectiveParams?.['floorplan.core_util'],
   )
+  if (checkHold && step.sets.some((set) => !allowsHoldRepair(set, settings.holdMargin)))
+    throw Error('no_supported_tuning_setting')
+  if (!changes.length) return
   if (
     settings.fixedOutline ||
     autopilot?.config.useMpc66 ||
     !canChangeFloorplan(step.fromStep ?? '')
   )
     throw Error('unsafe_floorplan_setting')
-  if (tuning?.rounds.at(-1)?.plannerUsed === 'user_approved') return
+  if (approved) return
   const allowed = buildIcs55_9tClosureRecipes(settings, recipeMetrics(metrics))
   const change = step.sets[keys.indexOf(changes[0])]
   if (
@@ -156,6 +202,7 @@ export async function recipeSettings(
     ? configured.plannedCoreUtil
     : await ecc.configuredCoreUtil?.(root, workspaceId)
   return {
+    holdMargin: configured?.holdMargin,
     coreUtil:
       current ??
       metrics?.plannedCoreUtil ??

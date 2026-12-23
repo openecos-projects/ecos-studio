@@ -1,10 +1,7 @@
-import {
-  boundedCoreUtilStep,
-  isUnsupportedTuningKey,
-  nextCoreUtilForCongestion,
-} from '@ecos/ai-core'
+import { boundedCoreUtilStep, nextCoreUtilForCongestion } from '@ecos/ai-core'
 import type { PersistedStepNotice, RemediationAction } from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
+import { legacyTuningEligibility } from '@/composables/useTuningEligibility'
 
 type Label = (en: string, zh: string) => string
 
@@ -100,10 +97,15 @@ export function extractActionParameters(
   }
   if (action.id === 'fork_candidate') {
     const nested = record(action.params.params)
-    if (nested) return { ...nested }
     const entries = Object.entries(action.params).filter(
-      ([key]) => key !== 'from_step' && key !== 'step' && key !== 'prefer_fork',
+      ([key]) =>
+        key !== 'from_step' &&
+        key !== 'step' &&
+        key !== 'prefer_fork' &&
+        key !== 'params',
     )
+    if (Object.hasOwn(action.params, 'params'))
+      return nested && !entries.length ? { ...nested } : {}
     return Object.fromEntries(entries)
   }
   return {}
@@ -182,8 +184,8 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
         max: 16,
         step: 1,
         hint: label(
-          'Lower parallel corners to reduce peak memory usage.',
-          '降低并行 Corner 数可显著减少峰值内存占用。',
+          'Confirm a lower parallel corner count to reduce peak memory. Runtime and memory measurements at different budgets are not directly comparable.',
+          '确认减少并行角数量后再重跑，可降低峰值内存。资源预算变化后，耗时和内存数据不宜直接比较。',
         ),
       }
     case 'cts.max_fanout':
@@ -209,8 +211,8 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
         step: 5,
         unit: 'MHz',
         hint: label(
-          'Lowering target frequency relaxes setup timing when generated clocks are used; check primary_clocks in SDC if explicitly constrained.',
-          '降低目标频率可放宽建立时间要求；若 SDC 中显式定义了 create_clock，也请同步检查 SDC 周期。',
+          'Confirm the new clock target before rerunning and check explicit SDC clocks. Timing results at different targets are not directly comparable.',
+          '请确认新的目标频率，并核对 SDC 中显式定义的时钟。时钟目标变化后，时序结果不宜直接比较。',
         ),
       }
     default:
@@ -306,6 +308,7 @@ export function buildRepairConfigPlan(
     actions: readonly RemediationAction[]
   },
   workspaceParams?: Record<string, unknown>,
+  allowed = legacyTuningEligibility,
 ): RepairConfigPlan | undefined {
   const currentUtil = finiteNumber(
     lookupWorkspaceParamValue(workspaceParams, 'floorplan.core_util'),
@@ -350,7 +353,7 @@ export function buildRepairConfigPlan(
           })
     const entries = Object.entries(rawParams)
       .filter(([key, value]) => {
-        if (isUnsupportedTuningKey(key)) return false
+        if (!allowed(key)) return false
         if (key.split(':').at(-1) === 'floorplan.core_util') return target != null
         const t = typeof value
         return t === 'number' || t === 'string' || t === 'boolean'
@@ -362,14 +365,20 @@ export function buildRepairConfigPlan(
             key.split(':').at(-1) === 'floorplan.core_util' ? target : value,
           ] as const,
       )
-    if (entries.length) {
+    if (entries.length && entries.length === Object.keys(rawParams).length) {
       const rerunFromStep =
         primary.rerun_from_step ??
         nonEmptyString(primary.params?.from_step) ??
         nonEmptyString(primary.params?.step) ??
         input.recoveryStartStep
       return {
-        action: primary,
+        action: {
+          ...primary,
+          params:
+            primary.id === 'fork_candidate'
+              ? { from_step: rerunFromStep, params: Object.fromEntries(entries) }
+              : { ...primary.params, value: entries[0][1] },
+        },
         rerunFromStep,
         preferFork:
           primary.id === 'fork_candidate' ||
@@ -398,6 +407,7 @@ export function buildRepairConfigPlan(
   ) {
     // A routing failure may be local pin access. Keep the die geometry unchanged.
     const key = 'placement:place.target_density'
+    if (!allowed(key)) return
     const density = roundToTwo(Math.max(currentUtil, currentDensity - 0.05))
     if (density >= currentDensity || density < currentUtil) return
     return {
@@ -489,6 +499,7 @@ export function buildNoticeConfigPlan(
   notice: PersistedStepNotice,
   stepId: string,
   workspaceParams?: Record<string, unknown>,
+  allowed = legacyTuningEligibility,
 ): RepairConfigPlan | undefined {
   if (notice.code === 'place.target_density_ignored') {
     const util = finiteNumber(notice.values?.utilization)
@@ -496,6 +507,7 @@ export function buildNoticeConfigPlan(
     if (util === undefined) return undefined
     const recDensity = roundToTwo(Math.min(1.0, Math.ceil(util * 20) / 20))
     const key = 'placement:place.target_density'
+    if (!allowed(key)) return
     const currentValue = target ?? lookupWorkspaceParamValue(workspaceParams, key)
     return {
       action: syntheticRepairAction('set_param', stepId, { [key]: recDensity }, false),

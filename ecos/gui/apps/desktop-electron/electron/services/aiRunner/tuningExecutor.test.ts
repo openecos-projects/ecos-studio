@@ -2,6 +2,8 @@ import * as transport from '../copilot/providerTransport'
 import { beforeEach, afterEach, it, vi, expect } from 'vitest'
 import { TestRunner, outcome } from './runnerTestKit'
 import { tuningParameters } from './tuningParameters'
+import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core'
+import { HOLD_RECIPE_ID } from './floorplanSettings'
 import {
   estimateBackendInflationSafetyWindow,
   selectParetoFrontier,
@@ -21,6 +23,8 @@ it.each([0.4997, undefined])(
   async (configured) => {
     h.ecc.baseline.mockResolvedValue({
       ...outcome.metrics,
+      setupWns: null,
+      holdWns: null,
       dieArea: null,
       coreUtilization: null,
       stdCellUtilization: null,
@@ -51,6 +55,84 @@ it.each([0.4997, undefined])(
     }
   },
 )
+
+it.each([
+  {
+    setupWns: -0.1,
+    holdWns: null,
+    drcCount: null,
+    routeLaTotalOverflow: null,
+    expected: 'cts.skew_bound=0.06',
+  },
+  {
+    setupWns: null,
+    holdWns: 0.1,
+    drcCount: null,
+    routeLaTotalOverflow: null,
+    expected: 'placement:place.stop_overflow=0.08',
+  },
+  {
+    setupWns: -0.1,
+    holdWns: 0.1,
+    drcCount: 10,
+    routeLaTotalOverflow: 3,
+    expected: 'placement:place.routability_opt_flag=1',
+  },
+])(
+  'chooses the first supported strategy by ID, with $expected',
+  async ({ expected, ...metrics }) => {
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      dieArea: null,
+      coreUtilization: null,
+      stdCellUtilization: null,
+      ...metrics,
+    })
+    await h.start()
+    await h.client.startSession(
+      h.tune({ plannerMode: 'step_approval', budget: { candidatesPerRound: 1 } }),
+    )
+    const [proposal] = (await h.wait('awaiting_approval', 'tune')).tuning!.rounds[0]
+      .pendingProposals!
+    expect(proposal.sets).toContain(expected)
+    expect(proposal.sets.join(' ')).not.toContain('floorplan.')
+  },
+)
+
+it('prefers a dedicated Hold trial if available without blocking an explicitly approved experiment', async () => {
+  h.ecc.baseline.mockResolvedValue({ ...outcome.metrics, holdWns: -0.04 })
+  await h.start({
+    ecc: {
+      ...h.ecc,
+      configuredFloorplan: async () => ({
+        ics55: true,
+        plannedCoreUtil: 0.55,
+        fixedOutline: false,
+        holdMargin: 0.2,
+      }),
+    },
+  })
+  await h.client.startSession(
+    h.tune({
+      plannerMode: 'step_approval',
+      budget: { maxRounds: 1, candidatesPerRound: 1, enableStagePruning: false },
+    }),
+  )
+  const [proposal] = (await h.wait('awaiting_approval', 'tune')).tuning!.rounds[0]
+    .pendingProposals!
+  if (buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)) {
+    expect(proposal.sets).toEqual(['timing_opt.hold_margin=0.28', 'cts.skew_bound=0.05'])
+  } else {
+    expect(proposal.sets).toContain('placement:place.stop_overflow=0.08')
+    expect(proposal.sets.join(' ')).not.toMatch(/hold_margin|floorplan\./)
+  }
+  const sets = ['timing_opt.hold_margin=0.05']
+  await h.client.approveTuningRound('tune', [
+    { label: 'control', rationale: 'explicit trial', sets },
+  ])
+  await h.wait('completed', 'tune')
+  expect(h.launched.map((s) => s.sets)).toEqual([sets])
+})
 
 it('screens synthesis, records congestion without pruning, stops on stagnation and hardens a retained candidate', async () => {
   await h.start()
@@ -132,6 +214,52 @@ it('persists editable approvals across restart, rejects unsafe knobs and applies
   expect(done.rounds[0].plannerUsed).toBe('user_approved')
   expect(h.launched).toHaveLength(1)
   expect(h.launched[0].sets).toEqual(proposal.sets)
+})
+
+it('rechecks the entire approved round against the current catalog before creating any candidates', async () => {
+  const support = {
+    schemaVersion: 1,
+    catalogued: true,
+    native: 'supported',
+    consumption: 'unknown',
+    recommendable: true,
+  }
+  const parameters = tuningParameters([
+    { param: 'timing_opt.hold_margin', support, firstAffected: 'timing_optimization' },
+    {
+      param: 'timing_opt.vt_suffixes',
+      support: { ...support, recommendable: false },
+      firstAffected: 'preplace',
+    },
+  ])
+  await h.start({ ecc: { ...h.ecc, tuningParameters: async () => parameters } })
+  await h.client.startSession(
+    h.tune({
+      targets: { objective: 'timing', fromStep: 'preplace', toStep: 'sta' },
+      plannerMode: 'step_approval',
+      budget: { maxRounds: 1, candidatesPerRound: 2 },
+    }),
+  )
+  await h.wait('awaiting_approval', 'tune')
+  const allowed = {
+    label: 'hold',
+    rationale: 'check hold margin',
+    sets: ['timing_opt.hold_margin=0.05'],
+  }
+  await expect(
+    h.client.approveTuningRound('tune', [{ ...allowed, fromStep: 'synthesis' }]),
+  ).rejects.toThrow('Invalid runner input')
+  await h.client.approveTuningRound('tune', [
+    allowed,
+    {
+      label: 'calibration',
+      rationale: 'old draft',
+      sets: ['timing_opt.vt_suffixes=["_9TSVT"]'],
+    },
+  ])
+  expect((await h.wait('failed', 'tune')).tuning?.errorMessage).toContain('最早生效步骤')
+  expect(h.ecc.prepare).not.toHaveBeenCalled()
+  expect(h.launched).toHaveLength(0)
 })
 
 it('prevents a stale plan from resizing a now-fixed frame before any edit', async () => {
@@ -280,6 +408,8 @@ it.each([
   'floorplan.aspect_ratio=2',
   'route.RT.-enable_timing=1',
   'route.enable_timing=true',
+  'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
+  'timing_opt.placement_wire_capacitance_pf_per_um=0.1',
   'qor.profile=timing_critical',
 ])(
   'only accepts bounded model knobs without floorplan or unsupported overrides (%s)',
@@ -321,6 +451,7 @@ it.each([
     }
     expect(request.mock.calls[0][2].body).not.toContain(h.root)
     expect(request.mock.calls[0][2].body).not.toContain('enable_timing')
+    expect(request.mock.calls[0][2].body).not.toContain('vt_suffixes')
   },
 )
 

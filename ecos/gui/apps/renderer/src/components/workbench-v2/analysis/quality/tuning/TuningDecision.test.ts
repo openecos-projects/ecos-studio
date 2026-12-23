@@ -382,6 +382,15 @@ it('separates native support from evidence that the parameter was not consumed',
   expect(w.emitted('preview')).toBeUndefined()
 })
 
+it('explains coupled QoR edits separately from the selected project experiment', () => {
+  const report = qualityTuningFixture()
+  report.tuning.reasons.push('qor_coupled_parameters')
+  const w = panel(report)
+  expect(w.get('.qt-primary-reason').text()).toContain('comparable one-parameter trial')
+  expect(w.get('.qt-references').text()).toContain('multi-parameter QoR recipe')
+  expect(w.text()).not.toContain('qor_coupled_parameters')
+})
+
 it('keeps rejection reasons scoped to their sources when another project trial is selected', () => {
   const report = qualityTuningFixture()
   report.tuning.reasons.push('constraint_failed', 'no_improvement', 'qor_stale')

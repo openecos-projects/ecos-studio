@@ -2,6 +2,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import {
+  buildIcs55_9tClosureRecipes,
   buildPhasedIntakeReport,
   RTL_STUDIO_OFFLINE_TEMPLATES,
   type RtlStudioSimulationDiagnostics,
@@ -309,6 +310,30 @@ describe('AiAutoClosurePanel', () => {
     await wrapper.get('.launch-btn').trigger('click')
     expect(wrapper.emitted('launchSweep')?.[1][0]).toMatchObject({ prefix: 'cand_alt' })
   })
+  it('refreshes the selected IDs when Hold changes the active workspace presets', async () => {
+    const registered = new Set<string>(buildIcs55_9tClosureRecipes().map((p) => p.id))
+    const wrapper = mount(AiAutoClosurePanel, {
+      props: {
+        currentParams: { coreUtil: 0.45, fixedOutline: true },
+        workspaceQuota: { used: 1, limit: 3 },
+        currentMetrics: { setupWnsNs: -0.1, drcCount: 0 },
+      },
+    })
+    for (const drcCount of [0, 1, 0]) {
+      await wrapper.setProps({
+        currentMetrics: { setupWnsNs: 0.1, holdWnsNs: -0.01, drcCount },
+      })
+      expect(wrapper.findAll('.recipe-card')).toHaveLength(3)
+      expect(wrapper.findAll('.recipe-card.selected')).toHaveLength(2)
+      await wrapper.get('.launch-btn').trigger('click')
+      const recipes = wrapper.emitted('launchSweep')?.at(-1)?.[1]
+      expect(recipes).toHaveLength(2)
+      expect(JSON.stringify(recipes)).not.toMatch(/floorplan[.]core_util=|NaN/)
+      const suffix = registered.has('hold_closure_9t') ? 'hold_closure_9t' : 'timing_9t'
+      expect(recipes).toContainEqual(expect.objectContaining({ id: suffix }))
+    }
+    expect(wrapper.emitted('launchSweep')).toHaveLength(3)
+  })
   it('adapts selections to quota and blocks read-only or busy launches', async () => {
     const wrapper = mount(AiAutoClosurePanel, {
       props: {
@@ -316,11 +341,12 @@ describe('AiAutoClosurePanel', () => {
         currentMetrics: { drcCount: 2, routeLaTotalOverflow: 16 },
       },
     })
-    expect(wrapper.findAll('input').map((box) => box.element.checked)).toEqual([
-      true,
-      false,
-      true,
-    ])
+    const selected = (title: string) =>
+      wrapper.get<HTMLInputElement>(`input[aria-label="选择配方 ${title}"]`).element
+        .checked
+    expect(selected('9T 均衡稳健')).toBe(true)
+    expect(selected('9T 高频冲刺')).toBe(false)
+    expect(selected('9T 拥塞与 DRC 保守')).toBe(true)
     await wrapper.setProps({ workspaceQuota: { limit: 3, used: 2 } })
     expect(wrapper.get('[role="alert"]').text()).toContain('配额不足')
     expect(wrapper.get<HTMLButtonElement>('.launch-btn').element.disabled).toBe(true)
