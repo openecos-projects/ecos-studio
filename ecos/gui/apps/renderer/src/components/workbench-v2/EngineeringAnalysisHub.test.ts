@@ -5,7 +5,7 @@ import { nextTick, ref } from 'vue'
 import { useI18n } from '@/i18n'
 import type { QualityAnalysisResult } from '@ecos-studio/shared'
 import { qualityReportFixture } from '../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
-import { fixture, trendsFixture } from './analysis/analysisFixtures'
+import { comparisonFixture, fixture, trendsFixture } from './analysis/analysisFixtures'
 import type { AnalysisTab } from './workbenchNavigation'
 import { exportCsv } from './workbenchExport'
 import EngineeringAnalysisHub from './EngineeringAnalysisHub.vue'
@@ -59,7 +59,7 @@ it('marks only measured statuses in both languages', async () => {
     'Verification',
     'Power & Integrity',
     'Convergence & Compute',
-    'Chip quality',
+    'Project tuning',
   ])
   for (const [index, tone] of ['bad', 'bad', 'warn', 'bad', 'good'].entries()) {
     expect(tabs[index].get('.status-dot').classes()).toContain('wb-' + tone)
@@ -77,8 +77,23 @@ it('marks only measured statuses in both languages', async () => {
     '物理验证',
     '功耗与完整性',
     '收敛与算力',
-    '芯片质量',
+    '项目调优',
   ])
+})
+
+it('routes the existing QoR card to project tuning without changing the score or fetching a report eagerly', async () => {
+  const read = vi.fn()
+  vi.stubGlobal('ecosDesktop', { backendWorkspace: { readQualityAnalysis: read } })
+  const view = render('overview')
+  await view.setProps({
+    workspacePath: '/project/active',
+    comparison: comparisonFixture(),
+  })
+  expect(view.text()).toContain('QoR score · 72')
+  await view.get('.ea-view header button').trigger('click')
+  expect(view.emitted('tab')).toEqual([['quality']])
+  expect(view.emitted('open-params-step')).toBeUndefined()
+  expect(read).not.toHaveBeenCalled()
 })
 
 it('requests a retry after errors and forwards step actions', async () => {
@@ -118,7 +133,7 @@ it('exports database and resource data without engineering reports', async () =>
   ])
 })
 
-it('requests quality only on demand and discards inactive workspace results', async () => {
+it('requests project tuning only on demand and discards inactive workspace results', async () => {
   const first = Promise.withResolvers<QualityAnalysisResult>()
   const q = qualityReportFixture('active', 8)
   q.evidence.physical.drc = {

@@ -11,7 +11,7 @@ it.each(['input_error', 'tool_error'])('reclassifies historical Sizer %s', (cate
   expect(triage).toMatchObject({
     category: 'utilization_overflow',
     rerunFromStep: 'pre_floorplan',
-    repairFields: [{ key: 'floorplan.core_util', recommendedValue: 0.55 }],
+    repairFields: [{ key: 'floorplan.core_util', recommendedValue: 0.73 }],
   })
-  expect(utilizationRescue(0.78)).toEqual({ target: 0.55, expansion: 42 })
+  expect(utilizationRescue(0.78)).toEqual({ target: 0.73, expansion: 7 })
 })

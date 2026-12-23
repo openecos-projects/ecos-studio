@@ -74,6 +74,8 @@ describe('formatFeasibilityVerdict and helpers', () => {
     expect(
       formatParamPatchEntries({
         'floorplan.core_util': 0.42,
+        'route.RT.-enable_timing': 1,
+        'routing:route.enable_timing': true,
         'timing_opt.vt_suffixes': ['_9TLVT', '_9TSVT'],
       }),
     ).toEqual(['floorplan.core_util=0.42', 'timing_opt.vt_suffixes=["_9TLVT","_9TSVT"]'])

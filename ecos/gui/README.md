@@ -2,6 +2,34 @@
 
 Desktop chip-design frontend built with **Electron + Vue 3 + TypeScript**. The Electron host runs ECC through the local `ecc` CLI for normal workspace and flow actions.
 
+## Project tuning
+
+Select a backend workspace in **Projects** and choose **Project tuning**
+(**项目调优**), or open **Engineering Analysis → Project tuning** in the workspace.
+QoR supplies the score and quality assessment. Its diagnostic clues are
+references for investigating an issue. Use Project tuning to choose objectives,
+compare runs from this project, and preview how a parameter change would affect
+steps, elapsed time and peak memory. A preview uses recorded measurements.
+It does not change the workspace, start a flow or issue a signoff decision.
+
+From a terminal, use `ecc report tuning --project "$PROJECT" --workspace "$WORKSPACE_ID" --json`.
+Studio keeps the compatible `report quality` command and `quality` tab identifier
+for existing ECC installations and saved links. With older reports, review the
+available measurements as references. Only reports with an explicit tuning
+decision can supply a candidate for preview.
+
+For managed experiments, Studio checks the ECC parameter catalog against the
+workspace flow. `firstAffected` identifies the earliest step that may need to run.
+`support.recommendable` controls automatic proposals. Native support, evidence of
+consumption and measured improvement are separate fields. Without reliable
+step metadata, automatic tuning cannot safely reuse a partial prefix.
+
+For a new ICS55 v2 design without a specified outline or utilization, Studio
+uses the shared 9T default. Existing settings and fixed outlines take precedence.
+Pre-route warnings are recorded for review and do not stop a candidate.
+Automatic area changes require both routing layer-assignment overflow and
+multiple final DRC violations in the same workspace.
+
 ## Prerequisites
 
 - **Node.js** (LTS recommended)

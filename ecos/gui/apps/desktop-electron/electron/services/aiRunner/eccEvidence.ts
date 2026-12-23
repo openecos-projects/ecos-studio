@@ -6,11 +6,12 @@ import {
   type WorkspaceMetricsSummary,
   type EccWorkspaceInspectSignoffResult,
 } from '@ecos-studio/shared'
-import { inspectStepFailureEvidence } from '@ecos/ai-core'
+import { inspectStepFailureEvidence, readPpaPhysicalMetrics } from '@ecos/ai-core'
 import { withSourceDirectory, missing, readSourceText } from '../studioSourcesJail'
 import type { EccOutcome } from './eccExecutionAdapter'
 import { desktopText } from '../errorEnvelope'
 import { identifier } from './runnerValidation'
+import { floorplanSettings } from './floorplanSettings'
 
 export async function readEvidence(path: string, max = 16 * 1024 * 1024) {
   try {
@@ -32,11 +33,52 @@ export async function engineering(dir: string, id: string) {
   if (snapshot && snapshot.workspaceId !== id) throw Error('Workspace identity mismatch')
   return snapshot
 }
-export async function readMetrics(dir: string, id: string) {
+interface Reading {
+  id: string
+  scope?: string
+  unit?: string
+  value: number
+}
+
+function implementationReadings(readings: Reading[], steps: Step[]) {
+  if (!steps.length) return readings
+  const finished = new Set(
+    steps.filter(stepSuccess).map((s) => persistedStepName(s.name)),
+  )
+  const aliases: Record<string, string> = {
+    floorplan: 'post_floorplan',
+    diff_opt: 'diff_sizing',
+    final_route: 'routing',
+  }
+  return readings.filter(({ scope }) => !scope || finished.has(aliases[scope] ?? scope))
+}
+
+function verificationTotal(readings: Reading[], name: 'drc' | 'lvs', steps: Step[]) {
+  const step = steps.find((s) => persistedStepName(s.name) === name)
+  // A completed check may fail because of the measured violations. Interrupted,
+  // cancelled or stale checks cannot confirm independent routing congestion.
+  if (steps.length && (!step || (!stepSuccess(step) && !/^failed$/i.test(stateOf(step)))))
+    return null
+  const totals = new Set(
+    readings
+      .filter(
+        (row) =>
+          row.id === name + '_count' &&
+          (!row.scope || row.scope === name || row.scope === 'final_' + name),
+      )
+      .map((row) => row.value),
+  )
+  const [count] = totals
+  return totals.size === 1 && Number.isSafeInteger(count) && count >= 0 ? count : null
+}
+
+export async function readMetrics(dir: string, id: string, selected?: Step[]) {
   const snap = await engineering(dir, id)
   const raw = await readEvidence(join(dir, 'home', 'qor_report.json'))
   const report = parseQorReport(JSON.stringify(raw))
-  const readings: { id: string; value: number }[] = snap?.metrics ?? []
+  const readings: Reading[] = Array.isArray(snap?.metrics) ? snap.metrics : []
+  const steps: Step[] =
+    selected ?? (Array.isArray(snap?.flow?.steps) ? snap.flow.steps : [])
   const metric = (extreme: 'max' | 'min', ...ids: string[]) => {
     const values = readings
       .filter((m) => ids.includes(m.id) && Number.isFinite(m.value))
@@ -44,7 +86,6 @@ export async function readMetrics(dir: string, id: string) {
     return values.length ? Math[extreme](...values) : null
   }
   const max = (...ids: string[]) => metric('max', ...ids)
-  const ratio = (value: number | null) => (value && value > 1.5 ? value / 100 : value)
   const dynamic = max('power_analysis_dynamic_uw') ?? max('synthesis_power_dynamic_uw')
   const leakage = max('power_analysis_leakage_uw') ?? max('synthesis_power_leakage_uw')
   const assessment: EccWorkspaceInspectSignoffResult | undefined = snap?.signoffAssessment
@@ -74,15 +115,21 @@ export async function readMetrics(dir: string, id: string) {
         .map(desktopText),
     ),
   ]
-  const util = max('std_cell_utilization', 'final_std_util', 'final_utilization')
+  const { plannedCoreUtil, fixedOutline } = floorplanSettings(
+    undefined,
+    snap?.workspaceSpec?.parameters,
+    snap?.parameters,
+  )
+  const physical = readPpaPhysicalMetrics(implementationReadings(readings, steps))
   const metrics: WorkspaceMetricsSummary = {
     setupWns: metric('min', 'sta_setup_wns', 'setup_wns'),
     holdWns: metric('min', 'sta_hold_wns', 'hold_wns'),
-    drcCount: max('drc_count'),
-    lvsCount: max('lvs_count'),
+    drcCount: verificationTotal(readings, 'drc', steps),
+    lvsCount: verificationTotal(readings, 'lvs', steps),
     tdrcCount: max('max_tdrc', 'tdrc_count'),
-    coreUtilization: ratio(max('core_utilization')),
-    stdCellUtilization: ratio(util),
+    ...physical,
+    plannedCoreUtil: plannedCoreUtil ?? null,
+    fixedOutline,
     congestionSeverity:
       report?.inflation.congestion_severity ?? max('congestion_severity'),
     dieArea: max('die_area', 'die_area_um2'),
@@ -106,8 +153,8 @@ export async function readMetrics(dir: string, id: string) {
     irDropRatio: max('emir_ir_drop_ratio'),
     emViolations: max('emir_em_violation_count'),
     antennaViolations: max('antenna_violation_count'),
-    cellArea: max('synthesis_cell_area', 'std_cell_area'),
-    cellCount: max('cell_count', 'synthesis_cell_count', 'std_cell_count'),
+    cellArea: max('synthesis_cell_area'),
+    cellCount: max('synthesis_cell_count') ?? max('cell_count', 'std_cell_count'),
     clockPeriodNs: report?.tclk_ns ?? null,
     signoffAssessmentStatus: assessment?.status,
     attentionNotes,
@@ -251,7 +298,7 @@ async function buildOutcome(
     selected.some((s) => persistedStepName(s.name) === toStep) &&
     completed.includes(toStep) &&
     selected.every((s) => stepSuccess(s) || stepSkipped(s))
-  const details = await readMetrics(dir, workspaceId)
+  const details = await readMetrics(dir, workspaceId, selected)
   const step = failed ? persistedStepName(failed.name) : toStep
   // Prefer structured DiagnosticRecord v2 / failure.code over free-text EDA log regexes.
   const structuredCode = extractStructuredDiagnosticCode(failed?.failure ?? result?.error)

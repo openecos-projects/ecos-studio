@@ -1,4 +1,6 @@
 import { diagnosticInput, repairInput } from './workspaceRepairInput'
+import { isUnsupportedTuningKey } from '@ecos/ai-core'
+import { readConfiguredFloorplan } from '../aiRunner/eccExecutionAdapter'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import {
@@ -75,13 +77,20 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
   ): Promise<WorkspaceRepairResult> {
     const input = repairInput(raw)
     const { project, path, entry, fixedFrame } = await this.workspace(input)
-    if (
-      fixedFrame &&
-      input.action === 'fork_candidate' &&
-      isRecord(input.params?.params) &&
-      'floorplan.core_util' in input.params.params
-    )
-      throw Error('Fixed MPC frame cannot expand for utilization rescue.')
+    const keys =
+      input.action === 'fork_candidate' && isRecord(input.params?.params)
+        ? Object.keys(input.params.params)
+        : input.action === 'set_param' && typeof input.params?.key === 'string'
+          ? [input.params.key]
+          : []
+    if (keys.some(isUnsupportedTuningKey))
+      throw Error('This routing option is not supported by the current tool.')
+    if (keys.some((key) => key.split(':').at(-1) === 'floorplan.core_util')) {
+      if (fixedFrame) throw Error('Fixed MPC frame cannot expand for utilization rescue.')
+      const settings = await readConfiguredFloorplan(project, entry.workspace_id)
+      if (settings.fixedOutline)
+        throw Error('Fixed die outline cannot expand for utilization rescue.')
+    }
     if (input.targetWorkspace === entry.workspace_id)
       throw new Error('Target matches source workspace.')
     const args = [

@@ -138,8 +138,7 @@ function preview() {
                 <th>{{ t('Workspace', '工作区') }}</th>
                 <th>{{ t('Match', '可比性') }}</th>
                 <th>{{ t('Execution', '执行') }}</th>
-                <th>{{ t('Gate', '门禁') }}</th>
-                <th>{{ t('Delivery', '交付') }}</th>
+                <th>{{ t('Recorded gate', '已有门禁记录') }}</th>
                 <th>{{ t('Elapsed', '耗时') }}</th>
                 <th>{{ t('Peak RSS', '峰值 RSS') }}</th>
                 <th>{{ t('Baseline', '基线') }}</th>
@@ -164,7 +163,6 @@ function preview() {
                     qualityLabel(locale, w.states.gate)
                   }}</span>
                 </td>
-                <td>{{ qualityLabel(locale, w.states.delivery) }}</td>
                 <td>{{ duration(w.elapsedSeconds) }}</td>
                 <td>{{ formatValue(w.peakRssMiB, 'MiB') }}</td>
                 <td>

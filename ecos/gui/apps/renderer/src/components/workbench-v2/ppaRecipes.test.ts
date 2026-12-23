@@ -9,7 +9,7 @@ const parameters: RecipeParameter[] = [
   { key: 'timing_opt.hold_margin', current: 0.1, step: 'timingOptimization' },
 ]
 describe('PPA recipes', () => {
-  it('recommends recipes for negative setup slack, congestion and area headroom', () => {
+  it('keeps negative setup and early overflow independent of a floorplan decision', () => {
     const recipes = buildPpaRecipes(parameters, {
       setupWns: -0.05,
       overflow: 1,
@@ -23,8 +23,8 @@ describe('PPA recipes', () => {
       ]),
     ).toEqual([
       ['timing', true, 'place'],
-      ['congestion', true, 'preFloorplan'],
-      ['area', true, 'preFloorplan'],
+      ['congestion', false, 'place'],
+      ['area', false, 'place'],
     ])
     expect(recipes[0]?.changes.find(({ key }) => key === 'cts.max_fanout')).toMatchObject(
       { proposed: 16, current: 32, step: 'CTS' },
@@ -39,6 +39,32 @@ describe('PPA recipes', () => {
       recipes[2]?.changes.find(({ key }) => key === 'place.target_density')?.proposed,
     ).toBeLessThanOrEqual(0.68)
   })
+  it.each(intensities)(
+    'retains the same verified 0.05 floorplan increment at %s intensity',
+    (intensity) => {
+      const current = parameters.map((p) =>
+        p.key === 'floorplan.core_util' ? { ...p, current: 0.5 } : p,
+      )
+      const metrics = { routeLaTotalOverflow: 10, drcCount: 2 }
+      expect(buildPpaRecipes(current, metrics, intensity)[1].changes[0]).toMatchObject({
+        key: 'floorplan.core_util',
+        proposed: 0.45,
+        earliestAffectedStep: 'preFloorplan',
+      })
+      for (const update of [
+        { fixedOutline: true },
+        { dieMode: 'die_size' },
+        { drcCount: 1 },
+        { routeLaTotalOverflow: null, overflow: 3000 },
+      ]) {
+        expect(
+          buildPpaRecipes(current, { ...metrics, ...update }, intensity).flatMap((r) =>
+            r.changes.map((c) => c.key),
+          ),
+        ).not.toContain('floorplan.core_util')
+      }
+    },
+  )
   it('scales intensity monotonically while respecting schema bounds and 9T density caps', () => {
     const fanout = intensities.map(
       (intensity) =>

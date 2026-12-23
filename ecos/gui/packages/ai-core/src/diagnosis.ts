@@ -7,6 +7,7 @@ import type {
   AiRepairFieldSpec,
 } from './contracts.js'
 import { sanitizePriorText } from './playbook.js'
+import { boundedCoreUtilStep } from './physicalEvidence.js'
 import { parsePlacementFailure } from './ppaSolver.js'
 
 export { parsePlacementFailure }
@@ -123,12 +124,9 @@ export function utilizationOverflow(evidence: string): number | null {
 }
 
 export function utilizationRescue(current?: number | null) {
-  const known = current != null && current > 0 && current <= 1
-  const target = known
-    ? Math.max(0.01, Math.min(0.55, Math.round((current - 0.15) * 100) / 100))
-    : 0.55
-  if (known && target >= current) return null
-  return { target, expansion: known ? Math.round((current / target - 1) * 100) : null }
+  const target = boundedCoreUtilStep(current)
+  if (current == null || target == null) return null
+  return { target, expansion: Math.round((current / target - 1) * 100) }
 }
 
 export function inspectStepFailureEvidence(stepId: string, evidence: string) {
@@ -434,7 +432,8 @@ function repairFor({
   }
   if (category === 'utilization_overflow') {
     const rescue = utilizationRescue(util)
-    if (!rescue || /mpc-frame/i.test(evidence)) return null
+    if (!rescue || utilizationOverflow(evidence) == null ||
+      params['floorplan.die_builder.mode'] === 'die_size' || /mpc-frame/i.test(evidence)) return null
     const estimate =
       rescue.expansion === null ? '' : `，等单元面积下预计核心面积 +${rescue.expansion}%`
     return plan(
@@ -443,28 +442,12 @@ function repairFor({
       [field('floorplan.core_util', rescue.target, '降低目标利用率并保留原时钟约束。')],
     )
   }
-  const congestion = category === 'congestion'
-  if (congestion || category === 'area_infeasible') {
-    const core = Math.max(
-      0.01,
-      Math.min(0.55, (util ?? 0.65) - (congestion ? 0.1 : 0.15)),
-    )
-    const fields = [
-      field(
-        'floorplan.core_util',
-        core,
-        '降低核心区利用率，为布局和后续插入的单元留出空间。',
-      ),
-    ]
-    if (congestion)
-      fields.push(
-        field(
-          'place.target_density',
-          Math.max(core, Math.min(0.75, (density ?? 0.75) - 0.1)),
-          '将布局密度设在核心区利用率以上，并留出布线通道。',
-        ),
-      )
-    return plan('pre_floorplan', '从布图规划开始重新分配可用面积。', fields)
+  // A generic error string cannot establish a persistent routing bottleneck.
+  if (category === 'congestion' && density != null && util != null && density > util) {
+    return plan('placement', '检查局部拥塞热点并对照布局密度。', [
+      field('place.target_density', Math.max(util, density - 0.05),
+        '保持外形，检查单元分布和可用布线通道。'),
+    ])
   }
   if (category === 'clock_skew') {
     return plan('cts', '降低时钟树分支的负载。', [
@@ -536,7 +519,7 @@ export function matchKnownCase(
     ? priors.preRoutePruneGates.stdUtGuard
     : 0.85
   function advice(hint: string | null | undefined, fallback: string) {
-    const calibrated = sanitizePriorText(hint ?? '')
+    const calibrated = /core_util|enable_timing/i.test(hint ?? '') ? '' : sanitizePriorText(hint ?? '')
     return calibrated ? { advice: calibrated, calibrated: true } : { advice: fallback }
   }
   const text = [input.category, input.failedStep, input.errorText].join(' ')
@@ -603,7 +586,7 @@ export function matchKnownCase(
       title: '标准单元密度过高',
       ...advice(
         hints?.densityCliffAdvice,
-        'ICS55 9T 标准单元在 CTS/Sizing 阶段易膨胀 15–30%，建议将 floorplan.core_util 降至 0.45–0.55 并适当放宽 place.target_density。',
+        '请检查时序优化后的实测标准单元利用率、路由分层溢出与最终 DRC 总数。高密度只能提示风险。',
       ),
     }
   }
@@ -648,7 +631,7 @@ const interruptions = {
 function measuredFailure(input: CaseEvidence, knownCase: AiKnownCaseMatch | null) {
   switch (knownCase?.caseId) {
     case 'ics55_density_cliff':
-      return findings.area_infeasible
+      return parsePlacementFailure(input.errorText ?? '').areaInfeasible ? findings.area_infeasible : null
     case 'ics55_hold_bloat':
       return findings.hold
     case 'ics55_antenna':

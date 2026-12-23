@@ -279,6 +279,40 @@ it('exports exclusively to the native save destination and skips ECC on cancella
   expect(await readdir(workspacePath)).toEqual([])
 })
 
+it('protects an explicitly sized die during candidate and in-place repair', async () => {
+  const home = join(workspacePath, 'home')
+  await mkdir(home)
+  await writeFile(join(home, 'params.toml'), '[params.die]\nsize = [220,233]\n')
+  await expect(
+    service.previewWorkspaceRepair({
+      projectPath,
+      workspacePath,
+      action: 'fork_candidate',
+      params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.45 } },
+      targetWorkspace: 'fork',
+    }),
+  ).rejects.toThrow('Fixed die outline')
+  await expect(
+    service.previewWorkspaceRepair({
+      projectPath,
+      workspacePath,
+      action: 'set_param',
+      params: { key: 'floorplan.core_util', value: 0.45 },
+    }),
+  ).rejects.toThrow('Fixed die outline')
+  expect(run).not.toHaveBeenCalled()
+})
+it('rejects a retired native option in a legacy repair action', async () => {
+  await expect(
+    service.previewWorkspaceRepair({
+      projectPath,
+      workspacePath,
+      action: 'set_param',
+      params: { key: 'route.RT.-enable_timing', value: '1' },
+    }),
+  ).rejects.toThrow('not supported')
+  expect(run).not.toHaveBeenCalled()
+})
 it('blocks a utilization rescue on a fixed MPC frame before invoking ECC', async () => {
   await writeFile(
     join(projectPath, 'project.json'),

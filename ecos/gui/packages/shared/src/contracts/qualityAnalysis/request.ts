@@ -6,6 +6,7 @@ import {
   invalid,
   list,
   metric,
+  parameterKey,
   text,
   withinBytes,
   workspaceId,
@@ -31,15 +32,8 @@ const readOverride: Decoder<string> = (value, field) => {
   const separator = item.indexOf('=')
   const key = item.slice(0, separator)
   const parameter = item.slice(separator + 1)
-  if (
-    separator < 1 ||
-    key.length > limits.parameterKeyLength ||
-    !/^[a-zA-Z][a-zA-Z0-9_.:@-]*$/.test(key) ||
-    key.includes('..') ||
-    !text(parameter, field).trim()
-  ) {
-    return invalid(field)
-  }
+  if (separator < 1 || !text(parameter, field).trim()) return invalid(field)
+  parameterKey(key, field)
   return item
 }
 

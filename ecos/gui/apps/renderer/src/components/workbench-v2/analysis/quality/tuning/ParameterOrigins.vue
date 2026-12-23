@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { TuningProps } from './tuningModel'
+import { catalogPreviewAvailable, type TuningProps } from './tuningModel'
 import { useTuningLabels } from './tuningLabels'
+import ParameterSupport from './ParameterSupport.vue'
 
 const props = defineProps<
   Pick<TuningProps, 'locale' | 'report'> & {
@@ -13,14 +14,21 @@ const emit = defineEmits<{ add: [key: string] }>()
 const { t, term, value } = useTuningLabels(props)
 const search = ref('')
 const status = ref('')
+const native = ref('')
 const key = ref('')
 const parameters = computed(() => props.report.parameters)
 const states = computed(() => [...new Set(parameters.value.records.map((r) => r.status))])
+const supportStates = computed(() => [
+  ...new Set(
+    parameters.value.records.flatMap((r) => (r.support ? [r.support.native] : [])),
+  ),
+])
 const rows = computed(() => {
   const text = search.value.trim().toLowerCase()
   return parameters.value.records.filter(
     (r) =>
       (!status.value || r.status === status.value) &&
+      (!native.value || r.support?.native === native.value) &&
       [r.key, r.step, r.firstAffected, ...(r.recordedAt ?? [])].some((s) =>
         s?.toLowerCase().includes(text),
       ),
@@ -48,6 +56,7 @@ watch(
       key.value = focus.key
       search.value = focus.key
       status.value = ''
+      native.value = ''
     }
   },
   { immediate: true },
@@ -56,6 +65,7 @@ watch(
 function clear() {
   search.value = ''
   status.value = ''
+  native.value = ''
   key.value = ''
 }
 </script>
@@ -92,6 +102,17 @@ function clear() {
           {{ term(state) }}
         </option>
       </select>
+      <select
+        v-if="supportStates.length"
+        v-model="native"
+        class="qt-input"
+        :aria-label="t('Native support', '原生工具支持')"
+      >
+        <option value="">{{ t('All native support states', '全部原生支持状态') }}</option>
+        <option v-for="state in supportStates" :key="state" :value="state">
+          {{ term('native_' + state) }}
+        </option>
+      </select>
       <button class="ea-link" type="button" @click="clear">
         {{ t('Reset filter', '重置筛选') }}
       </button>
@@ -114,7 +135,7 @@ function clear() {
         <button
           class="ea-btn"
           type="button"
-          :disabled="disabled"
+          :disabled="disabled || !catalogPreviewAvailable(selected)"
           @click="emit('add', selected.key)"
         >
           + {{ t('Add to draft', '加入草稿') }}
@@ -149,6 +170,11 @@ function clear() {
       <div v-if="selected.drift?.length" class="ea-note" data-tone="warn">
         {{ selected.drift.map(term).join(' · ') }}
       </div>
+      <ParameterSupport
+        v-if="selected.support"
+        :locale="locale"
+        :support="selected.support"
+      />
       <div class="ea-muted">
         {{ t('Source', '来源') }} · {{ term(selected.source) }}
         <span v-if="selected.recordedAt?.length">

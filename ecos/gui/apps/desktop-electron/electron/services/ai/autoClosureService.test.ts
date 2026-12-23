@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AutoClosureService } from './autoClosureService'
+import type { EccStep } from '../aiRunner/eccExecutionAdapter'
 
 let root: string
 beforeEach(async () => {
@@ -63,7 +64,8 @@ async function setup() {
   const save = () => writeFile(join(root, 'project.json'), JSON.stringify(manifest))
   await save()
   const runner = {
-    create: vi.fn(async (_root: string, id: string) => {
+    fork: vi.fn(async (_step: EccStep) => {}),
+    create: vi.fn(async (_root: string, id: string, _settings: string[] = []) => {
       const path = join(root, id)
       await mkdir(join(path, 'home'), { recursive: true })
       workspaces.push({
@@ -120,9 +122,15 @@ it.each(['candidate', 'workspace-write'] as const)(
     })
     expect(launched.bestWorkspaceId).toBeNull()
     expect(runner.start).toHaveBeenCalledTimes(3)
-    expect(runner.create).toHaveBeenCalledWith(root, prefix + '_balanced', [
-      'floorplan.core_util=0.5',
-    ])
+    expect(runner.create).toHaveBeenCalledWith(
+      root,
+      prefix + '_balanced',
+      expect.arrayContaining(['floorplan.core_util=0.45']),
+    )
+    for (const [, , settings] of runner.create.mock.calls)
+      expect(settings?.filter((s) => s.startsWith('floorplan.core_util='))).toEqual([
+        'floorplan.core_util=0.45',
+      ])
     expect(await readFile(join(root, '.ecos', 'auto-closure.json'), 'utf8')).toContain(
       prefix + '_relaxed',
     )
@@ -187,24 +195,126 @@ it('rebuilds the exact 9T presets in main with an already-mapped candidate prefi
     coreUtil: 0.3,
   })
   expect(runner.create).toHaveBeenCalledWith(root, 'cand_closure_9t_timing_9t', [
-    'floorplan.core_util=0.55',
+    'floorplan.core_util=0.3',
     'placement:place.target_density=0.65',
     'timing_opt.hold_margin=0.05',
     'cts.skew_bound=0.06',
     'cts.max_fanout=16',
     'placement:place.stop_overflow=0.08',
-    'qor.profile=timing_critical',
   ])
   expect(runner.create).toHaveBeenCalledWith(
     root,
     'cand_closure_9t_congestion_9t',
     expect.arrayContaining([
-      'floorplan.core_util=0.25',
+      'floorplan.core_util=0.3',
       'placement:place.routability_opt_flag=1',
       'placement:place.timing_objective_lane=timing_slew_cap',
     ]),
   )
   expect(runner.start).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  { mode: 'die_util', drc: 1, overflow: 120, expected: null },
+  { mode: 'die_util', drc: 100, overflow: 0, expected: null },
+  { mode: 'die_size', drc: 100, overflow: 120, expected: null },
+  { mode: 'die_util', drc: 100, overflow: 120, expected: 0.45 },
+])(
+  'forks the registered source with its completed prefix and measured evidence: $mode DRC $drc LA $overflow',
+  async ({ mode, drc, overflow, expected }) => {
+    const { service, runner } = await setup()
+    await runner.create(root, 'source')
+    runner.create.mockClear()
+    const home = join(root, 'source/home')
+    await writeFile(
+      join(home, 'params.toml'),
+      '[params.core]\nutilitization = 0.5\n[params.config_overrides.floorplan.die_builder]\nmode = "' +
+        mode +
+        '"\n',
+    )
+    await writeFile(
+      join(home, 'flow.json'),
+      JSON.stringify({
+        schema_version: 1,
+        steps: [
+          'synthesis',
+          'pre_floorplan',
+          'post_floorplan',
+          'placement',
+          'routing',
+          'drc',
+        ].map((name) => ({ name, state: 'Success' })),
+      }),
+    )
+    await writeFile(
+      join(home, 'engineering-snapshot.json'),
+      JSON.stringify({
+        workspaceId: 'source',
+        workspaceRevision: 15,
+        metrics: [
+          { id: 'route_la_total_overflow', scope: 'final_route', value: overflow },
+          { id: 'drc_count', scope: 'final_drc', value: drc },
+        ],
+      }),
+    )
+    const request = {
+      projectRoot: root,
+      prefix: 'batch',
+      sourceWorkspaceId: 'source',
+      policy: 'candidate' as const,
+    }
+    await expect(
+      service.launch({ ...request, sourceWorkspaceId: 'missing' }),
+    ).rejects.toThrow('unavailable')
+    await expect(
+      service.launch({ ...request, sourceWorkspaceId: '../outside' }),
+    ).rejects.toThrow('Invalid runner input')
+    const obsoleteRecipe = new AutoClosureService({
+      ...runner,
+      tuningParameters: async () => ({
+        select: (sets) =>
+          sets.filter((set) => !set.startsWith('placement:place.routability_opt_flag=')),
+        restart: (_, from) => from,
+        includes: () => true,
+      }),
+    })
+    await expect(
+      obsoleteRecipe.launch({
+        ...request,
+        recipes: ['timing_9t', 'congestion_9t'],
+      }),
+    ).rejects.toThrow('parameters unavailable')
+    expect(runner.fork).not.toHaveBeenCalled()
+    await service.launch({
+      ...request,
+      coreUtil: 0.15,
+      recipes: ['timing_9t', 'congestion_9t'],
+    })
+    expect(runner.create).not.toHaveBeenCalled()
+    expect(runner.fork).toHaveBeenCalledTimes(2)
+    const [timing, congestion] = runner.fork.mock.calls.map(([input]) => input)
+    expect(timing).toMatchObject({
+      sourceWorkspaceId: 'source',
+      fromStep: 'placement',
+      expectedSourceRevision: 15,
+    })
+    expect(timing.sets.join(' ')).not.toContain('floorplan.')
+    expect([...timing.sets, ...congestion.sets].join(' ')).not.toContain('qor.profile')
+    expect(congestion.fromStep).toBe(expected == null ? 'placement' : 'pre_floorplan')
+    expect(congestion.sets.filter((s) => s.startsWith('floorplan.core_util='))).toEqual(
+      expected == null ? [] : ['floorplan.core_util=' + expected],
+    )
+  },
+)
+
+it('preserves a project-level die_size outline when no source is selected', async () => {
+  const { service, runner } = await setup()
+  const path = join(root, 'project.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  manifest.base_design.parameters = { 'floorplan.die_builder.mode': 'die_size' }
+  await writeFile(path, JSON.stringify(manifest))
+  await service.launch({ projectRoot: root, prefix: 'locked', policy: 'candidate' })
+  expect(JSON.stringify(runner.create.mock.calls)).not.toContain('floorplan.core_util=')
 })
 
 it('uses completed ECC steps when project.json is stale and rejects stale passing reports on failure or rerun', async () => {

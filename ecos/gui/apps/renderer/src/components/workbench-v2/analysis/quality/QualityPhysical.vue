@@ -13,6 +13,7 @@ import QualityRegions from './QualityRegions.vue'
 type Physical = QualityAnalysisReport['evidence']['physical']
 const props = defineProps<{
   physical: Physical
+  initialCheck?: 'drc' | 'lvs'
   locale: QualityLocale
   disabled: boolean
 }>()
@@ -42,7 +43,8 @@ const antenna = computed(() => props.physical.antenna)
 watch(
   () => props.physical,
   (data) => {
-    check.value = !data.drc.total && data.lvs.total ? 'lvs' : 'drc'
+    check.value =
+      props.initialCheck ?? (!data.drc.total && data.lvs.total ? 'lvs' : 'drc')
   },
   { immediate: true },
 )
@@ -197,7 +199,12 @@ function locate(rule: string, layer: string | null) {
         <p>
           {{ label('Overflow cells', '溢出网格') }} ·
           {{ detail.placement.overflowCells }} / {{ detail.placement.cells }} ·
-          {{ label('Spatial association only', '仅作空间关联') }}
+          {{
+            label(
+              'Spatial association only. Check post-route measurements. Early overflow alone does not establish a routing failure or a need for more area.',
+              '仅作空间关联。请核对布线后实测，不能仅凭早期溢出判定布线失败或需要扩面积。',
+            )
+          }}
         </p>
       </aside>
       <QualityRegions

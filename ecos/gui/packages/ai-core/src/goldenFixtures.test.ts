@@ -10,6 +10,7 @@ import {
   buildPpaObjectiveContract,
   estimateBackendInflationSafetyWindow,
   evaluatePreRouteCongestionGate,
+  readPreRouteWarning,
   diagnosePpaSymptoms,
   buildReadOnlyRtlRecommendations,
   selectParetoFrontier,
@@ -100,23 +101,24 @@ describe('kit and priors versions', () => {
       estimatedGrowthFactor: 1.24,
       predictedFinalStdUt: 0.868,
       riskLevel: 'watch',
-      recommendedCoreUtil: 0.65,
-      shouldAdjust: true,
+      recommendedCoreUtil: 0.7,
+      shouldAdjust: false,
     })
     const priors = resolveAgentPriors(release, runtime)
     expect(estimateBackendInflationSafetyWindow({ ...input, priors })).toMatchObject({
       estimatedGrowthFactor: 1.6,
       predictedFinalStdUt: 1.12,
       riskLevel: 'cliff',
-      recommendedCoreUtil: 0.48,
-      shouldAdjust: true,
+      recommendedCoreUtil: 0.7,
+      shouldAdjust: false,
     })
     const gate = {
       completedSteps: ['08_Timing optimization_sizer'],
       stdCellUtilization: 0.8,
     }
     expect(evaluatePreRouteCongestionGate(gate)).toBeNull()
-    expect(evaluatePreRouteCongestionGate({ ...gate, priors })).toMatchObject({
+    expect(evaluatePreRouteCongestionGate({ ...gate, priors })).toBeNull()
+    expect(readPreRouteWarning({ ...gate, priors })).toMatchObject({
       stage: 'timing_optimization',
       thresholdDetail: 'stdUt 0.8 > 0.72',
     })
@@ -601,7 +603,7 @@ describe('ICS55 9T memory', () => {
     [{ errorText: 'macro overlap' }, 'macro_channel', '15µm', 'macro hint'],
     [{ failedStep: 'antenna_check' }, 'antenna', 'repair_antenna', null],
     [{ errorText: 'IR drop' }, 'emir_pdn', 'pitch', null],
-    [{ stdCellUtilization: 0.91 }, 'density_cliff', '0.45–0.55', 'density hint'],
+    [{ stdCellUtilization: 0.91 }, 'density_cliff', '实测标准单元利用率', 'density hint'],
     [{ holdWns: -0.01 }, 'hold_bloat', 'hold_margin', 'hold hint'],
     [
       { setupWns: -0.2, errorText: 'logic depth' },
@@ -659,7 +661,7 @@ describe('three-part triage', () => {
     ).toBeUndefined()
     expect(
       buildFailureTriageSummary({ stdCellUtilization: 0.91 }, calibrated).rerunFromStep,
-    ).toBe('pre_floorplan')
+    ).toBeUndefined()
   })
   it('explains the failure, gives one bounded next step and requires fork confirmation', () => {
     const result = buildFailureTriageSummary(
@@ -704,7 +706,6 @@ describe('three-part triage', () => {
     ['synthesis', 'logic depth', 'synthesis.strategy', 'DELAY 4'],
     ['sta', 'setup violation', 'design.frequency_mhz', 173],
     ['routing', 'antenna violation', 'routing.repair_antenna', true],
-    ['placement', 'area_infeasible', 'floorplan.core_util', 0.5],
   ] as const)('repairs %s %s with a typed value', (failedStep, errorText, key, value) => {
     const result = buildFailureTriageSummary({
       failedStep,
@@ -722,15 +723,16 @@ describe('three-part triage', () => {
       buildFailureTriageSummary({
         failedStep: 'routing',
         errorText: 'congestion',
-        currentParams: { 'floorplan.core_util': 0.99 },
+        currentParams: { 'floorplan.core_util': 0.45, 'place.target_density': 0.7 },
       }).repairFields,
     ).toMatchObject([
-      { key: 'floorplan.core_util', recommendedValue: 0.55 },
       { key: 'place.target_density', recommendedValue: 0.65 },
     ])
     for (const input of [
       { failedStep: 'antenna_check', currentParams: { 'routing.repair_antenna': true } },
       { category: 'tool_crash', errorText: 'congestion' },
+      { failedStep: 'placement', errorText: 'area_infeasible' },
+      { failedStep: 'routing', errorText: 'congestion' },
       { category: 'timeout', holdWns: -1, failedStep: 'sta' },
       { errorText: 'multi-driver; floorplan.core_util=1; congestion' },
       {
@@ -1023,37 +1025,33 @@ describe('phased intake', () => {
 
 describe('ICS55 9T recipes', () => {
   it('selects congestion relief, uses calibrated ICS55 9T defaults and maps candidate prefixes once', () => {
-    const recipes = buildIcs55_9tClosureRecipes({ coreUtil: 0.33 }, { drcCount: 2 })
+    const recipes = buildIcs55_9tClosureRecipes({ coreUtil: 0.45 }, { drcCount: 2, routeLaTotalOverflow: 6 })
     expect(recipes.map((r) => r.id)).toEqual([
       'balanced_9t',
       'timing_9t',
       'congestion_9t',
     ])
     expect(recipes[0].sets).toEqual([
-      'floorplan.core_util=0.55',
       'placement:place.target_density=0.65',
       'cts.max_fanout=16',
       'placement:place.stop_overflow=0.08',
-      'qor.profile=balanced',
     ])
     expect(recipes[1].sets).toEqual([
-      'floorplan.core_util=0.55',
       'placement:place.target_density=0.65',
       'timing_opt.hold_margin=0.05',
       'cts.skew_bound=0.06',
       'cts.max_fanout=16',
       'placement:place.stop_overflow=0.08',
-      'qor.profile=timing_critical',
     ])
     expect(recipes[2].recommended).toBe(true)
-    expect(recipes[2].sets).toContain('floorplan.core_util=0.28')
+    expect(recipes[2].sets).toContain('floorplan.core_util=0.4')
     expect(recipes[2].sets).toContain('placement:place.cell_padding_sites=1')
     expect(recipes[2].sets).toContain('placement:place.routability_opt_flag=1')
     expect(recipes[2].sets).toContain(
       'placement:place.timing_objective_lane=timing_slew_cap',
     )
     const sparse = buildIcs55_9tClosureRecipes({ coreUtil: 0.15 }, { drcCount: 4 })[2]
-    expect(sparse.sets).toContain('floorplan.core_util=0.15')
+    expect(sparse.sets.join()).not.toContain('floorplan.core_util')
     expect(sparse.sets).toContain('placement:place.target_density=0.25')
     expect(sparse.sets).toContain('placement:place.cell_padding_sites=1')
     expect(sparse.sets).toContain('placement:place.routability_opt_flag=1')
@@ -1146,14 +1144,15 @@ describe('PPA solver contracts', () => {
         .powerBudgetW,
     ).toBeCloseTo(0.0085)
   })
-  it('only prunes before routing on completed trigger stages above the guard', () => {
+  it('only warns before routing and never prunes on pre-route risk', () => {
     const input = { completedSteps: ['05_place_dreamplace'], stdCellUtilization: 0.86 }
     expect(evaluatePreRouteCongestionGate(input)).toBeNull()
     expect(
-      evaluatePreRouteCongestionGate({ ...input, congestionSeverity: 0.4 }),
+      readPreRouteWarning({ ...input, congestionSeverity: 0.4 }),
     ).toMatchObject({
       stage: 'placement',
-      reason: 'pruned_pre_route_congestion',
+      reason: 'pre_route_risk',
+      autoStop: false,
       thresholdDetail: '拥塞严重度 0.4 > 0.35',
     })
     expect(
@@ -1173,7 +1172,7 @@ describe('PPA solver contracts', () => {
       targets: { maxPowerMw: 1 },
     }
     expect(diagnosePpaSymptoms(input).map((s) => s.kind)).toEqual([
-      'congestion_cliff',
+      'physical_violations',
       'residual_hold',
       'setup_shortfall',
       'tdrc_violations',

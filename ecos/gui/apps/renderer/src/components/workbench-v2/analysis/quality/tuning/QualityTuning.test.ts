@@ -170,6 +170,7 @@ function button(w: VueWrapper, text: string) {
 
 it('reports per-measurement counts, a single zero, missing RSS and index staleness', async () => {
   const w = panel()
+  await button(w, 'History and resources').trigger('click')
   expect(w.text()).toContain('Out of date')
   expect(w.text()).toContain('520 B')
   const table = w.get('table[aria-label="Resource estimates"]')
@@ -192,6 +193,7 @@ it('reports per-measurement counts, a single zero, missing RSS and index stalene
 
 it('changes sampling explicitly and preserves the active baseline and objectives', async () => {
   const w = panel({ historyLimit: 2, compare: previous, objectives: [hold] })
+  await button(w, 'History and resources').trigger('click')
   const field = w.get('input[inputmode=numeric]')
   for (const invalid of ['0', '1.5', String(limits.historyLimit + 1)]) {
     await field.setValue(invalid)
@@ -210,6 +212,7 @@ it('changes sampling explicitly and preserves the active baseline and objectives
 
 it('compares only on request and takes objective direction, units and constraints from the active catalog', async () => {
   const w = panel({ historyLimit: 3 })
+  await button(w, 'History and resources').trigger('click')
   await button(w, 'Compare').trigger('click')
   expect(w.get('input[list]').element).toHaveProperty('value', previous)
   const objectives = w.get('form select')
@@ -246,7 +249,7 @@ it('compares only on request and takes objective direction, units and constraint
 
 it('rejects an invalid baseline locally and lets users choose a workspace outside the sampled window', async () => {
   const w = panel()
-  await button(w, 'PPA comparison').trigger('click')
+  await button(w, 'Goals and guidance').trigger('click')
   const id = w.get('input[list]')
   await id.setValue(candidate)
   await w.get('form').trigger('submit')
@@ -300,12 +303,12 @@ it('keeps margins, frontier groups, missing measurements and changed corners sep
     { compare: previous, objectives: result.objectives, constraints: result.constraints },
     report,
   )
-  await button(w, 'PPA comparison').trigger('click')
+  await button(w, 'Goals and guidance').trigger('click')
   expect(w.text()).toContain('worst corner changed')
   expect(w.text()).toContain('+0.044')
   expect(w.text()).toContain('-0.038')
   expect(w.text()).toContain('-0.036 ns')
-  expect(w.text()).toContain('No delivery candidate')
+  expect(w.text()).not.toContain('delivery candidate')
   expect(w.text()).toContain('Intermediate trial 1')
   expect(w.text()).toContain('Pareto ' + candidate)
   await w.get('button[aria-label^="baseline_a ·"]').trigger('click')
@@ -332,7 +335,7 @@ it('opens a diagnosis key and distinguishes creation, current, resolved, missing
   expect(w.emitted('preview')).toBeUndefined()
 })
 
-it('keeps one-change observations editable and does not replace an existing draft', async () => {
+it('limits legacy trials to historical measurements and unarbitrated hints', async () => {
   const report = reportFixture()
   report.comparison.objectives = [setup]
   report.comparison.experiments = [
@@ -350,21 +353,14 @@ it('keeps one-change observations editable and does not replace an existing draf
     },
   ]
   const w = panel({ objectives: [setup] }, report)
-  await button(w, 'PPA comparison').trigger('click')
+  await button(w, 'Goals and guidance').trigger('click')
   expect(w.text()).toContain('Observation only')
-  expect(w.text()).toContain('Hold slack 0.044 ns')
-  await button(w, 'Add to preview draft').trigger('click')
-  const field = w.get('input[aria-label="Proposed value 1"]')
-  expect(field.element).toHaveProperty('value', '0.05')
-  await field.setValue('0.09')
-  await button(w, 'PPA comparison').trigger('click')
-  await button(w, 'Add to preview draft').trigger('click')
-  expect(w.get('[role=alert]').text()).toContain('Draft kept unchanged')
+  expect(w.text()).toContain('0.044 ns')
+  expect(w.text()).toContain('Historical evidence only')
+  expect(w.text()).toContain('Legacy comparison objectives')
+  expect(w.text()).not.toContain('Add to preview draft')
+  expect(w.text()).not.toContain('Preview this change')
   expect(w.emitted('preview')).toBeUndefined()
-  await w.get('form').trigger('submit')
-  expect(w.emitted('preview')).toEqual([
-    [{ objectives: [setup], overrides: [key + '=0.09'] }],
-  ])
 })
 
 it('validates drafts without executing or retaining rejected impact estimates', async () => {
@@ -462,7 +458,7 @@ it('orders comparison fields by requested goals, retains a custom label, and cle
     key,
   )
   await w.get('input[type=search]').setValue('floorplan')
-  await button(w, 'PPA comparison').trigger('click')
+  await button(w, 'Goals and guidance').trigger('click')
   expect(w.get('button[aria-label^="baseline_a ·"]').attributes('title')).toContain(
     'new_metric 0 mV · Hold slack',
   )
@@ -477,8 +473,9 @@ it('renders an empty, partial report with no saved index or editable parameters'
   const report = qualityReportFixture('fresh')
   delete report.history.index
   const w = panel({}, report)
+  await button(w, 'History and resources').trigger('click')
   expect(w.text()).toContain('No matching step')
-  await button(w, 'PPA comparison').trigger('click')
+  await button(w, 'Goals and guidance').trigger('click')
   expect(w.text()).toContain('No objectives')
   await button(w, 'Parameter preview').trigger('click')
   expect(w.text()).toContain('No matching parameters')
