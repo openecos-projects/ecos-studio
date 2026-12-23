@@ -23,7 +23,7 @@ import {
   withSourceDirectory,
 } from '../studioSourcesJail'
 import { isPathWithinRoot } from '../pathScope'
-import { isIcs55ReleaseCandidate, isIcs55V2Release } from '../ics55Pdk'
+import { isIcs55Family, isIcs55ReleaseCandidate, isIcs55V2Release } from '../ics55Pdk'
 import { readProjectManifest, readWorkspaceFlowFile } from '../eccCli/persistedState'
 import { workspaceFlowStepStatus } from '../workspaceQorAnalysis'
 
@@ -202,17 +202,15 @@ export class AutoClosureService {
     try {
       const manifest = await readProjectManifest(root)
       const base = manifest.base_design
-      const explicitPdk = base.pdk?.trim().toLowerCase()
-      const requirementFamily = base.pdk_requirement?.familyId?.trim().toLowerCase()
+      const explicitPdk = base.pdk?.trim()
+      const requirementFamily = base.pdk_requirement?.familyId?.trim()
       const eccPdk =
         !base.pdk_root?.trim() || (!explicitPdk && !requirementFamily)
           ? await readEccTomlPdk(root)
           : {}
-      const isIcs55 =
-        explicitPdk === 'ics55' ||
-        requirementFamily === 'ics55' ||
-        (!explicitPdk && !requirementFamily && eccPdk.name?.toLowerCase() === 'ics55')
-      if (!isIcs55) throw Error('ICS55 PDK required')
+      if (!isIcs55Family(explicitPdk || requirementFamily || eccPdk.name)) {
+        throw Error('ICS55 PDK required')
+      }
       const requiredVersion = base.pdk_requirement?.version?.trim()
       if (requiredVersion && !isIcs55ReleaseCandidate(requiredVersion))
         throw Error('ICS55 9T required')

@@ -1082,6 +1082,23 @@ describe('ECC CLI Workspace configuration boundary', () => {
     return service
   }
 
+  it('preserves the PDK binding version when the workspace spec contains only a family name', async () => {
+    const service = serviceWithSession()
+    vi.spyOn(
+      await import('./engineeringSnapshotReader'),
+      'readPersistedEngineeringSnapshot',
+    ).mockResolvedValue({
+      workspaceSpec: { pdk: { name: 'icsprout55' } },
+      workspaceBindings: { pdk: { root: '/pdks/icsprout55', version: '2' } },
+    } as never)
+    await expect(
+      service.readWorkspaceBindingRequirement('/projects/demo/ws_1'),
+    ).resolves.toMatchObject({
+      name: 'icsprout55',
+      bindingVersion: '2',
+    })
+  })
+
   it('rejects Project fields instead of silently dropping them', async () => {
     const service = serviceWithSession()
 

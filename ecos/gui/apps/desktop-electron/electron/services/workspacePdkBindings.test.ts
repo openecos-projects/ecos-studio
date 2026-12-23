@@ -78,17 +78,21 @@ function createDependencies(
 }
 
 describe('prepareWorkspaceOpenBinding', () => {
-  it('rejects an incompatible data version before looking up an installation', async () => {
-    const { dependencies } = createDependencies({
-      familyId: 'ics55',
-      version: 'incompatible',
-      mode: 'default',
-    })
-    await expect(
-      prepareWorkspaceOpenBinding(dependencies, '/projects/demo/runs/workspace'),
-    ).rejects.toThrow(/ICS55 9T/)
-    expect(dependencies.pdkInventoryService.validateWorkspace).not.toHaveBeenCalled()
-  })
+  it.each([
+    { familyId: 'ics55', version: 'incompatible', mode: 'default' },
+    { name: 'icsprout55', bindingVersion: 'incompatible', mode: 'manual' },
+    { familyId: 'ICS-55', version: 'v2', bindingVersion: '0.9.0' },
+    { familyId: 'ICS55', version: '0.9.0', bindingVersion: '2.0.0' },
+  ])(
+    'rejects an incompatible ICS55 version in %j before looking up an installation',
+    async (pdk) => {
+      const { dependencies } = createDependencies(pdk)
+      await expect(
+        prepareWorkspaceOpenBinding(dependencies, '/projects/demo/runs/workspace'),
+      ).rejects.toThrow(/ICS55 9T/)
+      expect(dependencies.pdkInventoryService.validateWorkspace).not.toHaveBeenCalled()
+    },
+  )
 
   it('resolves portable PDK and MPC requirements on the current machine', async () => {
     const { dependencies } = createDependencies()
@@ -120,8 +124,9 @@ describe('prepareWorkspaceOpenBinding', () => {
 
   it('does not match ECC PDK data version against the inventory package version', async () => {
     const { dependencies } = createDependencies({
-      familyId: 'ics55',
+      familyId: 'ICS55',
       version: 'v2',
+      bindingVersion: '2.0.0',
       mode: 'default',
     })
     dependencies.pdkInventoryService.validateWorkspace.mockResolvedValue({
@@ -603,6 +608,30 @@ describe('previewWorkspaceCreateBinding', () => {
     expect(preview.pdkInventoryService.resolveBinding).not.toHaveBeenCalled()
     expect(preview.pdkInventoryService.validateWorkspace).not.toHaveBeenCalled()
     expect(previewed).toEqual(await prepareWorkspaceCreateBinding(preview, request))
+  })
+
+  it('canonicalizes an ICS55 alias before creation and checks both version fields before binding', async () => {
+    const { dependencies } = createDependencies()
+    const preview = dependencies
+    const input = createRequest({
+      pdkRequirement: { ...requirement, familyId: 'ICsprout55-PDK' },
+    })
+    const result = await previewWorkspaceCreateBinding(preview, input)
+    expect(result.workspaceSpec.pdk).toMatchObject({
+      familyId: 'ics55',
+      version: '2.0.0',
+    })
+    expect(preview.pdkInventoryService.previewWorkspaceInstallation).toHaveBeenCalledWith(
+      expect.objectContaining({ requirement }),
+    )
+    for (const field of ['workspaceSpec', 'workspaceBindings']) {
+      const invalid = { ...input, [field]: { pdk: { version: 'incompatible' } } }
+      await expect(prepareWorkspaceCreateBinding(dependencies, invalid)).rejects.toThrow(
+        /ICS55 9T/,
+      )
+    }
+    expect(dependencies.pdkInventoryService.resolveBinding).not.toHaveBeenCalled()
+    expect(dependencies.pdkInventoryService.bindInstallation).not.toHaveBeenCalled()
   })
 
   it('fails with the error creation stops with', async () => {

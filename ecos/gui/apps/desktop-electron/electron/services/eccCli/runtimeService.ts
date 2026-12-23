@@ -376,7 +376,10 @@ export class EccCliRuntimeService {
     directory: string,
   ): Promise<Record<string, unknown>> {
     const snapshot = await readPersistedEngineeringSnapshot(directory)
-    return isRecord(snapshot.workspaceSpec?.pdk) ? snapshot.workspaceSpec.pdk : {}
+    const spec = isRecord(snapshot.workspaceSpec?.pdk) ? snapshot.workspaceSpec.pdk : {}
+    const binding = snapshot.workspaceBindings?.pdk
+    // Some workspace snapshots store the version only in the binding.
+    return isRecord(binding) ? { ...spec, bindingVersion: binding.version } : spec
   }
 
   async readWorkspaceConfiguration(directory: string) {

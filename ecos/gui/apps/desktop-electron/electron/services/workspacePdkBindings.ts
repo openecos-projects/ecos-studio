@@ -14,7 +14,7 @@ import {
   isValidMpcSpecPath,
   validateMpcManifest,
 } from '@ecos-studio/shared'
-import { isIcs55ReleaseCandidate } from './ics55Pdk'
+import { isIcs55Family, isIcs55ReleaseCandidate } from './ics55Pdk'
 import type {
   PdkInventoryService,
   PdkWorkspacePreviewRequest,
@@ -234,16 +234,35 @@ async function createRequirement(
   dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
   request: EccWorkspaceCreateRequest,
 ): Promise<PdkRequirement | undefined> {
-  if (request.pdkRequirement) return request.pdkRequirement
-  if (request.projectMode === 'create') return undefined
+  let requirement = request.pdkRequirement
+  if (!requirement && request.projectMode === 'create') return undefined
   const projectRoot = request.projectRoot ?? ''
-  if (!projectRoot || !dependencies.projectManagementReadService) return undefined
-  const manifest =
-    await dependencies.projectManagementReadService.readManifest(projectRoot)
-  const requirement = manifest?.base_design.pdk_requirement
-  if (requirement || !request.deriveFrom) return requirement
-  const family = manifest?.base_design.pdk?.trim()
-  return family ? { familyId: family, version: null, manualConfig: null } : undefined
+  if (!requirement && projectRoot && dependencies.projectManagementReadService) {
+    const manifest =
+      await dependencies.projectManagementReadService.readManifest(projectRoot)
+    requirement = manifest?.base_design.pdk_requirement
+    const family = manifest?.base_design.pdk?.trim()
+    if (!requirement && request.deriveFrom && family)
+      requirement = { familyId: family, version: null, manualConfig: null }
+  }
+  if (!requirement || !isIcs55Family(requirement.familyId)) return requirement
+  const spec = request.workspaceSpec.pdk
+  const binding = request.workspaceBindings.pdk
+  assertIcs55Versions(
+    requirement.version,
+    isRecord(spec) ? spec.version : undefined,
+    isRecord(binding) ? binding.version : undefined,
+  )
+  return { ...requirement, familyId: DEFAULT_ICS55_FAMILY_ID }
+}
+
+function assertIcs55Versions(...versions: unknown[]): void {
+  for (const version of versions) {
+    if (version == null || version === '' || version === 'unversioned') continue
+    if (typeof version !== 'string' || !isIcs55ReleaseCandidate(version)) {
+      throw new Error('ICS55 9T required')
+    }
+  }
 }
 
 async function boundCreateRequest(
@@ -302,16 +321,11 @@ export async function prepareWorkspaceOpenBinding(
     ?.readWorkspaceBindingRequirement(directory)
     .catch(() => null)
   const pdk = bindingRequirement
-  if (!pdk || typeof pdk.familyId !== 'string') return { directory }
-  if (
-    pdk.familyId.trim().toLowerCase() === DEFAULT_ICS55_FAMILY_ID &&
-    typeof pdk.version === 'string' &&
-    pdk.version &&
-    pdk.version !== 'unversioned' &&
-    !isIcs55ReleaseCandidate(pdk.version)
-  ) {
-    throw new Error('ICS55 9T required')
-  }
+  if (!pdk) return { directory }
+  const ics55 = isIcs55Family(pdk.familyId || pdk.name)
+  const familyId = ics55 ? DEFAULT_ICS55_FAMILY_ID : pdk.familyId
+  if (typeof familyId !== 'string') return { directory }
+  if (ics55) assertIcs55Versions(pdk.version, pdk.bindingVersion)
 
   const project = await dependencies.eccRuntimeService
     ?.discoverProject(directory)
@@ -320,7 +334,7 @@ export async function prepareWorkspaceOpenBinding(
   const { projectId, projectRoot } = project
   // ECC records the PDK data version. The inventory pins the release or commit.
   const pdkRequirement = {
-    familyId: pdk.familyId,
+    familyId,
     version: null,
     manualConfig: manualPdkConfig(pdk),
   }

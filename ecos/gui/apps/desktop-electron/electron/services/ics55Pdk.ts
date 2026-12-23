@@ -1,6 +1,19 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DEFAULT_ICS55_DATA_VERSION } from '@ecos-studio/shared'
+import { DEFAULT_ICS55_DATA_VERSION, DEFAULT_ICS55_FAMILY_ID } from '@ecos-studio/shared'
+
+// Studio snapshots, portable bundles and project metadata use several spellings.
+// Match entire family IDs so vendor-specific PDK names stay distinct.
+export function isIcs55Family(id: unknown): boolean {
+  return (
+    typeof id === 'string' &&
+    /^(?:ics[-_ ]?55(?:[-_]9t)?|icsprout55(?:[-_]pdk)?)$/i.test(id.trim())
+  )
+}
+
+export function canonicalPdkFamilyId(id: string): string {
+  return isIcs55Family(id) ? DEFAULT_ICS55_FAMILY_ID : id
+}
 
 // The installer pins main by commit, while ecosup and release catalogs use
 // v2 identifiers. A commit alone cannot establish the data version.

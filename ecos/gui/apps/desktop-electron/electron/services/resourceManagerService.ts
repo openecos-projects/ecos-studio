@@ -62,7 +62,7 @@ import {
   prepareResourceArchive,
   removeCompletedResourceArchive,
 } from './resourceArchiveRecovery'
-import { isIcs55ReleaseCandidate } from './ics55Pdk'
+import { canonicalPdkFamilyId, isIcs55Family, isIcs55ReleaseCandidate } from './ics55Pdk'
 import {
   PdkInventoryService,
   type PdkInventoryServiceOptions,
@@ -3565,7 +3565,7 @@ export class ResourceManagerService {
     root: string,
     release?: string,
   ): Promise<string> {
-    if (familyId !== 'ics55') return 'ok'
+    if (!isIcs55Family(familyId)) return 'ok'
     const result = await this.pdkInventoryService.inspectIcs55Root(root, release)
     return result.readiness === 'ready' ? 'ok' : (result.reason ?? 'invalid')
   }
@@ -4094,7 +4094,7 @@ function parseRegistryToolVersion(value: unknown): RegistryToolVersion {
 
 function parseRegistryPdk(value: unknown): RegistryPdk {
   const record = readRecord(value)
-  const id = readString(record.id)
+  const id = canonicalPdkFamilyId(readString(record.id))
   const versions = Array.isArray(record.versions)
     ? record.versions.map(parseRegistryPdkVersion)
     : []
@@ -5125,7 +5125,7 @@ function isPdkRegistryId(resourceId: string): boolean {
 
 function pdkIdFromResourceId(resourceId: string): string {
   const value = resourceNameFromId(resourceId, 'pdk')
-  return value.split(':', 1)[0]
+  return canonicalPdkFamilyId(value.split(':', 1)[0])
 }
 
 function managedPdkResourceId(pdkId: string, version: string): string {
@@ -5314,7 +5314,7 @@ async function scanPdkDirectory(path: string): Promise<{
       .pop() || 'Unknown PDK'
   let description = ''
   let techNode = ''
-  let pdkId = name.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+  let pdkId = canonicalPdkFamilyId(name.toLowerCase().replace(/[^a-z0-9]+/g, '_'))
 
   if (directories.includes('prtech') && directories.includes('IP')) {
     name = DEFAULT_ICS55_FAMILY_ID

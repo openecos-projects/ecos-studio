@@ -92,8 +92,9 @@ it('checks the requested release even when the root contains 9T data', async () 
   const file = join(root, 'project.json')
   const manifest = JSON.parse(await readFile(file, 'utf8'))
   const request = { projectRoot: root, prefix: 'check_pdk', policy: 'candidate' as const }
+  manifest.base_design.pdk = 'ICsprout55-PDK'
   manifest.base_design.pdk_requirement = {
-    familyId: 'ics55',
+    familyId: 'ICS-55',
     version: 'unknown',
     manualConfig: null,
   }
