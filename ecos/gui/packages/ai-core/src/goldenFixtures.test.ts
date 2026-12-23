@@ -1070,6 +1070,29 @@ describe('ICS55 9T recipes', () => {
       buildIcs55_9tSweepRequest(recipes, { prefix: 'custom' }, 'workspace-write').prefix,
     ).toBe('custom')
   })
+  it('requires complete inferred closure and rejects contradictory signoff summaries', () => {
+    const full = {
+      workspaceId: 'measured', setupWnsNs: 0.05, holdWnsNs: 0, drcCount: 0,
+      lvsClean: true, antennaClean: true, lecPassed: true,
+    }
+    expect(pickBestClosureCandidate([full])?.tier).toBe('signoff_clean')
+    for (const field of ['holdWnsNs', 'antennaClean', 'lecPassed']) {
+      expect(pickBestClosureCandidate([{ ...full, [field]: null }])?.tier).not.toBe('signoff_clean')
+    }
+    for (const conflict of [
+      { drcCount: 1 }, { holdWnsNs: -0.01 }, { setupWnsNs: -0.01 },
+      { lvsClean: false }, { antennaClean: false }, { lecPassed: false },
+    ]) {
+      const stale = { ...full, signoffPassed: true, ...conflict }
+      expect(pickBestClosureCandidate([stale])?.tier).not.toBe('signoff_clean')
+    }
+  })
+  it('distinguishes unmeasured hold from small measured violations in recommendations', () => {
+    const setupOnly = { workspaceId: 'a', drcCount: 0, setupWnsNs: 0.05 }
+    expect(pickBestClosureCandidate([setupOnly])?.reason).toContain('Hold 未测')
+    expect(pickBestClosureCandidate([{ ...setupOnly, holdWnsNs: -0.003 }])?.reason)
+      .toContain('Hold WS -0.003 ns')
+  })
   it('prioritizes completed signoff over higher QoR', () => {
     expect(
       pickBestClosureCandidate([

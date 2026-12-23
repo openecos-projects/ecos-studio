@@ -101,6 +101,10 @@ it('prioritizes failures and warnings over passing QoR without counting the same
     props: { ...overview(), comparison, snapshot: null, findings: [finding] },
   })
   const gate = () => w.get('header .ea-pill[data-tone]')
+  expect(gate().text()).toBe('Signoff Gate · Warning')
+  expect(gate().attributes('data-tone')).toBe('warn')
+  const blocked = { ...finding, blocked: true }
+  await w.setProps({ findings: [blocked] })
   expect(gate().text()).toBe('Signoff Gate · Blocked (1)')
   expect(gate().attributes('data-tone')).toBe('bad')
   const { timing } = fixture()
@@ -114,7 +118,7 @@ it('prioritizes failures and warnings over passing QoR without counting the same
   expect(gate().text()).toBe('签核门禁 · 阻塞 (1)')
   expect(w.get('.ea-queue').text()).toContain('439 / 136 / 0')
   await w.setProps({
-    findings: [{ ...finding, id: 'drc', title: 'DRC', step: 'drc', state: 'failed' }],
+    findings: [blocked, { ...blocked, id: 'drc', title: 'DRC', step: 'drc', state: 'failed' }],
   })
   expect(gate().text()).toBe('签核门禁 · 阻塞 (2)')
   await w.setProps({ snapshot: null, findings: [{ ...finding, state: 'warning' }] })
