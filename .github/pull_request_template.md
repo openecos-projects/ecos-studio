@@ -23,7 +23,6 @@ List the commands you ran. Mark checks that are not applicable as N/A.
 - [ ] `cd ecos/gui && pnpm run desktop:build && pnpm run desktop:smoke`
 - [ ] `make build`
 - [ ] `make demo-gcd`
-- [ ] `make demo-retrosoc`
 - [ ] Manual GUI smoke: `cd ecos/gui && pnpm run dev`
 - [ ] Other:
 

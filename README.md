@@ -97,23 +97,15 @@ For development, validation, branch, and submodule guidelines, see
 [CONTRIBUTING.md](CONTRIBUTING.md). For GUI and release build details, see
 [ecos/README.md](ecos/README.md).
 
-### CLI Demos
+### GCD demo
 
-The demos use the 9T data prepared by `make setup` and the ECC executable
-in `ecc/.venv/bin` or on `PATH`. Set `ECC_BIN=/absolute/path/to/ecc` to
-select a packaged runtime. Start with a fresh workspace for each run.
-
-```bash
-make demo-gcd          # Run the bundled GCD design in ws/gcd
-```
-
-The [retroSoC](ip/retroSoC/) demo needs its Python build dependencies
-from `ip/retroSoC/requirements/build.txt`. It prepares the padless Mini core
-using the submodule's ICS55 profile and clock constraints.
+The demo runs the bundled GCD design in `ws/gcd` with the ICS55 9T data
+prepared by `make setup`. It uses ECC from `ecc/.venv/bin` or `PATH`.
+Set `ECC_BIN=/absolute/path/to/ecc` to select a packaged runtime.
+Start with a fresh workspace for each run.
 
 ```bash
-make check-retrosoc    # Fetch the locked IPs and check the project in ws/retrosoc
-make demo-retrosoc     # Run the full flow, including the project check
+make demo-gcd
 ```
 
 ## Contributing

@@ -173,17 +173,16 @@ make build
 directory. By default, the Linux release artifacts include an AppImage and deb
 package. CI checks that the expected artifacts exist in that output directory.
 
-### CLI Demos
+### GCD demo
 
-For changes that affect the ECC integration or demo flows:
+Run the GCD demo when changing the ECC integration or the demo flow.
 
 ```bash
 make demo-gcd
-make demo-retrosoc
 ```
 
-These targets require setup, the expected PDK resources, and a compatible Linux
-host.
+This target requires `make setup`, the ICS55 9T resources and a compatible
+Linux host.
 
 ## Testing Expectations
 
