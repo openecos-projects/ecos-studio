@@ -335,6 +335,26 @@ describe('parseQorReport', () => {
     }
 
     expect(parseQorReport(JSON.stringify(v5Report))).toEqual(v5Report)
+    const warning = {
+      ...v5Report.pre_route_early_warning,
+      severity: 'WATCH',
+      automatic_stop: false,
+    }
+    expect(
+      parseQorReport(JSON.stringify({ ...v5Report, pre_route_early_warning: warning }))
+        ?.pre_route_early_warning,
+    ).toEqual(warning)
+    expect(
+      parseQorReport(
+        JSON.stringify({
+          ...v5Report,
+          pre_route_early_warning: {
+            ...warning,
+            automatic_stop: true,
+          },
+        }),
+      ),
+    ).toBeNull()
   })
 
   it('accepts nullable V5 additive blocks when explicitly set to null', () => {

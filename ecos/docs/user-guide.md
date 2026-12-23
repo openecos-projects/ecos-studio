@@ -33,6 +33,7 @@ Chip Viewer, and working with the experimental frontend
   - [Navigation Sidebar](#navigation-sidebar)
   - [Workbench Layout](#workbench-layout)
   - [Home Dashboard](#home-dashboard)
+  - [Project tuning](#project-tuning)
   - [Timing](#timing)
 - [Running the RTL-to-GDS Flow](#running-the-rtl-to-gds-flow)
   - [Starting and Re-running](#starting-and-re-running)
@@ -491,7 +492,7 @@ For backend projects, use the selected project's tabs:
   sweep batches. Expand **Design Spec** to compare measured results against
   project targets, or **Flow Analysis** for additional project metrics.
   Under **Flow Analysis**, use **Dashboard** to inspect project health, QoR
-  trends and the recommended workspace. Select **Step Analysis** to compare
+  trends and the best workspace by QoR. Select **Step Analysis** to compare
   a specific step or investigate a flagged metric across workspaces.
   Start a parameter sweep from a selected workspace to create
   variants. Use the batch controls to queue runs and inspect their progress.
@@ -555,6 +556,26 @@ fit controls to follow the connections to Harden and the signoff review.
 
 A stale-result notice identifies evidence produced with an earlier
 configuration. Rerun the affected steps before using it for signoff.
+
+### Project tuning
+
+Select a backend workspace and open **Project tuning** from the project page
+or **Engineering Analysis → Project tuning** from the workspace. QoR remains
+the source of scores and quality assessments. Its diagnostic clues describe
+what to investigate. Use Project tuning to decide which experiment to try.
+
+1. Choose objectives and constraints. Compare the current results with an
+   earlier workspace in this project. Review any missing evidence or blockers
+   before interpreting a change in power, performance or area.
+2. Check the source of a candidate and any conflicting observations. A recorded
+   QoR hint or a default value alone does not select a candidate.
+3. Preview a parameter change to see the first affected step and the estimated
+   runtime and peak memory. Check the sample counts and missing steps. A single
+   run gives a reference value, and a partial estimate leaves out missing data.
+
+The preview leaves saved parameters and flow results unchanged. Use the
+existing workspace controls when you decide to run an experiment. Return to
+QoR and the signoff checklist to assess its measured result.
 
 ### Timing
 

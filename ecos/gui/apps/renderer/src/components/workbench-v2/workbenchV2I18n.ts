@@ -8,7 +8,7 @@ export const analysisTabLabels = {
   verification: ['Verification', '物理验证'],
   power: ['Power & Integrity', '功耗与完整性'],
   convergence: ['Convergence & Compute', '收敛与算力'],
-  quality: ['Chip quality', '芯片质量'],
+  quality: ['Project tuning', '项目调优'],
 } as const satisfies Record<AnalysisTab, readonly [string, string]>
 
 const messages = {

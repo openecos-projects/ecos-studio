@@ -134,6 +134,21 @@ it('inspects disk and CPU and separates absent tools, missing checks, and synthe
   expect(data.missingChecks).toContain('drc')
 })
 
+it('reports the synthesis population and explicit outline separately from later implementation rows', async () => {
+  const context = await fixture()
+  const { snapshot } = context
+  snapshot.parameters = { die: { size: [251.25, 258] } }
+  const reading = snapshot.engineeringSnapshot!.metrics[0]
+  snapshot.engineeringSnapshot!.metrics = [
+    { ...reading, scope: 'synthesis', id: 'synthesis_cell_count', value: 20792 },
+    { ...reading, scope: 'timing_optimization', id: 'std_cell_count', value: 25509 },
+  ]
+  expect(await experimentReadiness(context)).toMatchObject({
+    cells: 20792,
+    fixedFrame: true,
+  })
+})
+
 it('never hashes unregistered hard links', async () => {
   const ctx = await fixture()
   await link(ctx.source, join(ctx.snapshot.directory, 'outside.v'))

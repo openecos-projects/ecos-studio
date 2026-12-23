@@ -166,7 +166,9 @@ function launch(payload: AutoClosureSweepPayload, recipes: AutoClosurePreset9T[]
         prefix: payload.prefix,
         policy: selectedPolicy,
         recipes: recipes.map((r) => r.id),
-        coreUtil: props.coreUtil,
+        ...(props.workspaceId
+          ? { sourceWorkspaceId: props.workspaceId }
+          : { coreUtil: props.coreUtil }),
       }),
     'write',
   )

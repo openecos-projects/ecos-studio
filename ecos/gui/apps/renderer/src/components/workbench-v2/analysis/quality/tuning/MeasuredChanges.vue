@@ -1,30 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { duration } from '../../analysisFormat'
 import { formatValue, qualityTone } from '../qualityLabels'
-import type { Experiment, TuningProps } from './tuningModel'
+import type { TuningProps } from './tuningModel'
 import { displayMetrics, useTuningLabels } from './tuningLabels'
 
-const props = defineProps<
-  Pick<TuningProps, 'report' | 'locale'> & { disabled: boolean }
->()
-const emit = defineEmits<{ draft: [experiment: Experiment] }>()
+const props = defineProps<Pick<TuningProps, 'report' | 'locale'>>()
 const { t, term, metric, value } = useTuningLabels(props)
 const comparison = computed(() => props.report.comparison)
 const workspaces = computed(
   () => new Map(props.report.history.workspaces.map((w) => [w.workspaceId, w])),
-)
-const points = computed(
-  () => new Map(comparison.value.points.map((p) => [p.workspaceId, p])),
-)
-const units = computed(
-  () => new Map(comparison.value.catalog.map((m) => [m.metric, m.unit])),
-)
-const editable = computed(
-  () =>
-    new Set(
-      props.report.parameters.records.filter((r) => !r.outputOnly).map((r) => r.key),
-    ),
 )
 const search = ref('')
 const deltas = computed(() => {
@@ -39,21 +23,6 @@ const changedCorner = computed(() =>
   ),
 )
 
-function readings(id: string, keys: string[]) {
-  const metrics = points.value.get(id)?.metrics
-  return (
-    displayMetrics(
-      comparison.value,
-      keys.map((metric) => ({ metric })),
-    )
-      .map(
-        ({ metric: key }) =>
-          metric(key) + ' ' + formatValue(metrics?.[key], units.value.get(key)),
-      )
-      .join(' · ') || '—'
-  )
-}
-
 function signed(n: number | null) {
   return (n != null && n > 0 ? '+' : '') + formatValue(n)
 }
@@ -63,8 +32,11 @@ function signed(n: number | null) {
   <section v-if="comparison.baselineId" class="ea-card">
     <header class="ea-toolbar">
       <h3>
-        {{ t('Measured changes', '实测变化') }} · {{ comparison.baselineId }} →
-        {{ report.workspaceId }}
+        {{ t('Measured changes', '实测变化') }} · {{ comparison.baselineId }}
+        <template v-if="workspaces.has(comparison.baselineId)">
+          · r{{ workspaces.get(comparison.baselineId)?.workspaceRevision }}</template
+        >
+        → {{ report.workspaceId }} · r{{ report.workspaceRevision }}
       </h3>
       <span class="ea-pill" :data-tone="qualityTone(comparison.match)">{{
         term(comparison.match)
@@ -179,55 +151,5 @@ function signed(n: number | null) {
         </table>
       </div>
     </details>
-  </section>
-  <section v-if="comparison.experiments.length" class="ea-card">
-    <h3>{{ t('One-parameter trials to verify', '待验证的单参数试验') }}</h3>
-    <article
-      v-for="e in comparison.experiments"
-      :key="e.workspaceId + '/' + e.key"
-      class="qt-panel ea-stack"
-    >
-      <header class="ea-toolbar">
-        <strong
-          ><code>{{ e.key }}</code> · {{ value(e.from) }} → {{ value(e.to) }}</strong
-        >
-        <span class="ea-pill" :data-tone="e.type === 'replay' ? 'warn' : 'neutral'">
-          {{
-            e.type === 'replay'
-              ? t('Observation only · unverified', '仅历史观察 · 条件未核验')
-              : t('Independent check needed', '需独立复验')
-          }}
-        </span>
-      </header>
-      <div class="ea-row">
-        <span
-          >{{ t('Current to observed', '当前 → 历史观察') }} · {{ report.workspaceId }} →
-          {{ e.workspaceId }}</span
-        >
-        <span
-          >{{ t('Recorded cost', '实测代价') }} ·
-          {{ duration(workspaces.get(e.workspaceId)?.elapsedSeconds) }} ·
-          {{ formatValue(workspaces.get(e.workspaceId)?.peakRssMiB, 'MiB') }}</span
-        >
-        <span
-          >{{ t('Samples', '样本') }} {{ e.repeats }} · {{ t('Conflicts', '冲突') }}
-          {{ e.conflicts }}</span
-        >
-      </div>
-      <div>{{ t('Improved', '改善') }} · {{ readings(e.workspaceId, e.improved) }}</div>
-      <div>{{ t('Regressed', '回退') }} · {{ readings(e.workspaceId, e.regressed) }}</div>
-      <div class="ea-toolbar">
-        <span class="ea-muted qt-grow">{{ e.checks.map(term).join(' · ') }}</span>
-        <button
-          v-if="editable.has(e.key) && e.to !== '[redacted]'"
-          class="ea-btn"
-          type="button"
-          :disabled="disabled"
-          @click="emit('draft', e)"
-        >
-          {{ t('Add to preview draft', '添加到预览草稿') }}
-        </button>
-      </div>
-    </article>
   </section>
 </template>

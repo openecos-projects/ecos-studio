@@ -232,6 +232,7 @@ const available = computed(() => {
     (s?.power && Object.values(s.power).some((v) => v.available)) ||
     props.comparison?.score != null ||
     ext.value?.interimScore != null ||
+    ext.value?.prescriptions?.length ||
     (props.specMetrics && Object.values(props.specMetrics).some((v) => v != null))
   )
 })
@@ -268,12 +269,22 @@ const available = computed(() => {
           <span class="ea-pill" :data-tone="verdict.tone"
             >{{ t('gate') }} · {{ verdict.text }}</span
           >
+          <button
+            v-if="comparison"
+            type="button"
+            class="ea-btn"
+            :title="t('qorTuningNote')"
+            @click="emit('navigate-tab', 'quality')"
+          >
+            {{ t('quality') }}
+            <i class="ri-arrow-right-line" aria-hidden="true" />
+          </button>
         </div>
       </header>
       <div
         v-if="ext?.preRouteEarlyWarning?.triggered"
         class="ea-note"
-        :data-tone="ext.preRouteEarlyWarning.severity === 'PRUNE' ? 'bad' : 'warn'"
+        data-tone="warn"
         role="status"
       >
         <div class="ea-toolbar">
@@ -284,13 +295,8 @@ const available = computed(() => {
               ext.preRouteEarlyWarning.reasons.join(' · ')
             }}</span>
           </div>
-          <span v-if="ext.preRouteEarlyWarning.rerunFromStep" class="ea-muted">
-            {{ t('rerunFrom') }} · {{ ext.preRouteEarlyWarning.rerunFromStep }}
-          </span>
         </div>
-        <div v-if="ext.preRouteEarlyWarning.recommendedAction" class="ea-muted">
-          {{ ext.preRouteEarlyWarning.recommendedAction }}
-        </div>
+        <div class="ea-muted">{{ t('preRouteAdvice') }}</div>
       </div>
       <AnalysisKpiStrip
         :items="items"
@@ -381,7 +387,11 @@ const available = computed(() => {
         </div>
       </section>
       <section v-if="ext?.prescriptions?.length" class="ea-card">
-        <h3>{{ t('prescriptions') }} · {{ ext.prescriptions.length }}</h3>
+        <header class="ea-toolbar">
+          <h3>{{ t('prescriptions') }} · {{ ext.prescriptions.length }}</h3>
+          <span class="ea-pill">{{ t('qorReference') }}</span>
+        </header>
+        <p class="ea-muted">{{ t('qorTuningNote') }}</p>
         <div class="ea-stack ea-queue">
           <div
             v-for="item in ext.prescriptions"
@@ -391,25 +401,15 @@ const available = computed(() => {
           >
             <div class="ea-toolbar">
               <div class="ea-row">
-                <span class="ea-pill">#{{ item.priorityRank }}</span>
+                <span v-if="item.confidence" class="ea-pill">{{ item.confidence }}</span>
                 <strong>{{ item.title }}</strong>
                 <span class="ea-muted">{{
                   formatRootCauseTitle(item.rootCauseCode)
                 }}</span>
               </div>
-              <div class="ea-row">
-                <span v-if="item.rerunFromStep" class="ea-muted">
-                  {{ t('rerunFrom') }} · {{ item.rerunFromStep }}
-                </span>
-                <button
-                  v-if="item.rerunFromStep"
-                  type="button"
-                  class="ea-btn"
-                  @click="emit('open-params-step', item.rerunFromStep)"
-                >
-                  {{ t('params') }}
-                </button>
-              </div>
+              <span v-if="item.rerunFromStep" class="ea-muted">
+                {{ t('rerunFrom') }} · {{ item.rerunFromStep }}
+              </span>
             </div>
             <div class="ea-muted">{{ item.summary }}</div>
             <div v-if="formatParamPatchEntries(item.paramPatch).length" class="ea-row">

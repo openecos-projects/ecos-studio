@@ -209,11 +209,17 @@ const best = computed(() => {
             {{ c.goalCheck?.summary }} · 得分 {{ c.score ?? '—' }}
           </p>
           <p v-if="c.failureSummary">{{ c.failureSummary }}</p>
+          <div v-if="c.preRouteWarning" class="stack evidence">
+            <strong data-state="warn"
+              >布线前风险提示 · {{ c.preRouteWarning.stage }}</strong
+            >
+            <p>{{ c.preRouteWarning.summary }}</p>
+          </div>
           <div v-if="c.pruneDetails" class="stack evidence">
             <strong data-state="warn"
               >{{
                 c.pruneDetails.reason === 'pruned_pre_route_congestion'
-                  ? 'L2 布线前拥塞早停'
+                  ? '历史记录 · L2 布线前拥塞早停'
                   : '候选剪枝'
               }}
               · {{ c.pruneDetails.stage }}</strong

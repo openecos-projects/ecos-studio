@@ -214,7 +214,10 @@ function sample() {
 }
 
 async function render(source: QualitySource) {
-  const view = mount(QualityPanel, { props: { source, revision: 12 } })
+  const view = mount(QualityPanel, {
+    attachTo: document.body,
+    props: { source, revision: 12 },
+  })
   await flushPromises()
   return view
 }
@@ -249,6 +252,79 @@ it('scopes native timing IDs to their corner and opens the existing LVS probe', 
   }
 })
 
+it('starts with tuning goals and links scores to QoR and signoff to the original checks', async () => {
+  const source = sourceFor()
+  const view = await render(source)
+  const current = () =>
+    view.get('[data-quality-tab][aria-pressed=true]').attributes('data-quality-tab')
+  expect(current()).toBe('comparison')
+  expect(view.get('h2').text()).toBe('项目调优')
+  expect(view.get('.qa-header').text()).toContain('评分见 QoR，签核请核对原始检查记录')
+  expect(view.get('.qa-header').text()).toContain('不修改参数或运行流程')
+  expect(
+    view
+      .get('.qa-main')
+      .findAll('button')
+      .map((item) => item.text()),
+  ).toEqual(['目标与建议', '项目历史与资源', '调参预览'])
+  expect(view.find('[data-state]').exists()).toBe(false)
+  expect(view.find('.qa-finding').exists()).toBe(false)
+  const baseline = () => view.get<HTMLInputElement>('.qa-tuning input[list]')
+  await baseline().setValue('baseline_draft')
+  await view.get('[data-quality-tab=timing]').trigger('click')
+  expect(current()).toBe('timing')
+  expect(view.get('.qa-tuning').isVisible()).toBe(false)
+  await view.get('[data-quality-tab=comparison]').trigger('click')
+  expect(baseline().element.value).toBe('baseline_draft')
+  setLocale('en')
+  await flushPromises()
+  expect(view.get('h2').text()).toBe('Project tuning')
+  expect(view.text()).toContain('See QoR for scores and the original checks for signoff')
+  await view.get('[data-action=qor]').trigger('click')
+  expect(view.emitted('overview')).toEqual([[]])
+  expect(source.read).toHaveBeenCalledTimes(1)
+})
+
+it('opens the evidence behind ECC guidance without proposing another action or value', async () => {
+  const report = sample()
+  report.tuning = {
+    ruleVersion: 'ecc.tuning/1',
+    decisionDigest: 'a'.repeat(64),
+    action: 'resolve_blockers',
+    reasons: ['gate_blocked'],
+    selection: null,
+    references: [],
+    omitted: 0,
+  }
+  const source = sourceFor(parseQualityAnalysisReport(report))
+  const view = await render(source)
+  expect(view.findAll('.qt-decision')).toHaveLength(1)
+  expect(view.find('.qt-legacy').exists()).toBe(false)
+  await view.get('[data-action=resolve_blockers] header button').trigger('click')
+  expect(view.get('[data-quality-tab=diagnostics]').attributes('aria-pressed')).toBe(
+    'true',
+  )
+  expect(view.findAll('.qa-origin')).toHaveLength(report.findings.length)
+  expect(view.find('.qt-suggestion').exists()).toBe(false)
+  expect(source.read).toHaveBeenCalledTimes(1)
+})
+
+it('routes a workspace link to parameter preview or history without submitting edits', async () => {
+  const source = sourceFor()
+  const view = mount(QualityPanel, {
+    props: { source, revision: 12, initialSection: 'parameters' },
+  })
+  await flushPromises()
+  expect(view.get('[data-quality-tab=parameters]').attributes('aria-pressed')).toBe(
+    'true',
+  )
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+  await view.setProps({ initialSection: 'resources' })
+  expect(view.get('[data-quality-tab=resources]').attributes('aria-pressed')).toBe('true')
+  expect(view.get('input[inputmode=numeric]').isVisible()).toBe(true)
+  expect(source.read).toHaveBeenCalledTimes(1)
+})
+
 it('explains evidence gaps in both languages without translating source IDs or unknown codes', async () => {
   const report = sample()
   const entries = [
@@ -281,6 +357,7 @@ it('explains evidence gaps in both languages without translating source IDs or u
     step: 'custom_step',
   }))
   const view = await render(sourceFor(report))
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
   for (const locale of ['zh-CN', 'en'] as const) {
     setLocale(locale)
     await flushPromises()
@@ -297,21 +374,22 @@ it('explains evidence gaps in both languages without translating source IDs or u
   }
 })
 
-it('separates all five decisions and links a measured finding to the exact path and baseline proof', async () => {
+it('links a recorded constraint to its source, exact path and baseline without a second verdict', async () => {
   const source = sourceFor()
   const view = await render(source)
   expect(source.read).toHaveBeenCalledExactlyOnceWith(
     { expectedRevision: 12 },
     expect.any(AbortSignal),
   )
-  expect(view.findAll('[data-state]').map((row) => row.get('dd').text())).toEqual([
-    '门禁拦截',
-    '阻断',
-    '部分完成',
-    '阻断',
-    '已排除',
-  ])
-  expect(view.get('[data-state=gate]').attributes('data-tone')).toBe('bad')
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+  expect(view.find('[data-state]').exists()).toBe(false)
+  expect(view.text()).toContain('调优约束与观察记录')
+  expect(view.text()).toContain('门禁拦截')
+  expect(view.text()).toContain('部分完成')
+  expect(view.text()).toContain('synthesis → harden')
+  expect(view.get('.qa-origin').text()).toContain('门禁')
+  expect(view.get('.qa-origin').text()).toContain('来源')
+  expect(view.get('.qa-origin').text()).toContain('qor.sta.setup_closed')
   expect(view.get('.qa-finding[data-tone=warn]').text()).toContain('qor.sta.drv_clean')
   expect(view.text()).toContain('sta.qor')
   expect(view.text()).toContain('缺少该指标的实测值')
@@ -341,6 +419,63 @@ it('separates all five decisions and links a measured finding to the exact path 
   expect(source.read).toHaveBeenCalledTimes(1)
 })
 
+it('opens the exact physical check or worst timing corner selected in a recorded constraint', async () => {
+  const report = sample()
+  report.timing.hold.wnsCorner = 'hold_only'
+  report.findings[0]!.action = 'trace_connectivity'
+  report.findings[1]!.action = 'review_hold_paths'
+  const source = sourceFor(report)
+  const view = await render(source)
+  const inspect = async (entry: string) => {
+    await view.get('[data-quality-tab=diagnostics]').trigger('click')
+    await view.get(entry).trigger('click')
+  }
+  for (const [link, check] of [
+    ['[data-action=trace_connectivity]', 'lvs'],
+    ['[data-metric=drc]', 'drc'],
+    ['[data-metric=lvs]', 'lvs'],
+  ] as const) {
+    await inspect(link)
+    expect(view.get('[data-check][aria-pressed=true]').attributes('data-check')).toBe(
+      check,
+    )
+  }
+  for (const [link, check, corner] of [
+    ['[data-action=review_hold_paths]', 'hold', 'hold_only'],
+    ['[data-metric=setup]', 'setup', 'slow'],
+    ['[data-metric=hold]', 'hold', 'hold_only'],
+  ] as const) {
+    await inspect(link)
+    expect(view.get<HTMLSelectElement>('[aria-label="路径类型"]').element.value).toBe(
+      check,
+    )
+    expect(view.get<HTMLSelectElement>('[aria-label="路径角"]').element.value).toBe(
+      corner,
+    )
+  }
+  expect(source.read).toHaveBeenCalledTimes(1)
+  expect(source.locate).not.toHaveBeenCalled()
+})
+
+it('takes a source check to its matching evidence, execution record or existing QoR view', async () => {
+  const report = sample()
+  report.findings[0]!.action = 'verify_coverage'
+  report.findings[1]!.action = 'verify_scope'
+  report.findings.push({ ...report.findings[1]!, id: 'check.qor', action: 'review_gate' })
+  const source = sourceFor(report)
+  const view = await render(source)
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+  expect(view.find('.qa-section details[open]').exists()).toBe(false)
+  await view.get('[data-action=verify_coverage]').trigger('click')
+  expect(view.get('.qa-section details[open]').text()).toContain('step.stats')
+  await view.get('[data-action=verify_scope]').trigger('click')
+  expect(view.findAll('.qa-section details[open]')).toHaveLength(2)
+  expect(view.get('.qa-section details[open]').text()).toContain('synthesis → harden')
+  await view.get('[data-action=review_gate]').trigger('click')
+  expect(view.emitted('overview')).toEqual([[]])
+  expect(source.read).toHaveBeenCalledTimes(1)
+})
+
 it('keeps explicit physical totals apart from previews, correlations and unavailable coordinates', async () => {
   const source = sourceFor()
   const view = await render(source)
@@ -348,6 +483,12 @@ it('keeps explicit physical totals apart from previews, correlations and unavail
   expect(view.text()).toContain('MET2')
   expect(view.text()).toContain('311.65, 397.405, 311.75, 397.475')
   expect(view.text()).toContain('仅作空间关联')
+  expect(view.text()).toContain('不能仅凭早期溢出判定布线失败或需要扩面积')
+  setLocale('en')
+  await flushPromises()
+  expect(view.text()).toContain('Check post-route measurements.')
+  setLocale('zh-CN')
+  await flushPromises()
   await view.get('[data-action=locate-drc]').trigger('click')
   expect(source.locate).toHaveBeenCalledWith({
     kind: 'drc',
@@ -359,6 +500,7 @@ it('keeps explicit physical totals apart from previews, correlations and unavail
   expect(view.text()).toContain('DBU')
   expect(view.text()).toContain('10, 20, 30, 40')
   expect(view.text()).toContain('明细可能只覆盖部分标记')
+  expect(view.text()).not.toContain('仅凭早期溢出')
   expect(view.text()).not.toContain('MET2')
   setLocale('en')
   await view.get('[data-quality-tab=power]').trigger('click')
@@ -374,7 +516,7 @@ it('keeps explicit physical totals apart from previews, correlations and unavail
 it('retains the last successful report after stale history refreshes, then re-reads the baseline', async () => {
   const source = sourceFor()
   const view = await render(source)
-  await view.get('[data-quality-tab=tuning]').trigger('click')
+  await view.get('[data-quality-tab=resources]').trigger('click')
   source.read.mockResolvedValueOnce({ ok: false, error: 'stale' })
   await view.get('input[inputmode=numeric]').setValue('5')
   await view.get('form').trigger('submit')
@@ -395,13 +537,61 @@ it('retains the last successful report after stale history refreshes, then re-re
 it('focuses a finding parameter without writing or pre-filling a proposed value', async () => {
   const source = sourceFor()
   const view = await render(source)
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
   await view.get('.qa-finding .qa-tags button').trigger('click')
-  expect(view.get('[data-quality-tab=tuning]').attributes('aria-pressed')).toBe('true')
+  expect(view.get('[data-quality-tab=parameters]').attributes('aria-pressed')).toBe(
+    'true',
+  )
   expect(view.get('.qa-tuning').text()).toContain('floorplan.core_util')
   expect(view.get('.qa-tuning').text()).toContain('0.7')
   expect(view.get('.qa-tuning').text()).toContain('0.4')
   expect(source.read).toHaveBeenCalledTimes(1)
   expect(source.locate).not.toHaveBeenCalled()
+})
+
+it('shows unsupported settings only as historical evidence, including expanded lists and overrides', async () => {
+  const report = sample()
+  const key = 'custom_step.trace_option'
+  const original = report.parameters.records[0]!
+  report.parameters.records.push({
+    ...original,
+    key,
+    support: {
+      schemaVersion: 1,
+      catalogued: true,
+      native: 'unsupported',
+      basis: 'source',
+      sourceVersion: 'b'.repeat(40),
+      consumption: 'unknown',
+      improved: null,
+      recommendable: false,
+    },
+  })
+  report.findings[0]!.relatedKeys = [key, original.key]
+  report.findings[1]!.relatedKeys = [original.key, 'partial.missing_record', key]
+  const source = sourceFor(parseQualityAnalysisReport(report))
+  const view = await render(source)
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+  const rows = () =>
+    view
+      .findAll('.qa-section .qa-tags .qa-source')
+      .filter((row) => row.text().includes(key))
+  expect(rows()).toHaveLength(3)
+  expect(rows().every((row) => row.text().includes('原生工具不支持，仅供追溯'))).toBe(
+    true,
+  )
+  expect(view.get('.qa-section').text()).toContain(
+    'partial.missing_record · 未提供参数记录',
+  )
+  expect(view.findAll('.qa-section .qa-tags button').map((item) => item.text())).toEqual(
+    Array(3).fill(original.key + ' ↗'),
+  )
+  setLocale('en')
+  await flushPromises()
+  expect(rows()[0]!.text()).toContain(
+    'Unsupported by the native tool. Historical record only.',
+  )
+  expect(source.read).toHaveBeenCalledTimes(1)
 })
 
 it('discards mismatched revisions and never exposes transport error details', async () => {
@@ -459,10 +649,13 @@ it('selects measured peaks independently without promoting generated settings to
     { ...base, step: 'verification', currentSeconds: 4, currentPeakRssMiB: 98 },
   ]
   const view = await render(sourceFor(report))
+  await view.get('[data-quality-tab=diagnostics]').trigger('click')
   expect(view.get('[data-resource=elapsed] dd').text()).toBe('18 s · layout')
   expect(view.get('[data-resource=memory] dd').text()).toBe('125.75 MiB · optimization')
   expect(view.text()).toContain('仅有一个工作区作为参考')
-  expect(view.text()).not.toContain('floorplan.core_util')
+  expect(view.get('.qa-section').text()).not.toContain('floorplan.core_util')
+  await view.get('[data-action=resources]').trigger('click')
+  expect(view.get('[data-quality-tab=resources]').attributes('aria-pressed')).toBe('true')
   expect(formatValue(11234567)).toBe('11234567')
 })
 

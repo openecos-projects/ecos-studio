@@ -18,6 +18,8 @@ import type { RunnerTask, RunnerTaskExecutor } from './runnerSessions'
 import type { RunnerJob } from './runnerJobs'
 import { autopilotExecutor } from './autopilotExecutor'
 import { tuningExecutor } from './tuningExecutor'
+import { checkPendingSettings } from './floorplanSettings'
+import type { TuningParameters } from './tuningParameters'
 
 export interface ExecutionOptions {
   assess?: PpaPreflight
@@ -33,6 +35,7 @@ export interface ExecutionContext extends RunnerTask {
   assess?: PpaPreflight
   job: RunnerJob
   ecc: EccExecutionAdapter
+  tuningScope?: { source: string; parameters: TuningParameters }
   run(input: StepInput): Promise<EccOutcome>
 }
 async function executeStep(ctx: ExecutionContext, input: StepInput, pollMs: number) {
@@ -85,6 +88,8 @@ async function executeStep(ctx: ExecutionContext, input: StepInput, pollMs: numb
     }
     if (!state) {
       signal.throwIfAborted()
+      await checkPendingSettings(ctx, step)
+      signal.throwIfAborted()
       await ecc.prepare(step)
       signal.throwIfAborted()
       await ecc.launch(step)
@@ -112,6 +117,14 @@ export function safeOperationalErrorMessage(error: unknown, key?: string): strin
   const reason = error instanceof EccCliCommandError ? (error.code ?? message) : message
   if (reason.includes('flow_range_invalid'))
     return 'ECC 流程范围无效，请检查工作区的流程步骤与跳过配置。'
+  if (reason.includes('unsupported_tuning_setting'))
+    return '待执行方案包含当前工具不支持的参数，请重新生成调优方案。'
+  if (reason.includes('unsafe_floorplan_setting'))
+    return '待执行方案与当前布图配置或拥塞证据不符，请重新生成调优方案。'
+  if (reason.includes('missing_tuning_catalog'))
+    return '当前 ECC 参数目录不可用，请检查 ECC 版本与工程配置。'
+  if (reason.includes('no_supported_tuning_setting'))
+    return '当前步骤范围没有可用的调参方案，请核对参数支持情况与最早生效步骤。'
   if (reason.includes('revision_conflict'))
     return '工作区版本已变化，请刷新工作区后重试。'
   if (reason.includes('workspace_busy') || /workspace busy/i.test(message))

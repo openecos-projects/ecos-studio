@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "77cf884e8c3b5155e488f5a58ff3cae4904c5502",
+  "sourceCommit": "8958659e4b6c9f4bad30a30f6d79ca787cec9b2f",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -23,7 +23,7 @@
     },
     {
       "path": "ai-core/src/areaEstimator.test.ts",
-      "sha256": "e712d881d1c9a160667fc64861f10dfa60529678f49aaafd1f77d472d1a5ed32"
+      "sha256": "9268e65e11014144027c0292a33bfed4d5cbc61fdd14dcf739711a0537965b7c"
     },
     {
       "path": "ai-core/src/areaEstimator.ts",
@@ -39,7 +39,7 @@
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "404616e75a376befd8ec555876b0cf731f6c0c4b3c52e43696547a777adf3778"
+      "sha256": "780a05ff6f0a43e69230bd56a0c8103dac71365137aafde2bce83cc95e214c71"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -55,7 +55,7 @@
     },
     {
       "path": "ai-core/src/diagnosis.ts",
-      "sha256": "44b311af006c61469f8e155bdf2ab6f6d2cb5dd6779628b856ebcb04f1cb532b"
+      "sha256": "f3ef024f7f2e6426f2e3a81374f8b58267e49a8e36a0eba3cabff52a9ebc195f"
     },
     {
       "path": "ai-core/src/eventNormalizer.ts",
@@ -63,23 +63,31 @@
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "f47d51e1cc58ea38f8b5101e85bad197d46852b7f9109297f2a72d89c4299b99"
+      "sha256": "e58e00aee072f2cac2d8aa4771d2c412455e5d711bc87241878ea6772df736f8"
     },
     {
       "path": "ai-core/src/index.ts",
-      "sha256": "acbd4eef6c81db85406959ae55922177777c696d619be7a9349e8fd9999a9ee9"
+      "sha256": "e4b921ec361ac617b789305a1a3fa5af935d0452630f5c738a58448120f0ba58"
     },
     {
       "path": "ai-core/src/intake.ts",
       "sha256": "dae77e83a171fe9fc36e74a33d8af025f8289840d7c1d2daab54fc28c1cb1a85"
     },
     {
+      "path": "ai-core/src/physicalEvidence.test.ts",
+      "sha256": "9eff0336cdf228e7e8547bc607d3476d58585280f1431000baaed6b969cc1d2c"
+    },
+    {
+      "path": "ai-core/src/physicalEvidence.ts",
+      "sha256": "7b53384eb0af6dce9eb7e25772b250ab51a73647b238af914c71a5bbe58b78dd"
+    },
+    {
       "path": "ai-core/src/playbook.ts",
-      "sha256": "cfec4fc3fc6ee93eaa522be783b867ef2b0983741673e9537568dfb31ba6d811"
+      "sha256": "d4c5ba637afa35ce22a487baae1fc2e0d677914d548dd310bb200ec5626c35f0"
     },
     {
       "path": "ai-core/src/ppaSolver.ts",
-      "sha256": "81b79584239d00a44cc72ccdf516d1df3df98cfda969fa7745ec3bf97e7a66aa"
+      "sha256": "b8f30a1c0f788b6d4121f917fbcd63cd41431c489b5877bbef781e7cdfdcdac1"
     },
     {
       "path": "ai-core/src/proposalPolicy.test.ts",
@@ -107,11 +115,11 @@
     },
     {
       "path": "ai-core/src/tuning.ts",
-      "sha256": "3e403c75a2b63fe6705309e97b868d34e9ef2a1fd5eece302da758655f2c8142"
+      "sha256": "429881a97d308f717316b40e3a1a3386b0d41d6cbee503d04413ad507625c628"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
-      "sha256": "798e472e137c4e71bbc702438381900a3925cb16c8445e7988c96b1e1294a06d"
+      "sha256": "50a50d6702cf48dfb014c8955e83b13a084e7066af3bf865613f6297700e1d07"
     },
     {
       "path": "ai-core/src/verilog.ts",
@@ -135,11 +143,11 @@
     },
     {
       "path": "ai-ui/src/components/AiAutoClosurePanel.vue",
-      "sha256": "e3eaea291392a7d721d5e09f8a1a1ec9edd4c42bbec587159e39819cefcb7b33"
+      "sha256": "754f9db3915fcf33f538b807204ff9e945cdf71240fa43bc1d269ef3f373f5b3"
     },
     {
       "path": "ai-ui/src/components/AiAutoTuningPanel.vue",
-      "sha256": "52b8c82f8ab1f386de4bf0a71d571585d8ee9ae0effb3b3f2bb002f9ec41b252"
+      "sha256": "bbf1044d4d697b6c73e2e51e338e0a8c11720778452542b16acdb6828d587b77"
     },
     {
       "path": "ai-ui/src/components/AiAutopilotDecisionCard.vue",
@@ -195,7 +203,7 @@
     },
     {
       "path": "ai-ui/src/components/AiPhase2Cards.test.ts",
-      "sha256": "9e70c6ba487eee981c783c9e510d68a456d6a581e469aaba15cf535291c19154"
+      "sha256": "17867259fffe76020cb9e9471cfb73bd448309a46c54ee39770137632d39c12c"
     },
     {
       "path": "ai-ui/src/components/AiPhase3Cards.test.ts",
@@ -274,5 +282,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "bd6238472cd8e62121a605662ef94968b3b87c2aaf5bedefebd54c2cf9bc1619"
+  "bundleSha256": "08977c1d760e095309c322ed546485bd67c0dc4c0108c62a13dcfc6807e55d63"
 }

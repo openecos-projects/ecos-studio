@@ -263,9 +263,7 @@
                   @click="openWorkspace(selectedProject, selectedWorkspace, 'quality')"
                 >
                   <i class="ri-line-chart-line" aria-hidden="true"></i>
-                  <span>{{
-                    locale === 'zh-CN' ? '芯片质量与调参' : 'Chip quality & tuning'
-                  }}</span>
+                  <span>{{ analysisTabLabel('quality') }}</span>
                 </button>
                 <button
                   type="button"
@@ -1141,6 +1139,7 @@
 <script setup lang="ts">
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus } from '../types'
@@ -1245,6 +1244,7 @@ import {
 } from '@/utils/projectHistory'
 
 const { t, locale } = useI18n()
+const { analysisTabLabel } = useWorkbenchI18n()
 const { requestConfirmation } = useConfirmDialog()
 
 type BranchDraft = WorkspaceBranchDraft

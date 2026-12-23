@@ -1,3 +1,9 @@
+import {
+  ICS55_DEFAULT_CORE_UTIL,
+  isConfirmedCongestion,
+  nextCoreUtilForCongestion,
+  type RoutingEvidence,
+} from './physicalEvidence.js'
 import type { AiToolPolicy } from './contracts.js'
 import { mapAutoClosureWorkspacePrefix } from './proposalPolicy.js'
 
@@ -9,15 +15,17 @@ export type ClosureRecipe9TId = 'balanced_9t' | 'timing_9t' | 'congestion_9t'
 
 export interface ClosureRecipeCurrentParams {
   coreUtil?: number | null
+  fixedOutline?: boolean
   targetDensity?: number | null
   ctsMaxFanout?: number | null
   stopOverflow?: number | null
 }
 
-export interface ClosureRecipeMetrics {
+export interface ClosureRecipeMetrics extends RoutingEvidence {
+  plannedCoreUtil?: number | null
+  stdCellUtilization?: number | null
   setupWnsNs?: number | null
   holdWnsNs?: number | null
-  drcCount?: number | null
   dieAreaUm2?: number | null
   coreUtilization?: number | null
 }
@@ -97,7 +105,6 @@ const PARAM_LABELS: Readonly<Record<string, string>> = {
   'timing_opt.hold_margin': '保持时间裕量 (ns)',
   'cts.max_fanout': '时钟最大扇出',
   'cts.skew_bound': '时钟偏斜上限 (ns)',
-  'qor.profile': 'QoR 评分偏好',
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -140,57 +147,68 @@ export function buildIcs55_9tClosureRecipes(
   const hasTimingViolation =
     (isFiniteNumber(metrics?.setupWnsNs) && metrics.setupWnsNs < 0) ||
     (isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0)
-  const hasDrcViolation = isFiniteNumber(metrics?.drcCount) && metrics.drcCount > 0
-
-  // Adapt congestion recipe gently if current core_util is already <= 0.42 without clamping tiny MPC66 util upward
-  const currentUtil = isFiniteNumber(params?.coreUtil) ? params.coreUtil : null
-  const congestionUtil =
-    currentUtil !== null && currentUtil <= 0.42
-      ? currentUtil <= 0.25
-        ? round2(clamp(currentUtil, 0.1, 0.25))
-        : round2(clamp(currentUtil - 0.05, 0.2, 0.42))
-      : 0.42
-  const congestionDensity =
-    currentUtil !== null && currentUtil <= 0.42
-      ? round2(clamp(congestionUtil + 0.1, 0.25, 0.52))
-      : 0.52
-
-  const balancedRecommended = !hasTimingViolation && !hasDrcViolation
-  const timingRecommended = hasTimingViolation
-  const congestionRecommended = hasDrcViolation && !hasTimingViolation
+  const fixedOutline = params?.fixedOutline || metrics?.fixedOutline
+  const configured = params?.coreUtil ?? metrics?.plannedCoreUtil
+  const current =
+    isFiniteNumber(configured) && configured > 0 && configured <= 1 ? configured : null
+  const hasExistingLayout = [
+    metrics?.coreUtilization,
+    metrics?.stdCellUtilization,
+    metrics?.dieAreaUm2,
+    metrics?.drcCount,
+    metrics?.routeLaTotalOverflow,
+    metrics?.routeDrTotalViolationCount,
+  ].some(isFiniteNumber)
+  const initial =
+    configured == null && !fixedOutline && !hasExistingLayout
+      ? ICS55_DEFAULT_CORE_UTIL
+      : null
+  const adjusted = nextCoreUtilForCongestion(current, metrics, fixedOutline)
+  const util = (target: number | null): Record<string, number> =>
+    target == null ? {} : { 'floorplan.core_util': target }
+  const congestionUtil = adjusted ?? initial
+  const congestionDensity = round2(
+    clamp((adjusted ?? current ?? ICS55_DEFAULT_CORE_UTIL) + 0.1, 0.25, 1),
+  )
+  const balancedRecommended =
+    !hasTimingViolation &&
+    metrics?.drcCount === 0 &&
+    isFiniteNumber(metrics.setupWnsNs) &&
+    isFiniteNumber(metrics.holdWnsNs)
+  const congestionRecommended = isConfirmedCongestion(metrics)
+  const timingRecommended = hasTimingViolation && !congestionRecommended
+  const preserveHold = isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0
+  const fromStep = initial == null ? 'placement' : 'Floorplan'
 
   return [
     makePreset({
       id: 'balanced_9t',
       suffix: 'balanced_9t',
       title: '9T 均衡稳健',
-      badge: '默认推荐',
+      badge: '均衡参考',
       summary:
-        '平衡核心利用率（0.55）、目标布局密度（0.65）与 CTS 扇出（16），实测兼顾芯片面积、功耗与主频，适合绝大多数 ICS55 9T 设计首轮收敛。',
+        '沿用已有布图配置，比较目标布局密度、CTS 扇出与布局溢出阈值对时序及功耗的影响。',
       tradeoff:
         '面积、功耗与时序均衡，避免过低利用率造成的面积浪费或过高利用率触发拥塞悬崖。',
       recommended: balancedRecommended,
       ...(balancedRecommended
-        ? { recommendReason: 'ICS55 9T 实测校准黄金基线配置' }
+        ? { recommendReason: '当前 Setup、Hold 和 DRC 未见违例，可对照均衡配置。' }
         : {}),
-      fromStep: 'Floorplan',
+      fromStep,
       params: {
-        'floorplan.core_util': 0.55,
+        ...util(initial),
         'placement:place.target_density': 0.65,
         'cts.max_fanout': 16,
         'placement:place.stop_overflow': 0.08,
-        'qor.profile': 'balanced',
       },
     }),
     makePreset({
       id: 'timing_9t',
       suffix: 'timing_9t',
       title: '9T 高频冲刺',
-      badge: '专治 Setup',
-      summary:
-        '采用实测最优利用率（0.55）与 Hold 裕量（0.05 ns），收紧 CTS 偏斜上限（0.06 ns）以释放 Setup 余量并减少缓冲器膨胀。',
-      tradeoff:
-        '将 Hold 裕量校准至 0.05 ns 以换取更高主频与更小缓冲器开销，若出现残余 Hold 违例再针对性抬升。',
+      badge: '时序对照',
+      summary: '调整 CTS 偏斜上限与扇出，比较收敛后的 Setup 和 Hold。',
+      tradeoff: '时钟树调整可能影响短路径，请复核所有时序角。',
       recommended: timingRecommended,
       ...(timingRecommended
         ? {
@@ -200,32 +218,33 @@ export function buildIcs55_9tClosureRecipes(
                 : '检测到时序未闭合',
           }
         : {}),
-      fromStep: 'Floorplan',
+      fromStep,
       params: {
-        'floorplan.core_util': 0.55,
+        ...util(initial),
         'placement:place.target_density': 0.65,
-        'timing_opt.hold_margin': 0.05,
+        ...(preserveHold ? {} : { 'timing_opt.hold_margin': 0.05 }),
         'cts.skew_bound': '0.06',
         'cts.max_fanout': 16,
         'placement:place.stop_overflow': 0.08,
-        'qor.profile': 'timing_critical',
       },
     }),
     makePreset({
       id: 'congestion_9t',
       suffix: 'congestion_9t',
       title: '9T 拥塞与 DRC 保守',
-      badge: '专治 DRC',
-      summary: `适度放松核心利用率（${congestionUtil}）与目标密度（${congestionDensity}），开启布线拥塞感知并结合单元间距与 slew/cap 联合优化以清零 DRC 与热点。`,
-      tradeoff:
-        '芯片面积会适度增大，但布线成功率、电气洁净度（TDRC）与 DRC 清零表现最优。',
+      badge: '布线对照',
+      summary:
+        adjusted == null
+          ? '保持已有外形与核心利用率，检查布线热点并对照拥塞感知布局。'
+          : `布线实测与 DRC 均提示拥塞，试调核心利用率至 ${adjusted}，复查热点与时序。`,
+      tradeoff: '核对版图面积、布线长度与签核结果，单次预警不能证明需要扩大面积。',
       recommended: congestionRecommended,
-      ...(hasDrcViolation
-        ? { recommendReason: `检测到 ${metrics.drcCount} 项 DRC 违例` }
+      ...(congestionRecommended
+        ? { recommendReason: `路由分层阶段存在溢出，最终 DRC 共 ${metrics?.drcCount} 项` }
         : {}),
-      fromStep: 'Floorplan',
+      fromStep: congestionUtil == null ? 'placement' : 'Floorplan',
       params: {
-        'floorplan.core_util': congestionUtil,
+        ...util(congestionUtil),
         'placement:place.target_density': congestionDensity,
         'placement:place.cell_padding_sites': 1,
         'placement:place.routability_opt_flag': 1,
@@ -245,7 +264,11 @@ export function buildIcs55_9tSweepRequest(
   options?: { from?: string; to?: string; prefix?: string; policy?: AiToolPolicy },
   policy: AiToolPolicy | undefined = options?.policy,
 ): AutoClosureSweepPayload {
-  const from = options?.from?.trim() || presets[0]?.fromStep || 'Floorplan'
+  const from =
+    options?.from?.trim() ||
+    presets.find((preset) => preset.fromStep === 'Floorplan')?.fromStep ||
+    presets[0]?.fromStep ||
+    'Floorplan'
   const prefix = options?.prefix?.trim() || 'closure_9t'
   return {
     from,
@@ -258,10 +281,33 @@ export function buildIcs55_9tSweepRequest(
   }
 }
 
-const FAILED_STATUSES = new Set(['failed', 'cancelled', 'oom_killed', 'timeout'])
+const EXCLUDED_STATUSES = new Set([
+  'fail',
+  'failed',
+  'cancelled',
+  'canceled',
+  'oom_killed',
+  'timeout',
+  'blocked',
+  'pruned',
+  'error',
+  'archived',
+  'queued',
+  'pending',
+  'running',
+  'not_started',
+  'not-started',
+  'in_progress',
+  'in-progress',
+  'unstart',
+  'cancelling',
+])
 
-function isFailedCandidate(candidate: ClosureCandidateInput): boolean {
-  return typeof candidate.status === 'string' && FAILED_STATUSES.has(candidate.status)
+export function isExcludedClosureCandidate(candidate: ClosureCandidateInput): boolean {
+  return (
+    typeof candidate.status === 'string' &&
+    EXCLUDED_STATUSES.has(candidate.status.trim().toLowerCase())
+  )
 }
 
 function isTimingClean(candidate: ClosureCandidateInput): boolean {
@@ -275,7 +321,7 @@ function isDrcClean(candidate: ClosureCandidateInput): boolean {
 }
 
 function isSignoffClean(candidate: ClosureCandidateInput): boolean {
-  if (isFailedCandidate(candidate)) return false
+  if (isExcludedClosureCandidate(candidate)) return false
   // A signed result may be the only evidence on a project card. Explicit
   // violations must never be hidden by an older summary on the same card.
   if (candidate.signoffPassed === true) {
@@ -313,9 +359,9 @@ function timingViolationSlack(candidate: ClosureCandidateInput): number {
 }
 
 function compareCandidates(a: ClosureCandidateInput, b: ClosureCandidateInput): number {
-  // 1. Non-failed candidates before failed candidates
-  const aFailed = isFailedCandidate(a) ? 1 : 0
-  const bFailed = isFailedCandidate(b) ? 1 : 0
+  // 1. Keep unfinished and failed trials visible without selecting inherited results.
+  const aFailed = isExcludedClosureCandidate(a) ? 1 : 0
+  const bFailed = isExcludedClosureCandidate(b) ? 1 : 0
   if (aFailed !== bFailed) return aFailed - bFailed
 
   // 2. Full green signoff priority
@@ -366,6 +412,7 @@ export function pickBestClosureCandidate<T extends ClosureCandidateInput>(
 
   const ranked = [...candidates].sort(compareCandidates)
   const winner = ranked[0]
+  if (isExcludedClosureCandidate(winner)) return null
 
   if (isSignoffClean(winner)) {
     const setupText = isFiniteNumber(winner.setupWnsNs)
@@ -380,7 +427,7 @@ export function pickBestClosureCandidate<T extends ClosureCandidateInput>(
   }
 
   if (
-    !isFailedCandidate(winner) &&
+    !isExcludedClosureCandidate(winner) &&
     isDrcClean(winner) &&
     isFiniteNumber(winner.setupWnsNs)
   ) {
@@ -396,7 +443,7 @@ export function pickBestClosureCandidate<T extends ClosureCandidateInput>(
     }
   }
 
-  if (!isFailedCandidate(winner) && isFiniteNumber(winner.qorScore)) {
+  if (!isExcludedClosureCandidate(winner) && isFiniteNumber(winner.qorScore)) {
     return {
       winner,
       tier: 'qor_ranked',

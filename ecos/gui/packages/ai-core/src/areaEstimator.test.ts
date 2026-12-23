@@ -196,7 +196,8 @@ it('uses a single boundary contribution on the measured PPA path', () => {
     cellCount: 10,
   })
   expect(legacy.estimatedGrowthFactor).toBeCloseTo(plan.dEndUm2 / plan.aProdSyn)
-  expect(legacy.recommendedCoreUtil).toBe(plan.scenarios.recommended.recommendedCoreUtil)
+  expect(legacy.recommendedCoreUtil).toBe(legacy.plannedCoreUtil)
+  expect(legacy.shouldAdjust).toBe(false)
 })
 it('degrades requested cell padding on tight grids and honors a zero padding override', () => {
   const measurement = { ...m, mappedStdCellCount: 100 }

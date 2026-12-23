@@ -10,6 +10,7 @@ import { outcome, rtl, TestRunner } from './runnerTestKit'
 import { disconnectRunnerClients, RunnerClient } from './runnerClient'
 import { systemdUserUnitText } from './runnerLifecycle'
 import { validateRtlSourcePath, validateStart } from './runnerValidation'
+import { tuningParameters } from './tuningParameters'
 
 let h: TestRunner
 beforeEach(() => {
@@ -29,6 +30,148 @@ function breakSource() {
 function source() {
   return readFileSync(h.file, 'utf8')
 }
+
+it.each([
+  {
+    plannedCoreUtil: undefined,
+    fixedOutline: false,
+    initial: ['floorplan.core_util=0.45'],
+  },
+  { plannedCoreUtil: 0.15, fixedOutline: false, initial: [] },
+  { plannedCoreUtil: 0.5, fixedOutline: false, initial: [] },
+  { plannedCoreUtil: undefined, fixedOutline: true, initial: [] },
+])(
+  'initializes only a new free design before the first floorplan (%o)',
+  async ({ plannedCoreUtil, fixedOutline, initial }) => {
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      dieArea: null,
+      coreUtilization: null,
+      stdCellUtilization: null,
+      drcCount: null,
+    })
+    await h.start({
+      ecc: {
+        ...h.ecc,
+        configuredFloorplan: async () => ({ ics55: true, plannedCoreUtil, fixedOutline }),
+      },
+    })
+    await h.client.startSession(h.auto())
+    await h.wait('completed')
+    expect(h.launched[0]).toMatchObject({ key: 'scout', sets: initial })
+    expect(
+      h.launched
+        .slice(1)
+        .flatMap((step) => step.sets)
+        .join(' '),
+    ).not.toContain('floorplan.')
+  },
+)
+
+it.each([
+  { drcCount: 0, routeLaTotalOverflow: null, fixedOutline: false, expected: null },
+  { drcCount: 1, routeLaTotalOverflow: 42, fixedOutline: false, expected: null },
+  { drcCount: 57, routeLaTotalOverflow: 0, fixedOutline: false, expected: null },
+  { drcCount: 57, routeLaTotalOverflow: 42, fixedOutline: true, expected: null },
+  { drcCount: 57, routeLaTotalOverflow: 42, fixedOutline: false, expected: 0.45 },
+])(
+  'applies only confirmed routed congestion in managed repair, DRC $drcCount, LA $routeLaTotalOverflow and fixed $fixedOutline',
+  async ({ drcCount, routeLaTotalOverflow, fixedOutline, expected }) => {
+    await h.start({
+      ecc: {
+        ...h.ecc,
+        configuredFloorplan: async () => ({
+          ics55: true,
+          fixedOutline,
+          plannedCoreUtil: 0.5,
+        }),
+      },
+    })
+    h.respond = (s) =>
+      s.key === 'first_pass'
+        ? {
+            ...outcome,
+            cellCount: 20792,
+            metrics: {
+              ...outcome.metrics,
+              drcCount,
+              routeLaTotalOverflow,
+              routeDrTotalViolationCount: drcCount,
+              congestionSeverity: 1,
+              plannedCoreUtil: 0.5,
+              stdCellUtilization: 0.93,
+            },
+          }
+        : outcome
+    await h.client.startSession(h.auto({ goalMode: 'min_area' }))
+    const a = (await h.wait('completed')).autopilot!
+    expect(a.delivery?.readyForTapeout).toBe(true)
+    const first = h.launched.find((s) => s.key === 'first_pass')
+    expect(first?.sets.join(' ')).not.toContain('floorplan.')
+    const sets = h.launched
+      .flatMap((s) => s.sets)
+      .filter((s) => s.startsWith('floorplan.core_util='))
+    expect(sets).toEqual(expected == null ? [] : ['floorplan.core_util=' + expected])
+    if (!drcCount) expect(a.repairHistory).toEqual([])
+  },
+)
+
+it.each([
+  ['Success', 'timing_optimization'],
+  ['Failed', 'placement'],
+])(
+  'starts at the actual first reader after %s placement, preserving only the completed prefix',
+  async (placement, expected) => {
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      recommendable: true,
+      native: 'unknown',
+      consumption: 'unknown',
+    }
+    const flow = [
+      'synthesis',
+      'pre_floorplan',
+      'placement',
+      'cts',
+      'timing_optimization',
+      'routing',
+      'sta',
+      'emir',
+    ].map((name) => ({ name, state: name === 'placement' ? placement : 'Success' }))
+    const parameters = tuningParameters(
+      [
+        {
+          param: 'timing_opt.hold_margin',
+          firstAffected: 'timing_optimization',
+          support,
+        },
+        {
+          param: 'cts.skew_bound',
+          firstAffected: 'cts',
+          support: { ...support, consumption: 'not_consumed' },
+        },
+      ],
+      flow,
+    )
+    await h.start({ ecc: { ...h.ecc, tuningParameters: async () => parameters } })
+    h.respond = (step) =>
+      step.key === 'first_pass'
+        ? { ...outcome, ok: false, metrics: { ...outcome.metrics, holdWns: -0.1 } }
+        : outcome
+    await h.client.startSession(h.auto())
+    const done = (await h.wait('completed')).autopilot!
+    expect(done.repairHistory[0]).toMatchObject({
+      fromStep: expected,
+      appliedSets: ['timing_opt.hold_margin=0.12'],
+    })
+    expect(h.launched.find((step) => step.key === 'repair-1')).toMatchObject({
+      fromStep: expected,
+      sets: ['timing_opt.hold_margin=0.12'],
+    })
+  },
+)
+
 it('pins priors, repairs hold offline, then requires all six signoff gates', async () => {
   const getActivePriors = vi.fn(async () => ({
     ...DEFAULT_RESOLVED_AGENT_PRIORS,
@@ -686,7 +829,7 @@ it('clears attached partial evidence before a failed resume launch', async () =>
 })
 
 it('uses an Anthropic planner proposal from fenced text after a thinking block', async () => {
-  const set = 'floorplan.core_util=0.37'
+  const set = 'timing_opt.hold_margin=0.14'
   const planner = createServer((request, response) => {
     request.resume()
     response.end(
@@ -698,7 +841,7 @@ it('uses an Anthropic planner proposal from fenced text after a thinking block',
             text:
               '```json\n' +
               JSON.stringify([
-                { label: 'Lower density', rationale: 'Allow hold buffers', sets: [set] },
+                { label: 'Check hold', rationale: 'Allow hold buffers', sets: [set] },
               ]) +
               '\n```',
           },
@@ -830,12 +973,14 @@ it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or 
 
   const setupRepair = done.repairHistory[0]
   expect(setupRepair.category).toBe('setup_timing')
-  expect(setupRepair.appliedSets).toContain('route.RT.-enable_timing=1')
+  expect(setupRepair.appliedSets).not.toContain('route.RT.-enable_timing=1')
   expect(setupRepair.appliedSets).toContain('timing_opt.hold_margin=0.05')
   expect(setupRepair.appliedSets).not.toContain('route.enable_timing=true')
   expect(
-    setupRepair.appliedSets.filter((s) => s.startsWith('qor.profile=')),
-  ).toHaveLength(1)
+    done.repairHistory
+      .flatMap((repair) => repair.appliedSets)
+      .filter((s) => s.startsWith('qor.profile=')),
+  ).toEqual([])
 
   const holdRepair = done.repairHistory[1]
   expect(holdRepair.category).toBe('hold_timing')

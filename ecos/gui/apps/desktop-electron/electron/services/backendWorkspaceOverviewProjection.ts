@@ -19,6 +19,7 @@ import {
   type WorkspaceFlowSummary,
   type WorkspaceOverviewIdentity,
 } from '@ecos-studio/shared'
+import { floorplanSettings } from './aiRunner/floorplanSettings'
 
 function stringValue(record: Record<string, unknown> | null, key: string): string {
   const value = record?.[key]
@@ -81,6 +82,7 @@ export function configurationSection(
   const core = record(parameters.core) ?? record(parameters.Core)
   const mpc = record(parameters.mpc) ?? record(parameters.MPC)
   const template = record(mpc?.template) ?? record(mpc?.core_template)
+  const settings = floorplanSettings(undefined, parameters)
   const ports = Array.isArray(template?.ports)
     ? template.ports.flatMap((value) => {
         const port = record(value)
@@ -109,9 +111,11 @@ export function configurationSection(
         firstFiniteNumber(canonicalDie, ['area', 'Area']) ??
         finiteNumber(parameters.die_area),
       coreUtilization:
+        settings.plannedCoreUtil ??
         firstFiniteNumber(canonicalDie, ['utilization', 'utilitization']) ??
         firstFiniteNumber(core, ['utilization', 'utilitization', 'Utilitization']) ??
         finiteNumber(parameters.core_utilization),
+      ...(settings.fixedOutline || template ? { fixedOutline: true } : {}),
       ...(siteWidthDbu !== null && siteWidthDbu > 0 ? { siteWidthDbu } : {}),
       maxFanout: firstFiniteNumber(parameters, ['max_fanout', 'Max fanout']),
       clock: firstStringValue(parameters, ['clock', 'Clock']),

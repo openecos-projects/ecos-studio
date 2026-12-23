@@ -311,7 +311,10 @@ describe('AiAutoClosurePanel', () => {
   })
   it('adapts selections to quota and blocks read-only or busy launches', async () => {
     const wrapper = mount(AiAutoClosurePanel, {
-      props: { workspaceQuota: { limit: 3, used: 1 }, currentMetrics: { drcCount: 2 } },
+      props: {
+        workspaceQuota: { limit: 3, used: 1 },
+        currentMetrics: { drcCount: 2, routeLaTotalOverflow: 16 },
+      },
     })
     expect(wrapper.findAll('input').map((box) => box.element.checked)).toEqual([
       true,
@@ -328,6 +331,25 @@ describe('AiAutoClosurePanel', () => {
     await wrapper.get('.launch-btn').trigger('click')
     expect(wrapper.emitted('launchSweep')).toBeUndefined()
   })
+  it('keeps failed or running trials visible without selecting inherited evidence', async () => {
+    const wrapper = mount(AiAutoClosurePanel, {
+      props: {
+        candidates: [
+          { workspaceId: 'a', status: 'failed', qorScore: 99 },
+          { workspaceId: 'b', status: 'running', signoffPassed: true },
+        ],
+      },
+    })
+    expect(wrapper.find('.winner-banner').exists()).toBe(false)
+    expect(wrapper.text()).toContain('暂无可比较的已完成候选')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    const buttons = wrapper.get('tbody tr').findAll('button')
+    expect(buttons[0].attributes('disabled')).toBeDefined()
+    await buttons[1].trigger('click')
+    expect(wrapper.emitted('openWorkspace')).toEqual([['a']])
+    wrapper.unmount()
+  })
+
   it('ranks candidates and exposes layout only on request', async () => {
     const wrapper = mount(AiAutoClosurePanel, {
       props: {
@@ -343,7 +365,7 @@ describe('AiAutoClosurePanel', () => {
     for (const button of wrapper.findAll('.winner-banner button'))
       await button.trigger('click')
     const row = wrapper.get('tbody tr')
-    expect(row.text()).toContain('推荐流片版本')
+    expect(row.text()).toContain('签核通过候选')
     for (const button of row.findAll('button').slice(1)) await button.trigger('click')
     for (const event of ['setBaseline', 'openSignoff', 'openWorkspace', 'openLayout'])
       expect(wrapper.emitted(event)).toEqual([['b']])

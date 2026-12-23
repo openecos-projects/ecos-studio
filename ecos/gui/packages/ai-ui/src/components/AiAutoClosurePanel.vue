@@ -2,6 +2,7 @@
 import {
   buildIcs55_9tClosureRecipes,
   buildIcs55_9tSweepRequest,
+  isExcludedClosureCandidate,
   pickBestClosureCandidate,
   type AutoClosurePreset9T,
   type AutoClosureSweepPayload,
@@ -193,8 +194,8 @@ function formatSlackNs(value?: number | null): string {
         <h2>一键 3 配方自动收敛</h2>
         <p class="muted small">
           从
-          <code>{{ fromStep }}</code> 派生隔离候选工作区，自动按“全绿签核 → DRC=0
-          且时序最优 → QoR 最高”标出推荐流片版本。
+          <code>{{ fromStep }}</code> 派生隔离候选工作区，优先比较签核结果，再核对
+          DRC、时序与 QoR。缺失证据时请补齐签核。
         </p>
       </div>
       <div class="toolbar head-actions">
@@ -295,13 +296,13 @@ function formatSlackNs(value?: number | null): string {
       </article>
     </div>
 
-    <div v-if="bestResult" class="comparison-block stack">
-      <div class="winner-banner toolbar between" role="status">
+    <div v-if="candidates.length" class="comparison-block stack">
+      <div v-if="bestResult" class="winner-banner toolbar between" role="status">
         <div class="toolbar winner-info">
           <span :class="['badge', bestResult.tier === 'signoff_clean' ? 'ok' : 'active']"
             ><AiIcon name="spark" />
             {{
-              bestResult.tier === 'signoff_clean' ? '推荐流片版本' : '当前最优候选'
+              bestResult.tier === 'signoff_clean' ? '签核通过候选' : '待验证候选'
             }}</span
           >
           <strong class="mono">{{
@@ -334,6 +335,10 @@ function formatSlackNs(value?: number | null): string {
         </div>
       </div>
 
+      <p v-else class="notice small" role="status">
+        暂无可比较的已完成候选。可查看运行状态或打开工作区排查失败原因。
+      </p>
+
       <div class="table-wrap">
         <table aria-label="自动收敛候选对比矩阵">
           <thead>
@@ -351,10 +356,10 @@ function formatSlackNs(value?: number | null): string {
           </thead>
           <tbody>
             <tr
-              v-for="candidate in bestResult.ranked"
+              v-for="candidate in bestResult?.ranked ?? candidates"
               :key="candidate.workspaceId"
               :class="{
-                'row-winner': candidate.workspaceId === bestResult.winner.workspaceId,
+                'row-winner': candidate.workspaceId === bestResult?.winner.workspaceId,
                 'row-current': candidate.workspaceId === activeWorkspaceId,
               }"
             >
@@ -365,12 +370,12 @@ function formatSlackNs(value?: number | null): string {
                   }}</strong>
                   <div class="toolbar candidate-tags">
                     <span
-                      v-if="candidate.workspaceId === bestResult.winner.workspaceId"
+                      v-if="candidate.workspaceId === bestResult?.winner.workspaceId"
                       class="badge active"
                       >{{
-                        bestResult.tier === 'signoff_clean'
-                          ? '推荐流片版本'
-                          : '当前最优候选'
+                        bestResult?.tier === 'signoff_clean'
+                          ? '签核通过候选'
+                          : '待验证候选'
                       }}</span
                     >
                     <span
@@ -427,6 +432,7 @@ function formatSlackNs(value?: number | null): string {
                     class="btn-compact"
                     :disabled="
                       readOnly ||
+                      isExcludedClosureCandidate(candidate) ||
                       candidate.workspaceId === baselineWorkspaceId ||
                       settingBaselineId === candidate.workspaceId
                     "

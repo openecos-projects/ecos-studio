@@ -40,7 +40,7 @@ const messages: Record<string, Copy> = {
   minimize: ['Minimize', '越低越好'],
   maximize: ['Maximize', '越高越好'],
   observe: ['Observe', '只观察'],
-  candidate: ['Delivery candidate', '交付候选'],
+  candidate: ['Comparable candidate', '可比候选'],
   screen: ['Intermediate trial', '阶段实验'],
   observation: ['Observation', '观察记录'],
   excluded: ['Excluded', '已排除'],
@@ -82,7 +82,7 @@ const messages: Record<string, Copy> = {
   isolate_parameter: ['Change one parameter', '仅变更单个参数'],
   remeasure_objectives: ['Remeasure objectives', '重新测量目标'],
   recheck_constraints: ['Check constraints', '复核约束'],
-  full_flow_signoff: ['Full-flow signoff', '全流程签核'],
+  full_flow_signoff: ['Review full-flow QoR', '复核全流程 QoR'],
   no_objectives: ['No objectives set', '未设目标'],
   measurement_missing: ['Missing measurement', '缺失实测值'],
   constraint_failed: ['Constraint violated', '不满足约束'],
@@ -150,6 +150,16 @@ const messages: Record<string, Copy> = {
   invalid_flow: ['Flow definition unavailable.', '流程定义不可用。'],
   conflicting_evidence: ['Evidence conflicts.', '来源证据冲突。'],
   unsupported_value: ['Unsupported value.', '不支持该值。'],
+  unsupported_native_parameter: [
+    'The inspected native tool does not support this parameter.',
+    '已核对的原生工具版本不支持此参数。',
+  ],
+  native_supported: ['Supported in source', '源码支持'],
+  native_unsupported: ['Unsupported in source', '源码不支持'],
+  native_unknown: ['Native support unknown', '原生支持未核实'],
+  consumption_unknown: ['Use unverified', '尚未核实'],
+  consumption_observed: ['Use observed', '已确认使用'],
+  consumption_not_consumed: ['Not used', '未使用'],
 }
 
 const axes: Record<string, Copy> = {
@@ -160,7 +170,7 @@ const axes: Record<string, Copy> = {
   models: ['Models', '模型库'],
   corners: ['Corners', '分析角'],
   flow: ['Flow', '流程'],
-  tools: ['Tools', '工具版本'],
+  tools: ['Tool builds and execution budget', '工具构建与运行预算'],
   metrics: ['Metrics', '指标口径'],
   activity: ['Activity', '翻转活动'],
   seed: ['Seed', '随机种子'],
