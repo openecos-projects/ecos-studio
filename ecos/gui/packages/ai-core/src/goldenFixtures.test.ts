@@ -725,9 +725,7 @@ describe('three-part triage', () => {
         errorText: 'congestion',
         currentParams: { 'floorplan.core_util': 0.45, 'place.target_density': 0.7 },
       }).repairFields,
-    ).toMatchObject([
-      { key: 'place.target_density', recommendedValue: 0.65 },
-    ])
+    ).toMatchObject([{ key: 'place.target_density', recommendedValue: 0.65 }])
     for (const input of [
       { failedStep: 'antenna_check', currentParams: { 'routing.repair_antenna': true } },
       { category: 'tool_crash', errorText: 'congestion' },
@@ -1025,7 +1023,10 @@ describe('phased intake', () => {
 
 describe('ICS55 9T recipes', () => {
   it('selects congestion relief, uses calibrated ICS55 9T defaults and maps candidate prefixes once', () => {
-    const recipes = buildIcs55_9tClosureRecipes({ coreUtil: 0.45 }, { drcCount: 2, routeLaTotalOverflow: 6 })
+    const recipes = buildIcs55_9tClosureRecipes(
+      { coreUtil: 0.45 },
+      { drcCount: 2, routeLaTotalOverflow: 6 },
+    )
     expect(recipes.map((r) => r.id)).toEqual([
       'balanced_9t',
       'timing_9t',
@@ -1147,9 +1148,7 @@ describe('PPA solver contracts', () => {
   it('only warns before routing and never prunes on pre-route risk', () => {
     const input = { completedSteps: ['05_place_dreamplace'], stdCellUtilization: 0.86 }
     expect(evaluatePreRouteCongestionGate(input)).toBeNull()
-    expect(
-      readPreRouteWarning({ ...input, congestionSeverity: 0.4 }),
-    ).toMatchObject({
+    expect(readPreRouteWarning({ ...input, congestionSeverity: 0.4 })).toMatchObject({
       stage: 'placement',
       reason: 'pre_route_risk',
       autoStop: false,

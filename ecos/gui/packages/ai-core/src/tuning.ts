@@ -414,10 +414,15 @@ export function rankTuningCandidates(
   candidates: readonly TuningCandidateRecord[],
   targets: TuningTargetSpec,
 ): TuningCandidateRecord[] {
-  const ranked = candidates.filter(candidate => candidate.status === 'succeeded' && candidate.funnelStage !== 'synthesis_screen').map((candidate) => ({
-    candidate,
-    goal: evaluateTuningGoal(candidate.metrics, targets),
-  }))
+  const ranked = candidates
+    .filter(
+      (candidate) =>
+        candidate.status === 'succeeded' && candidate.funnelStage !== 'synthesis_screen',
+    )
+    .map((candidate) => ({
+      candidate,
+      goal: evaluateTuningGoal(candidate.metrics, targets),
+    }))
   ranked.sort(
     (a, b) =>
       Number(b.goal.satisfied) - Number(a.goal.satisfied) ||

@@ -149,20 +149,32 @@ export function buildIcs55_9tClosureRecipes(
     (isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0)
   const fixedOutline = params?.fixedOutline || metrics?.fixedOutline
   const configured = params?.coreUtil ?? metrics?.plannedCoreUtil
-  const current = isFiniteNumber(configured) && configured > 0 && configured <= 1
-    ? configured : null
-  const hasExistingLayout = [metrics?.coreUtilization, metrics?.stdCellUtilization,
-    metrics?.dieAreaUm2, metrics?.drcCount, metrics?.routeLaTotalOverflow,
-    metrics?.routeDrTotalViolationCount].some(isFiniteNumber)
-  const initial = configured == null && !fixedOutline && !hasExistingLayout
-    ? ICS55_DEFAULT_CORE_UTIL : null
+  const current =
+    isFiniteNumber(configured) && configured > 0 && configured <= 1 ? configured : null
+  const hasExistingLayout = [
+    metrics?.coreUtilization,
+    metrics?.stdCellUtilization,
+    metrics?.dieAreaUm2,
+    metrics?.drcCount,
+    metrics?.routeLaTotalOverflow,
+    metrics?.routeDrTotalViolationCount,
+  ].some(isFiniteNumber)
+  const initial =
+    configured == null && !fixedOutline && !hasExistingLayout
+      ? ICS55_DEFAULT_CORE_UTIL
+      : null
   const adjusted = nextCoreUtilForCongestion(current, metrics, fixedOutline)
   const util = (target: number | null): Record<string, number> =>
     target == null ? {} : { 'floorplan.core_util': target }
   const congestionUtil = adjusted ?? initial
-  const congestionDensity = round2(clamp((adjusted ?? current ?? ICS55_DEFAULT_CORE_UTIL) + 0.1, 0.25, 1))
-  const balancedRecommended = !hasTimingViolation && metrics?.drcCount === 0 &&
-    isFiniteNumber(metrics.setupWnsNs) && isFiniteNumber(metrics.holdWnsNs)
+  const congestionDensity = round2(
+    clamp((adjusted ?? current ?? ICS55_DEFAULT_CORE_UTIL) + 0.1, 0.25, 1),
+  )
+  const balancedRecommended =
+    !hasTimingViolation &&
+    metrics?.drcCount === 0 &&
+    isFiniteNumber(metrics.setupWnsNs) &&
+    isFiniteNumber(metrics.holdWnsNs)
   const congestionRecommended = isConfirmedCongestion(metrics)
   const timingRecommended = hasTimingViolation && !congestionRecommended
   const preserveHold = isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0
@@ -195,10 +207,8 @@ export function buildIcs55_9tClosureRecipes(
       suffix: 'timing_9t',
       title: '9T 高频冲刺',
       badge: '时序对照',
-      summary:
-        '调整 CTS 偏斜上限与扇出，比较收敛后的 Setup 和 Hold。',
-      tradeoff:
-        '时钟树调整可能影响短路径，请复核所有时序角。',
+      summary: '调整 CTS 偏斜上限与扇出，比较收敛后的 Setup 和 Hold。',
+      tradeoff: '时钟树调整可能影响短路径，请复核所有时序角。',
       recommended: timingRecommended,
       ...(timingRecommended
         ? {
@@ -223,9 +233,10 @@ export function buildIcs55_9tClosureRecipes(
       suffix: 'congestion_9t',
       title: '9T 拥塞与 DRC 保守',
       badge: '布线对照',
-      summary: adjusted == null
-        ? '保持已有外形与核心利用率，检查布线热点并对照拥塞感知布局。'
-        : `布线实测与 DRC 均提示拥塞，试调核心利用率至 ${adjusted}，复查热点与时序。`,
+      summary:
+        adjusted == null
+          ? '保持已有外形与核心利用率，检查布线热点并对照拥塞感知布局。'
+          : `布线实测与 DRC 均提示拥塞，试调核心利用率至 ${adjusted}，复查热点与时序。`,
       tradeoff: '核对版图面积、布线长度与签核结果，单次预警不能证明需要扩大面积。',
       recommended: congestionRecommended,
       ...(congestionRecommended
@@ -271,13 +282,32 @@ export function buildIcs55_9tSweepRequest(
 }
 
 const EXCLUDED_STATUSES = new Set([
-  'fail', 'failed', 'cancelled', 'canceled', 'oom_killed', 'timeout', 'blocked', 'pruned',
-  'error', 'archived', 'queued', 'pending', 'running', 'not_started', 'not-started',
-  'in_progress', 'in-progress', 'unstart', 'cancelling',
+  'fail',
+  'failed',
+  'cancelled',
+  'canceled',
+  'oom_killed',
+  'timeout',
+  'blocked',
+  'pruned',
+  'error',
+  'archived',
+  'queued',
+  'pending',
+  'running',
+  'not_started',
+  'not-started',
+  'in_progress',
+  'in-progress',
+  'unstart',
+  'cancelling',
 ])
 
 export function isExcludedClosureCandidate(candidate: ClosureCandidateInput): boolean {
-  return typeof candidate.status === 'string' && EXCLUDED_STATUSES.has(candidate.status.trim().toLowerCase())
+  return (
+    typeof candidate.status === 'string' &&
+    EXCLUDED_STATUSES.has(candidate.status.trim().toLowerCase())
+  )
 }
 
 function isTimingClean(candidate: ClosureCandidateInput): boolean {

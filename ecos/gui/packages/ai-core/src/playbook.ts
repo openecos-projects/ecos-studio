@@ -94,8 +94,10 @@ function calibratedDensity(p: ResolvedAgentPriors, secrets: readonly string[]) {
     'release_id',
     `${clip(redactCopilotText(p.sourceReleaseId ?? 'unknown', secrets), 48)} / ${p.matchLevel}`,
   )
-  const knobs = Object.entries(p.knobSensitivities).filter(([key, value]) =>
-    !isUnsupportedTuningKey(key) && !/core_util|enable_timing/i.test(key + ' ' + value.guidance),
+  const knobs = Object.entries(p.knobSensitivities).filter(
+    ([key, value]) =>
+      !isUnsupportedTuningKey(key) &&
+      !/core_util|enable_timing/i.test(key + ' ' + value.guidance),
   )
   const hasEvidence = ([, k]: (typeof knobs)[number]) =>
     k.sampleCount >= p.minSamples && k.guidance

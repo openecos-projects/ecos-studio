@@ -19,24 +19,42 @@ import {
 
 const util = 'floorplan.core_util'
 const congestion = { routeLaTotalOverflow: 14, drcCount: 3 }
-const cores = (current?: number, metrics?: Parameters<typeof buildIcs55_9tClosureRecipes>[1]) =>
-  buildIcs55_9tClosureRecipes({ coreUtil: current }, metrics).map(p => p.params[util])
+const cores = (
+  current?: number,
+  metrics?: Parameters<typeof buildIcs55_9tClosureRecipes>[1],
+) =>
+  buildIcs55_9tClosureRecipes({ coreUtil: current }, metrics).map((p) => p.params[util])
 
 it('uses the new-design default only before the first layout and preserves existing or fixed outlines', () => {
   expect(cores()).toEqual([0.45, 0.45, 0.45])
   for (const current of [0.1, 0.15, 0.2, 0.4, 0.45, 0.5, 0.67]) {
-    expect(cores(current, { drcCount: 1, setupWnsNs: -1 })).toEqual(Array(3).fill(undefined))
-    expect(cores(current, { ...congestion, fixedOutline: true })).toEqual(Array(3).fill(undefined))
+    expect(cores(current, { drcCount: 1, setupWnsNs: -1 })).toEqual(
+      Array(3).fill(undefined),
+    )
+    expect(cores(current, { ...congestion, fixedOutline: true })).toEqual(
+      Array(3).fill(undefined),
+    )
   }
-  for (const metrics of [{ fixedOutline: true }, { coreUtilization: 0.68 }, { stdCellUtilization: 0.85 }, congestion]) {
+  for (const metrics of [
+    { fixedOutline: true },
+    { coreUtilization: 0.68 },
+    { stdCellUtilization: 0.85 },
+    congestion,
+  ]) {
     expect(cores(undefined, metrics)).toEqual(Array(3).fill(undefined))
   }
 })
 
 it('requires independent layer overflow and multiple DRC failures before exactly one 0.05 step', () => {
-  for (const metrics of [null, { drcCount: 1, routeLaTotalOverflow: 8 }, { drcCount: 32 },
-    { drcCount: 819, routeDrTotalViolationCount: 2000 }, { drcCount: 44, routeLaTotalOverflow: 0 },
-    { drcCount: 2.1, routeLaTotalOverflow: 34 }, { drcCount: 2, routeLaTotalOverflow: Infinity }]) {
+  for (const metrics of [
+    null,
+    { drcCount: 1, routeLaTotalOverflow: 8 },
+    { drcCount: 32 },
+    { drcCount: 819, routeDrTotalViolationCount: 2000 },
+    { drcCount: 44, routeLaTotalOverflow: 0 },
+    { drcCount: 2.1, routeLaTotalOverflow: 34 },
+    { drcCount: 2, routeLaTotalOverflow: Infinity },
+  ]) {
     expect(isConfirmedCongestion(metrics)).toBe(false)
   }
   expect(cores(0.5, congestion)).toEqual([undefined, undefined, 0.45])
@@ -62,19 +80,50 @@ it('replays the 20,792-cell blake2s checkpoint without double-estimating growth 
   const rows = raw.map(([scope, id, value]) => ({ scope, id, value, unit: 'ratio' }))
   const physical = readPpaPhysicalMetrics(rows.reverse())
   expect(physical).toMatchObject({
-    coreUtilization: 0.49761140157647493, stdCellUtilization: 0.6901799505609223,
-    stdCellUtilizationStage: 'timing_optimization', routeLaTotalOverflow: null,
+    coreUtilization: 0.49761140157647493,
+    stdCellUtilization: 0.6901799505609223,
+    stdCellUtilizationStage: 'timing_optimization',
+    routeLaTotalOverflow: null,
   })
-  const window = estimateBackendInflationSafetyWindow({ ...physical, plannedCoreUtil: 0.5, cellCount: 20792 })
-  expect(window).toMatchObject({ source: 'measured', plannedCoreUtil: 0.5,
-    predictedFinalStdUt: physical.stdCellUtilization, shouldAdjust: false })
-  const input = { ...physical, completedSteps: ['placement', 'timing_optimization'], currentStep: 'routing',
-    clockPeriodNs: 10, congestionSeverity: 1 }
-  expect(readPreRouteWarning(input)).toMatchObject({ autoStop: false, stage: 'timing_optimization' })
+  const window = estimateBackendInflationSafetyWindow({
+    ...physical,
+    plannedCoreUtil: 0.5,
+    cellCount: 20792,
+  })
+  expect(window).toMatchObject({
+    source: 'measured',
+    plannedCoreUtil: 0.5,
+    predictedFinalStdUt: physical.stdCellUtilization,
+    shouldAdjust: false,
+  })
+  const input = {
+    ...physical,
+    completedSteps: ['placement', 'timing_optimization'],
+    currentStep: 'routing',
+    clockPeriodNs: 10,
+    congestionSeverity: 1,
+  }
+  expect(readPreRouteWarning(input)).toMatchObject({
+    autoStop: false,
+    stage: 'timing_optimization',
+  })
   expect(evaluatePreRouteCongestionGate(input)).toBeNull()
-  expect(evaluatePreRouteCongestionGate({ ...input, setupWnsNs: -9, stdCellUtilization: 0.99 })).toBeNull()
-  expect(readPreRouteWarning({ ...input, completedSteps: [...input.completedSteps, 'routing'] })).toBeNull()
-  expect(cores(0.5, { setupWnsNs: 0.038, holdWnsNs: 0.088, drcCount: 0 })).toEqual(Array(3).fill(undefined))
+  expect(
+    evaluatePreRouteCongestionGate({
+      ...input,
+      setupWnsNs: -9,
+      stdCellUtilization: 0.99,
+    }),
+  ).toBeNull()
+  expect(
+    readPreRouteWarning({
+      ...input,
+      completedSteps: [...input.completedSteps, 'routing'],
+    }),
+  ).toBeNull()
+  expect(cores(0.5, { setupWnsNs: 0.038, holdWnsNs: 0.088, drcCount: 0 })).toEqual(
+    Array(3).fill(undefined),
+  )
 })
 
 it('prefers final routing provenance and rejects conflicting routing evidence', () => {
@@ -86,30 +135,105 @@ it('prefers final routing provenance and rejects conflicting routing evidence', 
     { scope: 'final_route', id: 'effective_std_cell_utilization', value: 75, unit: '%' },
     { scope: 'filler', id: 'effective_std_cell_utilization', value: 0.995 },
   ]
-  expect(readPpaPhysicalMetrics(rows)).toMatchObject({ routeLaTotalOverflow: 0, routeDrTotalViolationCount: 3,
-    stdCellUtilizationStage: 'final_route', stdCellUtilization: 0.75 })
-  expect(readPpaPhysicalMetrics([...rows, { ...rows[1], value: 2 }]).routeLaTotalOverflow).toBeNull()
+  expect(readPpaPhysicalMetrics(rows)).toMatchObject({
+    routeLaTotalOverflow: 0,
+    routeDrTotalViolationCount: 3,
+    stdCellUtilizationStage: 'final_route',
+    stdCellUtilization: 0.75,
+  })
+  expect(
+    readPpaPhysicalMetrics([...rows, { ...rows[1], value: 2 }]).routeLaTotalOverflow,
+  ).toBeNull()
 })
 
 it('never counts failed high-scoring trials as an improvement', () => {
-  const failed = { workspaceId: 'failed', status: 'failed', signoffPassed: true, qorScore: 100 }
+  const failed = {
+    workspaceId: 'failed',
+    status: 'failed',
+    signoffPassed: true,
+    qorScore: 100,
+  }
   expect(pickBestClosureCandidate([failed])).toBeNull()
   for (const status of ['running', 'not_started', 'in_progress', 'queued']) {
     expect(pickBestClosureCandidate([{ ...failed, status }])).toBeNull()
   }
-  const candidate: TuningCandidateRecord = { ...failed, status: 'failed', sets: [], jobId: null, label: 'trial', rationale: 'test' }
+  const candidate: TuningCandidateRecord = {
+    ...failed,
+    status: 'failed',
+    sets: [],
+    jobId: null,
+    label: 'trial',
+    rationale: 'test',
+  }
   expect(rankTuningCandidates([candidate], mergeTuningTargets())).toEqual([])
 })
 
 it('separates parameter visibility from recommendation eligibility, including older aliases', () => {
-  for (const key of ['route.RT.-enable_timing', 'routing:route.enable_timing', 'routing.RT.-enable_timing']) {
+  for (const key of [
+    'route.RT.-enable_timing',
+    'routing:route.enable_timing',
+    'routing.RT.-enable_timing',
+    'route.RT.-output_csv',
+    'routing:route.RT.-thread_number',
+    'route.RT.-output_inter_result',
+  ]) {
     expect(isForbiddenTuningParam(key)).toBe(true)
     expect(supportsTuningProposal({ param: key })).toBe(false)
     expect(classifyAvailablePpaKnobs([{ param: key }]).coreKeys).toEqual([])
   }
-  const support = { schemaVersion: 1, catalogued: true, native: 'unknown', consumption: 'unknown', recommendable: true }
-  expect(supportsTuningProposal({ param: 'cts.max_fanout', support })).toBe(true)
-  for (const invalid of [{ recommendable: false }, { native: 'unsupported' }, { consumption: 'not_consumed' }, { schemaVersion: 2 }]) {
-    expect(supportsTuningProposal({ param: 'cts.max_fanout', support: { ...support, ...invalid } })).toBe(false)
+  const support = {
+    schemaVersion: 1,
+    catalogued: true,
+    native: 'unknown',
+    consumption: 'unknown',
+    recommendable: true,
   }
+  expect(supportsTuningProposal({ param: 'cts.max_fanout', support })).toBe(true)
+  for (const invalid of [
+    { recommendable: false },
+    { native: 'unsupported' },
+    { consumption: 'not_consumed' },
+    { schemaVersion: 2 },
+  ]) {
+    expect(
+      supportsTuningProposal({
+        param: 'cts.max_fanout',
+        support: { ...support, ...invalid },
+      }),
+    ).toBe(false)
+  }
+})
+
+it('keeps aliases in the same checkpoint and refuses ambiguous units or conflicting records', () => {
+  const route = { id: 'effective_std_cell_utilization', scope: 'routing', value: 0.72 }
+  const previous = [
+    { ...route, scope: 'placement' },
+    { ...route, id: 'final_std_util' },
+  ]
+  for (const extra of [
+    { value: 48 },
+    { unit: 'ns' },
+    { value: NaN },
+    { value: -0.1 },
+    { scope: 'final_route', value: 0.65 },
+  ]) {
+    expect(
+      readPpaPhysicalMetrics([...previous, route, { ...route, ...extra }])
+        .stdCellUtilization,
+    ).toBeNull()
+  }
+  expect(
+    readPpaPhysicalMetrics([...previous, { ...route, value: 75 }]).stdCellUtilization,
+  ).toBeNull()
+  expect(readPpaPhysicalMetrics([{ ...route, scope: 'post_floorplan' }])).toMatchObject({
+    stdCellUtilization: 0.72,
+    stdCellUtilizationStage: 'post_floorplan',
+  })
+  const la = { id: 'route_la_total_overflow', scope: 'routing', value: 5 }
+  for (const other of [
+    { ...la, value: 1.75 },
+    { ...la, unit: '%' },
+    { ...la, scope: 'final_route', value: 0 },
+  ])
+    expect(readPpaPhysicalMetrics([la, other]).routeLaTotalOverflow).toBeNull()
 })

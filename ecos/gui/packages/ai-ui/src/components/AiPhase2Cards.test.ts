@@ -311,7 +311,10 @@ describe('AiAutoClosurePanel', () => {
   })
   it('adapts selections to quota and blocks read-only or busy launches', async () => {
     const wrapper = mount(AiAutoClosurePanel, {
-      props: { workspaceQuota: { limit: 3, used: 1 }, currentMetrics: { drcCount: 2, routeLaTotalOverflow: 16 } },
+      props: {
+        workspaceQuota: { limit: 3, used: 1 },
+        currentMetrics: { drcCount: 2, routeLaTotalOverflow: 16 },
+      },
     })
     expect(wrapper.findAll('input').map((box) => box.element.checked)).toEqual([
       true,

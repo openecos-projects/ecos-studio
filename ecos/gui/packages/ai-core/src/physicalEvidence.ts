@@ -24,7 +24,8 @@ export function nextCoreUtilForCongestion(
   metrics?: RoutingEvidence | null,
   fixedOutline = false,
 ): number | null {
-  if (fixedOutline || metrics?.fixedOutline || !isConfirmedCongestion(metrics)) return null
+  if (fixedOutline || metrics?.fixedOutline || !isConfirmedCongestion(metrics))
+    return null
   return boundedCoreUtilStep(current)
 }
 
@@ -36,17 +37,20 @@ export function boundedCoreUtilStep(current?: number | null): number | null {
   return next >= ICS55_AUTO_CORE_UTIL_FLOOR ? next : null
 }
 
-/** Compatibility guard for older catalogs exposing the retired iRT timing switch. */
+/** Compatibility guard for iRT options without a physical tuning effect in older catalogs. */
 export function isUnsupportedTuningKey(key: string): boolean {
-  return /^(?:route|routing)\.(?:RT\.)?-?enable_timing$/i.test(
+  return /^(?:route|routing)\.(?:RT\.)?-?(?:enable_timing|output_csv|output_inter_result|thread_number)$/i.test(
     key.slice(key.lastIndexOf(':') + 1).trim(),
   )
 }
 
 export function supportsTuningProposal(row: Readonly<Record<string, unknown>>): boolean {
-  if ([row.param, row.id, row.knob_id].some(
-    key => typeof key === 'string' && isUnsupportedTuningKey(key),
-  )) return false
+  if (
+    [row.param, row.id, row.knob_id].some(
+      (key) => typeof key === 'string' && isUnsupportedTuningKey(key),
+    )
+  )
+    return false
   if (row.support === undefined) return true // Legacy catalogs have no support evidence.
   if (!row.support || typeof row.support !== 'object') return false
   const support = row.support as Record<string, unknown>
@@ -67,56 +71,75 @@ interface Reading {
 }
 
 const routeScopes = ['final_route', 'routing']
+const floorplanScopes = ['post_floorplan', 'floorplan']
 const utilizationScopes = [
-  ...routeScopes,
-  'timing_optimization',
-  'legalization',
-  'cts',
-  'diff_sizing',
-  'diff_opt',
-  'placement',
-  'floorplan',
-  'macro_placement',
-  'pre_floorplan',
+  routeScopes,
+  ['timing_optimization'],
+  ['legalization'],
+  ['cts'],
+  ['diff_sizing', 'diff_opt'],
+  ['placement'],
+  floorplanScopes,
+  ['macro_placement'],
+  ['pre_floorplan'],
+]
+
+const legacyUtilizationIds = [
+  'std_cell_utilization',
+  'final_std_util',
+  'final_utilization',
+  'F_AREA_STD_UTIL',
 ]
 
 function readingValue(row: Reading, ratio: boolean): number | null {
   const { value, unit } = row
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
-  if (!ratio) return value
-  if (unit === '%' || unit === 'percent' || (!unit && value > 1.5)) return value / 100
-  return value
+  const unspecified = unit == null || unit === ''
+  if (!ratio)
+    return (unspecified || unit === 'count') && Number.isSafeInteger(value) ? value : null
+  if (unit === '%' || unit === 'percent') return value / 100
+  if (unit === 'ratio') return value
+  if (!unspecified) return null
+  if (value <= 1) return value
+  // Only legacy fields were exported as percentages without a unit.
+  return legacyUtilizationIds.includes(row.id) && value <= 100 ? value / 100 : null
 }
 
 /**
- * Preserve measurement provenance. In particular, filler/signoff rows can repeat the
- * physical design and must not replace the latest implementation checkpoint.
+ * Prefer the latest measured implementation stage. Once present, conflicting or
+ * invalid records at this stage preclude fallback to an older or derived estimate.
+ * Exclude filler and signoff repetitions of the same physical design.
  */
 export function readPpaPhysicalMetrics(readings: readonly Reading[]) {
-  function at(id: string, scopes: readonly string[], ratio = false) {
-    for (const scope of scopes) {
-      const values = new Set(
-        readings
-          .filter(row => row.id === id && (row.scope ?? '') === scope)
-          .map(row => readingValue(row, ratio))
-          .filter(value => value != null),
-      )
-      if (values.size > 1) return null
-      if (values.size) return { value: [...values][0], scope: scope || null }
+  function at(ids: string[], checkpoints: string[][], ratio = false) {
+    const candidates = readings.filter((row) => ids.includes(row.id))
+    for (const aliases of checkpoints) {
+      const group = candidates.filter((row) => aliases.includes(row.scope ?? ''))
+      if (!group.length) continue
+      const values = new Set(group.map((row) => readingValue(row, ratio)))
+      const [value] = values
+      if (values.size !== 1 || value == null) return null
+      const scope = aliases.find((alias) => group.some((row) => row.scope === alias))
+      return { value, scope: scope || null }
     }
-    return null
+    return undefined
   }
-  const measured = at('effective_std_cell_utilization', utilizationScopes, true)
-  const legacy = ['std_cell_utilization', 'final_std_util', 'final_utilization', 'F_AREA_STD_UTIL']
-  const std = measured ?? legacy.map(id =>
-    at(id, [...utilizationScopes, ''], true),
-  ).find(row => row != null)
-  const core = at('core_utilization', ['pre_floorplan', 'floorplan', ''], true)
+  const measured = at(['effective_std_cell_utilization'], utilizationScopes, true)
+  const std =
+    measured === undefined
+      ? at(legacyUtilizationIds, [...utilizationScopes, ['']], true)
+      : measured
+  const core = at(
+    ['core_utilization'],
+    [['pre_floorplan'], floorplanScopes, [''], ['placement']],
+    true,
+  )
   return {
     coreUtilization: core?.value ?? null,
     stdCellUtilization: std?.value ?? null,
     stdCellUtilizationStage: std?.scope ?? null,
-    routeLaTotalOverflow: at('route_la_total_overflow', routeScopes)?.value ?? null,
-    routeDrTotalViolationCount: at('route_dr_total_violation_count', routeScopes)?.value ?? null,
+    routeLaTotalOverflow: at(['route_la_total_overflow'], [routeScopes])?.value ?? null,
+    routeDrTotalViolationCount:
+      at(['route_dr_total_violation_count'], [routeScopes])?.value ?? null,
   }
 }

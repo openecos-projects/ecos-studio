@@ -432,8 +432,13 @@ function repairFor({
   }
   if (category === 'utilization_overflow') {
     const rescue = utilizationRescue(util)
-    if (!rescue || utilizationOverflow(evidence) == null ||
-      params['floorplan.die_builder.mode'] === 'die_size' || /mpc-frame/i.test(evidence)) return null
+    if (
+      !rescue ||
+      utilizationOverflow(evidence) == null ||
+      params['floorplan.die_builder.mode'] === 'die_size' ||
+      /mpc-frame/i.test(evidence)
+    )
+      return null
     const estimate =
       rescue.expansion === null ? '' : `，等单元面积下预计核心面积 +${rescue.expansion}%`
     return plan(
@@ -445,8 +450,11 @@ function repairFor({
   // A generic error string cannot establish a persistent routing bottleneck.
   if (category === 'congestion' && density != null && util != null && density > util) {
     return plan('placement', '检查局部拥塞热点并对照布局密度。', [
-      field('place.target_density', Math.max(util, density - 0.05),
-        '保持外形，检查单元分布和可用布线通道。'),
+      field(
+        'place.target_density',
+        Math.max(util, density - 0.05),
+        '保持外形，检查单元分布和可用布线通道。',
+      ),
     ])
   }
   if (category === 'clock_skew') {
@@ -519,7 +527,9 @@ export function matchKnownCase(
     ? priors.preRoutePruneGates.stdUtGuard
     : 0.85
   function advice(hint: string | null | undefined, fallback: string) {
-    const calibrated = /core_util|enable_timing/i.test(hint ?? '') ? '' : sanitizePriorText(hint ?? '')
+    const calibrated = /core_util|enable_timing/i.test(hint ?? '')
+      ? ''
+      : sanitizePriorText(hint ?? '')
     return calibrated ? { advice: calibrated, calibrated: true } : { advice: fallback }
   }
   const text = [input.category, input.failedStep, input.errorText].join(' ')
@@ -631,7 +641,9 @@ const interruptions = {
 function measuredFailure(input: CaseEvidence, knownCase: AiKnownCaseMatch | null) {
   switch (knownCase?.caseId) {
     case 'ics55_density_cliff':
-      return parsePlacementFailure(input.errorText ?? '').areaInfeasible ? findings.area_infeasible : null
+      return parsePlacementFailure(input.errorText ?? '').areaInfeasible
+        ? findings.area_infeasible
+        : null
     case 'ics55_hold_bloat':
       return findings.hold
     case 'ics55_antenna':
