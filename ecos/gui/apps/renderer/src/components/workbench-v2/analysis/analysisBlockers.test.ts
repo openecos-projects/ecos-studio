@@ -157,3 +157,82 @@ it('flags negative TNS and nonzero NVP even if that corner is missing WNS', () =
   expect(hold?.detail).toContain('ff_0')
   expect(hold?.detail).toContain('— / -0.2 / 3')
 })
+it('surfaces V5 TIMING_FAIL closure gap, GATE_LEC, and pre-route early warnings distinctly', () => {
+  const c = comparisonFixture()
+  c.scalarStatus = 'FAIL'
+  c.qorSnapshotExtension = {
+    schemaVersion: 1,
+    scoringEngine: 'qor-v4',
+    status: 'available',
+    score: 0,
+    scalarStatus: 'FAIL',
+    profile: 'timing_critical',
+    qphys: {},
+    feasibility: {
+      status: 'PHYSICAL_FAIL',
+      verdict: 'TIMING_FAIL',
+      failureDomain: 'timing_only',
+      closureGap: 'Setup WNS -0.28 ns',
+      gates: [],
+    },
+    evidence: { index: 95, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
+    diagnoses: [],
+    inflation: {
+      iPlace: null,
+      iRoute: null,
+      iTotal: null,
+      congestionSeverity: 0.4,
+      compatibilityStatus: 'EXACT_COMPATIBLE',
+    },
+    power: { totalUw: null, budgetUw: null, sourceKind: null, corner: null },
+    preRouteEarlyWarning: {
+      triggered: true,
+      severity: 'WATCH',
+      reasons: ['std_ut 0.69 approaching guard'],
+      stdUtGuard: 0.7,
+      congestionLimit: 0.8,
+      setupWnsPeriodRatioGuard: 0.15,
+      recommendedAction: 'Inspect placement density',
+      rerunFromStep: 'placement',
+    },
+    artifactIds: [],
+  }
+  const rows = buildClosureBlockers(null, c, null, [])
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      id: 'gate',
+      severity: 'blocked',
+      domainTab: 'timing',
+      title: 'Timing fail',
+      detail: 'Setup WNS -0.28 ns',
+    }),
+  )
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      id: 'early-warning',
+      severity: 'warn',
+      domainTab: 'physical',
+      detail: 'std_ut 0.69 approaching guard · Inspect placement density',
+    }),
+  )
+
+  c.qorSnapshotExtension.feasibility.gates = [
+    {
+      id: 'GATE_LEC',
+      stage: 'LEC',
+      state: 'failed',
+      blocksTapeout: true,
+      metrics: ['lec_status'],
+      availability: null,
+    },
+  ]
+  const lecRows = buildClosureBlockers(null, c, null, [])
+  expect(lecRows).toContainEqual(
+    expect.objectContaining({
+      id: 'gate-GATE_LEC',
+      severity: 'blocked',
+      domainTab: 'verification',
+      title: 'Signoff Gate · Logical equivalence check',
+    }),
+  )
+})

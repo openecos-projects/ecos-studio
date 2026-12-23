@@ -477,6 +477,147 @@ describe('ProjectManagementReadService', () => {
     })
   })
 
+  it('enriches available qorSnapshotExtension with additive V5 fields from sibling home/qor_report.json', async () => {
+    const { projectRoot, workspaceRoot } = await createProject()
+    const snapshot = {
+      ...engineeringSnapshot(),
+      qorSnapshotExtension: {
+        schemaVersion: 1,
+        scoringEngine: 'qor-v4',
+        status: 'available',
+        score: 0,
+        scalarStatus: 'FAIL',
+        profile: 'timing_critical',
+        qphys: {
+          timing: { value: 45, state: 'FAIL', featureIds: ['F_STA_SETUP_WNS'] },
+        },
+        feasibility: { status: 'PHYSICAL_FAIL', gates: [] },
+        evidence: {
+          index: 90,
+          state: 'HIGH',
+          integrity: 1,
+          coverage: 1,
+          consistency: 1,
+        },
+        diagnoses: [],
+        inflation: {
+          iPlace: null,
+          iRoute: null,
+          iTotal: null,
+          congestionSeverity: 0.2,
+          compatibilityStatus: 'EXACT_COMPATIBLE',
+        },
+        power: { totalUw: 50, budgetUw: null, sourceKind: 'signoff', corner: 'tt' },
+        artifactIds: [],
+      },
+    }
+    const text = JSON.stringify(snapshot)
+    await writeFile(join(workspaceRoot, 'home', 'engineering-snapshot.json'), text)
+    await writeFile(
+      join(workspaceRoot, 'home', 'qor_report.json'),
+      JSON.stringify({
+        schema_version: 3,
+        scoring_engine: 'qor-v4',
+        design: 'gcd',
+        workspace: workspaceRoot,
+        timestamp: '2026-12-23T00:00:00.000Z',
+        profile: 'timing_critical',
+        tclk_ns: 10,
+        feasibility: {
+          status: 'PHYSICAL_FAIL',
+          verdict: 'TIMING_FAIL',
+          failure_domain: 'timing_only',
+          closure_gap: 'Setup WNS -0.22 ns',
+          gates: [],
+        },
+        evidence: {
+          index: 90,
+          state: 'HIGH',
+          integrity: 1,
+          coverage: 1,
+          consistency: 1,
+        },
+        qor_record: Object.fromEntries(
+          ['timing', 'interconnect', 'area', 'power', 'robustness'].map((key) => [
+            key,
+            { key, value: 80, state: 'PASS', features: [] },
+          ]),
+        ),
+        scalar_summary: {
+          score: 0,
+          status: 'FAIL',
+          profile: 'timing_critical',
+          weights: {},
+        },
+        quality_potential_summary: {
+          score: 77.5,
+          status: 'YELLOW',
+          profile: 'timing_critical',
+          weights: {},
+        },
+        diagnoses: [],
+        prescriptions: [
+          {
+            priority_rank: 1,
+            priority_tier: 1,
+            root_cause_code: 'setup.caused_by_congestion',
+            title: 'Relieve placement congestion',
+            summary: 'Reduce floorplan.core_util to 0.42.',
+            rerun_from_step: 'floorplan',
+            recommended_recipe: 'congestion_9t',
+            param_patch: { 'floorplan.core_util': 0.42 },
+            cli_command: 'ecc param apply --set floorplan.core_util=0.42',
+            expected_impact: '+0.20 ns WNS',
+            guardrails: ['Check die area fit'],
+            escalation: null,
+            confidence: 'HIGH',
+          },
+        ],
+        inflation: {
+          i_place: null,
+          i_route: null,
+          i_total: null,
+          congestion_severity: 0.2,
+          compatibility_status: 'EXACT_COMPATIBLE',
+        },
+        flow_steps: {},
+        config_warnings: [],
+      }),
+    )
+
+    const result = await createReadService().readEngineeringSnapshot({
+      projectRoot,
+      workspacePath: workspaceRoot,
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      readBytes: Buffer.byteLength(text),
+      sections: {
+        qorSnapshotExtension: {
+          status: 'ready',
+          data: {
+            qualityPotentialScore: 77.5,
+            qualityPotentialStatus: 'YELLOW',
+            feasibility: {
+              status: 'PHYSICAL_FAIL',
+              verdict: 'TIMING_FAIL',
+              failureDomain: 'timing_only',
+              closureGap: 'Setup WNS -0.22 ns',
+            },
+            prescriptions: [
+              {
+                priorityRank: 1,
+                rootCauseCode: 'setup.caused_by_congestion',
+                rerunFromStep: 'floorplan',
+              },
+            ],
+          },
+        },
+      },
+    })
+  })
+
   it('loads the matching stale predecessor without replacing the current Revision', async () => {
     const { projectRoot, workspaceRoot } = await createProject()
     const stale = engineeringSnapshot()

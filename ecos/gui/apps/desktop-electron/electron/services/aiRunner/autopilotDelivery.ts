@@ -74,6 +74,8 @@ export function delivery(
   const signoffGateStatus =
     !result.ok ||
     result.signoff === 'PHYSICAL_FAIL' ||
+    result.feasibilityVerdict === 'PHYSICAL_FAIL' ||
+    result.feasibilityVerdict === 'TIMING_FAIL' ||
     gates.some((g) => g.status === 'fail')
       ? 'fail'
       : gates.some((g) => g.status === 'warn') || result.signoff !== 'PASS'
@@ -107,6 +109,9 @@ export function delivery(
     chipCardSlug: null,
     nextSteps: readyForTapeout
       ? ['复核签核报告和版图。', ...(result.attentionNotes ?? [])]
-      : ['复核未通过或缺失的签核证据和设计目标。'],
+      : [
+          '复核未通过或缺失的签核证据和设计目标。',
+          ...(result.closureGap ? [result.closureGap] : []),
+        ],
   }
 }

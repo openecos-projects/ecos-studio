@@ -5,6 +5,11 @@ import { join, relative, resolve, sep } from 'node:path'
 import type {
   AutopilotRepairCategory,
   DesktopRtlFile,
+  QorReportCriticalPathAnatomy,
+  QorReportFailureDomain,
+  QorReportFeasibilityVerdict,
+  QorReportPreRouteEarlyWarning,
+  QorReportPrescription,
   WorkspaceMetricsSummary,
 } from '@ecos-studio/shared'
 import {
@@ -51,6 +56,13 @@ export interface EccOutcome {
   clockPeriodNs?: number | null
   revision?: number
   signoff?: string
+  feasibilityVerdict?: QorReportFeasibilityVerdict
+  failureDomain?: QorReportFailureDomain
+  closureGap?: string | null
+  qualityPotentialScore?: number | null
+  preRouteEarlyWarning?: QorReportPreRouteEarlyWarning | null
+  criticalPathAnatomy?: QorReportCriticalPathAnatomy | null
+  prescriptions?: QorReportPrescription[]
   signoffAssessmentStatus?: string
   attentionNotes?: string[]
   skippedSteps?: string[]

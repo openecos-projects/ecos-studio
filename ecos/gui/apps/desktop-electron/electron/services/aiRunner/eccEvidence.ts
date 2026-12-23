@@ -93,6 +93,10 @@ export async function readMetrics(dir: string, id: string) {
       (dynamic != null && leakage != null ? dynamic + leakage : null),
     irDropMv: max('ir_drop_mv'),
   }
+  const signoff = blocked ? 'PHYSICAL_FAIL' : report?.feasibility.status
+  const feasibilityVerdict = blocked
+    ? ('PHYSICAL_FAIL' as const)
+    : (report?.feasibility.verdict ?? report?.feasibility.status)
   return {
     metrics,
     revision:
@@ -107,7 +111,26 @@ export async function readMetrics(dir: string, id: string) {
     clockPeriodNs: report?.tclk_ns ?? null,
     signoffAssessmentStatus: assessment?.status,
     attentionNotes,
-    signoff: blocked ? 'PHYSICAL_FAIL' : report?.feasibility.status,
+    signoff,
+    ...(feasibilityVerdict !== undefined ? { feasibilityVerdict } : {}),
+    ...(report?.feasibility.failure_domain !== undefined
+      ? { failureDomain: report.feasibility.failure_domain }
+      : {}),
+    ...(report?.feasibility.closure_gap !== undefined
+      ? { closureGap: report.feasibility.closure_gap }
+      : {}),
+    ...(report?.quality_potential_summary !== undefined
+      ? { qualityPotentialScore: report.quality_potential_summary?.score ?? null }
+      : {}),
+    ...(report?.pre_route_early_warning !== undefined
+      ? { preRouteEarlyWarning: report.pre_route_early_warning }
+      : {}),
+    ...(report?.critical_path_anatomy !== undefined
+      ? { criticalPathAnatomy: report.critical_path_anatomy }
+      : {}),
+    ...(report?.prescriptions !== undefined
+      ? { prescriptions: report.prescriptions }
+      : {}),
   }
 }
 interface Step {

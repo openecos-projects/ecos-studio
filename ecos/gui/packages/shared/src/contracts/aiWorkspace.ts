@@ -162,6 +162,9 @@ export interface DesktopClosureCandidate {
   status: ProjectManifestWorkspaceStatus | 'missing'
   score: number | null
   feasibility: QorReportFeasibility['status'] | null
+  feasibilityVerdict?: QorReportFeasibility['verdict'] | null
+  closureGap?: string | null
+  qualityPotentialScore?: number | null
   wns: number | null
   drcCount?: number | null
   area: number | null

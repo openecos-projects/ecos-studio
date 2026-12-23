@@ -333,3 +333,81 @@ it('fails tuning with an operational message when target step resolution produce
   expect(failed.errorMessage).toContain('流程范围无效')
   expect(h.launched).toHaveLength(0)
 })
+
+it('prunes timing_optimization candidates on ECC preRouteEarlyWarning PRUNE and forwards path-free qorContext to the planner', async () => {
+  const { buildPlannerQorContext } = await import('./runnerPlanner')
+  const context = buildPlannerQorContext({
+    ...outcome,
+    feasibilityVerdict: 'TIMING_FAIL',
+    failureDomain: 'timing_only',
+    closureGap: 'Setup WNS -0.25 ns',
+    qualityPotentialScore: 78.2,
+    preRouteEarlyWarning: {
+      triggered: true,
+      severity: 'PRUNE',
+      reasons: ['std_ut 0.74 > 0.70'],
+      std_ut_guard: 0.7,
+      congestion_limit: 0.8,
+      setup_wns_period_ratio_guard: 0.15,
+      recommended_action: 'Lower core_util',
+      rerun_from_step: 'floorplan',
+    },
+    prescriptions: [
+      {
+        priority_rank: 1,
+        priority_tier: 1,
+        root_cause_code: 'setup.caused_by_congestion',
+        title: 'Relax floorplan',
+        summary: 'Reduce density',
+        rerun_from_step: 'floorplan',
+        recommended_recipe: 'congestion_9t',
+        param_patch: { 'floorplan.core_util': 0.42 },
+        cli_command: 'ecc run --project /secret/path',
+        expected_impact: '+0.20 ns',
+        guardrails: ['Keep std_ut <= 0.70'],
+        escalation: null,
+        confidence: 'HIGH',
+      },
+    ],
+  })
+  expect(context).toMatchObject({
+    feasibilityVerdict: 'TIMING_FAIL',
+    closureGap: 'Setup WNS -0.25 ns',
+    qualityPotentialScore: 78.2,
+    preRouteEarlyWarning: { severity: 'PRUNE', rerunFromStep: 'floorplan' },
+    prescriptions: [{ rootCauseCode: 'setup.caused_by_congestion' }],
+  })
+  expect(JSON.stringify(context)).not.toContain('/secret/path')
+  expect(JSON.stringify(context)).not.toContain('cli_command')
+
+  await h.start()
+  h.respond = (s) =>
+    s.toStep === 'timing_optimization'
+      ? {
+          ...outcome,
+          preRouteEarlyWarning: {
+            triggered: true,
+            severity: 'PRUNE',
+            reasons: ['std_ut 0.74 > 0.70'],
+            std_ut_guard: 0.7,
+            congestion_limit: 0.8,
+            setup_wns_period_ratio_guard: 0.15,
+            recommended_action: 'Lower floorplan.core_util before route',
+            rerun_from_step: 'floorplan',
+          },
+        }
+      : outcome
+  await h.client.startSession(
+    h.tune({
+      budget: { maxRounds: 1, candidatesPerRound: 1, enableStagePruning: true },
+    }),
+  )
+  const t = (await h.wait('completed', 'tune')).tuning!
+  expect(t.rounds[0].proposedCandidates[0]).toMatchObject({
+    status: 'pruned',
+    pruneDetails: {
+      reason: 'pruned_pre_route_congestion',
+      summary: 'Lower floorplan.core_util before route',
+    },
+  })
+})

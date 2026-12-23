@@ -1,5 +1,15 @@
 import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
-import type { QorScoringEngine } from './qorReport.ts'
+import type {
+  QorReportBottleneckClass,
+  QorReportEarlyWarningSeverity,
+  QorReportFailureDomain,
+  QorReportFeasibilityVerdict,
+  QorReportParamPatch,
+  QorReportPowerAdvisoryBand,
+  QorReportPowerReferenceKind,
+  QorReportPriorsMatchLevel,
+  QorScoringEngine,
+} from './qorReport.ts'
 import type {
   EccWorkspaceHandleRequest,
   EccWorkspaceStepOutputsResult,
@@ -528,6 +538,8 @@ export interface EccQorSnapshotDiagnosisIntervention {
   confidence: 'HIGH' | 'MEDIUM' | 'LOW'
   parameterKnob: string | null
   validationProcedure: string | null
+  rerunFromStep?: string | null
+  paramPatch?: QorReportParamPatch | null
 }
 
 export interface EccQorSnapshotDiagnosis {
@@ -540,6 +552,76 @@ export interface EccQorSnapshotDiagnosis {
   interventions: EccQorSnapshotDiagnosisIntervention[]
   interventionConfidence: 'HIGH' | 'MEDIUM' | 'LOW'
   validationRequired: string | null
+  priorityTier?: number | null
+  rootCauseCode?: string | null
+}
+
+export interface EccQorSnapshotPriorsSource {
+  releaseId: string | null
+  matchLevel: QorReportPriorsMatchLevel
+  active: boolean
+}
+
+export interface EccQorSnapshotCriticalPathAnatomy {
+  analysisType: string
+  worstCorner: string | null
+  slackNs: number | null
+  arrivalNs: number | null
+  requiredNs: number | null
+  startPoint: string
+  endPoint: string
+  logicLevels: number
+  bufferCount: number
+  cellDelayNs: number
+  netDelayNs: number
+  totalDataDelayNs: number
+  cellDelayPct: number | null
+  netDelayPct: number | null
+  isIoPath: boolean
+  bottleneckClass: QorReportBottleneckClass
+}
+
+export interface EccQorSnapshotStageTrajectoryPoint {
+  step: string
+  cellCount: number | null
+  cellGrowthVsSynth: number | null
+  stdUt: number | null
+  setupWnsNs: number | null
+  holdWnsNs: number | null
+  congestionSeverity: number | null
+}
+
+export interface EccQorSnapshotStageTrajectory {
+  points: EccQorSnapshotStageTrajectoryPoint[]
+  finalCellGrowth: number | null
+  sharpestGrowthStep: string | null
+  sharpestGrowthDelta: number | null
+}
+
+export interface EccQorSnapshotPreRouteEarlyWarning {
+  triggered: boolean
+  severity: QorReportEarlyWarningSeverity
+  reasons: string[]
+  stdUtGuard: number
+  congestionLimit: number
+  setupWnsPeriodRatioGuard: number
+  recommendedAction: string | null
+  rerunFromStep: string | null
+}
+
+export interface EccQorSnapshotPrescription {
+  priorityRank: number
+  priorityTier: number
+  rootCauseCode: string
+  title: string
+  summary: string
+  rerunFromStep: string | null
+  recommendedRecipe: string | null
+  paramPatch: QorReportParamPatch
+  expectedImpact: string | null
+  guardrails: string[]
+  escalation: string | null
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW'
 }
 
 export interface EccQorSnapshotExtension {
@@ -551,11 +633,17 @@ export interface EccQorSnapshotExtension {
   scalarStatus: 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED' | 'FAIL' | 'NOT_RATED'
   interimScore?: number | null
   interimStatus?: EccQorSnapshotExtension['scalarStatus']
+  qualityPotentialScore?: number | null
+  qualityPotentialStatus?: EccQorSnapshotExtension['scalarStatus']
   calibrationPreset?: string
+  priorsSource?: EccQorSnapshotPriorsSource | null
   profile: 'balanced' | 'timing_critical' | 'low_power' | 'area_optimized'
   qphys: Record<string, EccQorSnapshotDimension>
   feasibility: {
     status: 'PASS' | 'PHYSICAL_FAIL' | 'NOT_VERIFIED' | 'UNKNOWN'
+    verdict?: QorReportFeasibilityVerdict
+    failureDomain?: QorReportFailureDomain
+    closureGap?: string | null
     gates: EccQorSnapshotFeasibilityGate[]
   }
   evidence: {
@@ -566,6 +654,7 @@ export interface EccQorSnapshotExtension {
     consistency: number | null
   }
   diagnoses: EccQorSnapshotDiagnosis[]
+  prescriptions?: EccQorSnapshotPrescription[]
   inflation: {
     iPlace: number | null
     iRoute: number | null
@@ -582,7 +671,13 @@ export interface EccQorSnapshotExtension {
     budgetUw: number | null
     sourceKind: 'signoff' | 'synthesis' | null
     corner: string | null
+    normalizedUwPerMhzKgate?: number | null
+    advisoryBand?: QorReportPowerAdvisoryBand
+    referenceKind?: QorReportPowerReferenceKind
   }
+  criticalPathAnatomy?: EccQorSnapshotCriticalPathAnatomy | null
+  stageTrajectory?: EccQorSnapshotStageTrajectory | null
+  preRouteEarlyWarning?: EccQorSnapshotPreRouteEarlyWarning | null
   artifactIds: string[]
 }
 

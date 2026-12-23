@@ -28,6 +28,11 @@ import {
 } from './analysisFormat'
 import { useAnalysisI18n } from './analysisI18n'
 import { worst } from './timingModel'
+import {
+  formatBottleneckClass,
+  formatParamPatchEntries,
+  formatRootCauseTitle,
+} from '@/views/project-management/diagnosisFormat'
 import AnalysisEmptyState from './AnalysisEmptyState.vue'
 import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
 const props = defineProps<OverviewProps>()
@@ -68,12 +73,27 @@ const signoffDone = computed(() => {
 })
 const verdict = computed(() => {
   const failures = blockers.value.filter((row) => row.severity !== 'warn').length
-  if (failures) return { tone: 'bad', text: t('blocked') + ' (' + failures + ')' }
+  const feasibilityVerdict = ext.value?.feasibility.verdict
+  if (failures) {
+    if (feasibilityVerdict === 'TIMING_FAIL') {
+      return { tone: 'warn', text: t('timingFail') + ' (' + failures + ')' }
+    }
+    if (feasibilityVerdict === 'PHYSICAL_FAIL') {
+      return { tone: 'bad', text: t('physicalFail') + ' (' + failures + ')' }
+    }
+    return { tone: 'bad', text: t('blocked') + ' (' + failures + ')' }
+  }
   if (blockers.value.length) return { tone: 'warn', text: t('warn') }
   if (!props.loading && ext.value?.feasibility.status === 'PASS')
     return { tone: 'good', text: t('pass') }
   return { tone: 'neutral', text: t('unverified') }
 })
+const showQualityPotential = computed(
+  () =>
+    ext.value?.qualityPotentialScore != null &&
+    (ext.value.feasibility.status === 'PHYSICAL_FAIL' ||
+      props.comparison?.scalarStatus === 'FAIL'),
+)
 const destinations: RedesignedAnalysisTab[] = [
   'timing',
   'timing',
@@ -226,7 +246,12 @@ const available = computed(() => {
     />
     <template v-else>
       <header class="ea-toolbar">
-        <h3>{{ comparison?.workspaceName || basename(snapshot?.workspacePath) }}</h3>
+        <div>
+          <h3>{{ comparison?.workspaceName || basename(snapshot?.workspacePath) }}</h3>
+          <small v-if="ext?.feasibility.closureGap" class="ea-muted">
+            {{ t('closureGap') }} · {{ ext.feasibility.closureGap }}
+          </small>
+        </div>
         <div class="ea-row">
           <span class="ea-pill"
             >{{ t(interim ? 'interim' : 'qor') }} ·
@@ -237,11 +262,36 @@ const available = computed(() => {
               )
             }}</span
           >
+          <span v-if="showQualityPotential" class="ea-pill">
+            {{ t('qualityPotential') }} · {{ num(ext?.qualityPotentialScore, 1) }}
+          </span>
           <span class="ea-pill" :data-tone="verdict.tone"
             >{{ t('gate') }} · {{ verdict.text }}</span
           >
         </div>
       </header>
+      <div
+        v-if="ext?.preRouteEarlyWarning?.triggered"
+        class="ea-note"
+        :data-tone="ext.preRouteEarlyWarning.severity === 'PRUNE' ? 'bad' : 'warn'"
+        role="status"
+      >
+        <div class="ea-toolbar">
+          <div class="ea-row">
+            <span class="ea-pill">{{ ext.preRouteEarlyWarning.severity }}</span>
+            <strong>{{ t('earlyWarning') }}</strong>
+            <span class="ea-muted">{{
+              ext.preRouteEarlyWarning.reasons.join(' · ')
+            }}</span>
+          </div>
+          <span v-if="ext.preRouteEarlyWarning.rerunFromStep" class="ea-muted">
+            {{ t('rerunFrom') }} · {{ ext.preRouteEarlyWarning.rerunFromStep }}
+          </span>
+        </div>
+        <div v-if="ext.preRouteEarlyWarning.recommendedAction" class="ea-muted">
+          {{ ext.preRouteEarlyWarning.recommendedAction }}
+        </div>
+      </div>
       <AnalysisKpiStrip
         :items="items"
         interactive
@@ -294,6 +344,89 @@ const available = computed(() => {
           :data-tone="signoffDone && !loading ? 'good' : 'neutral'"
         >
           {{ t(loading ? 'loading' : signoffDone ? 'clear' : 'pending') }}
+        </div>
+      </section>
+      <section v-if="ext?.criticalPathAnatomy" class="ea-card">
+        <header class="ea-toolbar">
+          <h3>{{ t('criticalPath') }}</h3>
+          <div class="ea-row">
+            <span class="ea-pill">{{
+              formatBottleneckClass(ext.criticalPathAnatomy.bottleneckClass)
+            }}</span>
+            <span v-if="ext.criticalPathAnatomy.worstCorner" class="ea-muted">
+              {{ ext.criticalPathAnatomy.worstCorner }}
+            </span>
+            <span v-if="ext.criticalPathAnatomy.slackNs != null" class="ea-muted">
+              {{ ns(ext.criticalPathAnatomy.slackNs) }}
+            </span>
+          </div>
+        </header>
+        <div class="ea-stack">
+          <div class="ea-row">
+            <span
+              >{{ t('logicLevels') }} · {{ ext.criticalPathAnatomy.logicLevels }}</span
+            >
+            <span class="ea-muted">
+              {{ t('cellNetSplit') }} · {{ pct(ext.criticalPathAnatomy.cellDelayPct) }} /
+              {{ pct(ext.criticalPathAnatomy.netDelayPct) }}
+            </span>
+          </div>
+          <small
+            v-if="ext.criticalPathAnatomy.startPoint || ext.criticalPathAnatomy.endPoint"
+            class="ea-muted"
+          >
+            {{ ext.criticalPathAnatomy.startPoint }} →
+            {{ ext.criticalPathAnatomy.endPoint }}
+          </small>
+        </div>
+      </section>
+      <section v-if="ext?.prescriptions?.length" class="ea-card">
+        <h3>{{ t('prescriptions') }} · {{ ext.prescriptions.length }}</h3>
+        <div class="ea-stack ea-queue">
+          <div
+            v-for="item in ext.prescriptions"
+            :key="`${item.priorityRank}-${item.rootCauseCode}-${item.title}`"
+            class="ea-note ea-stack"
+            data-tone="neutral"
+          >
+            <div class="ea-toolbar">
+              <div class="ea-row">
+                <span class="ea-pill">#{{ item.priorityRank }}</span>
+                <strong>{{ item.title }}</strong>
+                <span class="ea-muted">{{
+                  formatRootCauseTitle(item.rootCauseCode)
+                }}</span>
+              </div>
+              <div class="ea-row">
+                <span v-if="item.rerunFromStep" class="ea-muted">
+                  {{ t('rerunFrom') }} · {{ item.rerunFromStep }}
+                </span>
+                <button
+                  v-if="item.rerunFromStep"
+                  type="button"
+                  class="ea-btn"
+                  @click="emit('open-params-step', item.rerunFromStep)"
+                >
+                  {{ t('params') }}
+                </button>
+              </div>
+            </div>
+            <div class="ea-muted">{{ item.summary }}</div>
+            <div v-if="formatParamPatchEntries(item.paramPatch).length" class="ea-row">
+              <code
+                v-for="entry in formatParamPatchEntries(item.paramPatch)"
+                :key="entry"
+                class="ea-pill"
+                >{{ entry }}</code
+              >
+            </div>
+            <small v-if="item.expectedImpact" class="ea-muted">
+              {{ t('expectedImpact') }} · {{ item.expectedImpact }}
+            </small>
+            <small v-if="item.guardrails.length" class="ea-muted">
+              {{ t('guardrails') }} · {{ item.guardrails.join(' · ') }}
+            </small>
+          </div>
         </div>
       </section>
       <section class="ea-card">

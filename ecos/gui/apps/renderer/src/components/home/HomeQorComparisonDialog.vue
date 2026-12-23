@@ -60,7 +60,21 @@
         <dl class="qor-detail-scoring-facts">
           <div>
             <dt>Feasibility</dt>
-            <dd>{{ detail.scoring.feasibility }}</dd>
+            <dd>
+              {{
+                formatFeasibilityVerdict(
+                  detail.scoring.feasibilityVerdict ?? detail.scoring.feasibility,
+                )
+              }}
+            </dd>
+          </div>
+          <div v-if="detail.scoring.qualityPotentialScore != null">
+            <dt>Quality potential</dt>
+            <dd>{{ formatQorScore(detail.scoring.qualityPotentialScore) }}</dd>
+          </div>
+          <div v-if="detail.scoring.closureGap">
+            <dt>Closure gap</dt>
+            <dd>{{ detail.scoring.closureGap }}</dd>
           </div>
           <div>
             <dt>Evidence</dt>
@@ -110,6 +124,65 @@
             </li>
           </ul>
         </div>
+        <div
+          v-if="detail.scoring.preRouteEarlyWarning?.triggered"
+          class="qor-detail-subsection"
+        >
+          <strong
+            >Pre-route early warning ·
+            {{ detail.scoring.preRouteEarlyWarning.severity }}</strong
+          >
+          <ul>
+            <li
+              v-for="reason in detail.scoring.preRouteEarlyWarning.reasons"
+              :key="reason"
+            >
+              <span>{{ reason }}</span>
+              <em v-if="detail.scoring.preRouteEarlyWarning.rerunFromStep">
+                rerun from {{ detail.scoring.preRouteEarlyWarning.rerunFromStep }}
+              </em>
+            </li>
+          </ul>
+        </div>
+        <div v-if="detail.scoring.criticalPathAnatomy" class="qor-detail-subsection">
+          <strong>Critical path anatomy</strong>
+          <ul>
+            <li>
+              <span
+                >{{
+                  formatBottleneckClass(
+                    detail.scoring.criticalPathAnatomy.bottleneckClass,
+                  )
+                }}
+                · {{ detail.scoring.criticalPathAnatomy.logicLevels }} levels ·
+                {{ detail.scoring.criticalPathAnatomy.bufferCount }} buffers</span
+              >
+              <em
+                >{{ detail.scoring.criticalPathAnatomy.worstCorner ?? 'worst corner' }} ·
+                slack
+                {{ formatQorValue(detail.scoring.criticalPathAnatomy.slackNs, 'ns') }}</em
+              >
+            </li>
+          </ul>
+        </div>
+        <div v-if="detail.scoring.prescriptions?.length" class="qor-detail-subsection">
+          <strong>Prescriptions</strong>
+          <ul>
+            <li
+              v-for="item in detail.scoring.prescriptions"
+              :key="`${item.priorityRank}-${item.rootCauseCode}`"
+            >
+              <span
+                >#{{ item.priorityRank }} {{ item.title }} ·
+                {{ formatRootCauseTitle(item.rootCauseCode) }}</span
+              >
+              <em
+                >{{ item.rerunFromStep ? `from ${item.rerunFromStep} · ` : ''
+                }}{{ item.expectedImpact ?? item.confidence }}</em
+              >
+            </li>
+          </ul>
+        </div>
         <div v-if="detail.scoring.diagnoses.length" class="qor-detail-subsection">
           <strong>Runtime diagnoses</strong>
           <ul>
@@ -137,7 +210,12 @@
 </template>
 
 <script setup lang="ts">
-import { formatGateTitle } from '@/views/project-management/diagnosisFormat'
+import {
+  formatBottleneckClass,
+  formatFeasibilityVerdict,
+  formatGateTitle,
+  formatRootCauseTitle,
+} from '@/views/project-management/diagnosisFormat'
 import Dialog from 'primevue/dialog'
 import {
   formatQorValue,

@@ -22,6 +22,7 @@ const statusKeys = new Map<string, MessageKey>([
   ['blocked', 'flowKpiBlocked'],
   ['not_verified', 'analysisStatusNotVerified'],
   ['physical_fail', 'analysisStatusPhysicalFail'],
+  ['timing_fail', 'analysisStatusTimingFail'],
   ['not_started', 'analysisStatusNotStarted'],
   ['in_progress', 'analysisStatusInProgress'],
   ['pending', 'flowStepPending'],

@@ -4,6 +4,8 @@ import type {
   EccQorSnapshotExtension,
   ProjectAnalysisReportItem,
   ProjectStepStatus,
+  QorReportFailureDomain,
+  QorReportFeasibilityVerdict,
   QorScalarStatus,
   ProjectQorMetricRecord as SharedMetricRecord,
   ProjectQorTrendSummary as SharedTrendSummary,
@@ -68,6 +70,10 @@ export interface ProjectQorWorkspaceInput {
     score: number | null
     scalarStatus: QorScalarStatus
     signoffStatus: 'ready' | 'attention' | 'blocked'
+    feasibilityVerdict?: QorReportFeasibilityVerdict
+    failureDomain?: QorReportFailureDomain
+    closureGap?: string | null
+    qualityPotentialScore?: number | null
   } | null
   qorSnapshotExtension?: EccQorSnapshotExtension | null
 }

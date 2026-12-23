@@ -48,6 +48,7 @@ export default {
   analysisStatusPhysicalFail: 'Physical fail',
   analysisStatusStale: 'Stale',
   analysisStatusSuccess: 'Success',
+  analysisStatusTimingFail: 'Timing fail',
   analysisStatusUnknown: 'Unknown',
   analysisStatusWarn: 'Warn',
   antennaVerificationStep: 'Antenna verification',

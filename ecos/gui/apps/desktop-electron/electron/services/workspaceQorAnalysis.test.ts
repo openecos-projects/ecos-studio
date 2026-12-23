@@ -244,6 +244,43 @@ describe('analyzeWorkspaceQor', () => {
     expect(summary).toMatchObject({ overallScore: null, scalarStatus: 'NOT_RATED' })
   })
 
+  it('surfaces V5 feasibility verdict, closure gap, and quality potential score in authoritativeAssessment', () => {
+    const manifest = {
+      project_id: 'project-1',
+      name: 'demo',
+      design_name: 'gcd',
+      workspaces: [workspace('current', 'Current')],
+      qor_baseline: null,
+    } as ProjectManifest
+    const snapshot = engineeringSnapshot(5000)
+    snapshot.qorSnapshotExtension = {
+      ...qorSnapshotExtension(),
+      scoringEngine: 'qor-v4',
+      score: 0,
+      scalarStatus: 'FAIL',
+      qualityPotentialScore: 79.4,
+      qualityPotentialStatus: 'YELLOW',
+      feasibility: {
+        status: 'PHYSICAL_FAIL',
+        verdict: 'TIMING_FAIL',
+        failureDomain: 'timing_only',
+        closureGap: 'Setup WNS -0.18 ns',
+        gates: [],
+      },
+    }
+
+    const input = projectQorInputForWorkspace(manifest, 'current', snapshot)
+    expect(input?.authoritativeAssessment).toEqual({
+      score: 0,
+      scalarStatus: 'FAIL',
+      signoffStatus: 'ready',
+      feasibilityVerdict: 'TIMING_FAIL',
+      failureDomain: 'timing_only',
+      closureGap: 'Setup WNS -0.18 ns',
+      qualityPotentialScore: 79.4,
+    })
+  })
+
   it('uses the artifact index and loaded summaries for overview step status', () => {
     const snapshot = engineeringSnapshot(5000)
     snapshot.artifacts = [
