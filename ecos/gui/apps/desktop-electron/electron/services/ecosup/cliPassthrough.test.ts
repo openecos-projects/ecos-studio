@@ -72,7 +72,7 @@ esac`,
       )
       writeFileSync(
         join(dir, 'bin', id === 'ecc' ? 'ecc' : 'riscv64-elf-gcc'),
-        '#!/bin/sh\n',
+        id === 'ecc' ? customEcc.replace('custom-9t', commit) : '#!/bin/sh\n',
         { mode: 0o755 },
       )
       return [id, { tree_sha256, commit }]
@@ -103,9 +103,44 @@ esac`,
   })
   expect(warn).not.toHaveBeenCalled()
   expect(manager.createRuntimeEnv).not.toHaveBeenCalled()
+  writeFileSync(executable, '#!/bin/sh\necho "{}"\n')
+  const changed = await resolveCliPassthrough(options, manager, warn)
+  expect(changed.executable).toBeNull()
+  expect(warn).toHaveBeenCalledOnce()
 })
 
-it('keeps legacy resolution without a profile, for broken engines and for explicit overrides', async () => {
+const customEcc = `#!/bin/sh
+[ "$*" = "version --json" ] || exit 1
+echo '${JSON.stringify({
+  schema_version: 2,
+  version,
+  commit: 'custom-9t',
+  cli_protocol_version: 2,
+  workspace_schema_version: 3,
+  pdk_schema: 'ics55-v2',
+  supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
+})}'
+`
+
+it('rejects incompatible external and managed CLI fallbacks without ecosup', async () => {
+  const { options, manager, warn, root } = fixture()
+  const legacy = `#!/bin/sh\necho '{"version":"${version}"}'\n`
+  writeFileSync(join(root, 'ecc'), legacy, { mode: 0o755 })
+  await expect(
+    resolveCliPassthrough({ ...options, externalEccBinDir: root }, manager, warn),
+  ).rejects.toThrow(/ICS55 9T/)
+  const packaged = join(root, 'resources/binaries/ecc')
+  writeFileSync(packaged, legacy, { mode: 0o755 })
+  await expect(resolveCliPassthrough(options, manager, warn)).rejects.toThrow(/ICS55 9T/)
+  writeFileSync(packaged, customEcc)
+  await expect(resolveCliPassthrough(options, manager, warn)).rejects.toThrow(/commit/)
+  writeFileSync(packaged, customEcc.replace('custom-9t', commit))
+  await expect(resolveCliPassthrough(options, manager, warn)).resolves.toMatchObject({
+    executable: packaged,
+  })
+})
+
+it('keeps resolution without a profile, for broken engines and for compatible explicit overrides', async () => {
   const { options, manager, warn, root, pointer, engine } = fixture()
   writeFileSync(engine, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   expect((await resolveCliPassthrough(options, manager, warn)).env).toEqual({
@@ -117,7 +152,7 @@ it('keeps legacy resolution without a profile, for broken engines and for explic
     LEGACY: 'yes',
   })
   expect(warn).toHaveBeenCalledOnce()
-  writeFileSync(join(root, 'ecc'), '#!/bin/sh\n', { mode: 0o755 })
+  writeFileSync(join(root, 'ecc'), customEcc, { mode: 0o755 })
   expect(
     await resolveCliPassthrough({ ...options, externalEccBinDir: root }, manager, warn),
   ).toEqual({ executable: join(root, 'ecc'), env: { LEGACY: 'yes' } })

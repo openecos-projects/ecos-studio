@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { stat } from 'node:fs/promises'
 import { pdkProfile } from './eccCli/pdkSignature'
 import {
   EXPECTED_ECC_COMMIT,
@@ -282,6 +284,51 @@ export function checkCompatibility(info: unknown, expectedVersion?: string) {
       'Incompatible ECC source commit, CLI protocol or ICS55 9T capabilities',
     )
   }
+}
+
+/** Coalesce repeat checks of the active executable. Never cache a failed probe. */
+export function cacheEccExecutableCheck<T>(
+  check: (executable: string, expectedVersion?: string) => Promise<T>,
+) {
+  let cached: { identity: string; result: Promise<T> } | undefined
+  return async (executable: string, expectedVersion?: string): Promise<T> => {
+    const file = await stat(executable, { bigint: true })
+    const identity = JSON.stringify([
+      executable,
+      expectedVersion,
+      String(file.dev),
+      String(file.ino),
+      String(file.ctimeNs),
+      String(file.size),
+    ])
+    if (cached?.identity === identity) return cached.result
+    const result = check(executable, expectedVersion)
+    cached = { identity, result }
+    try {
+      return await result
+    } catch (error) {
+      if (cached?.result === result) cached = undefined
+      throw error
+    }
+  }
+}
+
+/** Probe the executable itself. Older releases can share a version with a 9T build. */
+export async function assertEccCapabilities(
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  options: { spawn?: CliSpawnLike; timeoutMs?: number; expectedVersion?: string } = {},
+): Promise<void> {
+  const result = await runVersionContractProbe(
+    options.spawn ?? (spawn as unknown as CliSpawnLike),
+    executable,
+    env,
+    options.timeoutMs ?? 30_000,
+  )
+  if (!result.ok) {
+    throw new Error(`ECC with ICS55 9T support is required: ${result.detail}`)
+  }
+  checkCompatibility(result.contract, options.expectedVersion)
 }
 
 export async function runSelfCheck(

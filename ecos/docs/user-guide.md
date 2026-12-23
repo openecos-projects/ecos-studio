@@ -230,10 +230,17 @@ against the package digest and publishes it atomically to
 the AppImage unmounts. Other components still require a verified download
 or a compatible local installation.
 
-Without ecosup, **Command line tools** provides the legacy ECC bundle and
-shim controls. A matching version number alone cannot establish compatibility.
-If the runtime lacks CLI protocol 2 or 9T support, install a compatible
-Studio/ECC release. Explicit `ECOS_ECC_BIN_DIR` overrides remain read-only.
+Without `ecosup`, **Command line tools** installs the embedded ECC bundle or
+downloads it from the resource registry. Studio checks the pinned commit, CLI
+protocol 2 and ICS55 9T profiles before activation. If the check fails, use a
+compatible Studio release or set [a verified external ECC](../gui/README.md#external-ecc-runtime)
+with `ECOS_ECC_BIN_DIR`. Studio keeps external installations read-only.
+
+The resource registry can contain several ICS55 releases. Only mainline v2
+packages are eligible for use. Studio checks the extracted files with
+`ecc pdk verify` before installation. If an ECC tool in **Resources & PDK**
+is marked invalid after an upgrade, reinstall it or import a verified copy
+again. Studio keeps unverified tools out of the runtime search path.
 
 ### Resource Manager
 

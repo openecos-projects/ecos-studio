@@ -40,46 +40,38 @@ it('coalesces verification, invalidates by installation, CLI, stat and TTL, and 
 })
 
 it.each(['verify', 'legacy record', 'unsupported option'])(
-  'resolves PDK resources via %s',
+  'requires complete ECC PDK verification for %s',
   async (mode) => {
     const paths = {
       tech_lef_path: '/p/tech',
       lef_paths: ['/p/cell'],
       lib_paths: ['/p/lib'],
     }
-    const run = vi.fn(async (args: readonly string[], options?: { cwd?: string }) => {
-      if (args[0] === 'pdk') {
-        expect(args).toEqual([
-          'pdk',
-          'verify',
-          '--root',
-          '/p',
-          '--pdk',
-          'ics55',
-          '--json',
-        ])
-        if (mode === 'unsupported option') throw new Error('unknown option --root')
-        return {
-          stdout: JSON.stringify([
-            { pdk: 'verify', status: 'pass', ...(mode === 'verify' ? paths : {}) },
-          ]),
-        }
+    const run = vi.fn(async (args: readonly string[]) => {
+      expect(args).toEqual(['pdk', 'verify', '--root', '/p', '--pdk', 'ics55', '--json'])
+      if (mode === 'unsupported option') throw new Error('unknown option --root')
+      return {
+        stdout: JSON.stringify([
+          { pdk: 'verify', status: 'pass', ...(mode === 'verify' ? paths : {}) },
+        ]),
       }
-      const config = join(options!.cwd!, 'preview', 'config')
-      await mkdir(config, { recursive: true })
-      await writeFile(
-        join(config, 'db_ecc.json'),
-        JSON.stringify({ INPUT: { ...paths, lib_path: paths.lib_paths } }),
-      )
-      return { stdout: '' }
     })
-    expect(
-      await verifyIcs55PdkRoot(
-        { run } as unknown as import('./cliProcess').EccCliProcess,
-        '/p',
-      ),
-    ).toEqual({ techLef: '/p/tech', cellLefs: ['/p/cell'], liberty: ['/p/lib'] })
-    expect(run).toHaveBeenCalledTimes(mode === 'verify' ? 1 : 2)
+    const result = verifyIcs55PdkRoot(
+      { run } as unknown as import('./cliProcess').EccCliProcess,
+      '/p',
+    )
+    if (mode === 'verify') {
+      await expect(result).resolves.toEqual({
+        techLef: '/p/tech',
+        cellLefs: ['/p/cell'],
+        liberty: ['/p/lib'],
+      })
+    } else {
+      await expect(result).rejects.toThrow(
+        mode === 'unsupported option' ? /unknown option/ : /ICS55 9T/,
+      )
+    }
+    expect(run).toHaveBeenCalledOnce()
   },
 )
 

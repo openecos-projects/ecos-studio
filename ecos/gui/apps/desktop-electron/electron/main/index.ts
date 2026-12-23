@@ -286,7 +286,7 @@ function getDesktopServices() {
   }
   const appInfoService = new AppInfoService({
     appVersionProvider: () => app.getVersion(),
-    envProvider: () => runtimeEnvProvider(),
+    envProvider: () => eccEnvironment(),
     resolveCommand: () => resolveDurableEccExecutable(eccRuntimeOptions),
   })
   const resourceInUse = (resourceId: string) =>
@@ -306,7 +306,7 @@ function getDesktopServices() {
           new EccCliProcess({
             resolveLaunch: () => ({ command }),
             onDiagnostic: (text) => tiers.report(text),
-            envProvider: () => runtimeEnvProvider(),
+            envProvider: () => eccEnvironment(),
           }),
           root,
         ),
@@ -372,9 +372,14 @@ function getDesktopServices() {
     if (app.isPackaged) delete merged.ECOS_FE_DEV_ROOT
     return applyEcosupBindingEnv(merged, binding, designTool)
   }
+  const eccEnvironment = async () => {
+    const executable = resolveDurableEccExecutable(eccRuntimeOptions)
+    if (executable) await cliInstallerService.assertRuntimeCompatible(executable)
+    return runtimeEnvProvider('backend')
+  }
   const estimateRuntime = {
     executable: () => resolveDurableEccExecutable(eccRuntimeOptions),
-    environment: runtimeEnvProvider,
+    environment: eccEnvironment,
   }
   const assess = createPpaPreflight(estimateRuntime)
   const areaEstimate = new AreaEstimateService(estimateRuntime)
@@ -382,7 +387,7 @@ function getDesktopServices() {
   const eccCliProcess = new EccCliProcess({
     onDiagnostic: tiers.report,
     resolveLaunch,
-    envProvider: () => runtimeEnvProvider(),
+    envProvider: eccEnvironment,
   })
   const environmentDoctorService = new EnvironmentDoctorService({
     runner: async (args) => {
@@ -402,7 +407,7 @@ function getDesktopServices() {
   })
   const eccRuntimeService = new EccCliRuntimeService({
     onDiagnostic: tiers.report,
-    envProvider: runtimeEnvProvider,
+    envProvider: eccEnvironment,
     resolveLaunch,
   })
   // P1-N16: Bind ecc-backend ProcessSupervisor to real EccCliRuntimeService lifecycle events.
@@ -652,7 +657,7 @@ function getDesktopServices() {
     // Resource Manager exports the managed FE CLI, Slang and OSS CAD directory
     // in both profiles. Do not merge the frontend sidecar's Python environment.
     if (tiers.client) await tiers.discover().catch(() => undefined)
-    const env = await bindAgentEnv(await runtimeEnvProvider('backend'))
+    const env = await bindAgentEnv(await eccEnvironment())
     env.ECOS_ECC_BIN ??= resolveEccExecutable(eccRuntimeOptions) ?? undefined
     return env
   }
@@ -811,7 +816,7 @@ function getDesktopServices() {
       profiles: { turn: (skip) => copilotService.runnerProfile(skip) },
       entry: join(import.meta.dirname, 'runnerEntry.js'),
       env: async () => ({
-        ...(await runtimeEnvProvider('backend')),
+        ...(await eccEnvironment()),
         ECOS_RUNNER_ECC: resolveDurableEccExecutable(eccRuntimeOptions) ?? undefined,
       }),
     }),

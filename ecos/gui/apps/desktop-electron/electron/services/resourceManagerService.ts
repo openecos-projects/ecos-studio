@@ -46,6 +46,9 @@ import {
 import { homedir } from 'node:os'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { electronLogger } from './logger'
+import { assertEccCapabilities, cacheEccExecutableCheck } from './cliSelfCheck'
+import { executableNameFor } from './cliInstallerArtifacts'
+import { sha256File } from './cliInstallerAcquisition'
 import { isRelativePathOutsideRoot } from './pathScope'
 import {
   ResourceInstallCoordinator,
@@ -73,6 +76,7 @@ import { includeCrossingTools, reconcileFrontendLocks } from './frontendResource
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
   DEFAULT_ICS55_FAMILY_ID,
+  EXPECTED_ECC_BUNDLE_VERSION,
   ECOS_AGENT_RESOURCE_ID,
   MPC_SPEC_PATHS,
   validateMpcManifest,
@@ -208,6 +212,7 @@ interface ResourceUpdateSource {
 
 interface ToolHealthStatus {
   status: 'ok' | 'missing' | 'invalid'
+  detail?: string
   path_exists: boolean
   required_markers: string[]
   missing_markers: string[]
@@ -1827,7 +1832,7 @@ export class ResourceManagerService {
       throw new Error(`Not a directory: ${path}`)
     }
 
-    const expectedExecutable = `bin/${name}`
+    const expectedExecutable = `bin/${normalizeToolName(name) === 'ecc' ? executableNameFor(process.platform) : name}`
     const expectedPath = join(canonicalPath, ...expectedExecutable.split('/'))
     if (!(await pathExists(expectedPath))) {
       throw new Error(`Expected executable not found for ${name}`)
@@ -1840,6 +1845,7 @@ export class ResourceManagerService {
       throw new Error(`Expected executable is not executable for ${name}`)
     }
 
+    const ecc9tSha256 = await verifyEccTool(name, expectedPath)
     const resourceId = `tool:${name}`
     await this.mutateManifest((manifest) => {
       manifest.installed[resourceId] = {
@@ -1849,6 +1855,7 @@ export class ResourceManagerService {
         path: canonicalPath,
         installed_at: utcNowIso(),
         sha256: '',
+        ecc9tSha256,
         detected_executables: [expectedExecutable],
         executable: expectedExecutable,
         active: true,
@@ -2002,7 +2009,14 @@ export class ResourceManagerService {
       throwIfAborted(signal)
       const detected = await detectExecutables(tempExtract)
       const executable = selectToolExecutable(name, detected)
-      await assertStagedToolHealth(name, tempExtract, detected, executable)
+      const ecc9tSha256 = await verifyEccTool(
+        name,
+        join(tempExtract, executable),
+        this.registryUrl === DEFAULT_REGISTRY_URL
+          ? EXPECTED_ECC_BUNDLE_VERSION
+          : undefined,
+      )
+      await assertStagedToolHealth(name, tempExtract, detected, executable, ecc9tSha256)
       if (normalizeToolName(name) === 'kepler-formal') {
         // Match ECC's loader environment; verify before replacing a working install.
         const env = { ...process.env }
@@ -2021,6 +2035,7 @@ export class ResourceManagerService {
         path: destination,
         installed_at: utcNowIso(),
         sha256: selected.sha256,
+        ecc9tSha256,
         detected_executables: detected,
         executable,
         active: true,
@@ -4280,6 +4295,7 @@ function parseInventoryEntry(value: unknown): ResourceInventoryEntry | null {
       path: readString(record.path),
       installed_at: readString(record.installed_at),
       sha256: readString(record.sha256),
+      ecc9tSha256: readSha256(record.ecc9tSha256) ?? undefined,
       size: readOptionalPositiveNumber(record.size),
       detected_executables: readStringArray(record.detected_executables),
       executable: readString(record.executable),
@@ -4883,11 +4899,27 @@ async function checkInstalledToolHealth(
   return Object.fromEntries(entries)
 }
 
+const eccExecutableDigest = cacheEccExecutableCheck(sha256File)
+
+async function verifyEccTool(
+  name: string,
+  path: string,
+  expectedVersion?: string,
+): Promise<string | undefined> {
+  if (normalizeToolName(name) !== 'ecc') return
+  if (basename(path).toLowerCase() !== executableNameFor(process.platform))
+    throw new Error('Missing ECC executable')
+  const digest = await eccExecutableDigest(path)
+  await assertEccCapabilities(path, process.env, { expectedVersion })
+  return digest
+}
+
 async function assertStagedToolHealth(
   name: string,
   path: string,
   detectedExecutables: string[],
   executable: string,
+  ecc9tSha256?: string,
 ): Promise<void> {
   const health = await checkToolEntryHealth({
     type: 'tool',
@@ -4896,6 +4928,7 @@ async function assertStagedToolHealth(
     path,
     installed_at: '',
     sha256: '',
+    ecc9tSha256,
     detected_executables: detectedExecutables,
     executable,
     active: true,
@@ -4970,15 +5003,32 @@ async function checkToolEntryHealth(
     }
   }
 
-  if (
-    requiredMarkers.length === 0 &&
-    !(await resolveRuntimeExecutable(entry, process.platform))
-  ) {
+  // Never execute an unverified historical manifest entry during discovery.
+  // Reinstalling or explicitly importing the tool verifies the new executable.
+  const executable =
+    requiredMarkers.length === 0 || normalizedName === 'ecc'
+      ? await resolveRuntimeExecutable(entry, process.platform)
+      : null
+  if (requiredMarkers.length === 0 && !executable) {
     return {
       status: 'invalid',
       path_exists: true,
       required_markers: executableHealthMarkers(entry),
       missing_markers: executableHealthMarkers(entry),
+    }
+  }
+  if (
+    normalizedName === 'ecc' &&
+    (!executable ||
+      !entry.ecc9tSha256 ||
+      (await eccExecutableDigest(executable).catch(() => null)) !== entry.ecc9tSha256)
+  ) {
+    return {
+      status: 'invalid',
+      detail: 'Reinstall or re-import ECC to verify its ICS55 9T support.',
+      path_exists: true,
+      required_markers: executableHealthMarkers(entry),
+      missing_markers: [],
     }
   }
 
@@ -5058,6 +5108,10 @@ async function resolveRuntimeExecutable(
 }
 
 function preferredExecutableNames(normalizedName: string): string[] {
+  if (normalizedName === 'ecc') {
+    const name = executableNameFor(process.platform)
+    return ['bin/' + name, name]
+  }
   if (normalizedName === 'ecos-agent') {
     const name = process.platform === 'win32' ? 'ecos-agent.exe' : 'ecos-agent'
     return [name, 'bin/' + name]
@@ -5155,6 +5209,7 @@ function toolHealthInfo(
 }
 
 function toolHealthError(health: ToolHealthStatus): string {
+  if (health.detail) return health.detail
   if (health.status === 'missing') {
     return 'Installed resource path is missing'
   }
