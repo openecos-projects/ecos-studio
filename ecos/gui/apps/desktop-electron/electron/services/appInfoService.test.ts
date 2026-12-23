@@ -26,6 +26,41 @@ async function flushAsyncWork(): Promise<void> {
 }
 
 describe('AppInfoService', () => {
+  it('reads the ECC identity from the current 9T runtime protocol', async () => {
+    const harness = createSpawnHarness()
+    const service = new AppInfoService({
+      appVersionProvider: () => '0.1.0-alpha.9',
+      spawn: harness.spawn,
+    })
+    const payload = {
+      schema_version: 2,
+      version: '0.1.0a12',
+      commit: 'a'.repeat(40),
+      cli_protocol_version: 2,
+      workspace_schema_version: 3,
+      pdk_schema: 'ics55-v2',
+      supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
+    }
+    const versions = service.getVersions()
+    const fingerprint = service.priorsFingerprint()
+    for (const child of harness.children) {
+      child.stdout.emit('data', JSON.stringify(payload))
+      child.emit('close', 0, null)
+    }
+
+    await expect(versions).resolves.toEqual({
+      dreamplace: 'unknown',
+      ecc: payload.version,
+      eccTools: 'unknown',
+      gui: '0.1.0-alpha.9',
+      runtime: 'ECC CLI',
+    })
+    await expect(fingerprint).resolves.toEqual({
+      eccVersion: payload.version,
+      buildCommit: payload.commit,
+    })
+  })
+
   it('returns local GUI and structured ECC component versions through the CLI', async () => {
     const harness = createSpawnHarness()
     const service = new AppInfoService({
