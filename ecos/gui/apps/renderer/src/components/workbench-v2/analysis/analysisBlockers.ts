@@ -185,7 +185,7 @@ export function buildClosureBlockers(
     if (tone === 'bad' || tone === 'warn')
       rows.push({
         id: 'drv',
-        severity: tone === 'bad' ? 'blocked' : 'warn',
+        severity: 'warn',
         domainTab: 'timing',
         title: t('drv'),
         detail:
@@ -287,16 +287,17 @@ export function buildClosureBlockers(
     const state = signoffState(finding.state, finding.blocked)
     if (state !== 'failed' && state !== 'warning') continue
     // A single electrical check can also appear as measured STA violations.
-    if (isDrvCheck(finding)) {
+    const isDrv = isDrvCheck(finding)
+    if (isDrv) {
       const drv = rows.find((row) => row.id === 'drv')
       if (drv) {
-        if (state === 'failed') drv.severity = 'blocked'
+        if (finding.blocked) drv.severity = 'blocked'
         continue
       }
     }
     rows.push({
       id: 'finding-' + finding.id,
-      severity: state === 'failed' ? 'blocked' : 'warn',
+      severity: (isDrv ? finding.blocked : state === 'failed') ? 'blocked' : 'warn',
       title: finding.title,
       detail: finding.summary,
       domainTab: analysisForStep(finding.step),
@@ -307,7 +308,7 @@ export function buildClosureBlockers(
   if (earlyWarning?.triggered) {
     rows.push({
       id: 'early-warning',
-      severity: earlyWarning.severity === 'PRUNE' ? 'blocked' : 'warn',
+      severity: 'warn',
       domainTab: 'physical',
       title: t('earlyWarning') + ' · ' + earlyWarning.severity,
       detail: [...earlyWarning.reasons, earlyWarning.recommendedAction]
@@ -319,9 +320,16 @@ export function buildClosureBlockers(
   }
   const feasibility = ext?.feasibility
   for (const gate of feasibility?.gates ?? []) {
+    if (gate.state !== 'failed') continue
+    if (['GATE_MAX_TRANSITION', 'GATE_MAX_CAPACITANCE', 'GATE_MAX_FANOUT'].includes(gate.id)) {
+      const drv = rows.find((row) => row.id === 'drv')
+      if (drv) {
+        if (gate.blocksTapeout) drv.severity = 'blocked'
+        continue
+      }
+    }
     if (
-      gate.state === 'failed' &&
-      !rows.some((row) => row.id === gate.id) &&
+      !rows.some((row) => row.id === 'gate-' + gate.id) &&
       !(gate.id === 'GATE_LEC' && rows.some((row) => row.id === 'lec'))
     )
       rows.push({

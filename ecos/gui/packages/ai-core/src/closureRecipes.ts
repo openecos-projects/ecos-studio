@@ -267,8 +267,7 @@ function isFailedCandidate(candidate: ClosureCandidateInput): boolean {
 function isTimingClean(candidate: ClosureCandidateInput): boolean {
   if (!isFiniteNumber(candidate.setupWnsNs)) return false
   if (candidate.setupWnsNs < 0) return false
-  if (isFiniteNumber(candidate.holdWnsNs) && candidate.holdWnsNs < 0) return false
-  return true
+  return isFiniteNumber(candidate.holdWnsNs) && candidate.holdWnsNs >= 0
 }
 
 function isDrcClean(candidate: ClosureCandidateInput): boolean {
@@ -277,14 +276,26 @@ function isDrcClean(candidate: ClosureCandidateInput): boolean {
 
 function isSignoffClean(candidate: ClosureCandidateInput): boolean {
   if (isFailedCandidate(candidate)) return false
-  if (candidate.signoffPassed === true) return true
+  // A signed result may be the only evidence on a project card. Explicit
+  // violations must never be hidden by an older summary on the same card.
+  if (candidate.signoffPassed === true) {
+    return (
+      (candidate.drcCount == null || isDrcClean(candidate)) &&
+      [candidate.setupWnsNs, candidate.holdWnsNs].every(
+        (value) => value == null || (isFiniteNumber(value) && value >= 0),
+      ) &&
+      candidate.lvsClean !== false &&
+      candidate.antennaClean !== false &&
+      candidate.lecPassed !== false
+    )
+  }
   if (candidate.signoffPassed === false) return false
   return (
     isTimingClean(candidate) &&
     isDrcClean(candidate) &&
     candidate.lvsClean === true &&
-    candidate.antennaClean !== false &&
-    candidate.lecPassed !== false
+    candidate.antennaClean === true &&
+    candidate.lecPassed === true
   )
 }
 
@@ -363,7 +374,7 @@ export function pickBestClosureCandidate<T extends ClosureCandidateInput>(
     return {
       winner,
       tier: 'signoff_clean',
-      reason: `全绿签核胜出 · DRC=0${setupText}`,
+      reason: `全绿签核胜出${isDrcClean(winner) ? ' · DRC=0' : ''}${setupText}`,
       ranked,
     }
   }
@@ -373,10 +384,14 @@ export function pickBestClosureCandidate<T extends ClosureCandidateInput>(
     isDrcClean(winner) &&
     isFiniteNumber(winner.setupWnsNs)
   ) {
+    const setup = winner.setupWnsNs.toFixed(3)
+    const hold = isFiniteNumber(winner.holdWnsNs)
+      ? `Hold WS ${winner.holdWnsNs.toFixed(3)} ns`
+      : 'Hold 未测'
     return {
       winner,
       tier: 'drc_clean_timing_near',
-      reason: `DRC=0 且时序最接近收敛（Setup WNS ${winner.setupWnsNs >= 0 ? '+' : ''}${winner.setupWnsNs.toFixed(2)} ns）`,
+      reason: `DRC=0 · Setup WS ${setup} ns · ${hold} · 签核尚未确认`,
       ranked,
     }
   }
