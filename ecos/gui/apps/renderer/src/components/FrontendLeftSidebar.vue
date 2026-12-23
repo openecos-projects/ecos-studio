@@ -156,106 +156,113 @@
         </div>
 
         <div v-else class="space-y-1 p-3">
-          <router-link
+          <FrontendStageGroup
             v-for="(stage, index) in runStages"
             :key="stage.path"
-            :to="workspaceStageLink(stage.path)"
-            class="group relative flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-(--bg-secondary)"
-            :class="{
-              'bg-(--bg-secondary)': normalizedState(stage.state) === 'running',
-              'bg-(--accent-soft)': currentStage === stage.path,
-            }"
+            :stage="stage"
+            :active="currentStage === stage.path"
+            :failed="['failed', 'incomplete'].includes(normalizedState(stage.state))"
           >
-            <span
-              v-if="index < runStages.length - 1"
-              class="absolute top-[42px] left-[22px] h-[calc(100%-34px)] w-0.5"
-              :class="
-                normalizedState(stage.state) === 'success'
-                  ? 'bg-(--success-color)/50'
-                  : normalizedState(stage.state) === 'running'
-                    ? 'bg-(--accent-color)'
-                    : 'bg-(--border-color)'
-              "
-              aria-hidden="true"
-            />
-
-            <span class="relative shrink-0">
+            <router-link
+              :to="workspaceStageLink(stage.path)"
+              class="group relative flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-(--bg-secondary)"
+              :class="{
+                'bg-(--bg-secondary)': normalizedState(stage.state) === 'running',
+                'bg-(--accent-soft)': currentStage === stage.path,
+              }"
+            >
               <span
-                v-if="normalizedState(stage.state) === 'success'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--success-color) bg-(--success-bg)"
-              >
-                <i
-                  class="ri-check-line text-sm text-(--success-color)"
-                  aria-hidden="true"
-                />
-              </span>
-              <span
-                v-else-if="normalizedState(stage.state) === 'running'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-soft)"
-              >
-                <i
-                  class="ri-loader-4-line animate-spin text-sm text-(--accent-color)"
-                  aria-hidden="true"
-                />
-              </span>
-              <span
-                v-else-if="normalizedState(stage.state) === 'failed'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--danger-color) bg-(--danger-bg)"
-              >
-                <i
-                  class="ri-close-line text-sm text-(--danger-color)"
-                  aria-hidden="true"
-                />
-              </span>
-              <span
-                v-else-if="normalizedState(stage.state) === 'incomplete'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--warn-color) bg-(--warn-bg)"
-              >
-                <i
-                  class="ri-indeterminate-circle-fill text-sm text-(--warn-color)"
-                  aria-hidden="true"
-                />
-              </span>
-              <span
-                v-else
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--border-subtle) bg-(--bg-secondary)"
-              >
-                <i :class="stage.icon" class="text-[10px] text-(--text-secondary)" />
-              </span>
-            </span>
-
-            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span class="flex items-center gap-2">
-                <strong
-                  class="truncate text-[12px]"
-                  :class="stageLabelClass(stage.state)"
-                >
-                  {{ stage.label }}
-                </strong>
-              </span>
-              <span
-                v-if="
-                  normalizedState(stage.state) === 'success' &&
-                  (stage.runtime || stage['peak memory (mb)'])
+                v-if="index < runStages.length - 1"
+                class="absolute top-[42px] left-[22px] h-[calc(100%-34px)] w-0.5"
+                :class="
+                  normalizedState(stage.state) === 'success'
+                    ? 'bg-(--success-color)/50'
+                    : normalizedState(stage.state) === 'running'
+                      ? 'bg-(--accent-color)'
+                      : 'bg-(--border-color)'
                 "
-                class="font-mono-tech flex items-center gap-3 text-[10px] text-(--text-secondary) tabular-nums"
-              >
-                <span v-if="stage['peak memory (mb)']">
-                  <i class="ri-ram-line" aria-hidden="true" />
-                  {{ stage['peak memory (mb)'].toFixed(1) }} MB
+                aria-hidden="true"
+              />
+
+              <span class="relative shrink-0">
+                <span
+                  v-if="normalizedState(stage.state) === 'success'"
+                  class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--success-color) bg-(--success-bg)"
+                >
+                  <i
+                    class="ri-check-line text-sm text-(--success-color)"
+                    aria-hidden="true"
+                  />
                 </span>
-                <span v-if="stage.runtime">
-                  <i class="ri-time-line" aria-hidden="true" />
-                  {{ stage.runtime }}
+                <span
+                  v-else-if="normalizedState(stage.state) === 'running'"
+                  class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-soft)"
+                >
+                  <i
+                    class="ri-loader-4-line animate-spin text-sm text-(--accent-color)"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span
+                  v-else-if="normalizedState(stage.state) === 'failed'"
+                  class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--danger-color) bg-(--danger-bg)"
+                >
+                  <i
+                    class="ri-close-line text-sm text-(--danger-color)"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span
+                  v-else-if="normalizedState(stage.state) === 'incomplete'"
+                  class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--warn-color) bg-(--warn-bg)"
+                >
+                  <i
+                    class="ri-indeterminate-circle-fill text-sm text-(--warn-color)"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span
+                  v-else
+                  class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--border-subtle) bg-(--bg-secondary)"
+                >
+                  <i :class="stage.icon" class="text-[10px] text-(--text-secondary)" />
                 </span>
               </span>
-            </span>
 
-            <i
-              class="ri-arrow-right-s-line shrink-0 text-(--text-secondary) opacity-0 transition-opacity group-hover:opacity-100"
-              aria-hidden="true"
-            />
-          </router-link>
+              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span class="flex items-center gap-2">
+                  <strong
+                    class="truncate text-[12px]"
+                    :class="stageLabelClass(stage.state)"
+                  >
+                    {{ stage.label }}
+                  </strong>
+                </span>
+                <span
+                  v-if="
+                    normalizedState(stage.state) === 'success' &&
+                    (stage.runtime || stage['peak memory (mb)'])
+                  "
+                  class="font-mono-tech flex items-center gap-3 text-[10px] text-(--text-secondary) tabular-nums"
+                >
+                  <span v-if="stage['peak memory (mb)']">
+                    <i class="ri-ram-line" aria-hidden="true" />
+                    {{ stage['peak memory (mb)'].toFixed(1) }} MB
+                  </span>
+                  <span v-if="stage.runtime">
+                    <i class="ri-time-line" aria-hidden="true" />
+                    {{ stage.runtime }}
+                  </span>
+                </span>
+              </span>
+
+              <i
+                v-if="!stageSections(stage.path).length"
+                class="ri-arrow-right-s-line shrink-0 text-(--text-secondary) opacity-0 transition-opacity group-hover:opacity-100"
+                aria-hidden="true"
+              />
+            </router-link>
+          </FrontendStageGroup>
         </div>
       </div>
 
@@ -273,6 +280,8 @@
 import { computed, nextTick, ref } from 'vue'
 import FrontendRunControl from './frontend/FrontendRunControl.vue'
 import { useRoute } from 'vue-router'
+import FrontendStageGroup from './frontend/FrontendStageGroup.vue'
+import { sectionLink, stageSections } from './frontend/frontendSections'
 import { useCurrentStage } from '@/composables/useCurrentStage'
 import type { FlowRunModeKey } from '@/composables/useFlowRunMode'
 import { useFlowRunner } from '@/composables/useFlowRunner'
@@ -378,7 +387,7 @@ function virtualStage(label: string, path: string, icon: string): FrontendSideba
 }
 
 function workspaceStageLink(stagePath: string) {
-  return { path: `/workspace/${stagePath}`, query: route.query }
+  return sectionLink(stagePath, route.query)
 }
 
 function normalizedState(state: string): DisplayState {

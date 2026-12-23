@@ -10,7 +10,9 @@ The RTL Review panels were captured in the Electron desktop build using an
 isolated profile at 1200 × 800. `frontend-review-counter.png` shows the
 single-clock counter after Lint. `frontend-review-crossings.png` shows a
 two-clock design with an unsynchronized data path after Review stopped.
-Both show the actual ECC-FE results without changes to their status.
+`frontend-review-timing.png` shows the expanded Review tree and a separate
+Timing run for the counter. The completed Prepare and Review stages account
+for the two completed steps. The single run leaves the flow progress unchanged.
 
 ## Earlier captures
 

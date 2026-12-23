@@ -230,6 +230,22 @@ describe('preload desktop bridge contract', () => {
     ])
   })
 
+  it('keeps diagnostic reports when a single Review check finds violations', async () => {
+    const bridge = await loadDesktopBridge()
+    const error = {
+      name: 'EccRuntimeServiceError',
+      code: 'command_failed',
+      message: 'command_failed',
+      details: { data: { selection: { target: 'clockcross', outcome: 'violations' } } },
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error })
+    await expect(
+      bridge.runtime.flow
+        .runStep({ step: 'review.cdc' })
+        .catch((e) => structuredClone(e)),
+    ).resolves.toEqual(error)
+  })
+
   it('preserves serializable flow resource warnings', async () => {
     const bridge = await loadDesktopBridge()
     const error = {

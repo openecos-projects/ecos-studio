@@ -63,7 +63,19 @@ async function invokeDesktop<T = unknown>(
   const result = await ipcRenderer.invoke(channel, ...args)
   if (isDesktopBridgeErrorResult(result)) {
     // Electron contextBridge drops code and details on Error instances. The
-    // FE runner needs both fields to show the resource confirmation dialog.
+    // FE runner needs both fields for resource prompts and failed check reports.
+    const request = args[0]
+    if (
+      channel === desktopApiIpcChannels.designRuntimeFlowRunStep &&
+      request &&
+      typeof request === 'object' &&
+      'step' in request &&
+      typeof request.step === 'string' &&
+      request.step.startsWith('review.') &&
+      result.error.code === 'command_failed'
+    ) {
+      throw result.error
+    }
     if (
       (channel === desktopApiIpcChannels.designRuntimeFlowRunStep ||
         channel === desktopApiIpcChannels.designRuntimeFlowRun) &&

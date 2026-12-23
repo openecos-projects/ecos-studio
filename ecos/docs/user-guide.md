@@ -1061,9 +1061,10 @@ evidence; missing, stale, or running results do not imply a passing check.
 
 ### Prepare
 
-Overview tiles, a configuration card with prepare-readiness, an inputs card
-(CPU RTL vs. total RTL, includes, defines, ownership bars, per-source file
-lists), contracts status, and the runtime plan.
+Expand **Prepare** in the flow overview to inspect **Configuration**,
+**RTL inputs**, **Interfaces**, or **Runtime plan**. Open a file from
+**RTL inputs** to inspect its source. **Run Prepare** refreshes all four
+views together.
 
 ### RTL Review
 
@@ -1079,7 +1080,7 @@ empty to use estimated activity.
    folder containing `bin/eqy` or `bin/sta`. **Recheck tools** preserves
    unsaved edits. **Ready** means the tool is available.
 2. Return to **Checks** and select **Save & run** after changing settings.
-   Use **Run review** when the settings are unchanged. Saved project runs
+   Select **RTL Review** and **Run** to repeat the full review. Saved project runs
    keep their original settings.
 3. In **Checks**, expand a row to read its evidence. ClockCross lists clock
    domain crossings (CDC) separately from reset domain crossings (RDC).
@@ -1087,6 +1088,21 @@ empty to use estimated activity.
    source next to the power estimate.
 
 ![Single-clock counter with seven passing Review checks and estimated power](asset/frontend-review-counter.png)
+
+Expand **RTL Review** in the flow overview and choose a check to run it
+independently. For example, **Run Timing** rebuilds the structure and cell
+mapping, then runs OpenSTA with your saved constraints. **Run CDC + RDC**
+runs ClockCross once for both domains. Select **CDC** or **RDC** to see
+findings for that domain.
+
+**Single run** shows the dependencies and the result of the selected check.
+Choose **View full Review result** to return to the previous full report.
+A single run uses the saved settings and does not count as a completed
+Review for handoff. ECC-FE refreshes Prepare when the inputs have changed.
+Run the full review to update the handoff evidence. Single runs require an
+ECC-FE runtime that supports `review.<check>` targets.
+
+![Timing check with its structural and mapping dependencies](asset/frontend-review-timing.png)
 
 Use **Needs attention** to isolate issues. In this two-clock example,
 ClockCross finds one unsynchronized crossing. Equivalence is inconclusive

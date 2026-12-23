@@ -109,7 +109,15 @@
           @click="runBusy ? cancelCurrentRun() : runCurrentStep()"
         >
           <i :class="runBusy ? 'ri-stop-circle-line' : 'ri-play-circle-line'"></i>
-          {{ runBusy ? `Cancel ${runPhaseDisplayLabel(runPhase)}` : 'Run' }}
+          {{
+            runBusy
+              ? `Cancel ${runPhaseDisplayLabel(runPhase)}`
+              : selectedSection
+                ? isPrepareStep
+                  ? 'Run Prepare'
+                  : 'Run ' + selectedAction?.label
+                : 'Run'
+          }}
         </button>
         <button type="button" class="refresh-btn" :disabled="loading" @click="refresh">
           <i :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"></i>
@@ -281,7 +289,7 @@
         <div v-else class="detail-content">
           <section v-if="!isGlobalSrcView && !isGlobalWaveView" class="step-compact-meta">
             <div>
-              <span>Status</span>
+              <span>{{ snapshot ? 'Full Review' : 'Status' }}</span>
               <strong :class="stateClass(currentStepDisplayState)">{{
                 currentStepDisplayState
               }}</strong>
@@ -319,7 +327,7 @@
           </section>
 
           <FlowStatusStrip
-            v-if="frontendSubflowNodes.length"
+            v-if="frontendSubflowNodes.length && !snapshot && !runningTarget"
             class="frontend-subflow-strip"
             :loading="subflowLoading"
             :nodes="frontendSubflowNodes"
@@ -542,13 +550,32 @@
             </button>
           </div>
 
-          <div v-if="stepStaleReason" class="sim-stale-banner step-stale-banner">
+          <div
+            v-if="runningTarget && selectedAction?.target === runningTarget"
+            class="snapshot-strip"
+            role="status"
+          >
+            <i class="ri-loader-4-line animate-spin"></i> Running
+            {{ selectedAction.label }}…
+          </div>
+          <div v-else-if="snapshot" class="snapshot-strip" role="status">
+            <i class="ri-history-line" aria-hidden="true"></i>
+            <strong>Single run</strong>
+            <span :title="snapshot.path">{{ snapshot.chain }}</span>
+            <button type="button" class="check-link" @click="discardSnapshot">
+              View full Review result
+            </button>
+          </div>
+          <div v-else-if="stepStaleReason" class="sim-stale-banner step-stale-banner">
             <i class="ri-time-line"></i>
             <span>{{ stepStaleReason }}</span>
           </div>
 
           <main class="tab-content">
-            <section v-if="activeTab === 'summary'" class="summary-panel">
+            <section
+              v-if="activeTab === 'summary' || (isPrepareStep && selectedSection)"
+              class="summary-panel"
+            >
               <template v-if="isPrepareStep && prepareReport">
                 <section class="review-overview">
                   <div
@@ -561,8 +588,14 @@
                     <strong>{{ tile.value }}</strong>
                   </div>
                 </section>
-                <section class="summary-grid prepare-grid">
-                  <div class="summary-card prepare-card">
+                <section
+                  class="summary-grid prepare-grid"
+                  :class="{ single: selectedSection }"
+                >
+                  <div
+                    v-if="!selectedSection || selectedSection === 'configuration'"
+                    class="summary-card prepare-card"
+                  >
                     <header>
                       <span>Configuration</span>
                       <strong>{{ prepareReadiness.status || 'Pending' }}</strong>
@@ -579,7 +612,10 @@
                       </div>
                     </div>
                   </div>
-                  <div class="summary-card prepare-card">
+                  <div
+                    v-if="!selectedSection || selectedSection === 'inputs'"
+                    class="summary-card prepare-card"
+                  >
                     <header>
                       <span>Inputs</span>
                       <strong
@@ -623,11 +659,30 @@
                             source.path ? shortPath(source.path) : source.skipped
                           }}</small>
                         </span>
-                        <em>{{ numberLabel(source.rtl_files) }} files</em>
+                        <em
+                          >{{ numberLabel(source.rtl_files) }}
+                          {{ source.rtl_files === 1 ? 'file' : 'files' }}</em
+                        >
                       </div>
+                      <template v-if="selectedSection === 'inputs'">
+                        <button
+                          v-for="source in preparedSources"
+                          :key="source.path"
+                          type="button"
+                          class="check-link"
+                          :title="source.path"
+                          @click="openSource(source)"
+                        >
+                          <i class="ri-file-code-line" aria-hidden="true"></i>
+                          {{ source.label }} <span>{{ shortPath(source.path) }}</span>
+                        </button>
+                      </template>
                     </div>
                   </div>
-                  <div class="summary-card prepare-card">
+                  <div
+                    v-if="!selectedSection || selectedSection === 'contracts'"
+                    class="summary-card prepare-card"
+                  >
                     <header>
                       <span>Contracts</span>
                       <strong>{{ prepareContractSummary }}</strong>
@@ -672,7 +727,10 @@
                       </div>
                     </div>
                   </div>
-                  <div class="summary-card prepare-card">
+                  <div
+                    v-if="!selectedSection || selectedSection === 'runtime'"
+                    class="summary-card prepare-card"
+                  >
                     <header>
                       <span>Runtime Plan</span>
                       <strong>{{
@@ -1046,28 +1104,39 @@
             />
 
             <FrontendReviewDiagnostics
-              v-else-if="activeTab === 'diagnostics'"
+              v-else-if="activeTab === 'diagnostics' || selectedSection === 'source'"
+              :snapshot="snapshot"
               v-model:query="reviewFilters.query"
               v-model:severity="reviewFilters.severity"
               v-model:selected-key="reviewFilters.key"
-              :issues="reviewFindings"
-              :report="reviewReport"
-              :state="currentStep?.state || detail?.state || 'Unstart'"
-              :running="currentStepQorRunning"
-              :stale-reason="stepStaleReason"
+              :issues="selectedSection === 'source' ? displayedSource : reviewFindings"
+              :report="displayedReport"
+              :state="snapshot?.state || currentStep?.state || detail?.state || 'Unstart'"
+              :running="
+                runningTarget
+                  ? selectedAction?.target === runningTarget
+                  : currentStepQorRunning
+              "
+              :stale-reason="snapshot ? undefined : stepStaleReason"
               @open="openReviewIssue"
             />
             <FrontendReviewChecks
-              v-else-if="activeTab === 'checks'"
-              :key="workspaceSession.sessionId"
-              :report="reviewReport"
-              :state="currentStep?.state || detail?.state || 'Unstart'"
-              :running="currentStepQorRunning"
-              :stale-reason="stepStaleReason"
+              v-else-if="activeTab === 'checks' || (isReviewStep && selectedSection)"
+              :section="selectedSection"
+              :snapshot="snapshot"
+              :key="workspaceSession.sessionId + ':' + (selectedSection || '')"
+              :report="displayedReport"
+              :state="snapshot?.state || currentStep?.state || detail?.state || 'Unstart'"
+              :running="
+                runningTarget
+                  ? selectedAction?.target === runningTarget
+                  : currentStepQorRunning
+              "
+              :stale-reason="snapshot ? undefined : stepStaleReason"
             >
               <template #yosys_precheck>
                 <button
-                  v-if="reviewStructuralProbe"
+                  v-if="reviewStructuralProbe && !snapshot"
                   class="check-link"
                   type="button"
                   @click="openReviewMode('yosys')"
@@ -1076,8 +1145,14 @@
                 </button>
               </template>
               <template #clockcross>
+                <p v-if="selectedSection && !Array.isArray(displayedReport?.issues)">
+                  No findings report available.
+                </p>
+                <p v-else-if="selectedSection && !selectedCrossings.length">
+                  No {{ selectedSection.toUpperCase() }} findings listed in this report.
+                </p>
                 <button
-                  v-for="issue in crossingIssues"
+                  v-for="issue in selectedCrossings"
                   :key="reviewIssueKey(issue)"
                   class="check-link"
                   type="button"
@@ -2158,6 +2233,24 @@ import {
   type ReviewFinding,
   type RtlReviewIssue,
 } from '@/components/frontend/reviewDiagnostics'
+import { provideReviewScope } from '@/components/frontend/useReviewScope'
+import {
+  publishSectionBadges,
+  type SectionBadges,
+  prepareStatusTone,
+  stageSections,
+  sectionLink,
+  info,
+  prepareBadges,
+  reviewBadges,
+} from '@/components/frontend/frontendSections'
+import {
+  reviewAction,
+  reviewTarget,
+  loadSelectedReview,
+  failedCheckData,
+  type SelectedReview,
+} from '@/components/frontend/selectedReview'
 import FrontendReviewChecks from '@/components/frontend/FrontendReviewChecks.vue'
 import FrontendSimulationChecks from '@/components/frontend/FrontendSimulationChecks.vue'
 import FrontendSrcWorkspace from '@/components/frontend/FrontendSrcWorkspace.vue'
@@ -2368,6 +2461,7 @@ interface PrepareReport {
 
 type TabId =
   | 'summary'
+  | 'section'
   | 'diagnostics'
   | 'checks'
   | 'review'
@@ -2749,6 +2843,12 @@ const workspaceRuntimeReady = computed(
     Boolean(currentStepName.value) &&
     Boolean(currentStep.value),
 )
+const section = computed(() =>
+  stageSections(currentStepName.value).find(([id]) => id === route.query.feSection),
+)
+const selectedSection = computed(() =>
+  activeTab.value === 'section' ? section.value?.[0] : undefined,
+)
 const isSimStep = computed(() => currentStepName.value.toLowerCase() === 'sim')
 const isPrepareStep = computed(() => currentStepName.value.toLowerCase() === 'prepare')
 const isReviewStep = computed(() => currentStepName.value.toLowerCase() === 'review')
@@ -3116,6 +3216,13 @@ const prepareContractSummary = computed(() => {
   ).length
   if (failed) return `${failed} failed`
   if (warnings) return `${warnings} warning`
+  if (
+    !prepareContractStatuses.value.length ||
+    prepareContractStatuses.value.some(
+      (status) => prepareStatusTone(status) === 'neutral',
+    )
+  )
+    return 'Unknown'
   return `${prepareContractStatuses.value.length} OK`
 })
 const allArtifacts = computed(() => {
@@ -3169,13 +3276,16 @@ const lintSourceArtifacts = computed<PathItem[]>(() => {
     .map((path) => ({ label: fileName(path), path }))
     .filter((item) => item.path)
 })
+const preparedSources = computed(() =>
+  preparedFrontendSourceItems(
+    prepareReport.value,
+    config.frontend.designKind ?? 'cpu_core',
+  ),
+)
 const sourceArtifacts = computed(() =>
   uniquePathItems([
     ...allArtifacts.value.filter((item) => isSourceArtifactPath(item.path)),
-    ...preparedFrontendSourceItems(
-      prepareReport.value,
-      config.frontend.designKind ?? 'cpu_core',
-    ),
+    ...preparedSources.value,
     ...reviewSourceArtifacts.value,
     ...elabSourceArtifacts.value,
     ...lintSourceArtifacts.value,
@@ -3452,13 +3562,27 @@ const reviewReport = computed<RtlReviewReport | null>(() => {
     return review
   return null
 })
+const selectedAction = computed(() =>
+  isReviewStep.value ? reviewAction(selectedSection.value) : undefined,
+)
+const runningTarget = ref('')
+const snapshots = ref<Record<string, SelectedReview>>({})
+const snapshot = computed(() =>
+  selectedAction.value ? snapshots.value[selectedAction.value.target] : undefined,
+)
+function discardSnapshot() {
+  if (selectedAction.value) delete snapshots.value[selectedAction.value.target]
+}
+const displayedReport = computed(
+  () => (snapshot.value?.report as RtlReviewReport | undefined) ?? reviewReport.value,
+)
 const reviewIssues = computed(() =>
   normalizeReviewIssues(reviewReport.value?.issues || []),
 )
-const reviewFindings = computed(() => {
+function findingsFor(issues: RtlReviewIssue[]) {
   const paths = sourceArtifacts.value.map((item) => item.path)
   const priority = { error: 0, warning: 1, info: 2 }
-  return reviewIssues.value
+  return issues
     .map((issue): ReviewFinding => {
       const source = reviewIssueSource(issue)
       const location = resolveReviewSource(
@@ -3485,7 +3609,13 @@ const reviewFindings = computed(() => {
         Number(!!a.waived) - Number(!!b.waived) ||
         priority[a.severity] - priority[b.severity],
     )
-})
+}
+const reviewFindings = computed(() => findingsFor(reviewIssues.value))
+const displayedFindings = computed(() =>
+  snapshot.value
+    ? findingsFor(normalizeReviewIssues(displayedReport.value?.issues || []))
+    : reviewFindings.value,
+)
 const reviewActionableIssues = computed(() =>
   reviewIssues.value.filter(
     (issue) =>
@@ -3505,6 +3635,95 @@ const crossingIssues = computed(() =>
     (issue) => issue.category === 'cdc' || issue.category === 'rdc',
   ),
 )
+const selectedCrossings = computed(() =>
+  selectedSection.value
+    ? displayedFindings.value.filter((i) => i.category === selectedSection.value)
+    : crossingIssues.value,
+)
+function sourceOnly(i: ReviewFinding) {
+  return !isYosysIssue(i) && i.category !== 'cdc' && i.category !== 'rdc'
+}
+const sourceFindings = computed(() => reviewFindings.value.filter(sourceOnly))
+const displayedSource = computed(() => displayedFindings.value.filter(sourceOnly))
+const reviewScope = provideReviewScope({
+  get report() {
+    return reviewReport.value
+  },
+  get state() {
+    return isReviewStep.value && detail.value
+      ? currentStep.value?.state || detail.value.state
+      : ''
+  },
+  get running() {
+    return currentStepQorRunning.value
+  },
+  get staleReason() {
+    return stepStaleReason.value
+  },
+})
+publishSectionBadges(() => {
+  const badges = fullStepBadges()
+  if (!isReviewStep.value) return badges
+  for (const [id] of stageSections('review')) {
+    const key = reviewTarget(id)
+    const last = snapshots.value[key]
+    if (key === runningTarget.value) badges[id] = info('Running')
+    else if (last) {
+      if (
+        key === 'clockcross' &&
+        ['passed', 'violations'].includes(String(last.selection.outcome))
+      ) {
+        const issues = normalizeReviewIssues(
+          (last.report.issues as RtlReviewIssue[]) || [],
+        )
+        badges[id] = reviewBadges(last.selection, issues, [])[id]
+      } else {
+        const passed = last.state === StateEnum.Success
+        badges[id] = {
+          label: passed ? 'Last pass' : 'Last issue',
+          tone: passed ? 'good' : 'bad',
+        }
+      }
+    }
+  }
+  return badges
+})
+function fullStepBadges(): SectionBadges {
+  const step = currentStepName.value
+  const items = stageSections(step)
+  if (!items.length) return {}
+  const uniform = (label: string) =>
+    Object.fromEntries(items.map(([id]) => [id, info(label)]))
+  const state = (currentStep.value?.state || detail.value?.state || '').toLowerCase()
+  if (
+    (!runningTarget.value && currentStepQorRunning.value) ||
+    ['running', 'ongoing'].includes(state)
+  )
+    return uniform('Running')
+  if (stepStaleReason.value || (isReviewStep.value && reviewScope.stale.value))
+    return uniform('Stale')
+  if (!['success', 'incomplete', 'invalid', 'failed'].includes(state))
+    return uniform('Not run')
+  if (isPrepareStep.value) {
+    if (!prepareReport.value) return uniform('No data')
+    return prepareBadges(
+      prepareConfiguration.value.length,
+      prepareInputs.value.total_rtl_files,
+      prepareContractStatuses.value,
+      prepareRuntimePlan.value.length,
+    )
+  }
+  if (reviewScope.loading.value) return uniform('…')
+  if (!reviewScope.scope.value) return uniform('No data')
+  const badges = reviewBadges(
+    reviewScope.scope.value,
+    crossingIssues.value,
+    sourceFindings.value,
+  )
+  if (!Array.isArray(reviewReport.value?.issues))
+    for (const key of ['source', 'cdc', 'rdc']) badges[key] = info('No data')
+  return badges
+}
 const reviewYosysIssues = computed(() =>
   reviewIssues.value.filter((issue) => isYosysIssue(issue)),
 )
@@ -4111,6 +4330,12 @@ const visibleTabs = computed(() => {
   else if (isSimStep.value)
     tabs.push({ id: 'cases', label: 'Cases', icon: 'ri-list-check-3' })
   else tabs.push({ id: 'summary', label: 'Summary', icon: 'ri-dashboard-3-line' })
+  if (section.value)
+    tabs.unshift({
+      id: 'section',
+      label: section.value[1],
+      icon: 'ri-corner-down-right-line',
+    })
   tabs.push({
     id: 'qor',
     label: 'QoR',
@@ -4334,6 +4559,7 @@ async function loadWaveCaseFallback(
 
 async function onReviewSaved(run: boolean) {
   reviewSetupOpen.value = false
+  snapshots.value = {}
   activeTab.value = 'checks'
   invalidateWorkspaceResources(['parameters', 'flow', 'step'])
   if (run) await runCurrentStep()
@@ -4351,6 +4577,7 @@ async function onReviewSaved(run: boolean) {
 async function runCurrentStep(
   suiteOverride?: SimSuite,
   allowStaleResources = false,
+  action = selectedAction.value,
 ): Promise<void> {
   const isCurrentContext = captureResourceStalenessContext()
   const projectPath = currentProject.value?.path?.trim() || ''
@@ -4368,6 +4595,11 @@ async function runCurrentStep(
     })
     return
   }
+  const stepName = action?.step ?? currentStepName.value
+  const session = workspaceSession.value.sessionId
+  runningTarget.value = action?.target || ''
+  if (action) delete snapshots.value[action.target]
+  else if (isReviewStep.value || isPrepareStep.value) snapshots.value = {}
   runBusy.value = true
   runPhase.value = 'queued'
   runStartedAt.value = Date.now()
@@ -4382,12 +4614,22 @@ async function runCurrentStep(
         designTool: 'frontend',
         directory: projectPath,
         workspaceHandle,
-        step: currentStepName.value,
+        step: stepName,
         rerun: true,
         ...payload,
         ...(allowStaleResources ? { allowStaleResources: true } : {}),
       },
+    }).catch((error: unknown) => {
+      const data = failedCheckData(error)
+      if (!action || !data?.selection) throw error
+      return { data, message: [] as string[] }
     })
+    if (session !== workspaceSession.value.sessionId) return
+    if (action) {
+      const result = await loadSelectedReview(projectPath, action, response.data)
+      if (session !== workspaceSession.value.sessionId) return
+      snapshots.value[action.target] = result
+    }
     invalidateWorkspaceResources(['flow', 'step', 'logs'])
     runPhase.value = 'refreshing'
     await refresh()
@@ -4397,17 +4639,19 @@ async function runCurrentStep(
         response.data?.state === StateEnum.Success ? 'Step Completed' : 'Step Failed',
       detail:
         response.data?.state === StateEnum.Success
-          ? currentStepName.value
-          : runFailureDetail(response.message, currentStepName.value),
+          ? stepName
+          : action
+            ? stepName + ' · ' + snapshots.value[action.target]?.selection.outcome
+            : runFailureDetail(response.message, stepName),
       life: 4000,
     })
   } catch (err) {
     if (
       confirmStaleResourceRerun(
         err,
-        `${currentStepName.value} step`,
+        `${stepName} step`,
         async (allowStale) => {
-          await runCurrentStep(suiteOverride, allowStale)
+          await runCurrentStep(suiteOverride, allowStale, action)
         },
         isCurrentContext,
       )
@@ -4418,10 +4662,15 @@ async function runCurrentStep(
       severity: 'error',
       summary: 'Run Failed',
       detail:
-        err instanceof Error ? err.message : runFailureDetail([], currentStepName.value),
+        err instanceof Error
+          ? err.message
+          : String(
+              (err as { message?: string })?.message || runFailureDetail([], stepName),
+            ),
       life: 6000,
     })
   } finally {
+    runningTarget.value = ''
     runBusy.value = false
     runPhase.value = 'idle'
     runStartedAt.value = 0
@@ -5714,15 +5963,6 @@ function numberLabel(value: unknown): string {
   return `${numberValue(value)}`
 }
 
-function prepareStatusTone(status: unknown): 'ok' | 'warning' | 'error' | 'neutral' {
-  const value = String(status || '').toLowerCase()
-  if (['ready', 'success', 'ok', 'enabled', 'pass', 'module_only'].includes(value))
-    return 'ok'
-  if (['failed', 'error', 'missing', 'invalid'].includes(value)) return 'error'
-  if (['warning', 'stub', 'disabled', 'pending'].includes(value)) return 'warning'
-  return 'neutral'
-}
-
 function prepareStatusIcon(status: unknown): string {
   const tone = prepareStatusTone(status)
   if (tone === 'ok') return 'ri-checkbox-circle-line'
@@ -5917,15 +6157,13 @@ onBeforeUnmount(() => {
   unsubscribeRuntimeEvents = null
 })
 
-watch(
-  () => [currentProject.value?.path, workspaceSession.value.sessionId],
-  () => {
-    reviewSetupOpen.value = false
-    reviewFilters.value = initialReviewFilters()
-    sourceFinding.value = null
-    liveRuntimeStepOverrides.clear()
-  },
-)
+watch([() => currentProject.value?.path, () => workspaceSession.value.sessionId], () => {
+  reviewSetupOpen.value = false
+  snapshots.value = {}
+  reviewFilters.value = initialReviewFilters()
+  sourceFinding.value = null
+  liveRuntimeStepOverrides.clear()
+})
 
 watch(runtimeEvents, (events) => consumeRuntimeStepEvents(events), {
   deep: true,
@@ -5992,6 +6230,24 @@ watch(
     }
   },
 )
+
+watch(
+  section,
+  (next, previous) => {
+    if (next) {
+      if (next[0] === 'source') reviewFilters.value = initialReviewFilters()
+      activeTab.value = 'section'
+    } else if (previous && activeTab.value === 'section')
+      activeTab.value = defaultTabForCurrentStep()
+  },
+  { immediate: true },
+)
+
+watch(activeTab, (tab, previous) => {
+  if (previous === 'section' && tab !== 'section' && section.value) {
+    void router.replace(sectionLink(currentStepName.value, route.query))
+  }
+})
 
 watch(
   () => [
@@ -7037,6 +7293,10 @@ button:disabled {
 .prepare-grid {
   flex: 1;
   overflow: auto;
+}
+
+.prepare-grid.single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .prepare-card {
@@ -8670,6 +8930,17 @@ button:disabled {
   white-space: nowrap;
 }
 
+.snapshot-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.snapshot-strip button {
+  margin-left: auto;
+}
 .step-stale-banner {
   margin: 8px 10px 0;
 }

@@ -1,5 +1,6 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, inject, provide, type InjectionKey } from 'vue'
 import { resolveWorkspaceStepInfoApi } from '@/api/workspaceResources'
+import type { SelectedReview } from './selectedReview'
 import { record, text } from './reviewMeasurements'
 
 export interface ReviewRun {
@@ -7,9 +8,29 @@ export interface ReviewRun {
   state: string
   running: boolean
   staleReason?: string
+  snapshot?: SelectedReview
+}
+
+// Share one CLI snapshot across navigation, checks and diagnostics.
+const reviewKey: InjectionKey<ReturnType<typeof readScope>> = Symbol('review scope')
+
+export function provideReviewScope(props: ReviewRun) {
+  const scope = readScope(props)
+  provide(reviewKey, scope)
+  return scope
 }
 
 export function useReviewScope(props: ReviewRun) {
+  const full = inject(reviewKey, null) ?? readScope(props)
+  return {
+    scope: computed(() => props.snapshot?.selection ?? full.scope.value),
+    warning: computed(() => props.snapshot?.warning ?? full.warning.value),
+    loading: computed(() => !props.snapshot && full.loading.value),
+    finished: computed(() => !!props.snapshot || full.finished.value),
+  }
+}
+
+function readScope(props: ReviewRun) {
   const loading = ref(false)
   const error = ref('')
   const result = ref<Record<string, unknown>>({})
@@ -58,5 +79,11 @@ export function useReviewScope(props: ReviewRun) {
     return ''
   })
 
-  return { scope, warning, loading, finished }
+  return {
+    scope,
+    warning,
+    loading,
+    finished,
+    stale: computed(() => Boolean(props.staleReason || result.value.stale)),
+  }
 }

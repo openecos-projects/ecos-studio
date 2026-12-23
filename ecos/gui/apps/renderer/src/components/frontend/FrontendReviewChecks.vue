@@ -4,7 +4,7 @@
     <p v-else-if="!finished" role="status">Run RTL Review to see check results.</p>
     <p v-else-if="loading" role="status">Reading ECC-FE check results…</p>
     <template v-else>
-      <header>
+      <header v-if="!target">
         <strong>Review checks</strong>
         <span v-if="status" :class="{ warn: status !== 'clean' }">{{ status }}</span>
         <span v-if="!warning && props.state.toLowerCase() === 'success'" class="count"
@@ -21,9 +21,19 @@
         </button>
       </header>
       <p v-if="warning" role="alert"><i class="ri-alert-line"></i> {{ warning }}</p>
+      <template v-if="target === 'clockcross'">
+        <header>
+          <strong>{{
+            section === 'cdc' ? 'Clock domain crossings' : 'Reset domain crossings'
+          }}</strong>
+        </header>
+        <div class="domain-findings"><slot name="clockcross" /></div>
+        <p class="muted">Combined ClockCross result for both domains</p>
+      </template>
       <details
-        v-for="row in rows"
-        v-show="!focused || attention.includes(row)"
+        v-for="row in visibleRows"
+        v-show="target || !focused || attention.includes(row)"
+        :open="!!target"
         :key="row.id"
         :data-check="row.id"
         @toggle.self="revealCheck"
@@ -86,7 +96,7 @@
             >
           </div>
           <p v-if="row.reason" class="full-reason">{{ row.reason }}</p>
-          <slot :name="row.id" />
+          <slot v-if="target !== 'clockcross'" :name="row.id" />
           <details
             v-if="row.report"
             class="report"
@@ -108,7 +118,11 @@ import { computed, ref, watch } from 'vue'
 import { record, text, reviewMeasurements } from './reviewMeasurements'
 import { useReviewScope, type ReviewRun } from './useReviewScope'
 
-const props = defineProps<ReviewRun>()
+import { reviewTarget } from './selectedReview'
+import { checkOutcome, outcomes } from './frontendSections'
+
+const props = defineProps<ReviewRun & { section?: string }>()
+const target = computed(() => props.section && reviewTarget(props.section))
 const definitions = [
   ['yosys_precheck', 'Yosys structure'],
   ['clockcross', 'ClockCross CDC / RDC'],
@@ -119,17 +133,6 @@ const definitions = [
   ['power', 'OpenSTA power'],
 ] as const
 
-const outcomes = {
-  passed: ['Passed', 'good', 'ri-checkbox-circle-line'],
-  violations: ['Violations', 'bad', 'ri-error-warning-line'],
-  failed: ['Failed', 'bad', 'ri-close-circle-line'],
-  timeout: ['Timeout', 'bad', 'ri-timer-line'],
-  unavailable: ['Unavailable', 'warn', 'ri-alert-line'],
-  skipped: ['Skipped', 'warn', 'ri-skip-forward-line'],
-  partial: ['Partial', 'warn', 'ri-contrast-line'],
-  not_requested: ['Not requested', 'muted', 'ri-subtract-line'],
-  unknown: ['Unknown', 'muted', 'ri-question-line'],
-}
 const fields = {
   gate: 'Gate',
   cells: 'Cells',
@@ -148,7 +151,7 @@ const focused = ref(false)
 
 function revealCheck(event: Event) {
   const row = event.currentTarget as HTMLDetailsElement
-  if (!row.open) return
+  if (!row.open || target.value) return
   const panel = row.parentElement
   if (!panel) return
   const bounds = row.getBoundingClientRect()
@@ -174,16 +177,11 @@ watch([() => props.report, () => props.state, () => props.running], () => {
 
 const rows = computed(() => {
   const checks = record(scope.value?.checks)
-  const verdicts = record(scope.value?.outcomes)
   const snapshot = record(props.report)
   return definitions.map(([id, label]) => {
     const check = record(checks?.[id])
     const native = text(check?.status)
-    const key = text(verdicts?.[id])
-    const outcome =
-      native && Object.prototype.hasOwnProperty.call(outcomes, key)
-        ? (key as keyof typeof outcomes)
-        : 'unknown'
+    const outcome = checkOutcome(scope.value, id)
     const [labelStatus, tone, icon] = outcomes[outcome]
     const facts = Object.entries(fields).flatMap(([field, label]) => {
       const value = check?.[field]
@@ -239,6 +237,9 @@ const rows = computed(() => {
     }
   })
 })
+const visibleRows = computed(() =>
+  target.value ? rows.value.filter((row) => row.id === target.value) : rows.value,
+)
 const attention = computed(() =>
   rows.value.filter((row) => row.outcome !== 'passed' && row.outcome !== 'not_requested'),
 )
@@ -313,6 +314,9 @@ header span:first-letter {
 .count {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+.domain-findings {
+  padding: 5px 12px;
 }
 .review-checks > details {
   border-top: 1px solid var(--border-color);

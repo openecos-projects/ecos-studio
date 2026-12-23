@@ -202,6 +202,42 @@ it.skipIf(process.env.ECOS_E2E_FRONTEND_RUNTIME !== '1')(
       expect(
         await checks.locator('[data-check="timing"] .outcome').innerText(),
       ).toContain('Not requested')
+      // Drill down without adding execution steps or changing the run scope.
+      const flow = page.locator('aside[aria-label="Frontend flow overview"]')
+      const progress = flow.locator('[aria-label="Frontend flow status summary"]')
+      const beforeProgress = await progress.innerText()
+      await flow.locator('[data-section="timing"]').click()
+      await checks.locator('[data-check="timing"] .evidence').waitFor()
+      expect(await checks.locator('[data-check]').count()).toBe(1)
+      expect(await checks.locator('.outcome').innerText()).toBe('Not requested')
+      const runTiming = page.getByRole('button', { name: 'Run Timing' })
+      await runTiming.click()
+      // The fixture has no Liberty library. The single check must return its
+      // own failure evidence while keeping the full Review available.
+      await page.locator('.snapshot-strip').filter({ hasText: 'Single run' }).waitFor()
+      expect(await checks.getByRole('alert').innerText()).toContain('Blocked by mapping')
+      expect(await checks.locator('.outcome').innerText()).toBe('Skipped')
+      await page.getByRole('button', { name: 'View full Review result' }).click()
+      await expect
+        .poll(() => checks.locator('.outcome').innerText())
+        .toBe('Not requested')
+      await flow.locator('[aria-controls="sections-prepare"]').click()
+      await flow.locator('[data-section="inputs"]').click()
+      await page
+        .locator('.prepare-card .check-link')
+        .filter({ hasText: 'counter.sv' })
+        .first()
+        .waitFor()
+      expect(await page.locator('.prepare-card').count()).toBe(1)
+      expect(await progress.innerText()).toBe(beforeProgress)
+      await page
+        .locator(
+          'nav[aria-label="Frontend flow navigation"] a[href*="/workspace/review"]',
+        )
+        .click()
+      await expect
+        .poll(() => checks.locator('[data-check]').count(), { timeout: 30000 })
+        .toBe(7)
       await checks.locator('[data-check="yosys_precheck"] > summary').click()
       await checks.locator('[data-check="yosys_precheck"] .report summary').click()
       await checks.locator('[data-check="yosys_precheck"] pre').waitFor()

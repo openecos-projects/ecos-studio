@@ -14,7 +14,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, provide, shallowRef, watch } from 'vue'
+import { sectionBadgesKey } from '@/components/frontend/frontendSections'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import {
   clearFrontendSourceDraftSession,
@@ -28,6 +29,7 @@ import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const { currentProject, workspaceSession } = useWorkspace()
+provide(sectionBadgesKey, shallowRef({}))
 const route = useRoute()
 const backendWorkspaceSession = useBackendWorkspaceSession()
 const backgroundOperations = useBackgroundOperationStore()

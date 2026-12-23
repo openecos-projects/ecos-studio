@@ -64,6 +64,24 @@ describe('Review checks', () => {
     expect(report.get('pre').text()).toContain('Inspect clk_b')
   })
 
+  it('focuses an individual tool or one domain without changing the combined verdict', async () => {
+    read.mockResolvedValue(available({ scope }))
+    const w = mount(FrontendReviewChecks, {
+      props: { ...props, section: 'timing' },
+      slots: { clockcross: '<span>Filtered findings</span>' },
+    })
+    await flushPromises()
+    expect(w.findAll('[data-check]')).toHaveLength(1)
+    expect(w.get('[data-check=timing]').attributes('open')).toBeDefined()
+    await w.setProps({ section: 'rdc' })
+    expect(w.get('header').text()).toBe('Reset domain crossings')
+    expect(w.get('.domain-findings').text()).toBe('Filtered findings')
+    expect(w.get('[data-check=clockcross] .outcome').text()).toBe('Partial')
+    await w.setProps({ section: 'cdc' })
+    expect(w.get('header').text()).toBe('Clock domain crossings')
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps independent worst slacks across corners and reveals the critical paths', async () => {
     const timing = {
       status: 'violated',
