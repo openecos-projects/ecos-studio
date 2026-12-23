@@ -1,5 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { isUnsupportedTuningKey, type AgentPriorsRuntimeFingerprint } from '@ecos/ai-core'
+import {
+  createTuningParameterFilter,
+  type AgentPriorsRuntimeFingerprint,
+} from '@ecos/ai-core'
 import { lstat, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import type {
@@ -20,6 +23,12 @@ import {
 import { verifyRtl } from '../ai/rtlChecks'
 import { EccCliProcess, EccCliCommandError, processNotFound } from '../eccCli/cliProcess'
 import { readProjectManifest } from '../eccCli/persistedState'
+import {
+  isObjectiveSetting,
+  readTuningCatalog,
+  supportsManualSetting,
+  validAssignment,
+} from '../eccCli/tuningCatalog'
 import { isPathWithinRoot } from '../pathScope'
 import { redactCredentials } from '../errorEnvelope'
 import { missing, readSourceText, withSourceDirectory } from '../studioSourcesJail'
@@ -260,21 +269,14 @@ export class EccCliAdapter implements EccExecutionAdapter {
     return (await this.configuredFloorplan(root, id)).plannedCoreUtil
   }
   configuredFloorplan = readConfiguredFloorplan
-  async tuningParameters(root: string, id: string, signal?: AbortSignal) {
+  async tuningParameters(root: string, id?: string, signal?: AbortSignal) {
+    if (id === undefined)
+      return tuningParameters(await readTuningCatalog(this.cli, root, signal))
     const w = await workspace(root, id)
     if (!w) throw Error('Workspace unavailable')
     const flow = await readEvidence(join(w.dir, 'home', 'flow.json'))
-    // --workspace omits unset step-scoped options. The project catalog includes
-    // them all. Always intersect its firstAffected with this workspace's flow.
-    const { stdout } = await this.cli.run(
-      ['param', 'list', '--all', '--project', root, '--json'],
-      { cwd: root, timeoutMs: 30000, signal },
-    )
-    try {
-      return tuningParameters(JSON.parse(stdout), flow?.steps, w.entry.skip_steps)
-    } catch {
-      throw Error('missing_tuning_catalog')
-    }
+    const catalog = await readTuningCatalog(this.cli, root, signal)
+    return tuningParameters(catalog, flow?.steps, w.entry.skip_steps)
   }
   async activeRun(root: string, id: string) {
     const w = await workspace(root, id)
@@ -292,13 +294,31 @@ export class EccCliAdapter implements EccExecutionAdapter {
     if (!w) throw Error('Workspace unavailable')
     return resolveTargetStep(w.dir, preferredStep, w.entry.skip_steps)
   }
-  async prepare(s: EccStep) {
-    if (s.sets.some((set) => isUnsupportedTuningKey(set.split('=')[0])))
+  private async checkSettings(s: EccStep) {
+    const keys = s.sets.map((set) => {
+      const [key, value, extra] = set.split('=')
+      if (!value || extra !== undefined || !validAssignment(key, value))
+        throw Error('unsupported_tuning_setting')
+      return key
+    })
+    if (!keys.length) return
+    const catalog = await readTuningCatalog(this.cli, s.projectRoot)
+    const allowed = createTuningParameterFilter(catalog)
+    if (
+      !keys.every((key) =>
+        isObjectiveSetting(s, key) ? supportsManualSetting(catalog, key) : allowed(key),
+      )
+    )
       throw Error('unsupported_tuning_setting')
+  }
+  async prepare(s: EccStep) {
     const { projectRoot: root, workspaceId: id, sourceWorkspaceId: source } = s
     let w = await workspace(root, id)
     if (w && s.expectedSourceRevision != null) throw Error('Workspace target exists')
-    if (!w) {
+    if (w) {
+      if (w.active) throw Error('Workspace busy')
+      await this.checkSettings(s)
+    } else {
       const path = join(root, id)
       if (
         await lstat(path).catch((e) => {
@@ -316,6 +336,9 @@ export class EccCliAdapter implements EccExecutionAdapter {
         )
           throw Error('revision_conflict')
       }
+      // Restored sessions and direct closure requests must pass today's catalog
+      // before creating a workspace or applying any part of a batch.
+      await this.checkSettings(s)
       const command = source
         ? ['workspace', 'fork', source, id, '--from', s.fromStep ?? 'synthesis']
         : ['workspace', 'create', id, '--path', path]

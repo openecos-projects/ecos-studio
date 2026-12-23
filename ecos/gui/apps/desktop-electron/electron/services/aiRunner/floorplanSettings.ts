@@ -6,6 +6,7 @@ import {
   type WorkspaceMetricsSummary,
 } from '@ecos-studio/shared'
 import { isIcs55Family, isIcs55V2Release } from '../ics55Pdk'
+import { isObjectiveSetting } from '../eccCli/tuningCatalog'
 import type { EccExecutionAdapter, EccStep } from './eccExecutionAdapter'
 import type { ExecutionContext } from './orchestration'
 
@@ -84,16 +85,19 @@ export function canChangeFloorplan(fromStep: string) {
 }
 
 /** Sessions can survive an upgrade. Revalidate before any new workspace or batch edit. */
-export async function checkPendingSettings(ctx: ExecutionContext, step: EccStep) {
+export async function checkPendingSettings(
+  ctx: ExecutionContext,
+  step: Omit<EccStep, 'runId'>,
+) {
   const keys = step.sets.map((set) => set.split('=')[0])
-  if (keys.some(isUnsupportedTuningKey)) throw Error('unsupported_tuning_setting')
   const repair = !!ctx.job.autopilot && step.key.startsWith('repair-')
-  if (
-    (ctx.job.tuning || repair) &&
-    step.sets.length &&
-    step.fromStep &&
-    ctx.ecc.tuningParameters
-  ) {
+  const changesDesign = keys.filter(
+    (key) => !ctx.job.autopilot || !isObjectiveSetting(step, key),
+  )
+  if (!ctx.ecc.tuningParameters && changesDesign.some(isUnsupportedTuningKey))
+    throw Error('unsupported_tuning_setting')
+  if ((ctx.job.tuning || repair) && changesDesign.length && ctx.ecc.tuningParameters) {
+    if (!step.fromStep) throw Error('no_supported_tuning_setting')
     const source = step.sourceWorkspaceId ?? step.workspaceId
     if (ctx.tuningScope?.source !== source) {
       ctx.tuningScope = {

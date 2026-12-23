@@ -53,7 +53,7 @@ type Mapping = Pick<DesktopClosureCandidate, 'workspaceId' | 'recipe'>
 interface Runner {
   create(root: string, id: string, settings: string[]): Promise<void>
   fork?(step: EccStep): Promise<void>
-  tuningParameters?(root: string, id: string): Promise<TuningParameters>
+  tuningParameters?(root: string, id?: string): Promise<TuningParameters>
   start(directory: string): Promise<void>
   baseline(root: string, id: string): Promise<void>
   open(directory: string): Promise<ChipViewerOpenResult>
@@ -303,9 +303,10 @@ export class AutoClosureService {
       const source = input.sourceWorkspaceId
         ? await closureSource(root, input.sourceWorkspaceId)
         : null
-      const parameters = input.sourceWorkspaceId
-        ? await this.runner.tuningParameters?.(root, input.sourceWorkspaceId)
-        : undefined
+      const parameters = await this.runner.tuningParameters?.(
+        root,
+        input.sourceWorkspaceId,
+      )
       const configured = source?.settings ?? floorplanSettings(manifest)
       const current = configured.plannedCoreUtil ?? (source ? null : input.coreUtil)
       const names = recipes.map(recipeId)
@@ -345,12 +346,22 @@ export class AutoClosureService {
         const settings = variants.find((v) => v.suffix === selected)?.sets
         const preset = presets.find((p) => p.id === selected)
         if (!settings || !preset) throw Error('Invalid closure recipe')
+        // A legacy caller may supply its own explicit ratio with no source to inherit.
+        if (
+          !source &&
+          !configured.fixedOutline &&
+          configured.plannedCoreUtil == null &&
+          input.coreUtil != null
+        )
+          settings.unshift('floorplan.core_util=' + input.coreUtil)
         const fromStep = source?.restart(preset.fromStep)
         if (
           parameters &&
-          fromStep &&
-          source?.last &&
-          parameters.select(settings, fromStep, source.last).length !== settings.length
+          parameters.select(
+            settings,
+            fromStep ?? ECC_FLOW_STEPS[0],
+            source?.last ?? ECC_FLOW_STEPS.at(-1)!,
+          ).length !== settings.length
         )
           throw Error('Closure parameters unavailable for source flow')
         return { row, settings, fromStep }
@@ -369,13 +380,6 @@ export class AutoClosureService {
             sets: settings,
           })
         } else {
-          // A legacy caller may supply its own explicit ratio with no source to inherit.
-          if (
-            !configured.fixedOutline &&
-            configured.plannedCoreUtil == null &&
-            input.coreUtil != null
-          )
-            settings.unshift('floorplan.core_util=' + input.coreUtil)
           await this.runner.create(root, row.workspaceId, settings)
         }
         existing.push(row)

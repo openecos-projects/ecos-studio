@@ -1,4 +1,8 @@
-import { buildIcs55_9tClosureRecipes, isConfirmedCongestion } from '@ecos/ai-core'
+import {
+  buildIcs55_9tClosureRecipes,
+  isConfirmedCongestion,
+  isUnsupportedTuningKey,
+} from '@ecos/ai-core'
 import {
   ECC_FLOW_STEPS,
   persistedStepName,
@@ -17,7 +21,12 @@ import {
   buildReadOnlyRtlRecommendations,
   selectParetoFrontier,
 } from '@ecos/ai-core/ppa'
-import { canChangeFloorplan, recipeMetrics, recipeSettings } from './floorplanSettings'
+import {
+  canChangeFloorplan,
+  checkPendingSettings,
+  recipeMetrics,
+  recipeSettings,
+} from './floorplanSettings'
 import { structuralAdvice } from './pareto'
 import {
   evaluateTuningGoal,
@@ -88,7 +97,8 @@ async function newRound(ctx: ExecutionContext) {
   )
   const through = await targetStep(ctx, parentWorkspaceId, t.targets.toStep)
   const select = (sets: readonly string[]) =>
-    parameters?.select(sets, t.targets.fromStep, through) ?? [...sets]
+    parameters?.select(sets, t.targets.fromStep, through) ??
+    sets.filter((set) => !isUnsupportedTuningKey(set.split('=')[0]))
   if (parameters) ctx.tuningScope = { source: parentWorkspaceId, parameters }
   const settings = await recipeSettings(
     ctx.ecc,
@@ -210,7 +220,11 @@ async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
     c.parentWorkspaceId ?? t.sourceWorkspaceId,
     t.targets.toStep,
   )
-  if (steps.indexOf(to) < steps.indexOf(from)) throw Error('flow_range_invalid')
+  if (
+    steps.indexOf(from) < steps.indexOf(persistedStepName(t.targets.fromStep)) ||
+    steps.indexOf(to) < steps.indexOf(from)
+  )
+    throw Error('flow_range_invalid')
   c.toStep = to
   const source = c.parentWorkspaceId ?? t.sourceWorkspaceId
   if (!ctx.job.step && ctx.tuningScope?.source !== source && ctx.ecc.tuningParameters)
@@ -382,6 +396,23 @@ export async function tuningExecutor(ctx: ExecutionContext) {
         status: 'pending',
         toStep: t.targets.toStep,
       }))
+      // A proposal can outlive its catalog. Check the entire edited round
+      // before creating even the first workspace, then recheck at execution.
+      if (round.plannerUsed === 'user_approved') {
+        for (const candidate of round.proposedCandidates) {
+          const source = candidate.parentWorkspaceId ?? t.sourceWorkspaceId
+          candidate.toStep = await targetStep(ctx, source, t.targets.toStep)
+          await checkPendingSettings(ctx, {
+            key: candidate.workspaceId,
+            projectRoot: t.projectRoot,
+            workspaceId: candidate.workspaceId,
+            sourceWorkspaceId: source,
+            fromStep: candidate.fromStep ?? t.targets.fromStep,
+            toStep: candidate.toStep,
+            sets: candidate.sets,
+          })
+        }
+      }
       round.pendingProposals = null
     }
     t.status = 'running_round'

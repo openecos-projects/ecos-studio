@@ -232,6 +232,14 @@ describe('useStepConfigInfo', () => {
       range: [0, 10],
       unit: 'um',
       source: 'ifp',
+      firstAffected: 'pre_floorplan',
+      support: {
+        schemaVersion: 1,
+        catalogued: true,
+        native: 'unknown',
+        consumption: 'unknown',
+        recommendable: true,
+      },
     })
     testState.readWorkspaceStepConfigurationApi.mockResolvedValue(projection)
     const result = scope.run(() => useStepConfigInfo())!
@@ -249,7 +257,14 @@ describe('useStepConfigInfo', () => {
       unit: 'um',
       source: 'ifp',
       applies: 'pre_floorplan',
+      firstAffected: 'pre_floorplan',
       committedValue: [2, 3],
+    })
+    result.stepConfigDraft.value = { [param]: [4, 5] }
+    expect(result.pendingChanges.value[0]).toMatchObject({
+      param,
+      after: [4, 5],
+      firstAffected: 'pre_floorplan',
     })
   })
 

@@ -1249,9 +1249,47 @@ describe('ECC CLI Workspace configuration boundary', () => {
     },
   )
 
+  it('keeps plain catalog support and the first reader while accepting older rows', async () => {
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      native: 'unsupported',
+      consumption: 'unknown',
+      recommendable: false,
+    }
+    vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async ([command]) => ({
+      exitCode: 0,
+      stderr: '',
+      stdout:
+        command === 'version'
+          ? JSON.stringify({ schema_version: 2, runtime: 'ECC CLI', cli_contract: 1 })
+          : command === 'flow'
+            ? ''
+            : [
+                'record=parameter id=cts.max_fanout type=int default_literal=20 applies_to=cts maps_to_literal=null',
+                'record=parameter id=route.RT.-enable_timing type=int default_literal=1 applies_to=routing maps_to_literal=null first_affected=routing support_literal=' +
+                  JSON.stringify(JSON.stringify(support)),
+              ].join('\n'),
+    }))
+    const { parameterCatalog } = await service.describeWorkspaceSpec()
+    expect(parameterCatalog).toMatchObject([
+      { id: 'cts.max_fanout' },
+      { id: 'route.RT.-enable_timing', firstAffected: 'routing', support },
+    ])
+    expect((parameterCatalog as object[])[0]).not.toHaveProperty('support')
+  })
+
   it('retries parameter readback and returns values from the verified revision', async () => {
     const service = serviceWithSession(11)
     let revision = 11
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      native: 'unknown',
+      consumption: 'unknown',
+      recommendable: true,
+    }
     const snapshot = vi
       .spyOn(
         await import('./engineeringSnapshotReader'),
@@ -1271,7 +1309,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
       return {
         exitCode: 0,
         stderr: '',
-        stdout: `record=parameter step_id=placement id=place.target_density type=float applies_to=placement value_literal=${density} default_literal=0.5`,
+        stdout: `record=parameter step_id=placement id=place.target_density type=float applies_to=placement value_literal=${density} default_literal=0.5 first_affected=placement support_literal=${JSON.stringify(JSON.stringify(support))}`,
       }
     })
 
@@ -1282,7 +1320,14 @@ describe('ECC CLI Workspace configuration boundary', () => {
       }),
     ).resolves.toMatchObject({
       workspaceRevision: 12,
-      parameters: [{ param: 'place.target_density', value: 0.6 }],
+      parameters: [
+        {
+          param: 'place.target_density',
+          value: 0.6,
+          firstAffected: 'placement',
+          support,
+        },
+      ],
     })
     expect(run).toHaveBeenCalledTimes(2)
     expect(snapshot).toHaveBeenCalledTimes(4)

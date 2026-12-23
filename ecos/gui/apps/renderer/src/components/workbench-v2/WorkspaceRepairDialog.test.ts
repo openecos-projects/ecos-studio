@@ -76,54 +76,60 @@ it('requires a current preview for the edited candidate and re-previews rejected
   wrapper.unmount()
 })
 
-it('supports editing repair parameters and triggering Apply & Rerun', async () => {
-  preview.mockResolvedValue(plan)
-  apply.mockResolvedValue({
-    ...plan,
-    status: 'applied',
-    target_workspace: '/p/a_fix',
-    rerun_from_step: 'pre_floorplan',
-    verification: { blocker_resolved: true, remaining_blockers: 0 },
-  })
-  const paramAction = {
-    ...action,
-    rerun_from_step: 'pre_floorplan',
-    prefer_fork: true,
-    params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.6 } },
-  }
-  const wrapper = mount(WorkspaceRepairDialog, {
-    props: { context, action: paramAction },
-    global: {
-      stubs: { Dialog: { template: '<div><slot/><slot name="footer"/></div>' } },
-    },
-  })
-  try {
-    await flushPromises()
-    const paramInput = wrapper.get('input[id="dialog-param-floorplan.core_util"]')
-    await paramInput.setValue('0.55')
-    await flushPromises()
-    await wrapper.get('[data-repair-action="apply-and-rerun"]').trigger('click')
-    await flushPromises()
-    expect(apply).toHaveBeenCalledWith({
-      ...context,
-      action: 'fork_candidate',
-      targetWorkspace: 'a_fix',
-      params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.55 } },
-      expectedFingerprint: 'abc',
+it.each(['flat', 'nested'])(
+  'edits %s fork settings and previews a single unambiguous Apply & Rerun payload',
+  async (encoding) => {
+    preview.mockResolvedValue(plan)
+    apply.mockResolvedValue({
+      ...plan,
+      status: 'applied',
+      target_workspace: '/p/a_fix',
+      rerun_from_step: 'pre_floorplan',
+      verification: { blocker_resolved: true, remaining_blockers: 0 },
     })
-    expect(wrapper.emitted('repairedAndRun')).toEqual([
-      [
-        {
-          workspaceId: 'a_fix',
-          rerunFromStep: 'pre_floorplan',
-          actionId: 'fork_candidate',
-        },
-      ],
-    ])
-  } finally {
-    wrapper.unmount()
-  }
-})
+    const paramAction = {
+      ...action,
+      rerun_from_step: 'pre_floorplan',
+      prefer_fork: true,
+      params:
+        encoding === 'flat'
+          ? { step: 'pre_floorplan', 'floorplan.core_util': 0.6 }
+          : { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.6 } },
+    }
+    const wrapper = mount(WorkspaceRepairDialog, {
+      props: { context, action: paramAction },
+      global: {
+        stubs: { Dialog: { template: '<div><slot/><slot name="footer"/></div>' } },
+      },
+    })
+    try {
+      await flushPromises()
+      const paramInput = wrapper.get('input[id="dialog-param-floorplan.core_util"]')
+      await paramInput.setValue('0.55')
+      await flushPromises()
+      await wrapper.get('[data-repair-action="apply-and-rerun"]').trigger('click')
+      await flushPromises()
+      expect(apply).toHaveBeenCalledWith({
+        ...context,
+        action: 'fork_candidate',
+        targetWorkspace: 'a_fix',
+        params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.55 } },
+        expectedFingerprint: 'abc',
+      })
+      expect(wrapper.emitted('repairedAndRun')).toEqual([
+        [
+          {
+            workspaceId: 'a_fix',
+            rerunFromStep: 'pre_floorplan',
+            actionId: 'fork_candidate',
+          },
+        ],
+      ])
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 it('ignores late previews after the candidate changes and presents the legacy command', async () => {
   let finish!: (value: typeof plan) => void
   preview.mockImplementationOnce(

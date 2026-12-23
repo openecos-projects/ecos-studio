@@ -78,6 +78,15 @@ describe('formatFeasibilityVerdict and helpers', () => {
         'routing:route.enable_timing': true,
         'timing_opt.vt_suffixes': ['_9TLVT', '_9TSVT'],
       }),
-    ).toEqual(['floorplan.core_util=0.42', 'timing_opt.vt_suffixes=["_9TLVT","_9TSVT"]'])
+    ).toEqual(['floorplan.core_util=0.42'])
+    expect(
+      formatParamPatchEntries(
+        {
+          'route.RT.-enable_timing': 1,
+          'timing_opt.hold_margin': 0.05,
+        },
+        (key) => key === 'route.RT.-enable_timing',
+      ),
+    ).toEqual(['route.RT.-enable_timing=1'])
   })
 })

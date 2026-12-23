@@ -234,6 +234,9 @@ describe('ProjectQorSnapshotPanel', () => {
     expect(wrapper.get('.dash-critical-path').text()).toContain('18 levels')
     expect(wrapper.get('.dash-critical-path').text()).toContain('Cell 71% / Net 29%')
     expect(wrapper.get('.dash-prescriptions').text()).toContain('QoR diagnostic clues')
+    expect(wrapper.get('.dash-prescriptions').text()).not.toContain(
+      'timing_opt.vt_suffixes',
+    )
     expect(wrapper.get('.dash-prescriptions').text()).toContain('For reference only')
     expect(wrapper.get('.dash-prescriptions').text()).toContain(
       'Engineering Analysis → Project tuning',
