@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EccCliCommandError, EccCliProcess } from './cliProcess'
 
 describe('EccCliProcess', () => {
@@ -27,6 +27,67 @@ describe('EccCliProcess', () => {
       exitCode: 20,
       stderr: 'busy',
     } satisfies Partial<EccCliCommandError>)
+  })
+
+  it.each(['stdout', 'stderr'])(
+    'bounds %s even if the child does not exit',
+    async (stream) => {
+      const cli = new EccCliProcess({
+        resolveLaunch: () => ({
+          command: process.execPath,
+          args: [
+            '-e',
+            `process.${stream}.write("0123456789");setInterval(() => {}, 1000)`,
+          ],
+        }),
+      })
+      await expect(
+        cli.run([], {
+          maxStdoutBytes: 8,
+          maxStderrBytes: 8,
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow(`ECC CLI ${stream} exceeds 8 bytes`)
+    },
+  )
+
+  it('times out a read process that ignores SIGTERM', async () => {
+    const cli = new EccCliProcess({
+      resolveLaunch: () => ({
+        command: process.execPath,
+        args: ['-e', 'process.on("SIGTERM", () => {});setInterval(() => {}, 1000)'],
+      }),
+    })
+    await expect(
+      cli.run([], {
+        timeoutMs: 150,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+  })
+
+  it('cancels a pending runtime lookup without starting the command later', async () => {
+    const controller = new AbortController()
+    const launch = Promise.withResolvers<{ command: string }>()
+    const envProvider = vi.fn()
+    const cli = new EccCliProcess({ resolveLaunch: () => launch.promise, envProvider })
+    const read = cli.run([], { signal: controller.signal })
+    controller.abort()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+    launch.resolve({ command: process.execPath })
+    await launch.promise
+    expect(envProvider).not.toHaveBeenCalled()
+  })
+
+  it('rejects an unavailable launcher without leaking stream rejections', async () => {
+    const cli = new EccCliProcess({
+      resolveLaunch: () => ({ command: '/not-an-ecc-cli' }),
+    })
+    await expect(
+      cli.run([], { signal: new AbortController().signal }),
+    ).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
   })
 
   it('redirects detached bootstrap output to a persistent log', async () => {

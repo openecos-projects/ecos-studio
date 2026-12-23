@@ -11,11 +11,13 @@ import {
   isStringArray,
   stringValue,
 } from './qorArtifactValues'
+import { validatedCount } from './engineering-analysis/violationTotals'
 
 type StaTimingAnalysisStatus = 'clean' | 'at_risk' | 'incomplete' | 'unavailable'
 
 export interface ProjectQorStaTimingAnalysis {
   status: StaTimingAnalysisStatus
+  truncated: boolean
   issues: ProjectQorTimingIssue[]
   artifactPaths: ProjectQorTimingArtifactPath[]
   coverage: ProjectQorTimingCoverage | null
@@ -26,24 +28,34 @@ export function normalizeStaTimingIssues(
 ): ProjectQorStaTimingAnalysis {
   const unavailable: ProjectQorStaTimingAnalysis = {
     status: 'unavailable',
+    truncated: true,
     issues: [],
     artifactPaths: [],
     coverage: null,
   }
   const record = parseJsonObject(workspace.staTimingIssuesText)
+  const preview = workspace.staTimingPreview
+  const rows = record ? record.issues : preview?.issues
   if (
-    !record ||
-    record.schema_version !== 1 ||
-    !isFiniteNumber(record.near_fail_slack_ns) ||
-    !isStringArray(record.missing_corners) ||
-    !Array.isArray(record.issues)
+    !Array.isArray(rows) ||
+    (record &&
+      (record.schema_version !== 1 ||
+        !isFiniteNumber(record.near_fail_slack_ns) ||
+        !isStringArray(record.missing_corners)))
   ) {
     return unavailable
   }
+  const rawTotal = record ? record.total_issue_count : preview?.issueCount
+  const total = validatedCount(rawTotal)
+  const truncated =
+    (record ? record.issues_truncated : preview?.issuesTruncated) === true ||
+    (rawTotal !== undefined && total !== rows.length)
+  // Snapshot previews prove risk, but empty samples do not prove corner coverage.
+  if (!record && !rows.length && !total && !truncated) return unavailable
 
   const issueIds = new Set<string>()
   const issues: ProjectQorTimingIssue[] = []
-  for (const item of record.issues) {
+  for (const item of rows) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return unavailable
     const issue = item as Record<string, unknown>
     const issueId = stringValue(issue.issue_id)
@@ -74,6 +86,7 @@ export function normalizeStaTimingIssues(
       !checkType ||
       slackNs === null
     ) {
+      if (!record) continue
       return unavailable
     }
     issueIds.add(issueId)
@@ -93,11 +106,22 @@ export function normalizeStaTimingIssues(
     })
   }
 
-  const artifactPaths = normalizeStaTimingArtifactPaths(workspace, record.artifact_paths)
-  const missingCornerCount = uniqueStrings(record.missing_corners).length
+  const artifactPaths = normalizeStaTimingArtifactPaths(workspace, record?.artifact_paths)
+  const missingCorners =
+    record && isStringArray(record.missing_corners)
+      ? uniqueStrings(record.missing_corners)
+      : []
+  const missingCornerCount = missingCorners.length
   const hasMissingCorners = missingCornerCount > 0
   return {
-    status: hasMissingCorners ? 'incomplete' : issues.length > 0 ? 'at_risk' : 'clean',
+    status: hasMissingCorners
+      ? 'incomplete'
+      : rows.length > 0 || (total ?? 0) > 0
+        ? 'at_risk'
+        : truncated
+          ? 'incomplete'
+          : 'clean',
+    truncated: truncated || issues.length !== rows.length,
     issues,
     artifactPaths,
     coverage: hasMissingCorners
@@ -105,7 +129,7 @@ export function normalizeStaTimingIssues(
           workspaceId: workspace.workspaceId,
           workspaceName: workspace.workspaceName,
           missingCornerCount,
-          missingCorners: uniqueStrings(record.missing_corners),
+          missingCorners,
           availableArtifactCount: artifactPaths.length,
         }
       : null,

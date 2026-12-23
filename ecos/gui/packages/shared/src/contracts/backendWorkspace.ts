@@ -2,6 +2,7 @@ import type {
   EngineeringAnalysisRequest,
   WorkspaceEngineeringAnalysisSnapshot,
 } from './engineeringAnalysis.ts'
+import type { QualityAnalysisRequest, QualityAnalysisResult } from './qualityAnalysis.ts'
 import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
 import type { DesktopEventUnsubscribe } from './desktopEvents.ts'
 import type {
@@ -581,10 +582,18 @@ export interface BackendWorkspaceInvalidatedEvent {
   generation: number
 }
 
+export interface BackendWorkspaceQualityAnalysisRequest {
+  workspacePath: string
+  query: QualityAnalysisRequest
+}
+
 export interface BackendWorkspaceApi {
   readEngineeringAnalysis(
     request: EngineeringAnalysisRequest,
   ): Promise<WorkspaceEngineeringAnalysisSnapshot>
+  readQualityAnalysis(
+    request: BackendWorkspaceQualityAnalysisRequest,
+  ): Promise<QualityAnalysisResult>
   getArtifact(
     request: BackendWorkspaceArtifactRequest,
   ): Promise<BackendWorkspaceArtifactResult>

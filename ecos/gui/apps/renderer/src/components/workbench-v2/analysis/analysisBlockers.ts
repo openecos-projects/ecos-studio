@@ -321,7 +321,9 @@ export function buildClosureBlockers(
   const feasibility = ext?.feasibility
   for (const gate of feasibility?.gates ?? []) {
     if (gate.state !== 'failed') continue
-    if (['GATE_MAX_TRANSITION', 'GATE_MAX_CAPACITANCE', 'GATE_MAX_FANOUT'].includes(gate.id)) {
+    if (
+      ['GATE_MAX_TRANSITION', 'GATE_MAX_CAPACITANCE', 'GATE_MAX_FANOUT'].includes(gate.id)
+    ) {
       const drv = rows.find((row) => row.id === 'drv')
       if (drv) {
         if (gate.blocksTapeout) drv.severity = 'blocked'
@@ -380,6 +382,7 @@ export function computeAnalysisTabTones(
       v && Object.values(gateTones(v)).every((t) => t === 'good') ? 'good' : 'neutral',
     power: snapshot?.power?.power.available ? 'good' : 'neutral',
     convergence: 'neutral',
+    quality: 'neutral',
   }
   for (const row of buildClosureBlockers(snapshot, comparison, null, findings)) {
     for (const tab of [row.domainTab, 'overview'] as const)

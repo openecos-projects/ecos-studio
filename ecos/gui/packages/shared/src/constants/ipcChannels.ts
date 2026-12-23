@@ -86,6 +86,7 @@ export const desktopApiIpcChannels = {
   backendWorkspaceGetOverview: 'backend-workspace:get-overview',
   backendWorkspaceGetArtifact: 'backend-workspace:get-artifact',
   backendWorkspaceReadEngineeringAnalysis: 'backend-workspace:read-engineering-analysis',
+  backendWorkspaceReadQualityAnalysis: 'backend-workspace:read-quality-analysis',
   backendWorkspaceGetChecklistEvidence: 'backend-workspace:get-checklist-evidence',
   backendWorkspaceGetStepDetail: 'backend-workspace:get-step-detail',
   backendWorkspaceRefreshOverview: 'backend-workspace:refresh-overview',

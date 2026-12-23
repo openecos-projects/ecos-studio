@@ -88,7 +88,7 @@ const labels = {
   timingDrv: ['Timing & DRV', '时序与 DRV'],
   utilArea: ['Area & utilization', '面积与利用率'],
   totalPower: ['Total power', '总功耗'],
-  quality: ['Routing quality', '布线质量'],
+  routingQuality: ['Routing quality', '布线质量'],
   gates: ['Physical & formal signoff', '物理与形式签核'],
   blockers: ['Closure blockers', '收敛阻塞项'],
   clear: ['No closure blockers', '当前无收敛阻塞项'],

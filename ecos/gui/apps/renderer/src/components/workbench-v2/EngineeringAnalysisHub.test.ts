@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { useI18n } from '@/i18n'
+import type { QualityAnalysisResult } from '@ecos-studio/shared'
+import { qualityReportFixture } from '../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
 import { fixture, trendsFixture } from './analysis/analysisFixtures'
 import type { AnalysisTab } from './workbenchNavigation'
 import { exportCsv } from './workbenchExport'
@@ -57,6 +59,7 @@ it('marks only measured statuses in both languages', async () => {
     'Verification',
     'Power & Integrity',
     'Convergence & Compute',
+    'Chip quality',
   ])
   for (const [index, tone] of ['bad', 'bad', 'warn', 'bad', 'good'].entries()) {
     expect(tabs[index].get('.status-dot').classes()).toContain('wb-' + tone)
@@ -74,6 +77,7 @@ it('marks only measured statuses in both languages', async () => {
     '物理验证',
     '功耗与完整性',
     '收敛与算力',
+    '芯片质量',
   ])
 })
 
@@ -112,4 +116,67 @@ it('exports database and resource data without engineering reports', async () =>
     'database-trends.csv',
     'step-resources.csv',
   ])
+})
+
+it('requests quality only on demand and discards inactive workspace results', async () => {
+  const first = Promise.withResolvers<QualityAnalysisResult>()
+  const q = qualityReportFixture('active', 8)
+  q.evidence.physical.drc = {
+    ...q.evidence.physical.drc,
+    total: 1,
+    detail: 'summary',
+    groups: [{ rule: 'spacing', layer: 'M6', count: 1, relatedCount: null }],
+  }
+  const read = vi
+    .fn()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ ok: true, report: q })
+  const focusTarget = vi.fn()
+  vi.stubGlobal('ecosDesktop', {
+    backendWorkspace: { readQualityAnalysis: read },
+    chipViewer: { focusTarget },
+  })
+  const view = render('overview')
+  await view.setProps({ workspacePath: '/project/other', revision: 3 })
+  expect(read).not.toHaveBeenCalled()
+  await view.setProps({ tab: 'quality' })
+  await vi.waitFor(
+    () =>
+      expect(read).toHaveBeenCalledExactlyOnceWith({
+        workspacePath: '/project/other',
+        query: { expectedRevision: 3 },
+      }),
+    { timeout: 5000 },
+  )
+  await view.setProps({ workspacePath: '/project/active', revision: 8 })
+  await flushPromises()
+  expect(read).toHaveBeenLastCalledWith({
+    workspacePath: '/project/active',
+    query: { expectedRevision: 8 },
+  })
+  first.resolve({ ok: true, report: qualityReportFixture('inactive', 3) })
+  await flushPromises()
+  expect(view.text()).not.toContain('inactive')
+  await view.get('[data-quality-tab=physical]').trigger('click')
+  await view.get('[data-action=locate-drc]').trigger('click')
+  expect(focusTarget).toHaveBeenCalledExactlyOnceWith({
+    workspacePath: '/project/active',
+    step: 'drc',
+    kind: 'drc',
+    id: 'spacing',
+    name: 'spacing',
+    layer: 'M6',
+    bbox: null,
+  })
+})
+
+it('keeps the engineering overview accessible with an older desktop bridge', async () => {
+  vi.stubGlobal('ecosDesktop', { backendWorkspace: {} })
+  const view = render('quality')
+  await vi.waitFor(
+    () => expect(view.get('[role=alert]').text()).toContain('does not support'),
+    { timeout: 5000 },
+  )
+  await view.get('[role=alert] button').trigger('click')
+  expect(view.emitted('tab')).toEqual([['overview']])
 })

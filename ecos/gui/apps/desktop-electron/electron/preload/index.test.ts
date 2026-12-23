@@ -63,6 +63,7 @@ async function loadDesktopBridge() {
     }
     backendWorkspace: {
       readEngineeringAnalysis(request: unknown): Promise<unknown>
+      readQualityAnalysis(request: unknown): Promise<unknown>
       getArtifact(request: unknown): Promise<unknown>
       getChecklistEvidence(request: unknown): Promise<unknown>
       getOverview(): Promise<unknown>
@@ -767,6 +768,19 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
       desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
       analysis,
+    )
+    const quality = {
+      workspacePath: analysis.workspacePath,
+      query: { expectedRevision: 9 },
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error: 'stale' })
+    await expect(bridge.backendWorkspace.readQualityAnalysis(quality)).resolves.toEqual({
+      ok: false,
+      error: 'stale',
+    })
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis,
+      quality,
     )
 
     const listener = vi.fn()

@@ -186,6 +186,7 @@ function registerHandlers() {
     },
     backendWorkspaceService: {
       readEngineeringAnalysis: vi.fn(),
+      readQualityAnalysis: vi.fn(),
       clearWindow: vi.fn(),
       getArtifact: vi.fn(),
       getChecklistEvidence: vi.fn(),
@@ -3560,6 +3561,25 @@ describe('registerIpc', () => {
     expect(services.backendWorkspaceService.readEngineeringAnalysis).toHaveBeenCalledWith(
       request,
     )
+  })
+
+  it('delegates quality previews to the active window without starting a flow', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { workspacePath: '/project/ws-a', query: { expectedRevision: 9 } }
+    const result = { ok: false, error: 'stale' }
+    services.backendWorkspaceService.readQualityAnalysis.mockResolvedValue(result)
+    await expect(
+      handlers.get(desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis)?.(
+        { sender: { id: 41 } },
+        request,
+      ),
+    ).resolves.toEqual(result)
+    expect(
+      services.backendWorkspaceService.readQualityAnalysis,
+    ).toHaveBeenCalledExactlyOnceWith(request)
+    expect(
+      services.backendWorkspaceService.readEngineeringAnalysis,
+    ).not.toHaveBeenCalled()
   })
 
   it('delegates Backend Workspace queries to the scenario service', async () => {

@@ -9,6 +9,7 @@ export const analysisTabs = [
   'verification',
   'power',
   'convergence',
+  'quality',
 ] as const
 export type WorkbenchTab = (typeof workbenchTabs)[number]
 export type AnalysisTab = (typeof analysisTabs)[number]
