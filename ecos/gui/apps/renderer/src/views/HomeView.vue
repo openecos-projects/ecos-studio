@@ -171,6 +171,8 @@
           >
             <EngineeringAnalysisHub
               :tab="analysisTab"
+              :workspace-path="workspacePath"
+              :revision="revision ?? undefined"
               :snapshot="analysisSnapshot"
               :loading="analysisLoading"
               :error="analysisError"
@@ -575,7 +577,8 @@ const {
   error: analysisError,
   refresh: refreshAnalysis,
 } = useEngineeringAnalysis(workspacePath, revision, () => {
-  if (tab.value === 'analysis') return analysisTab.value
+  if (tab.value === 'analysis')
+    return analysisTab.value === 'quality' ? null : analysisTab.value
   return tab.value === 'signoff' ? 'timing' : null
 })
 const { comparison, telemetry, recipeMetrics, specMetrics, gates } = useWorkbenchOverview(

@@ -537,7 +537,7 @@
                   <i class="ri-error-warning-line" aria-hidden="true" />
                   <h3>Violations</h3>
                 </div>
-                <span>{{ data.lvsInsights.violations.length }}</span>
+                <span>{{ data.lvsInsights.violations.length }} shown</span>
               </header>
               <div class="insight-table-wrap lvs-violation-table">
                 <table>

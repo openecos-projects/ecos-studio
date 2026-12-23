@@ -295,6 +295,8 @@ const desktopApi: DesktopApi = {
         desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
         request,
       ),
+    readQualityAnalysis: (request) =>
+      invokeDesktop(desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis, request),
     getArtifact: (request) =>
       invokeDesktop(desktopApiIpcChannels.backendWorkspaceGetArtifact, request),
     getChecklistEvidence: (request) =>

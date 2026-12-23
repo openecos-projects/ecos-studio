@@ -1,3 +1,4 @@
+export * from './contracts/qualityAnalysis.ts'
 export { sanitizeDiagnosticText } from './utils/diagnosticText.ts'
 export {
   clockConstraintCandidates,
@@ -66,6 +67,7 @@ export type {
   BackendWorkspaceChecklistEvidenceResult,
   BackendWorkspaceInvalidatedEvent,
   BackendWorkspaceOverviewResult,
+  BackendWorkspaceQualityAnalysisRequest,
   BackendWorkspaceStepDetailRequest,
   BackendWorkspaceStepDetailResult,
   ChecklistFinding,

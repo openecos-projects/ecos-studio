@@ -256,6 +256,18 @@
               </div>
               <div class="hub-project-actions">
                 <button
+                  v-if="selectedProject.projectType === 'backend' && selectedWorkspace"
+                  type="button"
+                  class="project-toolbar-action"
+                  :title="selectedWorkspace.id"
+                  @click="openWorkspace(selectedProject, selectedWorkspace, 'quality')"
+                >
+                  <i class="ri-line-chart-line" aria-hidden="true"></i>
+                  <span>{{
+                    locale === 'zh-CN' ? '芯片质量与调参' : 'Chip quality & tuning'
+                  }}</span>
+                </button>
+                <button
                   type="button"
                   class="project-toolbar-action primary"
                   :aria-label="
@@ -2726,7 +2738,7 @@ async function returnToWorkspace() {
         id: returnId || basenamePath(returnPath),
         workspacePath: returnPath,
       },
-      true,
+      'return',
     )
   } catch (error) {
     reportHubError(error)
@@ -2738,8 +2750,9 @@ async function returnToWorkspace() {
 async function openWorkspace(
   project: ProjectManagementProject | undefined,
   workspace: Pick<ProjectWorkspace, 'id' | 'workspacePath'>,
-  returning = false,
+  destination: 'return' | 'quality' | 'flow' = 'flow',
 ) {
+  const returning = destination === 'return'
   closeRowActionMenus()
   const originFullPath = normalizeProjectManagementLocation(route.fullPath)
   const originWorkspacePath = currentProject.value?.path
@@ -2776,9 +2789,12 @@ async function openWorkspace(
         savedRoute && typeof savedRoute === 'object' && 'query' in savedRoute
           ? savedRoute.query
           : undefined
-      const query = project
-        ? workspaceRouteQuery(project, workspace.workspacePath, workspace.id)
-        : {}
+      const query = {
+        ...(project
+          ? workspaceRouteQuery(project, workspace.workspacePath, workspace.id)
+          : {}),
+        ...(destination === 'quality' ? { tab: 'analysis', analysisTab: 'quality' } : {}),
+      }
       await router.push({
         path: '/workspace/home',
         query:

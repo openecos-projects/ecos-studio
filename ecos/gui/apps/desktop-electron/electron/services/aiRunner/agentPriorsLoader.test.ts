@@ -1,7 +1,7 @@
-import { mkdtemp, writeFile, rm, utimes } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, utimes, open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { DEFAULT_AGENT_PRIORS_DOCUMENT } from '@ecos/ai-core'
 import { DesktopAgentPriorsLoader } from './agentPriorsLoader'
 let dir: string
@@ -61,5 +61,50 @@ describe('DesktopAgentPriorsLoader', () => {
     expect((await loader.getActivePriors({ path: join(dir, 'missing') })).active).toBe(
       false,
     )
+  })
+
+  it('refreshes same-stamp releases until stable and then avoids extra reads', async () => {
+    const loader = new DesktopAgentPriorsLoader(file)
+    await writeFile(file, JSON.stringify({ ...doc, release_id: 'r10' }))
+    const handle = await open(file)
+    const info = await handle.stat({ bigint: true })
+    const proto = Object.getPrototypeOf(handle) as FileHandle
+    await handle.close()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Number(info.ctimeMs))
+    const sameTimestamp = vi.spyOn(proto, 'stat').mockResolvedValue(info)
+    const reads = vi.spyOn(proto, 'read')
+    try {
+      expect((await loader.getActivePriors(runtime)).sourceReleaseId).toBe('r10')
+      await writeFile(file, JSON.stringify({ ...doc, release_id: 'r11' }))
+      expect((await loader.getActivePriors(runtime)).sourceReleaseId).toBe('r11')
+      await writeFile(file, JSON.stringify({ ...doc, release_id: 'r12' }))
+      now.mockReturnValue(Number(info.ctimeMs) + 2000)
+      expect((await loader.getActivePriors(runtime)).sourceReleaseId).toBe('r12')
+      reads.mockClear()
+      expect((await loader.getActivePriors(runtime)).sourceReleaseId).toBe('r12')
+      expect(reads).not.toHaveBeenCalled()
+    } finally {
+      reads.mockRestore()
+      sameTimestamp.mockRestore()
+      now.mockRestore()
+    }
+  })
+
+  it('honours the published latest release on a tie and rediscovers removals', async () => {
+    const loader = new DesktopAgentPriorsLoader(dir)
+    const latest = join(dir, 'latest.json')
+    await writeFile(file, JSON.stringify(doc))
+    await writeFile(
+      join(dir, 'index.json'),
+      JSON.stringify({
+        ...doc,
+        release_id: 'ignored',
+        generated_at: '2099-01-01T00:00:00Z',
+      }),
+    )
+    await writeFile(latest, JSON.stringify({ ...doc, release_id: 'current' }))
+    expect((await loader.getActivePriors(runtime)).sourceReleaseId).toBe('current')
+    await rm(latest)
+    expect((await loader.getActivePriors(runtime)).sourceReleaseId).toBe('good')
   })
 })

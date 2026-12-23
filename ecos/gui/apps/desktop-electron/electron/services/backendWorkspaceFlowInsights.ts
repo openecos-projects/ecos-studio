@@ -6,13 +6,14 @@ import {
   type WorkspaceFlowInsightsSummary,
   type WorkspaceFlowSummary,
   type WorkspaceQorSummary,
-  type WorkspaceStaInsights,
   type WorkspaceStaTimingIssue,
 } from '@ecos-studio/shared'
 import {
   readIndexedStepJson,
   type WorkspaceArtifactReader,
 } from './backendWorkspaceArtifact'
+import { staInsights } from './engineering-analysis/staInsights'
+import { violationTotal } from './engineering-analysis/violationTotals'
 import type { ProjectEngineeringSnapshotReadResult } from './projectManagementReadService'
 
 const TREND_METRIC_IDS = new Set([
@@ -131,7 +132,11 @@ function drcBreakdown(
 
 function timingIssues(
   snapshot: Extract<ProjectEngineeringSnapshotReadResult, { ok: true }>,
-): { issues: WorkspaceStaTimingIssue[]; issueCount: number; truncated: boolean } | null {
+): {
+  issues: WorkspaceStaTimingIssue[]
+  issueCount: number | null
+  truncated: boolean
+} | null {
   // The timing preview is the bounded top-N projection: scalar fields only,
   // no stage lists (those load on demand from the timing artifact).
   const preview = snapshot.sections.timingPreview
@@ -162,20 +167,33 @@ function timingIssues(
       },
     ]
   })
+  const raw = preview.data.issues.length
+  const total = violationTotal({
+    reported: [preview.data.issueCount],
+    previewLength: raw,
+    truncated: preview.data.issuesTruncated,
+  })
   return {
     issues,
-    issueCount: preview.data.issueCount,
-    truncated: preview.data.issuesTruncated,
+    issueCount: total,
+    truncated:
+      preview.data.issuesTruncated || raw > issues.length || (total ?? 0) > issues.length,
   }
 }
 
+interface TimingCorners {
+  missing: string[]
+  available: string[]
+}
+
 /** The timing preview omits coverage, including corners with no timing paths. */
-export async function missingTimingCorners(
+export async function readTimingCorners(
   snapshot: ProjectEngineeringSnapshotReadResult | null,
   workspaceRoot: string,
   reader: WorkspaceArtifactReader | undefined,
-): Promise<string[]> {
-  if (!snapshot?.ok) return []
+): Promise<TimingCorners> {
+  const empty: TimingCorners = { missing: [], available: [] }
+  if (!snapshot?.ok) return empty
   const flow = snapshot.sections.flow
   const steps =
     flow.status === 'ready' || flow.status === 'partial' ? record(flow.data)?.steps : null
@@ -189,7 +207,7 @@ export async function missingTimingCorners(
       )
     })
   )
-    return []
+    return empty
   const timing = await readIndexedStepJson(
     snapshot,
     workspaceRoot,
@@ -197,15 +215,20 @@ export async function missingTimingCorners(
     'sta_timing_issues',
     reader,
   )
-  return timing?.schema_version === 1 && Array.isArray(timing.missing_corners)
-    ? [
-        ...new Set(
-          timing.missing_corners.filter(
-            (corner): corner is string => typeof corner === 'string' && !!corner.trim(),
-          ),
-        ),
-      ]
+  if (timing?.schema_version !== 1) return empty
+  // Snapshot scalar metrics carry only their individual worst-corner labels.
+  // Reuse the verified artifact index for all other names, never its paths.
+  const missing = Array.isArray(timing.missing_corners)
+    ? timing.missing_corners.filter(
+        (corner): corner is string => typeof corner === 'string' && !!corner.trim(),
+      )
     : []
+  const available = Array.isArray(timing.artifact_paths)
+    ? timing.artifact_paths
+        .map((item) => stringValue(record(item), 'corner'))
+        .filter((corner) => !!corner.trim())
+    : []
+  return { missing, available }
 }
 
 function congestionStatistics(qor: WorkspaceQorSummary): WorkspaceCongestionStatistic[] {
@@ -230,93 +253,11 @@ function congestionStatistics(qor: WorkspaceQorSummary): WorkspaceCongestionStat
   return rows
 }
 
-function staInsights(
-  qor: WorkspaceQorSummary,
-  timing: {
-    issues: WorkspaceStaTimingIssue[]
-    issueCount: number
-    truncated: boolean
-  } | null,
-  missingCorners: string[],
-): WorkspaceStaInsights | null {
-  const issues = timing?.issues ?? []
-  const staMetrics = qor.metrics.filter(
-    (metric) => metric.stepId === 'STA' && Boolean(metric.corner),
-  )
-  const missing = new Set(missingCorners)
-  const corners = [
-    ...new Set([
-      ...staMetrics.flatMap((metric) => metric.corner ?? []),
-      ...missingCorners,
-    ]),
-  ]
-  if (!corners.length && !issues.length) return null
-  const summaries = corners.map((corner) => {
-    const context = record(
-      staMetrics.find((metric) => metric.corner === corner)?.cornerContext,
-    )
-    return {
-      corner,
-      role: stringValue(context, 'configured_role'),
-      process: stringValue(context, 'process_corner'),
-      voltageV: finiteNumber(context?.voltage_v),
-      temperatureC: finiteNumber(context?.temperature_c),
-      rcCorner: stringValue(context, 'rc_corner'),
-      availability: missing.has(corner) ? 'missing' : 'available',
-      setupWns: metricValue(qor, 'STA', 'sta_setup_wns', corner),
-      setupTns: metricValue(qor, 'STA', 'sta_setup_tns', corner),
-      setupViolationCount: metricValue(qor, 'STA', 'sta_setup_violation_count', corner),
-      frequencyMhz: metricValue(qor, 'STA', 'sta_frequency_mhz', corner),
-      holdWns: metricValue(qor, 'STA', 'sta_hold_wns', corner),
-      holdTns: metricValue(qor, 'STA', 'sta_hold_tns', corner),
-      holdViolationCount: metricValue(qor, 'STA', 'sta_hold_violation_count', corner),
-    }
-  })
-  const setup = summaries.flatMap((summary) =>
-    summary.setupWns === null ? [] : [{ corner: summary.corner, wns: summary.setupWns }],
-  )
-  const hold = summaries.flatMap((summary) =>
-    summary.holdWns === null ? [] : [{ corner: summary.corner, wns: summary.holdWns }],
-  )
-  const worstSetup = setup.sort((left, right) => left.wns - right.wns)[0] ?? null
-  const worstHold = hold.sort((left, right) => left.wns - right.wns)[0] ?? null
-  const incomplete =
-    missing.size > 0 || (metricValue(qor, 'STA', 'sta_missing_corner_count') ?? 0) > 0
-  return {
-    corners: summaries,
-    criticalPaths: issues,
-    criticalPathIssueCount: timing?.issueCount ?? null,
-    criticalPathsTruncated: timing?.truncated ?? false,
-    worstSetup,
-    worstHold,
-    frequencyMhz:
-      summaries.find((summary) => summary.frequencyMhz !== null)?.frequencyMhz ?? null,
-    setupViolationCount:
-      !incomplete && summaries.every((summary) => summary.setupViolationCount !== null)
-        ? summaries.reduce(
-            (total, summary) => total + (summary.setupViolationCount ?? 0),
-            0,
-          )
-        : null,
-    holdViolationCount:
-      !incomplete && summaries.every((summary) => summary.holdViolationCount !== null)
-        ? summaries.reduce(
-            (total, summary) => total + (summary.holdViolationCount ?? 0),
-            0,
-          )
-        : null,
-    allCornersMet:
-      !incomplete && worstSetup && worstHold
-        ? worstSetup.wns >= 0 && worstHold.wns >= 0
-        : null,
-  }
-}
-
 export function flowInsightsSection(
   snapshot: ProjectEngineeringSnapshotReadResult | null,
   flow: ReadSection<WorkspaceFlowSummary>,
   qor: ReadSection<WorkspaceQorSummary>,
-  missingCorners: string[],
+  corners: TimingCorners,
 ): ReadSection<WorkspaceFlowInsightsSummary> {
   if (
     !snapshot?.ok ||
@@ -400,7 +341,7 @@ export function flowInsightsSection(
         totalCount: metricValue(qor.data, 'DRC', 'drc_count'),
         ...drc,
       },
-      sta: staInsights(qor.data, timing, missingCorners),
+      sta: staInsights(qor.data.metrics, timing, corners.missing, corners.available),
     },
     issues: [],
   }

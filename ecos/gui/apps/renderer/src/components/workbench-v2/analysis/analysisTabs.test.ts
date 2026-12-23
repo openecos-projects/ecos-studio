@@ -118,7 +118,10 @@ it('prioritizes failures and warnings over passing QoR without counting the same
   expect(gate().text()).toBe('签核门禁 · 阻塞 (1)')
   expect(w.get('.ea-queue').text()).toContain('439 / 136 / 0')
   await w.setProps({
-    findings: [blocked, { ...blocked, id: 'drc', title: 'DRC', step: 'drc', state: 'failed' }],
+    findings: [
+      blocked,
+      { ...blocked, id: 'drc', title: 'DRC', step: 'drc', state: 'failed' },
+    ],
   })
   expect(gate().text()).toBe('签核门禁 · 阻塞 (2)')
   await w.setProps({ snapshot: null, findings: [{ ...finding, state: 'warning' }] })
@@ -540,4 +543,19 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
   expect(w.get('header .ea-pill[data-tone]').text()).toContain('时序未收敛')
   expect(w.text()).toContain('质量潜力分 · 76.8')
   expect(w.text()).toContain('修复处方建议')
+})
+
+it('never treats an incomplete DRC, LVS or antenna preview as a clean result', async () => {
+  const { verification } = fixture()
+  verification.drc.totalViolations = null
+  verification.drc.violations = []
+  verification.lvs.violationCount = null
+  verification.antenna.violationCount = null
+  verification.antenna.violations = []
+  const view = mount(AnalysisVerificationTab, { props: { verification } })
+  for (const gate of ['DRC', 'LVS', 'Antenna']) {
+    await click(view, gate)
+    expect(view.text()).not.toContain('Clean · 0 violations')
+    expect(view.text()).toContain('Pending')
+  }
 })

@@ -2,6 +2,7 @@ import type {
   ProjectManifestFlowStep as FlowStep,
   ProjectManifestWorkspaceStatus as ProjectWorkspaceStatus,
   EccQorSnapshotExtension,
+  EccTimingPreview,
   ProjectAnalysisReportItem,
   ProjectStepStatus,
   QorReportFailureDomain,
@@ -62,6 +63,7 @@ export interface ProjectQorWorkspaceInput {
   /** True when per-step QoR summaries were read for the overview status. */
   analysisSummaryLoaded?: boolean
   staTimingIssuesText?: string | null
+  staTimingPreview?: EccTimingPreview
   stepStatuses: Record<string, ProjectStepStatus>
   normalizedMetrics?: ProjectQorMetricRecord[]
   /** Present on production inputs, including null when ECC has no valid Snapshot. */

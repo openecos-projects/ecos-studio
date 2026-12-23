@@ -214,7 +214,9 @@ async function readBoundedJson(path: string, maxBytes: number): Promise<unknown>
 }
 
 async function readBoundedJsonOnce(path: string, maxBytes: number): Promise<unknown> {
-  const flags = constants.O_NOFOLLOW ? constants.O_RDONLY | constants.O_NOFOLLOW : 'r'
+  // Opening a FIFO for reading can block before the regular-file check below.
+  const flags =
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
   const handle = await open(path, flags)
   try {
     const info = await handle.stat()

@@ -45,6 +45,9 @@ describe('desktop IPC channel constants', () => {
     expect(desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis).toBe(
       'backend-workspace:read-engineering-analysis',
     )
+    expect(desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis).toBe(
+      'backend-workspace:read-quality-analysis',
+    )
   })
 
   it('defines the read-only workspace step log channel', () => {

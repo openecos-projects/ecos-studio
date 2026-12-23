@@ -97,7 +97,7 @@ function csv() {
 </script>
 <template>
   <AnalysisKpiStrip v-if="antenna" :items="coverage" />
-  <div v-if="!count" class="ea-note ea-value" :data-tone="tone">
+  <div v-if="count === 0" class="ea-note ea-value" :data-tone="tone">
     {{ t(gate) }} ·
     {{
       tone === 'good'
@@ -110,7 +110,7 @@ function csv() {
   </div>
   <section class="ea-card" v-else>
     <header class="ea-toolbar">
-      <h3>{{ t('matrix') }} · {{ num(count) }}</h3>
+      <h3>{{ t('matrix') }} · {{ count == null ? t('unknown') : num(count) }}</h3>
       <button class="ea-btn" type="button" v-if="rule || layer" @click="filter()">
         {{ t('reset') }} · {{ rule }} {{ layer }}
       </button>

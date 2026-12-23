@@ -21,6 +21,7 @@ import {
   type FlowStepState,
   type PersistedStepFailure,
   type ProjectManifest,
+  type QualityAnalysisResult,
   type ReadIssue,
   type ReadSection,
   type WorkspaceDashboardMetric,
@@ -59,11 +60,12 @@ import {
   identityFromManifest,
   pathsEqual,
 } from './backendWorkspaceOverviewProjection'
-import { missingTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
+import { readTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
 import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
 import { processNotFound } from './eccCli/cliProcess'
 import { readWorkspaceFlowFile } from './eccCli/persistedState'
+import type { WorkspaceQualityService } from './engineering-analysis/workspaceQualityService'
 
 // ECC can unregister the active run between reading the manifest and inspecting
 // the process. Re-read once after that race, keeping revision checks intact.
@@ -77,6 +79,7 @@ async function readOverviewSource<T>(read: () => Promise<T>): Promise<T | null> 
 }
 
 interface BackendWorkspaceServiceOptions {
+  qualityService?: Pick<WorkspaceQualityService, 'read'>
   workspaceRootProvider: {
     getProjectRoot(): Promise<string>
   }
@@ -293,6 +296,11 @@ export class BackendWorkspaceService {
       request,
       await this.options.workspaceRootProvider.getProjectRoot(),
     )
+  }
+
+  async readQualityAnalysis(request: unknown): Promise<QualityAnalysisResult> {
+    if (!this.options.qualityService) return { ok: false, error: 'unsupported' }
+    return this.options.qualityService.read(request)
   }
 
   async getOverview(): Promise<BackendWorkspaceOverviewResult> {
@@ -781,17 +789,17 @@ export class BackendWorkspaceService {
     const checklist = checklistSection(displaySnapshot, flow)
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
     const readService = this.options.projectManagementReadService
-    const missingCorners = await missingTimingCorners(
+    const corners = await readTimingCorners(
       snapshot,
       workspaceRoot,
       readService.readVerifiedArtifact?.bind(readService),
     )
-    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor, missingCorners)
+    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor, corners)
     const displayFlowInsights = flowInsightsSection(
       displaySnapshot,
       flow,
       qor.qor,
-      missingCorners,
+      corners,
     )
     const displayArtifacts = artifactSection(
       displaySnapshot,

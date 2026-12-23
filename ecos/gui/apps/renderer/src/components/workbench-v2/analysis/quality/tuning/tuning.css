@@ -1,0 +1,83 @@
+.qa-tuning {
+  --qt-accent: var(--accent-color);
+}
+.qa-tuning :is(fieldset, form) {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.ea-view .qa-tuning .ea-row :is(input, select).qt-input {
+  width: auto;
+  min-height: 2rem;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+.qa-tuning .qt-input:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+.qa-tuning .qt-input[aria-invalid='true'] {
+  border-color: var(--error-color);
+}
+.qa-tuning .qt-input:disabled {
+  opacity: 0.65;
+}
+.qa-tuning .qt-action:not(:disabled) {
+  font-weight: 600;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-color) 46%, var(--border-color));
+  color: var(--qt-accent);
+}
+.qa-tuning .qt-grow {
+  flex: 1 1 180px;
+}
+.ea-view .qa-tuning .ea-row input.qt-number {
+  width: 9em;
+  font-variant-numeric: tabular-nums;
+}
+.qa-tuning .qt-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: min(130px, 35cqi);
+  max-width: min(335px, 55cqi);
+  text-align: start;
+}
+.qa-tuning td.qt-wrap:not(.ea-left) {
+  text-align: end;
+}
+.qa-tuning tbody tr:last-child th {
+  border-bottom-color: transparent;
+}
+.qa-tuning .qt-wrap code {
+  white-space: pre-wrap;
+}
+.qa-tuning code {
+  font: 12px/1.5 var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+}
+.qa-tuning .qt-panel {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  padding: 10px 12px;
+  border-radius: 7px;
+}
+.qa-tuning .qt-note {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  display: block;
+}
+.qa-tuning .ea-scroll tbody tr[aria-selected='true'] th {
+  background: var(--accent-soft);
+  color: var(--qt-accent);
+}
+.qa-tuning :is(td, th) > .ea-link {
+  text-align: inherit;
+}

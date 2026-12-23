@@ -36,6 +36,8 @@ export interface EccCliRunOptions {
   logFile?: string
   maxStderrBytes?: number
   maxStdoutBytes?: number
+  /** Cancellable reads run in their own process group, including runtime launchers. */
+  signal?: AbortSignal
   stdin?: string | Uint8Array
   timeoutMs?: number
 }
@@ -120,42 +122,45 @@ export class EccCliProcess {
     args: readonly string[],
     options: EccCliRunOptions = {},
   ): Promise<EccCliResult> {
-    const launch = await this.options.resolveLaunch()
-    const env = await this.options.envProvider?.()
+    options.signal?.throwIfAborted()
+    const launch = await cancellable(this.options.resolveLaunch(), options.signal)
+    const env = await cancellable(this.options.envProvider?.(), options.signal)
+    options.signal?.throwIfAborted()
+    const grouped = !!options.signal && process.platform === 'linux'
+    const signals = options.signal ? [options.signal] : []
+    if (options.timeoutMs && options.timeoutMs > 0)
+      signals.push(AbortSignal.timeout(options.timeoutMs))
     const child = spawn(launch.command, [...(launch.args ?? []), ...args], {
       cwd: options.cwd,
+      detached: grouped,
       env,
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
-    const stdout = collect(
-      child,
-      'stdout',
-      options.maxStdoutBytes ?? DEFAULT_OUTPUT_LIMIT,
+    // Observe both streams immediately. An oversized response can reject before
+    // process exit, which would otherwise surface as an unhandled rejection.
+    const output = Promise.all([
+      childExit(child),
+      collect(child, 'stdout', options.maxStdoutBytes ?? DEFAULT_OUTPUT_LIMIT),
+      collect(child, 'stderr', options.maxStderrBytes ?? DEFAULT_OUTPUT_LIMIT),
+    ])
+    const inputFailure = new Promise<never>((_, reject) =>
+      child.stdin.once('error', reject),
     )
-    const stderr = collect(
-      child,
-      'stderr',
-      options.maxStderrBytes ?? DEFAULT_OUTPUT_LIMIT,
-    )
-    const timeout =
-      options.timeoutMs && options.timeoutMs > 0
-        ? setTimeout(() => child.kill('SIGTERM'), options.timeoutMs)
-        : null
-    if (options.stdin === undefined) child.stdin.end()
-    else child.stdin.end(options.stdin)
-    try {
-      const exitCode = await childExit(child)
-      const result = { exitCode, stdout: await stdout, stderr: await stderr }
-      if (exitCode !== 0) {
-        this.options.onDiagnostic?.(result.stdout)
-        this.options.onDiagnostic?.(result.stderr)
-        throw new EccCliCommandError(exitCode, result.stderr, result.stdout)
-      }
-      return result
-    } finally {
-      if (timeout) clearTimeout(timeout)
+    child.stdin.end(options.stdin)
+    const [exitCode, stdout, stderr] = await cancellable(
+      Promise.race([output, inputFailure]),
+      signals.length ? AbortSignal.any(signals) : undefined,
+    ).catch((error) => {
+      terminate(child, grouped)
+      throw error
+    })
+    if (exitCode !== 0) {
+      this.options.onDiagnostic?.(stdout)
+      this.options.onDiagnostic?.(stderr)
+      throw new EccCliCommandError(exitCode, stderr, stdout)
     }
+    return { exitCode, stdout, stderr }
   }
 
   async spawnDetached(
@@ -182,6 +187,39 @@ export class EccCliProcess {
   }
 }
 
+async function cancellable<T>(value: T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return await value
+  const cancelled = Promise.withResolvers<never>()
+  const abort = () => cancelled.reject(signal.reason)
+  if (signal.aborted) abort()
+  else signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await Promise.race([cancelled.promise, value])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+function terminate(child: ChildProcess, grouped: boolean) {
+  child.stdin?.destroy()
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+  if (grouped && child.pid) {
+    try {
+      // A launcher can exit while its child still has the output pipes open.
+      process.kill(-child.pid, 'SIGKILL')
+      return
+    } catch {
+      // The process group may already be gone.
+    }
+  }
+  if (child.exitCode !== null || child.signalCode !== null) return
+  child.kill('SIGTERM')
+  const force = setTimeout(() => child.kill('SIGKILL'), 1000)
+  force.unref()
+  child.once('exit', () => clearTimeout(force))
+}
+
 async function openDetachedLog(path: string) {
   await mkdir(dirname(path), { mode: 0o700, recursive: true })
   const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW
@@ -206,7 +244,6 @@ function collect(
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       size += data.length
       if (size > limit) {
-        child.kill('SIGTERM')
         reject(new Error(`ECC CLI ${streamName} exceeds ${limit} bytes`))
         return
       }

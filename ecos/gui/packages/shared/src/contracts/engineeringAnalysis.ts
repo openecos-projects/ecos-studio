@@ -233,7 +233,8 @@ interface VerificationRun {
 
 export interface EngineeringVerificationSummary {
   drc: VerificationRun & {
-    totalViolations: number
+    /** A missing or conflicting total is not a clean check. */
+    totalViolations: number | null
     ruleCount: number
     layerCount: number
     rules: string[]
@@ -250,7 +251,7 @@ export interface EngineeringVerificationSummary {
     }>
   }
   lvs: VerificationRun & {
-    violationCount: number
+    violationCount: number | null
     entities: Array<{ entity: string; netlist: number; def: number; difference: number }>
     connectivity: Array<{
       name: string
@@ -273,7 +274,7 @@ export interface EngineeringVerificationSummary {
     }>
   }
   antenna: VerificationRun & {
-    violationCount: number
+    violationCount: number | null
     signalNetCount: number | null
     pinsWithGateArea: number | null
     pinsMissingAntennaInfo: number | null

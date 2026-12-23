@@ -540,6 +540,13 @@ export class BackendProjectComparisonService {
                 stepSummariesLoaded: stepSummaries.loaded,
               },
             )
+            const timing = snapshotResult.sections.timingPreview
+            if (
+              input &&
+              !snapshotResult.snapshot.stalePredecessor &&
+              (timing.status === 'ready' || timing.status === 'partial')
+            )
+              input.staTimingPreview = timing.data
             return input
               ? {
                   ...entry,

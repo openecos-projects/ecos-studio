@@ -40,6 +40,7 @@ import {
   environmentDoctorLimits,
 } from '../services/environmentDoctorService'
 import { BackendWorkspaceService } from '../services/backendWorkspaceService'
+import { WorkspaceQualityService } from '../services/engineering-analysis/workspaceQualityService'
 import { ProjectComparisonFileWatcher } from '../services/projectComparisonFileWatcher'
 import { BackendProjectComparisonService } from '../services/backendProjectComparisonService'
 import { ProjectWorkspaceFlowService } from '../services/projectWorkspaceFlowService'
@@ -594,6 +595,7 @@ function getDesktopServices() {
   )
   const backendWorkspaceService = new BackendWorkspaceService({
     projectManagementReadService,
+    qualityService: new WorkspaceQualityService(eccCliProcess, projectScopeService),
     snapshotWatcherFactory: (callbacks) =>
       new ProjectComparisonFileWatcher(callbacks, undefined, undefined, [
         'engineering-snapshot.json',
