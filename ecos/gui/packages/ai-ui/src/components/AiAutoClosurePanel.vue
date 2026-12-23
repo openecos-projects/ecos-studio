@@ -194,7 +194,8 @@ function formatSlackNs(value?: number | null): string {
         <h2>一键 3 配方自动收敛</h2>
         <p class="muted small">
           从
-          <code>{{ fromStep }}</code> 派生隔离候选工作区，优先比较签核结果，再核对 DRC、时序与 QoR。缺失证据时请补齐签核。
+          <code>{{ fromStep }}</code> 派生隔离候选工作区，优先比较签核结果，再核对
+          DRC、时序与 QoR。缺失证据时请补齐签核。
         </p>
       </div>
       <div class="toolbar head-actions">
@@ -334,7 +335,9 @@ function formatSlackNs(value?: number | null): string {
         </div>
       </div>
 
-      <p v-else class="notice small" role="status">暂无可比较的已完成候选。可查看运行状态或打开工作区排查失败原因。</p>
+      <p v-else class="notice small" role="status">
+        暂无可比较的已完成候选。可查看运行状态或打开工作区排查失败原因。
+      </p>
 
       <div class="table-wrap">
         <table aria-label="自动收敛候选对比矩阵">

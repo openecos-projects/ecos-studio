@@ -210,7 +210,9 @@ const best = computed(() => {
           </p>
           <p v-if="c.failureSummary">{{ c.failureSummary }}</p>
           <div v-if="c.preRouteWarning" class="stack evidence">
-            <strong data-state="warn">布线前风险提示 · {{ c.preRouteWarning.stage }}</strong>
+            <strong data-state="warn"
+              >布线前风险提示 · {{ c.preRouteWarning.stage }}</strong
+            >
             <p>{{ c.preRouteWarning.summary }}</p>
           </div>
           <div v-if="c.pruneDetails" class="stack evidence">

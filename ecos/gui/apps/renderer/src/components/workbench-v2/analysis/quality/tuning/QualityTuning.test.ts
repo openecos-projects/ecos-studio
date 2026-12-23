@@ -179,7 +179,7 @@ it('reports per-measurement counts, a single zero, missing RSS and index stalene
   expect(table.text()).toContain('No estimate')
   expect(table.text()).toContain('3.5 s')
   expect(table.text()).toContain('P90 10 MiB')
-  expect(w.text()).toContain('Missing Tools')
+  expect(w.text()).toContain('Missing Tool builds and execution budget')
   await w.get('select[aria-label="Order"]').setValue('peakRssMiB')
   expect(table.get('tbody tr').text()).toContain('second')
   await button(w, 'second').trigger('click')

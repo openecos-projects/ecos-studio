@@ -330,11 +330,19 @@ export function estimateBackendInflationSafetyWindow(input: {
     })
   const cells =
     input.physicalInput?.measurement.mappedStdCellCount ?? input.cellCount ?? 0
-  const util = mappingUtilization(input.plannedCoreUtil ?? input.physicalInput?.targetCoreUtilization ??
-    input.physicalInput?.targetCoreUtil ?? ICS55_DEFAULT_CORE_UTIL)
+  const util = mappingUtilization(
+    input.plannedCoreUtil ??
+      input.physicalInput?.targetCoreUtilization ??
+      input.physicalInput?.targetCoreUtil ??
+      ICS55_DEFAULT_CORE_UTIL,
+  )
   const plannedCoreUtil = util > 0 && util <= 1 ? util : ICS55_DEFAULT_CORE_UTIL
-  const measured = input.stdCellUtilization != null && Number.isFinite(input.stdCellUtilization) &&
-    input.stdCellUtilization >= 0 ? input.stdCellUtilization : null
+  const measured =
+    input.stdCellUtilization != null &&
+    Number.isFinite(input.stdCellUtilization) &&
+    input.stdCellUtilization >= 0
+      ? input.stdCellUtilization
+      : null
   const model = (input.priors ?? DEFAULT_RESOLVED_AGENT_PRIORS).inflationModel
   const { modifierDeltas: deltas, mpc66Tiny: tiny } = model
   const matches = (b: (typeof model.scaleBuckets)[number]) =>
@@ -362,16 +370,18 @@ export function estimateBackendInflationSafetyWindow(input: {
     : 0
   const limits = tinyMpc66 ? tiny : model
   // For a measured mapping the canonical demand already includes boundary buffers.
-  const estimatedGrowthFactor = measured != null ? measured / plannedCoreUtil :
-    physical?.scenarios && physical.aProdSyn > 0
-      ? physical.dEndUm2 / physical.aProdSyn
-      : clamp(
-          Math.round((growth + ioBuffer) * 10000) / 10000,
-          model.minGrowthFactor,
-          limits.maxGrowthFactor,
-        )
-  const predictedFinalStdUt = measured ??
-    Math.round(plannedCoreUtil * estimatedGrowthFactor * 10000) / 10000
+  const estimatedGrowthFactor =
+    measured != null
+      ? measured / plannedCoreUtil
+      : physical?.scenarios && physical.aProdSyn > 0
+        ? physical.dEndUm2 / physical.aProdSyn
+        : clamp(
+            Math.round((growth + ioBuffer) * 10000) / 10000,
+            model.minGrowthFactor,
+            limits.maxGrowthFactor,
+          )
+  const predictedFinalStdUt =
+    measured ?? Math.round(plannedCoreUtil * estimatedGrowthFactor * 10000) / 10000
   // The estimate is an advisory measurement. Only independent routing evidence
   // can authorize a one-step layout change in a candidate.
   const recommendedCoreUtil = plannedCoreUtil
@@ -381,10 +391,11 @@ export function estimateBackendInflationSafetyWindow(input: {
       : predictedFinalStdUt >= (bucket?.watchStdUt ?? model.watchStdUt)
         ? 'watch'
         : 'safe'
-  const summary = measured != null
-    ? `实测标准单元利用率 ${percent(measured)}，已包含当前阶段的后端增长。`
-    : (tinyMpc66 ? '已计入 MPC66 固定 I/O 缓冲预留。' : '') +
-      `预计后端面积增长至 ${estimatedGrowthFactor} 倍，终态标准单元利用率 ${percent(predictedFinalStdUt)}。`
+  const summary =
+    measured != null
+      ? `实测标准单元利用率 ${percent(measured)}，已包含当前阶段的后端增长。`
+      : (tinyMpc66 ? '已计入 MPC66 固定 I/O 缓冲预留。' : '') +
+        `预计后端面积增长至 ${estimatedGrowthFactor} 倍，终态标准单元利用率 ${percent(predictedFinalStdUt)}。`
   return {
     source: measured == null ? 'estimated' : 'measured',
     plannedCoreUtil,
@@ -393,7 +404,9 @@ export function estimateBackendInflationSafetyWindow(input: {
     recommendedCoreUtil,
     riskLevel,
     shouldAdjust: false,
-    summary: summary + (input.fixedOutline ? '保留固定外形。' : '仅供风险评估，保持当前布图配置。'),
+    summary:
+      summary +
+      (input.fixedOutline ? '保留固定外形。' : '仅供风险评估，保持当前布图配置。'),
   }
 }
 
@@ -468,7 +481,9 @@ export interface PreRouteReadings {
 }
 
 /** Legacy clients use a non-null return to cancel a live job. Risk signals alone cannot do that. */
-export function evaluatePreRouteCongestionGate(input: PreRouteReadings): PpaPruneEvidence | null {
+export function evaluatePreRouteCongestionGate(
+  input: PreRouteReadings,
+): PpaPruneEvidence | null {
   void input
   return null
 }
@@ -563,8 +578,10 @@ export function diagnosePpaSymptoms(input: {
     symptoms.push({
       kind: confirmed ? 'congestion_cliff' : 'physical_violations',
       severity: 'critical',
-      recommendedFromStep: confirmed && !metrics.fixedOutline ? 'pre_floorplan' : 'routing',
-      summary: confirmed ? '路由分层溢出且最终 DRC 有多项违例，检查热点与布线通道。'
+      recommendedFromStep:
+        confirmed && !metrics.fixedOutline ? 'pre_floorplan' : 'routing',
+      summary: confirmed
+        ? '路由分层溢出且最终 DRC 有多项违例，检查热点与布线通道。'
         : '核对物理规则、连通性与违例位置，保留当前外形。',
       evidence: physical,
     })
@@ -630,13 +647,14 @@ export function diagnosePpaSymptoms(input: {
     warnings.push(`stdUt ${stdCellUtilization} ≥ ${stdUtGuard}`)
   if ((congestionSeverity ?? 0) > congestionLimit)
     warnings.push(`拥塞严重度 ${congestionSeverity} > ${congestionLimit}`)
-  if (!confirmed && warnings.length) symptoms.push({
-    kind: 'density_risk',
-    severity: 'advisory',
-    recommendedFromStep: 'routing',
-    summary: '密度或拥塞风险仅供参考，请核对布线和 DRC 实测结果。',
-    evidence: warnings,
-  })
+  if (!confirmed && warnings.length)
+    symptoms.push({
+      kind: 'density_risk',
+      severity: 'advisory',
+      recommendedFromStep: 'routing',
+      summary: '密度或拥塞风险仅供参考，请核对布线和 DRC 实测结果。',
+      evidence: warnings,
+    })
   if (
     setupWns != null &&
     clockPeriodNs != null &&
