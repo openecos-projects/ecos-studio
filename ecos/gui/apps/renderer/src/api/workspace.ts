@@ -2,8 +2,9 @@ import {
   assertWorkspaceCreateMaxFanout,
   frontendDesignKindFromConfig,
 } from '@ecos-studio/shared'
+import { ICS55_DEFAULT_CORE_UTIL } from '@ecos/ai-core'
 import { toDesktopBridgeData } from './desktopPayload'
-import { CMDEnum, ResponseEnum } from './type'
+import { CMDEnum, ResponseEnum, sameFlowStepName, StepEnum } from './type'
 import { getDesktopApi } from '@/platform/desktop'
 import {
   projectIdFromName,
@@ -182,6 +183,10 @@ export function backendWorkspaceOptions(
     return Number.isFinite(number) ? number : fallback
   }
   const fixedDie = parameters.die_area_mode === 'width_height'
+  const pdkVersion = config.pdk_requirement?.version
+  const useIcs55Default =
+    (!config.pdk || config.pdk === 'ics55') &&
+    (!pdkVersion || /^v?2(?:[.-]|$)/i.test(pdkVersion))
   const flowSteps = config.flow_config?.steps ?? []
   const startStep = config.flow_config?.start_step || flowSteps[0]
   const endStep = config.flow_config?.end_step || flowSteps[flowSteps.length - 1]
@@ -206,6 +211,9 @@ export function backendWorkspaceOptions(
     'postfloorplan',
   ])
   const ctsApplies = parameterApplies(['cts'])
+  const timingApplies =
+    selectedSteps.size === 0 ||
+    [...selectedSteps].some((step) => sameFlowStepName(step, StepEnum.TIMING_OPT))
   const placementApplies = parameterApplies(['placement', 'place'])
   const scopedPlacement = selectedSteps.size === 0 || selectedSteps.has('placement')
   const placementSpecKey = (displayKey: string, fallback: string) => {
@@ -333,7 +341,7 @@ export function backendWorkspaceOptions(
                 parameters.utilization ??
                   parameters.utilitization ??
                   parameters.core_utilization,
-                fixedDie ? 0.5 : 0.6,
+                fixedDie ? 0.5 : useIcs55Default ? ICS55_DEFAULT_CORE_UTIL : 0.6,
               ),
               [specKey('die_area_mode', 'floorplan.die_builder.mode')]: fixedDie
                 ? 'die_size'
@@ -360,6 +368,14 @@ export function backendWorkspaceOptions(
               [specKey('max_fanout', 'cts.max_fanout')]:
                 parameters.max_fanout === undefined ? 20 : parameters.max_fanout,
             }
+          : {}),
+        // A reviewed timing recipe may carry a margin into the wizard. A
+        // regular workspace must keep the inherited setting or ECC default.
+        ...(timingApplies &&
+        typeof parameters.hold_margin === 'number' &&
+        Number.isFinite(parameters.hold_margin) &&
+        parameters.hold_margin >= 0
+          ? { [specKey('hold_margin', 'timing_opt.hold_margin')]: parameters.hold_margin }
           : {}),
         ...(placementApplies
           ? {

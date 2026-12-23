@@ -271,6 +271,36 @@ describe('workspace desktop bridge', () => {
     })
   })
 
+  it('keeps explicit ICS55 settings and starts a blank v2 form at the shared core utilization', () => {
+    const payload = (values: Record<string, unknown>, version: string | null = 'v2') =>
+      backendWorkspaceOptions(
+        {
+          directory: '/workspace/candidate',
+          origin_def: '',
+          origin_verilog: '/rtl/top.v',
+          rtl_list: [],
+          parameters: values,
+          pdk: 'ics55',
+          pdk_root: '/pdks/ics55',
+          pdk_requirement: { familyId: 'ics55', manualConfig: null, version },
+        },
+        '/workspace/candidate',
+      ).workspaceSpec.parameters
+    expect(payload({})).toMatchObject({ 'floorplan.core_util': 0.45 })
+    expect(payload({}, null)).toMatchObject({ 'floorplan.core_util': 0.45 })
+    expect(payload({ core_utilization: 0.48 })).toMatchObject({
+      'floorplan.core_util': 0.48,
+    })
+    expect(payload({ utilization: 0.37 })).toMatchObject({ 'floorplan.core_util': 0.37 })
+    expect(
+      payload({ die_area_mode: 'width_height', die_height: 800, die_width: 950 }),
+    ).toMatchObject({
+      'floorplan.die_builder.mode': 'die_size',
+      'floorplan.die_builder.die_size.width_micron': 950,
+      'floorplan.die_builder.die_size.height_micron': 800,
+    })
+  })
+
   it('omits RTL inputs when a filelist is present', async () => {
     const options = backendWorkspaceOptions(
       {
