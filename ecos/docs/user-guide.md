@@ -203,8 +203,12 @@ cold full installation. The sizes below cover the PDK downloads only.
 Choose **+ extra** for extended NLDM or **+ CCS** for current source models.
 When ECC reports a missing corner, click **Download missing corners** and
 retry the operation. Lite uses the standard supplement for WCL and ML.
-Existing projects retain their PDK binding. Select the new view in project
-settings if your project still references the previous view.
+Studio supports only the mainline ICS55 v2 (9T) layout. The root `VERSION`
+file identifies it as `ics55-v2`. Local trees without a marker must have
+the 9T standard-cell layout and pass ECC verification. For the default 13
+STA scenarios, select **standard** or **full**. If a project points to an
+incompatible installation, select a verified 9T installation in project
+settings and create a fresh workspace before running the flow.
 
 The download selector maps Auto, CNB and GitHub to `ecosup --mirror auto`,
 `--mirror cn` (CNB with OSS backup) and `--mirror global` (GitHub Releases

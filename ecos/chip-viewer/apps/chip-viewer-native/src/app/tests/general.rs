@@ -3187,9 +3187,9 @@ fn drawing_category_counts_includes_unrouted_net_guides() {
 fn physical_only_cell_families_are_distinct() {
     use crate::cell_style::{classify_master_and_name, CellKind::*};
     for (master, name, kind) in [
-        ("FILLER64H7H", "", Filler),
-        ("FILLCAP8H7H", "", Decap),
-        ("FILLTAPH7R", "", TapTie),
+        ("FILL32_9THVT", "", Filler),
+        ("FILLCAP8_9THVT", "", Decap),
+        ("TAPX1_9TSVT", "", TapTie),
         ("", "inst_fill", Filler),
         ("", "PHY_EDGE_0", Filler),
         ("", "PHY_TAP_1", TapTie),
