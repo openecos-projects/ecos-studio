@@ -185,6 +185,46 @@ function activeOperation(
 describe('BackendProjectComparisonService', () => {
   afterEach(() => vi.restoreAllMocks())
 
+  it('retains timing risks and clock delays from bounded previews including omitted rows', async () => {
+    const { service, readEngineeringSnapshot } = serviceFixture()
+    readEngineeringSnapshot.mockImplementation(async ({ workspacePath }) => {
+      const snapshot = engineeringSnapshot(workspacePath, 'STA')
+      snapshot.timingPreview = {
+        issueCount: 12,
+        issuesTruncated: true,
+        issues: workspacePath.endsWith('ws_1')
+          ? []
+          : [
+              {
+                issue_id: 'path_a',
+                severity: 'critical',
+                analysis_type: 'setup',
+                corner: 'slow',
+                path_group: 'clk',
+                check_type: 'setup',
+                slack_ns: -0.2,
+                clock_network_delay_delta_ns: 0.13,
+              },
+            ],
+      }
+      return snapshotResult(snapshot)
+    })
+    const selected = await service.selectProject(11, {
+      projectRootLocator: '/projects/demo',
+    })
+    if (!selected.ok) throw new Error('selection failed')
+    const result = await service.getComparison(11, selected.projectComparisonContextId)
+    if (!result.ok || !('data' in result.data.trend)) throw new Error('comparison failed')
+    expect(result.data.trend.data.timingClosure).toMatchObject({
+      cleanWorkspaceCount: 0,
+      atRiskWorkspaceCount: 2,
+      issues: [
+        { workspaceId: 'ws_2', issueId: 'path_a', clockNetworkDelayDeltaNs: 0.13 },
+      ],
+      triage: [],
+    })
+  })
+
   it('builds a lightweight forward-tolerant execution overlay', async () => {
     const fixture = serviceFixture()
     const activeOperations = vi.fn(() => [

@@ -8,7 +8,7 @@ import {
   workbenchTabs,
 } from './workbenchNavigation'
 
-it('defines five workspace destinations and six engineering domains', () => {
+it('defines five workspace destinations and seven analysis views', () => {
   expect(workbenchTabs).toEqual(['flow', 'logs', 'analysis', 'params', 'signoff'])
   expect(analysisTabs).toEqual([
     'overview',
@@ -17,6 +17,7 @@ it('defines five workspace destinations and six engineering domains', () => {
     'verification',
     'power',
     'convergence',
+    'quality',
   ])
   for (const domain of analysisTabs) expect(analysisTabFor(domain)).toBe(domain)
 })

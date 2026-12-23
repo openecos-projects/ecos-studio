@@ -21,8 +21,13 @@ import {
 } from './analysisFormat'
 
 const drvFinding = {
-  id: 'quality.sta.drv_clean', step: 'sta', category: 'quality_gate',
-  title: 'DRV', summary: '', state: 'failed', blocked: false,
+  id: 'quality.sta.drv_clean',
+  step: 'sta',
+  category: 'quality_gate',
+  title: 'DRV',
+  summary: '',
+  state: 'failed',
+  blocked: false,
 }
 
 it('keeps non-blocking electrical failures advisory even with measured violations', () => {
@@ -64,6 +69,7 @@ it('orders blocked DRVs before failing timing, verification and advisory signals
     power: 'bad',
     physical: 'warn',
     convergence: 'neutral',
+    quality: 'neutral',
   })
 })
 it('requires measured thresholds including unused metals and does not mutate layer order', () => {
@@ -134,7 +140,10 @@ it('honors fail status, spec fallback, localized messages and positive counts ev
     [],
     'zh-CN',
   )
-  expect(rows.find((row) => row.id === 'drv')).toMatchObject({ title: '电气 DRV', severity: 'warn' })
+  expect(rows.find((row) => row.id === 'drv')).toMatchObject({
+    title: '电气 DRV',
+    severity: 'warn',
+  })
   expect(rows.map((row) => row.id)).toContain('frequency')
   expect(rows.map((row) => row.id)).toContain('drc')
 })
@@ -237,13 +246,21 @@ it('surfaces V5 TIMING_FAIL closure gap, GATE_LEC, and pre-route early warnings 
   expect(pruneRows.find((row) => row.id === 'gate')?.severity).toBe('blocked')
 
   for (const blocksTapeout of [false, true]) {
-    c.qorSnapshotExtension.feasibility.gates = [{
-      id: 'GATE_MAX_TRANSITION', stage: 'STA', state: 'failed', blocksTapeout,
-      metrics: ['sta_max_transition_violation_count'], availability: 'available',
-    }]
+    c.qorSnapshotExtension.feasibility.gates = [
+      {
+        id: 'GATE_MAX_TRANSITION',
+        stage: 'STA',
+        state: 'failed',
+        blocksTapeout,
+        metrics: ['sta_max_transition_violation_count'],
+        availability: 'available',
+      },
+    ]
     const merged = buildClosureBlockers(fixture(), c, null, [drvFinding])
     expect(merged.some((row) => row.id === 'gate-GATE_MAX_TRANSITION')).toBe(false)
-    expect(merged.find((row) => row.id === 'drv')?.severity).toBe(blocksTapeout ? 'blocked' : 'warn')
+    expect(merged.find((row) => row.id === 'drv')?.severity).toBe(
+      blocksTapeout ? 'blocked' : 'warn',
+    )
   }
   c.qorSnapshotExtension.feasibility.gates = [
     {

@@ -166,3 +166,60 @@ it('preserves counts above the preview limit, layer names and coordinate units',
     violations: [{ rule: 'PAR', limit: 7, bboxUm: [1, 2, 3, 4] }],
   })
 })
+
+it('keeps missing and conflicting checks unknown, including empty previews', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('lvs_ecc/feature/lvs.step.json', {
+    violation_count: 0,
+    violations: [],
+    violation_summary: { Open: 2 },
+  })
+  await put('drc_ecc/feature/drc.step.json', { drc: { distribution: {} } })
+  await put('antenna_check_ecc/feature/antenna_check.step.json', {
+    antenna_check: { signal_net_count: 4 },
+    violations: [],
+  })
+  const result = (await read('verification')).verification!
+  expect(result.lvs.violationCount).toBeNull()
+  expect(result.drc.totalViolations).toBeNull()
+  expect(result.antenna.violationCount).toBeNull()
+})
+
+it('checks exact gate metrics without turning a bounded LVS preview into the total', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  const step = {
+    violations: Array.from({ length: 100 }, () => ({ type: 'RoutingShort' })),
+    violations_truncated: true,
+  }
+  const file = 'lvs_ecc/feature/lvs.step.json'
+  const summary = 'lvs_ecc/analysis/qor_summary.json'
+  const gate = {
+    step: 'lvs',
+    analysis_status: 'valid',
+    gates: [{ metrics: [{ id: 'lvs_count', actual: 5757 }] }],
+  }
+  const lvs = async () => (await read('verification')).verification!.lvs
+  await put(file, step)
+  expect((await lvs()).violationCount).toBeNull()
+  await put(summary, { ...gate, step: 'drc' })
+  expect((await lvs()).violationCount).toBeNull()
+  await put(summary, gate)
+  expect(await lvs()).toMatchObject({ violationCount: 5757, violationsTruncated: true })
+  await put(file, { ...step, violation_count: 100 })
+  expect((await lvs()).violationCount).toBeNull()
+  await put(file, { ...step, violation_count: 5757 })
+  expect((await lvs()).violationCount).toBe(5757)
+})
+
+it('accepts an explicit clean check and rejects impossible counts', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('drc_ecc/feature/drc.step.json', { drc: { number: 0 } })
+  await put('lvs_ecc/feature/lvs.step.json', { violation_count: -1 })
+  await put('antenna_check_ecc/feature/antenna_check.step.json', {
+    antenna_check: { violation_count: 0.5 },
+  })
+  const result = (await read('verification')).verification!
+  expect(result.drc.totalViolations).toBe(0)
+  expect(result.lvs.violationCount).toBeNull()
+  expect(result.antenna.violationCount).toBeNull()
+})

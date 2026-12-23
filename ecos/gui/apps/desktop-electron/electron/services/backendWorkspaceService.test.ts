@@ -1075,7 +1075,11 @@ describe('BackendWorkspaceService', () => {
         readVerifiedArtifact: async () => ({
           ok: true,
           bytes: new TextEncoder().encode(
-            JSON.stringify({ schema_version: 1, missing_corners: ['SS'] }),
+            JSON.stringify({
+              schema_version: 1,
+              missing_corners: ['SS'],
+              artifact_paths: [{ corner: 'FF', report_dir: 'report/FF' }],
+            }),
           ),
         }),
       },
@@ -1088,7 +1092,12 @@ describe('BackendWorkspaceService', () => {
         congestion: [
           { stepId: 'Place', mapKind: 'egr', direction: 'union', max: 3, total: 12 },
         ],
-        sta: { corners: [{ corner: 'SS', availability: 'missing' }] },
+        sta: {
+          corners: [
+            { corner: 'FF', availability: 'available', setupWns: null, holdWns: null },
+            { corner: 'SS', availability: 'missing' },
+          ],
+        },
       },
     })
   })

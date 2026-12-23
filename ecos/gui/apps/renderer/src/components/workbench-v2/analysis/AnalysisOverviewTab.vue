@@ -174,7 +174,7 @@ const items = computed<AnalysisKpi[]>(() => {
       tone: tones.value.power,
     },
     {
-      label: t('quality'),
+      label: t('routingQuality'),
       value: wire(w?.routedTotalUm),
       detail:
         t('detour') +

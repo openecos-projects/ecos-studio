@@ -1,5 +1,6 @@
 import type { EngineeringVerificationSummary as Verification } from '@ecos-studio/shared'
 import type { StepFiles, StepLookup } from './stepDirectoryLookup'
+import { gateTotals, validatedCount, violationTotal } from './violationTotals'
 import {
   decimal,
   fields,
@@ -16,7 +17,7 @@ const PREVIEW_LIMIT = 100
 function counts(input: unknown): Record<string, number> {
   return Object.fromEntries(
     Object.entries(fields(input)).flatMap(([key, value]) => {
-      const count = finite(value) ?? finite(fields(value).number)
+      const count = validatedCount(value) ?? validatedCount(fields(value).number)
       return count === null ? [] : [[key, count]]
     }),
   )
@@ -42,14 +43,18 @@ function run(step: StepFiles, data: Fields) {
 }
 
 async function readDrc(step: StepFiles): Promise<Verification['drc']> {
-  const data = await step.feature()
+  const [data, summary] = await Promise.all([
+    step.feature(),
+    step.json('analysis/qor_summary.json'),
+  ])
   const drc = fields(data.drc)
   const distribution = fields(drc.distribution)
   const rules = Object.keys(distribution)
   const scale = rules.length ? await dbu(step) : null
   const layers = new Set<string>()
   const violations: Verification['drc']['violations'] = []
-  let sum = 0
+  let previewLength = 0
+  let hasPositiveEvidence = isRecord(drc.sample_violation)
   const matrix: Verification['drc']['matrix'] = Object.create(null)
   for (const rule of rules) {
     const buckets = fields(fields(distribution[rule]).layers)
@@ -59,9 +64,10 @@ async function readDrc(step: StepFiles): Promise<Verification['drc']> {
       layers.add(layer)
       const bucket = fields(value)
       const list = rows(bucket.list)
-      const count = finite(bucket.number) ?? finite(value) ?? list.length
-      countsByLayer[layer] = count
-      sum += count
+      const count = validatedCount(bucket.number) ?? validatedCount(value)
+      if (count != null) countsByLayer[layer] = count
+      if (count && count > 0) hasPositiveEvidence = true
+      previewLength += list.length
       for (const item of list.slice(0, PREVIEW_LIMIT - violations.length)) {
         violations.push({
           id: finite(item.id) ?? violations.length + 1,
@@ -75,10 +81,17 @@ async function readDrc(step: StepFiles): Promise<Verification['drc']> {
       }
     }
   }
-  const totalViolations = finite(drc.number) ?? sum
+  const truncated =
+    drc.violations_truncated === true || data.violations_truncated === true
+  const totalViolations = violationTotal({
+    reported: [drc.number, ...gateTotals(summary, 'drc', 'drc_count')],
+    previewLength,
+    truncated,
+    hasPositiveEvidence,
+  })
   return {
     ...run(step, data),
-    available: finite(drc.number) !== null || isRecord(drc.distribution),
+    available: totalViolations !== null || isRecord(data.drc),
     totalViolations,
     ruleCount: rules.length,
     layerCount: layers.size,
@@ -87,16 +100,25 @@ async function readDrc(step: StepFiles): Promise<Verification['drc']> {
     matrix,
     violations,
     violationsTruncated:
-      drc.violations_truncated === true || totalViolations > violations.length,
+      truncated || (totalViolations ?? previewLength) > violations.length,
   }
 }
 
 async function readLvs(step: StepFiles): Promise<Verification['lvs']> {
-  const data = await step.feature()
+  const [data, summary] = await Promise.all([
+    step.feature(),
+    step.json('analysis/qor_summary.json'),
+  ])
   const supply = fields(data.non_routing_supply_summary)
   const list = rows(data.violations)
   const scale = list.length ? await dbu(step) : null
-  const violationCount = finite(data.violation_count) ?? list.length
+  const violationSummary = counts(data.violation_summary)
+  const violationCount = violationTotal({
+    reported: [data.violation_count, ...gateTotals(summary, 'lvs', 'lvs_count')],
+    previewLength: list.length,
+    truncated: data.violations_truncated === true,
+    hasPositiveEvidence: Object.values(violationSummary).some((count) => count > 0),
+  })
   const violations = list.slice(0, PREVIEW_LIMIT).map((row) => ({
     type: label(row.type) ?? '',
     net: label(row.net) ?? strings(row.nets).join(', '),
@@ -110,13 +132,14 @@ async function readLvs(step: StepFiles): Promise<Verification['lvs']> {
   return {
     ...run(step, data),
     available:
-      finite(data.violation_count) !== null ||
+      violationCount !== null ||
       Array.isArray(data.entity) ||
       Array.isArray(data.violations),
     violationCount,
     violations,
     violationsTruncated:
-      data.violations_truncated === true || violationCount > violations.length,
+      data.violations_truncated === true ||
+      (violationCount ?? list.length) > violations.length,
     entities: rows(data.entity).map((row) => ({
       entity: label(row.entity) ?? '',
       netlist: finite(row.netlist) ?? 0,
@@ -135,15 +158,17 @@ async function readLvs(step: StepFiles): Promise<Verification['lvs']> {
     })),
     nonRoutingSupplyTotal: finite(supply.total),
     nonRoutingSupplyByPin: counts(supply.by_pin),
-    violationSummary: counts(data.violation_summary),
+    violationSummary,
   }
 }
 
 async function readAntenna(step: StepFiles): Promise<Verification['antenna']> {
-  const data = await step.feature()
+  const [data, summary] = await Promise.all([
+    step.feature(),
+    step.json('analysis/qor_summary.json'),
+  ])
   const check = fields(data.antenna_check)
   const list = rows(data.violations)
-  const violationCount = finite(check.violation_count) ?? list.length
   const violations = list.slice(0, PREVIEW_LIMIT).map((row) => {
     // The antenna step serializes location in microns, unlike LVS shape selections.
     const location = fields(row.location)
@@ -160,22 +185,32 @@ async function readAntenna(step: StepFiles): Promise<Verification['antenna']> {
   const distribution = Object.fromEntries(
     Object.entries(fields(data.distribution)).map(([rule, value]) => [
       rule,
-      finite(value) ??
-        finite(fields(value).number) ??
+      validatedCount(value) ??
+        validatedCount(fields(value).number) ??
         Object.values(counts(fields(value).layers)).reduce(
           (sum, count) => sum + count,
           0,
         ),
     ]),
   )
+  const violationCount = violationTotal({
+    reported: [
+      check.violation_count,
+      ...gateTotals(summary, 'antenna_check', 'antenna_violation_count'),
+    ],
+    previewLength: list.length,
+    truncated: data.violations_truncated === true,
+    hasPositiveEvidence: Object.values(distribution).some((count) => count > 0),
+  })
   return {
     ...run(step, data),
-    available: Object.keys(check).length > 0,
+    available: violationCount !== null || Object.keys(check).length > 0,
     violationCount,
     distribution,
     violations,
     violationsTruncated:
-      data.violations_truncated === true || violationCount > violations.length,
+      data.violations_truncated === true ||
+      (violationCount ?? list.length) > violations.length,
     signalNetCount: finite(check.signal_net_count),
     pinsWithGateArea: finite(check.pins_with_gate_area),
     pinsMissingAntennaInfo: finite(check.pins_missing_antenna_info),

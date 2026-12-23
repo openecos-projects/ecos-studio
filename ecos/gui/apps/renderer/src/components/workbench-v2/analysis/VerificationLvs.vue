@@ -62,8 +62,11 @@ const { t, label } = useAnalysisI18n()
       >
     </section>
   </div>
-  <section v-if="lvs.violationCount > 0" class="ea-card">
-    <h3>{{ t('faults') }}</h3>
+  <section v-if="lvs.violationCount !== 0" class="ea-card">
+    <h3>
+      {{ t('faults')
+      }}<template v-if="lvs.violationCount == null"> · {{ t('unknown') }}</template>
+    </h3>
     <div class="ea-row">
       <span v-for="(count, key) in lvs.violationSummary" :key="key" class="ea-pill"
         >{{ key }} · {{ num(count) }}</span

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
+import { desktopQualitySource } from './analysis/quality/qualitySource'
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import AnalysisOverviewTab from './analysis/AnalysisOverviewTab.vue'
 import AnalysisTimingTab from './analysis/AnalysisTimingTab.vue'
@@ -13,9 +14,14 @@ import { analysisTabs, type AnalysisTab } from './workbenchNavigation'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { exportCsv } from './workbenchExport'
 
+const QualityPanel = defineAsyncComponent(
+  () => import('./analysis/quality/QualityPanel.vue'),
+)
 const props = defineProps<
   OverviewProps & {
     tab: AnalysisTab
+    workspacePath?: string
+    revision?: number
     error: string | null
   }
 >()
@@ -79,15 +85,22 @@ function trendsCsv() {
         {{ analysisTabLabel(id) }}
       </button>
     </nav>
-    <div v-if="error" class="wb-row wb-card wb-bad" role="alert">
+    <div v-if="error && tab !== 'quality'" class="wb-row wb-card wb-bad" role="alert">
       {{ error }}
       <button type="button" class="wb-button" @click="emit('refresh')">
         <i class="ri-refresh-line" aria-hidden="true" />
         {{ w('refresh') }}
       </button>
     </div>
+    <QualityPanel
+      v-if="tab === 'quality'"
+      :key="JSON.stringify([workspacePath, revision])"
+      :source="desktopQualitySource(workspacePath)"
+      :revision="revision"
+      @overview="emit('tab', 'overview')"
+    />
     <AnalysisOverviewTab
-      v-if="tab === 'overview'"
+      v-else-if="tab === 'overview'"
       :snapshot="snapshot"
       :comparison="comparison"
       :spec-metrics="specMetrics"
