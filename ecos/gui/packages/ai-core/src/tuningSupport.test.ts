@@ -10,8 +10,14 @@ import {
 const key = 'route.RT.-enable_timing'
 const alias = 'route.enable_timing'
 const support = {
-  schemaVersion: 1, catalogued: true, native: 'supported', basis: 'source',
-  sourceVersion: 'future', consumption: 'unknown', improved: null, recommendable: true,
+  schemaVersion: 1,
+  catalogued: true,
+  native: 'supported',
+  basis: 'source',
+  sourceVersion: 'future',
+  consumption: 'unknown',
+  improved: null,
+  recommendable: true,
 }
 const route = { param: key, knob_id: alias, firstAffected: 'routing', support }
 
@@ -24,8 +30,12 @@ it('allows future audited support without rewriting the old routing fallback', (
     expect(isForbiddenTuningParam(name, route)).toBe(false)
   }
   for (const reason of [
-    { recommendable: false }, { native: 'unsupported' }, { native: 'unknown' },
-    { consumption: 'not_consumed' }, { schemaVersion: 2 }, { catalogued: false },
+    { recommendable: false },
+    { native: 'unsupported' },
+    { native: 'unknown' },
+    { consumption: 'not_consumed' },
+    { schemaVersion: 2 },
+    { catalogued: false },
   ]) {
     const row = { ...route, support: { ...support, ...reason } }
     expect(resolveTuningParameter([row], alias)).toBeUndefined()
@@ -35,18 +45,28 @@ it('allows future audited support without rewriting the old routing fallback', (
 
 it('keeps model inputs, output switches and budget controls out of older catalogs', () => {
   for (const param of [
-    'timing_opt.vt_suffixes', 'timing_opt.setup_global_routing_rc',
-    'timing_opt.global_routing_rc', 'timing_opt.placement_wire_rc_corner',
+    'timing_opt.vt_suffixes',
+    'timing_opt.setup_global_routing_rc',
+    'timing_opt.global_routing_rc',
+    'timing_opt.placement_wire_rc_corner',
     'timing_opt.placement_wire_capacitance_pf_per_um',
     'timing_opt.placement_wire_resistance_ohm_per_um',
   ]) {
     expect(supportsTuningProposal({ param })).toBe(false)
-    expect(supportsTuningProposal({ param, support: { ...support, recommendable: false } })).toBe(false)
+    expect(
+      supportsTuningProposal({ param, support: { ...support, recommendable: false } }),
+    ).toBe(false)
   }
   for (const param of [
-    'qor.profile', 'qor.power_budget_w', 'flow.skip_display_plots', 'sta.max_parallel_corners',
-    'place.num_threads', 'route.RT.-output_csv', 'routing:route.RT.-thread_number',
-    'floorplan.die_builder.mode', 'pdk.gds',
+    'qor.profile',
+    'qor.power_budget_w',
+    'flow.skip_display_plots',
+    'sta.max_parallel_corners',
+    'place.num_threads',
+    'route.RT.-output_csv',
+    'routing:route.RT.-thread_number',
+    'floorplan.die_builder.mode',
+    'pdk.gds',
   ]) {
     expect(supportsTuningProposal({ param })).toBe(false)
     expect(supportsTuningProposal({ param, support })).toBe(false)
@@ -60,9 +80,15 @@ it('keeps model inputs, output switches and budget controls out of older catalog
 
 it('disambiguates exact readers and rejects unknown or conflicting declarations', () => {
   const a = { param: 'placement:place.random_seed', firstAffected: 'placement', support }
-  const b = { param: 'macro_placement:place.random_seed', firstAffected: 'macro_placement',
-    support: { ...support, recommendable: false } }
-  for (const rows of [[a, b], [b, a]]) {
+  const b = {
+    param: 'macro_placement:place.random_seed',
+    firstAffected: 'macro_placement',
+    support: { ...support, recommendable: false },
+  }
+  for (const rows of [
+    [a, b],
+    [b, a],
+  ]) {
     expect(resolveTuningParameter(rows, a.param)).toEqual(a)
     expect(resolveTuningParameter(rows, b.param)).toBeUndefined()
     expect(resolveTuningParameter(rows, 'place.random_seed')).toBeUndefined()
