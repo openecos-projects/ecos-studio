@@ -100,6 +100,10 @@ const reasons: Record<string, Copy> = {
   ],
   qor_stale: ['The QoR guidance is out of date.', 'QoR 提示已过期。'],
   qor_unverified: ['The QoR guidance has not been verified.', 'QoR 提示尚未核实。'],
+  qor_coupled_parameters: [
+    'ECC kept a multi-parameter QoR recipe together and excluded it from single-parameter suggestions.',
+    'QoR 中有一组需要联动调整的参数，已从单参数建议中排除。',
+  ],
   default_reference: [
     'The default is a configuration reference.',
     '默认值仅用于核对配置。',
