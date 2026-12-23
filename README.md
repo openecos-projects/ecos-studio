@@ -30,7 +30,7 @@ Pre-verified infrastructure for composable design, including configurable SoC te
 - [ECC Documentation](https://github.com/openecos-projects/ecc)
 
 ### 4. Open Source PDK (`pdk/`)
-Enabling mainstream manufacturing processes.
+Studio and ECC use the mainline ICS55 v2 (9T) data and standard cells.
 - [ICsprout 55nm Open PDK](https://github.com/openecos-projects/icsprout55-pdk)
 
 ---
@@ -99,9 +99,21 @@ For development, validation, branch, and submodule guidelines, see
 
 ### CLI Demos
 
+The demos use the 9T data prepared by `make setup` and the ECC executable
+in `ecc/.venv/bin` or on `PATH`. Set `ECC_BIN=/absolute/path/to/ecc` to
+select a packaged runtime. Start with a fresh workspace for each run.
+
 ```bash
-make demo-gcd           # GCD example
-make demo-retrosoc      # retroSoC example
+make demo-gcd          # Run the bundled GCD design in ws/gcd
+```
+
+The [retroSoC](ip/retroSoC/) demo needs its Python build dependencies
+from `ip/retroSoC/requirements/build.txt`. It prepares the padless Mini core
+using the submodule's ICS55 profile and clock constraints.
+
+```bash
+make check-retrosoc    # Fetch the locked IPs and check the project in ws/retrosoc
+make demo-retrosoc     # Run the full flow, including the project check
 ```
 
 ## Contributing

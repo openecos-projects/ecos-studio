@@ -1,9 +1,8 @@
-.PHONY: help setup check-setup check-platform build demo-gcd demo-retrosoc clean install-deps install-apt-deps install-tools
+.PHONY: help setup check-setup check-platform build demo-gcd check-retrosoc demo-retrosoc clean install-deps install-apt-deps install-tools
 
 PDK_ROOT ?= ./pdk/icsprout55-pdk
-ECC_CLI ?= ./ecc\#cli
+ECC_BIN ?= $(if $(wildcard ecc/.venv/bin/ecc),$(CURDIR)/ecc/.venv/bin/ecc,ecc)
 GCD_WS ?= ./ws/gcd
-SOC_WS ?= ./ws/soc
 RETROSOC_WS ?= ./ws/retrosoc
 
 help:
@@ -14,7 +13,8 @@ help:
 	@echo "  make setup      - Init submodules and setup PDK"
 	@echo "  make build      - Build ECOS Studio bundle"
 	@echo "  make demo-gcd   - Run GCD demo"
-	@echo "  make demo-retrosoc - Run retroSoC demo"
+	@echo "  make check-retrosoc - Prepare and check the retroSoC Mini core project"
+	@echo "  make demo-retrosoc - Run the retroSoC Mini core flow"
 
 install-apt-deps:
 	@. /etc/os-release && \
@@ -83,17 +83,16 @@ setup:
 
 .PHONY: setup-pdk
 setup-pdk:
-	@(cd pdk/icsprout55-pdk && { \
-		if [ -f sha256/release-files.sha256 ]; then \
-			sha256sum --status --check sha256/release-files.sha256; \
-		elif [ -f release-files.sha256 ]; then \
-			sha256sum --status --check release-files.sha256; \
-		else \
-			for dir in $(foreach vt,H L R,$(foreach view,liberty gds,IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7C$(vt)/$(view))) IP/IO/ICsprout_55LLULP1233_IO_251013/gds; do \
-				test -n "$$(find "$$dir" -type f -print -quit 2>/dev/null)" || exit 1; \
-			done; \
-		fi; \
-	}) || $(MAKE) -C "$(CURDIR)/pdk/icsprout55-pdk" unzip
+	@set -eu; cd "$(PDK_ROOT)"; \
+	if [ "$$(cat VERSION)" != ics55-v2 ]; then \
+		echo "Expected the mainline ICS55 9T PDK (VERSION=ics55-v2)." >&2; exit 1; \
+	fi; \
+	manifest=sha256/release-files.sha256; \
+	if [ ! -f "$$manifest" ]; then manifest=release-files.sha256; fi; \
+	if [ ! -s "$$manifest" ]; then \
+		echo "Missing ICS55 release file checksums." >&2; exit 1; \
+	fi; \
+	sha256sum --status --check "$$manifest" || $(MAKE) unzip
 
 check-setup:
 	@if [ ! -f .setup-done ]; then \
@@ -125,25 +124,20 @@ clean:
 	rm -rf build ecc/build ecc/dist ecos/chip-viewer/target ecos/gui/apps/desktop-electron/release ecos/gui/apps/desktop-electron/dist
 	@rm -f .setup-done
 
+demo-gcd: export ECC_PDK_ROOT := $(abspath $(PDK_ROOT))
 demo-gcd: check-setup
-	nix run $(ECC_CLI) -- --workspace $(GCD_WS) \
-		--rtl ./ecc/docs/examples/gcd/gcd.v \
-		--design gcd --top gcd --clock clk \
-		--pdk-root $(PDK_ROOT)
+	"$(ECC_BIN)" init "$(GCD_WS)" --example gcd
+	"$(ECC_BIN)" check --project "$(GCD_WS)"
+	"$(ECC_BIN)" run --project "$(GCD_WS)"
 
-demo-retrosoc: check-setup
-	@echo "Building retroSoC filelist..."
-	@mkdir -p $(dir $(RETROSOC_WS)/retrosoc.f)
-	@( \
-		cat $(CURDIR)/ip/retroSoC/rtl/filelist/pdk_ics55.fl | sed "s|^/pdk/|$(abspath $(PDK_ROOT))/|"; \
-		echo '+define+PDK_ICS55 +define+CORE_PICORV32 +define+IP_NONE +define+SYNTHESIS'; \
-		for fl in sys_def.fl inc.fl ip.fl tech.fl core_picorv32.fl top.fl; do \
-			cat $(CURDIR)/ip/retroSoC/rtl/mini/filelist/$$fl | \
-			sed "s|^+incdir+|+incdir+$(CURDIR)/ip/retroSoC/rtl/mini/filelist/|" | \
-			sed "s|^[^+#]|$(CURDIR)/ip/retroSoC/rtl/mini/filelist/&|"; \
-		done \
-	) > $(RETROSOC_WS)/retrosoc.f
-	nix run $(ECC_CLI) -- --workspace $(RETROSOC_WS) \
-		--rtl $(RETROSOC_WS)/retrosoc.f \
-		--design retrosoc_asic --top retrosoc_asic --clock extclk_i_pad \
-		--pdk-root $(PDK_ROOT)
+# Let retroSoC generate its own 9T sources, constraints and project settings.
+check-retrosoc: check-setup
+	$(MAKE) -C ip/retroSoC CONFIG=configs/ics55-ecc.mk \
+		setup-mpw setup-openc906 setup-clusterip setup-ip
+	@set -eu; ecc=$$(command -v "$(ECC_BIN)"); \
+	$(MAKE) -C ip/retroSoC CONFIG=configs/ics55-ecc.mk \
+		ECC_BIN="$$(realpath "$$ecc")" ECC_PDK_ROOT="$(abspath $(PDK_ROOT))" \
+		ECC_PROJECT_DIR="$(abspath $(RETROSOC_WS))" ecc-check
+
+demo-retrosoc: check-retrosoc
+	"$(ECC_BIN)" run --project "$(RETROSOC_WS)"
