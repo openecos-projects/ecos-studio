@@ -1584,10 +1584,25 @@ mod tests {
         assert_eq!(snapshot.meta.stage, ClockTreeStage::Cts as u16);
         assert_eq!(snapshot.meta.status, ClockTreeStatus::CompleteTiming as u16);
         assert_eq!(snapshot.clocks.len(), 1);
-        assert_eq!(snapshot.nodes.len(), 41);
-        assert_eq!(snapshot.edges.len(), 40);
-        assert_eq!(snapshot.timing.len(), 164);
+        assert_eq!(snapshot.nodes.len(), 47);
+        assert_eq!(snapshot.edges.len(), 46);
+        assert_eq!(snapshot.timing.len(), 188);
         assert_eq!(snapshot.clock_name(&snapshot.clocks[0]), Some("clk"));
+        let mut masters = HashMap::new();
+        for node in &snapshot.nodes {
+            let master = snapshot.node_master(node).expect("valid master name");
+            *masters.entry(master).or_insert(0) += 1;
+        }
+        // Buffers and clock gates have separate input and output nodes.
+        assert_eq!(
+            masters,
+            HashMap::from([
+                ("", 1),
+                ("DFFQX0P5_9TSVT", 34),
+                ("BUFX8_9TLVT", 8),
+                ("CKGTX0P5_9TSVT", 4),
+            ])
+        );
         assert!(snapshot
             .timing
             .iter()
@@ -2307,25 +2322,28 @@ mod tests {
         for (name, bytes) in [
             (
                 "geometry.clock_tree.meta.bin",
-                &include_bytes!("../testdata/clock_tree_gcd20_cts/geometry.clock_tree.meta.bin")[..],
+                &include_bytes!("../testdata/clock_tree_gcd_9t_cts/geometry.clock_tree.meta.bin")[..],
             ),
             (
                 "geometry.clock_tree.nodes.bin",
-                &include_bytes!("../testdata/clock_tree_gcd20_cts/geometry.clock_tree.nodes.bin")[..],
+                &include_bytes!("../testdata/clock_tree_gcd_9t_cts/geometry.clock_tree.nodes.bin")
+                    [..],
             ),
             (
                 "geometry.clock_tree.edges.bin",
-                &include_bytes!("../testdata/clock_tree_gcd20_cts/geometry.clock_tree.edges.bin")[..],
+                &include_bytes!("../testdata/clock_tree_gcd_9t_cts/geometry.clock_tree.edges.bin")
+                    [..],
             ),
             (
                 "geometry.clock_tree.timing.bin",
-                &include_bytes!("../testdata/clock_tree_gcd20_cts/geometry.clock_tree.timing.bin")
+                &include_bytes!("../testdata/clock_tree_gcd_9t_cts/geometry.clock_tree.timing.bin")
                     [..],
             ),
             (
                 "geometry.clock_tree.strings.bin",
-                &include_bytes!("../testdata/clock_tree_gcd20_cts/geometry.clock_tree.strings.bin")
-                    [..],
+                &include_bytes!(
+                    "../testdata/clock_tree_gcd_9t_cts/geometry.clock_tree.strings.bin"
+                )[..],
             ),
         ] {
             std::fs::write(snapshot_dir.join(name), bytes).unwrap();
@@ -2335,7 +2353,7 @@ mod tests {
             &manifest_path,
             "schema_version=1\n\
              shape_count=0\n\
-             owner_count=33150\n\
+             owner_count=17338\n\
              payload_size=0\n\
              meta=geometry.meta.bin\n\
              shapes=geometry.shapes.bin\n\
