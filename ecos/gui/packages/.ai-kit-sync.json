@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "c1bb17abfcc0001c49bddeddda724b88a80d5f30",
+  "sourceCommit": "77cf884e8c3b5155e488f5a58ff3cae4904c5502",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -39,7 +39,7 @@
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "2043b1b7b7e37ecbed6bdeff04ef83813d70750c51a2c83a16d8ef2280519171"
+      "sha256": "404616e75a376befd8ec555876b0cf731f6c0c4b3c52e43696547a777adf3778"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -63,7 +63,7 @@
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "7bb067feb57e4ddbe4ddc339482c5302f7b87b6db7f77147add0dcabcd5fef8a"
+      "sha256": "f47d51e1cc58ea38f8b5101e85bad197d46852b7f9109297f2a72d89c4299b99"
     },
     {
       "path": "ai-core/src/index.ts",
@@ -274,5 +274,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "42b82f08970d59c80e8a0b043f8c1e33ae699852644c32f848b9bf69f8236abb"
+  "bundleSha256": "bd6238472cd8e62121a605662ef94968b3b87c2aaf5bedefebd54c2cf9bc1619"
 }
