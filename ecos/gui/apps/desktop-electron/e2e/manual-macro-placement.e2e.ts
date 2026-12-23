@@ -112,16 +112,26 @@ os.execv(binary, [binary, *sys.argv[1:]])
 }
 
 async function closeEditor(page: E2EApp['page'], fixture: MacroFixture, step: string) {
-  const request = { projectPath: fixture.workspaceDir, step }
-  const status = () =>
+  const status = (includeWorkspaceState: boolean) =>
     page.evaluate(
       (r) =>
         (
           window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
         ).chipViewer.isOpen(r),
-      request,
+      { projectPath: fixture.workspaceDir, step, includeWorkspaceState },
     )
-  await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: true })
+  // A pending launch already counts as open. Wait for the first native snapshot
+  // and the workbench startup check before sending WM_DELETE_WINDOW.
+  const opening = page.locator('.chip-viewer-opening-status.is-opening')
+  await vi.waitFor(
+    async () => {
+      const { state } = await status(true)
+      expect(state).toMatchObject({ open: true, mode: 'edit', busy: false })
+      expect(state?.snapshotEpoch).toBeGreaterThan(0)
+      expect(await opening.count()).toBe(0)
+    },
+    { timeout: 30000 },
+  )
   const pids = () => viewerPids(fixture.workspaceDir)
   await expect.poll(pids, { timeout: 30000 }).toHaveLength(1)
   const [pid] = await pids()
@@ -134,7 +144,9 @@ async function closeEditor(page: E2EApp['page'], fixture: MacroFixture, step: st
   )
   await vi.waitFor(() => closeNativeWindow(pid!), { timeout: 10000 })
   await expect.poll(pids, { timeout: 30000 }).toEqual([])
-  await expect.poll(status, { timeout: 30000 }).toMatchObject({ open: false })
+  await expect
+    .poll(() => status(false), { timeout: 30000 })
+    .toMatchObject({ open: false })
 }
 
 async function nativePlacements(

@@ -228,7 +228,8 @@ export async function closeNativeWindow(pid: number) {
       my $event = $x->pack_event(name=>"ClientMessage",window=>$window,type=>$x->atom("WM_PROTOCOLS"),
         format=>32,data=>pack("L5",$x->atom("WM_DELETE_WINDOW"),0,0,0,0));
       $x->SendEvent($window,0,0,$event);
-      $x->flush;
+      # Wait for Xvfb to process SendEvent before this client disconnects.
+      $x->GetInputFocus;
       exit 0;
     }
     die "No native window for PID $ARGV[0]";
