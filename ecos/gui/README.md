@@ -60,16 +60,25 @@ runtime.
 
 Packaged builds discover the Studio profile through `ecosup` and reuse verified
 CLI assets. See [installation and profiles](../docs/user-guide.md#managing-resources).
-For local integration testing set `ECOSUP_BIN` to the absolute engine path. To use an ECC you installed yourself instead
-(for example with `ecc-installer.sh`), point `ECOS_ECC_BIN_DIR` at the
-directory containing the `ecc` executable:
+For local integration testing, set `ECOSUP_BIN` to the absolute engine path.
+
+To use a self-installed ECC, set `ECOS_ECC_BIN_DIR` to the directory containing
+the executable. Check the runtime contract and the mainline ICS55 v2 (9T) PDK
+before launching Studio.
 
 ```bash
-ECOS_ECC_BIN_DIR=$HOME/.local/share/ecc/v0.1.0-alpha.12 ecos-studio
+export ECOS_ECC_BIN_DIR=/absolute/path/to/ecc-runtime
+"$ECOS_ECC_BIN_DIR/ecc" version --json
+"$ECOS_ECC_BIN_DIR/ecc" pdk verify --root /absolute/path/to/icsprout55-pdk --profile standard --json
 ```
 
-The path must be absolute and contain an executable `ecc`; invalid values are
-ignored with a log warning. An external runtime is used **read-only**: ECOS
+Check that `cli_protocol_version` is `2`, `pdk_schema` is `ics55-v2`, and
+`supported_pdk_profiles` includes `ics55-9t-lite`, `ics55-9t-standard` and
+`ics55-9t-full`. For the default flow, wait for the standard profile check
+to pass, then run `ecos-studio` in the same shell.
+
+The path must be absolute and contain an executable `ecc`. Studio logs a
+warning for invalid values and ignores them. An external runtime is **read-only**. ECOS
 Studio never writes into it, startup drift repair is skipped, and uninstalling
 from the CLI tools card only removes the generated `ecos-ecc` shim. When the
 external runtime's version differs from the pinned bundle version the card
