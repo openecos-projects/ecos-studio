@@ -33,7 +33,11 @@ import {
   workspace,
   type EccStep,
 } from '../aiRunner/eccExecutionAdapter'
-import { floorplanSettings, recipeMetrics } from '../aiRunner/floorplanSettings'
+import {
+  allowsHoldRepair,
+  floorplanSettings,
+  recipeMetrics,
+} from '../aiRunner/floorplanSettings'
 import { readMetrics } from '../aiRunner/eccEvidence'
 import type { TuningParameters } from '../aiRunner/tuningParameters'
 
@@ -238,7 +242,7 @@ export class AutoClosureService {
   constructor(private readonly runner: Runner) {}
   async launch(input: DesktopAutoClosureLaunchRequest) {
     const root = await sourceRoot(input.projectRoot)
-    const recipes: DesktopClosureRecipe[] = input.recipes ?? [
+    let recipes: DesktopClosureRecipe[] = input.recipes ?? [
       'balanced',
       'relaxed',
       'compact',
@@ -309,11 +313,27 @@ export class AutoClosureService {
       )
       const configured = source?.settings ?? floorplanSettings(manifest)
       const current = configured.plannedCoreUtil ?? (source ? null : input.coreUtil)
-      const names = recipes.map(recipeId)
-      const presets = buildIcs55_9tClosureRecipes(
-        { coreUtil: current, fixedOutline: configured.fixedOutline },
+      const options = {
+        coreUtil: current,
+        fixedOutline: configured.fixedOutline,
+        holdMargin: configured.holdMargin,
+      }
+      const available = buildIcs55_9tClosureRecipes(
+        options,
         recipeMetrics(source?.metrics),
-      ).filter((r) => names.includes(r.id))
+      )
+      // Preserve default legacy IDs when applicable. An explicit selection must
+      // still match the current source, with no substitutions after approval.
+      if (
+        input.recipes == null &&
+        recipes.some((id) => !available.some((preset) => preset.id === recipeId(id)))
+      ) {
+        recipes = available.map((preset) => preset.id)
+        if (recipes.length < 2 || recipes.length > 3)
+          throw Error('Invalid closure recipe')
+      }
+      const names = recipes.map(recipeId)
+      const presets = available.filter((r) => names.includes(r.id))
       const { prefix, variants } = buildIcs55_9tSweepRequest(presets, {
         prefix: input.prefix,
         policy: input.policy,
@@ -345,7 +365,13 @@ export class AutoClosureService {
         const selected = recipeId(recipe)
         const settings = variants.find((v) => v.suffix === selected)?.sets
         const preset = presets.find((p) => p.id === selected)
-        if (!settings || !preset) throw Error('Invalid closure recipe')
+        if (
+          !settings ||
+          !preset ||
+          ((source?.metrics.holdWns ?? 0) < 0 &&
+            settings.some((set) => !allowsHoldRepair(set, configured.holdMargin)))
+        )
+          throw Error('Invalid closure recipe')
         // A legacy caller may supply its own explicit ratio with no source to inherit.
         if (
           !source &&

@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "5f12d9ba18e103bce89ad09128f0f6d0151df588",
+  "sourceCommit": "6f452ec64d26e4258ee1f2b721a036a718fcc25e",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -39,7 +39,7 @@
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "780a05ff6f0a43e69230bd56a0c8103dac71365137aafde2bce83cc95e214c71"
+      "sha256": "a28123acdd7ee6c0bd03e2630f2c4cc87eeca1bddb5ca34ececb064fbf5c7962"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -75,7 +75,7 @@
     },
     {
       "path": "ai-core/src/physicalEvidence.test.ts",
-      "sha256": "9eff0336cdf228e7e8547bc607d3476d58585280f1431000baaed6b969cc1d2c"
+      "sha256": "6c54e8dfc15fb318f1276f954b4041d5b415840b212c20f66771e41a4e91f535"
     },
     {
       "path": "ai-core/src/physicalEvidence.ts",
@@ -151,7 +151,7 @@
     },
     {
       "path": "ai-ui/src/components/AiAutoClosurePanel.vue",
-      "sha256": "754f9db3915fcf33f538b807204ff9e945cdf71240fa43bc1d269ef3f373f5b3"
+      "sha256": "e81c5b4e92225c3a8bc85f9bc84d5ebbbc63d33b01bc5cf526b515b98ea16521"
     },
     {
       "path": "ai-ui/src/components/AiAutoTuningPanel.vue",
@@ -211,7 +211,7 @@
     },
     {
       "path": "ai-ui/src/components/AiPhase2Cards.test.ts",
-      "sha256": "17867259fffe76020cb9e9471cfb73bd448309a46c54ee39770137632d39c12c"
+      "sha256": "d24a3190a64ff5caa53a9a2d7355cca7cc127976e34138cde1d7d34caba65e48"
     },
     {
       "path": "ai-ui/src/components/AiPhase3Cards.test.ts",
@@ -290,5 +290,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "110eac9d448b42085d769649207c06a9a830d014adca1759c62bce053382f272"
+  "bundleSha256": "eefea72dee5bc4c5e55665c0883469531b4086f87539a95f892b2b6142a2931b"
 }

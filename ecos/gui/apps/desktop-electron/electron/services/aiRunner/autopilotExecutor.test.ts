@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
+import { buildIcs55_9tClosureRecipes, DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
+import { HOLD_RECIPE_ID } from './floorplanSettings'
 import type { AutopilotStartRequest } from '@ecos-studio/shared'
 import { EccCliCommandError } from '../eccCli/cliProcess'
 import { outcome, rtl, TestRunner } from './runnerTestKit'
@@ -45,6 +46,8 @@ it.each([
   async ({ plannedCoreUtil, fixedOutline, initial }) => {
     h.ecc.baseline.mockResolvedValue({
       ...outcome.metrics,
+      setupWns: null,
+      holdWns: null,
       dieArea: null,
       coreUtilization: null,
       stdCellUtilization: null,
@@ -67,6 +70,73 @@ it.each([
     ).not.toContain('floorplan.')
   },
 )
+
+it.each([
+  { setupWns: 0.13, holdWns: null, drcCount: null },
+  { setupWns: -0.13, holdWns: null, drcCount: null },
+  { setupWns: null, holdWns: 0.02, drcCount: null },
+  { setupWns: null, holdWns: -0.02, drcCount: null },
+  { setupWns: 0.1, holdWns: -0.02, drcCount: 1 },
+])(
+  'does not initialize an outline for measured timing %o even without a balanced preset',
+  async (timing) => {
+    h.ecc.baseline.mockResolvedValue({
+      ...outcome.metrics,
+      dieArea: null,
+      coreUtilization: null,
+      stdCellUtilization: null,
+      ...timing,
+    })
+    await h.start()
+    await h.client.startSession(h.auto())
+    await h.wait('completed')
+    expect(h.launched[0]).toMatchObject({ key: 'scout', sets: [] })
+  },
+)
+
+it('does not relax a configured Hold margin when a Hold repair lacks its dedicated preset', async () => {
+  await h.start({
+    ecc: {
+      ...h.ecc,
+      configuredFloorplan: async () => ({
+        ics55: true,
+        fixedOutline: false,
+        plannedCoreUtil: 0.5,
+        holdMargin: 0.22,
+      }),
+    },
+  })
+  h.respond = (s) =>
+    s.key === 'first_pass'
+      ? {
+          ...outcome,
+          ok: false,
+          category: 'hold_timing',
+          metrics: { ...outcome.metrics, holdWns: null },
+        }
+      : outcome
+  await h.client.startSession(h.auto())
+  const { repairHistory } = (await h.wait('completed')).autopilot!
+  expect(repairHistory[0].appliedSets).toContain('cts.skew_bound=0.05')
+  expect(repairHistory[0].appliedSets.join(' ')).not.toMatch(/hold_margin|core_util/)
+})
+
+it('repairs IR without relying on an omitted congestion preset', async () => {
+  await h.start()
+  h.respond = (s) =>
+    s.key === 'first_pass'
+      ? {
+          ...outcome,
+          ok: false,
+          category: 'emir_ir_drop',
+          metrics: { ...outcome.metrics, holdWns: -0.1 },
+        }
+      : outcome
+  await h.client.startSession(h.auto())
+  const { repairHistory } = (await h.wait('completed')).autopilot!
+  expect(repairHistory[0].appliedSets).toContain('synthesis.strategy=AREA 6')
+  expect(repairHistory[0].appliedSets.join(' ')).not.toMatch(/hold_margin|core_util/)
+})
 
 it.each([
   { drcCount: 0, routeLaTotalOverflow: null, fixedOutline: false, expected: null },
@@ -161,13 +231,16 @@ it.each([
         : outcome
     await h.client.startSession(h.auto())
     const done = (await h.wait('completed')).autopilot!
+    const margin = buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)
+      ? 'timing_opt.hold_margin=0.14'
+      : 'timing_opt.hold_margin=0.12'
     expect(done.repairHistory[0]).toMatchObject({
       fromStep: expected,
-      appliedSets: ['timing_opt.hold_margin=0.12'],
+      appliedSets: [margin],
     })
     expect(h.launched.find((step) => step.key === 'repair-1')).toMatchObject({
       fromStep: expected,
-      sets: ['timing_opt.hold_margin=0.12'],
+      sets: [margin],
     })
   },
 )
@@ -988,6 +1061,8 @@ it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or 
     holdRepair.appliedSets.filter((s) => s.startsWith('timing_opt.hold_margin=')),
   ).toEqual(['timing_opt.hold_margin=0.14'])
   expect(holdRepair.appliedSets.filter((s) => s.startsWith('cts.skew_bound='))).toEqual([
-    'cts.skew_bound=0.04',
+    buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)
+      ? 'cts.skew_bound=0.05'
+      : 'cts.skew_bound=0.04',
   ])
 })

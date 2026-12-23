@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EccCliCommandError, type EccCliProcess } from '../eccCli/cliProcess'
 import { EccCliAdapter, type EccStep } from './eccExecutionAdapter'
+import { allowsHoldRepair, floorplanSettings } from './floorplanSettings'
 import { tuningParameters } from './tuningParameters'
 
 let root: string
@@ -276,6 +277,35 @@ it('refuses to fork from a changed revision without invoking ECC', async () => {
   ).rejects.toThrow('revision_conflict')
   expect(cli.run).not.toHaveBeenCalled()
 })
+
+it('keeps the effective step margin during an automatic Hold repair', () => {
+  const current = floorplanSettings(undefined, {
+    'timing_opt.hold_margin': 0.05,
+    step_params: { timing_optimization: { 'timing_opt.hold_margin': 0.2 } },
+  })
+  expect(current.holdMargin).toBe(0.2)
+  for (const key of [
+    'timing_opt.hold_margin',
+    'timing_optimization:timing_opt.hold_margin',
+    'sizer.hold_stage.hold_margin',
+  ]) {
+    expect(allowsHoldRepair(key + '=0.14', current.holdMargin)).toBe(false)
+    expect(allowsHoldRepair(key + '=0.25', current.holdMargin)).toBe(true)
+    expect(allowsHoldRepair(key + '=', 0)).toBe(false)
+    expect(allowsHoldRepair(key + '=0.25=0.05', current.holdMargin)).toBe(false)
+  }
+})
+
+it.each([0, 0.2])(
+  'reads a configured Sizer hold margin of %s from the workspace',
+  async (margin) => {
+    writeFileSync(
+      join(root, 'build/home/params.toml'),
+      '[params.config_overrides.sizer.hold_stage]\nhold_margin = ' + margin + '\n',
+    )
+    expect((await ecc.configuredFloorplan(root, 'main')).holdMargin).toBe(margin)
+  },
+)
 
 it.each([
   ['size = [253.0,253.8]', true],

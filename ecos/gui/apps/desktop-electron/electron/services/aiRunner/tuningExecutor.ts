@@ -22,8 +22,10 @@ import {
   selectParetoFrontier,
 } from '@ecos/ai-core/ppa'
 import {
+  allowsHoldRepair,
   canChangeFloorplan,
   checkPendingSettings,
+  HOLD_RECIPE_ID,
   recipeMetrics,
   recipeSettings,
 } from './floorplanSettings'
@@ -41,14 +43,28 @@ function proposals(
   t: TuningSessionSnapshot,
   settings: Awaited<ReturnType<typeof recipeSettings>>,
   select: (sets: readonly string[]) => string[],
+  restart?: (sets: readonly string[], fromStep: string) => string,
 ): TuningCandidateProposal[] {
   const m = t.bestMetrics ?? t.baselineMetrics
-  const recipes = buildIcs55_9tClosureRecipes(settings, recipeMetrics(m))
+  const available = buildIcs55_9tClosureRecipes(settings, recipeMetrics(m))
   const congested = isConfirmedCongestion(m)
   const fast =
     t.targets.objective === 'timing' ||
     t.targets.ppaPreference === 'max_frequency' ||
     (m?.setupWns ?? 0) < 0
+  // The kit may sort recommendations or omit an inapplicable preset. Preserve
+  // the original three-way rotation by ID, independent of its display order.
+  const cycle = ['balanced_9t', 'timing_9t', 'congestion_9t']
+  const start = cycle.indexOf(
+    congested ? 'congestion_9t' : fast ? 'timing_9t' : 'balanced_9t',
+  )
+  const ids = [...cycle.slice(start), ...cycle.slice(0, start)]
+  if ((m?.holdWns ?? 0) < 0) {
+    if (!congested && (m?.setupWns ?? 0) >= 0) ids.unshift(HOLD_RECIPE_ID)
+    else ids.push(HOLD_RECIPE_ID)
+  }
+  const recipes = ids.flatMap((id) => available.filter((recipe) => recipe.id === id))
+  if (!recipes.length) return []
   const strategies = ['DELAY 4', 'AREA 2', 'DELAY 6', 'AREA 6']
   const primary = fast
     ? 0
@@ -64,9 +80,10 @@ function proposals(
     trials.length < t.budget.candidatesPerRound;
     index++
   ) {
-    const recipe = recipes[((congested ? 2 : fast ? 1 : 0) + index) % recipes.length]
+    const recipe = recipes[index % recipes.length]
+    const holdRepair = recipe.id === HOLD_RECIPE_ID
     const sets = select([
-      ...(persistedStepName(t.targets.fromStep) === 'synthesis'
+      ...(!holdRepair && persistedStepName(t.targets.fromStep) === 'synthesis'
         ? [
             'synthesis.strategy=' +
               strategies[(primary + index + t.currentRound - 1) % strategies.length],
@@ -77,6 +94,7 @@ function proposals(
     if (!sets.length || trials.some((trial) => trial.sets.join('\n') === sets.join('\n')))
       continue
     trials.push({
+      ...(holdRepair && restart ? { fromStep: restart(sets, t.targets.fromStep) } : {}),
       label: recipe.title + ' ' + (index + 1),
       rationale: recipe.title + '，本轮采用 ' + sets.join('、') + '。',
       sets,
@@ -96,9 +114,6 @@ async function newRound(ctx: ExecutionContext) {
     ctx.signal,
   )
   const through = await targetStep(ctx, parentWorkspaceId, t.targets.toStep)
-  const select = (sets: readonly string[]) =>
-    parameters?.select(sets, t.targets.fromStep, through) ??
-    sets.filter((set) => !isUnsupportedTuningKey(set.split('=')[0]))
   if (parameters) ctx.tuningScope = { source: parentWorkspaceId, parameters }
   const settings = await recipeSettings(
     ctx.ecc,
@@ -107,6 +122,14 @@ async function newRound(ctx: ExecutionContext) {
     m,
     t.bestEffectiveParams?.['floorplan.core_util'],
   )
+  const select = (sets: readonly string[]) => {
+    const selected =
+      parameters?.select(sets, t.targets.fromStep, through) ??
+      sets.filter((set) => !isUnsupportedTuningKey(set.split('=')[0]))
+    return (m?.holdWns ?? 0) < 0
+      ? selected.filter((set) => allowsHoldRepair(set, settings.holdMargin))
+      : selected
+  }
   // A later fork cannot consume an area change without invalidating the reused prefix.
   if (!canChangeFloorplan(t.targets.fromStep)) settings.fixedOutline = true
   const plannedCoreUtil = settings.coreUtil
@@ -148,7 +171,7 @@ async function newRound(ctx: ExecutionContext) {
     proposedCandidates: [],
     pendingProposals: proposed?.length
       ? proposed.map((p) => ({ ...p, parentWorkspaceId }))
-      : proposals(t, settings, select),
+      : proposals(t, settings, select, parameters?.restart),
   }
   if (!round.pendingProposals?.length) throw Error('no_supported_tuning_setting')
   t.rounds.push(round)

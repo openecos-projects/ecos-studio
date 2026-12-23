@@ -27,6 +27,9 @@ const cores = (
 
 it('uses the new-design default only before the first layout and preserves existing or fixed outlines', () => {
   expect(cores()).toEqual([0.45, 0.45, 0.45])
+  expect(cores(undefined, { setupWnsNs: null, holdWnsNs: null })).toEqual([
+    0.45, 0.45, 0.45,
+  ])
   for (const current of [0.1, 0.15, 0.2, 0.4, 0.45, 0.5, 0.67]) {
     expect(cores(current, { drcCount: 1, setupWnsNs: -1 })).toEqual(
       Array(3).fill(undefined),
@@ -44,6 +47,20 @@ it('uses the new-design default only before the first layout and preserves exist
     expect(cores(undefined, metrics)).toEqual(Array(3).fill(undefined))
   }
 })
+
+it.each(['setupWnsNs', 'holdWnsNs'] as const)(
+  'does not infer a new project from missing floorplan metrics when %s was measured',
+  (field) => {
+    for (const slack of [-0.1, 0, 0.1]) {
+      const recipes = buildIcs55_9tClosureRecipes({}, { [field]: slack })
+      expect(recipes.length).toBeGreaterThan(0)
+      for (const recipe of recipes) {
+        expect(recipe.params).not.toHaveProperty([util])
+        expect(recipe.fromStep).not.toBe('Floorplan')
+      }
+    }
+  },
+)
 
 it('requires independent layer overflow and multiple DRC failures before exactly one 0.05 step', () => {
   for (const metrics of [
