@@ -164,8 +164,20 @@ OSS CAD Suite, Sizer, and Kepler Formal. The required tool environment includes
 - `ECOS_E2E_ECC_BIN_DIR`: directory containing an external ECC executable.
 - `ECOS_E2E_DESIGN_DIR`: design directory; the suite defaults to GCD.
 - `ECOS_E2E_OUT`: directory for workspace and screenshot evidence.
-- `ECOS_E2E_LIT_SUITE`: optional ECC signoff-lit checkout. Its gate is skipped
-  when this variable is unset.
+- `ECOS_E2E_LIT_SUITE` points to an optional ECC signoff-lit checkout. Set it
+  together with `ECOS_E2E_DESIGN_DIR` to select a matching case. The RTL-to-GDS
+  journey imports the timing file declared in `design.sdc`, exports
+  `signoff.tar.gz` through Studio, and runs the case against that workspace.
+  Without a suite, the export and LIT check are skipped.
+
+For the 9T clock-gating regression, set `ECOS_E2E_LIT_SUITE` to the
+`ecc-ci-designs` root and `ECOS_E2E_DESIGN_DIR` to its `gcd_icg` directory.
+With LLVM lit and jq available, run the following from `ecos/gui`.
+
+```bash
+pnpm --filter @ecos-studio/desktop-electron exec vitest run \
+  --config vitest.e2e.config.ts e2e/rtl2gds.e2e.ts
+```
 
 CI runs three independent GCD journeys: `rtl2gds`, `cli-flow`, and
 `flow-concurrency`. **Product E2E** requires all three to pass. ECC owns the
