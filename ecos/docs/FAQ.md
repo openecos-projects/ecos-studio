@@ -22,8 +22,9 @@ The GUI and Chip Viewer run natively on Linux, macOS and Windows. Local EDA work
 
 **Q: Which PDKs are supported?**
 
-The validated backend integration currently targets
-[ICsprout 55nm Open PDK](https://github.com/openecos-projects/icsprout55-pdk).
+The validated backend integration uses the **v2 (9T)** data from the
+[ICsprout 55nm Open PDK main branch](https://github.com/openecos-projects/icsprout55-pdk).
+This is the only supported ICS55 version.
 Use Resource Manager to install it or **Import Local** to register an existing
 local installation; imported PDK files stay in place. A PDK must pass the
 workspace wizard’s eligibility checks. **Manual Config** selects technology
