@@ -132,6 +132,7 @@ demo-gcd: check-setup
 
 # Let retroSoC generate its own 9T sources, constraints and project settings.
 check-retrosoc: check-setup
+	# setup-mpw also installs the Hazard3 management core needed by Mini.
 	$(MAKE) -C ip/retroSoC CONFIG=configs/ics55-ecc.mk \
 		setup-mpw setup-openc906 setup-clusterip setup-ip
 	@set -eu; ecc=$$(command -v "$(ECC_BIN)"); \
