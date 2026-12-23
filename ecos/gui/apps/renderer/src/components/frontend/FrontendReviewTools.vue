@@ -197,13 +197,13 @@ small {
   margin-top: 3px;
 }
 .ready {
-  color: var(--accent-color);
+  color: var(--success-color);
   gap: 4px;
 }
 button {
   cursor: pointer;
   font-weight: 550;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   background: var(--bg-primary);
   border: 1px solid var(--border-color);
   border-radius: 6px;

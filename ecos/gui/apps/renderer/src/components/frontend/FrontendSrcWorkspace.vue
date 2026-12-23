@@ -299,15 +299,15 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
 
 .source-row:not(:disabled):hover,
 .source-row.active {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  background: var(--accent-soft);
 }
 
 .source-row.diagnostic {
-  border-left-color: rgba(245, 158, 11, 0.75);
+  border-left-color: var(--warn-color);
 }
 
 .source-row.diagnostic.error {
-  border-left-color: rgba(239, 68, 68, 0.85);
+  border-left-color: var(--danger-color);
 }
 
 .source-row span {
@@ -350,7 +350,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
   min-width: 28px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.12);
+  background: var(--warn-bg);
   color: var(--warn-color);
   font-size: 10px;
   font-style: normal;
@@ -359,7 +359,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
 }
 
 .source-diagnostic-badge.error {
-  background: rgba(239, 68, 68, 0.12);
+  background: var(--danger-bg);
   color: var(--danger-color);
 }
 

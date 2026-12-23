@@ -118,6 +118,13 @@ describe('Review checks', () => {
     expect(row.findAll('.corner')).toHaveLength(2)
     expect(row.get('.corner').text()).toContain('slow.lib')
     expect(row.get('.corner code').text()).toBe('in → ff/D')
+    await w.setProps({ section: 'timing' })
+    const corners = w.findAll('table.corner')
+    expect(corners).toHaveLength(2)
+    expect(corners[0]!.get('caption').text()).toContain('Period 3 ns')
+    expect(corners[0]!.get('tbody .bad').text()).toBe('-0.000002 ns')
+    expect(corners[0]!.get('tbody tr:last-child td:last-child').text()).toBe('—')
+    expect(corners[1]!.get('tbody tr:last-child td').text()).toBe('0 ns')
     await w.setProps({
       report: {
         timing: { ...timing, corners: [...timing.corners, { status: 'incomplete' }] },
@@ -125,6 +132,7 @@ describe('Review checks', () => {
     })
     await flushPromises()
     expect(w.find('.readings').exists()).toBe(false)
+    expect(w.find('table.corner').exists()).toBe(false)
   })
 
   it('scales power, separates area types and omits inconsistent breakdowns', async () => {

@@ -108,7 +108,10 @@
           :disabled="!runBusy && !workspaceRuntimeReady"
           @click="runBusy ? cancelCurrentRun() : runCurrentStep()"
         >
-          <i :class="runBusy ? 'ri-stop-circle-line' : 'ri-play-circle-line'"></i>
+          <i
+            aria-hidden="true"
+            :class="runBusy ? 'ri-stop-circle-line' : 'ri-play-circle-line'"
+          ></i>
           {{
             runBusy
               ? `Cancel ${runPhaseDisplayLabel(runPhase)}`
@@ -119,8 +122,17 @@
                 : 'Run'
           }}
         </button>
-        <button type="button" class="refresh-btn" :disabled="loading" @click="refresh">
-          <i :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"></i>
+        <button
+          type="button"
+          class="refresh-btn"
+          aria-label="Refresh"
+          :disabled="loading"
+          @click="refresh"
+        >
+          <i
+            aria-hidden="true"
+            :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"
+          ></i>
         </button>
       </div>
     </header>
@@ -577,7 +589,7 @@
               class="summary-panel"
             >
               <template v-if="isPrepareStep && prepareReport">
-                <section class="review-overview">
+                <section class="review-overview prepare-overview">
                   <div
                     v-for="tile in prepareSummaryTiles"
                     :key="tile.label"
@@ -6481,18 +6493,18 @@ h2 {
 
 .run-btn {
   padding: 0 12px;
-  background: var(--accent-solid);
+  background: var(--accent-action);
   color: var(--accent-text);
   border-color: var(--border-color);
   font-weight: 700;
 }
 
 .run-btn:hover:not(:disabled, .running, .danger, .subtle) {
-  background: color-mix(in srgb, var(--accent-solid) 88%, var(--bg-primary));
+  background: var(--accent-action-hover);
 }
 
 .run-btn.running {
-  color: var(--accent-color);
+  color: var(--accent-ink);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent-color) 35%, transparent);
 }
@@ -7184,7 +7196,7 @@ button:disabled {
 }
 
 .frontend-step-tab.active {
-  color: var(--accent-color);
+  color: var(--accent-ink);
   background: var(--accent-soft);
   box-shadow: inset 0 -2px 0 var(--accent-color);
 }
@@ -7290,9 +7302,17 @@ button:disabled {
   font-size: 12px;
 }
 
+.prepare-overview.review-overview {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+}
+.prepare-overview .review-tile {
+  padding: 6px 8px;
+}
 .prepare-grid {
   flex: 1;
   overflow: auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(310px, 45%)), 1fr));
+  grid-auto-rows: min-content;
 }
 
 .prepare-grid.single {
@@ -7517,7 +7537,15 @@ button:disabled {
   display: block;
   text-align: left;
   margin-top: 8px;
-  color: var(--accent-color);
+  color: var(--accent-ink);
+  overflow-wrap: anywhere;
+}
+
+.check-link:focus-visible,
+.header-actions button:focus-visible,
+.frontend-step-tab:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
 }
 
 .check-link:hover {
@@ -8932,6 +8960,7 @@ button:disabled {
 
 .snapshot-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
@@ -8939,7 +8968,7 @@ button:disabled {
   font-size: 12px;
 }
 .snapshot-strip button {
-  margin-left: auto;
+  margin: 0 0 0 auto;
 }
 .step-stale-banner {
   margin: 8px 10px 0;

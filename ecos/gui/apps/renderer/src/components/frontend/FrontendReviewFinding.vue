@@ -98,6 +98,6 @@ strong {
   margin-bottom: 2px;
 }
 strong i {
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 </style>

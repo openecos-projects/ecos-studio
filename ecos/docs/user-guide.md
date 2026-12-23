@@ -1102,6 +1102,10 @@ Review for handoff. ECC-FE refreshes Prepare when the inputs have changed.
 Run the full review to update the handoff evidence. Single runs require an
 ECC-FE runtime that supports `review.<check>` targets.
 
+In **Timing**, each corner lists the library and clock period when available.
+The table shows the worst setup and hold slack and the startpoint and endpoint
+of each reported path.
+
 ![Timing check with its structural and mapping dependencies](asset/frontend-review-timing.png)
 
 Use **Needs attention** to isolate issues. In this two-clock example,

@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchE2EApp, resolveOutDir } from './support/launch'
+import { selectAppearance } from './support/appearance'
 
 // Requires the source ECC-FE runtime, slang, Verilator and a C++ toolchain.
 it.skipIf(process.env.ECOS_E2E_FRONTEND_RUNTIME !== '1')(
@@ -210,7 +211,51 @@ it.skipIf(process.env.ECOS_E2E_FRONTEND_RUNTIME !== '1')(
       await checks.locator('[data-check="timing"] .evidence').waitFor()
       expect(await checks.locator('[data-check]').count()).toBe(1)
       expect(await checks.locator('.outcome').innerText()).toBe('Not requested')
-      const runTiming = page.getByRole('button', { name: 'Run Timing' })
+      const runTiming = page.getByRole('button', { name: 'Run Timing', exact: true })
+      for (const [mode, name] of [
+        ['Light', 'Studio Light'],
+        ['Light', 'Blueprint Light'],
+        ['Light', 'ECOS Light'],
+        ['Light', 'Warm Paper'],
+        ['Dark', 'Graphite Dark'],
+        ['Dark', 'Midnight Slate'],
+        ['Dark', 'ECOS Carbon'],
+        ['Dark', 'Warm Charcoal'],
+      ] as const) {
+        await selectAppearance(page, mode, name)
+        await page.keyboard.press('Escape')
+        await page.getByRole('button', { name: 'Configure', exact: true }).click()
+        const dialog = page.getByRole('dialog', { name: 'Review setup' })
+        await dialog.locator('footer button.primary').waitFor()
+        // Resolve the preset in Chromium so the test also handles mixed colors.
+        const colors = await page.evaluate(() => {
+          const sample = document.createElement('span')
+          sample.style.backgroundColor = 'var(--accent-action)'
+          sample.style.color = 'var(--accent-color)'
+          document.body.append(sample)
+          const expected = getComputedStyle(sample).backgroundColor
+          const accent = getComputedStyle(sample).color
+          sample.remove()
+          const buttons = document.querySelectorAll(
+            '.header-actions .run-btn, .frontend-run-button, [aria-label="Review setup"] footer button.primary',
+          )
+          return {
+            expected,
+            accent,
+            actual: Array.from(buttons, (b) => getComputedStyle(b).backgroundColor),
+          }
+        })
+        expect(colors.actual).toEqual(Array(3).fill(colors.expected))
+        // These presets need bright text on dark surfaces, even with dark button fills.
+        if (name === 'ECOS Carbon' || name === 'Warm Charcoal') {
+          const selected = flow.locator('[data-section="timing"].selected')
+          expect(await selected.evaluate((el) => getComputedStyle(el).color)).toBe(
+            colors.accent,
+          )
+        }
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden' })
+      }
       await runTiming.click()
       // The fixture has no Liberty library. The single check must return its
       // own failure evidence while keeping the full Review available.

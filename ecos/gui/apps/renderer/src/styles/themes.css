@@ -144,6 +144,7 @@
   --border-strong: #4a4d5a;
   --accent-rgb: 20, 184, 166;
   --accent-action: #0b7f75;
+  --accent-ink: var(--accent-color);
   --text-muted: #9fa2aa;
 }
 
@@ -182,6 +183,7 @@
   --border-subtle: #2a2723;
   --border-strong: #4c4841;
   --accent-rgb: 229, 154, 56;
+  --accent-ink: var(--accent-color);
   --text-muted: #a19c94;
 }
 

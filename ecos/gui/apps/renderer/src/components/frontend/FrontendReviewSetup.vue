@@ -475,7 +475,7 @@ svg {
 }
 .switcher button {
   font-size: 12px;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   height: 27px;
   padding: 0 9px;
 }
@@ -565,13 +565,16 @@ button:hover:enabled {
   background: var(--bg-secondary);
 }
 .primary {
-  background: var(--accent-color);
-  color: var(--accent-text, white);
+  background: var(--accent-action);
+  color: var(--accent-text);
   border-color: transparent;
 }
 .primary:hover:enabled {
-  background: var(--accent-color);
-  filter: brightness(0.93);
+  background: var(--accent-action-hover);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
 }
 button:disabled,
 input[role='switch']:disabled {

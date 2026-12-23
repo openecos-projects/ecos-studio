@@ -2,7 +2,7 @@
 type Evidence = Record<string, unknown>
 type Reading = { label: string; value: string; negative?: boolean }
 type Part = Reading & { fraction: number }
-type Corner = {
+export type TimingCorner = {
   library: string
   period: string
   paths: { kind: string; slack: string; negative: boolean; start: string; end: string }[]
@@ -10,7 +10,7 @@ type Corner = {
 interface Measurements {
   readings: Reading[]
   parts?: Part[]
-  corners?: Corner[]
+  corners?: TimingCorner[]
   activity?: string
 }
 
@@ -66,13 +66,13 @@ function breakdown(
 
 function timing(detail: Evidence): Measurements | undefined {
   if (!Array.isArray(detail.corners) || !detail.corners.length) return
-  const corners: Corner[] = []
+  const corners: TimingCorner[] = []
   let setup = Infinity
   let hold = Infinity
   for (const raw of detail.corners) {
     const corner = record(raw)
     if (!corner || (corner.status !== 'met' && corner.status !== 'violated')) return
-    const paths: Corner['paths'] = []
+    const paths: TimingCorner['paths'] = []
     for (const kind of ['setup', 'hold']) {
       const path = record(corner[kind])
       const value = path?.worst_slack_ns

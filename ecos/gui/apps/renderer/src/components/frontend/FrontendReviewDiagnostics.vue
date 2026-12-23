@@ -248,7 +248,7 @@ button {
 }
 .list button[aria-pressed='true'] {
   border-left-color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 9%, transparent);
+  background: var(--accent-soft);
 }
 .list span {
   display: grid;
@@ -291,7 +291,7 @@ small {
   width: fit-content;
   max-width: 100%;
   font-weight: 600;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   gap: 5px;
   padding: 0;
 }

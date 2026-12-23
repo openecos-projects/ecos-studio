@@ -44,6 +44,9 @@ describe('Frontend step sections', () => {
       '/workspace/review?project=demo&feSection=timing',
     )
     expect(item.classes()).toContain('selected')
+    expect(item.attributes('aria-current')).toBe('page')
+    expect(w.findAll('a[aria-current="page"]')).toHaveLength(1)
+    expect(item.get('small').classes()).toContain('warn')
     expect(sectionLink('prepare', router.currentRoute.value.query)).toEqual({
       path: '/workspace/prepare',
       query: { project: 'demo' },

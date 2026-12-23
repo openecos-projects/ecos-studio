@@ -23,6 +23,18 @@ it('distinguishes input sampling from a checked output', () => {
   expect(rtl()).toBe('')
 })
 
+it('distinguishes a failed check from a comparison that was never run', () => {
+  const wrapper = mount(FrontendSimulationChecks, {
+    props: {
+      genericRtl: true,
+      report: { stimulus: { input_check: 'failed', reference_check: 'not_performed' } },
+      cases: [],
+    },
+  })
+  expect(wrapper.get('.failed').text()).toBe('Inputs Failed')
+  expect(wrapper.get('.attention').text()).toBe('Output comparison Not performed')
+})
+
 it('shows actual comparisons and the first reported difference, including zero values', () => {
   const passed = rtl({
     reference: 'adder',

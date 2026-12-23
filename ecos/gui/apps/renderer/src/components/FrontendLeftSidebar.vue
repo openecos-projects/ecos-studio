@@ -85,7 +85,7 @@
 
     <aside
       v-if="showWorkspaceProgressPanel"
-      class="flex w-[216px] max-w-[260px] min-w-[196px] shrink-0 flex-col overflow-hidden border-r border-(--border-subtle) bg-(--bg-primary)"
+      class="flex w-[clamp(216px,20vw,260px)] shrink-0 flex-col overflow-hidden border-r border-(--border-subtle) bg-(--bg-primary)"
       aria-label="Frontend flow overview"
     >
       <header
@@ -243,7 +243,7 @@
                     normalizedState(stage.state) === 'success' &&
                     (stage.runtime || stage['peak memory (mb)'])
                   "
-                  class="font-mono-tech flex items-center gap-3 text-[10px] text-(--text-secondary) tabular-nums"
+                  class="font-mono-tech flex flex-wrap items-center gap-x-2 text-[10px] text-(--text-secondary) tabular-nums"
                 >
                   <span v-if="stage['peak memory (mb)']">
                     <i class="ri-ram-line" aria-hidden="true" />
@@ -439,15 +439,5 @@ async function handleRunFlow(rerun: boolean): Promise<void> {
 <style scoped>
 .frontend-sidebar :deep(.frontend-run-footer) {
   background: var(--bg-sidebar);
-}
-
-.frontend-sidebar :deep(.frontend-run-button),
-.frontend-sidebar :deep(.frontend-run-mode__item.is-active) {
-  background: var(--accent-solid);
-  color: var(--accent-text);
-}
-
-.frontend-sidebar :deep(.frontend-run-button:hover:not(:disabled)) {
-  background: color-mix(in srgb, var(--accent-solid) 88%, var(--bg-primary));
 }
 </style>

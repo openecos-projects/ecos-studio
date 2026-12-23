@@ -1,5 +1,9 @@
 <template>
-  <section class="review-checks" aria-label="Review checks">
+  <section
+    class="review-checks"
+    :class="{ individual: target }"
+    aria-label="Review checks"
+  >
     <p v-if="running" role="status">Review in progress. Waiting for new results…</p>
     <p v-else-if="!finished" role="status">Run RTL Review to see check results.</p>
     <p v-else-if="loading" role="status">Reading ECC-FE check results…</p>
@@ -71,22 +75,10 @@
               >
             </div>
           </div>
-          <div
-            v-for="(corner, index) in row.measure?.corners"
-            :key="index"
-            class="corner"
-          >
-            <div class="library" :title="corner.library">
-              <b>Corner {{ index + 1 }}</b>
-              <span>{{ corner.library.split(/[\\/]/).pop() }}</span>
-              <span v-if="corner.period">Period {{ corner.period }}</span>
-            </div>
-            <div v-for="path in corner.paths" :key="path.kind" class="path">
-              <span>{{ path.kind }} slack</span>
-              <b :class="{ bad: path.negative }">{{ path.slack }}</b>
-              <code v-if="path.start && path.end">{{ path.start }} → {{ path.end }}</code>
-            </div>
-          </div>
+          <FrontendTimingCorners
+            v-if="row.measure?.corners"
+            :corners="row.measure.corners"
+          />
           <div class="facts">
             <span
               >Tool status <b>{{ row.native || 'Unknown' }}</b></span
@@ -115,6 +107,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import FrontendTimingCorners from './FrontendTimingCorners.vue'
 import { record, text, reviewMeasurements } from './reviewMeasurements'
 import { useReviewScope, type ReviewRun } from './useReviewScope'
 
@@ -305,7 +298,7 @@ header button {
 }
 header button:hover,
 header button[aria-pressed='true'] {
-  color: var(--accent-color);
+  color: var(--accent-ink);
   border-color: currentColor;
 }
 header span:first-letter {
@@ -346,7 +339,7 @@ summary {
 }
 summary:hover,
 details[open] > summary {
-  background: color-mix(in srgb, var(--accent-color) 7%, transparent);
+  background: var(--accent-soft);
 }
 .name,
 .outcome,
@@ -403,8 +396,7 @@ b.bad {
   color: var(--danger-color);
 }
 .readings,
-.legend,
-.library {
+.legend {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -415,8 +407,7 @@ b.bad {
 .legend b {
   margin-left: 3px;
 }
-.breakdown,
-.corner {
+.breakdown {
   margin-bottom: 10px;
 }
 .track {
@@ -446,29 +437,41 @@ b.bad {
   border-radius: 2px;
   margin-right: 5px;
 }
-.library {
-  flex-wrap: nowrap;
-  gap: 10px;
-  margin-bottom: 5px;
-  white-space: nowrap;
+.individual {
+  background: var(--bg-secondary);
 }
-.library span:first-of-type {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 1;
+.individual > details:first-child {
+  border-top: none;
 }
-.path {
-  display: grid;
-  grid-template-columns: 92px 105px minmax(0, 1fr);
-  align-items: baseline;
-  padding: 3px 0;
+.individual > details > summary {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 14px;
+  padding: 12px 16px;
 }
-.path span:first-letter {
-  text-transform: uppercase;
+.individual .name {
+  font-size: 14px;
 }
-.path code {
-  color: var(--text-secondary);
-  font-size: 11.5px;
+.individual .readings,
+.individual .reason {
+  grid-column: 1 / -1;
+  padding-left: 22px;
+  white-space: normal;
+}
+.individual .readings {
+  gap: 8px 32px;
+}
+.individual .readings b {
+  display: block;
+  font-size: 18px;
+  margin: 0;
+}
+.individual .evidence {
+  padding: 16px;
+}
+.individual .report {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
 }
 @container (max-width:650px) {
   .review-checks > details > summary {
@@ -484,12 +487,6 @@ b.bad {
   header {
     flex-wrap: wrap;
   }
-  .path {
-    grid-template-columns: 90px 1fr;
-  }
-  .path code {
-    grid-column: 1/-1;
-  }
 }
 .reason {
   white-space: nowrap;
@@ -502,7 +499,7 @@ b.bad {
 }
 .report {
   margin-top: 8px;
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 pre {
   max-height: 300px;

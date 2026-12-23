@@ -95,8 +95,13 @@ button {
 }
 button:hover,
 .stage-sections a:hover {
-  background: var(--bg-secondary);
+  background: var(--hover-bg);
   color: var(--text-primary);
+}
+button:focus-visible,
+.stage-sections a:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
 }
 .stage-sections {
   margin-left: 22px;
@@ -108,10 +113,11 @@ button:hover,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 1px 6px;
   color: var(--text-secondary);
   font-size: 12px;
-  padding: 0 7px 0 10px;
+  padding: 4px 7px 4px 10px;
   min-height: 28px;
   border-radius: 6px;
 }
@@ -124,12 +130,14 @@ button:hover,
   background: var(--border-color);
 }
 .stage-sections a.selected {
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-  color: var(--accent-color);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: inset 2px 0 var(--accent-color);
   font-weight: 600;
 }
 small {
-  font-size: 10px;
+  margin-left: auto;
+  font-size: 11px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -137,12 +145,12 @@ small {
   color: var(--text-secondary);
 }
 .good {
-  color: var(--accent-color);
+  color: var(--success-color);
 }
 .bad {
-  color: var(--error-color, #dc2626);
+  color: var(--danger-color);
 }
 .warn {
-  color: var(--warn-color, #b45309);
+  color: var(--warn-color);
 }
 </style>
