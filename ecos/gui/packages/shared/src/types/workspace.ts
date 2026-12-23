@@ -48,6 +48,7 @@ export interface WorkspaceParameters {
   core_utilization: number
   target_density: number
   max_fanout: number
+  hold_margin?: number
   sta_max_parallel_corners?: number
   // 'utilitization' / 'utilitization_margin' are the legacy misspelled forms;
   // keep reading them for at least one release cycle.

@@ -250,6 +250,36 @@ describe('ECC CLI Workspace creation validation', () => {
     })
   })
 
+  it('applies a reviewed hold setting to the derived workspace only', async () => {
+    const root = await existingProject()
+    const input = request(root, {
+      deriveFrom: { workspaceId: 'ws_active' },
+      workspaceBindings: { pdk: { root: '/pdks/ics55' } },
+    })
+    delete input.workspaceSpec.inputs
+    input.workspaceSpec.flow = {
+      flowId: 'rtl2gds',
+      fromStepId: 'timing_optimization',
+      throughStepId: 'harden',
+    }
+    input.workspaceSpec.parameters = { 'timing_opt.hold_margin': 0.07 }
+    const commands = mockCli(() => '')
+    await service().createWorkspace(input)
+    expect(commands[0]?.slice(0, 4)).toEqual(['workspace', 'derive', 'ws_active', 'ws_1'])
+    expect(commands[0]).toContain('timing_optimization')
+    expect(commands[0]).not.toContain('--set')
+    expect(commands[1]?.slice(0, 2)).toEqual(['param', 'apply'])
+    expect(commands[1]).toEqual(
+      expect.arrayContaining([
+        '--workspace',
+        'ws_1',
+        '--set',
+        'timing_opt.hold_margin=0.07',
+      ]),
+    )
+    expect(commands[1]).not.toContain('ws_active')
+  })
+
   it('rejects a derived Workspace with declared inputs and no input bindings', async () => {
     const root = await existingProject()
     const input = request(root, {
