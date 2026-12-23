@@ -109,7 +109,9 @@ it.each(['Timing optimization', 'timing_optimization', 'Sizer'])(
 it('does not send a default, a non-number, or a setting for an inactive stage', () => {
   expect(options({ hold_margin: 0 })).toMatchObject({ 'timing_opt.hold_margin': 0 })
   expect(options({ hold_margin: 0.1 }, 'routing')).toEqual(options({}, 'routing'))
-  for (const value of [undefined, NaN, Infinity, '0.1', -1]) {
+  // A saved wizard draft may come from an older, untyped client.
+  expect(options(JSON.parse('{"hold_margin":"0.1"}'))).toEqual(options({}))
+  for (const value of [undefined, NaN, Infinity, -1]) {
     expect(options({ hold_margin: value })).toEqual(options({}))
   }
 })
