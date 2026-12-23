@@ -134,6 +134,52 @@ it('persists editable approvals across restart, rejects unsafe knobs and applies
   expect(h.launched[0].sets).toEqual(proposal.sets)
 })
 
+it('rechecks the entire approved round against the current catalog before creating any candidates', async () => {
+  const support = {
+    schemaVersion: 1,
+    catalogued: true,
+    native: 'supported',
+    consumption: 'unknown',
+    recommendable: true,
+  }
+  const parameters = tuningParameters([
+    { param: 'timing_opt.hold_margin', support, firstAffected: 'timing_optimization' },
+    {
+      param: 'timing_opt.vt_suffixes',
+      support: { ...support, recommendable: false },
+      firstAffected: 'preplace',
+    },
+  ])
+  await h.start({ ecc: { ...h.ecc, tuningParameters: async () => parameters } })
+  await h.client.startSession(
+    h.tune({
+      targets: { objective: 'timing', fromStep: 'preplace', toStep: 'sta' },
+      plannerMode: 'step_approval',
+      budget: { maxRounds: 1, candidatesPerRound: 2 },
+    }),
+  )
+  await h.wait('awaiting_approval', 'tune')
+  const allowed = {
+    label: 'hold',
+    rationale: 'check hold margin',
+    sets: ['timing_opt.hold_margin=0.05'],
+  }
+  await expect(
+    h.client.approveTuningRound('tune', [{ ...allowed, fromStep: 'synthesis' }]),
+  ).rejects.toThrow('Invalid runner input')
+  await h.client.approveTuningRound('tune', [
+    allowed,
+    {
+      label: 'calibration',
+      rationale: 'old draft',
+      sets: ['timing_opt.vt_suffixes=["_9TSVT"]'],
+    },
+  ])
+  expect((await h.wait('failed', 'tune')).tuning?.errorMessage).toContain('最早生效步骤')
+  expect(h.ecc.prepare).not.toHaveBeenCalled()
+  expect(h.launched).toHaveLength(0)
+})
+
 it('prevents a stale plan from resizing a now-fixed frame before any edit', async () => {
   const settings = vi
     .fn()
@@ -280,6 +326,8 @@ it.each([
   'floorplan.aspect_ratio=2',
   'route.RT.-enable_timing=1',
   'route.enable_timing=true',
+  'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
+  'timing_opt.placement_wire_capacitance_pf_per_um=0.1',
   'qor.profile=timing_critical',
 ])(
   'only accepts bounded model knobs without floorplan or unsupported overrides (%s)',
@@ -321,6 +369,7 @@ it.each([
     }
     expect(request.mock.calls[0][2].body).not.toContain(h.root)
     expect(request.mock.calls[0][2].body).not.toContain('enable_timing')
+    expect(request.mock.calls[0][2].body).not.toContain('vt_suffixes')
   },
 )
 

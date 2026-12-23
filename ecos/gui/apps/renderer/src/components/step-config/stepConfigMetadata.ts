@@ -1,4 +1,5 @@
 import type { EccWorkspaceParameterRecord } from '@ecos-studio/shared'
+import { supportsTuningProposal } from '@ecos/ai-core'
 import type { MessageKey, useI18n } from '@/i18n'
 import type { ExternalParameterConflict } from './stepConfigSession'
 import {
@@ -18,6 +19,8 @@ export interface StepParameterMeta {
   source?: string
   committedValue?: unknown
   applies?: string
+  firstAffected?: string | null
+  tuningRestriction?: 'unsupported' | 'not_consumed' | 'manual'
 }
 
 export type StepConfigFilterMode = 'all' | 'essential' | 'modified'
@@ -104,9 +107,30 @@ export function cloneParameterValue<T>(value: T): T {
 }
 
 export function toStepParameterMeta(
-  record: EccWorkspaceParameterRecord,
+  record: EccWorkspaceParameterRecord & { support?: unknown; firstAffected?: unknown },
 ): StepParameterMeta {
+  const { support, firstAffected } = record
+  const status =
+    support && typeof support === 'object'
+      ? (support as Record<string, unknown>)
+      : undefined
+  const restriction = supportsTuningProposal({ param: record.param, support })
+    ? undefined
+    : status?.native === 'unsupported'
+      ? 'unsupported'
+      : status?.consumption === 'not_consumed'
+        ? 'not_consumed'
+        : 'manual'
   return {
+    ...(restriction ? { tuningRestriction: restriction } : {}),
+    ...(support !== undefined || firstAffected !== undefined
+      ? {
+          firstAffected:
+            typeof firstAffected === 'string' && firstAffected.trim()
+              ? firstAffected
+              : null,
+        }
+      : {}),
     param: record.param,
     type: typeof record.type === 'string' ? record.type : undefined,
     description: typeof record.description === 'string' ? record.description : undefined,

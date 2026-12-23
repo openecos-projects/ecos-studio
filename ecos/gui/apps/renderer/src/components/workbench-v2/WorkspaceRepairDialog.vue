@@ -140,13 +140,10 @@ const effectiveParams = computed(() => {
     return base
   }
   if (props.action.id === 'fork_candidate') {
-    const existingNested =
-      base.params && typeof base.params === 'object' && !Array.isArray(base.params)
-        ? (base.params as Record<string, unknown>)
-        : {}
+    // Normalize legacy flat actions without retaining duplicate outer settings.
     return {
-      ...base,
-      params: { ...existingNested, ...parsedParams.value.values },
+      from_step: base.from_step ?? base.step ?? props.action.rerun_from_step,
+      params: { ...extractActionParameters(props.action), ...parsedParams.value.values },
     }
   }
   return base

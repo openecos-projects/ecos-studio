@@ -1,4 +1,4 @@
-import { isUnsupportedTuningKey, supportsTuningProposal } from '@ecos/ai-core'
+import { resolveTuningParameter } from '@ecos/ai-core'
 import { ECC_FLOW_STEPS, persistedStepName } from '@ecos-studio/shared'
 import { workspaceFlowStepStatus } from '../workspaceQorAnalysis'
 
@@ -23,11 +23,12 @@ export function tuningParameters(
 ): TuningParameters {
   if (!Array.isArray(catalog) || catalog.length === 0)
     throw Error('missing_tuning_catalog')
-  const parameters = new Map<string, Record<string, unknown>>()
-  for (const row of catalog) {
+  const rows = catalog
+  const parameters = new Set<string>()
+  for (const row of rows) {
     if (!row || typeof row.param !== 'string' || parameters.has(row.param))
       throw Error('missing_tuning_catalog')
-    parameters.set(row.param, row)
+    parameters.add(row.param)
   }
   if (
     steps &&
@@ -43,11 +44,12 @@ export function tuningParameters(
       .map((step) => persistedStepName(step.name)),
   )
   for (const name of skipSteps ?? []) skipped.add(persistedStepName(name))
+  const resolved = new Map<string, ReturnType<typeof resolveTuningParameter>>()
   function affected(set: string) {
     const key = set.split('=')[0]
-    const name = key.split(':').at(-1)!
-    const row = parameters.get(key) ?? parameters.get(name)
-    if (isUnsupportedTuningKey(key) || !row || !supportsTuningProposal(row)) return
+    if (!resolved.has(key)) resolved.set(key, resolveTuningParameter(rows, key))
+    const row = resolved.get(key)
+    if (!row) return
     const legacy = !Object.hasOwn(row, 'firstAffected') && row.support === undefined
     const first = legacy ? row.applies : row.firstAffected
     if (typeof first !== 'string') return

@@ -4,12 +4,9 @@ import {
   AUTOPILOT_START_MODES,
 } from '@ecos/ai-core/autopilot'
 import { PPA_SEARCH_MODES, PPA_PREFERENCES } from '@ecos/ai-core/ppa'
-import {
-  isForbiddenTuningParam,
-  isProtectedWorkspaceParameter,
-} from '@ecos/ai-core/tuning'
+import { isProtectedTuningKey, isProtectedWorkspaceParameter } from '@ecos/ai-core/tuning'
 import { isAbsolute } from 'node:path'
-import { isUnsupportedTuningKey, redactCopilotText } from '@ecos/ai-core'
+import { redactCopilotText } from '@ecos/ai-core'
 import {
   ECC_FLOW_STEPS,
   persistedStepName,
@@ -207,17 +204,9 @@ export function validateProposals(
             ].includes(parts[0])),
       )
       check(!seen.has(knob) && extra === undefined && value)
-      check(
-        !isUnsupportedTuningKey(name) &&
-          !isForbiddenTuningParam(name) &&
-          !isProtectedWorkspaceParameter(knob, value),
-      )
+      check(!isProtectedTuningKey(name) && !isProtectedWorkspaceParameter(knob, value))
       seen.add(knob)
-      if (knob === 'qor.profile')
-        check(
-          ['balanced', 'timing_critical', 'low_power', 'area_optimized'].includes(value),
-        )
-      else if (knob === 'synthesis.strategy')
+      if (knob === 'synthesis.strategy')
         check(/^(?:DELAY (?:\d|1[0-3])|AREA (?:\d|1[0-2])|BALANCE [0-7])$/.test(value))
       else if (knob === 'place.timing_objective_lane')
         check(
@@ -265,5 +254,4 @@ const knobBounds = new Map<string, [number, number, boolean?]>([
   ['cts.max_fanout', [1, 200, true]],
   ['cts.skew_bound', [0, 10]],
   ['timing_opt.hold_margin', [0, 2]],
-  ['qor.power_budget_w', [0, 10000]],
 ])

@@ -5,7 +5,7 @@ import {
   buildTuningSessionReceipt,
   describePersistenceMode,
   isActiveTuningStatus,
-  isForbiddenTuningParam,
+  isProtectedTuningKey,
   isProtectedWorkspaceParameter,
   type AutopilotPersistenceMode,
   type TuningSessionRecord,
@@ -101,7 +101,8 @@ function invalidEntry(entry: string) {
     separator < 1 ||
     !key ||
     !value ||
-    isForbiddenTuningParam(key) ||
+    // The server validates the edited draft against the current project catalog.
+    isProtectedTuningKey(key) ||
     isProtectedWorkspaceParameter(key, value)
   )
 }

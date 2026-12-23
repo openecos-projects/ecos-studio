@@ -1543,6 +1543,12 @@ export default {
   stepConfigRemoveOverride: 'Remove workspace override',
   stepConfigInheritedValue: 'Inherited value',
   stepConfigInheritedProject: 'Inherited from project',
+  stepConfigFirstAffected: 'First affected step',
+  stepConfigNativeUnsupported:
+    'The current tool does not support this option. Excluded from tuning.',
+  stepConfigNotConsumed:
+    'The recorded run did not consume this setting. Excluded from tuning.',
+  stepConfigManualOnly: 'Manual configuration only. Excluded from tuning.',
   stepConfigInheritedPdk: 'Inherited from PDK',
   stepConfigRestoredInherited: 'Restored inherited values for {parameters}.',
   stepConfigRefreshEffectiveFailed:

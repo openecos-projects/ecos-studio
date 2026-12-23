@@ -9,6 +9,44 @@ const parameters: RecipeParameter[] = [
   { key: 'timing_opt.hold_margin', current: 0.1, step: 'timingOptimization' },
 ]
 describe('PPA recipes', () => {
+  it('rejects unavailable options and uses the earliest confirmed consumer from the runtime catalog', () => {
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      recommendable: true,
+      native: 'supported',
+      consumption: 'unknown',
+    }
+    const current = [
+      { ...parameters[0], support, firstAffected: 'preplace' },
+      { ...parameters[1], support, firstAffected: 'placement' },
+      {
+        ...parameters[2],
+        support: { ...support, native: 'unsupported' },
+        firstAffected: 'placement',
+      },
+      {
+        ...parameters[3],
+        current: 0.5,
+        support: { ...support, recommendable: false },
+        firstAffected: 'pre_floorplan',
+      },
+      { ...parameters[4], support, firstAffected: 'unknown' },
+      { ...parameters[5], support },
+    ]
+    const recipes = buildPpaRecipes(current, {
+      routeLaTotalOverflow: 40,
+      drcCount: 18,
+      setupWns: -0.1,
+    })
+    expect(recipes[0].earliestAffectedStep).toBe('preplace')
+    expect(new Set(recipes.flatMap((r) => r.changes.map((c) => c.key)))).toEqual(
+      new Set(['cts.max_fanout', 'place.stop_overflow']),
+    )
+    expect(
+      buildPpaRecipes([current[0], current[0]], { setupWns: -0.1 })[0],
+    ).toMatchObject({ recommended: false, changes: [] })
+  })
   it('keeps negative setup and early overflow independent of a floorplan decision', () => {
     const recipes = buildPpaRecipes(parameters, {
       setupWns: -0.05,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { isUnsupportedTuningKey } from '@ecos/ai-core'
+import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import {
   isWorkspaceRepairAction,
   validRepairWorkspaceId,
@@ -72,6 +72,13 @@ const emit = defineEmits<{
 }>()
 
 const { w, label, openSourceLabel } = useWorkbenchI18n()
+const allowed = useTuningEligibility(() =>
+  Boolean(
+    props.diagnosis ||
+    props.step.notices?.some(({ code }) => code === 'place.target_density_ignored') ||
+    props.readinessDiagnostics?.some((item) => item.actions?.length),
+  ),
+)
 
 const sourceWorkspaceId = computed(
   () =>
@@ -90,15 +97,19 @@ const fixedFrame = computed(() =>
 )
 const configPlan = computed(() =>
   props.diagnosis
-    ? buildRepairConfigPlan(props.diagnosis, {
-        ...props.workspaceParams,
-        fixedFrame: fixedFrame.value,
-      })
+    ? buildRepairConfigPlan(
+        props.diagnosis,
+        {
+          ...props.workspaceParams,
+          fixedFrame: fixedFrame.value,
+        },
+        allowed.value,
+      )
     : undefined,
 )
 
 const rescue = computed(() =>
-  fixedFrame.value || configPlan.value
+  fixedFrame.value || configPlan.value || !allowed.value('floorplan.core_util')
     ? undefined
     : rescuePlan(
         props.workspaceParams?.['floorplan.core_util'],
@@ -134,7 +145,12 @@ function resetDraft() {
 
   const noticeInit: Record<string, unknown> = {}
   for (const notice of props.step.notices ?? []) {
-    const noticePlan = buildNoticeConfigPlan(notice, props.step.id, props.workspaceParams)
+    const noticePlan = buildNoticeConfigPlan(
+      notice,
+      props.step.id,
+      props.workspaceParams,
+      allowed.value,
+    )
     for (const field of noticePlan?.fields ?? []) {
       noticeInit[field.key] = field.recommendedValue
     }
@@ -157,7 +173,12 @@ function resetDraft() {
 }
 
 watch(
-  () => [props.step.id, props.diagnosis?.fingerprint, props.repairContext?.workspacePath],
+  [
+    () => props.step.id,
+    () => props.diagnosis?.fingerprint,
+    () => props.repairContext?.workspacePath,
+    () => configPlan.value?.fields.map(({ key }) => key).join('\0'),
+  ],
   resetDraft,
   { immediate: true },
 )
@@ -603,14 +624,18 @@ function noticeAction(notice: PersistedStepNotice) {
 }
 
 // Action buttons must not re-enable a stale patch which was withheld from the editor.
+function visibleAction(action: RemediationAction) {
+  if (action.id !== 'fork_candidate' && action.id !== 'set_param') return true
+  const keys = Object.keys(extractActionParameters(action))
+  return (
+    keys.length > 0 &&
+    keys.every(
+      (key) => allowed.value(key) && key.split(':').at(-1) !== 'floorplan.core_util',
+    )
+  )
+}
 const visibleActions = computed(() =>
-  (props.diagnosis?.actions ?? []).filter(
-    (action) =>
-      !Object.keys(extractActionParameters(action)).some(
-        (key) =>
-          isUnsupportedTuningKey(key) || key.split(':').at(-1) === 'floorplan.core_util',
-      ),
-  ),
+  (props.diagnosis?.actions ?? []).filter(visibleAction),
 )
 const primaryAction = computed(() => visibleActions.value[0])
 const secondaryActions = computed(() =>
@@ -650,7 +675,12 @@ const showCopilotAction = computed(() =>
 
 const noticeViews = computed(() =>
   (props.step.notices ?? []).map((notice) => {
-    const plan = buildNoticeConfigPlan(notice, props.step.id, props.workspaceParams)
+    const plan = buildNoticeConfigPlan(
+      notice,
+      props.step.id,
+      props.workspaceParams,
+      allowed.value,
+    )
     const field = plan?.fields[0]
     const validation = field
       ? validateField(field, noticeDrafts.value[field.key])
@@ -665,7 +695,12 @@ const noticeViews = computed(() =>
   }),
 )
 
-const readinessItems = computed(() => props.readinessDiagnostics ?? [])
+const readinessItems = computed(() =>
+  (props.readinessDiagnostics ?? []).map((item) => ({
+    ...item,
+    actions: item.actions?.filter(visibleAction),
+  })),
+)
 const hasContent = computed(() =>
   Boolean(
     props.diagnosis ||

@@ -37,31 +37,12 @@ export function boundedCoreUtilStep(current?: number | null): number | null {
   return next >= ICS55_AUTO_CORE_UTIL_FLOOR ? next : null
 }
 
-/** Compatibility guard for iRT options without a physical tuning effect in older catalogs. */
-export function isUnsupportedTuningKey(key: string): boolean {
-  return /^(?:route|routing)\.(?:RT\.)?-?(?:enable_timing|output_csv|output_inter_result|thread_number)$/i.test(
-    key.slice(key.lastIndexOf(':') + 1).trim(),
-  )
-}
-
-export function supportsTuningProposal(row: Readonly<Record<string, unknown>>): boolean {
-  if (
-    [row.param, row.id, row.knob_id].some(
-      (key) => typeof key === 'string' && isUnsupportedTuningKey(key),
-    )
-  )
-    return false
-  if (row.support === undefined) return true // Legacy catalogs have no support evidence.
-  if (!row.support || typeof row.support !== 'object') return false
-  const support = row.support as Record<string, unknown>
-  return (
-    support.schemaVersion === 1 &&
-    support.catalogued === true &&
-    support.recommendable === true &&
-    (support.native === 'supported' || support.native === 'unknown') &&
-    (support.consumption === 'observed' || support.consumption === 'unknown')
-  )
-}
+export {
+  isUnsupportedTuningKey,
+  supportsTuningProposal,
+  createTuningParameterFilter,
+  resolveTuningParameter,
+} from './tuningSupport.js'
 
 interface Reading {
   scope?: string

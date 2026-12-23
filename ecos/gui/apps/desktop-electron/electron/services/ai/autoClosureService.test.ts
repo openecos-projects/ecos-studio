@@ -185,6 +185,27 @@ it('rejects path traversal, non-9T projects and redirected metadata', async () =
   expect(runner.create).not.toHaveBeenCalled()
 })
 
+it('checks even the last preset against the project catalog before creating the first workspace', async () => {
+  const { runner } = await setup()
+  const tuningParameters = vi.fn(async () => ({
+    select: (sets: readonly string[]) =>
+      sets.filter((set) => !set.startsWith('placement:place.routability_opt_flag=')),
+    restart: (_: readonly string[], from: string) => from,
+    includes: () => true,
+  }))
+  const service = new AutoClosureService({ ...runner, tuningParameters })
+  await expect(
+    service.launch({
+      projectRoot: root,
+      policy: 'candidate',
+      prefix: 'batch',
+      recipes: ['timing_9t', 'congestion_9t'],
+    }),
+  ).rejects.toThrow('parameters unavailable')
+  expect(tuningParameters).toHaveBeenCalledWith(root, undefined)
+  expect(runner.create).not.toHaveBeenCalled()
+})
+
 it('rebuilds the exact 9T presets in main with an already-mapped candidate prefix', async () => {
   const { service, runner } = await setup()
   await service.launch({

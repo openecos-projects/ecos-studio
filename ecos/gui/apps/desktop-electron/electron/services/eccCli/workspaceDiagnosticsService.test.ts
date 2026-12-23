@@ -12,6 +12,17 @@ const authorize = vi.fn(async (path: string) => {
   return path
 })
 const service = new WorkspaceDiagnosticsService({ run }, authorize)
+const supported = {
+  schemaVersion: 1,
+  catalogued: true,
+  recommendable: true,
+  native: 'supported',
+  consumption: 'unknown',
+}
+function catalog(...rows: object[]) {
+  run.mockResolvedValueOnce({ exitCode: 0, stderr: '', stdout: JSON.stringify(rows) })
+}
+const placement = { param: 'placement:place.target_density', support: supported }
 beforeEach(async () => {
   run.mockReset()
   projectPath = await mkdtemp(join(tmpdir(), 'ecos-check-'))
@@ -179,6 +190,7 @@ it('pins the fork plan to the selected workspace and handles busy apply response
     invalidates_steps: [],
     warnings: [],
   }
+  catalog(placement)
   run.mockResolvedValueOnce({
     exitCode: 0,
     stdout: JSON.stringify({ ...payload, mode: 'dry_run', status: 'planned' }),
@@ -200,12 +212,21 @@ it('pins the fork plan to the selected workspace and handles busy apply response
     JSON.stringify(request.params),
   ]
   expect(run.mock.calls[0]?.[0]).toEqual([
+    'param',
+    'list',
+    '--all',
+    '--project',
+    projectPath,
+    '--json',
+  ])
+  expect(run.mock.calls[1]?.[0]).toEqual([
     ...args,
     '--target-workspace',
     'ws_fix',
     '--dry-run',
     '--json',
   ])
+  catalog(placement)
   run.mockRejectedValueOnce(
     new EccCliCommandError(
       20,
@@ -221,7 +242,7 @@ it('pins the fork plan to the selected workspace and handles busy apply response
   expect(
     await service.applyWorkspaceRepair({ ...request, expectedFingerprint: 'abc' }),
   ).toMatchObject({ status: 'rejected', reason: 'workspace_busy' })
-  expect(run.mock.calls[1]?.[0]).toEqual([
+  expect(run.mock.calls[3]?.[0]).toEqual([
     ...args,
     '--expected-fingerprint',
     'abc',
@@ -240,7 +261,8 @@ it('pins the fork plan to the selected workspace and handles busy apply response
       /Invalid/,
     )
   }
-  expect(run).toHaveBeenCalledTimes(2)
+  expect(run).toHaveBeenCalledTimes(4)
+  catalog(placement)
   run.mockRejectedValueOnce(new EccCliCommandError(2, "No such command 'repair'", ''))
   expect(await service.previewWorkspaceRepair(request)).toMatchObject({
     availability: 'unavailable',
@@ -303,6 +325,7 @@ it('protects an explicitly sized die during candidate and in-place repair', asyn
   expect(run).not.toHaveBeenCalled()
 })
 it('rejects a retired native option in a legacy repair action', async () => {
+  catalog({ param: 'route.RT.-enable_timing' })
   await expect(
     service.previewWorkspaceRepair({
       projectPath,
@@ -311,8 +334,152 @@ it('rejects a retired native option in a legacy repair action', async () => {
       params: { key: 'route.RT.-enable_timing', value: '1' },
     }),
   ).rejects.toThrow('not supported')
+  expect(run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([['param', 'list']])
+})
+it.each(['step', 'from_step'])(
+  'refuses flat utilization edits under a fixed outline (%s)',
+  async (field) => {
+    await mkdir(join(workspacePath, 'home'))
+    await writeFile(
+      join(workspacePath, 'home/params.toml'),
+      '[params.die]\nsize = [250,275]\n',
+    )
+    await expect(
+      service.applyWorkspaceRepair({
+        projectPath,
+        workspacePath,
+        action: 'fork_candidate',
+        targetWorkspace: 'other',
+        params: { [field]: 'pre_floorplan', 'pre_floorplan:floorplan.core_util': 0.4 },
+      }),
+    ).rejects.toThrow('Fixed die outline')
+    expect(run).not.toHaveBeenCalled()
+  },
+)
+it.each([
+  { action: 'set_param', params: { key: 'timing_opt.vt_suffixes', value: ['_9TSVT'] } },
+  {
+    action: 'fork_candidate',
+    params: {
+      from_step: 'synthesis',
+      'timing_opt.vt_suffixes': ['_9TSVT'],
+      'placement:place.target_density': 0.55,
+    },
+  },
+  {
+    action: 'fork_candidate',
+    params: {
+      step: 'synthesis',
+      params: { 'timing_optimization:timing_opt.vt_suffixes': ['_9TSVT'] },
+    },
+  },
+])(
+  'checks all settings in both modes including Sizer calibration %j',
+  async (request) => {
+    for (const mode of ['previewWorkspaceRepair', 'applyWorkspaceRepair'] as const) {
+      for (const support of [
+        undefined,
+        { ...supported, recommendable: false },
+        { ...supported, native: 'unsupported' },
+        { ...supported, consumption: 'not_consumed' },
+      ]) {
+        catalog(placement, { param: 'timing_opt.vt_suffixes', support })
+        await expect(
+          service[mode]({ projectPath, workspacePath, ...request }),
+        ).rejects.toThrow('not supported')
+      }
+    }
+    expect(run.mock.calls.every(([args]) => args[0] === 'param')).toBe(true)
+  },
+)
+it.each([
+  {
+    from_step: 'synthesis',
+    params: { 'placement:place.target_density': 0.5 },
+    'timing_opt.vt_suffixes': [],
+  },
+  { step: 'synthesis', params: null },
+  { step: 'synthesis', params: ['floorplan.core_util'] },
+  { step: 'synthesis', params: {} },
+  { step: 'synthesis', 'design.paths': '../../other' },
+])('rejects ambiguous or malformed repair settings before ECC %j', async (params) => {
+  await expect(
+    service.previewWorkspaceRepair({
+      projectPath,
+      workspacePath,
+      action: 'fork_candidate',
+      params,
+    }),
+  ).rejects.toThrow('Invalid repair parameters')
   expect(run).not.toHaveBeenCalled()
 })
+it('permits a newly supported option and revalidates it on apply after the tool changes', async () => {
+  const param = 'route.RT.-enable_timing'
+  const request = {
+    projectPath,
+    workspacePath,
+    action: 'fork_candidate',
+    params: { from_step: 'routing', [param]: 1 },
+    targetWorkspace: 'try_route',
+  }
+  catalog({ param, support: supported })
+  run.mockResolvedValueOnce({
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      schema_version: 1,
+      action: request.action,
+      tier: 'guided',
+      project: projectPath,
+      workspace: 'ws',
+      target_workspace: 'try_route',
+      fingerprint: 'verified',
+      changes: [],
+      invalidates_steps: [],
+      warnings: [],
+      mode: 'dry_run',
+      status: 'planned',
+    }),
+  })
+  expect(await service.previewWorkspaceRepair(request)).toMatchObject({
+    status: 'planned',
+    fingerprint: 'verified',
+  })
+  catalog({ param, support: { ...supported, recommendable: false } })
+  await expect(
+    service.applyWorkspaceRepair({ ...request, expectedFingerprint: 'verified' }),
+  ).rejects.toThrow('not supported')
+  expect(run.mock.calls.map(([args]) => args[0])).toEqual(['param', 'workspace', 'param'])
+})
+it.each(['sta.max_parallel_corners', 'design.frequency_mhz'])(
+  'preserves an isolated manual %s recovery without accepting an unsupported or mixed action',
+  async (key) => {
+    const request = {
+      projectPath,
+      workspacePath,
+      action: 'set_param',
+      params: { key, value: 2 },
+    }
+    const row = { param: key, support: { ...supported, recommendable: false } }
+    catalog(row)
+    run.mockRejectedValueOnce(new EccCliCommandError(2, 'not installed', ''))
+    expect(await service.previewWorkspaceRepair(request)).toMatchObject({
+      availability: 'unavailable',
+    })
+    expect(run.mock.calls[1]?.[0].slice(0, 2)).toEqual(['workspace', 'repair'])
+    catalog({ ...row, support: { ...row.support, native: 'unsupported' } })
+    await expect(service.previewWorkspaceRepair(request)).rejects.toThrow('not supported')
+    catalog(row, placement)
+    await expect(
+      service.previewWorkspaceRepair({
+        ...request,
+        action: 'fork_candidate',
+        params: { step: 'synthesis', [key]: 2, 'placement:place.target_density': 0.55 },
+      }),
+    ).rejects.toThrow('not supported')
+    expect(run.mock.calls.filter(([args]) => args[0] === 'workspace')).toHaveLength(1)
+  },
+)
 it('blocks a utilization rescue on a fixed MPC frame before invoking ECC', async () => {
   await writeFile(
     join(projectPath, 'project.json'),

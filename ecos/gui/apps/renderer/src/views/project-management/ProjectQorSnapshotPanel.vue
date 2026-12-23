@@ -133,11 +133,11 @@
           {{ t('rerunFrom') }} · <code>{{ item.rerunFromStep }}</code>
         </p>
         <div
-          v-if="formatParamPatchEntries(item.paramPatch).length"
+          v-if="formatParamPatchEntries(item.paramPatch, allowed).length"
           class="dash-patch-list"
         >
           <code
-            v-for="entry in formatParamPatchEntries(item.paramPatch)"
+            v-for="entry in formatParamPatchEntries(item.paramPatch, allowed)"
             :key="entry"
             class="dash-patch-chip"
             >{{ entry }}</code
@@ -183,11 +183,11 @@
               {{ t('rerunFrom') }} · {{ detail.rerunFromStep }}
             </small>
             <div
-              v-if="formatParamPatchEntries(detail.paramPatch).length"
+              v-if="formatParamPatchEntries(detail.paramPatch, allowed).length"
               class="dash-patch-list"
             >
               <code
-                v-for="entry in formatParamPatchEntries(detail.paramPatch)"
+                v-for="entry in formatParamPatchEntries(detail.paramPatch, allowed)"
                 :key="entry"
                 class="dash-patch-chip"
                 >{{ entry }}</code
@@ -262,6 +262,7 @@
 
 <script setup lang="ts">
 import { localizedStatus } from '@/i18n/statusLabel'
+import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import { useAnalysisI18n } from '@/components/workbench-v2/analysis/analysisI18n'
 import { computed } from 'vue'
 import type { DashboardQorInsights } from './projectDashboard'
@@ -280,6 +281,14 @@ const props = defineProps<{
   workspaceName?: string
   insights: DashboardQorInsights
 }>()
+const allowed = useTuningEligibility(() =>
+  Boolean(
+    props.insights.prescriptions?.some((item) => item.paramPatch) ||
+    props.insights.diagnoses.some((item) =>
+      item.interventionDetails?.some((detail) => detail.paramPatch),
+    ),
+  ),
+)
 
 const headerNote = computed(() => {
   const { insights } = props

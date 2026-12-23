@@ -5,14 +5,18 @@ import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDas
 import { diagnoseFailure } from './failureDiagnosis'
 import StepDiagnosticPanel from './StepDiagnosticPanel.vue'
 
-const { previewWorkspaceRepair, applyWorkspaceRepair } = vi.hoisted(() => ({
-  previewWorkspaceRepair: vi.fn(),
-  applyWorkspaceRepair: vi.fn(),
-}))
+const { previewWorkspaceRepair, applyWorkspaceRepair, creationModel } = vi.hoisted(
+  () => ({
+    previewWorkspaceRepair: vi.fn(),
+    applyWorkspaceRepair: vi.fn(),
+    creationModel: vi.fn(),
+  }),
+)
 
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
     diagnostics: { previewWorkspaceRepair, applyWorkspaceRepair },
+    workspaceCreationModel: { get: creationModel },
   }),
 }))
 
@@ -76,9 +80,50 @@ function makeUtilizationDiagnosis() {
 beforeEach(() => {
   previewWorkspaceRepair.mockReset()
   applyWorkspaceRepair.mockReset()
+  creationModel.mockReset()
 })
 
 describe('StepDiagnosticPanel', () => {
+  it('allows a future native option only with fresh metadata, rejecting explicit vetoes and ambiguous patches', async () => {
+    const key = 'route.RT.-enable_timing'
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      native: 'supported',
+      consumption: 'unknown',
+      recommendable: true,
+    }
+    for (const [parameter, capability, expected] of [
+      [key, support, true],
+      [key, { ...support, native: 'unsupported' }, false],
+      ['timing_opt.hold_margin', { ...support, recommendable: false }, false],
+      ['timing_opt.vt_suffixes', undefined, false],
+    ] as const) {
+      creationModel.mockResolvedValueOnce({
+        discovery: { parameterCatalog: [{ id: parameter, support: capability }] },
+      })
+      const diagnosis = makeUtilizationDiagnosis()!
+      const wrapper = mount(StepDiagnosticPanel, {
+        props: {
+          diagnosis: {
+            ...diagnosis,
+            overflowPct: undefined,
+            actions: [
+              { ...diagnosis.actions[0], params: { step: 'routing', [parameter]: 1 } },
+            ],
+          },
+          step: makeStep(),
+          repairContext,
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find(`input[id="repair-param-${parameter}"]`).exists()).toBe(
+        expected,
+      )
+      wrapper.unmount()
+    }
+    expect(previewWorkspaceRepair).not.toHaveBeenCalled()
+  })
   it('exposes editable recommended config and executes one-click save & rerun from pre_floorplan', async () => {
     previewWorkspaceRepair.mockResolvedValue({
       availability: 'available',
@@ -375,6 +420,7 @@ describe('StepDiagnosticPanel', () => {
         'input[id="repair-param-sta.max_parallel_corners"]',
       )
       expect(parallelInput.element.value).toBe('3')
+      expect(oomWrapper.text()).toContain('not directly comparable')
     } finally {
       oomWrapper.unmount()
     }

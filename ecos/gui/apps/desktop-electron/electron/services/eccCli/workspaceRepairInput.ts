@@ -6,6 +6,7 @@ import {
   type WorkspaceDiagnosticInput,
   type WorkspaceRepairApplyRequest,
 } from '@ecos-studio/shared'
+import { validAssignment } from './tuningCatalog'
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v)
 const path = (v: unknown): v is string =>
@@ -45,4 +46,33 @@ export function repairInput(v: unknown): WorkspaceRepairApplyRequest {
     targetWorkspace: v.targetWorkspace,
     expectedFingerprint: v.expectedFingerprint,
   }
+}
+
+/** Match ECC's two fork_candidate encodings. Mixing them could let the preview
+ * and the executable action refer to different sets of parameters. */
+export function repairParameters({
+  action,
+  params,
+}: WorkspaceRepairApplyRequest): [string, unknown][] {
+  if (action !== 'set_param' && action !== 'fork_candidate') return []
+  const invalid = () => new Error('Invalid repair parameters.')
+  if (!params) throw invalid()
+  let entries: [string, unknown][]
+  if (action === 'set_param') {
+    if (typeof params.key !== 'string' || !Object.hasOwn(params, 'value')) throw invalid()
+    entries = [[params.key, params.value]]
+  } else {
+    const step = params.from_step || params.step
+    if (typeof step !== 'string' || !step.trim()) throw invalid()
+    const flat = Object.entries(params).filter(
+      ([key]) => key !== 'step' && key !== 'from_step',
+    )
+    if (Object.hasOwn(params, 'params')) {
+      if (flat.length !== 1 || !record(params.params)) throw invalid()
+      entries = Object.entries(params.params)
+    } else entries = flat
+  }
+  if (!entries.length || entries.some(([key, value]) => !validAssignment(key, value)))
+    throw invalid()
+  return entries
 }

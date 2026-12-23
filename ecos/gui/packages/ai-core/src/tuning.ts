@@ -1,4 +1,3 @@
-import { isUnsupportedTuningKey } from './physicalEvidence.js'
 import { redactCopilotText } from './playbook.js'
 import type {
   StaPathAttribution,
@@ -14,28 +13,7 @@ import type {
   PpaSearchMode,
 } from './ppaSolver.js'
 
-export const DISPLAY_PLOT_PARAM_KEYS = [
-  'flow.skip_display_plots',
-  'geometry.snapshot',
-  'geometry.clock_tree',
-  'replay.enabled',
-] as const
-export function isProtectedWorkspaceParameter(
-  unqualifiedKey: string,
-  valueLiteral: string,
-): boolean {
-  return (
-    /(^|[._-])(pdk|mpc|paths?|root|filelist|scripts?|command|executable|netlist|sdc|tech_lef|liberty|lef|gds)([._-]|$)/i.test(
-      unqualifiedKey,
-    ) ||
-    /(?:^|[\s="'[,])(?:[/\\]|[a-z]:[/\\])|(?:^|[\s="'[,/\\])\.\.(?:[/\\]|$)/i.test(
-      valueLiteral,
-    ) ||
-    Array.from(valueLiteral).some(
-      (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
-    )
-  )
-}
+export { DISPLAY_PLOT_PARAM_KEYS, isProtectedWorkspaceParameter, isProtectedTuningKey, isForbiddenTuningParam } from './tuningSupport.js'
 
 export type TuningObjective = 'balanced' | 'timing' | 'area' | 'power'
 export type TuningPlannerMode = 'auto' | 'managed_llm' | 'deterministic' | 'step_approval'
@@ -304,27 +282,6 @@ export function normalizeTuningSetsSignature(sets: readonly string[]): string {
     Object.keys(params)
       .sort()
       .map((key) => [key, params[key]]),
-  )
-}
-
-const forbiddenKeys = new Set([
-  'design.frequency_mhz',
-  'design.frequency_max',
-  'frequency_max',
-  'flow.no_clock',
-  ...DISPLAY_PLOT_PARAM_KEYS,
-])
-
-export function isForbiddenTuningParam(rawKey: string): boolean {
-  const key = rawKey
-    .slice(rawKey.lastIndexOf(':') + 1)
-    .trim()
-    .toLowerCase()
-  return (
-    isUnsupportedTuningKey(key) ||
-    forbiddenKeys.has(key) ||
-    isProtectedWorkspaceParameter(key, '') ||
-    /(^|[._-])(macros?|rtl|lib|files?)([._-]|$)/.test(key)
   )
 }
 

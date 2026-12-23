@@ -593,6 +593,7 @@ export function useStepConfigInfo(
       persistedStepId: stepId,
       param,
       applies: stepConfigParameterMeta.value[param]?.applies,
+      firstAffected: stepConfigParameterMeta.value[param]?.firstAffected,
       baseRevision: draftBaseRevision,
       committedValue: committed[param],
       after,

@@ -1,5 +1,5 @@
-import { diagnosticInput, repairInput } from './workspaceRepairInput'
-import { isUnsupportedTuningKey } from '@ecos/ai-core'
+import { diagnosticInput, repairInput, repairParameters } from './workspaceRepairInput'
+import { acceptsRepair, readTuningCatalog } from './tuningCatalog'
 import { readConfiguredFloorplan } from '../aiRunner/eccExecutionAdapter'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
@@ -60,7 +60,16 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
         resolve(project, ws.workspace_path) === path &&
         (input.workspaceId === undefined || input.workspaceId === ws.workspace_id),
     )
-    if (!entry || !/^[\w][\w.-]*$/.test(entry.workspace_id))
+    if (
+      !entry ||
+      !/^[\w][\w.-]*$/.test(entry.workspace_id) ||
+      manifest.workspaces.some(
+        (other) =>
+          other !== entry &&
+          (other.workspace_id === entry.workspace_id ||
+            resolve(project, other.workspace_path) === path),
+      )
+    )
       throw new Error('Workspace is not registered at this path.')
     return { project, path, entry, fixedFrame: Boolean(manifest.mpc) }
   }
@@ -77,15 +86,8 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
   ): Promise<WorkspaceRepairResult> {
     const input = repairInput(raw)
     const { project, path, entry, fixedFrame } = await this.workspace(input)
-    const keys =
-      input.action === 'fork_candidate' && isRecord(input.params?.params)
-        ? Object.keys(input.params.params)
-        : input.action === 'set_param' && typeof input.params?.key === 'string'
-          ? [input.params.key]
-          : []
-    if (keys.some(isUnsupportedTuningKey))
-      throw Error('This routing option is not supported by the current tool.')
-    if (keys.some((key) => key.split(':').at(-1) === 'floorplan.core_util')) {
+    const changes = repairParameters(input)
+    if (changes.some(([key]) => key.split(':').at(-1) === 'floorplan.core_util')) {
       if (fixedFrame) throw Error('Fixed MPC frame cannot expand for utilization rescue.')
       const settings = await readConfiguredFloorplan(project, entry.workspace_id)
       if (settings.fixedOutline)
@@ -93,6 +95,12 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
     }
     if (input.targetWorkspace === entry.workspace_id)
       throw new Error('Target matches source workspace.')
+    // Apply can follow preview after an ECC upgrade. Never trust stale action metadata.
+    if (
+      changes.length &&
+      !acceptsRepair(await readTuningCatalog(this.cli, project), changes)
+    )
+      throw Error('This repair parameter is not supported by the current tool.')
     const args = [
       'workspace',
       'repair',

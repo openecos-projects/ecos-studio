@@ -292,12 +292,10 @@ async function repair(ctx: ExecutionContext) {
       category === 'drc_or_congestion' &&
       primarySymptom === 'power_over_target'
     ) {
-      sets = [
-        'synthesis.strategy=' + (a.repairRound >= 1 ? 'AREA 6' : 'AREA 2'),
-        'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
-      ]
+      sets = ['synthesis.strategy=' + (a.repairRound >= 1 ? 'AREA 6' : 'AREA 2')]
     }
     if (category === 'emir_ir_drop') sets = mergeSets(sets, ['synthesis.strategy=AREA 6'])
+    let approvedFrequency = false
     const structural =
       category === 'rtl_hard_bottleneck' || category === 'rtl_syntax_or_port'
     if (structural) a.rtlRecommendations = [structuralAdvice(category)]
@@ -331,6 +329,7 @@ async function repair(ctx: ExecutionContext) {
       }
       a.targetFrequencyMhz = mhz
       sets = ['design.frequency_mhz=' + mhz]
+      approvedFrequency = true
     } else {
       const qorContext = buildPlannerQorContext(r)
       const proposed = await plan(
@@ -341,7 +340,7 @@ async function repair(ctx: ExecutionContext) {
       if (proposed) sets = proposed[0].sets
     }
     let fromStep = 'synthesis'
-    if (sets.length && ctx.ecc.tuningParameters) {
+    if (sets.length && !approvedFrequency && ctx.ecc.tuningParameters) {
       const parameters = await ctx.ecc.tuningParameters(
         a.projectRoot,
         a.workspaceId,

@@ -317,8 +317,11 @@ export class RunnerSessions {
       throw Error('No pending approval')
     const proposals = edits ?? round.pendingProposals
     validateProposals(proposals, tuning.budget.candidatesPerRound)
-    for (const proposal of proposals)
-      stepRange(proposal.fromStep ?? tuning.targets.fromStep, tuning.targets.toStep)
+    for (const proposal of proposals) {
+      const from = proposal.fromStep ?? tuning.targets.fromStep
+      stepRange(tuning.targets.fromStep, from)
+      stepRange(from, tuning.targets.toStep)
+    }
     if (
       proposals.some(
         (p) =>

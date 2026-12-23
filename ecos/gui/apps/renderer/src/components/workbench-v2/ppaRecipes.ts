@@ -1,4 +1,9 @@
-import { isConfirmedCongestion, nextCoreUtilForCongestion } from '@ecos/ai-core'
+import {
+  createTuningParameterFilter,
+  isConfirmedCongestion,
+  nextCoreUtilForCongestion,
+} from '@ecos/ai-core'
+import { ECC_FLOW_STEPS, persistedStepName } from '@ecos-studio/shared'
 
 export const intensities = ['conservative', 'balanced', 'aggressive'] as const
 export type RecipeIntensity = (typeof intensities)[number]
@@ -7,6 +12,8 @@ export interface RecipeParameter {
   key: string
   current: number
   step: string
+  support?: unknown
+  firstAffected?: string
   range?: readonly [number | null, number | null]
   integer?: boolean
 }
@@ -43,7 +50,7 @@ const knobs = {
   density: ['place.target_density', 'place'],
   overflow: ['place.stop_overflow', 'place'],
   cellPadding: ['place.cell_padding_sites', 'place'],
-  holdMargin: ['timing_opt.hold_margin', 'timingOptimization'],
+  holdMargin: ['timing_opt.hold_margin', 'Timing optimization'],
   fanout: ['cts.max_fanout', 'CTS'],
 } as const
 
@@ -53,6 +60,22 @@ export function buildPpaRecipes(
   intensity: RecipeIntensity = 'balanced',
   label: (en: string, zh: string) => string = (en) => en,
 ): PpaRecipe[] {
+  const allowed = createTuningParameterFilter(
+    parameters.map(({ key, support }) => ({ param: key, support })),
+  )
+  const order = ECC_FLOW_STEPS.map(persistedStepName)
+  const rank = (name: string) => order.indexOf(persistedStepName(name))
+  function available(key: string) {
+    const parameter = parameters.find((item) => item.key === key)
+    if (!parameter || !allowed(key)) return
+    if (parameter.support !== undefined && !parameter.firstAffected) return
+    if (parameter.firstAffected && rank(parameter.firstAffected) < 0) return
+    return parameter
+  }
+  function firstStep(parameter: RecipeParameter, fallback: string) {
+    const name = parameter.firstAffected
+    return name ? ECC_FLOW_STEPS[rank(name)] : fallback
+  }
   const timing = label(
     'Tighter placement and CTS constraints may increase buffering, runtime, area and power. Recheck hold.',
     '更严格的布局和 CTS 约束可能增加缓冲器、耗时、面积和功耗。请复查保持时间。',
@@ -67,7 +90,7 @@ export function buildPpaRecipes(
   )
   function congestionChange(): RecipeChange[] {
     const [key, earliestAffectedStep] = knobs.util
-    const parameter = parameters.find((param) => param.key === key)
+    const parameter = available(key)
     if (!parameter || parameter.integer) return []
     const proposed = nextCoreUtilForCongestion(
       parameter.current,
@@ -87,7 +110,7 @@ export function buildPpaRecipes(
         current: parameter.current,
         proposed,
         tradeoff: congestion,
-        earliestAffectedStep,
+        earliestAffectedStep: firstStep(parameter, earliestAffectedStep),
         step: parameter.step,
       },
     ]
@@ -100,7 +123,7 @@ export function buildPpaRecipes(
     upper: number,
   ): RecipeChange[] {
     const [key, step] = knobs[knob]
-    const parameter = parameters.find((param) => param.key === key)
+    const parameter = available(key)
     if (!parameter || !Number.isFinite(parameter.current)) return []
     const { current, range } = parameter
     const desired = target(current)
@@ -125,7 +148,7 @@ export function buildPpaRecipes(
         current,
         proposed,
         tradeoff,
-        earliestAffectedStep: step,
+        earliestAffectedStep: firstStep(parameter, step),
         step: parameter.step,
       },
     ]
@@ -189,8 +212,15 @@ export function buildPpaRecipes(
       ],
     },
   ]
-  return definitions.map((recipe) => ({
-    ...recipe,
-    earliestAffectedStep: recipe.changes[0]?.earliestAffectedStep,
-  }))
+  return definitions.map((recipe) => {
+    const changes = recipe.changes.sort(
+      (a, b) => rank(a.earliestAffectedStep) - rank(b.earliestAffectedStep),
+    )
+    return {
+      ...recipe,
+      changes,
+      recommended: recipe.recommended && changes.length > 0,
+      earliestAffectedStep: changes[0]?.earliestAffectedStep,
+    }
+  })
 }

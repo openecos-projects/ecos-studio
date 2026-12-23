@@ -84,6 +84,11 @@ const parameters = computed<RecipeParameter[]>(() =>
           key: record.param,
           current: record.value,
           step: config.stepId,
+          support: 'support' in record ? record.support : undefined,
+          firstAffected:
+            'firstAffected' in record && typeof record.firstAffected === 'string'
+              ? record.firstAffected
+              : undefined,
           integer: /^(?:int|integer)$/.test(record.type),
           range: [
             typeof min === 'number' ? min : null,

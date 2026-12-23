@@ -24,6 +24,18 @@ const props = defineProps<{
 const emit = defineEmits<{ apply: [value: unknown]; navigateKnob: [knobId: string] }>()
 const { t } = useI18n()
 const modified = computed(() => isModifiedFromDefault(props.value, props.meta))
+const restriction = computed(() => {
+  switch (props.meta?.tuningRestriction) {
+    case 'unsupported':
+      return t('stepConfigNativeUnsupported')
+    case 'not_consumed':
+      return t('stepConfigNotConsumed')
+    case 'manual':
+      return t('stepConfigManualOnly')
+    default:
+      return undefined
+  }
+})
 
 function applyReference(value: KnowledgeValue) {
   // ECC's DREAMPlace boolean flag is stored as an int in older catalogs.
@@ -42,6 +54,12 @@ function applyReference(value: KnowledgeValue) {
       </div>
       <div class="font-mono text-[10px] break-all text-(--text-secondary)">
         {{ param }}
+      </div>
+      <div v-if="meta?.firstAffected" class="text-[11px] text-(--text-secondary)">
+        {{ t('stepConfigFirstAffected') }} · {{ meta.firstAffected }}
+      </div>
+      <div v-if="restriction" class="text-[11px] text-(--warning-color)">
+        {{ restriction }}
       </div>
     </div>
     <span
@@ -73,7 +91,7 @@ function applyReference(value: KnowledgeValue) {
     <ParameterKnowledgeCard
       v-if="knowledge"
       :card="knowledge"
-      :readonly="readonly"
+      :readonly="readonly || Boolean(restriction)"
       :site-width-dbu="siteWidthDbu"
       @apply-value="applyReference"
       @navigate-knob="emit('navigateKnob', $event)"

@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "8958659e4b6c9f4bad30a30f6d79ca787cec9b2f",
+  "sourceCommit": "571b0ad1470beef9c9ae00f88e2dfc0ee7b780a1",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -79,7 +79,7 @@
     },
     {
       "path": "ai-core/src/physicalEvidence.ts",
-      "sha256": "7b53384eb0af6dce9eb7e25772b250ab51a73647b238af914c71a5bbe58b78dd"
+      "sha256": "24d598f59f433fd7e817d4ac339278a2b2f70b535edb9629e0575eabafd9332b"
     },
     {
       "path": "ai-core/src/playbook.ts",
@@ -115,7 +115,15 @@
     },
     {
       "path": "ai-core/src/tuning.ts",
-      "sha256": "429881a97d308f717316b40e3a1a3386b0d41d6cbee503d04413ad507625c628"
+      "sha256": "a24b74b737e541fb0fda3c546ba02ef06a9e958b10a5aede5263430fa85ad79b"
+    },
+    {
+      "path": "ai-core/src/tuningSupport.test.ts",
+      "sha256": "b78c7dec24583b233ff1dadf70b314607354834520e64d99feffd6b543fd4464"
+    },
+    {
+      "path": "ai-core/src/tuningSupport.ts",
+      "sha256": "1c300c9cc25ef3e815f454c563e89ffcdde3e452bfa2e9b84f7e76383bdd4f2d"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
@@ -147,7 +155,7 @@
     },
     {
       "path": "ai-ui/src/components/AiAutoTuningPanel.vue",
-      "sha256": "bbf1044d4d697b6c73e2e51e338e0a8c11720778452542b16acdb6828d587b77"
+      "sha256": "f8628e1b453e5e44a676fbdd8a0397e1897598d2e2710345a337b8efe93782f5"
     },
     {
       "path": "ai-ui/src/components/AiAutopilotDecisionCard.vue",
@@ -282,5 +290,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "08977c1d760e095309c322ed546485bd67c0dc4c0108c62a13dcfc6807e55d63"
+  "bundleSha256": "49ad741d8a3ddce244a6d497749ce9766f3c28fb724cbfc2bcf94b5fe701dc39"
 }
