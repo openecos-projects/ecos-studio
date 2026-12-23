@@ -1,9 +1,8 @@
-.PHONY: help setup check-setup check-platform build demo-gcd check-retrosoc demo-retrosoc clean install-deps install-apt-deps install-tools
+.PHONY: help setup check-setup check-platform build demo-gcd clean install-deps install-apt-deps install-tools
 
 PDK_ROOT ?= ./pdk/icsprout55-pdk
 ECC_BIN ?= $(if $(wildcard ecc/.venv/bin/ecc),$(CURDIR)/ecc/.venv/bin/ecc,ecc)
 GCD_WS ?= ./ws/gcd
-RETROSOC_WS ?= ./ws/retrosoc
 
 help:
 	@echo "Targets:"
@@ -13,8 +12,6 @@ help:
 	@echo "  make setup      - Init submodules and setup PDK"
 	@echo "  make build      - Build ECOS Studio bundle"
 	@echo "  make demo-gcd   - Run GCD demo"
-	@echo "  make check-retrosoc - Prepare and check the retroSoC Mini core project"
-	@echo "  make demo-retrosoc - Run the retroSoC Mini core flow"
 
 install-apt-deps:
 	@. /etc/os-release && \
@@ -129,16 +126,3 @@ demo-gcd: check-setup
 	"$(ECC_BIN)" init "$(GCD_WS)" --example gcd
 	"$(ECC_BIN)" check --project "$(GCD_WS)"
 	"$(ECC_BIN)" run --project "$(GCD_WS)"
-
-# Let retroSoC generate its own 9T sources, constraints and project settings.
-check-retrosoc: check-setup
-	# setup-mpw also installs the Hazard3 management core needed by Mini.
-	$(MAKE) -C ip/retroSoC CONFIG=configs/ics55-ecc.mk \
-		setup-mpw setup-openc906 setup-clusterip setup-ip
-	@set -eu; ecc=$$(command -v "$(ECC_BIN)"); \
-	$(MAKE) -C ip/retroSoC CONFIG=configs/ics55-ecc.mk \
-		ECC_BIN="$$(realpath "$$ecc")" ECC_PDK_ROOT="$(abspath $(PDK_ROOT))" \
-		ECC_PROJECT_DIR="$(abspath $(RETROSOC_WS))" ecc-check
-
-demo-retrosoc: check-retrosoc
-	"$(ECC_BIN)" run --project "$(RETROSOC_WS)"
