@@ -10097,14 +10097,28 @@ describe('ResourceManagerService', () => {
 })
 
 describe('ResourceManagerService external bundle download', () => {
+  const ecc9t = `#!/bin/sh
+[ "$*" = "version --json" ] || exit 1
+echo '${JSON.stringify({
+    schema_version: 2,
+    version: '0.1.0-alpha.11',
+    commit: 'custom-9t',
+    cli_protocol_version: 2,
+    workspace_schema_version: 3,
+    pdk_schema: 'ics55-v2',
+    supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
+  })}'
+`
+
   async function createEccBundleArchive(
     root: string,
+    script = ecc9t,
   ): Promise<{ path: string; sha256: string; size: number }> {
     const sourceRoot = join(root, 'ecc-source')
     const bundleDir = join(sourceRoot, 'ecc-bundle-0.1.0-alpha.11')
     await mkdir(join(bundleDir, 'bin'), { recursive: true })
     await mkdir(join(bundleDir, '_internal', 'ecc_tools_bin'), { recursive: true })
-    await writeFile(join(bundleDir, 'bin', 'ecc'), '#!/bin/sh\n', 'utf8')
+    await writeFile(join(bundleDir, 'bin', 'ecc'), script, 'utf8')
     await chmod(join(bundleDir, 'bin', 'ecc'), 0o755)
     await writeFile(
       join(bundleDir, '_internal', 'ecc_tools_bin', 'lib.txt'),
@@ -10176,6 +10190,52 @@ describe('ResourceManagerService external bundle download', () => {
     })
   }
 
+  it('rejects an incompatible ECC before registering a tool or replacing an import', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const legacy = '#!/bin/sh\necho \'{"version":"0.1.0-alpha.11"}\'\n'
+    const archive = await createEccBundleArchive(root, legacy)
+    const service = createDownloadService(root, archive)
+    const custom = join(root, 'custom')
+    await mkdir(join(custom, 'bin'), { recursive: true })
+    await writeFile(join(custom, 'bin/ecc'), ecc9t, { mode: 0o755 })
+    await service.importLocalPath('tool:ecc', custom)
+    await expect(service.installResource('tool:ecc')).rejects.toThrow(/ICS55 9T/)
+    await expect(
+      service.importLocalPath(
+        'tool:ecc',
+        join(root, 'ecc-source/ecc-bundle-0.1.0-alpha.11'),
+      ),
+    ).rejects.toThrow(/ICS55 9T/)
+    const environment = () =>
+      service.createRuntimeEnv({ PATH: '/bin' }, { platform: 'linux' })
+    expect((await environment()).PATH).toContain(join(custom, 'bin'))
+    await writeFile(join(custom, 'bin/ecc'), legacy)
+    expect((await environment()).PATH).toBe('/bin')
+    await expect(service.getResource('tool:ecc')).resolves.toMatchObject({
+      status: 'invalid',
+    })
+  })
+
+  it('keeps unverified ECC receipts out of PATH without executing them at startup', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const archive = await createEccBundleArchive(root)
+    await createDownloadService(root, archive).installResource('tool:ecc')
+    const file = join(root, 'state/resources/manifest.json')
+    const manifest = JSON.parse(await readFile(file, 'utf8'))
+    const tool = manifest.installed['tool:ecc']
+    delete tool.ecc9tSha256
+    await writeFile(file, JSON.stringify(manifest))
+    await writeFile(join(tool.path, tool.executable), `#!/bin/sh\ntouch '${root}/ran'\n`)
+    const service = createDownloadService(root, archive)
+    await expect(service.getResource('tool:ecc')).resolves.toMatchObject({
+      status: 'invalid',
+    })
+    expect(
+      (await service.createRuntimeEnv({ PATH: '/bin' }, { platform: 'linux' })).PATH,
+    ).toBe('/bin')
+    await expect(stat(join(root, 'ran'))).rejects.toThrow(/ENOENT/)
+  })
+
   it('downloads and extracts a registry asset into an arbitrary directory', async () => {
     const root = await createTempDir('ecos-resources-')
     const archive = await createEccBundleArchive(root)
@@ -10196,7 +10256,7 @@ describe('ResourceManagerService external bundle download', () => {
       size: archive.size,
     })
     await expect(readFile(join(destinationDir, 'bin', 'ecc'), 'utf8')).resolves.toBe(
-      '#!/bin/sh\n',
+      ecc9t,
     )
     await expect(
       readFile(join(destinationDir, '_internal', 'ecc_tools_bin', 'lib.txt'), 'utf8'),
@@ -10353,7 +10413,7 @@ describe('ResourceManagerService external bundle download', () => {
     ])
     await expect(
       readFile(join(root, 'data/tools/ecc/0.1.0-alpha.11/bin/ecc'), 'utf8'),
-    ).resolves.toBe('#!/bin/sh\n')
+    ).resolves.toBe(ecc9t)
   })
 
   it('persists GitHub-only mode and lets an individual install retry with CNB', async () => {
@@ -10407,7 +10467,7 @@ describe('ResourceManagerService external bundle download', () => {
       'https://mirror.example/ecc-bundle.tar',
     ])
     await expect(readFile(join(destinationDir, 'bin', 'ecc'), 'utf8')).resolves.toBe(
-      '#!/bin/sh\n',
+      ecc9t,
     )
   })
 
@@ -10512,7 +10572,7 @@ describe('ResourceManagerService external bundle download', () => {
     expect(maxInFlight).toBe(1)
     for (const destinationDir of destinations) {
       await expect(readFile(join(destinationDir, 'bin', 'ecc'), 'utf8')).resolves.toBe(
-        '#!/bin/sh\n',
+        ecc9t,
       )
     }
     // No staging archives are left behind next to the destinations.

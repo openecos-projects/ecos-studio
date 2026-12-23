@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   ECC_BUNDLE_RESOURCE_ID,
   EXPECTED_ECC_BUNDLE_VERSION,
@@ -25,7 +25,12 @@ import {
   tryCleanupTempInstallsLocked,
   sha256File,
 } from './cliInstallerAcquisition'
-import { type CliSpawnLike, runSelfCheckWithVersion } from './cliSelfCheck'
+import {
+  assertEccCapabilities,
+  cacheEccExecutableCheck,
+  type CliSpawnLike,
+  runSelfCheckWithVersion,
+} from './cliSelfCheck'
 import { CliInstallerEnvWriter } from './cliInstallerEnv'
 import {
   resolveDataHome,
@@ -199,6 +204,27 @@ export class CliInstallerService {
     return () => {
       this.progressListeners.delete(listener)
     }
+  }
+
+  private readonly runtimeProbe = cacheEccExecutableCheck(
+    async (executable, expectedVersion) => {
+      const env = await this.envWriter.buildRuntimeEnv(dirname(executable))
+      await assertEccCapabilities(executable, env, {
+        spawn: this.spawnImpl,
+        timeoutMs: this.selfCheckTimeoutMs,
+        expectedVersion,
+      })
+    },
+  )
+
+  /** Recheck pre-existing binaries before using them, even with a successful old receipt. */
+  assertRuntimeCompatible(executable: string): Promise<void> {
+    const managed =
+      this.isPackaged && (!this.externalBinDir || this.profileEnv.ECOS_SNAPSHOT_DIGEST)
+    return this.runtimeProbe(
+      executable,
+      managed && this.expectedVersion !== 'dev' ? this.expectedVersion : undefined,
+    )
   }
 
   async status(): Promise<CliInstallState> {
@@ -448,6 +474,9 @@ export class CliInstallerService {
     const shimPath = join(this.binDir, SHIM_NAME)
     this.assertShimReplaceable(shimPath)
     if (this.externalBinDir) {
+      await this.assertRuntimeCompatible(
+        join(this.externalBinDir, executableNameFor(this.platform)),
+      )
       // The external shim sources the shared env file from our data dir.
       await this.regenerateEnvFile()
     } else if (!this.isPackaged) {
@@ -460,6 +489,14 @@ export class CliInstallerService {
         )
       }
       await this.regenerateEnvFile()
+    } else {
+      const active = await this.readActiveInstall()
+      if (!active?.selfCheck.ok) {
+        throw new Error(
+          active?.selfCheck.detail ||
+            'Install a compatible ECC bundle before creating the shim',
+        )
+      }
     }
     const content = this.shimContent()
     try {
@@ -543,6 +580,12 @@ export class CliInstallerService {
       if (this.currentLinkExists()) {
         await this.reinstallOnDrift('active install is incomplete or unreadable')
       }
+      return
+    }
+    if (!install.selfCheck.ok) {
+      await this.reinstallOnDrift(
+        'active ECC does not pass the runtime compatibility check',
+      )
       return
     }
     if (install.version !== this.expectedVersion) {
@@ -655,6 +698,9 @@ export class CliInstallerService {
     externalBinDir: string,
   ): Promise<string> {
     this.lastFailure = null
+    await this.assertRuntimeCompatible(
+      join(externalBinDir, executableNameFor(this.platform)),
+    )
     await this.regenerateEnvFile()
     if (options.installShim) {
       try {
@@ -734,7 +780,17 @@ export class CliInstallerService {
     // re-acquired by the drift check. A passing recorded self-check is not
     // required here so status() can surface self-check failures.
     const loaded = await readInstallRecord(versionDir, this.platform)
-    return 'record' in loaded ? loaded.record : null
+    if (!('record' in loaded)) return null
+    if (loaded.record.selfCheck.ok) {
+      try {
+        await this.assertRuntimeCompatible(
+          join(versionDir, 'binaries', executableNameFor(this.platform)),
+        )
+      } catch (error) {
+        return { ...loaded.record, selfCheck: { ok: false, detail: String(error) } }
+      }
+    }
+    return loaded.record
   }
 
   private async resolveCurrentVersionDir(): Promise<string | null> {

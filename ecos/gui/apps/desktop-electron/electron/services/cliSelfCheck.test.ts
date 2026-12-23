@@ -1,11 +1,37 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { EXPECTED_ECC_COMMIT } from '@ecos-studio/shared'
 import {
+  cacheEccExecutableCheck,
   checkCompatibility,
   parseEccVersionContract,
   parseVersionFromSelfCheckDetail,
   pdkFailureSummary,
 } from './cliSelfCheck'
+
+it('shares ECC file checks only for an unchanged file and pin, and retries failures', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecos-cli-probe-'))
+  try {
+    const file = join(dir, 'ecc')
+    await writeFile(file, 'first')
+    const check = vi.fn(async () => 'digest')
+    const cached = cacheEccExecutableCheck(check)
+    await Promise.all([cached(file), cached(file)])
+    await cached(file)
+    expect(check).toHaveBeenCalledOnce()
+    await cached(file, 'managed')
+    expect(check).toHaveBeenCalledTimes(2)
+    await writeFile(file, 'second')
+    check.mockRejectedValueOnce(new Error('not ready'))
+    await expect(cached(file, 'managed')).rejects.toThrow('not ready')
+    await expect(cached(file, 'managed')).resolves.toBe('digest')
+    expect(check).toHaveBeenCalledTimes(4)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 describe('parseVersionFromSelfCheckDetail', () => {
   it('preserves PEP 440 prerelease versions', () => {

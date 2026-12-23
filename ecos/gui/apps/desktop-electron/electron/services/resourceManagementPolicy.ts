@@ -86,6 +86,8 @@ export interface ToolInventoryEntry {
   path: string
   installed_at: string
   sha256: string
+  /** Hash of the ECC executable that passed the ICS55 9T capability probe. */
+  ecc9tSha256?: string
   size?: number
   detected_executables: string[]
   executable: string

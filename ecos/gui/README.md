@@ -82,8 +82,10 @@ warning for invalid values and ignores them. An external runtime is **read-only*
 Studio never writes into it, startup drift repair is skipped, and uninstalling
 from the CLI tools card only removes the generated `ecos-ecc` shim. When the
 external runtime's version differs from the pinned bundle version the card
-shows a non-blocking warning. Unsetting the variable falls back to the managed
-Studio profile or the legacy installer when ecosup is absent.
+shows a non-blocking warning. Unset the variable to use the managed Studio
+profile. Without `ecosup`, Studio checks the embedded or registry bundle
+against its pinned ECC commit and required 9T profiles. A failed check blocks
+activation. Use a compatible Studio release or a verified external ECC.
 
 ```bash
 # Linux VM / sandbox-restricted environment

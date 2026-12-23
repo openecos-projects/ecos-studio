@@ -457,12 +457,13 @@ describe('CliInstallerService', () => {
       spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 
+    await expect(service.installShim()).rejects.toThrow(/compatible ECC bundle/)
+    await service.ensureBundle()
     await expect(service.installShim()).rejects.toThrow(
       /Unable to write [\s\S]*manually with:/,
     )
     // The bundle itself still installs and current points at a complete install,
     // but a missing shim means the host command is NOT ready.
-    await service.ensureBundle()
     const versionDir = join(dataDir, currentVersionDirName(dataDir))
     expect(existsSync(join(versionDir, 'install.json'))).toBe(true)
     const status = await service.status()
@@ -868,6 +869,34 @@ describe('CliInstallerService', () => {
     expect(status.status).toBe('self-check-failed')
     expect(status.source).toBe('external')
     expect(status.error).toContain('loader error')
+  })
+
+  it('refuses an external ECC without 9T capabilities before writing the environment or shim', async () => {
+    const root = createTempDir('ecos-cli-incompatible-')
+    const { service, dataDir, binDir } = createService({
+      externalBinDir: createExternalEccBinDir(root),
+      spawnResult: { code: 0, output: JSON.stringify({ version: STUB_VERSION }) },
+    })
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(/ICS55 9T/)
+    await expect(service.installShim()).rejects.toThrow(/ICS55 9T/)
+    expect(existsSync(join(dataDir, 'env'))).toBe(false)
+    expect(existsSync(join(binDir, 'ecos-ecc'))).toBe(false)
+  })
+
+  it('rechecks a changed executable even if an old bundle receipt reports success', async () => {
+    let compatible = true
+    const { service } = createService({
+      spawnResult: () => ({
+        code: 0,
+        output: compatible ? 'ecc 1.0' : JSON.stringify({ version: STUB_VERSION }),
+      }),
+    })
+    const dir = await service.ensureBundle({ installShim: true })
+    expect((await service.status()).status).toBe('ready')
+    compatible = false
+    writeFileSync(join(dir, 'binaries/ecc'), '#!/bin/sh\necho replaced\n')
+    await expect(service.status()).resolves.toMatchObject({ status: 'self-check-failed' })
+    await expect(service.installShim()).rejects.toThrow(/ICS55 9T/)
   })
 
   it('configures an external runtime without acquisition and points the shim at it', async () => {
