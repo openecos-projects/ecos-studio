@@ -132,7 +132,7 @@ function makePdkResource(overrides: Partial<ResourceItem> = {}): ResourceItem {
     category: 'pdk',
     status: 'available',
     installed_version: null,
-    available_versions: ['1.01'],
+    available_versions: ['2.0.0'],
     active_version: null,
     active: false,
     path: null,
@@ -151,7 +151,7 @@ function makePdkResource(overrides: Partial<ResourceItem> = {}): ResourceItem {
 function makePdkInstallation(
   resource: ResourceItem = makePdkResource({
     status: 'installed',
-    installed_version: '1.01',
+    installed_version: '2.0.0',
     path: '/tmp/pdks/ics55',
   }),
 ): PdkInstallationSnapshot {
@@ -195,9 +195,9 @@ describe('pluginStore', () => {
 
   it('preserves PDK update status and check health from the main listing', async () => {
     const pdk = makePdkResource({
-      id: 'pdk:ics55:managed:1.01',
+      id: 'pdk:ics55:managed:2.0.0',
       path: '/tmp/pdks/ics55',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
       status: 'update_available',
       update_kind: 'rebuild',
       actions: ['update', 'uninstall'],
@@ -455,7 +455,7 @@ describe('pluginStore', () => {
     const availablePdk = makePdkResource()
     const installedPdk = makePdkResource({
       status: 'installed',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
       path: '/tmp/pdks/ics55',
       actions: ['validate'],
     })
@@ -471,7 +471,7 @@ describe('pluginStore', () => {
     vi.mocked(installResourceApi).mockResolvedValue({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.01',
+      version: '2.0.0',
     })
     vi.mocked(subscribeResourceProgress).mockImplementation((resourceId, callback) => {
       expect(resourceId).toBe('pdk:ics55')
@@ -481,9 +481,9 @@ describe('pluginStore', () => {
 
     const store = usePluginStore()
     await store.fetchTools()
-    await store.installResource('pdk:ics55', '1.01')
+    await store.installResource('pdk:ics55', '2.0.0')
 
-    expect(installResourceApi).toHaveBeenCalledWith('pdk:ics55', '1.01')
+    expect(installResourceApi).toHaveBeenCalledWith('pdk:ics55', '2.0.0')
     expect(subscribeResourceProgress).toHaveBeenCalledTimes(1)
     expect(store.resources[0]?.status).toBe('installing')
 
@@ -519,7 +519,7 @@ describe('pluginStore', () => {
     expect(store.resources.find((resource) => resource.path)).toMatchObject({
       id: 'pdk:ics55',
       status: 'installed',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
     })
   })
 
@@ -527,7 +527,7 @@ describe('pluginStore', () => {
     const availablePdk = makePdkResource()
     const installedPdk = makePdkResource({
       status: 'installed',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
       path: '/tmp/pdks/ics55',
       actions: ['validate'],
     })
@@ -557,13 +557,13 @@ describe('pluginStore', () => {
       return {
         status: 'started',
         resource_id: 'pdk:ics55',
-        version: '1.01',
+        version: '2.0.0',
       }
     })
 
     const store = usePluginStore()
     await store.fetchTools()
-    await store.installResource('pdk:ics55', '1.01')
+    await store.installResource('pdk:ics55', '2.0.0')
     await flushPromises()
 
     expect(subscribeResourceProgress).toHaveBeenCalledBefore(
@@ -573,7 +573,7 @@ describe('pluginStore', () => {
     expect(store.resources.find((resource) => resource.path)).toMatchObject({
       id: 'pdk:ics55',
       status: 'installed',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
     })
   })
 
@@ -587,7 +587,7 @@ describe('pluginStore', () => {
     vi.mocked(installResourceApi).mockResolvedValue({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.01',
+      version: '2.0.0',
     })
     vi.mocked(subscribeResourceProgress).mockImplementation((_resourceId, callback) => {
       onProgress = callback
@@ -596,7 +596,7 @@ describe('pluginStore', () => {
 
     const store = usePluginStore()
     await store.fetchTools()
-    await store.installResource('pdk:ics55', '1.01')
+    await store.installResource('pdk:ics55', '2.0.0')
 
     onProgress?.({
       resourceId: 'pdk:ics55',
@@ -880,7 +880,7 @@ describe('pluginStore', () => {
   it('stores uninstall errors by resourceId and restores the previous resource state', async () => {
     const installedPdk = makePdkResource({
       status: 'installed',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
       path: '/tmp/pdks/ics55',
       actions: ['uninstall'],
     })
@@ -908,7 +908,7 @@ describe('pluginStore', () => {
   it('refreshes resources immediately after uninstall without waiting for SSE progress', async () => {
     const installedPdk = makePdkResource({
       status: 'installed',
-      installed_version: '1.01',
+      installed_version: '2.0.0',
       path: '/tmp/pdks/ics55',
       actions: ['uninstall'],
     })

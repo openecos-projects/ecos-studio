@@ -62,7 +62,7 @@ import {
   prepareResourceArchive,
   removeCompletedResourceArchive,
 } from './resourceArchiveRecovery'
-import { prepareLegacyIcs55Release } from './legacyIcs55Release'
+import { isIcs55ReleaseCandidate } from './ics55Pdk'
 import {
   PdkInventoryService,
   type PdkInventoryServiceOptions,
@@ -73,7 +73,6 @@ import { includeCrossingTools, reconcileFrontendLocks } from './frontendResource
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
   DEFAULT_ICS55_FAMILY_ID,
-  DEFAULT_ICS55_VERSION,
   ECOS_AGENT_RESOURCE_ID,
   MPC_SPEC_PATHS,
   validateMpcManifest,
@@ -2305,7 +2304,6 @@ export class ResourceManagerService {
       throwIfAborted(signal)
 
       const scanned = await scanPdkDirectory(tempExtract)
-      if (pdkId === 'ics55') await prepareLegacyIcs55Release(tempExtract, version)
       const health = await this.pdkHealth(pdkId, tempExtract, version)
       throwIfAborted(signal)
       if (health !== 'ok') {
@@ -4033,7 +4031,11 @@ function parseRegistry(value: unknown): ResourceRegistry {
   return {
     schema_version: 2,
     tools: Array.isArray(record.tools) ? record.tools.map(parseRegistryTool) : [],
-    pdks: Array.isArray(record.pdks) ? record.pdks.map(parseRegistryPdk) : [],
+    pdks: Array.isArray(record.pdks)
+      ? record.pdks
+          .map(parseRegistryPdk)
+          .filter((pdk) => pdk.id !== DEFAULT_ICS55_FAMILY_ID || pdk.versions.length > 0)
+      : [],
     mpcs: Array.isArray(record.mpcs) ? record.mpcs.map(parseRegistryMpc) : [],
   }
 }
@@ -4096,18 +4098,16 @@ function parseRegistryPdk(value: unknown): RegistryPdk {
   const versions = Array.isArray(record.versions)
     ? record.versions.map(parseRegistryPdkVersion)
     : []
-  if (id === DEFAULT_ICS55_FAMILY_ID) {
-    const defaultMajor = DEFAULT_ICS55_VERSION.split('.')[0]
-    const priority = (version: string) => Number(!version.startsWith(`${defaultMajor}.`))
-    versions.sort((a, b) => priority(a.version) - priority(b.version))
-  }
   return {
     id,
     display_name: readString(record.display_name) || id,
     description: readString(record.description),
     category: readString(record.category) || 'pdk',
     homepage: readString(record.homepage),
-    versions,
+    versions:
+      id === DEFAULT_ICS55_FAMILY_ID
+        ? versions.filter(({ version }) => isIcs55ReleaseCandidate(version))
+        : versions,
   }
 }
 
@@ -5317,14 +5317,10 @@ async function scanPdkDirectory(path: string): Promise<{
   let pdkId = name.toLowerCase().replace(/[^a-z0-9]+/g, '_')
 
   if (directories.includes('prtech') && directories.includes('IP')) {
-    name = 'ics55'
-    description = directories.some((directory) =>
-      /^IP\/STD_cell\/ICsprout55_SC9T_[^/]+$/.test(directory),
-    )
-      ? 'ICSPROUT 55nm 9T process library (ICS55 9T)'
-      : 'ICSPROUT 55nm 7T process library (ICS55 7T)'
+    name = DEFAULT_ICS55_FAMILY_ID
+    description = 'ICSPROUT 55nm 9T process library (ICS55 9T)'
     techNode = '55nm'
-    pdkId = 'ics55'
+    pdkId = DEFAULT_ICS55_FAMILY_ID
   } else if (directories.some((directory) => directory.startsWith('sky130'))) {
     name = 'SkyWater SKY130 PDK'
     description = 'SkyWater 130nm open-source PDK (auto-detected)'

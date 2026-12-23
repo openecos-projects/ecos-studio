@@ -26,7 +26,7 @@ async function fixture() {
           token: 'super-secret',
           'place.target_density': '/home/person/.ssh',
         },
-        pdk: { familyId: 'ics55', version: '1.0' },
+        pdk: { familyId: 'ics55', version: '2.0.0' },
         flow: { skip_steps: ['drc'] },
       },
       workspaceBindings: { inputs: { dut: source }, pdk: { root: '/home/person/pdk' } },
@@ -80,7 +80,7 @@ it('exports a deterministic digest and only allowlisted, measured fields to both
         )
         .digest('hex'),
     params: { 'floorplan.core_util': 0.78, 'design.frequency_mhz': 100 },
-    versions: { pdkVersion: '1.0', pdk: 'ics55', runtimeEcc: null },
+    versions: { pdkVersion: '2.0.0', pdk: 'ics55', runtimeEcc: null },
     summary: {
       staSetupWns: -0.1,
       lvsCount: 0,

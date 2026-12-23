@@ -7,8 +7,8 @@ describe('markdownFormatter', () => {
     workspacePath: '/projects/aes/ws_002',
     parameters: {
       Design: 'aes_128',
-      PDK: 'ic55',
-      PDK_VERSION: 'v1.0.0',
+      PDK: 'ics55',
+      PDK_VERSION: 'v2.0.0',
       ECC_TOOL: 'ecc-fe',
       ECC_VERSION: '1.4.2',
       ECOS_STUDIO_VERSION: '0.1.0-alpha.8',

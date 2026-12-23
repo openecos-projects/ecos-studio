@@ -74,7 +74,7 @@ function pdkResource(overrides: Partial<ResourceItem>): ResourceItem {
     category: 'pdk',
     status: 'available',
     installed_version: null,
-    available_versions: ['1.10.100'],
+    available_versions: ['2.0.0'],
     active_version: null,
     active: false,
     path: null,
@@ -114,11 +114,11 @@ describe('PluginToolsView PDK behavior', () => {
       pdkResource({
         status: 'error',
         error: 'Failed to download https://example.com/ics55.tar: HTTP 503',
-        available_versions: ['2.0.0', '1.10.103'],
-        mirror_available_versions: ['1.10.103'],
+        available_versions: ['2.0.0', '2.0.1'],
+        mirror_available_versions: ['2.0.1'],
         available_version_sizes: {
           '2.0.0': 150 * 1024 ** 2,
-          '1.10.103': 140 * 1024 ** 2,
+          '2.0.1': 140 * 1024 ** 2,
         },
       }),
     ]
@@ -129,7 +129,7 @@ describe('PluginToolsView PDK behavior', () => {
     expect(viewMocks.store.setMirrorPreference).toHaveBeenCalledWith('github')
     const version = wrapper.get('select[aria-label="ICS55 download version"]')
     expect(wrapper.get('.plugin-card-title small').text()).toBe('150.00 MB')
-    await version.setValue('1.10.103')
+    await version.setValue('2.0.1')
     expect(wrapper.get('.plugin-card-title small').text()).toBe('140.00 MB')
     await wrapper
       .findAll('button')
@@ -137,7 +137,7 @@ describe('PluginToolsView PDK behavior', () => {
       .trigger('click')
     expect(viewMocks.store.installResource).toHaveBeenLastCalledWith(
       'pdk:ics55',
-      '1.10.103',
+      '2.0.1',
       'cnb',
     )
     wrapper.unmount()
@@ -246,12 +246,12 @@ describe('PluginToolsView PDK behavior', () => {
   it('installs the selected registry version and retries that same version', async () => {
     for (const status of ['available', 'error'] as const) {
       viewMocks.store.resources = [
-        pdkResource({ status, available_versions: ['2.0.0', '1.10.103'] }),
+        pdkResource({ status, available_versions: ['2.0.0', '2.0.1'] }),
       ]
       const wrapper = mount(PluginToolsView)
       const selector = wrapper.get('select[aria-label="ICS55 download version"]')
       expect((selector.element as HTMLSelectElement).value).toBe('2.0.0')
-      await selector.setValue('1.10.103')
+      await selector.setValue('2.0.1')
       await wrapper
         .get(
           status === 'error'
@@ -261,7 +261,7 @@ describe('PluginToolsView PDK behavior', () => {
         .trigger('click')
       expect(viewMocks.store.installResource).toHaveBeenLastCalledWith(
         'pdk:ics55',
-        '1.10.103',
+        '2.0.1',
       )
       wrapper.unmount()
     }
@@ -272,7 +272,7 @@ describe('PluginToolsView PDK behavior', () => {
       pdkResource({}),
       pdkResource({
         status: 'installed',
-        installed_version: '1.10.100',
+        installed_version: '2.0.0',
         available_versions: [],
         path: '/pdks/ics55',
         source: 'managed',
@@ -298,7 +298,7 @@ describe('PluginToolsView PDK behavior', () => {
     viewMocks.store.resources = [
       pdkResource({
         status: 'installed',
-        installed_version: '1.10.100',
+        installed_version: '2.0.0',
         path: '/pdks/ics55',
         source: 'managed',
         actions: ['uninstall'],
@@ -352,7 +352,7 @@ describe('PluginToolsView PDK behavior', () => {
     viewMocks.store.resources = [
       pdkResource({
         status: 'error',
-        error: 'PDK validation failed for ics55 v1.10.102',
+        error: 'PDK validation failed for ics55 v2.0.1',
       }),
     ]
     viewMocks.store.installResource.mockClear()

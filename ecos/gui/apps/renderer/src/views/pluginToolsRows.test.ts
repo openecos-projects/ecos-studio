@@ -25,7 +25,7 @@ function resource(overrides: Partial<ResourceItem>): ResourceItem {
     category: 'pdk',
     status: 'available',
     installed_version: null,
-    available_versions: ['1.01'],
+    available_versions: ['2.0.0'],
     active_version: null,
     active: false,
     path: null,
@@ -86,6 +86,23 @@ describe('pluginToolsRows', () => {
     expect(row.version).toBe('latest')
   })
 
+  it('distinguishes ICS55 data identifiers and pinned commits from release numbers', () => {
+    const commit = '5'.repeat(40)
+    for (const [version, label] of [
+      ['ics55-v2', 'ics55-v2'],
+      [commit, commit],
+      ['v2-2026.10.28-r1', 'v2-2026.10.28-r1'],
+      ['2.0.0', 'v2.0.0'],
+      ['2', 'v2'],
+    ] as const) {
+      const row = resourceToRow(
+        resource({ status: 'installed', installed_version: version }),
+        undefined,
+      )
+      expect(row.version).toBe(label)
+    }
+  })
+
   it('maps an available registry PDK to an installable row', () => {
     const row = resourceToRow(resource({}), undefined)
 
@@ -93,7 +110,7 @@ describe('pluginToolsRows', () => {
       id: 'pdk:ics55',
       type: 'pdk',
       name: 'ICSPROUT 55nm PDK',
-      version: 'v1.01',
+      version: 'v2.0.0',
       sizeLabel: '411.99 MB',
       statusKind: 'available',
       statusText: 'Available',
@@ -131,10 +148,10 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'installed',
-        installed_version: '1.01',
-        active_version: '1.01',
+        installed_version: '2.0.0',
+        active_version: '2.0.0',
         active: true,
-        path: '/tmp/pdks/ics55/1.01',
+        path: '/tmp/pdks/ics55/2.0.0',
         actions: ['validate', 'uninstall'],
         health: { managed: true },
       }),
@@ -143,7 +160,7 @@ describe('pluginToolsRows', () => {
 
     expect(row.statusKind).toBe('installed')
     expect(row.statusText).toBe('Active')
-    expect(row.version).toBe('v1.01')
+    expect(row.version).toBe('v2.0.0')
   })
 
   it('maps progress to installing state', () => {
@@ -154,7 +171,7 @@ describe('pluginToolsRows', () => {
       phase: 'downloading',
       progress: 0.5,
       message:
-        'Downloading ICsprout 55nm PDK package 3/7: ics55_LLSC_H7CH_liberty.tar.bz2 (39.1 MB / 77.0 MB)...',
+        'Downloading ICsprout 55nm PDK package 3/7: ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2 (39.1 MB / 77.0 MB)...',
     })
 
     expect(row.statusKind).toBe('installing')
@@ -162,7 +179,7 @@ describe('pluginToolsRows', () => {
     expect(row).not.toHaveProperty('statusIcon')
     expect(row.progressPercent).toBe(50)
     expect(row.progressMessage).toBe(
-      'Downloading ICsprout 55nm PDK package 3/7: ics55_LLSC_H7CH_liberty.tar.bz2 (39.1 MB / 77.0 MB)...',
+      'Downloading ICsprout 55nm PDK package 3/7: ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2 (39.1 MB / 77.0 MB)...',
     )
   })
 
@@ -190,7 +207,7 @@ describe('pluginToolsRows', () => {
 
   it('keeps backend error details compact in visible row copy', () => {
     const error =
-      'Failed to download https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v1.10.100.tar.gz: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout)'
+      'Failed to download https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v2-2026.10.28.tar.gz: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout)'
     const row = resourceToRow(
       resource({
         status: 'error',
@@ -212,7 +229,7 @@ describe('pluginToolsRows', () => {
 
   it('prefers compact error summaries over registry descriptions on failed rows', () => {
     const error =
-      'Failed to download https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v1.10.100.tar.gz: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout)'
+      'Failed to download https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v2-2026.10.28.tar.gz: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout)'
     const row = resourceToRow(
       resource({
         status: 'error',
@@ -230,7 +247,7 @@ describe('pluginToolsRows', () => {
   it('compacts verbose resource messages for visible alerts', () => {
     expect(
       compactResourceMessage(
-        'Failed to download https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v1.10.100.tar.gz: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout)',
+        'Failed to download https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v2-2026.10.28.tar.gz: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout)',
       ),
     ).toBe('Connection timeout')
     expect(
@@ -466,7 +483,7 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'update_available',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         update_kind: 'version',
         actions: ['update'],
       }),
@@ -481,7 +498,7 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'update_available',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         update_kind: 'rebuild',
         actions: ['update'],
       }),
@@ -496,7 +513,7 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'update_available',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         actions: ['update'],
       }),
       undefined,
@@ -510,7 +527,7 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'installed',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         checksum_missing: true,
         actions: ['uninstall'],
       }),
@@ -526,7 +543,7 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'update_available',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         checksum_missing: true,
         actions: ['update'],
       }),
@@ -547,7 +564,7 @@ describe('pluginToolsRows', () => {
     const intact = resourceToRow(
       resource({
         status: 'installed',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         actions: ['uninstall'],
       }),
       undefined,
@@ -559,7 +576,7 @@ describe('pluginToolsRows', () => {
     const row = resourceToRow(
       resource({
         status: 'installed',
-        installed_version: '1.01',
+        installed_version: '2.0.0',
         health: {
           update_check: {
             checked_at: '2020-01-01T00:00:00Z',
@@ -578,7 +595,7 @@ describe('pluginToolsRows', () => {
 
   it('omits the last-checked footnote without an update check record', () => {
     const row = resourceToRow(
-      resource({ status: 'installed', installed_version: '1.01' }),
+      resource({ status: 'installed', installed_version: '2.0.0' }),
       undefined,
     )
 

@@ -6,11 +6,11 @@ describe('tech preview geometry', () => {
   it('converts cell pin rectangles from EDA coordinates to Pixi world coordinates', () => {
     const cell: TechCellMaster = {
       id: 1,
-      name: 'INVX1',
+      name: 'INVX1_9TSVT',
       type: 'CORE',
       origin: [0, 0],
-      size: [800, 1400],
-      site: 'core7',
+      size: [600, 1800],
+      site: 'SC9T_site',
       symmetry: [],
       pins: [
         {
@@ -25,12 +25,12 @@ describe('tech preview geometry', () => {
 
     const geometry = buildCellPreviewGeometry(cell)
 
-    expect(geometry.bounds).toEqual({ x: 0, y: 0, w: 800, h: 1400 })
+    expect(geometry.bounds).toEqual({ x: 0, y: 0, w: 600, h: 1800 })
     expect(geometry.rects[0]).toMatchObject({
       layerId: 7,
       kind: 'pin',
       name: 'A',
-      world: { x: 0, y: 1300, w: 200, h: 100 },
+      world: { x: 0, y: 1700, w: 200, h: 100 },
     })
   })
 

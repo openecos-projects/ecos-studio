@@ -122,7 +122,7 @@ describe('Workspace creation validation request', () => {
     try {
       const pdkRoot = join(root, 'ics55')
       await mkdir(pdkRoot)
-      await writeFile(join(pdkRoot, 'VERSION'), 'ics55-v1')
+      await writeFile(join(pdkRoot, 'VERSION'), 'ics55-v2')
       const inventory = new PdkInventoryService({
         inventoryPath: join(root, 'pdk-inventory.json'),
         managedRoot: join(root, 'managed-pdks'),
@@ -220,7 +220,7 @@ describe('Workspace creation validation request', () => {
   it('reads the stored Requirement from project.json without migrating the Project', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
     try {
-      const stored = { familyId: 'ics55', manualConfig: null, version: 'ics55-v1' }
+      const stored = { familyId: 'ics55', manualConfig: null, version: 'ics55-v2' }
       const projectRoot = join(root, 'project')
       const legacyRoot = join(root, 'legacy')
       await mkdir(projectRoot)

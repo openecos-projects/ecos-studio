@@ -9,10 +9,12 @@ import {
   type PdkResolveBindingRequest,
   type PdkWorkspaceValidationRequest,
   type ProjectManifest,
+  DEFAULT_ICS55_FAMILY_ID,
   MPC66_V1_INTERFACE,
   isValidMpcSpecPath,
   validateMpcManifest,
 } from '@ecos-studio/shared'
+import { isIcs55ReleaseCandidate } from './ics55Pdk'
 import type {
   PdkInventoryService,
   PdkWorkspacePreviewRequest,
@@ -301,13 +303,22 @@ export async function prepareWorkspaceOpenBinding(
     .catch(() => null)
   const pdk = bindingRequirement
   if (!pdk || typeof pdk.familyId !== 'string') return { directory }
+  if (
+    pdk.familyId.trim().toLowerCase() === DEFAULT_ICS55_FAMILY_ID &&
+    typeof pdk.version === 'string' &&
+    pdk.version &&
+    pdk.version !== 'unversioned' &&
+    !isIcs55ReleaseCandidate(pdk.version)
+  ) {
+    throw new Error('ICS55 9T required')
+  }
 
   const project = await dependencies.eccRuntimeService
     ?.discoverProject(directory)
     .catch(() => null)
   if (!project) return { directory }
   const { projectId, projectRoot } = project
-  // ECC pdk.version is the stdcell name, not the inventory package version.
+  // ECC records the PDK data version. The inventory pins the release or commit.
   const pdkRequirement = {
     familyId: pdk.familyId,
     version: null,

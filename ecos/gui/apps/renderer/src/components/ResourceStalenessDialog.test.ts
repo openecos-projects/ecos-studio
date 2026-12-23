@@ -47,8 +47,8 @@ const TOOL_ITEM: ResourceStalenessItem = {
 const PDK_ITEM: ResourceStalenessItem = {
   id: 'pdk-install-1',
   display_name: 'ICS55 PDK',
-  installed_version: '1.0.0',
-  latest_version: '1.0.0',
+  installed_version: '2.0.0',
+  latest_version: '2.0.0',
   update_kind: 'rebuild',
 }
 
@@ -323,7 +323,7 @@ describe('ResourceStalenessDialog', () => {
   })
   it('requires reconfiguration for a PDK version upgrade instead of retrying an old workspace binding', async () => {
     pluginStore.resources = [
-      { id: 'pdk:ics55:managed:1.0.0', name: 'ics55', type: 'pdk' },
+      { id: 'pdk:ics55:managed:2.0.0', name: 'ics55', type: 'pdk' },
     ]
     const wrapper = mount(ResourceStalenessDialog, { global: { plugins: [PrimeVue] } })
     const retry = vi.fn(async (_allowStale: boolean) => undefined)
@@ -331,8 +331,8 @@ describe('ResourceStalenessDialog', () => {
       [
         {
           ...PDK_ITEM,
-          id: 'pdk:ics55:managed:1.0.0',
-          latest_version: '2.0.0',
+          id: 'pdk:ics55:managed:2.0.0',
+          latest_version: '2.0.1',
           update_kind: 'version',
         },
       ],

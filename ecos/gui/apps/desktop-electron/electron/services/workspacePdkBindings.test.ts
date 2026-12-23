@@ -11,7 +11,7 @@ import {
 function createDependencies(
   requirement: Record<string, unknown> = {
     familyId: 'ics55',
-    version: '1.0.0',
+    version: '2.0.0',
     mode: 'manual',
     files: [
       { fileId: 'tech', role: 'tech', reference: 'tech.lef' },
@@ -49,7 +49,7 @@ function createDependencies(
         resolveBinding: vi.fn(),
         validateWorkspace: vi
           .fn()
-          .mockResolvedValue({ root: '/pdks/ics55', version: '1.0.0' }),
+          .mockResolvedValue({ root: '/pdks/ics55', version: '2.0.0' }),
       },
       projectManagementReadService: {
         readManifest: vi.fn(),
@@ -78,6 +78,18 @@ function createDependencies(
 }
 
 describe('prepareWorkspaceOpenBinding', () => {
+  it('rejects an incompatible data version before looking up an installation', async () => {
+    const { dependencies } = createDependencies({
+      familyId: 'ics55',
+      version: 'incompatible',
+      mode: 'default',
+    })
+    await expect(
+      prepareWorkspaceOpenBinding(dependencies, '/projects/demo/runs/workspace'),
+    ).rejects.toThrow(/ICS55 9T/)
+    expect(dependencies.pdkInventoryService.validateWorkspace).not.toHaveBeenCalled()
+  })
+
   it('resolves portable PDK and MPC requirements on the current machine', async () => {
     const { dependencies } = createDependencies()
 
@@ -89,7 +101,7 @@ describe('prepareWorkspaceOpenBinding', () => {
         inputs: {},
         pdk: {
           root: '/pdks/ics55',
-          version: '1.0.0',
+          version: '2.0.0',
           files: {
             tech: '/pdks/ics55/tech.lef',
             lef: '/pdks/ics55/cells.lef',
@@ -106,15 +118,15 @@ describe('prepareWorkspaceOpenBinding', () => {
     })
   })
 
-  it('does not match ECC stdcell version against the inventory package version', async () => {
+  it('does not match ECC PDK data version against the inventory package version', async () => {
     const { dependencies } = createDependencies({
       familyId: 'ics55',
-      version: 'V1p10C100',
+      version: 'v2',
       mode: 'default',
     })
     dependencies.pdkInventoryService.validateWorkspace.mockResolvedValue({
-      root: '/pdks/ics55/1.10.102',
-      version: '1.10.102',
+      root: '/pdks/ics55/2.0.0',
+      version: '2.0.0',
     })
 
     await expect(
@@ -124,8 +136,8 @@ describe('prepareWorkspaceOpenBinding', () => {
       workspaceBindings: {
         inputs: {},
         pdk: {
-          root: '/pdks/ics55/1.10.102',
-          version: '1.10.102',
+          root: '/pdks/ics55/2.0.0',
+          version: '2.0.0',
         },
       },
     })
@@ -319,23 +331,23 @@ describe('prepareWorkspaceCreateBinding', () => {
       projectId: 'proj_demo',
       projectRoot: '/projects/demo',
       targetDirectory: '/projects/demo/runs/workspace',
-      pdkInstallationId: 'pdk:ics55:managed:1.10.102',
-      pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '1.10.102' },
+      pdkInstallationId: 'pdk:ics55:managed:2.0.0',
+      pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '2.0.0' },
       workspaceBindings: { inputs: {}, pdk: {} },
       workspaceSpec: { pdk: { familyId: 'ics55', mode: 'default' } },
     })
 
     expect(dependencies.pdkInventoryService.resolveBinding).not.toHaveBeenCalled()
     expect(dependencies.pdkInventoryService.bindInstallation).toHaveBeenCalledWith({
-      installationId: 'pdk:ics55:managed:1.10.102',
-      requirement: { familyId: 'ics55', manualConfig: null, version: '1.10.102' },
+      installationId: 'pdk:ics55:managed:2.0.0',
+      requirement: { familyId: 'ics55', manualConfig: null, version: '2.0.0' },
       projectId: 'proj_demo',
       projectRoot: '/projects/demo',
     })
     expect(dependencies.pdkInventoryService.validateWorkspace).toHaveBeenCalledWith({
       projectId: 'proj_demo',
       projectRoot: '/projects/demo',
-      requirement: { familyId: 'ics55', manualConfig: null, version: '1.10.102' },
+      requirement: { familyId: 'ics55', manualConfig: null, version: '2.0.0' },
     })
   })
 
@@ -367,7 +379,7 @@ describe('prepareWorkspaceCreateBinding', () => {
       projectId: 'proj_demo',
       projectRoot: '/projects/demo',
       targetDirectory: '/projects/demo/runs/workspace',
-      pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '1.0.0' },
+      pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '2.0.0' },
       workspaceBindings: {
         inputs: {},
         mpc: { template: {} },
@@ -411,7 +423,7 @@ describe('prepareWorkspaceCreateBinding', () => {
         projectId: 'proj_demo',
         projectRoot: '/projects/demo',
         targetDirectory: '/projects/demo/runs/workspace',
-        pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '1.0.0' },
+        pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '2.0.0' },
         workspaceBindings: {},
         workspaceSpec: {
           mpc: {
@@ -453,7 +465,7 @@ describe('prepareWorkspaceCreateBinding', () => {
         projectId: 'proj_demo',
         projectRoot: '/projects/demo',
         targetDirectory: '/projects/demo/runs/workspace',
-        pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '1.0.0' },
+        pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '2.0.0' },
         workspaceBindings: { inputs: {}, pdk: { root: '/renderer/pdk' } },
         workspaceSpec: {
           mpc: { resourceId: 'mpc:frame', version: '2.0.0', designId: 'gcd' },
@@ -465,7 +477,7 @@ describe('prepareWorkspaceCreateBinding', () => {
 })
 
 describe('previewWorkspaceCreateBinding', () => {
-  const requirement = { familyId: 'ics55', manualConfig: null, version: '1.0.0' }
+  const requirement = { familyId: 'ics55', manualConfig: null, version: '2.0.0' }
   const createRequest = (overrides: Record<string, unknown> = {}) => ({
     commandId: 'create-1',
     projectId: 'proj_demo',

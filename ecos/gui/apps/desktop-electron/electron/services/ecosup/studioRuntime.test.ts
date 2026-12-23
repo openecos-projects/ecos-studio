@@ -62,6 +62,13 @@ it('exposes the candidate ECC during first verification and rolls back either ac
   expect(runtime.profileBinding()).toBeUndefined()
   expect(bind).not.toHaveBeenCalled()
 
+  await writeFile(join(pdk, 'VERSION'), 'unknown')
+  await expect(activate(first)).rejects.toThrow('Expected ics55-v2')
+  expect(options.externalEccBinDir).toBeUndefined()
+  expect(runtime.profileBinding()).toBeUndefined()
+  expect(bind).not.toHaveBeenCalled()
+
+  await writeFile(join(pdk, 'VERSION'), 'ics55-v2')
   await activate(first)
   expect(probe).toHaveBeenCalledExactlyOnceWith(first.bin, first)
   expect(runtime.profileBinding()).toBe(first)
@@ -72,31 +79,36 @@ it('exposes the candidate ECC during first verification and rolls back either ac
   expect(runtime.profileBinding()).toBe(first)
 })
 
-it('falls back to a ready 9T PDK from inventory when inherited PDK env points to legacy v1', async ({
+it('falls back to a ready 9T PDK from inventory when the inherited root is invalid', async ({
   onTestFinished,
 }) => {
   const root = await mkdtemp(join(tmpdir(), 'studio-runtime-pdk-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
-  const legacyV1 = join(root, 'pdk-v1')
-  const managedV2 = join(root, 'pdk-v2')
-  await mkdir(legacyV1)
-  await mkdir(managedV2)
-  await writeFile(join(managedV2, 'VERSION'), 'ics55-v2\n')
+  const invalidRoot = join(root, 'invalid-pdk')
+  const managedRoot = join(root, 'managed-pdk')
+  await mkdir(invalidRoot)
+  await writeFile(join(invalidRoot, 'VERSION'), 'ics55-v2')
+  await mkdir(join(managedRoot, 'IP', 'STD_cell', 'ICsprout55_SC9T_BASIC_SVT'), {
+    recursive: true,
+  })
   const options: EccRuntimeEnvOptions = {
     appPath: root,
     cwd: root,
     userDataPath: root,
-    env: { HOME: root, CHIPCOMPILER_ICS55_PDK_ROOT: legacyV1 },
+    env: { HOME: root, CHIPCOMPILER_ICS55_PDK_ROOT: invalidRoot },
     platform: 'linux',
     isPackaged: false,
   }
   const resources = new ResourceManagerService({
     resourcesDir: join(root, 'resources'),
     pdksDir: join(root, 'pdks'),
-    verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+    verifyIcs55Root: async (candidate) => {
+      if (candidate === invalidRoot) throw new Error('Missing 9T cell LEFs')
+      return { techLef: 'tech.lef', cellLefs: [], liberty: [] }
+    },
   })
   await resources.getPdkInventoryService().importInstallation({
-    root: managedV2,
+    root: managedRoot,
     displayName: 'ICS55 9T 2.0.0',
     familyId: 'ics55',
     version: '2.0.0',
@@ -115,8 +127,26 @@ it('falls back to a ready 9T PDK from inventory when inherited PDK env points to
   )
   const resolved = await runtime.agentEnvironment({
     PATH: '/usr/bin',
-    CHIPCOMPILER_ICS55_PDK_ROOT: legacyV1,
+    CHIPCOMPILER_ICS55_PDK_ROOT: invalidRoot,
   })
-  expect(resolved.ECC_PDK_ROOT).toBe(managedV2)
-  expect(resolved.CHIPCOMPILER_ICS55_PDK_ROOT).toBe(managedV2)
+  expect(resolved.ECC_PDK_ROOT).toBe(managedRoot)
+  expect(resolved.CHIPCOMPILER_ICS55_PDK_ROOT).toBe(managedRoot)
+
+  const explicitRoot = join(root, 'explicit-pdk')
+  await mkdir(explicitRoot)
+  await writeFile(join(explicitRoot, 'VERSION'), 'ics55-v2')
+  const preferred = await runtime.agentEnvironment({
+    ECC_PDK_ROOT: explicitRoot,
+    CHIPCOMPILER_ICS55_PDK_ROOT: invalidRoot,
+  })
+  expect(preferred.ECC_PDK_ROOT).toBe(explicitRoot)
+  expect(preferred.CHIPCOMPILER_ICS55_PDK_ROOT).toBe(explicitRoot)
+
+  await rm(managedRoot, { recursive: true })
+  const unavailable = await runtime.agentEnvironment({
+    ECC_PDK_ROOT: invalidRoot,
+    CHIPCOMPILER_ICS55_PDK_ROOT: invalidRoot,
+  })
+  expect(unavailable.ECC_PDK_ROOT).toBeUndefined()
+  expect(unavailable.CHIPCOMPILER_ICS55_PDK_ROOT).toBeUndefined()
 })

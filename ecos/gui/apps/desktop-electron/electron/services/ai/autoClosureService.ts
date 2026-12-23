@@ -8,6 +8,7 @@ import {
   pickBestClosureCandidate,
 } from '@ecos/ai-core/closure'
 import {
+  DEFAULT_ICS55_DATA_VERSION,
   parseQorReport,
   type DesktopAutoClosureLaunchRequest,
   type DesktopAutoClosureStatusResult,
@@ -22,6 +23,7 @@ import {
   withSourceDirectory,
 } from '../studioSourcesJail'
 import { isPathWithinRoot } from '../pathScope'
+import { isIcs55ReleaseCandidate, isIcs55V2Release } from '../ics55Pdk'
 import { readProjectManifest, readWorkspaceFlowFile } from '../eccCli/persistedState'
 import { workspaceFlowStepStatus } from '../workspaceQorAnalysis'
 
@@ -211,6 +213,9 @@ export class AutoClosureService {
         requirementFamily === 'ics55' ||
         (!explicitPdk && !requirementFamily && eccPdk.name?.toLowerCase() === 'ics55')
       if (!isIcs55) throw Error('ICS55 PDK required')
+      const requiredVersion = base.pdk_requirement?.version?.trim()
+      if (requiredVersion && !isIcs55ReleaseCandidate(requiredVersion))
+        throw Error('ICS55 9T required')
       const rawPdk =
         base.pdk_root?.trim() || eccPdk.root || (await this.runner.defaultPdk?.())?.trim()
       if (rawPdk) {
@@ -219,7 +224,7 @@ export class AutoClosureService {
         const version = await text(pdk, 'VERSION', 128)
         if (
           version !== null
-            ? version.trim() !== 'ics55-v2'
+            ? version.trim() !== DEFAULT_ICS55_DATA_VERSION
             : !(
                 await lstat(join(pdk, 'IP/STD_cell/ICsprout55_SC9T_BASIC_SVT')).catch(
                   () => null,
@@ -227,9 +232,8 @@ export class AutoClosureService {
               )?.isDirectory()
         )
           throw Error('ICS55 9T required')
-      } else if (base.pdk_requirement?.version?.trim()) {
-        if (base.pdk_requirement.version.trim() !== 'ics55-v2')
-          throw Error('ICS55 9T required')
+      } else if (requiredVersion) {
+        if (!isIcs55V2Release(requiredVersion)) throw Error('ICS55 9T required')
       } else {
         throw Error('ICS55 PDK required')
       }

@@ -96,9 +96,12 @@ export function formatResourceSizeMb(sizeMb: number): string {
 }
 
 export function formatResourceVersion(version: string): string {
-  const normalized = String(version).trim().replace(/^v/i, '')
+  const normalized = String(version).trim()
   if (!normalized) return '-'
-  return normalized.toLowerCase() === 'latest' ? 'latest' : `v${normalized}`
+  if (/^v?latest$/i.test(normalized)) return 'latest'
+  // A pinned commit may start with a digit, but is not a release number.
+  if (/^[0-9a-f]{40}$/i.test(normalized)) return normalized
+  return normalized.replace(/^v?(?=\d)/i, 'v')
 }
 
 function versionLabel(resource: ResourceItem): string {

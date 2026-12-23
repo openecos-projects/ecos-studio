@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { compareReleaseVersions } from './ecosup/ecosupUpdates'
 import { isDeepStrictEqual } from 'node:util'
 import { homedir } from 'node:os'
-import { mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { DEFAULT_ICS55_DATA_VERSION, DEFAULT_ICS55_FAMILY_ID } from '@ecos-studio/shared'
 import type {
@@ -24,6 +24,7 @@ import {
   type PdkInventoryFile,
   type PdkInventoryBinding,
 } from './pdkInventoryMigration'
+import { ics55DataVersion, isIcs55ReleaseCandidate } from './ics55Pdk'
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 
@@ -54,7 +55,10 @@ export function selectDefaultIcs55Pdk(installations: PdkInstallationSnapshot[]) 
   return installations
     .filter(
       (pdk) =>
-        pdk.familyId === 'ics55' && pdk.readiness === 'ready' && pdk.supportsEccDefaults,
+        pdk.familyId === DEFAULT_ICS55_FAMILY_ID &&
+        pdk.readiness === 'ready' &&
+        pdk.supportsEccDefaults &&
+        (!pdk.version || isIcs55ReleaseCandidate(pdk.version)),
     )
     .sort(
       (a, b) =>
@@ -612,21 +616,15 @@ export class PdkInventoryService {
       'readiness' | 'reason' | 'supportsEccDefaults' | 'defaultResources'
     > & { dataVersion: string | null }
   > {
-    const marker = (
-      await readFile(join(root, 'VERSION'), 'utf8').catch((error) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
-        throw error
-      })
-    ).trim()
-    const major = release?.match(/^([12])\./)?.[1]
-    let dataVersion = marker || (major === '1' ? 'ics55-v1' : null)
+    let dataVersion: string | null = null
     try {
-      if (!release && !dataVersion && (await hasIcs55NineTrackCells(root))) {
-        dataVersion = DEFAULT_ICS55_DATA_VERSION
+      dataVersion = await ics55DataVersion(root)
+      if (release && !isIcs55ReleaseCandidate(release)) {
+        throw new Error(`Unsupported ICS55 release ${release}`)
       }
-      if (major && dataVersion !== `ics55-v${major}`) {
+      if (dataVersion !== DEFAULT_ICS55_DATA_VERSION) {
         throw new Error(
-          `PDK VERSION ${marker || '(missing)'} does not match registry version ${release}`,
+          `Expected ${DEFAULT_ICS55_DATA_VERSION}, found PDK VERSION ${dataVersion || '(missing)'}`,
         )
       }
       if (!this.options.verifyIcs55Root)
@@ -673,9 +671,7 @@ export class PdkInventoryService {
       }
       const { dataVersion, ...health } = await this.inspectIcs55Root(
         installation.root,
-        installation.ownership === 'managed'
-          ? (installation.version ?? undefined)
-          : undefined,
+        installation.version ?? undefined,
         refresh,
       )
       return {
@@ -737,19 +733,6 @@ export class PdkInventoryService {
       release()
     }
   }
-}
-
-async function hasIcs55NineTrackCells(root: string): Promise<boolean> {
-  const cells = await readdir(join(root, 'IP', 'STD_cell'), {
-    withFileTypes: true,
-  }).catch((error) => {
-    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
-      return []
-    throw error
-  })
-  return cells.some(
-    (cell) => cell.isDirectory() && cell.name.startsWith('ICsprout55_SC9T_'),
-  )
 }
 
 async function canonicalDirectory(path: string): Promise<string> {

@@ -1,13 +1,13 @@
-import { readFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
+import { DEFAULT_ICS55_DATA_VERSION } from '@ecos-studio/shared'
+import { ics55DataVersion } from './ics55Pdk'
 import { executable, trustedAgentPath, type discoverAgent } from './agentDiscovery'
 
 type Found = Awaited<ReturnType<typeof discoverAgent>>
 
 export async function isNineTrackPdk(root?: string) {
   if (!root || !isAbsolute(root)) return false
-  const version = await readFile(join(root, 'VERSION'), 'utf8').catch(() => '')
-  return version.trim() === 'ics55-v2'
+  return (await ics55DataVersion(root).catch(() => null)) === DEFAULT_ICS55_DATA_VERSION
 }
 
 // The v1 probe only checks the two CLI entry points. Verify the runtime
