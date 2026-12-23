@@ -23,7 +23,7 @@ import {
   parseSetEntries,
   rankTuningCandidates,
 } from '@ecos/ai-core/tuning'
-import { enabled, plan } from './runnerPlanner'
+import { buildPlannerQorContext, enabled, plan } from './runnerPlanner'
 
 const now = () => new Date().toISOString()
 const steps = ECC_FLOW_STEPS.map(persistedStepName)
@@ -112,10 +112,17 @@ async function newRound(ctx: ExecutionContext) {
     timingTight: (m?.setupWns ?? 0) < 0,
   })
   const managed = enabled(ctx) && ['auto', 'managed_llm'].includes(t.plannerMode)
+  const latestOutcome = Object.values(ctx.job.outcomes).at(-1)
+  const qorContext = buildPlannerQorContext(latestOutcome)
   const proposed = managed
     ? await plan(
         ctx,
-        { metrics: m, objective: t.targets.objective, round: t.currentRound + 1 },
+        {
+          metrics: m,
+          objective: t.targets.objective,
+          round: t.currentRound + 1,
+          ...(qorContext ? { qorContext } : {}),
+        },
         t.budget.candidatesPerRound,
       )
     : undefined
@@ -154,6 +161,23 @@ function prune(ctx: ExecutionContext, outcome: EccOutcome, step: string) {
     }
   }
   if (step === 'timing_optimization') {
+    if (
+      outcome.preRouteEarlyWarning?.triggered &&
+      outcome.preRouteEarlyWarning.severity === 'PRUNE'
+    ) {
+      const warning = outcome.preRouteEarlyWarning
+      return {
+        stage: step,
+        reason: 'pruned_pre_route_congestion' as const,
+        stdCellUtilization: m.stdCellUtilization ?? null,
+        congestionSeverity: m.congestionSeverity ?? null,
+        setupWnsNs: m.setupWns,
+        thresholdDetail:
+          warning.reasons.join('; ') ||
+          `std_ut>${warning.std_ut_guard} / cong>${warning.congestion_limit}`,
+        summary: warning.recommended_action ?? '布线前早期预警触发剪枝',
+      }
+    }
     const estimate = estimateBackendInflationSafetyWindow({
       priors: ctx.job.priors,
       cellCount: outcome.cellCount,

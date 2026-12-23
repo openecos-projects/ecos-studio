@@ -50,6 +50,7 @@ export default {
   analysisStatusPhysicalFail: '物理验证失败',
   analysisStatusStale: '已过期',
   analysisStatusSuccess: '成功',
+  analysisStatusTimingFail: '时序未收敛',
   analysisStatusUnknown: '未知',
   analysisStatusWarn: '警告',
   antennaVerificationStep: '天线效应验证',

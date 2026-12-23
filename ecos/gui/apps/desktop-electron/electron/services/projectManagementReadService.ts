@@ -2,7 +2,9 @@ import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   ENGINEERING_SNAPSHOT_MAX_BYTES,
+  enrichQorSnapshotExtensionWithReport,
   parseEngineeringSnapshotJson,
+  parseQorReport,
 } from '@ecos-studio/shared'
 import type {
   DesktopFrontendWorkspaceTextsRequest,
@@ -11,6 +13,7 @@ import type {
   DesktopProjectManagementWorkspaceStepConfigurationResult,
   EngineeringSnapshotValidationResult,
   ProjectManifest,
+  QorReport,
 } from '@ecos-studio/shared'
 import { projectManagementFrontendWorkspaceSummaryPaths } from '@ecos-studio/shared'
 import { hasLegacyRunsLayout } from './eccCli/legacyMigration'
@@ -20,6 +23,7 @@ const PROJECT_MANIFEST_MAX_BYTES = 512 * 1024
 export const PROJECT_FINDINGS_ARTIFACT_MAX_BYTES = 1024 * 1024
 export const PROJECT_BINARY_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024
 const FRONTEND_REPORT_MAX_BYTES = 1024 * 1024
+const QOR_REPORT_MAX_BYTES = 4 * 1024 * 1024
 const frontendReportPaths = new Set<string>(
   projectManagementFrontendWorkspaceSummaryPaths,
 )
@@ -397,7 +401,8 @@ export class ProjectManagementReadService {
           },
         }
       }
-      const validated = parseEngineeringSnapshotJson(file.bytes)
+      const parsedSnapshot = parseEngineeringSnapshotJson(file.bytes)
+      const validated = await enrichSnapshotQorExtension(workspaceRoot, parsedSnapshot)
       if (!validated.ok || !validated.snapshot.stalePredecessor) {
         return { ...validated, readBytes }
       }
@@ -670,6 +675,64 @@ async function readVerifiedArtifactBytes(
     return { ok: true, bytes: buffer.subarray(0, offset) }
   } finally {
     await handle.close()
+  }
+}
+
+async function readOptionalQorReport(workspaceRoot: string): Promise<QorReport | null> {
+  try {
+    const reportPath = await realpath(join(workspaceRoot, 'home', 'qor_report.json'))
+    if (!isPathWithinRoot(reportPath, workspaceRoot)) return null
+    const handle = await open(reportPath, 'r')
+    try {
+      const info = await handle.stat()
+      if (!info.isFile() || info.size > QOR_REPORT_MAX_BYTES) return null
+      const buffer = Buffer.alloc(QOR_REPORT_MAX_BYTES + 1)
+      let offset = 0
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          offset,
+          buffer.length - offset,
+          offset,
+        )
+        if (bytesRead === 0) break
+        offset += bytesRead
+      }
+      if (offset > QOR_REPORT_MAX_BYTES) return null
+      return parseQorReport(buffer.subarray(0, offset).toString('utf8'))
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+async function enrichSnapshotQorExtension(
+  workspaceRoot: string,
+  validated: EngineeringSnapshotValidationResult,
+): Promise<EngineeringSnapshotValidationResult> {
+  if (
+    !validated.ok ||
+    validated.sections.qorSnapshotExtension.status !== 'ready' ||
+    validated.sections.qorSnapshotExtension.data.status !== 'available'
+  ) {
+    return validated
+  }
+  const report = await readOptionalQorReport(workspaceRoot)
+  if (!report) return validated
+  return {
+    ...validated,
+    sections: {
+      ...validated.sections,
+      qorSnapshotExtension: {
+        ...validated.sections.qorSnapshotExtension,
+        data: enrichQorSnapshotExtensionWithReport(
+          validated.sections.qorSnapshotExtension.data,
+          report,
+        ),
+      },
+    },
   }
 }
 

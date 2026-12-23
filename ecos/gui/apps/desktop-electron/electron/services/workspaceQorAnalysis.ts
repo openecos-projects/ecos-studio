@@ -154,6 +154,18 @@ function snapshotQorProjection(
         score: score.value,
         scalarStatus: score.scalarStatus,
         signoffStatus: signoffStatus as 'ready' | 'attention' | 'blocked',
+        ...(rated?.feasibility.verdict !== undefined
+          ? { feasibilityVerdict: rated.feasibility.verdict }
+          : {}),
+        ...(rated?.feasibility.failureDomain !== undefined
+          ? { failureDomain: rated.feasibility.failureDomain }
+          : {}),
+        ...(rated?.feasibility.closureGap !== undefined
+          ? { closureGap: rated.feasibility.closureGap }
+          : {}),
+        ...(rated?.qualityPotentialScore !== undefined
+          ? { qualityPotentialScore: rated.qualityPotentialScore }
+          : {}),
       }
     : null
 

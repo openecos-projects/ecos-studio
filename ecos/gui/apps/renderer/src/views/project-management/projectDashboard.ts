@@ -129,6 +129,12 @@ export interface DashboardQorDimension {
   hint?: string
 }
 
+export interface DashboardQorDiagnosisIntervention {
+  hypothesis: string
+  rerunFromStep?: string | null
+  paramPatch?: Record<string, string | number | boolean | string[]> | null
+}
+
 export interface DashboardQorDiagnosis {
   id: string
   state: string
@@ -137,7 +143,10 @@ export interface DashboardQorDiagnosis {
   confidence: string
   evidence: string[]
   interventions: string[]
+  interventionDetails?: DashboardQorDiagnosisIntervention[]
   validationRequired: string | null
+  priorityTier?: number | null
+  rootCauseCode?: string | null
 }
 
 export interface DashboardQorInsights {
@@ -147,13 +156,20 @@ export interface DashboardQorInsights {
   scoringEngine?: EccQorSnapshotExtension['scoringEngine']
   interimScore?: number | null
   interimStatus?: QorScalarStatus | null
+  qualityPotentialScore?: number | null
+  qualityPotentialStatus?: QorScalarStatus | null
   calibrationPreset?: string | null
+  priorsSource?: EccQorSnapshotExtension['priorsSource']
   scoreTone: DashboardTone
   dimensions: DashboardQorDimension[]
   diagnoses: DashboardQorDiagnosis[]
+  prescriptions?: EccQorSnapshotExtension['prescriptions']
   evidence: EccQorSnapshotExtension['evidence'] | null
   feasibility: EccQorSnapshotExtension['feasibility'] | null
   power: EccQorSnapshotExtension['power'] | null
+  criticalPathAnatomy?: EccQorSnapshotExtension['criticalPathAnatomy']
+  stageTrajectory?: EccQorSnapshotExtension['stageTrajectory']
+  preRouteEarlyWarning?: EccQorSnapshotExtension['preRouteEarlyWarning']
 }
 
 const QOR_DIMENSION_LABELS: Record<string, string> = {
@@ -333,27 +349,76 @@ export function buildDashboardQorInsights(
     scoringEngine: extension.scoringEngine,
     interimScore: extension.interimScore,
     interimStatus: extension.interimStatus,
+    ...(extension.qualityPotentialScore !== undefined
+      ? { qualityPotentialScore: extension.qualityPotentialScore }
+      : {}),
+    ...(extension.qualityPotentialStatus !== undefined
+      ? { qualityPotentialStatus: extension.qualityPotentialStatus }
+      : {}),
     calibrationPreset: extension.calibrationPreset,
+    ...(extension.priorsSource !== undefined
+      ? { priorsSource: extension.priorsSource }
+      : {}),
     scalarStatus: extension.scalarStatus,
     scoreTone: scoreTone(extension.scalarStatus),
     dimensions: Object.entries(extension.qphys).map(([key, dimension]) =>
       qorDimension(key, dimension, extension.power),
     ),
-    diagnoses: extension.diagnoses.map((diagnosis) => ({
-      id: diagnosis.diagnosisId,
-      state: diagnosis.state,
-      tone: diagnosisTone(diagnosis.state),
-      severity: diagnosis.severity,
-      confidence: diagnosis.confidence,
-      evidence: diagnosis.triggerFeatures,
-      interventions: diagnosis.interventions
-        .map((intervention) => intervention.hypothesis)
-        .filter(Boolean),
-      validationRequired: diagnosis.validationRequired,
-    })),
+    diagnoses: extension.diagnoses.map((diagnosis) => {
+      const hasInterventionMeta = diagnosis.interventions.some(
+        (item) =>
+          item.rerunFromStep != null ||
+          (item.paramPatch != null && Object.keys(item.paramPatch).length > 0),
+      )
+      return {
+        id: diagnosis.diagnosisId,
+        state: diagnosis.state,
+        tone: diagnosisTone(diagnosis.state),
+        severity: diagnosis.severity,
+        confidence: diagnosis.confidence,
+        evidence: diagnosis.triggerFeatures,
+        interventions: diagnosis.interventions
+          .map((intervention) => intervention.hypothesis)
+          .filter(Boolean),
+        ...(hasInterventionMeta
+          ? {
+              interventionDetails: diagnosis.interventions
+                .filter((item) => Boolean(item.hypothesis))
+                .map((item) => ({
+                  hypothesis: item.hypothesis,
+                  ...(item.rerunFromStep !== undefined
+                    ? { rerunFromStep: item.rerunFromStep }
+                    : {}),
+                  ...(item.paramPatch !== undefined
+                    ? { paramPatch: item.paramPatch }
+                    : {}),
+                })),
+            }
+          : {}),
+        validationRequired: diagnosis.validationRequired,
+        ...(diagnosis.priorityTier !== undefined
+          ? { priorityTier: diagnosis.priorityTier }
+          : {}),
+        ...(diagnosis.rootCauseCode !== undefined
+          ? { rootCauseCode: diagnosis.rootCauseCode }
+          : {}),
+      }
+    }),
+    ...(extension.prescriptions !== undefined
+      ? { prescriptions: extension.prescriptions }
+      : {}),
     evidence: extension.evidence,
     feasibility: extension.feasibility,
     power: extension.power,
+    ...(extension.criticalPathAnatomy !== undefined
+      ? { criticalPathAnatomy: extension.criticalPathAnatomy }
+      : {}),
+    ...(extension.stageTrajectory !== undefined
+      ? { stageTrajectory: extension.stageTrajectory }
+      : {}),
+    ...(extension.preRouteEarlyWarning !== undefined
+      ? { preRouteEarlyWarning: extension.preRouteEarlyWarning }
+      : {}),
   }
 }
 

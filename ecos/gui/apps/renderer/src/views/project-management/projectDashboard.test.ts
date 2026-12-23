@@ -347,6 +347,59 @@ describe('buildDashboardQorInsights', () => {
       hint: expect.stringContaining('excluded from the overall QoR score'),
     })
   })
+
+  it('passes through optional additive V5 QoR extension fields without mutating legacy shapes', () => {
+    const summary = trendSummaryWithScoresFixture()
+    const extension = qorSnapshotExtension()
+    extension.scoringEngine = 'qor-v4'
+    extension.score = 0
+    extension.scalarStatus = 'FAIL'
+    extension.qualityPotentialScore = 79.1
+    extension.qualityPotentialStatus = 'YELLOW'
+    extension.feasibility = {
+      status: 'PHYSICAL_FAIL',
+      verdict: 'TIMING_FAIL',
+      failureDomain: 'timing_only',
+      closureGap: 'Setup WNS -0.25 ns',
+      gates: [],
+    }
+    extension.preRouteEarlyWarning = {
+      triggered: true,
+      severity: 'WATCH',
+      reasons: ['std_ut near guard'],
+      stdUtGuard: 0.7,
+      congestionLimit: 0.8,
+      setupWnsPeriodRatioGuard: 0.15,
+      recommendedAction: 'Check placement density',
+      rerunFromStep: 'placement',
+    }
+    extension.prescriptions = [
+      {
+        priorityRank: 1,
+        priorityTier: 1,
+        rootCauseCode: 'setup.caused_by_congestion',
+        title: 'Relax floorplan utilization',
+        summary: 'Lower floorplan.core_util to 0.42.',
+        rerunFromStep: 'floorplan',
+        recommendedRecipe: 'congestion_9t',
+        paramPatch: { 'floorplan.core_util': 0.42 },
+        expectedImpact: '+0.20 ns setup WNS',
+        guardrails: ['Verify die area'],
+        escalation: null,
+        confidence: 'HIGH',
+      },
+    ]
+    summary.workspaces[1]!.qorSnapshotExtension = extension
+
+    const insights = buildDashboardQorInsights(summary, 'ws_b')
+    expect(insights).toMatchObject({
+      qualityPotentialScore: 79.1,
+      qualityPotentialStatus: 'YELLOW',
+      feasibility: { verdict: 'TIMING_FAIL', closureGap: 'Setup WNS -0.25 ns' },
+      preRouteEarlyWarning: { triggered: true, severity: 'WATCH' },
+      prescriptions: [{ rootCauseCode: 'setup.caused_by_congestion' }],
+    })
+  })
 })
 
 describe('buildDashboardWorkspaceRows', () => {

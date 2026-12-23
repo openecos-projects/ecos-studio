@@ -310,6 +310,15 @@ export class AutoClosureService {
           : await persistedStatus(join(dir, 'home'), w?.status ?? 'missing'),
         score: report?.scalar_summary.score ?? null,
         feasibility: report?.feasibility.status ?? null,
+        ...(report?.feasibility.verdict !== undefined
+          ? { feasibilityVerdict: report.feasibility.verdict }
+          : {}),
+        ...(report?.feasibility.closure_gap !== undefined
+          ? { closureGap: report.feasibility.closure_gap }
+          : {}),
+        ...(report?.quality_potential_summary !== undefined
+          ? { qualityPotentialScore: report.quality_potential_summary?.score ?? null }
+          : {}),
         wns:
           finite(metrics?.wns) ??
           report?.feasibility.gates.find((g) => g.timing_slack)?.timing_slack?.wns_ns ??

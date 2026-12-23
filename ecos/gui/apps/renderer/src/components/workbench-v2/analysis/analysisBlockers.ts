@@ -5,6 +5,7 @@ import type {
 } from '@ecos-studio/shared'
 import { isDrvCheck, signoffState } from '../signoffChecks'
 import type { Locale } from '@/i18n'
+import { formatGateTitle } from '@/views/project-management/diagnosisFormat'
 import { analysisForStep } from '../workbenchNavigation'
 import { translate, analysisLabel, type AnalysisKey } from './analysisI18n'
 import type { AnalysisTone, OverviewProps, RedesignedAnalysisTab } from './analysisTypes'
@@ -301,27 +302,50 @@ export function buildClosureBlockers(
       domainTab: analysisForStep(finding.step),
     })
   }
-  const feasibility = comparison?.qorSnapshotExtension?.feasibility
+  const ext = comparison?.qorSnapshotExtension
+  const earlyWarning = ext?.preRouteEarlyWarning
+  if (earlyWarning?.triggered) {
+    rows.push({
+      id: 'early-warning',
+      severity: earlyWarning.severity === 'PRUNE' ? 'blocked' : 'warn',
+      domainTab: 'physical',
+      title: t('earlyWarning') + ' · ' + earlyWarning.severity,
+      detail: [...earlyWarning.reasons, earlyWarning.recommendedAction]
+        .filter(Boolean)
+        .join(' · '),
+      paramStep: earlyWarning.rerunFromStep ?? 'placement',
+      layoutStep: 'placement',
+    })
+  }
+  const feasibility = ext?.feasibility
   for (const gate of feasibility?.gates ?? []) {
-    if (gate.state === 'failed' && !rows.some((row) => row.id === gate.id))
+    if (
+      gate.state === 'failed' &&
+      !rows.some((row) => row.id === gate.id) &&
+      !(gate.id === 'GATE_LEC' && rows.some((row) => row.id === 'lec'))
+    )
       rows.push({
         id: 'gate-' + gate.id,
         severity: gate.blocksTapeout ? 'blocked' : 'warn',
         domainTab: analysisForStep(gate.stage),
-        title: t('gate') + ' · ' + gate.id,
+        title: t('gate') + ' · ' + formatGateTitle(gate.id),
         detail: gate.metrics.join(', ') || gate.stage,
       })
   }
+  const timingVerdictOnly =
+    feasibility?.verdict === 'TIMING_FAIL' || feasibility?.failureDomain === 'timing_only'
   if (
-    (feasibility?.status === 'PHYSICAL_FAIL' || comparison?.scalarStatus === 'FAIL') &&
+    (feasibility?.status === 'PHYSICAL_FAIL' ||
+      feasibility?.verdict === 'TIMING_FAIL' ||
+      comparison?.scalarStatus === 'FAIL') &&
     !rows.some((row) => row.severity !== 'warn')
   )
     rows.push({
       id: 'gate',
       severity: 'blocked',
-      domainTab: 'verification',
-      title: t('gate'),
-      detail: t('fail'),
+      domainTab: timingVerdictOnly ? 'timing' : 'verification',
+      title: timingVerdictOnly ? t('timingFail') : t('gate'),
+      detail: feasibility?.closureGap || t('fail'),
     })
   const priority = { blocked: 0, fail: 1, warn: 2 }
   return rows.sort((a, b) => priority[a.severity] - priority[b.severity])

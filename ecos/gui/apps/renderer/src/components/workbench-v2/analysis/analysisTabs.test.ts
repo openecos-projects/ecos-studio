@@ -440,3 +440,100 @@ it('shows only loading guidance until a gate has results and preserves reported 
   expect(w.text()).toContain('SHA256 aaaaaaaaaaaa…')
   expect(w.text()).not.toContain('gate.v · SHA256')
 })
+it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical path anatomy, and prescriptions in overview', async () => {
+  const comparison = comparisonFixture()
+  comparison.score = 0
+  comparison.scalarStatus = 'FAIL'
+  comparison.qorSnapshotExtension = {
+    schemaVersion: 1,
+    scoringEngine: 'qor-v4',
+    status: 'available',
+    score: 0,
+    scalarStatus: 'FAIL',
+    qualityPotentialScore: 76.8,
+    qualityPotentialStatus: 'YELLOW',
+    profile: 'timing_critical',
+    qphys: {},
+    feasibility: {
+      status: 'PHYSICAL_FAIL',
+      verdict: 'TIMING_FAIL',
+      failureDomain: 'timing_only',
+      closureGap: 'Setup WNS -0.31 ns',
+      gates: [],
+    },
+    evidence: { index: 95, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
+    diagnoses: [],
+    inflation: {
+      iPlace: null,
+      iRoute: null,
+      iTotal: null,
+      congestionSeverity: 0.3,
+      compatibilityStatus: 'EXACT_COMPATIBLE',
+    },
+    power: { totalUw: null, budgetUw: null, sourceKind: null, corner: null },
+    preRouteEarlyWarning: {
+      triggered: true,
+      severity: 'PRUNE',
+      reasons: ['congestion 0.85 exceeds limit 0.80'],
+      stdUtGuard: 0.7,
+      congestionLimit: 0.8,
+      setupWnsPeriodRatioGuard: 0.15,
+      recommendedAction: 'Lower floorplan.core_util to 0.42',
+      rerunFromStep: 'floorplan',
+    },
+    criticalPathAnatomy: {
+      analysisType: 'setup',
+      worstCorner: 'ss_125/RCworst',
+      slackNs: -0.31,
+      arrivalNs: 10.31,
+      requiredNs: 10,
+      startPoint: 'u_a/Q',
+      endPoint: 'u_b/D',
+      logicLevels: 15,
+      bufferCount: 3,
+      cellDelayNs: 6.2,
+      netDelayNs: 3.8,
+      totalDataDelayNs: 10,
+      cellDelayPct: 62,
+      netDelayPct: 38,
+      isIoPath: false,
+      bottleneckClass: 'interconnect_dominated',
+    },
+    prescriptions: [
+      {
+        priorityRank: 1,
+        priorityTier: 1,
+        rootCauseCode: 'setup.caused_by_congestion',
+        title: 'Reduce placement congestion',
+        summary: 'Lower floorplan utilization and enable routability opt.',
+        rerunFromStep: 'floorplan',
+        recommendedRecipe: 'congestion_9t',
+        paramPatch: { 'floorplan.core_util': 0.42 },
+        expectedImpact: '+0.28 ns setup WNS',
+        guardrails: ['Check die area'],
+        escalation: null,
+        confidence: 'HIGH',
+      },
+    ],
+    artifactIds: [],
+  }
+  const w = mount(AnalysisOverviewTab, {
+    props: { ...overview(), snapshot: null, comparison },
+  })
+  expect(w.get('header .ea-pill[data-tone]').text()).toContain('Timing fail')
+  expect(w.get('header .ea-pill[data-tone]').attributes('data-tone')).toBe('warn')
+  expect(w.text()).toContain('Quality potential · 76.8')
+  expect(w.text()).toContain('Closure gap · Setup WNS -0.31 ns')
+  expect(w.text()).toContain('Pre-route early warning')
+  expect(w.text()).toContain('Interconnect-dominated')
+  expect(w.text()).toContain('Reduce placement congestion')
+  expect(w.text()).toContain('floorplan.core_util=0.42')
+  expect(w.text()).toContain('+0.28 ns setup WNS')
+  expect(w.text()).toContain('Check die area')
+
+  setLocale('zh-CN')
+  await nextTick()
+  expect(w.get('header .ea-pill[data-tone]').text()).toContain('时序未收敛')
+  expect(w.text()).toContain('质量潜力分 · 76.8')
+  expect(w.text()).toContain('修复处方建议')
+})

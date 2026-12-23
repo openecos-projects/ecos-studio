@@ -426,9 +426,114 @@ it.each([false, true])(
     expect(outcome).toMatchObject({
       ok: true,
       signoff: blocked ? 'PHYSICAL_FAIL' : 'PASS',
+      feasibilityVerdict: blocked ? 'PHYSICAL_FAIL' : 'PASS',
       signoffAssessmentStatus: 'attention',
       attentionNotes: blocked ? [] : ['Review the advisory EMIR report'],
       skippedSteps: ['emir'],
     })
   },
 )
+
+it('extracts additive ECC-QoR V5 evidence from qor_report.json into EccOutcome', async () => {
+  write('build/home/qor_report.json', {
+    schema_version: 3,
+    scoring_engine: 'qor-v4',
+    design: 'core',
+    workspace: 'main',
+    timestamp: '2026-12-23T00:00:00.000Z',
+    profile: 'timing_critical',
+    tclk_ns: 10,
+    feasibility: {
+      status: 'PHYSICAL_FAIL',
+      verdict: 'TIMING_FAIL',
+      failure_domain: 'timing_only',
+      closure_gap: 'Setup WNS -0.35 ns on ss_125',
+      gates: [],
+    },
+    evidence: { index: 95, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
+    qor_record: Object.fromEntries(
+      ['timing', 'interconnect', 'area', 'power', 'robustness'].map((key) => [
+        key,
+        { key, value: 82, state: 'PASS', features: [] },
+      ]),
+    ),
+    scalar_summary: { score: 0, status: 'FAIL', profile: 'timing_critical', weights: {} },
+    quality_potential_summary: {
+      score: 81.2,
+      status: 'GREEN',
+      profile: 'timing_critical',
+      weights: {},
+    },
+    critical_path_anatomy: {
+      analysis_type: 'setup',
+      worst_corner: 'ss_125',
+      slack_ns: -0.35,
+      arrival_ns: 10.35,
+      required_ns: 10.0,
+      start_point: 'u_a/Q',
+      end_point: 'u_b/D',
+      logic_levels: 16,
+      buffer_count: 4,
+      cell_delay_ns: 7.0,
+      net_delay_ns: 3.0,
+      total_data_delay_ns: 10.0,
+      cell_delay_pct: 70,
+      net_delay_pct: 30,
+      is_io_path: false,
+      bottleneck_class: 'logic_dominated',
+    },
+    pre_route_early_warning: {
+      triggered: true,
+      severity: 'WATCH',
+      reasons: ['std_ut near guard'],
+      std_ut_guard: 0.7,
+      congestion_limit: 0.8,
+      setup_wns_period_ratio_guard: 0.15,
+      recommended_action: 'Check cell density',
+      rerun_from_step: 'placement',
+    },
+    diagnoses: [],
+    prescriptions: [
+      {
+        priority_rank: 1,
+        priority_tier: 1,
+        root_cause_code: 'setup.rtl_logic_depth_bound',
+        title: 'Reduce critical-path delay',
+        summary: 'Use DELAY 6 synthesis strategy.',
+        rerun_from_step: 'synthesis',
+        recommended_recipe: 'timing_9t',
+        param_patch: { 'synthesis.strategy': 'DELAY 6' },
+        cli_command: 'ecc run --from synthesis',
+        expected_impact: '+0.30 ns setup WNS',
+        guardrails: ['Keep std_ut <= 0.70'],
+        escalation: null,
+        confidence: 'HIGH',
+      },
+    ],
+    inflation: {
+      i_place: null,
+      i_route: null,
+      i_total: null,
+      congestion_severity: 0.15,
+      compatibility_status: 'INCOMPATIBLE',
+    },
+    flow_steps: {},
+    config_warnings: [],
+  })
+  write('build/home/flow.json', {
+    run_id: 'r1',
+    steps: [{ name: 'emir', state: 'Success' }],
+  })
+  const outcome = await ecc.inspect(step)
+  expect(outcome).toMatchObject({
+    ok: true,
+    signoff: 'PHYSICAL_FAIL',
+    feasibilityVerdict: 'TIMING_FAIL',
+    failureDomain: 'timing_only',
+    closureGap: 'Setup WNS -0.35 ns on ss_125',
+    qualityPotentialScore: 81.2,
+    criticalPathAnatomy: { bottleneck_class: 'logic_dominated', logic_levels: 16 },
+    preRouteEarlyWarning: { triggered: true, severity: 'WATCH' },
+    prescriptions: [{ root_cause_code: 'setup.rtl_logic_depth_bound' }],
+  })
+})

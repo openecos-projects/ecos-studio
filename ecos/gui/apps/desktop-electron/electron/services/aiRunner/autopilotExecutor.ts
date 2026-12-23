@@ -18,7 +18,7 @@ import {
 import { estimateScoutFrequency } from '@ecos/ai-core/autopilot'
 import { evaluateTuningGoal, mergeTuningTargets } from '@ecos/ai-core/tuning'
 import { structuralAdvice } from './pareto'
-import { enabled, plan } from './runnerPlanner'
+import { buildPlannerQorContext, enabled, plan } from './runnerPlanner'
 import { preflight, pause, expert } from './autopilotRtl'
 import { delivery } from './autopilotDelivery'
 
@@ -129,6 +129,23 @@ function diagnose(
     case 'power_over_target':
     case 'congestion_cliff':
     case 'tdrc_violations':
+      return 'drc_or_congestion'
+  }
+  const topRootCause = r.prescriptions?.[0]?.root_cause_code
+  if (
+    topRootCause &&
+    (!r.ok ||
+      r.feasibilityVerdict === 'TIMING_FAIL' ||
+      r.feasibilityVerdict === 'PHYSICAL_FAIL')
+  ) {
+    if (topRootCause === 'hold.violation') return 'hold_timing'
+    if (topRootCause === 'setup.rtl_logic_depth_bound')
+      return a.repairRound >= 2 ? 'rtl_hard_bottleneck' : 'setup_timing'
+    if (topRootCause.startsWith('setup.')) return 'setup_timing'
+    if (
+      topRootCause === 'physical.congestion_cliff' ||
+      topRootCause === 'tdrc.slew_cap_violation'
+    )
       return 'drc_or_congestion'
   }
   if (!r.ok)
@@ -332,7 +349,12 @@ async function repair(ctx: ExecutionContext) {
       a.targetFrequencyMhz = mhz
       sets = ['design.frequency_mhz=' + mhz]
     } else {
-      const proposed = await plan(ctx, { category, metrics: m }, 1)
+      const qorContext = buildPlannerQorContext(r)
+      const proposed = await plan(
+        ctx,
+        { category, metrics: m, ...(qorContext ? { qorContext } : {}) },
+        1,
+      )
       if (proposed) sets = proposed[0].sets
       else if (previous) {
         const currentUtil = m.coreUtilization ?? 0.45
