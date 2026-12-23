@@ -458,6 +458,33 @@ fn native_three_domain_replay_verifies_each_dependency_and_recovers_scene() {
 }
 
 #[test]
+fn native_shared_clock_tree_loads_with_legacy_false_flag() {
+    let (_fixture, geometry, mut record) = shared_geometry_fixture();
+    let snapshot = geometry.parent().unwrap().join("design.edb");
+    std::fs::write(
+        &snapshot,
+        include_bytes!("../../tests/fixtures/analysis/top.edb"),
+    )
+    .unwrap();
+    record.manifest.shared_geometry = Some(
+        serde_json::from_value(json!({
+            "manifest": "design.edb", "clock_tree": false,
+            "files": {"design.edb": fingerprint(&snapshot)}
+        }))
+        .unwrap(),
+    );
+    let tree = record.clock_tree().unwrap().unwrap();
+    assert_eq!(tree.nodes.len(), 2);
+    assert!(tree.nodes.iter().any(|node| node.x == 360));
+    std::fs::write(&snapshot, b"changed").unwrap();
+    assert!(record
+        .clock_tree()
+        .unwrap_err()
+        .to_string()
+        .contains("size mismatch"));
+}
+
+#[test]
 fn binary_shared_geometry_verifies_display_paths_and_loads_clock_pack() {
     let (fixture, geometry, mut record) = shared_geometry_fixture();
     let output = geometry.parent().unwrap();

@@ -216,22 +216,18 @@ impl AnalysisData {
         } else {
             paths.discover_maps(native_error)
         };
-        let has_drc_file = paths.drc_data.is_some() || paths.drc_companion.is_some();
         let (native_drc, mut drc_load_error) = match design {
-            AnalysisDesign::NativeArchive(path) if !has_drc_file => match read_embedded_drc(path) {
+            AnalysisDesign::NativeArchive(path) => match read_embedded_drc(path) {
                 Ok(drc) => (drc, None),
                 Err(err) => (None, Some(format!("Failed to read embedded DRC: {err:#}"))),
             },
             _ => (None, None),
         };
-        let embedded_drc = match (!has_drc_file, design) {
-            _ => native_drc.as_deref(),
-        };
         let mut drc_overlay = DrcOverlay::load(
             paths.drc_data,
             paths.drc_companion,
             paths.drc_stats,
-            embedded_drc,
+            native_drc.as_deref(),
         );
         if let Some(overlay) = &mut drc_overlay {
             if let Some(error) = drc_catalog_error {
@@ -621,6 +617,68 @@ mod tests {
         assert_eq!(overlay.load_error, None);
         assert_eq!(overlay.total_count(), 1);
         assert_eq!(overlay.violations[0].drc_type, "spacing");
+    }
+
+    #[test]
+    fn native_archive_keeps_embedded_boxes_with_drc_summary_and_stats() {
+        let output = crate::app::tests::temp_snapshot_dir("archive_drc_summary");
+        let archive = output.join("design.edb");
+        fs::write(
+            &archive,
+            include_bytes!("../../../tests/fixtures/analysis/spacing.edb"),
+        )
+        .unwrap();
+        let report = output.join("drc.step.json");
+        let stats = output.join("drc.csv");
+        fs::write(&stats, "Rule,M1,Total\nspacing,1,1\n").unwrap();
+        let mut summary = serde_json::json!({
+            "detail_artifact": "feature/drc_violations.json.gz",
+            "drc": {
+                "number": 1,
+                "distribution": {"spacing": {"layers": {"M1": {"number": 1}}}}
+            }
+        });
+        let load = |summary: &serde_json::Value| {
+            fs::write(&report, summary.to_string()).unwrap();
+            let analysis = AnalysisData::load(
+                AnalysisPaths {
+                    drc_data: Some(report.clone()),
+                    drc_stats: Some(stats.clone()),
+                    step: Some("drc".into()),
+                    ..Default::default()
+                },
+                &AnalysisDesign::NativeArchive(archive.clone()),
+            );
+            assert_eq!(analysis.drc_load_error, None);
+            let overlay = analysis.drc_overlay.unwrap();
+            assert_eq!(overlay.load_error, None);
+            assert_eq!(overlay.total_count(), 1);
+            assert_eq!(overlay.violations.len(), 1);
+            overlay
+        };
+        let overlay = load(&summary);
+        let bounds = Rect32 {
+            lx: 20,
+            ly: 30,
+            hx: 60,
+            hy: 90,
+        };
+        let finding = overlay.intersecting(bounds).next().unwrap();
+        assert_eq!(finding.bbox, bounds);
+        assert_eq!(finding.nets, ["clk"]);
+        assert_eq!(finding.layer, "m1");
+        summary["drc"]["distribution"]["spacing"]["layers"]["M1"]["list"] =
+            serde_json::json!([{"llx":10,"lly":20,"urx":30,"ury":40}]);
+        assert_eq!(
+            load(&summary).violations[0].bbox,
+            Rect32 {
+                lx: 10,
+                ly: 20,
+                hx: 30,
+                hy: 40
+            }
+        );
+        fs::remove_dir_all(output).unwrap();
     }
 
     fn save_native_analysis_design(directory: &Path) -> PathBuf {

@@ -549,9 +549,6 @@ impl Recording {
         &self,
         shared: &SharedGeometry,
     ) -> Result<Option<chipgeom_reader::ClockTreeSnapshot>> {
-        if !shared.clock_tree {
-            return Ok(None);
-        }
         let root = self.shared_geometry_root(shared)?;
         let source = within(root, &root.join(&shared.manifest))?;
         if is_native_snapshot(&source)? {
@@ -560,14 +557,16 @@ impl Recording {
                 .context("Missing shared geometry")?;
             return read_snapshot_clock_tree(&path);
         }
+        if !shared.clock_tree {
+            return Ok(None);
+        }
         self.check_current()?;
-        let manifest_path = within(root, &root.join(&shared.manifest))?;
         let expected = shared
             .files
             .get(&shared.manifest)
             .context("Unindexed geometry manifest")?;
-        crate::replay::integrity::verify(&manifest_path, expected)?;
-        let manifest = chipgeom_reader::read_manifest(&manifest_path)?;
+        crate::replay::integrity::verify(&source, expected)?;
+        let manifest = chipgeom_reader::read_manifest(&source)?;
         for path in manifest.clock_tree_side_files() {
             let (path, expected) = shared_fingerprint(root, path, shared)?;
             crate::replay::integrity::verify(&path, expected)?;
