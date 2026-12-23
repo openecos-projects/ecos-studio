@@ -7943,7 +7943,10 @@ describe('ResourceManagerService', () => {
       JSON.stringify({
         schema_version: 2,
         tools: [],
-        pdks: [{ id: 'ics55', versions: [{ version: '0.9.0', platforms: {} }] }],
+        pdks: ['ics55', 'ICS55', 'ICsprout55-PDK'].map((id) => ({
+          id,
+          versions: [{ version: '0.9.0', platforms: {} }],
+        })),
       }),
     )
     const service = new ResourceManagerService({
@@ -7975,7 +7978,7 @@ describe('ResourceManagerService', () => {
         tools: [],
         pdks: [
           {
-            id: 'ics55',
+            id: 'ICS-55',
             versions: [
               { version: '0.9.0', platforms },
               { version: commit, platforms },

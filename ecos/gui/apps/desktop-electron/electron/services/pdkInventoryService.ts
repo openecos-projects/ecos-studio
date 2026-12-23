@@ -24,7 +24,12 @@ import {
   type PdkInventoryFile,
   type PdkInventoryBinding,
 } from './pdkInventoryMigration'
-import { ics55DataVersion, isIcs55ReleaseCandidate } from './ics55Pdk'
+import {
+  canonicalPdkFamilyId,
+  ics55DataVersion,
+  isIcs55Family,
+  isIcs55ReleaseCandidate,
+} from './ics55Pdk'
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 
@@ -55,7 +60,7 @@ export function selectDefaultIcs55Pdk(installations: PdkInstallationSnapshot[]) 
   return installations
     .filter(
       (pdk) =>
-        pdk.familyId === DEFAULT_ICS55_FAMILY_ID &&
+        isIcs55Family(pdk.familyId) &&
         pdk.readiness === 'ready' &&
         pdk.supportsEccDefaults &&
         (!pdk.version || isIcs55ReleaseCandidate(pdk.version)),
@@ -124,10 +129,13 @@ export class PdkInventoryService {
         return await this.snapshot(existing)
       }
 
+      const familyId = canonicalPdkFamilyId(
+        requiredText(request.familyId, 'PDK Family ID'),
+      )
       const installation: PdkInstallationRecord = {
         ...(request.origin && { origin: request.origin }),
-        id: localInstallationId(request.familyId, root),
-        familyId: requiredText(request.familyId, 'PDK Family ID'),
+        id: localInstallationId(familyId, root),
+        familyId,
         displayName: requiredText(request.displayName, 'PDK display name'),
         version: request.version?.trim() || null,
         root,
@@ -158,11 +166,14 @@ export class PdkInventoryService {
       const inventory = await this.readInventory()
       throwIfAborted(signal)
       const originalInventory = structuredClone(inventory)
+      const familyId = canonicalPdkFamilyId(
+        requiredText(request.familyId, 'PDK Family ID'),
+      )
       let installation = inventory.installations.find(
         (candidate) => candidate.id === request.id || candidate.root === root,
       )
       if (installation) {
-        installation.familyId = requiredText(request.familyId, 'PDK Family ID')
+        installation.familyId = familyId
         installation.displayName = requiredText(request.displayName, 'PDK display name')
         installation.version = request.version.trim() || null
         installation.root = root
@@ -174,7 +185,7 @@ export class PdkInventoryService {
       } else {
         installation = {
           id: requiredText(request.id, 'PDK Installation ID'),
-          familyId: requiredText(request.familyId, 'PDK Family ID'),
+          familyId,
           displayName: requiredText(request.displayName, 'PDK display name'),
           version: request.version.trim() || null,
           root,
@@ -228,6 +239,7 @@ export class PdkInventoryService {
 
   async resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
@@ -235,14 +247,14 @@ export class PdkInventoryService {
         inventory,
         projectId,
         projectRoot,
-        request.requirement,
+        requirement,
       )
       if (!resolution) return null
       if (resolution.action === 'keep') return publicBinding(resolution.binding)
       if (resolution.action === 'sync') {
         // The Requirement drifted but the bound Installation still satisfies
         // it; sync the stored Requirement instead of failing validation later.
-        resolution.binding.requirement = request.requirement
+        resolution.binding.requirement = requirement
         await this.writeInventory(inventory)
         return publicBinding(resolution.binding)
       }
@@ -253,7 +265,7 @@ export class PdkInventoryService {
         projectId,
         projectRoot,
         installationId: resolution.installation.id,
-        requirement: request.requirement,
+        requirement,
       }
       inventory.bindings.push(binding)
       await this.writeInventory(inventory)
@@ -266,13 +278,14 @@ export class PdkInventoryService {
     options?: { preserveDifferentBinding?: boolean },
   ): Promise<PdkBinding> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
       const installation = await this.bindableInstallation(
         inventory,
         request.installationId,
-        request.requirement,
+        requirement,
       )
       const matchesProject = (candidate: PdkInventoryBinding) =>
         candidate.projectId === projectId && candidate.projectRoot === projectRoot
@@ -294,7 +307,7 @@ export class PdkInventoryService {
         projectId,
         projectRoot,
         installationId: installation.id,
-        requirement: request.requirement,
+        requirement,
       }
       inventory.bindings = inventory.bindings.filter(
         (candidate) => !matchesProject(candidate),
@@ -309,6 +322,7 @@ export class PdkInventoryService {
     request: PdkWorkspaceValidationRequest,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
@@ -320,7 +334,7 @@ export class PdkInventoryService {
       return await this.workspaceInstallation(
         inventory,
         binding.installationId,
-        request.requirement,
+        requirement,
       )
     })
   }
@@ -335,6 +349,7 @@ export class PdkInventoryService {
     request: PdkWorkspacePreviewRequest,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId =
         request.projectMode === 'create' && !request.projectId?.trim()
@@ -343,12 +358,8 @@ export class PdkInventoryService {
       const inventory = await this.readInventory()
       const installationId = request.installationId?.trim()
       if (installationId) {
-        await this.bindableInstallation(inventory, installationId, request.requirement)
-        return await this.workspaceInstallation(
-          inventory,
-          installationId,
-          request.requirement,
-        )
+        await this.bindableInstallation(inventory, installationId, requirement)
+        return await this.workspaceInstallation(inventory, installationId, requirement)
       }
       if (!projectId) {
         const installation = await this.uniqueEligibleInstallation(
@@ -366,7 +377,7 @@ export class PdkInventoryService {
         inventory,
         projectId,
         projectRoot,
-        request.requirement,
+        requirement,
       )
       if (!resolution) throw new Error('Project PDK Requirement is unbound')
       return await this.workspaceInstallation(
@@ -374,7 +385,7 @@ export class PdkInventoryService {
         resolution.action === 'bind'
           ? resolution.installation.id
           : requiredText(resolution.binding.installationId ?? '', 'PDK Installation ID'),
-        request.requirement,
+        requirement,
       )
     })
   }
@@ -705,12 +716,12 @@ export class PdkInventoryService {
         await resumeLegacyPdkMigration(this.options)
         this.legacyCleanupComplete = true
       }
-      return value as PdkInventoryFile
+      return canonicalizeFamilies(value as PdkInventoryFile)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         const inventory = await migrateLegacyPdkInventory(this.options)
         this.legacyCleanupComplete = true
-        return inventory
+        return canonicalizeFamilies(inventory)
       }
       throw error
     }
@@ -733,6 +744,16 @@ export class PdkInventoryService {
       release()
     }
   }
+}
+
+// Keep existing IDs and paths stable, including the references in project bindings.
+function canonicalizeFamilies(inventory: PdkInventoryFile): PdkInventoryFile {
+  for (const item of inventory.installations)
+    item.familyId = canonicalPdkFamilyId(item.familyId)
+  for (const { requirement } of inventory.bindings) {
+    if (requirement) requirement.familyId = canonicalPdkFamilyId(requirement.familyId)
+  }
+  return inventory
 }
 
 async function canonicalDirectory(path: string): Promise<string> {
@@ -768,12 +789,19 @@ function publicBinding(binding: PdkInventoryBinding): PdkBinding {
   }
 }
 
+function canonicalRequirement(requirement: PdkRequirement): PdkRequirement {
+  return {
+    ...requirement,
+    familyId: canonicalPdkFamilyId(requiredText(requirement.familyId, 'PDK Family ID')),
+  }
+}
+
 function installationSatisfiesRequirement(
   installation: PdkInstallationRecord,
   requirement: PdkResolveBindingRequest['requirement'],
 ): boolean {
   return (
-    installation.familyId === requiredText(requirement.familyId, 'PDK Family ID') &&
+    installation.familyId === requirement.familyId &&
     (!requirement.version || installation.version === requirement.version)
   )
 }

@@ -177,7 +177,7 @@ describe('readPersistedEngineeringSnapshot', () => {
       }
       const workspaceBindings = {
         inputs: { filelist: join(directory, 'origin', 'sources.f') },
-        pdk: { root: '/pdks/icsprout55', version: '1' },
+        pdk: { root: '/pdks/icsprout55', version: '2' },
       }
       writeFileSync(
         join(directory, 'home', 'engineering-snapshot.json'),

@@ -8,6 +8,7 @@ import {
 import { requireWindowScopeId } from './windowScopeContext'
 import { isPathWithinRoot } from './pathScope'
 import { normalizeFrontendFilelistToken } from './frontendFilelist'
+import { canonicalPdkFamilyId } from './ics55Pdk'
 
 const REQUIRED_PROJECT_FILES = ['flow.json']
 // A workspace persists its configuration as either home/params.toml (preferred)
@@ -643,7 +644,7 @@ export class ProjectScopeService {
     let name = getPathLeafName(canonicalPath) || 'Unknown PDK'
     let description = ''
     let techNode = ''
-    let pdkId = name.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+    let pdkId = canonicalPdkFamilyId(name.toLowerCase().replace(/[^a-z0-9]+/g, '_'))
 
     if (
       detectedFiles.directories.includes('prtech') &&
