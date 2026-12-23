@@ -198,3 +198,35 @@ chmod "$MODE" "squashfs-root/$2"
                 )
                 self.assertEqual(result.returncode == 0, mode == "755", result.stderr)
                 self.assertFalse(Path((root / "extracted").read_text().strip()).exists())
+
+
+class SizerPackagingTests(unittest.TestCase):
+    def test_checks_both_portable_startup_interfaces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / ".github/scripts/build-binaries.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copy(Path(__file__).parents[1] / script.name, script)
+            # The probe runs before the separate Node-based tree digest step.
+            node = root / "node"
+            node.write_text("#!/bin/sh\nexit 0\n")
+            node.chmod(0o755)
+            runtime = root / "runtime"
+            for path in ("bin/Sizer", "libexec/Sizer", "lib/ld-linux-x86-64.so.2", "src/sizer_os.tcl"):
+                file = runtime / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch(mode=0o755)
+            (runtime / "bin/Sizer").write_text('#!/bin/sh\ntest "$*" = "$EXPECTED"\n')
+            for probe in ("-env /dev/null --help", "-env /dev/null -f /dev/null", "broken"):
+                with self.subTest(probe=probe):
+                    result = subprocess.run(
+                        ["bash", str(script), "--sizer-only"],
+                        env={
+                            "PATH": f"{root}:{os.environ['PATH']}",
+                            "CHIPCOMPILER_ECC_SIZER_ROOT": str(runtime),
+                            "EXPECTED": probe,
+                        },
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode == 0, probe != "broken", result.stderr)

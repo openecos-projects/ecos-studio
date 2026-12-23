@@ -22,8 +22,12 @@ is_portable_sizer_runtime() {
 
 validate_sizer_startup() {
   local output
+  # Current Sizer requires an option pair before --help. The published
+  # portable release uses the empty-input startup probe.
   if ! output="$(env -u LD_LIBRARY_PATH -u LD_PRELOAD timeout 10 \
-    "$1/bin/Sizer" -env /dev/null -f /dev/null 2>&1)"; then
+    "$1/bin/Sizer" -env /dev/null --help 2>&1)" &&
+    ! output="$(env -u LD_LIBRARY_PATH -u LD_PRELOAD timeout 10 \
+      "$1/bin/Sizer" -env /dev/null -f /dev/null 2>&1)"; then
     printf 'Sizer runtime startup failed at %s:\n%s\n' "$1" "$output" >&2
     return 1
   fi

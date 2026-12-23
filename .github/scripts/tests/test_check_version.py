@@ -109,7 +109,7 @@ class CheckVersionTests(unittest.TestCase):
             {"version": "0.0.1"},
             {"cli_protocol_version": 1},
             {"workspace_schema_version": 1},
-            {"pdk_schema": "ics55-v1"},
+            {"pdk_schema": "unsupported-pdk"},
             {"commands": []},
             {"supported_pdk_profiles": ["ics55-9t-standard"]},
         ]:

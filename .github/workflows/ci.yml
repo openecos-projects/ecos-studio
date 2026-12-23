@@ -340,7 +340,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pdk/icsprout55-pdk"
           tar -xjf "$RUNNER_TEMP/artifacts/icsprout55-pdk/icsprout55-pdk.tar.bz2" \
             -C "$RUNNER_TEMP/pdk/icsprout55-pdk"
+          test "$(cat "$RUNNER_TEMP/pdk/icsprout55-pdk/VERSION")" = ics55-v2
           test -s "$RUNNER_TEMP/pdk/icsprout55-pdk/techfile/icsprout55.layermap"
+          "$ECOS_E2E_ECC_BIN_DIR/ecc" pdk verify \
+            --pdk ics55 --root "$RUNNER_TEMP/pdk/icsprout55-pdk" --profile standard --json
           echo "ECOS_E2E_PDK_ROOT=$RUNNER_TEMP/pdk/icsprout55-pdk" >> "$GITHUB_ENV"
 
       - name: Extract Sizer
