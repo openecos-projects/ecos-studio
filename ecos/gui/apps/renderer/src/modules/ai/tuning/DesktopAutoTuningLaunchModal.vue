@@ -126,9 +126,16 @@ function launch() {
             ><input type="checkbox" v-model="budget.enableSynthesisScreen" />L1
             综合快筛</label
           >
-          <label class="ai-choice"
-            ><input type="checkbox" v-model="budget.enablePreRouteCongestionGate" />L2
-            布线前拥塞早停</label
+          <label class="ai-choice">
+            <input
+              type="checkbox"
+              v-model="budget.enablePreRouteCongestionGate"
+              aria-describedby="pre-route-risk-note"
+            />
+            L2 布线前风险提示
+          </label>
+          <span id="pre-route-risk-note" class="ai-note"
+            >发现拥塞风险时仅提示，不会自动终止运行。</span
           >
         </div>
         <strong>硬性约束（可选）</strong>

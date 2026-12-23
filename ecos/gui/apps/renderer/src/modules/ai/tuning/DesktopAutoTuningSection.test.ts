@@ -86,6 +86,12 @@ it('starts collapsed, launches an isolated deep search with the four hour defaul
   expect(form.get('input[type=number]').element).toHaveProperty('value', '4')
   for (const [i, value] of ['power', 'deep_pareto', 'step_approval'].entries())
     await form.findAll('select')[i].setValue(value)
+  const warning = form.get('input[aria-describedby="pre-route-risk-note"]')
+  expect(warning.element.closest('label')?.textContent).toContain('L2 布线前风险提示')
+  expect(form.get('#pre-route-risk-note').text()).toContain('不会自动终止运行')
+  expect(warning.element).toHaveProperty('checked', true)
+  await warning.setValue(false)
+  await warning.setValue(true)
   await form.findAll('input[type=checkbox]')[0].setValue(false)
   await form.findAll('input[placeholder=不限]').at(-1)!.setValue('0')
   api.startTuning.mockResolvedValue(session)
@@ -106,6 +112,24 @@ it('starts collapsed, launches an isolated deep search with the four hour defaul
     }),
   )
   expect(view.find('dialog').exists()).toBe(false)
+})
+it('can turn off the L2 warning independently of the synthesis screen', async () => {
+  const { view, api } = await render([], true)
+  await click(view, '启动调参')
+  const form = view.get('dialog form')
+  await form.get('input[aria-describedby="pre-route-risk-note"]').setValue(false)
+  api.startTuning.mockResolvedValue(session)
+  await form.trigger('submit')
+  await flushPromises()
+  expect(api.startTuning).toHaveBeenCalledWith(
+    expect.objectContaining({
+      budget: expect.objectContaining({
+        mode: 'quick_converge',
+        enableSynthesisScreen: true,
+        enablePreRouteCongestionGate: false,
+      }),
+    }),
+  )
 })
 it('resumes step approval with both prune stages, pre-fills Copilot and forwards approved edits', async () => {
   const { view, api, copilot } = await render([session])
