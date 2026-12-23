@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AutoClosureService } from './autoClosureService'
+import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core/closure'
+import { HOLD_RECIPE_ID } from '../aiRunner/floorplanSettings'
 import type { EccStep } from '../aiRunner/eccExecutionAdapter'
 
 let root: string
@@ -327,6 +329,70 @@ it.each([
     )
   },
 )
+
+it('resolves Hold defaults from the current source and rejects an obsolete selection before any fork', async () => {
+  const { service, runner } = await setup()
+  await runner.create(root, 'source')
+  const home = join(root, 'source/home')
+  await writeFile(
+    join(home, 'params.toml'),
+    '[params.config_overrides.sizer.hold_stage]\nhold_margin = 0.2\n',
+  )
+  await writeFile(
+    join(home, 'flow.json'),
+    JSON.stringify({
+      schema_version: 1,
+      steps: [
+        'synthesis',
+        'pre_floorplan',
+        'placement',
+        'cts',
+        'timing_optimization',
+        'sta',
+        'drc',
+      ].map((name) => ({ name, state: 'Success' })),
+    }),
+  )
+  const metrics = { setupWnsNs: 0.3, holdWnsNs: -0.01, drcCount: 0 }
+  await writeFile(
+    join(home, 'engineering-snapshot.json'),
+    JSON.stringify({
+      workspaceId: 'source',
+      workspaceRevision: 42,
+      metrics: [
+        { id: 'sta_setup_wns', scope: 'sta', value: metrics.setupWnsNs },
+        { id: 'sta_hold_wns', scope: 'sta', value: metrics.holdWnsNs },
+        { id: 'drc_count', scope: 'final_drc', value: 0 },
+      ],
+    }),
+  )
+  const request = {
+    projectRoot: root,
+    prefix: 'batch',
+    sourceWorkspaceId: 'source',
+    policy: 'candidate' as const,
+  }
+  const dedicated = buildIcs55_9tClosureRecipes({}, metrics).find(
+    (r) => r.id === HOLD_RECIPE_ID,
+  )
+  if (dedicated) {
+    await expect(
+      service.launch({ ...request, recipes: ['timing_9t', 'congestion_9t'] }),
+    ).rejects.toThrow('Invalid closure recipe')
+    expect(runner.fork).not.toHaveBeenCalled()
+  }
+  await service.launch(request)
+  const forks = runner.fork.mock.calls.map(([step]) => step)
+  expect(forks).toHaveLength(3)
+  expect(forks.flatMap((s) => s.sets).join(' ')).not.toContain('floorplan.')
+  if (dedicated) {
+    expect(forks[0]).toMatchObject({
+      fromStep: 'cts',
+      expectedSourceRevision: 42,
+      sets: ['timing_opt.hold_margin=0.28', 'cts.skew_bound=0.05'],
+    })
+  } else expect(forks[0].workspaceId).toBe('cand_batch_balanced')
+})
 
 it('preserves a project-level die_size outline when no source is selected', async () => {
   const { service, runner } = await setup()

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core/closure'
 import DesktopAutoClosureSection from './DesktopAutoClosureSection.vue'
 const { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate, store } =
   vi.hoisted(() => ({
@@ -50,6 +51,8 @@ it('launches only selected mirrored recipes with the candidate prefix and no clo
   })
   await flushPromises()
   expect(section.text()).not.toMatch(/配额|额度/)
+  const expected = buildIcs55_9tClosureRecipes({}, props.metrics).map((r) => r.id)
+  expect([...expected].sort()).toEqual(['balanced_9t', 'congestion_9t', 'timing_9t'])
   await section.get('.launch-btn').trigger('click')
   await flushPromises()
   expect(launchAutoClosure).toHaveBeenCalledWith(
@@ -58,7 +61,7 @@ it('launches only selected mirrored recipes with the candidate prefix and no clo
       sourceWorkspaceId: 'source',
       policy: 'candidate',
       prefix: 'cand_closure_9t',
-      recipes: ['balanced_9t', 'timing_9t', 'congestion_9t'],
+      recipes: expected,
     }),
   )
   expect(section.emitted('refresh')).toHaveLength(1)
@@ -72,6 +75,25 @@ it('launches only selected mirrored recipes with the candidate prefix and no clo
   expect(section.emitted('refresh')).toHaveLength(2)
   expect(section.text()).toContain('当前基线')
   expect(section.text()).not.toContain('workspace-write')
+})
+it('keeps a Hold selection in displayed order and omits the deselected recipe', async () => {
+  const metrics = { setupWnsNs: 0.2, holdWnsNs: -0.04, drcCount: 0 }
+  const expected = buildIcs55_9tClosureRecipes({}, metrics)
+  const section = mount(DesktopAutoClosureSection, {
+    props: { ...props, workspaceId: 'source', metrics },
+  })
+  await flushPromises()
+  const toggles = section.findAll('.recipe-toggle input')
+  expect(toggles).toHaveLength(3)
+  expect(toggles.map((toggle) => toggle.attributes('aria-label'))).toEqual(
+    expected.map((recipe) => '选择配方 ' + recipe.title),
+  )
+  await toggles.at(-1)!.setValue(false)
+  await section.get('.launch-btn').trigger('click')
+  await flushPromises()
+  expect(launchAutoClosure).toHaveBeenCalledWith(
+    expect.objectContaining({ recipes: expected.slice(0, 2).map((r) => r.id) }),
+  )
 })
 it('keeps expert workbench compact and delegates promotion, switching and native viewer', async () => {
   store.experienceMode = 'expert'

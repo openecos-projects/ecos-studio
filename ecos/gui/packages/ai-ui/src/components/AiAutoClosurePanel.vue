@@ -16,6 +16,7 @@ import AiIcon from './AiIcon.vue'
 import { computed, ref, watch } from 'vue'
 
 const MIN_SWEEP_RECIPES = 2
+const MAX_SWEEP_RECIPES = 3
 
 const props = withDefaults(
   defineProps<{
@@ -59,9 +60,18 @@ const emit = defineEmits<{
 }>()
 
 const readOnly = computed(() => props.disabled || props.toolPolicy === 'read-only')
-const recipes = computed(() =>
-  buildIcs55_9tClosureRecipes(props.currentParams, props.currentMetrics),
-)
+// An empty workspace is distinct from the complete registry used for ID checks.
+const recipes = computed(() => {
+  const available = buildIcs55_9tClosureRecipes(
+    props.currentParams ?? {},
+    props.currentMetrics,
+  )
+  return available.length <= MAX_SWEEP_RECIPES
+    ? available
+    : available
+        .sort((a, b) => Number(b.recommended) - Number(a.recommended))
+        .slice(0, MAX_SWEEP_RECIPES)
+})
 const remainingSlots = computed(() =>
   props.workspaceQuota
     ? Math.max(0, props.workspaceQuota.limit - props.workspaceQuota.used)
@@ -93,23 +103,16 @@ function topRecipeIds(limit: number): ClosureRecipe9TId[] {
 
 const selectedIds = ref<ClosureRecipe9TId[]>(topRecipeIds(maxSelectable.value))
 
-watch(
-  [maxSelectable, recipes],
-  ([maxCount]) => {
-    if (maxCount < MIN_SWEEP_RECIPES) {
-      if (selectedIds.value.length > maxCount) {
-        selectedIds.value = topRecipeIds(maxCount)
-      }
-      return
-    }
-    if (selectedIds.value.length > maxCount) {
-      selectedIds.value = topRecipeIds(maxCount)
-    } else if (selectedIds.value.length < MIN_SWEEP_RECIPES) {
-      selectedIds.value = topRecipeIds(Math.min(maxCount, MIN_SWEEP_RECIPES))
-    }
-  },
-  { immediate: true },
-)
+watch([maxSelectable, recipes], ([maxCount, available], [, previous]) => {
+  // A Hold result can replace a recipe without changing the available count.
+  const changed =
+    previous.length !== available.length ||
+    previous.some((old) => !available.some((item) => item.id === old.id))
+  const count = Math.min(maxCount, Math.max(MIN_SWEEP_RECIPES, selectedIds.value.length))
+  if (changed || count !== selectedIds.value.length) {
+    selectedIds.value = topRecipeIds(count)
+  }
+})
 
 const selectedRecipes = computed(() =>
   recipes.value.filter((recipe) => selectedIds.value.includes(recipe.id)),

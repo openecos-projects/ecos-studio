@@ -151,7 +151,11 @@ export function buildIcs55_9tClosureRecipes(
   const configured = params?.coreUtil ?? metrics?.plannedCoreUtil
   const current =
     isFiniteNumber(configured) && configured > 0 && configured <= 1 ? configured : null
-  const hasExistingLayout = [
+  // A partial report can retain timing even if the floorplan rows were lost.
+  // A measured slack (including zero) precludes an automatic initial ratio.
+  const hasExistingMeasurements = [
+    metrics?.setupWnsNs,
+    metrics?.holdWnsNs,
     metrics?.coreUtilization,
     metrics?.stdCellUtilization,
     metrics?.dieAreaUm2,
@@ -160,7 +164,7 @@ export function buildIcs55_9tClosureRecipes(
     metrics?.routeDrTotalViolationCount,
   ].some(isFiniteNumber)
   const initial =
-    configured == null && !fixedOutline && !hasExistingLayout
+    configured == null && !fixedOutline && !hasExistingMeasurements
       ? ICS55_DEFAULT_CORE_UTIL
       : null
   const adjusted = nextCoreUtilForCongestion(current, metrics, fixedOutline)
