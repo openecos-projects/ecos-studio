@@ -10,4 +10,4 @@ export const EXPECTED_ECC_BUNDLE_VERSION = '0.1.0-alpha.12'
 /** Registry resource id under which the ECC bundle is published. */
 export const ECC_BUNDLE_RESOURCE_ID = 'tool:ecc'
 
-export const EXPECTED_ECC_COMMIT = '688eb78597c1a9b1dddf1dfb013fa1aad6ab541c'
+export const EXPECTED_ECC_COMMIT = 'e73126a422798aa3d1aeaaecca57200528360fea'
