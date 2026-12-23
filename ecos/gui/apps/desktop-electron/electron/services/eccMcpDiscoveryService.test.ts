@@ -124,7 +124,7 @@ describe('ecos-agent discovery', () => {
     ])
     await fixture('ecos-agent', JSON.stringify(ready))
     await rm(join(root, 'verilator'))
-    await writeFile(join(root, 'VERSION'), 'ics55-v1')
+    await writeFile(join(root, 'VERSION'), 'unrecognized-pdk')
     expect(await service.getStatus()).toMatchObject({
       availability: 'prerequisites_missing',
       missingPrerequisites: ['pdk:ics55', 'verilator'],

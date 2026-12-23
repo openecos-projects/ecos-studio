@@ -87,6 +87,26 @@ async function setup() {
   }
   return { runner, service: new AutoClosureService(runner), workspaces, save }
 }
+it('checks the requested release even when the root contains 9T data', async () => {
+  const { runner, service } = await setup()
+  const file = join(root, 'project.json')
+  const manifest = JSON.parse(await readFile(file, 'utf8'))
+  const request = { projectRoot: root, prefix: 'check_pdk', policy: 'candidate' as const }
+  manifest.base_design.pdk_requirement = {
+    familyId: 'ics55',
+    version: 'unknown',
+    manualConfig: null,
+  }
+  await writeFile(file, JSON.stringify(manifest))
+  await expect(service.launch(request)).rejects.toThrow(/ICS55 9T/)
+  expect(runner.create).not.toHaveBeenCalled()
+
+  manifest.base_design.pdk_requirement.version = '2.0.0'
+  await writeFile(file, JSON.stringify(manifest))
+  await service.launch(request)
+  expect(runner.create).toHaveBeenCalledTimes(3)
+})
+
 it.each(['candidate', 'workspace-write'] as const)(
   'persists %s recipe mappings across reload and ranks feasible reports',
   async (policy) => {
@@ -151,7 +171,7 @@ it('rejects path traversal, non-9T projects and redirected metadata', async () =
   )
   await symlink(root, join(root, '.ecos'))
   await expect(service.launch(input)).rejects.toThrow(/ENOTDIR|ELOOP|symlink/i)
-  await writeFile(join(root, 'VERSION'), 'ics55-v1')
+  await writeFile(join(root, 'VERSION'), 'unknown-pdk')
   await expect(service.launch(input)).rejects.toThrow(/9T/)
   expect(runner.create).not.toHaveBeenCalled()
 })
@@ -292,12 +312,12 @@ it('resolves PDK root from ecc.toml or defaultPdk when manifest base_design.pdk_
     expect(defaultPdk).toHaveBeenCalledOnce()
 
     // 3. Rejects non-9T fallback PDK
-    await writeFile(join(pdkDir, 'VERSION'), 'ics55-v1')
+    await writeFile(join(pdkDir, 'VERSION'), 'unknown-pdk')
     await expect(
       fromDefault.launch({
         projectRoot: root,
         policy: 'candidate',
-        prefix: 'v1_pdk',
+        prefix: 'unknown_pdk',
         recipes: ['balanced', 'compact'],
       }),
     ).rejects.toThrow(/9T/)

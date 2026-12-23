@@ -77,9 +77,9 @@ describe('loadTechLibrary', () => {
         data: [
           {
             id: 1,
-            name: 'core7',
+            name: 'SC9T_site',
             class: 'CORE',
-            size: [200, 1400],
+            size: [200, 1800],
             orient: 'N_R0',
             symmetry: [],
           },
@@ -108,11 +108,11 @@ describe('loadTechLibrary', () => {
         data: [
           {
             id: 0,
-            name: 'INVX1',
+            name: 'INVX1_9TSVT',
             type: 'CORE',
             origin: [0, 0],
-            size: [800, 1400],
-            site: 'core7',
+            size: [600, 1800],
+            site: 'SC9T_site',
             symmetry: ['X', 'Y'],
             pins: [],
             obs: [],
@@ -137,7 +137,7 @@ describe('loadTechLibrary', () => {
       cellMasterCount: 1,
     })
     expect(data.layerById.get(7)?.name).toBe('MET1')
-    expect(data.cellMasterById.get(0)?.name).toBe('INVX1')
+    expect(data.cellMasterById.get(0)?.name).toBe('INVX1_9TSVT')
     expect(reads).toEqual([
       '/workspace/demo/gcd_view/tech/layers.json',
       '/workspace/demo/gcd_view/tech/sites.json',

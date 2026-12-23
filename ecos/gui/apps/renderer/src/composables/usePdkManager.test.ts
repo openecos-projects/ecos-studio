@@ -468,12 +468,43 @@ describe('usePdkManager', () => {
     })
   })
 
+  it('reports the ICS55 validation failure while keeping the linked record removable', async () => {
+    const invalid: PdkInstallationSnapshot = {
+      ...pdkInstallation,
+      readiness: 'invalid',
+      supportsEccDefaults: false,
+      reason: 'Expected ics55-v2, found PDK VERSION (missing)',
+    }
+    importPdkInstallation.mockResolvedValue(invalid)
+    listPdkInstallations.mockResolvedValue([invalid])
+    const { importPdk, importedPdks } = usePdkManager()
+
+    await expect(importPdk()).resolves.toMatchObject({ readiness: 'invalid' })
+    expect(importedPdks.value).toMatchObject([{ id: invalid.id, readiness: 'invalid' }])
+    expect(showToast).toHaveBeenCalledExactlyOnceWith({
+      severity: 'error',
+      summary: 'PDK Check Failed',
+      detail: invalid.reason,
+    })
+  })
+
   it('does not use unsupported browser prompt for an unregistered PDK', async () => {
     scanPdkDirectory.mockResolvedValue({
       ...scannedPdk,
       name: 'Vendor A Folder',
       pdkId: 'vendor_a_folder',
     })
+    const vendor: PdkInstallationSnapshot = {
+      ...pdkInstallation,
+      id: 'pdk-installation:vendor_demo',
+      displayName: 'Vendor Demo',
+      familyId: 'vendor_demo',
+      readiness: 'unverified',
+      supportsEccDefaults: false,
+      version: null,
+    }
+    importPdkInstallation.mockResolvedValue(vendor)
+    listPdkInstallations.mockResolvedValue([vendor])
     const prompt = vi.fn(() => {
       throw new Error('prompt() is not supported')
     })
@@ -493,7 +524,12 @@ describe('usePdkManager', () => {
     const imported = await pendingImport
 
     expect(prompt).not.toHaveBeenCalled()
-    expect(imported).not.toBeNull()
+    expect(imported).toMatchObject({ pdkId: 'vendor_demo', readiness: 'unverified' })
+    expect(showToast).toHaveBeenCalledExactlyOnceWith({
+      severity: 'success',
+      summary: 'PDK Linked',
+      detail: 'Manual PDK configuration is required.',
+    })
     expect(importPdkInstallation).toHaveBeenCalledWith({
       displayName: 'Vendor Demo',
       familyId: 'vendor_demo',

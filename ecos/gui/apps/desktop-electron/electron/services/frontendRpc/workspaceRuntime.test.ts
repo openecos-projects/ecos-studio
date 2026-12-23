@@ -2130,7 +2130,7 @@ describe('EccWorkspaceRuntime', () => {
     const { client, service, sidecar } = createService()
     const workspaceBindings = {
       inputs: {},
-      pdk: { root: '/pdks/ics55', version: '1.10.102' },
+      pdk: { root: '/pdks/ics55', version: '2.0.0' },
     }
     client.responses.push({ directory: '/work/demo', workspaceId: 'workspace-1' })
     const workspace = await service.openWorkspace({

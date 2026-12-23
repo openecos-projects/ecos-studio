@@ -61,7 +61,7 @@ describe('ADR-D7 compatibility', () => {
       { schema_version: 1 },
       { workspace_schema_version: 2 },
       { cli_protocol_version: 1 },
-      { pdk_schema: 'ics55-v1' },
+      { pdk_schema: 'unrecognized-pdk' },
       { supported_pdk_profiles: profiles.slice(1) },
       { supported_pdk_profiles: [...profiles, 'other'] },
     ]) {

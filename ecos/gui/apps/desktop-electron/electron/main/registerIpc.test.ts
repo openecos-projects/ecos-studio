@@ -1499,7 +1499,7 @@ describe('registerIpc', () => {
         id: 'pdk-installation:1',
         familyId: 'ics55',
         displayName: 'ICS55',
-        version: '1.10.100',
+        version: '2.0.0',
         root: '/tmp/pdk',
         ownership: 'managed',
         readiness: 'ready',

@@ -592,7 +592,6 @@ export {
   DEFAULT_ICS55_FAMILY_ID,
   DEFAULT_ICS55_VERSION,
   DEFAULT_ICS55_DATA_VERSION,
-  isLegacyIcs55Version,
 } from './constants/pdk.ts'
 export type { ValidatedMpcSpec, ValidatedMpcSpecDesign } from './utils/mpcSpec.ts'
 export {

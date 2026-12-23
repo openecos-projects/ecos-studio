@@ -1,4 +1,4 @@
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { desktopApiEventChannels } from '@ecos-studio/shared'
 import type { CliInstallerService } from '../cliInstallerService'
@@ -7,7 +7,6 @@ import {
   resolveDurableEccExecutable,
   type EccRuntimeEnvOptions,
 } from '../eccCli/runtimeEnv'
-import { isNineTrackPdk } from '../agentPrerequisites'
 import { applyEcosupBindingEnv } from './ecosupRuntimeEnv'
 import { PdkTierService } from './pdkTierService'
 import type { Binding } from './ecosupDiscovery'
@@ -61,6 +60,8 @@ export function createStudioRuntime(
                 }
               : undefined,
           })
+          if (imported.readiness !== 'ready')
+            throw new Error(imported.reason ?? 'ICS55 9T verification failed')
           importedPdkRoot = imported.root
         }
         await installer.bindSharedRuntime(
@@ -89,31 +90,29 @@ export function createStudioRuntime(
   }
   async function agentEnvironment(base: NodeJS.ProcessEnv) {
     const env = applyEcosupBindingEnv(base, binding, 'backend')
+    const inventory = resources.getPdkInventoryService()
     let resolvedPdk: string | undefined
-    for (const candidate of [env.ECC_PDK_ROOT, env.CHIPCOMPILER_ICS55_PDK_ROOT]) {
-      if (candidate && (await isNineTrackPdk(candidate))) {
+    const candidates = new Set([env.ECC_PDK_ROOT, env.CHIPCOMPILER_ICS55_PDK_ROOT])
+    for (const candidate of candidates) {
+      if (!candidate || !isAbsolute(candidate)) continue
+      if ((await inventory.inspectIcs55Root(candidate)).readiness === 'ready') {
         resolvedPdk = candidate
         break
       }
     }
     if (!resolvedPdk) {
-      const inventory = await resources.getPdkInventoryService().listInstallations()
-      for (const item of inventory) {
-        if (
+      resolvedPdk = (await inventory.listInstallations()).find(
+        (item) =>
           item.origin?.provider !== 'ecosup' &&
           item.familyId === 'ics55' &&
-          item.readiness === 'ready' &&
-          (await isNineTrackPdk(item.root))
-        ) {
-          resolvedPdk = item.root
-          break
-        }
-      }
+          item.readiness === 'ready',
+      )?.root
     }
     if (resolvedPdk) {
       env.ECC_PDK_ROOT = env.CHIPCOMPILER_ICS55_PDK_ROOT = resolvedPdk
     } else {
-      env.ECC_PDK_ROOT ||= env.CHIPCOMPILER_ICS55_PDK_ROOT
+      delete env.ECC_PDK_ROOT
+      delete env.CHIPCOMPILER_ICS55_PDK_ROOT
     }
     // Agent v1 discovers Verilator on PATH and filters the Sizer and Kepler
     // root variables before spawning ECC. Keep their binaries reachable.

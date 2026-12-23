@@ -101,69 +101,49 @@ async function runFixtureCommand(
   })
 }
 
+const pdkArchivePrefix = 'icsprout55-pdk-2-2026.10.28'
+
+function fixturePdkFiles(root: string) {
+  const views = ['SVT', 'LVT', 'HVT'].map((vt) => ({
+    dir: join(root, 'IP', 'STD_cell', `ICsprout55_SC9T_BASIC_${vt}`),
+    name: `ICsprout55_9T${vt}`,
+  }))
+  return {
+    techLef: join(root, 'prtech', 'techLEF', 'N551P6M_ecos.lef'),
+    cellLefs: views.map(({ dir, name }) => join(dir, 'lef', `${name}_basic.lef`)),
+    liberty: views.map(({ dir, name }) =>
+      join(dir, 'liberty', `${name}_ss_v1p08_125c_basic_nldm.lib`),
+    ),
+  }
+}
+
+async function createPdkRoot(root: string, valid = true) {
+  const { techLef, cellLefs, liberty } = fixturePdkFiles(root)
+  for (const path of [techLef, ...cellLefs, ...liberty]) {
+    await mkdir(dirname(path), { recursive: true })
+    // Package tests complete the base archive by installing the LVT Liberty view.
+    if (!valid && path === liberty[1]) continue
+    await writeFile(
+      path,
+      path.endsWith('.lef') ? 'VERSION 5.8 ;\n' : 'library(test) {}\n',
+    )
+  }
+  await writeFile(join(root, 'VERSION'), 'ics55-v2\n')
+}
+
 async function createPdkArchive(
   root: string,
   options: { makefileContent?: string; valid?: boolean } = {},
 ): Promise<{ path: string; sha256: string; size: number }> {
   const sourceRoot = join(root, 'pdk-source')
-  const sourceDir = join(sourceRoot, 'icsprout55-pdk-1.10.100')
+  const sourceDir = join(sourceRoot, pdkArchivePrefix)
   const archive = join(root, 'ics55.tar')
-  await mkdir(join(sourceDir, 'IP'), { recursive: true })
-  await mkdir(join(sourceDir, 'prtech'), { recursive: true })
-  const stdcell = join(sourceDir, 'IP', 'STD_cell', 'ics55_LLSC_H7C_V1p10C100')
-  await mkdir(join(sourceDir, 'prtech', 'techLEF'), { recursive: true })
-  await mkdir(join(stdcell, 'ics55_LLSC_H7CR', 'lef'), { recursive: true })
-  await mkdir(join(stdcell, 'ics55_LLSC_H7CL', 'lef'), { recursive: true })
-  await mkdir(join(stdcell, 'ics55_LLSC_H7CR', 'liberty'), { recursive: true })
-  await mkdir(join(stdcell, 'ics55_LLSC_H7CL', 'liberty'), { recursive: true })
-  await writeFile(
-    join(sourceDir, 'prtech', 'techLEF', 'N551P6M_ecos.lef'),
-    'VERSION 5.8 ;\n',
-    'utf8',
-  )
-  await writeFile(
-    join(stdcell, 'ics55_LLSC_H7CR', 'lef', 'ics55_LLSC_H7CR_ecos.lef'),
-    'VERSION 5.8 ;\n',
-    'utf8',
-  )
-  await writeFile(
-    join(stdcell, 'ics55_LLSC_H7CL', 'lef', 'ics55_LLSC_H7CL_ecos.lef'),
-    'VERSION 5.8 ;\n',
-    'utf8',
-  )
-  await writeFile(
-    join(
-      stdcell,
-      'ics55_LLSC_H7CR',
-      'liberty',
-      'ics55_LLSC_H7CR_ss_rcworst_1p08_125_nldm.lib',
-    ),
-    'library(test) {}\n',
-    'utf8',
-  )
-  if (options.valid !== false) {
-    await writeFile(
-      join(
-        stdcell,
-        'ics55_LLSC_H7CL',
-        'liberty',
-        'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib',
-      ),
-      'library(test) {}\n',
-      'utf8',
-    )
-  }
+  await createPdkRoot(sourceDir, options.valid)
   await writeFile(join(sourceDir, 'README.md'), 'fixture pdk\n', 'utf8')
   if (options.makefileContent) {
     await writeFile(join(sourceDir, 'Makefile'), options.makefileContent, 'utf8')
   }
-  await runFixtureCommand('tar', [
-    '-cf',
-    archive,
-    '-C',
-    sourceRoot,
-    'icsprout55-pdk-1.10.100',
-  ])
+  await runFixtureCommand('tar', ['-cf', archive, '-C', sourceRoot, pdkArchivePrefix])
   const size = Buffer.byteLength(await readFile(archive))
   return {
     path: archive,
@@ -419,15 +399,7 @@ function testUpdateCheckCachePath(cacheDir: string, registryUrl: string): string
 }
 
 async function verifyFixturePdk(root: string) {
-  const techLef = join(root, 'prtech/techLEF/N551P6M_ecos.lef')
-  const views = ['ics55_LLSC_H7CR', 'ics55_LLSC_H7CL'].map((name) => ({
-    name,
-    dir: join(root, 'IP/STD_cell/ics55_LLSC_H7C_V1p10C100', name),
-  }))
-  const cellLefs = views.map(({ dir, name }) => join(dir, 'lef', `${name}_ecos.lef`))
-  const liberty = views.map(({ dir, name }) =>
-    join(dir, 'liberty', `${name}_ss_rcworst_1p08_125_nldm.lib`),
-  )
+  const { techLef, cellLefs, liberty } = fixturePdkFiles(root)
   await Promise.all([techLef, ...cellLefs, ...liberty].map((file) => stat(file)))
   return { techLef, cellLefs, liberty }
 }
@@ -519,11 +491,11 @@ async function writeIcs55Registry(
           id: 'ics55',
           versions: [
             {
-              version: '1.10.100',
+              version: '2.0.0',
               platforms: {
                 'all-platform': {
                   ...asset,
-                  strip_prefix: 'icsprout55-pdk-1.10.100',
+                  strip_prefix: pdkArchivePrefix,
                 },
               },
             },
@@ -774,7 +746,7 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const pdk = join(root, 'custom-pdk')
     await mkdir(join(pdk, 'prtech'), { recursive: true })
-    await mkdir(join(pdk, 'IP', 'STD_cell', 'ICsprout55_SC9T_example'), {
+    await mkdir(join(pdk, 'IP', 'STD_cell', 'ICsprout55_SC9T_BASIC_SVT'), {
       recursive: true,
     })
     const service = new ResourceManagerService({
@@ -1305,7 +1277,7 @@ describe('ResourceManagerService', () => {
             homepage: 'https://example.com/ics55',
             versions: [
               {
-                version: '1.01',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: 'file:///tmp/ics55.tar',
@@ -1362,21 +1334,16 @@ describe('ResourceManagerService', () => {
   it('recursively detects PDK LEF and Liberty files with relative directory paths', async () => {
     const root = await createTempDir('ecos-resources-')
     const pdkRoot = join(root, 'local', 'ics55')
-    await mkdir(join(pdkRoot, 'IP', 'STD_cell', 'ics55_LLSC_H7CH', 'lef'), {
+    await mkdir(join(pdkRoot, 'IP', 'STD_cell', 'ICsprout55_SC9T_BASIC_HVT', 'lef'), {
       recursive: true,
     })
-    await mkdir(join(pdkRoot, 'IP', 'STD_cell', 'ics55_LLSC_H7CH', 'liberty'), {
+    await mkdir(join(pdkRoot, 'IP', 'STD_cell', 'ICsprout55_SC9T_BASIC_HVT', 'liberty'), {
       recursive: true,
     })
     await mkdir(join(pdkRoot, 'prtech', 'techLEF'), { recursive: true })
     await writeFile(join(pdkRoot, 'README.md'), 'fixture pdk\n', 'utf8')
     await writeFile(
-      join(pdkRoot, 'prtech', 'techLEF', 'N551P6M.lef'),
-      'VERSION 5.8 ;\n',
-      'utf8',
-    )
-    await writeFile(
-      join(pdkRoot, 'IP', 'STD_cell', 'ics55_LLSC_H7CH', 'lef', 'ics55_LLSC_H7CH.lef'),
+      join(pdkRoot, 'prtech', 'techLEF', 'N551P6M_ecos.lef'),
       'VERSION 5.8 ;\n',
       'utf8',
     )
@@ -1385,9 +1352,21 @@ describe('ResourceManagerService', () => {
         pdkRoot,
         'IP',
         'STD_cell',
-        'ics55_LLSC_H7CH',
+        'ICsprout55_SC9T_BASIC_HVT',
+        'lef',
+        'ICsprout55_9THVT_basic.lef',
+      ),
+      'VERSION 5.8 ;\n',
+      'utf8',
+    )
+    await writeFile(
+      join(
+        pdkRoot,
+        'IP',
+        'STD_cell',
+        'ICsprout55_SC9T_BASIC_HVT',
         'liberty',
-        'ics55_LLSC_H7CH_typ.lib',
+        'ICsprout55_9THVT_tt_v1p2_25c_basic_nldm.lib',
       ),
       'library(test) {}\n',
       'utf8',
@@ -1401,16 +1380,16 @@ describe('ResourceManagerService', () => {
 
     expect(imported.health.detected_file_groups).toMatchObject({
       files: [
-        'IP/STD_cell/ics55_LLSC_H7CH/lef/ics55_LLSC_H7CH.lef',
-        'IP/STD_cell/ics55_LLSC_H7CH/liberty/ics55_LLSC_H7CH_typ.lib',
-        'prtech/techLEF/N551P6M.lef',
+        'IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/lef/ICsprout55_9THVT_basic.lef',
+        'IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty/ICsprout55_9THVT_tt_v1p2_25c_basic_nldm.lib',
+        'prtech/techLEF/N551P6M_ecos.lef',
       ],
       directories: [
         'IP',
         'IP/STD_cell',
-        'IP/STD_cell/ics55_LLSC_H7CH',
-        'IP/STD_cell/ics55_LLSC_H7CH/lef',
-        'IP/STD_cell/ics55_LLSC_H7CH/liberty',
+        'IP/STD_cell/ICsprout55_SC9T_BASIC_HVT',
+        'IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/lef',
+        'IP/STD_cell/ICsprout55_SC9T_BASIC_HVT/liberty',
         'prtech',
         'prtech/techLEF',
       ],
@@ -1882,7 +1861,7 @@ describe('ResourceManagerService', () => {
     const duplicateRoot = join(toolsDir, 'duplicate', '1.0')
     const inactiveRoot = join(toolsDir, 'inactive', '1.0')
     const missingRoot = join(toolsDir, 'missing', '1.0')
-    const ics55Root = join(pdksDir, 'ics55', '1.10.100')
+    const ics55Root = join(pdksDir, 'ics55', '2.0.0')
     await mkdir(join(yosysRoot, 'bin'), { recursive: true })
     await mkdir(join(slangRoot, 'bin'), { recursive: true })
     await createInstalledVerilatorRoot(verilatorRoot)
@@ -1895,44 +1874,7 @@ describe('ResourceManagerService', () => {
     await mkdir(surferRoot, { recursive: true })
     await mkdir(join(duplicateRoot, 'bin'), { recursive: true })
     await mkdir(join(inactiveRoot, 'bin'), { recursive: true })
-    await mkdir(ics55Root, { recursive: true })
-    const ics55StdCellRoot = join(ics55Root, 'IP', 'STD_cell', 'ics55_LLSC_H7C_V1p10C100')
-    await mkdir(join(ics55Root, 'prtech', 'techLEF'), { recursive: true })
-    await mkdir(join(ics55StdCellRoot, 'ics55_LLSC_H7CR', 'lef'), { recursive: true })
-    await mkdir(join(ics55StdCellRoot, 'ics55_LLSC_H7CL', 'lef'), { recursive: true })
-    await mkdir(join(ics55StdCellRoot, 'ics55_LLSC_H7CR', 'liberty'), { recursive: true })
-    await mkdir(join(ics55StdCellRoot, 'ics55_LLSC_H7CL', 'liberty'), { recursive: true })
-    await writeFile(join(ics55Root, 'prtech', 'techLEF', 'N551P6M_ecos.lef'), '', 'utf8')
-    await writeFile(
-      join(ics55StdCellRoot, 'ics55_LLSC_H7CR', 'lef', 'ics55_LLSC_H7CR_ecos.lef'),
-      '',
-      'utf8',
-    )
-    await writeFile(
-      join(ics55StdCellRoot, 'ics55_LLSC_H7CL', 'lef', 'ics55_LLSC_H7CL_ecos.lef'),
-      '',
-      'utf8',
-    )
-    await writeFile(
-      join(
-        ics55StdCellRoot,
-        'ics55_LLSC_H7CR',
-        'liberty',
-        'ics55_LLSC_H7CR_ss_rcworst_1p08_125_nldm.lib',
-      ),
-      '',
-      'utf8',
-    )
-    await writeFile(
-      join(
-        ics55StdCellRoot,
-        'ics55_LLSC_H7CL',
-        'liberty',
-        'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib',
-      ),
-      '',
-      'utf8',
-    )
+    await createPdkRoot(ics55Root)
     await mkdir(resourcesDir, { recursive: true })
     await writeFile(join(yosysRoot, 'bin', 'yosys'), '#!/bin/sh\n', 'utf8')
     await writeFile(join(yosysRoot, 'bin', 'verilator'), '#!/bin/sh\n', 'utf8')
@@ -2107,7 +2049,7 @@ describe('ResourceManagerService', () => {
             id: 'ics55',
             name: 'ICsprout 55nm',
             pdk_id: 'ics55',
-            version: '1.10.100',
+            version: '2.0.0',
             path: ics55Root,
             canonical_path: ics55Root,
             active: true,
@@ -3608,29 +3550,8 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const dirs = testResourceDirs(root)
     const registryPath = join(root, 'registry.json')
-    const pdkRoot = join(dirs.pdksDir, 'ics55', '1.10.100')
-    const stdCell = join(pdkRoot, 'IP', 'STD_cell', 'ics55_LLSC_H7C_V1p10C100')
-    const markers = [
-      join(pdkRoot, 'prtech', 'techLEF', 'N551P6M_ecos.lef'),
-      join(stdCell, 'ics55_LLSC_H7CR', 'lef', 'ics55_LLSC_H7CR_ecos.lef'),
-      join(stdCell, 'ics55_LLSC_H7CL', 'lef', 'ics55_LLSC_H7CL_ecos.lef'),
-      join(
-        stdCell,
-        'ics55_LLSC_H7CR',
-        'liberty',
-        'ics55_LLSC_H7CR_ss_rcworst_1p08_125_nldm.lib',
-      ),
-      join(
-        stdCell,
-        'ics55_LLSC_H7CL',
-        'liberty',
-        'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib',
-      ),
-    ]
-    for (const marker of markers) {
-      await mkdir(join(marker, '..'), { recursive: true })
-      await writeFile(marker, '')
-    }
+    const pdkRoot = join(dirs.pdksDir, 'ics55', '2.0.0')
+    await createPdkRoot(pdkRoot)
     await writeFile(
       registryPath,
       JSON.stringify({
@@ -3658,7 +3579,7 @@ describe('ResourceManagerService', () => {
             id: 'ics55',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': { url: 'file:///ics55.tar', sha256: 'pdk-sha' },
                 },
@@ -3676,7 +3597,7 @@ describe('ResourceManagerService', () => {
       displayName: 'Local ICS55',
       familyId: 'ics55',
       root: pdkRoot,
-      version: '1.10.100',
+      version: '2.0.0',
     })
     let yosys = (await service.listResources()).resources.find(
       (resource) => resource.id === 'tool:yosys',
@@ -3687,11 +3608,11 @@ describe('ResourceManagerService', () => {
     })
     await service.getPdkInventoryService().removeInstallation(imported.id)
     await service.getPdkInventoryService().registerManagedInstallation({
-      id: 'pdk:ics55:managed:1.10.100',
+      id: 'pdk:ics55:managed:2.0.0',
       displayName: 'ICS55',
       familyId: 'ics55',
       root: pdkRoot,
-      version: '1.10.100',
+      version: '2.0.0',
       registrySha256: 'pdk-sha',
     })
 
@@ -4097,13 +4018,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${pdkArchive.path}`,
                     sha256: pdkArchive.sha256,
                     size: pdkArchive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                   },
                 },
               },
@@ -5539,12 +5460,12 @@ describe('ResourceManagerService', () => {
         id: 'ics55',
         name: 'ICS55 PDK',
         pdk_id: 'ics55',
-        version: '1.10.100',
+        version: '2.0.0',
         sha256: installedSha,
         source: 'registry',
         source_url: 'file:///tmp/ics55.tar',
-        canonical_path: join(dirs.pdksDir, 'ics55', '1.10.100'),
-        path: join(dirs.pdksDir, 'ics55', '1.10.100'),
+        canonical_path: join(dirs.pdksDir, 'ics55', '2.0.0'),
+        path: join(dirs.pdksDir, 'ics55', '2.0.0'),
         detected_files: [],
         detected_file_groups: { directories: [], files: [] },
         imported_at: '2026-06-30T00:00:00Z',
@@ -6797,7 +6718,7 @@ describe('ResourceManagerService', () => {
       ...testResourceDirs(root),
       archiveExtractor: async (_archivePath, destination, _stripPrefix, signal) => {
         operationSignal = signal
-        await cp(join(root, 'pdk-source', 'icsprout55-pdk-1.10.100'), destination, {
+        await cp(join(root, 'pdk-source', pdkArchivePrefix), destination, {
           recursive: true,
         })
       },
@@ -6809,7 +6730,7 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
     const installResult = service
-      .installResource('pdk:ics55', '1.10.100', progress)
+      .installResource('pdk:ics55', '2.0.0', progress)
       .catch((error: unknown) => error)
     await withTimeout(commitStarted.promise, 2000)
 
@@ -6831,7 +6752,7 @@ describe('ResourceManagerService', () => {
         message: 'Cancelled download for pdk:ics55',
       })
       await expect(
-        stat(join(root, 'data', 'pdks', 'ics55', '1.10.100')),
+        stat(join(root, 'data', 'pdks', 'ics55', '2.0.0')),
       ).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(service.getPdkInventoryService().listInstallations()).resolves.toEqual(
         [],
@@ -6979,7 +6900,7 @@ describe('ResourceManagerService', () => {
       registryUrl: `file://${registryPath}`,
       ...testResourceDirs(root),
       archiveExtractor: async (_archivePath, destination) => {
-        await cp(join(root, 'pdk-source', 'icsprout55-pdk-1.10.100'), destination, {
+        await cp(join(root, 'pdk-source', pdkArchivePrefix), destination, {
           recursive: true,
         })
       },
@@ -6987,24 +6908,24 @@ describe('ResourceManagerService', () => {
     })
 
     await expect(
-      service.installResource('pdk:ics55', '1.10.100', progress),
+      service.installResource('pdk:ics55', '2.0.0', progress),
     ).resolves.toEqual({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.10.100',
+      version: '2.0.0',
     })
     expect(cancellation).toBeDefined()
     await expect(cancellation).resolves.toMatchObject({
       message: 'Resource installation has already committed for pdk:ics55',
     })
     await expect(
-      stat(join(root, 'data', 'pdks', 'ics55', '1.10.100')),
+      stat(join(root, 'data', 'pdks', 'ics55', '2.0.0')),
     ).resolves.toMatchObject({})
     await expect(service.getPdkInventoryService().listInstallations()).resolves.toEqual([
       expect.objectContaining({
         familyId: 'ics55',
         readiness: 'ready',
-        version: '1.10.100',
+        version: '2.0.0',
       }),
     ])
 
@@ -7019,14 +6940,14 @@ describe('ResourceManagerService', () => {
     await expect(service.updateResource('pdk:ics55', repeatProgress)).resolves.toEqual({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.10.100',
+      version: '2.0.0',
     })
     await expect(repeatCancellation).resolves.toMatchObject({
       message: 'Resource installation has already committed for pdk:ics55',
     })
     expect(repeatProgress).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        message: 'ics55 v1.10.100 is already installed',
+        message: 'ics55 v2.0.0 is already installed',
         phase: 'done',
       }),
     )
@@ -7054,7 +6975,7 @@ describe('ResourceManagerService', () => {
       ...testResourceDirs(root),
       archiveExtractor: async (_archivePath, destination, _stripPrefix, signal) => {
         operationSignal = signal
-        await cp(join(root, 'pdk-source', 'icsprout55-pdk-1.10.100'), destination, {
+        await cp(join(root, 'pdk-source', pdkArchivePrefix), destination, {
           recursive: true,
         })
       },
@@ -7071,7 +6992,7 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
     const installResult = service
-      .installResource('pdk:ics55', '1.10.100')
+      .installResource('pdk:ics55', '2.0.0')
       .catch((error: unknown) => error)
     await withTimeout(commitStarted.promise, 2000)
     const cancellation = service.cancelResource('pdk:ics55')
@@ -7087,13 +7008,13 @@ describe('ResourceManagerService', () => {
         message: 'PDK installation was cancelled but its inventory could not be restored',
       })
       await expect(
-        stat(join(root, 'data', 'pdks', 'ics55', '1.10.100')),
+        stat(join(root, 'data', 'pdks', 'ics55', '2.0.0')),
       ).resolves.toMatchObject({})
       await expect(service.getPdkInventoryService().listInstallations()).resolves.toEqual(
         [
           expect.objectContaining({
             familyId: 'ics55',
-            version: '1.10.100',
+            version: '2.0.0',
             readiness: 'ready',
           }),
         ],
@@ -7546,13 +7467,13 @@ describe('ResourceManagerService', () => {
             homepage: 'https://example.com/ics55',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     post_install: [
                       {
                         command: ['make', 'unzip'],
@@ -7578,20 +7499,20 @@ describe('ResourceManagerService', () => {
     const progress = vi.fn()
 
     await expect(
-      service.installResource('pdk:ics55', '1.10.100', progress),
+      service.installResource('pdk:ics55', '2.0.0', progress),
     ).resolves.toEqual({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.10.100',
+      version: '2.0.0',
     })
 
-    const destination = join(root, 'data', 'pdks', 'ics55', '1.10.100')
+    const destination = join(root, 'data', 'pdks', 'ics55', '2.0.0')
     const installed = await service.getResource('pdk:ics55')
     expect(installed).toMatchObject({
-      id: 'pdk:ics55:managed:1.10.100',
+      id: 'pdk:ics55:managed:2.0.0',
       type: 'pdk',
       status: 'installed',
-      installed_version: '1.10.100',
+      installed_version: '2.0.0',
       active: false,
       active_version: null,
       path: destination,
@@ -7634,9 +7555,9 @@ describe('ResourceManagerService', () => {
     ) as { installations: unknown[] }
     expect(inventory.installations).toEqual([
       expect.objectContaining({
-        id: 'pdk:ics55:managed:1.10.100',
+        id: 'pdk:ics55:managed:2.0.0',
         familyId: 'ics55',
-        version: '1.10.100',
+        version: '2.0.0',
         root: destination,
         ownership: 'managed',
       }),
@@ -7654,7 +7575,7 @@ describe('ResourceManagerService', () => {
     })
     const extractStarted = deferred()
     const releaseExtract = deferred()
-    const sourceDir = join(root, 'pdk-source', 'icsprout55-pdk-1.10.100')
+    const sourceDir = join(root, 'pdk-source', pdkArchivePrefix)
     const extract = vi.fn(async (_archivePath: string, destination: string) => {
       extractStarted.resolve()
       await releaseExtract.promise
@@ -7668,10 +7589,10 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
 
-    const canonicalInstall = service.installResource('pdk:ics55', '1.10.100')
+    const canonicalInstall = service.installResource('pdk:ics55', '2.0.0')
     await withTimeout(extractStarted.promise, 2000)
     const instanceInstall = service.installResource(
-      'pdk:ics55:managed:1.10.100',
+      'pdk:ics55:managed:2.0.0',
       undefined,
       progress,
     )
@@ -7689,15 +7610,15 @@ describe('ResourceManagerService', () => {
     releaseExtract.resolve()
     await expect(canonicalInstall).resolves.toMatchObject({
       status: 'started',
-      version: '1.10.100',
+      version: '2.0.0',
     })
     await expect(instanceInstall).resolves.toMatchObject({
       status: 'started',
-      version: '1.10.100',
+      version: '2.0.0',
     })
     await expect(localInstall).resolves.toMatchObject({
       status: 'started',
-      version: '1.10.100',
+      version: '2.0.0',
     })
     expect(extract).toHaveBeenCalledTimes(1)
     expect(progress).toHaveBeenCalledWith(
@@ -7713,7 +7634,7 @@ describe('ResourceManagerService', () => {
       url: `file://${archive.path}`,
       sha256: archive.sha256,
       size: archive.size,
-      strip_prefix: 'icsprout55-pdk-1.10.100',
+      strip_prefix: pdkArchivePrefix,
     }
     await writeFile(
       registryPath,
@@ -7724,8 +7645,8 @@ describe('ResourceManagerService', () => {
           {
             id: 'ics55',
             versions: [
-              { version: '1.10.101', platforms: { 'all-platform': asset } },
-              { version: '1.10.100', platforms: { 'all-platform': asset } },
+              { version: '2.0.1', platforms: { 'all-platform': asset } },
+              { version: '2.0.0', platforms: { 'all-platform': asset } },
             ],
           },
         ],
@@ -7734,7 +7655,7 @@ describe('ResourceManagerService', () => {
     )
     const extractStarted = deferred()
     const releaseExtract = deferred()
-    const sourceDir = join(root, 'pdk-source', 'icsprout55-pdk-1.10.100')
+    const sourceDir = join(root, 'pdk-source', pdkArchivePrefix)
     const extract = vi.fn(async (_archivePath: string, destination: string) => {
       extractStarted.resolve()
       await releaseExtract.promise
@@ -7748,7 +7669,7 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
 
-    const update = service.updateResource('pdk:ics55:managed:1.10.100')
+    const update = service.updateResource('pdk:ics55:managed:2.0.0')
     const updateResult = update.catch((error: unknown) => error)
     await withTimeout(extractStarted.promise, 2000)
     const canonicalInstall = service.installResource('pdk:ics55', undefined, progress)
@@ -7767,11 +7688,11 @@ describe('ResourceManagerService', () => {
 
     await expect(updateResult).resolves.toMatchObject({
       status: 'started',
-      version: '1.10.101',
+      version: '2.0.1',
     })
     await expect(canonicalResult).resolves.toMatchObject({
       status: 'started',
-      version: '1.10.101',
+      version: '2.0.1',
     })
     expect(extract).toHaveBeenCalledTimes(1)
   })
@@ -7794,13 +7715,13 @@ describe('ResourceManagerService', () => {
             homepage: 'https://example.com/ics55',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     post_install: [{ command: ['make', 'unzip'], cwd: '.' }],
                   },
                 },
@@ -7843,7 +7764,7 @@ describe('ResourceManagerService', () => {
       toolsDir: join(root, 'data', 'tools'),
     })
 
-    const install = service.installResource('pdk:ics55', '1.10.100')
+    const install = service.installResource('pdk:ics55', '2.0.0')
     const installResult = install.catch((error: unknown) => error)
     await withTimeout(runnerStarted.promise, 2000)
 
@@ -7973,13 +7894,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: '',
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                   },
                 },
               },
@@ -8001,9 +7922,9 @@ describe('ResourceManagerService', () => {
       sha256Verifier: verifySha256,
     })
 
-    await expect(
-      service.installResource('pdk:ics55', '1.10.100', progress),
-    ).rejects.toThrow('Missing SHA256 checksum for ics55')
+    await expect(service.installResource('pdk:ics55', '2.0.0', progress)).rejects.toThrow(
+      'Missing SHA256 checksum for ics55',
+    )
     expect(verifySha256).not.toHaveBeenCalled()
     expect(extract).not.toHaveBeenCalled()
     expect(progress).toHaveBeenCalledWith(
@@ -8014,21 +7935,38 @@ describe('ResourceManagerService', () => {
     )
   })
 
-  it('installs releases side by side and validates the staged VERSION before registering them', async () => {
-    const root = await createTempDir('ecos-pdk-versions-')
-    const v1 = await createPdkArchive(root)
-    const v2 = join(root, 'v2.tar')
-    const source = join(root, '9t')
-    await mkdir(source)
+  it('hides the ICS55 download when the registry has no 9T release', async () => {
+    const root = await createTempDir('ecos-pdk-unavailable-')
+    const registryPath = join(root, 'registry.json')
     await writeFile(
-      join(source, 'ecc-pdk.json'),
-      JSON.stringify({ family_id: 'ics55', release: 'v2-2026.10.28-7d83e6d' }),
+      registryPath,
+      JSON.stringify({
+        schema_version: 2,
+        tools: [],
+        pdks: [{ id: 'ics55', versions: [{ version: '0.9.0', platforms: {} }] }],
+      }),
     )
-    await runFixtureCommand('tar', ['-cf', v2, '-C', root, '9t'])
-    const platform = (path: string, prefix: string, sha: string) => ({
-      'all-platform': { url: `file://${path}`, sha256: sha, strip_prefix: prefix },
+    const service = new ResourceManagerService({
+      registryUrl: `file://${registryPath}`,
+      ...testResourceDirs(root),
     })
-    const v2Platform = platform(v2, '9t', (await archiveLock(v2)).sha256)
+    await expect(service.listResources()).resolves.toEqual({
+      diagnostics: [],
+      resources: [],
+    })
+  })
+
+  it('offers only ICS55 9T releases and installs a pinned main commit', async () => {
+    const root = await createTempDir('ecos-pdk-versions-')
+    const archive = await createPdkArchive(root)
+    const commit = 'a'.repeat(40)
+    const platforms = {
+      'all-platform': {
+        url: `file://${archive.path}`,
+        sha256: (await archiveLock(archive.path)).sha256,
+        strip_prefix: pdkArchivePrefix,
+      },
+    }
     const registryPath = join(root, 'registry.json')
     await writeFile(
       registryPath,
@@ -8039,58 +7977,40 @@ describe('ResourceManagerService', () => {
           {
             id: 'ics55',
             versions: [
-              {
-                version: '1.10.103',
-                platforms: platform(
-                  v1.path,
-                  'icsprout55-pdk-1.10.100',
-                  (await archiveLock(v1.path)).sha256,
-                ),
-              },
-              { version: '2.0.0', platforms: v2Platform },
-              { version: '1.10.102', platforms: v2Platform },
+              { version: '0.9.0', platforms },
+              { version: commit, platforms },
+              { version: '2.0.0', platforms },
+              { version: 'v2-2026.10.28-r1', platforms },
             ],
           },
+          { id: 'vendor', versions: [{ version: '0.9.0', platforms }] },
         ],
       }),
     )
-    const dirs = testResourceDirs(root)
     const service = new ResourceManagerService({
       registryUrl: `file://${registryPath}`,
-      ...dirs,
-      verifyIcs55Root: async (path) => {
-        if (!(await stat(join(path, 'VERSION')).catch(() => null)))
-          return verifyFixturePdk(path)
-        expect(await readFile(join(path, 'VERSION'), 'utf8')).toBe('ics55-v2\n')
-        return {
-          techLef: join(path, 'tech.lef'),
-          cellLefs: [join(path, 'cells.lef')],
-          liberty: [join(path, 'cells.lib')],
-        }
-      },
+      ...testResourceDirs(root),
     })
     await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
-      available_versions: ['2.0.0', '1.10.103', '1.10.102'],
+      available_versions: [commit, '2.0.0', 'v2-2026.10.28-r1'],
     })
-    await expect(service.installResource('pdk:ics55')).resolves.toMatchObject({
-      version: '2.0.0',
+    await expect(service.getResource('pdk:vendor')).resolves.toMatchObject({
+      available_versions: ['0.9.0'],
     })
-    await service.installResource('pdk:ics55', '1.10.103')
-    await expect(service.installResource('pdk:ics55', '1.10.102')).rejects.toThrow(
-      'does not match registry version',
+    await expect(service.installResource('pdk:ics55', '0.9.0')).rejects.toThrow(
+      'Version not found for ics55',
     )
+    await expect(service.installResource('pdk:ics55')).resolves.toMatchObject({
+      version: commit,
+    })
     const inventory = service.getPdkInventoryService()
-    expect(await inventory.listInstallations()).toHaveLength(2)
-    for (const version of ['1.10.103', '2.0.0']) {
-      const request = {
-        projectRoot: join(root, `project-${version}`),
-        projectId: `gcd-${version}`,
-        requirement: { familyId: 'ics55', version, manualConfig: null },
-      }
-      expect(await inventory.resolveBinding(request)).toMatchObject({
-        installationId: `pdk:ics55:managed:${version}`,
-      })
-    }
+    await expect(
+      inventory.resolveBinding({
+        projectRoot: join(root, 'project'),
+        projectId: 'gcd',
+        requirement: { familyId: 'ics55', version: commit, manualConfig: null },
+      }),
+    ).resolves.toMatchObject({ installationId: `pdk:ics55:managed:${commit}` })
   })
 
   it('removes an invalid managed PDK download before recording it', async () => {
@@ -8108,10 +8028,10 @@ describe('ResourceManagerService', () => {
       ...dirs,
       sha256Verifier: vi.fn(async () => true),
     })
-    const destination = join(dirs.pdksDir, 'ics55', '1.10.100')
+    const destination = join(dirs.pdksDir, 'ics55', '2.0.0')
 
-    await expect(service.installResource('pdk:ics55:managed:1.10.100')).rejects.toThrow(
-      'PDK validation failed for ics55 v1.10.100',
+    await expect(service.installResource('pdk:ics55:managed:2.0.0')).rejects.toThrow(
+      'PDK validation failed for ics55 v2.0.0',
     )
     await expect(readdir(destination)).rejects.toThrow('ENOENT')
     await expect(
@@ -8138,9 +8058,7 @@ describe('ResourceManagerService', () => {
     await expect(service.installResource('pdk:ics55')).rejects.toThrow(
       'SHA256 verification failed for ics55',
     )
-    await expect(readdir(join(dirs.pdksDir, 'ics55', '1.10.100'))).rejects.toThrow(
-      'ENOENT',
-    )
+    await expect(readdir(join(dirs.pdksDir, 'ics55', '2.0.0'))).rejects.toThrow('ENOENT')
     await expect(readdir(join(dirs.resourcesDir, 'downloads'))).resolves.toEqual([])
   })
 
@@ -8162,9 +8080,7 @@ describe('ResourceManagerService', () => {
     await expect(service.installResource('pdk:ics55')).rejects.toThrow(
       `Failed to download ${assetUrl}: fetch failed`,
     )
-    await expect(readdir(join(dirs.pdksDir, 'ics55', '1.10.100'))).rejects.toThrow(
-      'ENOENT',
-    )
+    await expect(readdir(join(dirs.pdksDir, 'ics55', '2.0.0'))).rejects.toThrow('ENOENT')
     await expect(
       readFile(join(dirs.resourcesDir, 'manifest.json'), 'utf8'),
     ).rejects.toThrow('ENOENT')
@@ -8200,9 +8116,7 @@ describe('ResourceManagerService', () => {
     await expect(service.installResource('pdk:ics55')).rejects.toThrow(
       'Archive entry escapes destination: ../payload',
     )
-    await expect(readdir(join(dirs.pdksDir, 'ics55', '1.10.100'))).rejects.toThrow(
-      'ENOENT',
-    )
+    await expect(readdir(join(dirs.pdksDir, 'ics55', '2.0.0'))).rejects.toThrow('ENOENT')
     await expect(
       readFile(join(dirs.resourcesDir, 'manifest.json'), 'utf8'),
     ).rejects.toThrow('ENOENT')
@@ -8217,7 +8131,7 @@ describe('ResourceManagerService', () => {
     await runFixtureCommand('tar', [
       '-cf',
       archivePath,
-      '--transform=s|^payload|icsprout55-pdk-1.10.100/../payload|',
+      `--transform=s|^payload|${pdkArchivePrefix}/../payload|`,
       '-C',
       source,
       'payload',
@@ -8235,11 +8149,9 @@ describe('ResourceManagerService', () => {
     })
 
     await expect(service.installResource('pdk:ics55')).rejects.toThrow(
-      'Archive entry escapes destination: icsprout55-pdk-1.10.100/../payload',
+      `Archive entry escapes destination: ${pdkArchivePrefix}/../payload`,
     )
-    await expect(readdir(join(dirs.pdksDir, 'ics55', '1.10.100'))).rejects.toThrow(
-      'ENOENT',
-    )
+    await expect(readdir(join(dirs.pdksDir, 'ics55', '2.0.0'))).rejects.toThrow('ENOENT')
     await expect(
       readFile(join(dirs.resourcesDir, 'manifest.json'), 'utf8'),
     ).rejects.toThrow('ENOENT')
@@ -8268,9 +8180,7 @@ describe('ResourceManagerService', () => {
     await expect(service.installResource('pdk:ics55')).rejects.toThrow(
       'Archive link target is outside the extract root: /tmp',
     )
-    await expect(readdir(join(dirs.pdksDir, 'ics55', '1.10.100'))).rejects.toThrow(
-      'ENOENT',
-    )
+    await expect(readdir(join(dirs.pdksDir, 'ics55', '2.0.0'))).rejects.toThrow('ENOENT')
     await expect(
       readFile(join(dirs.resourcesDir, 'manifest.json'), 'utf8'),
     ).rejects.toThrow('ENOENT')
@@ -8614,8 +8524,8 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const archive = await createPdkArchive(root)
     await cp(
-      join(root, 'pdk-source', 'icsprout55-pdk-1.10.100'),
-      join(root, 'data', 'pdks', 'ics55', '1.10.100'),
+      join(root, 'pdk-source', pdkArchivePrefix),
+      join(root, 'data', 'pdks', 'ics55', '2.0.0'),
       { recursive: true },
     )
     const registryPath = join(root, 'registry.json')
@@ -8633,24 +8543,24 @@ describe('ResourceManagerService', () => {
             homepage: 'https://example.com/ics55',
             versions: [
               {
-                version: '1.10.101',
+                version: '2.0.1',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                   },
                 },
               },
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                   },
                 },
               },
@@ -8674,12 +8584,12 @@ describe('ResourceManagerService', () => {
             id: 'ics55',
             name: 'ics55',
             pdk_id: 'ics55',
-            version: '1.10.100',
+            version: '2.0.0',
             sha256: 'old-sha',
             source: 'registry',
             source_url: 'file:///old/ics55.tar',
-            canonical_path: join(root, 'data', 'pdks', 'ics55', '1.10.100'),
-            path: join(root, 'data', 'pdks', 'ics55', '1.10.100'),
+            canonical_path: join(root, 'data', 'pdks', 'ics55', '2.0.0'),
+            path: join(root, 'data', 'pdks', 'ics55', '2.0.0'),
             detected_files: ['IP', 'prtech'],
             detected_file_groups: {
               directories: ['IP', 'prtech'],
@@ -8703,8 +8613,8 @@ describe('ResourceManagerService', () => {
 
     await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
       status: 'update_available',
-      installed_version: '1.10.100',
-      available_versions: ['1.10.101', '1.10.100'],
+      installed_version: '2.0.0',
+      available_versions: ['2.0.1', '2.0.0'],
       active: false,
       size: null,
       actions: ['validate', 'update', 'uninstall'],
@@ -8712,52 +8622,49 @@ describe('ResourceManagerService', () => {
     await expect(service.updateResource('pdk:ics55')).resolves.toEqual({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.10.101',
+      version: '2.0.1',
     })
     const inventory = JSON.parse(
       await readFile(join(root, 'state', 'resources', 'pdk-inventory.json'), 'utf8'),
     ) as { installations: Array<{ id: string; version: string }> }
     expect(inventory.installations).toContainEqual(
-      expect.objectContaining({ id: 'pdk:ics55:managed:1.10.101', version: '1.10.101' }),
+      expect.objectContaining({ id: 'pdk:ics55:managed:2.0.1', version: '2.0.1' }),
     )
     expect(inventory.installations).toContainEqual(
-      expect.objectContaining({ id: 'pdk:ics55', version: '1.10.100' }),
+      expect.objectContaining({ id: 'pdk:ics55', version: '2.0.0' }),
     )
     await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
       status: 'update_available',
-      installed_version: '1.10.100',
+      installed_version: '2.0.0',
     })
-    await expect(
-      service.getResource('pdk:ics55:managed:1.10.101'),
-    ).resolves.toMatchObject({
+    await expect(service.getResource('pdk:ics55:managed:2.0.1')).resolves.toMatchObject({
       status: 'installed',
-      installed_version: '1.10.101',
+      installed_version: '2.0.1',
       active: false,
       active_version: null,
       size: null,
       actions: ['validate', 'uninstall'],
     })
     await service.getPdkInventoryService().registerManagedInstallation({
-      id: 'pdk:ics55:managed:1.10.101',
+      id: 'pdk:ics55:managed:2.0.1',
       familyId: 'ics55',
       displayName: 'ICsprout 55nm PDK',
-      root: join(root, 'data', 'pdks', 'ics55', '1.10.101'),
-      version: '1.10.101',
+      root: join(root, 'data', 'pdks', 'ics55', '2.0.1'),
+      version: '2.0.1',
       registrySha256: 'stale-sha',
     })
-    await expect(service.updateResource('pdk:ics55:managed:1.10.100')).resolves.toEqual({
+    await expect(service.updateResource('pdk:ics55:managed:2.0.0')).resolves.toEqual({
       status: 'started',
       resource_id: 'pdk:ics55',
-      version: '1.10.101',
+      version: '2.0.1',
     })
     expect(verifySha256).toHaveBeenCalledTimes(2)
     const updatedInventory = JSON.parse(
       await readFile(join(root, 'state', 'resources', 'pdk-inventory.json'), 'utf8'),
     ) as { installations: Array<{ id: string; registrySha256: string }> }
     expect(
-      updatedInventory.installations.find(
-        (item) => item.id === 'pdk:ics55:managed:1.10.101',
-      )?.registrySha256,
+      updatedInventory.installations.find((item) => item.id === 'pdk:ics55:managed:2.0.1')
+        ?.registrySha256,
     ).toBe(archive.sha256)
   })
 
@@ -8778,7 +8685,24 @@ describe('ResourceManagerService', () => {
                   display_name: 'ICS55',
                   versions: [
                     {
-                      version: '3.0.0',
+                      version: '2.0.2',
+                      platforms: {
+                        'all-platform': {
+                          url: 'https://primary.example/ics55-2.tar',
+                          size: null,
+                          supplemental_assets: [
+                            {
+                              path: 'macros.tar',
+                              url: 'https://primary.example/macros.tar',
+                              cnb_url: 'https://mirror.example/macros.tar',
+                              size: 30 * 1024 ** 2,
+                            },
+                          ],
+                        },
+                      },
+                    },
+                    {
+                      version: '2.0.1',
                       platforms: {
                         'all-platform': {
                           url: 'https://primary.example/ics55-3.tar',
@@ -8796,23 +8720,6 @@ describe('ResourceManagerService', () => {
                     },
                     {
                       version: '2.0.0',
-                      platforms: {
-                        'all-platform': {
-                          url: 'https://primary.example/ics55-2.tar',
-                          size: null,
-                          supplemental_assets: [
-                            {
-                              path: 'macros.tar',
-                              url: 'https://primary.example/macros.tar',
-                              cnb_url: 'https://mirror.example/macros.tar',
-                              size: 30 * 1024 ** 2,
-                            },
-                          ],
-                        },
-                      },
-                    },
-                    {
-                      version: '1.0.0',
                       platforms: {
                         'all-platform': {
                           url: 'https://primary.example/ics55.tar',
@@ -8850,12 +8757,12 @@ describe('ResourceManagerService', () => {
       size_partial: true,
       has_mirror: true,
       available_version_sizes: {
-        '3.0.0': 40_000_000,
-        '2.0.0': 30 * 1024 ** 2,
-        '1.0.0': 150_000_000,
+        '2.0.1': 40_000_000,
+        '2.0.2': 30 * 1024 ** 2,
+        '2.0.0': 150_000_000,
       },
-      partial_size_versions: ['2.0.0', '3.0.0'],
-      mirror_available_versions: ['2.0.0'],
+      partial_size_versions: ['2.0.2', '2.0.1'],
+      mirror_available_versions: ['2.0.2'],
     })
   })
 
@@ -8867,7 +8774,7 @@ describe('ResourceManagerService', () => {
     const archiveBytes = await readFile(archive.path)
     const registryPath = join(root, 'registry.json')
     const archiveUrl =
-      'https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v1.10.100.tar.gz'
+      'https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v2-2026.10.28.tar.gz'
     const supplemental = [
       {
         path: 'ics55_mock_liberty.tar.bz2',
@@ -8923,13 +8830,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: archiveUrl,
                     sha256: createHash('sha256').update(archiveBytes).digest('hex'),
                     size: archiveBytes.byteLength,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     supplemental_assets: supplemental.map(
                       ({ path, url, sha256, size }) => ({
                         path,
@@ -8961,7 +8868,7 @@ describe('ResourceManagerService', () => {
       sha256Verifier: verifySha256,
     })
 
-    await service.installResource('pdk:ics55', '1.10.100')
+    await service.installResource('pdk:ics55', '2.0.0')
 
     expect(fetchedUrls).toEqual([archiveUrl, supplemental[0].url, supplemental[1].url])
     expect(verifySha256).toHaveBeenCalledTimes(3)
@@ -8972,15 +8879,17 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const archive = await createPdkArchive(root, { valid: false })
     const packageRoot = join(root, 'package-source')
-    const packagePath = join(root, 'ics55_LLSC_H7CL_liberty.tar.bz2')
-    const libertyName = 'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib'
+    const packagePath = join(root, 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2')
+    const libertyName = 'ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib'
     await mkdir(join(packageRoot, 'liberty'), { recursive: true })
     await writeFile(join(packageRoot, 'liberty', libertyName), 'library(test) {}\n')
     await runFixtureCommand('tar', ['-cjf', packagePath, '-C', packageRoot, 'liberty'])
     const packageLock = await archiveLock(packagePath)
     const packageBytes = await readFile(packagePath)
-    const primaryUrl = 'https://example.com/ics55_LLSC_H7CL_liberty.tar.bz2'
-    const mirrorUrl = 'https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2'
+    const primaryUrl =
+      'https://example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2'
+    const mirrorUrl =
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2'
     const registryPath = join(root, 'registry.json')
     await writeFile(
       registryPath,
@@ -8992,21 +8901,21 @@ describe('ResourceManagerService', () => {
             id: 'ics55',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     packages: [
                       {
-                        path: 'ics55_LLSC_H7CL_liberty.tar.bz2',
+                        path: 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
                         url: primaryUrl,
                         cnb_url: mirrorUrl,
                         sha256: packageLock.sha256,
                         size: packageLock.size,
-                        dest: 'IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7CL',
+                        dest: 'IP/STD_cell/ICsprout55_SC9T_BASIC_LVT',
                       },
                     ],
                   },
@@ -9030,16 +8939,14 @@ describe('ResourceManagerService', () => {
         expected === archive.sha256 || (await archiveLock(path)).sha256 === expected,
     })
 
-    await expect(service.installResource('pdk:ics55', '1.10.100')).resolves.toMatchObject(
-      {
-        status: 'started',
-      },
-    )
+    await expect(service.installResource('pdk:ics55', '2.0.0')).resolves.toMatchObject({
+      status: 'started',
+    })
     await expect(
       readFile(
         join(
           root,
-          'data/pdks/ics55/1.10.100/IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7CL/liberty',
+          'data/pdks/ics55/2.0.0/IP/STD_cell/ICsprout55_SC9T_BASIC_LVT/liberty',
           libertyName,
         ),
         'utf8',
@@ -9051,15 +8958,17 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const archive = await createPdkArchive(root, { valid: false })
     const packageRoot = join(root, 'package-source')
-    const packagePath = join(root, 'ics55_LLSC_H7CL_liberty.tar.bz2')
-    const libertyName = 'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib'
+    const packagePath = join(root, 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2')
+    const libertyName = 'ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib'
     await mkdir(join(packageRoot, 'liberty'), { recursive: true })
     await writeFile(join(packageRoot, 'liberty', libertyName), 'library(test) {}\n')
     await runFixtureCommand('tar', ['-cjf', packagePath, '-C', packageRoot, 'liberty'])
     const packageLock = await archiveLock(packagePath)
     const packageBytes = await readFile(packagePath)
-    const primaryUrl = 'https://example.com/ics55_LLSC_H7CL_liberty.tar.bz2'
-    const mirrorUrl = 'https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2'
+    const primaryUrl =
+      'https://example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2'
+    const mirrorUrl =
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2'
     const registryPath = join(root, 'registry.json')
     await writeIcs55Registry(registryPath, {
       url: `file://${archive.path}`,
@@ -9067,12 +8976,12 @@ describe('ResourceManagerService', () => {
       size: archive.size,
       packages: [
         {
-          path: 'ics55_LLSC_H7CL_liberty.tar.bz2',
+          path: 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
           url: primaryUrl,
           cnb_url: mirrorUrl,
           sha256: packageLock.sha256,
           size: packageLock.size,
-          dest: 'IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7CL',
+          dest: 'IP/STD_cell/ICsprout55_SC9T_BASIC_LVT',
         },
       ],
     })
@@ -9089,7 +8998,7 @@ describe('ResourceManagerService', () => {
     })
     const progress = vi.fn()
 
-    await service.installResource('pdk:ics55', '1.10.100', progress)
+    await service.installResource('pdk:ics55', '2.0.0', progress)
 
     const events = progress.mock.calls.map(([event]) => event)
     const packageEvents = events.filter((event) =>
@@ -9117,15 +9026,17 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const archive = await createPdkArchive(root, { valid: false })
     const packageRoot = join(root, 'package-source')
-    const packagePath = join(root, 'ics55_LLSC_H7CL_liberty.tar.bz2')
-    const libertyName = 'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib'
+    const packagePath = join(root, 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2')
+    const libertyName = 'ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib'
     await mkdir(join(packageRoot, 'liberty'), { recursive: true })
     await writeFile(join(packageRoot, 'liberty', libertyName), 'library(test) {}\n')
     await runFixtureCommand('tar', ['-cjf', packagePath, '-C', packageRoot, 'liberty'])
     const packageLock = await archiveLock(packagePath)
     const packageBytes = await readFile(packagePath)
-    const primaryUrl = 'https://example.com/ics55_LLSC_H7CL_liberty.tar.bz2'
-    const mirrorUrl = 'https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2'
+    const primaryUrl =
+      'https://example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2'
+    const mirrorUrl =
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2'
     const registryPath = join(root, 'registry.json')
     await writeIcs55Registry(registryPath, {
       url: `file://${archive.path}`,
@@ -9133,12 +9044,12 @@ describe('ResourceManagerService', () => {
       size: archive.size,
       packages: [
         {
-          path: 'ics55_LLSC_H7CL_liberty.tar.bz2',
+          path: 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
           url: primaryUrl,
           cnb_url: mirrorUrl,
           sha256: packageLock.sha256,
           size: packageLock.size,
-          dest: 'IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7CL',
+          dest: 'IP/STD_cell/ICsprout55_SC9T_BASIC_LVT',
         },
       ],
     })
@@ -9161,7 +9072,7 @@ describe('ResourceManagerService', () => {
     })
     const progress = vi.fn()
 
-    await service.installResource('pdk:ics55', '1.10.100', progress)
+    await service.installResource('pdk:ics55', '2.0.0', progress)
 
     expect(primaryAttempts).toBe(2)
     const events = progress.mock.calls.map(([event]) => event)
@@ -9196,13 +9107,13 @@ describe('ResourceManagerService', () => {
     const archive = await createPdkArchive(root, { valid: false })
     const first = await createLibertyPackageFixture(
       root,
-      'ics55_LLSC_H7CL_liberty.tar.bz2',
-      'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib',
+      'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+      'ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib',
     )
     const second = await createLibertyPackageFixture(
       root,
-      'ics55_LLSC_H7CH_liberty.tar.bz2',
-      'ics55_LLSC_H7CH_ss_rcworst_1p08_125_nldm.lib',
+      'ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+      'ICsprout55_9THVT_ss_v1p08_125c_basic_nldm.lib',
     )
     const registryPath = join(root, 'registry.json')
     await writeIcs55Registry(registryPath, {
@@ -9211,27 +9122,35 @@ describe('ResourceManagerService', () => {
       size: archive.size,
       packages: [
         {
-          path: 'ics55_LLSC_H7CL_liberty.tar.bz2',
-          url: 'https://example.com/ics55_LLSC_H7CL_liberty.tar.bz2',
-          cnb_url: 'https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2',
+          path: 'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+          url: 'https://example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+          cnb_url:
+            'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
           sha256: first.sha256,
           size: first.size,
-          dest: 'IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7CL',
+          dest: 'IP/STD_cell/ICsprout55_SC9T_BASIC_LVT',
         },
         {
-          path: 'ics55_LLSC_H7CH_liberty.tar.bz2',
-          url: 'https://example.com/ics55_LLSC_H7CH_liberty.tar.bz2',
-          cnb_url: 'https://mirror.example.com/ics55_LLSC_H7CH_liberty.tar.bz2',
+          path: 'ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+          url: 'https://example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+          cnb_url:
+            'https://mirror.example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
           sha256: second.sha256,
           size: second.size,
-          dest: 'IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7CH',
+          dest: 'IP/STD_cell/ICsprout55_SC9T_BASIC_HVT',
         },
       ],
     })
     const fetchedUrls: string[] = []
     const payloads = new Map<string, Buffer<ArrayBuffer>>([
-      ['https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2', first.bytes],
-      ['https://mirror.example.com/ics55_LLSC_H7CH_liberty.tar.bz2', second.bytes],
+      [
+        'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+        first.bytes,
+      ],
+      [
+        'https://mirror.example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+        second.bytes,
+      ],
     ])
     const service = new ResourceManagerService({
       registryUrl: `file://${registryPath}`,
@@ -9246,12 +9165,12 @@ describe('ResourceManagerService', () => {
         expected === archive.sha256 || (await archiveLock(path)).sha256 === expected,
     })
 
-    await service.installResource('pdk:ics55', '1.10.100')
+    await service.installResource('pdk:ics55', '2.0.0')
 
     expect(fetchedUrls).toEqual([
-      'https://example.com/ics55_LLSC_H7CL_liberty.tar.bz2',
-      'https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2',
-      'https://mirror.example.com/ics55_LLSC_H7CH_liberty.tar.bz2',
+      'https://example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
     ])
   })
 
@@ -9260,18 +9179,18 @@ describe('ResourceManagerService', () => {
     const archive = await createPdkArchive(root, { valid: false })
     const first = await createLibertyPackageFixture(
       root,
-      'ics55_LLSC_H7CL_liberty.tar.bz2',
-      'ics55_LLSC_H7CL_ss_rcworst_1p08_125_nldm.lib',
+      'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+      'ICsprout55_9TLVT_ss_v1p08_125c_basic_nldm.lib',
     )
     const second = await createLibertyPackageFixture(
       root,
-      'ics55_LLSC_H7CH_liberty.tar.bz2',
-      'ics55_LLSC_H7CH_ss_rcworst_1p08_125_nldm.lib',
+      'ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+      'ICsprout55_9THVT_ss_v1p08_125c_basic_nldm.lib',
     )
     const third = await createLibertyPackageFixture(
       root,
-      'ics55_LLSC_H7CR_liberty.tar.bz2',
-      'ics55_LLSC_H7CR_ss_rcworst_1p08_125_nldm.lib',
+      'ICsprout55_SC9T_BASIC_SVT_liberty_nldm.tar.bz2',
+      'ICsprout55_9TSVT_ss_v1p08_125c_basic_nldm.lib',
     )
     const registryPath = join(root, 'registry.json')
     const packageEntry = (
@@ -9284,23 +9203,41 @@ describe('ResourceManagerService', () => {
       cnb_url: `https://mirror.example.com/${name}`,
       sha256: fixture.sha256,
       size: fixture.size,
-      dest: `IP/STD_cell/ics55_LLSC_H7C_V1p10C100/${corner}`,
+      dest: `IP/STD_cell/${corner}`,
     })
     await writeIcs55Registry(registryPath, {
       url: `file://${archive.path}`,
       sha256: archive.sha256,
       size: archive.size,
       packages: [
-        packageEntry('ics55_LLSC_H7CL_liberty.tar.bz2', first, 'ics55_LLSC_H7CL'),
-        packageEntry('ics55_LLSC_H7CH_liberty.tar.bz2', second, 'ics55_LLSC_H7CH'),
-        packageEntry('ics55_LLSC_H7CR_liberty.tar.bz2', third, 'ics55_LLSC_H7CR'),
+        packageEntry(
+          'ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+          first,
+          'ICsprout55_SC9T_BASIC_LVT',
+        ),
+        packageEntry(
+          'ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+          second,
+          'ICsprout55_SC9T_BASIC_HVT',
+        ),
+        packageEntry(
+          'ICsprout55_SC9T_BASIC_SVT_liberty_nldm.tar.bz2',
+          third,
+          'ICsprout55_SC9T_BASIC_SVT',
+        ),
       ],
     })
     const fetchedUrls: string[] = []
     const payloads = new Map<string, Buffer<ArrayBuffer>>([
-      ['https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2', first.bytes],
-      ['https://example.com/ics55_LLSC_H7CH_liberty.tar.bz2', second.bytes],
-      ['https://example.com/ics55_LLSC_H7CR_liberty.tar.bz2', third.bytes],
+      [
+        'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+        first.bytes,
+      ],
+      [
+        'https://example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+        second.bytes,
+      ],
+      ['https://example.com/ICsprout55_SC9T_BASIC_SVT_liberty_nldm.tar.bz2', third.bytes],
     ])
     const service = new ResourceManagerService({
       registryUrl: `file://${registryPath}`,
@@ -9315,14 +9252,14 @@ describe('ResourceManagerService', () => {
         expected === archive.sha256 || (await archiveLock(path)).sha256 === expected,
     })
 
-    await service.installResource('pdk:ics55', '1.10.100')
+    await service.installResource('pdk:ics55', '2.0.0')
 
     expect(fetchedUrls).toEqual([
-      'https://example.com/ics55_LLSC_H7CL_liberty.tar.bz2',
-      'https://mirror.example.com/ics55_LLSC_H7CL_liberty.tar.bz2',
-      'https://mirror.example.com/ics55_LLSC_H7CH_liberty.tar.bz2',
-      'https://example.com/ics55_LLSC_H7CH_liberty.tar.bz2',
-      'https://example.com/ics55_LLSC_H7CR_liberty.tar.bz2',
+      'https://example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_LVT_liberty_nldm.tar.bz2',
+      'https://mirror.example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+      'https://example.com/ICsprout55_SC9T_BASIC_HVT_liberty_nldm.tar.bz2',
+      'https://example.com/ICsprout55_SC9T_BASIC_SVT_liberty_nldm.tar.bz2',
     ])
   })
 
@@ -9351,7 +9288,7 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
 
-    await expect(service.installResource('pdk:ics55', '1.10.100')).rejects.toThrow(
+    await expect(service.installResource('pdk:ics55', '2.0.0')).rejects.toThrow(
       'Invalid PDK package destination: ../outside',
     )
     await expect(stat(join(root, 'data/pdks/ics55/outside'))).rejects.toMatchObject({
@@ -9375,13 +9312,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     supplemental_assets: [
                       {
                         path: '../outside.tar.bz2',
@@ -9409,7 +9346,7 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
 
-    await expect(service.installResource('pdk:ics55', '1.10.100')).rejects.toThrow(
+    await expect(service.installResource('pdk:ics55', '2.0.0')).rejects.toThrow(
       'Invalid supplemental asset path: ../outside.tar.bz2',
     )
     expect(commandRunner).not.toHaveBeenCalled()
@@ -9450,13 +9387,13 @@ describe('ResourceManagerService', () => {
               display_name: 'ICsprout 55nm PDK',
               versions: [
                 {
-                  version: '1.10.100',
+                  version: '2.0.0',
                   platforms: {
                     'all-platform': {
                       url: `file://${archive.path}`,
                       sha256: archive.sha256,
                       size: archive.size,
-                      strip_prefix: 'icsprout55-pdk-1.10.100',
+                      strip_prefix: pdkArchivePrefix,
                       supplemental_assets: [
                         {
                           path: 'locked.tar.bz2',
@@ -9494,7 +9431,7 @@ describe('ResourceManagerService', () => {
         sha256Verifier: verifySha256,
       })
 
-      await expect(service.installResource('pdk:ics55', '1.10.100')).rejects.toThrow(
+      await expect(service.installResource('pdk:ics55', '2.0.0')).rejects.toThrow(
         mismatch.error,
       )
       expect(commandRunner).not.toHaveBeenCalled()
@@ -9517,7 +9454,7 @@ describe('ResourceManagerService', () => {
     const archiveBytes = await readFile(archive.path)
     const registryPath = join(root, 'registry.json')
     const archiveUrl =
-      'https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v1.10.100.tar.gz'
+      'https://github.com/openecos-projects/icsprout55-pdk/archive/refs/tags/v2-2026.10.28.tar.gz'
     const fetchedUrls: string[] = []
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       const requestUrl = String(url)
@@ -9549,13 +9486,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: archiveUrl,
                     sha256: 'fixture-pdk-sha',
                     size: archiveBytes.byteLength,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     post_install: [
                       {
                         command: ['make', 'unzip'],
@@ -9583,17 +9520,17 @@ describe('ResourceManagerService', () => {
     expect(resources.find((resource) => resource.id === 'pdk:ics55')).toMatchObject({
       size: archiveBytes.byteLength,
       size_partial: true,
-      available_version_sizes: { '1.10.100': archiveBytes.byteLength },
-      partial_size_versions: ['1.10.100'],
+      available_version_sizes: { '2.0.0': archiveBytes.byteLength },
+      partial_size_versions: ['2.0.0'],
     })
 
-    await service.installResource('pdk:ics55', '1.10.100')
+    await service.installResource('pdk:ics55', '2.0.0')
 
     expect(fetchedUrls).toEqual(
       expect.arrayContaining([
         archiveUrl,
-        'https://github.com/openecos-projects/icsprout55-pdk/releases/download/v1.10.100/ics55_mock_liberty.tar.bz2',
-        'https://github.com/openecos-projects/icsprout55-pdk/releases/download/v1.10.100/ics55_mock_gds.tar.bz2',
+        'https://github.com/openecos-projects/icsprout55-pdk/releases/download/v2-2026.10.28/ics55_mock_liberty.tar.bz2',
+        'https://github.com/openecos-projects/icsprout55-pdk/releases/download/v2-2026.10.28/ics55_mock_gds.tar.bz2',
       ]),
     )
     expect(postInstallRunner).toHaveBeenCalledTimes(1)
@@ -9614,13 +9551,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     post_install: [
                       {
                         command: [
@@ -9649,7 +9586,7 @@ describe('ResourceManagerService', () => {
     })
 
     try {
-      await service.installResource('pdk:ics55', '1.10.100')
+      await service.installResource('pdk:ics55', '2.0.0')
       throw new Error('Expected post-install command to fail')
     } catch (error) {
       expect(error).toEqual(
@@ -9676,7 +9613,7 @@ describe('ResourceManagerService', () => {
     const registryPath = join(root, 'registry.json')
     const resourcesDir = join(root, 'state', 'resources')
     const pdksDir = join(root, 'data', 'pdks')
-    const destination = join(pdksDir, 'ics55', '1.10.100')
+    const destination = join(pdksDir, 'ics55', '2.0.0')
     await mkdir(destination, { recursive: true })
     await writeFile(join(destination, 'previous-version.txt'), 'keep me\n', 'utf8')
     await mkdir(resourcesDir, { recursive: true })
@@ -9690,7 +9627,7 @@ describe('ResourceManagerService', () => {
             id: 'ics55',
             name: 'ics55',
             pdk_id: 'ics55',
-            version: '1.10.100',
+            version: '2.0.0',
             sha256: 'old-sha',
             source: 'registry',
             source_url: 'https://example.com/old.tar.gz',
@@ -9717,13 +9654,13 @@ describe('ResourceManagerService', () => {
             display_name: 'ICsprout 55nm PDK',
             versions: [
               {
-                version: '1.10.100',
+                version: '2.0.0',
                 platforms: {
                   'all-platform': {
                     url: `file://${archive.path}`,
                     sha256: archive.sha256,
                     size: archive.size,
-                    strip_prefix: 'icsprout55-pdk-1.10.100',
+                    strip_prefix: pdkArchivePrefix,
                     post_install: [{ command: ['false'], cwd: '.' }],
                   },
                 },
@@ -9757,8 +9694,8 @@ describe('ResourceManagerService', () => {
     ) as { installations: Array<{ id: string; version: string }> }
     expect(inventory.installations).toContainEqual(
       expect.objectContaining({
-        id: 'pdk:ics55:managed:1.10.100',
-        version: '1.10.100',
+        id: 'pdk:ics55:managed:2.0.0',
+        version: '2.0.0',
       }),
     )
   })
@@ -10029,7 +9966,7 @@ describe('ResourceManagerService', () => {
   it('migrates a legacy managed PDK parent path to its installed version directory', async () => {
     const root = await createTempDir('ecos-resources-')
     const dirs = testResourceDirs(root)
-    const versionRoot = join(dirs.pdksDir, 'ics55', '1.10.100')
+    const versionRoot = join(dirs.pdksDir, 'ics55', '2.0.0')
     await mkdir(join(versionRoot, 'IP'), { recursive: true })
     await mkdir(join(versionRoot, 'prtech'), { recursive: true })
     await writeTestManifest(root, {
@@ -10037,7 +9974,7 @@ describe('ResourceManagerService', () => {
         type: 'pdk',
         id: 'ics55',
         pdk_id: 'ics55',
-        version: '1.10.100',
+        version: '2.0.0',
         canonical_path: join(dirs.pdksDir, 'ics55'),
         path: join(dirs.pdksDir, 'ics55'),
         detected_files: [],
@@ -10068,7 +10005,7 @@ describe('ResourceManagerService', () => {
         type: 'pdk',
         id: 'ics55',
         pdk_id: 'ics55',
-        version: '1.10.100',
+        version: '2.0.0',
         canonical_path: join(dirs.pdksDir, 'ics55'),
         path: join(dirs.pdksDir, 'ics55'),
         detected_files: [],
@@ -10087,7 +10024,7 @@ describe('ResourceManagerService', () => {
 
     await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
       id: 'pdk:ics55',
-      path: join(dirs.pdksDir, 'ics55', '1.10.100'),
+      path: join(dirs.pdksDir, 'ics55', '2.0.0'),
       status: 'missing',
     })
   })
@@ -10129,16 +10066,16 @@ describe('ResourceManagerService', () => {
   it('uninstalls a managed PDK and leaves its project available for rebinding', async () => {
     const root = await createTempDir('ecos-resources-')
     const dirs = testResourceDirs(root)
-    const pdkRoot = join(dirs.pdksDir, 'ics55', '1.10.100')
+    const pdkRoot = join(dirs.pdksDir, 'ics55', '2.0.0')
     const projectRoot = join(root, 'projects', 'demo')
     await mkdir(pdkRoot, { recursive: true })
     await mkdir(projectRoot, { recursive: true })
     await writeTestManifest(root, {
-      'pdk:ics55:managed:1.10.100': {
+      'pdk:ics55:managed:2.0.0': {
         type: 'pdk',
         id: 'ics55',
         pdk_id: 'ics55',
-        version: '1.10.100',
+        version: '2.0.0',
         canonical_path: pdkRoot,
         path: pdkRoot,
         detected_files: [],
@@ -10150,7 +10087,7 @@ describe('ResourceManagerService', () => {
     })
     const service = new ResourceManagerService(dirs)
     await expect(
-      service.uninstallResource('pdk:ics55:managed:1.10.100'),
+      service.uninstallResource('pdk:ics55:managed:2.0.0'),
     ).resolves.toMatchObject({ status: 'uninstalled' })
     await expect(stat(projectRoot)).resolves.toMatchObject({})
   })

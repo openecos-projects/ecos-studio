@@ -13,7 +13,7 @@ import {
 
 const MASTERS_TSV = [
   'name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count',
-  'BUFX1P4H7L\tCORE\tcore7\tX,Y\t0\t0\t4800\t1400\t7\t1',
+  'BUFX1_9TLVT\tCORE\tSC9T_site\tX,Y\t0\t0\t800\t1800\t4\t1',
   'SRAM_64x32\tBLOCK\tsite9\tX,Y\t0\t0\t40000\t30000\t120\t0',
   'ROM_16x8\tBLOCK BLACKBOX\tsite9\tX,Y,R90\t0\t0\t12000\t8000\t40\t0',
   'ANALOG_PAD\tPAD\tpad\t\t0\t0\t20000\t20000\t16\t0',
@@ -30,7 +30,7 @@ function defWithComponents(components: string): string {
     '  DISTANCE MICRONS 1000 ;',
     'END UNITS',
     'DIEAREA ( 0 0 ) ( 52000 53000 ) ;',
-    'ROW ROW_0 core7 2000 2000 FS DO 240 BY 1 STEP 200 0 ;',
+    'ROW ROW_0 SC9T_site 2000 2000 FS DO 240 BY 1 STEP 200 0 ;',
     'COMPONENTS 4 ;',
     components,
     'END COMPONENTS',
@@ -144,7 +144,7 @@ describe('parseDefComponents', () => {
           '    - u_rom01 ROM_16x8',
           '      + SOURCE DIST ;',
           '    - u_sram01 SRAM_64x32  ;',
-          '    - ctrl.reg_p DFFQX1H7L',
+          '    - ctrl.reg_p DFFQX1_9TLVT',
           '      ;',
         ].join('\n'),
       ),
@@ -155,7 +155,14 @@ describe('parseDefComponents', () => {
     expect(parsed.components).toEqual([
       { name: 'u_rom01', master: 'ROM_16x8', placed: false, x: 0, y: 0, orient: '' },
       { name: 'u_sram01', master: 'SRAM_64x32', placed: false, x: 0, y: 0, orient: '' },
-      { name: 'ctrl.reg_p', master: 'DFFQX1H7L', placed: false, x: 0, y: 0, orient: '' },
+      {
+        name: 'ctrl.reg_p',
+        master: 'DFFQX1_9TLVT',
+        placed: false,
+        x: 0,
+        y: 0,
+        orient: '',
+      },
     ])
   })
 
@@ -268,7 +275,7 @@ describe('parseBlockMasters', () => {
       heightDbu: 7000,
       symmetry: 'Y',
     })
-    expect(masters.has('BUFX1P4H7L')).toBe(false)
+    expect(masters.has('BUFX1_9TLVT')).toBe(false)
     expect(masters.has('ANALOG_PAD')).toBe(false)
   })
 })
@@ -279,7 +286,7 @@ describe('buildMacroStagingManifest', () => {
       defComponents: parseDefComponents(
         defWithComponents(
           [
-            '    - ctrl.reg_p DFFQX1H7L ;',
+            '    - ctrl.reg_p DFFQX1_9TLVT ;',
             '    - u_rom01 ROM_16x8 ;',
             '    - u_sram01 SRAM_64x32 + FIXED ( 5000 6000 ) FS ;',
             '    - u_rom02 ROM_16x8 ;',
@@ -318,7 +325,7 @@ describe('buildMacroStagingManifest', () => {
         placed: false,
       },
     ])
-    // DFFQX1H7L has no master size row, so it counts without area.
+    // DFFQX1_9TLVT has no master size row, so it counts without area.
     expect(manifest.stdcellStaging).toEqual({ count: 1, areaDbu: 0 })
   })
 
@@ -389,10 +396,10 @@ describe('buildMacroStagingManifest', () => {
       defComponents: parseDefComponents(
         defWithComponents(
           [
-            '    - u_buf0 BUFX1P4H7L ;',
-            '    - u_buf1 BUFX1P4H7L ;',
+            '    - u_buf0 BUFX1_9TLVT ;',
+            '    - u_buf1 BUFX1_9TLVT ;',
             '    - u_pad ANALOG_PAD ;',
-            '    - u_buf_placed BUFX1P4H7L + PLACED ( 1000 2000 ) N ;',
+            '    - u_buf_placed BUFX1_9TLVT + PLACED ( 1000 2000 ) N ;',
             '    - u_rom01 ROM_16x8 ;',
           ].join('\n'),
         ),
@@ -404,14 +411,14 @@ describe('buildMacroStagingManifest', () => {
     expect(manifest.macros[0]?.name).toBe('u_rom01')
     expect(manifest.stdcellStaging).toEqual({
       count: 3,
-      areaDbu: 2 * 4800 * 1400 + 20000 * 20000,
+      areaDbu: 2 * 800 * 1800 + 20000 * 20000,
     })
   })
 
   it('omits stdcellStaging when every non-block component is placed', () => {
     const manifest = buildMacroStagingManifest({
       defComponents: parseDefComponents(
-        defWithComponents('    - u_buf_placed BUFX1P4H7L + PLACED ( 1000 2000 ) N ;'),
+        defWithComponents('    - u_buf_placed BUFX1_9TLVT + PLACED ( 1000 2000 ) N ;'),
       ),
       mastersText: MASTERS_TSV,
     })

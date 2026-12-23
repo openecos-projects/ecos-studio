@@ -169,7 +169,7 @@ it('honors clockless evidence, prior fingerprints, IO mapping and frequency proj
       ...m,
       clocks: { ...m.clocks, confirmedClockless: true },
       ports: { ...m.ports, totalPortBits: 173 },
-      provenance: { ...m.provenance, pdkVersion: 'v1' },
+      provenance: { ...m.provenance, pdkVersion: 'v3' },
     },
   })
   expect(result).toMatchObject({
