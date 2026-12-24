@@ -7,6 +7,7 @@ import type {
 import { isHdlFilePath, joinLocalPath, normalizeLocalPath } from '@ecos-studio/shared'
 import {
   appendFilelistEntry,
+  formatFilelistEntry,
   parseFilelistContent,
   removeFilelistEntry,
   resolveFilelistPath,
@@ -157,6 +158,11 @@ export async function addWorkspaceDesignFiles(
       })
       continue
     }
+
+    // Reject an unencodable path before touching the workspace: a throw from
+    // appendFilelistEntry() after copyFile() would strand an orphan in
+    // workspace/origin/ and abandon the rest of the batch's filelist write.
+    formatFilelistEntry(filelistPath)
 
     if (!sourceInOrigin) {
       await copyFile(normalizedSource, managedPath)

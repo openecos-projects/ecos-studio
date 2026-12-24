@@ -110,4 +110,28 @@ describe('designFileService', () => {
     expect(removed?.basename).toBe('alu.sv')
     expect(await listWorkspaceDesignFiles(workspaceRoot)).toEqual([])
   })
+
+  it('does not copy a file whose name the filelist grammar cannot encode', async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'design-files-'))
+    const workspaceRoot = join(tempRoot, 'workspace')
+    const externalDir = join(tempRoot, 'rtl')
+    await mkdir(externalDir, { recursive: true })
+
+    // Both quote types: formatFilelistEntry() has to refuse it, and the refusal
+    // has to happen before copyFile() or origin/ keeps an orphan while the
+    // batch's filelist write is abandoned.
+    const externalFile = join(externalDir, 'a"b\'c.v')
+    await writeFile(externalFile, 'module top(); endmodule\n')
+
+    await expect(addWorkspaceDesignFiles(workspaceRoot, [externalFile])).rejects.toThrow(
+      'both quote types',
+    )
+
+    await expect(access(join(workspaceRoot, 'origin', 'a"b\'c.v'))).rejects.toThrow(
+      'ENOENT',
+    )
+    await expect(access(getWorkspaceFilelistPath(workspaceRoot))).rejects.toThrow(
+      'ENOENT',
+    )
+  })
 })

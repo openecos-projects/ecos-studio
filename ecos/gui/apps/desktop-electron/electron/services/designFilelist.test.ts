@@ -47,6 +47,17 @@ describe('parseFilelistContent', () => {
       path: 'src/file.v',
     })
   })
+
+  it('strips a comment after an apostrophe inside an unquoted path', () => {
+    // ECC's grammar only opens a quote at the start of a path token, so the
+    // apostrophe in o'hare must not swallow the trailing comment.
+    const lines = parseFilelistContent("src/o'hare.v#comment\n")
+    expect(lines[0]).toEqual({
+      kind: 'file',
+      raw: "src/o'hare.v#comment",
+      path: "src/o'hare.v",
+    })
+  })
 })
 
 describe('formatFilelistEntry', () => {
@@ -113,5 +124,31 @@ describe('formatFilelistEntry', () => {
     expect(() => formatFilelistEntry(`src/a "b' c.v`)).toThrow(
       'needs quoting but contains both quote types',
     )
+  })
+
+  it('quotes a path that only contains a quote character', () => {
+    // Without this the entry is written bare and read back as a truncated
+    // token: "a"b.v parses as just a.
+    const entry = formatFilelistEntry('src/a"b.v')
+    expect(entry).toBe("'src/a\"b.v'")
+    expect(parseFilelistContent(entry)[0]).toEqual({
+      kind: 'file',
+      raw: entry,
+      path: 'src/a"b.v',
+    })
+  })
+
+  it('quotes a path that starts with a quote character', () => {
+    const entry = formatFilelistEntry("'foo.v")
+    expect(entry).toBe('"\'foo.v"')
+    expect(parseFilelistContent(entry)[0]).toEqual({
+      kind: 'file',
+      raw: entry,
+      path: "'foo.v",
+    })
+  })
+
+  it('rejects a path containing a line break', () => {
+    expect(() => formatFilelistEntry('src/my\nfile.v')).toThrow('line break')
   })
 })
