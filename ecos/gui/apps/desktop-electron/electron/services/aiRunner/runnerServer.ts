@@ -15,6 +15,7 @@ import {
 import {
   acquireRunnerLock,
   checkOwnedSocket,
+  MAX_SOCKET_PATH_BYTES,
   privateDirectory,
   RunnerStorage,
   runnerUid,
@@ -51,7 +52,8 @@ function send(socket: Socket, message: RunnerResponse) {
 
 export async function startRunnerServer(options: RunnerOptions) {
   const socketPath = resolve(options.socketPath)
-  if (Buffer.byteLength(socketPath) > 103) throw new Error('Runner socket path too long')
+  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES)
+    throw new Error('Runner socket path too long')
   const runtime = dirname(socketPath)
   const metaPath = join(runtime, 'runner.meta.json')
   const meta: RunnerMeta = {
@@ -65,16 +67,26 @@ export async function startRunnerServer(options: RunnerOptions) {
   }
   const clients = new Map<Socket, Set<string>>()
   const server = createServer()
-  const locks: Array<() => void> = []
+  const locks = new Map<string, ReturnType<typeof acquireRunnerLock>>()
   let sessions: RunnerSessions
   let closing: Promise<void> | undefined
+  let idleTimer: NodeJS.Timeout | undefined
+
+  function ensureLocked(path: string) {
+    const directory = resolve(path)
+    privateDirectory(directory)
+    // A detached runner may outlive its state directory. Reacquire a missing
+    // lock before writing, without displacing a new owner of the same path.
+    if (!locks.get(directory)?.owned()) locks.set(directory, acquireRunnerLock(directory))
+  }
 
   function release() {
-    for (const unlock of locks.reverse()) unlock()
+    for (const lock of [...locks.values()].reverse()) lock.release()
   }
 
   function close(): Promise<void> {
     if (!closing) {
+      clearTimeout(idleTimer)
       sessions.stop()
       for (const socket of clients.keys()) socket.destroy()
       closing = new Promise<void>((done) =>
@@ -144,10 +156,22 @@ export async function startRunnerServer(options: RunnerOptions) {
   }
 
   server.on('connection', (socket) => {
+    clearTimeout(idleTimer)
     const subscriptions = new Set<string>()
     clients.set(socket, subscriptions)
     socket.on('error', () => socket.destroy())
-    socket.once('close', () => clients.delete(socket))
+    socket.once('close', () => {
+      clients.delete(socket)
+      // A temporary profile that only queried status should not leave a daemon
+      // behind. Never time out a runner with sessions or a user service.
+      if (
+        !closing &&
+        !clients.size &&
+        meta.persistenceMode === 'detached_daemon' &&
+        !sessions.list().length
+      )
+        idleTimer = setTimeout(() => void close(), 30_000)
+    })
     socket.setTimeout(3000, () => socket.destroy())
     let authenticated = false
     receiveLines(socket, 4 * 1024 * 1024, (line) => {
@@ -181,21 +205,15 @@ export async function startRunnerServer(options: RunnerOptions) {
   })
 
   try {
-    for (const directory of new Set([
-      runtime,
-      resolve(options.stateDir),
-      ...(options.receiptDir ? [resolve(options.receiptDir)] : []),
-    ])) {
-      privateDirectory(directory)
-      locks.push(acquireRunnerLock(directory))
-    }
+    ensureLocked(runtime)
+    const storage = new RunnerStorage(options, ensureLocked)
     if (existsSync(socketPath)) {
       checkOwnedSocket(socketPath)
       rmSync(socketPath)
     }
     const execute = createRunnerExecutor(options)
     sessions = new RunnerSessions(
-      new RunnerStorage(options),
+      storage,
       meta.persistenceMode,
       options.executor ??
         ((task) => (task.session.job ? execute(task) : testExecutor(task))),
