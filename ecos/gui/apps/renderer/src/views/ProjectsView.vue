@@ -174,6 +174,16 @@
                         <i class="ri-delete-bin-line" aria-hidden="true"></i>
                         <span>{{ t('projectsViewRemoveProject') }}</span>
                       </button>
+                      <button
+                        type="button"
+                        class="row-action-menu-item"
+                        :disabled="!project.source.path"
+                        :title="project.source.path"
+                        @click="gotoDirectory(project.source.path)"
+                      >
+                        <i class="ri-terminal-box-line" aria-hidden="true"></i>
+                        <span>{{ hubT('goto') }}</span>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -473,6 +483,7 @@
                       toggleWorkspaceActionMenu(selectedProject.id, workspaceId, event)
                   "
                   @close-menu="closeRowActionMenus"
+                  @goto-directory="gotoDirectory"
                   @dispatch-menu="
                     (workspace, action) => workspaceMenu.dispatch(workspace, action)
                   "
@@ -1140,7 +1151,17 @@
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus } from '../types'
 import { useWorkspace } from '../composables/useWorkspace'
@@ -1262,6 +1283,7 @@ const PROJECT_MANIFEST_READ_CONCURRENCY = 2
 
 const route = useRoute()
 const router = useRouter()
+const shell = inject(SHELL_ACTIONS_KEY, null)
 const { openProject, showToast, currentProject, restoreActiveWorkspaceFileScope } =
   useWorkspace()
 const projectComparisonSession = useBackendProjectComparisonSession()
@@ -2515,6 +2537,11 @@ function toggleWorkspaceActionMenu(
         '.project-workspaces-panel',
         '.project-list',
       ])
+}
+
+function gotoDirectory(path: string) {
+  closeRowActionMenus()
+  shell?.openTerminal(path)
 }
 
 function closeRowActionMenus() {

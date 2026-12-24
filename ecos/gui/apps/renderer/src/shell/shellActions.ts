@@ -6,6 +6,7 @@ export interface ShellActions {
   openStorage: () => void
   openShortcuts: () => void
   openNewBackendWizard: () => void
+  openTerminal: (directory?: string) => void
   toggleTerminal: () => void
 }
 

@@ -77,6 +77,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'select-workspace': [workspaceId: string]
   'open-workspace': [workspace: ProjectWorkspace]
+  'goto-directory': [path: string]
   'toggle-menu': [workspaceId: string, event: MouseEvent]
   'close-menu': []
   'dispatch-menu': [workspace: ProjectWorkspace, action: WorkspaceMenuAction]
@@ -317,12 +318,16 @@ function handleToggleMenu(workspaceId: string, event: MouseEvent) {
     const rect = trigger.getBoundingClientRect()
     const viewportHeight = window.innerHeight || 900
     const viewportWidth = window.innerWidth || 1280
-    const spaceBelow = viewportHeight - rect.bottom - 12
-    const spaceAbove = rect.top - 12
-    const placeAbove = spaceBelow < 280 && spaceAbove > spaceBelow
+    // The expanded terminal covers the viewport below Project Hub.
+    const hub = trigger.closest('.project-hub')?.getBoundingClientRect()
+    const spaceBelow =
+      Math.min(viewportHeight, hub?.bottom || viewportHeight) - rect.bottom - 12
+    const spaceAbove = rect.top - Math.max(0, hub?.top ?? 0) - 12
+    const maxMenuHeight = 480
+    const placeAbove = spaceBelow < maxMenuHeight && spaceAbove > spaceBelow
     menuPlacedAbove.value = placeAbove
     const rightOffset = Math.max(8, viewportWidth - rect.right)
-    const maxHeight = Math.max(160, Math.min(420, placeAbove ? spaceAbove : spaceBelow))
+    const maxHeight = Math.min(maxMenuHeight, placeAbove ? spaceAbove : spaceBelow)
     menuFixedStyle.value = placeAbove
       ? {
           position: 'fixed',
@@ -915,6 +920,16 @@ function stepStatusClass(status: ProjectStepStatus): string {
       >
         <i class="ri-delete-bin-line" aria-hidden="true"></i>
         <span>{{ t('projectsViewDeleteWorkspace') }}</span>
+      </button>
+      <button
+        type="button"
+        class="row-action-menu-item"
+        :disabled="!openMenuWorkspace.workspacePath"
+        :title="openMenuWorkspace.workspacePath"
+        @click="emit('goto-directory', openMenuWorkspace.workspacePath)"
+      >
+        <i class="ri-terminal-box-line" aria-hidden="true"></i>
+        <span>{{ hubT('goto') }}</span>
       </button>
     </div>
 

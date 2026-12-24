@@ -2,6 +2,7 @@
 
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { activeEntry } from '@/modules/ai/entry/desktopAiActions'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -25,6 +26,7 @@ const testState = vi.hoisted(() => ({
   waitForSweepOperation: vi.fn(),
   execute: vi.fn(),
   openProject: vi.fn(),
+  openTerminal: vi.fn(),
   openSourcesWorkspace: vi.fn(),
   refreshSourcesWorkspace: vi.fn(),
   closeSourcesWorkspace: vi.fn(),
@@ -256,6 +258,7 @@ import WorkspaceParameterDiffDialog from '@/components/project-hub/WorkspacePara
 function mountHub(extraStubs: Record<string, unknown> = {}) {
   return shallowMount(ProjectsView, {
     global: {
+      provide: { [SHELL_ACTIONS_KEY]: { openTerminal: testState.openTerminal } },
       stubs: {
         ProjectWorkspacesTable: false,
         ...extraStubs,
@@ -296,6 +299,7 @@ describe('ProjectsView background lifecycle integration', () => {
     ).__comparisonSessionState.generation = 0
     projectHistoryVersion.value = 0
     testState.openProject.mockReset()
+    testState.openTerminal.mockReset()
     testState.studioMeta = null
     testState.waitForSweepOperation.mockReset()
     testState.execute.mockReset()
@@ -546,7 +550,7 @@ describe('ProjectsView background lifecycle integration', () => {
     },
   )
 
-  it('opens row action menus upward when the trigger is near the viewport bottom', async () => {
+  it('opens row action menus upward at the bottom of the hub above an expanded terminal', async () => {
     const wrapper = mountHub()
     await flushPromises()
 
@@ -566,8 +570,15 @@ describe('ProjectsView background lifecycle integration', () => {
 
     const workspaceTrigger = wrapper.get('button[aria-label="More actions for ws_0001"]')
     const originalInnerHeight = window.innerHeight
-    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 1000, configurable: true })
     try {
+      vi.spyOn(
+        wrapper.get('.project-hub').element,
+        'getBoundingClientRect',
+      ).mockReturnValue({
+        top: 40,
+        bottom: 600,
+      } as DOMRect)
       vi.spyOn(workspaceTrigger.element, 'getBoundingClientRect').mockReturnValue({
         top: 530,
         bottom: 558,
@@ -1019,6 +1030,37 @@ describe('ProjectsView background lifecycle integration', () => {
     },
   )
 
+  it('uses the workspace row’s external path without opening the workspace', async () => {
+    const manifest = await readProjectManagementManifest(testState.project.path)
+    if (!manifest) throw new Error('Missing test manifest')
+    const external = "/other disk/chip's workspace"
+    testState.projectManifestOverride = {
+      ...manifest,
+      workspaces: [
+        ...manifest.workspaces,
+        {
+          ...manifest.workspaces[0],
+          workspace_id: 'ws_external',
+          workspace_path: external,
+        },
+      ],
+    }
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      await wrapper
+        .get('button[aria-label="More actions for ws_external"]')
+        .trigger('click')
+      await wrapper.get('.row-action-menu-item:last-child').trigger('click')
+      expect(testState.openTerminal).toHaveBeenCalledExactlyOnceWith(external)
+      expect(wrapper.find('.row-action-menu').exists()).toBe(false)
+      expect(testState.openProject).not.toHaveBeenCalled()
+      expect(testState.routerPush).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps project actions in the sidebar and switches workspace actions with the selected project', async () => {
     vi.mocked(loadProjectHistory).mockResolvedValue([
       historyProject(1),
@@ -1042,11 +1084,15 @@ describe('ProjectsView background lifecycle integration', () => {
         .find('[aria-label^="New workspace"], [aria-label^="Open workspace"]')
         .exists(),
     ).toBe(false)
-    await sidebar.get('button[aria-label="More actions for project-1"]').trigger('click')
+    await sidebar.get('button[aria-label="More actions for project-2"]').trigger('click')
     expect(sidebar.findAll('.row-action-menu-item').map((item) => item.text())).toEqual([
       'Check project',
       'Remove project',
+      'Goto',
     ])
+    await sidebar.get('.row-action-menu-item:last-child').trigger('click')
+    expect(testState.openTerminal).toHaveBeenCalledExactlyOnceWith('/projects/project-2')
+    expect(sidebar.find('.row-action-menu').exists()).toBe(false)
 
     const header = wrapper.get('.hub-project-actions')
     expect(header.find('button[aria-label="New workspace in project-1"]').exists()).toBe(
@@ -1079,6 +1125,7 @@ describe('ProjectsView background lifecycle integration', () => {
       'Export Signoff',
       'Archive workspace',
       'Delete workspace',
+      'Goto',
     ])
 
     await sidebar.findAll('.project-tree-row')[1]!.trigger('click')
