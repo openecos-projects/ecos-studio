@@ -596,7 +596,11 @@ function getDesktopServices() {
   )
   const backendWorkspaceService = new BackendWorkspaceService({
     projectManagementReadService,
-    qualityService: new WorkspaceQualityService(eccCliProcess, projectScopeService),
+    qualityService: new WorkspaceQualityService(
+      eccCliProcess,
+      projectScopeService,
+      backendProjectComparisonService,
+    ),
     snapshotWatcherFactory: (callbacks) =>
       new ProjectComparisonFileWatcher(callbacks, undefined, undefined, [
         'engineering-snapshot.json',

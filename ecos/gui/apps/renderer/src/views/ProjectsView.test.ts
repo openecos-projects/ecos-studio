@@ -996,11 +996,42 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(request()).toEqual({ projects: [] })
   })
 
+  it('opens the comparison deep link and routes its advisor action to the same workspace', async () => {
+    vi.mocked(loadProjectHistory).mockResolvedValue([historyProject(1)])
+    testState.openProject.mockResolvedValue(true)
+    testState.route.query = {
+      projectRoot: '/projects/project-1',
+      workspaceId: 'ws_0001',
+      hubTab: 'compare',
+    }
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      expect(wrapper.get('.hub-tabs [aria-pressed=true]').text()).toBe(
+        'Compare & history',
+      )
+      const panel = wrapper.getComponent({ name: 'ProjectCompareHistoryPanel' })
+      expect(panel.props('selectedId')).toBe('ws_0001')
+      panel.vm.$emit('open', panel.props('workspaces')[0], 'quality')
+      await flushPromises()
+      expect(testState.routerPush).toHaveBeenCalledWith({
+        path: '/workspace/home',
+        query: expect.objectContaining({
+          workspaceId: 'ws_0001',
+          analysisTab: 'quality',
+          tab: 'analysis',
+        }),
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each([
-    ['en', 'Project tuning'],
-    ['zh-CN', '项目调优'],
+    ['en', 'Tuning advisor'],
+    ['zh-CN', '调参建议'],
   ] as const)(
-    'opens project tuning for the selected backend workspace in %s',
+    'opens the tuning advisor for the selected backend workspace in %s',
     async (locale, label) => {
       vi.mocked(loadProjectHistory).mockResolvedValue([historyProject(1)])
       testState.openProject.mockResolvedValue(true)
@@ -1426,6 +1457,7 @@ describe('ProjectsView background lifecycle integration', () => {
         'Overview',
         'Sources',
         'Spec & Config',
+        'Compare & history',
       ])
       expect(wrapper.find('.hub-flow-analysis').exists()).toBe(false)
       expect(wrapper.findComponent({ name: 'ProjectQorScoreChart' }).exists()).toBe(true)

@@ -63,6 +63,7 @@ interface ProjectComparisonReader {
 }
 
 interface ProjectComparisonContext {
+  qualityReads: AbortController
   id: string
   windowId: number
   projectRoot: string
@@ -122,6 +123,7 @@ export class BackendProjectComparisonService {
     const previous = this.contextsByWindow.get(windowId)
     if (previous) {
       this.contextsByWindow.delete(windowId)
+      previous.qualityReads.abort()
       this.execution.unregister(previous.id)
       this.findings.unregister(previous.id)
       await previous.watcher.close()
@@ -158,6 +160,7 @@ export class BackendProjectComparisonService {
         manifest = await this.readManifest(projectRoot)
       } while (manifestChangedBeforeRead)
       context = {
+        qualityReads: new AbortController(),
         id: randomUUID(),
         windowId,
         projectRoot,
@@ -193,6 +196,16 @@ export class BackendProjectComparisonService {
     } catch (error) {
       await watcher?.close()
       return failure('invalid-project', error)
+    }
+  }
+
+  qualityScope(windowId: number, workspacePath: string) {
+    const context = this.contextsByWindow.get(windowId)
+    if (!context?.dependencies.has(workspacePath)) return null
+    return {
+      projectRoot: context.projectRoot,
+      workspacePath,
+      signal: context.qualityReads.signal,
     }
   }
 
@@ -312,6 +325,7 @@ export class BackendProjectComparisonService {
     const context = this.context(windowId, projectComparisonContextId)
     if (!context) return
     this.contextsByWindow.delete(windowId)
+    context.qualityReads.abort()
     this.execution.unregister(context.id)
     this.findings.unregister(context.id)
     await context.watcher.close()
@@ -321,6 +335,7 @@ export class BackendProjectComparisonService {
     const context = this.contextsByWindow.get(windowId)
     this.contextsByWindow.delete(windowId)
     if (context) {
+      context.qualityReads.abort()
       this.execution.unregister(context.id)
       this.findings.unregister(context.id)
       void context.watcher.close()

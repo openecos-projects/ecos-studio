@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { useI18n } from '@/i18n'
 import type { QualityAnalysisResult } from '@ecos-studio/shared'
-import { qualityReportFixture } from '../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
+import {
+  qualityReportFixture,
+  qualityTuningFixture,
+} from '../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
 import { comparisonFixture, fixture, trendsFixture } from './analysis/analysisFixtures'
 import type { AnalysisTab } from './workbenchNavigation'
 import { exportCsv } from './workbenchExport'
@@ -59,7 +62,7 @@ it('marks only measured statuses in both languages', async () => {
     'Verification',
     'Power & Integrity',
     'Convergence & Compute',
-    'Project tuning',
+    'Tuning advisor',
   ])
   for (const [index, tone] of ['bad', 'bad', 'warn', 'bad', 'good'].entries()) {
     expect(tabs[index].get('.status-dot').classes()).toContain('wb-' + tone)
@@ -77,11 +80,11 @@ it('marks only measured statuses in both languages', async () => {
     '物理验证',
     '功耗与完整性',
     '收敛与算力',
-    '项目调优',
+    '调参建议',
   ])
 })
 
-it('routes the existing QoR card to project tuning without changing the score or fetching a report eagerly', async () => {
+it('routes the existing QoR card to the tuning advisor without changing the score or fetching a report eagerly', async () => {
   const read = vi.fn()
   vi.stubGlobal('ecosDesktop', { backendWorkspace: { readQualityAnalysis: read } })
   const view = render('overview')
@@ -133,7 +136,7 @@ it('exports database and resource data without engineering reports', async () =>
   ])
 })
 
-it('requests project tuning only on demand and discards inactive workspace results', async () => {
+it('requests the tuning advisor only on demand and discards inactive workspace results', async () => {
   const first = Promise.withResolvers<QualityAnalysisResult>()
   const q = qualityReportFixture('active', 8)
   q.evidence.physical.drc = {
@@ -172,17 +175,9 @@ it('requests project tuning only on demand and discards inactive workspace resul
   first.resolve({ ok: true, report: qualityReportFixture('inactive', 3) })
   await flushPromises()
   expect(view.text()).not.toContain('inactive')
-  await view.get('[data-quality-tab=physical]').trigger('click')
-  await view.get('[data-action=locate-drc]').trigger('click')
-  expect(focusTarget).toHaveBeenCalledExactlyOnceWith({
-    workspacePath: '/project/active',
-    step: 'drc',
-    kind: 'drc',
-    id: 'spacing',
-    name: 'spacing',
-    layer: 'M6',
-    bbox: null,
-  })
+  await view.get('[data-action=compare]').trigger('click')
+  expect(view.emitted('open-project-compare')).toEqual([[]])
+  expect(focusTarget).not.toHaveBeenCalled()
 })
 
 it('keeps the engineering overview accessible with an older desktop bridge', async () => {
@@ -194,4 +189,27 @@ it('keeps the engineering overview accessible with an older desktop bridge', asy
   )
   await view.get('[role=alert] button').trigger('click')
   expect(view.emitted('tab')).toEqual([['overview']])
+})
+
+it('forwards advisor navigation, edits and explicit trial actions to the workspace', async () => {
+  const report = qualityTuningFixture()
+  const read = vi.fn().mockResolvedValue({ ok: true, report })
+  vi.stubGlobal('ecosDesktop', { backendWorkspace: { readQualityAnalysis: read } })
+  const view = render('overview')
+  await view.setProps({
+    tab: 'quality',
+    workspacePath: '/project/ws_current',
+    canFork: () => true,
+  })
+  await vi.waitFor(() => expect(view.find('.qt-suggestion').exists()).toBe(true))
+  const [, edit, fork] = view.findAll('.qt-suggestion button')
+  await edit.trigger('click')
+  await fork.trigger('click')
+  expect(view.emitted('open-params-step')).toEqual([['timing_opt']])
+  expect(view.emitted('fork-suggestion')).toEqual([
+    [{ key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }],
+  ])
+  expect(read).toHaveBeenCalledTimes(1)
+  await view.setProps({ canFork: () => false })
+  expect(view.findAll('.qt-suggestion button')).toHaveLength(2)
 })

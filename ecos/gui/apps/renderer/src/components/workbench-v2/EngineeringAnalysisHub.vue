@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from 'vue'
+import type { CanFork, ForkSuggestion } from './analysis/quality/tuning/tuningModel'
 import { desktopQualitySource } from './analysis/quality/qualitySource'
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import AnalysisOverviewTab from './analysis/AnalysisOverviewTab.vue'
@@ -21,6 +22,7 @@ const props = defineProps<
   OverviewProps & {
     tab: AnalysisTab
     workspacePath?: string
+    canFork?: CanFork
     revision?: number
     error: string | null
   }
@@ -29,11 +31,14 @@ const emit = defineEmits<{
   refresh: []
   tab: [tab: AnalysisTab]
   recipe: []
+  'open-project-compare': []
+  'fork-suggestion': [suggestion: ForkSuggestion]
   'open-params-step': [step: string]
   'open-layout': [step?: string]
   'go-flow': []
 }>()
 const { w, label, analysisTabLabel } = useWorkbenchI18n()
+const qualitySource = computed(() => desktopQualitySource(props.workspacePath))
 const tones = computed(() =>
   computeAnalysisTabTones(props.snapshot, props.comparison, props.findings),
 )
@@ -95,9 +100,13 @@ function trendsCsv() {
     <QualityPanel
       v-if="tab === 'quality'"
       :key="JSON.stringify([workspacePath, revision])"
-      :source="desktopQualitySource(workspacePath)"
+      :source="qualitySource"
       :revision="revision"
-      @overview="emit('tab', 'overview')"
+      :can-fork="canFork"
+      @navigate-tab="emit('tab', $event)"
+      @open-project-compare="emit('open-project-compare')"
+      @open-params-step="emit('open-params-step', $event)"
+      @fork-suggestion="emit('fork-suggestion', $event)"
     />
     <AnalysisOverviewTab
       v-else-if="tab === 'overview'"

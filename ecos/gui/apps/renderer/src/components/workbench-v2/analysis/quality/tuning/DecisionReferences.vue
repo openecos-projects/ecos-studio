@@ -55,10 +55,15 @@ const measurements = computed(() => {
 </script>
 
 <template>
-  <details v-if="refs.length || decision.omitted || notes.length" class="qt-references">
+  <details
+    v-if="decision.selection || refs.length || decision.omitted || notes.length"
+    class="qt-references"
+  >
     <summary>
-      {{ t('Evidence and exclusions', '依据与取舍') }}
-      <template v-if="refs.length">· {{ refs.length }}</template>
+      {{ t('References and past trials', '参考依据与历史对照') }}
+    </summary>
+    <slot />
+    <div class="ea-row">
       <span v-if="sources.length" class="ea-muted">
         · {{ sources.map(source).join(' / ') }}</span
       >
@@ -69,7 +74,7 @@ const measurements = computed(() => {
       <span v-if="decision.omitted" class="ea-muted">
         · {{ t('Omitted', '未展示') }} {{ decision.omitted }}</span
       >
-    </summary>
+    </div>
     <div v-if="notes.length" class="ea-muted">
       {{ t('Additional context', '补充说明') }} ·
       <span v-for="code in notes" :key="code" :title="code">{{ reason(code) }} </span>

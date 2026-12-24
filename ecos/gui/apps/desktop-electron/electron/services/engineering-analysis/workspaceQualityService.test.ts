@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { expect, it, vi, type TestContext } from 'vitest'
 import { QUALITY_ANALYSIS_LIMITS, type QualityAnalysisRequest } from '@ecos-studio/shared'
 import { qualityReportFixture } from '../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData.ts'
+import { BackendProjectComparisonService } from '../backendProjectComparisonService'
 import { BackendWorkspaceService } from '../backendWorkspaceService'
 import {
   EccCliCommandError,
@@ -390,4 +391,42 @@ it('converts old, busy, malformed and failed CLI output into safe statuses', asy
     cli.run.mockResolvedValueOnce({ ...output(), stdout })
     await expect(read()).resolves.toEqual({ ok: false, error: 'unavailable' })
   }
+})
+
+it('limits Hub history to the selected project in this window and revokes pending reads on close', async (ctx) => {
+  const { projectRoot, other, cli, scopes } = await fixture(ctx)
+  const comparison = new BackendProjectComparisonService({
+    readManifest: readProjectManifest,
+    readEngineeringSnapshot: vi.fn(),
+  })
+  ctx.onTestFinished(() => comparison.disposeWindow(2))
+  const selected = await comparison.selectProject(2, { projectRootLocator: projectRoot })
+  if (!selected.ok) throw Error('selection failed')
+  const service = new WorkspaceQualityService(cli, scopes, comparison)
+  const read = (
+    query: QualityAnalysisRequest = {},
+    windowId = 2,
+    workspacePath = other,
+  ) => runWithWindowScope(windowId, () => service.read({ workspacePath, query }))
+  expect(await read({}, 3)).toEqual({ ok: false, error: 'unavailable' })
+  expect(await read({}, 2, join(projectRoot, 'unknown'))).toEqual({
+    ok: false,
+    error: 'unavailable',
+  })
+  expect(await read({ overrides: ['timing_opt.hold_margin=0.1'] })).toEqual({
+    ok: false,
+    error: 'invalid',
+  })
+  expect(cli.run).not.toHaveBeenCalled()
+  const result = output(qualityReportFixture(siblingId, revision))
+  cli.run.mockResolvedValue(result)
+  expect(await read()).toMatchObject({ ok: true, report: { workspaceId: siblingId } })
+  const deferred = Promise.withResolvers<EccCliResult>()
+  cli.run.mockReturnValueOnce(deferred.promise)
+  const pending = read()
+  await vi.waitFor(() => expect(cli.run).toHaveBeenCalledTimes(2))
+  await comparison.closeProject(2, selected.projectComparisonContextId)
+  deferred.resolve(result)
+  expect(await pending).toEqual({ ok: false, error: 'stale' })
+  expect(await read()).toEqual({ ok: false, error: 'unavailable' })
 })

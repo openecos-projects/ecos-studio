@@ -7,12 +7,9 @@ import { displayMetrics, useTuningLabels } from './tuningLabels'
 const props = defineProps<Pick<TuningProps, 'report' | 'locale'>>()
 const { t, term, metric, value } = useTuningLabels(props)
 const comparison = computed(() => props.report.comparison)
-const workspaces = computed(
-  () => new Map(props.report.history.workspaces.map((w) => [w.workspaceId, w])),
-)
 const search = ref('')
 const deltas = computed(() => {
-  const text = search.value.trim().toLowerCase()
+  const text = comparison.value.deltas.length > 6 ? search.value.trim().toLowerCase() : ''
   return displayMetrics(comparison.value, comparison.value.deltas).filter((d) =>
     (d.metric + ' ' + metric(d.metric)).toLowerCase().includes(text),
   )
@@ -29,22 +26,22 @@ function signed(n: number | null) {
 </script>
 
 <template>
-  <section v-if="comparison.baselineId" class="ea-card">
+  <section v-if="comparison.baselineId" class="ea-stack">
     <header class="ea-toolbar">
       <h3>
-        {{ t('Measured changes', '实测变化') }} · {{ comparison.baselineId }}
-        <template v-if="workspaces.has(comparison.baselineId)">
-          · r{{ workspaces.get(comparison.baselineId)?.workspaceRevision }}</template
-        >
-        → {{ report.workspaceId }} · r{{ report.workspaceRevision }}
+        {{ t('Measured changes', '实测变化') }} · {{ comparison.baselineId }} →
+        {{ report.workspaceId }}
       </h3>
       <span class="ea-pill" :data-tone="qualityTone(comparison.match)">{{
         term(comparison.match)
       }}</span>
     </header>
-    <div v-if="comparison.reasons.length" class="ea-muted">
+    <details v-if="comparison.reasons.length" class="ea-muted">
+      <summary>
+        {{ t('Comparison limits', '可比性说明') }} · {{ comparison.reasons.length }}
+      </summary>
       {{ comparison.reasons.map(term).join(' · ') }}
-    </div>
+    </details>
     <div v-if="changedCorner" class="ea-note" data-tone="warn">
       {{
         t(
@@ -53,7 +50,7 @@ function signed(n: number | null) {
         )
       }}
     </div>
-    <div v-if="comparison.deltas.length" class="ea-toolbar">
+    <div v-if="comparison.deltas.length > 6" class="ea-toolbar">
       <label class="ea-row">
         {{ t('Metrics', '指标') }} {{ deltas.length }} / {{ comparison.deltas.length }}
         <input
@@ -67,7 +64,7 @@ function signed(n: number | null) {
         t('Δ = current − baseline', 'Δ = 当前值 − 基线值')
       }}</span>
     </div>
-    <div v-if="deltas.length" class="ea-scroll">
+    <div v-if="deltas.length" class="ea-scroll" style="max-height: 230px">
       <table :aria-label="t('Measured changes', '实测变化')">
         <thead>
           <tr>
@@ -81,7 +78,8 @@ function signed(n: number | null) {
         <tbody>
           <tr v-for="d in deltas" :key="d.metric">
             <th scope="row" class="qt-wrap" :title="d.metric">
-              {{ metric(d.metric) }} · {{ d.unit }}
+              {{ metric(d.metric) }}
+              <template v-if="d.unit && d.unit !== 'count'">· {{ d.unit }}</template>
             </th>
             <td>
               {{ formatValue(d.baseline) }}

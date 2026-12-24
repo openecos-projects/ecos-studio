@@ -4,19 +4,15 @@ import { afterEach, expect, it } from 'vitest'
 import { parseQualityAnalysisReport } from '@ecos-studio/shared'
 import { qualityTuningFixture } from '../../../../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
 import QualityTuning from './QualityTuning.vue'
-import type { Decision, Query, TuningSection } from './tuningModel'
+import type { Decision, Query } from './tuningModel'
 
 enableAutoUnmount(afterEach)
 
-function panel(
-  raw = qualityTuningFixture(),
-  options: Query = {},
-  section?: TuningSection,
-) {
+function panel(raw = qualityTuningFixture(), options: Query = {}) {
   const report = parseQualityAnalysisReport(raw)
   const request = { objectives: [...report.comparison.objectives], ...options }
   return mount(QualityTuning, {
-    props: { report, request, locale: 'en', pending: false, section },
+    props: { report, request, locale: 'en', pending: false },
   })
 }
 function button(w: VueWrapper, text: string) {
@@ -70,7 +66,7 @@ it('shows only the ECC-selected project change and explicitly previews exactly o
     },
   )
   report.tuning.omitted = 3
-  const w = panel(report, { expectedRevision: 1, historyLimit: 7 }, 'comparison')
+  const w = panel(report, { expectedRevision: 1, historyLimit: 7 })
   expect(w.find('.ea-tabs').exists()).toBe(false)
   expect(w.text()).not.toContain('Check one change at a time')
   const decision = w.get('[data-action="verify_project"]')
@@ -81,15 +77,15 @@ it('shows only the ECC-selected project change and explicitly previews exactly o
   expect(decision.text()).toContain('Deferred 1')
   expect(decision.text()).toContain('Conflicts 1')
   expect(decision.text()).toContain('Omitted 3')
-  expect(decision.findAll('button')).toHaveLength(1)
+  expect(decision.findAll('button')).toHaveLength(2)
   expect(decision.get('[data-source="benchmark"]').text()).toContain(
     'priority to project measurements',
   )
   expect(decision.get('[data-source="qor"]').text()).toContain('out of date')
   expect(decision.get('[data-source="default"]').text()).toContain('0 ns')
   expect(w.emitted('preview')).toBeUndefined()
-  await button(w, 'Preview this change').trigger('click')
-  expect(w.emitted('update:section')).toEqual([['parameters']])
+  await button(w, 'Preview impact & rerun cost').trigger('click')
+  expect(w.get('.qt-references').attributes('open')).toBeUndefined()
   expect(w.emitted('preview')).toEqual([
     [
       {
@@ -99,7 +95,7 @@ it('shows only the ECC-selected project change and explicitly previews exactly o
       },
     ],
   ])
-  await w.setProps({ section: 'parameters' })
+
   expect(w.get('[aria-label="Proposed value 1"]').element).toHaveProperty(
     'value',
     String(selection.to),
@@ -110,18 +106,15 @@ it('shows only the ECC-selected project change and explicitly previews exactly o
 it('keeps the manual draft until the user replaces it, and never merges the changes', async () => {
   const report = qualityTuningFixture()
   const w = panel(report, { overrides: ['another=3'] })
-  await button(w, 'Parameter preview').trigger('click')
   const field = '[aria-label="Proposed value 1"]'
   await w.get(field).setValue('4')
-  await button(w, 'Goals and guidance').trigger('click')
-  await button(w, 'Preview this change').trigger('click')
+  await button(w, 'Preview impact & rerun cost').trigger('click')
   expect(w.get('[role=alert]').text()).toContain('Draft kept unchanged')
   expect(w.get(field).element).toHaveProperty('value', '4')
   await button(w, 'Keep draft').trigger('click')
   expect(w.find('[role=alert]').exists()).toBe(false)
   expect(w.emitted('preview')).toBeUndefined()
-  await button(w, 'Goals and guidance').trigger('click')
-  await button(w, 'Preview this change').trigger('click')
+  await button(w, 'Preview impact & rerun cost').trigger('click')
   await button(w, 'Replace draft and preview').trigger('click')
   expect(w.get(field).element).toHaveProperty('value', '0.05')
   expect(w.emitted('preview')).toEqual([
@@ -136,7 +129,7 @@ it('keeps the manual draft until the user replaces it, and never merges the chan
 
 it('stops a pending replacement when the project evidence changes', async () => {
   const w = panel(qualityTuningFixture(), { overrides: ['manual=3'] })
-  await button(w, 'Preview this change').trigger('click')
+  await button(w, 'Preview impact & rerun cost').trigger('click')
   expect(w.get('[role=alert]').text()).toContain('Draft kept unchanged')
   const report = noSelection('review_evidence', ['measurement_missing'])
   report.tuning.decisionDigest = 'a'.repeat(64)
@@ -156,16 +149,19 @@ it('blocks previews for a changed workspace, a busy reader, or edited goals', as
     { stale: false, pending: true },
   ]) {
     await w.setProps(state)
-    const action = button(w, 'Preview this change')
+    const action = button(w, 'Preview impact & rerun cost')
     expect(action.attributes('disabled')).toBeDefined()
     await action.trigger('click')
   }
   await w.setProps({ pending: false })
   await w.get('input[list]').setValue('new_baseline')
-  expect(button(w, 'Preview this change').attributes('disabled')).toBeDefined()
+  expect(button(w, 'Preview impact & rerun cost').attributes('disabled')).toBeDefined()
   expect(w.emitted('preview')).toBeUndefined()
-  await button(w, 'Discard edits').trigger('click')
-  expect(button(w, 'Preview this change').attributes('disabled')).toBeUndefined()
+  await w
+    .findAll('button')
+    .find((b) => b.text() === 'Discard edits' && b.attributes('disabled') === undefined)!
+    .trigger('click')
+  expect(button(w, 'Preview impact & rerun cost').attributes('disabled')).toBeUndefined()
 })
 
 it('explains missing or conflicting evidence without offering unselected reference values', async () => {
@@ -186,11 +182,11 @@ it('explains missing or conflicting evidence without offering unselected referen
   expect(w.text()).toContain('Resolve the recorded blockers')
   expect(w.text()).toContain('future_reason')
   expect(w.text()).toContain('Evidence points to different values')
-  expect(w.text()).not.toContain('Preview this change')
-  await button(w, 'Inspect constraints').trigger('click')
-  expect(w.emitted('evidence')).toEqual([['diagnostics']])
+  expect(w.text()).not.toContain('Preview impact & rerun cost')
+  await button(w, 'Check evidence').trigger('click')
+  expect(w.get('details[open]').text()).toContain('technical diagnostics')
   await w.setProps({ locale: 'zh' })
-  expect(w.text()).toContain('ECC 未选出可预览的改动')
+  expect(w.text()).toContain('先解决已记录的阻断项')
   expect(w.text()).toContain('不同证据支持的取值不一致')
   expect(w.emitted('preview')).toBeUndefined()
 })
@@ -221,7 +217,7 @@ it('labels a benchmark prior as unmeasured for this project and shows the exact 
   expect(decision.text()).toContain('needs measurement')
   expect(decision.text()).not.toContain('ws_trial')
   await w.setProps({ locale: 'zh' })
-  await button(w, '预览这项调整').trigger('click')
+  await button(w, '预览影响与重跑代价').trigger('click')
   expect(w.emitted('preview')).toEqual([
     [
       {
@@ -258,8 +254,7 @@ it('distinguishes ECC registration, pinned source support and actual consumption
     },
   })
   const w = panel(report)
-  expect(w.text()).not.toContain('Preview this change')
-  await button(w, 'Parameter preview').trigger('click')
+  expect(w.text()).not.toContain('Preview impact & rerun cost')
   const state = w.get('[aria-label="Native support"]')
   await state.setValue('unsupported')
   expect(w.text()).toContain('Listed')
@@ -343,7 +338,7 @@ it('keeps a rejected project setting and its measured constraint margin inspecta
 it('preserves a previous preview as a draft without endorsing it after ECC changes its decision', async () => {
   const original = qualityTuningFixture()
   const w = panel(original)
-  await button(w, 'Preview this change').trigger('click')
+  await button(w, 'Preview impact & rerun cost').trigger('click')
   const report = noSelection('review_constraints', ['constraint_failed'])
   report.tuning.decisionDigest = '9'.repeat(64)
   await w.setProps({
@@ -355,9 +350,8 @@ it('preserves a previous preview as a draft without endorsing it after ECC chang
   })
   expect(w.text()).toContain('ECC no longer selects')
   expect(w.get('[aria-label="Proposed value 1"]').element).toHaveProperty('value', '0.05')
-  await button(w, 'Review current guidance').trigger('click')
   expect(w.text()).toContain('Review the constraints')
-  expect(w.text()).not.toContain('Preview this change')
+  expect(w.text()).not.toContain('Preview impact & rerun cost')
   expect(w.emitted('preview')).toHaveLength(1)
 })
 
@@ -374,7 +368,6 @@ it('separates native support from evidence that the parameter was not consumed',
     recommendable: false,
   }
   const w = panel(report)
-  await button(w, 'Parameter preview').trigger('click')
   expect(w.get('.qt-checks').text()).toContain('Supported in source')
   expect(w.get('.qt-checks').text()).toContain('Not used')
   expect(w.text()).toContain('did not use this parameter')
@@ -429,7 +422,7 @@ it('links a drifted parameter to its recorded sources without selecting a trial 
 it('explains missing benchmark budgets without preselecting a parameter', async () => {
   const w = panel(noSelection('run_control', ['benchmark_budget_unverified']))
   expect(w.text()).toContain('benchmark thread count')
-  expect(w.text()).not.toContain('Preview this change')
+  expect(w.text()).not.toContain('Preview impact & rerun cost')
   await w.setProps({ locale: 'zh' })
   expect(w.text()).toContain('无法核实基准实验的线程数或步骤并发上限')
   expect(w.emitted('preview')).toBeUndefined()

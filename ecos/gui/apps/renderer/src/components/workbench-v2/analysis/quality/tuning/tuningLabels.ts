@@ -4,6 +4,7 @@ import type { Comparison, TuningProps } from './tuningModel'
 type Copy = readonly [string, string]
 
 const messages: Record<string, Copy> = {
+  edit_parameters: ['Edit in Parameters', '前往参数页修改'],
   field_compare: ['baseline workspace ID', '基线工作区 ID'],
   field_overrides: ['parameter keys and values', '参数名与候选值'],
   field_objectives: ['objectives', '目标'],

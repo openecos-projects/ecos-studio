@@ -14,6 +14,7 @@ import {
 import { EccCliCommandError, type EccCliProcess } from '../eccCli/cliProcess'
 import { readProjectManifest } from '../eccCli/persistedState'
 import { isPathWithinRoot } from '../pathScope'
+import type { BackendProjectComparisonService } from '../backendProjectComparisonService'
 import type { ProjectScopeService } from '../projectScopeService'
 import { sourceRoot } from '../studioSourcesJail'
 import { requireWindowScopeId } from '../windowScopeContext'
@@ -162,14 +163,29 @@ export class WorkspaceQualityService {
   constructor(
     private readonly cli: Pick<EccCliProcess, 'run'>,
     private readonly scopes: Pick<ProjectScopeService, 'managedWorkspaceScope'>,
+    private readonly comparison?: Pick<BackendProjectComparisonService, 'qualityScope'>,
   ) {}
 
   async read(input: unknown): Promise<QualityAnalysisResult> {
     const windowId = requireWindowScopeId()
-    const scope = this.scopes.managedWorkspaceScope()
+    const active = this.scopes.managedWorkspaceScope()
+    // A selected Project Hub context permits comparison reads only. The normal
+    // manifest, canonical path and report checks apply to both sources.
+    const path =
+      isRecord(input) && typeof input.workspacePath === 'string'
+        ? input.workspacePath
+        : ''
+    const scope =
+      active?.workspacePath === path
+        ? active
+        : (this.comparison?.qualityScope(windowId, path) ?? active)
     if (!scope) return unavailable
     const query = requestQuery(input, scope)
-    if (!query) return invalid
+    if (
+      !query ||
+      (scope !== active && (query.overrides || query.objectives || query.constraints))
+    )
+      return invalid
     const key = JSON.stringify([scope.projectRoot, scope.workspacePath, query])
     const previous = this.pending.get(windowId)
     if (previous?.key === key && previous.grant === scope.signal) return previous.response
@@ -222,10 +238,15 @@ export class WorkspaceQualityService {
       )
       if (issue) return issue === 'stale' ? stale : unavailable
       if (!(await stillAuthorized(access, report))) return stale
-      const current = this.scopes.managedWorkspaceScope()
+      const active = this.scopes.managedWorkspaceScope()
+      const current =
+        active?.signal === scope.signal
+          ? active
+          : this.comparison?.qualityScope(requireWindowScopeId(), scope.workspacePath)
       if (
         scope.workspacePath !== current?.workspacePath ||
-        scope.projectRoot !== current.projectRoot
+        scope.projectRoot !== current.projectRoot ||
+        scope.signal !== current.signal
       )
         return stale
       abort.throwIfAborted()

@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { ref, shallowRef, watch, toValue, type MaybeRefOrGetter } from 'vue'
 import type {
   QualityAnalysisReport,
   QualityAnalysisRequest,
@@ -21,26 +21,30 @@ export interface QualitySource {
 type ReadError = Extract<QualityReadResult, { ok: false }>['error']
 
 /** The host keys this instance by project, workspace and result revision. */
-export function useQualityReport(source: QualitySource, revision?: number) {
+export function useQualityReport(
+  source: MaybeRefOrGetter<QualitySource | undefined>,
+  revision?: number,
+  initial: MaybeRefOrGetter<QualityAnalysisRequest> = {},
+) {
   const report = shallowRef<QualityAnalysisReport>()
   const request = shallowRef<QualityAnalysisRequest>({})
   const pending = ref(false)
   const error = ref<ReadError>()
-  const locationError = ref(false)
-  const locating = ref(false)
-  const lifecycle = new AbortController()
+  let signal: AbortSignal
 
   async function read(options: QualityAnalysisRequest, expectedRevision?: number) {
-    if (pending.value || lifecycle.signal.aborted) return
+    const reader = toValue(source)
+    const current = signal
+    if (!reader || pending.value || current.aborted) return
     const query = { ...options }
     if (expectedRevision == null) delete query.expectedRevision
     else query.expectedRevision = expectedRevision
     pending.value = true
     error.value = undefined
-    locationError.value = false
+
     try {
-      const result = await source.read(query, lifecycle.signal)
-      if (lifecycle.signal.aborted) return
+      const result = await reader.read(query, current)
+      if (current.aborted) return
       if (!result.ok) {
         if (result.error === 'access') {
           report.value = undefined
@@ -58,51 +62,42 @@ export function useQualityReport(source: QualitySource, revision?: number) {
       }
     } catch {
       // Never render raw IPC exceptions, request bodies or local paths.
-      if (!lifecycle.signal.aborted) error.value = 'unavailable'
+      if (!current.aborted) error.value = 'unavailable'
     } finally {
-      pending.value = false
-    }
-  }
-
-  async function locate(target: QualityLocation) {
-    if (!report.value || locating.value || pending.value || error.value === 'stale')
-      return
-    locating.value = true
-    locationError.value = false
-    try {
-      await source.locate(target)
-    } catch {
-      locationError.value = true
-    } finally {
-      locating.value = false
+      if (!current.aborted) pending.value = false
     }
   }
 
   function preview(query: QualityAnalysisRequest) {
-    if (!report.value || error.value === 'stale') return
-    void read(query, report.value.workspaceRevision)
+    if (error.value === 'stale') return
+    // The Hub can recover from an unavailable default baseline by selecting
+    // another workspace. Parameter previews always require a loaded revision.
+    if (!report.value && (revision != null || query.overrides?.length)) return
+    void read(query, report.value?.workspaceRevision)
   }
 
   function refresh() {
     // A changed baseline must be reloaded before the user can revalidate edits.
     if (error.value === 'stale') {
       report.value = undefined
-      request.value = {}
+      request.value = toValue(initial)
     }
     void read(request.value, report.value?.workspaceRevision)
   }
 
-  onMounted(() => void read({}, revision))
-  onBeforeUnmount(() => lifecycle.abort())
-  return {
-    report,
-    request,
-    pending,
-    error,
-    refresh,
-    preview,
-    locate,
-    locating,
-    locationError,
-  }
+  watch(
+    [() => toValue(source), () => toValue(initial)],
+    ([reader, query], _, cleanup) => {
+      const lifecycle = new AbortController()
+      signal = lifecycle.signal
+      cleanup(() => lifecycle.abort())
+      report.value = undefined
+      request.value = query
+      error.value = undefined
+      pending.value = false
+      if (reader) void read(query, revision)
+    },
+    { immediate: true },
+  )
+  return { report, request, pending, error, refresh, preview }
 }

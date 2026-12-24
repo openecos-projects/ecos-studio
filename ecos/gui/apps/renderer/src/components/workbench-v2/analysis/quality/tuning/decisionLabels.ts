@@ -8,17 +8,17 @@ const actions: Record<Decision['action'], Copy> = {
   review_evidence: ['Check the measurement evidence', '先核实测量依据'],
   select_objectives: ['Choose an optimization goal', '先选择优化目标'],
   review_constraints: ['Review the constraints', '核对目标约束'],
-  verify_project: ['Verify one change from this project', '复验项目中的单参数改动'],
+  verify_project: ['Verify one change from this project', '试试只改一个参数'],
   replay_project: ['Recheck a project observation', '复核项目中的历史观察'],
-  inspect_benchmark: ['Inspect a benchmark setting', '查看 Benchmark 先验值'],
+  inspect_benchmark: ['Inspect a benchmark setting', '试用 Benchmark 参考值'],
   inspect_reference: ['Check the available references', '核对已有参考值'],
   run_control: ['Establish a comparable baseline', '建立可比的实测基线'],
   review_tradeoffs: ['Review the measured trade-offs', '权衡实测收益与回退'],
   no_improvement: ['No improvement demonstrated', '暂未发现有证据支持的改善'],
 }
 const sources: Record<Reference['source'], Copy> = {
-  project: ['Project measurements', '项目实测'],
-  benchmark: ['Benchmark prior', 'Benchmark 先验'],
+  project: ['Project measurements', '本项目实测'],
+  benchmark: ['Benchmark reference', 'Benchmark 参考'],
   qor: ['QoR guidance', 'QoR 提示'],
   default: ['Parameter default', '参数默认值'],
 }
@@ -48,8 +48,8 @@ const reasons: Record<string, Copy> = {
   ],
   parameters_incomplete: ['Parameter provenance is incomplete.', '参数来源记录不完整。'],
   objective_missing: [
-    'Choose a metric and update the analysis to compare trials.',
-    '选择目标指标并更新分析后，才能对照试验结果。',
+    'Select a goal above to see what to try next.',
+    '点击上方目标，查看下一步建议。',
   ],
   measurement_missing: [
     'A required measurement is missing.',
@@ -58,7 +58,7 @@ const reasons: Record<string, Copy> = {
   constraint_failed: ['A required bound was not met.', '未满足指定约束。'],
   project_verified: [
     'The project has a comparable one-parameter trial.',
-    '本项目有同条件可比的单参数试验。',
+    '同项目已有工作区试过这个设置，可用相同条件复验效果。',
   ],
   project_observation: [
     'The project shows a trend. The measurement conditions still need verification.',

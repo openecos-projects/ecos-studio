@@ -121,8 +121,8 @@ const labels = {
     'QoR 评分与等级由 ECC 根据已报告的各维度计算。',
   ],
   qorTuningNote: [
-    'QoR provides the score and quality assessment. Compare runs and preview changes in Engineering Analysis → Project tuning.',
-    '评分与质量评价来自 QoR。请在“工程分析 → 项目调优”中对比实测结果，预览参数影响后再决定下一步。',
+    'QoR provides the score and quality assessment. Preview suggested changes in Engineering Analysis → Tuning advisor.',
+    '评分与质量评价来自 QoR。请在“工程分析 → 调参建议”中预览参数影响。',
   ],
   qorBestWorkspace: ['Best workspace by QoR', 'QoR 最佳工作区'],
   rerunFrom: ['Possible rerun start', '可能的重跑起点'],
