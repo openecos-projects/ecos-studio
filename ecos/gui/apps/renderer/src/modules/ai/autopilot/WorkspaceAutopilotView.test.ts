@@ -34,6 +34,7 @@ vi.mock('@/composables/useWorkspace', () => ({
 afterEach(() => {
   activeEntry.value = undefined
   delete window.ecosDesktop
+  readFlow.mockReset()
   vi.clearAllMocks()
 })
 enableAutoUnmount(afterEach)
@@ -451,6 +452,140 @@ it('badges attached and resumed sessions accurately', async () => {
   const resumed = await render([{ ...running, startMode: 'resume_existing' }])
   expect(resumed.view.text()).toContain('进度续接')
 })
+
+const firstPass = {
+  ...running,
+  activeJobId: 'run-live',
+  eccRunId: 'run-live',
+  status: 'running_first_pass',
+  currentStage: 'first_pass',
+  repairRound: 0,
+  repairHistory: [],
+  pendingDecision: null,
+}
+it('moves the live card, status, strip and clock from STA to hardening across polls', async () => {
+  vi.useFakeTimers()
+  try {
+    readFlow.mockResolvedValue({
+      run_id: 'run-live',
+      steps: [
+        { name: 'routing', state: 'Warning' },
+        { name: 'filler', state: 'Skipped' },
+        { name: '17_sta_ecc', state: 'Ongoing' },
+        { name: 'Harden', state: 'Unstart' },
+      ],
+    })
+    const { view } = await render([firstPass])
+    const stage = () => view.get('.stages li[data-state="active"]')
+    expect(stage().attributes('data-stage')).toBe('repair')
+    expect(stage().text()).toContain('04 · 签核检查中')
+    expect(stage().get('.step-hint').text()).toBe('STA')
+    expect(stage().find('.beacon').exists()).toBe(true)
+    expect(stage().find('.spinner').exists()).toBe(true)
+    expect(stage().find('.rail.striped').exists()).toBe(true)
+    expect(view.get('.card header [role="status"]').text()).toBe('签核检查中')
+    expect(view.get('.execution .count').text()).toBe('已完成 1 / 3 步 (33%)')
+    expect(view.findAll('.step-strip li')).toHaveLength(3)
+    expect(view.get('.step-strip [data-state="active"]').text()).toBe('STA')
+    expect(view.get('.step-strip [data-state="done"]').text()).toContain('✓')
+    expect(view.findAll('.execution .wave i')).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(view.get('.timer').text()).toBe('本步已用 00:03')
+    readFlow.mockResolvedValue({
+      run_id: 'run-live',
+      steps: [
+        { name: 'routing', state: 'Success' },
+        { name: 'sta', state: 'Success' },
+        { name: 'Harden', state: 'Ongoing' },
+      ],
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(stage().attributes('data-stage')).toBe('harden')
+    expect(stage().text()).toContain('终版出图与打包')
+    expect(view.get('.card header [role="status"]').text()).toBe('终版出图与打包中')
+    expect(view.get('.stages [data-stage="repair"]').text()).toContain('签核通过')
+    expect(view.get('.timer').text()).toBe('本步已用 00:00')
+    expect(view.get('.step-strip [aria-current]').text()).toBe('Harden')
+    expect(view.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('67')
+    view.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('uses only the matching background operation while waiting for the first poll', async () => {
+  const operation = {
+    operationId: 'run-live',
+    projectRoot,
+    workspaceDirectory: projectRoot + '/build/main',
+    workspaceId: 'main',
+    state: 'running',
+    currentStep: 'sta',
+    flow: {
+      steps: [
+        { name: 'sta', state: 'running' },
+        { name: 'harden', state: 'pending' },
+      ],
+    },
+  }
+  readFlow.mockResolvedValue({
+    run_id: 'old',
+    steps: [{ name: 'harden', state: 'running' }],
+  })
+  const { view } = await render([firstPass], '?session=ap-123', 'detached_daemon', {
+    operations: [
+      { ...operation, operationId: 'old', currentStep: 'Harden', flow: undefined },
+      { ...operation, projectRoot: '/elsewhere', currentStep: 'Harden', flow: undefined },
+      operation,
+    ],
+  })
+  expect(view.get('.stages [aria-current]').attributes('data-stage')).toBe('repair')
+  expect(view.get('.execution .rail').classes()).toContain('sweep')
+  expect(view.get('.execution .count').text()).toBe('已完成 0 / 2 步 (0%)')
+  expect(view.get('.step-strip [aria-current]').text()).toBe('STA')
+})
+
+it('clears the previous session and ignores late responses when switching workspaces', async () => {
+  const pending = Promise.withResolvers<unknown>()
+  readFlow
+    .mockResolvedValueOnce({
+      run_id: 'run-live',
+      steps: [{ name: 'sta', state: 'running' }],
+    })
+    .mockReturnValueOnce(pending.promise)
+  const { view, router } = await render([
+    firstPass,
+    { ...firstPass, id: 'second', sessionId: 'second', activeJobId: 'second-run' },
+    { ...firstPass, id: 'third', sessionId: 'third', workspaceId: 'winner' },
+  ])
+  expect(view.get('.step-strip').text()).toContain('STA')
+  await router.push('/workspace/autopilot?session=second')
+  await flushPromises()
+  expect(view.find('.step-strip').exists()).toBe(false)
+  expect(view.find('.timer').exists()).toBe(false)
+  expect(readFlow).toHaveBeenCalledTimes(2)
+  await router.push('/workspace/autopilot?session=third')
+  pending.resolve({ run_id: 'second-run', steps: [{ name: 'harden', state: 'running' }] })
+  await flushPromises()
+  expect(view.find('.step-strip').exists()).toBe(false)
+  expect(view.get('.stages [aria-current]').attributes('data-stage')).toBe('first_pass')
+})
+
+it.each([
+  ['diagnosing', 'Success', 'active'],
+  ['failed', 'Blocked', 'failed'],
+])(
+  'reads the completed ECC run after activeJobId clears during %s',
+  async (status, state, expected) => {
+    readFlow.mockResolvedValue({
+      run_id: 'run-live',
+      steps: [{ name: 'chip_finish', state }],
+    })
+    const { view } = await render([{ ...firstPass, activeJobId: null, status }])
+    expect(view.get('[data-stage="harden"]').attributes('data-state')).toBe(expected)
+    expect(view.find('.timer').exists()).toBe(false)
+  },
+)
 
 it('shows progress and requires confirmation before cancelling', async () => {
   readFlow.mockResolvedValue({

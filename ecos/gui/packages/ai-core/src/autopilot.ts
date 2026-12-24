@@ -504,12 +504,142 @@ export interface AutopilotStageProgress {
   stage: AutopilotStage
   label: string
   status: 'done' | 'active' | 'waiting' | 'failed' | 'pending'
+  stateLabel?: string
+}
+
+export function normalizeAutopilotStepToken(step?: string | null): string {
+  return (step ?? '')
+    .trim()
+    .replace(/^\d+[_ -]+/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+    .replace(/_ecc$/, '')
+}
+
+const signoffSteps = new Set([
+  'lvs',
+  'drc',
+  'antenna_check',
+  'post_route_lec',
+  'rcx',
+  'sta',
+  'power_analysis',
+  'emir',
+])
+const hardenSteps = new Set([
+  'harden',
+  'chip_finish',
+  'dummy_fill',
+  'gds_drc',
+  'density_check',
+  'gds_antenna',
+  'gds_lvs',
+])
+
+export function isPostRouteSignoffStep(step?: string | null): boolean {
+  return signoffSteps.has(normalizeAutopilotStepToken(step))
+}
+
+export function isHardenStep(step?: string | null): boolean {
+  return hardenSteps.has(normalizeAutopilotStepToken(step))
+}
+
+export function autopilotFlowStepState(state: string): AutopilotStageProgress['status'] {
+  const value = state.trim().toLowerCase()
+  if (['running', 'ongoing', 'active', 'in_progress'].includes(value)) return 'active'
+  if (['success', 'succeeded', 'done', 'completed', 'warning'].includes(value))
+    return 'done'
+  if (['failed', 'blocked', 'error'].includes(value)) return 'failed'
+  return 'pending'
+}
+
+export interface AutopilotDisplayOptions {
+  activeStep?: string | null
+  lastJobStep?: string | null
+  lastJobSucceeded?: boolean
+  flowSteps?: ReadonlyArray<{ stepId?: string; name?: string; state: string }>
+}
+
+type DisplaySession = Pick<AutopilotSessionRecord, 'status' | 'currentStage'> &
+  Partial<Pick<AutopilotSessionRecord, 'repairRound' | 'repairHistory'>>
+
+// One ECC job can span placement, signoff and packaging. Keep the runner's
+// orchestration stage intact and advance only its presentation.
+export function resolveAutopilotDisplayStage(
+  session: DisplaySession,
+  {
+    activeStep,
+    lastJobStep,
+    lastJobSucceeded,
+    flowSteps = [],
+  }: AutopilotDisplayOptions = {},
+): AutopilotStage {
+  const { status, currentStage } = session
+  if (status === 'succeeded') return 'delivery'
+  if (currentStage !== 'first_pass' && currentStage !== 'repair') return currentStage
+
+  const matches = (
+    expected: AutopilotStageProgress['status'],
+    test: typeof isHardenStep,
+  ) =>
+    flowSteps.some(
+      ({ stepId, name, state }) =>
+        autopilotFlowStepState(state) === expected && (test(stepId) || test(name)),
+    )
+  if (status === 'failed') {
+    if (isHardenStep(lastJobStep) || matches('failed', isHardenStep)) return 'harden'
+    if (isPostRouteSignoffStep(lastJobStep) || matches('failed', isPostRouteSignoffStep))
+      return 'repair'
+    return currentStage
+  }
+  if (
+    !isActiveAutopilotStatus(status) ||
+    status === 'awaiting_decision' ||
+    status === 'awaiting_credentials'
+  )
+    return currentStage
+
+  const live = (test: typeof isHardenStep) => test(activeStep) || matches('active', test)
+  if (live(isHardenStep)) return 'harden'
+  if (status === 'diagnosing') {
+    if ((lastJobSucceeded && isHardenStep(lastJobStep)) || matches('done', isHardenStep))
+      return 'harden'
+    if (
+      isPostRouteSignoffStep(lastJobStep) ||
+      matches('done', isPostRouteSignoffStep) ||
+      matches('failed', isPostRouteSignoffStep)
+    )
+      return 'repair'
+  }
+  return live(isPostRouteSignoffStep) ? 'repair' : currentStage
+}
+
+export function resolveAutopilotDisplayStatusLabel(
+  session: DisplaySession,
+  displayStage?: AutopilotStage,
+  options?: AutopilotDisplayOptions,
+): string {
+  const stage = displayStage ?? resolveAutopilotDisplayStage(session, options)
+  if (
+    stage === 'harden' &&
+    (session.status === 'running_first_pass' || session.status === 'repairing')
+  )
+    return autopilotStatusLabel('hardening')
+  if (
+    stage === 'repair' &&
+    session.status === 'running_first_pass' &&
+    (session.repairRound ?? 0) === 0
+  )
+    return '签核检查中'
+  return autopilotStatusLabel(session.status)
 }
 
 export function computeAutopilotStageProgress(
-  session: Pick<AutopilotSessionRecord, 'status' | 'currentStage'>,
+  session: DisplaySession,
+  options?: AutopilotDisplayOptions,
 ): AutopilotStageProgress[] {
-  const current = autopilotStageIndex(session.currentStage)
+  const current = autopilotStageIndex(resolveAutopilotDisplayStage(session, options))
   return AUTOPILOT_STAGES.map((stage, index) => {
     let status: AutopilotStageProgress['status'] = 'pending'
     if (session.status === 'succeeded' || index < current) status = 'done'
@@ -523,6 +653,17 @@ export function computeAutopilotStageProgress(
         status = 'waiting'
       else status = 'active'
     }
-    return { stage, label: autopilotStageLabel(stage), status }
+    const item: AutopilotStageProgress = {
+      stage,
+      label: autopilotStageLabel(stage),
+      status,
+    }
+    if (stage === 'repair' && (session.repairRound ?? 0) === 0) {
+      if (status === 'active' && session.status === 'running_first_pass')
+        item.stateLabel = resolveAutopilotDisplayStatusLabel(session, stage)
+      if (status === 'done' && !session.repairHistory?.length)
+        item.stateLabel = '签核通过'
+    }
+    return item
   })
 }

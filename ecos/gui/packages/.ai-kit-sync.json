@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "dbbf1f619607e6b898fbd9f5f93948c61c9207fe",
+  "sourceCommit": "da86bb57609d031c69d4c3eab0554abe99f93aad",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -34,8 +34,12 @@
       "sha256": "9c13e99b7500c2d04273969462b6b64046d96e7f1a9ef5a880c90dfec0f20c83"
     },
     {
+      "path": "ai-core/src/autopilot.test.ts",
+      "sha256": "c55250bbdf9f98ac1882bfed0461c9b4f553c635409d2616e06781bfb6617a48"
+    },
+    {
       "path": "ai-core/src/autopilot.ts",
-      "sha256": "7de1447b75b828cbe8b1e5296b4dbf2a7e0c1c615809c9b44335f3f455c91c0a"
+      "sha256": "691f22ba1f98604f69b600feb00b4c4ff8a3f4d04f73c8f5cdcfd9739c5dccc2"
     },
     {
       "path": "ai-core/src/closureRecipes.test.ts",
@@ -167,7 +171,7 @@
     },
     {
       "path": "ai-ui/src/components/AiAutopilotTimeline.vue",
-      "sha256": "e9187a9be3423121e60130919af10c16f80aed1ed4e93566feae3546ca4c20c7"
+      "sha256": "6ece4393ac4a7ea803b34c1a4fac58542cf347be7256161bbf695e5ffd09cb8b"
     },
     {
       "path": "ai-ui/src/components/AiCards.test.ts",
@@ -219,7 +223,7 @@
     },
     {
       "path": "ai-ui/src/components/AiPhase3Cards.test.ts",
-      "sha256": "25e9065e1d454c922ab0656e568fdbaec3e018c94bf227b792c3e4fce2bd2ba5"
+      "sha256": "450e4446fa5b9a2b2204907dd3c8d14596d1aa4e68095b1343f668281b771400"
     },
     {
       "path": "ai-ui/src/components/AiPpaOptionsPanel.vue",
@@ -294,5 +298,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "3318cb787290dd1d2da38fb9e8a5ea7bb9d26597b7583c8b9222e3f1c066f72c"
+  "bundleSha256": "7f216f544fbce7afebca7d8d7eafc5fc41307f27d5ed3ba65f9a056ea303d14f"
 }
