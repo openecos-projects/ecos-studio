@@ -188,7 +188,7 @@ describe('workspace desktop bridge', () => {
             },
             parameters: {
               'cts.max_fanout': 20,
-              'sta.max_parallel_corners': 1,
+              'sta.max_parallel_corners': 5,
               'design.frequency_mhz': 100,
               'floorplan.core_margin': [0, 0],
               'floorplan.core_util': 0.5,
@@ -413,7 +413,7 @@ describe('workspace desktop bridge', () => {
         throughStepId: 'Harden',
       },
     })
-    expect(options.workspaceSpec.parameters).toEqual({ 'sta.max_parallel_corners': 1 })
+    expect(options.workspaceSpec.parameters).toEqual({ 'sta.max_parallel_corners': 5 })
   })
 
   it('keeps a synthesis-only Flow range when endpoints are inferred', async () => {

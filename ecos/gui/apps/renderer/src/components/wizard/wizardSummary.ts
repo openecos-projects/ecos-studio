@@ -1,5 +1,5 @@
 import type { MessageKey } from '@/i18n'
-import { isCtsMaxFanout } from '@ecos-studio/shared'
+import { isCtsMaxFanout, WORKSPACE_FLOW_DEFAULTS } from '@ecos-studio/shared'
 
 export function wizardCanProceed(
   step: number,
@@ -27,7 +27,9 @@ export function workspaceSpecIssue(
   if (!String(params.clock || '').trim()) return 'enterClockPort'
   if (!(Number(params.frequency_max) > 0)) return 'positiveFrequency'
   if (!isCtsMaxFanout(params.max_fanout)) return 'invalidWizardFanout'
-  const corners = Number(params.sta_max_parallel_corners ?? 1)
+  const corners = Number(
+    params.sta_max_parallel_corners ?? WORKSPACE_FLOW_DEFAULTS.sta_max_parallel_corners,
+  )
   if (
     !Number.isInteger(corners) ||
     corners < 1 ||

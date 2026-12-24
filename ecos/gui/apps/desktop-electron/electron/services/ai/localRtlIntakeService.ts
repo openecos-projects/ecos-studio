@@ -12,6 +12,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { buildPhasedIntakeReport, inferRtlStructure } from '@ecos/ai-core/intake'
+import { WORKSPACE_FLOW_DEFAULTS, workspaceFlowOverrides } from '@ecos-studio/shared'
 import { applyDraftTransactionally, validateFiles } from './draftFiles'
 import type {
   DesktopRtlStudioApplyRequest,
@@ -65,6 +66,8 @@ interface ParsedProjectEccToml {
   designFrequencyMhz?: number
   designSdc?: string
   flowNoClock?: boolean
+  flowPreset?: string
+  params?: Record<string, unknown>
   pdkRoot?: string
 }
 
@@ -112,6 +115,8 @@ async function readProjectEccToml(projectRoot: string): Promise<ParsedProjectEcc
     designSdc:
       typeof design.sdc === 'string' && design.sdc.trim() ? design.sdc.trim() : undefined,
     flowNoClock: typeof flow.no_clock === 'boolean' ? flow.no_clock : undefined,
+    flowPreset: typeof flow.preset === 'string' ? flow.preset : undefined,
+    params: isRecord(doc.params) ? doc.params : undefined,
     pdkRoot:
       typeof pdk.root === 'string' && pdk.root.trim() ? pdk.root.trim() : undefined,
   }
@@ -406,6 +411,22 @@ export async function inspectLocalRtl(
 }
 
 export type EccRunner = Pick<EccCliProcess, 'run'>
+
+function intakeWorkspaceDefaults(project?: ParsedProjectEccToml) {
+  const overrides = workspaceFlowOverrides(project?.params)
+  const sets: string[] = []
+  if (overrides.replay_enabled === undefined)
+    sets.push('replay.enabled=' + WORKSPACE_FLOW_DEFAULTS.replay_enabled)
+  if (project?.flowPreset && project.flowPreset !== 'rtl2gds') return sets
+  if (overrides.clock_tree === undefined)
+    sets.push('geometry.clock_tree=' + WORKSPACE_FLOW_DEFAULTS.clock_tree)
+  if (overrides.sta_max_parallel_corners === undefined)
+    sets.push(
+      'sta.max_parallel_corners=' + WORKSPACE_FLOW_DEFAULTS.sta_max_parallel_corners,
+    )
+  return sets
+}
+
 export async function createIntakeWorkspace(
   cli: EccRunner,
   root: string,
@@ -562,7 +583,7 @@ export async function createWorkspaceFromIntake(
     )
   }
 
-  const workspaceSets: string[] = []
+  const workspaceSets = intakeWorkspaceDefaults(toml)
   if (
     !noClock &&
     !toml.designSdc &&
@@ -698,7 +719,7 @@ async function createProject(
         ],
         { cwd: root },
       )
-      await createIntakeWorkspace(cli, root, 'main')
+      await createIntakeWorkspace(cli, root, 'main', intakeWorkspaceDefaults())
     }
     const result: DesktopRtlStudioApplyResult = draft
       ? await applyDraftTransactionally(
