@@ -40,6 +40,7 @@
           </div>
           <ECOSTerminal
             :expanded="terminalExpanded"
+            :directory-request="terminalDirectoryRequest"
             :maximized="terminalPanelMaximized"
             :project-path="currentProject?.path ?? null"
             :theme-name="themeStore.themeName"
@@ -665,6 +666,7 @@ const workspaceWizardTitle = computed(() => {
 const showAboutDialog = ref(false)
 const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
+const terminalDirectoryRequest = ref<{ path: string }>()
 const topBar = ref<InstanceType<typeof TopBar> | null>(null)
 const {
   actions: shellActions,
@@ -681,7 +683,8 @@ const {
   toggleTerminal: () => {
     terminalExpanded.value = !terminalExpanded.value
   },
-  openTerminal: () => {
+  openTerminal: (directory) => {
+    if (directory) terminalDirectoryRequest.value = { path: directory }
     terminalExpanded.value = true
   },
   openTasks: () => topBar.value?.openBackgroundTasks(),

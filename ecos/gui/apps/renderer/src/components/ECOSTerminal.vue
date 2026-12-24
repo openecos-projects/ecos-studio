@@ -225,6 +225,7 @@ import '@xterm/xterm/css/xterm.css'
 
 const props = defineProps<{
   expanded: boolean
+  directoryRequest?: { path: string }
   maximized: boolean
   projectPath: string | null
   themeName: 'light' | 'dark'
@@ -437,21 +438,22 @@ async function stopShellSession(record: TerminalRecord) {
   }
 }
 
-async function startShellSession(record: TerminalRecord) {
+async function startShellSession(record: TerminalRecord, directory?: string) {
   if (record.sessionId) return
   if (record.shellStartPromise) return record.shellStartPromise
 
-  record.shellStartPromise = createShellSession(record)
+  record.shellStartPromise = createShellSession(record, directory)
   await record.shellStartPromise
 }
 
-async function createShellSession(record: TerminalRecord) {
+async function createShellSession(record: TerminalRecord, directory?: string) {
   try {
-    record.cwdPath = props.projectPath
+    // Let the PTY change directory before starting the shell. Paths never become shell input.
+    record.cwdPath = directory ?? props.projectPath
     const session = await getDesktopApi().shell.createSession({
       cols: record.terminal.cols || 80,
       rows: record.terminal.rows || 24,
-      cwd: props.projectPath ?? undefined,
+      cwd: record.cwdPath ?? undefined,
     })
     record.sessionId = session.sessionId
     record.label = getShellDisplayName(session.shell)
@@ -464,6 +466,10 @@ async function createShellSession(record: TerminalRecord) {
         record.terminal.scrollToBottom()
       })
     }
+    if (directory) {
+      const list = /^(cmd|powershell|pwsh)\.exe$/i.test(record.label) ? 'dir' : 'ls -l'
+      await getDesktopApi().shell.write(session.sessionId, list + '\r')
+    }
   } catch (error) {
     writeLine(record, `[error] ${error instanceof Error ? error.message : String(error)}`)
   } finally {
@@ -471,32 +477,36 @@ async function createShellSession(record: TerminalRecord) {
   }
 }
 
-async function ensureActiveTerminal() {
-  if (!activeTerminalRecord.value) {
-    await createAndActivateTerminal()
-    return
+async function ensureActiveTerminal(directory?: string) {
+  let record = activeTerminalRecord.value
+  // Never send a listing to an existing shell that might be running a command.
+  if (
+    !record ||
+    (directory &&
+      (record.sessionId || record.shellStartPromise || record.exitCode !== null))
+  ) {
+    record = addTerminal()
   }
 
+  if (!props.expanded) return
   await nextTick()
   fitTerminalAfterLayout()
-  await startShellSession(activeTerminalRecord.value)
+  await startShellSession(record, directory)
   fitTerminalAfterLayout()
-  activeTerminalRecord.value.terminal.focus()
+  if (activeTerminalRecord.value === record && props.expanded) record.terminal.focus()
 }
 
-async function createAndActivateTerminal() {
+function addTerminal() {
   closeMenu()
   const record = createTerminalRecord()
   terminalRecords.value = [...terminalRecords.value, record]
   activeTerminalId.value = record.localId
+  return record
+}
 
-  await nextTick()
-  fitTerminalAfterLayout()
-  if (props.expanded) {
-    await startShellSession(record)
-    fitTerminalAfterLayout()
-    record.terminal.focus()
-  }
+function createAndActivateTerminal() {
+  addTerminal()
+  void ensureActiveTerminal()
 }
 
 async function activateTerminal(localId: string) {
@@ -694,7 +704,7 @@ onMounted(() => {
     resizeObserver.observe(terminalBody.value)
   }
 
-  void createAndActivateTerminal()
+  void ensureActiveTerminal(props.directoryRequest?.path)
 })
 
 onBeforeUnmount(() => {
@@ -711,10 +721,10 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => props.expanded,
-  async (expanded) => {
+  [() => props.expanded, () => props.directoryRequest],
+  async ([expanded, request], [, previous]) => {
     if (expanded) {
-      await ensureActiveTerminal()
+      await ensureActiveTerminal(request !== previous ? request?.path : undefined)
       fitTerminalAfterLayout()
     } else {
       closeFind(false)

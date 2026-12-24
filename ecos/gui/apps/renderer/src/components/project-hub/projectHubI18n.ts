@@ -258,6 +258,7 @@ const messages = {
   workspaces: ['Workspaces', '工作区'],
   noWorkspaces: ['No workspaces yet', '暂无工作区'],
   checkProject: ['Check project', '检查项目'],
+  goto: ['Goto', '跳转'],
   workspaceSearch: ['Search project or workspace', '搜索项目或工作区'],
   searchWorkspacesPlaceholder: ['Search workspace…', '搜索工作区…'],
   attentionOnly: ['Attention only', '仅看需关注'],

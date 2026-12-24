@@ -28,7 +28,7 @@ import { useShellWorkspaceNavigation } from './useShellWorkspaceNavigation'
 
 export function useShellController(options: {
   toggleTerminal: () => void
-  openTerminal: () => void
+  openTerminal: ShellActions['openTerminal']
   openTasks: () => void
   openStepConfig: () => void
   exportReport: () => void
@@ -67,6 +67,7 @@ export function useShellController(options: {
       if (!options.mutationsDisabled())
         requestWorkspaceWizard({ initialConfig: { designTool: 'backend' } })
     },
+    openTerminal: options.openTerminal,
     toggleTerminal: options.toggleTerminal,
   }
   provide(SHELL_ACTIONS_KEY, actions)
