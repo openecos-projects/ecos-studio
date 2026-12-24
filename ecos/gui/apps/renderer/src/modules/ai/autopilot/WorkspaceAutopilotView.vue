@@ -15,6 +15,7 @@ import {
   autopilotStatusLabel,
   describePersistenceMode,
   isActiveAutopilotStatus,
+  normalizeAutopilotStepToken,
   type AutopilotStatus,
 } from '@ecos/ai-core/autopilot'
 import {
@@ -273,7 +274,97 @@ const plannerModel = computed(() => {
   if (config?.sourceKind === 'offline') return null
   return config?.sourceKind === 'local-cli' ? config.localCliTool : config?.model
 })
-const broadcastDetail = ref('')
+function stepLabel(id: string) {
+  return (
+    getStepMetadata(normalizeAutopilotStepToken(id))?.label ??
+    getStepMetadata(id)?.label ??
+    id
+  )
+}
+function timelineSteps(steps: readonly unknown[]) {
+  return steps.flatMap((step) => {
+    if (
+      !step ||
+      typeof step !== 'object' ||
+      !('name' in step) ||
+      !('state' in step) ||
+      typeof step.name !== 'string' ||
+      typeof step.state !== 'string'
+    )
+      return []
+    const state = normalizeFlowState(step.state)
+    return state === 'skipped'
+      ? []
+      : [{ id: step.name, label: stepLabel(step.name), state }]
+  })
+}
+// ECC clears activeJobId before diagnosis. The receipt still identifies the
+// completed run, including when a failed session is reopened.
+const runId = computed(() => {
+  const current = session.value
+  if (!current) return null
+  if (current.status === 'diagnosing' || current.status === 'failed')
+    return current.activeJobId ?? current.eccRunId
+  return current.activeJobId
+})
+const polledSteps = shallowRef<ReturnType<typeof timelineSteps>>([])
+const liveOperation = computed(() => {
+  const current = session.value
+  const path = sessionWorkspacePath.value
+  if (!current?.activeJobId || !path || !active.value) return undefined
+  const manifestRun = manifest.value?.runtime_processes?.[current.workspaceId]?.run_id
+  return background.operations?.find(
+    (operation) =>
+      operation.state === 'running' &&
+      !operation.cancelRequested &&
+      (!operation.projectRoot ||
+        normalizeLocalPath(operation.projectRoot) ===
+          normalizeLocalPath(current.projectRoot)) &&
+      (operation.workspaceDirectory
+        ? normalizeLocalPath(operation.workspaceDirectory) === normalizeLocalPath(path)
+        : operation.workspaceId === current.workspaceId) &&
+      (operation.operationId === current.activeJobId ||
+        manifestRun === current.activeJobId),
+  )
+})
+const flowSteps = computed(() =>
+  polledSteps.value.length
+    ? polledSteps.value
+    : timelineSteps(liveOperation.value?.flow?.steps ?? []),
+)
+const activeStep = computed(
+  () =>
+    flowSteps.value.find((step) => step.state === 'running')?.id ||
+    liveOperation.value?.currentStep ||
+    liveOperation.value?.ongoingSteps?.[0] ||
+    liveOperation.value?.step ||
+    null,
+)
+const completedSteps = computed(
+  () =>
+    flowSteps.value.filter(
+      (step) => step.state === 'succeeded' || step.state === 'warning',
+    ).length,
+)
+const broadcastDetail = computed(() => {
+  const current = session.value
+  if (
+    !current ||
+    !active.value ||
+    current.status === 'awaiting_decision' ||
+    current.status === 'awaiting_credentials'
+  )
+    return ''
+  if (current.status === 'diagnosing' || (!flowSteps.value.length && !activeStep.value))
+    return liveAutopilotFallbackDetail(current)
+  const prefix = current.repairRound > 0 ? `第 ${current.repairRound} 轮修复 · ` : ''
+  const progress = flowSteps.value.length
+    ? `已完成 ${completedSteps.value} / ${flowSteps.value.length} 步`
+    : ''
+  return activeStep.value
+    ? `${prefix}正在执行：${stepLabel(activeStep.value)}${progress ? `（${progress}）` : ''}`
+    : prefix + progress
+})
 function syncCurrentWorkspaceOverview() {
   const sessionPath = sessionWorkspacePath.value
   const currentPath = currentProject.value?.path
@@ -290,12 +381,6 @@ function syncCurrentWorkspaceOverview() {
   }
 }
 function liveAutopilotFallbackDetail(current: AutopilotSessionSnapshot): string {
-  if (
-    current.status === 'awaiting_decision' ||
-    current.status === 'awaiting_credentials'
-  ) {
-    return ''
-  }
   const latestRepair = current.repairHistory?.at(-1)
   if (current.status === 'repairing' && current.repairRound > 0) {
     const action = latestRepair?.actionSummary
@@ -341,44 +426,27 @@ watch(
     syncCurrentWorkspaceOverview()
   },
 )
+const flowScope = [
+  runId,
+  sessionWorkspacePath,
+  () => currentProject.value?.path,
+  () => session.value?.sessionId,
+  () => session.value?.workspaceId,
+] as const
+watch(flowScope, () => {
+  polledSteps.value = []
+})
 watch(
-  [
-    active,
-    () => session.value?.status,
-    () => session.value?.activeJobId,
-    () => session.value?.repairRound,
-    () => session.value?.repairHistory?.at(-1)?.actionSummary,
-    sessionWorkspacePath,
-    () => currentProject.value?.path,
-  ],
-  (
-    [
-      running,
-      currentStatus,
-      runId,
-      repairRound,
-      _actionSummary,
-      sessionPath,
-      currentPath,
-    ],
-    _,
-    onCleanup,
-  ) => {
-    const currentSession = session.value
-    const paused =
-      currentStatus === 'awaiting_decision' || currentStatus === 'awaiting_credentials'
-    const fallback =
-      running && currentSession && !paused
-        ? liveAutopilotFallbackDetail(currentSession)
-        : ''
-    broadcastDetail.value = fallback
+  [() => session.value?.status, ...flowScope] as const,
+  ([status, jobId, sessionPath, currentPath], _, onCleanup) => {
     if (
-      !running ||
-      paused ||
-      !runId ||
+      !jobId ||
       !currentPath ||
       !sessionPath ||
-      normalizeLocalPath(sessionPath) !== normalizeLocalPath(currentPath)
+      normalizeLocalPath(sessionPath) !== normalizeLocalPath(currentPath) ||
+      (!active.value && status !== 'failed') ||
+      status === 'awaiting_decision' ||
+      status === 'awaiting_credentials'
     )
       return
     let stopped = false
@@ -394,46 +462,26 @@ watch(
         if (!scopeRestored && typeof restoreActiveWorkspaceFileScope === 'function') {
           scopeRestored = true
           await restoreActiveWorkspaceFileScope().catch(() => undefined)
+          if (stopped) return
         }
         const flow = await readWorkspaceFlowResourceApi()
+        if (stopped || !flow || !Array.isArray(flow.steps)) return
         if (
-          stopped ||
-          !flow ||
-          (flow.run_id && flow.run_id !== runId) ||
-          !Array.isArray(flow.steps)
+          (flow.run_id && flow.run_id !== jobId) ||
+          (!flow.run_id && !session.value?.activeJobId)
         ) {
-          if (!stopped && fallback && !broadcastDetail.value) {
-            broadcastDetail.value = fallback
-          }
+          polledSteps.value = []
           return
         }
-        const steps = flow.steps.flatMap((step) =>
-          typeof step?.name === 'string' && typeof step.state === 'string'
-            ? [{ name: step.name as string, state: normalizeFlowState(step.state) }]
-            : [],
-        )
-        const included = steps.filter((step) => step.state !== 'skipped')
-        const current = included.find((step) => step.state === 'running')
-        const done = included.filter((step) =>
-          ['succeeded', 'warning'].includes(step.state),
-        ).length
-        const signature = `${String(flow.run_id ?? '')}:${current?.name ?? ''}:${done}/${included.length}`
-        if (lastFlowSignature && signature !== lastFlowSignature) {
+        polledSteps.value = timelineSteps(flow.steps)
+        const signature = `${activeStep.value ?? ''}:${completedSteps.value}/${flowSteps.value.length}`
+        if (lastFlowSignature && signature !== lastFlowSignature)
           syncCurrentWorkspaceOverview()
-        }
         lastFlowSignature = signature
-        const progress = `已完成 ${done} / ${included.length} 步`
-        const roundPrefix =
-          repairRound && repairRound > 0 ? `第 ${repairRound} 轮修复 · ` : ''
-        broadcastDetail.value = current
-          ? `${roundPrefix}正在执行：${getStepMetadata(current.name)?.label ?? current.name}（${progress}）`
-          : included.length
-            ? `${roundPrefix}${progress}`
-            : fallback
       } catch {
         // The flow may be replaced while a step finishes. Retry on the next poll.
       } finally {
-        if (!stopped) timer = setTimeout(() => void poll(), 2000)
+        if (!stopped && status !== 'failed') timer = setTimeout(() => void poll(), 2000)
       }
     }
     void poll()
@@ -786,6 +834,10 @@ function reconnect() {
             :persistence-mode="status?.persistenceMode ?? session.persistenceMode"
             :busy="busy"
             :broadcast-detail="broadcastDetail"
+            :active-step="activeStep"
+            :completed-steps="completedSteps"
+            :total-steps="flowSteps.length"
+            :flow-steps="flowSteps"
             @cancel="confirmCancellation"
             @retry="retry"
           />

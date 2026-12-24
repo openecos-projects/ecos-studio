@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watchEffect } from 'vue'
+import { computed, ref, watch, watchEffect } from 'vue'
 import {
-  autopilotStatusLabel,
+  normalizeAutopilotStepToken,
+  autopilotFlowStepState,
+  resolveAutopilotDisplayStage,
+  resolveAutopilotDisplayStatusLabel,
   autopilotStageLabel,
   computeAutopilotStageProgress,
   describePersistenceMode,
@@ -14,9 +17,84 @@ const props = defineProps<{
   persistenceMode?: AutopilotPersistenceMode
   busy?: boolean
   broadcastDetail?: string
+  activeStep?: string | null
+  completedSteps?: number
+  totalSteps?: number
+  flowSteps?: ReadonlyArray<{ id: string; label?: string; state: string }>
 }>()
 defineEmits<{ cancel: [sessionId: string]; retry: [sessionId: string] }>()
-const stages = computed(() => computeAutopilotStageProgress(props.session))
+const steps = computed(() =>
+  (props.flowSteps ?? []).map(({ id, label, state }) => ({
+    stepId: id,
+    name: label,
+    state: autopilotFlowStepState(state),
+  })),
+)
+const step = computed(() => {
+  const token = normalizeAutopilotStepToken(props.activeStep)
+  const match = token
+    ? steps.value.find((s) =>
+        [s.stepId, s.name].some((name) => normalizeAutopilotStepToken(name) === token),
+      )
+    : steps.value.find((s) => s.state === 'active')
+  return {
+    id: match?.stepId || props.activeStep,
+    label: match?.name || match?.stepId || props.activeStep,
+  }
+})
+const pills = computed(() =>
+  steps.value.map((s) =>
+    s.stepId === step.value.id && s.state === 'pending' ? { ...s, state: 'active' } : s,
+  ),
+)
+const options = computed(() => ({ activeStep: props.activeStep, flowSteps: steps.value }))
+const stages = computed(() => computeAutopilotStageProgress(props.session, options.value))
+const displayStage = computed(() =>
+  resolveAutopilotDisplayStage(props.session, options.value),
+)
+const statusLabel = computed(() =>
+  resolveAutopilotDisplayStatusLabel(props.session, displayStage.value),
+)
+const total = computed(() => props.totalSteps ?? steps.value.length)
+const completed = computed(() =>
+  Math.max(
+    0,
+    Math.min(
+      total.value,
+      props.completedSteps ?? steps.value.filter((s) => s.state === 'done').length,
+    ),
+  ),
+)
+const percent = computed(() =>
+  total.value > 0 ? Math.round((100 * completed.value) / total.value) : 0,
+)
+const railClass = computed(() => ({
+  sweep: !percent.value,
+  striped: percent.value > 0 && percent.value < 100,
+}))
+const strip = ref<HTMLElement>()
+function centerActiveStep() {
+  const container = strip.value
+  const pill = container?.querySelector<HTMLElement>('[data-state="active"]')
+  if (container && pill)
+    container.scrollLeft =
+      pill.offsetLeft - (container.clientWidth - pill.offsetWidth) / 2
+}
+watch(
+  strip,
+  (container, _, cleanup) => {
+    if (!container) return
+    centerActiveStep()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(centerActiveStep)
+    observer.observe(container)
+    cleanup(() => observer.disconnect())
+  },
+  { flush: 'post' },
+)
+watch([() => step.value.id, () => steps.value.length], centerActiveStep, {
+  flush: 'post',
+})
 const active = computed(() => isActiveAutopilotStatus(props.session.status))
 const persistence = computed(
   () => props.persistenceMode && describePersistenceMode(props.persistenceMode),
@@ -42,7 +120,7 @@ const broadcastTitle = computed(() => {
   if (props.broadcastDetail && active.value && !paused.value) {
     return props.session.repairRound > 0
       ? `实时播报 · 第 ${props.session.repairRound} 轮修复`
-      : `${autopilotStageLabel(props.session.currentStage)} · 实时播报`
+      : `${autopilotStageLabel(displayStage.value)} · 实时播报`
   }
   return log.value.at(-1)?.title || '实时播报'
 })
@@ -64,6 +142,26 @@ const repairRounds = computed(() =>
   [...(props.session.repairHistory ?? [])].sort((a, b) => b.round - a.round),
 )
 const now = ref(Date.now())
+const stepStarted = ref(now.value)
+watch(
+  [
+    () => props.session.id,
+    () => props.session.workspaceId,
+    () => props.session.activeJobId,
+    () => step.value.id,
+    paused,
+    active,
+  ],
+  () => {
+    stepStarted.value = Date.now()
+  },
+)
+const stepElapsed = computed(() => {
+  const seconds = Math.max(0, Math.floor((now.value - stepStarted.value) / 1000))
+  return [Math.floor(seconds / 60), seconds % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+})
 watchEffect((cleanup) => {
   if (!active.value || typeof window === 'undefined') return
   now.value = Date.now()
@@ -99,8 +197,8 @@ function duration(seconds: number) {
         <span
           class="pill"
           role="status"
-          :data-state="stages.find((s) => s.stage === session.currentStage)?.status"
-          >{{ autopilotStatusLabel(session.status) }}</span
+          :data-state="stages.find((s) => s.stage === displayStage)?.status"
+          >{{ statusLabel }}</span
         >
       </div>
     </header>
@@ -113,12 +211,58 @@ function duration(seconds: number) {
         :key="item.stage"
         :data-stage="item.stage"
         :data-state="item.status"
-        :aria-current="item.stage === session.currentStage && active ? 'step' : undefined"
+        :aria-current="item.stage === displayStage && active ? 'step' : undefined"
       >
-        <span>{{ String(i + 1).padStart(2, '0') }} · {{ labels[item.status] }}</span
-        ><strong>{{ item.label }}</strong>
+        <span class="stage-state">
+          <i v-if="item.status === 'active'" class="beacon" aria-hidden="true"></i>
+          {{ String(i + 1).padStart(2, '0') }} ·
+          {{ item.stateLabel ?? labels[item.status] }}
+          <i v-if="item.status === 'active'" class="spinner" aria-hidden="true"></i>
+        </span>
+        <strong>{{ item.label }}</strong>
+        <template v-if="item.status === 'active'">
+          <span v-if="step.label" class="step-hint" :title="step.label">{{
+            step.label
+          }}</span>
+          <span class="rail" :class="railClass" aria-hidden="true">
+            <i :style="{ width: percent + '%' }"></i>
+          </span>
+        </template>
       </li>
     </ol>
+    <div v-if="active && !paused" class="inset execution">
+      <div class="row">
+        <i class="beacon" aria-hidden="true"></i>
+        <strong>{{ step.label || statusLabel }}</strong>
+        <span class="wave" aria-hidden="true"><i></i><i></i><i></i></span>
+        <small v-if="step.id" class="timer">本步已用 {{ stepElapsed }}</small>
+        <small v-if="total > 0" class="count"
+          >已完成 {{ completed }} / {{ total }} 步 ({{ percent }}%)</small
+        >
+      </div>
+      <div
+        class="rail"
+        :class="railClass"
+        role="progressbar"
+        aria-label="ECC 步骤进度"
+        :aria-valuenow="total > 0 ? percent : undefined"
+      >
+        <i :style="{ width: percent + '%' }"></i>
+      </div>
+      <ol v-if="steps.length" ref="strip" class="step-strip" aria-label="ECC 步骤">
+        <li
+          v-for="s in pills"
+          :key="s.stepId"
+          class="pill"
+          :data-state="s.state"
+          :aria-current="s.state === 'active' ? 'step' : undefined"
+        >
+          <span v-if="s.state === 'done'" aria-label="已完成">✓</span>
+          <span v-if="s.state === 'failed'" aria-label="失败">!</span>
+          {{ s.name || s.stepId }}
+        </li>
+      </ol>
+    </div>
     <div class="row">
       <span>已用 {{ duration(elapsed) }} / {{ duration(session.budget.maxWallSec) }}</span
       ><small
@@ -214,6 +358,8 @@ function duration(seconds: number) {
 }
 .stages li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 0.25rem;
   padding: 0.5rem;
   border-top: 3px solid currentColor;
@@ -272,5 +418,186 @@ function duration(seconds: number) {
 .repair-rounds small {
   color: var(--ecos-ai-text-muted);
   word-break: break-word;
+}
+
+.stage-state,
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.stages li[data-state='active'],
+.step-strip [data-state='active'] {
+  background: color-mix(in srgb, var(--ecos-ai-accent) 8%, var(--ecos-ai-surface));
+  border-color: currentColor;
+  animation: breathe 2.5s ease-in-out infinite;
+}
+.stages li[data-state='active'] {
+  position: relative;
+  overflow: hidden;
+  border-top: none;
+  padding: calc(0.5rem + 3px) 0.5rem 0.65rem;
+}
+.stages li[data-state='active']::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(
+    100deg,
+    currentColor 25%,
+    var(--ecos-ai-surface) 50%,
+    currentColor 75%
+  );
+  background-size: 200% 100%;
+  animation: flow 1.8s linear infinite;
+}
+.step-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.beacon,
+.spinner {
+  flex: none;
+  border-radius: 50%;
+}
+.beacon {
+  width: 0.45rem;
+  height: 0.45rem;
+  background: currentColor;
+  animation: pulse 1.6s ease-out infinite;
+}
+.spinner {
+  width: 0.65rem;
+  height: 0.65rem;
+  border: 2px solid;
+  border-right-color: transparent;
+  animation: spin 1s linear infinite;
+}
+.execution .row {
+  color: var(--ecos-ai-accent);
+}
+.count {
+  margin-inline-start: auto;
+}
+.wave {
+  gap: 2px;
+}
+.wave i {
+  background: currentColor;
+  width: 3px;
+  height: 0.9rem;
+  border-radius: 2px;
+  animation: activity 0.9s ease-in-out infinite alternate;
+}
+.wave i:nth-child(2) {
+  animation-delay: -0.6s;
+}
+.wave i:last-child {
+  animation-delay: -1.2s;
+}
+.rail {
+  display: block;
+  height: 0.4rem;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--ecos-ai-border);
+  color: var(--ecos-ai-accent);
+}
+.stages .rail {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+}
+.rail i,
+.sweep::before {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  transition: width 0.4s ease-out;
+}
+.sweep::before {
+  content: '';
+  width: 40%;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  animation: sweep 1.8s ease-in-out infinite;
+}
+.striped i {
+  background-image: linear-gradient(
+    120deg,
+    #ffffff40 25%,
+    transparent 25% 50%,
+    #ffffff40 50% 75%,
+    transparent 75%
+  );
+  background-size: 20px 100%;
+  animation: stripes 1s linear infinite;
+}
+.step-strip {
+  position: relative;
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  margin: 0;
+  padding: 0.35rem;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+@keyframes flow {
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes stripes {
+  to {
+    background-position: 20px 0;
+  }
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes pulse {
+  from {
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  to {
+    box-shadow: 0 0 0 0.35rem transparent;
+  }
+}
+@keyframes breathe {
+  50% {
+    box-shadow:
+      0 0 0 1px currentColor,
+      0 0 0.65rem color-mix(in srgb, currentColor 24%, transparent);
+  }
+}
+@keyframes activity {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card *,
+  .card *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sweep::before {
+    width: 100%;
+  }
 }
 </style>

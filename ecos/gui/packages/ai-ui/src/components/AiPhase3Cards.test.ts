@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildLocalServerTuningBudget,
   classifyAvailablePpaKnobs,
@@ -114,6 +114,58 @@ const session: AutopilotSessionRecord = {
   finishedAt: null,
 }
 describe('Autopilot timeline', () => {
+  it('follows live steps and resets the step clock without resetting the session', async () => {
+    vi.useFakeTimers()
+    try {
+      const live = {
+        ...session,
+        currentStage: 'first_pass',
+        status: 'running_first_pass',
+        repairRound: 0,
+        pendingDecision: null,
+      } as const
+      const card = mount(AiAutopilotTimeline, {
+        props: { session: live, activeStep: 'routing' },
+      })
+      expect(card.get('.execution .rail').classes()).toContain('sweep')
+      expect(card.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
+      await card.setProps({
+        activeStep: null,
+        flowSteps: [
+          { id: 'routing', state: 'succeeded' },
+          { id: '17_sta_ecc', label: 'STA', state: 'running' },
+          { id: 'harden', state: 'pending' },
+          { id: 'gds_lvs', state: 'failed' },
+        ],
+      })
+      expect(card.get('header [role="status"]').text()).toBe('签核检查中')
+      expect(card.get('[data-stage="repair"] .step-hint').text()).toBe('STA')
+      expect(card.get('[data-stage="repair"] .rail').classes()).toContain('striped')
+      expect(card.get('.execution .count').text()).toBe('已完成 1 / 4 步 (25%)')
+      expect(card.get('.step-strip [data-state="done"]').text()).toContain('✓')
+      expect(card.get('.step-strip [data-state="failed"]').text()).toContain('gds_lvs')
+      expect(card.findAll('.wave i')).toHaveLength(3)
+      await vi.advanceTimersByTimeAsync(61000)
+      expect(card.get('.timer').text()).toBe('本步已用 01:01')
+      await card.setProps({
+        activeStep: 'Harden',
+        flowSteps: [],
+        totalSteps: 4,
+        completedSteps: 3,
+      })
+      expect(card.get('.timer').text()).toBe('本步已用 00:00')
+      expect(card.get('[data-stage="repair"]').text()).toContain('签核通过')
+      expect(card.get('[data-stage="harden"]').attributes('aria-current')).toBe('step')
+      expect(card.get('header [role="status"]').text()).toBe('终版出图与打包中')
+      await card.setProps({ session })
+      expect(card.find('.execution').exists()).toBe(false)
+      expect(card.find('.spinner').exists()).toBe(false)
+      card.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('renders the active pause, live detail and chronological log without sorting in place', async () => {
     const card = mount(AiAutopilotTimeline, {
       props: { session, persistenceMode: 'systemd_user' },
