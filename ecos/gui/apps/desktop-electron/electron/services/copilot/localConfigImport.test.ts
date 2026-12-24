@@ -174,3 +174,86 @@ it('discovers the documented user config and accepts other paths only when suppl
     ),
   ).toEqual(['user', 'custom'])
 })
+
+it.each(['AI_MANAGED', 'ECOS_AI', 'OPENAI', 'ANTHROPIC', 'DEEPSEEK'])(
+  'uses %s_API_KEY_FILE without exposing the reference or secret',
+  async (prefix) => {
+    const home = await makeDir()
+    const sourcePath = join(home, 'local.env')
+    const file = join(home, 'credential')
+    const value = crypto.randomUUID()
+    await writeFile(file, value, { mode: 0o600 })
+    const config =
+      prefix +
+      '_BASE_URL=http://localhost:8000/v1\n' +
+      prefix +
+      '_API_KEY_FILE=~/credential'
+    await writeFile(sourcePath, config)
+    const parsed = (await parseLocalModelConfigFile(sourcePath, 'managed-env', {
+      HOME: home,
+    }))!
+    expect(parsed.apiKeyFile).toBe(file)
+    expect(parsed.apiKey).toBeUndefined()
+    expect(parsed.candidate.hasApiKey).toBe(true)
+    expect(JSON.stringify(parsed.candidate)).not.toContain(file)
+    expect(JSON.stringify(parsed)).not.toContain(value)
+    for (const encryptionAvailable of [true, false]) {
+      expect(
+        buildImportConfigSaveInput(parsed, { sourcePath }, { encryptionAvailable }),
+      ).toMatchObject({
+        credentialMode: 'file',
+        credentialFilePath: file,
+      })
+    }
+    await writeFile(sourcePath, config + '\n' + prefix + '_API_KEY=' + value)
+    const override = await parseLocalModelConfigFile(sourcePath)
+    expect(override?.apiKey).toBe(value)
+    expect(override?.apiKeyFile).toBeUndefined()
+  },
+)
+
+it.each(['api_key_file', 'apiKeyFile'])(
+  'rejects unusable %s paths and accepts regular files',
+  async (field) => {
+    const home = await makeDir()
+    const sourcePath = join(home, 'local.json')
+    const file = join(home, 'credential')
+    async function parse(path: string) {
+      await writeFile(
+        sourcePath,
+        JSON.stringify({ baseUrl: 'http://localhost:8000/v1', [field]: path }),
+      )
+      return parseLocalModelConfigFile(sourcePath)
+    }
+    for (const path of ['relative', file, home]) expect(await parse(path)).toBeNull()
+    await writeFile(file, crypto.randomUUID(), { mode: 0o600 })
+    expect((await parse(file))?.apiKeyFile).toBe(file)
+  },
+)
+
+it('scans the first 16 sorted provider files, deduplicates ai.env and expands the selected home', async () => {
+  const home = await makeDir()
+  const root = join(home, '.config', 'ecos-studio')
+  const providers = join(root, 'providers')
+  await mkdir(join(providers, '00.env'), { recursive: true })
+  await writeFile(join(home, 'credential'), crypto.randomUUID(), { mode: 0o600 })
+  const baseUrl = 'http://localhost:8000/v1'
+  const env =
+    'ECOS_AI_BASE_URL=' + baseUrl + '\nECOS_AI_API_KEY_FILE=~/credential\nECOS_AI_MODEL='
+  await writeFile(join(root, 'ai.env'), env + 'first')
+  await writeFile(join(providers, 'a.txt'), env + 'skip')
+  await writeFile(join(providers, 'a.env'), env + 'first')
+  await writeFile(join(providers, 'b.json'), JSON.stringify({ baseUrl, model: 'second' }))
+  const ids = Array.from({ length: 16 }, (_, i) => String(20 - i))
+  for (const id of ids)
+    await writeFile(join(providers, 'z' + id.padStart(2, '0') + '.env'), env + id)
+  const found = await discoverLocalConfigs({ home, env: {} })
+  expect(found.map((item) => item.model)).toEqual([
+    'first',
+    'second',
+    ...ids.reverse().slice(0, 14),
+  ])
+  expect(found.every((item) => item.sourceType === 'managed-env')).toBe(true)
+  expect(found[0].sourcePath).toBe(join(root, 'ai.env'))
+  expect(found[2].hasApiKey).toBe(true)
+})

@@ -1,5 +1,5 @@
 <template>
-  <form class="config" aria-label="Copilot 设置" @submit.prevent="save">
+  <form ref="form" class="config" aria-label="Copilot 设置" @submit.prevent="save">
     <div class="summary">
       <strong>{{ title }}</strong>
       <div class="row">
@@ -14,6 +14,7 @@
           </button>
           <button
             type="button"
+            :disabled="connection.checking"
             :aria-pressed="configView === 'advanced'"
             @click="configView = 'advanced'"
           >
@@ -60,13 +61,17 @@
       </label>
       <template v-if="source === 'local-discovered'">
         <div class="summary">
-          <span>仅扫描本机 · 无需 Key</span
+          <span>仅扫描本机 · 不发送密钥</span
           ><button type="button" :disabled="busy" @click="scan">重新扫描</button>
         </div>
         <p v-if="local.some((item) => item.status === 'no_models')">
           检测到本机 Ollama 服务已运行，但尚未拉取模型（可执行 ollama pull 后重新扫描）。
         </p>
         <p v-else-if="!local.length">未发现服务。请启动本机模型后重新扫描。</p>
+        <p v-if="local.some((item) => item.status === 'auth_required')" class="warning">
+          本机鉴权服务需要 API
+          Key。可在简单模式填写密钥探测，或选择「局域网自建大模型」，使用密钥文件（file）或系统密钥环（keyring）。
+        </p>
         <div class="models">
           <button
             v-for="item in local"
@@ -74,12 +79,18 @@
             type="button"
             class="model"
             :disabled="busy || item.status !== 'ready'"
-            :aria-pressed="item.model === model && item.baseUrl === baseUrl"
+            :aria-pressed="
+              item.status === 'ready' && item.model === model && item.baseUrl === baseUrl
+            "
             @click="choose(item)"
           >
             <strong>{{
               item.model ||
-              (item.status === 'no_models' ? '服务已运行 · 未拉取模型' : '服务未启动')
+              (item.status === 'auth_required'
+                ? '服务已运行 · 需要 API Key'
+                : item.status === 'no_models'
+                  ? '服务已运行 · 未拉取模型'
+                  : '服务未启动')
             }}</strong>
             <small>{{ item.providerLabel }} · {{ item.baseUrl }}</small>
           </button>
@@ -276,7 +287,7 @@
           :disabled="busy || blocked || !model || !baseUrl"
           @click="testConnection"
         >
-          测试连接与能力自检 (5秒)
+          测试连接与能力自检
         </button>
         <button
           v-if="endpointSource"
@@ -306,11 +317,20 @@ import {
   type CopilotCredentialMode,
 } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
+import { useConnectionCheck } from './copilotConnection'
 const props = defineProps<{
   status: CopilotStatus
   initialView?: 'simple' | 'advanced'
 }>()
 const store = useCopilotStore()
+const connection = useConnectionCheck()
+const form = ref<HTMLFormElement>()
+watch(
+  () => connection.checking,
+  (checking) => {
+    if (checking && form.value) form.value.scrollTop = 0
+  },
+)
 const configView = ref<'simple' | 'advanced'>(props.initialView ?? 'simple')
 const simpleSetup = ref<{ submitQuick: () => Promise<void> }>()
 const config = computed(() => props.status.config)
@@ -553,6 +573,11 @@ function testConnection() {
 }
 function syncFromSaved(saved?: CopilotPublicConfig) {
   if (!saved) return
+  resetEndpoint()
+  chat.value = saved.roleBindings?.chat ?? ''
+  coding.value = saved.roleBindings?.coding_repair ?? ''
+  proxy.value = saved.proxyUrl ?? ''
+  ca.value = saved.customCaCertPath ?? ''
   source.value =
     saved.sourceKind ?? (saved.mode === 'local-cli' ? 'local-cli' : 'cloud-byok')
   egress.value = saved.egressPolicy ?? 'local_only'

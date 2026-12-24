@@ -152,3 +152,54 @@ it('reports no_models when Ollama daemon responds 200 with an empty model list',
     }),
   )
 })
+
+it.each([401, 403])(
+  'reports HTTP %i once per extra port, without sending credentials',
+  async (code) => {
+    const requests: unknown[] = []
+    const url = await local((req, res) => {
+      requests.push([req.url, req.headers.authorization])
+      res.writeHead(code).end()
+    })
+    const port = new URL(url).port
+    const results = await discoverLocalModels({
+      ECOS_AI_DISCOVERY_PORTS: [
+        '0',
+        '-1',
+        '65536',
+        '5e2',
+        '1.5',
+        url,
+        ' ' + port,
+        port,
+      ].join(','),
+    })
+    expect(requests).toEqual([['/v1/models', undefined]])
+    expect(results.filter((m) => m.baseUrl === url + '/v1')).toEqual([
+      expect.objectContaining({
+        status: 'auth_required',
+        requiresApiKey: true,
+        model: '',
+        networkScope: 'loopback',
+      }),
+    ])
+  },
+)
+
+it('limits discovery to eight distinct extra ports and prefers public Ollama tags', async () => {
+  const urls = await Promise.all(
+    Array.from({ length: 9 }, () => local((_, res) => res.writeHead(401).end())),
+  )
+  const ollama = await local((req, res) => {
+    if (req.url === '/api/tags') res.end(JSON.stringify({ models: [{ name: 'public' }] }))
+    else res.writeHead(401).end()
+  })
+  const results = await discoverLocalModels({
+    ECOS_AI_DISCOVERY_PORTS: urls.map((url) => new URL(url).port).join(','),
+    OLLAMA_HOST: ollama,
+  })
+  expect(results.filter((m) => urls.includes(new URL(m.baseUrl).origin))).toHaveLength(8)
+  expect(results.filter((m) => m.baseUrl === ollama + '/v1')).toEqual([
+    expect.objectContaining({ status: 'ready', model: 'public', requiresApiKey: false }),
+  ])
+})

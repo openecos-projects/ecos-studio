@@ -237,14 +237,13 @@ describe('EDA Copilot drawer', () => {
     store.open = true
     await flushPromises()
     await wrapper.get('button[aria-label="Copilot 设置"]').trigger('click')
-    const field = wrapper.get('input[type="password"]')
+    const field = wrapper.get('input[type="password"][aria-label="快捷 API Key"]')
     expect((field.element as HTMLInputElement).value).toBe('')
-    await field.setValue('new-secret-key')
+    const apiKey = crypto.randomUUID()
+    await field.setValue(apiKey)
     await wrapper.get('form.config').trigger('submit')
     await flushPromises()
-    expect(copilot.saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ apiKey: 'new-secret-key' }),
-    )
+    expect(copilot.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ apiKey }))
     expect((field.element as HTMLInputElement).value).toBe('')
     wrapper.unmount()
   })

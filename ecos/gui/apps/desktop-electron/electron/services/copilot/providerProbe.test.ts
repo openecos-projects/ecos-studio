@@ -104,8 +104,8 @@ describe('provider probes', () => {
       const probe = probeProviderCapabilities(input, stuck)
       await vi.advanceTimersByTimeAsync(3000)
       expect(await models).toMatchObject({ message: 'Provider timeout' })
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(await probe).toMatchObject({ ok: false, latencyMs: 5000 })
+      await vi.advanceTimersByTimeAsync(12000)
+      expect(await probe).toMatchObject({ ok: false, latencyMs: 15000 })
     } finally {
       vi.useRealTimers()
     }
@@ -188,4 +188,47 @@ it('extracts only ordered text blocks from reasoning providers', async () => {
     structuredOutput: true,
     vision: true,
   })
+})
+
+it('allows thinking before final content and tool calls, including reasoning-only SSE', async () => {
+  const budgets: number[] = []
+  const result = await probeProviderCapabilities(input, async (_url, init) => {
+    const body = JSON.parse(String(init?.body))
+    budgets.push(body.max_tokens)
+    if (body.stream)
+      return new Response(
+        'data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}\n\n',
+      )
+    const message = {
+      reasoning_content: 'thinking',
+      ...(body.max_tokens > 32
+        ? body.tools
+          ? { tool_calls: [{ function: { name: 'ping' } }] }
+          : { content: body.response_format ? '{"ok":true}' : 'OK' }
+        : {}),
+    }
+    return Response.json({ choices: [{ message }] })
+  })
+  expect(budgets.sort((a, b) => a - b)).toEqual([16, 384, 384, 384])
+  expect(result).toMatchObject({
+    ok: true,
+    capabilities: {
+      streaming: true,
+      toolCalling: true,
+      structuredOutput: true,
+      vision: true,
+    },
+  })
+})
+
+it.each([
+  [{ role: 'assistant' }, false],
+  [{ tool_calls: [{ index: 0 }] }, true],
+] as const)('validates stream payload %j', async (delta, valid) => {
+  const result = await probeProviderCapabilities(
+    input,
+    async () =>
+      new Response('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n'),
+  )
+  expect(result.ok).toBe(valid)
 })

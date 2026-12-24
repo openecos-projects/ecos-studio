@@ -183,7 +183,7 @@ export async function probeProviderCapabilities(
   const anthropic = input.provider === 'anthropic'
   let error: string | undefined
   try {
-    await bounded(5000, async (signal) => {
+    await bounded(15000, async (signal) => {
       if (!input.model.trim()) throw Error('请先选择模型。')
       const url = providerUrl(input.baseUrl, input.provider)
       const schema = { type: 'object', properties: {} }
@@ -207,7 +207,7 @@ export async function probeProviderCapabilities(
         const raw = await request(input, url, signal, fetchImpl, {
           model: input.model,
           stream,
-          max_tokens: stream ? 1 : anthropic ? 512 : kind === 'vision' ? 1 : 32,
+          max_tokens: stream ? 16 : anthropic ? 512 : 384,
           messages: [
             {
               role: 'user',
@@ -235,9 +235,15 @@ export async function probeProviderCapabilities(
             if (!line.startsWith('data:')) return false
             try {
               const event = JSON.parse(line.slice(5))
-              return anthropic
-                ? ['message_start', 'content_block_delta'].includes(event.type)
-                : !!event.choices?.[0]?.delta
+              if (anthropic)
+                return ['message_start', 'content_block_delta'].includes(event.type)
+              const delta = event.choices?.[0]?.delta
+              return (
+                (typeof delta?.content === 'string' && !!delta.content) ||
+                (typeof delta?.reasoning_content === 'string' &&
+                  !!delta.reasoning_content) ||
+                (Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0)
+              )
             } catch {
               return false
             }

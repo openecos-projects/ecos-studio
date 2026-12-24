@@ -3,12 +3,15 @@ import { computed } from 'vue'
 import { AiModelStatusBadge } from '@ecos/ai-ui'
 import type { CopilotStatus } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
-import { modelBadge } from './copilotCards'
+import CopilotConnectionPill from './CopilotConnectionPill.vue'
+import { useConnectionCheck } from './copilotConnection'
 
 const props = defineProps<{ status: CopilotStatus; expanded: boolean }>()
 defineEmits<{ configure: [] }>()
 const store = useCopilotStore()
-const model = computed(() => modelBadge(props.status, store.role))
+const check = useConnectionCheck()
+const connection = computed(() => check.display(props.status, store.role))
+const model = computed(() => connection.value.model)
 const capabilities = {
   streaming: '流式',
   toolCalling: '工具',
@@ -45,6 +48,15 @@ const egress = computed(() =>
       </div>
     </div>
     <div class="row features">
+      <button
+        type="button"
+        class="connection"
+        :aria-expanded="expanded"
+        title="打开模型设置"
+        @click="$emit('configure')"
+      >
+        <CopilotConnectionPill :state="connection.state" compact />
+      </button>
       <span :title="egress"> {{ egress }} </span>
       <span
         v-for="(label, key) in capabilities"
@@ -96,7 +108,10 @@ const egress = computed(() =>
   font-size: 11px;
   color: var(--text-secondary);
 }
-.features span {
+.connection {
+  cursor: pointer;
+}
+.features > span {
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--bg-secondary);
