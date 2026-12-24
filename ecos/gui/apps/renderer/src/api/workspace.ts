@@ -1,4 +1,5 @@
 import {
+  WORKSPACE_FLOW_DEFAULTS,
   assertWorkspaceCreateMaxFanout,
   frontendDesignKindFromConfig,
 } from '@ecos-studio/shared'
@@ -324,7 +325,8 @@ export function backendWorkspaceOptions(
         ...(parameterApplies(['sta'])
           ? {
               [specKey('sta_max_parallel_corners', 'sta.max_parallel_corners')]:
-                parameters.sta_max_parallel_corners ?? 1,
+                parameters.sta_max_parallel_corners ??
+                WORKSPACE_FLOW_DEFAULTS.sta_max_parallel_corners,
             }
           : {}),
         ...(synthesisApplies || needsProjectFrequency
@@ -397,10 +399,16 @@ export function backendWorkspaceOptions(
           : {}),
         ...(ctsApplies && clockTreeSpecKey
           ? {
-              [clockTreeSpecKey]: parameters.clock_tree === true,
+              [clockTreeSpecKey]:
+                parameters.clock_tree ?? WORKSPACE_FLOW_DEFAULTS.clock_tree,
             }
           : {}),
-        ...(replaySpecKey ? { [replaySpecKey]: parameters.replay_enabled === true } : {}),
+        ...(replaySpecKey
+          ? {
+              [replaySpecKey]:
+                parameters.replay_enabled ?? WORKSPACE_FLOW_DEFAULTS.replay_enabled,
+            }
+          : {}),
         ...(macroPlacementApplies && manualMacroPlacementSpecKey
           ? {
               [manualMacroPlacementSpecKey]: parameters.manual_macro_placement === true,

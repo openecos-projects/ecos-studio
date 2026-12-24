@@ -46,6 +46,10 @@ export type {
   WorkspaceCreationModelRequest,
   WorkspaceCreationParameter,
 } from './contracts/workspaceCreationModel.ts'
+export {
+  WORKSPACE_FLOW_DEFAULTS,
+  workspaceFlowOverrides,
+} from './utils/workspaceFlowDefaults.ts'
 export type { WorkspaceParameterCatalogEntry } from './contracts/parameterCatalog.ts'
 export {
   assertWorkspaceCreateMaxFanout,

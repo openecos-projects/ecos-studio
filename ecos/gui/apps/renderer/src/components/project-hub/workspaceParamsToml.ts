@@ -1,4 +1,4 @@
-import { joinLocalPath } from '@ecos-studio/shared'
+import { joinLocalPath, workspaceFlowOverrides } from '@ecos-studio/shared'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 
 function stripTomlComment(line: string): string {
@@ -289,5 +289,6 @@ export async function readProjectDesignDefaults(projectRoot: string) {
     top: values['design.top'] ?? values['design.top_module'],
     frequency: values['design.frequency_mhz'],
     rtl: values['design.rtl'],
+    flowOverrides: workspaceFlowOverrides(values),
   }
 }

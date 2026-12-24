@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse } from 'smol-toml'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EccCliProcess } from '../eccCli/cliProcess'
 import { readProjectManifest } from '../eccCli/persistedState'
@@ -165,6 +166,11 @@ it.each(['reference', 'copy'] as const)(
     )
     expect(run.mock.calls[1][0]).toContain('design.frequency_mhz=100')
     expect(run.mock.calls[2][0].slice(0, 3)).toEqual(['workspace', 'create', 'main'])
+    expect(run.mock.calls[2][0].filter((_, i, args) => args[i - 1] === '--set')).toEqual([
+      'replay.enabled=true',
+      'geometry.clock_tree=true',
+      'sta.max_parallel_corners=5',
+    ])
     if (importMode === 'reference') expect(await readdir(project)).toEqual([])
     else
       expect(await readFile(join(rtl, 'counter.v'))).toEqual(
@@ -187,6 +193,12 @@ it.runIf(process.env.ECOS_REAL_ECC_WRAPPER && process.env.ECOS_REAL_PDK_ROOT)(
       cli,
     )
     const manifest = await readProjectManifest(result.projectPath)
+    const params = join(result.projectPath, result.workspaceId, 'home/params.toml')
+    expect(parse(await readFile(params, 'utf8')).params).toMatchObject({
+      replay: { enabled: true },
+      geometry: { clock_tree: true },
+      config_overrides: { sta: { max_parallel_corners: 5 } },
+    })
     const runtime = new EccCliRuntimeService({
       resolveLaunch: () => ({ command: process.env.ECOS_REAL_ECC_WRAPPER! }),
     })
@@ -319,7 +331,7 @@ it('creates a new workspace inside an existing project without re-initializing t
   await writeFile(join(proj, 'rtl', 'counter.v'), draft.files[0].content)
   await writeFile(
     join(proj, 'ecc.toml'),
-    `[design]\nname = "npc_proj"\ntop = "${draft.topModule}"\nrtl = ["rtl/counter.v"]\nclock_port = "clk"\nfrequency_mhz = 100\n[pdk]\nroot = "/pdk/ics55"\n`,
+    `[design]\nname = "npc_proj"\ntop = "${draft.topModule}"\nrtl = ["rtl/counter.v"]\nclock_port = "clk"\nfrequency_mhz = 100\n[pdk]\nroot = "/pdk/ics55"\n[params.replay]\nenabled = false\n[params.sta]\nmax_parallel_corners = 2\n`,
   )
   await writeFile(
     join(proj, 'project.json'),
@@ -356,7 +368,7 @@ it('creates a new workspace inside an existing project without re-initializing t
   )
 
   expect(result).toEqual({ projectPath: proj, workspaceId: 'ws_0002' })
-  // Project settings already match (top, rtl, clock_port, pdk.root), so only workspace create runs with frequency override.
+  // Workspace settings leave the project's explicit Replay and STA choices intact.
   expect(run).toHaveBeenCalledTimes(1)
   expect(run.mock.calls[0][0].slice(0, 5)).toEqual([
     'workspace',
@@ -365,5 +377,8 @@ it('creates a new workspace inside an existing project without re-initializing t
     '--project',
     proj,
   ])
-  expect(run.mock.calls[0][0]).toContain('design.frequency_mhz=150')
+  expect(run.mock.calls[0][0].filter((_, i, args) => args[i - 1] === '--set')).toEqual([
+    'geometry.clock_tree=true',
+    'design.frequency_mhz=150',
+  ])
 })

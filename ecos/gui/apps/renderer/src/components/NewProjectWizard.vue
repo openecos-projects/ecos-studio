@@ -1898,8 +1898,10 @@ import { validateMpcDieArea } from '@/utils/mpcWorkspace'
 import { FLOW_START_DISABLED_STEPS, getStepMetadata, sameFlowStepName } from '@/api/type'
 import {
   CTS_MAX_FANOUT_RANGE,
+  WORKSPACE_FLOW_DEFAULTS,
   isCtsMaxFanout,
   projectIdFromName,
+  workspaceFlowOverrides,
   type DesignSpecTargets,
   type DesktopFileDialogOptions,
   type EccPdkOverrides,
@@ -2400,6 +2402,10 @@ const projectContext = ref<ProjectContext>(
 )
 const projectSpecDraft = ref<DesignSpecTargets | null>(null)
 
+const initialFlowOverrides = {
+  ...workspaceFlowOverrides(props.initialConfig?.source_config?.parameters),
+  ...workspaceFlowOverrides(props.initialConfig?.parameters),
+}
 const config = ref<WorkspaceConfig>(createInitialConfig(props.initialConfig))
 const wizardDefaultSpecFrequencyMhz = computed(() => {
   const raw = Number(config.value.parameters.frequency_max)
@@ -2423,7 +2429,8 @@ const projectMpc = ref<ProjectManifestMpc | null>(
 )
 const projectPresetParameters = ref<Record<string, unknown>>({})
 const staParallelCornerLimit = computed(() => {
-  const range = workspaceCreationModel.value?.parameters.find(
+  if (!workspaceCreationModel.value) return null
+  const range = workspaceCreationModel.value.parameters.find(
     (parameter) => parameter.definition.id === 'sta.max_parallel_corners',
   )?.definition.range
   const maximum = Array.isArray(range) ? range[1] : null
@@ -2436,7 +2443,7 @@ const staParallelCornerLimit = computed(() => {
 watch(staParallelCornerLimit, (maximum) => {
   if (
     maximum !== null &&
-    Number(config.value.parameters.sta_max_parallel_corners ?? 1) > maximum
+    Number(config.value.parameters.sta_max_parallel_corners) > maximum
   ) {
     config.value.parameters.sta_max_parallel_corners = maximum
   }
@@ -2633,10 +2640,7 @@ function createInitialConfig(
       clock: commonClockNames[0],
       frequency_max: 50,
       max_fanout: 8,
-      clock_tree: false,
-      replay_enabled: false,
       manual_macro_placement: false,
-      sta_max_parallel_corners: 1,
       die_area_mode: dieAreaMode.value,
       die_width: 100,
       die_height: 100,
@@ -2646,6 +2650,8 @@ function createInitialConfig(
       target_overflow: 0.08,
       ...source_config?.parameters,
       ...initialConfig?.parameters,
+      ...WORKSPACE_FLOW_DEFAULTS,
+      ...initialFlowOverrides,
       geometry_snapshot: initialGeometrySnapshot(initialConfig) ?? true,
     }),
     origin_def:
@@ -2761,7 +2767,6 @@ async function readProjectManifestForProject(
 const SYSTEM_PARAMETER_DEFAULTS: Record<string, number> = {
   frequency_max: 50,
   max_fanout: 8,
-  sta_max_parallel_corners: 1,
   die_width: 100,
   die_height: 100,
   utilization: 0.45,
@@ -2851,13 +2856,6 @@ function normalizeDieAreaMode(value: unknown): DieAreaMode {
  * cycle; new payloads only carry the canonical keys.
  */
 function normalizeInitialParameters(parameters: Record<string, unknown>) {
-  if (parameters.replay_enabled === undefined) {
-    parameters.replay_enabled =
-      firstBoolean(
-        parameters['replay.enabled'],
-        isRecord(parameters.replay) ? parameters.replay.enabled : undefined,
-      ) ?? false
-  }
   if (parameters.utilization === undefined && parameters.utilitization !== undefined) {
     parameters.utilization = parameters.utilitization
   }
@@ -3550,6 +3548,7 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
         ...manifest,
         base_design: {
           ...base,
+          parameters: { ...base.parameters, ...defaults.flowOverrides },
           ...(top ? { top_module: top } : {}),
           ...(rtl.length && !base.rtl_list?.length ? { rtl_list: rtl } : {}),
         },
@@ -3796,13 +3795,15 @@ function applyProjectParameterDefaults(
   if (snapshot !== null && initialGeometrySnapshot(props.initialConfig) === null) {
     config.value.parameters.geometry_snapshot = snapshot
   }
-  setBooleanParameterDefault(
-    'clock_tree',
-    firstBoolean(
-      parameters.clock_tree,
-      isRecord(parameters.geometry) ? parameters.geometry.clock_tree : undefined,
-    ),
-  )
+  const flowDefaults: Record<string, unknown> = WORKSPACE_FLOW_DEFAULTS
+  for (const [key, value] of Object.entries(workspaceFlowOverrides(parameters))) {
+    if (
+      !(key in initialFlowOverrides) &&
+      config.value.parameters[key] === flowDefaults[key]
+    ) {
+      config.value.parameters[key] = value
+    }
+  }
   setBooleanParameterDefault(
     'manual_macro_placement',
     firstBoolean(
@@ -4210,7 +4211,7 @@ function applySourceWorkspaceDefaults(initialConfig?: WorkspaceWizardInitialConf
       liberty: [...(source_config.pdk_config.liberty ?? [])],
     }
   }
-  Object.assign(config.value.parameters, source_config.parameters ?? {})
+  Object.assign(config.value.parameters, source_config.parameters, initialFlowOverrides)
   config.value.parameters.geometry_snapshot =
     initialGeometrySnapshot(initialConfig) ?? config.value.parameters.geometry_snapshot
   syncWorkspaceConfig()
