@@ -7,6 +7,7 @@ import type {
 import { isHdlFilePath, joinLocalPath, normalizeLocalPath } from '@ecos-studio/shared'
 import {
   appendFilelistEntry,
+  formatFilelistEntry,
   parseFilelistContent,
   removeFilelistEntry,
   resolveFilelistPath,
@@ -154,6 +155,19 @@ export async function addWorkspaceDesignFiles(
       skipped.push({
         path: rawPath,
         reason: `${basename(normalizedSource)} already exists in workspace/origin.`,
+      })
+      continue
+    }
+
+    // An unencodable path is reported, not thrown: a throw here would abort
+    // the batch before writeFile(), stranding every file already copied into
+    // origin/ outside the filelist.
+    try {
+      formatFilelistEntry(filelistPath)
+    } catch (error) {
+      skipped.push({
+        path: rawPath,
+        reason: error instanceof Error ? error.message : String(error),
       })
       continue
     }
