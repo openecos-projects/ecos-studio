@@ -10,7 +10,8 @@ import {
 } from '@/utils/backendProjectManagement'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import type { WorkspaceParameters } from '@/types'
-import { stepToken } from './workspaceJourney'
+import { sameFlowStepName } from '@/api/type'
+import type { ForkSuggestion } from './analysis/quality/tuning/tuningModel'
 import type { PpaRecipe } from './ppaRecipes'
 export function useWorkbenchFork(options: {
   nodes: Readonly<Ref<DashboardFlowStep[]>>
@@ -80,22 +81,28 @@ export function useWorkbenchFork(options: {
       report(error)
     }
   }
+  const keys = {
+    'floorplan.core_util': 'utilization',
+    'place.target_density': 'target_density',
+    'place.stop_overflow': 'target_overflow',
+    'cts.max_fanout': 'max_fanout',
+    'timing_opt.hold_margin': 'hold_margin',
+  } as const
   function forkRecipe(option: PpaRecipe) {
     if (busy.value) return
-    const keys = {
-      'floorplan.core_util': 'utilization',
-      'place.target_density': 'target_density',
-      'place.stop_overflow': 'target_overflow',
-      'cts.max_fanout': 'max_fanout',
-      'timing_opt.hold_margin': 'hold_margin',
-    } as const
     const values = Object.fromEntries(
       option.changes.flatMap(({ key, proposed }) =>
         key in keys ? [[keys[key as keyof typeof keys], proposed]] : [],
       ),
     )
-    const start = nodes.value.findIndex(
-      ({ id }) => stepToken(id) === stepToken(option.earliestAffectedStep ?? ''),
+    const branch = branchBefore(option.earliestAffectedStep ?? '')
+    if (branch) void forkFromStep(branch.source, branch.next, values)
+    else void forkFromProject(values)
+  }
+
+  function branchBefore(fromStep: string) {
+    const start = nodes.value.findIndex(({ id }) =>
+      sameFlowStepName(id, fromStep === 'timing_opt' ? 'timing_optimization' : fromStep),
     )
     const sourceNode =
       start > 0
@@ -107,14 +114,34 @@ export function useWorkbenchFork(options: {
               return (
                 forkableNode(node) &&
                 next != null &&
-                nodes.value.findIndex(({ id }) => id === next) <= start
+                nodes.value.slice(0, start + 1).some(({ id }) => id === next)
               )
             })
         : undefined
     const next = sourceNode && forkTargets.value.get(sourceNode.id)
-    if (sourceNode && next) void forkFromStep(sourceNode, next, values)
-    else void forkFromProject(values)
+    if (sourceNode && next) return { source: sourceNode, next }
   }
 
-  return { forkWorkspace, forkRecipe }
+  function candidate({ key, value, fromStep }: ForkSuggestion) {
+    if (
+      busy.value ||
+      !Object.hasOwn(keys, key) ||
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < 0
+    )
+      return
+    const branch = branchBefore(fromStep)
+    if (branch)
+      return { ...branch, parameters: { [keys[key as keyof typeof keys]]: value } }
+  }
+  function canForkSuggestion(suggestion: ForkSuggestion) {
+    return !!candidate(suggestion)
+  }
+  function forkSuggestion(suggestion: ForkSuggestion) {
+    const trial = candidate(suggestion)
+    if (trial) void forkFromStep(trial.source, trial.next, trial.parameters)
+  }
+
+  return { forkWorkspace, forkRecipe, canForkSuggestion, forkSuggestion }
 }

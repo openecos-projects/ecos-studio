@@ -266,7 +266,11 @@
               </div>
               <div class="hub-project-actions">
                 <button
-                  v-if="selectedProject.projectType === 'backend' && selectedWorkspace"
+                  v-if="
+                    selectedProject.projectType === 'backend' &&
+                    selectedWorkspace &&
+                    hub.tab !== 'compare'
+                  "
                   type="button"
                   class="project-toolbar-action"
                   :title="selectedWorkspace.id"
@@ -508,6 +512,26 @@
                   @import-workspace="importWorkspaceIntoProject(selectedProject)"
                 />
               </div>
+              <ProjectCompareHistoryPanel
+                v-else-if="
+                  hub.tab === 'compare' && selectedProject.projectType === 'backend'
+                "
+                :key="selectedProject.path"
+                :workspaces="selectedProject.workspaces"
+                :selected-id="selectedWorkspace?.id"
+                :baseline-id="hub.baselineId"
+                :loading="
+                  comparisonProjectRoot !== selectedProject.path ||
+                  projectComparisonSession.projection.status === 'loading'
+                "
+                :disabled="selectedProjectMutationsDisabled"
+                @select="selectSelectedProjectWorkspace"
+                @open="
+                  (workspace, destination) =>
+                    openWorkspace(selectedProject, workspace, destination)
+                "
+                @create="createWorkspaceForProject(selectedProject)"
+              />
               <div v-else-if="hub.tab === 'config'" class="hub-stack">
                 <section class="hub-card tech-card">
                   <h2>{{ hubT('projectConfig') }}</h2>
@@ -1175,6 +1199,7 @@ import ProjectSpecDraftSection from '@/components/project-hub/ProjectSpecDraftSe
 import { normalizeDesignSpecDraft } from '@/components/project-hub/projectSpecDraft'
 import ProjectQorScoreChart from '@/components/ProjectQorScoreChart.vue'
 import ProjectQorRadarCard from '@/components/project-hub/ProjectQorRadarCard.vue'
+import ProjectCompareHistoryPanel from '@/components/project-hub/ProjectCompareHistoryPanel.vue'
 import ProjectWorkspacesTable from '@/components/project-hub/ProjectWorkspacesTable.vue'
 import WorkspaceParameterDiffDialog from '@/components/project-hub/WorkspaceParameterDiffDialog.vue'
 import WorkspaceForkDialog from '@/components/project-hub/WorkspaceForkDialog.vue'
@@ -1804,7 +1829,11 @@ const selectedWorkspace = computed<ProjectWorkspace | null>(() => {
 const hubT = useProjectHubI18n()
 const hubRoute = computed(() => readProjectHubRoute(route.query))
 const returningToWorkspace = ref(false)
-const hubTabs = ['overview', 'sources', 'config'] as const
+const hubTabs = computed(() =>
+  selectedProject.value.projectType === 'backend'
+    ? (['overview', 'sources', 'config', 'compare'] as const)
+    : (['overview', 'sources', 'config'] as const),
+)
 const hubContent = ref<HTMLElement>()
 const sourcesT = useProjectSourcesI18n()
 const projectSourcesPanel = ref<InstanceType<typeof ProjectSourcesPanel>>()

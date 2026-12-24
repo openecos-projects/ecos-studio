@@ -8,14 +8,23 @@ import { useTuningLabels } from './tuningLabels'
 import {
   catalogPreviewAvailable,
   type EvidencePage,
+  type ForkSuggestion,
+  type CanFork,
   type TuningProps,
 } from './tuningModel'
 
 const props = defineProps<
-  Pick<TuningProps, 'report' | 'locale' | 'stale'> & { disabled: boolean }
+  Pick<TuningProps, 'report' | 'locale' | 'stale'> & {
+    disabled: boolean
+    canFork?: CanFork
+  }
 >()
 const emit = defineEmits<{
   inspect: [digest: string]
+  'open-params-step': [step: string]
+  'fork-suggestion': [suggestion: ForkSuggestion]
+  goals: []
+  compare: []
   evidence: [page: EvidencePage]
   origin: [key: string]
 }>()
@@ -34,6 +43,24 @@ const drift = computed(() =>
 const parameter = computed(() =>
   props.report.parameters.records.find((p) => p.key === selected.value?.key),
 )
+const step = computed(() => parameter.value?.firstAffected ?? parameter.value?.step)
+const suggestion = computed(() => {
+  if (
+    !selected.value ||
+    !step.value ||
+    !parameter.value ||
+    !catalogPreviewAvailable(parameter.value) ||
+    props.stale ||
+    props.disabled
+  )
+    return undefined
+  const candidate = {
+    key: selected.value.key,
+    value: selected.value.to,
+    fromStep: step.value,
+  }
+  return props.canFork?.(candidate) ? candidate : undefined
+})
 const trial = computed(() =>
   selected.value?.source === 'project'
     ? props.report.comparison.experiments.find(
@@ -60,11 +87,11 @@ const prior = computed(() =>
     v-if="decision"
     class="ea-card qt-decision"
     :data-action="decision.action"
-    :aria-label="t('ECC guidance', 'ECC 建议')"
+    :aria-label="t('ECC tuning advice', 'ECC 调参建议')"
   >
     <header class="ea-toolbar">
       <div class="ea-row">
-        <span class="qa-kicker">{{ t('ECC guidance', 'ECC 建议') }}</span>
+        <span class="qa-kicker">{{ t('ECC tuning advice', 'ECC 调参建议') }}</span>
         <h3>{{ action(decision.action) }}</h3>
       </div>
       <span v-if="selected" class="ea-pill">{{ source(selected.source) }}</span>
@@ -76,7 +103,29 @@ const prior = computed(() =>
         class="ea-btn"
         @click="emit('evidence', 'diagnostics')"
       >
-        {{ t('Inspect constraints', '查看调优约束') }}
+        {{
+          report.findings.length
+            ? t('Inspect constraints', '查看调优约束')
+            : t('Check evidence', '查看诊断详情')
+        }}
+      </button>
+      <button
+        v-else-if="decision.action === 'review_constraints'"
+        type="button"
+        class="ea-link"
+        @click="emit('goals')"
+      >
+        {{ t('Edit constraints', '编辑约束') }} →
+      </button>
+      <button
+        v-else-if="
+          decision.action === 'review_tradeoffs' || decision.action === 'run_control'
+        "
+        type="button"
+        class="ea-link"
+        @click="emit('compare')"
+      >
+        {{ t('Compare workspaces', '对比工作区') }} →
       </button>
     </header>
     <div v-if="stale" role="status" class="ea-note" data-tone="warn">
@@ -119,33 +168,48 @@ const prior = computed(() =>
             <span>{{ value(selected.from) }}</span> →
             <strong>{{ value(selected.to) }}</strong> {{ parameter?.unit }}
           </div>
-          <span v-if="parameter?.firstAffected" class="qt-note"
-            >{{ t('First affected step', '最早受影响步骤') }} ·
-            {{ parameter.firstAffected }}</span
+          <span v-if="step" class="qt-note"
+            >{{ t('First affected step', '最早受影响步骤') }} · {{ step }}</span
           >
         </div>
-        <div class="qt-preview">
+        <div class="ea-row">
           <button
             type="button"
-            class="ea-btn qt-action"
+            class="ea-btn qt-primary"
             :disabled="disabled || stale"
             @click="emit('inspect', decision.decisionDigest)"
           >
-            {{ t('Preview this change', '预览这项调整') }}
+            {{ t('Preview impact & rerun cost', '预览影响与重跑代价') }}
           </button>
-          <span class="qt-note">{{
-            t('Read only. No edits or runs.', '只读预览，不写参数、不运行步骤。')
-          }}</span>
+          <button
+            v-if="step"
+            class="ea-btn"
+            type="button"
+            :disabled="disabled || stale"
+            @click="emit('open-params-step', step)"
+          >
+            {{ term('edit_parameters') }}
+          </button>
+          <button
+            v-if="suggestion"
+            class="ea-btn"
+            type="button"
+            @click="emit('fork-suggestion', suggestion)"
+          >
+            {{ t('Create trial workspace', '新建候选试跑') }}
+          </button>
         </div>
       </div>
+    </template>
+    <DecisionReferences :decision="decision" :report="report" :locale="locale">
       <ProjectTrial v-if="trial" :report="report" :locale="locale" :trial="trial" />
-      <details v-if="parameter?.support">
-        <summary>
+      <div v-if="parameter?.support">
+        <strong>
           {{ t('Tool usage in this run', '本次运行实际使用') }} ·
           {{ term('consumption_' + parameter.support.consumption) }}
-        </summary>
+        </strong>
         <ParameterSupport :locale="locale" :support="parameter.support" />
-      </details>
+      </div>
       <div v-if="prior" class="ea-note">
         <strong
           >{{ t('Benchmark release', 'Benchmark 版本') }} · {{ prior.origin }} ·
@@ -160,16 +224,7 @@ const prior = computed(() =>
           }}
         </p>
       </div>
-    </template>
-    <div v-else-if="decision.action !== 'select_objectives'" class="qt-note">
-      {{
-        t(
-          'ECC did not select a parameter change for preview.',
-          'ECC 未选出可预览的改动。',
-        )
-      }}
-    </div>
-    <DecisionReferences :decision="decision" :report="report" :locale="locale" />
+    </DecisionReferences>
   </section>
 
   <section v-else class="ea-card qt-legacy">
@@ -223,9 +278,10 @@ const prior = computed(() =>
 .qt-change strong {
   color: var(--accent-ink);
 }
-.qt-preview {
-  display: grid;
-  gap: 4px;
-  justify-items: start;
+.qt-suggestion .qt-primary:not(:disabled) {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--accent-contrast, white);
+  font-weight: 600;
 }
 </style>

@@ -193,7 +193,10 @@ export function useProjectHub(options: {
       const matches =
         !incoming.projectRoot ||
         normalizeLocalPath(incoming.projectRoot) === normalizeLocalPath(root)
-      tab.value = matches ? incoming.tab : 'overview'
+      tab.value =
+        matches && (incoming.tab !== 'compare' || project.value.projectType === 'backend')
+          ? incoming.tab
+          : 'overview'
       paramDiffPair.value =
         matches && incoming.pair && incoming.pair.a !== incoming.pair.b
           ? incoming.pair

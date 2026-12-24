@@ -115,3 +115,38 @@ it('does not send a default, a non-number, or a setting for an inactive stage', 
     expect(options({ hold_margin: value })).toEqual(options({}))
   }
 })
+
+it('offers a trial only for a supported numeric change with a safe upstream branch', () => {
+  const source = step('cts')
+  const first = step('timing_optimization')
+  const busy = shallowRef(false)
+  const forkFromStep = vi.fn()
+  const { canForkSuggestion, forkSuggestion } = useWorkbenchFork({
+    nodes: shallowRef([source, first]),
+    forkTargets: shallowRef(new Map([[source.id, first.id]])),
+    manifest: shallowRef(null),
+    readPreflight: vi.fn(),
+    busy,
+    openProjectHub: vi.fn(),
+    report: vi.fn(),
+    forkFromStep,
+  })
+  const change = { key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }
+  expect(canForkSuggestion(change)).toBe(true)
+  for (const invalid of [
+    { ...change, key: 'unsupported' },
+    { ...change, fromStep: 'cts' },
+    { ...change, value: -1 },
+  ]) {
+    expect(canForkSuggestion(invalid)).toBe(false)
+    forkSuggestion(invalid)
+  }
+  busy.value = true
+  expect(canForkSuggestion(change)).toBe(false)
+  forkSuggestion(change)
+  busy.value = false
+  forkSuggestion(change)
+  expect(forkFromStep).toHaveBeenCalledExactlyOnceWith(source, first.id, {
+    hold_margin: 0.05,
+  })
+})

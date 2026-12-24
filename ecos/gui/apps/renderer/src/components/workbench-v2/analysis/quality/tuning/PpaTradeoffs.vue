@@ -5,7 +5,7 @@ import type { Comparison, TuningProps } from './tuningModel'
 import { displayMetrics, useTuningLabels } from './tuningLabels'
 
 const props = defineProps<Pick<TuningProps, 'report' | 'locale' | 'pending'>>()
-const emit = defineEmits<{ compare: [id: string] }>()
+const emit = defineEmits<{ compare: [id: string]; open: [id: string] }>()
 const { t, term, metric } = useTuningLabels(props)
 const comparison = computed(() => props.report.comparison)
 const workspaces = computed(
@@ -13,11 +13,8 @@ const workspaces = computed(
 )
 type Point = Comparison['points'][number]
 const selectedId = ref('')
-const selected = computed(
-  () =>
-    comparison.value.points.find((p) => p.workspaceId === selectedId.value) ??
-    comparison.value.points.find((p) => p.workspaceId === props.report.workspaceId) ??
-    comparison.value.points[0],
+const selected = computed(() =>
+  comparison.value.points.find((p) => p.workspaceId === selectedId.value),
 )
 const units = computed(
   () => new Map(comparison.value.catalog.map((m) => [m.metric, m.unit])),
@@ -30,7 +27,14 @@ const axes = computed(() =>
 const xKey = ref('')
 const yKey = ref('')
 const columns = computed(() => [
-  ...new Set([...comparison.value.objectives, xKey.value, yKey.value].filter(Boolean)),
+  ...new Set(
+    [
+      ...comparison.value.objectives,
+      ...axes.value.slice(0, 3).map((m) => m.metric),
+      xKey.value,
+      yKey.value,
+    ].filter(Boolean),
+  ),
 ])
 const groups = ['candidate', 'screen', 'observation', 'excluded'] as const
 const tone = {
@@ -136,120 +140,7 @@ function pointLabel(p: Point) {
 </script>
 
 <template>
-  <section class="ea-card">
-    <h3>
-      {{ t('Project trade-offs', '项目内的指标取舍') }} · {{ comparison.points.length }}
-    </h3>
-    <div v-if="comparison.objectives.length" class="ea-stack">
-      <div class="ea-row">
-        <strong>{{
-          report.tuning
-            ? t('Active objectives', '已选目标')
-            : t('Legacy comparison objectives', '旧版对照目标')
-        }}</strong>
-        <span v-for="key in comparison.objectives" :key="key" class="ea-pill">{{
-          metric(key)
-        }}</span>
-      </div>
-      <div class="ea-muted">
-        {{
-          t(
-            'Rings show non-dominated measurements within each group. ECC considers constraints and the available evidence separately when selecting a change.',
-            '圆环标记各组内的 Pareto 前沿。ECC 还会结合约束和证据判断是否提出参数调整。',
-          )
-        }}
-      </div>
-    </div>
-    <div v-else class="ea-muted">
-      {{
-        t(
-          'No objectives set. All samples are outside the frontier until objectives are selected.',
-          '尚未设置目标，各工作区均不参与前沿筛选。当前坐标仅用于查看实测值。',
-        )
-      }}
-    </div>
-    <div v-if="comparison.objectives.length" class="ea-row">
-      <template v-for="group in frontiers" :key="group.status">
-        <span v-if="group.count" class="ea-dot qt-group" :data-tone="tone[group.status]">
-          {{ term(group.status) }} {{ group.count }}
-          <strong v-if="group.frontier.length">
-            · Pareto {{ group.frontier.join(', ') }}</strong
-          >
-        </span>
-      </template>
-    </div>
-    <div v-if="axes.length > 1" class="ea-row">
-      <label v-for="axis in ['x', 'y'] as const" :key="axis" class="ea-row qt-grow">
-        {{ axis.toUpperCase() }}
-        <select
-          :value="axis === 'x' ? xKey : yKey"
-          class="qt-input qt-grow"
-          @change="choose(axis, $event)"
-        >
-          <option v-for="m in axes" :key="m.metric" :value="m.metric" :title="m.metric">
-            {{ metric(m.metric) }} · {{ m.unit }} · {{ term(m.direction) }}
-          </option>
-        </select>
-      </label>
-    </div>
-    <div
-      v-if="plot"
-      class="qt-chart"
-      role="group"
-      :aria-label="t('PPA measurements', 'PPA 实测分布')"
-    >
-      <div class="qt-vertical">
-        <span>{{ formatValue(plot.y.max) }}</span>
-        <span>Y</span>
-        <span>{{ formatValue(plot.y.min) }}</span>
-      </div>
-      <div class="qt-plot">
-        <span
-          v-for="line in guides"
-          :key="line.label"
-          :class="['qt-guide', 'qt-guide-' + line.axis]"
-          :style="line.axis === 'x' ? { left: line.offset } : { bottom: line.offset }"
-          aria-hidden="true"
-        />
-        <button
-          v-for="{ point, x, y } in plot.points"
-          :key="point.workspaceId"
-          type="button"
-          class="qt-point"
-          :class="{ 'qt-frontier': point.pareto }"
-          :aria-pressed="selected?.workspaceId === point.workspaceId"
-          :title="pointLabel(point)"
-          :aria-label="pointLabel(point)"
-          :data-tone="comparison.objectives.length ? tone[point.status] : 'neutral'"
-          :style="{ left: plot.x.position(x), bottom: plot.y.position(y) }"
-          @click="selectedId = point.workspaceId"
-        />
-      </div>
-      <div class="ea-toolbar qt-horizontal">
-        <span>{{ formatValue(plot.x.min) }}</span>
-        <span>X</span>
-        <span>{{ formatValue(plot.x.max) }}</span>
-      </div>
-    </div>
-    <div v-if="guides.length" class="qt-note">
-      {{ t('Dashed lines', '图中虚线') }} · {{ guides.map((g) => g.label).join(' · ') }}
-    </div>
-    <div v-if="plot" class="qt-note">
-      {{
-        t(
-          'Chart includes comparable or observational pairs with both readings. Select a point or table row. Identical points overlap.',
-          '图中显示两轴都有读数的可比或观察样本。点击数据点或表中工作区查看详情，相同读数会重叠。',
-        )
-      }}
-    </div>
-    <div v-if="comparison.constraints.length" class="ea-muted">
-      {{
-        t(
-          'Constraint margins below zero indicate a violation. A dash means the measurement is missing.',
-          '约束余量小于零表示未满足要求，横杠表示缺测。',
-        )
-      }}
-    </div>
+  <section class="ea-stack">
     <div v-if="comparison.points.length" class="ea-scroll">
       <table :aria-label="t('Project measurements', '项目内实测值')">
         <thead>
@@ -264,6 +155,7 @@ function pointLabel(p: Point) {
               {{ t('Margin', '余量') }} · {{ metric(c.metric) }} {{ c.operator }}
               {{ c.value }} {{ c.unit }}
             </th>
+            <th>{{ t('Actions', '操作') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -277,11 +169,16 @@ function pointLabel(p: Point) {
                 type="button"
                 class="ea-link"
                 :aria-pressed="p.workspaceId === selected?.workspaceId"
-                @click="selectedId = p.workspaceId"
+                @click="selectedId = selectedId === p.workspaceId ? '' : p.workspaceId"
               >
                 {{ p.workspaceId }}
               </button>
-              <span class="qt-note">{{ term(p.match) }}</span>
+              <span v-if="p.workspaceId === report.workspaceId" class="qt-note">{{
+                term('current')
+              }}</span>
+              <span v-else-if="p.workspaceId === comparison.baselineId" class="qt-note">{{
+                t('Baseline', '对照基线')
+              }}</span>
               <span v-if="p.workspaceId === selectedTrial" class="qt-note">{{
                 t('Guidance source', '建议依据')
               }}</span>
@@ -306,10 +203,154 @@ function pointLabel(p: Point) {
                 {{ formatValue(p.margins[index], c.unit) }}
               </span>
             </td>
+            <td class="qt-actions">
+              <button
+                v-if="
+                  p.workspaceId !== report.workspaceId &&
+                  p.workspaceId !== comparison.baselineId
+                "
+                type="button"
+                class="ea-link"
+                :disabled="pending"
+                @click="emit('compare', p.workspaceId)"
+              >
+                {{ t('Use as baseline', '设为对照基线') }}
+              </button>
+              <button type="button" class="ea-link" @click="emit('open', p.workspaceId)">
+                {{ t('Open workspace', '打开工作区') }}
+              </button>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <details v-if="axes.length > 1">
+      <summary>
+        {{ t('Explore PPA chart and trade-offs', '查看 PPA 分布图与指标取舍') }}
+      </summary>
+      <div class="ea-stack">
+        <div v-if="comparison.objectives.length" class="ea-stack">
+          <div class="ea-row">
+            <strong>{{
+              report.tuning
+                ? t('Active objectives', '已选目标')
+                : t('Legacy comparison objectives', '旧版对照目标')
+            }}</strong>
+            <span v-for="key in comparison.objectives" :key="key" class="ea-pill">{{
+              metric(key)
+            }}</span>
+          </div>
+          <div class="ea-muted">
+            {{
+              t(
+                'Rings show non-dominated measurements within each group. ECC considers constraints and the available evidence separately when selecting a change.',
+                '圆环标记各组内的 Pareto 前沿。ECC 还会结合约束和证据判断是否提出参数调整。',
+              )
+            }}
+          </div>
+        </div>
+        <div v-else class="ea-muted">
+          {{
+            t(
+              'No objectives set. All samples are outside the frontier until objectives are selected.',
+              '尚未设置目标，各工作区均不参与前沿筛选。当前坐标仅用于查看实测值。',
+            )
+          }}
+        </div>
+        <div v-if="comparison.objectives.length" class="ea-row">
+          <template v-for="group in frontiers" :key="group.status">
+            <span
+              v-if="group.count"
+              class="ea-dot qt-group"
+              :data-tone="tone[group.status]"
+            >
+              {{ term(group.status) }} {{ group.count }}
+              <strong v-if="group.frontier.length">
+                · Pareto {{ group.frontier.join(', ') }}</strong
+              >
+            </span>
+          </template>
+        </div>
+        <div v-if="axes.length > 1" class="ea-row">
+          <label v-for="axis in ['x', 'y'] as const" :key="axis" class="ea-row qt-grow">
+            {{ axis.toUpperCase() }}
+            <select
+              :value="axis === 'x' ? xKey : yKey"
+              class="qt-input qt-grow"
+              @change="choose(axis, $event)"
+            >
+              <option
+                v-for="m in axes"
+                :key="m.metric"
+                :value="m.metric"
+                :title="m.metric"
+              >
+                {{ metric(m.metric) }} · {{ m.unit }} · {{ term(m.direction) }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <div
+          v-if="plot"
+          class="qt-chart"
+          role="group"
+          :aria-label="t('PPA measurements', 'PPA 实测分布')"
+        >
+          <div class="qt-vertical">
+            <span>{{ formatValue(plot.y.max) }}</span>
+            <span>Y</span>
+            <span>{{ formatValue(plot.y.min) }}</span>
+          </div>
+          <div class="qt-plot">
+            <span
+              v-for="line in guides"
+              :key="line.label"
+              :class="['qt-guide', 'qt-guide-' + line.axis]"
+              :style="line.axis === 'x' ? { left: line.offset } : { bottom: line.offset }"
+              aria-hidden="true"
+            />
+            <button
+              v-for="{ point, x, y } in plot.points"
+              :key="point.workspaceId"
+              type="button"
+              class="qt-point"
+              :class="{ 'qt-frontier': point.pareto }"
+              :aria-pressed="selected?.workspaceId === point.workspaceId"
+              :title="pointLabel(point)"
+              :aria-label="pointLabel(point)"
+              :data-tone="comparison.objectives.length ? tone[point.status] : 'neutral'"
+              :style="{ left: plot.x.position(x), bottom: plot.y.position(y) }"
+              @click="selectedId = point.workspaceId"
+            />
+          </div>
+          <div class="ea-toolbar qt-horizontal">
+            <span>{{ formatValue(plot.x.min) }}</span>
+            <span>X</span>
+            <span>{{ formatValue(plot.x.max) }}</span>
+          </div>
+        </div>
+        <div v-if="guides.length" class="qt-note">
+          {{ t('Dashed lines', '图中虚线') }} ·
+          {{ guides.map((g) => g.label).join(' · ') }}
+        </div>
+        <div v-if="plot" class="qt-note">
+          {{
+            t(
+              'Chart includes comparable or observational pairs with both readings. Select a point or table row. Identical points overlap.',
+              '图中显示两轴都有读数的可比或观察样本。点击数据点或表中工作区查看详情，相同读数会重叠。',
+            )
+          }}
+        </div>
+        <div v-if="comparison.constraints.length" class="ea-muted">
+          {{
+            t(
+              'Constraint margins below zero indicate a violation. A dash means the measurement is missing.',
+              '约束余量小于零表示未满足要求，横杠表示缺测。',
+            )
+          }}
+        </div>
+      </div>
+    </details>
     <div v-if="selected" class="qt-panel ea-stack" aria-live="polite">
       <header class="ea-toolbar">
         <strong
@@ -319,15 +360,6 @@ function pointLabel(p: Point) {
           >
           · {{ term(selected.match) }} · {{ term(selected.status) }}</strong
         >
-        <button
-          v-if="selected.workspaceId !== report.workspaceId"
-          type="button"
-          class="ea-btn"
-          :disabled="pending"
-          @click="emit('compare', selected.workspaceId)"
-        >
-          {{ t('Use as baseline', '选作对比基线') }}
-        </button>
       </header>
       <div v-if="selected.reasons.length">
         {{ selected.reasons.map(term).join(' · ') }}
@@ -356,6 +388,9 @@ function pointLabel(p: Point) {
 </template>
 
 <style scoped>
+.qt-actions .ea-link + .ea-link {
+  margin-inline-start: 10px;
+}
 .qt-group {
   white-space: normal;
   overflow-wrap: anywhere;

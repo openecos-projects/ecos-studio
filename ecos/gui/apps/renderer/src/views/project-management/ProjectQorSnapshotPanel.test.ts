@@ -239,7 +239,7 @@ describe('ProjectQorSnapshotPanel', () => {
     )
     expect(wrapper.get('.dash-prescriptions').text()).toContain('For reference only')
     expect(wrapper.get('.dash-prescriptions').text()).toContain(
-      'Engineering Analysis → Project tuning',
+      'Engineering Analysis → Tuning advisor',
     )
     expect(wrapper.get('.dash-prescriptions').text()).toContain(
       'Reduce critical-path logic delay',

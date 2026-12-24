@@ -15,7 +15,7 @@ describe('Project Hub deep links', () => {
     [{ hubTab: 'config' }, 'config'],
     [{ hubTab: 'config', configView: 'sources' }, 'sources'],
     [{ hubTab: 'sources' }, 'sources'],
-    [{ hubTab: 'compare' }, 'overview'],
+    [{ hubTab: 'compare' }, 'compare'],
     [{ hubTab: 'overview' }, 'overview'],
   ] satisfies [LocationQuery, ProjectHubTab][])('maps %j to %s', (query, tab) => {
     expect(readProjectHubRoute(query).tab).toBe(tab)

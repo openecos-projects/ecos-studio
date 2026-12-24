@@ -1,6 +1,6 @@
 import type { LocationQuery } from 'vue-router'
 
-export type ProjectHubTab = 'overview' | 'sources' | 'config'
+export type ProjectHubTab = 'overview' | 'sources' | 'config' | 'compare'
 
 export function readProjectHubRoute(query: LocationQuery) {
   function read(key: string) {
@@ -15,7 +15,11 @@ export function readProjectHubRoute(query: LocationQuery) {
   const pair = compareA && compareB ? { a: compareA, b: compareB } : undefined
   const sweepBatch = read('sweepBatch')
   let tab: ProjectHubTab = 'overview'
-  if (hubTab === 'sources' || (hubTab === 'config' && read('configView') === 'sources')) {
+  if (hubTab === 'compare') tab = 'compare'
+  else if (
+    hubTab === 'sources' ||
+    (hubTab === 'config' && read('configView') === 'sources')
+  ) {
     tab = 'sources'
   } else if (hubTab === 'config' || hubTab === 'details') {
     tab = 'config'

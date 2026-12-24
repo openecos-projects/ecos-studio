@@ -180,10 +180,13 @@
               :spec-metrics="specMetrics"
               :findings="findings"
               :steps="steps"
+              :can-fork="canForkSuggestion"
+              @fork-suggestion="forkSuggestion"
+              @open-project-compare="openProjectHub({ hubTab: 'compare' })"
               @refresh="refreshAnalysis"
               @tab="navigate('analysis', $event)"
               @recipe="applyTiming"
-              @open-params-step="navigate('params', undefined, $event)"
+              @open-params-step="openAnalysisParameters"
               @open-layout="(step) => (step ? openLayoutStep(step) : openLayout())"
               @go-flow="navigate('flow')"
             />
@@ -1028,16 +1031,18 @@ const recipeSweep = computed(() => {
   }
 })
 
-const { forkWorkspace, forkRecipe } = useWorkbenchFork({
-  nodes,
-  forkTargets,
-  manifest,
-  readPreflight,
-  busy,
-  openProjectHub,
-  report,
-  forkFromStep,
-})
+const { forkWorkspace, forkRecipe, canForkSuggestion, forkSuggestion } = useWorkbenchFork(
+  {
+    nodes,
+    forkTargets,
+    manifest,
+    readPreflight,
+    busy,
+    openProjectHub,
+    report,
+    forkFromStep,
+  },
+)
 const canRunStep = computed(() => {
   const selected = stepToken(selectedNode.value?.id ?? '')
   if (selected === 'harden' || selected === 'signoff') {
@@ -1257,6 +1262,14 @@ function inspectStatus() {
   else if (statusNode.value) inspectDiagnosticStep(statusNode.value.id)
   else if (headerStatus.value === 'failed') statusPanel.value = 'failure'
   else navigate('logs')
+}
+function openAnalysisParameters(step: string) {
+  const name = step === 'timing_opt' ? 'timing_optimization' : step
+  return navigate(
+    'params',
+    undefined,
+    nodes.value.find((node) => sameFlowStepName(node.id, name))?.id ?? name,
+  )
 }
 function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
   if (next !== 'logs') clearLog()

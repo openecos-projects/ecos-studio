@@ -81,3 +81,14 @@
 .qa-tuning :is(td, th) > .ea-link {
   text-align: inherit;
 }
+.qa-tuning .qt-disclosure {
+  padding: 10px 14px;
+  box-shadow: none;
+}
+.qa-tuning .qt-disclosure > summary {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.qa-tuning .qt-disclosure.qt-blocked {
+  border-inline-start: 3px solid var(--warning-color);
+}

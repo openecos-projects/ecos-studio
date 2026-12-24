@@ -67,7 +67,7 @@ const messages = {
   flowAnalysis: ['Flow Analysis', '流程分析'],
   sources: ['Sources', '源文件'],
   lineage: ['Workspace Lineage', '工作区谱系'],
-  compare: ['Compare', '比较'],
+  compare: ['Compare & history', '对比与历史'],
   back: ['Back', '返回'],
   spec: ['Design Spec', '设计规格'],
   specOptional: ['Design Spec (Optional)', '设计规格（可选）'],

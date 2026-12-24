@@ -3,6 +3,9 @@ import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, expect, it } from 'vitest'
 import { parseQualityAnalysisReport } from '@ecos-studio/shared'
 import { qualityReportFixture } from '../../../../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
+import ResourceHistory from './ResourceHistory.vue'
+import PpaTradeoffs from './PpaTradeoffs.vue'
+import MeasuredChanges from './MeasuredChanges.vue'
 import QualityTuning from './QualityTuning.vue'
 import {
   buildQuery,
@@ -169,8 +172,9 @@ function button(w: VueWrapper, text: string) {
 }
 
 it('reports per-measurement counts, a single zero, missing RSS and index staleness', async () => {
-  const w = panel()
-  await button(w, 'History and resources').trigger('click')
+  const w = mount(ResourceHistory, {
+    props: { locale: 'en', report: reportFixture(), request: {}, pending: false },
+  })
   expect(w.text()).toContain('Out of date')
   expect(w.text()).toContain('520 B')
   const table = w.get('table[aria-label="Resource estimates"]')
@@ -191,9 +195,15 @@ it('reports per-measurement counts, a single zero, missing RSS and index stalene
   expect(w.emitted('preview')).toBeUndefined()
 })
 
-it('changes sampling explicitly and preserves the active baseline and objectives', async () => {
-  const w = panel({ historyLimit: 2, compare: previous, objectives: [hold] })
-  await button(w, 'History and resources').trigger('click')
+it('validates the sampling limit and emits only the edited field', async () => {
+  const w = mount(ResourceHistory, {
+    props: {
+      locale: 'en',
+      report: reportFixture(),
+      request: { historyLimit: 2, compare: previous, objectives: [hold] },
+      pending: false,
+    },
+  })
   const field = w.get('input[inputmode=numeric]')
   for (const invalid of ['0', '1.5', String(limits.historyLimit + 1)]) {
     await field.setValue(invalid)
@@ -202,9 +212,7 @@ it('changes sampling explicitly and preserves the active baseline and objectives
   }
   await field.setValue('3')
   await w.get('form').trigger('submit')
-  expect(w.emitted('preview')).toEqual([
-    [{ historyLimit: 3, compare: previous, objectives: [hold] }],
-  ])
+  expect(w.emitted('preview')).toEqual([[{ historyLimit: 3 }]])
   await w.setProps({ pending: true })
   await w.get('form').trigger('submit')
   expect(w.emitted('preview')).toHaveLength(1)
@@ -212,10 +220,9 @@ it('changes sampling explicitly and preserves the active baseline and objectives
 
 it('compares only on request and takes objective direction, units and constraints from the active catalog', async () => {
   const w = panel({ historyLimit: 3 })
-  await button(w, 'History and resources').trigger('click')
-  await button(w, 'Compare').trigger('click')
+  await w.get('[data-baseline]').setValue(previous)
   expect(w.get('input[list]').element).toHaveProperty('value', previous)
-  const objectives = w.get('form select')
+  const objectives = w.get('.qt-goals form select')
   expect(objectives.text()).not.toContain('unranked')
   await objectives.setValue(setup)
   await button(w, 'Add constraint').trigger('click')
@@ -226,14 +233,14 @@ it('compares only on request and takes objective direction, units and constraint
   await threshold.setValue('1')
   await field.setValue(hold)
   expect(threshold.element).toHaveProperty('value', '')
-  await w.get('form').trigger('submit')
+  await w.get('.qt-goals form').trigger('submit')
   expect(w.emitted('preview')).toBeUndefined()
   await threshold.setValue('0.08')
-  await w.get('form').trigger('submit')
+  await w.get('.qt-goals form').trigger('submit')
   await button(w, 'Add constraint').trigger('click')
   await w.get('select[aria-label="Constraint metric 2"]').setValue(hold)
   await w.get('input[aria-label="Threshold 2"]').setValue('0')
-  await w.get('form').trigger('submit')
+  await w.get('.qt-goals form').trigger('submit')
   expect(w.text()).toContain('one lower and one upper bound')
   expect(w.emitted('preview')).toEqual([
     [
@@ -249,17 +256,16 @@ it('compares only on request and takes objective direction, units and constraint
 
 it('rejects an invalid baseline locally and lets users choose a workspace outside the sampled window', async () => {
   const w = panel()
-  await button(w, 'Goals and guidance').trigger('click')
   const id = w.get('input[list]')
   await id.setValue(candidate)
-  await w.get('form').trigger('submit')
+  await w.get('.qt-goals form').trigger('submit')
   expect(w.text()).toContain('another workspace')
   await id.setValue('../bad')
-  await w.get('form').trigger('submit')
+  await w.get('.qt-goals form').trigger('submit')
   expect(w.get('[role=alert]').text()).toContain('baseline workspace ID')
   expect(w.emitted('preview')).toBeUndefined()
   await id.setValue('unseen_workspace')
-  await w.get('form').trigger('submit')
+  await w.get('.qt-goals form').trigger('submit')
   expect(w.emitted('preview')).toEqual([[{ compare: 'unseen_workspace' }]])
 })
 
@@ -299,14 +305,11 @@ it('keeps margins, frontier groups, missing measurements and changed corners sep
   ]
   result.parameterChanges = [{ key, baseline: 0.05, current: 0.1 }]
   result.parameterChangeCount = 1
-  const w = panel(
-    { compare: previous, objectives: result.objectives, constraints: result.constraints },
-    report,
-  )
-  await button(w, 'Goals and guidance').trigger('click')
-  expect(w.text()).toContain('worst corner changed')
-  expect(w.text()).toContain('+0.044')
-  expect(w.text()).toContain('-0.038')
+  const changes = mount(MeasuredChanges, { props: { report, locale: 'en' } })
+  expect(changes.text()).toContain('worst corner changed')
+  expect(changes.text()).toContain('+0.044')
+  expect(changes.text()).toContain('-0.038')
+  const w = mount(PpaTradeoffs, { props: { report, locale: 'en', pending: false } })
   expect(w.text()).toContain('-0.036 ns')
   expect(w.text()).not.toContain('delivery candidate')
   expect(w.text()).toContain('Intermediate trial 1')
@@ -315,8 +318,7 @@ it('keeps margins, frontier groups, missing measurements and changed corners sep
   expect(w.text()).toContain('Constraint violated')
   expect(w.text()).toContain('Dashed lines')
   expect(w.get('.qt-guide-y').attributes('style')).toContain('bottom:')
-  await button(w, 'Use as baseline').trigger('click')
-  expect(w.get('input[list]').element).toHaveProperty('value', previous)
+  expect(w.text()).not.toContain('Use as baseline')
   expect(w.emitted('preview')).toBeUndefined()
 })
 
@@ -353,11 +355,10 @@ it('limits legacy trials to historical measurements and unarbitrated hints', asy
     },
   ]
   const w = panel({ objectives: [setup] }, report)
-  await button(w, 'Goals and guidance').trigger('click')
   expect(w.text()).toContain('Observation only')
   expect(w.text()).toContain('0.044 ns')
   expect(w.text()).toContain('Historical evidence only')
-  expect(w.text()).toContain('Legacy comparison objectives')
+  expect(w.find('.qt-chart').exists()).toBe(false)
   expect(w.text()).not.toContain('Add to preview draft')
   expect(w.text()).not.toContain('Preview this change')
   expect(w.emitted('preview')).toBeUndefined()
@@ -412,11 +413,9 @@ it('shows partial cost and downstream invalidation only for the validated draft'
   expect(w.text()).toContain('10 MiB')
   expect(w.text()).toContain('Incomplete estimate')
   expect(w.text()).toContain('Completed steps to recheck')
-  await button(w, 'Inspect step estimates').trigger('click')
-  expect(w.get('input[type=search]').element).toHaveProperty('value', 'second')
-  expect(w.text()).toContain('3.5 s')
+  await button(w, 'Edit in Parameters').trigger('click')
+  expect(w.emitted('open-params-step')).toEqual([['second']])
   expect(w.emitted('preview')).toBeUndefined()
-  await button(w, 'Parameter preview').trigger('click')
   await w.get('input[aria-label="Proposed value 1"]').setValue('0.06')
   expect(w.text()).not.toContain('Estimated recomputation cost')
   await button(w, 'Discard edits').trigger('click')
@@ -458,10 +457,12 @@ it('orders comparison fields by requested goals, retains a custom label, and cle
     key,
   )
   await w.get('input[type=search]').setValue('floorplan')
-  await button(w, 'Goals and guidance').trigger('click')
-  expect(w.get('button[aria-label^="baseline_a ·"]').attributes('title')).toContain(
-    'new_metric 0 mV · Hold slack',
-  )
+  const tradeoffs = mount(PpaTradeoffs, {
+    props: { report, locale: 'en', pending: false },
+  })
+  expect(
+    tradeoffs.get('button[aria-label^="baseline_a ·"]').attributes('title'),
+  ).toContain('new_metric 0 mV · Hold slack')
   await w.setProps({ focusKey: undefined })
   await w.setProps({ focusKey: key })
   expect(w.get('input[type=search]').element).toHaveProperty('value', key)
@@ -473,12 +474,25 @@ it('renders an empty, partial report with no saved index or editable parameters'
   const report = qualityReportFixture('fresh')
   delete report.history.index
   const w = panel({}, report)
-  await button(w, 'History and resources').trigger('click')
-  expect(w.text()).toContain('No matching step')
-  await button(w, 'Goals and guidance').trigger('click')
-  expect(w.text()).toContain('No objectives')
-  await button(w, 'Parameter preview').trigger('click')
+  expect(w.find('.qt-presets').exists()).toBe(false)
   expect(w.text()).toContain('No matching parameters')
   expect(w.text()).not.toContain('Validated preview')
   expect(w.emitted('preview')).toBeUndefined()
+})
+
+it('applies only catalogued goals in one click, keeping custom constraints and toggling off', async () => {
+  const report = reportFixture()
+  const constraints = [{ metric: hold, operator: '>=' as const, unit: 'ns', value: 0 }]
+  const w = panel({ constraints, compare: previous }, report)
+  expect(w.findAll('.qt-presets button').map((b) => b.text())).toEqual([
+    'Close timing',
+    'Reduce area',
+    'Balance timing & area',
+  ])
+  await button(w, 'Balance timing & area').trigger('click')
+  const request = { constraints, compare: previous, objectives: [setup, 'device_area'] }
+  expect(w.emitted('preview')).toEqual([[request]])
+  await w.setProps({ request })
+  await w.get('.qt-presets [aria-pressed=true]').trigger('click')
+  expect(w.emitted('preview')?.at(-1)).toEqual([{ constraints, compare: previous }])
 })

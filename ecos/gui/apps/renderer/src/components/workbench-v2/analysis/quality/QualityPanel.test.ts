@@ -5,7 +5,10 @@ import {
   parseQualityAnalysisReport,
   type QualityAnalysisResult,
 } from '@ecos-studio/shared'
-import { qualityReportFixture } from '../../../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
+import {
+  qualityReportFixture,
+  qualityTuningFixture,
+} from '../../../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
 import { useI18n } from '@/i18n'
 import QualityPanel from './QualityPanel.vue'
 import { formatValue, slackPs } from './qualityLabels'
@@ -68,133 +71,6 @@ function sample() {
     },
   ]
   q.issues = [{ code: 'metric_unavailable', source: 'step.stats', step: 'custom_step' }]
-  q.timing.status = 'available'
-  q.timing.setup = {
-    wnsNs: -0.008,
-    wnsCorner: 'slow',
-    tnsNs: 0,
-    tnsCorner: 'typical',
-    nvp: 1,
-  }
-  q.timing.paths = [
-    {
-      id: 'path-a',
-      corner: 'slow',
-      analysisType: 'setup',
-      checkType: 'max',
-      pathGroup: 'out',
-      startPoint: 'reg:Q',
-      endPoint: 'io_master_arvalid',
-      launchClock: 'core',
-      captureClock: 'virtual',
-      kind: 'output',
-      slackNs: -0.007927509456422,
-      arrivalNs: 3.807927509456422,
-      requiredNs: 3.8,
-      cpprNs: 0,
-      clockDeltaNs: -0.46,
-      cellDelayNs: 3.29,
-      netDelayNs: null,
-      dominantStage: {
-        kind: 'cell_arc',
-        instance: 'hold450',
-        pin: 'hold450:Y',
-        cell: 'buffer',
-        delayNs: 0.867,
-      },
-    },
-  ]
-  Object.assign(q.timing.pathPreview, {
-    total: 5,
-    returned: 1,
-    truncated: true,
-    sourceLimited: true,
-    uniqueEndpoints: 4,
-    uniqueViolatingEndpoints: 1,
-  })
-  q.timing.reviewActions = ['inspect_output_delay']
-  q.comparison.baselineId = 'reference'
-  q.comparison.match = 'observational'
-  q.timing.comparison = {
-    status: 'partial',
-    currentSamples: 5,
-    baselineSamples: 3,
-    matched: 1,
-    ambiguous: 1,
-    unmatched: 3,
-    truncated: true,
-    paths: [
-      {
-        currentId: 'path-a',
-        baselineId: 'path-b',
-        corner: 'slow',
-        analysisType: 'setup',
-        relation: 'same_endpoints',
-        baselineSlackNs: -0.01,
-        currentSlackNs: -0.007927509456422,
-        deltaNs: 0.002072490543578,
-        arrivalDeltaNs: -0.002072490543578,
-        requiredDeltaNs: 0,
-        cellDeltaNs: null,
-        netDeltaNs: null,
-        clockDeltaNs: 0,
-        cpprDeltaNs: 0,
-      },
-    ],
-  }
-  q.evidence.physical.drc = {
-    total: 1,
-    detail: 'complete',
-    dbuPerMicron: 1000,
-    inspected: 1,
-    truncated: false,
-    groups: [{ rule: 'spacing', layer: 'MET2', count: 1, relatedCount: 0 }],
-    regions: [
-      {
-        rule: 'spacing',
-        layer: 'MET2',
-        count: 1,
-        bbox: [311650, 397405, 311750, 397475],
-      },
-    ],
-    placement: { mapped: 1, overflow: 0, cells: 100, overflowCells: 4 },
-    samples: [
-      {
-        rule: 'spacing',
-        layer: 'MET2',
-        bbox: [311650, 397405, 311750, 397475],
-        nets: ['net1', 'net2'],
-        relatedCount: 0,
-        placementOverflow: 0,
-      },
-    ],
-  }
-  q.evidence.physical.lvs = {
-    total: 5757,
-    detail: 'preview',
-    dbuPerMicron: null,
-    inspected: 100,
-    truncated: true,
-    groups: [{ rule: 'short', layer: null, count: 5757, relatedCount: null }],
-    regions: [],
-    samples: [
-      {
-        rule: 'short',
-        layer: null,
-        bbox: [10, 20, 30, 40],
-        nets: ['bus'],
-        relatedCount: null,
-      },
-    ],
-  }
-  q.evidence.power.totalUw = 0
-  q.evidence.power.emir.synthetic = true
-  q.evidence.stages = [
-    { step: 'custom_step', tool: 'engine-a', metrics: { custom_area: 0 } },
-    { step: 'missing_step', tool: 'engine-b', metrics: {} },
-    { step: 'last', tool: 'engine-c', metrics: { custom_area: 11 } },
-  ]
-  q.evidence.units = { custom_area: 'um^2' }
   q.parameters.records = [
     {
       key: 'floorplan.core_util',
@@ -232,7 +108,15 @@ it('scopes native timing IDs to their corner and opens the existing LVS probe', 
   try {
     const workspacePath = '/project/active'
     const source = desktopQualitySource(workspacePath)
-    await source.locate({ kind: 'timing', path: sample().timing.paths[0] })
+    await source.locate({
+      kind: 'timing',
+      path: {
+        corner: 'slow',
+        id: 'path-a',
+        startPoint: 'reg:Q',
+        endPoint: 'io_master_arvalid',
+      } as ReturnType<typeof sample>['timing']['paths'][number],
+    })
     expect(focusTarget).toHaveBeenCalledExactlyOnceWith({
       workspacePath,
       kind: 'timing_path',
@@ -252,37 +136,88 @@ it('scopes native timing IDs to their corner and opens the existing LVS probe', 
   }
 })
 
-it('starts with tuning goals and links scores to QoR and signoff to the original checks', async () => {
-  const source = sourceFor()
+it('shows one answer above closed controls and hands off the exact preview, step and candidate', async () => {
+  const report = qualityTuningFixture('ws_sample', 12)
+  report.comparison.catalog.push(
+    { metric: 'die_area', direction: 'minimize', unit: 'um2' },
+    { metric: 'power_analysis_computed_total_uw', direction: 'minimize', unit: 'µW' },
+    { metric: 'drc_count', direction: 'minimize', unit: 'count' },
+  )
+  const source = sourceFor(report)
   const view = await render(source)
-  const current = () =>
-    view.get('[data-quality-tab][aria-pressed=true]').attributes('data-quality-tab')
-  expect(current()).toBe('comparison')
-  expect(view.get('h2').text()).toBe('项目调优')
-  expect(view.get('.qa-header').text()).toContain('评分见 QoR，签核请核对原始检查记录')
-  expect(view.get('.qa-header').text()).toContain('不修改参数或运行流程')
-  expect(
-    view
-      .get('.qa-main')
-      .findAll('button')
-      .map((item) => item.text()),
-  ).toEqual(['目标与建议', '项目历史与资源', '调参预览'])
-  expect(view.find('[data-state]').exists()).toBe(false)
-  expect(view.find('.qa-finding').exists()).toBe(false)
-  const baseline = () => view.get<HTMLInputElement>('.qa-tuning input[list]')
-  await baseline().setValue('baseline_draft')
-  await view.get('[data-quality-tab=timing]').trigger('click')
-  expect(current()).toBe('timing')
-  expect(view.get('.qa-tuning').isVisible()).toBe(false)
-  await view.get('[data-quality-tab=comparison]').trigger('click')
-  expect(baseline().element.value).toBe('baseline_draft')
+  expect(view.get('h2').text()).toBe('调参建议')
+  expect(view.find('[data-quality-tab]').exists()).toBe(false)
+  expect(view.findAll('.qt-presets button').map((b) => b.text())).toEqual([
+    '收敛时序',
+    '减小面积',
+    '降低功耗',
+    '减少违例 (DRC)',
+  ])
+  expect(view.get('.ea-card').classes()).toContain('qt-decision')
+  expect(view.findAll('details[open]')).toHaveLength(0)
+  expect(view.findAll('.qt-disclosure > summary').map((b) => b.text())).toEqual([
+    '手动试改其他参数并预览代价',
+    '自定义目标、约束与对照基线',
+    '规则版本与技术诊断详情',
+  ])
+  expect(view.findAll('.qt-suggestion button')).toHaveLength(2)
+  await view.get('.qt-presets button').trigger('click')
+  await flushPromises()
+  expect(source.read).toHaveBeenLastCalledWith(
+    { objectives: ['sta_setup_wns'], expectedRevision: 12 },
+    expect.any(AbortSignal),
+  )
+  await view.setProps({ canFork: () => true })
+  const [inspect, edit, fork] = view.findAll('.qt-suggestion button')
+  await edit.trigger('click')
+  expect(view.emitted('open-params-step')).toEqual([['timing_opt']])
+  await fork.trigger('click')
+  expect(view.emitted('fork-suggestion')).toEqual([
+    [{ key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }],
+  ])
+  const result = structuredClone(report)
+  Object.assign(result.parameters.preview, {
+    firstAffected: 'timing_opt',
+    affected: ['timing_opt', 'sta'],
+    changes: [
+      {
+        key: 'timing_opt.hold_margin',
+        before: 0.1,
+        after: 0.05,
+        changed: true,
+        firstAffected: 'timing_opt',
+      },
+    ],
+    cost: {
+      elapsedSeconds: 23,
+      peakRssMiB: 112,
+      coveredSteps: ['timing_opt', 'sta'],
+      missingSteps: [],
+    },
+  })
+  source.read.mockResolvedValueOnce({ ok: true, report: result })
+  await inspect.trigger('click')
+  await flushPromises()
+  expect(source.read).toHaveBeenLastCalledWith(
+    {
+      objectives: ['sta_setup_wns'],
+      overrides: ['timing_opt.hold_margin=0.05'],
+      expectedRevision: 12,
+    },
+    expect.any(AbortSignal),
+  )
+  const impact = view.get('.qt-impact')
+  expect(impact.text()).toContain('timing_opt → sta')
+  expect(impact.text()).toContain('112 MiB')
+  expect(impact.text()).toContain('23 s')
+  await impact.get('.ea-link').trigger('click')
+  await flushPromises()
+  expect(view.find('.qt-impact').exists()).toBe(false)
   setLocale('en')
   await flushPromises()
-  expect(view.get('h2').text()).toBe('Project tuning')
-  expect(view.text()).toContain('See QoR for scores and the original checks for signoff')
-  await view.get('[data-action=qor]').trigger('click')
-  expect(view.emitted('overview')).toEqual([[]])
-  expect(source.read).toHaveBeenCalledTimes(1)
+  expect(view.get('h2').text()).toBe('Tuning advisor')
+  await view.get('[data-action=compare]').trigger('click')
+  expect(view.emitted('open-project-compare')).toEqual([[]])
 })
 
 it('opens the evidence behind ECC guidance without proposing another action or value', async () => {
@@ -301,27 +236,9 @@ it('opens the evidence behind ECC guidance without proposing another action or v
   expect(view.findAll('.qt-decision')).toHaveLength(1)
   expect(view.find('.qt-legacy').exists()).toBe(false)
   await view.get('[data-action=resolve_blockers] header button').trigger('click')
-  expect(view.get('[data-quality-tab=diagnostics]').attributes('aria-pressed')).toBe(
-    'true',
-  )
+  expect(view.get('.qt-blocked').attributes('open')).toBeDefined()
   expect(view.findAll('.qa-origin')).toHaveLength(report.findings.length)
   expect(view.find('.qt-suggestion').exists()).toBe(false)
-  expect(source.read).toHaveBeenCalledTimes(1)
-})
-
-it('routes a workspace link to parameter preview or history without submitting edits', async () => {
-  const source = sourceFor()
-  const view = mount(QualityPanel, {
-    props: { source, revision: 12, initialSection: 'parameters' },
-  })
-  await flushPromises()
-  expect(view.get('[data-quality-tab=parameters]').attributes('aria-pressed')).toBe(
-    'true',
-  )
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
-  await view.setProps({ initialSection: 'resources' })
-  expect(view.get('[data-quality-tab=resources]').attributes('aria-pressed')).toBe('true')
-  expect(view.get('input[inputmode=numeric]').isVisible()).toBe(true)
   expect(source.read).toHaveBeenCalledTimes(1)
 })
 
@@ -357,7 +274,7 @@ it('explains evidence gaps in both languages without translating source IDs or u
     step: 'custom_step',
   }))
   const view = await render(sourceFor(report))
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+
   for (const locale of ['zh-CN', 'en'] as const) {
     setLocale(locale)
     await flushPromises()
@@ -374,89 +291,28 @@ it('explains evidence gaps in both languages without translating source IDs or u
   }
 })
 
-it('links a recorded constraint to its source, exact path and baseline without a second verdict', async () => {
-  const source = sourceFor()
-  const view = await render(source)
-  expect(source.read).toHaveBeenCalledExactlyOnceWith(
-    { expectedRevision: 12 },
-    expect.any(AbortSignal),
-  )
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
-  expect(view.find('[data-state]').exists()).toBe(false)
-  expect(view.text()).toContain('调优约束与观察记录')
-  expect(view.text()).toContain('门禁拦截')
-  expect(view.text()).toContain('部分完成')
-  expect(view.text()).toContain('synthesis → harden')
-  expect(view.get('.qa-origin').text()).toContain('门禁')
-  expect(view.get('.qa-origin').text()).toContain('来源')
-  expect(view.get('.qa-origin').text()).toContain('qor.sta.setup_closed')
-  expect(view.get('.qa-finding[data-tone=warn]').text()).toContain('qor.sta.drv_clean')
-  expect(view.text()).toContain('sta.qor')
-  expect(view.text()).toContain('缺少该指标的实测值')
-  await view.get('[data-action=inspect_io_constraints]').trigger('click')
-  for (const item of [
-    '-7.93 ps',
-    '-0.007927509456422 ns',
-    'io_master_arvalid',
-    'hold450',
-    'slow',
-    'typical',
-    '相同端点',
-    '2.07 ps',
-    '仅供排查',
-    '全芯片路径总数未知',
-    '输出延时',
-  ]) {
-    expect(view.text()).toContain(item)
-  }
-  await view.get('[data-action=locate-path]').trigger('click')
-  expect(source.locate).toHaveBeenCalledWith({
-    kind: 'timing',
-    path: expect.objectContaining({ id: 'path-a', corner: 'slow' }),
-  })
-  await view.get('select').setValue('hold')
-  expect(view.text()).not.toContain('io_master_arvalid')
-  expect(source.read).toHaveBeenCalledTimes(1)
-})
-
-it('opens the exact physical check or worst timing corner selected in a recorded constraint', async () => {
+it.each([
+  ['review_hold_paths', 'timing'],
+  ['inspect_io_constraints', 'timing'],
+  ['review_antenna', 'physical'],
+  ['trace_connectivity', 'verification'],
+  ['inspect_geometry', 'verification'],
+  ['review_power_model', 'power'],
+  ['unknown', 'convergence'],
+])('jumps from %s to the outer %s tab', async (action, tab) => {
   const report = sample()
-  report.timing.hold.wnsCorner = 'hold_only'
-  report.findings[0]!.action = 'trace_connectivity'
-  report.findings[1]!.action = 'review_hold_paths'
+  Object.assign(report.findings[0], {
+    action,
+    step: 'new_step',
+    gate: null,
+    metric: null,
+  })
   const source = sourceFor(report)
   const view = await render(source)
-  const inspect = async (entry: string) => {
-    await view.get('[data-quality-tab=diagnostics]').trigger('click')
-    await view.get(entry).trigger('click')
-  }
-  for (const [link, check] of [
-    ['[data-action=trace_connectivity]', 'lvs'],
-    ['[data-metric=drc]', 'drc'],
-    ['[data-metric=lvs]', 'lvs'],
-  ] as const) {
-    await inspect(link)
-    expect(view.get('[data-check][aria-pressed=true]').attributes('data-check')).toBe(
-      check,
-    )
-  }
-  for (const [link, check, corner] of [
-    ['[data-action=review_hold_paths]', 'hold', 'hold_only'],
-    ['[data-metric=setup]', 'setup', 'slow'],
-    ['[data-metric=hold]', 'hold', 'hold_only'],
-  ] as const) {
-    await inspect(link)
-    expect(view.get<HTMLSelectElement>('[aria-label="路径类型"]').element.value).toBe(
-      check,
-    )
-    expect(view.get<HTMLSelectElement>('[aria-label="路径角"]').element.value).toBe(
-      corner,
-    )
-  }
+  await view.get('[data-action=' + action + ']').trigger('click')
+  expect(view.emitted('navigate-tab')).toEqual([[tab]])
   expect(source.read).toHaveBeenCalledTimes(1)
-  expect(source.locate).not.toHaveBeenCalled()
 })
-
 it('takes a source check to its matching evidence, execution record or existing QoR view', async () => {
   const report = sample()
   report.findings[0]!.action = 'verify_coverage'
@@ -464,7 +320,7 @@ it('takes a source check to its matching evidence, execution record or existing 
   report.findings.push({ ...report.findings[1]!, id: 'check.qor', action: 'review_gate' })
   const source = sourceFor(report)
   const view = await render(source)
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+
   expect(view.find('.qa-section details[open]').exists()).toBe(false)
   await view.get('[data-action=verify_coverage]').trigger('click')
   expect(view.get('.qa-section details[open]').text()).toContain('step.stats')
@@ -472,57 +328,19 @@ it('takes a source check to its matching evidence, execution record or existing 
   expect(view.findAll('.qa-section details[open]')).toHaveLength(2)
   expect(view.get('.qa-section details[open]').text()).toContain('synthesis → harden')
   await view.get('[data-action=review_gate]').trigger('click')
-  expect(view.emitted('overview')).toEqual([[]])
+  expect(view.emitted('navigate-tab')).toEqual([['overview']])
   expect(source.read).toHaveBeenCalledTimes(1)
-})
-
-it('keeps explicit physical totals apart from previews, correlations and unavailable coordinates', async () => {
-  const source = sourceFor()
-  const view = await render(source)
-  await view.get('[data-quality-tab=physical]').trigger('click')
-  expect(view.text()).toContain('MET2')
-  expect(view.text()).toContain('311.65, 397.405, 311.75, 397.475')
-  expect(view.text()).toContain('仅作空间关联')
-  expect(view.text()).toContain('不能仅凭早期溢出判定布线失败或需要扩面积')
-  setLocale('en')
-  await flushPromises()
-  expect(view.text()).toContain('Check post-route measurements.')
-  setLocale('zh-CN')
-  await flushPromises()
-  await view.get('[data-action=locate-drc]').trigger('click')
-  expect(source.locate).toHaveBeenCalledWith({
-    kind: 'drc',
-    rule: 'spacing',
-    layer: 'MET2',
-  })
-  await view.get('[data-check=lvs]').trigger('click')
-  expect(view.text()).toContain('LVS · 5757')
-  expect(view.text()).toContain('DBU')
-  expect(view.text()).toContain('10, 20, 30, 40')
-  expect(view.text()).toContain('明细可能只覆盖部分标记')
-  expect(view.text()).not.toContain('仅凭早期溢出')
-  expect(view.text()).not.toContain('MET2')
-  setLocale('en')
-  await view.get('[data-quality-tab=power]').trigger('click')
-  expect(view.text()).toContain('Synthetic model')
-  expect(view.text()).toContain('0 µW')
-  await view.get('[data-quality-tab=stages]').trigger('click')
-  expect(view.text()).toContain('custom_area')
-  expect(view.text()).toContain('2 / 3')
-  expect(view.findAll('circle')).toHaveLength(2)
-  expect(view.findAll('line')).toHaveLength(0)
 })
 
 it('retains the last successful report after stale history refreshes, then re-reads the baseline', async () => {
   const source = sourceFor()
   const view = await render(source)
-  await view.get('[data-quality-tab=resources]').trigger('click')
+
   source.read.mockResolvedValueOnce({ ok: false, error: 'stale' })
-  await view.get('input[inputmode=numeric]').setValue('5')
-  await view.get('form').trigger('submit')
+  await view.get('[data-action=refresh]').trigger('click')
   await flushPromises()
   expect(source.read).toHaveBeenLastCalledWith(
-    { historyLimit: 5, expectedRevision: 12 },
+    { expectedRevision: 12 },
     expect.any(AbortSignal),
   )
   expect(view.get('[role=alert]').text()).toContain('工作区已更新')
@@ -537,11 +355,9 @@ it('retains the last successful report after stale history refreshes, then re-re
 it('focuses a finding parameter without writing or pre-filling a proposed value', async () => {
   const source = sourceFor()
   const view = await render(source)
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+
   await view.get('.qa-finding .qa-tags button').trigger('click')
-  expect(view.get('[data-quality-tab=parameters]').attributes('aria-pressed')).toBe(
-    'true',
-  )
+  expect(view.get('.qt-manual').attributes('open')).toBeDefined()
   expect(view.get('.qa-tuning').text()).toContain('floorplan.core_util')
   expect(view.get('.qa-tuning').text()).toContain('0.7')
   expect(view.get('.qa-tuning').text()).toContain('0.4')
@@ -571,12 +387,12 @@ it('shows unsupported settings only as historical evidence, including expanded l
   report.findings[1]!.relatedKeys = [original.key, 'partial.missing_record', key]
   const source = sourceFor(parseQualityAnalysisReport(report))
   const view = await render(source)
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
+
   const rows = () =>
     view
       .findAll('.qa-section .qa-tags .qa-source')
       .filter((row) => row.text().includes(key))
-  expect(rows()).toHaveLength(3)
+  expect(rows()).toHaveLength(2)
   expect(rows().every((row) => row.text().includes('原生工具不支持，仅供追溯'))).toBe(
     true,
   )
@@ -584,7 +400,7 @@ it('shows unsupported settings only as historical evidence, including expanded l
     'partial.missing_record · 未提供参数记录',
   )
   expect(view.findAll('.qa-section .qa-tags button').map((item) => item.text())).toEqual(
-    Array(3).fill(original.key + ' ↗'),
+    Array(2).fill(original.key + ' ↗'),
   )
   setLocale('en')
   await flushPromises()
@@ -605,7 +421,7 @@ it('discards mismatched revisions and never exposes transport error details', as
   expect(view.text()).not.toContain('sensitive')
   expect(view.text()).toContain('无法读取报告')
   await view.get('[role=alert] button').trigger('click')
-  expect(view.emitted('overview')).toEqual([[]])
+  expect(view.emitted('navigate-tab')).toEqual([['overview']])
 })
 
 it('cancels active reads when the user leaves a workspace', async () => {
@@ -627,44 +443,4 @@ it('distinguishes tiny negative slack, signed zero, unavailable values and measu
   expect(formatValue(0, 'ns')).toBe('0 ns')
   expect(slackPs(-1e-9)).toBe('-0.000001 ps')
   expect(slackPs(null)).toBe('—')
-})
-
-it('selects measured peaks independently without promoting generated settings to anomalies', async () => {
-  const report = sample()
-  report.parameters.records[0]!.status = 'adjusted'
-  report.findings = []
-  const base = {
-    tool: 'engine',
-    elapsedSeconds: null,
-    peakRssMiB: null,
-    failed: 0,
-    excluded: 0,
-    reference: 'none' as const,
-    sourceIds: [],
-    conditions: [],
-  }
-  report.history.steps = [
-    { ...base, step: 'layout', currentSeconds: 18, currentPeakRssMiB: null },
-    { ...base, step: 'optimization', currentSeconds: 0, currentPeakRssMiB: 125.75 },
-    { ...base, step: 'verification', currentSeconds: 4, currentPeakRssMiB: 98 },
-  ]
-  const view = await render(sourceFor(report))
-  await view.get('[data-quality-tab=diagnostics]').trigger('click')
-  expect(view.get('[data-resource=elapsed] dd').text()).toBe('18 s · layout')
-  expect(view.get('[data-resource=memory] dd').text()).toBe('125.75 MiB · optimization')
-  expect(view.text()).toContain('仅有一个工作区作为参考')
-  expect(view.get('.qa-section').text()).not.toContain('floorplan.core_util')
-  await view.get('[data-action=resources]').trigger('click')
-  expect(view.get('[data-quality-tab=resources]').attributes('aria-pressed')).toBe('true')
-  expect(formatValue(11234567)).toBe('11234567')
-})
-
-it('explains rounded signed zero while keeping the path slack and NVP independent', async () => {
-  const q = sample()
-  q.timing.setup.tnsNs = -0
-  const view = await render(sourceFor(q))
-  await view.get('[data-quality-tab=timing]').trigger('click')
-  expect(view.text()).toContain('报告含负零')
-  expect(view.text()).toContain('-0 ns')
-  expect(view.text()).toContain('-7.93 ps')
 })

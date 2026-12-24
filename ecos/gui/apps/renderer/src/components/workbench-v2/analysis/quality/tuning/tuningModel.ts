@@ -7,12 +7,14 @@ import {
 
 export const limits = QUALITY_ANALYSIS_LIMITS
 export type Query = QualityAnalysisRequest
-export type TuningReport = Pick<
-  QualityAnalysisReport,
-  'workspaceId' | 'workspaceRevision' | 'history' | 'comparison' | 'parameters' | 'tuning'
->
+export type TuningReport = QualityAnalysisReport
 export type Decision = NonNullable<TuningReport['tuning']>
-export type TuningSection = 'comparison' | 'parameters' | 'resources'
+export type ForkSuggestion = {
+  key: string
+  value: NonNullable<Decision['selection']>['to']
+  fromStep: string
+}
+export type CanFork = (suggestion: ForkSuggestion) => boolean
 export type EvidencePage = 'timing' | 'physical' | 'power' | 'stages' | 'diagnostics'
 export type ParameterDraft = { key: string; value: string }
 
@@ -41,7 +43,7 @@ export function catalogPreviewAvailable(
   )
 }
 
-/** A tab can change only its own inputs. Empty fields clear the corresponding option. */
+/** Preserve unrelated inputs across previews. Empty fields clear the corresponding option. */
 export function buildQuery(current: Query, changes: Query): Query {
   const options = { ...current, ...changes }
   delete options.expectedRevision
