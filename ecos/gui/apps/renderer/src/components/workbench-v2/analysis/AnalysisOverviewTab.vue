@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ICS55_AUTO_CORE_UTIL_FLOOR, isProtectedWorkspaceParameter } from '@ecos/ai-core'
+import type { EccQorSnapshotPrescription } from '@ecos-studio/shared'
 import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import { engineeringStage } from '../workspaceJourney'
 import type {
@@ -22,6 +24,7 @@ import {
   mw,
   ns,
   num,
+  ratioOrPct,
   pct,
   ratio,
   wire,
@@ -34,6 +37,7 @@ import {
   formatParamPatchEntries,
   formatRootCauseTitle,
 } from '@/views/project-management/diagnosisFormat'
+import PrescriptionPreview from './PrescriptionPreview.vue'
 import AnalysisEmptyState from './AnalysisEmptyState.vue'
 import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
 const props = defineProps<OverviewProps>()
@@ -45,9 +49,46 @@ watch(
   () => (compare.value = false),
 )
 const ext = computed(() => props.comparison?.qorSnapshotExtension)
+const pathType = computed(() => {
+  const type = ext.value?.criticalPathAnatomy?.analysisType
+  return type && /^(hold|min)$/i.test(type)
+    ? 'Hold'
+    : type && /^(setup|max)$/i.test(type)
+      ? 'Setup'
+      : type
+})
 const allowed = useTuningEligibility(() =>
   Boolean(ext.value?.prescriptions?.some((item) => item.paramPatch)),
 )
+// A copied command would apply the entire historical patch. Do not offer a
+// partial or stale command when any of its settings fails the current checks.
+function canPreview(item: EccQorSnapshotPrescription) {
+  const patch = Object.entries(item.paramPatch)
+  const metrics = props.specMetrics
+  const fixed = metrics && 'fixedOutline' in metrics && metrics.fixedOutline === true
+  return (
+    patch.length > 0 &&
+    patch.every(([key, value]) => {
+      const name = key
+        .slice(key.lastIndexOf(':') + 1)
+        .trim()
+        .toLowerCase()
+      const literal = Array.isArray(value) ? JSON.stringify(value) : String(value)
+      if (!allowed.value(key) || isProtectedWorkspaceParameter(name, literal))
+        return false
+      if (fixed && name.startsWith('floorplan.')) return false
+      if (
+        name !== 'floorplan.core_util' &&
+        name !== 'floorplan.die_builder.die_util.utilization'
+      )
+        return true
+      const ratio = typeof value === 'string' ? Number(value) : value
+      return (
+        typeof ratio === 'number' && ratio >= ICS55_AUTO_CORE_UTIL_FLOOR && ratio <= 1
+      )
+    })
+  )
+}
 const blockers = computed(() =>
   buildClosureBlockers(
     props.snapshot,
@@ -76,7 +117,9 @@ const signoffDone = computed(() => {
   )
 })
 const verdict = computed(() => {
-  const failures = blockers.value.filter((row) => row.severity !== 'warn').length
+  const failures = blockers.value.filter(
+    (row) => row.severity === 'fail' || row.severity === 'blocked',
+  ).length
   const feasibilityVerdict = ext.value?.feasibility.verdict
   if (failures) {
     if (feasibilityVerdict === 'TIMING_FAIL') {
@@ -111,6 +154,7 @@ const items = computed<AnalysisKpi[]>(() => {
   const spec = props.specMetrics
   const w = physical?.wirelength
   const p = power?.power
+  const frequency = blockers.value.find((row) => row.id === 'frequency')
   const gates = v ? gateTones(v) : null
   const emir = power?.emir
   const emTone: AnalysisTone = !emir?.available
@@ -132,7 +176,7 @@ const items = computed<AnalysisKpi[]>(() => {
       ]
         .filter(Boolean)
         .join(' · '),
-      tone: blockers.value.some((b) => b.id === 'frequency') ? 'bad' : 'neutral',
+      tone: frequency ? (frequency.severity === 'warn' ? 'warn' : 'bad') : 'neutral',
     },
     {
       label: t('timingDrv'),
@@ -358,7 +402,10 @@ const available = computed(() => {
       </section>
       <section v-if="ext?.criticalPathAnatomy" class="ea-card">
         <header class="ea-toolbar">
-          <h3>{{ t('criticalPath') }}</h3>
+          <h3>
+            {{ t('criticalPath') }}
+            <span class="ea-pill">{{ pathType }}</span>
+          </h3>
           <div class="ea-row">
             <span class="ea-pill">{{
               formatBottleneckClass(ext.criticalPathAnatomy.bottleneckClass)
@@ -377,8 +424,13 @@ const available = computed(() => {
               >{{ t('logicLevels') }} · {{ ext.criticalPathAnatomy.logicLevels }}</span
             >
             <span class="ea-muted">
-              {{ t('cellNetSplit') }} · {{ pct(ext.criticalPathAnatomy.cellDelayPct) }} /
-              {{ pct(ext.criticalPathAnatomy.netDelayPct) }}
+              {{ t('cellNetSplit') }} ·
+              {{
+                ratioOrPct(
+                  ext.criticalPathAnatomy.cellDelayPct,
+                  ext.criticalPathAnatomy.netDelayPct,
+                )
+              }}
             </span>
           </div>
           <small
@@ -427,6 +479,11 @@ const available = computed(() => {
                 >{{ entry }}</code
               >
             </div>
+            <PrescriptionPreview
+              v-if="canPreview(item)"
+              :item="item"
+              @open="emit('open-params-step', $event)"
+            />
             <small v-if="item.expectedImpact" class="ea-muted">
               {{ t('expectedImpact') }} · {{ item.expectedImpact }}
             </small>

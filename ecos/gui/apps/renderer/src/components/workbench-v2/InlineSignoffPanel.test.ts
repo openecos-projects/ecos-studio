@@ -7,6 +7,7 @@ import InlineSignoffPanel from './InlineSignoffPanel.vue'
 import SignoffChecklistTable from './SignoffChecklistTable.vue'
 
 const reviewPackage = vi.fn()
+const emptyManifest = ref(false)
 const refresh = vi.fn()
 const confirmExport = vi.fn()
 const save = vi.fn()
@@ -61,7 +62,23 @@ vi.mock('@/composables/useSignoffPackageExport', () => ({
       signoffPackageReview: computed(() => ({
         visible: visible.value,
         loading: false,
-        result: visible.value ? result : null,
+        result: visible.value
+          ? emptyManifest.value
+            ? {
+                ...result,
+                status: 'blocked',
+                groups: [
+                  {
+                    id: 'harden',
+                    label: 'Harden',
+                    expected: 0,
+                    available: 0,
+                    summary: 'No requirements',
+                  },
+                ],
+              }
+            : result
+          : null,
       })),
       canConfirmSignoffPackageExport: visible,
       exportSignoffPackage: () => {
@@ -210,4 +227,48 @@ it('loads the preview on demand without saving or printing', async () => {
   expect(load).toHaveBeenCalledOnce()
   expect(wrapper.get('details table').text()).toContain('WNS')
   expect(save).not.toHaveBeenCalled()
+})
+
+it('replaces an empty manifest with upstream causes and prevents incomplete macro export', async () => {
+  const { wrapper, button } = render()
+  await wrapper.setProps({
+    findings: [
+      {
+        id: 'quality.sta.setup_closed',
+        state: 'failed',
+        step: 'sta',
+        blocked: true,
+        category: 'quality_gate',
+        title: 'STA setup',
+        summary: 'negative WNS',
+      },
+    ],
+  })
+  emptyManifest.value = true
+  try {
+    await button('Review Signoff Package').trigger('click')
+    expect(wrapper.text()).toContain('Blocked / Unavailable')
+    expect(wrapper.get('.delivery').text()).toContain('STA setup')
+    expect(wrapper.text()).not.toContain('0/0')
+    expect(wrapper.text()).not.toContain('No requirements')
+    expect(button('Export Signoff Package').attributes('disabled')).toBeDefined()
+  } finally {
+    emptyManifest.value = false
+  }
+  await wrapper.setProps({
+    findings: [
+      {
+        id: 'missing_macro_gds',
+        state: 'warning',
+        step: 'filler',
+        blocked: false,
+        category: 'physical',
+        title: 'Macro',
+        summary: 'SRAM_32',
+      },
+    ],
+  })
+  expect(wrapper.get('.delivery').text()).toContain('Not foundry tapeout GDS')
+  expect(wrapper.get('.delivery').text()).toContain('SRAM_32')
+  expect(button('Export Signoff Package').attributes('disabled')).toBeDefined()
 })

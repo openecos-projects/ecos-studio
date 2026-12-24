@@ -4,6 +4,39 @@ import { stepToken } from '../workspaceJourney'
 
 const labels = {
   ...analysisTabLabels,
+  softTarget: ['Soft target missed', '未满足软目标'],
+  fmaxEstimate: [
+    'Setup is closed. Estimated Fmax is advisory for multicycle paths or generated clocks.',
+    '多周期/生成时钟估算 Fmax 仅供参考，实测 Setup 已闭合。',
+  ],
+  patchPreview: ['Parameter patch preview', '参数补丁预览'],
+  copyCli: ['Copy CLI command', '复制 CLI 命令'],
+  cliVars: [
+    'Set PROJECT, WORKSPACE and a new CANDIDATE before running.',
+    '运行前请设置 PROJECT、WORKSPACE 和新的 CANDIDATE。',
+  ],
+  closePreview: ['Close preview', '关闭预览'],
+  normalizedPower: ['Normalized power', '归一化功耗'],
+  priors: ['Priors', '先验来源'],
+  macroModel: [
+    'Macro power model unverified. A zero group total may indicate missing models or state functions. Check the macro libraries.',
+    '宏功耗建模未确认。分组为零可能源于模型或状态函数缺失，请核对宏库。',
+  ],
+  emirRisk: [
+    'Exploratory or partial supply coverage. IR drop may be underestimated.',
+    '探索性分析或供电覆盖不完整，IR 压降可能被低估。',
+  ],
+  missingContacts: ['Supplies missing contacts', '接触不完整的供电项'],
+  unmappedCurrent: ['Unmapped supply / ground current', '未映射电源 / 地电流'],
+  growth: ['Cell growth vs synthesis', '相对综合阶段的单元增长'],
+  sharpest: ['Sharpest growth', '增长最快阶段'],
+  finalGrowth: ['Final cell growth', '最终单元增长'],
+  unavailablePreview: [
+    'Detail preview unavailable ({0} total). Inspect in Chip Viewer or export CSV when details are loaded.',
+    '明细预览不可用（总计 {0} 条，请在 Chip Viewer 查看或在明细载入后导出 CSV）。',
+  ],
+  showing: ['Showing first {0}', '仅展示前 {0} 条'],
+  macroGds: ['Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS'],
   loading: ['Loading analysis…', '正在加载分析…'],
   empty: ['No results yet', '暂无分析结果'],
   run: ['Run {0} in Flow to generate these results.', '在流程中运行{0}以生成分析结果。'],

@@ -7,7 +7,7 @@ import measurement from '../../../../packages/ai-core/src/__tests__/timing.json'
 import { runPpaTool, ppaIntent } from './aiRunner/ppaTool'
 import { createPpaPreflight } from './ai/ppaPreflight'
 import { geometry } from './estimateTestGeometry'
-import { TimingEstimateService } from './timingEstimateService'
+import { TimingEstimateService, timingEstimateTimeout } from './timingEstimateService'
 
 const real = '/var/tmp/ecos-factory-ecc05/ecc-source'
 const gcd = new URL('../../../../../../ecc/docs/examples/gcd/gcd.v', import.meta.url)
@@ -359,5 +359,120 @@ it('does not replace a cancellation envelope with an external abort reason', asy
   ).rejects.toMatchObject({
     code: 'ECC_TIMING_ESTIMATE_CANCELLED',
     ecos_error: { code: 'operation.cancelled' },
+  })
+})
+
+it('uses the project directly with its PDK overrides, frequency and filelist directives', async () => {
+  const { service, root, log } = await mockCli(`
+    test "$PWD" = "$FIXTURE" || exit 2
+    grep -q '+define+WITH_IO' rtl.f || exit 2
+    grep -q 'ram.lib' ecc.toml || exit 2
+    cat "$FIXTURE/$1"`)
+  await writeFile(
+    join(root, 'ecc.toml'),
+    `
+[design]
+rtl = ["rtl.f"]
+frequency_mhz = 175
+[pdk]
+name = "ics55"
+[pdk.overrides]
+lefs = ["/private/io.lef", "/private/ram.lef"]
+libs = ["/private/io.lib", "/private/ram.lib"]
+`,
+  )
+  await writeFile(join(root, 'rtl.f'), '+define+WITH_IO\ntop.sv\n')
+  const project = { workspacePath: root, targetProfile: 'free' }
+  await service.run(1, project, resolve)
+  expect(await log()).toContain('--frequency-mhz 175')
+  await writeFile(
+    join(root, 'timing-estimate'),
+    JSON.stringify({
+      ...measurement,
+      status: 'failed',
+      warnings: [
+        'note',
+        '/private/top.v:14: ERROR: unknown module PDBSDU token=hidden-key',
+        'ERROR: second',
+      ],
+    }),
+  )
+  const error = await service.run(1, project, resolve).catch((e: unknown) => e)
+  expect(String(error)).toMatch(/Yosys.*PDBSDU.*ics55.*io.lef.*ram.lef.*io.lib.*ram.lib/)
+  expect(String(error) + JSON.stringify(error)).not.toMatch(/hidden-key|private|second/)
+})
+
+it('retains measured area after a structured STA timeout without claiming timing', async () => {
+  const { root, service } = await mockCli(
+    'cat "$FIXTURE/$1"; if [ "$1" = timing-estimate ]; then exit 1; fi',
+  )
+  await writeFile(
+    join(root, 'timing-estimate'),
+    JSON.stringify({
+      ...measurement,
+      status: 'sta_failed',
+      postSynthSta: null,
+      criticalPaths: [],
+      warnings: ['Post-synthesis STA timed out'],
+    }),
+  )
+  const result = await service.run(1, input, resolve)
+  expect(result.measurement.warnings.join()).toContain('STA 超时')
+  expect(result.measurement.postSynthSta).toBeNull()
+  expect(result.physicalEstimate?.dieAreaUm2).toBeGreaterThan(0)
+  expect(result.measurement.areaMeasurement?.macroInventory).toEqual(
+    measurement.areaMeasurement.macroInventory,
+  )
+})
+
+it('reads a completed synthesis checkpoint on wall timeout and still supports projections', async () => {
+  const { root, service } = await mockCli(
+    `
+    if [ "$1" = timing-estimate ]; then
+      mkdir -p "$TMPDIR/out"
+      cp "$FIXTURE/area" "$TMPDIR/out/measurement.json"
+      sleep 30 & wait
+    else
+      cat "$FIXTURE/$1"
+    fi`,
+    350,
+  )
+  await writeFile(join(root, 'area'), JSON.stringify(measurement.areaMeasurement))
+  const result = await service.run(1, input, resolve)
+  expect(result.measurement.warnings.join()).toContain('STA 超时')
+  expect(result.measurement.areaMeasurement?.mappedStdCellAreaUm2).toBe(
+    measurement.areaMeasurement.mappedStdCellAreaUm2,
+  )
+  expect(
+    service.whatIf(1, { snapshotId: result.snapshotId, targetProfile: 'free' })
+      .physicalEstimate?.dieAreaUm2,
+  ).toBeGreaterThan(0)
+})
+
+it('uses a five-minute default and accepts a positive timing timeout', () => {
+  expect(timingEstimateTimeout('')).toBe(300_000)
+  expect(timingEstimateTimeout('-5')).toBe(300_000)
+  expect(timingEstimateTimeout('900000')).toBe(900_000)
+})
+
+it('reports measured Yosys facts when legacy ECC times out before publishing JSON', async () => {
+  const { service } = await mockCli(
+    `
+    scratch="$TMPDIR/ecc-timing-test"
+    mkdir -p "$scratch/feature"
+    echo '{"design":{"area":123.5,"num_cells":94858}}' > "$scratch/feature/synthesis_stat.json"
+    echo '2 macros, 94,858 cells' > "$scratch/sta.log"
+    sleep 30 & wait`,
+    350,
+  )
+  await expect(service.run(1, input, resolve)).rejects.toMatchObject({
+    code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+    message: expect.stringMatching(/STA 超时.*123.5.*94858.*宏单元 2/),
+    details: {
+      stage: 'post_synth_sta',
+      yosysAreaUm2: 123.5,
+      cellCount: 94858,
+      macroCount: 2,
+    },
   })
 })

@@ -95,6 +95,62 @@ function invalidDocument() {
   )
 }
 
+export const staTimeoutWarning = 'Post-Synth STA 超时，已保留综合实测面积和宏单元统计。'
+
+function diagnostics(document: Record<string, unknown>) {
+  const area = record(document.areaMeasurement)
+  return [
+    document.error,
+    document.failure,
+    ...(Array.isArray(document.warnings) ? document.warnings : []),
+    ...(Array.isArray(area?.warnings) ? area.warnings : []),
+  ]
+    .map((item) =>
+      typeof item === 'string' ? item : (record(item)?.message ?? record(item)?.summary),
+    )
+    .filter((item): item is string => typeof item === 'string')
+    .flatMap((item) => item.split(/\r?\n/))
+}
+
+function errorSummary(document: Record<string, unknown>) {
+  const line = diagnostics(document).find((item) =>
+    /\b(?:error|fatal|failed|unknown module|unresolved|exited with code|timed? out|timeout)\b/i.test(
+      item,
+    ),
+  )
+  if (!line) return ''
+  // Keep just the diagnostic, removing location prefixes, local paths and secrets.
+  return desktopText(
+    line
+      .replace(/^.*?\b(error|fatal):/i, '$1:')
+      .replace(/(?:[A-Za-z]:)?[\\/][^\s,'"]+/g, '[path]')
+      .replace(
+        /\b(?:credential|token|password|key|secret|api[_-]?key)\s*[:=].*$/i,
+        '[REDACTED]',
+      )
+      .trim(),
+  ).slice(0, 220)
+}
+
+export function withMeasurementLibraries(error: unknown, pdk: string, paths: string[]) {
+  const envelope = readEnvelope(error)
+  if (envelope?.code !== 'operation.compilation_failed') return error
+  const libraries = [
+    ...new Set(
+      paths
+        .map((path) => path.split(/[\\/]/).pop())
+        .filter((name) => name && /^[\w.+-]+\.(?:lib|lef)(?:\.gz)?$/i.test(name)),
+    ),
+  ]
+  const family = /^[\w.-]{1,50}$/.test(pdk) ? pdk : 'ECC 默认'
+  const summary =
+    'PDK ' +
+    family +
+    ' · LEF / Liberty（含 IO、Macro）' +
+    (libraries.length ? libraries.join(', ') : '使用 PDK 默认库')
+  return asError({ ...envelope, message: desktopText(envelope.message + ' ' + summary) })
+}
+
 function failureStatus(
   args: string[],
   document: Record<string, unknown>,
@@ -133,10 +189,22 @@ function failureStatus(
       : status === 'sta_failed'
         ? 'ECC 静态时序分析失败，请检查时钟和 SDC。'
         : 'ECC 综合失败，请检查设计和综合配置。'
-  return measurementError('operation.compilation_failed', message, undefined, details)
+  const stage =
+    status === 'sta_failed' ||
+    (record(document.areaMeasurement)?.status === 'complete' &&
+      status === 'resource_limit')
+      ? 'Post-Synth STA'
+      : 'Yosys'
+  const summary = errorSummary(document)
+  return measurementError(
+    'operation.compilation_failed',
+    [stage, message, summary].filter(Boolean).join(' · '),
+    undefined,
+    details,
+  )
 }
 
-/** Each stream is a separate document. No subprocess text belongs in an IPC exception. */
+/** Decode each stream independently. Never forward raw subprocess streams to IPC. */
 export function decodeMeasurementOutput(
   args: string[],
   exit: number | null,
@@ -176,8 +244,21 @@ export function decodeMeasurementOutput(
   if (
     typeof document?.status === 'string' &&
     ['failed', 'resource_limit', 'sta_failed'].includes(document.status)
-  )
+  ) {
+    if (
+      args[0] === 'timing-estimate' &&
+      (exit === 0 || exit === 1) &&
+      (document.status === 'sta_failed' || document.status === 'resource_limit') &&
+      record(document.areaMeasurement)?.status === 'complete' &&
+      diagnostics(document).some((line) =>
+        /\b(?:timed? out|timeout|wall_timeout)\b/i.test(line),
+      )
+    ) {
+      // The timing service validates the entire snapshot and its profile before use.
+      return { ...document, status: 'sta_failed', warnings: [staTimeoutWarning] }
+    }
     throw failureStatus(args, document, exit)
+  }
   if (exit === 0) {
     if (!document) throw invalidDocument()
     return document

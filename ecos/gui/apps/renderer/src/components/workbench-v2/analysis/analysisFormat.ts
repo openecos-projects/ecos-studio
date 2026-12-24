@@ -49,3 +49,10 @@ export function duration(s: Value) {
     's'
   )
 }
+
+export function ratioOrPct(cellPct: Value, netPct: Value) {
+  const factor = cellPct != null && netPct != null && cellPct + netPct <= 1.05 ? 100 : 1
+  return [cellPct, netPct]
+    .map((value) => pct(value == null ? null : value * factor))
+    .join(' / ')
+}

@@ -1,6 +1,8 @@
 import { legacyTuningEligibility } from '@/composables/useTuningEligibility'
 
 const diagnosisTitles = new Map([
+  ['missing_macro_gds', 'Missing macro GDS · Not foundry tapeout GDS'],
+  ['diag.signoff.missing_macro_gds', 'Missing macro GDS · Not foundry tapeout GDS'],
   ['diag.timing.over_provisioned', 'Timing · Over-provisioned'],
   ['diag.timing.setup', 'Timing · Setup'],
   ['diag.timing.hold', 'Timing · Hold'],
@@ -12,6 +14,8 @@ const diagnosisTitles = new Map([
 ])
 
 const rootCauseTitles = new Map([
+  ['missing_macro_gds', 'Missing macro GDS · Not foundry tapeout GDS'],
+  ['signoff.missing_macro_gds', 'Missing macro GDS · Not foundry tapeout GDS'],
   ['setup.caused_by_congestion', 'Setup · Caused by congestion'],
   ['setup.caused_by_hold_bloat', 'Setup · Caused by hold-buffer bloat'],
   ['setup.caused_by_drv_slew', 'Setup · Caused by DRV / slew'],
@@ -69,6 +73,8 @@ export function formatDiagnosisTitle(id: string): string {
 }
 
 const gateNames = new Map([
+  ['quality.gds.macro_complete', 'Macro GDS completeness'],
+  ['GATE_GDS_COMPLETENESS', 'Macro GDS completeness'],
   ['GATE_DRC', 'Design rule checks'],
   ['GATE_LVS', 'Layout versus schematic'],
   ['GATE_LEC', 'Logical equivalence check'],

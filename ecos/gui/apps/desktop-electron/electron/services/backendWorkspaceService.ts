@@ -1,3 +1,5 @@
+import { enrichMacroGds } from './backendWorkspaceMacroGds'
+import { enrichDrcPreview } from './backendWorkspaceDrc'
 import {
   readEngineeringAnalysis,
   enrichLecResources,
@@ -292,10 +294,12 @@ export class BackendWorkspaceService {
   constructor(private readonly options: BackendWorkspaceServiceOptions) {}
 
   async readEngineeringAnalysis(request: unknown) {
-    return readEngineeringAnalysis(
+    const snapshot = await readEngineeringAnalysis(
       request,
       await this.options.workspaceRootProvider.getProjectRoot(),
     )
+    await enrichDrcPreview(snapshot)
+    return snapshot
   }
 
   async readQualityAnalysis(request: unknown): Promise<QualityAnalysisResult> {
@@ -406,6 +410,13 @@ export class BackendWorkspaceService {
     }
     const flow = flowSection(snapshot)
     const checklist = checklistSection(snapshot, flow)
+    if (context.workspaceRoot && request.stepId.toLowerCase() === 'filler')
+      await enrichMacroGds(
+        context.workspaceRoot,
+        flow,
+        checklist,
+        snapshot.snapshot.parameters,
+      )
     const insights = context.flowInsights
     const stages = context.workspaceRoot
       ? await latestStages(context.workspaceRoot, request.stepId).catch(() => [])
@@ -787,6 +798,13 @@ export class BackendWorkspaceService {
     const flow = flowSection(snapshot, liveFlow ?? undefined)
     await enrichLecResources(workspaceRoot, flow)
     const checklist = checklistSection(displaySnapshot, flow)
+    if (displaySnapshot?.ok)
+      await enrichMacroGds(
+        workspaceRoot,
+        flow,
+        checklist,
+        displaySnapshot.snapshot.parameters,
+      )
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
     const readService = this.options.projectManagementReadService
     const corners = await readTimingCorners(

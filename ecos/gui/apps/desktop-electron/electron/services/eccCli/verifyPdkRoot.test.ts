@@ -2,7 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { it, expect, vi } from 'vitest'
-import { createCachedPdkVerifier, verifyIcs55PdkRoot } from './verifyPdkRoot'
+import {
+  createCachedPdkVerifier,
+  pdkVerifyTimeout,
+  verifyIcs55PdkRoot,
+} from './verifyPdkRoot'
 
 it('coalesces verification, invalidates by installation, CLI, stat and TTL, and retries failures', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pdk-cache-'))
@@ -17,7 +21,12 @@ it('coalesces verification, invalidates by installation, CLI, stat and TTL, and 
       liberty: ['lib'],
     }))
     const cached = createCachedPdkVerifier(() => command, verify)
-    const [first, second] = await Promise.all([cached(root), cached(root)])
+    const other = createCachedPdkVerifier(() => command, verify)
+    const [first, second] = await Promise.all([
+      cached(root),
+      cached(root),
+      other(root + '/.'),
+    ])
     expect(first).toEqual(second)
     expect(first.cellLefs).not.toBe(second.cellLefs)
     expect(verify).toHaveBeenCalledTimes(1)
@@ -28,7 +37,11 @@ it('coalesces verification, invalidates by installation, CLI, stat and TTL, and 
     await writeFile(command, '')
     await cached(root)
     expect(verify).toHaveBeenCalledTimes(4)
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000)
+    await cached(root)
+    expect(verify).toHaveBeenCalledTimes(4)
+    clock.mockReturnValue(now + 600_001)
     verify.mockRejectedValueOnce(new Error('invalid PDK'))
     await expect(cached(root)).rejects.toThrow('invalid PDK')
     await cached(root)
@@ -139,4 +152,10 @@ it('passes the exact managed lite profile to ECC instead of assuming standard', 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('allows slow PDK verification and validates the timeout override', () => {
+  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '' })).toBe(120_000)
+  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '35000' })).toBe(35_000)
+  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '-1' })).toBe(120_000)
 })

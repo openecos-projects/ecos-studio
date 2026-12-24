@@ -1,3 +1,6 @@
+import { constants } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import type { PersistedFlow } from './persistedState'
 
@@ -11,6 +14,7 @@ export interface BlockedFlowStep {
 export function terminalState(
   flow: PersistedFlow,
   cancelled: boolean,
+  noOp = false,
 ): EccRuntimeOperation['state'] {
   if (cancelled) return 'cancelled'
   // Advisory execution failures remain in the ledger; they do not fail the flow.
@@ -21,11 +25,10 @@ export function terminalState(
   if (states.some((state) => ['Interrupted', 'Incomplete'].includes(state))) {
     return 'interrupted'
   }
-  if (
-    states.length > 0 &&
-    states.every((state) => ['Success', 'Skipped', 'Unstart'].includes(state))
-  ) {
-    return 'succeeded'
+  if (states.every((state) => ['Success', 'Skipped', 'Unstart'].includes(state))) {
+    if (noOp === true || flow.steps.some((step) => step.state === 'Success'))
+      return 'succeeded'
+    if (states.length) return 'failed'
   }
   return 'interrupted'
 }
@@ -49,4 +52,43 @@ export function flowBlockOutcome(
 ): BlockedFlowStep | null {
   if (kind !== 'flow' || terminal === 'cancelled') return null
   return blockedFlowStep(flow)
+}
+
+// Run records are optional on older ECC versions. Use the same path restrictions
+// as RunTelemetryTail and ignore records belonging to another operation.
+export async function readRunFailure(directory: string, runId: string) {
+  if (!/^[\w.-]+$/.test(runId)) return
+  const log = join(directory, 'log')
+  try {
+    if ((await realpath(log)) !== join(await realpath(directory), 'log')) return
+    const file = await open(
+      join(log, runId + '.run.json'),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    )
+    try {
+      const info = await file.stat()
+      if (!info.isFile() || info.size > 1024 * 1024) return
+      const buffer = Buffer.alloc(info.size)
+      const { bytesRead } = await file.read(buffer)
+      if (bytesRead !== info.size) return
+      const run = JSON.parse(buffer.toString('utf8'))
+      if (!run || (run.run_id != null && run.run_id !== runId)) return
+      const error = run.error
+      const message = typeof error === 'string' ? error : error?.message
+      const hasError =
+        typeof error === 'string'
+          ? error.trim()
+          : error && typeof error === 'object' && Object.keys(error).length
+      if (run.state !== 'failed' && !hasError) return
+      return {
+        code:
+          typeof error?.code === 'string' && error.code.trim() ? error.code : undefined,
+        message: typeof message === 'string' && message.trim() ? message : undefined,
+      }
+    } finally {
+      await file.close()
+    }
+  } catch {
+    return
+  }
 }

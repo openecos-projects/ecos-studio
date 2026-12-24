@@ -17,6 +17,7 @@ import {
   resistance,
   time,
   power,
+  ratioOrPct,
   pct,
 } from './analysisFormat'
 
@@ -54,14 +55,13 @@ it('orders blocked DRVs before failing timing, verification and advisory signals
     'setup',
     'hold',
     'frequency',
-    'cts',
     'drc',
     'lvs',
     'antenna',
     'lec',
     'em',
   ])
-  expect(rows.slice(10).every((row) => row.severity === 'warn')).toBe(true)
+  expect(rows.slice(9).every((row) => row.severity === 'warn')).toBe(true)
   expect(computeAnalysisTabTones(s, null, [])).toEqual({
     overview: 'bad',
     timing: 'bad',
@@ -282,4 +282,40 @@ it('surfaces V5 TIMING_FAIL closure gap, GATE_LEC, and pre-route early warnings 
       title: 'Signoff Gate · Logical equivalence check',
     }),
   )
+  c.qorSnapshotExtension.feasibility.closureGap = 'Unmerged masters: RAM_A (2 instances)'
+  c.qorSnapshotExtension.feasibility.gates[0].id = 'GATE_GDS_COMPLETENESS'
+  c.qorSnapshotExtension.feasibility.gates[0].metrics = []
+  expect(
+    buildClosureBlockers(null, c, null, []).find((row) => row.id === 'macro-gds'),
+  ).toMatchObject({
+    severity: 'blocked',
+    detail: expect.stringContaining('RAM_A (2 instances)'),
+  })
+})
+
+it('only downgrades Fmax with measured clean setup in every corner', () => {
+  const { timing } = fixture()
+  const rows = () =>
+    buildClosureBlockers({ workspacePath: '/test', timing }, null, null, [])
+  const severity = () => rows().find((r) => r.id === 'frequency')?.severity
+  expect(rows().find((r) => r.id === 'cts')).toMatchObject({
+    severity: 'warn',
+    detail: expect.stringContaining('0.053 ns'),
+  })
+  timing.corners[1].setup.wnsNs = 6.968
+  expect(severity()).toBe('fail')
+  timing.corners[1].setup.nvp = 0
+  timing.corners[1].setup.tnsNs = 0
+  expect(severity()).toBe('warn')
+  timing.corners[0].setup.wnsNs = null
+  expect(severity()).toBe('fail')
+  timing.corners = []
+  expect(severity()).toBe('fail')
+})
+
+it('normalizes only complete legacy delay fractions', () => {
+  expect(ratioOrPct(0.9983, 0.0017)).toBe('99.83% / 0.17%')
+  expect(ratioOrPct(99.83, 0.17)).toBe('99.83% / 0.17%')
+  expect(ratioOrPct(0.85, 0.15)).toBe('85% / 15%')
+  expect(ratioOrPct(null, 0.25)).toBe('— / 0.25%')
 })

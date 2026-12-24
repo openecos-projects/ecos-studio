@@ -14,6 +14,9 @@ import {
 } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
+  accessSync,
+  constants,
+  statSync,
   closeSync,
   existsSync,
   openSync,
@@ -89,12 +92,21 @@ import {
 } from './chipViewerVisualIpc'
 
 const BUILD_HINT =
-  'Build them with: cd ecos/chip-viewer && cargo build --release -p chip-viewer-native; then build the ECC CLI package.'
+  'Run cd ecos/chip-viewer && cargo build --release -p chip-viewer-native from the repository root.'
 const VIEWER_STARTUP_HEALTH_CHECK_MS = 800
 /** R-notation orientations accepted by the ECC place_instance operation. */
 const R_ORIENTATIONS = new Set(['R0', 'R90', 'R180', 'R270', 'MX', 'MY', 'MX90', 'MY90'])
 /** Placement status vocabulary accepted by the ECC place_instance operation. */
 const PLACEMENT_STATUSES = new Set(['preserve', 'placed', 'fixed', 'unplaced'])
+function executableFile(path: string) {
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
 type FileExists = (path: string) => boolean
 type EnsureDirectory = (path: string) => Promise<void>
 interface ExecFileResult {
@@ -243,6 +255,7 @@ export interface ChipViewerServiceOptions {
   execFile?: ExecFileRunner
   ensureDirectory?: EnsureDirectory
   fileExists?: FileExists
+  isExecutable?: FileExists
   isPackaged: boolean
   layoutEditRuntime?: LayoutEditRuntime
   /**
@@ -591,6 +604,7 @@ export class ChipViewerService {
   private readonly ensureDirectory: EnsureDirectory
   private readonly execFile: ExecFileRunner
   private readonly fileExists: FileExists
+  private readonly isExecutable: FileExists
   private readonly isPackaged: boolean
   private readonly layoutEditRuntime?: LayoutEditRuntime
   private readonly openLogFile: OpenLogFile
@@ -639,6 +653,7 @@ export class ChipViewerService {
     this.ensureDirectory = options.ensureDirectory ?? defaultEnsureDirectory
     this.execFile = options.execFile ?? defaultExecFile
     this.fileExists = options.fileExists ?? existsSync
+    this.isExecutable = options.isExecutable ?? executableFile
     this.isPackaged = options.isPackaged
     this.layoutEditRuntime = options.layoutEditRuntime
     this.openLogFile = options.openLogFile ?? openSync
@@ -2398,14 +2413,6 @@ export class ChipViewerService {
     const env = await this.envProvider()
     const repoRoot = this.isPackaged ? null : this.findRepoRoot()
     const viewerPath = this.resolveBinary('chip-viewer-native', env, repoRoot)
-    if (repoRoot) {
-      try {
-        await this.execFile(viewerPath, ['--build-only'], env)
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
-        throw new Error(`Chip Viewer development build failed: ${detail}`)
-      }
-    }
     return { viewerPath, env, repoRoot }
   }
 
@@ -2414,6 +2421,27 @@ export class ChipViewerService {
     env: NodeJS.ProcessEnv,
     repoRoot: string | null,
   ): string {
+    if (!this.isPackaged && command === 'chip-viewer-native') {
+      const name = executableName(command, this.platform)
+      const candidates = [
+        env.ECOS_CHIP_VIEWER_BIN?.trim(),
+        env.CARGO_TARGET_DIR && resolve(this.cwd, env.CARGO_TARGET_DIR, 'release', name),
+        repoRoot && join(repoRoot, 'ecos/chip-viewer/target/release', name),
+        this.resourcesPath && join(this.resourcesPath, 'binaries', name),
+        ...(!repoRoot
+          ? (env.PATH ?? '')
+              .split(this.platform === 'win32' ? ';' : ':')
+              .filter(Boolean)
+              .map((directory) => join(directory, name))
+          : []),
+      ]
+      for (const path of candidates) {
+        if (path && this.isExecutable(path)) return path
+      }
+      throw new Error(
+        'No executable Chip Viewer found. Set ECOS_CHIP_VIEWER_BIN. ' + BUILD_HINT,
+      )
+    }
     if (repoRoot) {
       const wrapper = join(repoRoot, 'ecos/scripts', `${command}-wrapper.sh`)
       if (this.fileExists(wrapper)) return wrapper

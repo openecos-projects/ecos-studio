@@ -1,7 +1,16 @@
 import { spawn } from 'node:child_process'
-import { stat } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
+import { ics55DataVersion, isIcs55Family, isIcs55ReleaseCandidate } from './ics55Pdk'
+import {
+  createCachedPdkVerifier,
+  parseVerifiedPdk,
+  pdkVerifyTimeout,
+} from './eccCli/verifyPdkRoot'
+import type { PdkInventoryFile } from './pdkInventoryMigration'
+import { readFile, stat } from 'node:fs/promises'
 import { pdkProfile } from './eccCli/pdkSignature'
 import {
+  DEFAULT_ICS55_DATA_VERSION,
   EXPECTED_ECC_COMMIT,
   normalizeEccVersion,
   type CliInstallSelfCheck,
@@ -182,6 +191,16 @@ export function pdkFailureSummary(detail: string | null): string {
     const entries = Array.isArray(payload) ? payload : [payload]
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object') continue
+      const missing = entry.missing_files ?? entry.missing
+      if (Array.isArray(missing) && missing.length) {
+        reason =
+          '缺少文件 ' +
+          missing
+            .filter((path) => typeof path === 'string')
+            .slice(0, 4)
+            .join(', ')
+        break
+      }
       const message = [
         entry.reason,
         entry.message,
@@ -243,7 +262,12 @@ function probe(
       child.on('error', (error: Error) => {
         finish({ ok: false, detail: `${output}spawn failed: ${error.message}`.trim() })
       })
+      const started = Date.now()
       child.on('close', (code: number | null) => {
+        if (code === null && args[0] === 'pdk' && Date.now() - started >= timeoutMs) {
+          finish({ ok: false, detail: '校验超时 (' + timeoutMs + ' ms)' })
+          return
+        }
         const trimmed = (code === 0 ? output : output + diagnostics).trim()
         // P1-16: Empty --version output MUST NOT pass self-check even if exit code is 0.
         if (code !== 0 || (args[0] === '--version' && trimmed === '')) {
@@ -343,6 +367,45 @@ export async function runSelfCheck(
   ).selfCheck
 }
 
+// Read the same inventory Resource Manager uses, without triggering migration
+// or writing bindings from a read-only external CLI probe.
+async function managedPdkRoots(env: NodeJS.ProcessEnv): Promise<string[]> {
+  const state = env.XDG_STATE_HOME || (env.HOME && join(env.HOME, '.local', 'state'))
+  if (!state || !isAbsolute(state)) return []
+  try {
+    const inventory: PdkInventoryFile = JSON.parse(
+      await readFile(
+        join(state, 'ecos-studio', 'resources', 'pdk-inventory.json'),
+        'utf8',
+      ),
+    )
+    if (inventory.schemaVersion !== 1) return []
+    const candidates = inventory.installations
+      .filter(
+        (item) =>
+          isIcs55Family(item?.familyId) &&
+          typeof item.root === 'string' &&
+          isAbsolute(item.root) &&
+          (!item.version || isIcs55ReleaseCandidate(item.version)),
+      )
+      .sort(
+        (a, b) => Number(b.ownership === 'managed') - Number(a.ownership === 'managed'),
+      )
+    return candidates.map(({ root }) => root)
+  } catch {
+    // An external installation may have no Resource Manager inventory.
+  }
+  return []
+}
+
+export async function selfCheckPdkRoot(env: NodeJS.ProcessEnv) {
+  for (const root of await managedPdkRoots(env)) {
+    if ((await ics55DataVersion(root).catch(() => null)) === DEFAULT_ICS55_DATA_VERSION)
+      return root
+  }
+  return env.ECC_PDK_ROOT || env.CHIPCOMPILER_ICS55_PDK_ROOT
+}
+
 export async function runSelfCheckWithVersion(
   spawnImpl: CliSpawnLike,
   executable: string,
@@ -369,34 +432,58 @@ export async function runSelfCheckWithVersion(
   } catch (error) {
     return failure(String(error))
   }
-  const pdk = env.ECC_PDK_ROOT || env.CHIPCOMPILER_ICS55_PDK_ROOT
-  const probes = [['doctor', '--json']]
-  if (pdk) {
-    try {
-      const profile = await pdkProfile(pdk)
-      probes.push([
-        'pdk',
-        'verify',
-        '--root',
-        pdk,
-        '--pdk',
-        'ics55',
-        '--profile',
-        profile ?? 'auto',
-        '--json',
-      ])
-    } catch (error) {
-      return failure(String(error))
-    }
+  const pdk = await selfCheckPdkRoot(env)
+  if (pdk) env = { ...env, ECC_PDK_ROOT: pdk, CHIPCOMPILER_ICS55_PDK_ROOT: pdk }
+  const doctor = await run(['doctor', '--json'])
+  if (!doctor.ok) {
+    return failure(
+      pdk && /pdk|ics55/i.test(doctor.detail ?? '')
+        ? pdk + ' — ' + pdkFailureSummary(doctor.detail)
+        : 'doctor failed: ' + (doctor.detail ?? 'no output'),
+    )
   }
-  for (const args of probes) {
-    const result = await run(args)
-    if (!result.ok)
-      return failure(
-        args[0] === 'pdk'
-          ? pdkFailureSummary(result.detail)
-          : args[0] + ' failed: ' + (result.detail ?? 'no output'),
+  if (pdk) {
+    const verify = async (root: string) => {
+      const profile = await pdkProfile(root)
+      const result = await probe(
+        [
+          'pdk',
+          'verify',
+          '--root',
+          root,
+          '--pdk',
+          'ics55',
+          '--profile',
+          profile ?? 'auto',
+          '--json',
+        ],
+        spawnImpl,
+        executable,
+        env,
+        pdkVerifyTimeout(env),
       )
+      if (!result.ok) throw new Error(result.detail ?? 'ECC PDK verification failed')
+      return result.detail ?? ''
+    }
+    try {
+      if (
+        isAbsolute(executable) &&
+        (await ics55DataVersion(pdk)) === DEFAULT_ICS55_DATA_VERSION
+      ) {
+        await createCachedPdkVerifier(
+          () => executable,
+          async (root) => parseVerifiedPdk(await verify(root)),
+        )(pdk)
+      } else {
+        await verify(pdk)
+      }
+    } catch (error) {
+      return failure(
+        pdk +
+          ' — ' +
+          pdkFailureSummary(error instanceof Error ? error.message : String(error)),
+      )
+    }
   }
   return { selfCheck: version, installedVersion }
 }

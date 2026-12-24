@@ -468,6 +468,36 @@ describe('WorkspaceStepConfigDialog', () => {
     wrapper.unmount()
   })
 
+  it('serializes four dirty steps and uses each committed revision for the next save', async () => {
+    const wrapper = await mountDialog(StepEnum.SYNTHESIS)
+    const lifecycle = useWorkspaceLifecycle()
+    await wrapper.get('.step-config-root input').setValue('4')
+    for (const label of ['Floorplan', 'Place', 'Route']) {
+      await select(wrapper, label)
+      await wrapper.get('.step-config-root input').setValue('3')
+    }
+    let release!: () => void
+    testState.persist.mockImplementation(
+      ({ expectedWorkspaceRevision }) =>
+        new Promise((resolve) => {
+          release = () => resolve({ workspaceRevision: expectedWorkspaceRevision + 1 })
+        }),
+    )
+    await clickButton(wrapper, 'Save All (4)')
+    for (const revision of [1, 2, 3, 4]) {
+      await flushPromises()
+      expect(testState.persist).toHaveBeenCalledTimes(revision)
+      expect(testState.persist.mock.calls.at(-1)![0].expectedWorkspaceRevision).toBe(
+        revision,
+      )
+      expect(lifecycle.session.value.workspaceRevision).toBe(revision)
+      release()
+    }
+    await flushPromises()
+    expect(lifecycle.session.value.workspaceRevision).toBe(5)
+    wrapper.unmount()
+  })
+
   it('refreshes and stops the batch chain after a missing apply receipt', async () => {
     const message =
       'ECC param apply did not return a committed Workspace Revision receipt.'

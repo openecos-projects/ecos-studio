@@ -20,6 +20,7 @@ import {
 } from '@/utils/projectManagementRead'
 import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
 import type { TimingProfile } from '@ecos/ai-core'
+import { readProjectDesignDefaults } from '@/components/project-hub/workspaceParamsToml'
 import { recentPpa, recordPpa } from './quickPpa'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -31,6 +32,31 @@ function firstString(...values: unknown[]): string {
     if (typeof value === 'string' && value.trim()) return value.trim()
   }
   return ''
+}
+
+// Older ECC versions can time out before publishing a complete measurement.
+// Show only the observed numbers. There is no snapshot for projections or writes.
+function synthesisFacts(error: unknown) {
+  if (!isRecord(error) || error.code !== 'ECC_TIMING_ESTIMATE_TIMEOUT') return []
+  const details = error.details
+  if (!isRecord(details) || details.stage !== 'post_synth_sta') return []
+  const facts: string[] = []
+  const { yosysAreaUm2, cellCount, macroCount } = details
+  if (
+    typeof yosysAreaUm2 === 'number' &&
+    Number.isFinite(yosysAreaUm2) &&
+    yosysAreaUm2 >= 0
+  )
+    facts.push('Yosys 面积 ' + yosysAreaUm2 + ' µm²')
+  if (typeof cellCount === 'number' && Number.isSafeInteger(cellCount) && cellCount >= 0)
+    facts.push('单元 ' + cellCount)
+  if (
+    typeof macroCount === 'number' &&
+    Number.isSafeInteger(macroCount) &&
+    macroCount >= 0
+  )
+    facts.push('宏单元 ' + macroCount)
+  return facts
 }
 
 function firstPositiveNumber(...values: unknown[]): number | '' {
@@ -196,6 +222,7 @@ export function useRtlAssessment() {
     updating = ref(false),
     loading = ref(false),
     saving = ref(false)
+  const partialSynthesis = ref<string[]>([])
   const error = ref(''),
     revision = ref<number>()
   const hasFloorplan = ref(false)
@@ -231,6 +258,7 @@ export function useRtlAssessment() {
     sequence++
     estimate.value = undefined
     timing.value = undefined
+    partialSynthesis.value = []
     selectedScenario.value = 'recommended'
     updating.value = false
     saveError.value = ''
@@ -288,7 +316,12 @@ export function useRtlAssessment() {
           const p = data.parameters
           top.value = String(p['Top module'] ?? p.top_module ?? '')
           clock.value = String(p.Clock ?? p.clock ?? '')
-          freq.value = Number(p['Frequency max [MHz]'] ?? p.frequency_max) || ''
+          freq.value = firstPositiveNumber(
+            p['Frequency max [MHz]'],
+            p.frequency_max,
+            p['design.frequency_mhz'],
+            p.frequency_mhz,
+          )
           if (!entryRoot && getDesktopApi().projectManagement?.discoverProject) {
             const manifest = await discoverProjectForWorkspace(data.directory).catch(
               () => null,
@@ -329,6 +362,7 @@ export function useRtlAssessment() {
             )
             freq.value = firstPositiveNumber(
               params.frequency_max,
+              params.frequency_mhz,
               params['Frequency max [MHz]'],
               params['design.frequency_mhz'],
             )
@@ -336,6 +370,16 @@ export function useRtlAssessment() {
         } finally {
           if (token === sequence) loading.value = false
         }
+      }
+      if (token !== sequence) return
+      const root = resolvedProjectRoot.value
+      if (root && (!handle || !freq.value)) {
+        loading.value = true
+        const defaults = await readProjectDesignDefaults(root)
+        if (token !== sequence) return
+        freq.value = firstPositiveNumber(defaults.frequency, freq.value)
+        top.value ||= firstString(defaults.top)
+        loading.value = false
       }
       if (autoRun) {
         autoRun = false
@@ -351,9 +395,13 @@ export function useRtlAssessment() {
     try {
       const path = await api().pickDirectory()
       if (path && sequence === token) {
+        const defaults = await readProjectDesignDefaults(path)
+        if (sequence !== token) return
         loading.value = false
         clearFiles()
         directory.value = path
+        freq.value = firstPositiveNumber(defaults.frequency, freq.value)
+        top.value = firstString(defaults.top, top.value)
       }
     } catch (e) {
       if (token === sequence) error.value = message(e)
@@ -458,7 +506,9 @@ export function useRtlAssessment() {
         }
       }
     } catch (e) {
-      if (token === sequence)
+      if (token !== sequence) return
+      if (mode.value === 'combined') partialSynthesis.value = synthesisFacts(e)
+      if (!partialSynthesis.value.length)
         error.value = message(e).includes('不支持 timing-estimate')
           ? '当前 ECC 不支持 timing-estimate。请更新 ECC 或通过 ECC_TIMING_ESTIMATE_BIN 指定支持时序评估的程序。'
           : message(e)
@@ -728,6 +778,7 @@ export function useRtlAssessment() {
     updating,
     saving,
     error,
+    partialSynthesis,
     revision,
     hasFloorplan,
     saveError,

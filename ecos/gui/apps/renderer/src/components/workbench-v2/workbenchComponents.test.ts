@@ -1182,3 +1182,63 @@ it.each([true, false])(
     }
   },
 )
+
+it('shows partial GDS despite Filler success and explains the actual Harden gate', () => {
+  const filler = renderStepDrawer({
+    id: 'filler',
+    path: 'filler',
+    label: 'Filler',
+    status: 'succeeded',
+    checklist: [
+      {
+        id: 'quality.gds.macro_complete',
+        step: 'filler',
+        category: 'quality_gate',
+        title: 'GDS',
+        summary: 'SRAM_A × 2',
+        state: 'failed',
+        blocked: true,
+      },
+    ],
+  }).wrapper
+  expect(filler.get('[role=alert]').text()).toContain('Not foundry tapeout GDS')
+  expect(filler.get('[role=alert]').text()).toContain('SRAM_A × 2')
+  filler.unmount()
+  const harden = renderStepDrawer(
+    {
+      id: 'harden',
+      path: 'harden',
+      label: 'Harden',
+      status: 'queued',
+      failure: {
+        kind: 'gate_blocked',
+        summary: 'blocked by the checklist of sta',
+        message: 'setup',
+        code: 'checklist.prerequisite_blocked',
+        cause_step: 'sta',
+      },
+    },
+    { blockedBy: { stepId: 'sta', label: 'STA' } },
+  ).wrapper
+  expect(harden.text()).toContain('Blocked by STA checklist')
+  expect(harden.text()).not.toContain('did not complete')
+  expect(harden.text()).not.toContain('Queued')
+  harden.unmount()
+})
+
+it('shows main, secondary and generated clocks in the clock inspector', () => {
+  const w = mount(ClockOverrideDialog, {
+    global: { stubs },
+    props: {
+      constraint: { file: 'design.sdc', periodNs: 10 },
+      loading: false,
+      sourcesAvailable: true,
+      sweepAvailable: false,
+      rawContent:
+        'create_clock -name core_clk -period 10\ncreate_clock -name jtag_tck -period 100\ncreate_generated_clock -name SPI_SCK -divide_by 2',
+    },
+  })
+  for (const name of ['core_clk', 'jtag_tck', 'SPI_SCK', 'Generated'])
+    expect(w.text()).toContain(name)
+  w.unmount()
+})

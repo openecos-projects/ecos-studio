@@ -28,6 +28,18 @@ function record(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {}
 }
+function hasCompleteMacroPlacements(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length === 0) return false
+  return value.every((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+    const item = entry as Record<string, unknown>
+    return (
+      Boolean(text(item.instance)) &&
+      numeric(item.x) !== undefined &&
+      numeric(item.y) !== undefined
+    )
+  })
+}
 
 export function useWorkbenchPreflight(
   path: Readonly<Ref<string | undefined>>,
@@ -178,12 +190,23 @@ export function useWorkbenchPreflight(
         frequencyMhz:
           config.value?.frequencyMaxMhz ??
           Number(values?.frequency_max ?? values?.['design.frequency_mhz']),
+        hasExecutedSteps: snapshot?.flow?.steps?.length
+          ? snapshot.flow.steps.some(
+              (step) => !['Unstart', 'Skipped'].includes(step.state),
+            )
+          : undefined,
         manualMacroGate:
           model?.parameters?.manual_macro_placement === true ||
           modelMacro?.manual_placement === true ||
           values?.['macro.manual_placement'] === true ||
           values?.manual_macro_placement === true ||
           nestedMacro?.manual_placement === true,
+        hasConfiguredMacroPlacements: hasCompleteMacroPlacements(
+          nestedMacro?.placements ??
+            modelMacro?.placements ??
+            values?.['macro.placements'] ??
+            specParams['macro.placements'],
+        ),
         dieAreaMode:
           model?.parameters?.die_area_mode === 'width_height'
             ? 'width_height'

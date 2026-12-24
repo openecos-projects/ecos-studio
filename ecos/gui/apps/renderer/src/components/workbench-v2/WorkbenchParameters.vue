@@ -64,6 +64,7 @@ const targets = [
   },
   { step: StepEnum.PLACEMENT, keys: ['place.target_density', 'place.stop_overflow'] },
   { step: StepEnum.CTS, keys: ['cts.max_fanout'] },
+  { step: StepEnum.TIMING_OPT, keys: ['timing_opt.hold_margin'] },
 ]
 type Available = Extract<EccWorkspaceStepConfigurationReadResult, { status: 'available' }>
 const records = shallowRef<{ step: StepEnum; keys: string[]; config: Available }[]>([])
@@ -78,6 +79,17 @@ const parameters = computed<RecipeParameter[]>(() =>
   records.value.flatMap(({ keys, config }) =>
     config.parameters.flatMap((record) => {
       if (!keys.includes(record.param) || typeof record.value !== 'number') return []
+      const firstAffected =
+        'firstAffected' in record && typeof record.firstAffected === 'string'
+          ? record.firstAffected
+          : undefined
+      if (
+        firstAffected &&
+        !props.steps.some(
+          ({ id, state }) => sameFlowStepName(id, firstAffected) && state !== 'skipped',
+        )
+      )
+        return []
       const [min, max] = record.range ?? []
       return [
         {
@@ -85,10 +97,7 @@ const parameters = computed<RecipeParameter[]>(() =>
           current: record.value,
           step: config.stepId,
           support: 'support' in record ? record.support : undefined,
-          firstAffected:
-            'firstAffected' in record && typeof record.firstAffected === 'string'
-              ? record.firstAffected
-              : undefined,
+          firstAffected,
           integer: /^(?:int|integer)$/.test(record.type),
           range: [
             typeof min === 'number' ? min : null,

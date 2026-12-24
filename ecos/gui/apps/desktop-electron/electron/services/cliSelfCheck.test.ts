@@ -1,5 +1,6 @@
+import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EXPECTED_ECC_COMMIT } from '@ecos-studio/shared'
@@ -9,6 +10,8 @@ import {
   parseEccVersionContract,
   parseVersionFromSelfCheckDetail,
   pdkFailureSummary,
+  selfCheckPdkRoot,
+  runSelfCheck,
 } from './cliSelfCheck'
 
 it('shares ECC file checks only for an unchanged file and pin, and retries failures', async () => {
@@ -74,6 +77,44 @@ describe('ADR-D7 compatibility', () => {
     pdk_schema: 'ics55-v2',
     supported_pdk_profiles: profiles,
   }
+  it('reports the exact PDK root, missing inputs and the separate verification budget', async () => {
+    const spawn = vi.fn((_command: string, args: readonly string[]) => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+      })
+      queueMicrotask(() => {
+        const output =
+          args[0] === 'version'
+            ? JSON.stringify(info)
+            : args[0] === 'pdk'
+              ? '[{"missing_files":["io.lib"]}]'
+              : 'ecc 0.1.0a12'
+        child.stdout.emit('data', Buffer.from(output))
+        child.emit('close', args[0] === 'pdk' ? 1 : 0)
+      })
+      return child
+    })
+    const result = await runSelfCheck(
+      spawn,
+      'ecc',
+      {
+        ECC_PDK_ROOT: '/actual/ics55',
+        ECOS_PDK_VERIFY_TIMEOUT_MS: '150000',
+      },
+      5000,
+    )
+    expect(spawn).toHaveBeenLastCalledWith(
+      'ecc',
+      expect.arrayContaining(['pdk', 'verify']),
+      expect.objectContaining({ timeout: 150_000 }),
+    )
+    expect(result).toMatchObject({
+      ok: false,
+      detail: expect.stringMatching(/actual.*缺少文件.*io.lib/),
+    })
+  })
+
   it('accepts all three 9T tiers with or without CCS and matches Python prereleases', () => {
     for (const supported_pdk_profiles of [profiles, [...profiles, 'ics55-9t-ccs']])
       expect(() =>
@@ -96,4 +137,25 @@ describe('ADR-D7 compatibility', () => {
       expect(() => checkCompatibility(value)).toThrow('Incompatible')
     }
   })
+})
+
+it('prefers registered ICS55 v2 over a stale shell path', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'selfcheck-'))
+  try {
+    const resources = join(dir, 'ecos-studio/resources')
+    await mkdir(resources, { recursive: true })
+    const env = { XDG_STATE_HOME: dir, CHIPCOMPILER_ICS55_PDK_ROOT: '/old' }
+    expect(await selfCheckPdkRoot(env)).toBe('/old')
+    await writeFile(
+      join(resources, 'pdk-inventory.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        installations: [{ familyId: 'ics55', ownership: 'managed', root: dir }],
+      }),
+    )
+    await writeFile(join(dir, 'VERSION'), 'ics55-v2')
+    expect(await selfCheckPdkRoot(env)).toBe(dir)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

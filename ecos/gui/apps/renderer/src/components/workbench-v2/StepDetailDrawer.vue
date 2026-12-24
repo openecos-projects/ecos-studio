@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { missingMacroGds } from './signoffChecks'
 import { checklistProbe } from '../layoutProbe'
 import ManualLayoutEdits from './ManualLayoutEdits.vue'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
@@ -192,6 +193,17 @@ const isHardenStep = computed(
     props.step.id.trim().toLowerCase() === 'harden' ||
     props.step.path?.trim().toLowerCase() === 'harden',
 )
+const macroWarnings = computed(() => missingMacroGds(props.step.checklist))
+const checklistBlocker = computed(() => {
+  if (!isHardenStep.value || props.step.status === 'succeeded') return ''
+  const failure = props.step.failure
+  const byChecklist =
+    failure?.code === 'checklist.prerequisite_blocked' ||
+    failure?.kind === 'gate_blocked' ||
+    (props.step.checkState === 'blocked' && !props.blockedBy?.diagnosis)
+  if (!byChecklist) return ''
+  return (failure?.cause_step || props.blockedBy?.label || '').toUpperCase()
+})
 const hardenGdsTooltip = computed(() => {
   if (props.hardenGdsPath) {
     return label('Open Harden GDS in KLayout', '在 KLayout 中打开 Harden GDS 版图')
@@ -399,8 +411,14 @@ async function copy(value: string, path = false) {
         <span v-if="unplaced" class="wb-pill wb-warn" data-status="warning"
           >{{ label('Unplaced macros', '未放置宏') }} · {{ unplaced }}</span
         >
+        <span v-if="checklistBlocker" class="wb-pill wb-bad" data-status="blocked">{{
+          label(
+            `Blocked by ${checklistBlocker} checklist`,
+            `被 ${checklistBlocker} 检查清单阻塞`,
+          )
+        }}</span>
         <span
-          v-if="!unplaced || step.status !== 'succeeded'"
+          v-else-if="!unplaced || step.status !== 'succeeded'"
           class="wb-pill"
           :data-status="step.status"
           >{{ statusLabel(step.status) }}</span
@@ -417,10 +435,21 @@ async function copy(value: string, path = false) {
         </span>
       </div>
     </header>
+    <p
+      v-for="warning in macroWarnings"
+      :key="warning.id"
+      role="alert"
+      class="wb-card wb-bad"
+    >
+      <strong>{{
+        label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS')
+      }}</strong>
+      {{ warning.summary }}
+    </p>
     <StepDiagnosticPanel
       :step="step"
       :diagnosis="diagnosis"
-      :blocked-by="blockedBy"
+      :blocked-by="blockedBy && { ...blockedBy, checklist: Boolean(checklistBlocker) }"
       :readiness-diagnostics="readinessDiagnostics"
       :repair-context="repairContext"
       :workspace-params="workspaceParams"

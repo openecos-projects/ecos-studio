@@ -38,8 +38,12 @@
       "sha256": "7de1447b75b828cbe8b1e5296b4dbf2a7e0c1c615809c9b44335f3f455c91c0a"
     },
     {
+      "path": "ai-core/src/closureRecipes.test.ts",
+      "sha256": "9d1063f14006a43b9ba5a4dd0169ea3909b890b6c00f2c40aa14b1fa8277df68"
+    },
+    {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "a28123acdd7ee6c0bd03e2630f2c4cc87eeca1bddb5ca34ececb064fbf5c7962"
+      "sha256": "dbd86c0b93d268a42417e197b82f7165f2e699a5e022fb944c4396906db15fbf"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -290,5 +294,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "eefea72dee5bc4c5e55665c0883469531b4086f87539a95f892b2b6142a2931b"
+  "bundleSha256": "3318cb787290dd1d2da38fb9e8a5ea7bb9d26597b7583c8b9222e3f1c066f72c"
 }

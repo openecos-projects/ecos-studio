@@ -4,36 +4,53 @@ import { isAbsolute } from 'node:path'
 import type { ManualPdkConfiguration } from '@ecos-studio/shared'
 import { EccCliCommandError, type EccCliProcess } from './cliProcess'
 
+export function pdkVerifyTimeout(env: NodeJS.ProcessEnv = process.env) {
+  const ms = Number(
+    env.ECOS_PDK_VERIFY_TIMEOUT_MS ?? process.env.ECOS_PDK_VERIFY_TIMEOUT_MS,
+  )
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? ms : 120_000
+}
+
+// Resource Manager and the external CLI self-check run in the same process.
+// The cache key includes the executable, whose identity is rechecked on hits.
+type Verified = { signature: string; files: ManualPdkConfiguration; expires: number }
+const cache = new Map<string, Verified>()
+const pending = new Map<string, Promise<ManualPdkConfiguration>>()
+
 export function createCachedPdkVerifier(
   executable: () => string | null,
   verify: (root: string, command: string) => Promise<ManualPdkConfiguration>,
 ) {
-  type Verified = { signature: string; files: ManualPdkConfiguration }
-  const cache = new Map<string, { expires: number; result: Promise<Verified> }>()
   return async (root: string, refresh = false) => {
     const command = executable()
     if (!command) throw new Error('ECC PDK verification is unavailable')
     const canonical = await realpath(root)
-    const hit = cache.get(canonical)
-    if (!refresh && hit && hit.expires > Date.now()) {
-      const { files, signature } = await hit.result
-      if (signature === (await pdkSignature(canonical, command, files)))
-        return structuredClone(files)
-      const concurrent = cache.get(canonical)
-      if (concurrent && concurrent !== hit)
-        return structuredClone((await concurrent.result).files)
+    const key = JSON.stringify([canonical, command])
+    const hit = cache.get(key)
+    if (
+      !refresh &&
+      hit &&
+      hit.expires > Date.now() &&
+      hit.signature === (await pdkSignature(canonical, command, hit.files))
+    ) {
+      return structuredClone(hit.files)
     }
-    const result = verify(canonical, command).then(async (files) => ({
-      files,
-      signature: await pdkSignature(canonical, command, files),
-    }))
-    if (cache.size >= 64) cache.delete(cache.keys().next().value!)
-    cache.set(canonical, { expires: Date.now() + 30000, result })
+    const current = pending.get(key)
+    if (current) return structuredClone(await current)
+    const replacement = cache.get(key)
+    if (replacement && replacement !== hit) return structuredClone(replacement.files)
+    cache.delete(key)
+    const result = verify(canonical, command).then(async (files) => {
+      const signature = await pdkSignature(canonical, command, files)
+      if (cache.size >= 64) cache.delete(cache.keys().next().value!)
+      cache.set(key, { files, signature, expires: Date.now() + 600_000 })
+      return files
+    })
+    pending.set(key, result)
     try {
-      return structuredClone((await result).files)
-    } catch (error) {
-      if (cache.get(canonical)?.result === result) cache.delete(canonical)
-      throw error
+      return structuredClone(await result)
+    } finally {
+      pending.delete(key)
     }
   }
 }
@@ -50,9 +67,6 @@ export async function verifyIcs55PdkRoot(
   cli: EccCliProcess,
   root: string,
 ): Promise<ManualPdkConfiguration> {
-  const absolute = (v: unknown): v is string => typeof v === 'string' && isAbsolute(v)
-  const paths = (v: unknown): v is string[] =>
-    Array.isArray(v) && v.length > 0 && v.every(absolute)
   const profile = await pdkProfile(root)
   const response = await cli
     .run(
@@ -67,7 +81,7 @@ export async function verifyIcs55PdkRoot(
         '--json',
       ],
       {
-        timeoutMs: 30000,
+        timeoutMs: pdkVerifyTimeout(),
       },
     )
     .catch((error: unknown) => {
@@ -85,7 +99,14 @@ export async function verifyIcs55PdkRoot(
       }
       throw error
     })
-  const records = parseVerifyRecords(response.stdout)
+  return parseVerifiedPdk(response.stdout)
+}
+
+export function parseVerifiedPdk(stdout: string): ManualPdkConfiguration {
+  const absolute = (v: unknown): v is string => typeof v === 'string' && isAbsolute(v)
+  const paths = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.length > 0 && v.every(absolute)
+  const records = parseVerifyRecords(stdout)
   const record =
     Array.isArray(records) &&
     records.find((r) => r?.pdk === 'verify' && r.status === 'pass')

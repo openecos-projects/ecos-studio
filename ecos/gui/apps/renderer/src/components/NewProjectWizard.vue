@@ -1924,8 +1924,10 @@ import {
   canSubmitTopModule,
   designInputFingerprint,
   nextTopModuleSelection,
+  includeProjectTop,
   topModuleBlockedReason,
 } from './topModuleConfirmation'
+import { readProjectDesignDefaults } from './project-hub/workspaceParamsToml'
 import type {
   DesignTemplateId,
   HdlModuleDiscoveryResult,
@@ -3535,6 +3537,24 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   let manifest: ProjectManifest | null = null
   try {
     manifest = await readProjectManifestForProject(projectRoot)
+    if (
+      manifest &&
+      projectContext.value.mode === 'select' &&
+      manifest.project_type !== 'frontend'
+    ) {
+      const defaults = await readProjectDesignDefaults(projectRoot)
+      const base = manifest.base_design
+      const top = firstString(defaults.top, base.top_module)
+      const rtl = stringArray(defaults.rtl)
+      manifest = {
+        ...manifest,
+        base_design: {
+          ...base,
+          ...(top ? { top_module: top } : {}),
+          ...(rtl.length && !base.rtl_list?.length ? { rtl_list: rtl } : {}),
+        },
+      }
+    }
   } catch (error) {
     if (loadGeneration !== projectManifestLoadGeneration) return
     console.warn('Failed to read project manifest for New Workspace defaults.', error)
@@ -4928,12 +4948,21 @@ async function refreshTopModuleDiscovery() {
     props.initialConfig?.source_config?.parameters?.top_module ?? '',
   ).trim()
   try {
-    const result = await getDesktopApi().workspace.discoverHdlModules({
+    const discovered = await getDesktopApi().workspace.discoverHdlModules({
       ...request,
       manifestTopModule: projectManifestTopModule.value || undefined,
       sourceTopModule: sourceTop || undefined,
     })
     if (requestToken !== topModuleDiscoveryToken) return
+    const reuseTop =
+      projectContext.value.mode === 'select' &&
+      startsFromSynthesis.value &&
+      importedDesignSource.value &&
+      !filelistPath.value &&
+      !config.value.rtl_list.length
+    const result = reuseTop
+      ? includeProjectTop(discovered, projectManifestTopModule.value)
+      : discovered
     const nextValue = nextTopModuleSelection({
       currentValue: String(config.value.parameters.top_module || ''),
       designNameChanged,

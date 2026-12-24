@@ -139,6 +139,8 @@ function trendsCsv() {
     <AnalysisPowerTab
       v-else-if="tab === 'power'"
       :power="snapshot?.power"
+      :macro-count="snapshot?.physical?.area.macroCount"
+      :qor="comparison?.qorSnapshotExtension"
       :loading="loading"
       @open-layout="emit('open-layout', $event)"
       @open-params-step="emit('open-params-step', $event)"
@@ -147,6 +149,7 @@ function trendsCsv() {
     <AnalysisConvergenceTab
       v-else
       :db-trends="dbTrends"
+      :trajectory="comparison?.qorSnapshotExtension?.stageTrajectory"
       :instance-composition="instanceComposition"
       :step-resources="stepResources"
       @export-csv="trendsCsv"

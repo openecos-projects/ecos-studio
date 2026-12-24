@@ -159,7 +159,7 @@
               text-anchor="end"
               :transform="`rotate(-${AXIS_LABEL_ROTATION_DEGREES})`"
             >
-              {{ shortenLabel(point.label) }}
+              {{ shortenLabel(point.workspaceId) }}
             </text>
           </g>
         </g>
@@ -495,7 +495,7 @@ function pointDescription(point: ChartPoint): string {
 
 function shortenLabel(label: string): string {
   return label.length > AXIS_LABEL_MAX_CHARS
-    ? `${label.slice(0, AXIS_LABEL_MAX_CHARS)}...`
+    ? `...${label.slice(-AXIS_LABEL_MAX_CHARS)}`
     : label
 }
 
