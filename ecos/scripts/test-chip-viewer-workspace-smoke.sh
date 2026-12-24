@@ -58,6 +58,39 @@ if [[ "$dry_run_output" != *"--manifest $workspace/12_filler_ecc/output/geometry
   exit 1
 fi
 
+eccdb_steps=(05_preplace_sizer 10_timing_optimization_sizer 16_post_route_lec_kepler_formal defview)
+for step in "${eccdb_steps[@]}"; do
+  mkdir -p "$workspace/$step/output"
+  touch "$workspace/$step/output/design.edb"
+done
+dry_run_output="$(bash "$SMOKE_SCRIPT" --workspace "$workspace" --dry-run)"
+for step in "${eccdb_steps[@]}"; do
+  [[ "$dry_run_output" == *"--eccdb $workspace/$step/output/design.edb"* ]] || {
+    echo "missing ECCDB snapshot for $step" >&2
+    exit 1
+  }
+done
+
+# Probe the numbered step by name, with no preconfigured ECCDB library path.
+mkdir "$workspace/bin" "$workspace/native build"
+cat > "$workspace/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ "$LD_LIBRARY_PATH" == "$ECCDB_BUILD_DIR:existing" ]]
+[[ "$DYLD_LIBRARY_PATH" == "$ECCDB_BUILD_DIR" ]]
+[[ "$PATH" == "$ECCDB_BUILD_DIR:"* ]]
+[[ "$5" == --native && "$6" == --eccdb && "$7" == */13_route_ecc/output/design.edb && -f "$7" ]]
+echo '{"backend":"cxx","shape_count":1,"layer_count":1,"schema_version":3}'
+EOF
+chmod +x "$workspace/bin/cargo"
+(
+  unset DYLD_LIBRARY_PATH
+  cd "$workspace"
+  PATH="$workspace/bin:$PATH" ECCDB_BUILD_DIR="$workspace/native build" LD_LIBRARY_PATH=existing \
+    bash "$SMOKE_SCRIPT" --workspace . --step route --out reports
+)
+test -s "$workspace/reports/13_route_ecc.chipgeom-probe.json"
+
 set +e
 missing_workspace_output="$(bash "$SMOKE_SCRIPT" --dry-run 2>&1)"
 missing_workspace_status=$?

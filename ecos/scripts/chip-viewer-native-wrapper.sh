@@ -17,11 +17,7 @@ if [[ "${1:-}" == "--build-only" ]]; then
   exec cargo build --release --locked --package chip-viewer-native --bin chip-viewer-native
 fi
 # Interactive launches must never wait for compilation or Cargo's build lock.
-if [[ -d "$ECCDB_BUILD_DIR" ]]; then
-  export LD_LIBRARY_PATH="$ECCDB_BUILD_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  export DYLD_LIBRARY_PATH="$ECCDB_BUILD_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-  export PATH="$ECCDB_BUILD_DIR:$PATH"
-fi
+use_viewer_eccdb_runtime
 viewer_target="${CARGO_TARGET_DIR:-target}"
 viewer_binary="$viewer_target/release/chip-viewer-native"
 if [[ ! -x "$viewer_binary" ]]; then

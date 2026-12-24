@@ -125,6 +125,8 @@ if [ ! -d "$WORKSPACE" ]; then
   echo "workspace does not exist: $WORKSPACE" >&2
   exit 1
 fi
+# Resolve snapshot paths before switching to the Viewer directory for Cargo.
+WORKSPACE="$(cd -- "$WORKSPACE" && pwd)"
 
 resolve_step_dir() {
   local step="$1"
@@ -139,7 +141,7 @@ resolve_step_dir() {
     break
   done < <(
     find "$WORKSPACE" -mindepth 1 -maxdepth 1 -type d \
-      \( -iname "$step" -o -iname "${step}_*" -o -iname "*_${step}" \) | sort
+      \( -iname "$step" -o -iname "${step}_*" -o -iname "*_${step}" -o -iname "[0-9][0-9]_${step}_*" \) | sort
   )
 
   if [ -n "$match" ]; then
@@ -153,13 +155,12 @@ resolve_step_dir() {
 step_dirs=()
 if [ "${#STEPS[@]}" -eq 0 ]; then
   while IFS= read -r candidate; do
-    if [ -f "$candidate/output/design.edb" ] || [ -f "$candidate/output/geometry/geometry.manifest" ]; then
+    # Any tool can publish a standalone ECCDB. Keep legacy manifest discovery scoped.
+    if [[ -f "$candidate/output/design.edb" ||
+          ( "$candidate" =~ _(ecc|dreamplace|yosys)$ && -f "$candidate/output/geometry/geometry.manifest" ) ]]; then
       step_dirs+=("$candidate")
     fi
-  done < <(
-    find "$WORKSPACE" -mindepth 1 -maxdepth 1 -type d \
-      \( -name "*_ecc" -o -name "*_dreamplace" -o -name "*_yosys" \) | sort
-  )
+  done < <(find "$WORKSPACE" -mindepth 1 -maxdepth 1 -type d | sort)
 else
   for step in "${STEPS[@]}"; do
     if ! step_dir="$(resolve_step_dir "$step")"; then
@@ -180,6 +181,8 @@ if [ "${#step_dirs[@]}" -eq 0 ]; then
 fi
 
 if [ "$DRY_RUN" = false ]; then
+  source "$ROOT/ecos/scripts/chip-viewer-eccdb.sh"
+  use_viewer_eccdb_runtime
   rm -rf "$OUT_DIR"
   mkdir -p "$OUT_DIR"
   : > "$OUT_DIR/summary.jsonl"

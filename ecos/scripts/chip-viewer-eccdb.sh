@@ -16,6 +16,14 @@ done
 native_root="${ECCDB_NATIVE_ROOT:-$viewer_root/target/native}/$revision"
 export ECCDB_BUILD_DIR="${ECCDB_BUILD_DIR:-$native_root/build}"
 
+use_viewer_eccdb_runtime() {
+  if [[ -d "$ECCDB_BUILD_DIR" ]]; then
+    export LD_LIBRARY_PATH="$ECCDB_BUILD_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export DYLD_LIBRARY_PATH="$ECCDB_BUILD_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+    export PATH="$ECCDB_BUILD_DIR:$PATH"
+  fi
+}
+
 checkout_viewer_eccdb() {
   local checkout="$native_root/source" repository="${ECC_TOOLS_REPOSITORY:-}"
   if [[ ! -d "$checkout/.git" ]]; then
