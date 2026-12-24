@@ -99,6 +99,49 @@ fn referenced_checkpoint_restores_input_and_applies_removals_on_random_seek() {
 }
 
 #[test]
+fn v2_native_reader_restores_binary_checkpoints_with_and_without_an_anchor() {
+    use std::io::Write;
+    // ERB1 checkpoint 2, revision 1, no objects. Only a +base frame inherits inst:a.
+    for encoding in ["bin", "gzip+bin", "bin+base", "gzip+bin+base"] {
+        let fixture = Fixture::new();
+        let mut manifest: serde_json::Value =
+            read(&fixture.0.join("attempts/a/manifest.json")).unwrap();
+        manifest["schema"] = json!(SCHEMA_V2);
+        manifest["frames"][2]["checkpoint"] = json!(true);
+        manifest["frames"][2]["encoding"] = json!(encoding);
+        let anchored = encoding.ends_with("+base");
+        fixture.write("attempts/a/manifest.json", manifest.clone());
+        let mut bytes = b"ERB1\x01\x00".to_vec();
+        bytes.extend(if anchored { 3u16 } else { 1u16 }.to_le_bytes());
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend(1i64.to_le_bytes());
+        bytes.extend([0; 8]); // anchor index and upsert count
+        bytes.extend(1u32.to_le_bytes()); // string table with only the empty entry
+        bytes.extend([0; 4 + 4 + 28]); // empty entry, grids, and remaining change lists
+        if encoding.starts_with("gzip+") {
+            let mut writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            writer.write_all(&bytes).unwrap();
+            bytes = writer.finish().unwrap();
+        }
+        std::fs::write(fixture.0.join("attempts/a/frames/2.json"), bytes).unwrap();
+        let mut recording = fixture.open();
+        recording.seek_frame(2).unwrap();
+        assert_eq!(recording.scene.objects.contains_key("inst:a"), anchored);
+
+        if let Some(plain) = encoding.strip_suffix("+base") {
+            manifest["frames"][2]["encoding"] = json!(plain);
+            fixture.write("attempts/a/manifest.json", manifest);
+            assert!(fixture
+                .open()
+                .delta(2)
+                .unwrap_err()
+                .to_string()
+                .contains("Checkpoint base/encoding mismatch"));
+        }
+    }
+}
+
+#[test]
 fn v2_explicit_gzip_encoding_and_translation_restore_exact_scene() {
     use std::io::Write;
     let fixture = Fixture::new();

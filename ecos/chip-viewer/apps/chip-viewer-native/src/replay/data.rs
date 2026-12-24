@@ -38,6 +38,33 @@ pub struct Catalog {
     pub steps: Vec<Step>,
 }
 
+pub(super) enum FrameFormat {
+    Json,
+    Erb1,
+}
+
+impl FrameFormat {
+    pub(super) fn parse(encoding: Option<&str>) -> Result<(Self, bool)> {
+        match encoding.unwrap_or("json") {
+            "json" | "json+base" => Ok((Self::Json, false)),
+            "gzip+json" | "gzip+json+base" => Ok((Self::Json, true)),
+            "bin" | "bin+base" => Ok((Self::Erb1, false)),
+            "gzip+bin" | "gzip+bin+base" => Ok((Self::Erb1, true)),
+            _ => anyhow::bail!("Unsupported Replay frame encoding"),
+        }
+    }
+
+    pub(super) fn decode(self, bytes: &[u8]) -> Result<Delta> {
+        use chipgeom_format::replay_binary::{decode_binary_delta, ExactBinaryFilter};
+        match self {
+            Self::Json => Ok(serde_json::from_slice(bytes)?),
+            Self::Erb1 => {
+                decode_binary_delta(bytes, &mut ExactBinaryFilter).map_err(anyhow::Error::msg)
+            }
+        }
+    }
+}
+
 pub fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     use std::io::Read;
 
@@ -305,17 +332,13 @@ impl Recording {
             .get(index)
             .context("Missing Replay frame")?;
         let path = self.asset(&frame.path)?;
-        let gzip = match frame.encoding.as_deref().unwrap_or("json") {
-            "json" | "json+base" => false,
-            "gzip+json" | "gzip+json+base" => true,
-            _ => anyhow::bail!("Unsupported Replay frame encoding"),
-        };
+        let (format, gzip) = FrameFormat::parse(frame.encoding.as_deref())?;
         let bytes = chip_view_backend::replay_frames::read_replay_frame_bytes(
             path.as_os_str().as_encoded_bytes(),
             gzip,
         )
         .with_context(|| format!("Read Replay frame {}", path.display()))?;
-        let delta: Delta = serde_json::from_slice(bytes.as_slice())?;
+        let delta = format.decode(bytes.as_slice())?;
         ensure!(
             delta.sequence == index && delta.checkpoint == frame.checkpoint,
             "Frame identity mismatch"

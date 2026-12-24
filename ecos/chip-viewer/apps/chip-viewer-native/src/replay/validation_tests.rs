@@ -1,5 +1,5 @@
 //! Opt-in checks against real EDA output, independently of synthetic UI fixtures.
-use crate::replay::data::{read, Catalog, Recording};
+use crate::replay::data::{read, Catalog, FrameFormat, Recording};
 use crate::replay::index::SceneIndex;
 use crate::replay::motion::Motion;
 use chipgeom_format::replay::Scene;
@@ -110,12 +110,8 @@ fn real_workspace_decode_profile() {
             let verified = start.elapsed();
             let mut bytes = Vec::new();
             let file = std::fs::File::open(path).unwrap();
-            if frame
-                .encoding
-                .as_deref()
-                .unwrap_or("json")
-                .starts_with("gzip+")
-            {
+            let (format, gzip) = FrameFormat::parse(frame.encoding.as_deref()).unwrap();
+            if gzip {
                 flate2::read::GzDecoder::new(file)
                     .read_to_end(&mut bytes)
                     .unwrap();
@@ -125,7 +121,7 @@ fn real_workspace_decode_profile() {
                     .unwrap();
             }
             let decoded = start.elapsed();
-            let delta: chipgeom_format::replay::Delta = serde_json::from_slice(&bytes).unwrap();
+            let delta = format.decode(&bytes).unwrap();
             println!("{} frame {}: verify={verified:?}, inflate={:?}, deserialize={:?}, bytes={}, objects={}",
                 step.name, frame.sequence, decoded - verified, start.elapsed() - decoded, bytes.len(), delta.upsert.len());
         }
