@@ -1,11 +1,48 @@
 <template>
   <div class="simple-setup" aria-label="简单模式模型配置">
+    <CopilotConnectionStatus :status="status" :busy="busy" @verify="verifyCurrent" />
+    <p v-if="message" role="status" class="status-msg">{{ message }}</p>
     <section class="card">
       <div class="card-head">
         <strong>① 本机 / 内网已部署模型</strong>
         <button type="button" :disabled="busy" @click="scanAll">重新扫描</button>
       </div>
-      <div v-if="readyLocal.length" class="models">
+      <div v-if="readyLocal.length || profiles.length || activeManual" class="models">
+        <button
+          v-if="activeManual"
+          type="button"
+          class="model"
+          aria-pressed="true"
+          :disabled="busy"
+          @click="verifyCurrent"
+        >
+          <strong>{{ activeManual }} <span class="active">当前已启用</span></strong>
+          <small>{{ status.config.baseUrl }} · 重新验证</small>
+        </button>
+        <button
+          v-for="item in profiles"
+          :key="item.id"
+          type="button"
+          class="model"
+          :disabled="busy"
+          :aria-pressed="isActive(item.baseUrl, item.model, item.provider)"
+          @click="importCandidate(item)"
+        >
+          <strong
+            >{{ item.label }}
+            <span v-if="isActive(item.baseUrl, item.model, item.provider)" class="active"
+              >当前已启用</span
+            ></strong
+          >
+          <small
+            >{{ scopeLabel[item.networkScope] }} ·
+            <template v-if="!item.model || !item.label.includes(item.model)"
+              >{{ item.model || '未指定模型' }} ·
+            </template>
+            {{ item.hasApiKey ? '含 Key' : '无 Key' }}</small
+          >
+          <small>{{ item.baseUrl }}</small>
+        </button>
         <button
           v-for="item in readyLocal"
           :key="item.baseUrl + item.model"
@@ -15,7 +52,12 @@
           :aria-pressed="isActive(item.baseUrl, item.model)"
           @click="chooseLocal(item)"
         >
-          <strong>{{ item.model }}</strong>
+          <strong
+            >{{ item.model }}
+            <span v-if="isActive(item.baseUrl, item.model)" class="active"
+              >当前已启用</span
+            ></strong
+          >
           <small>{{ item.providerLabel }} · {{ item.baseUrl }} · 无需 Key</small>
         </button>
       </div>
@@ -26,14 +68,38 @@
       <p v-else-if="stoppedOllama" class="hint">
         检测到本机已安装 Ollama，但服务未启动。启动后点「重新扫描」。
       </p>
-      <p v-else class="hint">
+      <p v-else-if="!protectedServices.length" class="hint">
         未自动扫描到运行中的本机推理服务，可在下方填入地址一键探测。
       </p>
-      <div class="probe-row">
+      <div
+        v-for="service in protectedServices"
+        :key="service.baseUrl"
+        class="config-item"
+      >
+        <p class="hint">
+          检测到本机鉴权服务（{{ service.baseUrl }}）<template
+            v-if="!activeManual || service.baseUrl !== status.config.baseUrl"
+            >· 需填写 API Key 探测或导入配置文件</template
+          >
+        </p>
+        <button type="button" :disabled="busy" @click="prefill(service.baseUrl)">
+          填入地址
+        </button>
+      </div>
+      <div class="probe-row" @keydown.enter.prevent="endpointInput && probeEndpoint()">
         <input
           v-model.trim="endpointInput"
           aria-label="本机或内网模型地址"
-          placeholder="例如 http://127.0.0.1:8000 或 http://10.x.x.x:11434"
+          placeholder="服务地址，如 http://localhost:8000"
+          :disabled="busy"
+        />
+        <input
+          ref="keyInput"
+          v-model.trim="endpointKey"
+          type="password"
+          autocomplete="new-password"
+          aria-label="探测 API Key"
+          placeholder="API Key（可选）"
           :disabled="busy"
         />
         <button type="button" :disabled="busy || !endpointInput" @click="probeEndpoint">
@@ -50,7 +116,12 @@
           :aria-pressed="isActive(probedBaseUrl, name)"
           @click="chooseProbed(name)"
         >
-          <strong>{{ name }}</strong>
+          <strong
+            >{{ name }}
+            <span v-if="isActive(probedBaseUrl, name)" class="active"
+              >当前已启用</span
+            ></strong
+          >
           <small>{{ probedBaseUrl }} · 一键启用</small>
         </button>
       </div>
@@ -63,8 +134,8 @@
           选择配置文件 (.env / .json / .toml)
         </button>
       </div>
-      <div v-if="configs.length" class="models">
-        <div v-for="item in configs" :key="item.id" class="config-item">
+      <div v-if="otherConfigs.length" class="models">
+        <div v-for="item in otherConfigs" :key="item.id" class="config-item">
           <div class="config-info">
             <div class="config-title">
               <strong>{{ item.label }}</strong>
@@ -84,9 +155,7 @@
           </button>
         </div>
       </div>
-      <p v-else class="hint">
-        未在默认位置发现配置文件，可点击右上角选择本地 .env / .json / .toml 文件导入。
-      </p>
+      <p v-else class="hint">可点击右上角选择其他本地 .env / .json / .toml 文件导入。</p>
       <label v-if="hasExternalConfig" class="consent">
         <input v-model="allowExternal" type="checkbox" />
         <span>允许导入并连接公网模型地址（密钥仅在主进程本地安全保存）</span>
@@ -131,8 +200,6 @@
         </button>
       </div>
     </details>
-
-    <p v-if="message" role="status" class="status-msg">{{ message }}</p>
   </div>
 </template>
 
@@ -147,6 +214,8 @@ import type {
   DiscoveredLocalModel,
 } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
+import CopilotConnectionStatus from './CopilotConnectionStatus.vue'
+import { connectionError, useConnectionCheck } from './copilotConnection'
 
 const props = defineProps<{ status: CopilotStatus }>()
 const emit = defineEmits<{ updated: [config: CopilotPublicConfig] }>()
@@ -154,11 +223,15 @@ const store = useCopilotStore()
 
 const local = ref<DiscoveredLocalModel[]>(props.status.localModels ?? [])
 const configs = ref<DiscoveredLocalConfig[]>(props.status.localConfigs ?? [])
-const busy = ref(false)
+const check = useConnectionCheck()
+const working = ref(false)
+const busy = computed(() => working.value || check.checking)
 const message = ref('')
 const allowExternal = ref(props.status.config.egressPolicy === 'external_allowed')
 
 const endpointInput = ref('')
+const endpointKey = ref('')
+const keyInput = ref<HTMLInputElement>()
 const probedBaseUrl = ref('')
 const probedModels = ref<string[]>([])
 
@@ -186,7 +259,46 @@ const scopeLabel: Record<DiscoveredLocalConfig['networkScope'], string> = {
   external: '公网',
 }
 
+watch(quickBaseUrl, () => {
+  quickKey.value = ''
+})
+watch(endpointInput, () => {
+  endpointKey.value = ''
+})
+watch([endpointInput, endpointKey, allowExternal], () => {
+  probedModels.value = []
+})
+function prefill(url: string) {
+  endpointInput.value = url
+  keyInput.value?.focus()
+}
+
+function managed(item: DiscoveredLocalConfig) {
+  return item.sourceType === 'managed-env' && item.networkScope !== 'external'
+}
+const profiles = computed(() => configs.value.filter(managed))
+const otherConfigs = computed(() => configs.value.filter((item) => !managed(item)))
+const protectedServices = computed(() =>
+  local.value.filter(
+    (item) =>
+      item.status === 'auth_required' &&
+      !profiles.value.some((profile) => profile.baseUrl === item.baseUrl),
+  ),
+)
 const readyLocal = computed(() => local.value.filter((item) => item.status === 'ready'))
+// Keep manually connected models selectable after clearing the probe password and list.
+const activeManual = computed(() => {
+  const { config } = props.status
+  if (config.sourceKind !== 'local-discovered' && config.sourceKind !== 'intranet-server')
+    return ''
+  if (
+    profiles.value.some((item) => isActive(item.baseUrl, item.model, item.provider)) ||
+    readyLocal.value.some((item) => isActive(item.baseUrl, item.model)) ||
+    probedModels.value.some((name) => isActive(probedBaseUrl.value, name))
+  )
+    return ''
+  return config.roleBindings?.chat || config.model
+})
 const noModelsOllama = computed(() =>
   local.value.find((item) => item.status === 'no_models'),
 )
@@ -197,10 +309,19 @@ const hasExternalConfig = computed(() =>
   configs.value.some((item) => item.networkScope === 'external'),
 )
 
-function isActive(baseUrl: string, model: string) {
+function isActive(
+  baseUrl: string,
+  model: string,
+  provider: CopilotByokProviderKind = 'openai-compatible',
+) {
+  const { config } = props.status
   return (
-    props.status.config.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '') &&
-    props.status.config.model === model
+    !!model &&
+    config.mode === 'byok' &&
+    config.sourceKind !== 'offline' &&
+    config.byokProvider === provider &&
+    config.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '') &&
+    (config.roleBindings?.chat || config.model) === model
   )
 }
 
@@ -210,6 +331,7 @@ function classifyUrl(raw: string): {
 } {
   let text = raw.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(text)) text = 'http://' + text
+  if (!URL.canParse(text) || /[?#@]/.test(text)) throw Error('请输入有效的模型服务地址。')
   const url = new URL(text)
   if (!url.pathname || url.pathname === '/') url.pathname = '/v1'
   const host = url.hostname.toLowerCase()
@@ -233,16 +355,18 @@ function classifyUrl(raw: string): {
   }
 }
 
-async function perform(action: () => Promise<string>) {
+async function perform(action: () => Promise<string>, verifying = false) {
   if (busy.value) return
-  busy.value = true
+  working.value = true
+  if (verifying) check.checking = true
   message.value = ''
   try {
     message.value = await action()
   } catch (error) {
-    message.value = error instanceof Error ? error.message : String(error)
+    message.value = connectionError(error, endpointKey.value, quickKey.value)
   } finally {
-    busy.value = false
+    working.value = false
+    if (verifying) check.checking = false
   }
 }
 
@@ -258,49 +382,84 @@ function scanAll() {
   })
 }
 
-function chooseLocal(item: DiscoveredLocalModel) {
+function endpoint(
+  raw: string,
+  apiKey: string,
+  provider: CopilotByokProviderKind = 'openai-compatible',
+): CopilotConfigSaveInput {
+  const { normalized, scope } = classifyUrl(raw)
+  return {
+    mode: 'byok',
+    sourceKind:
+      scope === 'loopback'
+        ? 'local-discovered'
+        : scope === 'intranet'
+          ? 'intranet-server'
+          : 'cloud-byok',
+    egressPolicy:
+      scope === 'loopback'
+        ? 'local_only'
+        : scope === 'intranet'
+          ? 'intranet_only'
+          : 'external_allowed',
+    byokProvider: provider,
+    baseUrl: provider === 'anthropic' ? raw.trim().replace(/\/+$/, '') : normalized,
+    allowPlaintextHttp: scope !== 'external' && normalized.startsWith('http://'),
+    credentialMode: !apiKey
+      ? 'none'
+      : props.status.config.encryptionAvailable
+        ? 'keyring'
+        : 'session_memory',
+    ...(apiKey ? { apiKey } : {}),
+  }
+}
+
+function verifyCurrent() {
+  return perform(() => check.verify(props.status.config, 'manual'), true)
+}
+
+function connect(
+  url: string,
+  model: string,
+  key = '',
+  provider?: CopilotByokProviderKind,
+) {
   return perform(async () => {
-    await store.saveConfig({
-      sourceKind: 'local-discovered',
-      mode: 'byok',
-      byokProvider: item.transport,
-      baseUrl: item.baseUrl,
-      model: item.model,
-      credentialMode: 'none',
-      egressPolicy: 'local_only',
-    })
-    if (store.status?.config) emit('updated', store.status.config)
-    return `已启用本机模型：${item.model}`
-  })
+    const input = endpoint(url, key, provider)
+    const { config } = props.status
+    const same =
+      config.baseUrl === input.baseUrl && config.byokProvider === input.byokProvider
+    const roleBindings =
+      same && config.roleBindings?.coding_repair
+        ? { coding_repair: config.roleBindings.coding_repair }
+        : {}
+    await store.saveConfig({ ...input, model, roleBindings })
+    endpointKey.value = ''
+    quickKey.value = ''
+    const saved = store.status?.config
+    if (!saved) throw Error('无法读取已保存的模型配置。')
+    emit('updated', saved)
+    return check.verify(saved, 'save', input.apiKey)
+  }, true)
+}
+
+function chooseLocal(item: DiscoveredLocalModel) {
+  return connect(item.baseUrl, item.model)
 }
 
 function probeEndpoint() {
   return perform(async () => {
-    const { normalized, scope } = classifyUrl(endpointInput.value)
-    if (scope === 'external' && !allowExternal.value) {
+    const input = endpoint(endpointInput.value, endpointKey.value)
+    if (input.egressPolicy === 'external_allowed' && !allowExternal.value) {
       throw new Error('该地址属于公网服务，请在下方勾选允许公网或使用「高级配置」。')
     }
-    const probeInput: CopilotConfigSaveInput = {
-      sourceKind:
-        scope === 'loopback'
-          ? 'local-discovered'
-          : scope === 'intranet'
-            ? 'intranet-server'
-            : 'cloud-byok',
-      mode: 'byok',
-      byokProvider: 'openai-compatible',
-      baseUrl: normalized,
-      credentialMode: 'none',
-      allowPlaintextHttp: scope !== 'external' && normalized.startsWith('http://'),
-      egressPolicy:
-        scope === 'loopback'
-          ? 'local_only'
-          : scope === 'intranet'
-            ? 'intranet_only'
-            : 'external_allowed',
-    }
-    const result = await store.fetchModels(probeInput)
-    probedBaseUrl.value = normalized
+    probedModels.value = []
+    const result = await store.fetchModels(input).catch((error: unknown) => {
+      const detail = connectionError(error, endpointKey.value)
+      if (/HTTP (401|403)/.test(detail)) throw Error(detail + '，请填写或检查 API Key。')
+      throw error
+    })
+    probedBaseUrl.value = input.baseUrl!
     probedModels.value = result.models
     return result.models.length
       ? `发现 ${result.models.length} 个模型，点击即可启用`
@@ -308,32 +467,8 @@ function probeEndpoint() {
   })
 }
 
-function chooseProbed(modelName: string) {
-  return perform(async () => {
-    const { normalized, scope } = classifyUrl(probedBaseUrl.value)
-    await store.saveConfig({
-      sourceKind:
-        scope === 'loopback'
-          ? 'local-discovered'
-          : scope === 'intranet'
-            ? 'intranet-server'
-            : 'cloud-byok',
-      mode: 'byok',
-      byokProvider: 'openai-compatible',
-      baseUrl: normalized,
-      model: modelName,
-      credentialMode: 'none',
-      allowPlaintextHttp: scope !== 'external' && normalized.startsWith('http://'),
-      egressPolicy:
-        scope === 'loopback'
-          ? 'local_only'
-          : scope === 'intranet'
-            ? 'intranet_only'
-            : 'external_allowed',
-    })
-    if (store.status?.config) emit('updated', store.status.config)
-    return `已启用模型：${modelName}`
-  })
+function chooseProbed(model: string) {
+  return connect(probedBaseUrl.value, model, endpointKey.value)
 }
 
 function pickFile() {
@@ -352,57 +487,79 @@ function importCandidate(item: DiscoveredLocalConfig) {
   return perform(async () => {
     const saved = await store.importLocalConfig({
       sourcePath: item.sourcePath,
-      allowExternal: item.networkScope === 'external' ? allowExternal.value : true,
+      allowExternal: item.networkScope === 'external' && allowExternal.value,
     })
     emit('updated', saved)
-    return `已导入并启用：${saved.model || item.label}`
-  })
+    return check.verify(saved, managed(item) ? 'save' : 'import')
+  }, true)
 }
 
 function saveQuick() {
-  return perform(async () => {
-    const { normalized, scope } = classifyUrl(quickBaseUrl.value)
-    const useKeyring = props.status.config.encryptionAvailable
-    const targetModel = quickModel.value
-    await store.saveConfig({
-      sourceKind:
-        scope === 'loopback'
-          ? 'local-discovered'
-          : scope === 'intranet'
-            ? 'intranet-server'
-            : 'cloud-byok',
-      mode: 'byok',
-      byokProvider: quickProvider.value,
-      baseUrl:
-        quickProvider.value === 'anthropic'
-          ? quickBaseUrl.value.trim().replace(/\/+$/, '')
-          : normalized,
-      model: targetModel,
-      credentialMode: !quickKey.value
-        ? 'none'
-        : useKeyring
-          ? 'keyring'
-          : 'session_memory',
-      ...(quickKey.value ? { apiKey: quickKey.value } : {}),
-      allowPlaintextHttp:
-        scope !== 'external' && quickBaseUrl.value.startsWith('http://'),
-      egressPolicy:
-        scope === 'loopback'
-          ? 'local_only'
-          : scope === 'intranet'
-            ? 'intranet_only'
-            : 'external_allowed',
-    })
-    quickKey.value = ''
-    if (store.status?.config) emit('updated', store.status.config)
-    return `已启用模型：${targetModel}`
-  })
+  return connect(
+    quickBaseUrl.value,
+    quickModel.value,
+    quickKey.value,
+    quickProvider.value,
+  )
 }
 
 defineExpose({ submitQuick: saveQuick })
 </script>
 
 <style scoped>
+.simple-setup,
+.card,
+.models {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+button,
+input,
+select {
+  min-width: 0;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  background: var(--bg-primary);
+}
+button,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent-color);
+}
+.model[aria-pressed='true'],
+.active {
+  background: var(--success-bg);
+  border-color: var(--success-color);
+}
+.active {
+  color: var(--success-color);
+  font-size: 11px;
+  white-space: nowrap;
+  border-radius: 10px;
+  padding: 2px 6px;
+}
+.model small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.config-item button {
+  flex-shrink: 0;
+}
+.probe-row {
+  flex-wrap: wrap;
+}
+.probe-row input:first-child {
+  flex-basis: 100%;
+}
 .simple-setup {
   display: grid;
   gap: 10px;

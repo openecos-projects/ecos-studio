@@ -24,7 +24,7 @@ export function modelBadge(
       ? config.localCliTool === 'codex'
         ? 'Codex'
         : 'Claude Code'
-      : config.roleBindings?.[role] || config.model || '未配置模型'
+      : config.roleBindings?.[role]?.trim() || config.model?.trim() || '未配置模型'
   const networkScope = offline
     ? 'offline'
     : config.sourceKind === 'local-discovered'
@@ -32,7 +32,9 @@ export function modelBadge(
       : config.sourceKind === 'intranet-server'
         ? 'intranet'
         : 'external'
+  const configured = label !== '未配置模型'
   const verified =
+    configured &&
     !offline &&
     !cli &&
     (role === 'chat' || label === (config.roleBindings?.chat || config.model))
@@ -46,16 +48,26 @@ export function modelBadge(
       structuredOutput: false,
       vision: false,
     },
-    warning: offline
-      ? null
-      : cli && status.localClis[config.localCliTool].availability !== 'ready'
-        ? 'CLI 不可用'
-        : verified && hints?.length
-          ? hints[0]
-          : !verified || !capabilities
-            ? '能力未验证'
-            : null,
+    warning:
+      offline || !configured
+        ? null
+        : cli
+          ? status.localClis?.[config.localCliTool]?.availability === 'ready'
+            ? null
+            : 'CLI 不可用'
+          : verified && hints?.length
+            ? hints[0]
+            : verified && capabilities?.streaming
+              ? null
+              : '能力未验证',
   }
+}
+
+export function modelConnection(model: AiModelCapabilityBadgeState) {
+  if (model.transport === 'offline') return 'offline'
+  if (model.transport === 'local-cli') return model.warning ? 'failed' : 'ready'
+  if (model.label === '未配置模型') return 'empty'
+  return model.capabilities.streaming ? 'ready' : 'pending'
 }
 
 function text(value: unknown) {

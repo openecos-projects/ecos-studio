@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import {
+  access,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import type {
@@ -14,6 +23,7 @@ const MAX_CONFIG_BYTES = 256 * 1024
 export interface ParsedLocalModelConfig {
   candidate: DiscoveredLocalConfig
   apiKey?: string
+  apiKeyFile?: string
 }
 
 function classifyNetworkScope(baseUrl: string): DiscoveredLocalConfig['networkScope'] {
@@ -84,6 +94,7 @@ function makeParsed(
   baseUrl: string,
   model: string,
   apiKey?: string,
+  apiKeyFile?: string,
 ): ParsedLocalModelConfig {
   const scope = classifyNetworkScope(baseUrl)
   const id = createHash('sha256')
@@ -99,10 +110,11 @@ function makeParsed(
       provider,
       baseUrl,
       model,
-      hasApiKey: Boolean(apiKey),
+      hasApiKey: Boolean(apiKey || apiKeyFile),
       networkScope: scope,
     },
     apiKey,
+    apiKeyFile: apiKey ? undefined : apiKeyFile,
   }
 }
 
@@ -126,6 +138,7 @@ function parseEnvMap(
       managedUrl,
       model,
       cleanSecret(env.AI_MANAGED_API_KEY),
+      env.AI_MANAGED_API_KEY_FILE,
     )
   }
 
@@ -142,12 +155,13 @@ function parseEnvMap(
       ecosUrl,
       model,
       cleanSecret(env.ECOS_AI_API_KEY),
+      env.ECOS_AI_API_KEY_FILE,
     )
   }
 
   const anthropicUrl = normalizeUrl(env.ANTHROPIC_BASE_URL)
   const anthropicKey = cleanSecret(env.ANTHROPIC_AUTH_TOKEN ?? env.ANTHROPIC_API_KEY)
-  if (anthropicUrl || anthropicKey) {
+  if (anthropicUrl || anthropicKey || env.ANTHROPIC_API_KEY_FILE) {
     const url = anthropicUrl ?? 'https://api.anthropic.com'
     const model = (env.ANTHROPIC_MODEL ?? env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? '').trim()
     return makeParsed(
@@ -158,12 +172,13 @@ function parseEnvMap(
       url,
       model,
       anthropicKey,
+      env.ANTHROPIC_API_KEY_FILE,
     )
   }
 
   const openaiUrl = normalizeUrl(env.OPENAI_BASE_URL ?? env.OPENAI_API_BASE)
   const openaiKey = cleanSecret(env.OPENAI_API_KEY)
-  if (openaiUrl || openaiKey) {
+  if (openaiUrl || openaiKey || env.OPENAI_API_KEY_FILE) {
     const url = openaiUrl ?? 'https://api.openai.com/v1'
     const model = (env.OPENAI_MODEL ?? '').trim()
     return makeParsed(
@@ -174,11 +189,12 @@ function parseEnvMap(
       url,
       model,
       openaiKey,
+      env.OPENAI_API_KEY_FILE,
     )
   }
 
   const deepseekKey = cleanSecret(env.DEEPSEEK_API_KEY)
-  if (deepseekKey) {
+  if (deepseekKey || env.DEEPSEEK_API_KEY_FILE) {
     const url = normalizeUrl(env.DEEPSEEK_BASE_URL) ?? 'https://api.deepseek.com/v1'
     const model = (env.DEEPSEEK_MODEL ?? 'deepseek-chat').trim()
     return makeParsed(
@@ -189,6 +205,7 @@ function parseEnvMap(
       url,
       model,
       deepseekKey,
+      env.DEEPSEEK_API_KEY_FILE,
     )
   }
 
@@ -249,6 +266,26 @@ export async function parseLocalModelConfigFile(
   filePath: string,
   sourceType: DiscoveredLocalConfig['sourceType'] = 'custom-file',
   env: NodeJS.ProcessEnv = process.env,
+  home = env.HOME ?? homedir(),
+): Promise<ParsedLocalModelConfig | null> {
+  const parsed = await readLocalConfig(filePath, sourceType, env)
+  if (!parsed || parsed.apiKeyFile === undefined) return parsed
+  const raw = parsed.apiKeyFile.trim()
+  const path = raw.startsWith('~/') ? join(home, raw.slice(2)) : raw
+  if (!isAbsolute(path)) return null
+  try {
+    if (!(await lstat(path)).isFile()) return null
+    await access(path, constants.R_OK)
+    return { ...parsed, apiKeyFile: path }
+  } catch {
+    return null
+  }
+}
+
+async function readLocalConfig(
+  filePath: string,
+  sourceType: DiscoveredLocalConfig['sourceType'],
+  env: NodeJS.ProcessEnv,
 ): Promise<ParsedLocalModelConfig | null> {
   if (!isAbsolute(filePath)) return null
   const resolved = resolve(filePath)
@@ -284,6 +321,8 @@ export async function parseLocalModelConfigFile(
               : 'openai-compatible'
           const model = typeof parsed.model === 'string' ? parsed.model.trim() : ''
           const apiKey = cleanSecret(parsed.apiKey ?? parsed.api_key)
+          const keyFile = parsed.apiKeyFile ?? parsed.api_key_file
+          if (!apiKey && keyFile !== undefined && typeof keyFile !== 'string') return null
           return makeParsed(
             resolved,
             sourceType,
@@ -294,6 +333,7 @@ export async function parseLocalModelConfigFile(
             directUrl,
             model,
             apiKey,
+            typeof keyFile === 'string' ? keyFile : undefined,
           )
         }
       }
@@ -346,8 +386,19 @@ export async function discoverLocalConfigs(
 ): Promise<DiscoveredLocalConfig[]> {
   const home = options.home ?? options.env?.HOME ?? homedir()
   const env = options.env ?? process.env
+  const providers = join(home, '.config', 'ecos-studio', 'providers')
+  const entries = await readdir(providers, { withFileTypes: true }).catch(() => [])
+  const profiles = entries
+    .filter((entry) => entry.isFile() && /\.(env|json)$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort()
+    .slice(0, 16)
   const targets: Array<{ path: string; type: DiscoveredLocalConfig['sourceType'] }> = [
     { path: join(home, '.config', 'ecos-studio', 'ai.env'), type: 'managed-env' },
+    ...profiles.map((name) => ({
+      path: join(providers, name),
+      type: 'managed-env' as const,
+    })),
     { path: join(home, '.claude', 'settings.json'), type: 'claude-settings' },
     { path: join(home, '.codex', 'config.toml'), type: 'codex-config' },
     ...(options.extraPaths ?? []).map((path) => ({
@@ -359,7 +410,7 @@ export async function discoverLocalConfigs(
   const found: DiscoveredLocalConfig[] = []
   const seen = new Set<string>()
   for (const target of targets) {
-    const parsed = await parseLocalModelConfigFile(target.path, target.type, env)
+    const parsed = await parseLocalModelConfigFile(target.path, target.type, env, home)
     if (!parsed) continue
     const dedupKey = `${parsed.candidate.provider}|${parsed.candidate.baseUrl}|${parsed.candidate.model}`
     if (seen.has(dedupKey)) continue
@@ -387,7 +438,7 @@ export function buildImportConfigSaveInput(
   input: ImportLocalConfigInput,
   options: { encryptionAvailable: boolean; credentialFilePath?: string },
 ) {
-  const { candidate, apiKey } = parsed
+  const { candidate, apiKey, apiKeyFile } = parsed
   if (candidate.networkScope === 'external' && !input.allowExternal) {
     throw new Error('该配置指向公网服务，请确认允许公网连接后再导入。')
   }
@@ -406,37 +457,21 @@ export function buildImportConfigSaveInput(
   const allowPlaintextHttp =
     candidate.networkScope !== 'external' && candidate.baseUrl.startsWith('http://')
   const model = (input.model ?? candidate.model).trim()
-  if (!apiKey) {
-    return {
-      sourceKind,
-      egressPolicy,
-      allowPlaintextHttp,
-      byokProvider: candidate.provider,
-      baseUrl: candidate.baseUrl,
-      model,
-      credentialMode: 'none' as const,
-    }
-  }
-  if (options.encryptionAvailable) {
-    return {
-      sourceKind,
-      egressPolicy,
-      allowPlaintextHttp,
-      byokProvider: candidate.provider,
-      baseUrl: candidate.baseUrl,
-      model,
-      credentialMode: 'keyring' as const,
-      apiKey,
-    }
-  }
-  return {
+  const config = {
     sourceKind,
     egressPolicy,
     allowPlaintextHttp,
     byokProvider: candidate.provider,
+    roleBindings: {},
     baseUrl: candidate.baseUrl,
     model,
+  }
+  if (!apiKey && !apiKeyFile) return { ...config, credentialMode: 'none' as const }
+  if (apiKey && options.encryptionAvailable)
+    return { ...config, credentialMode: 'keyring' as const, apiKey }
+  return {
+    ...config,
     credentialMode: 'file' as const,
-    credentialFilePath: options.credentialFilePath,
+    credentialFilePath: apiKey ? options.credentialFilePath : apiKeyFile,
   }
 }

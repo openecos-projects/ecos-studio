@@ -99,7 +99,9 @@ describe('self-hosted model settings', () => {
   it('requires LAN plaintext consent and fetches the list without a key', async () => {
     const { source, wrapper, button, copilot } = setup()
     await source.setValue('intranet-server')
-    await wrapper.get('[aria-label="服务地址"]').setValue('http://10.0.0.2:8000/v1')
+    await wrapper
+      .get('[aria-label="服务地址"]')
+      .setValue('http://model.example.internal:8000/v1')
     expect(button('拉取').attributes('disabled')).toBeDefined()
     await wrapper.get('[type=checkbox]').setValue(true)
     await button('拉取').trigger('click')
@@ -175,7 +177,7 @@ describe('simple mode local model and config import', () => {
       id: 'cfg-1',
       label: 'DeepSeek Flash (免费托管)',
       sourceType: 'managed-env' as const,
-      sourcePath: '/var/tmp/ecc-web-yell-try-managed-ai.env',
+      sourcePath: '/home/user/.config/ecos-studio/ai.env',
       provider: 'anthropic' as const,
       baseUrl: 'https://api.example.com',
       model: 'deepseek-flash',
@@ -229,7 +231,12 @@ describe('simple mode local model and config import', () => {
       importLocalConfig: vi.fn(async () => importedConfig),
       fetchModels: vi.fn(async () => ({ models: ['qwen-local'] })),
       diagnoseAiProvider: vi.fn(),
-      probeCapabilities: vi.fn(),
+      probeCapabilities: vi.fn(async () => ({
+        ok: true,
+        latencyMs: 85,
+        capabilities: { streaming: true },
+        hints: [],
+      })),
     }
     bridge.mockReturnValue({ copilot })
     const wrapper = mount(CopilotConfigPopover, {
@@ -246,10 +253,12 @@ describe('simple mode local model and config import', () => {
     await importBtn.trigger('click')
     await flushPromises()
     expect(copilot.importLocalConfig).toHaveBeenCalledWith({
-      sourcePath: '/var/tmp/ecc-web-yell-try-managed-ai.env',
+      sourcePath: '/home/user/.config/ecos-studio/ai.env',
       allowExternal: true,
     })
+    expect(copilot.probeCapabilities).toHaveBeenCalledOnce()
     expect(wrapper.text()).toContain('已导入并启用：deepseek-flash')
+    expect(wrapper.text()).toContain('已接入并验证可用：deepseek-flash')
 
     // TEST-NET-1 is outside the private ranges used by the endpoint classifier.
     for (const [baseUrl, egressPolicy] of [

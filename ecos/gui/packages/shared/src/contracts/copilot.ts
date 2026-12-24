@@ -177,9 +177,9 @@ export interface DiscoveredLocalModel {
   baseUrl: string
   model: string
   transport: 'openai-compatible'
-  requiresApiKey: false
+  requiresApiKey: boolean
   networkScope: 'loopback'
-  status: 'ready' | 'daemon_stopped' | 'no_models'
+  status: 'ready' | 'auth_required' | 'daemon_stopped' | 'no_models'
 }
 
 export interface DiscoveredLocalConfig {

@@ -912,3 +912,30 @@ it('clears credential fields that belong to a different credential mode', async 
     credentialEnvVar: 'ECOS_AI_API_KEY',
   })
 })
+
+it('imports an existing credential file in place without keyring or managed copies', async () => {
+  const { service, options, secrets, settings } = setup()
+  secrets.encryptionAvailable.mockReturnValue(false)
+  options.credentialsDir = join(path, 'copies')
+  const file = join(path, 'credential')
+  const sourcePath = join(path, 'service.json')
+  const secret = crypto.randomUUID()
+  await writeFile(file, secret, { mode: 0o600 })
+  await writeFile(
+    sourcePath,
+    JSON.stringify({
+      baseUrl: 'http://localhost:8000/v1',
+      model: 'local',
+      apiKeyFile: file,
+    }),
+  )
+  const saved = await service.importLocalConfig({ sourcePath })
+  expect(saved).toMatchObject({
+    credentialMode: 'file',
+    credentialFilePath: file,
+    model: 'local',
+  })
+  expect(secrets.setApiKey).not.toHaveBeenCalled()
+  expect(JSON.stringify(settings.set.mock.calls)).not.toContain(secret)
+  await expect(readFile(options.credentialsDir)).rejects.toMatchObject({ code: 'ENOENT' })
+})

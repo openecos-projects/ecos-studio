@@ -69,7 +69,7 @@ function probe(
   port: number,
   tags: boolean,
   signal: AbortSignal,
-): Promise<{ valid: boolean; names: string[] } | null> {
+): Promise<{ valid: boolean; names: string[]; authRequired?: boolean } | null> {
   return new Promise((resolve) => {
     const request = get(
       {
@@ -83,7 +83,12 @@ function probe(
         response.on('error', () => resolve(null))
         if (response.statusCode !== 200) {
           response.destroy()
-          resolve({ valid: false, names: [] })
+          resolve({
+            valid: false,
+            names: [],
+            authRequired:
+              !tags && (response.statusCode === 401 || response.statusCode === 403),
+          })
           return
         }
         const chunks: Buffer[] = []
@@ -117,6 +122,14 @@ export async function discoverLocalModels(
   const ollama = presetPort(env.OLLAMA_HOST, 11434) ?? 11434
   ports.set(11434, 'Ollama')
   ports.set(ollama, 'Ollama')
+  let extra = 0
+  for (const token of (env.ECOS_AI_DISCOVERY_PORTS ?? '').split(',')) {
+    const port = Number(token)
+    if (!/^\d{1,5}$/.test(token.trim()) || port < 1 || port > 65535 || ports.has(port))
+      continue
+    ports.set(port, 'Local OpenAI-compatible')
+    if (++extra === 8) break
+  }
   const signal = AbortSignal.timeout(500)
   const installed = Promise.race([
     hasOllama(env),
@@ -137,9 +150,10 @@ export async function discoverLocalModels(
         ollamaResponded = true
       if (port === ollama && responses.some((result) => result?.valid))
         ollamaValidApi = true
-      return [...new Set(responses.flatMap((result) => result?.names ?? []))].map(
-        (model) => discovered(port, providerLabel, model, 'ready'),
-      )
+      const names = [...new Set(responses.flatMap((result) => result?.names ?? []))]
+      if (!names.length && responses[0]?.authRequired)
+        return [discovered(port, providerLabel, '', 'auth_required')]
+      return names.map((model) => discovered(port, providerLabel, model, 'ready'))
     }),
   )
   const results = models.flat()
@@ -164,7 +178,7 @@ function discovered(
     baseUrl: `http://127.0.0.1:${port}/v1`,
     model,
     transport: 'openai-compatible',
-    requiresApiKey: false,
+    requiresApiKey: status === 'auth_required',
     networkScope: 'loopback',
     status,
   }

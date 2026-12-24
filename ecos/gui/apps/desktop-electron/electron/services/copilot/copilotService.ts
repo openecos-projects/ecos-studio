@@ -199,7 +199,7 @@ export class CopilotService {
     if (!parsed) throw Error('无法读取或解析所选模型配置文件。')
     const encryptionAvailable = this.options.secrets.encryptionAvailable()
     let credentialFilePath: string | undefined
-    if (parsed.apiKey && !encryptionAvailable) {
+    if (!parsed.apiKeyFile && parsed.apiKey && !encryptionAvailable) {
       credentialFilePath = await writeManagedCredentialFile(
         parsed.apiKey,
         `${parsed.candidate.provider}|${parsed.candidate.baseUrl}`,
