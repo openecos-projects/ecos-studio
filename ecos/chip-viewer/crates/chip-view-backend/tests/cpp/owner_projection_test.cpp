@@ -124,7 +124,7 @@ TEST_F(OwnerProjectionTest, RoutingBlockageKeepsConcavePointsMaskAndSpacingAcros
   const auto blockage = constraints.createBlockage({
       .kind = DesignBlockageKind::kRouting,
       .flags = DesignBlockageFlag::kHasLayer | DesignBlockageFlag::kHasMask | DesignBlockageFlag::kHasSpacing,
-      .layer = routing_layer, .component = {}, .spacing = 5, .mask = 2, .geometry = {.polygons = {Polygon{points}}}});
+      .layer = layer, .component = {}, .spacing = 5, .mask = 2, .geometry = {.polygons = {Polygon{points}}}});
   const auto records = owner(designBlockageOwner(blockage));
   ASSERT_EQ(records.size(), 1u);
   const auto id = records.front().id;
