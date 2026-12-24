@@ -474,6 +474,13 @@ export default {
   eccDbTitle: 'ECC DB',
   topBarExportDesignSummary: 'Export Design Summary',
   topBarExportSignoffPackage: 'Export Signoff Package',
+  signoffReviewTimeout: 'Signoff review timed out. Retry the review.',
+  signoffReviewWorkspaceBusy:
+    'The workspace is busy. Wait for the current operation to finish, then review the signoff package again.',
+  signoffReviewOlderSnapshot:
+    'The signoff snapshot is older than this workspace. Refresh the workspace and retry.',
+  signoffReviewWorkspaceChanged:
+    'The workspace changed after review. Review the signoff package again before exporting.',
   topBarHelp: 'Help',
   topBarMinimizeWindow: 'Minimize window',
   topBarNewWindow: 'New Window',

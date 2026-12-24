@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { access } from 'node:fs/promises'
+import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/launch'
 import { prepareDesign, type E2EDesign } from './support/design'
@@ -210,5 +209,45 @@ describe('product e2e: CLI-started rtl2gds journey', () => {
         .toEqual([])
     },
     FLOW_TIMEOUT_MS + 300_000,
+  )
+
+  it.skipIf(Boolean(process.env.ECOS_E2E_DESIGN_DIR))(
+    'reviews and exports the completed GCD package in the original session',
+    async () => {
+      const { page, app } = launched!
+      // The CLI committed new revisions while the original GUI session stayed open.
+      await page
+        .locator('.workspace-tabs')
+        .getByRole('button', { name: 'Signoff', exact: true })
+        .click()
+      const delivery = page.locator('.delivery')
+      const review = delivery.getByRole('button', { name: 'Review Signoff Package' })
+      const exportPackage = delivery.getByRole('button', {
+        name: 'Export Signoff Package',
+      })
+      expect(await exportPackage.isDisabled()).toBe(true)
+      await review.click()
+      await delivery.locator('progress').first().waitFor({ timeout: 30_000 })
+      expect(await review.isEnabled()).toBe(true)
+      expect(await exportPackage.isEnabled()).toBe(true)
+      await shot('cli-flow-signoff-review')
+
+      // Select a destination in place of the native OS picker. ECC creates the archive.
+      const output = join(outDir, 'gcd_signoff_package.tar.gz')
+      await app.evaluate(({ dialog }, filePath) => {
+        const original = dialog.showSaveDialog
+        dialog.showSaveDialog = async () => {
+          dialog.showSaveDialog = original
+          return { canceled: false, filePath }
+        }
+      }, output)
+      await exportPackage.click()
+      await page
+        .getByText('Signoff Package Exported', { exact: true })
+        .first()
+        .waitFor({ timeout: 120_000 })
+      expect((await stat(output)).size).toBeGreaterThan(0)
+    },
+    180_000,
   )
 })

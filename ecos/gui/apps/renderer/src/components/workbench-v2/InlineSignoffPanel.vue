@@ -108,6 +108,13 @@ const hardenPending = computed(() =>
   ),
 )
 const unavailable = computed(() => !requiredGroups.value.length || hardenPending.value)
+const canExportPackage = computed(
+  () =>
+    !props.running &&
+    canConfirmSignoffPackageExport.value &&
+    !unavailable.value &&
+    macroWarnings.value.length === 0,
+)
 const blockers = computed(() => {
   const upstream = props.findings.filter(
     (f) => f.blocked && f.step.toLowerCase() !== 'harden',
@@ -233,7 +240,8 @@ defineExpose({ exportSignoffPackage })
         <div class="wb-row">
           <button
             type="button"
-            class="wb-button wb-primary"
+            class="wb-button"
+            :class="{ 'wb-primary': !canExportPackage }"
             :disabled="running || review.loading"
             @click="
               review.visible ? refreshSignoffPackageReview() : exportSignoffPackage()
@@ -244,12 +252,8 @@ defineExpose({ exportSignoffPackage })
           <button
             type="button"
             class="wb-button"
-            :disabled="
-              running ||
-              !canConfirmSignoffPackageExport ||
-              unavailable ||
-              macroWarnings.length > 0
-            "
+            :class="{ 'wb-primary': canExportPackage }"
+            :disabled="!canExportPackage"
             @click="confirmSignoffPackageExport()"
           >
             {{ w('exportPackage') }}
@@ -270,7 +274,7 @@ defineExpose({ exportSignoffPackage })
             {{ label('Not foundry tapeout GDS', '非制造级 GDS') }} ·
             {{ macroWarnings.map((f) => f.summary).join(' · ') }}
           </p>
-          <p v-if="unavailable">
+          <p v-if="unavailable && !review.error">
             {{
               label(
                 'Signoff manifest unavailable or Harden has not completed.',
@@ -286,6 +290,19 @@ defineExpose({ exportSignoffPackage })
             {{ risk.title }} · {{ risk.summary }}
           </p>
         </div>
+        <p v-else-if="!review.visible" class="wb-muted">
+          {{
+            running
+              ? label(
+                  'Wait for the flow to finish before reviewing.',
+                  '流程结束后可检查签核包。',
+                )
+              : label(
+                  'Review the signoff package before exporting.',
+                  '请先检查签核包，再导出。',
+                )
+          }}
+        </p>
         <template v-else-if="review.result">
           <strong :class="gateTone(review.result.status)">{{
             localizedStatus(review.result.status)

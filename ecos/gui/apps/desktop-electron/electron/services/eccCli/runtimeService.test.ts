@@ -1137,6 +1137,39 @@ describe('ECC CLI Workspace configuration boundary', () => {
     return service
   }
 
+  it('checks the signoff snapshot identity against the open workspace', async () => {
+    const service = serviceWithSession()
+    const read = vi
+      .spyOn(
+        await import('./engineeringSnapshotReader'),
+        'readPersistedEngineeringSnapshot',
+      )
+      .mockRejectedValue(new Error('ENGINEERING_WORKSPACE_ID_MISMATCH'))
+    await expect(
+      service.engineeringSnapshot({ workspaceHandle: 'handle-1' }),
+    ).rejects.toThrow('ENGINEERING_WORKSPACE_ID_MISMATCH')
+    expect(read).toHaveBeenCalledWith('/projects/demo/ws_1', 'ws_1')
+  })
+
+  it('passes the reviewed revision to ECC even when the session is behind', async () => {
+    const service = serviceWithSession(4)
+    const run = vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
+      exitCode: 0,
+      stderr: '',
+      stdout: '',
+    })
+
+    await service.exportSignoff({
+      workspaceHandle: 'handle-1',
+      expectedWorkspaceRevision: 9,
+      outputPath: '/exports/demo.tar.gz',
+    })
+
+    const [args] = run.mock.calls[0]!
+    expect(args.slice(0, 2)).toEqual(['signoff', 'export'])
+    expect(args[args.indexOf('--expected-revision') + 1]).toBe('9')
+  })
+
   it('preserves the PDK binding version when the workspace spec contains only a family name', async () => {
     const service = serviceWithSession()
     vi.spyOn(

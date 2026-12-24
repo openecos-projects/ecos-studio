@@ -321,6 +321,9 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
     case 'workspace.exportSignoff':
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'outputPath')
+      if (payload.expectedWorkspaceRevision !== undefined) {
+        validateRevision(payload.expectedWorkspaceRevision)
+      }
       break
     case 'workspace.open':
       requireString(payload, 'directory')

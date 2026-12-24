@@ -1606,7 +1606,7 @@ export class EccCliRuntimeService {
         session.workspaceId,
         '--output',
         request.outputPath,
-        ...(request.expectedWorkspaceRevision
+        ...(request.expectedWorkspaceRevision !== undefined
           ? ['--expected-revision', String(request.expectedWorkspaceRevision)]
           : []),
         '--no-wait',
@@ -1623,9 +1623,8 @@ export class EccCliRuntimeService {
   async engineeringSnapshot(
     request: EccWorkspaceHandleRequest,
   ): Promise<EccEngineeringSnapshot> {
-    return await readPersistedEngineeringSnapshot(
-      this.requireSession(request.workspaceHandle).directory,
-    )
+    const session = this.requireSession(request.workspaceHandle)
+    return await readPersistedEngineeringSnapshot(session.directory, session.workspaceId)
   }
 
   async workspaceSnapshot(
