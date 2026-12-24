@@ -28,6 +28,7 @@ interface SessionOptions extends Omit<
   'onRegistered' | 'onConnected'
 > {
   isEditActive(workspacePath: string): boolean
+  prepareEditReload(directory: string): Promise<(() => Promise<void>) | undefined>
   resolveSnapshot(
     workspacePath: string,
     step: string,
@@ -459,6 +460,9 @@ export class ChipViewerSessions {
       )
         throw new Error('Reopen the editor to change the ECCDB snapshot.')
       const paths = snapshot.paths
+      const confirmReload = session.result.editCommandDirectory
+        ? await this.options.prepareEditReload(session.result.editCommandDirectory)
+        : undefined
       const epoch = session.state.snapshotEpoch
       if (changedStep && !session.capabilities?.includes('switch_step'))
         throw new Error('This viewer does not support switching steps.')
@@ -477,8 +481,12 @@ export class ChipViewerSessions {
         : { type: 'reload_snapshot', ...paths }
       await session.server.sendCommand(command, SNAPSHOT_TIMEOUT_MS)
       this.pendingRefreshes.delete(session)
+      // Even a direct reload may have replaced the editable database. Keep
+      // publication blocked if the acknowledged snapshot cannot be verified.
+      if (confirmReload) session.studioFreeze = true
       if (session.state.snapshotEpoch <= epoch)
         throw new Error('Chip Viewer did not load the requested snapshot.')
+      if (confirmReload) await confirmReload()
       session.studioFreeze = false
       if (changedStep && session.state.open) {
         this.processes.publishClosed(session.state)

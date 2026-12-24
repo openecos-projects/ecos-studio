@@ -1738,6 +1738,23 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     }
   }
 
+  it.each([
+    { declared: false, remaining: 'route-before-42.edb' },
+    { declared: true, remaining: 'gcd.edb' },
+  ])(
+    'does not substitute $remaining for a missing design.edb (declared $declared)',
+    async ({ declared, remaining }) => {
+      const { projectPath, step, output, service, snapshotPath, spawnProcess } =
+        await prepareWorkspace(eccdbSnapshot(), 'routing', 'design.edb', declared)
+      await rename(snapshotPath, join(output, remaining))
+
+      await expect(service.open({ projectPath, step })).rejects.toThrow(
+        'has no authoritative ECCDB design',
+      )
+      expect(spawnProcess).not.toHaveBeenCalled()
+    },
+  )
+
   it.each(['design.edb', 'gcd.edb'])(
     'opens %s using --eccdb without a DEF',
     async (name) => {
@@ -1752,6 +1769,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       await writeFile(join(output, 'geometry', 'geometry.manifest'), geometryManifest())
       if (name === 'design.edb')
         await writeFile(join(output, 'other.edb'), Buffer.alloc(0))
+      else await writeFile(join(output, 'route-before-42.edb'), eccdbSnapshot())
 
       const result = await service.open({ projectPath, step })
 
@@ -1969,6 +1987,107 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     })
     expect(existsSync(join(dir, 'preserve.edb'))).toBe(true)
   })
+
+  it.each(['installed', 'replaced', 'newer revision', 'unchanged epoch'])(
+    'binds route publication to the ECCDB acknowledged on reload (%s)',
+    async (scenario) => {
+      let revision = 1
+      const {
+        projectPath,
+        service,
+        watchDirectory,
+        writeTextFile,
+        liveServer,
+        layoutEditRuntime,
+        step,
+        snapshotPath,
+      } = await prepareWorkspace(
+        eccdbSnapshot(),
+        'routing',
+        'design.edb',
+        false,
+        undefined,
+        () => revision,
+      )
+      const publish = vi.fn().mockRejectedValue(new Error('revision_conflict'))
+      Object.assign(layoutEditRuntime, { publishRouteSnapshot: publish })
+      const edit = await service.open({ projectPath, step, mode: 'edit' })
+      const dir = edit.editCommandDirectory!
+      await mkdir(dir, { recursive: true })
+      const { ipc, connect } = liveServer()
+      const peer = connect()
+      const send = (value: unknown) => peer.write(JSON.stringify(value) + '\n')
+      const hello = viewerHello(ipc.token)
+      send({
+        ...hello,
+        mode: 'edit',
+        capabilities: [...hello.capabilities, 'notify_snapshot_updating'],
+      })
+      expect(await ipc.ready).toBe(true)
+      const state = {
+        type: 'state_changed',
+        mode: 'edit',
+        edit_domain: 'routing',
+        step,
+        manifest_path: snapshotPath,
+        theme: 'dark',
+        dirty: false,
+        busy: false,
+        snapshot_updating: false,
+        snapshot_epoch: 1,
+      }
+      send(state)
+      await vi.waitFor(() => expect(service.isLayoutEditActive(projectPath)).toBe(false))
+      peer.on('data', (data: Buffer) => {
+        const cmd = JSON.parse(data.toString())
+        if (cmd.type === 'notify_snapshot_updating')
+          send({ ...state, snapshot_updating: true })
+        if (cmd.type === 'reload_snapshot') {
+          if (scenario === 'replaced') writeFileSync(snapshotPath, eccdbSnapshot())
+          if (scenario === 'newer revision') revision++
+          if (scenario !== 'unchanged epoch') send({ ...state, snapshot_epoch: 2 })
+        }
+        send({ type: 'command_ack', request_id: cmd.request_id, ok: true, error: null })
+      })
+      const target = { workspacePath: projectPath, step }
+      const direct = scenario === 'replaced'
+      const finish = direct
+        ? () => service.reloadSnapshot(target)
+        : await service.beginWorkspaceRun(target, vi.fn())
+      revision = 2
+      const next = eccdbSnapshot({ codec: 1 })
+      await writeFile(snapshotPath, next)
+      if (direct) await expect(finish()).rejects.toThrow('changed while loading')
+      else await finish()
+      // A later workspace mutation must still be detected by ECC at publication.
+      revision = 4
+      await writeFile(snapshotPath, eccdbSnapshot())
+      const command = 'control-save-6.json'
+      await writeFile(join(dir, 'routes-6.edb'), 'stage')
+      await writeFile(
+        join(dir, command),
+        JSON.stringify({ command_id: 6, action: 'save', native_routes: true }),
+      )
+      watchDirectory.mock.calls[0]![1](command)
+      await vi.waitFor(() =>
+        expect(writeTextFile).toHaveBeenCalledWith(
+          join(edit.editResultDirectory!, 'control-result-save-6.json.tmp'),
+          expect.stringContaining(
+            scenario === 'installed' ? 'revision_conflict' : 'snapshot has expired',
+          ),
+        ),
+      )
+      if (scenario === 'installed') {
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            expectedWorkspaceRevision: 2,
+            sourceSha256: createHash('sha256').update(next).digest('hex'),
+          }),
+        )
+      } else expect(publish).not.toHaveBeenCalled()
+      await service.dispose()
+    },
+  )
 
   it.each(['routing', 'post_floorplan', 'filler'])(
     'publishes staged %s snapshots only after ECC confirmation',

@@ -71,6 +71,30 @@ function launchEditor(out: string) {
   })
 }
 
+async function undoPdn(page: E2EApp['page'], directory: string, revision: number) {
+  const restored = await page.evaluate(
+    async ({ directory, revision }) => {
+      const api = window.ecosDesktop as unknown as DesktopApi
+      const session = await api.runtime.workspace.open({
+        designTool: 'backend',
+        directory,
+      })
+      const scope = { workspaceHandle: session.workspaceHandle, step: 'post_floorplan' }
+      const summary = await api.workspace.readLayoutEditSummary(scope)
+      const undo = await api.workspace.resetLayoutEdits({
+        ...scope,
+        expectedWorkspaceRevision: revision,
+        commandId: 'undo-pdn-' + revision,
+        previous: true,
+      })
+      return { count: summary?.count, revision: undo.workspace_revision }
+    },
+    { directory, revision },
+  )
+  expect(restored).toEqual({ count: 1, revision: revision + 1 })
+  return restored.revision
+}
+
 async function exerciseSnapshot(
   page: E2EApp['page'],
   workspaceDir: string,
@@ -230,11 +254,12 @@ async function exerciseSnapshot(
     await close()
     return
   }
+  const beforeSaveEpoch = (await liveState())!.snapshotEpoch
   expect(await save(2)).toMatchObject({
     accepted: true,
     geometry_manifest_path: source,
   })
-  const edited = await digest(source)
+  let edited = await digest(source)
   expect(edited).not.toBe(original)
   expect(gunzipSync(await readFile(defPath)).toString()).not.toBe(before)
   expect(JSON.parse(await readFile(historyPath, 'utf8'))).toEqual({
@@ -257,11 +282,31 @@ async function exerciseSnapshot(
   expect(updated.stalePredecessor.invalidatedStepIds).toContain(downstream)
   expect(await downstreamState()).toBe('Unstart')
 
+  let publishedRevision = updated.workspaceRevision
+  if (step === 'post_floorplan') {
+    // The file bridge can acknowledge publication before the native watcher
+    // starts reloading. Wait until the viewer has consumed the saved EDB.
+    await ready(beforeSaveEpoch)
+    // Studio undo must refresh the existing bridge as well as the native canvas.
+    const epoch = (await liveState())!.snapshotEpoch
+    const restored = await undoPdn(page, workspaceDir, publishedRevision)
+    await ready(epoch)
+    expect(await digest(source)).toBe(original)
+    expect(await save(3)).toMatchObject({
+      accepted: true,
+      geometry_manifest_path: source,
+    })
+    publishedRevision = (await snapshot()).workspaceRevision
+    expect(publishedRevision).toBe(restored + 1)
+    edited = await digest(source)
+    expect(edited).not.toBe(original)
+  }
+
   // Reopening must work even with stale downstream artifacts.
   await close()
   await open()
   await close()
-  return { revision: updated.workspaceRevision, source, edited, original }
+  return { revision: publishedRevision, source, edited, original }
 }
 
 // A separate, never-run workspace supplies an editable PDN. GCD's generated
@@ -333,26 +378,7 @@ it('publishes a movable PDN through the native bridge and invalidates preplace',
     expect(gunzipSync(await readFile(defPath)).toString()).toMatch(
       /SPECIALNETS 1[\s\S]*- VDD[\s\S]*ROUTED MET1/,
     )
-    const restored = await launched.page.evaluate(
-      async ({ directory, revision }) => {
-        const api = window.ecosDesktop as unknown as DesktopApi
-        const session = await api.runtime.workspace.open({
-          designTool: 'backend',
-          directory,
-        })
-        const scope = { workspaceHandle: session.workspaceHandle, step: 'post_floorplan' }
-        const summary = await api.workspace.readLayoutEditSummary(scope)
-        const undo = await api.workspace.resetLayoutEdits({
-          ...scope,
-          expectedWorkspaceRevision: revision,
-          commandId: 'undo-pdn',
-          previous: true,
-        })
-        return { count: summary?.count, revision: undo.workspace_revision }
-      },
-      { directory: workspaceDir, revision: result.revision },
-    )
-    expect(restored).toEqual({ count: 1, revision: result.revision + 1 })
+    await undoPdn(launched.page, workspaceDir, result.revision)
     expect(await digest(result.source)).toBe(result.original)
   } finally {
     try {

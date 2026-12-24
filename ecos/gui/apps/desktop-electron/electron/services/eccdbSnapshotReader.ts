@@ -36,16 +36,19 @@ export async function resolveSnapshotFile(
   return resolved
 }
 
+function missingSnapshot(error: NodeJS.ErrnoException): undefined {
+  if (error.code === 'ENOENT') return undefined
+  throw error
+}
+
 export async function findEccdbSnapshot(
   outputDirectory: string,
   projectPath: string,
+  declaredPath?: string,
 ): Promise<string | undefined> {
-  const resolvedDirectory = await realpath(outputDirectory).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    },
-  )
+  if (declaredPath)
+    return resolveSnapshotFile(declaredPath, projectPath).catch(missingSnapshot)
+  const resolvedDirectory = await realpath(outputDirectory).catch(missingSnapshot)
   if (!resolvedDirectory) return undefined
   if (!isPathWithinRoot(resolvedDirectory, await realpath(projectPath))) {
     throw new Error(`Snapshot directory is outside the project path: ${outputDirectory}`)
@@ -56,6 +59,7 @@ export async function findEccdbSnapshot(
     (entry) =>
       (entry.isFile() || entry.isSymbolicLink()) &&
       entry.name.toLowerCase().endsWith('.edb') &&
+      !/^route-before-\d+\.edb$/i.test(entry.name) &&
       entry.name !== 'tech.edb' &&
       entry.name !== 'library.edb',
   )

@@ -1,4 +1,9 @@
 import { ChipViewerSessions } from './chipViewer/chipViewerSessions'
+import {
+  type EditSnapshot,
+  prepareRouteReload,
+  snapshotDigest,
+} from './chipViewer/routeSnapshot'
 import { resolveChipViewerEditDomain } from './chipViewer/chipViewerEditDomain'
 import type { ViewerServerFactory } from './chipViewer/chipViewerProcessRegistry'
 import {
@@ -6,10 +11,9 @@ import {
   spawn as spawnProcessCallback,
 } from 'node:child_process'
 import type { RouteSnapshotRequest } from './eccCli/layoutEdits'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import {
   closeSync,
-  createReadStream,
   existsSync,
   openSync,
   type FSWatcher,
@@ -65,15 +69,6 @@ function wireStep(step: string): string | undefined {
   if (key === 'postfloorplan') return 'post_floorplan'
   if (key === 'routing' || key === 'filler') return key
   return undefined
-}
-
-async function snapshotDigest(path: string, staged = false): Promise<string> {
-  const stat = await lstat(path)
-  if (!stat.isFile() || (staged && stat.nlink !== 1))
-    throw new Error('Invalid route snapshot file')
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
 }
 
 function isMacroPlacementStep(step: string): boolean {
@@ -154,10 +149,8 @@ interface LocalMacroPlacement {
   yDbu: number
 }
 
-interface LayoutEditContext {
-  sourceSha256?: string
+interface LayoutEditContext extends EditSnapshot {
   bridgeId: string
-  geometryManifestPath: string
   dbuPerMicron: number | null
   macroNames: Set<string>
   projectPath: string
@@ -165,8 +158,6 @@ interface LayoutEditContext {
   workspaceSyncOffers?: Map<number, { revision: number; savedOriginsPath: string }>
   lastSavedWorkspaceSyncId?: number
   step: string
-  workspaceHandle: string
-  workspaceRevision: number
 }
 
 /** Adopted by the IPC layer to republish a layout-edit revision bump. */
@@ -740,6 +731,14 @@ export class ChipViewerService {
         )
           this.onResumeFlow?.(event)
       },
+      prepareEditReload: async (directory) => {
+        const edit = this.layoutEditContexts.get(directory)
+        if (!edit) throw new Error('The edit session has closed.')
+        if (!wireStep(edit.step)) return
+        return prepareRouteReload(edit, () =>
+          this.layoutEditRuntime?.workspaceSession?.(edit.workspaceHandle),
+        )
+      },
       resolveSnapshot: async (path, step, fixedScope) => {
         const inputs = await this.savedSnapshot(path, step, fixedScope)
         if (inputs.eccdbDomains)
@@ -1197,12 +1196,9 @@ export class ChipViewerService {
         'Workspace step directory',
       )
     }
-    const eccdbPath =
-      declaredEccdb && this.fileExists(declaredEccdb)
-        ? await resolveSnapshotFile(declaredEccdb, projectPath)
-        : outputDirectory
-          ? await findEccdbSnapshot(outputDirectory, projectPath)
-          : undefined
+    const eccdbPath = outputDirectory
+      ? await findEccdbSnapshot(outputDirectory, projectPath, declaredEccdb)
+      : undefined
     if (!eccdbPath) {
       throw new Error(
         `Workspace step ${stepLabel} has no authoritative ECCDB design. Run this step again to generate layout data before opening Chip Viewer.`,

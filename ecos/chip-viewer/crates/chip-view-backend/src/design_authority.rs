@@ -14,6 +14,16 @@ fn has_edb_extension(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("edb"))
 }
 
+fn is_route_checkpoint(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|stem| stem.to_str()?.rsplit_once('-'))
+        .is_some_and(|(prefix, revision)| {
+            prefix.eq_ignore_ascii_case("route-before")
+                && !revision.is_empty()
+                && revision.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
 /// Viewer metadata exported beside an independently saved ECCDB design.
 pub fn saved_bus_metadata_path(design: &Path) -> PathBuf {
     let mut name = design.as_os_str().to_os_string();
@@ -68,6 +78,7 @@ fn find_snapshot(output_dir: &Path) -> Result<Option<PathBuf>> {
         let entry = entry?;
         let path = entry.path();
         if has_edb_extension(&path)
+            && !is_route_checkpoint(&path)
             && !matches!(entry.file_name().to_str(), Some("tech.edb" | "library.edb"))
             && (entry.file_type()?.is_file() || entry.file_type()?.is_symlink())
         {
@@ -192,4 +203,28 @@ impl DesignAuthority {
 pub struct ResolvedDesign {
     pub authority: DesignAuthority,
     pub companion: Option<PathBuf>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_discovery_skips_route_checkpoints() -> Result<()> {
+        let output = std::env::temp_dir().join(format!("cv-authority-{}", std::process::id()));
+        let geometry = output.join("geometry");
+        fs::create_dir_all(&geometry)?;
+        let manifest = geometry.join("geometry.manifest");
+        fs::write(&manifest, "schema_version=1\n")?;
+        fs::write(output.join("route-before-42.edb"), SNAPSHOT_MAGIC)?;
+        assert!(resolve_design_authority(&manifest)?.is_none());
+
+        let named = output.join("route-before-floorplan.edb");
+        fs::write(&named, SNAPSHOT_MAGIC)?;
+        let resolved = resolve_design_authority(&manifest)?.unwrap();
+        assert_eq!(resolved.authority.primary_path(), named);
+        assert_eq!(resolved.companion, Some(manifest));
+        fs::remove_dir_all(output)?;
+        Ok(())
+    }
 }
