@@ -92,6 +92,7 @@ describe('PPA recipes', () => {
       for (const update of [
         { fixedOutline: true },
         { dieMode: 'die_size' },
+        { dieMode: 'mpc-frame' },
         { drcCount: 1 },
         { routeLaTotalOverflow: null, overflow: 3000 },
       ]) {
@@ -103,6 +104,32 @@ describe('PPA recipes', () => {
       }
     },
   )
+  it('stops at the utilization floor and requires an eligible hold reader for hold-only proposals', () => {
+    const confirmed = { drcCount: 10, routeLaTotalOverflow: 3 }
+    const core = parameters.find(({ key }) => key === 'floorplan.core_util')!
+    expect(
+      buildPpaRecipes([{ ...core, current: 0.45 }], confirmed)[1].changes[0].proposed,
+    ).toBe(0.4)
+    expect(buildPpaRecipes([core], confirmed)[1].changes).toEqual([])
+    const support = {
+      schemaVersion: 1,
+      native: 'supported',
+      catalogued: true,
+      recommendable: true,
+      consumption: 'unknown',
+    }
+    const margin = parameters.find(({ key }) => key === 'timing_opt.hold_margin')!
+    const holdOnly = { setupWns: 0.3, holdWns: -0.04, drcCount: 0 }
+    const enabled = { ...margin, support, firstAffected: 'timing_optimization' }
+    expect(buildPpaRecipes([enabled], holdOnly)[0].changes).toHaveLength(1)
+    for (const item of [
+      { ...enabled, support: { ...support, recommendable: false } },
+      { ...enabled, support: { ...support, native: 'unsupported' } },
+      { ...enabled, firstAffected: undefined },
+      { ...enabled, firstAffected: 'unknown' },
+    ])
+      expect(buildPpaRecipes([item], holdOnly)[0].changes).toEqual([])
+  })
   it('scales intensity monotonically while respecting schema bounds and 9T density caps', () => {
     const fanout = intensities.map(
       (intensity) =>
@@ -126,3 +153,18 @@ describe('PPA recipes', () => {
     expect(buildPpaRecipes([]).every(({ changes }) => changes.length === 0)).toBe(true)
   })
 })
+
+it.each(intensities)(
+  'only raises the hold margin for hold-only failures at %s intensity',
+  (intensity) => {
+    const recipes = buildPpaRecipes(
+      parameters,
+      { setupWns: 0.402, holdWns: -0.023, drcCount: 0 },
+      intensity,
+    )
+    expect(recipes.flatMap((r) => r.changes)).toMatchObject([
+      { key: 'timing_opt.hold_margin' },
+    ])
+    expect(recipes[0].changes[0].proposed).toBeGreaterThan(0.1)
+  },
+)

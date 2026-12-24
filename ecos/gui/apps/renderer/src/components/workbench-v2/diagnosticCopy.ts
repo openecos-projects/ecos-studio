@@ -1,3 +1,4 @@
+import { isMacroGds } from './signoffChecks'
 import { boundedCoreUtilStep, nextCoreUtilForCongestion } from '@ecos/ai-core'
 import type { PersistedStepNotice, RemediationAction } from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
@@ -1161,6 +1162,18 @@ export function localizeReadinessSummary(
   facts: Record<string, unknown> | undefined,
   label: Label,
 ): string {
+  if (isMacroGds(code)) {
+    const masters = facts?.masters ?? facts?.unmerged_abstract_masters
+    return [
+      label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS'),
+      Array.isArray(masters)
+        ? masters.filter((m) => typeof m === 'string').join(', ')
+        : '',
+      fallback,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   const localized = localizeDiagnostic(code, facts, undefined, undefined, label)
   return localized.summary ?? fallback
 }

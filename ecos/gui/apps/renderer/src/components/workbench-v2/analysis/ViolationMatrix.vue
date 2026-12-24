@@ -81,6 +81,19 @@ const rows = computed(() => {
       (!rule.value || v.rule === rule.value) && (!layer.value || v.layer === layer.value),
   )
 })
+const preview = computed(() => rows.value.slice(0, 200))
+const unavailable = computed(() => {
+  if (antenna.value || rows.value.length) return false
+  if (!rule.value && !layer.value && (count.value ?? 0) > 0) return true
+  return matrix.value.rules.some(
+    (r) =>
+      (!rule.value || r === rule.value) &&
+      matrix.value.layers.some(
+        (l) =>
+          (!layer.value || l === layer.value) && (matrix.value.matrix[r]?.[l] ?? 0) > 0,
+      ),
+  )
+})
 function csv() {
   const extra = antenna.value ? [t('ratio'), t('limit')] : []
   exportCsv(props.gate + '.csv', [
@@ -172,34 +185,42 @@ function csv() {
         </tbody>
       </table>
     </div>
-    <header class="ea-toolbar">
-      <h3>{{ t('summary') }} · {{ rows.length }}</h3>
-      <button type="button" class="ea-btn" :disabled="!rows.length" @click="csv">
-        {{ t('csv') }}
-      </button>
-    </header>
-    <div v-if="rows.length" class="ea-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>{{ t('rule') }}</th>
-            <th>{{ t('layer') }}</th>
-            <th>{{ t('net') }}</th>
-            <th>{{ t('coords') }}</th>
-            <th v-if="antenna">{{ t('ratioLimit') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(v, i) in rows" :key="i">
-            <td>{{ v.rule }}</td>
-            <td>{{ v.layer }}</td>
-            <td><AnalysisCopyText v-for="net in v.nets" :key="net" :text="net" /></td>
-            <td><AnalysisCopyText :text="v.bboxUm?.join(', ') ?? ''" /></td>
-            <td v-if="antenna">{{ num(v.ratio) }} / {{ num(v.limit) }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <span v-else class="ea-muted">{{ t('none') }}</span>
+    <p v-if="unavailable" class="ea-note ea-value" data-tone="warn">
+      {{ t('unavailablePreview', num(count)) }}
+    </p>
+    <template v-else>
+      <header class="ea-toolbar">
+        <h3>{{ t('summary') }} · {{ rows.length }}</h3>
+        <span v-if="rows.length > preview.length">{{
+          t('showing', preview.length)
+        }}</span>
+        <button type="button" class="ea-btn" :disabled="!rows.length" @click="csv">
+          {{ t('csv') }}
+        </button>
+      </header>
+      <div v-if="rows.length" class="ea-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('rule') }}</th>
+              <th>{{ t('layer') }}</th>
+              <th>{{ t('net') }}</th>
+              <th>{{ t('coords') }}</th>
+              <th v-if="antenna">{{ t('ratioLimit') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(v, i) in preview" :key="i">
+              <td>{{ v.rule }}</td>
+              <td>{{ v.layer }}</td>
+              <td><AnalysisCopyText v-for="net in v.nets" :key="net" :text="net" /></td>
+              <td><AnalysisCopyText :text="v.bboxUm?.join(', ') ?? ''" /></td>
+              <td v-if="antenna">{{ num(v.ratio) }} / {{ num(v.limit) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <span v-else class="ea-muted">{{ t('none') }}</span>
+    </template>
   </section>
 </template>

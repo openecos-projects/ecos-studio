@@ -6,7 +6,7 @@ import {
   reciprocalClockValue,
   rewritePrimaryClockPeriod,
 } from '@ecos-studio/shared'
-import { useClockInspector } from './useClockInspector'
+import { clockDeclarations, useClockInspector } from './useClockInspector'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -257,4 +257,21 @@ it.each([0, -1, NaN, Infinity, 0.00001])('rejects an invalid period %s', (period
     ok: false,
     reason: 'invalid-period',
   })
+})
+
+it('summarizes every primary and generated clock without interpreting Tcl', () => {
+  const clocks = clockDeclarations(
+    [
+      '# create_clock -name ignored',
+      'create_clock -name core_clk -period 10 [get_ports clk]',
+      'create_clock -period 100 -name {jtag_tck} [get_ports jtag]',
+      'create_generated_clock -source [get_ports clk] \\',
+      ' -name SPI_SCK -divide_by 2 [get_pins spi/q]',
+    ].join('\n'),
+  )
+  expect(clocks.map((c) => [c.name, c.generated])).toEqual([
+    ['core_clk', false],
+    ['jtag_tck', false],
+    ['SPI_SCK', true],
+  ])
 })

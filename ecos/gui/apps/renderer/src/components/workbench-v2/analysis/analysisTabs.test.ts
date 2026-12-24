@@ -75,7 +75,17 @@ it('prioritizes failures and warnings over passing QoR without counting the same
     scalarStatus: comparison.scalarStatus,
     profile: 'balanced',
     qphys: {},
-    feasibility: { status: 'PASS', gates: [] },
+    feasibility: {
+      status: 'PASS',
+      gates: Array.from({ length: 12 }, (_, i) => ({
+        id: 'gate' + i,
+        stage: 'sta',
+        state: 'passed',
+        blocksTapeout: true,
+        metrics: [],
+        availability: null,
+      })),
+    },
     evidence: { index: 100, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
     diagnoses: [],
     inflation: {
@@ -129,6 +139,22 @@ it('prioritizes failures and warnings over passing QoR without counting the same
   await w.setProps({ findings: [] })
   expect(gate().attributes('data-tone')).toBe('good')
   expect(gate().text()).toBe('签核门禁 · 通过')
+  setLocale('en')
+  const pass = fixture().timing
+  pass.drv = {
+    status: 'pass',
+    maxTransitionViolations: 0,
+    maxCapacitanceViolations: 0,
+    maxFanoutViolations: 0,
+  }
+  pass.corners.forEach((c) => Object.assign(c.setup, { wnsNs: 6.968, nvp: 0, tnsNs: 0 }))
+  pass.minimumFrequencyMhz = 30
+  pass.targetFrequencyMhz = 50
+  await w.setProps({ snapshot: { workspacePath: '/test', timing: pass } })
+  expect(gate().text()).toBe('Signoff Gate · Warning')
+  expect(w.text()).toContain('Soft target missed')
+  expect(w.text()).toContain('Setup is closed')
+  expect(w.text()).not.toContain('Blocked (')
 })
 it('navigates from all six cards, gates baseline columns and exposes direct blocker actions', async () => {
   const w = mount(AnalysisOverviewTab, { props: overview() })
@@ -207,6 +233,7 @@ it('selects the worst executed corner, filters paths, expands the top five and c
   await click(w, 'Open STA')
   await click(w, 'CTS clock tree')
   expect(w.text()).toContain('53 ps')
+  expect(w.text()).toContain('Soft target missed')
   await click(w, 'Open CTS')
   expect(w.emitted('open-layout')).toEqual([['sta'], ['cts']])
   expect(w.emitted('recipe')).toHaveLength(1)
@@ -249,12 +276,20 @@ it('keeps all 13 ics55-v2 corners in slack order and resets the group on selecti
 it('supports CTS alone and uses the worst hold corner if it is more critical', async () => {
   const { timing } = fixture()
   timing.corners[0].hold.wnsNs = -0.21
+  timing.corners[0].hold.tnsNs = -0.004
+  timing.corners[1].hold.tnsNs = -0
+  timing.pathsByCorner.ff_0[0].launchClock = 'jtag_tck'
+  timing.pathsByCorner.ff_0[0].captureClock = 'SPI_SCK'
   timing.missingCorners.push('ss_0')
   timing.cts.totalClockWirelength = 143025.66
   timing.cts.maxClockWirelength = 427.037
   const w = mount(AnalysisTimingTab, { props: { timing } })
   expect(w.get('tr[aria-selected=true]').text()).toContain('ff_0')
   expect(w.text()).toContain('Missing ss_0')
+  expect(w.text()).toContain('TNS -0.004 ns')
+  expect(w.text()).toContain('≈0⁻')
+  for (const clock of ['core_clk', 'jtag_tck', 'SPI_SCK'])
+    expect(w.text()).toContain(clock)
   await w.setProps({ timing: { ...timing, available: false, corners: [] } })
   expect(w.text()).toContain('Clock convergence')
   expect(w.text()).toContain('143.026 mm')
@@ -489,7 +524,7 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
       rerunFromStep: 'floorplan',
     },
     criticalPathAnatomy: {
-      analysisType: 'setup',
+      analysisType: 'hold',
       worstCorner: 'ss_125/RCworst',
       slackNs: -0.31,
       arrivalNs: 10.31,
@@ -501,8 +536,8 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
       cellDelayNs: 6.2,
       netDelayNs: 3.8,
       totalDataDelayNs: 10,
-      cellDelayPct: 62,
-      netDelayPct: 38,
+      cellDelayPct: 0.9983,
+      netDelayPct: 0.0017,
       isIoPath: false,
       bottleneckClass: 'interconnect_dominated',
     },
@@ -515,7 +550,7 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
         summary: 'Lower floorplan utilization and enable routability opt.',
         rerunFromStep: 'floorplan',
         recommendedRecipe: 'congestion_9t',
-        paramPatch: { 'floorplan.core_util': 0.42 },
+        paramPatch: { 'floorplan.core_util': 0.42, 'cts.skew_bound': '0.05' },
         expectedImpact: '+0.28 ns setup WNS',
         guardrails: ['Check die area'],
         escalation: null,
@@ -543,6 +578,21 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
   expect(w.text()).toContain('floorplan.core_util=0.42')
   expect(w.text()).toContain('+0.28 ns setup WNS')
   expect(w.text()).toContain('Check die area')
+  expect(w.text()).toContain('99.83% / 0.17%')
+  expect(w.get('h3 .ea-pill').text()).toBe('Hold')
+  await click(w, 'Adjust parameters')
+  const dialog = w.get('dialog')
+  expect(dialog.attributes('open')).toBeDefined()
+  expect(dialog.text()).toContain('Check die area')
+  expect(dialog.text()).toContain("--from 'floorplan'")
+  expect(dialog.text()).toContain('cts.skew_bound=0.05')
+  expect(dialog.text()).toContain('floorplan.core_util=0.42')
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  await click(w, 'Copy CLI command')
+  await flushPromises()
+  expect(write).toHaveBeenCalledWith(expect.stringContaining('ecc param apply'))
+  await dialog.findAll('button.ea-link')[1].trigger('click')
+  expect(w.emitted('open-params-step')).toEqual([['cts']])
 
   setLocale('zh-CN')
   await nextTick()
@@ -552,10 +602,10 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
   expect(w.text()).toContain('仅供参考')
   expect(w.text()).toContain('工程分析 → 项目调优')
   expect(w.text()).toContain('此预警不会自动停止运行')
-  expect(w.text()).not.toContain('调整参数')
+  expect(w.text()).toContain('调整参数')
   await click(w, '项目调优')
   expect(w.emitted('navigate-tab')).toEqual([['quality']])
-  expect(w.emitted('open-params-step')).toBeUndefined()
+  expect(w.emitted('open-params-step')).toEqual([['cts']])
 })
 
 it('never treats an incomplete DRC, LVS or antenna preview as a clean result', async () => {
@@ -571,4 +621,104 @@ it('never treats an incomplete DRC, LVS or antenna preview as a clean result', a
     expect(view.text()).not.toContain('Clean · 0 violations')
     expect(view.text()).toContain('Pending')
   }
+})
+
+it('filters the complete DRC preview before limiting rows, and explains unavailable data', async () => {
+  const { verification } = fixture()
+  const drc = verification.drc
+  drc.totalViolations = 1185
+  drc.rules = ['metal_short']
+  drc.matrix = { metal_short: { MET1: 712, MET2: 473 } }
+  drc.violations = Array.from({ length: 1185 }, (_, i) => ({
+    ...drc.violations[0],
+    rule: 'metal_short',
+    layer: i < 712 ? 'MET1' : 'MET2',
+    nets: ['net_' + i],
+  }))
+  const w = mount(AnalysisVerificationTab, { props: { verification } })
+  await w.get('[aria-label="metal_short · MET2"]').trigger('click')
+  expect(w.text()).toContain('Violation summary · 473')
+  expect(w.text()).toContain('net_712')
+  expect(w.text()).not.toContain('net_912')
+  expect(w.findAll('tbody')[1].findAll('tr')).toHaveLength(200)
+  await w.setProps({ verification: { ...verification, drc: { ...drc, violations: [] } } })
+  await w.get('[aria-label="metal_short · MET2"]').trigger('click')
+  expect(w.text()).toContain('Detail preview unavailable (1,185 total)')
+  expect(w.text()).not.toContain('Violation summary · 0')
+  expect(w.text()).not.toContain('No matching records')
+})
+
+it('shows power provenance, supply risks, macro modeling caveats and cell trajectory', () => {
+  const { power } = fixture()
+  power.power.groups.push({ ...power.power.groups[0], group: 'memory', totalUw: 0 })
+  power.emir.supplyCoverage!.suppliesWithoutBothContacts = 52
+  const w = mount(AnalysisPowerTab, {
+    props: {
+      power,
+      macroCount: 2,
+      qor: {
+        power: {
+          totalUw: 10,
+          sourceKind: 'signoff',
+          budgetUw: null,
+          corner: null,
+          normalizedUwPerMhzKgate: 1.23,
+          advisoryBand: 'HIGH',
+        },
+        priorsSource: { releaseId: 'r1', matchLevel: 'compatible', active: true },
+      },
+    },
+  })
+  expect(w.text()).toContain('1.23 µW / (MHz·kCell) HIGH')
+  expect(w.text()).toContain('r1 · compatible')
+  expect(w.text()).toContain('Macro power model unverified')
+  expect(w.text()).toContain('IR drop may be underestimated')
+  expect(w.text()).toContain('Supplies missing contacts · 52')
+  const c = mount(AnalysisConvergenceTab, {
+    props: {
+      ...trendsFixture(),
+      trajectory: {
+        points: [
+          {
+            step: 'cts',
+            cellCount: 12500,
+            cellGrowthVsSynth: 1.25,
+            stdUt: null,
+            setupWnsNs: null,
+            holdWnsNs: null,
+            congestionSeverity: null,
+          },
+        ],
+        finalCellGrowth: 1.3,
+        sharpestGrowthStep: 'cts',
+        sharpestGrowthDelta: 0.25,
+      },
+    },
+  })
+  expect(c.text()).toContain('12,500')
+  expect(c.text()).toContain('Sharpest growth · Δ 0.25')
+  expect(c.text()).toContain('Final cell growth · 1.3×')
+  expect(
+    mount(AnalysisPhysicalTab, { props: { physical: fixture().physical } }).text(),
+  ).toContain('Q_A = Logic / (Core − Macro)')
+})
+
+it('exposes missing GDS master names as a single hard blocker', () => {
+  const findings = [
+    {
+      id: 'quality.gds.macro_complete',
+      category: 'quality_gate',
+      step: 'filler',
+      title: 'GDS',
+      state: 'failed',
+      blocked: true,
+      summary: 'SRAM_X × 2',
+    },
+  ]
+  const w = mount(AnalysisOverviewTab, {
+    props: { ...overview(), snapshot: null, findings },
+  })
+  expect(w.text()).toContain('Signoff Gate · Blocked (1)')
+  expect(w.text()).toContain('Not foundry tapeout GDS')
+  expect(w.text()).toContain('SRAM_X × 2')
 })

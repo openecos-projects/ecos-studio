@@ -52,7 +52,7 @@ it('launches only selected mirrored recipes with the candidate prefix and no clo
   await flushPromises()
   expect(section.text()).not.toMatch(/配额|额度/)
   const expected = buildIcs55_9tClosureRecipes({}, props.metrics).map((r) => r.id)
-  expect([...expected].sort()).toEqual(['balanced_9t', 'congestion_9t', 'timing_9t'])
+  expect(expected).toEqual(['timing_9t', 'balanced_9t', 'congestion_9t'])
   await section.get('.launch-btn').trigger('click')
   await flushPromises()
   expect(launchAutoClosure).toHaveBeenCalledWith(

@@ -71,6 +71,7 @@ describe('new workspace from persisted project design defaults', () => {
             directory: `${root}/ws_0002`,
             managedWorkspaceRoot: root,
             lockProjectContext: true,
+            lockWorkspaceDirectory: true,
             project_context: {
               mode: 'select',
               project_name: 'top',
@@ -89,6 +90,9 @@ describe('new workspace from persisted project design defaults', () => {
       })
       try {
         const wizard = wrapper.vm as unknown as {
+          lockWorkspaceDirectory: boolean
+          workspaceName: string
+          workspaceLocation: string
           currentStep: number
           isLoadingProjectManifest: boolean
           topModuleDiscovery: { status: string; candidates: string[]; suggested: string }
@@ -96,6 +100,9 @@ describe('new workspace from persisted project design defaults', () => {
           refreshTopModuleDiscovery(): Promise<void>
         }
         await vi.waitFor(() => expect(wizard.isLoadingProjectManifest).toBe(false))
+        expect(wizard.lockWorkspaceDirectory).toBe(false)
+        wizard.workspaceName = 'ws_custom'
+        expect(wizard.workspaceLocation).toBe(root + '/ws_custom')
         wizard.currentStep = 2
         await flushPromises()
         await wizard.refreshTopModuleDiscovery()
@@ -113,6 +120,14 @@ describe('new workspace from persisted project design defaults', () => {
             manifestTopModule: 'top',
           }),
         )
+        desktopMocks.discover.mockResolvedValue({
+          status: 'complete',
+          candidates: [],
+          suggested: '',
+        })
+        await wizard.refreshTopModuleDiscovery()
+        expect(wizard.config.parameters.top_module).toBe('top')
+        expect(wizard.topModuleDiscovery.candidates).toEqual(['top'])
       } finally {
         wrapper.unmount()
       }

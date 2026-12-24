@@ -13,7 +13,7 @@ import {
 } from '@/composables/useChecklistEvidence'
 import { useI18n } from '@/i18n'
 import { localizedStatus } from '@/i18n/statusLabel'
-import { signoffState } from './signoffChecks'
+import { isMacroGds, signoffState } from './signoffChecks'
 import { exportCsv } from './workbenchExport'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { stepToken, type JourneyStep } from './workspaceJourney'
@@ -94,6 +94,12 @@ const filters = computed(() => {
     count: counts[id],
   }))
 })
+// Evidence lookup is keyed only by ID. When both streamouts report the
+// same check, use their step-specific summaries instead of the first match.
+const repeatedMacroIds = computed(() => {
+  const ids = props.findings.map((item) => item.id).filter(isMacroGds)
+  return new Set(ids.filter((id, index) => ids.indexOf(id) !== index))
+})
 const rows = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   return findings.value.filter(
@@ -171,7 +177,7 @@ function download() {
           </tr>
         </thead>
         <tbody>
-          <template v-for="item in rows" :key="item.id">
+          <template v-for="item in rows" :key="item.step + item.id">
             <tr :class="{ expanded: item.id === expandedFindingId }">
               <td>
                 <span class="wb-pill status" :data-severity="item.severity">{{
@@ -201,6 +207,7 @@ function download() {
               <td>
                 <div class="wb-row actions">
                   <button
+                    v-if="!repeatedMacroIds.has(item.id)"
                     class="wb-button"
                     type="button"
                     :aria-expanded="item.id === expandedFindingId"

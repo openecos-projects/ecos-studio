@@ -127,7 +127,7 @@ function devChipViewerPaths() {
   return {
     cargoManifest: join(REPO_ROOT, 'ecos/chip-viewer/Cargo.toml'),
     ecc: join(REPO_ROOT, 'ecos/scripts/ecc-wrapper.sh'),
-    viewer: join(REPO_ROOT, 'ecos/scripts/chip-viewer-native-wrapper.sh'),
+    viewer: join(REPO_ROOT, 'ecos/chip-viewer/target/release/chip-viewer-native'),
   }
 }
 
@@ -317,6 +317,7 @@ function createService(options: {
     envProvider: options.envProvider,
     ensureDirectory,
     execFile,
+    isExecutable: (path) => existingPaths.has(path),
     fileExists: (path) =>
       existingPaths.has(path) || (options.fileExists ? options.fileExists(path) : false),
     isPackaged: options.isPackaged ?? false,
@@ -1625,25 +1626,30 @@ describe('ChipViewerService', () => {
     expect(await firstOpen).toEqual(await secondOpen)
   })
 
-  it('does not launch or report success when the development Rust build fails', async () => {
-    const devBinaries = devChipViewerPaths()
+  it('suggests a manual build without invoking a wrapper when the binary is missing', async () => {
     const { execFile, service, spawnProcess } = createService({
-      existingPaths: [devBinaries.cargoManifest, devBinaries.viewer, GEOMETRY_MANIFEST],
+      existingPaths: [devChipViewerPaths().cargoManifest, GEOMETRY_MANIFEST],
     })
-    vi.mocked(execFile).mockRejectedValueOnce(new Error('rustc compilation failed'))
-
     await expect(
-      service.open({
-        projectPath: PROJECT_ROOT,
-        step: STEP_NAME,
-      }),
-    ).rejects.toThrow('Chip Viewer development build failed: rustc compilation failed')
-    expect(execFile).toHaveBeenCalledWith(
-      devBinaries.viewer,
-      ['--build-only'],
+      service.open({ projectPath: PROJECT_ROOT, step: STEP_NAME }),
+    ).rejects.toThrow('cargo build --release -p chip-viewer-native')
+    expect(execFile).not.toHaveBeenCalled()
+    expect(spawnProcess).not.toHaveBeenCalled()
+  })
+
+  it('launches a development override directly before the release binary', async () => {
+    const { cargoManifest, viewer } = devChipViewerPaths()
+    const { execFile, service, spawnProcess } = createService({
+      env: { ECOS_CHIP_VIEWER_BIN: '/custom/viewer', DISPLAY: ':99' },
+      existingPaths: [cargoManifest, viewer, '/custom/viewer', GEOMETRY_MANIFEST],
+    })
+    await service.open({ projectPath: PROJECT_ROOT, step: STEP_NAME })
+    expect(spawnProcess).toHaveBeenCalledWith(
+      '/custom/viewer',
+      expect.any(Array),
       expect.any(Object),
     )
-    expect(spawnProcess).not.toHaveBeenCalled()
+    expect(execFile).not.toHaveBeenCalled()
   })
 
   it('rejects unsupported viewer modes before spawning the native process', async () => {

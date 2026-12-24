@@ -81,6 +81,7 @@ export function useWorkbenchOverview(
   })
   const recipeMetrics = computed(() => ({
     setupWns: sta.value?.worstSetup?.wns,
+    holdWns: sta.value?.worstHold?.wns,
     drcCount: drc.value?.totalCount,
     routeLaTotalOverflow: routeLaTotalOverflow.value,
     fixedOutline: fixedOutline.value,

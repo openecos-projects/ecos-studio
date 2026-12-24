@@ -58,24 +58,29 @@ describe('development wrappers', () => {
     },
   )
 
-  it('uses wrapper scripts for ECC and the chip viewer in development', async () => {
+  it('uses the ECC wrapper and launches the prebuilt chip viewer directly in development', async () => {
     const repoRoot = mkdtempSync(join(tmpdir(), 'ecos-studio-dev-wrappers-'))
     const appPath = join(repoRoot, 'ecos', 'gui', 'apps', 'desktop-electron')
     const userDataPath = join(repoRoot, 'user-data')
     const scriptsPath = join(repoRoot, 'ecos', 'scripts')
     const chipViewerPath = join(repoRoot, 'ecos', 'chip-viewer')
     const eccWrapperPath = join(scriptsPath, 'ecc-wrapper.sh')
-    const chipViewerWrapperPath = join(scriptsPath, 'chip-viewer-native-wrapper.sh')
+    const chipViewerBinaryPath = join(
+      chipViewerPath,
+      'target',
+      'release',
+      'chip-viewer-native',
+    )
 
     mkdirSync(join(repoRoot, 'ecc'), { recursive: true })
     mkdirSync(appPath, { recursive: true })
     mkdirSync(userDataPath, { recursive: true })
     mkdirSync(scriptsPath, { recursive: true })
-    mkdirSync(chipViewerPath, { recursive: true })
+    mkdirSync(join(chipViewerPath, 'target', 'release'), { recursive: true })
     writeFileSync(join(repoRoot, 'ecc', 'pyproject.toml'), '[project]\nname = "ecc"\n')
     writeFileSync(join(chipViewerPath, 'Cargo.toml'), '[workspace]\n')
     writeFileSync(eccWrapperPath, '#!/usr/bin/env bash\n')
-    writeFileSync(chipViewerWrapperPath, '#!/usr/bin/env bash\n')
+    writeFileSync(chipViewerBinaryPath, '#!/usr/bin/env bash\n', { mode: 0o700 })
 
     const env = createEccRuntimeEnv({
       appPath,
@@ -93,15 +98,7 @@ describe('development wrappers', () => {
     expect(env.PATH).toBe(`${runtimeBin}:/usr/bin`)
     expect(readFileSync(eccShimPath, 'utf8')).toContain(`exec '${eccWrapperPath}' "$@"`)
 
-    const launchOrder: string[] = []
-    let finishBuild: (() => void) | undefined
-    const chipExecFile = vi.fn(async () => {
-      launchOrder.push('build')
-      await new Promise<void>((resolve) => {
-        finishBuild = resolve
-      })
-      return { stderr: '', stdout: '' }
-    })
+    const chipExecFile = vi.fn(async () => ({ stderr: '', stdout: '' }))
     const chipUnref = vi.fn(() => undefined)
     const chipViewerChild = Object.assign(new EventEmitter(), {
       kill: vi.fn(() => true),
@@ -109,10 +106,7 @@ describe('development wrappers', () => {
       signalCode: null,
       unref: chipUnref,
     })
-    const chipSpawnProcess = vi.fn(() => {
-      launchOrder.push('spawn')
-      return chipViewerChild
-    })
+    const chipSpawnProcess = vi.fn(() => chipViewerChild)
     const projectPath = join(repoRoot, 'project')
     const stepDirectory = join(projectPath, 'Floorplan_ecc')
     const outputDirectory = join(stepDirectory, 'output')
@@ -191,19 +185,10 @@ describe('development wrappers', () => {
       },
     })
 
-    const opening = chipService.open({
+    const result = await chipService.open({
       projectPath,
       step: 'Floorplan',
     })
-
-    await vi.waitFor(() => expect(chipExecFile).toHaveBeenCalledOnce(), { timeout: 100 })
-    expect(chipExecFile).toHaveBeenCalledWith(chipViewerWrapperPath, ['--build-only'], {
-      DISPLAY: ':99',
-    })
-    expect(chipSpawnProcess).not.toHaveBeenCalled()
-
-    finishBuild?.()
-    const result = await opening
     const ipcDirectory = join(
       stepDirectory,
       '.chip-viewer',
@@ -211,9 +196,9 @@ describe('development wrappers', () => {
       result.ipcSessionId!,
     )
 
-    expect(launchOrder).toEqual(['build', 'spawn'])
+    expect(chipExecFile).not.toHaveBeenCalled()
     expect(chipSpawnProcess).toHaveBeenCalledWith(
-      chipViewerWrapperPath,
+      chipViewerBinaryPath,
       [
         '--manifest',
         chipManifestPath,

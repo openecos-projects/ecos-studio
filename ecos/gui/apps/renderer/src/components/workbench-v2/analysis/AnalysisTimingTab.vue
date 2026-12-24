@@ -3,7 +3,15 @@ import { computed, ref, watch } from 'vue'
 import type { TimingProps, TimingEvents, AnalysisKpi } from './analysisTypes'
 import { useAnalysisI18n } from './analysisI18n'
 import { num, mhz, ns, area, wire, width, time } from './analysisFormat'
-import { worst, modes, slackTone, drvCounts, drvTone } from './timingModel'
+import {
+  allSetupCornersClosed,
+  tnsText,
+  worst,
+  modes,
+  slackTone,
+  drvCounts,
+  drvTone,
+} from './timingModel'
 import AnalysisEmptyState from './AnalysisEmptyState.vue'
 import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
 import AnalysisSubTabs from './AnalysisSubTabs.vue'
@@ -28,7 +36,7 @@ const items = computed<AnalysisKpi[]>(() => {
       return {
         label: t(mode === 'setup' ? 'worstSetup' : 'worstHold') + ' · WNS',
         value: ns(s?.wnsNs),
-        detail: 'TNS ' + ns(s?.tnsNs) + ' · NVP ' + num(s?.nvp),
+        detail: 'TNS ' + tnsText(s?.tnsNs) + ' ns · NVP ' + num(s?.nvp),
         tone: slackTone(s),
       }
     }),
@@ -40,7 +48,9 @@ const items = computed<AnalysisKpi[]>(() => {
         m.minimumFrequencyMhz != null &&
         m.targetFrequencyMhz != null &&
         m.minimumFrequencyMhz < m.targetFrequencyMhz
-          ? 'bad'
+          ? allSetupCornersClosed(m)
+            ? 'warn'
+            : 'bad'
           : 'neutral',
     },
     {
@@ -51,6 +61,23 @@ const items = computed<AnalysisKpi[]>(() => {
       detail: t('counts'),
       tone: drvTone(m.drv),
     },
+  ]
+})
+const clocks = computed(() => {
+  const timing = props.timing
+  if (!timing) return []
+  return [
+    ...new Set(
+      [
+        ...timing.cts.clocks.map((c) => c.clock),
+        ...timing.corners.flatMap((c) =>
+          c.pathGroups.map((g) => g.name).filter((name) => !name.startsWith('**')),
+        ),
+        ...Object.values(timing.pathsByCorner).flatMap((paths) =>
+          paths.flatMap((path) => [path.launchClock, path.captureClock]),
+        ),
+      ].filter(Boolean),
+    ),
   ]
 })
 const overhead = computed(() => {
@@ -80,6 +107,10 @@ const overhead = computed(() => {
     />
     <template v-else>
       <AnalysisKpiStrip v-if="timing.available" :items="items" />
+      <div v-if="clocks.length" class="ea-row">
+        {{ t('clock') }}
+        <span class="ea-pill" v-for="clock in clocks" :key="clock">{{ clock }}</span>
+      </div>
       <header class="ea-toolbar">
         <div class="ea-row">
           <AnalysisSubTabs
@@ -162,10 +193,16 @@ const overhead = computed(() => {
                     <span
                       class="ea-pill"
                       :data-tone="
-                        c.targetMet == null ? 'neutral' : c.targetMet ? 'good' : 'bad'
+                        c.targetMet == null ? 'neutral' : c.targetMet ? 'good' : 'warn'
                       "
                       >{{
-                        t(c.targetMet == null ? 'unknown' : c.targetMet ? 'pass' : 'fail')
+                        t(
+                          c.targetMet == null
+                            ? 'unknown'
+                            : c.targetMet
+                              ? 'pass'
+                              : 'softTarget',
+                        )
                       }}</span
                     >
                   </td>

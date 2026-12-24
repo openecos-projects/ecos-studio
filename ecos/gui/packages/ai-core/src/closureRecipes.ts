@@ -11,11 +11,16 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-export type ClosureRecipe9TId = 'balanced_9t' | 'timing_9t' | 'congestion_9t'
+export type ClosureRecipe9TId =
+  | 'balanced_9t'
+  | 'timing_9t'
+  | 'congestion_9t'
+  | 'hold_closure_9t'
 
 export interface ClosureRecipeCurrentParams {
   coreUtil?: number | null
   fixedOutline?: boolean
+  holdMargin?: number | null
   targetDensity?: number | null
   ctsMaxFanout?: number | null
   stopOverflow?: number | null
@@ -138,15 +143,19 @@ function makePreset(
 }
 
 /**
- * Build deterministic 3-recipe ICS55 9T auto-closure presets mapped cleanly to ECC CLI `--set` keys.
+ * Build deterministic ICS55 9T auto-closure presets mapped cleanly to ECC CLI `--set` keys.
  */
 export function buildIcs55_9tClosureRecipes(
   params?: ClosureRecipeCurrentParams | null,
   metrics?: ClosureRecipeMetrics | null,
 ): AutoClosurePreset9T[] {
-  const hasTimingViolation =
-    (isFiniteNumber(metrics?.setupWnsNs) && metrics.setupWnsNs < 0) ||
-    (isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0)
+  const setupWnsNs = metrics?.setupWnsNs
+  const hasSetupViolation = isFiniteNumber(setupWnsNs) && setupWnsNs < 0
+  const hasHoldViolation = isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0
+  const hasDrcViolation = isFiniteNumber(metrics?.drcCount) && metrics.drcCount > 0
+  const holdRecommended = !hasSetupViolation && hasHoldViolation
+  const currentHoldMargin = isFiniteNumber(params?.holdMargin) ? params.holdMargin : 0.05
+  const holdOnly = holdRecommended && !hasDrcViolation
   const fixedOutline = params?.fixedOutline || metrics?.fixedOutline
   const configured = params?.coreUtil ?? metrics?.plannedCoreUtil
   const current =
@@ -175,23 +184,30 @@ export function buildIcs55_9tClosureRecipes(
     clamp((adjusted ?? current ?? ICS55_DEFAULT_CORE_UTIL) + 0.1, 0.25, 1),
   )
   const balancedRecommended =
-    !hasTimingViolation &&
+    !hasSetupViolation &&
+    !hasHoldViolation &&
+    !(
+      params?.targetDensity === 0.65 &&
+      params.ctsMaxFanout === 16 &&
+      params.stopOverflow === 0.08 &&
+      initial == null
+    ) &&
     metrics?.drcCount === 0 &&
     isFiniteNumber(metrics.setupWnsNs) &&
     isFiniteNumber(metrics.holdWnsNs)
-  const congestionRecommended = isConfirmedCongestion(metrics)
-  const timingRecommended = hasTimingViolation && !congestionRecommended
-  const preserveHold = isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0
+  const congestionRecommended =
+    isConfirmedCongestion(metrics) && !hasSetupViolation && !hasHoldViolation
   const fromStep = initial == null ? 'placement' : 'Floorplan'
 
-  return [
+  const recipes = [
     makePreset({
       id: 'balanced_9t',
       suffix: 'balanced_9t',
       title: '9T 均衡稳健',
       badge: '均衡参考',
-      summary:
-        '沿用已有布图配置，比较目标布局密度、CTS 扇出与布局溢出阈值对时序及功耗的影响。',
+      summary: holdOnly
+        ? '保持核心利用率和布局密度，对照 CTS 扇出及布局溢出阈值。'
+        : '沿用已有布图配置，比较目标布局密度、CTS 扇出与布局溢出阈值对时序及功耗的影响。',
       tradeoff:
         '面积、功耗与时序均衡，避免过低利用率造成的面积浪费或过高利用率触发拥塞悬崖。',
       recommended: balancedRecommended,
@@ -201,7 +217,7 @@ export function buildIcs55_9tClosureRecipes(
       fromStep,
       params: {
         ...util(initial),
-        'placement:place.target_density': 0.65,
+        ...(holdOnly ? {} : { 'placement:place.target_density': 0.65 }),
         'cts.max_fanout': 16,
         'placement:place.stop_overflow': 0.08,
       },
@@ -210,23 +226,20 @@ export function buildIcs55_9tClosureRecipes(
       id: 'timing_9t',
       suffix: 'timing_9t',
       title: '9T 高频冲刺',
-      badge: '时序对照',
+      badge: '专治 Setup',
       summary: '调整 CTS 偏斜上限与扇出，比较收敛后的 Setup 和 Hold。',
       tradeoff: '时钟树调整可能影响短路径，请复核所有时序角。',
-      recommended: timingRecommended,
-      ...(timingRecommended
+      recommended: hasSetupViolation,
+      ...(hasSetupViolation
         ? {
-            recommendReason:
-              isFiniteNumber(metrics?.setupWnsNs) && metrics.setupWnsNs < 0
-                ? `检测到 Setup WNS ${metrics.setupWnsNs.toFixed(2)} ns < 0`
-                : '检测到时序未闭合',
+            recommendReason: `检测到 Setup WNS ${setupWnsNs.toFixed(3)} ns < 0`,
           }
         : {}),
       fromStep,
       params: {
         ...util(initial),
-        'placement:place.target_density': 0.65,
-        ...(preserveHold ? {} : { 'timing_opt.hold_margin': 0.05 }),
+        ...(holdOnly ? {} : { 'placement:place.target_density': 0.65 }),
+        ...(hasHoldViolation ? {} : { 'timing_opt.hold_margin': 0.05 }),
         'cts.skew_bound': '0.06',
         'cts.max_fanout': 16,
         'placement:place.stop_overflow': 0.08,
@@ -258,6 +271,34 @@ export function buildIcs55_9tClosureRecipes(
       },
     }),
   ]
+  // The no-argument call supplies the full catalogue for desktop ID validation.
+  // A workspace sweep accepts at most three variants, selected by default.
+  if (hasHoldViolation || (params === undefined && metrics === undefined)) {
+    recipes.push(
+      makePreset({
+        id: 'hold_closure_9t',
+        suffix: 'hold_closure_9t',
+        title: '9T Hold 收敛',
+        badge: '专治 Hold',
+        summary: '从 CTS 收紧偏斜上限，提高保持时间裕量并保留现有布局。',
+        tradeoff: '禁止降低 floorplan.core_util 修 Hold。插入缓冲后请复查 Setup 和功耗。',
+        recommended: holdRecommended,
+        ...(holdRecommended
+          ? { recommendReason: `Hold WNS ${metrics?.holdWnsNs} ns < 0` }
+          : {}),
+        fromStep: 'CTS',
+        params: {
+          'timing_opt.hold_margin': Math.max(0.14, round2(currentHoldMargin + 0.08)),
+          'cts.skew_bound': '0.05',
+        },
+      }),
+    )
+  }
+  if (!hasSetupViolation && !hasHoldViolation) return recipes
+  const omit = hasDrcViolation ? 'balanced_9t' : 'congestion_9t'
+  return recipes
+    .filter((recipe) => !hasHoldViolation || recipe.id !== omit)
+    .sort((a, b) => Number(b.recommended) - Number(a.recommended))
 }
 
 /**
@@ -271,6 +312,7 @@ export function buildIcs55_9tSweepRequest(
   const from =
     options?.from?.trim() ||
     presets.find((preset) => preset.fromStep === 'Floorplan')?.fromStep ||
+    presets.find((preset) => preset.fromStep === 'placement')?.fromStep ||
     presets[0]?.fromStep ||
     'Floorplan'
   const prefix = options?.prefix?.trim() || 'closure_9t'
@@ -406,7 +448,7 @@ function compareCandidates(a: ClosureCandidateInput, b: ClosureCandidateInput): 
 }
 
 /**
- * Pure ranking function for 3-recipe auto-closure candidates:
+ * Pure ranking function for auto-closure candidates:
  * Full green signoff first -> DRC=0 & timing closest to 0 -> highest QoR score.
  */
 export function pickBestClosureCandidate<T extends ClosureCandidateInput>(

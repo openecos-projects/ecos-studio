@@ -11,6 +11,12 @@ const frequency = defineModel<number | ''>('frequency')
 const congestion = defineModel<'low' | 'typical' | 'high'>('congestion')
 const measurement = computed(() => props.record.measurement)
 const analysis = computed(() => props.record.timingAnalysis)
+const measuredArea = computed(() => measurement.value.areaMeasurement)
+const macroCount = computed(() =>
+  measuredArea.value?.macroInventory
+    .filter((item) => item.category === 'macro')
+    .reduce((count, item) => count + item.count, 0),
+)
 const features = computed(() => measurement.value.areaMeasurement?.structureFeatures)
 const sta = computed(() => analysis.value.measuredPostSynth)
 const groups = computed(() =>
@@ -38,6 +44,10 @@ const ns = (value?: number | null) => (value == null ? '—' : value.toFixed(3) 
     <aside>Zero-wireload · {{ analysis.disclaimer }}</aside>
     <p v-if="stale" role="status">上次投影 · 参数待确认</p>
     <p v-if="!sta" role="alert">未获得完整 STA 结果 · {{ measurement.status }}</p>
+    <p v-if="!sta && measuredArea?.status === 'complete'">
+      综合实测标准单元面积 {{ measuredArea.mappedStdCellAreaUm2 }} µm² · 宏单元
+      {{ macroCount }}
+    </p>
     <p v-for="warning in measurement.warnings" :key="warning">{{ warning }}</p>
     <template v-if="sta">
       <div class="kpis grid">

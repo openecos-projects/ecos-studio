@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canSubmitTopModule,
+  includeProjectTop,
   exclusiveDesignFilesReady,
   exclusiveRtlFilelistPrefill,
   nextTopModuleSelection,
@@ -142,4 +143,10 @@ describe('top module confirmation helpers', () => {
       ),
     ).toBe(false)
   })
+})
+
+it('accepts a confirmed project top when static discovery is empty', () => {
+  const empty = { status: 'complete' as const, suggested: '', candidates: [] }
+  expect(canSubmitTopModule(includeProjectTop(empty, 'chip'), 'chip')).toBe(true)
+  expect(canSubmitTopModule(includeProjectTop(empty, ''), 'chip')).toBe(false)
 })

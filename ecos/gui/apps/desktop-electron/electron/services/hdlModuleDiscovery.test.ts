@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -80,7 +80,7 @@ describe('discoverHdlModules', () => {
     expect(result.suggested).toBe('GzipTop')
   })
 
-  it('expands filelist HDL paths without nested -f -v -y', async () => {
+  it('expands filelist HDL paths including nested -f but ignoring -v -y', async () => {
     tempRoot = await mkdtemp(join(tmpdir(), 'hdl-discover-f-'))
     const nested = join(tempRoot, 'nested.f')
     const listed = join(tempRoot, 'listed.v')
@@ -105,7 +105,23 @@ describe('discoverHdlModules', () => {
     })
 
     expect(result.status).toBe('complete')
-    expect(result.candidates).toEqual(['ListedTop'])
+    expect(result.candidates).toEqual(['ListedTop', 'NestedTop'])
+  })
+
+  it('expands RTL .f paths relative to each nested list and stops cycles', async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'hdl-nested-'))
+    await mkdir(join(tempRoot, 'sub'))
+    const list = join(tempRoot, 'rtl.f')
+    await writeFile(
+      list,
+      '+define+IO\n+incdir+include\n# missing.v\n// skip.sv\nsub/child.f\n',
+    )
+    await writeFile(join(tempRoot, 'sub/child.f'), '-f ../rtl.f\ntop.sv # top\n')
+    await writeFile(join(tempRoot, 'sub/top.sv'), 'module chip_top; endmodule')
+    expect(await discoverHdlModules({ rtlPaths: [list] })).toMatchObject({
+      status: 'complete',
+      candidates: ['chip_top'],
+    })
   })
 
   it('treats parameterized instances as instantiations of discovered modules', async () => {

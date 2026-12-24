@@ -33,6 +33,7 @@ const run = vi.fn(),
   update = vi.fn(),
   openProject = vi.fn(),
   readManifest = vi.fn(),
+  readOptionalProjectTextFile = vi.fn(),
   discoverProject = vi.fn(),
   invalidateWorkspaceResources = vi.fn(),
   askCopilot = vi.fn()
@@ -55,6 +56,7 @@ vi.mock('@/composables/useWorkspace', () => ({
 }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
+    workspace: { readOptionalProjectTextFile },
     areaEstimate: {
       run,
       whatIf,
@@ -724,4 +726,65 @@ it('disables the AI analysis button with a clear tooltip when a project has no w
   await flushPromises()
   expect(openProject).not.toHaveBeenCalled()
   expect(askCopilot).not.toHaveBeenCalled()
+})
+
+it('prefills the project clock budget from ecc.toml without a workspace', async () => {
+  readOptionalProjectTextFile.mockResolvedValueOnce(
+    '[design]\nfrequency_mhz = 375\ntop = "macros"',
+  )
+  const view = await mountView('/area-estimate?from=projects&projectRoot=/projects/chip')
+  await flushPromises()
+  expect(readOptionalProjectTextFile).toHaveBeenCalledWith('/projects/chip/ecc.toml')
+  expect(view.get('input[placeholder="默认预算"]').element).toHaveProperty('value', '375')
+  await view.get('form').trigger('submit')
+  expect(timingRun).toHaveBeenCalledWith(
+    expect.objectContaining({
+      topModule: 'macros',
+      targetFrequencyMhz: 375,
+    }),
+  )
+})
+
+it('shows legacy synthesis statistics without enabling projections and clears them on retry', async () => {
+  timingRun.mockRejectedValueOnce(
+    Object.assign(new Error('STA timeout'), {
+      code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+      details: {
+        stage: 'post_synth_sta',
+        yosysAreaUm2: 123.5,
+        cellCount: 94858,
+        macroCount: 0,
+      },
+    }),
+  )
+  currentProject.value = { name: 'alu', path: '/w' }
+  const view = await mountView('/area-estimate?run=1')
+  await flushPromises()
+  const panel = '[aria-label="综合实测统计"]'
+  expect(view.get(panel).text()).toMatch(/STA 超时.*123.5.*94858.*宏单元 0/)
+  expect(view.text()).not.toContain('Setup WNS')
+  expect(view.find('[role="alert"]').exists()).toBe(false)
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(view.find(panel).exists()).toBe(false)
+})
+
+it('shows measured area and macro counts when STA times out', async () => {
+  const result = timingReport()
+  result.measurement = {
+    ...result.measurement,
+    status: 'sta_failed',
+    postSynthSta: null,
+    criticalPaths: [],
+    warnings: ['Post-Synth STA 超时'],
+  }
+  result.timingAnalysis = analyzePostSynthTiming({ measurement: result.measurement })
+  timingRun.mockResolvedValueOnce(result)
+  currentProject.value = { name: 'alu', path: '/w' }
+  const view = await mountView('/area-estimate?run=1')
+  await flushPromises()
+  expect(view.text()).toContain('STA 超时')
+  expect(view.text()).toContain('综合实测标准单元面积')
+  expect(view.text()).toContain('宏单元')
+  expect(view.text()).not.toContain('Setup WNS')
 })

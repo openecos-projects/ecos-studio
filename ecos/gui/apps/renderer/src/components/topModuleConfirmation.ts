@@ -108,3 +108,13 @@ export function topModuleBlockedReason(result: HdlModuleDiscoveryResult | null):
   }
   return ''
 }
+
+export function includeProjectTop(result: HdlModuleDiscoveryResult, top: string) {
+  const name = top.trim()
+  if (!isVerilogIdentifier(name)) return result
+  return {
+    status: 'complete' as const,
+    suggested: name,
+    candidates: [name, ...result.candidates.filter((item) => item !== name)],
+  }
+}

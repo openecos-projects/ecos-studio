@@ -117,7 +117,7 @@ import {
   scaffoldedProjectInputs,
 } from './scaffoldedProjectInit'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
-import { flowBlockOutcome, terminalState } from './operationOutcome'
+import { flowBlockOutcome, readRunFailure, terminalState } from './operationOutcome'
 import { stepSubprocessArgs } from './workspaceExecution'
 import {
   discoverProject,
@@ -2267,13 +2267,34 @@ export class EccCliRuntimeService {
       return
     }
     if (tracked.registrationPending) return
-    const terminal = terminalState(flow, tracked.requestedCancel)
+    const failure = await readRunFailure(
+      tracked.session.directory,
+      tracked.operation.operationId,
+    )
+    if (
+      refreshSequence !== tracked.refreshSequence ||
+      isTerminal(tracked.operation.state)
+    )
+      return
+    const terminal =
+      failure || telemetry?.failure
+        ? 'failed'
+        : terminalState(flow, tracked.requestedCancel)
     const flowBlock = flowBlockOutcome(flow, tracked.operation.kind, terminal)
     tracked.operation = {
       ...tracked.operation,
       error:
         terminal === 'failed'
-          ? (telemetry?.failure ?? { code: 'flow_failed', message: 'ECC flow failed.' })
+          ? {
+              ...telemetry?.failure,
+              code: failure?.code ?? telemetry?.failure?.code ?? 'flow_failed',
+              message:
+                failure?.message ??
+                telemetry?.failure?.message ??
+                (flow.steps.every((step) => step.state === 'Unstart')
+                  ? 'ECC flow exited before starting any step'
+                  : 'ECC flow failed.'),
+            }
           : null,
       flow,
       ...(flowBlock ? { flowBlock } : {}),
@@ -2364,9 +2385,25 @@ export class EccCliRuntimeService {
         `${key}=${encodeCliValue(value)}`,
       ]),
     ]
-    return await this.parameterAccess.run(session.directory, 'write', () =>
-      this.runWorkspaceMutation(session, args),
-    )
+    return await this.parameterAccess.run(session.directory, 'write', async () => {
+      // Save All already waits for each receipt. A concurrent ECC reader can
+      // still own the lock between two --no-wait commands. Retry only an
+      // explicit lock refusal, retaining the command ID and expected revision.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this.runWorkspaceMutation(session, args)
+        } catch (error) {
+          if (
+            !(error instanceof EccCliCommandError) ||
+            error.code !== 'workspace_busy' ||
+            error.exitCode !== 20 ||
+            attempt >= 4
+          )
+            throw error
+          await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt))
+        }
+      }
+    })
   }
 
   private async runWorkspaceMutation(session: WorkspaceSession, args: string[]) {

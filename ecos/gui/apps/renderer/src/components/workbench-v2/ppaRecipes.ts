@@ -33,6 +33,7 @@ export interface PpaRecipe {
   earliestAffectedStep?: string
 }
 export interface RecipeMetrics {
+  holdWns?: number | null
   setupWns?: number | null
   drcCount?: number | null
   overflow?: number | null
@@ -95,7 +96,7 @@ export function buildPpaRecipes(
     const proposed = nextCoreUtilForCongestion(
       parameter.current,
       metrics,
-      metrics.dieMode === 'die_size',
+      metrics.dieMode === 'die_size' || metrics.dieMode === 'mpc-frame',
     )
     if (
       proposed == null ||
@@ -153,6 +154,32 @@ export function buildPpaRecipes(
       },
     ]
   }
+  if (
+    (metrics.holdWns ?? 0) < 0 &&
+    (metrics.setupWns ?? 0) >= 0 &&
+    !(metrics.drcCount ?? 0)
+  ) {
+    const guard = label(
+      'Increase hold margin. Keep floorplan.core_util and placement density unchanged.',
+      '提高 Hold 裕量，禁止降低 floorplan.core_util 或布局密度修 Hold。',
+    )
+    const changes = change(
+      'holdMargin',
+      guard,
+      (value) => Math.max(0.14, value + 0.08),
+      0.04,
+      0.25,
+    )
+    return [
+      {
+        id: 'timing',
+        recommended: changes.length > 0,
+        tradeoff: guard,
+        changes,
+        earliestAffectedStep: changes[0]?.earliestAffectedStep,
+      },
+    ]
+  }
   const definitions: PpaRecipe[] = [
     {
       id: 'timing',
@@ -168,7 +195,9 @@ export function buildPpaRecipes(
           1,
         ),
         ...change('fanout', timing, (value) => Math.min(value, 16), 8, 200),
-        ...change('holdMargin', timing, (value) => Math.min(value, 0.05), 0.04, 0.25),
+        ...((metrics.holdWns ?? 0) < 0
+          ? []
+          : change('holdMargin', timing, (value) => Math.min(value, 0.05), 0.04, 0.25)),
       ],
     },
     {

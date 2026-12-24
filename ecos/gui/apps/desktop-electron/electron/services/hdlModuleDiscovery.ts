@@ -1,6 +1,6 @@
 import { gunzipSync } from 'node:zlib'
 import { readFile, stat } from 'node:fs/promises'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import {
   isHdlFilePath,
   normalizeLocalPath,
@@ -29,7 +29,7 @@ export async function discoverHdlModules(
   bounds: HdlModuleDiscoveryBounds = DEFAULT_HDL_MODULE_DISCOVERY_BOUNDS,
 ): Promise<HdlModuleDiscoveryResult> {
   const startedAt = Date.now()
-  const sourcePaths = await resolveDiscoveryPaths(request, bounds)
+  const sourcePaths = await resolveDiscoveryPaths(request, bounds, startedAt)
   if (sourcePaths.status !== 'ok') return sourcePaths.result
   if (sourcePaths.paths.length === 0) {
     return { status: 'complete', candidates: [], suggested: '' }
@@ -40,7 +40,7 @@ export async function discoverHdlModules(
 
   const texts: { path: string; text: string }[] = []
   let readFailures = 0
-  let totalBytes = 0
+  let totalBytes = sourcePaths.bytes
 
   for (const path of sourcePaths.paths) {
     if (Date.now() - startedAt > bounds.timeoutMs) {
@@ -93,8 +93,9 @@ export async function discoverHdlModules(
 async function resolveDiscoveryPaths(
   request: HdlModuleDiscoveryRequest,
   bounds: HdlModuleDiscoveryBounds,
+  startedAt: number,
 ): Promise<
-  | { status: 'ok'; paths: string[] }
+  | { status: 'ok'; paths: string[]; bytes: number }
   | { status: 'error'; result: HdlModuleDiscoveryResult }
 > {
   const filelistPath = request.filelistPath?.trim() ?? ''
@@ -118,49 +119,52 @@ async function resolveDiscoveryPaths(
       },
     }
   }
-  if (filelistPath) {
-    const expanded = await expandFilelistHdlPaths(filelistPath, bounds)
-    if (expanded.status !== 'ok') return expanded
-    return { status: 'ok', paths: uniquePaths(expanded.paths) }
-  }
-  if (originVerilogPath) {
-    return { status: 'ok', paths: [normalizeLocalPath(originVerilogPath)] }
-  }
-  return { status: 'ok', paths: uniquePaths(rtlPaths) }
-}
-
-async function expandFilelistHdlPaths(
-  filelistPath: string,
-  bounds: HdlModuleDiscoveryBounds,
-): Promise<
-  | { status: 'ok'; paths: string[] }
-  | { status: 'error'; result: HdlModuleDiscoveryResult }
-> {
-  const read = await readDiscoveryFile(filelistPath, bounds, 0)
-  if (read.kind === 'incomplete') {
-    return { status: 'error', result: incompleteResult(read.reason) }
-  }
-  if (read.kind === 'failure') {
-    return {
-      status: 'error',
-      result: {
-        status: 'total_read_failure',
-        candidates: [],
-        suggested: '',
-        reason: 'Every selected HDL path is unreadable.',
-      },
+  const paths = new Set<string>()
+  const lists = new Set<string>()
+  let bytes = 0
+  const visit = async (
+    path: string,
+    list = /\.f$/i.test(path),
+  ): Promise<HdlModuleDiscoveryResult | undefined> => {
+    if (Date.now() - startedAt > bounds.timeoutMs)
+      return incompleteResult('HDL discovery did not finish before the time limit.')
+    if (!list) paths.add(path)
+    else {
+      const key = resolve(path)
+      if (lists.has(key)) return
+      lists.add(key)
+      if (lists.size > bounds.maxFiles)
+        return incompleteResult('Too many nested HDL filelists.')
+      const read = await readDiscoveryFile(path, bounds, bytes)
+      if (read.kind === 'incomplete') return incompleteResult(read.reason)
+      if (read.kind === 'failure')
+        return {
+          status: 'total_read_failure',
+          candidates: [],
+          suggested: '',
+          reason: 'A selected HDL filelist is unreadable.',
+        }
+      bytes += read.bytes
+      for (const line of parseFilelistContent(read.text)) {
+        const nested = line.raw.trim().match(/^-[fF]\s+(.+)$/)
+        const entry = nested ? parseFilelistContent(nested[1]!)[0] : line
+        if (entry?.kind !== 'file') continue
+        const child = resolveFilelistPath(entry.path, dirname(path))
+        const isList = Boolean(nested) || /\.f$/i.test(child)
+        if (!isList && !isHdlFilePath(child)) continue
+        const error = await visit(child, isList)
+        if (error) return error
+      }
     }
+    if (paths.size > bounds.maxFiles)
+      return incompleteResult('The selected HDL set is too large to scan completely.')
   }
-
-  const filelistDir = dirname(filelistPath)
-  const paths: string[] = []
-  for (const line of parseFilelistContent(read.text)) {
-    if (line.kind !== 'file') continue
-    const resolved = resolveFilelistPath(line.path, filelistDir)
-    if (!isHdlFilePath(resolved)) continue
-    paths.push(normalizeLocalPath(resolved))
+  const inputs = filelistPath || originVerilogPath
+  for (const path of inputs ? [normalizeLocalPath(inputs)] : rtlPaths) {
+    const error = await visit(path, Boolean(filelistPath) || /\.f$/i.test(path))
+    if (error) return { status: 'error', result: error }
   }
-  return { status: 'ok', paths }
+  return { status: 'ok', paths: [...paths], bytes }
 }
 
 async function readDiscoveryFile(
@@ -174,6 +178,7 @@ async function readDiscoveryFile(
 > {
   try {
     const fileStat = await stat(path)
+    if (!fileStat.isFile()) return { kind: 'failure' }
     if (fileStat.size > bounds.maxFileBytes) {
       return {
         kind: 'incomplete',
@@ -408,10 +413,6 @@ function hdlFileStem(path: string): string {
   const withoutGz = base.toLowerCase().endsWith('.gz') ? base.slice(0, -3) : base
   const extensionStart = withoutGz.lastIndexOf('.')
   return extensionStart > 0 ? withoutGz.slice(0, extensionStart) : withoutGz
-}
-
-function uniquePaths(paths: string[]): string[] {
-  return [...new Set(paths)]
 }
 
 function incompleteResult(reason: string): HdlModuleDiscoveryResult {

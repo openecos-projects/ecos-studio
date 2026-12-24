@@ -285,6 +285,57 @@ describe('WorkspaceService', () => {
     )
   })
 
+  it('reads optional metadata only inside an authorized discovered project', async () => {
+    const root = await createTempDir('optional-metadata-')
+    const { service, projectScopeProvider } = createWorkspaceService(root, root)
+    vi.mocked(projectScopeProvider.requestProjectPathAccess).mockRejectedValue(
+      Object.assign(new Error('denied'), { code: 'PROJECT_PATH_ACCESS_DENIED' }),
+    )
+    const path = join(root, 'ecc.toml')
+    await writeFile(path, '[design]')
+    expect(await service.readOptionalProjectTextFile(path)).toBe('[design]')
+    expect(projectScopeProvider.authorizeProjectManagementReadRoot).toHaveBeenCalledWith(
+      root,
+    )
+    await symlink(path, join(root, 'project.json'))
+    await expect(
+      service.readOptionalProjectTextFile(join(root, 'project.json')),
+    ).rejects.toThrow('denied')
+    await expect(
+      service.readOptionalProjectTextFile(join(root, 'other.txt')),
+    ).rejects.toThrow('denied')
+  })
+
+  it('allows parameter comparisons for declared workspaces before activation', async () => {
+    const root = await createTempDir('hub-comparison-')
+    const { service, projectScopeProvider } = createWorkspaceService(root, root)
+    vi.mocked(projectScopeProvider.requestProjectPathAccess).mockRejectedValue(
+      Object.assign(new Error('no active root'), { code: 'PROJECT_ROOT_NOT_REGISTERED' }),
+    )
+    await writeFile(
+      join(root, 'project.json'),
+      JSON.stringify({
+        schema_version: 1,
+        project_id: 'demo',
+        name: 'demo',
+        design_name: 'top',
+        root_path: root,
+        base_design: {},
+        objectives: {},
+        workspaces: [
+          { workspace_id: 'ws', workspace_path: join(root, 'ws'), status: 'active' },
+        ],
+      }),
+    )
+    const path = join(root, 'ws/home/params.toml')
+    await mkdir(join(root, 'ws/home'), { recursive: true })
+    await writeFile(path, '[params]')
+    expect(await service.readOptionalProjectTextFile(path)).toBe('[params]')
+    await expect(
+      service.readOptionalProjectTextFile(join(root, 'other/home/params.toml')),
+    ).rejects.toThrow('no active root')
+  })
+
   it('returns null for optional project text reads when the file is absent', async () => {
     const directory = await createTempDir('ecos-workspace-service-optional-')
     const filePath = join(directory, 'Synthesis_yosys', 'log', 'Synthesis.log')

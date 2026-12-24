@@ -41,6 +41,7 @@ export interface RepairAndRunPayload {
 }
 
 export interface BlockedStepCause {
+  checklist?: boolean
   stepId: string
   label: string
   diagnosis?: FailureDiagnosis
@@ -1071,17 +1072,27 @@ const hasContent = computed(() =>
         <span class="step-diag-title">
           <i class="ri-lock-2-line wb-warn" aria-hidden="true" />
           <strong>{{
-            label('Blocked by Upstream Failure', '被上游失败步骤阻塞')
+            blockedBy.checklist
+              ? label(
+                  `Blocked by ${blockedBy.label} checklist`,
+                  `被 ${blockedBy.label} 检查清单阻塞`,
+                )
+              : label('Blocked by Upstream Failure', '被上游失败步骤阻塞')
           }}</strong>
         </span>
         <span class="wb-pill">{{ blockedBy.label }}</span>
       </header>
       <p class="step-diag-summary">
         {{
-          label(
-            `Upstream step "${blockedBy.label}" did not complete, so this step has not run yet.`,
-            `上游步骤「${blockedBy.label}」执行失败，导致本步骤尚未运行。`,
-          )
+          blockedBy.checklist
+            ? label(
+                'Resolve the upstream checklist failures before running Harden.',
+                '请先解决上游检查清单失败项，再运行 Harden。',
+              )
+            : label(
+                `Upstream step "${blockedBy.label}" did not complete, so this step has not run yet.`,
+                `上游步骤「${blockedBy.label}」执行失败，导致本步骤尚未运行。`,
+              )
         }}
       </p>
       <p v-if="blockedBy.diagnosis?.summary" class="wb-muted step-diag-suggestion">

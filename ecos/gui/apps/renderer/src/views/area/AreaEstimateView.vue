@@ -52,6 +52,7 @@ const {
   updating,
   saving,
   error,
+  partialSynthesis,
   revision,
   hasFloorplan,
   saveError,
@@ -400,6 +401,15 @@ async function askAboutLatest() {
         <progress /> 本地 ECC 正在综合 <button @click="cancel">取消</button>
       </div>
       <p v-if="error" class="warning" role="alert">{{ error }}</p>
+      <section v-if="partialSynthesis.length" class="panel" aria-label="综合实测统计">
+        <p class="warning" role="status">
+          Post-Synth STA
+          超时，已保留综合实测统计。缺少完整快照，无法进行时序分析或参数推演。
+        </p>
+        <div class="cards">
+          <strong v-for="fact in partialSynthesis" :key="fact">{{ fact }}</strong>
+        </div>
+      </section>
       <TimingResults
         v-if="timing"
         :record="timing"

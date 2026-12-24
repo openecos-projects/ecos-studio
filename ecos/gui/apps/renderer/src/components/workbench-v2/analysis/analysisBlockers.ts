@@ -3,14 +3,22 @@ import type {
   EngineeringPowerIntegrity,
   EngineeringVerificationSummary,
 } from '@ecos-studio/shared'
-import { isDrvCheck, signoffState } from '../signoffChecks'
+import { isMacroGds, missingMacroGds, isDrvCheck, signoffState } from '../signoffChecks'
 import type { Locale } from '@/i18n'
 import { formatGateTitle } from '@/views/project-management/diagnosisFormat'
 import { analysisForStep } from '../workbenchNavigation'
 import { translate, analysisLabel, type AnalysisKey } from './analysisI18n'
 import type { AnalysisTone, OverviewProps, RedesignedAnalysisTab } from './analysisTypes'
 import { mhz, num, pct, ratio } from './analysisFormat'
-import { drvTone, drvCounts, modes, slackTone, worst, slackText } from './timingModel'
+import {
+  allSetupCornersClosed,
+  drvTone,
+  drvCounts,
+  modes,
+  slackTone,
+  worst,
+  slackText,
+} from './timingModel'
 
 export interface ClosureBlocker {
   id: string
@@ -99,13 +107,18 @@ export function buildPowerInsights(
   if (e.available) {
     if (e.technologyIsSynthetic)
       add('synthetic', 'synthetic', translate(locale, 'syntheticDetail'))
-    if (e.exploratory || e.supplyCoverage?.allowUnmappedPgPins)
+    if (
+      e.exploratory ||
+      e.supplyCoverage?.allowUnmappedPgPins ||
+      (e.supplyCoverage?.coveragePercent ?? 100) < 100 ||
+      e.supplyCoverage?.suppliesWithoutBothContacts
+    )
       add(
         'exploratory',
         'exploratory',
         translate(
           locale,
-          e.supplyCoverage?.allowUnmappedPgPins ? 'unmapped' : 'syntheticDetail',
+          e.supplyCoverage?.allowUnmappedPgPins ? 'unmapped' : 'emirRisk',
         ),
       )
     const violations = e.emViolationCount ?? e.emSummary?.violations
@@ -199,13 +212,18 @@ export function buildClosureBlockers(
       })
     const actual = timing.minimumFrequencyMhz ?? specMetrics?.frequencyMhz
     const target = timing.targetFrequencyMhz
+    const setupClosed = allSetupCornersClosed(timing)
     if (actual != null && target != null && actual < target)
       rows.push({
         id: 'frequency',
-        severity: 'fail',
+        severity: setupClosed ? 'warn' : 'fail',
         domainTab: 'timing',
         title: t('frequency'),
-        detail: mhz(actual) + ' < ' + mhz(target),
+        detail:
+          mhz(actual) +
+          ' < ' +
+          mhz(target) +
+          (setupClosed ? ' · ' + t('fmaxEstimate') : ''),
         paramStep: 'timingOptimization',
         layoutStep: 'sta',
       })
@@ -222,10 +240,16 @@ export function buildClosureBlockers(
   if (timing?.cts.available && (timing.cts.targetUnmetCount ?? 0) > 0)
     rows.push({
       id: 'cts',
-      severity: 'fail',
+      severity: 'warn',
       domainTab: 'timing',
       title: t('skewMiss'),
-      detail: 'CTS · ' + num(timing.cts.targetUnmetCount),
+      detail: [
+        t('softTarget'),
+        num(timing.cts.targetUnmetCount),
+        timing.cts.worstSkewNs == null ? '' : num(timing.cts.worstSkewNs, 4) + ' ns',
+      ]
+        .filter(Boolean)
+        .join(' · '),
       paramStep: 'cts',
       layoutStep: 'cts',
     })
@@ -283,7 +307,35 @@ export function buildClosureBlockers(
     ...buildPhysicalInsights(snapshot?.physical, locale),
     ...buildPowerInsights(snapshot?.power, locale),
   )
+  const ext = comparison?.qorSnapshotExtension
+  const macroDetails = [
+    ...missingMacroGds(findings).map((f) => f.summary || f.title),
+    ...(ext?.diagnoses ?? [])
+      .filter(
+        (d) =>
+          (isMacroGds(d.diagnosisId) || isMacroGds(d.rootCauseCode ?? '')) &&
+          !/^(resolved|inactive|pass|passed)$/i.test(d.state),
+      )
+      .flatMap((d) =>
+        d.triggerFeatures.length
+          ? d.triggerFeatures
+          : [ext?.feasibility.closureGap || d.diagnosisId],
+      ),
+    ...(ext?.feasibility.gates ?? [])
+      .filter((g) => isMacroGds(g.id) && g.state === 'failed')
+      .map((g) => g.metrics.join(', ') || ext?.feasibility.closureGap || g.stage),
+  ]
+  if (macroDetails.length)
+    rows.push({
+      id: 'macro-gds',
+      severity: 'blocked',
+      domainTab: 'physical',
+      title: t('macroGds'),
+      detail: [...new Set(macroDetails)].join(' · '),
+      layoutStep: 'filler',
+    })
   for (const finding of findings) {
+    if (isMacroGds(finding.id)) continue
     const state = signoffState(finding.state, finding.blocked)
     if (state !== 'failed' && state !== 'warning') continue
     // A single electrical check can also appear as measured STA violations.
@@ -303,7 +355,6 @@ export function buildClosureBlockers(
       domainTab: analysisForStep(finding.step),
     })
   }
-  const ext = comparison?.qorSnapshotExtension
   const earlyWarning = ext?.preRouteEarlyWarning
   if (earlyWarning?.triggered) {
     rows.push({
@@ -317,7 +368,7 @@ export function buildClosureBlockers(
   }
   const feasibility = ext?.feasibility
   for (const gate of feasibility?.gates ?? []) {
-    if (gate.state !== 'failed') continue
+    if (gate.state !== 'failed' || isMacroGds(gate.id)) continue
     if (
       ['GATE_MAX_TRANSITION', 'GATE_MAX_CAPACITANCE', 'GATE_MAX_FANOUT'].includes(gate.id)
     ) {

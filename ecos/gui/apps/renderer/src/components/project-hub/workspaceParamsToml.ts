@@ -171,14 +171,30 @@ function flattenObject(
  */
 export function parseWorkspaceParamsToml(content: string): Record<string, unknown> {
   const result: Record<string, unknown> = {}
-  const overrides: Array<{ key: string; value: unknown }> = []
+  const overrides: Record<string, unknown>[] = []
+  let row: Record<string, unknown> | undefined
   let section = ''
   const lines = content.split(/\r?\n/)
 
   for (let i = 0; i < lines.length; i++) {
     const clean = stripTomlComment(lines[i]!).trim()
     if (!clean) continue
-    if (clean.startsWith('[') && clean.endsWith(']') && !clean.startsWith('[[')) {
+    if (clean.startsWith('[[') && clean.endsWith(']]')) {
+      section = clean
+        .slice(2, -2)
+        .trim()
+        .replace(/^params\./, '')
+      row = Object.create(null) as Record<string, unknown>
+      if (section === 'workspace_param_overrides') overrides.push(row)
+      else {
+        const rows = result[section]
+        if (Array.isArray(rows)) rows.push(row)
+        else result[section] = [row]
+      }
+      continue
+    }
+    if (clean.startsWith('[') && clean.endsWith(']')) {
+      row = undefined
       section = clean.slice(1, -1).trim()
       continue
     }
@@ -196,6 +212,10 @@ export function parseWorkspaceParamsToml(content: string): Record<string, unknow
     }
     const parsed = parseTomlValue(rawValue)
 
+    if (row) {
+      row[rawKey] = parsed
+      continue
+    }
     if (rawKey === 'workspace_param_overrides' && Array.isArray(parsed)) {
       for (const entry of parsed) {
         if (
@@ -226,8 +246,8 @@ export function parseWorkspaceParamsToml(content: string): Record<string, unknow
     }
   }
 
-  for (const { key, value } of overrides) {
-    result[key] = value
+  for (const entry of overrides) {
+    if (typeof entry.key === 'string' && 'value' in entry) result[entry.key] = entry.value
   }
   return result
 }
@@ -258,4 +278,16 @@ export async function readWorkspaceDiskParameters(
     return null
   }
   return null
+}
+
+export async function readProjectDesignDefaults(projectRoot: string) {
+  const text = await readOptionalProjectTextFile(
+    joinLocalPath(projectRoot, 'ecc.toml'),
+  ).catch(() => null)
+  const values = text ? parseWorkspaceParamsToml(text) : {}
+  return {
+    top: values['design.top'] ?? values['design.top_module'],
+    frequency: values['design.frequency_mhz'],
+    rtl: values['design.rtl'],
+  }
 }

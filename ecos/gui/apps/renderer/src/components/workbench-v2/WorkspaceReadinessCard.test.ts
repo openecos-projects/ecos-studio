@@ -128,3 +128,31 @@ it('opens the producer repair with the diagnosed step and preserves fork paramet
   ])
   wrapper.unmount()
 })
+
+it('identifies missing macro masters in readiness warnings', () => {
+  const code = 'missing_macro_gds'
+  const w = mount(WorkspaceReadinessCard, {
+    props: {
+      result: {
+        ...blocked,
+        checks: [{ ...blocked.checks[0], id: code, summary: 'Check libraries' }],
+        diagnostics: [
+          {
+            schema_version: 1,
+            id: code,
+            code,
+            kind: 'pdk',
+            confidence: 'confirmed',
+            scope: 'step',
+            severity: 'warning',
+            summary: 'Check libraries',
+            fingerprint: 'pdk',
+            facts: { masters: ['SRAM_X'] },
+          },
+        ],
+      },
+    },
+  })
+  expect(w.text()).toContain('Not foundry tapeout GDS')
+  expect(w.text()).toContain('SRAM_X')
+})

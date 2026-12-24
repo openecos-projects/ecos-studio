@@ -21,7 +21,9 @@ export interface PreRunConfiguration {
   frequencyMhz?: number | null
   sdcText?: string | null
   freshness?: string
+  hasExecutedSteps?: boolean
   manualMacroGate?: boolean
+  hasConfiguredMacroPlacements?: boolean
   dieAreaMode?: 'width_height' | 'utilization_margin'
   coreUtil?: number | null
   targetDensity?: number | null
@@ -123,7 +125,10 @@ export function buildPreRunIssues(
       `目标频率对应 ${expected.toPrecision(5)} ns，SDC -period 设置为 ${periods.join(', ')} ns。`,
     )
   }
-  if (['mixed', 'stale'].includes(config.freshness ?? ''))
+  if (
+    ['mixed', 'stale'].includes(config.freshness ?? '') &&
+    config.hasExecutedSteps !== false
+  )
     add(
       'stale',
       'warning',
@@ -133,7 +138,7 @@ export function buildPreRunIssues(
       'Changes to workspace inputs may require rerunning affected steps.',
       '工作区输入已变更，可能需要重跑受影响的步骤。',
     )
-  if (config.manualMacroGate)
+  if (config.manualMacroGate && !config.hasConfiguredMacroPlacements)
     add(
       'macros',
       'warning',

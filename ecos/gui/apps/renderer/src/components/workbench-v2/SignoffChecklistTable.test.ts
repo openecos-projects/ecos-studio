@@ -164,3 +164,16 @@ it('localizes filters and missing evidence', async () => {
   await flushPromises()
   expect(wrapper.get('[role=status]').text()).toContain('文件缺失')
 })
+
+it('keeps GDS summaries separate when both steps share the same evidence id', () => {
+  const items = ['filler', 'harden'].map((step) => ({
+    ...finding(step, 'failed', 'Macro GDS'),
+    id: 'quality.gds.macro_complete',
+    summary: 'Missing in ' + step,
+  }))
+  const w = mount(SignoffChecklistTable, { props: { findings: items, steps } })
+  expect(w.text()).toContain('Missing in filler')
+  expect(w.text()).toContain('Missing in harden')
+  expect(w.findAll('tbody tr')).toHaveLength(2)
+  expect(w.findAll('button[aria-expanded]')).toHaveLength(0)
+})

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { missingMacroGds } from './signoffChecks'
 import MarkdownIt from 'markdown-it'
 import type { ChecklistFinding } from '@ecos-studio/shared'
 import { localizedStatus } from '@/i18n/statusLabel'
@@ -95,6 +96,31 @@ function gateTone(state: string) {
   }
 }
 
+const macroWarnings = computed(() => missingMacroGds(props.findings))
+const requiredGroups = computed(
+  () => review.value.result?.groups.filter((group) => group.expected > 0) ?? [],
+)
+const hardenPending = computed(() =>
+  props.steps.some(
+    (step) =>
+      step.id.toLowerCase() === 'harden' &&
+      !['succeeded', 'success', 'warning'].includes(step.state.toLowerCase()),
+  ),
+)
+const unavailable = computed(() => !requiredGroups.value.length || hardenPending.value)
+const blockers = computed(() => {
+  const upstream = props.findings.filter(
+    (f) => f.blocked && f.step.toLowerCase() !== 'harden',
+  )
+  if (upstream.length)
+    return [...new Set(upstream.map((f) => f.step.toUpperCase() + ' · ' + f.title))].join(
+      ' / ',
+    )
+  return props.gates
+    .filter((g) => /^(failed|blocked|fail)$/i.test(g.state))
+    .map((g) => g.caption ?? analysisTabLabel(g.tab))
+    .join(' / ')
+})
 const provenanceSummary = computed(() => {
   const prov = review.value.result?.provenance
   if (!prov) return null
@@ -175,6 +201,17 @@ defineExpose({ exportSignoffPackage })
       </button>
     </div>
 
+    <p
+      v-for="warning in macroWarnings"
+      :key="warning.step + warning.id"
+      class="wb-card wb-bad"
+      role="alert"
+    >
+      <strong>{{
+        label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS')
+      }}</strong>
+      {{ warning.step }} · {{ warning.summary }}
+    </p>
     <SignoffChecklistTable
       v-if="findings.length"
       :key="workspacePath"
@@ -207,7 +244,12 @@ defineExpose({ exportSignoffPackage })
           <button
             type="button"
             class="wb-button"
-            :disabled="running || !canConfirmSignoffPackageExport || !review.result"
+            :disabled="
+              running ||
+              !canConfirmSignoffPackageExport ||
+              unavailable ||
+              macroWarnings.length > 0
+            "
             @click="confirmSignoffPackageExport()"
           >
             {{ w('exportPackage') }}
@@ -216,7 +258,34 @@ defineExpose({ exportSignoffPackage })
         <p v-if="review.loading" role="status">
           {{ label('Checking signoff artifacts…', '正在检查签核产物…') }}
         </p>
-        <p v-else-if="review.error" class="wb-bad" role="alert">{{ review.error }}</p>
+        <div
+          v-else-if="
+            review.error || (review.visible && (unavailable || macroWarnings.length))
+          "
+          class="wb-bad"
+          role="alert"
+        >
+          <strong>{{ label('Blocked / Unavailable', '阻塞 / 不可用') }}</strong>
+          <p v-if="macroWarnings.length">
+            {{ label('Not foundry tapeout GDS', '非制造级 GDS') }} ·
+            {{ macroWarnings.map((f) => f.summary).join(' · ') }}
+          </p>
+          <p v-if="unavailable">
+            {{
+              label(
+                'Signoff manifest unavailable or Harden has not completed.',
+                '签核清单不可用或 Harden 尚未完成。',
+              )
+            }}
+          </p>
+          <p v-if="blockers">
+            {{ label('Upstream blockers', '上游阻断项') }} · {{ blockers }}
+          </p>
+          <p v-if="review.error">{{ review.error }}</p>
+          <p v-for="risk in review.result?.risks" :key="risk.title">
+            {{ risk.title }} · {{ risk.summary }}
+          </p>
+        </div>
         <template v-else-if="review.result">
           <strong :class="gateTone(review.result.status)">{{
             localizedStatus(review.result.status)
@@ -228,7 +297,7 @@ defineExpose({ exportSignoffPackage })
             </small>
           </p>
           <ul class="wb-stack">
-            <li v-for="group in review.result.groups" :key="group.id" class="artifact">
+            <li v-for="group in requiredGroups" :key="group.id" class="artifact">
               <strong>{{ group.label }}</strong>
               <progress
                 :aria-label="group.label"

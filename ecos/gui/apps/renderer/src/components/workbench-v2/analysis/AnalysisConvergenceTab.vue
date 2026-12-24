@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useAnalysisI18n } from './analysisI18n'
-import { duration, memory, dash } from './analysisFormat'
+import { duration, memory, dash, num, ratio } from './analysisFormat'
 import type { ConvergenceProps, ConvergenceEvents } from './analysisTypes'
 import AnalysisSubTabs from './AnalysisSubTabs.vue'
 import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
@@ -55,13 +55,44 @@ const items = computed(() => {
 </script>
 <template>
   <div class="ea-view">
+    <section v-if="trajectory?.points.length" class="ea-card">
+      <header class="ea-toolbar">
+        <h3>{{ t('growth') }}</h3>
+        <span class="ea-pill"
+          >{{ t('finalGrowth') }} · {{ ratio(trajectory.finalCellGrowth) }}</span
+        >
+      </header>
+      <div class="ea-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('stage') }}</th>
+              <th>{{ t('instances') }}</th>
+              <th>{{ t('growth') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="point in trajectory.points" :key="point.step">
+              <th>
+                {{ label(point.step) }}
+                <span v-if="trajectory.sharpestGrowthStep === point.step" class="ea-pill"
+                  >{{ t('sharpest') }} · Δ {{ num(trajectory.sharpestGrowthDelta) }}</span
+                >
+              </th>
+              <td>{{ num(point.cellCount) }}</td>
+              <td>{{ ratio(point.cellGrowthVsSynth) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
     <AnalysisEmptyState
-      v-if="!hasDb && !hasCompute"
+      v-if="!hasDb && !hasCompute && !trajectory?.points.length"
       :step="t('synthesis') + ' → ' + t('routing')"
       :loading="loading"
       @go-flow="emit('go-flow')"
     />
-    <template v-else>
+    <template v-else-if="hasDb || hasCompute">
       <AnalysisKpiStrip :items="items" />
       <header class="ea-toolbar">
         <AnalysisSubTabs

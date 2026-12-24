@@ -1,3 +1,4 @@
+import { readProjectManifest } from './eccCli/persistedState'
 import { applyRtlPatch } from './rtlPatch'
 import { randomUUID } from 'node:crypto'
 import {
@@ -43,7 +44,6 @@ export interface ProjectScopeProvider {
     expectedProjectRoot: string,
     expectedRoots: string[],
   ): Promise<string[]>
-  authorizeProjectManagementReadRoot(path: string): Promise<string>
   clearProjectRoot(): Promise<void>
   getProjectRoot(): Promise<string>
   isProjectDirectory(path: string): Promise<boolean>
@@ -418,6 +418,10 @@ export class WorkspaceService {
 
   async readProjectTextFile(path: string): Promise<string> {
     const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
+    return this.readBoundedText(canonicalPath)
+  }
+
+  private async readBoundedText(canonicalPath: string): Promise<string> {
     const fileStats = await stat(canonicalPath)
     if (fileStats.size > MAX_PROJECT_TEXT_FILE_BYTES) {
       throw new Error(
@@ -427,14 +431,52 @@ export class WorkspaceService {
     return await readFile(canonicalPath, 'utf8')
   }
 
+  // Project Management can discover a project before any workspace is active.
+  // Limit this fallback to metadata from that window's authorized project.
+  private async optionalMetadataPath(path: string): Promise<string | undefined> {
+    if (!isAbsolute(path) || path !== resolve(path)) return
+    const parent = dirname(path)
+    const workspace = basename(parent) === 'home' && protectedWorkspaceRoot(path)
+    if (
+      !workspace &&
+      !['ecc.toml', 'project.json', 'timing_constraints_template.tcl'].includes(
+        basename(path),
+      )
+    )
+      return
+    const candidate = workspace ? dirname(workspace) : parent
+    const root = await this.authorizeProjectManagementReadRoot(candidate).catch(
+      () => null,
+    )
+    if (!root || root !== candidate) return
+    if (workspace) {
+      const manifest = await readProjectManifest(root).catch(() => null)
+      if (
+        !manifest?.workspaces.some(
+          (entry) => resolve(root, entry.workspace_path) === workspace,
+        )
+      )
+        return
+    }
+    if ((await realpath(path)) === path) return path
+  }
+
   async readOptionalProjectTextFile(path: string): Promise<string | null> {
     try {
-      return await this.readProjectTextFile(path)
-    } catch (error) {
-      if (isNodeErrorWithCode(error, 'ENOENT')) {
-        return null
+      try {
+        return await this.readProjectTextFile(path)
+      } catch (error) {
+        if (
+          !isNodeErrorWithCode(error, 'PROJECT_ROOT_NOT_REGISTERED') &&
+          !isNodeErrorWithCode(error, 'PROJECT_PATH_ACCESS_DENIED')
+        )
+          throw error
+        const metadata = await this.optionalMetadataPath(path)
+        if (!metadata) throw error
+        return await this.readBoundedText(metadata)
       }
-
+    } catch (error) {
+      if (isNodeErrorWithCode(error, 'ENOENT')) return null
       throw error
     }
   }
