@@ -111,27 +111,37 @@ describe('designFileService', () => {
     expect(await listWorkspaceDesignFiles(workspaceRoot)).toEqual([])
   })
 
-  it('does not copy a file whose name the filelist grammar cannot encode', async () => {
+  it('reports an unencodable name without stranding the rest of the batch', async () => {
     tempRoot = await mkdtemp(join(tmpdir(), 'design-files-'))
     const workspaceRoot = join(tempRoot, 'workspace')
     const externalDir = join(tempRoot, 'rtl')
     await mkdir(externalDir, { recursive: true })
 
-    // Both quote types: formatFilelistEntry() has to refuse it, and the refusal
-    // has to happen before copyFile() or origin/ keeps an orphan while the
-    // batch's filelist write is abandoned.
-    const externalFile = join(externalDir, 'a"b\'c.v')
-    await writeFile(externalFile, 'module top(); endmodule\n')
+    const goodFile = join(externalDir, 'good.v')
+    await writeFile(goodFile, 'module good(); endmodule\n')
+    // Both quote types: formatFilelistEntry() has to refuse it.
+    const badFile = join(externalDir, 'a"b\'c.v')
+    await writeFile(badFile, 'module bad(); endmodule\n')
 
-    await expect(addWorkspaceDesignFiles(workspaceRoot, [externalFile])).rejects.toThrow(
-      'both quote types',
+    const result = await addWorkspaceDesignFiles(workspaceRoot, [goodFile, badFile])
+
+    // The bad file is reported like any other per-file rejection instead of
+    // aborting the loop: without that, writeFile() never runs and good.v would
+    // sit in origin/ missing from the filelist, then be refused on retry as
+    // 'already exists in workspace/origin.'.
+    expect(result.added.map((entry) => entry.basename)).toEqual(['good.v'])
+    expect(result.skipped).toHaveLength(1)
+    expect(result.skipped[0]?.path).toBe(badFile)
+    expect(result.skipped[0]?.reason).toContain('both quote types')
+
+    expect(await readFile(getWorkspaceFilelistPath(workspaceRoot), 'utf8')).toBe(
+      'good.v\n',
     )
-
     await expect(access(join(workspaceRoot, 'origin', 'a"b\'c.v'))).rejects.toThrow(
       'ENOENT',
     )
-    await expect(access(getWorkspaceFilelistPath(workspaceRoot))).rejects.toThrow(
-      'ENOENT',
-    )
+    expect(
+      (await listWorkspaceDesignFiles(workspaceRoot)).map((f) => f.basename),
+    ).toEqual(['good.v'])
   })
 })
