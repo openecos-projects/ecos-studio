@@ -4,12 +4,14 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EccCliCommandError } from '../eccCli/cliProcess'
@@ -74,6 +76,7 @@ afterEach(async () => {
   await server?.close()
   server = undefined
   rmSync(root, { recursive: true, force: true })
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
@@ -252,6 +255,88 @@ describe('user-level AI runner', () => {
     expect(executor).not.toHaveBeenCalled()
   })
 
+  it('isolates runners for different state homes sharing a runtime directory', async () => {
+    const env = { XDG_RUNTIME_DIR: join(root, 'run') }
+    const first = resolveRunnerPaths({ ...env, HOME: join(root, 'home') })
+    const second = resolveRunnerPaths({ ...env, XDG_STATE_HOME: join(root, 'test') })
+    expect(
+      resolveRunnerPaths({ ...env, ECOS_AI_RUNNER_STATE_DIR: first.stateDir }),
+    ).toEqual(first)
+    server = await startRunnerServer(first)
+    const client = await ensureRunnerRunning({ paths: first })
+    await client.startSession(intent)
+    const other = await startRunnerServer(second)
+    try {
+      const isolated = await ensureRunnerRunning({ paths: second })
+      expect(await isolated.listSessions()).toEqual([])
+      await isolated.startSession(intent)
+      expect(new RunnerStorage(second).load()).toHaveLength(1)
+      expect(await client.listSessions()).toHaveLength(1)
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('restores private receipt directories and locks after state is moved while running', async () => {
+    await start()
+    const client = await connect()
+    renameSync(paths.stateDir, paths.stateDir + '.previous')
+    renameSync(paths.receiptDir, paths.receiptDir + '.previous')
+    await client.startSession(intent)
+    for (const dir of [paths.stateDir, paths.receiptDir]) {
+      expect(statSync(dir).mode & 0o777).toBe(0o700)
+      expect(JSON.parse(readFileSync(join(dir, 'runner.lock'), 'utf8')).pid).toBe(
+        process.pid,
+      )
+    }
+    for (const dir of [join(paths.stateDir, 'receipts'), paths.receiptDir]) {
+      expect(statSync(dir).mode & 0o777).toBe(0o700)
+      expect(readdirSync(dir).filter((name) => name.endsWith('.json'))).toHaveLength(1)
+    }
+  })
+
+  it('does not write into or unlock a state directory now owned by another runner', async () => {
+    const { stateDir, socketPath } = paths
+    server = await startRunnerServer({ stateDir, socketPath })
+    const client = await connect()
+    renameSync(stateDir, stateDir + '.previous')
+    const other = await startRunnerServer({
+      stateDir,
+      socketPath: join(root, 'other', 'runner.sock'),
+    })
+    try {
+      await expect(client.startSession(intent)).rejects.toThrow('already active')
+      await server.close()
+      expect(existsSync(join(stateDir, 'runner.lock'))).toBe(true)
+      expect(readdirSync(join(stateDir, 'receipts'))).toEqual([])
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('retires an unused detached runner after the last client disconnects', async () => {
+    await start()
+    const client = await connect()
+    await client.listSessions()
+    vi.useFakeTimers()
+    client.disconnect()
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+    vi.advanceTimersByTime(30_000)
+    await vi.waitFor(() => expect(existsSync(paths.socketPath)).toBe(false))
+  })
+
+  it('refuses to write through a replaced local receipts symlink', async () => {
+    const local = { stateDir: paths.stateDir, socketPath: paths.socketPath }
+    server = await startRunnerServer(local)
+    const client = await connect()
+    const receipts = join(paths.stateDir, 'receipts')
+    renameSync(receipts, receipts + '.previous')
+    symlinkSync(receipts + '.previous', receipts)
+    await expect(client.startSession(intent)).rejects.toThrow('private')
+    expect(readdirSync(receipts + '.previous')).toEqual([])
+    expect(await client.listSessions()).toEqual([])
+  })
+
   it('persists a safe ECC failure message from a throwing task executor', async () => {
     await start(async () => {
       throw new EccCliCommandError(
@@ -365,11 +450,20 @@ host:/share /space\040dir cifs rw 0 0`
   expect(detectFilesystemType(root).fsType).toBeTruthy()
   const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
   const env = { HOME: '/homes/me' }
-  expect(resolveRunnerPaths(env, detect)).toMatchObject({
-    stateDir: `/tmp/ecos-ai-runner-${process.getuid?.()}`,
+  const first = resolveRunnerPaths(env, detect)
+  expect(first).toMatchObject({
+    stateDir: expect.stringMatching(/^\/tmp\/ecos-ai-runner-/),
     receiptDir: '/homes/me/.local/state/ecos-ai-runner/receipts',
   })
   expect(warning).toHaveBeenCalledOnce()
+  const second = resolveRunnerPaths({ HOME: '/homes/other' }, detect)
+  expect(first.stateDir).not.toBe(second.stateDir)
+  expect(first.socketPath).not.toBe(second.socketPath)
+  const account = resolveRunnerPaths({ HOME: userInfo().homedir }, () => ({
+    isNetworkFs: true,
+    fsType: 'nfs4',
+  }))
+  expect(account.stateDir).toBe(`/tmp/ecos-ai-runner-${process.getuid?.()}`)
   expect(
     resolveRunnerPaths({ ...env, XDG_STATE_HOME: '/homes/local' }, detect).stateDir,
   ).toBe('/homes/local/ecos-ai-runner')

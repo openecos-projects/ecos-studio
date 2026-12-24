@@ -4,6 +4,7 @@ import {
   closeSync,
   constants,
   existsSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -15,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { homedir, hostname, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { validateReceipt, type RunnerSession } from './runnerProtocol'
 
@@ -68,6 +69,8 @@ export interface RunnerPaths {
   socketPath: string
 }
 
+export const MAX_SOCKET_PATH_BYTES = 103
+
 export function runnerUid(): number {
   if (!process.getuid) throw new Error('The user runner requires Unix file ownership')
   return process.getuid()
@@ -77,19 +80,27 @@ export function resolveRunnerPaths(
   env: NodeJS.ProcessEnv = process.env,
   detect = detectFilesystemType,
 ): RunnerPaths {
-  const local = `/tmp/ecos-ai-runner-${runnerUid()}`
   const preferred = resolve(
     env.XDG_STATE_HOME || join(env.HOME || homedir(), '.local', 'state'),
     'ecos-ai-runner',
   )
   const explicit = env.ECOS_AI_RUNNER_STATE_DIR
   const requested = explicit ? resolve(explicit) : preferred
+  // Keep the account's default socket stable. Temporary HOME/XDG profiles can
+  // share a runtime directory, but must not share a daemon or its local locks.
+  const accountState = resolve(userInfo().homedir, '.local', 'state', 'ecos-ai-runner')
+  const suffix =
+    requested === accountState
+      ? ''
+      : '-' + createHash('sha256').update(requested).digest('hex').slice(0, 16)
+  const local = `/tmp/ecos-ai-runner-${runnerUid()}${suffix}`
   const fallback = detect(requested).isNetworkFs
   const stateDir = fallback ? local : requested
   const runtime =
     env.XDG_RUNTIME_DIR && !detect(env.XDG_RUNTIME_DIR).isNetworkFs
-      ? join(env.XDG_RUNTIME_DIR, 'ecos-ai-runner')
+      ? join(env.XDG_RUNTIME_DIR, 'ecos-ai-runner' + suffix)
       : local
+  const socketPath = join(runtime, 'runner.sock')
   if (fallback) {
     process.emitWarning(
       'Network home detected. Using local /tmp runner state and durable atomic JSON receipts in the user state directory.',
@@ -97,18 +108,21 @@ export function resolveRunnerPaths(
   }
   return {
     stateDir,
-    socketPath: join(runtime, 'runner.sock'),
+    socketPath:
+      Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES
+        ? join(local, 'runner.sock')
+        : socketPath,
     ...(fallback ? { receiptDir: join(requested, 'receipts') } : {}),
   }
 }
 
 export function privateDirectory(path: string) {
-  mkdirSync(path, { recursive: true, mode: 0o700 })
-  checkDirectory(path)
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) mkdirSync(path, { recursive: true, mode: 0o700 })
+  checkDirectory(path, info)
 }
 
-function checkDirectory(path: string) {
-  const info = lstatSync(path)
+function checkDirectory(path: string, info = lstatSync(path)) {
   if (!info.isDirectory() || info.uid !== runnerUid() || info.mode & 0o077)
     throw new Error('Runner requires a private, owner-only directory (0700)')
 }
@@ -151,10 +165,20 @@ function exclusive(path: string) {
   )
   try {
     writeFileSync(fd, JSON.stringify({ pid: process.pid, host: hostname() }))
+    const { dev, ino } = fstatSync(fd)
+    const owned = () => {
+      const current = lstatSync(path, { throwIfNoEntry: false })
+      return current?.dev === dev && current.ino === ino
+    }
+    return {
+      owned,
+      release: () => {
+        if (owned()) rmSync(path, { force: true })
+      },
+    }
   } finally {
     closeSync(fd)
   }
-  return () => rmSync(path, { force: true })
 }
 
 export function acquireRunnerLock(directory: string) {
@@ -165,7 +189,7 @@ export function acquireRunnerLock(directory: string) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   }
   // Serialize reclamation and re-read the owner after winning the race.
-  const release = exclusive(path + '.reclaim')
+  const reclaim = exclusive(path + '.reclaim')
   try {
     if (existsSync(path)) {
       const { pid, host } = JSON.parse(readFileSync(path, 'utf8'))
@@ -181,7 +205,7 @@ export function acquireRunnerLock(directory: string) {
     }
     return exclusive(path)
   } finally {
-    release()
+    reclaim.release()
   }
 }
 
@@ -189,11 +213,23 @@ export function acquireRunnerLock(directory: string) {
 export class RunnerStorage {
   private readonly local: string
   private readonly durable: string
-  constructor(paths: RunnerPaths) {
+  constructor(
+    private readonly paths: RunnerPaths,
+    private readonly ensureLocked = privateDirectory,
+  ) {
     this.local = join(paths.stateDir, 'receipts')
     this.durable = paths.receiptDir ?? this.local
-    privateDirectory(this.local)
-    privateDirectory(this.durable)
+    this.prepare(this.local)
+    if (this.durable !== this.local) this.prepare(this.durable)
+  }
+
+  private prepare(directory: string) {
+    if (directory === this.local) {
+      this.ensureLocked(this.paths.stateDir)
+      privateDirectory(this.local)
+    } else {
+      this.ensureLocked(directory)
+    }
   }
 
   load(): RunnerSession[] {
@@ -222,9 +258,11 @@ export class RunnerStorage {
       return value
     })
     const name = createHash('sha256').update(session.sessionId).digest('hex') + '.json'
+    this.prepare(this.durable)
     writeAtomic(join(this.durable, name), session)
     if (this.durable !== this.local) {
       try {
+        this.prepare(this.local)
         writeAtomic(join(this.local, name), session)
       } catch {
         process.emitWarning('Could not mirror durable runner receipt to local state.')
