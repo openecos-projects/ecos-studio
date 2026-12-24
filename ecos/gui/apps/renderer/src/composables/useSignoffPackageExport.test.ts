@@ -29,6 +29,7 @@ import { useSignoffPackageExport } from './useSignoffPackageExport'
 
 type ProjectRef = Ref<{ path: string } | null>
 type WorkspaceSessionRef = Ref<{
+  sessionId?: string
   state: string
   workspaceId: string
   workspaceRevision?: number
@@ -136,6 +137,7 @@ function createApi() {
   const writeProjectTextFile = vi.fn().mockResolvedValue(undefined)
   const readEngineeringSnapshot = vi.fn().mockResolvedValue(engineeringSnapshot())
   const runtimeSnapshot = vi.fn(async () => ({
+    engineeringSnapshot: engineeringSnapshot(),
     parameters: await readParameters(),
     flow: await readFlow(),
   }))
@@ -206,6 +208,7 @@ describe('useSignoffPackageExport export action', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     scope?.stop()
     scope = undefined
   })
@@ -236,7 +239,6 @@ describe('useSignoffPackageExport export action', () => {
     await mounted.result.exportSignoffPackage()
 
     expect(api.readEngineeringSnapshot).toHaveBeenCalledWith({
-      expectedWorkspaceRevision: 7,
       workspaceHandle: 'workspace-handle-1',
     })
     expect(mounted.result.signoffPackageReview.value).toMatchObject({
@@ -249,6 +251,166 @@ describe('useSignoffPackageExport export action', () => {
 
     expect(api.saveFile).toHaveBeenCalledTimes(1)
     expect(api.exportSignoff).toHaveBeenCalledTimes(1)
+  })
+
+  it('reviews a newer AI Runner snapshot and exports only the reviewed revision', async () => {
+    const api = createApi()
+    const mounted = mountComposable()
+    scope = mounted.scope
+    const snapshot = engineeringSnapshot(
+      { ...readyReview(), status: 'attention' },
+      { workspaceRevision: 9 },
+    )
+    api.readEngineeringSnapshot.mockResolvedValueOnce(snapshot)
+    api.runtimeSnapshot.mockResolvedValueOnce({
+      engineeringSnapshot: snapshot,
+      flow: snapshot.flow,
+      parameters: { Design: 'chip_top' },
+    })
+
+    await mounted.result.exportSignoffPackage()
+
+    expect(mounted.result.signoffPackageReview.value).toMatchObject({
+      loading: false,
+      result: { status: 'attention' },
+    })
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(true)
+    await mounted.result.confirmSignoffPackageExport()
+    expect(api.exportSignoff).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedWorkspaceRevision: 9 }),
+    )
+  })
+
+  it('shows a newer blocked assessment without enabling export', async () => {
+    const api = createApi()
+    api.readEngineeringSnapshot.mockResolvedValueOnce(
+      engineeringSnapshot(blockedReview(), { workspaceRevision: 8 }),
+    )
+    const mounted = mountComposable()
+    scope = mounted.scope
+
+    await openReviewAndConfirm(mounted)
+
+    expect(mounted.result.signoffPackageReview.value).toMatchObject({
+      loading: false,
+      result: blockedReview(),
+    })
+    expect(api.saveFile).not.toHaveBeenCalled()
+  })
+
+  it('rejects an older snapshot with a retryable error', async () => {
+    const api = createApi()
+    api.readEngineeringSnapshot.mockResolvedValueOnce(
+      engineeringSnapshot(readyReview(), { workspaceRevision: 6 }),
+    )
+    const mounted = mountComposable()
+    scope = mounted.scope
+
+    await mounted.result.exportSignoffPackage()
+
+    expect(mounted.result.signoffPackageReview.value).toMatchObject({
+      loading: false,
+      error: expect.stringMatching(/older/i),
+    })
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(false)
+    await mounted.result.refreshSignoffPackageReview()
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(true)
+  })
+
+  it('allows retry after timeout and ignores the late result from the first review', async () => {
+    vi.useFakeTimers()
+    const api = createApi()
+    const pending = deferred<EccEngineeringSnapshot>()
+    api.readEngineeringSnapshot.mockReturnValueOnce(pending.promise)
+    const mounted = mountComposable()
+    scope = mounted.scope
+
+    const review = mounted.result.exportSignoffPackage()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mounted.result.signoffPackageReview.value).toMatchObject({
+      loading: false,
+      error: expect.stringMatching(/timed out/i),
+    })
+    await review
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(false)
+    await mounted.result.refreshSignoffPackageReview()
+    pending.resolve(engineeringSnapshot(blockedReview()))
+    await nextTick()
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(true)
+  })
+
+  it('requires a new review if the workspace changes before Save As', async () => {
+    const api = createApi()
+    const mounted = mountComposable()
+    scope = mounted.scope
+    api.runtimeSnapshot.mockResolvedValueOnce({
+      engineeringSnapshot: engineeringSnapshot(readyReview(), { workspaceRevision: 8 }),
+      flow: { steps: [] },
+      parameters: { Design: 'chip_top' },
+    })
+
+    await openReviewAndConfirm(mounted)
+
+    expect(api.saveFile).not.toHaveBeenCalled()
+    expect(api.exportSignoff).not.toHaveBeenCalled()
+    expect(mounted.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: expect.stringMatching(/review/i) }),
+    )
+  })
+
+  it.each([
+    [
+      Object.assign(new Error('Changed'), { code: 'revision_conflict' }),
+      /changed after review/i,
+    ],
+    [
+      new Error(
+        '[error]\n  revision_conflict\n  expected revision: 7\n  actual revision: 8',
+      ),
+      /changed after review/i,
+    ],
+    [
+      new Error(
+        '[error]\n  workspace_busy\n  hint: Wait for the active workspace operation to finish.',
+      ),
+      /busy.*review/i,
+    ],
+  ])('asks for a new review when ECC refuses export (%s)', async (error, message) => {
+    const api = createApi()
+    api.exportSignoff.mockRejectedValueOnce(error)
+    const mounted = mountComposable()
+    scope = mounted.scope
+
+    await openReviewAndConfirm(mounted)
+
+    expect(mounted.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: 'error',
+        detail: expect.stringMatching(message),
+      }),
+    )
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(false)
+  })
+
+  it('ignores a reply from a previous session of the same workspace', async () => {
+    const api = createApi()
+    const pending = deferred<EccEngineeringSnapshot>()
+    api.readEngineeringSnapshot.mockReturnValueOnce(pending.promise)
+    const mounted = mountComposable()
+    scope = mounted.scope
+    const review = mounted.result.exportSignoffPackage()
+
+    mounted.workspaceSession.value = {
+      ...mounted.workspaceSession.value,
+      sessionId: 'reopened',
+    }
+    await nextTick()
+    expect(mounted.result.signoffPackageReview.value.loading).toBe(false)
+    await mounted.result.exportSignoffPackage()
+    pending.resolve(engineeringSnapshot(blockedReview()))
+    await review
+
+    expect(mounted.result.canConfirmSignoffPackageExport.value).toBe(true)
   })
 
   it('keeps Save As closed when the review is blocked', async () => {
@@ -402,6 +564,7 @@ describe('useSignoffPackageExport export action', () => {
         }),
       ]),
       outputPath: '/tmp/rocket package.tar.gz',
+      expectedWorkspaceRevision: 7,
       workspaceHandle: 'workspace-handle-1',
     })
     expect(

@@ -2,6 +2,29 @@ import { describe, expect, it, vi } from 'vitest'
 import { executeProductCommand } from './productCommandService'
 
 describe('executeProductCommand Workspace creation', () => {
+  it('validates the optional reviewed revision before dispatching a signoff export', async () => {
+    const exportSignoff = vi.fn()
+    const context = {
+      ownsWorkspaceHandle: () => true,
+      runtime: { exportSignoff },
+    } as never
+    const payload = { workspaceHandle: 'handle-1', outputPath: '/exports/demo.tar.gz' }
+    const execute = (fields: Record<string, unknown>) =>
+      executeProductCommand(
+        { command: 'workspace.exportSignoff', payload: { ...payload, ...fields } },
+        context,
+      )
+    await expect(execute({ expectedWorkspaceRevision: '9' })).rejects.toThrow(/revision/i)
+    expect(exportSignoff).not.toHaveBeenCalled()
+    await execute({ expectedWorkspaceRevision: 9 })
+    expect(exportSignoff).toHaveBeenCalledWith({
+      ...payload,
+      expectedWorkspaceRevision: 9,
+    })
+    await execute({})
+    expect(exportSignoff).toHaveBeenLastCalledWith(payload)
+  })
+
   it('routes DEF View through the owned Workspace runtime', async () => {
     const defView = vi.fn().mockResolvedValue({
       defPath: '/defs/gcd.def',
