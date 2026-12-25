@@ -64,10 +64,27 @@ export function resolveFilelistPath(entryPath: string, filelistDir: string): str
 }
 
 export function formatFilelistEntry(relativePath: string): string {
-  if (/\s/.test(relativePath)) {
-    return `"${relativePath}"`
+  // Matches ECC's format_filelist_path(): a path the grammar cannot encode
+  // unambiguously is rejected rather than written back in a form that parses
+  // as something else.
+  if (/[\r\n]/.test(relativePath)) {
+    throw new Error(`Cannot add to filelist: path contains a line break: ${relativePath}`)
   }
-  return relativePath
+  // Quoting keeps parseFilelistContent() from reading the entry as a comment
+  // (#, //) or splitting it at whitespace, and a stray quote character in an
+  // unquoted path would be read back as the opening delimiter.
+  const needsQuotes =
+    /\s/.test(relativePath) ||
+    relativePath.includes('#') ||
+    relativePath.includes('//') ||
+    relativePath.includes("'") ||
+    relativePath.includes('"')
+  if (!needsQuotes) return relativePath
+  if (!relativePath.includes('"')) return `"${relativePath}"`
+  if (!relativePath.includes("'")) return `'${relativePath}'`
+  throw new Error(
+    `Cannot add to filelist: path needs quoting but contains both quote types: ${relativePath}`,
+  )
 }
 
 export function appendFilelistEntry(
@@ -107,15 +124,27 @@ function extractPathValue(line: string): string {
 }
 
 function stripInlineComment(line: string): string {
-  const hashIndex = line.indexOf('#')
-  const slashIndex = line.indexOf('//')
-  let cutIndex = -1
-
-  if (hashIndex >= 0) cutIndex = hashIndex
-  if (slashIndex >= 0 && (cutIndex < 0 || slashIndex < cutIndex)) {
-    cutIndex = slashIndex
+  // Mirrors ECC's split_inline_comment(): a quote only opens at the start of a
+  // path token, so an apostrophe inside an unquoted name (o'hare.v # rtl) does
+  // not swallow the trailing comment.
+  let quote: '"' | "'" | null = null
+  let atTokenStart = true
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (quote !== null) {
+      if (char === quote) quote = null
+      continue
+    }
+    if (char === '#') return line.slice(0, index)
+    if (char === '/' && line[index + 1] === '/') return line.slice(0, index)
+    if (atTokenStart && (char === '"' || char === "'")) {
+      quote = char
+      atTokenStart = false
+    } else if (/\s/.test(char)) {
+      atTokenStart = true
+    } else {
+      atTokenStart = false
+    }
   }
-
-  if (cutIndex < 0) return line
-  return line.slice(0, cutIndex)
+  return line
 }
