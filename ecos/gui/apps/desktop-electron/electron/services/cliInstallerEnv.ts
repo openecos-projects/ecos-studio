@@ -46,6 +46,16 @@ export class CliInstallerEnvWriter {
     })
     const profile = this.options.profileEnv?.()
     const runtimeEnv = { ...base, ...profile }
+    if (
+      base.ECOS_FE_DEV_ROOT &&
+      base.ECOS_FE_COMPILER_ROOT === base.ECOS_FE_DEV_ROOT.trim() &&
+      base.ECOS_FE_CLI
+    ) {
+      runtimeEnv.ECOS_FE_CLI = base.ECOS_FE_CLI
+      runtimeEnv.ECOS_FE_COMPILER_ROOT = runtimeEnv.CHIPCOMPILER_ECC_FE_ROOT =
+        base.ECOS_FE_COMPILER_ROOT
+      delete runtimeEnv.ECOS_FE_RUNTIME_SHA256
+    }
     if (profile?.PATH)
       runtimeEnv.PATH = [profile.PATH, base.PATH]
         .filter(Boolean)

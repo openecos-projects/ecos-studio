@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   createFrontendRpcLaunchResolver,
+  createFrontendCliLaunchResolver,
   frontendRuntimeEventFromNotification,
   normalizeFrontendRuntimeEvent,
 } from './frontendRpcRuntime'
@@ -25,6 +26,16 @@ function createFrontendRoot(withCommand = true): string {
 describe('createFrontendRpcLaunchResolver', () => {
   afterEach(() => {
     for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true })
+  })
+
+  it('uses the same discovered CLI for Review and RPC, with RPC arguments only on the sidecar', () => {
+    const root = createFrontendRoot()
+    const options = { env: {}, frontendRootSearchRoots: [root] }
+    const cli = createFrontendCliLaunchResolver(options)({})
+    const rpc = createFrontendRpcLaunchResolver(options)({})
+    expect(cli.command).toBe(join(root, 'bin', 'ecc-fe'))
+    expect(cli.args).toEqual([])
+    expect(rpc).toEqual({ ...cli, args: ['rpc', 'serve', '--stdio'] })
   })
 
   it('prefers the explicitly selected development checkout', () => {

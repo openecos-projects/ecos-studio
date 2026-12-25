@@ -37,10 +37,12 @@ export function applyEcosupBindingEnv(
     if (verified[key]) env[key] = verified[key]
   }
   if (dev) {
+    if (env.ECOS_FE_COMPILER_ROOT !== dev) delete env.ECOS_FE_CLI
     env.ECOS_FE_COMPILER_ROOT = env.CHIPCOMPILER_ECC_FE_ROOT = dev
-    delete env.ECOS_FE_CLI
     delete env.ECOS_FE_RUNTIME_SHA256
-  } else if (tools['ecc-fe']) env.ECOS_FE_RUNTIME_SHA256 = tools['ecc-fe'].sha256
+  } else if (designTool === 'frontend' && tools['ecc-fe']) {
+    env.ECOS_FE_RUNTIME_SHA256 = tools['ecc-fe'].sha256
+  }
 
   const dirs = [
     dev ? undefined : verified.ECOS_FE_CLI,
@@ -68,8 +70,15 @@ export function applyEcosupBindingEnv(
     'ecc-fe-difftest-ref',
     'ecc-fe-examples',
   ].flatMap((id) => (tools[id] ? [tools[id].path] : []))
-  if (roots.length)
+  if (roots.length) {
     env.ECOS_FE_RESOURCE_ROOTS = verified.ECOS_FE_RESOURCE_ROOTS ?? roots.join(delimiter)
+    if (designTool === 'frontend') {
+      const hashes = new Map(Object.values(tools).map((tool) => [tool.path, tool.sha256]))
+      env.ECOS_FE_RESOURCE_SHA256S = env.ECOS_FE_RESOURCE_ROOTS.split(delimiter)
+        .map((root) => hashes.get(root) ?? '')
+        .join(',')
+    }
+  }
   if (tools['ecc-fe-soc-ysyx-am'])
     env.ECOS_FE_SOC_ROOT = verified.ECOS_FE_SOC_ROOT ?? tools['ecc-fe-soc-ysyx-am'].path
   if (dirs.length)

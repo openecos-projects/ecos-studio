@@ -10,6 +10,7 @@ import {
 let legacyFrontendProtocolSequence = 0
 
 export interface FrontendRpcLaunchResolverOptions {
+  frontendRootSearchRoots?: string[]
   env?: NodeJS.ProcessEnv
 }
 
@@ -232,18 +233,23 @@ export function createFrontendRpcLaunchResolver(
   }
 }
 
-export function createFrontendCliLaunchResolver(
-  options: FrontendRpcLaunchResolverOptions = {},
-): (env: NodeJS.ProcessEnv) => EccRpcSidecarLaunch {
+export function createFrontendRootResolver(options: FrontendRpcLaunchResolverOptions) {
   const explicit = explicitFrontendDevelopmentRoot(options.env)
   const discovered = resolveFrontendDevelopmentRoot({
     env: options.env,
     searchRoots: options.frontendRootSearchRoots,
   })
 
+  return (env: NodeJS.ProcessEnv) =>
+    env.ECOS_FE_CLI && env.ECOS_FE_RUNTIME_SHA256 ? explicit : discovered
+}
+
+export function createFrontendCliLaunchResolver(
+  options: FrontendRpcLaunchResolverOptions = {},
+): (env: NodeJS.ProcessEnv) => EccRpcSidecarLaunch {
+  const resolveRoot = createFrontendRootResolver(options)
   return (env) => {
-    const developmentRoot =
-      env.ECOS_FE_CLI && env.ECOS_FE_RUNTIME_SHA256 ? explicit : discovered
+    const developmentRoot = resolveRoot(env)
     const frontendRoot = developmentRoot ?? env.ECOS_FE_COMPILER_ROOT?.trim() ?? ''
     const configuredCommand = env.ECOS_FE_CLI?.trim() ?? ''
     const command = developmentRoot
@@ -257,6 +263,7 @@ export function createFrontendCliLaunchResolver(
     const launchEnv = frontendEnvironment(env, frontendRoot, pythonMode)
     if (developmentRoot) {
       launchEnv.ECOS_FE_CLI = command
+      launchEnv.CHIPCOMPILER_ECC_FE_ROOT = developmentRoot
       delete launchEnv.ECOS_FE_RUNTIME_SHA256
     }
     return {
