@@ -7,6 +7,7 @@ import FrontendExperimentalBanner from '@/components/frontend/FrontendExperiment
 import FrontendWorkspaceView from './FrontendWorkspaceView.vue'
 import FrontendReviewSetup from '@/components/frontend/FrontendReviewSetup.vue'
 const runStep = vi.hoisted(() => vi.fn())
+const toast = vi.hoisted(() => vi.fn())
 vi.mock('@/api/flow', () => ({ runStepApi: runStep }))
 
 const loadResourceIndex = vi.hoisted(() => vi.fn())
@@ -46,7 +47,7 @@ vi.mock('@/composables/useWorkspace', () => ({
     invalidateWorkspaceResources: vi.fn(),
     resourceVersions: ref({ all: 0, flow: 0, logs: 0, step: 0 }),
     runtimeEvents: ref([]),
-    showToast: vi.fn(),
+    showToast: toast,
     workspaceSession: ref({
       sessionId: 'demo-session',
       state: 'active',
@@ -61,6 +62,8 @@ vi.mock('@/platform/desktop', () => ({
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
+  runStep.mockReset()
+  toast.mockReset()
   loadDetail.mockReset().mockResolvedValue(null)
   frontendConfig.designKind = 'cpu'
   loadResourceIndex.mockResolvedValue({ status: 'available', flow: { steps: flowSteps } })
@@ -92,6 +95,42 @@ async function mountWorkbench(path = '/workspace/home') {
 }
 
 describe('FrontendWorkspaceView compact workbench', () => {
+  it('requests reuse by default and forces only an explicit ReRun', async () => {
+    const { wrapper } = await mountWorkbench('/workspace/prepare')
+    runStep.mockResolvedValueOnce({
+      data: { state: 'Success', reused: true },
+      message: [],
+    })
+    await wrapper.get('.header-actions .run-btn').trigger('click')
+    await flushPromises()
+    expect(runStep.mock.calls[0][0].data).toMatchObject({ step: 'prepare', rerun: false })
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: 'Reused saved result' }),
+    )
+    runStep.mockResolvedValueOnce({ data: { state: 'Success' }, message: [] })
+    await wrapper.get('.rerun-step').trigger('click')
+    await flushPromises()
+    expect(runStep.mock.calls[1][0].data).toMatchObject({ step: 'prepare', rerun: true })
+    expect(toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ summary: 'Step Completed' }),
+    )
+  })
+
+  it('labels a previous success as historical when the current attempt failed', async () => {
+    loadDetail.mockResolvedValue({
+      step: 'prepare',
+      state: 'Incomplete',
+      info: { previous_success_at: '2026-01-01T00:00:00Z' },
+      summary: {},
+      logs: [],
+      reports: [],
+      artifacts: [],
+    })
+    const { wrapper } = await mountWorkbench('/workspace/prepare')
+    expect(wrapper.get('.step-stale-banner').text()).toContain('Last successful run')
+    expect(wrapper.get('.step-compact-meta').text()).toContain('Incomplete')
+  })
+
   it('places the Experimental pill beside the title and starts the step panel with metadata', async () => {
     const { wrapper } = await mountWorkbench('/workspace/prepare')
     const title = wrapper.get('.frontend-header-title')
@@ -302,6 +341,7 @@ it('leaves the single-check route before starting a full Review so resource conf
   })
   await flushPromises()
   expect(wrapper.get('.run-btn').text()).toBe('Run Timing')
+  expect(wrapper.find('.rerun-step').exists()).toBe(false)
   let routeAtRun
   runStep.mockImplementationOnce(async () => {
     routeAtRun = router.currentRoute.value.query
@@ -313,7 +353,7 @@ it('leaves the single-check route before starting a full Review so resource conf
   setup.vm.$emit('saved', true)
   await flushPromises()
   expect(runStep).toHaveBeenCalledOnce()
-  expect(runStep.mock.calls[0][0].data.step).toBe('review')
+  expect(runStep.mock.calls[0][0].data).toMatchObject({ step: 'review', rerun: false })
   expect(routeAtRun).toEqual(query)
 })
 

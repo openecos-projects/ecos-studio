@@ -901,6 +901,27 @@ describe('WorkspaceResourceService', () => {
     expect(readReviewScope).toHaveBeenCalledWith(root)
   })
 
+  it('does not present a suspended downstream report as a current success', async () => {
+    const root = await tempWorkspace()
+    const info = { stale: true, previous_success_at: '2026-01-01T00:00:00Z' }
+    await writeWorkspace(root, [{ name: 'review', tool: 'fe', state: 'Unstart', info }])
+    await mkdir(join(root, 'review_fe', 'report'), { recursive: true })
+    await writeJson(join(root, 'review_fe', 'report', 'frontend_detail.json'), {
+      state: 'Success',
+      qor: { metrics: { quality_status: 'pass' } },
+    })
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+    const result = await service.resolveStepInfo({
+      step: 'review',
+      id: 'frontend_detail',
+    })
+    expect(result).toMatchObject({
+      response: 'available',
+      info: { state: 'Unstart', info },
+    })
+    expect(result.info).not.toHaveProperty('qor')
+  })
+
   it('hydrates a completed frontend detail snapshot with local QoR artifacts', async () => {
     const root = await tempWorkspace()
     await writeWorkspace(root, [{ name: 'review', tool: 'fe', state: 'Ongoing' }])
