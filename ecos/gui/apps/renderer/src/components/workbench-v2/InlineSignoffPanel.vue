@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { missingMacroGds } from './signoffChecks'
 import MarkdownIt from 'markdown-it'
 import type { ChecklistFinding } from '@ecos-studio/shared'
@@ -217,7 +218,7 @@ defineExpose({ exportSignoffPackage })
       <strong>{{
         label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS')
       }}</strong>
-      {{ warning.step }} · {{ warning.summary }}
+      {{ stepTitleFor(warning.step) }} · {{ warning.summary }}
     </p>
     <SignoffChecklistTable
       v-if="findings.length"
@@ -283,7 +284,7 @@ defineExpose({ exportSignoffPackage })
             }}
           </p>
           <p v-if="blockers">
-            {{ label('Upstream blockers', '上游阻断项') }} · {{ blockers }}
+            {{ label('Upstream blockers', '上游阻塞项') }} · {{ blockers }}
           </p>
           <p v-if="review.error">{{ review.error }}</p>
           <p v-for="risk in review.result?.risks" :key="risk.title">

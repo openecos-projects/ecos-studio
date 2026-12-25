@@ -28,7 +28,9 @@
             :class="{ 'is-active': activeGroup === group.id }"
             @click="setGroup(group.id)"
           >
-            {{ group.id === 'setup' ? 'Setup' : 'Hold' }} ({{ group.paths.length }})
+            {{ group.id === 'setup' ? ui('Setup') : ui('Hold') }} ({{
+              group.paths.length
+            }})
           </button>
         </div>
         <input
@@ -251,6 +253,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { stageInstance, layoutSelectionKey } from '../layoutProbe'
 import { computed, inject, ref, watch } from 'vue'

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { normalizeLocalPath } from '@ecos-studio/shared'
 import { getActivePinia } from 'pinia'
 import { computed, inject, onMounted, ref } from 'vue'
@@ -224,8 +226,8 @@ function navigate(path: string): void {
       <section v-if="background.runnerSessions?.length" class="dashboard-actions">
         <strong>{{
           background.runnerSessions.every((s) => s.persistenceMode !== 'window_bound')
-            ? '后台 AI 托管任务（关窗不中断）'
-            : 'AI 托管任务'
+            ? ui('后台 AI 托管任务（关窗不中断）')
+            : ui('AI 托管任务')
         }}</strong>
         <button
           v-for="s in background.runnerSessions"
@@ -234,8 +236,9 @@ function navigate(path: string): void {
           :title="s.projectRoot"
           @click="resumeRunner(s)"
         >
-          {{ s.kind === 'autopilot' ? 'Autopilot' : '自动调参' }} ·
-          {{ s.projectRoot.split('/').pop() }} / {{ s.workspaceId }} · 继续查看
+          {{ s.kind === 'autopilot' ? ui('Autopilot') : ui('自动调参') }} ·
+          {{ s.projectRoot.split('/').pop() }} / {{ s.workspaceId }}
+          {{ ui('· 继续查看') }}
         </button>
         <span v-if="resumeError" role="alert">{{ resumeError }}</span>
       </section>

@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import type { AiActionSuggestion } from '@ecos/ai-core'
 import { normalizeLocalPath } from '@ecos-studio/shared'
 import { inject, ref } from 'vue'
@@ -37,9 +38,12 @@ export function useCopilotActions(workspace: () => string | null | undefined) {
         store.openWithPrompt(action.prompt, source)
       } else if (action.kind === 'fork_and_run') {
         store.openWithPrompt(
-          '请预览以下修复，在副本中从 ' +
+          ui('请预览以下修复，在副本中从') +
+            ' ' +
             step +
-            ' 验证，先说明变更和风险，等待确认。\n' +
+            ' ' +
+            ui('验证，先说明变更和风险，等待确认。') +
+            ' ' +
             action.sets?.join('\n'),
           source,
         )
@@ -67,7 +71,7 @@ export function useCopilotActions(workspace: () => string | null | undefined) {
           source !== workspace() ||
           source !== context.workspacePath
         )
-          throw Error('请先打开对应的工作区。')
+          throw Error(ui('请先打开对应的工作区。'))
         if (action.kind === 'jump_layout') {
           if (action.layoutTarget) {
             if (step) await store.focusLayoutTarget({ ...action.layoutTarget }, { step })
@@ -81,7 +85,7 @@ export function useCopilotActions(workspace: () => string | null | undefined) {
           const file =
             root && action.filePath && projectSourcePath(action.filePath, root, source)
           if (!router || !root || !file || !context.workspaceId)
-            throw Error('无法在当前项目中打开此文件。')
+            throw Error(ui('无法在当前项目中打开此文件。'))
           rememberWorkspaceManagementReturnRoute(router.currentRoute.value)
           await router.push({
             path: '/workspace/projects',
@@ -110,7 +114,7 @@ export function useCopilotActions(workspace: () => string | null | undefined) {
       kind: 'jump_step',
       id: 'logs',
       stepId: stepId || undefined,
-      label: '查看日志',
+      label: ui('查看日志'),
     })
   }
   return { dispatch, openLog, actionError }

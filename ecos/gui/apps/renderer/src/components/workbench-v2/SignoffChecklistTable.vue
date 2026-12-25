@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref } from 'vue'
 import {
   isAdvisoryChecklistStep,
@@ -108,6 +109,7 @@ const rows = computed(() => {
       (!keyword ||
         [
           item.step,
+          stepTitleFor(item.step),
           item.title,
           item.category,
           item.summary,
@@ -185,7 +187,9 @@ function download() {
                 }}</span>
               </td>
               <td>
-                <code :title="item.step">{{ item.step }}</code>
+                <code :title="stepTitleFor(item.step)">{{
+                  stepTitleFor(item.step)
+                }}</code>
               </td>
               <th scope="row">{{ item.title }}</th>
               <td>

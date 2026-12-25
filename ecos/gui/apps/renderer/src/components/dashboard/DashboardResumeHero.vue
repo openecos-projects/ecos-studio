@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed } from 'vue'
 import { useI18n } from '@/i18n'
 import type { Project } from '@/types'
@@ -35,41 +38,51 @@ const secondaryProjectName = computed(() => {
 const running = computed(
   () => props.resume?.kind === 'running' || props.resume?.project.status === 'running',
 )
-const step = computed(() =>
-  props.resume?.kind === 'running'
-    ? props.resume.stepLabel
-    : props.resume?.project.currentStep,
-)
+const step = computed(() => {
+  const name =
+    props.resume?.kind === 'running'
+      ? props.resume.stepLabel
+      : props.resume?.project.currentStep
+  return name && stepTitleFor(name)
+})
 const failed = computed(() => props.resume?.project.status === 'failed')
 const warning = computed(() => props.resume?.project.status === 'warning')
 const status = computed(() => {
   if (running.value)
     return { label: t('dashboardRunning'), tone: 'running', step: step.value }
   if (failed.value)
-    return { label: zh.value ? '失败' : 'Failed', tone: 'error', step: step.value }
+    return {
+      label: zh.value ? ui('失败') : ui('Failed'),
+      tone: 'error',
+      step: step.value,
+    }
   if (warning.value)
-    return { label: zh.value ? '警告' : 'Warning', tone: 'warning', step: step.value }
+    return {
+      label: zh.value ? ui('警告') : ui('Warning'),
+      tone: 'warning',
+      step: step.value,
+    }
   if (props.resume?.project.status === 'cancelled')
     return { label: t('flowStepCancelled'), tone: 'idle', step: step.value }
   if (props.resume?.project.status === 'success')
     return { label: t('dashboardCompleted'), tone: 'completed' }
   if (props.resume?.project.status === 'in_progress')
-    return { label: zh.value ? '进行中' : 'In Progress', tone: 'idle' }
-  return { label: zh.value ? '就绪' : 'Ready', tone: 'idle' }
+    return { label: zh.value ? ui('进行中') : 'In Progress', tone: 'idle' }
+  return { label: zh.value ? ui('就绪') : ui('Ready'), tone: 'idle' }
 })
 const primaryLabel = computed(() => {
   if (running.value) return t('dashboardViewRunningFlow')
-  if (failed.value || warning.value) return zh.value ? '检查异常' : 'Inspect Failure'
-  return zh.value ? '继续工作区' : 'Continue Workspace'
+  if (failed.value || warning.value) return zh.value ? ui('检查异常') : 'Inspect Failure'
+  return zh.value ? ui('继续工作区') : 'Continue Workspace'
 })
 const kpis = computed(() => {
   const snapshot = props.liveSnapshot
   if (!snapshot) return []
   return [
     { label: 'QoR', value: snapshot.qorScore },
-    { label: 'Setup WNS', value: snapshot.setupWns },
+    { label: ui('Setup WNS'), value: snapshot.setupWns },
     { label: 'DRC', value: snapshot.drcCount },
-    { label: zh.value ? '检查清单' : 'Checklist', value: snapshot.checklist },
+    { label: zh.value ? ui('检查清单') : ui('Checklist'), value: snapshot.checklist },
   ].filter(({ value }) => value != null && value !== '')
 })
 </script>
@@ -111,6 +124,7 @@ const kpis = computed(() => {
 
     <div class="dashboard-focus-identity">
       <h2
+        data-user-content
         id="dashboard-resume-title"
         class="dashboard-ellipsis"
         :title="resume.project.path"

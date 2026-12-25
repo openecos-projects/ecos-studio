@@ -1,10 +1,9 @@
 <template>
-  <section class="dash-qphys" aria-label="QoR Snapshot">
+  <section class="dash-qphys" :aria-label="ui('QoR Snapshot')">
     <header class="dash-section-head">
       <span
-        >QoR record breakdown<span v-if="workspaceName">
-          · {{ workspaceName }}</span
-        ></span
+        >{{ ui('QoR record breakdown')
+        }}<span v-if="workspaceName"> · {{ workspaceName }}</span></span
       >
       <small :class="dashboardToneClass(insights.scoreTone)">{{ headerNote }}</small>
     </header>
@@ -27,14 +26,15 @@
       v-if="insights.score == null && insights.interimScore != null"
       class="tone-neutral"
     >
-      Interim {{ formatScore(insights.interimScore) }} (unverified)
+      Interim {{ formatScore(insights.interimScore) }} {{ ui('(unverified)') }}
     </small>
     <small v-if="showQualityPotential" class="dash-qor-potential tone-neutral">
-      Quality potential {{ formatScore(insights.qualityPotentialScore ?? null)
+      {{ ui('Quality potential') }}
+      {{ formatScore(insights.qualityPotentialScore ?? null)
       }}<template v-if="insights.qualityPotentialStatus">
         · {{ localizedStatus(insights.qualityPotentialStatus) }}</template
       >
-      (blocked)
+      {{ ui('(blocked)') }}
     </small>
     <div
       v-if="insights.preRouteEarlyWarning?.triggered"
@@ -80,13 +80,13 @@
     <p v-else class="dash-qphys-empty">
       {{
         insights.status === 'unavailable'
-          ? 'QoR Snapshot unavailable'
-          : 'No QoR dimensions available'
+          ? ui('QoR Snapshot unavailable')
+          : ui('No QoR dimensions available')
       }}
     </p>
     <div v-if="insights.criticalPathAnatomy" class="dash-critical-path">
       <div class="dash-critical-path-head">
-        <strong>Critical path anatomy</strong>
+        <strong>{{ ui('Critical path anatomy') }}</strong>
         <span class="dash-anatomy-badge">
           {{ formatBottleneckClass(insights.criticalPathAnatomy.bottleneckClass) }}
         </span>
@@ -94,13 +94,13 @@
           {{ insights.criticalPathAnatomy.worstCorner }}
         </small>
         <small v-if="insights.criticalPathAnatomy.slackNs !== null">
-          Slack {{ insights.criticalPathAnatomy.slackNs.toFixed(3) }} ns
+          {{ ui('Slack') }} {{ insights.criticalPathAnatomy.slackNs.toFixed(3) }} ns
         </small>
       </div>
       <p class="dash-critical-path-stats">
-        {{ insights.criticalPathAnatomy.logicLevels }} levels ·
-        {{ insights.criticalPathAnatomy.bufferCount }} buffers · Cell
-        {{ formatPercent(insights.criticalPathAnatomy.cellDelayPct) }} / Net
+        {{ insights.criticalPathAnatomy.logicLevels }} {{ ui('levels ·') }}
+        {{ insights.criticalPathAnatomy.bufferCount }} {{ ui('buffers · Cell') }}
+        {{ formatPercent(insights.criticalPathAnatomy.cellDelayPct) }} {{ ui('/ Net') }}
         {{ formatPercent(insights.criticalPathAnatomy.netDelayPct) }}
       </p>
       <p
@@ -130,7 +130,7 @@
         </summary>
         <p>{{ item.summary }}</p>
         <p v-if="item.rerunFromStep" class="dash-prescription-meta">
-          {{ t('rerunFrom') }} · <code>{{ item.rerunFromStep }}</code>
+          {{ t('rerunFrom') }} · <code>{{ stepTitleFor(item.rerunFromStep) }}</code>
         </p>
         <div
           v-if="formatParamPatchEntries(item.paramPatch, allowed).length"
@@ -167,7 +167,7 @@
         </summary>
 
         <p v-if="diagnosis.severity !== null">
-          Severity {{ diagnosis.severity.toFixed(2) }}
+          {{ ui('Severity') }} {{ diagnosis.severity.toFixed(2) }}
         </p>
         <p v-if="diagnosis.evidence.length" class="dash-diagnosis-evidence">
           Evidence: {{ diagnosis.evidence.join(', ') }}
@@ -180,7 +180,7 @@
           >
             <p>{{ detail.hypothesis }}</p>
             <small v-if="detail.rerunFromStep">
-              {{ t('rerunFrom') }} · {{ detail.rerunFromStep }}
+              {{ t('rerunFrom') }} · {{ stepTitleFor(detail.rerunFromStep) }}
             </small>
             <div
               v-if="formatParamPatchEntries(detail.paramPatch, allowed).length"
@@ -213,15 +213,16 @@
       v-if="insights.evidence || insights.feasibility || insights.power"
       class="dash-qor-facts-disclosure"
     >
-      <summary>Record details</summary>
+      <summary>{{ ui('Record details') }}</summary>
       <dl class="dash-qor-facts">
         <div v-if="insights.evidence">
-          <dt>Evidence</dt>
+          <dt>{{ ui('Evidence') }}</dt>
           <dd>
             {{ insights.evidence.state }} · {{ formatIndex(insights.evidence.index) }}
             <small>
-              Integrity {{ formatRatio(insights.evidence.integrity) }} · Coverage
-              {{ formatRatio(insights.evidence.coverage) }} · Consistency
+              {{ ui('Integrity') }} {{ formatRatio(insights.evidence.integrity) }}
+              {{ ui('· Coverage') }} {{ formatRatio(insights.evidence.coverage) }}
+              {{ ui('· Consistency') }}
               {{ formatRatio(insights.evidence.consistency) }}
             </small>
           </dd>
@@ -249,7 +250,7 @@
           </ul>
         </div>
         <div v-if="insights.power">
-          <dt>Power</dt>
+          <dt>{{ ui('Power') }}</dt>
           <dd>
             {{ formatPower(insights.power.totalUw, insights.power.budgetUw) }}
             <small v-if="powerAdvisoryNote">{{ powerAdvisoryNote }}</small>
@@ -261,6 +262,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { localizedStatus } from '@/i18n/statusLabel'
 import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import { useAnalysisI18n } from '@/components/workbench-v2/analysis/analysisI18n'

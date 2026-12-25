@@ -9,7 +9,7 @@
     <div
       class="resize"
       role="separator"
-      aria-label="调整 Copilot 宽度"
+      :aria-label="ui('调整 Copilot 宽度')"
       aria-orientation="vertical"
       :aria-valuemin="COPILOT_MIN_WIDTH"
       :aria-valuemax="COPILOT_MAX_WIDTH"
@@ -28,8 +28,8 @@
         <button
           type="button"
           class="icon-button"
-          aria-label="清空对话"
-          title="清空对话"
+          :aria-label="ui('清空对话')"
+          :title="ui('清空对话')"
           :disabled="!store.turns.length || !canManageHistory"
           @click="clearConversation"
         >
@@ -38,8 +38,8 @@
         <button
           type="button"
           class="icon-button"
-          aria-label="导出诊断报告"
-          title="导出诊断报告"
+          :aria-label="ui('导出诊断报告')"
+          :title="ui('导出诊断报告')"
           :disabled="!store.turns.some((turn) => turn.context)"
           @click="exportReport"
         >
@@ -48,8 +48,8 @@
         <button
           type="button"
           class="icon-button"
-          aria-label="Copilot 设置"
-          title="Copilot 设置"
+          :aria-label="ui('Copilot 设置')"
+          :title="ui('Copilot 设置')"
           :disabled="!store.status"
           :aria-expanded="showConfig"
           @click="showConfig = !showConfig"
@@ -59,8 +59,8 @@
         <button
           type="button"
           class="icon-button"
-          aria-label="关闭 Copilot"
-          title="关闭 Copilot"
+          :aria-label="ui('关闭 Copilot')"
+          :title="ui('关闭 Copilot')"
           @click="store.open = false"
         >
           <i class="ri-close-line" aria-hidden="true"></i>
@@ -79,7 +79,7 @@
         v-if="['error', 'unsupported_cli'].includes(store.status.eccMcp.availability)"
         class="tag"
         :title="store.status.eccMcp.detail ?? undefined"
-        >ECC MCP 不可用</span
+        >{{ ui('ECC MCP 不可用') }}</span
       >
     </div>
     <AgentSetup
@@ -98,30 +98,35 @@
         class="tag"
         @click="store.refresh()"
       >
-        重新检测
+        {{ ui('重新检测') }}
       </button>
       <button type="button" class="tag" @click="store.openSettings()">
-        打开模型设置
+        {{ ui('打开模型设置') }}
       </button>
     </div>
     <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
     <div v-if="store.threads.length && !showConfig" class="threads">
       <select
-        aria-label="当前对话"
+        :aria-label="ui('当前对话')"
         :value="store.status?.selectedThreadId"
         :disabled="!canManageHistory"
         @change="store.selectThread(($event.target as HTMLSelectElement).value)"
       >
-        <option v-for="item in store.threads" :key="item.id" :value="item.id">
+        <option
+          data-user-content
+          v-for="item in store.threads"
+          :key="item.id"
+          :value="item.id"
+        >
           {{ item.title }}
         </option>
       </select>
       <button
         type="button"
         :disabled="!canManageHistory"
-        @click="store.createThread('对话 ' + (store.threads.length + 1))"
+        @click="store.createThread(ui('对话') + ' ' + (store.threads.length + 1))"
       >
-        ＋ 新对话
+        {{ ui('＋ 新对话') }}
       </button>
       <button
         v-if="
@@ -131,24 +136,34 @@
         :disabled="!canManageHistory"
         @click="removeThread"
       >
-        删除
+        {{ ui('删除') }}
       </button>
     </div>
     <div class="context" :title="context?.workspacePath ?? undefined">
       <i class="ri-folder-3-line" aria-hidden="true"></i>
-      <span>{{ workspaceLabel }}</span>
+      <span :data-user-content="context?.workspacePath ? true : undefined">{{
+        workspaceLabel
+      }}</span>
       <span v-if="activeStep && context?.workspacePath" class="tag">{{
         activeStep
       }}</span>
     </div>
 
-    <div ref="scrollArea" class="conversation" role="log" aria-label="Copilot 对话">
+    <div
+      ref="scrollArea"
+      class="conversation"
+      role="region"
+      aria-live="polite"
+      :aria-label="ui('Copilot 对话')"
+    >
       <AiProposalGuardBanner
         v-if="guardTone"
         :tone="guardTone"
         :mode="store.experienceMode"
       >
-        修改前会先展示预览卡片，确认后才会生效。探索性调参默认在安全副本中运行。
+        {{
+          ui('修改前会先展示预览卡片，确认后才会生效。探索性调参默认在安全副本中运行。')
+        }}
       </AiProposalGuardBanner>
       <AiJobTrackerCard
         v-if="jobs.length"
@@ -162,7 +177,7 @@
         @select="selectChip"
       />
       <div v-for="(turn, index) in store.turns" :key="turn.runId ?? index" class="turn">
-        <p class="user-message">{{ turn.prompt }}</p>
+        <p class="user-message" data-user-content>{{ turn.prompt }}</p>
         <div
           v-if="turn.text"
           class="markdown"
@@ -187,9 +202,9 @@
           :active-step="activeStep"
         />
         <p v-if="turn.error" class="error" role="alert">{{ turn.error }}</p>
-        <p v-else-if="turn.state === 'aborted'" class="turn-status">已停止</p>
+        <p v-else-if="turn.state === 'aborted'" class="turn-status">{{ ui('已停止') }}</p>
         <p v-else-if="turn.state === 'running' && !turn.text" class="turn-status">
-          <i class="ri-loader-4-line" aria-hidden="true"></i> 正在处理…
+          <i class="ri-loader-4-line" aria-hidden="true"></i> {{ ui('正在处理…') }}
         </p>
       </div>
     </div>
@@ -200,8 +215,8 @@
         v-model="draft"
         rows="3"
         maxlength="16384"
-        aria-label="向 Copilot 提问"
-        placeholder="询问当前 Workspace…"
+        :aria-label="ui('向 Copilot 提问')"
+        :placeholder="ui('询问当前 Workspace…')"
         :disabled="!context?.workspacePath"
         @keydown.enter.exact="submitOnEnter"
       />
@@ -209,13 +224,13 @@
         <select
           v-if="store.status?.config.roleBindings?.coding_repair"
           v-model="store.role"
-          aria-label="模型角色"
+          :aria-label="ui('模型角色')"
         >
-          <option value="chat">对话</option>
-          <option value="coding_repair">代码修复</option>
+          <option value="chat">{{ ui('对话') }}</option>
+          <option value="coding_repair">{{ ui('代码修复') }}</option>
         </select>
         <button v-if="store.busy" type="button" class="send" @click="store.stop()">
-          <i class="ri-stop-circle-line" aria-hidden="true"></i> 停止
+          <i class="ri-stop-circle-line" aria-hidden="true"></i> {{ ui('停止') }}
         </button>
         <button
           v-else
@@ -224,7 +239,7 @@
           :disabled="!canSend || !draft.trim()"
           :title="sendButtonTitle"
         >
-          <i class="ri-arrow-up-line" aria-hidden="true"></i> 发送
+          <i class="ri-arrow-up-line" aria-hidden="true"></i> {{ ui('发送') }}
         </button>
       </div>
     </form>
@@ -232,6 +247,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { useEcosupStore } from '@/stores/ecosupStore'
 import { routerKey } from 'vue-router'
 import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -284,40 +301,42 @@ const canManageHistory = computed(
 const canSend = computed(() => canManageHistory.value && store.agentReady)
 const readinessNotice = computed(() => {
   if (!props.workspacePath && !context.value?.workspacePath)
-    return '请先打开一个后端工作区。'
+    return ui('请先打开一个后端工作区。')
   if (!store.status || !context.value?.workspacePath)
-    return '正在等待工作区的 Copilot 上下文就绪。'
-  if (store.switchingMode) return '正在切换使用模式。'
-  if (store.clearing || store.resolvingProposal) return '请等待当前操作完成。'
-  if (store.busy) return '请等待当前回复完成。'
-  if (store.refreshing) return '正在刷新 Copilot 状态。'
+    return ui('正在等待工作区的 Copilot 上下文就绪。')
+  if (store.switchingMode) return ui('正在切换使用模式。')
+  if (store.clearing || store.resolvingProposal) return ui('请等待当前操作完成。')
+  if (store.busy) return ui('请等待当前回复完成。')
+  if (store.refreshing) return ui('正在刷新 Copilot 状态。')
   const agent = store.status.eccMcp
   if (agent?.missingPrerequisites?.length) {
     const names = agent.missingPrerequisites
       .map((id) => (id === 'pdk:ics55' ? 'ICS55 9T PDK' : id))
       .join('、')
-    return `缺少本地组件（${names}），ECC Agent 暂不可用。`
+    return ui('缺少本地组件（{0}），ECC Agent 暂不可用。', names)
   }
   if (agent && ['error', 'unsupported_cli'].includes(agent.availability)) {
-    return agent.detail ? `ECC Agent 不可用：${agent.detail}` : 'ECC Agent 不可用。'
+    return agent.detail
+      ? ui('ECC Agent 不可用：{0}', agent.detail)
+      : ui('ECC Agent 不可用。')
   }
   const config = store.status.config
   if (
     config.sourceKind === 'offline' ||
     (config.mode === 'byok' && !config.model?.trim())
   )
-    return '请先配置可用模型。'
-  return '请等待 ECC Agent 就绪。'
+    return ui('请先配置可用模型。')
+  return ui('请等待 ECC Agent 就绪。')
 })
 const sendButtonTitle = computed(() => {
   if (!canSend.value) return readinessNotice.value
-  if (!draft.value.trim()) return '请先输入提问内容'
-  return '发送'
+  if (!draft.value.trim()) return ui('请先输入提问内容')
+  return ui('发送')
 })
 const workspaceLabel = computed(() => {
   const path = context.value?.workspacePath
   if (path) return context.value?.workspaceId ?? path.split(/[\\/]/).filter(Boolean).pop()
-  return store.refreshing ? '正在检查 Workspace…' : '未打开 Workspace'
+  return store.refreshing ? ui('正在检查 Workspace…') : ui('未打开 Workspace')
 })
 const session = useBackendWorkspaceSession()
 const background = useBackgroundOperationStore()
@@ -352,11 +371,11 @@ function selectChip(chip: AiQuickChip) {
 
 function removeThread() {
   const id = store.status?.selectedThreadId
-  if (id && window.confirm('删除该对话及其历史记录？')) void store.deleteThread(id)
+  if (id && window.confirm(ui('删除该对话及其历史记录？'))) void store.deleteThread(id)
 }
 async function clearConversation(): Promise<void> {
   notice.value = ''
-  if (await store.clearHistory()) notice.value = '已清空当前 Workspace 的对话。'
+  if (await store.clearHistory()) notice.value = ui('已清空当前 Workspace 的对话。')
 }
 
 function exportReport(): void {
@@ -369,7 +388,7 @@ function exportReport(): void {
   link.download = 'copilot-diagnostic.md'
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  notice.value = '已下载 Markdown 诊断报告。'
+  notice.value = ui('已下载 Markdown 诊断报告。')
 }
 
 function send(prompt: string): void {

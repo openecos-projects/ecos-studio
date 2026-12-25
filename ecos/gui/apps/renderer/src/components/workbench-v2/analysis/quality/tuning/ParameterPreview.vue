@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, useId, watch } from 'vue'
 import PreviewCost from './PreviewCost.vue'
 import {
@@ -186,7 +187,8 @@ function submit() {
           }}</span>
         </div>
         <div v-if="preview.affected.length">
-          {{ t('Affected steps', '受影响步骤') }} · {{ preview.affected.join(' → ') }}
+          {{ t('Affected steps', '受影响步骤') }} ·
+          {{ preview.affected.map(stepTitleFor).join(' → ') }}
         </div>
         <PreviewCost
           v-if="preview.affected.length"
@@ -199,10 +201,10 @@ function submit() {
             {{ t('Completed steps to recheck', '需重新验证的已完成步骤') }} ·
             {{ preview.invalidated.length }}
           </summary>
-          <div>{{ preview.invalidated.join(' → ') || '—' }}</div>
+          <div>{{ preview.invalidated.map(stepTitleFor).join(' → ') || '—' }}</div>
           <div>
             {{ t('Retained steps', '可保留的已完成步骤') }} ·
-            {{ preview.retained.join(' → ') || '—' }}
+            {{ preview.retained.map(stepTitleFor).join(' → ') || '—' }}
           </div>
         </details>
       </template>

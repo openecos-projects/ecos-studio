@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import { catalogPreviewAvailable, type TuningProps } from './tuningModel'
 import { useTuningLabels } from './tuningLabels'
@@ -29,9 +30,13 @@ const rows = computed(() => {
     (r) =>
       (!status.value || r.status === status.value) &&
       (!native.value || r.support?.native === native.value) &&
-      [r.key, r.step, r.firstAffected, ...(r.recordedAt ?? [])].some((s) =>
-        s?.toLowerCase().includes(text),
-      ),
+      (r.key.toLowerCase().includes(text) ||
+        [r.step, r.firstAffected, ...(r.recordedAt ?? [])].some(
+          (step) =>
+            step &&
+            (step.toLowerCase().includes(text) ||
+              stepTitleFor(step).toLowerCase().includes(text)),
+        )),
   )
 })
 const selected = computed(
@@ -156,9 +161,12 @@ function clear() {
         <span v-if="selected.outputOnly" class="ea-pill">{{
           t('Output only', '仅影响输出')
         }}</span>
-        <span v-if="selected.step">{{ t('Scope', '作用域') }} · {{ selected.step }}</span>
+        <span v-if="selected.step"
+          >{{ t('Scope', '作用域') }} · {{ stepTitleFor(selected.step) }}</span
+        >
         <span v-if="selected.firstAffected"
-          >{{ t('First affected step', '最早影响') }} · {{ selected.firstAffected }}</span
+          >{{ t('First affected step', '最早影响') }} ·
+          {{ stepTitleFor(selected.firstAffected) }}</span
         >
       </div>
       <div class="qt-sources">
@@ -178,7 +186,8 @@ function clear() {
       <div class="ea-muted">
         {{ t('Source', '来源') }} · {{ term(selected.source) }}
         <span v-if="selected.recordedAt?.length">
-          · {{ t('Recorded by', '记录步骤') }} {{ selected.recordedAt.join(', ') }}</span
+          · {{ t('Recorded by', '记录步骤') }}
+          {{ selected.recordedAt.map(stepTitleFor).join(', ') }}</span
         >
         <span class="qt-note">
           {{

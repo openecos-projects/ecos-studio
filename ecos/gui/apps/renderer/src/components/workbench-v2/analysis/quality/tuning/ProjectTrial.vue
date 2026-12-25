@@ -99,7 +99,7 @@ const other = computed(() => rows.value.filter((row) => !row.goal))
             <tr>
               <th>{{ t('Metric', '指标') }}</th>
               <th>{{ t('Current', '当前') }}</th>
-              <th>{{ trial.workspaceId }}</th>
+              <th data-user-content>{{ trial.workspaceId }}</th>
               <th>{{ t('Trend', '趋势') }}</th>
             </tr>
           </thead>

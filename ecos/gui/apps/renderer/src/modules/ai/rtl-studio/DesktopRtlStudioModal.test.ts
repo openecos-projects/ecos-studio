@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RTL_STUDIO_OFFLINE_TEMPLATES } from '@ecos/ai-core/rtl-studio'
@@ -29,6 +30,9 @@ vi.mock('@/stores/copilotStore', () => ({
   useCopilotStore: () => ({ status: { config } }),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 enableAutoUnmount(afterEach)
 const template = RTL_STUDIO_OFFLINE_TEMPLATES.sync_counter_8bit!
 const [rtl, tb] = template.files.map(({ path, content }) => ({ path, content }))
@@ -130,7 +134,7 @@ it('sends refinement with current edits to a configured model and adds files to 
   expect(modal.text()).not.toContain('新工程配置')
   expect(modal.text()).not.toContain('新工程名')
   expect(modal.text()).not.toContain('选择目标目录')
-  expect(modal.text()).not.toContain('交给 Autopilot')
+  expect(modal.text()).not.toContain('交给 AI 托管')
   const primary = modal.get('footer .primary')
   expect(primary.text()).toBe('应用到当前工程')
   await primary.trigger('click')
@@ -178,7 +182,7 @@ it('hands the imported project to launch setup without starting a session', asyn
   await flushPromises()
   await modal
     .findAll('button')
-    .find((b) => b.text().includes('交给 Autopilot'))!
+    .find((b) => b.text().includes('交给 AI 托管'))!
     .trigger('click')
   await flushPromises()
   expect(openProject.mock.calls[0][0].path).toBe('/work/chip/main')
@@ -222,7 +226,7 @@ it('shows new project settings before the project and Autopilot actions', async 
   const text = modal.text()
   expect(text.indexOf('新工程配置')).toBeGreaterThanOrEqual(0)
   expect(text.indexOf('打开工程并进入工作区')).toBeGreaterThan(text.indexOf('新工程配置'))
-  expect(text.indexOf('交给 Autopilot 全自动流片')).toBeGreaterThan(
+  expect(text.indexOf('交给 AI 托管全自动流片')).toBeGreaterThan(
     text.indexOf('新工程配置'),
   )
   expect(modal.get('input[type=checkbox]').element).toHaveProperty('checked', false)

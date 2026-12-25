@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed } from 'vue'
 import { duration } from '../../analysisFormat'
 import { formatValue } from '../qualityLabels'
@@ -47,7 +48,7 @@ const matched = computed(() => estimates.value.filter((row) => row.matched).leng
         )
       }}
       ·
-      <code>{{ cost.missingSteps.join(', ') }}</code>
+      <code>{{ cost.missingSteps.map(stepTitleFor).join(', ') }}</code>
     </div>
     <span class="qt-note">
       {{
@@ -82,7 +83,7 @@ const matched = computed(() => estimates.value.filter((row) => row.matched).leng
             <tr v-for="row in estimates" :key="row.step">
               <th scope="row" class="qt-wrap">
                 <button type="button" class="ea-link" @click="emit('resource', row.step)">
-                  {{ row.step }}
+                  {{ stepTitleFor(row.step) }}
                 </button>
               </th>
               <td>

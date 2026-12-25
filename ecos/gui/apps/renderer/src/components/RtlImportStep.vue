@@ -366,6 +366,7 @@ const selectedCount = computed(() =>
         class="custom-scrollbar max-h-36 space-y-1 overflow-y-auto pr-1"
       >
         <li
+          data-user-content
           v-for="file in importedSource.rtlList"
           :key="file"
           class="truncate text-xs text-(--text-secondary)"
@@ -495,7 +496,9 @@ const selectedCount = computed(() =>
             <p class="truncate text-sm font-medium text-(--text-primary)">
               {{ getFileName(file) }}
             </p>
-            <p class="truncate text-xs text-(--text-secondary)">{{ file }}</p>
+            <p data-user-content class="truncate text-xs text-(--text-secondary)">
+              {{ file }}
+            </p>
           </div>
           <button
             type="button"

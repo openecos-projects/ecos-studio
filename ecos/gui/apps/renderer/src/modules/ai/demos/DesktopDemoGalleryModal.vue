@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { ref } from 'vue'
 import { courseLabs } from '../../../../../courseLabs'
 import { BUILTIN_DEMO_TEMPLATES, type BuiltinDemoTemplate } from '@ecos/ai-core/demos'
@@ -50,33 +52,35 @@ function retryOpen() {
 <template>
   <DesktopAiDialog
     class="demo-dialog"
-    title="内置示例极速体验"
+    :title="ui('内置示例极速体验')"
     :busy="busy"
     :error="error"
     @close="emit('close')"
   >
     <div v-if="created" class="ai-row">
-      <span class="ai-note">{{ created.projectPath }}</span>
+      <span data-user-content class="ai-note">{{ created.projectPath }}</span>
       <button class="ai-btn primary" :disabled="busy" @click="retryOpen">
-        重试打开工作区
+        {{ ui('重试打开工作区') }}
       </button>
     </div>
     <template v-else>
       <div class="ai-row destination">
         <button class="ai-btn" :disabled="busy" @click="chooseFolder">
-          <i class="ri-folder-open-line" /> {{ target ? '更改父目录' : '选择父目录' }}
+          <i class="ri-folder-open-line" />
+          {{ target ? ui('更改父目录') : ui('选择父目录') }}
         </button>
-        <span class="ai-note">{{
-          target || '也可以直接选择示例，创建时再选择目录'
+        <span v-if="target" data-user-content class="ai-note">{{ target }}</span>
+        <span v-else class="ai-note">{{
+          ui('也可以直接选择示例，创建时再选择目录')
         }}</span>
         <label
-          >工程目录名
+          >{{ ui('工程目录名') }}
           <input
             v-model="name"
             class="ai-input"
             :disabled="busy"
             maxlength="80"
-            placeholder="可选，默认使用示例 ID"
+            :placeholder="ui('可选，默认使用示例 ID')"
           />
         </label>
       </div>

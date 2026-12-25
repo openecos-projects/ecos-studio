@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import { persistedStepName, type ExperimentReadiness } from '@ecos-studio/shared'
 import WorkspaceSlimCard from './WorkspaceSlimCard.vue'
@@ -151,9 +154,9 @@ const macro = computed(() => {
           {{ gib(data.freeDiskBytes) }} GiB
         </p>
         <p>
-          {{ data.gateEquivalents ?? '—' }} GE · {{ data.cells ?? '—' }} cells ·
-          {{ label('Suggested RAM / disk', '建议内存 / 磁盘') }} ≥ {{ limits[0] }} /
-          {{ limits[1] }} GiB
+          {{ data.gateEquivalents ?? '—' }} GE · {{ data.cells ?? '—' }}
+          {{ ui('cells ·') }} {{ label('Suggested RAM / disk', '建议内存 / 磁盘') }} ≥
+          {{ limits[0] }} / {{ limits[1] }} GiB
         </p>
         <p v-if="large || low" class="wb-warn">
           {{
@@ -183,11 +186,12 @@ const macro = computed(() => {
       <div class="wb-divider">
         <strong>{{ label('Flow and constraints', '② 流程与边界账') }}</strong>
         <p>
-          {{ range?.resume ? label('Resume', '继续') : '' }} {{ scope[0] ?? '—' }} →
-          {{ scope.at(-1) ?? '—' }} · {{ scope.length }} {{ label('steps', '步') }}
+          {{ range?.resume ? label('Resume', '继续') : '' }}
+          {{ stepTitleFor(scope[0] ?? '—') }} → {{ stepTitleFor(scope.at(-1) ?? '—') }} ·
+          {{ scope.length }} {{ label('steps', '步') }}
         </p>
         <p :class="{ 'wb-warn': data.skippedSteps.length }">
-          skip_steps · {{ data.skippedSteps.join(', ') || '—' }}
+          skip_steps · {{ data.skippedSteps.map(stepTitleFor).join(', ') || '—' }}
         </p>
         <p :class="{ 'wb-warn': data.hardMacros || config?.manualMacroGate }">
           {{ macro }}

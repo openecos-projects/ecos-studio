@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import type { CopilotRtlDiffProposal } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
@@ -48,10 +50,10 @@ const rows = computed(() => {
 <template>
   <section class="proposal">
     <header>
-      <strong>{{ proposal.path }}</strong>
+      <strong data-user-content>{{ proposal.path }}</strong>
       <code :title="proposal.baseSha256">{{ proposal.baseSha256.slice(0, 10) }}</code>
     </header>
-    <div class="diff" aria-label="RTL unified diff">
+    <div class="diff" :aria-label="ui('RTL unified diff')">
       <div v-for="(r, i) in rows" :key="i" :class="r.kind">
         <small>{{ r.old }}</small
         ><small>{{ r.next }}</small
@@ -60,17 +62,18 @@ const rows = computed(() => {
     </div>
     <details v-if="proposal.fastcheck">
       <summary :class="{ ready: proposal.fastcheck.passed }">
-        Fastcheck ·
+        {{ ui('Fastcheck ·') }}
         {{
           proposal.fastcheck.fallbackUsed
-            ? '工具不可用（fallback）'
+            ? ui('工具不可用（fallback）')
             : proposal.fastcheck.passed
-              ? '通过'
-              : '发现问题'
+              ? ui('通过')
+              : ui('发现问题')
         }}
       </summary>
       <p v-for="e in proposal.fastcheck.engines" :key="e.engine">
-        {{ e.engine }} · {{ !e.available ? '未安装' : e.passed ? '通过' : '失败' }}
+        {{ e.engine }} ·
+        {{ !e.available ? ui('未安装') : e.passed ? ui('通过') : ui('失败') }}
       </p>
       <ul>
         <li v-for="(d, i) in proposal.fastcheck.diagnostics" :key="i">
@@ -79,31 +82,34 @@ const rows = computed(() => {
       </ul>
     </details>
     <p v-if="proposal.status === 'conflict'" role="alert">
-      源文件已在磁盘上更改。{{ proposal.conflictMessage }}
+      {{ ui('源文件已在磁盘上更改。') }}{{ proposal.conflictMessage }}
     </p>
     <footer>
       <button
         :disabled="working || proposal.status !== 'pending'"
         @click="run(() => store.runFastcheck(proposal))"
       >
-        重新预检
+        {{ ui('重新预检') }}
       </button>
       <button
         :disabled="working || proposal.status !== 'pending'"
         @click="run(() => store.applyRtlProposal(proposal))"
       >
-        {{ proposal.status === 'applied' ? '已应用' : '确认应用修改' }}
+        {{ proposal.status === 'applied' ? ui('已应用') : ui('确认应用修改') }}
       </button>
       <button
         v-if="proposal.status === 'conflict'"
         :disabled="store.busy"
         @click="
           store.sendMessage(
-            '请重新读取 ' + proposal.path + '，基于最新版重新生成 RTL 修改建议。',
+            ui('请重新读取') +
+              ' ' +
+              proposal.path +
+              ui('，基于最新版重新生成 RTL 修改建议。'),
           )
         "
       >
-        基于最新版重新生成
+        {{ ui('基于最新版重新生成') }}
       </button>
     </footer>
   </section>

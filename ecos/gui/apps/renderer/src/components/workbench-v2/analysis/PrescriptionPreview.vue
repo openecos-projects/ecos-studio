@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import type { EccQorSnapshotPrescription } from '@ecos-studio/shared'
 import { isUnsupportedTuningKey } from '@ecos/ai-core'
@@ -76,7 +77,9 @@ async function copyCommand() {
           {{ t('closePreview') }}
         </button>
       </header>
-      <strong>{{ t('rerunFrom') }} · {{ item.rerunFromStep ?? '—' }}</strong>
+      <strong
+        >{{ t('rerunFrom') }} · {{ stepTitleFor(item.rerunFromStep ?? '—') }}</strong
+      >
       <div v-for="entry in entries" :key="entry.key" class="ea-toolbar">
         <code>{{ entry.setting }}</code>
         <button
@@ -85,7 +88,7 @@ async function copyCommand() {
           class="ea-link"
           @click="openStep(entry.step)"
         >
-          {{ entry.step }} ↗
+          {{ stepTitleFor(entry.step) }} ↗
         </button>
       </div>
       <div v-if="item.guardrails.length" class="ea-note" data-tone="warn">

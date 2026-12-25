@@ -2,7 +2,7 @@
   <section
     class="flow-diagram"
     :class="{ 'workspace-flow-dashboard': !inlineDetails }"
-    aria-label="Flow diagram"
+    :aria-label="ui('Flow diagram')"
   >
     <FlowDiagramToolbar
       v-if="!minimalToolbar"
@@ -19,7 +19,7 @@
         {{ flowError }}
       </p>
       <p v-else-if="!steps.length" class="flow-empty" role="status">
-        {{ isLoading ? 'Loading flow…' : 'No flow steps are available.' }}
+        {{ isLoading ? ui('Loading flow…') : ui('No flow steps are available.') }}
       </p>
       <div
         v-else
@@ -27,7 +27,7 @@
         class="flow-scroll"
         :class="{ 'is-panning': isPanning }"
         tabindex="0"
-        aria-label="Scrollable flow diagram"
+        :aria-label="ui('Scrollable flow diagram')"
         @wheel="onFlowWheel"
         @keydown.self="onFlowKeydown"
         @pointerdown="startPan"
@@ -91,7 +91,7 @@
               class="flow-edges"
               :width="graphWidth"
               :height="graphHeight"
-              aria-label="Flow dependencies"
+              :aria-label="ui('Flow dependencies')"
             >
               <defs>
                 <marker
@@ -232,7 +232,7 @@
       v-if="!inlineDetails"
       :visible="Boolean(selectedStep && detailKind === 'run')"
       modal
-      :header="`Run ${selectedStep?.label ?? 'step'}`"
+      :header="ui('Run {0}', selectedStep?.label ?? 'step')"
       :style="{ width: 'min(440px, calc(100vw - 32px))' }"
       :draggable="false"
       @update:visible="closeDetails"
@@ -241,12 +241,16 @@
         v-if="selectedStep && isFinalizationStep(selectedStep) && !checksPassed"
         role="status"
       >
-        Harden and Signoff require mandatory verification steps and their checklists to
-        pass.
+        {{
+          ui(
+            'Harden and Signoff require mandatory verification steps and their checklists to pass.',
+          )
+        }}
       </p>
       <div v-else-if="selectedStep && detailKind === 'run'" class="step-run-action">
         <span
-          >Run {{ selectedStep.label }} using the current workspace configuration.</span
+          >{{ ui('Run') }} {{ selectedStep.label }}
+          {{ ui('using the current workspace configuration.') }}</span
         >
         <FlowRunControl
           :key="selectedStep.id"
@@ -259,6 +263,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { useRunningStepTelemetry } from './useRunningStepTelemetry'

@@ -11,21 +11,20 @@
         :data-availability="status?.availability"
         role="status"
       >
-        {{ status ? availabilityLabels[status.availability] : 'Check failed' }}
+        {{ status ? availabilityLabels[status.availability] : ui('Check failed') }}
       </span>
     </div>
     <p v-if="status?.launch" class="ecc-mcp-card__detail">
-      ecos-agent {{ status.agentVersion }} ({{ status.launch.source }}) · Contract v{{
-        status.contractMajor
-      }}
+      ecos-agent {{ status.agentVersion }} ({{ status.launch.source
+      }}{{ ui(') · Contract v') }}{{ status.contractMajor }}
       <br />
-      ECC backend
+      {{ ui('ECC backend') }}
       {{
         status.backendAvailable
           ? status.eccVersion || 'detected (version unknown)'
           : 'unavailable'
       }}
-      · Frontend {{ status.frontendAvailable ? 'available' : 'unavailable' }}
+      {{ ui('· Frontend') }} {{ status.frontendAvailable ? 'available' : 'unavailable' }}
     </p>
     <code v-if="status?.command" class="ecc-mcp-card__command">{{ status.command }}</code>
     <AgentSetup
@@ -43,11 +42,11 @@
       "
       class="ecc-mcp-card__detail"
     >
-      {{ checkFailed ? 'Could not check ECC MCP availability.' : status?.detail }}
+      {{ checkFailed ? ui('Could not check ECC MCP availability.') : status?.detail }}
     </p>
     <div class="ecc-mcp-card__actions">
       <button type="button" :disabled="checking" @click="refreshStatus">
-        {{ checking ? 'Checking…' : 'Recheck' }}
+        {{ checking ? ui('Checking…') : ui('Recheck') }}
       </button>
       <button
         type="button"
@@ -60,14 +59,14 @@
         "
         @click="open = true"
       >
-        Configure MCP…
+        {{ ui('Configure MCP…') }}
       </button>
     </div>
 
     <Dialog
       v-model:visible="open"
       modal
-      header="Configure ECC MCP"
+      :header="ui('Configure ECC MCP')"
       :draggable="false"
       :style="{ width: 'min(42rem, 94vw)' }"
     >
@@ -75,9 +74,9 @@
         <label class="ecc-mcp-config__field">
           Policy
           <select v-model="policy">
-            <option value="read-only">Read only</option>
-            <option value="candidate">Candidate</option>
-            <option value="workspace-write">Workspace write</option>
+            <option value="read-only">{{ ui('Read only') }}</option>
+            <option value="candidate">{{ ui('Candidate') }}</option>
+            <option value="workspace-write">{{ ui('Workspace write') }}</option>
           </select>
         </label>
         <Tabs v-model:value="client" lazy>
@@ -92,18 +91,18 @@
                 <div class="ecc-mcp-config__preview-header">
                   <code>{{ snippet.filename }}</code>
                   <button type="button" @click="copy(snippet.config, 'config')">
-                    Copy
+                    {{ ui('Copy') }}
                   </button>
                 </div>
                 <pre>{{ snippet.config }}</pre>
                 <template v-if="snippet.installCommand">
                   <div class="ecc-mcp-config__preview-header">
-                    <span>Install from a terminal</span>
+                    <span>{{ ui('Install from a terminal') }}</span>
                     <button
                       type="button"
                       @click="copy(snippet.installCommand, 'command')"
                     >
-                      Copy command
+                      {{ ui('Copy command') }}
                     </button>
                   </div>
                   <pre>{{ snippet.installCommand }}</pre>
@@ -122,6 +121,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { useEcosupStore } from '@/stores/ecosupStore'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'

@@ -2,7 +2,7 @@
   <main
     class="step-dashboard"
     :class="{ 'has-stale': data?.staleRevision, 'has-diagnosis': aiState }"
-    aria-label="Step dashboard"
+    :aria-label="ui('Step dashboard')"
     :aria-busy="loading"
   >
     <StepAiDiagnosis
@@ -17,18 +17,18 @@
     />
     <div v-if="loading && !data" class="step-dashboard-state">
       <i class="ri-loader-4-line spin" aria-hidden="true" />
-      <span>Loading step results</span>
+      <span>{{ ui('Loading step results') }}</span>
     </div>
     <div v-else-if="error && !data" class="step-dashboard-state is-error">
       <i class="ri-error-warning-line" aria-hidden="true" />
       <span>{{ error }}</span>
       <button type="button" class="step-dashboard-retry" @click="void refresh()">
-        Retry
+        {{ ui('Retry') }}
       </button>
     </div>
     <div v-else-if="!data" class="step-dashboard-state">
       <i class="ri-inbox-archive-line" aria-hidden="true" />
-      <span>No step results available</span>
+      <span>{{ ui('No step results available') }}</span>
     </div>
 
     <template v-else>
@@ -36,26 +36,33 @@
         v-if="data.staleRevision"
         class="step-dashboard-stale"
         role="status"
-        title="These step results are from the previous configuration and are read-only until this step is rerun."
+        :title="
+          ui(
+            'These step results are from the previous configuration and are read-only until this step is rerun.',
+          )
+        "
         aria-description="These step results are from the previous configuration and are read-only until this step is rerun."
       >
         <i class="ri-history-line" aria-hidden="true" />
-        Configuration changed since the last run. These step results reflect the previous
-        configuration. Rerun this step to update them.
+        {{
+          ui(
+            'Configuration changed since the last run. These step results reflect the previous configuration. Rerun this step to update them.',
+          )
+        }}
       </div>
       <div class="step-dashboard-row step-dashboard-top">
         <section class="step-dashboard-card step-summary-card">
           <header class="step-dashboard-header">
             <div>
               <i class="ri-radar-line" aria-hidden="true" />
-              <h2>Overview</h2>
+              <h2>{{ ui('Overview') }}</h2>
             </div>
           </header>
           <div class="step-summary-body">
             <section class="overview-subcard basic-info-card">
               <header class="overview-subcard-header">
                 <i class="ri-information-line" aria-hidden="true" />
-                <h3>Basic Info</h3>
+                <h3>{{ ui('Basic Info') }}</h3>
               </header>
               <dl class="basic-info-list">
                 <div v-for="item in basicInfo" :key="item.label">
@@ -76,7 +83,7 @@
               <div class="config-summary-body">
                 <div v-if="configLoading" class="config-summary-state">
                   <i class="ri-loader-4-line spin" aria-hidden="true" />
-                  <span>Loading configuration</span>
+                  <span>{{ ui('Loading configuration') }}</span>
                 </div>
                 <dl v-else-if="configPreviewEntries.length" class="config-preview-grid">
                   <div v-for="entry in configPreviewEntries" :key="entry.id">
@@ -93,10 +100,11 @@
                 v-if="stepConfigPathResolved"
                 type="button"
                 class="status-detail-link config-details-link"
-                title="View and edit step configuration"
+                :title="ui('View and edit step configuration')"
                 @click="showStepConfiguration = true"
               >
-                Details <i class="ri-arrow-right-up-line" aria-hidden="true" />
+                {{ ui('Details') }}
+                <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
             </section>
           </div>
@@ -106,18 +114,18 @@
           <header class="step-dashboard-header">
             <div>
               <i class="ri-list-check-3" aria-hidden="true" />
-              <h2>Checklist</h2>
+              <h2>{{ ui('Checklist') }}</h2>
             </div>
             <span class="dashboard-muted">checklist.json</span>
           </header>
           <div v-if="!data.checklist.total" class="checklist-empty-state">
             <i class="ri-checkbox-circle-line" aria-hidden="true" />
-            <strong>No Checklist Data</strong>
-            <span>Check Passed</span>
+            <strong>{{ ui('No Checklist Data') }}</strong>
+            <span>{{ ui('Check Passed') }}</span>
           </div>
           <div v-else class="step-status-card-content">
             <StatusPieChart
-              label="Step checklist status distribution"
+              :label="ui('Step checklist status distribution')"
               :slices="data.checklist.slices"
               :center-primary="checklistCenterPrimary(data.checklist)"
               :center-secondary="checklistCenterSecondary(data.checklist)"
@@ -138,25 +146,26 @@
                   <dd>{{ data.checklist.passed }}/{{ data.checklist.total }}</dd>
                 </div>
                 <div v-if="data.checklist.total" class="is-blocked">
-                  <dt>Blocked</dt>
+                  <dt>{{ ui('Blocked') }}</dt>
                   <dd>{{ data.checklist.blocked }}/{{ data.checklist.total }}</dd>
                 </div>
                 <div v-if="data.checklist.total" class="is-warning">
-                  <dt>Warning</dt>
+                  <dt>{{ ui('Warning') }}</dt>
                   <dd>{{ data.checklist.warning }}/{{ data.checklist.total }}</dd>
                 </div>
                 <div v-if="data.checklist.unavailable" class="is-unavailable">
-                  <dt>Unavailable</dt>
+                  <dt>{{ ui('Unavailable') }}</dt>
                   <dd>{{ data.checklist.unavailable }}/{{ data.checklist.total }}</dd>
                 </div>
               </dl>
               <button
                 type="button"
                 class="status-detail-link"
-                title="View checklist details"
+                :title="ui('View checklist details')"
                 @click="showChecklistDetails = true"
               >
-                Checklist details <i class="ri-arrow-right-up-line" aria-hidden="true" />
+                {{ ui('Checklist details') }}
+                <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -168,7 +177,7 @@
           <header class="step-dashboard-header">
             <div>
               <i class="ri-award-line" aria-hidden="true" />
-              <h2>Quality of Results</h2>
+              <h2>{{ ui('Quality of Results') }}</h2>
             </div>
             <span class="step-status" :class="`is-${statusTone(data.qor.status)}`">
               {{ statusLabel(data.qor.status) }}
@@ -178,7 +187,7 @@
             <div class="qor-visual-column">
               <StatusPieChart
                 :class="{ 'qor-pie-unavailable': data.qor.status === 'unavailable' }"
-                label="Step QoR gate status distribution"
+                :label="ui('Step QoR gate status distribution')"
                 :slices="data.qor.slices"
                 :center-primary="qorCenterPrimary(data.qor)"
                 :center-secondary="qorCenterSecondary(data.qor)"
@@ -198,11 +207,11 @@
                   <dd>{{ data.qor.passed }}/{{ data.qor.total }}</dd>
                 </div>
                 <div class="is-blocked">
-                  <dt>Blocked</dt>
+                  <dt>{{ ui('Blocked') }}</dt>
                   <dd>{{ data.qor.blocked }}/{{ data.qor.total }}</dd>
                 </div>
                 <div class="is-warning">
-                  <dt>Attention</dt>
+                  <dt>{{ ui('Attention') }}</dt>
                   <dd>{{ data.qor.warning }}/{{ data.qor.total }}</dd>
                 </div>
                 <div>
@@ -213,10 +222,11 @@
               <button
                 type="button"
                 class="status-detail-link"
-                title="View QoR details"
+                :title="ui('View QoR details')"
                 @click="showQorDetails = true"
               >
-                QoR details <i class="ri-arrow-right-up-line" aria-hidden="true" />
+                {{ ui('QoR details') }}
+                <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -226,10 +236,12 @@
           <header class="step-dashboard-header">
             <div>
               <i class="ri-layout-masonry-line" aria-hidden="true" />
-              <h2>Layout</h2>
+              <h2>{{ ui('Layout') }}</h2>
             </div>
             <div class="header-actions">
-              <span v-if="data.hasGeometry" class="dashboard-muted">Geometry ready</span>
+              <span v-if="data.hasGeometry" class="dashboard-muted">{{
+                ui('Geometry ready')
+              }}</span>
               <button
                 type="button"
                 class="dashboard-icon-button"
@@ -254,20 +266,20 @@
             v-if="data.layoutUrl"
             type="button"
             class="layout-preview"
-            title="Open layout preview"
+            :title="ui('Open layout preview')"
             @click="openImagePreview('Layout preview', data.layoutUrl)"
           >
-            <img :src="data.layoutUrl" alt="Current step layout preview" />
+            <img :src="data.layoutUrl" :alt="ui('Current step layout preview')" />
           </button>
           <div v-else class="card-empty">
             <i class="ri-image-2-line" aria-hidden="true" />
-            <span v-if="data.layoutAvailability === 'stale'"
-              >Layout preview is stale</span
-            >
-            <span v-else-if="data.layoutAvailability === 'missing'"
-              >Layout preview is missing</span
-            >
-            <span v-else>No layout information</span>
+            <span v-if="data.layoutAvailability === 'stale'">{{
+              ui('Layout preview is stale')
+            }}</span>
+            <span v-else-if="data.layoutAvailability === 'missing'">{{
+              ui('Layout preview is missing')
+            }}</span>
+            <span v-else>{{ ui('No layout information') }}</span>
           </div>
         </section>
       </div>
@@ -277,7 +289,7 @@
           <header class="step-dashboard-header">
             <div>
               <i class="ri-bar-chart-box-line" aria-hidden="true" />
-              <h2>Data Insights</h2>
+              <h2>{{ ui('Data Insights') }}</h2>
             </div>
           </header>
           <div v-if="isSynthesisStep" class="data-body synthesis-data-body">
@@ -285,7 +297,7 @@
               <header class="synthesis-insight-header">
                 <div>
                   <i class="ri-timer-line" aria-hidden="true" />
-                  <h3>Timing Analysis</h3>
+                  <h3>{{ ui('Timing Analysis') }}</h3>
                 </div>
                 <span>{{ timingCornerLabel }}</span>
               </header>
@@ -304,15 +316,15 @@
               </template>
               <div v-else class="synthesis-empty-state">
                 <i class="ri-timer-line" aria-hidden="true" />
-                <span>No post-synthesis timing summary</span>
+                <span>{{ ui('No post-synthesis timing summary') }}</span>
               </div>
               <button
                 type="button"
                 class="status-detail-link timing-detail-link"
-                title="View timing analysis details"
+                :title="ui('View timing analysis details')"
                 @click="openTimingAnalysis()"
               >
-                Timing details
+                {{ ui('Timing details') }}
                 <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
             </section>
@@ -322,9 +334,12 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-flashlight-line" aria-hidden="true" />
-                  <h3>Electrical Summary</h3>
+                  <h3>{{ ui('Electrical Summary') }}</h3>
                 </div>
-                <span>{{ data.rcxInsights.electricalCorners.length }} corners</span>
+                <span
+                  >{{ data.rcxInsights.electricalCorners.length }}
+                  {{ ui('corners') }}</span
+                >
               </header>
               <dl class="synthesis-value-grid rcx-summary-grid">
                 <div
@@ -339,11 +354,11 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>Corner</th>
+                      <th>{{ ui('Corner') }}</th>
                       <th>Nets</th>
-                      <th>Ground Cap</th>
-                      <th>Coupling Cap</th>
-                      <th>Total Cap</th>
+                      <th>{{ ui('Ground Cap') }}</th>
+                      <th>{{ ui('Coupling Cap') }}</th>
+                      <th>{{ ui('Total Cap') }}</th>
                       <th>Resistance</th>
                     </tr>
                   </thead>
@@ -368,9 +383,12 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-shield-check-line" aria-hidden="true" />
-                  <h3>Signoff Metrics</h3>
+                  <h3>{{ ui('Signoff Metrics') }}</h3>
                 </div>
-                <span>{{ data.rcxInsights.signoffCorners.length }} RC corners</span>
+                <span
+                  >{{ data.rcxInsights.signoffCorners.length }}
+                  {{ ui('RC corners') }}</span
+                >
               </header>
               <dl class="synthesis-value-grid rcx-summary-grid">
                 <div v-for="metric in data.rcxInsights.signoffMetrics" :key="metric.id">
@@ -382,10 +400,10 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>RC Corner</th>
-                      <th>Status</th>
-                      <th>Total Cap</th>
-                      <th>Coupling Cap</th>
+                      <th>{{ ui('RC Corner') }}</th>
+                      <th>{{ ui('Status') }}</th>
+                      <th>{{ ui('Total Cap') }}</th>
+                      <th>{{ ui('Coupling Cap') }}</th>
                       <th>Resistance</th>
                     </tr>
                   </thead>
@@ -412,7 +430,7 @@
                   <i class="ri-table-line" aria-hidden="true" />
                   <h3>Metrics</h3>
                 </div>
-                <span>{{ data.drcInsights.table.rows.length }} rows</span>
+                <span>{{ data.drcInsights.table.rows.length }} {{ ui('rows') }}</span>
               </header>
               <div class="insight-table-wrap drc-statistics-table">
                 <table>
@@ -438,7 +456,7 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-bar-chart-grouped-line" aria-hidden="true" />
-                  <h3>Snapshot</h3>
+                  <h3>{{ ui('Snapshot') }}</h3>
                 </div>
               </header>
               <StepSnapshotPanel
@@ -453,16 +471,16 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-git-merge-line" aria-hidden="true" />
-                  <h3>Entity comparison</h3>
+                  <h3>{{ ui('Entity comparison') }}</h3>
                 </div>
-                <span>{{ data.lvsInsights.entities.length }} entities</span>
+                <span>{{ data.lvsInsights.entities.length }} {{ ui('entities') }}</span>
               </header>
               <div class="insight-table-wrap lvs-entity-table">
                 <table>
                   <thead>
                     <tr>
-                      <th>Entity</th>
-                      <th>Netlist</th>
+                      <th>{{ ui('Entity') }}</th>
+                      <th>{{ ui('Netlist') }}</th>
                       <th>DEF</th>
                       <th>Diff</th>
                     </tr>
@@ -491,18 +509,18 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-links-line" aria-hidden="true" />
-                  <h3>Connectivity</h3>
+                  <h3>{{ ui('Connectivity') }}</h3>
                 </div>
-                <span>{{ data.lvsInsights.connections.length }} checks</span>
+                <span>{{ data.lvsInsights.connections.length }} {{ ui('checks') }}</span>
               </header>
               <div class="insight-table-wrap lvs-connectivity-table">
                 <table>
                   <thead>
                     <tr>
-                      <th>Type</th>
-                      <th>Open</th>
+                      <th>{{ ui('Type') }}</th>
+                      <th>{{ ui('Open') }}</th>
                       <th>Short</th>
-                      <th>Connected</th>
+                      <th>{{ ui('Connected') }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -535,15 +553,15 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-error-warning-line" aria-hidden="true" />
-                  <h3>Violations</h3>
+                  <h3>{{ ui('Violations') }}</h3>
                 </div>
-                <span>{{ data.lvsInsights.violations.length }} shown</span>
+                <span>{{ data.lvsInsights.violations.length }} {{ ui('shown') }}</span>
               </header>
               <div class="insight-table-wrap lvs-violation-table">
                 <table>
                   <thead>
                     <tr>
-                      <th>Type</th>
+                      <th>{{ ui('Type') }}</th>
                       <th>Net</th>
                       <th>Instance</th>
                       <th>Terminals</th>
@@ -588,19 +606,19 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-stack-line" aria-hidden="true" />
-                  <h3>Corner Summary</h3>
+                  <h3>{{ ui('Corner Summary') }}</h3>
                 </div>
-                <span>{{ staCorners.length }} corners</span>
+                <span>{{ staCorners.length }} {{ ui('corners') }}</span>
               </header>
               <div class="insight-table-wrap sta-corner-summary-table">
                 <table>
                   <thead>
                     <tr>
-                      <th>Corner</th>
-                      <th>Role</th>
+                      <th>{{ ui('Corner') }}</th>
+                      <th>{{ ui('Role') }}</th>
                       <th>PVT</th>
                       <th>RC</th>
-                      <th>Status</th>
+                      <th>{{ ui('Status') }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -628,10 +646,10 @@
               <button
                 type="button"
                 class="status-detail-link timing-detail-link"
-                title="View all STA corner details"
+                :title="ui('View all STA corner details')"
                 @click="showStaCornerDetails = true"
               >
-                Corner details
+                {{ ui('Corner details') }}
                 <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
             </section>
@@ -640,7 +658,7 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-timer-line" aria-hidden="true" />
-                  <h3>Timing Analysis</h3>
+                  <h3>{{ ui('Timing Analysis') }}</h3>
                 </div>
                 <span>{{ timingCornerLabel }}</span>
               </header>
@@ -659,15 +677,15 @@
               </template>
               <div v-else class="synthesis-empty-state">
                 <i class="ri-timer-line" aria-hidden="true" />
-                <span>No corner timing summary</span>
+                <span>{{ ui('No corner timing summary') }}</span>
               </div>
               <button
                 type="button"
                 class="status-detail-link timing-detail-link"
-                title="View timing analysis details"
+                :title="ui('View timing analysis details')"
                 @click="openTimingAnalysis()"
               >
-                Timing details
+                {{ ui('Timing details') }}
                 <i class="ri-arrow-right-up-line" aria-hidden="true" />
               </button>
             </section>
@@ -677,16 +695,18 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-folder-open-line" aria-hidden="true" />
-                  <h3>Output</h3>
+                  <h3>{{ ui('Output') }}</h3>
                 </div>
-                <span>{{ data.hardenInsights.artifacts.length }} artifacts</span>
+                <span
+                  >{{ data.hardenInsights.artifacts.length }} {{ ui('artifacts') }}</span
+                >
               </header>
               <div class="insight-table-wrap harden-output-table">
                 <table>
                   <thead>
                     <tr>
-                      <th>Type</th>
-                      <th>Path</th>
+                      <th>{{ ui('Type') }}</th>
+                      <th>{{ ui('Path') }}</th>
                       <th>State</th>
                     </tr>
                   </thead>
@@ -700,7 +720,9 @@
                       }"
                     >
                       <td>{{ artifact.type }}</td>
-                      <td :title="artifact.path">{{ artifact.path }}</td>
+                      <td data-user-content :title="artifact.path">
+                        {{ artifact.path }}
+                      </td>
                       <td>
                         <span class="harden-output-state">
                           <i
@@ -711,7 +733,9 @@
                             "
                             aria-hidden="true"
                           />
-                          <span>{{ artifact.exists ? 'Available' : 'Missing' }}</span>
+                          <span>{{
+                            artifact.exists ? ui('Available') : ui('Missing')
+                          }}</span>
                         </span>
                       </td>
                     </tr>
@@ -725,7 +749,7 @@
               <header class="floorplan-insight-header">
                 <div>
                   <i class="ri-equal-line" aria-hidden="true" />
-                  <h3>Equivalence Result</h3>
+                  <h3>{{ ui('Equivalence Result') }}</h3>
                 </div>
                 <span
                   v-if="data.lecInsights"
@@ -746,7 +770,7 @@
               </dl>
               <div v-else class="synthesis-empty-state">
                 <i class="ri-equal-line" aria-hidden="true" />
-                <span>No LEC result</span>
+                <span>{{ ui('No LEC result') }}</span>
               </div>
               <p
                 v-if="data.lecInsights?.status === 'incomplete'"
@@ -754,14 +778,21 @@
               >
                 <i class="ri-error-warning-line" aria-hidden="true" />
                 <span>
-                  Equivalence unproven. Inspect equiv_status.rpt and the equiv_failed
-                  artifacts in Reports.
+                  {{
+                    ui(
+                      'Equivalence unproven. Inspect equiv_status.rpt and the equiv_failed artifacts in Reports.',
+                    )
+                  }}
                 </span>
               </p>
               <p v-if="data.lecInsights?.status === 'stale'" class="lec-failure-hint">
                 <i class="ri-error-warning-line" aria-hidden="true" />
                 <span>
-                  The netlists changed after this run. Rerun LEC to re-verify equivalence.
+                  {{
+                    ui(
+                      'The netlists changed after this run. Rerun LEC to re-verify equivalence.',
+                    )
+                  }}
                 </span>
               </p>
             </section>
@@ -773,7 +804,7 @@
                 v-if="data.dataCharts.length > 1"
                 class="distribution-tabs"
                 role="tablist"
-                aria-label="Data distribution metric"
+                :aria-label="ui('Data distribution metric')"
               >
                 <button
                   v-for="(chart, index) in data.dataCharts"
@@ -803,7 +834,7 @@
             </figure>
             <div v-else class="data-chart-empty">
               <i class="ri-bar-chart-grouped-line" aria-hidden="true" />
-              <span>No distribution data</span>
+              <span>{{ ui('No distribution data') }}</span>
             </div>
           </div>
         </section>
@@ -815,9 +846,11 @@
           <header class="step-dashboard-header">
             <div>
               <i class="ri-file-chart-line" aria-hidden="true" />
-              <h2>Data Reports</h2>
+              <h2>{{ ui('Data Reports') }}</h2>
             </div>
-            <span class="dashboard-muted">{{ data.reports.length }} files</span>
+            <span class="dashboard-muted"
+              >{{ data.reports.length }} {{ ui('files') }}</span
+            >
           </header>
           <ul v-if="data.reports.length" class="report-list">
             <li v-for="report in data.reports" :key="report.id">
@@ -836,8 +869,8 @@
               <button
                 type="button"
                 class="dashboard-icon-button"
-                :title="`Open ${report.label}`"
-                :aria-label="`Open ${report.label}`"
+                :title="ui('Open {0}', report.label)"
+                :aria-label="ui('Open {0}', report.label)"
                 @click="void openReport(report)"
               >
                 <i class="ri-arrow-right-up-line" aria-hidden="true" />
@@ -846,7 +879,7 @@
           </ul>
           <div v-else class="card-empty">
             <i class="ri-file-search-line" aria-hidden="true" />
-            <span>No reports generated</span>
+            <span>{{ ui('No reports generated') }}</span>
           </div>
         </section>
       </div>
@@ -871,7 +904,7 @@
   <Dialog
     v-model:visible="showChecklistDetails"
     modal
-    header="Checklist Details"
+    :header="ui('Checklist Details')"
     :style="{ width: 'min(760px, calc(100vw - 32px))' }"
     :draggable="false"
   >
@@ -887,18 +920,21 @@
         </div>
         <p v-if="item.summary">{{ item.summary }}</p>
         <small v-if="item.reconciled">
-          Reconciled with the committed flow: {{ item.reconciled.previousState }} → pass
-          ({{ item.reconciled.committedFlowState }})
+          {{ ui('Reconciled with the committed flow:') }}
+          {{ item.reconciled.previousState }} {{ ui('→ pass (')
+          }}{{ item.reconciled.committedFlowState }})
         </small>
       </section>
     </div>
-    <p v-else class="dialog-empty">No checklist detail is available for this step.</p>
+    <p v-else class="dialog-empty">
+      {{ ui('No checklist detail is available for this step.') }}
+    </p>
   </Dialog>
 
   <Dialog
     v-model:visible="showQorDetails"
     modal
-    header="QoR Metrics"
+    :header="ui('QoR Metrics')"
     :style="{ width: 'min(880px, calc(100vw - 32px))' }"
     :draggable="false"
   >
@@ -909,9 +945,9 @@
           :key="gate.id"
           :class="`is-${gate.state}`"
         >
-          <span>{{ gate.blocking ? 'Blocking gate' : 'Quality gate' }}</span>
+          <span>{{ gate.blocking ? ui('Blocking gate') : ui('Quality gate') }}</span>
           <strong>{{ gate.title }}</strong>
-          <small>{{ gate.metricCount }} linked metrics</small>
+          <small>{{ gate.metricCount }} {{ ui('linked metrics') }}</small>
         </section>
       </div>
       <StepMetricsPanel :step="data.step" :key="data.step" :data="data.measurements" />
@@ -972,7 +1008,7 @@
         </dl>
       </section>
     </div>
-    <p v-else class="dialog-empty">No STA corner details are available.</p>
+    <p v-else class="dialog-empty">{{ ui('No STA corner details are available.') }}</p>
   </Dialog>
 
   <StepDataSummaryDialog
@@ -994,7 +1030,7 @@
   >
     <div v-if="reportDialog.loading" class="dialog-loading">
       <i class="ri-loader-4-line spin" aria-hidden="true" />
-      <span>Loading report</span>
+      <span>{{ ui('Loading report') }}</span>
     </div>
     <p v-else-if="reportDialog.error" class="dialog-error">{{ reportDialog.error }}</p>
     <pre v-else class="report-code">{{ reportDialog.content }}</pre>
@@ -1002,6 +1038,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import StepAiDiagnosis from './flow-insights/StepAiDiagnosis.vue'
 import { diagnosisState } from './flow-insights/stepAiDiagnosis'
 import { timingTargetId } from './layoutProbe'
@@ -1133,14 +1171,14 @@ const basicInfo = computed(() => {
   const flowStage = currentFlowStage.value
   const peakMemory = flowStage?.['peak memory (mb)']
   return [
-    { label: 'Step', value: step?.step ?? '--' },
+    { label: ui('Step'), value: step?.step ?? '--' },
     { label: 'Tool', value: flowStage?.tool || step?.tool || '--' },
     {
-      label: 'Runtime',
+      label: ui('Runtime'),
       value: flowStage?.runtime || formatRuntime(step?.run.runtimeSeconds ?? null),
     },
     {
-      label: 'Peak Memory',
+      label: ui('Peak Memory'),
       value:
         typeof peakMemory === 'number' && Number.isFinite(peakMemory)
           ? `${peakMemory.toFixed(1)} MB`
@@ -1193,7 +1231,7 @@ const lecStatusLabel = computed(() => {
     case 'stale':
       return 'Stale — rerun LEC'
     default:
-      return 'Unavailable'
+      return ui('Unavailable')
   }
 })
 const timingCornerCount = computed(
@@ -1346,8 +1384,8 @@ function qorCenterSecondary(qor: StepDashboardQor): string {
 }
 
 function chartTabLabel(title: string): string {
-  if (title.startsWith('Instance')) return 'Count'
-  if (title.startsWith('Cell area')) return 'Area'
+  if (title.startsWith('Instance')) return ui('Count')
+  if (title.startsWith('Cell area')) return ui('Area')
   if (title.startsWith('Pin')) return 'Pins'
   return title
 }
@@ -1390,7 +1428,7 @@ async function openChipViewer(): Promise<void> {
     if (result?.macroStaging && !result.macroStaging.enabled) {
       showToast({
         severity: 'warn',
-        summary: 'Macro placement staging unavailable',
+        summary: ui('Macro placement staging unavailable'),
         detail:
           result.macroStaging.warning ??
           'The Chip Viewer opened in move-only mode; unplaced macros cannot be staged.',
@@ -1401,7 +1439,7 @@ async function openChipViewer(): Promise<void> {
     console.error('Failed to open Chip Viewer from step dashboard:', cause)
     showToast({
       severity: 'error',
-      summary: 'Unable to open Chip Viewer',
+      summary: ui('Unable to open Chip Viewer'),
       detail: cause instanceof Error ? cause.message : String(cause),
       life: 8000,
     })

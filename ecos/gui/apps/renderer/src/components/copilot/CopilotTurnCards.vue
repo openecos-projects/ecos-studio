@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import CopilotPpaEstimateCard from './CopilotPpaEstimateCard.vue'
 import { computed } from 'vue'
 import type { AiActionSuggestion } from '@ecos/ai-core'
@@ -32,7 +34,7 @@ const actions = computed<AiActionSuggestion[]>(() => {
       kind: 'open_file',
       filePath: file,
       line,
-      label: '打开 ' + file + ':' + line,
+      label: ui('打开') + ' ' + file + ':' + line,
     })
   }
   const failed = turn.traces.find((trace) => trace.result?.ok === false)
@@ -40,8 +42,8 @@ const actions = computed<AiActionSuggestion[]>(() => {
     suggestions.push({
       id: 'explain',
       kind: 'prompt',
-      prompt: '请解释上一步工具调用失败的原因，给出安全的下一步建议。',
-      label: '排查调用失败',
+      prompt: ui('请解释上一步工具调用失败的原因，给出安全的下一步建议。'),
+      label: ui('排查调用失败'),
     })
   for (const { call } of turn.traces) {
     const args = call.args
@@ -57,7 +59,7 @@ const actions = computed<AiActionSuggestion[]>(() => {
       id: 'step',
       kind: 'jump_step',
       stepId: args.step,
-      label: '查看步骤 ' + args.step,
+      label: ui('查看步骤') + ' ' + args.step,
     })
     break
   }
@@ -85,7 +87,7 @@ const jobs = computed(
       @dismiss="store.dismissProposal(p)"
     />
     <details>
-      <summary>完整配置</summary>
+      <summary>{{ ui('完整配置') }}</summary>
       <pre>{{ JSON.stringify(p.args, null, 2) }}</pre>
     </details>
   </div>
@@ -97,7 +99,7 @@ const jobs = computed(
       @dismiss="store.dismissProposal(p)"
     />
     <details>
-      <summary>完整调优参数</summary>
+      <summary>{{ ui('完整调优参数') }}</summary>
       <pre>{{ JSON.stringify(p.args, null, 2) }}</pre>
     </details>
   </div>

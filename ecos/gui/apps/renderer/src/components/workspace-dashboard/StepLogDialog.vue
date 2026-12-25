@@ -3,7 +3,7 @@
     :visible="true"
     modal
     maximizable
-    :header="`${step.label} — Log`"
+    :header="ui('{0} — Log', step.label)"
     :style="{ width: 'min(1100px, calc(100vw - 32px))' }"
     :draggable="false"
     @update:visible="$emit('close')"
@@ -15,6 +15,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import Dialog from 'primevue/dialog'
 import FlowLogPanel from '@/components/workbench/FlowLogPanel.vue'
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'

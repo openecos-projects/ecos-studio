@@ -976,7 +976,7 @@ const hasContent = computed(() =>
               class="wb-button"
               @click="activateAction(coordsAction)"
             >
-              {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+              {{ label('Locate in Chip Viewer', '在版图视图中定位') }}
             </button>
             <button
               v-if="showAnalysisAction"

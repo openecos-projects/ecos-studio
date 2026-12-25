@@ -19,7 +19,7 @@
         :workspace-path="workspacePath"
         step="powerAnalysis"
         overlay="power"
-        >Inspect Map in Chip Viewer</LayoutInspectButton
+        >{{ ui('Inspect Map in Chip Viewer') }}</LayoutInspectButton
       >
       <dl class="power-summary-grid">
         <div v-for="metric in metrics" :key="metric.id">
@@ -32,6 +32,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, formatLocale } from '@/i18n/messages'
+
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { useI18n } from '@/i18n'
 import type { PowerSummaryModel } from './powerSummary'
@@ -56,7 +58,7 @@ function formatValue(key: (typeof metrics)[number]['key']): string {
   const value = props.summary?.[key]
   return value === undefined
     ? 'N/A'
-    : value.toLocaleString(undefined, { maximumFractionDigits: 3 })
+    : value.toLocaleString(formatLocale(), { maximumFractionDigits: 3 })
 }
 </script>
 

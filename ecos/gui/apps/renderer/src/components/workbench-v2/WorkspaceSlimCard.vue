@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatLocale } from '@/i18n/messages'
 import { computed, ref } from 'vue'
 import type { ExperimentReadiness, WorkspaceSlimPreview } from '@ecos-studio/shared'
 import { formatBytes } from '../storage/storageModel'
@@ -113,9 +114,11 @@ async function run() {
           {{ preview.targetPaths.length }} {{ label('files', '个文件') }} ·
           {{ formatBytes(preview.reclaimableBytes) }}
         </summary>
-        <small>{{ preview.reclaimableBytes.toLocaleString() }} B</small>
+        <small>{{ preview.reclaimableBytes.toLocaleString(formatLocale()) }} B</small>
         <ul>
-          <li v-for="path in preview.targetPaths" :key="path">{{ path }}</li>
+          <li data-user-content v-for="path in preview.targetPaths" :key="path">
+            {{ path }}
+          </li>
         </ul>
       </details>
       <p>

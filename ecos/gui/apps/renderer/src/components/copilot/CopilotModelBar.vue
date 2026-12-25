@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed } from 'vue'
 import { AiModelStatusBadge } from '@ecos/ai-ui'
 import type { CopilotStatus } from '@ecos-studio/shared'
@@ -13,12 +15,27 @@ const check = useConnectionCheck()
 const connection = computed(() => check.display(props.status, store.role))
 const model = computed(() => connection.value.model)
 const capabilities = {
-  streaming: '流式',
-  toolCalling: '工具',
-  structuredOutput: '结构化',
-  vision: '视觉',
+  get streaming() {
+    return ui('流式')
+  },
+  get toolCalling() {
+    return ui('工具')
+  },
+  get structuredOutput() {
+    return ui('结构化')
+  },
+  get vision() {
+    return ui('视觉')
+  },
 }
-const modes = { beginner: '流片极简', expert: 'EDA 专家' }
+const modes = {
+  get beginner() {
+    return ui('流片极简')
+  },
+  get expert() {
+    return ui('EDA 专家')
+  },
+}
 const egress = computed(() =>
   model.value.networkScope === 'offline'
     ? 'offline'
@@ -34,7 +51,7 @@ const egress = computed(() =>
         :aria-expanded="expanded"
         @configure="$emit('configure')"
       />
-      <div class="modes" role="group" aria-label="体验模式">
+      <div class="modes" role="group" :aria-label="ui('体验模式')">
         <button
           v-for="(label, mode) in modes"
           :key="mode"
@@ -52,7 +69,7 @@ const egress = computed(() =>
         type="button"
         class="connection"
         :aria-expanded="expanded"
-        title="打开模型设置"
+        :title="ui('打开模型设置')"
         @click="$emit('configure')"
       >
         <CopilotConnectionPill :state="connection.state" compact />

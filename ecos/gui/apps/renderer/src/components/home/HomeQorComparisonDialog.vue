@@ -3,7 +3,7 @@
     :visible="visible"
     modal
     maximizable
-    header="QoR Details"
+    :header="ui('QoR Details')"
     class="qor-detail-dialog"
     :style="{ width: 'min(1280px, calc(100vw - 32px))' }"
     :draggable="false"
@@ -13,15 +13,15 @@
       <article class="qor-detail-card qor-detail-summary-card">
         <header>
           <div>
-            <span>Current QoR</span>
-            <strong>{{ detail.current.workspaceName }}</strong>
+            <span>{{ ui('Current QoR') }}</span>
+            <strong data-user-content>{{ detail.current.workspaceName }}</strong>
           </div>
           <i class="ri-scales-3-line" aria-hidden="true" />
         </header>
         <div class="qor-detail-summary-grid">
           <section class="is-current" :class="`is-${detail.scoreState}`">
-            <span>Current workspace</span>
-            <strong :title="detail.current.workspaceName">
+            <span>{{ ui('Current workspace') }}</span>
+            <strong data-user-content :title="detail.current.workspaceName">
               {{ detail.current.workspaceName }}
             </strong>
             <div class="qor-detail-score-value">
@@ -31,7 +31,7 @@
           </section>
           <dl class="qor-detail-summary-list">
             <div>
-              <dt>Dimension count</dt>
+              <dt>{{ ui('Dimension count') }}</dt>
               <dd>{{ detail.scoring?.dimensions.length ?? 0 }}</dd>
             </div>
           </dl>
@@ -41,7 +41,7 @@
       <article v-if="detail.scoring" class="qor-detail-card qor-detail-scoring-card">
         <header>
           <div>
-            <span>Score calculation</span>
+            <span>{{ ui('Score calculation') }}</span>
             <strong>{{ detail.scoring.engine }} · {{ detail.scoring.profile }}</strong>
           </div>
           <i class="ri-function-line" aria-hidden="true" />
@@ -66,52 +66,52 @@
             </dd>
           </div>
           <div v-if="detail.scoring.qualityPotentialScore != null">
-            <dt>Quality potential</dt>
+            <dt>{{ ui('Quality potential') }}</dt>
             <dd>{{ formatQorScore(detail.scoring.qualityPotentialScore) }}</dd>
           </div>
           <div v-if="detail.scoring.closureGap">
-            <dt>Closure gap</dt>
+            <dt>{{ ui('Closure gap') }}</dt>
             <dd>{{ detail.scoring.closureGap }}</dd>
           </div>
           <div>
-            <dt>Evidence</dt>
+            <dt>{{ ui('Evidence') }}</dt>
             <dd>{{ detail.scoring.evidence.state }}</dd>
           </div>
           <div>
-            <dt>Coverage</dt>
+            <dt>{{ ui('Coverage') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.evidence.coverage) }}</dd>
           </div>
           <div>
-            <dt>Consistency</dt>
+            <dt>{{ ui('Consistency') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.evidence.consistency) }}</dd>
           </div>
           <div>
-            <dt>Power</dt>
+            <dt>{{ ui('Power') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.power.totalUw) }} µW</dd>
           </div>
           <div>
-            <dt>Power source</dt>
+            <dt>{{ ui('Power source') }}</dt>
             <dd>{{ detail.scoring.power.sourceKind ?? 'NR' }}</dd>
           </div>
           <div>
-            <dt>Placement inflation</dt>
+            <dt>{{ ui('Placement inflation') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.inflation.iPlace) }}</dd>
           </div>
           <div>
-            <dt>Route inflation</dt>
+            <dt>{{ ui('Route inflation') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.inflation.iRoute) }}</dd>
           </div>
           <div>
-            <dt>Total inflation</dt>
+            <dt>{{ ui('Total inflation') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.inflation.iTotal) }}</dd>
           </div>
           <div>
-            <dt>Congestion severity</dt>
+            <dt>{{ ui('Congestion severity') }}</dt>
             <dd>{{ formatQorValue(detail.scoring.inflation.congestionSeverity) }}</dd>
           </div>
         </dl>
         <div class="qor-detail-subsection">
-          <strong>Feasibility gates</strong>
+          <strong>{{ ui('Feasibility gates') }}</strong>
           <ul>
             <li v-for="gate in detail.scoring.gates" :key="gate.id">
               <span>{{ gate.stage }} · {{ formatGateTitle(gate.id) }}</span>
@@ -140,7 +140,7 @@
           <p>{{ t('preRouteAdvice') }}</p>
         </div>
         <div v-if="detail.scoring.criticalPathAnatomy" class="qor-detail-subsection">
-          <strong>Critical path anatomy</strong>
+          <strong>{{ ui('Critical path anatomy') }}</strong>
           <ul>
             <li>
               <span
@@ -149,12 +149,13 @@
                     detail.scoring.criticalPathAnatomy.bottleneckClass,
                   )
                 }}
-                · {{ detail.scoring.criticalPathAnatomy.logicLevels }} levels ·
-                {{ detail.scoring.criticalPathAnatomy.bufferCount }} buffers</span
+                · {{ detail.scoring.criticalPathAnatomy.logicLevels }}
+                {{ ui('levels ·') }} {{ detail.scoring.criticalPathAnatomy.bufferCount }}
+                {{ ui('buffers') }}</span
               >
               <em
-                >{{ detail.scoring.criticalPathAnatomy.worstCorner ?? 'worst corner' }} ·
-                slack
+                >{{ detail.scoring.criticalPathAnatomy.worstCorner ?? 'worst corner' }}
+                {{ ui('· slack') }}
                 {{ formatQorValue(detail.scoring.criticalPathAnatomy.slackNs, 'ns') }}</em
               >
             </li>
@@ -186,7 +187,7 @@
           </ul>
         </div>
         <div v-if="detail.scoring.diagnoses.length" class="qor-detail-subsection">
-          <strong>Runtime diagnoses</strong>
+          <strong>{{ ui('Runtime diagnoses') }}</strong>
           <ul>
             <li
               v-for="diagnosis in detail.scoring.diagnoses"
@@ -197,7 +198,7 @@
                 {{ diagnosis.affectedDimensions.join(', ') || 'general' }}</span
               >
               <em
-                >{{ diagnosis.state }} · severity
+                >{{ diagnosis.state }} {{ ui('· severity') }}
                 {{ formatQorValue(diagnosis.severity) }}</em
               >
             </li>
@@ -212,6 +213,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import {
   formatBottleneckClass,
   formatFeasibilityVerdict,

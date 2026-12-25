@@ -1155,7 +1155,7 @@ describe('NewProjectWizard behavior', () => {
     expect(wrapper.find('#workspace-flow-start').exists()).toBe(false)
     await button('Quick Prototype').trigger('click')
     expect(button('Quick Prototype').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.text()).toContain('Synthesis → route')
+    expect(wrapper.text()).toContain('Synthesis → Routing')
     await chooseCustomRange(wrapper)
     expect(wrapper.get('select[aria-label="End Step"]').element).toBeTruthy()
     expect(wrapper.text()).toContain('Skipped by default')
@@ -2932,7 +2932,7 @@ describe('NewProjectWizard behavior', () => {
         ).toBe(true),
       )
       expect(wrapper.get('[data-testid="workspace-create-check-plan"]').text()).toBe(
-        'ECC steps: synthesis → floorplan',
+        'ECC steps: Synthesis → Floorplan',
       )
       expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
       await createButton(wrapper).trigger('click')
@@ -3554,7 +3554,7 @@ describe('NewProjectWizard behavior', () => {
 
     expect(wizard.flowStepOptions).toEqual([])
     expect(wrapper.text()).toContain('Flow steps are unavailable')
-    expect(wrapper.text()).not.toContain('preFloorplan')
+    expect(wrapper.text()).not.toContain('Pre-floorplan')
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('no usable flow definition'),
     )
@@ -3684,7 +3684,7 @@ describe('NewProjectWizard behavior', () => {
     const cards = wrapper.findAll('[data-flow-step-card]')
     const skippedCards = cards.filter((card) => card.text().includes('Skipped'))
     expect(skippedCards).toHaveLength(1)
-    expect(skippedCards[0].text()).toContain('lec')
+    expect(skippedCards[0].text()).toContain('LEC')
     expect(skippedCards[0].classes()).toContain('border-dashed')
     const lecCheckbox = skippedCards[0].find('input[type="checkbox"]')
     expect((lecCheckbox.element as HTMLInputElement).checked).toBe(false)
@@ -3750,7 +3750,7 @@ describe('NewProjectWizard behavior', () => {
       'sta',
     ])
     expect(wizard.flowEndStep).toBe('sta')
-    expect(wrapper.text()).toContain('preFloorplan')
+    expect(wrapper.text()).toContain('Pre-floorplan')
     wrapper.unmount()
     wizardMocks.getWorkspaceCreationModel.mockResolvedValue(
       wizardMocks.defaultWorkspaceCreationModel(),
@@ -3856,7 +3856,7 @@ describe('workspace wizard project type routing', () => {
       await flushPromises()
       expect(frontend.find('h2')?.text()).toBe('Verification Setup')
       expect(wrapper.text()).not.toContain('Flow Setup')
-      expect(wrapper.text()).not.toContain('preFloorplan')
+      expect(wrapper.text()).not.toContain('Pre-floorplan')
       wrapper.unmount()
     },
   )
@@ -4069,7 +4069,7 @@ describe('workspace wizard project type routing', () => {
     }
     expect(wrapper.findComponent(FrontendProjectWizard).exists()).toBe(false)
     await chooseCustomRange(wrapper)
-    expect(wrapper.text()).toContain('preFloorplan')
+    expect(wrapper.text()).toContain('Pre-floorplan')
     wrapper.unmount()
   })
 

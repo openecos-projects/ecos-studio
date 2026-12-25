@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui as literal } from '@/i18n/messages'
+
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type {
   ProjectSourceFileContent,
@@ -259,7 +261,9 @@ async function save() {
                   ? file.name.slice(file.name.lastIndexOf('.') + 1).toUpperCase()
                   : '—'
               }}</span>
-              <span class="source-path font-mono-tech">{{ file.relativePath }}</span>
+              <span data-user-content class="source-path font-mono-tech">{{
+                file.relativePath
+              }}</span>
             </button>
           </section>
         </template>
@@ -290,9 +294,12 @@ async function save() {
     <div class="source-main">
       <header class="source-toolbar">
         <div v-if="active" class="source-identity">
-          <strong class="source-path font-mono-tech" :title="active.relativePath">{{
-            active.relativePath
-          }}</strong>
+          <strong
+            data-user-content
+            class="source-path font-mono-tech"
+            :title="active.relativePath"
+            >{{ active.relativePath }}</strong
+          >
           <span class="source-type font-mono-tech">{{ language }}</span>
           <span v-if="dirty" class="source-modified">{{ t('modified') }}</span>
           <span v-if="active.readonly" class="source-type">{{ t('readOnly') }}</span>
@@ -304,7 +311,7 @@ async function save() {
             :disabled="actionsDisabled"
             @click="emit('open-rtl-studio')"
           >
-            RTL Studio 生成源码
+            {{ literal('RTL Studio 生成源码') }}
           </button>
           <button
             v-if="active"

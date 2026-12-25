@@ -33,7 +33,7 @@
           {{
             label(
               `Showing bounded preview of ${summary.violationCount ?? 'many'} total records. Inspect full spatial violations in Chip Viewer.`,
-              `当前展示总计 ${summary.violationCount ?? '多项'} 条记录的有界预览，完整空间违例请在 Chip Viewer 中查看。`,
+              `当前展示总计 ${summary.violationCount ?? '多项'} 条记录的有界预览，完整空间违例请在版图视图中查看。`,
             )
           }}
           <code v-if="summary.detailArtifact" class="step-details-artifact">{{
@@ -243,7 +243,7 @@
                       "
                       :name="primaryInspectTarget(section, selectedEntryFor(section)!)!"
                     >
-                      {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+                      {{ label('Locate in Chip Viewer', '在版图视图中定位') }}
                     </LayoutInspectButton>
                   </div>
                 </header>

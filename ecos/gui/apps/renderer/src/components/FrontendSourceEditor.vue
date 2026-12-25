@@ -11,7 +11,7 @@
     />
     <div v-if="!activeSource?.path" class="source-empty">
       <i class="ri-file-code-line"></i>
-      <span>Select a source file from Src.</span>
+      <span>{{ ui('Select a source file from Src.') }}</span>
     </div>
 
     <template v-else>
@@ -20,7 +20,9 @@
           <strong :title="activeSource.path">{{
             activeSource.label || fileName(activeSource.path)
           }}</strong>
-          <span :title="activeSource.path">{{ activeSource.path }}</span>
+          <span data-user-content :title="activeSource.path">{{
+            activeSource.path
+          }}</span>
         </div>
         <div class="source-actions">
           <span class="source-state" :class="{ dirty: isDirty, saving }">{{
@@ -29,7 +31,7 @@
           <button
             type="button"
             class="icon-action"
-            title="Reload"
+            :title="ui('Reload')"
             :disabled="busy"
             @click="reloadSource"
           >
@@ -38,7 +40,7 @@
           <button
             type="button"
             class="icon-action"
-            title="Save"
+            :title="ui('Save')"
             :disabled="!canSave"
             @click="void saveSource()"
           >
@@ -53,7 +55,7 @@
             <i
               :class="lintRunning ? 'ri-loader-4-line spin' : 'ri-shield-check-line'"
             ></i>
-            <span>Lint</span>
+            <span>{{ ui('Lint') }}</span>
           </button>
         </div>
       </header>
@@ -77,7 +79,7 @@
         <div ref="editorHost" class="editor-host monaco-widget-overflow-host"></div>
         <div v-if="loading" class="editor-overlay">
           <i class="ri-loader-4-line spin"></i>
-          <span>Loading</span>
+          <span>{{ ui('Loading') }}</span>
         </div>
       </div>
 
@@ -91,7 +93,7 @@
             type="button"
             class="icon-action compact"
             :disabled="!diagnostics.length && !lintLog"
-            :title="showLintLog ? 'Hide log' : 'Show log'"
+            :title="showLintLog ? ui('Hide log') : ui('Show log')"
             @click="showLintLog = !showLintLog"
           >
             <i :class="showLintLog ? 'ri-list-check' : 'ri-terminal-box-line'"></i>
@@ -127,6 +129,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import FrontendSourceTabStrip from './frontend/FrontendSourceTabStrip.vue'
 import {
   beginFileSave,
@@ -498,7 +502,7 @@ async function saveSource(): Promise<void> {
       'This source file is displayed as a truncated tail and cannot be saved safely.'
     showToast({
       severity: 'warn',
-      summary: 'Save Blocked',
+      summary: ui('Save Blocked'),
       detail: error.value,
       life: 5000,
     })
@@ -518,7 +522,7 @@ async function saveSource(): Promise<void> {
     emit('saved')
     showToast({
       severity: 'success',
-      summary: 'Source Saved',
+      summary: ui('Source Saved'),
       detail: fileName(sourcePath),
       life: 3000,
     })
@@ -526,7 +530,7 @@ async function saveSource(): Promise<void> {
     error.value = err instanceof Error ? err.message : String(err)
     showToast({
       severity: 'error',
-      summary: 'Save Failed',
+      summary: ui('Save Failed'),
       detail: error.value,
       life: 6000,
     })

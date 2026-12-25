@@ -1,41 +1,46 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import type { PpaSummary } from '@ecos-studio/shared'
 defineProps<{ estimate: PpaSummary }>()
 const format = (n?: number | null, digits = 2) => (n == null ? '—' : n.toFixed(digits))
 </script>
 <template>
   <section class="summary" aria-live="polite">
-    <strong>Post-Synth STA · 零线负载 (zero-wireload) · 非物理签核</strong>
-    <span v-if="estimate.projection">固定网表推演 · 需重新综合验证</span>
+    <strong>{{ ui('Post-Synth STA · 零线负载 (zero-wireload) · 非物理签核') }}</strong>
+    <span v-if="estimate.projection">{{ ui('固定网表推演 · 需重新综合验证') }}</span>
     <div class="metrics">
       <span
         >WNS <b>{{ format(estimate.wns, 3) }} ns</b></span
       >
       <span
-        >Post-Synth Fmax <b>{{ format(estimate.fmax) }} MHz</b></span
+        >{{ ui('Post-Synth Fmax') }} <b>{{ format(estimate.fmax) }} MHz</b></span
       >
       <span
-        >映射标准单元 <b>{{ format(estimate.mapped) }} µm²</b></span
+        >{{ ui('映射标准单元') }} <b>{{ format(estimate.mapped) }} µm²</b></span
       >
       <span
-        >推荐 Die <b>{{ format(estimate.die) }} µm²</b></span
+        >{{ ui('推荐 Die') }} <b>{{ format(estimate.die) }} µm²</b></span
       >
     </div>
     <span v-if="estimate.expected != null"
-      >Post-Route Fmax 参考区间 {{ format(estimate.low) }}–{{ format(estimate.high) }} MHz
-      · 预期 {{ format(estimate.expected) }} MHz</span
+      >{{ ui('Post-Route Fmax 参考区间') }} {{ format(estimate.low) }}–{{
+        format(estimate.high)
+      }}
+      {{ ui('MHz · 预期') }} {{ format(estimate.expected) }} MHz</span
     >
     <span v-if="estimate.path"
-      >最差关键路径
+      >{{ ui('最差关键路径') }}
       <code>{{ estimate.path.startpoint }} → {{ estimate.path.endpoint }}</code> ·
-      {{ estimate.path.levels }} 级逻辑</span
+      {{ estimate.path.levels }} {{ ui('级逻辑') }}</span
     >
-    <span v-if="estimate.scope">仅 reg2reg · {{ estimate.scope }}</span>
+    <span v-if="estimate.scope">{{ ui('仅 reg2reg ·') }} {{ estimate.scope }}</span>
     <strong v-for="hint in estimate.hints" :key="hint">{{ hint }}</strong>
     <details>
-      <summary>评估条件与路径详情</summary>
-      {{ estimate.profile }} · 目标 {{ format(estimate.target) }} MHz · Setup TNS
-      {{ format(estimate.tns, 3) }} ns · {{ estimate.path?.hint ?? estimate.status }}
+      <summary>{{ ui('评估条件与路径详情') }}</summary>
+      {{ estimate.profile }} {{ ui('· 目标') }} {{ format(estimate.target) }}
+      {{ ui('MHz · Setup TNS') }} {{ format(estimate.tns, 3) }} ns ·
+      {{ estimate.path?.hint ?? estimate.status }}
     </details>
   </section>
 </template>

@@ -222,7 +222,7 @@ export function useWorkbenchOverview(
     gate('verification', 'LVS', /^lvs$/, countState(lvs.value?.violationCount))
     gate(
       'verification',
-      label('Antenna', '天线效应'),
+      'Antenna',
       /^antenna(check)?$/,
       countState(antenna.value?.violationCount),
     )

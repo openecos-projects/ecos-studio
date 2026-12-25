@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { joinLocalPath, normalizeLocalPath, summarizePpa } from '@ecos-studio/shared'
@@ -47,15 +48,15 @@ function synthesisFacts(error: unknown) {
     Number.isFinite(yosysAreaUm2) &&
     yosysAreaUm2 >= 0
   )
-    facts.push('Yosys 面积 ' + yosysAreaUm2 + ' µm²')
+    facts.push(ui('Yosys 面积') + ' ' + yosysAreaUm2 + ' µm²')
   if (typeof cellCount === 'number' && Number.isSafeInteger(cellCount) && cellCount >= 0)
-    facts.push('单元 ' + cellCount)
+    facts.push(ui('单元') + ' ' + cellCount)
   if (
     typeof macroCount === 'number' &&
     Number.isSafeInteger(macroCount) &&
     macroCount >= 0
   )
-    facts.push('宏单元 ' + macroCount)
+    facts.push(ui('宏单元') + ' ' + macroCount)
   return facts
 }
 
@@ -68,12 +69,12 @@ function firstPositiveNumber(...values: unknown[]): number | '' {
 }
 
 export function useRtlAssessment() {
-  const modes = {
-    combined: '面积 + 时序联合（推荐）',
-    area: '极速面积预估',
-    timing: '纯时序评估 (Post-Synth STA)',
-  }
-  const mode = ref<keyof typeof modes>('combined')
+  const modes = computed(() => ({
+    combined: ui('面积 + 时序联合（推荐）'),
+    area: ui('极速面积预估'),
+    timing: ui('纯时序评估 (Post-Synth STA)'),
+  }))
+  const mode = ref<keyof typeof modes.value>('combined')
   const profile = ref<TimingProfile>('fast-timing-v1')
   const congestion = ref<'low' | 'typical' | 'high'>('typical')
   const topPaths = ref(10)
@@ -99,7 +100,7 @@ export function useRtlAssessment() {
   })
   function timingApi() {
     const bridge = getDesktopApi().timingEstimate
-    if (!bridge) throw Error('请更新 ECOS Studio 以启用时序评估。')
+    if (!bridge) throw Error(ui('请更新 ECOS Studio 以启用时序评估。'))
     return bridge
   }
   function setTiming(result: TimingEstimateResult) {
@@ -243,13 +244,13 @@ export function useRtlAssessment() {
   let autoRun = route.query.run === '1'
   function api() {
     const bridge = getDesktopApi().areaEstimate
-    if (!bridge) throw Error('请更新 ECOS Studio 以启用面积预估。')
+    if (!bridge) throw Error(ui('请更新 ECOS Studio 以启用面积预估。'))
     return bridge
   }
   function message(e: unknown) {
     return e instanceof Error ? e.message : String(e)
   }
-  function selectMode(next: keyof typeof modes) {
+  function selectMode(next: keyof typeof modes.value) {
     if (mode.value === next || locked.value) return
     mode.value = next
     reset()
@@ -307,7 +308,8 @@ export function useRtlAssessment() {
           const session = workspaceSession.value
           const data = await getWorkspaceRuntimeSnapshotApi(handle)
           if (token !== sequence) return
-          if (data.directory !== workspace.value) throw Error('工作区已切换，请重试。')
+          if (data.directory !== workspace.value)
+            throw Error(ui('工作区已切换，请重试。'))
           revision.value =
             data.engineeringSnapshot?.workspaceRevision ?? session.workspaceRevision
           hasFloorplan.value = data.flow.steps.some(
@@ -510,7 +512,9 @@ export function useRtlAssessment() {
       if (mode.value === 'combined') partialSynthesis.value = synthesisFacts(e)
       if (!partialSynthesis.value.length)
         error.value = message(e).includes('不支持 timing-estimate')
-          ? '当前 ECC 不支持 timing-estimate。请更新 ECC 或通过 ECC_TIMING_ESTIMATE_BIN 指定支持时序评估的程序。'
+          ? ui(
+              '当前 ECC 不支持 timing-estimate。请更新 ECC 或通过 ECC_TIMING_ESTIMATE_BIN 指定支持时序评估的程序。',
+            )
           : message(e)
     } finally {
       if (token === sequence) busy.value = loading.value = false
@@ -596,12 +600,15 @@ export function useRtlAssessment() {
       })
       if (token !== sequence) return
       if (!('workspaceRevision' in saved) || typeof saved.workspaceRevision !== 'number')
-        throw Error('未收到工作区更新版本，请刷新后重试。')
+        throw Error(ui('未收到工作区更新版本，请刷新后重试。'))
       workspaceSession.value.workspaceRevision = revision.value = saved.workspaceRevision
       invalidateWorkspaceResources('all')
       notifications.addNotification({
-        title: '已更新工作区配置',
-        message: `已将 floorplan.core_util 更新为 ${coreUtil}，已返回工作区（未自动启动流程）。`,
+        title: ui('已更新工作区配置'),
+        message: ui(
+          '已将 floorplan.core_util 更新为 {0}，已返回工作区（未自动启动流程）。',
+          coreUtil,
+        ),
         severity: 'info',
       })
       await router.push('/workspace/home')
@@ -624,8 +631,11 @@ export function useRtlAssessment() {
       if (token !== sequence) return
       projectSavedCoreUtil.value = saved.coreUtil
       notifications.addNotification({
-        title: '已更新项目默认配置',
-        message: `已将项目默认 floorplan.core_util 更新为 ${saved.coreUtil}，后续新建工作区将自动继承。`,
+        title: ui('已更新项目默认配置'),
+        message: ui(
+          '已将项目默认 floorplan.core_util 更新为 {0}，后续新建工作区将自动继承。',
+          saved.coreUtil,
+        ),
         severity: 'info',
       })
     } catch (e) {
@@ -657,11 +667,11 @@ export function useRtlAssessment() {
           },
         },
       )
-      if (!opened) throw Error('未能打开目标工作区，请重试。')
+      if (!opened) throw Error(ui('未能打开目标工作区，请重试。'))
       if (token !== sequence) return
       const session = workspaceSession.value
       const handle = session.state === 'active' ? session.workspaceId : undefined
-      if (!handle) throw Error('工作区会话未就绪，请打开工作区后重试。')
+      if (!handle) throw Error(ui('工作区会话未就绪，请打开工作区后重试。'))
       const snapshot = await getWorkspaceRuntimeSnapshotApi(handle)
       if (token !== sequence) return
       const targetHasFloorplan = snapshot.flow.steps.some(
@@ -670,10 +680,10 @@ export function useRtlAssessment() {
       const targetRevision =
         snapshot.engineeringSnapshot?.workspaceRevision ?? session.workspaceRevision
       if (!targetHasFloorplan) {
-        throw Error('目标工作区流程不包含 Floorplan 步骤，无法写入 core_util。')
+        throw Error(ui('目标工作区流程不包含 Floorplan 步骤，无法写入 core_util。'))
       }
       if (targetRevision == null) {
-        throw Error('未获取到目标工作区版本信息，请重试。')
+        throw Error(ui('未获取到目标工作区版本信息，请重试。'))
       }
       const saved = await updateWorkspaceConfigurationApi({
         commandId: crypto.randomUUID(),
@@ -687,12 +697,16 @@ export function useRtlAssessment() {
       })
       if (token !== sequence) return
       if (!('workspaceRevision' in saved) || typeof saved.workspaceRevision !== 'number')
-        throw Error('未收到工作区更新版本，请刷新后重试。')
+        throw Error(ui('未收到工作区更新版本，请刷新后重试。'))
       workspaceSession.value.workspaceRevision = saved.workspaceRevision
       invalidateWorkspaceResources('all')
       notifications.addNotification({
-        title: '已更新工作区配置',
-        message: `已将 ${targetWs.id} 的 floorplan.core_util 更新为 ${coreUtil}，已进入工作区（未自动启动流程）。`,
+        title: ui('已更新工作区配置'),
+        message: ui(
+          '已将 {0} 的 floorplan.core_util 更新为 {1}，已进入工作区（未自动启动流程）。',
+          targetWs.id,
+          coreUtil,
+        ),
         severity: 'info',
       })
       await router.push('/workspace/home')

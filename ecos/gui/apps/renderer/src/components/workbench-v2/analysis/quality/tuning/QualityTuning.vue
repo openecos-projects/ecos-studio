@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import type { AnalysisTab } from '../../../workbenchNavigation'
 import QualityDiagnostics from '../QualityDiagnostics.vue'
@@ -193,7 +194,7 @@ function preview(changes: Query) {
       :class="{ 'qt-blocked': report.tuning?.action === 'resolve_blockers' }"
     >
       <summary>
-        {{ t('Current blockers and constraints', '当前阻断项与调优约束') }} ·
+        {{ t('Current blockers and constraints', '当前阻塞项与调优约束') }} ·
         {{ report.findings.length }}
       </summary>
       <QualityDiagnostics
@@ -236,7 +237,7 @@ function preview(changes: Query) {
           <code>{{ report.comparison.policyDigest }}</code>
         </div>
         <div v-for="(issue, i) in report.issues" :key="i">
-          {{ term(issue.code) }} · {{ issue.step }} · {{ issue.source }}
+          {{ term(issue.code) }} · {{ stepTitleFor(issue.step) }} · {{ issue.source }}
         </div>
       </div>
     </details>

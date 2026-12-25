@@ -1,13 +1,13 @@
 <template>
-  <section class="qor-score-panel" aria-label="QoR score by workspace">
+  <section class="qor-score-panel" :aria-label="ui('QoR score by workspace')">
     <header class="qor-score-header">
       <div class="qor-score-heading">
-        <span>QoR score by workspace</span>
+        <span>{{ ui('QoR score by workspace') }}</span>
         <strong v-if="highestScore !== null" class="qor-best-chip">
           {{ formatScore(highestScore) }}
-          <em>best</em>
+          <em>{{ ui('best') }}</em>
         </strong>
-        <strong v-else class="qor-best-chip muted">NR</strong>
+        <strong v-else class="qor-best-chip muted">{{ ui('NR') }}</strong>
       </div>
       <small>{{ chartCaption }}</small>
     </header>
@@ -16,13 +16,13 @@
       v-if="trendPoints.length > 0"
       ref="chartViewport"
       class="qor-chart-viewport"
-      aria-label="QoR score by workspace"
+      :aria-label="ui('QoR score by workspace')"
     >
       <svg
         class="qor-score-chart"
         :viewBox="chartViewBox"
         role="img"
-        aria-label="Overall QoR score by workspace from 0 to 100"
+        :aria-label="ui('Overall QoR score by workspace from 0 to 100')"
         aria-describedby="qor-chart-description"
       >
         <rect
@@ -137,7 +137,7 @@
                 text-anchor="middle"
                 dominant-baseline="middle"
               >
-                NR
+                {{ ui('NR') }}
               </text>
             </template>
             <circle
@@ -165,26 +165,31 @@
         </g>
       </svg>
     </div>
-    <p v-else class="qor-score-empty">No workspace has a QoR score yet.</p>
+    <p v-else class="qor-score-empty">{{ ui('No workspace has a QoR score yet.') }}</p>
 
     <p id="qor-chart-description" class="sr-only">{{ accessibleSummary }}</p>
 
-    <div class="qor-chart-legend" role="list" aria-label="QoR chart legend">
+    <div class="qor-chart-legend" role="list" :aria-label="ui('QoR chart legend')">
       <span role="listitem"
-        ><i class="legend-selected" aria-hidden="true"></i>Selected</span
+        ><i class="legend-selected" aria-hidden="true"></i>{{ ui('Selected') }}</span
       >
       <span role="listitem"
-        ><i class="legend-baseline" aria-hidden="true"></i>Baseline</span
+        ><i class="legend-baseline" aria-hidden="true"></i>{{ ui('Baseline') }}</span
       >
       <span role="listitem"
-        ><i class="legend-pass" aria-hidden="true"></i>QoR bands 60 · 75 · 90</span
+        ><i class="legend-pass" aria-hidden="true"></i
+        >{{ ui('QoR bands 60 · 75 · 90') }}</span
       >
-      <span role="listitem"><i class="legend-nr" aria-hidden="true"></i>Not rated</span>
+      <span role="listitem"
+        ><i class="legend-nr" aria-hidden="true"></i>{{ ui('Not rated') }}</span
+      >
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ProjectQorTrendPoint } from '@ecos-studio/shared'
 
@@ -500,7 +505,7 @@ function shortenLabel(label: string): string {
 }
 
 function formatScore(score: number | null): string {
-  return score === null ? 'Not rated' : score.toFixed(1)
+  return score === null ? ui('Not rated') : score.toFixed(1)
 }
 </script>
 

@@ -368,8 +368,8 @@ it.each([false, true])(
       )
       expect(wrapper.findComponent(WorkspaceFlowDashboard).exists()).toBe(true)
       const button = wrapper.get('.ai-tools-entry')
-      expect(button.text()).toContain('AI 调参与收敛')
-      expect(button.text().includes('待批准')).toBe(active)
+      expect(button.text()).toContain('AI tuning and convergence')
+      expect(button.text().includes('Pending approval')).toBe(active)
       await button.trigger('click')
       await flushPromises()
       expect(router.currentRoute.value).toMatchObject({
@@ -1694,7 +1694,7 @@ it('offers Resume for a cancelled workspace loaded from disk', async () => {
       wrapper
         .findAll('.workbench-command-actions > button')
         .map((button) => button.text()),
-    ).toEqual(['AI 调参与收敛', 'Run Full Flow', 'Resume'])
+    ).toEqual(['AI tuning and convergence', 'Run Full Flow', 'Resume'])
     expect(wrapper.get('.run-status').text()).toContain('Cancelled')
     expect(wrapper.get('.run-status').attributes('title')).toContain('STA')
     await wrapper.get('.run-status').trigger('click')

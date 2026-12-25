@@ -175,7 +175,7 @@ describe('workspace flow diagram', () => {
       ['LVS checklist details', '.checklist-dialog'],
       ['LVS reports', '.reports-dialog'],
       ['LVS log', '.log-dialog'],
-      ['Antenna Check checklist details', '.checklist-dialog'],
+      ['Antenna checklist details', '.checklist-dialog'],
       ['EMIR reports', '.reports-dialog'],
       ['EMIR log', '.log-dialog'],
     ]) {
@@ -522,7 +522,7 @@ describe('workspace flow diagram', () => {
       category: 'flow',
     }))
     const wrapper = render()
-    for (const label of ['Antenna Check', 'EMIR']) {
+    for (const label of ['Antenna', 'EMIR']) {
       const button = wrapper.get(`button[aria-label="${label} checklist details"]`)
       expect(
         button.element.closest('.flow-step-card')?.getAttribute('data-check-state'),

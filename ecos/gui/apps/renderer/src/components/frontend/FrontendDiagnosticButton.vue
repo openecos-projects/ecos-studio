@@ -5,11 +5,13 @@
     @click.stop="store.openWithPrompt(prompt)"
   >
     <i class="ri-sparkling-line" aria-hidden="true"></i>
-    交给 Copilot 诊断
+    {{ ui('交给 Copilot 诊断') }}
   </button>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { useCopilotStore } from '@/stores/copilotStore'
 
 defineProps<{ prompt: string }>()

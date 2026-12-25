@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import {
   frontendWorkspaceOptions,
   frontendInputsRequireBackup,
@@ -308,9 +309,10 @@ export function useWorkspace() {
       if (!options.quiet) {
         showToast({
           severity: 'error',
-          summary: 'Desktop runtime unavailable',
-          detail:
+          summary: ui('Desktop runtime unavailable'),
+          detail: ui(
             'The desktop runtime bridge is not available. Restart the application and try again.',
+          ),
           life: 8000,
         })
       }
@@ -776,8 +778,8 @@ export function useWorkspace() {
         if (!quiet) {
           showToast({
             severity: 'error',
-            summary: 'Not an ECOS Workspace',
-            detail: 'Please select a directory created by ECOS Studio.',
+            summary: ui('Not an ECOS Workspace'),
+            detail: ui('Please select a directory created by ECOS Studio.'),
           })
         }
         return false
@@ -880,9 +882,10 @@ export function useWorkspace() {
           if (!quiet) {
             showToast({
               severity: 'error',
-              summary: 'Permission Setup Failed',
-              detail:
+              summary: ui('Permission Setup Failed'),
+              detail: ui(
                 'The project directory could not be registered for local file access.',
+              ),
             })
           }
           return false
@@ -984,7 +987,7 @@ export function useWorkspace() {
         if (!quiet) {
           showToast({
             severity: 'error',
-            summary: 'Failed to Open Project',
+            summary: ui('Failed to Open Project'),
             detail: response.message?.join('; ') || 'Unknown error',
           })
         }
@@ -1018,7 +1021,7 @@ export function useWorkspace() {
       if (!quiet) {
         showToast({
           severity: 'error',
-          summary: 'Failed to Open Project',
+          summary: ui('Failed to Open Project'),
           detail: String(error),
         })
       }
@@ -1146,7 +1149,7 @@ export function useWorkspace() {
           'Cannot update a workspace while its flow is running. Wait for it to finish, or create another Workspace for a parallel comparison.'
         showToast({
           severity: 'warn',
-          summary: 'Workspace Update Unavailable',
+          summary: ui('Workspace Update Unavailable'),
           detail: lastWorkspaceCreationError.value,
           life: 5000,
         })
@@ -1236,8 +1239,8 @@ export function useWorkspace() {
         runtimeBackendConnecting.value = false
         showToast({
           severity: 'success',
-          summary: 'Workspace Updated',
-          detail: 'The engineering specification was committed.',
+          summary: ui('Workspace Updated'),
+          detail: ui('The engineering specification was committed.'),
           life: 4000,
         })
         return true
@@ -1354,9 +1357,10 @@ export function useWorkspace() {
           await restoreReplacement()
           showToast({
             severity: 'error',
-            summary: 'Permission Setup Failed',
-            detail:
+            summary: ui('Permission Setup Failed'),
+            detail: ui(
               'The project directory could not be registered for local file access.',
+            ),
           })
           lastWorkspaceCreationError.value =
             'The project directory could not be registered for local file access.'
@@ -1381,8 +1385,8 @@ export function useWorkspace() {
           candidateCreationCompleted = true
           showToast({
             severity: 'success',
-            summary: 'Workspace Created',
-            detail: 'The new Workspace is available in Project Management.',
+            summary: ui('Workspace Created'),
+            detail: ui('The new Workspace is available in Project Management.'),
             life: 5000,
           })
           return true
@@ -1443,7 +1447,7 @@ export function useWorkspace() {
         console.error('Failed to create project:', response.message)
         showToast({
           severity: 'error',
-          summary: 'Failed to Create Project',
+          summary: ui('Failed to Create Project'),
           detail: error,
         })
         return false
@@ -1464,8 +1468,8 @@ export function useWorkspace() {
       showToast({
         severity: 'error',
         summary: config?.replaceExistingWorkspace
-          ? 'Failed to Update Workspace'
-          : 'Failed to Create Project',
+          ? ui('Failed to Update Workspace')
+          : ui('Failed to Create Project'),
         detail: String(error),
       })
       return false
@@ -1733,7 +1737,7 @@ export function useWorkspace() {
           isRecord(failure.details) && failure.details.previousRun === true
         const stepTitle = failure.step
           ? `${failure.step.charAt(0).toUpperCase()}${failure.step.slice(1)}`
-          : 'Flow'
+          : ui('Flow')
         notificationStore.addNotification({
           key: failure.operationId,
           severity: 'error',
@@ -1743,7 +1747,7 @@ export function useWorkspace() {
               ? `Previous ${stepTitle} run was interrupted`
               : failure.code === 'interrupted' || failure.terminalState === 'interrupted'
                 ? `${stepTitle} interrupted`
-                : `${stepTitle} failed`,
+                : ui('{0} failed', stepTitle),
           message: message?.trim() || 'ECC runtime operation failed.',
           detail:
             detailLines.join('\n').trim() ||
@@ -1831,7 +1835,7 @@ export function useWorkspace() {
           errorDetails.previousRun === true
         const stepTitle = step
           ? `${step.charAt(0).toUpperCase()}${step.slice(1)}`
-          : 'Flow'
+          : ui('Flow')
         notificationStore.addNotification({
           key: operationId,
           severity: 'error',
@@ -1842,7 +1846,7 @@ export function useWorkspace() {
                 ? `Previous ${stepTitle} run was interrupted`
                 : interrupted
                   ? `${stepTitle} interrupted`
-                  : `${stepTitle} failed`,
+                  : ui('{0} failed', stepTitle),
           message: message?.trim() || 'ECC runtime operation failed.',
           detail:
             detailLines.join('\n').trim() ||

@@ -1,12 +1,12 @@
 <template>
-  <section class="pareto-panel" aria-label="Sweep Pareto 比较">
+  <section class="pareto-panel" :aria-label="ui('Sweep Pareto 比较')">
     <header class="recommendation">
       <div class="recommendation-heading">
-        <strong>Sweep Pareto 比较</strong>
-        <span class="badge confirmation-badge">采纳前需人工确认</span>
+        <strong>{{ ui('Sweep Pareto 比较') }}</strong>
+        <span class="badge confirmation-badge">{{ ui('采纳前需人工确认') }}</span>
       </div>
       <p v-if="comparison.recommendedCandidateId">
-        <span class="badge recommended">推荐</span>
+        <span class="badge recommended">{{ ui('推荐') }}</span>
         <code>{{ comparison.recommendedCandidateId }}</code>
       </p>
       <p v-if="comparison.rationale">{{ comparison.rationale }}</p>
@@ -16,9 +16,9 @@
       v-if="plot.points.length"
       viewBox="0 0 360 194"
       role="group"
-      aria-label="Pareto 散点图"
+      :aria-label="ui('Pareto 散点图')"
     >
-      <text x="58" y="15" class="axis-text">Setup WNS (ns)</text>
+      <text x="58" y="15" class="axis-text">{{ ui('Setup WNS (ns)') }}</text>
       <path d="M 58 27 V 145 H 343" class="axes" />
       <line x1="58" x2="343" :y1="plot.zeroY" :y2="plot.zeroY" class="zero-line" />
       <text x="51" :y="plot.zeroY + 3" text-anchor="end" class="axis-text">0 ns</text>
@@ -53,7 +53,7 @@
         @focus="hoveredId = point.row.key"
         @blur="hoveredId = null"
       >
-        <title>{{ point.row.workspaceId }}</title>
+        <title data-user-content>{{ point.row.workspaceId }}</title>
         <circle r="10" class="point-hit" />
         <path
           v-if="!point.row.candidate"
@@ -68,13 +68,13 @@
         <circle v-else r="4.5" class="marker" />
       </g>
     </svg>
-    <p v-else class="empty">当前没有可绘制的 Setup WNS 数据。</p>
+    <p v-else class="empty">{{ ui('当前没有可绘制的 Setup WNS 数据。') }}</p>
 
-    <div v-if="inspected" class="inspector" aria-label="候选详情">
-      <strong>{{ inspected.workspaceId }}</strong>
-      <span v-if="!inspected.candidate" class="badge">Baseline</span>
+    <div v-if="inspected" class="inspector" :aria-label="ui('候选详情')">
+      <strong data-user-content>{{ inspected.workspaceId }}</strong>
+      <span v-if="!inspected.candidate" class="badge">{{ ui('Baseline') }}</span>
       <span v-if="inspected.failedStep" class="badge"
-        >失败步骤 {{ inspected.failedStep }}</span
+        >{{ ui('失败步骤') }} {{ stepTitleFor(inspected.failedStep) }}</span
       >
       <dl class="metrics">
         <div v-for="metric in metricLabels" :key="metric.key">
@@ -83,7 +83,7 @@
         </div>
       </dl>
       <template v-if="inspected.candidate?.paramDiffs?.length">
-        <strong>参数差异</strong>
+        <strong>{{ ui('参数差异') }}</strong>
         <ul class="diffs">
           <li v-for="(diff, index) in inspected.candidate.paramDiffs" :key="index">
             <code>{{ formatSweepParamDiff(diff) }}</code>
@@ -91,22 +91,27 @@
         </ul>
       </template>
       <p v-if="inspected.candidate?.dominatedBy.length" class="secondary">
-        支配候选 {{ inspected.candidate.dominatedBy.join('、') }}
+        {{ ui('支配候选') }} {{ inspected.candidate.dominatedBy.join('、') }}
       </p>
     </div>
 
-    <div class="comparison-scroll" role="region" aria-label="候选比较表" tabindex="0">
+    <div
+      class="comparison-scroll"
+      role="region"
+      :aria-label="ui('候选比较表')"
+      tabindex="0"
+    >
       <table>
         <thead>
           <tr>
-            <th scope="col">候选 ID</th>
-            <th scope="col">状态</th>
+            <th scope="col">{{ ui('候选 ID') }}</th>
+            <th scope="col">{{ ui('状态') }}</th>
             <th scope="col">WNS (ns) / Δ</th>
             <th scope="col">TNS (ns)</th>
-            <th scope="col">Area (µm²)</th>
-            <th scope="col">DRC</th>
-            <th scope="col">参数差异</th>
-            <th scope="col">采纳</th>
+            <th scope="col">{{ ui('Area (µm²)') }}</th>
+            <th scope="col">{{ ui('DRC') }}</th>
+            <th scope="col">{{ ui('参数差异') }}</th>
+            <th scope="col">{{ ui('采纳') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -119,6 +124,7 @@
           >
             <th scope="row">
               <button
+                data-user-content
                 class="select"
                 type="button"
                 :aria-pressed="selectedId === row.key"
@@ -127,17 +133,17 @@
                 {{ row.workspaceId }}
               </button>
               <small v-if="row.candidate?.label">{{ row.candidate.label }}</small>
-              <span v-if="!row.candidate" class="badge">Baseline</span>
+              <span v-if="!row.candidate" class="badge">{{ ui('Baseline') }}</span>
               <span v-if="row.candidate?.paretoOptimal" class="badge pareto"
                 >★ Pareto</span
               >
               <span
                 v-if="row.candidate?.workspaceId === comparison.recommendedCandidateId"
                 class="badge recommended"
-                >推荐</span
+                >{{ ui('推荐') }}</span
               >
             </th>
-            <td :class="row.kind" :title="row.failedStep ?? undefined">
+            <td :class="row.kind" :title="stepTitleFor(row.failedStep) || undefined">
               {{ row.status }}
             </td>
             <td class="number">
@@ -179,7 +185,7 @@
                   :disabled="Boolean(previewDisabledReason(row.candidate))"
                   @click="preview(row.candidate)"
                 >
-                  预览采纳
+                  {{ ui('预览采纳') }}
                 </button>
               </span>
               <span v-else>—</span>
@@ -192,6 +198,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import {
   measuredComparison,
@@ -261,7 +270,7 @@ const plot = computed(() => {
   const label = hasArea
     ? 'Core Area (µm²)'
     : hasUtilization
-      ? 'Utilization'
+      ? ui('Utilization')
       : 'Candidate Index'
   const values = samples.map((sample) => ({
     ...sample,
@@ -308,9 +317,9 @@ function select(id: string): void {
 
 function previewDisabledReason(candidate: CopilotSweepCandidate): string {
   if (candidate.workspaceId === comparison.value.baselineWorkspaceId)
-    return '基线 Workspace 无需采纳'
-  if (!sweepCandidateSucceeded(candidate)) return '候选运行失败或未完成，无法预览采纳'
-  if (props.policy !== 'workspace-write') return '预览采纳需要 workspace-write 权限'
+    return ui('基线 Workspace 无需采纳')
+  if (!sweepCandidateSucceeded(candidate)) return ui('候选运行失败或未完成，无法预览采纳')
+  if (props.policy !== 'workspace-write') return ui('预览采纳需要 workspace-write 权限')
   return props.previewUnavailable ?? ''
 }
 

@@ -19,7 +19,7 @@
         </button>
         <div v-if="waveItems.length === 0" class="empty-panel compact">
           <i class="ri-pulse-line"></i>
-          <span>No waveform files found.</span>
+          <span>{{ ui('No waveform files found.') }}</span>
         </div>
       </aside>
 
@@ -42,7 +42,9 @@
               <strong>{{
                 activeWaveform.caseName || fileName(activeWaveform.path) || 'Waveform'
               }}</strong>
-              <span :title="activeWaveform.path">{{ activeWaveform.path }}</span>
+              <span data-user-content :title="activeWaveform.path">{{
+                activeWaveform.path
+              }}</span>
             </div>
           </div>
           <div class="wave-actions">
@@ -100,7 +102,7 @@
             :key="`${props.viewerReloadKey ?? 0}:${manualReloadKey}`"
             ref="frameRef"
             class="surfer-frame"
-            title="Surfer waveform viewer"
+            :title="ui('Surfer waveform viewer')"
             :src="surferViewerUrl"
             @load="$emit('frame-load')"
           ></iframe>
@@ -119,7 +121,7 @@
         </div>
         <div v-else class="empty-panel wave-empty">
           <i class="ri-pulse-line"></i>
-          <span>Select a waveform from Wave.</span>
+          <span>{{ ui('Select a waveform from Wave.') }}</span>
         </div>
       </section>
     </section>
@@ -127,6 +129,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { useI18n } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 

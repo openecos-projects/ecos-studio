@@ -1,3 +1,4 @@
+import { formatLocale } from '@/i18n/messages'
 import type { AnalysisTone } from '../analysisTypes'
 
 export type QualityLocale = 'en' | 'zh'
@@ -46,8 +47,8 @@ const labels: Record<string, Label> = {
   internal: ['Internal', '内部路径'],
   io: ['I/O', '输入输出'],
   measured_utilization_pct: ['Measured utilization', '实测利用率'],
-  sta_setup_wns: ['Setup worst slack', 'Setup 最差余量'],
-  sta_hold_wns: ['Hold worst slack', 'Hold 最差余量'],
+  sta_setup_wns: ['Setup worst slack', '建立时间最差裕量'],
+  sta_hold_wns: ['Hold worst slack', '保持时间最差裕量'],
   sta_max_transition_violation_count: ['Transition violations', '转换时间违例'],
   sta_max_capacitance_violation_count: ['Capacitance violations', '电容违例'],
   sta_max_fanout_violation_count: ['Fanout violations', '扇出违例'],
@@ -64,9 +65,12 @@ const labels: Record<string, Label> = {
   resource_stop: ['Resource stop', '资源限制导致中止'],
   review_setup_paths: [
     'Inspect setup paths at the worst corner',
-    '检查最差角的 Setup 路径',
+    '检查最差工艺角的建立时间路径',
   ],
-  review_hold_paths: ['Inspect hold paths at the worst corner', '检查最差角的 Hold 路径'],
+  review_hold_paths: [
+    'Inspect hold paths at the worst corner',
+    '检查最差工艺角的保持时间路径',
+  ],
   inspect_io_constraints: [
     'Check I/O delays and the reference clock',
     '核对输入输出延时与参考时钟',
@@ -141,7 +145,7 @@ const labels: Record<string, Label> = {
   ],
   inspect_hold_tradeoff: [
     'Recheck both Setup and Hold margins after changes',
-    '改参后同时复核 Setup 和 Hold 余量',
+    '改参后同时复核 建立时间和保持时间裕量',
   ],
   inspect_drv_loads: [
     'Inspect DRV loads, fanout and transitions',
@@ -466,17 +470,18 @@ export function qualityTone(code: string): AnalysisTone {
 }
 
 // Fixed decimal places would round small negative slack to zero.
-const measured = new Intl.NumberFormat('en-US', {
-  maximumSignificantDigits: 6,
-  useGrouping: false,
-})
+const measured = () =>
+  new Intl.NumberFormat(formatLocale(), {
+    maximumSignificantDigits: 6,
+    useGrouping: false,
+  })
 
 export function formatValue(value: number | null | undefined, unit = ''): string {
   if (value == null || !Number.isFinite(value)) return '—'
   const text =
     Number.isInteger(value) && !Object.is(value, -0)
       ? String(value)
-      : measured.format(value)
+      : measured().format(value)
   return text + (unit ? ' ' + unit : '')
 }
 

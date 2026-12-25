@@ -894,11 +894,11 @@ watch(
       macroAutoLaunchNotice.value = opened
         ? label(
             'Chip Viewer opened. Arrange macros and click Save & Resume Flow.',
-            '已自动打开 Chip Viewer。摆放完成后点击「Save & Resume Flow」即可继续流程。',
+            '已自动打开版图视图。摆放完成后点击「Save & Resume Flow」即可继续流程。',
           )
         : label(
             'Could not auto-open Chip Viewer. Click to launch manually.',
-            '未能自动打开 Chip Viewer，请点击手动打开。',
+            '未能自动打开版图视图，请点击手动打开。',
           )
     })()
   },
@@ -1235,7 +1235,7 @@ const statusDetail = computed(() => {
         macroAutoLaunchNotice.value ||
         label(
           'Open Chip Viewer to place macros, then select Save & Resume Flow.',
-          '打开 Chip Viewer 摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
+          '打开版图视图摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
         )
       )
     case 'failed':

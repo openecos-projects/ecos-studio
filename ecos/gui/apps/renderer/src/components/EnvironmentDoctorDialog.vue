@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatLocale } from '@/i18n/messages'
 import { writeDiagnosticText } from '@/utils/writeDiagnosticText'
 import { useI18n } from '@/i18n'
 import { ref, watch } from 'vue'
@@ -191,7 +192,7 @@ function componentStatusLabel(status: EnvironmentDoctorComponentStatus): string 
 
 function formatTimestamp(value: string): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(formatLocale())
 }
 
 async function runDoctor(): Promise<void> {

@@ -53,8 +53,8 @@ it('shows resource pressure, actual selected steps, hard macro risks and incompl
     'Check capacity',
     'ECC ready',
     'PDK missing',
-    'pre_floorplan → emir',
-    'skip_steps · drc',
+    'Pre-floorplan → EMIR',
+    'skip_steps · DRC',
     'Hard macros without macro placement',
     'create_clock ✓',
     'set_input_delay ✓',
@@ -65,7 +65,7 @@ it('shows resource pressure, actual selected steps, hard macro risks and incompl
     expect(wrapper.text()).toContain(message)
   await wrapper.setProps({ range: { toStep: 'sta' } })
   expect(wrapper.text()).toContain('EMIR · excluded')
-  expect(wrapper.text()).toContain('pre_floorplan → sta')
+  expect(wrapper.text()).toContain('Pre-floorplan → STA')
   wrapper.unmount()
 })
 it('uses named design hints only without measured GE, and clears stale readings on failure', async () => {

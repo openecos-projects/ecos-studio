@@ -166,6 +166,7 @@ function pointLabel(p: Point) {
           >
             <th scope="row" class="qt-wrap">
               <button
+                data-user-content
                 type="button"
                 class="ea-link"
                 :aria-pressed="p.workspaceId === selected?.workspaceId"

@@ -1,3 +1,4 @@
+import { installDomTranslator } from './i18n/dom'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import PrimeVue from 'primevue/config'
@@ -102,3 +103,5 @@ app.use(pinia)
 app.use(router)
 
 app.mount('#app')
+const stopTranslation = installDomTranslator()
+app.onUnmount(stopTranslation)

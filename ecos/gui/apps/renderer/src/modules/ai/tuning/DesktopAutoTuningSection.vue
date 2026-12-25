@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import { AiAutoTuningPanel } from '@ecos/ai-ui'
 import {
@@ -92,7 +94,15 @@ function harden(candidateWorkspaceId: string) {
     )
 }
 function preview(workspaceId: string) {
-  if (window.confirm('切换到候选工作区 ' + workspaceId + ' 预览结果？当前基线保持不变。'))
+  if (
+    window.confirm(
+      ui('切换到候选工作区') +
+        ' ' +
+        workspaceId +
+        ' ' +
+        ui('预览结果？当前基线保持不变。'),
+    )
+  )
     emit('openWorkspace', workspaceId)
 }
 function download(receipt: TuningSessionReceipt) {
@@ -119,18 +129,18 @@ function showLaunch() {
     <div v-if="!standalone" class="wb-row">
       <slot />
       <button class="wb-button" :aria-expanded="expanded" @click="expanded = !expanded">
-        <i :class="expanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'" /> AI
-        自动调参
+        <i :class="expanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'" />
+        {{ ui('AI 自动调参') }}
         <span v-if="active"
-          >· {{ active.status === 'awaiting_approval' ? '等待批准' : '进行中' }} · 第
-          {{ active.currentRound }} 轮</span
+          >· {{ active.status === 'awaiting_approval' ? ui('等待批准') : ui('进行中') }}
+          {{ ui('· 第') }} {{ active.currentRound }} {{ ui('轮') }}</span
         >
       </button>
     </div>
     <template v-if="standalone || expanded">
       <p v-if="error && !launching" role="alert">
         {{ error }}
-        <button class="wb-button" @click="reconnect">刷新</button>
+        <button class="wb-button" @click="reconnect">{{ ui('刷新') }}</button>
       </p>
       <AiAutoTuningPanel
         v-model:selected-session-id="selectedId"

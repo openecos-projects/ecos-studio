@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import FrontendWorkspaceQorPanel from './FrontendWorkspaceQorPanel.vue'
 import { useCopilotStore } from '@/stores/copilotStore'
 import {
   parseFrontendStepQorArtifacts,
   type FrontendStepQorAnalysis,
 } from '@/utils/frontendQor'
+
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
 
 describe('FrontendWorkspaceQorPanel', () => {
   it('renders input snapshot metadata when a valid QoR result has no score', () => {
@@ -32,8 +36,8 @@ describe('FrontendWorkspaceQorPanel', () => {
     expect(wrapper.findComponent({ name: 'FrontendQorScoreBreakdown' }).exists()).toBe(
       false,
     )
-    expect(wrapper.text()).toContain('Input snapshot')
-    expect(wrapper.text()).toContain('Tracked')
+    expect(wrapper.text()).toContain('输入快照')
+    expect(wrapper.text()).toContain('已跟踪')
     expect(wrapper.find('code').text()).toBe(fingerprint)
   })
 

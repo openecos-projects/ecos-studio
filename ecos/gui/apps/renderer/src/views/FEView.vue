@@ -9,15 +9,15 @@
             @click="goBack"
           >
             <i class="ri-arrow-left-line" aria-hidden="true"></i>
-            Back to ECOS
+            {{ ui('Back to ECOS') }}
           </button>
-          <h1 class="text-xl font-semibold">Frontend Design</h1>
+          <h1 class="text-xl font-semibold">{{ ui('Frontend Design') }}</h1>
           <FrontendExperimentalBanner compact />
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" :class="primaryActionClass" @click="openWizard">
             <i class="ri-add-line" aria-hidden="true"></i>
-            New Workspace
+            {{ ui('New Workspace') }}
           </button>
           <button
             type="button"
@@ -25,11 +25,11 @@
             @click="handleOpenWorkspace"
           >
             <i class="ri-folder-open-line" aria-hidden="true"></i>
-            Open Workspace
+            {{ ui('Open Workspace') }}
           </button>
           <button type="button" :class="secondaryActionClass" @click="goToProjects">
             <i class="ri-folders-line" aria-hidden="true"></i>
-            Projects
+            {{ ui('Projects') }}
           </button>
         </div>
       </header>
@@ -41,7 +41,7 @@
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <h2 id="recent-frontend-workspaces" class="text-sm font-semibold">
-              Recent Workspaces
+              {{ ui('Recent Workspaces') }}
             </h2>
             <span
               class="rounded bg-(--bg-tertiary) px-1.5 text-xs text-(--text-secondary) tabular-nums"
@@ -58,14 +58,14 @@
               <input
                 v-model="searchQuery"
                 type="search"
-                aria-label="Search workspaces"
-                placeholder="Search workspaces"
+                :aria-label="ui('Search workspaces')"
+                :placeholder="ui('Search workspaces')"
                 class="h-7 w-48 rounded-md border border-(--border-color) bg-(--bg-secondary) pr-2 pl-7 text-xs text-(--text-primary) placeholder:text-(--text-secondary) focus:border-(--accent-color) focus:outline-(--accent-color)"
               />
             </label>
             <div
               role="group"
-              aria-label="Workspace status"
+              :aria-label="ui('Workspace status')"
               class="flex items-center gap-1"
             >
               <button
@@ -91,17 +91,17 @@
           v-if="!frontendProjects.length"
           class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border-subtle) bg-(--bg-secondary) px-3 py-3"
         >
-          <p class="text-sm text-(--text-secondary)">No recent workspaces</p>
+          <p class="text-sm text-(--text-secondary)">{{ ui('No recent workspaces') }}</p>
           <div class="flex flex-wrap gap-2">
             <button type="button" :class="primaryActionClass" @click="openWizard">
-              New Workspace
+              {{ ui('New Workspace') }}
             </button>
             <button
               type="button"
               :class="secondaryActionClass"
               @click="handleOpenWorkspace"
             >
-              Open Workspace
+              {{ ui('Open Workspace') }}
             </button>
           </div>
         </div>
@@ -109,14 +109,16 @@
           v-else-if="!filteredProjects.length"
           class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border-subtle) bg-(--bg-secondary) px-3 py-3"
         >
-          <p class="text-sm text-(--text-secondary)">No workspaces match your filters</p>
+          <p class="text-sm text-(--text-secondary)">
+            {{ ui('No workspaces match your filters') }}
+          </p>
           <button type="button" :class="secondaryActionClass" @click="clearFilters">
-            Clear filters
+            {{ ui('Clear filters') }}
           </button>
         </div>
 
         <template v-else>
-          <ul class="space-y-1.5" aria-label="Recent frontend workspaces">
+          <ul class="space-y-1.5" :aria-label="ui('Recent frontend workspaces')">
             <li
               v-for="project in displayedProjects"
               :key="project.id"
@@ -147,9 +149,11 @@
                 ></i>
                 <span class="min-w-0 flex-1">
                   <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span class="min-w-0 truncate text-sm font-medium">{{
-                      project.name
-                    }}</span>
+                    <span
+                      data-user-content
+                      class="min-w-0 truncate text-sm font-medium"
+                      >{{ project.name }}</span
+                    >
                     <span
                       v-if="project.status"
                       :class="statusBadgeClass(project.status)"
@@ -161,10 +165,11 @@
                       v-if="project.workspaceRecognized === false"
                       class="rounded bg-(--danger-bg) px-1.5 text-[11px] font-medium text-(--danger-color)"
                     >
-                      Workspace not recognized
+                      {{ ui('Workspace not recognized') }}
                     </span>
                   </span>
                   <span
+                    data-user-content
                     :title="project.path"
                     class="block truncate font-mono text-xs text-(--text-secondary)"
                   >
@@ -175,7 +180,7 @@
                   v-if="project.completedSteps != null && project.totalSteps != null"
                   class="shrink-0 font-mono text-xs text-(--text-secondary) tabular-nums"
                 >
-                  {{ project.completedSteps }}/{{ project.totalSteps }} steps
+                  {{ project.completedSteps }}/{{ project.totalSteps }} {{ ui('steps') }}
                 </span>
                 <span
                   class="min-w-20 shrink-0 text-right text-xs text-(--text-secondary) tabular-nums"
@@ -185,8 +190,8 @@
               </component>
               <button
                 type="button"
-                title="Remove from list"
-                aria-label="Remove from list"
+                :title="ui('Remove from list')"
+                :aria-label="ui('Remove from list')"
                 class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) hover:bg-(--danger-bg) hover:text-(--danger-color)"
                 @click="handleRemoveRecent(project.id)"
               >
@@ -202,7 +207,11 @@
             :aria-expanded="showAllProjects"
             @click="showAllProjects = !showAllProjects"
           >
-            {{ showAllProjects ? 'Show less' : `Show all (${filteredProjects.length})` }}
+            {{
+              showAllProjects
+                ? ui('Show less')
+                : ui('Show all ({0})', filteredProjects.length)
+            }}
           </button>
         </template>
       </section>
@@ -221,6 +230,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, formatLocale } from '@/i18n/messages'
+
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus, WorkspaceConfig } from '../types'
@@ -373,16 +384,18 @@ async function frontendProjectTargetAvailable(config: WorkspaceConfig): Promise<
 
     showToast({
       severity: 'error',
-      summary: 'Project already exists',
-      detail: 'Use Select Project to add a workspace to the existing frontend project.',
+      summary: ui('Project already exists'),
+      detail: ui(
+        'Use Select Project to add a workspace to the existing frontend project.',
+      ),
     })
     return false
   } catch (error) {
     console.warn('Failed to validate the frontend project target.', error)
     showToast({
       severity: 'error',
-      summary: 'Project path is unavailable',
-      detail: 'Choose another project parent path or verify directory permissions.',
+      summary: ui('Project path is unavailable'),
+      detail: ui('Choose another project parent path or verify directory permissions.'),
     })
     return false
   }
@@ -405,7 +418,7 @@ function prefillManagedProjectWorkspace(): void {
     designTool: 'frontend',
     parameters: {
       design: designName || basenamePath(workspacePath),
-      description: 'Created from Project Management',
+      description: ui('Created from Project Management'),
     },
     project_context: projectRoot
       ? {
@@ -456,7 +469,7 @@ const formatDate = (date: Date) => {
   if (days === 1) return 'Yesterday'
   if (days < 7) return `${days} days ago`
   if (days < 30) return `${Math.floor(days / 7)} weeks ago`
-  return new Date(date).toLocaleDateString('en-US')
+  return new Date(date).toLocaleDateString(formatLocale())
 }
 
 function statusBadgeClass(status: ProjectStatus): string {

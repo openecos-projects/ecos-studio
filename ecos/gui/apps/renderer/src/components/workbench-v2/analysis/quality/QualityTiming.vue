@@ -23,7 +23,10 @@ const emit = defineEmits<{ locate: [target: QualityLocation] }>()
 const label = (en: string, zh: string) => (props.locale === 'zh' ? zh : en)
 const t = (code: string) => qualityLabel(props.locale, code)
 const checks = ['setup', 'hold'] as const
-const checkName = { setup: 'Setup', hold: 'Hold' }
+const checkName = computed(() => ({
+  setup: label('Setup', '建立时间'),
+  hold: label('Hold', '保持时间'),
+}))
 const signedZero = computed(() =>
   checks.some(
     (side) =>
@@ -255,7 +258,7 @@ const pathFacts = computed(() => {
             </button>
           </div>
           <dl class="qa-steps">
-            <dt>Slack</dt>
+            <dt>{{ label('Slack', '裕量') }}</dt>
             <dd>{{ slackPs(path.slackNs) }} · {{ path.slackNs }} ns</dd>
             <dt>{{ label('Start point', '起点') }}</dt>
             <dd>{{ path.startPoint || '—' }}</dd>

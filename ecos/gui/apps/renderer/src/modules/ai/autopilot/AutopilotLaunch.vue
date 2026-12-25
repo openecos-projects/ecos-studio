@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import { AiPpaOptionsPanel } from '@ecos/ai-ui'
 import {
@@ -89,23 +91,23 @@ watch(
   { flush: 'sync' },
 )
 const submitLabel = computed(() => {
-  if (startMode.value === 'attach_active') return '接管当前运行并启动 AI Autopilot'
-  if (startMode.value === 'resume_existing') return '从当前进度续接 AI Autopilot'
-  return '启动 AI Autopilot'
+  if (startMode.value === 'attach_active') return ui('接管当前运行并启动 AI 托管')
+  if (startMode.value === 'resume_existing') return ui('从当前进度续接 AI 托管')
+  return ui('启动 AI 托管')
 })
 const needsConfirmation = computed(
   () =>
     startMode.value !== 'attach_active' && rtlPolicy.value === 'auto_fix_with_fastcheck',
 )
 const disabledReason = computed(() => {
-  if (props.busy) return '正在连接或提交托管任务。'
-  if (!props.workspaceId) return '请先选择工作区。'
+  if (props.busy) return ui('正在连接或提交托管任务。')
+  if (!props.workspaceId) return ui('请先选择工作区。')
   if (startMode.value === 'attach_active' && !props.manualActiveRunId)
-    return '当前没有可接管的运行任务。'
+    return ui('当前没有可接管的运行任务。')
   if (goalMode.value === 'target_frequency' && !(Number(frequency.value) > 0))
-    return '请先填写目标主频。'
+    return ui('请先填写目标主频。')
   if (needsConfirmation.value && !confirmed.value)
-    return '请先勾选确认自动修改 RTL 策略。'
+    return ui('请先勾选确认自动修改 RTL 策略。')
   return ''
 })
 function launch() {
@@ -135,40 +137,40 @@ function launch() {
 </script>
 <template>
   <details>
-    <summary>③ 运行后端 / AI 托管 · 查看托管流程</summary>
-    <ol class="roadmap" aria-label="托管流程">
+    <summary>{{ ui('③ 运行后端 / AI 托管 · 查看托管流程') }}</summary>
+    <ol class="roadmap" :aria-label="ui('托管流程')">
       <li v-for="(stage, i) in AUTOPILOT_STAGES" :key="stage" :data-stage="stage">
         <span>0{{ i + 1 }}</span
-        >{{ autopilotStageLabel(stage) }}
+        >{{ ui(autopilotStageLabel(stage)) }}
       </li>
     </ol>
   </details>
   <form class="setup" @submit.prevent="launch">
     <div v-if="manualActiveRunId || hasExistingProgress" class="launch-intro">
       <label class="start-mode">
-        启动方式
+        {{ ui('启动方式') }}
         <select
           v-model="startMode"
-          aria-label="启动方式"
+          :aria-label="ui('启动方式')"
           :disabled="busy || !!manualActiveRunId"
         >
           <option v-if="manualActiveRunId" value="attach_active">
-            接管当前运行中的任务（推荐）
+            {{ ui('接管当前运行中的任务（推荐）') }}
           </option>
           <option
             v-if="!manualActiveRunId && hasExistingProgress"
             value="resume_existing"
           >
-            从当前进度续接（--resume · 推荐）
+            {{ ui('从当前进度续接（--resume · 推荐）') }}
           </option>
-          <option value="fresh">全新开始托管</option>
+          <option value="fresh">{{ ui('全新开始托管') }}</option>
         </select>
       </label>
       <p v-if="startMode === 'attach_active'" class="mode-hint">
-        不会中断或重跑当前手动任务；任务结束后由 AI 自动诊断、修复与签核。
+        {{ ui('不会中断或重跑当前手动任务；任务结束后由 AI 自动诊断、修复与签核。') }}
       </p>
       <p v-else-if="startMode === 'resume_existing'" class="mode-hint">
-        保留已完成步骤，直接沿当前进度续跑或诊断修复，跳过重复综合摸底。
+        {{ ui('保留已完成步骤，直接沿当前进度续跑或诊断修复，跳过重复综合摸底。') }}
       </p>
     </div>
     <AiPpaOptionsPanel
@@ -183,32 +185,34 @@ function launch() {
       :disabled="busy"
     />
     <aside>
-      <h3>本次托管</h3>
+      <h3>{{ ui('本次托管') }}</h3>
       <p class="summary">
-        <i class="ri-time-line" /> 最多
+        <i class="ri-time-line" /> {{ ui('最多') }}
         {{
           Number(
             ((seconds ?? LOCAL_SERVER_AUTOPILOT_BUDGET.maxWallSec) / 3600).toFixed(3),
           )
         }}
-        小时 · {{ LOCAL_SERVER_AUTOPILOT_BUDGET.maxRepairRounds }} 轮修复
+        {{ ui('小时 ·') }} {{ LOCAL_SERVER_AUTOPILOT_BUDGET.maxRepairRounds }}
+        {{ ui('轮修复') }}
       </p>
       <p>
-        无需配置大模型，离线确定性引擎即可运行。已配置的 Ollama、vLLM、CLI 或 BYOK
-        模型可参与规划与修复。
+        {{
+          ui(
+            '无需配置大模型，离线确定性引擎即可运行。已配置的 Ollama、vLLM、CLI 或 BYOK 模型可参与规划与修复。',
+          )
+        }}
       </p>
-      <p>签核完成后，请复核交付成绩单及最终版图。</p>
+      <p>{{ ui('签核完成后，请复核交付成绩单及最终版图。') }}</p>
       <label v-if="needsConfirmation"
-        ><input
-          type="checkbox"
-          v-model="confirmed"
-          :disabled="busy"
-          required
-        />我已确认本次会话的 RTL 修改策略</label
+        ><input type="checkbox" v-model="confirmed" :disabled="busy" required />{{
+          ui('我已确认本次会话的 RTL 修改策略')
+        }}</label
       >
       <label v-if="startMode !== 'attach_active'"
-        ><input v-model="ppaPreflight" type="checkbox" :disabled="busy" />启动前运行快速
-        PPA 估算（可选，仅作参考、不阻塞启动）</label
+        ><input v-model="ppaPreflight" type="checkbox" :disabled="busy" />{{
+          ui('启动前运行快速 PPA 估算（可选，仅作参考、不阻塞启动）')
+        }}</label
       >
       <p v-if="disabledReason" class="mode-hint" role="status">{{ disabledReason }}</p>
       <button :disabled="!!disabledReason" type="submit">

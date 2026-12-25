@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { mount, enableAutoUnmount } from '@vue/test-utils'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, beforeEach } from 'vitest'
 import {
   analyzePostSynthTiming,
   estimatePhysicalImplementation,
@@ -10,6 +11,9 @@ import { summarizePpa, type TimingEstimateResult } from '@ecos-studio/shared'
 import fixture from '../../../../../packages/ai-core/src/__tests__/timing.json'
 import CopilotPpaEstimateCard from '@/components/copilot/CopilotPpaEstimateCard.vue'
 import { comparePpa } from './quickPpa'
+
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
 
 enableAutoUnmount(afterEach)
 

@@ -122,6 +122,7 @@
               <span>{{ t('mpcPreviewDesign') }}</span>
               <select v-model="selectedDesignIndex">
                 <option
+                  data-user-content
                   v-for="design in designs"
                   :key="design.index"
                   :value="design.index"

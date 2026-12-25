@@ -5,7 +5,7 @@
       type="button"
       class="window-btn background-tasks-trigger"
       :class="{ active: open }"
-      title="Background tasks"
+      :title="ui('Background tasks')"
       :aria-label="taskButtonLabel"
       :aria-expanded="open"
       @click.stop="toggle"
@@ -24,11 +24,11 @@
         v-if="open"
         class="background-tasks-popover"
         role="dialog"
-        aria-label="Background tasks"
+        :aria-label="ui('Background tasks')"
       >
         <header class="background-tasks-header">
-          <strong>Background Tasks</strong>
-          <span role="status" aria-live="polite">{{ taskCount }} active</span>
+          <strong>{{ ui('Background Tasks') }}</strong>
+          <span role="status" aria-live="polite">{{ taskCount }} {{ ui('active') }}</span>
         </header>
         <div v-if="taskCount || attentionCount" class="background-tasks-list">
           <article
@@ -48,12 +48,16 @@
               <span class="background-task-copy">
                 <strong>{{ taskLabel(operation.workspaceDirectory) }}</strong>
                 <span>{{
-                  operation.currentStep || operation.step || 'Preparing Flow'
+                  stepTitleFor(
+                    operation.currentStep || operation.step || 'Preparing Flow',
+                  )
                 }}</span>
               </span>
               <span class="background-task-meta">
                 <span>{{
-                  operation.cancelRequested ? 'Cancelling' : stateLabel(operation.state)
+                  operation.cancelRequested
+                    ? ui('Cancelling')
+                    : stateLabel(operation.state)
                 }}</span>
                 <time>{{ elapsedLabel(operation.createdAt) }}</time>
               </span>
@@ -62,8 +66,8 @@
               v-if="operation.interruptibility !== 'forbidden'"
               type="button"
               class="background-task-cancel"
-              title="Cancel Flow"
-              aria-label="Cancel Flow"
+              :title="ui('Cancel Flow')"
+              :aria-label="ui('Cancel Flow')"
               :disabled="operation.cancelRequested"
               @click.stop="cancel(operation)"
             >
@@ -96,13 +100,13 @@
                 <span>{{
                   creation.issue ||
                   (creation.status === 'active'
-                    ? 'Creating Workspace'
-                    : 'Creation needs recovery')
+                    ? ui('Creating Workspace')
+                    : ui('Creation needs recovery'))
                 }}</span>
               </span>
               <span class="background-task-meta">
                 <span>{{
-                  creation.status === 'active' ? 'Submitted' : 'Needs attention'
+                  creation.status === 'active' ? 'Submitted' : ui('Needs attention')
                 }}</span>
                 <span>{{ creation.stage || 'Invalid journal' }}</span>
               </span>
@@ -134,7 +138,7 @@
               <span class="background-task-meta">
                 <span>{{
                   finalization.state === 'snapshot-failed'
-                    ? 'Needs attention'
+                    ? ui('Needs attention')
                     : 'Finalizing'
                 }}</span>
               </span>
@@ -143,22 +147,25 @@
               v-if="finalization.state === 'snapshot-failed'"
               type="button"
               class="background-task-retry"
-              title="Retry Snapshot"
+              :title="ui('Retry Snapshot')"
               :disabled="retryingHandle === finalization.workspaceHandle"
               @click.stop="retrySnapshot(finalization.workspaceHandle)"
             >
-              Retry
+              {{ ui('Retry') }}
             </button>
           </article>
         </div>
 
-        <div v-else class="background-tasks-empty">No background tasks</div>
+        <div v-else class="background-tasks-empty">{{ ui('No background tasks') }}</div>
       </section>
     </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import type {
   EccBackgroundOperation,
   EccBackgroundWorkspaceCreation,
@@ -321,8 +328,8 @@ async function openWorkspace(workspacePath: string): Promise<void> {
   ) {
     showToast({
       severity: 'warn',
-      summary: 'Workspace not opened',
-      detail: `${normalizedPath} is not available yet.`,
+      summary: ui('Workspace not opened'),
+      detail: ui('{0} is not available yet.', normalizedPath),
     })
   }
 }
@@ -340,8 +347,11 @@ async function cancel(operation: EccBackgroundOperation): Promise<void> {
     operation.cancelRequested ||
     operation.interruptibility === 'forbidden' ||
     !(await requestConfirmation({
-      title: 'Cancel background Flow?',
-      message: `Cancel the Flow running in ${taskLabel(operation.workspaceDirectory)}? The Runtime will stop at the next supported cancellation boundary.`,
+      title: ui('Cancel background Flow?'),
+      message: ui(
+        'Cancel the Flow running in {0}? The Runtime will stop at the next supported cancellation boundary.',
+        taskLabel(operation.workspaceDirectory),
+      ),
       confirmLabel: 'Cancel Flow',
       cancelLabel: 'Keep running',
       tone: 'warn',
@@ -364,7 +374,7 @@ async function cancel(operation: EccBackgroundOperation): Promise<void> {
       key: `background-cancel:${operation.operationId}`,
       message: error instanceof Error ? error.message : String(error),
       severity: 'error',
-      title: 'Flow cancellation failed',
+      title: ui('Flow cancellation failed'),
     })
   }
 }
@@ -379,7 +389,7 @@ async function retrySnapshot(workspaceHandle: string): Promise<void> {
       key: `snapshot-retry:${workspaceHandle}`,
       message: error instanceof Error ? error.message : String(error),
       severity: 'error',
-      title: 'Snapshot retry failed',
+      title: ui('Snapshot retry failed'),
     })
   } finally {
     retryingHandle.value = ''
@@ -430,7 +440,7 @@ function normalizePath(path: string): string {
 }
 
 function stateLabel(state: EccRuntimeOperationState): string {
-  return state === 'queued' ? 'Queued' : 'Running'
+  return state === 'queued' ? 'Queued' : ui('Running')
 }
 
 function elapsedLabel(timestamp: number): string {

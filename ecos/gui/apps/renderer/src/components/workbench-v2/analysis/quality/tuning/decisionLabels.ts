@@ -4,7 +4,7 @@ import { useTuningLabels } from './tuningLabels'
 type Copy = readonly [string, string]
 type Reference = Decision['references'][number]
 const actions: Record<Decision['action'], Copy> = {
-  resolve_blockers: ['Resolve the recorded blockers first', '先解决已记录的阻断项'],
+  resolve_blockers: ['Resolve the recorded blockers first', '先解决已记录的阻塞项'],
   review_evidence: ['Check the measurement evidence', '先核实测量依据'],
   select_objectives: ['Choose an optimization goal', '先选择优化目标'],
   review_constraints: ['Review the constraints', '核对目标约束'],

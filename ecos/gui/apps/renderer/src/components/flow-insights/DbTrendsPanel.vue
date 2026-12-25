@@ -1,24 +1,28 @@
 <template>
   <div class="insight-module">
     <div v-if="!model || !model.rows.length" class="insight-empty">
-      Waiting for step database statistics…
+      {{ ui('Waiting for step database statistics…') }}
     </div>
     <template v-else>
-      <section class="dbtrend-matrix-card" aria-label="Metric by step matrix">
+      <section class="dbtrend-matrix-card" :aria-label="ui('Metric by step matrix')">
         <header class="dbtrend-subheader">
-          <h3>Metric × Step</h3>
+          <h3>{{ ui('Metric × Step') }}</h3>
           <label class="dbtrend-toggle">
             <input v-model="onlyChanged" type="checkbox" />
-            Only changed
+            {{ ui('Only changed') }}
           </label>
         </header>
         <div class="dbtrend-matrix-scroll">
           <table class="dbtrend-matrix">
             <thead>
               <tr>
-                <th class="dbtrend-metric-col">Metric</th>
-                <th v-for="step in model.steps" :key="step.name" :title="step.name">
-                  {{ step.key }}
+                <th class="dbtrend-metric-col">{{ ui('Metric') }}</th>
+                <th
+                  v-for="step in model.steps"
+                  :key="step.name"
+                  :title="stepTitleFor(step.name)"
+                >
+                  {{ stepTitleFor(step.name) }}
                 </th>
               </tr>
             </thead>
@@ -52,17 +56,17 @@
           </table>
         </div>
         <p class="dbtrend-legend">
-          <span class="is-improvement">▲ improved</span>
-          <span class="is-regression">▼ regressed</span>
-          <span class="is-structural">▮ structural (filler)</span>
-          <span>— missing</span>
+          <span class="is-improvement">{{ ui('▲ improved') }}</span>
+          <span class="is-regression">{{ ui('▼ regressed') }}</span>
+          <span class="is-structural">{{ ui('▮ structural (filler)') }}</span>
+          <span>{{ ui('— missing') }}</span>
         </p>
       </section>
 
-      <section class="dbtrend-chart-card" aria-label="Metric trend by step">
+      <section class="dbtrend-chart-card" :aria-label="ui('Metric trend by step')">
         <header class="dbtrend-subheader">
-          <h3>Trend</h3>
-          <span class="dbtrend-hint">click chips to toggle series</span>
+          <h3>{{ ui('Trend') }}</h3>
+          <span class="dbtrend-hint">{{ ui('click chips to toggle series') }}</span>
         </header>
         <div class="dbtrend-series-picker">
           <button
@@ -79,7 +83,7 @@
         </div>
         <FlowTrendChart
           :key="chartKey"
-          label="Metric trend across flow steps"
+          :label="ui('Metric trend across flow steps')"
           :categories="stepLabels"
           :series="chartSeries"
           :category-states="stepStates"
@@ -93,10 +97,10 @@
       <section
         v-if="compositionSeries.length"
         class="dbtrend-chart-card"
-        aria-label="Instance composition"
+        :aria-label="ui('Instance composition')"
       >
         <header class="dbtrend-subheader">
-          <h3>Instance Composition</h3>
+          <h3>{{ ui('Instance Composition') }}</h3>
           <div class="dbtrend-mode">
             <button
               type="button"
@@ -104,7 +108,7 @@
               :class="{ 'is-active': compositionField === 'num' }"
               @click="compositionField = 'num'"
             >
-              Count
+              {{ ui('Count') }}
             </button>
             <button
               type="button"
@@ -112,12 +116,12 @@
               :class="{ 'is-active': compositionField === 'area' }"
               @click="compositionField = 'area'"
             >
-              Area
+              {{ ui('Area') }}
             </button>
           </div>
         </header>
         <FlowTrendChart
-          label="Instance class composition by step"
+          :label="ui('Instance class composition by step')"
           :categories="stepLabels"
           :series="compositionSeries"
           :category-states="stepStates"
@@ -130,6 +134,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui, formatLocale } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import FlowTrendChart from './FlowTrendChart.vue'
 import type { FlowTrendSeries } from './FlowTrendChart.vue'
@@ -162,7 +169,9 @@ watch(
   },
 )
 
-const stepLabels = computed(() => props.model?.steps.map((step) => step.key) ?? [])
+const stepLabels = computed(
+  () => props.model?.steps.map((step) => stepTitleFor(step.name)) ?? [],
+)
 const stepStates = computed(
   () => props.model?.steps.map((step) => flowInsightStepTone(step.state)) ?? [],
 )
@@ -243,7 +252,7 @@ function cellClass(row: DbTrendMetricRow, index: number): string[] {
 }
 
 function cellTitle(row: DbTrendMetricRow, value: number | null, index: number): string {
-  const step = props.model?.steps[index]?.name ?? ''
+  const step = stepLabels.value[index] ?? ''
   const display = formatValue(value, row.unit)
   const delta = row.deltas[index]
   const deltaText =
@@ -254,7 +263,7 @@ function cellTitle(row: DbTrendMetricRow, value: number | null, index: number): 
 function formatValue(value: number | null, unit: string): string {
   if (value === null) return '—'
   if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat(formatLocale(), {
     notation: Math.abs(value) >= 100000 ? 'compact' : 'standard',
     maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 2,
   }).format(value)
@@ -263,7 +272,7 @@ function formatValue(value: number | null, unit: string): string {
 function formatDelta(delta: number | null): string {
   if (delta === null || delta === 0) return '·'
   const sign = delta > 0 ? '+' : ''
-  return `${sign}${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(delta)}`
+  return `${sign}${new Intl.NumberFormat(formatLocale(), { maximumFractionDigits: 1 }).format(delta)}`
 }
 </script>
 

@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi, beforeEach } from 'vitest'
 import { AiAutoClosurePanel, AiAutoTuningPanel } from '@ecos/ai-ui'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -34,6 +35,9 @@ afterEach(() => {
   delete window.ecosDesktop
   vi.clearAllMocks()
 })
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 enableAutoUnmount(afterEach)
 
 const tuningId = 'tune-42'
@@ -195,7 +199,7 @@ it('shows live badges scoped to the workspace and opens the active Autopilot ses
   await nextTick()
   expect(view.get('#ai-tools-tab-tuning').text()).toContain('待批准')
   expect(view.get('#ai-tools-tab-closure').text()).toContain('建议探索')
-  await click(view, 'AI Autopilot')
+  await click(view, 'AI 托管')
   expect(router.currentRoute.value).toMatchObject({
     path: '/workspace/autopilot',
     query: { session: 'ap-123' },
@@ -236,5 +240,5 @@ it('matches active Autopilot runner sessions even when projectRoot has trailing 
     },
   ] as typeof background.runnerSessions
   await nextTick()
-  expect(view.text()).toContain('AI Autopilot · 托管中')
+  expect(view.text()).toContain('AI 托管 · 运行中')
 })

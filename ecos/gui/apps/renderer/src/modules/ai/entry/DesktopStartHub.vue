@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, inject } from 'vue'
+import { ui } from '@/i18n/messages'
+
+import { computed, ref, inject } from 'vue'
 import { AiStartHub, type AiStartHubCard } from '@ecos/ai-ui'
 import { BUILTIN_DEMO_TEMPLATES } from '@ecos/ai-core/demos'
 import { courseLabs } from '../../../../../courseLabs'
@@ -8,31 +10,38 @@ import { openDesktopEntry, type DesktopEntry } from './desktopAiActions'
 
 const shell = inject(SHELL_ACTIONS_KEY, null)
 const demoCount = BUILTIN_DEMO_TEMPLATES.length + courseLabs.length
-const cards = [
-  {
-    id: 'rtl_studio',
-    icon: 'spark',
-    title: 'AI 一句话写芯片',
-    description:
-      '描述需求，生成可综合 RTL 与仿真。支持本机模型或离线参考模板，一键进入工作区。',
-    ctaLabel: '打开 RTL Studio',
-    primary: true,
-  },
-  {
-    id: 'local_intake',
-    icon: 'file',
-    title: '本地 RTL 自动流片',
-    description: '自动识别顶层与时钟，一键创建工作区并进入 ECC 后端流片。',
-    ctaLabel: '选择本地源码',
-  },
-  {
-    id: 'local_example',
-    icon: 'settings',
-    title: '内置示例极速体验',
-    description: `内置 ${demoCount} 个 55nm 示范工程与课程实验，可离线启动流片。`,
-    ctaLabel: `浏览 ${demoCount} 个示范用例`,
-  },
-] satisfies (AiStartHubCard & { id: DesktopEntry })[]
+const cards = computed(
+  () =>
+    [
+      {
+        id: 'rtl_studio',
+        icon: 'spark',
+        title: ui('AI 一句话写芯片'),
+        description: ui(
+          '描述需求，生成可综合 RTL 与仿真。支持本机模型或离线参考模板，一键进入工作区。',
+        ),
+        ctaLabel: ui('打开 RTL Studio'),
+        primary: true,
+      },
+      {
+        id: 'local_intake',
+        icon: 'file',
+        title: ui('本地 RTL 自动流片'),
+        description: ui('自动识别顶层与时钟，一键创建工作区并进入 ECC 后端流片。'),
+        ctaLabel: ui('选择本地源码'),
+      },
+      {
+        id: 'local_example',
+        icon: 'settings',
+        title: ui('内置示例极速体验'),
+        description: ui(
+          '内置 {0} 个 55nm 示范工程与课程实验，可离线启动流片。',
+          demoCount,
+        ),
+        ctaLabel: ui('浏览 {0} 个示范用例', demoCount),
+      },
+    ] satisfies (AiStartHubCard & { id: DesktopEntry })[],
+)
 const key = 'ecos.desktop.startHub.collapsed'
 const collapsed = ref(localStorage.getItem(key) === 'true')
 function collapse(value: boolean) {
@@ -40,17 +49,17 @@ function collapse(value: boolean) {
   localStorage.setItem(key, String(value))
 }
 function select(id: string) {
-  const card = cards.find((c) => c.id === id)
+  const card = cards.value.find((c) => c.id === id)
   if (card) openDesktopEntry(card.id)
 }
 </script>
 <template>
   <AiStartHub
-    title="开始设计"
+    :title="ui('开始设计')"
     :cards="cards"
     collapsible
     :collapsed="collapsed"
-    :secondary-action="{ label: '专家模式创建 Workspace' }"
+    :secondary-action="{ label: ui('专家模式创建工作区') }"
     @update:collapsed="collapse"
     @select="select"
     @secondary="shell?.openNewBackendWizard()"

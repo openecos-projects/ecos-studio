@@ -1,3 +1,4 @@
+import { formatLocale } from '@/i18n/messages'
 import { isAbsoluteLocalPath, normalizeLocalPath } from '@ecos-studio/shared'
 
 export type FrontendQorStatus = 'pass' | 'blocked' | 'incomplete' | 'unavailable'
@@ -667,7 +668,7 @@ function frontendQorScoreComponentSummary(
 function formatQorMetric(value: number, unit: string): string {
   if (unit === 'ratio') return `${Math.round(value * 1000) / 10}%`
   if (unit === 'boolean') return value === 1 ? 'Pass' : 'Fail'
-  const formatted = new Intl.NumberFormat('en-US', {
+  const formatted = new Intl.NumberFormat(formatLocale(), {
     maximumFractionDigits: Number.isInteger(value) ? 0 : 3,
   }).format(value)
   return unit && unit !== 'count' ? `${formatted} ${unit}` : formatted

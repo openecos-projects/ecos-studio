@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildPhasedIntakeReport } from '@ecos/ai-core/intake'
@@ -25,6 +26,9 @@ vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() 
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
 vi.mock('@/composables/useFlowRunner', () => ({ useFlowRunner: () => ({ runAllFlow }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 enableAutoUnmount(afterEach)
 
 const files = [

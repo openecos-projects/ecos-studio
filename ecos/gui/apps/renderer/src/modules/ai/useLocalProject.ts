@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getActivePinia } from 'pinia'
@@ -93,7 +94,7 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
       },
       { projectContext },
     )
-    if (!opened) throw Error('工程已创建，请重试打开工作区 · ' + path)
+    if (!opened) throw Error(ui('工程已创建，请重试打开工作区 ·') + ' ' + path)
     // openProject records the workspace. Project Hub discovers its manifest by root.
     const manifest = await readProjectManagementManifest(result.projectPath).catch(
       () => null,
@@ -120,7 +121,7 @@ export function useLocalProject(close: () => void, options?: UseLocalProjectOpti
     } catch {
       showToast({
         severity: 'warn',
-        summary: '工作区已打开，但未能保存工程历史',
+        summary: ui('工作区已打开，但未能保存工程历史'),
         detail: result.projectPath,
       })
     }

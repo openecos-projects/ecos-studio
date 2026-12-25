@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, useId } from 'vue'
 import {
   placementRect,
@@ -84,7 +86,7 @@ async function focus() {
         return
       }
     }
-    notice.value = '请先打开此步骤的 Chip Viewer。'
+    notice.value = '请先打开此步骤的版图视图。'
   } catch (e) {
     notice.value = String(e)
   }
@@ -101,7 +103,7 @@ async function apply() {
 <template>
   <section class="proposal">
     <strong>{{ proposal.summary }}</strong>
-    <svg :viewBox="view" aria-label="宏摆位预览">
+    <svg :viewBox="view" :aria-label="ui('宏摆位预览')">
       <defs>
         <marker
           :id="marker"
@@ -153,13 +155,15 @@ async function apply() {
     </svg>
     <table>
       <caption>
-        坐标与方向（µm）
+        {{
+          ui('坐标与方向（µm）')
+        }}
       </caption>
       <thead>
         <tr>
-          <th>实例</th>
-          <th>修改前</th>
-          <th>修改后</th>
+          <th>{{ ui('实例') }}</th>
+          <th>{{ ui('修改前') }}</th>
+          <th>{{ ui('修改后') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -178,22 +182,24 @@ async function apply() {
       :class="{ blocked: proposal.validation.blockingCount }"
     >
       <span v-if="proposal.mpcManifestChecked">mpc66_v1 · </span>
-      校验 · {{ proposal.validation.blockingCount }} 个错误 ·
-      {{ proposal.validation.warningCount }} 个警告
+      {{ ui('校验 ·') }} {{ proposal.validation.blockingCount }} {{ ui('个错误 ·') }}
+      {{ proposal.validation.warningCount }} {{ ui('个警告') }}
     </p>
     <ul v-if="proposal.validation.issues.length">
       <li v-for="(i, n) in proposal.validation.issues" :key="n">
         {{ i.code }} · {{ i.instances.join(', ') }} {{ i.message }}
       </li>
     </ul>
-    <button :disabled="!target" @click="focus">在 Chip Viewer 中聚焦预览</button>
+    <button :disabled="!target" @click="focus">
+      {{ ui('在版图视图中聚焦预览') }}
+    </button>
     <button
       :disabled="
         working || proposal.status !== 'pending' || proposal.validation.blockingCount > 0
       "
       @click="apply"
     >
-      {{ proposal.status === 'applied' ? '已应用' : '确认应用宏摆位' }}
+      {{ proposal.status === 'applied' ? ui('已应用') : ui('确认应用宏摆位') }}
     </button>
     <p v-if="notice" role="status">{{ notice }}</p>
   </section>

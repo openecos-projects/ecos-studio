@@ -262,14 +262,14 @@ describe('WorkspaceStepConfigDialog', () => {
       'ECC DBdb_ecc.json',
       'SynthesisYosys · 2 params',
       'FloorplanECC · 2 params',
-      'PlaceDreamPlace · 2 params',
+      'PlacementDreamPlace · 2 params',
       'CTSECC · 1 param',
-      'RouteECC · 1 param',
+      'RoutingECC · 1 param',
     ])
     expect(wrapper.text()).not.toContain('DRC')
     expect(wrapper.text()).not.toContain('Legalization')
-    expect(wrapper.text()).not.toContain('Macro Placement')
-    expect(wrapper.text()).not.toContain('Post Floorplan')
+    expect(wrapper.text()).not.toContain('Macro placement')
+    expect(wrapper.text()).not.toContain('Post-floorplan')
     wrapper.unmount()
   })
 
@@ -301,7 +301,7 @@ describe('WorkspaceStepConfigDialog', () => {
       '8',
     )
     await wrapper.setProps({ initialStepRequest: 2 })
-    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Route')
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Routing')
     wrapper.unmount()
   })
 
@@ -313,7 +313,7 @@ describe('WorkspaceStepConfigDialog', () => {
     expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Floorplan')
     await wrapper.setProps({ initialStep: StepEnum.ROUTING })
     await flushPromises()
-    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Route')
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Routing')
     wrapper.unmount()
   })
 
@@ -374,7 +374,7 @@ describe('WorkspaceStepConfigDialog', () => {
     const wrapper = await mountDialog()
     await wrapper.get('input[type="search"]').setValue('movable node area')
     expect(wrapper.findAll('.workspace-step-config-list button')).toHaveLength(1)
-    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Place')
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Placement')
     expect(wrapper.get('[title="1 matches"]').text()).toBe('1')
     expect(wrapper.get('[data-query]').text()).toBe('movable node area')
     expect(wrapper.get('[data-match]').text()).toBe('place.target_density')
@@ -389,9 +389,9 @@ describe('WorkspaceStepConfigDialog', () => {
     const wrapper = await mountDialog(StepEnum.FLOORPLAN)
     const { active, settle } = useConfirmDialog()
     await wrapper.get('.step-config-root input').setValue('8')
-    await select(wrapper, 'Place')
+    await select(wrapper, 'Placement')
     await wrapper.get('.step-config-root input').setValue('7')
-    await select(wrapper, 'Route')
+    await select(wrapper, 'Routing')
     expect(active.value).toBeUndefined()
     expect(wrapper.findAll('[title="1 pending changes"]')).toHaveLength(2)
     expect(wrapper.text()).toContain('2 pending parameter changes across 2 steps')
@@ -472,7 +472,7 @@ describe('WorkspaceStepConfigDialog', () => {
     const wrapper = await mountDialog(StepEnum.SYNTHESIS)
     const lifecycle = useWorkspaceLifecycle()
     await wrapper.get('.step-config-root input').setValue('4')
-    for (const label of ['Floorplan', 'Place', 'Route']) {
+    for (const label of ['Floorplan', 'Placement', 'Routing']) {
       await select(wrapper, label)
       await wrapper.get('.step-config-root input').setValue('3')
     }
@@ -504,7 +504,7 @@ describe('WorkspaceStepConfigDialog', () => {
     testState.persist.mockRejectedValueOnce(new Error(message))
     const wrapper = await mountDialog(StepEnum.FLOORPLAN)
     await wrapper.get('.step-config-root input').setValue('4')
-    await select(wrapper, 'Route')
+    await select(wrapper, 'Routing')
     await wrapper.get('.step-config-root input').setValue('3')
     const lifecycle = useWorkspaceLifecycle()
     const versions = lifecycle.resourceVersions.value
@@ -543,7 +543,7 @@ describe('WorkspaceStepConfigDialog', () => {
     await clickButton(wrapper, 'Cancel')
     expect(testState.persist).not.toHaveBeenCalled()
     await clickButton(wrapper, 'Save All (2)')
-    await clickButton(wrapper, 'Save & Rerun Pre Floorplan')
+    await clickButton(wrapper, 'Save & Rerun Pre-floorplan')
     await flushPromises()
     expect(
       testState.persist.mock.calls.map(([request]) => [
@@ -556,7 +556,7 @@ describe('WorkspaceStepConfigDialog', () => {
     ])
     expect(testState.runFlow).not.toHaveBeenCalled()
     expect(wrapper.get('[role="alert"]').text()).toMatch(
-      /Saved Floorplan.*Route failed at revision 2.*conflict.*remaining: 1/,
+      /Saved Floorplan.*Routing failed at revision 2.*conflict.*remaining: 1/,
     )
     expect(wrapper.text()).toContain('Save All (1)')
     testState.read.mockResolvedValue(live('routing', { 'route.thread_num': 1 }))
@@ -576,7 +576,7 @@ describe('WorkspaceStepConfigDialog', () => {
       const wrapper = await mountDialog(StepEnum.PLACEMENT)
       await wrapper.get('.step-config-root input').setValue('3')
       await clickButton(wrapper, 'Save All (1)')
-      await clickButton(wrapper, 'Save & Rerun Place')
+      await clickButton(wrapper, 'Save & Rerun Placement')
       await flushPromises()
       expect(testState.persist).toHaveBeenCalledOnce()
       if (busy) {
@@ -606,10 +606,10 @@ describe('WorkspaceStepConfigDialog', () => {
       wrapper
         .findAll('.workspace-step-config-list button')
         .map((button) => button.text()),
-    ).toEqual([expect.stringContaining('Place'), expect.stringContaining('Route')])
+    ).toEqual([expect.stringContaining('Placement'), expect.stringContaining('Routing')])
     expect(wrapper.get('[data-match]').text()).toBe('route.top_layer')
     await wrapper.get('select').setValue('MET4')
-    await select(wrapper, 'Route')
+    await select(wrapper, 'Routing')
     expect(wrapper.get('[data-match]').text()).toBe('route.top_layer')
     expect(wrapper.get('select').element.value).toBe('MET4')
     await wrapper.get('select').setValue('MET5')
@@ -619,8 +619,8 @@ describe('WorkspaceStepConfigDialog', () => {
     expect(
       wrapper.findAll('li').filter((item) => item.text().includes('route.top_layer')),
     ).toHaveLength(1)
-    expect(wrapper.text()).toContain('Save & Rerun Macro Placement')
-    await clickButton(wrapper, 'Save & Rerun Macro Placement')
+    expect(wrapper.text()).toContain('Save & Rerun Macro placement')
+    await clickButton(wrapper, 'Save & Rerun Macro placement')
     await flushPromises()
     expect(testState.persist).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -756,7 +756,7 @@ describe('WorkspaceStepConfigDialog', () => {
     async (conflict) => {
       const wrapper = await mountDialog(StepEnum.FLOORPLAN)
       await wrapper.get('.step-config-root input').setValue('4')
-      await select(wrapper, 'Route')
+      await select(wrapper, 'Routing')
       await wrapper.get('.step-config-root input').setValue('5')
       const lifecycle = useWorkspaceLifecycle()
       lifecycle.updateWorkspaceRevision(2, lifecycle.currentSessionId.value)

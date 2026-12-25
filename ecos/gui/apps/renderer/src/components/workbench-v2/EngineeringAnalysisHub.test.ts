@@ -54,6 +54,8 @@ it('marks only measured statuses in both languages', async () => {
   snapshot.power.emir.available = false
   snapshot.power.power.groups[0].percent = 20
   const wrapper = render('overview', snapshot)
+  const initial = wrapper.text()
+  expect(initial).not.toMatch(/\p{Script=Han}/u)
   const tabs = wrapper.findAll('nav button')
   expect(tabs.map((t) => t.text())).toEqual([
     'Overview',
@@ -62,7 +64,7 @@ it('marks only measured statuses in both languages', async () => {
     'Verification',
     'Power & Integrity',
     'Convergence & Compute',
-    'Tuning advisor',
+    'Tuning Advisor',
   ])
   for (const [index, tone] of ['bad', 'bad', 'warn', 'bad', 'good'].entries()) {
     expect(tabs[index].get('.status-dot').classes()).toContain('wb-' + tone)
@@ -74,14 +76,17 @@ it('marks only measured statuses in both languages', async () => {
   setLocale('zh-CN')
   await nextTick()
   expect(tabs.map((t) => t.text())).toEqual([
-    '收敛总览',
+    '总览',
     '时序与时钟',
     '物理与布线',
-    '物理验证',
+    '验证',
     '功耗与完整性',
     '收敛与算力',
     '调参建议',
   ])
+  setLocale('en')
+  await nextTick()
+  expect(wrapper.text()).toBe(initial)
 })
 
 it('routes the existing QoR card to the tuning advisor without changing the score or fetching a report eagerly', async () => {
@@ -92,7 +97,7 @@ it('routes the existing QoR card to the tuning advisor without changing the scor
     workspacePath: '/project/active',
     comparison: comparisonFixture(),
   })
-  expect(view.text()).toContain('QoR score · 72')
+  expect(view.text()).toContain('QoR Score · 72')
   await view.get('.ea-view header button').trigger('click')
   expect(view.emitted('tab')).toEqual([['quality']])
   expect(view.emitted('open-params-step')).toBeUndefined()

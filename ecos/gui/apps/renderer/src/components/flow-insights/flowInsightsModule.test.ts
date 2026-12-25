@@ -38,7 +38,7 @@ describe('flow insights module registry', () => {
     expect(resolved.find((module) => module.id === 'lvs')?.available).toBe(true)
     expect(resolved.find((module) => module.id === 'antenna')?.available).toBe(true)
     expect(resolved.find((module) => module.id === 'timing')?.hint).toContain(
-      'Waiting for sta',
+      'Waiting for STA',
     )
   })
 

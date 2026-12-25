@@ -169,7 +169,7 @@ const axes: Record<string, Copy> = {
   constraints: ['Constraints', '约束'],
   pdk: ['PDK', '工艺包'],
   models: ['Models', '模型库'],
-  corners: ['Corners', '分析角'],
+  corners: ['Corners', '工艺角'],
   flow: ['Flow', '流程'],
   tools: ['Tool builds and execution budget', '工具构建与运行预算'],
   metrics: ['Metrics', '指标口径'],
@@ -178,17 +178,17 @@ const axes: Record<string, Copy> = {
 }
 
 const ppaNames: Record<string, Copy> = {
-  sta_setup_wns: ['Setup slack', 'Setup 最差裕量'],
-  sta_hold_wns: ['Hold slack', 'Hold 最差裕量'],
+  sta_setup_wns: ['Setup slack', '建立时间最差裕量'],
+  sta_hold_wns: ['Hold slack', '保持时间最差裕量'],
   power_analysis_computed_total_uw: ['Total power', '总功耗'],
   die_area: ['Die area', '芯片面积'],
 }
 const metricNames: Record<string, Copy> = {
   ...ppaNames,
-  sta_setup_tns: ['Setup TNS', 'Setup 总负裕量'],
-  sta_hold_tns: ['Hold TNS', 'Hold 总负裕量'],
-  sta_setup_violation_count: ['Setup violations', 'Setup 违例'],
-  sta_hold_violation_count: ['Hold violations', 'Hold 违例'],
+  sta_setup_tns: ['Setup TNS', '建立时间总负裕量'],
+  sta_hold_tns: ['Hold TNS', '保持时间总负裕量'],
+  sta_setup_violation_count: ['Setup violations', '建立时间违例'],
+  sta_hold_violation_count: ['Hold violations', '保持时间违例'],
   sta_frequency_mhz: ['STA frequency', 'STA 频率'],
   sta_target_frequency_mhz: ['Target frequency', '目标频率'],
   core_area: ['Core area', '核心面积'],
@@ -197,7 +197,7 @@ const metricNames: Record<string, Copy> = {
   sizer_added_instances: ['Sizer added instances', 'Sizer 新增实例数'],
   sizer_removed_instances: ['Sizer removed instances', 'Sizer 移除实例数'],
   sizer_changed_masters: ['Sizer cell replacements', 'Sizer 更换单元类型数'],
-  core_utilization: ['Core utilization', '核心利用率'],
+  core_utilization: ['Core Utilization', '核心利用率'],
   power_analysis_dynamic_uw: ['Dynamic power', '动态功耗'],
   power_analysis_leakage_uw: ['Leakage', '漏电功耗'],
   route_wirelength: ['Routed wirelength', '布线总长'],
@@ -223,10 +223,10 @@ const metricNames: Record<string, Copy> = {
   cts_worst_optimized_skew_ns: ['Worst optimized skew', '优化后最差偏斜'],
   route_la_total_overflow: ['Layer assignment overflow', '布线层分配总溢出'],
   route_dr_total_violation_count: ['Detailed routing violations', '详细布线违例'],
-  route_via_count: ['Vias', '布线过孔数'],
+  route_via_count: ['Vias', '通孔数'],
   rcx_spef_file_count: ['SPEF files', 'SPEF 文件数'],
-  rcx_expected_corner_count: ['Expected RCX corners', '预期 RCX 角数'],
-  rcx_missing_corner_count: ['Missing RCX corners', '缺失 RCX 角数'],
+  rcx_expected_corner_count: ['Expected RCX corners', '预期 RCX 工艺角数'],
+  rcx_missing_corner_count: ['Missing RCX corners', '缺失 RCX 工艺角数'],
   rcx_spef_parse_failure_count: ['SPEF parse failures', 'SPEF 解析失败数'],
   rcx_worst_total_capacitance_ff: ['Worst total capacitance', '最差总电容'],
   rcx_worst_coupling_capacitance_ff: ['Worst coupling capacitance', '最差耦合电容'],
@@ -239,9 +239,9 @@ const metricNames: Record<string, Copy> = {
   sta_max_transition_violation_count: ['Transition violations', '转换时间违例'],
   sta_max_capacitance_violation_count: ['Capacitance violations', '电容违例'],
   sta_max_fanout_violation_count: ['Fanout violations', '扇出违例'],
-  sta_corner_count: ['STA corners', 'STA 角数'],
-  sta_expected_corner_count: ['Expected STA corners', '预期 STA 角数'],
-  sta_missing_corner_count: ['Missing STA corners', '缺失 STA 角数'],
+  sta_corner_count: ['STA corners', 'STA 工艺角数'],
+  sta_expected_corner_count: ['Expected STA corners', '预期 STA 工艺角数'],
+  sta_missing_corner_count: ['Missing STA corners', '缺失 STA 工艺角数'],
 }
 
 /** Presentation only. Pin the user's goals and constraints above other reported metrics. */

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import { ICS55_AUTO_CORE_UTIL_FLOOR, isProtectedWorkspaceParameter } from '@ecos/ai-core'
 import type { EccQorSnapshotPrescription } from '@ecos-studio/shared'
@@ -464,7 +465,7 @@ const available = computed(() => {
                 }}</span>
               </div>
               <span v-if="item.rerunFromStep" class="ea-muted">
-                {{ t('rerunFrom') }} · {{ item.rerunFromStep }}
+                {{ t('rerunFrom') }} · {{ stepTitleFor(item.rerunFromStep) }}
               </span>
             </div>
             <div class="ea-muted">{{ item.summary }}</div>

@@ -3,9 +3,9 @@
     <header class="timing-subheader">
       <div>
         <i class="ri-information-line" aria-hidden="true" />
-        <h3>Run Information</h3>
+        <h3>{{ ui('Run Information') }}</h3>
       </div>
-      <span>{{ entries.length }} values</span>
+      <span>{{ entries.length }} {{ ui('values') }}</span>
     </header>
     <dl class="timing-run-info-grid">
       <div v-for="entry in entries" :key="entry.id">
@@ -17,6 +17,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 defineProps<{
   entries: Array<{ id: string; label: string; value: string }>
 }>()

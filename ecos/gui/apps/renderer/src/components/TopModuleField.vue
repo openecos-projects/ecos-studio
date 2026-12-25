@@ -22,7 +22,7 @@
       :value="modelValue"
       type="text"
       :aria-label="t('topModuleName')"
-      placeholder="top"
+      :placeholder="ui('top')"
       class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
     />
@@ -53,6 +53,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { useI18n } from '@/i18n'
 import { computed } from 'vue'
 import Select from 'primevue/select'

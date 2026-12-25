@@ -55,7 +55,7 @@ function openSweepQueue() {
         @click="emit('open-workspace')"
       >
         <i class="ri-cpu-line" aria-hidden="true" />
-        <span class="status-workspace-label">{{ workspaceLabel }}</span>
+        <span data-user-content class="status-workspace-label">{{ workspaceLabel }}</span>
       </button>
       <button
         v-if="background.activeCount"
@@ -103,7 +103,9 @@ function openSweepQueue() {
       >
         <span :class="{ 'locale-active': locale === 'en' }">EN</span>
         <span aria-hidden="true">/</span>
-        <span lang="zh-CN" :class="{ 'locale-active': locale === 'zh-CN' }">中文</span>
+        <span translate="no" lang="zh-CN" :class="{ 'locale-active': locale === 'zh-CN' }"
+          >中文</span
+        >
       </button>
     </div>
   </div>

@@ -146,7 +146,7 @@ export function buildPreRunIssues(
       'Manual macro placement',
       '手动宏单元布局',
       'The flow pauses after preFloorplan and opens Chip Viewer to save macro positions.',
-      '流程将在 preFloorplan 后暂停，并自动打开 Chip Viewer 引导摆放宏单元。',
+      '流程将在 preFloorplan 后暂停，并自动打开版图视图 引导摆放宏单元。',
     )
   const coreUtil =
     typeof config.coreUtil === 'number' && Number.isFinite(config.coreUtil)

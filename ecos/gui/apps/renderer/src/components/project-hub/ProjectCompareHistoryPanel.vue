@@ -109,7 +109,9 @@ function open(id: string) {
               :value="active.id"
               @change="emit('select', ($event.target as HTMLSelectElement).value)"
             >
-              <option v-for="w in choices" :key="w.id" :value="w.id">{{ w.id }}</option>
+              <option data-user-content v-for="w in choices" :key="w.id" :value="w.id">
+                {{ w.id }}
+              </option>
             </select>
           </label>
           <label class="ea-row"
@@ -121,7 +123,12 @@ function open(id: string) {
               @change="compare(($event.target as HTMLSelectElement).value)"
             >
               <option value="">{{ t('Automatic', '自动') }}</option>
-              <option v-for="w in alternatives" :key="w.id" :value="w.id">
+              <option
+                data-user-content
+                v-for="w in alternatives"
+                :key="w.id"
+                :value="w.id"
+              >
                 {{ w.id }}
               </option>
             </select>
@@ -129,7 +136,7 @@ function open(id: string) {
         </div>
         <div class="ea-row">
           <button type="button" class="ea-link" @click="emit('open', active, 'quality')">
-            {{ t('Open current workspace’s tuning advisor', '打开当前工作区调参建议') }} →
+            {{ t('Open current workspace’s Tuning Advisor', '打开当前工作区调参建议') }} →
           </button>
           <button
             type="button"

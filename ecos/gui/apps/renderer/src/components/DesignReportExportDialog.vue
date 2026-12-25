@@ -2,7 +2,7 @@
   <Dialog
     :visible="visible"
     modal
-    header="Export Design Summary"
+    :header="ui('Export Design Summary')"
     :style="{ width: 'min(980px, calc(100vw - 32px))' }"
     :closable="!loading"
     :draggable="false"
@@ -13,7 +13,7 @@
       <ReceiptActions :handle="workspaceHandle" :disabled="loading" />
       <!-- Top format tabs -->
       <div class="format-tabs-bar">
-        <div class="format-tabs" role="tablist" aria-label="Export Format">
+        <div class="format-tabs" role="tablist" :aria-label="ui('Export Format')">
           <button
             v-for="fmt in formats"
             :key="fmt.id"
@@ -33,17 +33,17 @@
           <button
             type="button"
             class="quick-action-btn"
-            title="Copy current format to clipboard"
+            :title="ui('Copy current format to clipboard')"
             :disabled="loading || Boolean(error) || !content"
             @click="emit('copy')"
           >
             <i class="ri-file-copy-line" aria-hidden="true" />
-            <span>Copy</span>
+            <span>{{ ui('Copy') }}</span>
           </button>
           <button
             type="button"
             class="quick-action-btn"
-            title="Refresh workspace metrics"
+            :title="ui('Refresh workspace metrics')"
             :disabled="loading"
             @click="emit('refresh')"
           >
@@ -69,7 +69,7 @@
               )
             "
           />
-          <span>Multi-Corner Timing</span>
+          <span>{{ ui('Multi-Corner Timing') }}</span>
         </label>
         <label class="option-checkbox">
           <input
@@ -82,7 +82,7 @@
               )
             "
           />
-          <span>Stage Execution Breakdown</span>
+          <span>{{ ui('Stage Execution Breakdown') }}</span>
         </label>
 
         <label v-if="selectedFormat === 'latex'" class="option-checkbox">
@@ -93,7 +93,7 @@
               updateOption('latexStandalone', ($event.target as HTMLInputElement).checked)
             "
           />
-          <span>Standalone Document (IEEEtran)</span>
+          <span>{{ ui('Standalone Document (IEEEtran)') }}</span>
         </label>
 
         <label v-if="selectedFormat === 'typst'" class="option-checkbox">
@@ -104,7 +104,7 @@
               updateOption('typstStandalone', ($event.target as HTMLInputElement).checked)
             "
           />
-          <span>Standalone Document</span>
+          <span>{{ ui('Standalone Document') }}</span>
         </label>
       </div>
 
@@ -112,23 +112,25 @@
       <div class="preview-container">
         <div v-if="loading" class="preview-loading" role="status">
           <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
-          <span>Extracting design metrics from workspace...</span>
+          <span>{{ ui('Extracting design metrics from workspace...') }}</span>
         </div>
 
         <div v-else-if="error" class="preview-error" role="alert">
           <i class="ri-error-warning-line" aria-hidden="true" />
           <div class="error-details">
-            <strong>Failed to generate design report</strong>
+            <strong>{{ ui('Failed to generate design report') }}</strong>
             <p>{{ error }}</p>
           </div>
-          <button type="button" class="retry-btn" @click="emit('refresh')">Retry</button>
+          <button type="button" class="retry-btn" @click="emit('refresh')">
+            {{ ui('Retry') }}
+          </button>
         </div>
 
         <div v-else-if="content" class="preview-code-wrap">
           <div class="preview-header-info">
             <span class="preview-lang-tag">{{ formatLabel(selectedFormat) }}</span>
             <span class="preview-size-tag"
-              >{{ lineCount }} lines ({{ charCount }} bytes)</span
+              >{{ lineCount }} {{ ui('lines (') }}{{ charCount }} bytes)</span
             >
           </div>
           <pre class="preview-code" tabindex="0"><code>{{ content }}</code></pre>
@@ -136,7 +138,7 @@
 
         <div v-else class="preview-empty">
           <i class="ri-file-text-line" aria-hidden="true" />
-          <span>No report data available for the current workspace.</span>
+          <span>{{ ui('No report data available for the current workspace.') }}</span>
         </div>
       </div>
     </div>
@@ -149,7 +151,7 @@
             class="dialog-btn dialog-btn-secondary"
             @click="emit('close')"
           >
-            Close
+            {{ ui('Close') }}
           </button>
           <button
             type="button"
@@ -158,7 +160,7 @@
             @click="emit('copy')"
           >
             <i class="ri-clipboard-line" aria-hidden="true" />
-            Copy to Clipboard
+            {{ ui('Copy to Clipboard') }}
           </button>
           <button
             type="button"
@@ -167,7 +169,7 @@
             @click="emit('saveAll')"
           >
             <i class="ri-folder-zip-line" aria-hidden="true" />
-            Export All Formats (5 Files)
+            {{ ui('Export All Formats (5 Files)') }}
           </button>
           <button
             type="button"
@@ -176,7 +178,7 @@
             @click="emit('saveCurrent')"
           >
             <i class="ri-download-2-line" aria-hidden="true" />
-            Save .{{ formatExt(selectedFormat) }}
+            {{ ui('Save .') }}{{ formatExt(selectedFormat) }}
           </button>
         </div>
       </div>
@@ -185,6 +187,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import ReceiptActions from './workbench-v2/ReceiptActions.vue'
 import { computed } from 'vue'
 import type {

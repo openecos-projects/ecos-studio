@@ -39,10 +39,10 @@ describe('flow step cards', () => {
     expect(wrapper.text()).toContain('512 MB')
     expect(wrapper.text()).toContain('unavailable')
     for (const [label, event] of [
-      ['Place checklist details', 'checklist'],
-      ['Place reports', 'reports'],
-      ['Place log', 'log'],
-      ['Succeeded — run Place', 'run'],
+      ['Placement checklist details', 'checklist'],
+      ['Placement reports', 'reports'],
+      ['Placement log', 'log'],
+      ['Succeeded — run Placement', 'run'],
     ]) {
       await wrapper.get(`button[aria-label="${label}"]`).trigger('click')
       expect(wrapper.emitted(event)).toEqual([[step]])
@@ -55,18 +55,18 @@ describe('flow step cards', () => {
     const wrapper = mount(FlowStepCard, {
       props: { step, hasNextStep: true, configurable: true },
     })
-    await wrapper.get('[aria-label="Configure Place"]').trigger('click')
-    await wrapper.get('[aria-label="Fork workspace from Place"]').trigger('click')
+    await wrapper.get('[aria-label="Configure Placement"]').trigger('click')
+    await wrapper.get('[aria-label="Fork workspace from Placement"]').trigger('click')
     expect(wrapper.emitted('configure')).toEqual([[step]])
     expect(wrapper.emitted('fork')).toEqual([[step]])
     await wrapper.setProps({ hasNextStep: false, configurable: false })
-    expect(wrapper.find('[aria-label="Configure Place"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="Configure Placement"]').exists()).toBe(false)
     expect(
-      wrapper.get('[aria-label="Fork workspace from Place"]').attributes('disabled'),
+      wrapper.get('[aria-label="Fork workspace from Placement"]').attributes('disabled'),
     ).toBeDefined()
     await wrapper.setProps({ hasNextStep: true, step: { ...step, status: 'running' } })
     expect(
-      wrapper.get('[aria-label="Fork workspace from Place"]').attributes('disabled'),
+      wrapper.get('[aria-label="Fork workspace from Placement"]').attributes('disabled'),
     ).toBeDefined()
     await wrapper.setProps({
       step: { ...step, id: 'Harden', path: 'Harden', label: 'Harden' },
@@ -137,7 +137,7 @@ describe('flow step cards', () => {
     expect(layoutButton.attributes('disabled')).toBeUndefined()
     expect(layoutButton.text()).toContain('Open Chip Viewer')
     expect(layoutButton.attributes('title')).toBe(
-      'Open the preFloorplan layout to place macros',
+      'Open the Pre-floorplan layout to place macros',
     )
 
     await layoutButton.trigger('click')
@@ -168,7 +168,7 @@ describe('flow step card blocked styling', () => {
     const wrapper = mount(FlowStepCard, { props: { step } })
 
     expect(wrapper.element.matches(blockedSelector)).toBe(false)
-    await wrapper.get('button[aria-label="Place checklist details"]').trigger('click')
+    await wrapper.get('button[aria-label="Placement checklist details"]').trigger('click')
     expect(wrapper.emitted('checklist')).toEqual([[step]])
 
     await wrapper.setProps({ step: { ...step, status: 'succeeded' } })
@@ -216,7 +216,7 @@ describe('compact workspace flow cards', () => {
   it('shows live telemetry, progress and a decorative scan on a running card', async () => {
     const step = flowStep('running')
     const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
-    expect(wrapper.attributes('aria-label')).toBe('Place · Running')
+    expect(wrapper.attributes('aria-label')).toBe('Placement · Running')
     expect(wrapper.get('.step-running-badge').text()).toBe('LIVE')
     expect(wrapper.get('.step-visual .step-scanline').attributes('aria-hidden')).toBe(
       'true',
@@ -274,14 +274,14 @@ describe('compact workspace flow cards', () => {
       const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
       const header = wrapper.get('header')
       const statusIcon = header.get(`.${icon}.is-${status}`)
-      expect(header.attributes('title')).toBe(step.label)
-      expect(header.element.textContent?.trim()).toBe(step.label)
+      expect(header.attributes('title')).toBe('Placement')
+      expect(header.element.textContent?.trim()).toBe('Placement')
       expect(statusIcon.attributes()).toMatchObject({
         title: label,
         'aria-hidden': 'true',
       })
       expect(statusIcon.classes()).not.toContain('animate-spin')
-      expect(wrapper.attributes('aria-label')).toBe(`${step.label} · ${label}`)
+      expect(wrapper.attributes('aria-label')).toBe(`Placement · ${label}`)
       expect(wrapper.text()).not.toContain(label)
       const visual = wrapper.get('.step-visual > .step-visual-box')
       expect(visual.text()).toBe('')
@@ -307,7 +307,7 @@ describe('compact workspace flow cards', () => {
       expect(indicator.attributes('title')).toBe(`Checklist: ${checkState}`)
       expect(indicator.attributes('aria-hidden')).toBe('true')
       expect(indicators.find('.ri-checkbox-circle-fill.is-succeeded').exists()).toBe(true)
-      expect(header.element.textContent?.trim()).toBe(step.label)
+      expect(header.element.textContent?.trim()).toBe('Placement')
       await wrapper.setProps({ step: { ...step, status: 'running' } })
       expect(header.find('.step-check-indicator').exists()).toBe(false)
       await wrapper.setProps({ step: { ...step, status: 'failed' } })
@@ -369,7 +369,7 @@ describe('compact workspace flow cards', () => {
       wrapper.get('.step-visual > .step-thumb-frame img').attributes(),
     ).toMatchObject({
       src: 'blob:place',
-      alt: 'Place layout',
+      alt: 'Placement layout',
     })
     expect(wrapper.find('.step-check-dot').exists()).toBe(false)
     await wrapper.setProps({ step: { ...step, thumbnail: { ...thumbnail, url: null } } })
@@ -393,7 +393,9 @@ describe('compact workspace flow cards', () => {
     const visual = wrapper.get('.step-visual > .step-visual-box .step-visual-semantic')
     expect(visual.text()).toBe(text)
     expect(visual.get(`.${icon}`).attributes('aria-hidden')).toBe('true')
-    expect(wrapper.get('header').text()).toBe(id)
+    expect(wrapper.get('header').text()).toBe(
+      id === 'Preplace' ? 'Pre-placement' : id === 'lec' ? 'LEC' : id,
+    )
     wrapper.unmount()
   })
 

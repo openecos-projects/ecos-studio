@@ -3,7 +3,7 @@
   <Dialog
     v-model:visible="visible"
     modal
-    header="About ECOS Studio"
+    :header="ui('About ECOS Studio')"
     :style="{ width: '480px' }"
     :contentStyle="{ padding: '24px' }"
     :closable="true"
@@ -17,7 +17,7 @@
   >
     <div class="about-content">
       <p class="about-description">
-        An integrated, open-source, RTL-to-Chip silicon design solution.
+        {{ ui('An integrated, open-source, RTL-to-Chip silicon design solution.') }}
       </p>
 
       <table class="version-table">
@@ -31,16 +31,16 @@
 
       <p v-if="runtimeNotice" class="runtime-notice">{{ runtimeNotice }}</p>
       <p v-else-if="loadingMetadata" class="runtime-notice">
-        Checking runtime metadata...
+        {{ ui('Checking runtime metadata...') }}
       </p>
 
       <div class="about-actions">
         <button class="copy-btn" @click="copyVersions">
           <i class="ri-file-copy-line" />
-          {{ copied ? 'Copied' : 'Copy version info' }}
+          {{ copied ? ui('Copied') : ui('Copy version info') }}
         </button>
         <button class="details-link" @click="showDoctor = true">
-          Environment details
+          {{ ui('Environment details') }}
           <i class="ri-arrow-right-line" />
         </button>
       </div>
@@ -51,6 +51,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { writeDiagnosticText } from '@/utils/writeDiagnosticText'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'

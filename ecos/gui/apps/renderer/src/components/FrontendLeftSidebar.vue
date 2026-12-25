@@ -3,15 +3,15 @@
     <div class="flex min-h-0 flex-col">
       <nav
         class="flex min-h-0 w-[64px] flex-1 shrink-0 flex-col overflow-y-auto border-r border-(--border-subtle) bg-(--bg-sidebar) py-3"
-        aria-label="Frontend flow navigation"
+        :aria-label="ui('Frontend flow navigation')"
       >
         <button
           v-if="!isExpandedFrontendView && drawerCollapsed"
           ref="expandDrawerButton"
           type="button"
           class="mx-auto mb-2 grid size-8 shrink-0 place-items-center rounded-md text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
-          aria-label="Expand flow overview"
-          title="Expand flow overview"
+          :aria-label="ui('Expand flow overview')"
+          :title="ui('Expand flow overview')"
           aria-expanded="false"
           @click="toggleDrawer"
         >
@@ -44,27 +44,27 @@
             <i
               v-if="!stage.virtual && normalizedState(stage.state) === 'success'"
               class="ri-checkbox-circle-fill absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--success-color)"
-              aria-label="Completed"
+              :aria-label="ui('Completed')"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'running'"
               class="ri-loader-4-line absolute -top-1 -right-1 animate-spin rounded-full bg-(--bg-secondary) text-[10px] text-(--accent-color)"
-              aria-label="Running"
+              :aria-label="ui('Running')"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'pending'"
               class="ri-time-line absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--text-secondary)"
-              aria-label="Pending"
+              :aria-label="ui('Pending')"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'failed'"
               class="ri-error-warning-fill absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--danger-color)"
-              aria-label="Failed"
+              :aria-label="ui('Failed')"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'incomplete'"
               class="ri-indeterminate-circle-fill absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--warn-color)"
-              aria-label="Incomplete"
+              :aria-label="ui('Incomplete')"
             />
           </span>
 
@@ -92,13 +92,15 @@
         class="flex items-center gap-2 border-b border-(--border-subtle) px-3 py-2.5"
       >
         <i class="ri-flow-chart text-base text-(--text-secondary)" aria-hidden="true" />
-        <h3 class="flex-1 text-xs font-semibold text-(--text-primary)">Flow Overview</h3>
+        <h3 class="flex-1 text-xs font-semibold text-(--text-primary)">
+          {{ ui('Flow Overview') }}
+        </h3>
         <button
           ref="collapseDrawerButton"
           type="button"
           class="grid size-6 shrink-0 place-items-center rounded-md text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
-          aria-label="Collapse flow overview"
-          title="Collapse flow overview"
+          :aria-label="ui('Collapse flow overview')"
+          :title="ui('Collapse flow overview')"
           aria-expanded="true"
           @click="toggleDrawer"
         >
@@ -108,30 +110,30 @@
 
       <section
         class="border-b border-(--border-subtle) bg-(--bg-secondary) px-3 py-2"
-        aria-label="Frontend flow status summary"
+        :aria-label="ui('Frontend flow status summary')"
       >
         <div class="flex items-center gap-1.5 text-[11px] whitespace-nowrap tabular-nums">
           <strong class="mr-auto font-semibold text-(--text-primary)">
-            {{ flowStats.success }}/{{ flowStats.total }} done
+            {{ flowStats.success }}/{{ flowStats.total }} {{ ui('done') }}
           </strong>
           <span
             v-if="flowStats.failed > 0"
             class="rounded-sm bg-(--danger-bg) px-1.5 text-(--danger-color)"
           >
-            {{ flowStats.failed }} fail
+            {{ flowStats.failed }} {{ ui('fail') }}
           </span>
           <span
             v-if="flowStats.ongoing > 0"
             class="rounded-sm bg-(--accent-soft) px-1.5 text-(--accent-color)"
           >
-            {{ flowStats.ongoing }} run
+            {{ flowStats.ongoing }} {{ ui('run') }}
           </span>
         </div>
 
         <div
           class="mt-1.5 h-1 overflow-hidden rounded-full bg-(--border-subtle)"
           role="progressbar"
-          aria-label="Frontend flow completion"
+          :aria-label="ui('Frontend flow completion')"
           :aria-valuenow="Math.round(flowProgressPercent)"
         >
           <div
@@ -151,7 +153,9 @@
               class="ri-file-list-3-line text-3xl text-(--text-secondary) opacity-50"
               aria-hidden="true"
             />
-            <p class="mt-2 text-[11px] text-(--text-secondary)">No flow data available</p>
+            <p class="mt-2 text-[11px] text-(--text-secondary)">
+              {{ ui('No flow data available') }}
+            </p>
           </div>
         </div>
 
@@ -277,6 +281,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, nextTick, ref } from 'vue'
 import FrontendRunControl from './frontend/FrontendRunControl.vue'
 import { useRoute } from 'vue-router'

@@ -1,11 +1,13 @@
 <template>
-  <div class="simple-setup" aria-label="简单模式模型配置">
+  <div class="simple-setup" :aria-label="ui('简单模式模型配置')">
     <CopilotConnectionStatus :status="status" :busy="busy" @verify="verifyCurrent" />
     <p v-if="message" role="status" class="status-msg">{{ message }}</p>
     <section class="card">
       <div class="card-head">
-        <strong>① 本机 / 内网已部署模型</strong>
-        <button type="button" :disabled="busy" @click="scanAll">重新扫描</button>
+        <strong>{{ ui('① 本机 / 内网已部署模型') }}</strong>
+        <button type="button" :disabled="busy" @click="scanAll">
+          {{ ui('重新扫描') }}
+        </button>
       </div>
       <div v-if="readyLocal.length || profiles.length || activeManual" class="models">
         <button
@@ -16,8 +18,10 @@
           :disabled="busy"
           @click="verifyCurrent"
         >
-          <strong>{{ activeManual }} <span class="active">当前已启用</span></strong>
-          <small>{{ status.config.baseUrl }} · 重新验证</small>
+          <strong
+            >{{ activeManual }} <span class="active">{{ ui('当前已启用') }}</span></strong
+          >
+          <small>{{ status.config.baseUrl }} {{ ui('· 重新验证') }}</small>
         </button>
         <button
           v-for="item in profiles"
@@ -30,8 +34,10 @@
         >
           <strong
             >{{ item.label }}
-            <span v-if="isActive(item.baseUrl, item.model, item.provider)" class="active"
-              >当前已启用</span
+            <span
+              v-if="isActive(item.baseUrl, item.model, item.provider)"
+              class="active"
+              >{{ ui('当前已启用') }}</span
             ></strong
           >
           <small
@@ -39,7 +45,7 @@
             <template v-if="!item.model || !item.label.includes(item.model)"
               >{{ item.model || '未指定模型' }} ·
             </template>
-            {{ item.hasApiKey ? '含 Key' : '无 Key' }}</small
+            {{ item.hasApiKey ? ui('含 Key') : ui('无 Key') }}</small
           >
           <small>{{ item.baseUrl }}</small>
         </button>
@@ -54,22 +60,25 @@
         >
           <strong
             >{{ item.model }}
-            <span v-if="isActive(item.baseUrl, item.model)" class="active"
-              >当前已启用</span
-            ></strong
+            <span v-if="isActive(item.baseUrl, item.model)" class="active">{{
+              ui('当前已启用')
+            }}</span></strong
           >
-          <small>{{ item.providerLabel }} · {{ item.baseUrl }} · 无需 Key</small>
+          <small
+            >{{ item.providerLabel }} · {{ item.baseUrl }} {{ ui('· 无需 Key') }}</small
+          >
         </button>
       </div>
       <p v-else-if="noModelsOllama" class="hint">
-        检测到本机 Ollama 服务已运行（{{ noModelsOllama.baseUrl }}），但尚未拉取模型。
-        可执行 <code>ollama pull qwen2.5:7b</code> 后点「重新扫描」。
+        {{ ui('检测到本机 Ollama 服务已运行（') }}{{ noModelsOllama.baseUrl
+        }}{{ ui('），但尚未拉取模型。 可执行') }} <code>ollama pull qwen2.5:7b</code>
+        {{ ui('后点「重新扫描」。') }}
       </p>
       <p v-else-if="stoppedOllama" class="hint">
-        检测到本机已安装 Ollama，但服务未启动。启动后点「重新扫描」。
+        {{ ui('检测到本机已安装 Ollama，但服务未启动。启动后点「重新扫描」。') }}
       </p>
       <p v-else-if="!protectedServices.length" class="hint">
-        未自动扫描到运行中的本机推理服务，可在下方填入地址一键探测。
+        {{ ui('未自动扫描到运行中的本机推理服务，可在下方填入地址一键探测。') }}
       </p>
       <div
         v-for="service in protectedServices"
@@ -77,20 +86,20 @@
         class="config-item"
       >
         <p class="hint">
-          检测到本机鉴权服务（{{ service.baseUrl }}）<template
+          {{ ui('检测到本机鉴权服务（') }}{{ service.baseUrl }}）<template
             v-if="!activeManual || service.baseUrl !== status.config.baseUrl"
-            >· 需填写 API Key 探测或导入配置文件</template
+            >{{ ui('· 需填写 API Key 探测或导入配置文件') }}</template
           >
         </p>
         <button type="button" :disabled="busy" @click="prefill(service.baseUrl)">
-          填入地址
+          {{ ui('填入地址') }}
         </button>
       </div>
       <div class="probe-row" @keydown.enter.prevent="endpointInput && probeEndpoint()">
         <input
           v-model.trim="endpointInput"
-          aria-label="本机或内网模型地址"
-          placeholder="服务地址，如 http://localhost:8000"
+          :aria-label="ui('本机或内网模型地址')"
+          :placeholder="ui('服务地址，如 http://localhost:8000')"
           :disabled="busy"
         />
         <input
@@ -98,12 +107,12 @@
           v-model.trim="endpointKey"
           type="password"
           autocomplete="new-password"
-          aria-label="探测 API Key"
-          placeholder="API Key（可选）"
+          :aria-label="ui('探测 API Key')"
+          :placeholder="ui('API Key（可选）')"
           :disabled="busy"
         />
         <button type="button" :disabled="busy || !endpointInput" @click="probeEndpoint">
-          探测模型
+          {{ ui('探测模型') }}
         </button>
       </div>
       <div v-if="probedModels.length" class="models">
@@ -118,20 +127,20 @@
         >
           <strong
             >{{ name }}
-            <span v-if="isActive(probedBaseUrl, name)" class="active"
-              >当前已启用</span
-            ></strong
+            <span v-if="isActive(probedBaseUrl, name)" class="active">{{
+              ui('当前已启用')
+            }}</span></strong
           >
-          <small>{{ probedBaseUrl }} · 一键启用</small>
+          <small>{{ probedBaseUrl }} {{ ui('· 一键启用') }}</small>
         </button>
       </div>
     </section>
 
     <section class="card">
       <div class="card-head">
-        <strong>② 一键导入本机已有配置</strong>
+        <strong>{{ ui('② 一键导入本机已有配置') }}</strong>
         <button type="button" :disabled="busy" @click="pickFile">
-          选择配置文件 (.env / .json / .toml)
+          {{ ui('选择配置文件 (.env / .json / .toml)') }}
         </button>
       </div>
       <div v-if="otherConfigs.length" class="models">
@@ -140,10 +149,10 @@
             <div class="config-title">
               <strong>{{ item.label }}</strong>
               <span class="pill">{{ scopeLabel[item.networkScope] }}</span>
-              <span class="pill">{{ item.hasApiKey ? '含 Key' : '无 Key' }}</span>
+              <span class="pill">{{ item.hasApiKey ? ui('含 Key') : ui('无 Key') }}</span>
             </div>
             <small>{{ item.model || '未指定模型' }} · {{ item.baseUrl }}</small>
-            <small class="path">{{ item.sourcePath }}</small>
+            <small data-user-content class="path">{{ item.sourcePath }}</small>
           </div>
           <button
             type="button"
@@ -151,42 +160,44 @@
             :disabled="busy || (item.networkScope === 'external' && !allowExternal)"
             @click="importCandidate(item)"
           >
-            一键导入
+            {{ ui('一键导入') }}
           </button>
         </div>
       </div>
-      <p v-else class="hint">可点击右上角选择其他本地 .env / .json / .toml 文件导入。</p>
+      <p v-else class="hint">
+        {{ ui('可点击右上角选择其他本地 .env / .json / .toml 文件导入。') }}
+      </p>
       <label v-if="hasExternalConfig" class="consent">
         <input v-model="allowExternal" type="checkbox" />
-        <span>允许导入并连接公网模型地址（密钥仅在主进程本地安全保存）</span>
+        <span>{{ ui('允许导入并连接公网模型地址（密钥仅在主进程本地安全保存）') }}</span>
       </label>
     </section>
 
     <details class="card">
-      <summary>③ 极简手动填写（地址 + 模型 + Key）</summary>
+      <summary>{{ ui('③ 极简手动填写（地址 + 模型 + Key）') }}</summary>
       <div class="quick-form">
         <div class="row">
-          <select v-model="quickProvider" aria-label="快捷协议">
-            <option value="openai-compatible">OpenAI 兼容</option>
+          <select v-model="quickProvider" :aria-label="ui('快捷协议')">
+            <option value="openai-compatible">{{ ui('OpenAI 兼容') }}</option>
             <option value="anthropic">Anthropic</option>
           </select>
           <input
             v-model.trim="quickBaseUrl"
-            aria-label="快捷服务地址"
+            :aria-label="ui('快捷服务地址')"
             placeholder="https://api.deepseek.com/v1"
           />
         </div>
         <div class="row">
           <input
             v-model.trim="quickModel"
-            aria-label="快捷模型 ID"
-            placeholder="模型名，例如 deepseek-flash"
+            :aria-label="ui('快捷模型 ID')"
+            :placeholder="ui('模型名，例如 deepseek-flash')"
           />
           <input
             v-model.trim="quickKey"
             type="password"
-            aria-label="快捷 API Key"
-            placeholder="API Key（本机可留空）"
+            :aria-label="ui('快捷 API Key')"
+            :placeholder="ui('API Key（本机可留空）')"
             autocomplete="new-password"
           />
         </div>
@@ -196,7 +207,7 @@
           :disabled="busy || !quickBaseUrl || !quickModel"
           @click="saveQuick"
         >
-          保存并启用
+          {{ ui('保存并启用') }}
         </button>
       </div>
     </details>
@@ -204,6 +215,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import type {
   CopilotByokProviderKind,
@@ -331,7 +344,8 @@ function classifyUrl(raw: string): {
 } {
   let text = raw.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(text)) text = 'http://' + text
-  if (!URL.canParse(text) || /[?#@]/.test(text)) throw Error('请输入有效的模型服务地址。')
+  if (!URL.canParse(text) || /[?#@]/.test(text))
+    throw Error(ui('请输入有效的模型服务地址。'))
   const url = new URL(text)
   if (!url.pathname || url.pathname === '/') url.pathname = '/v1'
   const host = url.hostname.toLowerCase()
@@ -378,7 +392,7 @@ function scanAll() {
     ])
     local.value = models
     configs.value = discoveredConfigs
-    return '扫描完成'
+    return ui('扫描完成')
   })
 }
 
@@ -437,7 +451,7 @@ function connect(
     endpointKey.value = ''
     quickKey.value = ''
     const saved = store.status?.config
-    if (!saved) throw Error('无法读取已保存的模型配置。')
+    if (!saved) throw Error(ui('无法读取已保存的模型配置。'))
     emit('updated', saved)
     return check.verify(saved, 'save', input.apiKey)
   }, true)
@@ -451,19 +465,20 @@ function probeEndpoint() {
   return perform(async () => {
     const input = endpoint(endpointInput.value, endpointKey.value)
     if (input.egressPolicy === 'external_allowed' && !allowExternal.value) {
-      throw new Error('该地址属于公网服务，请在下方勾选允许公网或使用「高级配置」。')
+      throw new Error(ui('该地址属于公网服务，请在下方勾选允许公网或使用「高级配置」。'))
     }
     probedModels.value = []
     const result = await store.fetchModels(input).catch((error: unknown) => {
       const detail = connectionError(error, endpointKey.value)
-      if (/HTTP (401|403)/.test(detail)) throw Error(detail + '，请填写或检查 API Key。')
+      if (/HTTP (401|403)/.test(detail))
+        throw Error(detail + ui('，请填写或检查 API Key。'))
       throw error
     })
     probedBaseUrl.value = input.baseUrl!
     probedModels.value = result.models
     return result.models.length
-      ? `发现 ${result.models.length} 个模型，点击即可启用`
-      : '服务已响应，但未返回可用模型'
+      ? ui('发现 {0} 个模型，点击即可启用', result.models.length)
+      : ui('服务已响应，但未返回可用模型')
   })
 }
 
@@ -479,7 +494,7 @@ function pickFile() {
       (item) => item.sourcePath !== picked.config!.sourcePath,
     )
     configs.value = [picked.config, ...existing]
-    return `已识别配置「${picked.config.label}」，点击右侧「一键导入」即可启用`
+    return ui('已识别配置「{0}」，点击右侧「一键导入」即可启用', picked.config.label)
   })
 }
 

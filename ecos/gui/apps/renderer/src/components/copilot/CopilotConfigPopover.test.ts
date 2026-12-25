@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import type { CopilotStatus } from '@ecos-studio/shared'
 import CopilotConfigPopover from './CopilotConfigPopover.vue'
 
@@ -76,6 +77,9 @@ function setup() {
       wrapper.findAll('button').find((b) => b.text().includes(name))!,
   }
 }
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 describe('self-hosted model settings', () => {
   it('reuses a discovered model with one click and no key, displays capability hints', async () => {
     const { wrapper, copilot, button } = setup()
@@ -281,4 +285,20 @@ describe('simple mode local model and config import', () => {
     }
     expect(wrapper.text()).toContain('qwen-local')
   })
+})
+
+it('switches model setup controls in place and keeps the selected source', async () => {
+  const { wrapper, source } = setup()
+  const input = source.element as HTMLSelectElement
+  const selected = input.value
+  useI18n().setLocale('en')
+  await flushPromises()
+  expect(wrapper.attributes('aria-label')).toBe('Copilot settings')
+  expect(source.attributes('aria-label')).toBe('Model source')
+  expect(source.text()).not.toMatch(/\p{Script=Han}/u)
+  useI18n().setLocale('zh-CN')
+  await flushPromises()
+  expect(wrapper.get('select[aria-label="模型来源"]').element).toBe(input)
+  expect(input.value).toBe(selected)
+  wrapper.unmount()
 })
