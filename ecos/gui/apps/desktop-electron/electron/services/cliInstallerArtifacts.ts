@@ -104,7 +104,10 @@ export function buildEnvFileContent(options: BuildEnvFileOptions): string {
       )
     : []
   const frontend = runtimeEnv.ECOS_FE_CLI
-  const frontendDirs = frontend && isAbsolute(frontend) && !temporaryMount(frontend) ? [dirname(frontend)] : []
+  const frontendDirs =
+    frontend && isAbsolute(frontend) && !temporaryMount(frontend)
+      ? [dirname(frontend)]
+      : []
   const pathDirs = [...new Set([...frontendDirs, ...profileTools, ...toolBinDirs])]
   if (eccBinDir && !pathDirs.includes(eccBinDir)) pathDirs.push(eccBinDir)
 

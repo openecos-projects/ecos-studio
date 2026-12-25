@@ -53,6 +53,8 @@ it('scopes the verified compiler and CPU resources to frontend without backend e
     RISCV_TOOLCHAIN: '/riscv-toolchain',
     RISCV_PREFIX: 'riscv64-unknown-elf-',
     ECOS_FE_SOC_ROOT: '/ecc-fe-soc-ysyx-am',
+    ECOS_FE_RESOURCE_SHA256S: 'abc,abc,abc,abc',
+    ECOS_FE_RUNTIME_SHA256: 'abc',
     ECOS_FE_RESOURCE_ROOTS: [
       '/ecc-fe-cpu-rtl',
       '/ecc-fe-soc-ysyx-am',
@@ -82,6 +84,17 @@ it('keeps a dev compiler override and applies backend variables only for backend
   const env = applyEcosupBindingEnv({ ECOS_FE_DEV_ROOT: '/dev/fe' }, binding, 'frontend')
   expect(env.ECOS_FE_COMPILER_ROOT).toBe('/dev/fe')
   expect(env.ECOS_FE_CLI).toBeUndefined()
+  const explicit = applyEcosupBindingEnv(
+    {
+      ECOS_FE_DEV_ROOT: '/dev/fe',
+      ECOS_FE_COMPILER_ROOT: '/dev/fe',
+      ECOS_FE_CLI: '/dev/fe/bin/ecc-fe',
+    },
+    binding,
+    'backend',
+  )
+  expect(explicit.ECOS_FE_CLI).toBe('/dev/fe/bin/ecc-fe')
+  expect(explicit.ECOS_FE_RUNTIME_SHA256).toBeUndefined()
   const backend = applyEcosupBindingEnv({}, binding, 'backend')
   expect(backend).toMatchObject({
     ECOS_ECC_BIN: '/ecc/ecc',
@@ -92,6 +105,7 @@ it('keeps a dev compiler override and applies backend variables only for backend
     ECOS_FE_CLI: '/fe/bin/ecc-fe',
     CHIPCOMPILER_KEPLER_FORMAL_ROOT: '/kepler',
   })
+  expect(backend.ECOS_FE_RUNTIME_SHA256).toBeUndefined()
   expect(backend.PYTHONPATH).toBeUndefined()
 })
 

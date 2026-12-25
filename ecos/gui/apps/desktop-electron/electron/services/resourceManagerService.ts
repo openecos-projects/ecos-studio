@@ -1,5 +1,9 @@
 import { explicitFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
 import {
+  createFrontendRootResolver,
+  type FrontendRpcLaunchResolverOptions,
+} from './frontendRpcRuntime'
+import {
   applyResourcePolicy,
   mergeEcosupTools,
   type ToolInventoryEntry,
@@ -453,6 +457,7 @@ interface RegistryCacheResult {
 }
 
 export interface ResourceManagerServiceOptions {
+  frontendLaunchOptions?: FrontendRpcLaunchResolverOptions
   archiveExtractor?: ArchiveExtractor
   cacheDir?: string
   commandRunner?: CommandRunner
@@ -527,7 +532,12 @@ export class ResourceManagerService {
   private ecosupRoots?: ReturnType<typeof ecosRoots>
   private ecosupRuntime: EcosupRuntimeInfo = { tools: {} }
 
+  private readonly frontendRoot: (env: NodeJS.ProcessEnv) => string | undefined
+
   constructor(options: ResourceManagerServiceOptions = {}) {
+    this.frontendRoot = options.frontendLaunchOptions
+      ? createFrontendRootResolver(options.frontendLaunchOptions)
+      : explicitFrontendDevelopmentRoot
     this.resourcesDir =
       options.resourcesDir ?? join(xdgStateHome(), 'ecos-studio', 'resources')
     this.toolsDir = options.toolsDir ?? join(xdgDataHome(), 'ecos-studio', 'tools')
@@ -905,10 +915,8 @@ export class ResourceManagerService {
       if (eccFeExecutable) {
         env.ECOS_FE_CLI = eccFeExecutable
         env.ECOS_FE_COMPILER_ROOT = entry.path
-        if (options.designTool === 'frontend') {
-          // Same-path rebuilds must replace the already loaded frontend implementation.
-          env.ECOS_FE_RUNTIME_SHA256 = readSha256(entry.sha256) ?? ''
-        }
+        // Include identity when selecting the compiler for terminal and CLI use too.
+        env.ECOS_FE_RUNTIME_SHA256 = readSha256(entry.sha256) ?? ''
       }
       if (runtimeTools.has('riscv-toolchain')) {
         const prefix = detectRiscvPrefix(entry.detected_executables, entry.executable)
@@ -921,7 +929,9 @@ export class ResourceManagerService {
     }
 
     // Use the same frontend in Studio, the integrated terminal and ECC's fe delegate.
-    const developmentRoot = explicitFrontendDevelopmentRoot(baseEnv)
+    const developmentRoot = this.frontendRoot(env)
+    // A same-path compiler update should restart only the frontend sidecar.
+    if (options.designTool !== 'frontend') delete env.ECOS_FE_RUNTIME_SHA256
     if (developmentRoot) {
       const command = join(developmentRoot, 'bin', 'ecc-fe')
       if (await isUsableExecutable(command, options.platform)) {

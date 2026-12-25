@@ -300,7 +300,12 @@ function getDesktopServices() {
     frontendRpcCore.activeWorkspaceDirectory !== null ||
     frontendRpcCore.hasActiveOperations() ||
     frontendRpcCore.hasPendingRuntimeWork()
+  const frontendLaunchOptions = {
+    env: app.isPackaged ? {} : runtimeEnv,
+    frontendRootSearchRoots: app.isPackaged ? [] : [process.cwd(), app.getAppPath()],
+  }
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
+    frontendLaunchOptions,
     verifyIcs55Root: createCachedPdkVerifier(
       () => resolveDurableEccExecutable(eccRuntimeOptions),
       (root, command) =>
@@ -463,11 +468,13 @@ function getDesktopServices() {
     readGrantProvider: projectReadGrantStore,
   })
   const workspaceResourceService = new WorkspaceResourceService({
-    reviewCapabilities: createReviewCapabilities(runtimeEnv, () =>
+    reviewCapabilities: createReviewCapabilities(frontendLaunchOptions, () =>
       runtimeEnvProvider('frontend'),
     ),
-    reviewDoctor: createReviewDoctor(runtimeEnv, () => runtimeEnvProvider('frontend')),
-    readReviewScope: createReviewScopeReader(runtimeEnv, () =>
+    reviewDoctor: createReviewDoctor(frontendLaunchOptions, () =>
+      runtimeEnvProvider('frontend'),
+    ),
+    readReviewScope: createReviewScopeReader(frontendLaunchOptions, () =>
       runtimeEnvProvider('frontend'),
     ),
     projectScopeProvider: projectScopeService,
@@ -521,12 +528,7 @@ function getDesktopServices() {
           )
           if (event) wrappedOnEvent(event)
         },
-        resolveLaunch: createFrontendRpcLaunchResolver({
-          env: app.isPackaged ? {} : runtimeEnv,
-          frontendRootSearchRoots: app.isPackaged
-            ? []
-            : [process.cwd(), app.getAppPath()],
-        }),
+        resolveLaunch: createFrontendRpcLaunchResolver(frontendLaunchOptions),
       })
     },
   })
