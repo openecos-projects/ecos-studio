@@ -449,3 +449,185 @@ fn real_designs_full_feature_and_gpu_parity() {
         );
     }
 }
+
+#[test]
+#[ignore]
+fn real_multistep_signoff_and_presets_v1_vs_v2_parity() {
+    // 1. All 11 StepView::prepare presets across s35932, croc_medium, ysyx210340 (v1 vs v2)
+    let golden_dir = std::env::var("ECOS_REAL_GOLDEN_DIR")
+        .expect("Set ECOS_REAL_GOLDEN_DIR to golden_snapshots directory");
+    let golden_root = Path::new(&golden_dir);
+    let step_presets = [
+        "pre_floorplan",
+        "macro_placement",
+        "post_floorplan",
+        "placement",
+        "cts",
+        "filler",
+        "drc",
+        "routing",
+        "sta",
+        "power_analysis",
+        "EMIR",
+    ];
+    for name in ["s35932", "croc_medium", "ysyx210340"] {
+        let db1 =
+            ChipViewDb::open(&golden_root.join(format!("{name}_v1/geometry.manifest"))).unwrap();
+        let db2 =
+            ChipViewDb::open(&golden_root.join(format!("{name}_v2/geometry.manifest"))).unwrap();
+        let sp1 = Arc::new(SpecialInstancePaths::from_db(&db1));
+        let sp2 = Arc::new(SpecialInstancePaths::from_db(&db2));
+        for step in step_presets {
+            let sv1 = step_view::StepView::prepare(&db1, step, Arc::clone(&sp1)).unwrap();
+            let sv2 = step_view::StepView::prepare(&db2, step, Arc::clone(&sp2)).unwrap();
+            assert_eq!(
+                sv1.show_clock_tree, sv2.show_clock_tree,
+                "{name} step={step} show_clock_tree"
+            );
+            assert_eq!(sv1.objects, sv2.objects, "{name} step={step} objects");
+            assert_eq!(
+                sv1.physical_layers, sv2.physical_layers,
+                "{name} step={step} physical_layers"
+            );
+        }
+        eprintln!("PASS [StepView presets x11] {name}: v1 == v2 across all 11 step presets!");
+    }
+
+    // 2. Real 21-step ysyx210340 workspace: StepCatalog / LVS / DRC / Antenna / STA Timing / EMIR / RUDY
+    let ws_v1_str = std::env::var("ECOS_REAL_WS_V1")
+        .expect("Set ECOS_REAL_WS_V1 to real ysyx210340 base50 workspace");
+    let ws_v2_str = std::env::var("ECOS_REAL_WS_V2")
+        .expect("Set ECOS_REAL_WS_V2 to mirrored v2 ysyx210340 workspace");
+    let ws_v1 = Path::new(&ws_v1_str);
+    let ws_v2 = Path::new(&ws_v2_str);
+
+    // 2a. StepCatalog discovery on v1 & v2 workspaces
+    let catalog_v1 =
+        viewer::StepCatalog::discover(&ws_v1.join("18_sta_ecc/output/geometry/geometry.manifest"));
+    let catalog_v2 =
+        viewer::StepCatalog::discover(&ws_v2.join("18_sta_ecc/output/geometry/geometry.manifest"));
+    let steps_v1 = catalog_v1.step_names_for_test();
+    let steps_v2 = catalog_v2.step_names_for_test();
+    assert!(
+        steps_v2.len() >= 7,
+        "Expected >= 7 v2 steps discovered in StepCatalog, got {:?}",
+        steps_v2
+    );
+    for s in &steps_v2 {
+        assert!(
+            steps_v1.contains(s),
+            "v2 StepCatalog entry {s:?} missing from v1 StepCatalog {steps_v1:?}"
+        );
+    }
+    eprintln!(
+        "PASS [StepCatalog] v1 discovered {} steps, v2 discovered {} mirrored v2 steps: {:?}",
+        steps_v1.len(),
+        steps_v2.len(),
+        steps_v2
+    );
+
+    // 2b. Step analysis sidecars parity: LVS, DRC, Antenna, STA, EMIR
+    for (dir_name, step_label) in [
+        ("13_lvs_ecc", "lvs"),
+        ("14_drc_ecc", "drc"),
+        ("15_antenna_check_ecc", "antenna_check"),
+        ("18_sta_ecc", "sta"),
+        ("20_emir_ecc", "emir"),
+    ] {
+        let m1 = ws_v1
+            .join(dir_name)
+            .join("output/geometry/geometry.manifest");
+        let m2 = ws_v2
+            .join(dir_name)
+            .join("output/geometry/geometry.manifest");
+        let db1 = ChipViewDb::open(&m1).unwrap_or_else(|e| panic!("open {m1:?}: {e}"));
+        let db2 = ChipViewDb::open(&m2).unwrap_or_else(|e| panic!("open {m2:?}: {e}"));
+        assert_eq!(db1.snapshot().manifest().schema_version, 1);
+        assert_eq!(db2.snapshot().manifest().schema_version, 2);
+
+        let a1 = analysis_loader::load_analysis_summary_for_test(Some(step_label), &db1);
+        let a2 = analysis_loader::load_analysis_summary_for_test(Some(step_label), &db2);
+        assert_eq!(a1, a2, "{dir_name} AnalysisData parity failed!");
+        assert!(
+            a2.drc_error.is_none(),
+            "{dir_name} drc error: {:?}",
+            a2.drc_error
+        );
+        assert!(
+            a2.antenna_error.is_none(),
+            "{dir_name} antenna error: {:?}",
+            a2.antenna_error
+        );
+        assert!(
+            a2.map_error.is_none(),
+            "{dir_name} map error: {:?}",
+            a2.map_error
+        );
+        eprintln!("PASS [{dir_name}] AnalysisData v1 == v2: {a2:?}");
+
+        if dir_name == "18_sta_ecc" {
+            let feat1 = ws_v1.join("18_sta_ecc/feature");
+            let feat2 = ws_v2.join("18_sta_ecc/feature");
+            let t1 = timing::TimingPanelState::load(&feat1, &db1);
+            let t2 = timing::TimingPanelState::load(&feat2, &db2);
+            assert!(t2.has_paths(), "18_sta_ecc must load real STA timing paths");
+            assert_eq!(
+                t1.analysis().paths.len(),
+                t2.analysis().paths.len(),
+                "STA path count"
+            );
+            assert_eq!(
+                t1.analysis().corners.len(),
+                t2.analysis().corners.len(),
+                "STA corner count"
+            );
+            let check_n = t2.analysis().paths.len().min(10);
+            for i in 0..check_n {
+                let g1 = t1.resolve_path_summary_for_test(i, &db1).unwrap();
+                let g2 = t2.resolve_path_summary_for_test(i, &db2).unwrap();
+                assert_eq!(g1.0, g2.0, "STA path[{i}] bbox mismatch");
+                assert_eq!(g1.1, g2.1, "STA path[{i}] stage anchor_bboxes mismatch");
+                assert_eq!(g1.3, g2.3, "STA path[{i}] missing_anchor_count mismatch");
+                assert_eq!(g1.4, g2.4, "STA path[{i}] missing_net_count mismatch");
+                assert_eq!(g1.5, g2.5, "STA path[{i}] untrimmed_net_count mismatch");
+                assert_eq!(g1.6, g2.6, "STA path[{i}] net_count mismatch");
+            }
+            eprintln!(
+                "PASS [18_sta_ecc Timing] {} paths across {} corners; top {} paths resolved identically (bbox, all stage anchors, nets) on v1 & v2!",
+                t2.analysis().paths.len(),
+                t2.analysis().corners.len(),
+                check_n
+            );
+        }
+
+        if dir_name == "20_emir_ecc" {
+            assert!(
+                a2.map_count > 0,
+                "Expected non-empty native EM/IR maps, got {}",
+                a2.map_count
+            );
+            let ir_path = ws_v2.join("20_emir_ecc/report/ir_drop.json");
+            let ir_rails =
+                crate::ir_drop::load(&ws_v2.join("20_emir_ecc/report"), &ir_path).unwrap();
+            assert!(
+                !ir_rails.is_empty(),
+                "Expected non-empty ir_drop.json rails"
+            );
+            eprintln!(
+                "PASS [20_emir_ecc EM/IR] {} native maps + {} IR drop rails loaded cleanly!",
+                a2.map_count,
+                ir_rails.len()
+            );
+        }
+    }
+
+    // 2c. Real 06_placement_dreamplace RUDY heatmap discovery
+    let rudy_root = ws_v1.join("06_placement_dreamplace/feature");
+    let rudy_cat = MapCatalog::discover(&rudy_root).unwrap();
+    let rudy_maps: usize = rudy_cat.categories.iter().map(|c| c.items.len()).sum();
+    assert!(rudy_maps > 0, "Expected placement RUDY heatmaps");
+    eprintln!(
+        "PASS [06_placement_dreamplace] discovered {} RUDY/placement heatmaps cleanly!",
+        rudy_maps
+    );
+}

@@ -777,6 +777,35 @@ impl TimingPanelState {
         self.selected_bbox()
     }
 
+    #[cfg(test)]
+    pub(super) fn resolve_path_summary_for_test(
+        &self,
+        path_index: usize,
+        db: &ChipViewDb,
+    ) -> Option<(
+        Option<Rect32>,
+        Vec<Option<Rect32>>,
+        Vec<usize>,
+        usize,
+        usize,
+        usize,
+        usize,
+    )> {
+        let path = self.analysis.paths.get(path_index)?;
+        let geom = resolve_timing_path_geometry(db, path);
+        let stage_bboxes = geom.stages.iter().map(|s| s.anchor_bbox).collect();
+        let stage_pin_counts = geom.stages.iter().map(|s| s.pin_shapes.len()).collect();
+        Some((
+            geom.bbox,
+            stage_bboxes,
+            stage_pin_counts,
+            geom.missing_anchor_count,
+            geom.missing_net_count,
+            geom.untrimmed_net_count,
+            geom.net_count,
+        ))
+    }
+
     fn visible_path_indices(&self) -> Vec<usize> {
         let mut paths = self
             .analysis

@@ -205,6 +205,11 @@ pub(in crate::app) struct StepCatalog {
     error: Option<String>,
 }
 impl StepCatalog {
+    #[cfg(test)]
+    pub(in crate::app) fn step_names_for_test(&self) -> Vec<String> {
+        self.steps.iter().map(|s| s.step.clone()).collect()
+    }
+
     pub(in crate::app) fn discover(path: &Path) -> Self {
         let mut catalog = Self::default();
         let Ok(active) = path.canonicalize() else {
