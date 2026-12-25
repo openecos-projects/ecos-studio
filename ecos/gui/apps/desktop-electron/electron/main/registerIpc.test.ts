@@ -357,6 +357,13 @@ function registerHandlers() {
     },
     frontendRpcRuntimeService: {
       cancelOperationLegacy: vi.fn(),
+      rtlVersion: vi.fn(),
+      rtlProject: vi.fn(),
+      rtlHistory: vi.fn(),
+      commitRtl: vi.fn(),
+      inspectInputs: vi.fn(),
+      updateSources: vi.fn(),
+      isWorkspaceRuntimeActive: vi.fn(),
       catalogList: vi.fn(),
       closeWorkspace: vi.fn(),
       createWorkspace: vi.fn(),
@@ -510,6 +517,72 @@ describe('registerIpc', () => {
     expect(Array.from(handlers.keys()).sort()).toEqual(
       Object.values(desktopApiIpcChannels).sort(),
     )
+  })
+
+  it('scopes source selection changes to the inspecting window and current revision', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = { id: 7 }
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'frontend-inputs-')))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const runtime = services.frontendRpcRuntimeService
+    services.workspaceService.getProjectRoot.mockResolvedValue(root)
+    runtime.rpcHello.mockResolvedValue({
+      capabilities: ['project.inspect', 'project.update_sources'],
+    })
+    const inputs = {
+      kind: 'project_inputs',
+      layout: 'workspace',
+      root,
+      design_kind: 'generic_rtl',
+      design: 'unit',
+      top: 'top',
+      clock: 'clk',
+      selection: { revision: 'first', paths: [] },
+      files: [],
+      defines: [],
+      extensions: [],
+      unsupported: [],
+      runs: [],
+    }
+    runtime.inspectInputs.mockResolvedValue(inputs)
+    const updated = {
+      ...inputs,
+      selection: { revision: 'second', paths: [join(root, 'rtl', 'top.v')] },
+    }
+    runtime.updateSources.mockResolvedValue(updated)
+    const change = {
+      root,
+      revision: 'first',
+      paths: updated.selection.paths,
+      create: { 'top.v': 'module top; endmodule' },
+    }
+    const save = handlers.get(desktopApiIpcChannels.workspaceSaveFrontendSources)!
+    await handlers.get(desktopApiIpcChannels.workspaceFrontendInputs)!({ sender })
+    await expect(save({ sender: { id: 8 } }, change)).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/Reopen/) },
+    })
+    const openFolder = handlers.get(desktopApiIpcChannels.workspaceOpenFrontendDirectory)!
+    await expect(openFolder({ sender }, root, join(root, '..'))).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/inside/) },
+    })
+    await expect(openFolder({ sender: { id: 8 } }, root, root)).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/Reopen/) },
+    })
+    runtime.isWorkspaceRuntimeActive.mockReturnValueOnce(true)
+    await expect(save({ sender }, change)).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/current run/) },
+    })
+    expect(runtime.updateSources).not.toHaveBeenCalled()
+    await expect(save({ sender }, change)).resolves.toEqual(updated)
+    await expect(save({ sender }, change)).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/changed/) },
+    })
+    expect(runtime.updateSources).toHaveBeenCalledExactlyOnceWith(change)
   })
 
   it('scans Studio storage and scopes folder access to the inspecting window', async () => {

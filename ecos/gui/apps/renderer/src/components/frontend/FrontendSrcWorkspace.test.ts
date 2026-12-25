@@ -56,3 +56,74 @@ it('filters paths and emits exact file positions for content matches while ignor
   expect(wrapper.emitted('open-source')).toEqual([[second, { line: 2, column: 3 }]])
   wrapper.unmount()
 })
+
+const workspace = vi.hoisted(() => ({
+  frontendInputs: vi.fn(),
+  listFrontendDirectory: vi.fn(async () => [
+    { name: 'dut.sv', path: '/work/dut.sv', directory: false },
+  ]),
+  saveFrontendSources: vi.fn(),
+}))
+vi.mock('@/platform/desktop', () => ({ getDesktopApi: () => ({ workspace }) }))
+
+it('uses Files even with prepared sources and keeps the draft across searches', async () => {
+  const path = '/work/dut.sv'
+  const item = { path, label: 'dut.sv' }
+  const report = {
+    root: '/work',
+    files: [{ role: 'source', path, origin: 'design.f' }],
+    selection: { paths: [path], revision: 'one' },
+    defines: [],
+    extensions: [],
+    unsupported: [],
+  }
+  workspace.frontendInputs.mockResolvedValueOnce(report)
+  const w = mount(FrontendSrcWorkspace, {
+    props: {
+      genericRtl: true,
+      activeSource: null,
+      sourceFocusTarget: null,
+      sourceItems: [item],
+      sourceArtifacts: [item],
+      projectPath: '/work',
+      fileIcon: () => '',
+      shortPath: (p: string) => p,
+      sourceDiagnosticLabel: () => '',
+      sourceDisplayName: (i) => i.label,
+    },
+    global: { stubs: { FrontendSourceEditor: true } },
+  })
+  await flushPromises()
+  const click = async (text: string) =>
+    w
+      .findAll('button')
+      .find((b) => b.text().trim().startsWith(text))!
+      .trigger('click')
+  expect(w.get('.manager').isVisible()).toBe(true)
+  await w.get('.disk').trigger('click')
+  expect(w.emitted('open-source')).toEqual([[item]])
+  await click('New file')
+  await w.get('.new input').setValue('defs.svh')
+  await click('Sources')
+  expect(w.get('.source-search').isVisible()).toBe(true)
+  await click('Files')
+  await click('Add to list')
+  await w.setProps({ inputsBlocked: true })
+  expect(w.get('footer .primary').attributes('disabled')).toBeDefined()
+  await w.setProps({ inputsBlocked: false })
+  workspace.saveFrontendSources.mockResolvedValueOnce({
+    ...report,
+    selection: { revision: 'two', paths: [path, '/work/include/defs.svh'] },
+  })
+  await click('Save changes')
+  await flushPromises()
+  expect(w.emitted('refresh')).toHaveLength(1)
+  expect(w.get('.manager').attributes('data-dirty')).toBe('false')
+  expect(workspace.frontendInputs).toHaveBeenCalledTimes(1)
+  expect(workspace.saveFrontendSources).toHaveBeenCalledWith(
+    expect.objectContaining({ paths: [path, '/work/include/defs.svh'] }),
+  )
+  expect(w.text()).not.toContain('Design inputs')
+  expect(w.get('[title="/work"]').attributes('aria-expanded')).toBe('true')
+  w.unmount()
+})

@@ -26,6 +26,21 @@ function restoreWindow() {
 }
 
 describe('workspace desktop bridge', () => {
+  it('sends explicit copy and flat folder options only with RTL selections', async () => {
+    const create = vi.fn().mockResolvedValue({ directory: '/demo', workspaceHandle: 'h' })
+    setWindow({ ecosDesktop: { runtime: { workspace: { create } } } })
+    const options = {
+      designTool: 'frontend',
+      frontend_design_kind: 'generic_rtl',
+      rtl_import_mode: 'copy',
+      rtl_preserve_structure: false,
+    } as const
+    await createWorkspaceApi({ ...options, rtl_list: ['/a.v'] })
+    expect(create.mock.calls[0][0].payload).toMatchObject(options)
+    await createWorkspaceApi({ ...options, filelist: '/a.f' })
+    expect(create.mock.calls[1][0].payload).not.toHaveProperty('rtl_import_mode')
+    expect(create.mock.calls[1][0].payload).not.toHaveProperty('rtl_preserve_structure')
+  })
   it('sends the generic RTL profile and inputs through the frontend RPC bridge', async () => {
     const create = vi.fn(async (payload: unknown) => {
       expect(() => structuredClone(payload)).not.toThrow()

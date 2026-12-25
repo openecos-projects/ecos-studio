@@ -319,6 +319,7 @@ const desktopApi: DesktopApi = {
       ),
   },
   dialog: {
+    openFrontend: () => invokeDesktop(desktopApiIpcChannels.dialogOpenFrontend),
     pickDirectory: (options?: DesktopDirectoryDialogOptions) =>
       invokeDesktop(desktopApiIpcChannels.dialogPickDirectory, options),
     pickFiles: (options?: DesktopFileDialogOptions) =>
@@ -328,6 +329,57 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.dialogPickRtlSources, options),
   },
   workspace: {
+    openFrontendDirectory: (root, folder) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceOpenFrontendDirectory, root, folder),
+    listFrontendDirectory: (root, folder) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceListFrontendDirectory, root, folder),
+    pickFrontendSources: (root) =>
+      invokeDesktop(desktopApiIpcChannels.workspacePickFrontendSources, root),
+    saveFrontendSources: (change) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceSaveFrontendSources, change),
+    frontendRtlProject: (root) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceFrontendRtlProject, root),
+    frontendRtlHistory: (root) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceFrontendRtlHistory, root),
+    commitFrontendRtl: (root, message, expectedHead) =>
+      invokeDesktop(
+        desktopApiIpcChannels.workspaceCommitFrontendRtl,
+        root,
+        message,
+        expectedHead,
+      ),
+    listFrontendArtifacts: (root, folder) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceListFrontendArtifacts, root, folder),
+    readFrontendArtifact: (root, path) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceReadFrontendArtifact, root, path),
+    openFrontendArtifacts: (root, folder) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceOpenFrontendArtifacts, root, folder),
+    frontendRevisionFiles: (root, revision) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceFrontendRevisionFiles, root, revision),
+    readFrontendRevision: (root, revision, path) =>
+      invokeDesktop(
+        desktopApiIpcChannels.workspaceReadFrontendRevision,
+        root,
+        revision,
+        path,
+      ),
+    exportFrontendRevision: (root, revision) =>
+      invokeDesktop(
+        desktopApiIpcChannels.workspaceExportFrontendRevision,
+        root,
+        revision,
+      ),
+    restoreFrontendRevision: (root, revision) =>
+      invokeDesktop(
+        desktopApiIpcChannels.workspaceRestoreFrontendRevision,
+        root,
+        revision,
+      ),
+    frontendInputs: () => invokeDesktop(desktopApiIpcChannels.workspaceFrontendInputs),
+    closeFrontendPreview: (root) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceCloseFrontendPreview, root),
+    previewFrontendInput: (path) =>
+      invokeDesktop(desktopApiIpcChannels.workspacePreviewFrontendInput, path),
     resetLayoutEdits: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceResetLayoutEdits, request),
     readLayoutEditSummary: (request) =>

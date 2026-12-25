@@ -74,6 +74,8 @@ export interface WorkspaceConfig {
   origin_def: string
   origin_verilog: string
   rtl_list: string[]
+  rtl_import_mode?: 'link' | 'copy'
+  rtl_preserve_structure?: boolean
   filelist?: string
   /** ECC-FE handoff manifest (or its directory) for `ecc rtl import --from-fe`. */
   fe_handoff?: string

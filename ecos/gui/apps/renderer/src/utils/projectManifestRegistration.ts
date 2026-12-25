@@ -6,7 +6,8 @@ import type { WorkspaceConfig } from '@/types'
 import { getDesktopApi } from '@/platform/desktop'
 import { mutateProjectManifest } from '@/api/projectManifest'
 import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
-import { readOptionalProjectTextFile } from '@/utils/projectFiles'
+import { restoreGeneratedRtlSources } from './frontendWorkspaceReconfigure'
+import { readOptionalProjectTextFile, readProjectTextFile } from '@/utils/projectFiles'
 import { readProjectManagementManifest } from '@/utils/projectManagementRead'
 import { rememberProjectHistoryEntry } from '@/utils/projectHistory'
 
@@ -137,6 +138,22 @@ export async function registerProjectManagedWorkspace(
   let registeredProjectRoot: string | null = null
 
   try {
+    let config = input.config
+    // ECC-FE chooses copy names, including any collision suffixes. Read the
+    // generated list only while its owner is the active read root.
+    const copied =
+      config?.designTool === 'frontend' &&
+      config.rtl_import_mode === 'copy' &&
+      config.rtl_list.length &&
+      !config.filelist &&
+      !config.parameters.rtl_revision
+    const shared = copied && config?.parameters.rtl_project_root
+    const workspaceList =
+      copied && !shared
+        ? await readProjectTextFile('origin/.rtl_sources.f', {
+            projectPath: workspacePath,
+          })
+        : undefined
     registeredProjectRoot = await registerLocalProjectRoot(projectRoot)
     if (!registeredProjectRoot) {
       warn(
@@ -144,6 +161,16 @@ export async function registerProjectManagedWorkspace(
         'Workspace was created. The project root could not be registered, so project.json was not updated.',
       )
       return
+    }
+
+    if (config && copied) {
+      const listing =
+        workspaceList ??
+        (await readProjectTextFile('.ecos/origin/.rtl_sources.f', {
+          projectPath: registeredProjectRoot,
+        }))
+      config = { ...config, parameters: { ...config.parameters } }
+      restoreGeneratedRtlSources(config, listing)
     }
 
     const projectName =
@@ -208,7 +235,7 @@ export async function registerProjectManagedWorkspace(
             optionalString(input.config?.flow_config?.end_step),
           isFrontend,
         ),
-        config: input.config,
+        config,
       },
     })
     if (input.config?.designTool === 'frontend') {

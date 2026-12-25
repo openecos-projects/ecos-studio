@@ -7,6 +7,8 @@
       <FrontendSrcWorkspace
         v-show="isGlobalSrcView || sourceWaveSplit"
         :key="sourceDraftScope"
+        :generic-rtl="isGenericRtl"
+        :inputs-blocked="inputsBlocked"
         :project-path="currentProject?.path"
         :active-source="activeSource"
         :finding="sourceFinding"
@@ -2877,6 +2879,13 @@ const logContent = ref('')
 const sourceWaveSplit = ref(false)
 const sourceDraftScope = computed(() =>
   frontendSourceDraftScope(currentProject.value?.path, workspaceSession.value.sessionId),
+)
+const inputsBlocked = computed(
+  () =>
+    isFlowExecutionActiveForWorkspace(currentProject.value?.path || '') ||
+    Array.from(frontendSourceDraftSession(sourceDraftScope.value).drafts.values()).some(
+      (draft) => draft.dirty || draft.saveToken,
+    ),
 )
 const activeSource = ref<FrontendSourceSelection | null>(null)
 const activeWaveform = ref<WaveSelection | null>(null)

@@ -551,6 +551,14 @@ export class WorkspaceService {
   async writeProjectTextFile(path: string, content: string): Promise<void> {
     const canonicalPath =
       await this.projectScopeProvider.requestWritableProjectPathAccess(path)
+    const activeRoot = await this.projectScopeProvider.getProjectRoot()
+    if (
+      /^origin\/(rtl|include)\//.test(
+        normalizeRelativePathForMatch(relative(activeRoot, canonicalPath)),
+      )
+    ) {
+      throw new Error('Workspace RTL snapshots are read only.')
+    }
     if (
       basename(canonicalPath) === 'db_ecc.json' &&
       basename(dirname(canonicalPath)) === 'config'

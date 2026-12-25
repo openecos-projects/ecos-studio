@@ -1,5 +1,15 @@
 <template>
-  <div class="h-full w-full overflow-y-auto bg-(--bg-primary) text-(--text-primary)">
+  <FrontendProjectPreview
+    v-if="preview"
+    :inputs="preview"
+    @back="preview = null"
+    @updated="preview = $event"
+    @open-run="openSelected"
+  />
+  <div
+    v-else
+    class="h-full w-full overflow-y-auto bg-(--bg-primary) text-(--text-primary)"
+  >
     <main class="mx-auto w-full max-w-[1040px] px-6 py-5">
       <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -22,6 +32,8 @@
           <button
             type="button"
             :class="secondaryActionClass"
+            :disabled="opening"
+            title="Open an ECC-FE project or workspace"
             @click="handleOpenWorkspace"
           >
             <i class="ri-folder-open-line" aria-hidden="true"></i>
@@ -99,6 +111,8 @@
             <button
               type="button"
               :class="secondaryActionClass"
+              :disabled="opening"
+              title="Open an ECC-FE project or workspace"
               @click="handleOpenWorkspace"
             >
               Open Workspace
@@ -221,6 +235,8 @@
 </template>
 
 <script setup lang="ts">
+import type { FrontendInputs } from '@ecos-studio/shared'
+import FrontendProjectPreview from '@/components/frontend/FrontendProjectPreview.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus, WorkspaceConfig } from '../types'
@@ -309,9 +325,39 @@ const goToProjects = () => {
   router.push('/projects')
 }
 
+const preview = ref<FrontendInputs | null>(null)
+const opening = ref(false)
+
+async function openSelected(path: string) {
+  const selected = frontendProjects.value.find((item) => item.path === path)
+  await handleOpenRecent(
+    selected ?? {
+      path,
+      id: path,
+      name: path.split('/').pop() || path,
+      lastOpened: new Date(),
+      designTool: 'frontend',
+    },
+  )
+}
+
 const handleOpenWorkspace = async () => {
-  const success = await openProject(undefined, { designTool: 'frontend' })
-  if (success) router.push('/workspace')
+  if (opening.value) return
+  opening.value = true
+  try {
+    const result = await getDesktopApi().dialog.openFrontend()
+    if (!result) return
+    if (typeof result === 'string') await openSelected(result)
+    else preview.value = result
+  } catch (error) {
+    showToast({
+      severity: 'error',
+      summary: 'Cannot open frontend project',
+      detail: error instanceof Error ? error.message : String(error),
+    })
+  } finally {
+    opening.value = false
+  }
 }
 
 const handleOpenRecent = async (project: Project) => {
