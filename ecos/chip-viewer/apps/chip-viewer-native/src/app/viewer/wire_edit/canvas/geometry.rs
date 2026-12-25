@@ -99,13 +99,11 @@ impl LoadedViewer {
         };
         let bounds = around(raw, slop);
         let mut nearest = None;
-        for shape in self
-            .db
-            .query_layer_intersect_records(layer.layer_id, bounds)
+        for shape in
+            self.db
+                .query_layer_primitives(layer.layer_id, bounds, PrimitiveDetailMode::FullDetail)
         {
-            let Some(owner) = self.db.owner_for_shape(shape) else {
-                continue;
-            };
+            let owner = &shape.owner_ref;
             if matches!(
                 OwnerType::from_raw(owner.owner_type),
                 Some(
@@ -128,19 +126,21 @@ impl LoadedViewer {
             let metal = |name: &str| {
                 let mut boxes = Vec::new();
                 if let Some(layer) = self.layers.iter().find(|l| l.name == name) {
-                    for shape in self
-                        .db
-                        .query_layer_intersect_records(layer.layer_id, bounds)
-                    {
-                        if self.wires.suppressed_shapes.contains(&shape.id) {
+                    for shape in self.db.query_layer_primitives(
+                        layer.layer_id,
+                        bounds,
+                        PrimitiveDetailMode::FullDetail,
+                    ) {
+                        if self.wires.suppressed_shapes.contains(&shape.shape_id) {
                             continue;
                         }
-                        if self.db.owner_for_shape(shape).is_some_and(|o| {
+                        if {
+                            let o = &shape.owner_ref;
                             matches!(
                                 OwnerType::from_raw(o.owner_type),
                                 Some(OwnerType::NetWireSegment | OwnerType::SpecialWireSegment)
                             ) && self.db.owner_name(o) == Some(self.wire_tools.net.as_str())
-                        }) {
+                        } {
                             let b = shape.bbox;
                             boxes.push([b.lx, b.ly, b.hx, b.hy]);
                         }
@@ -236,7 +236,7 @@ impl LoadedViewer {
         for id in self.pick_shape_stack_at(pos, world, canvas, layers, slop) {
             if !self.wires.suppressed_shapes.contains(&id) {
                 hits.push((
-                    self.db.find_shape(id).map(|s| s.layer_id) != active,
+                    self.db.resolve_shape_id(id).map(|s| s.layer_id) != active,
                     WirePick::Snapshot(id),
                 ));
             }

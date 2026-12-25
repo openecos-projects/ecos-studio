@@ -415,4 +415,23 @@ mod tests {
         drop(db);
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn search_worker_resolves_v2_wire_and_macro_matches() {
+        crate::v2_fixture::pair(|_v1, db| {
+            let request = SearchRequest {
+                generation: 0,
+                query: "data".into(),
+                mode: SearchMode::Net,
+                pattern_mode: SearchPatternMode::Literal,
+                db: Arc::new(db),
+            };
+            let result = run_search(&request, &|| true).expect("search completes");
+            assert!(result.matches.iter().any(|item| item.shape_id == 2));
+            assert!(result
+                .matches
+                .iter()
+                .all(|item| item.bbox.lx <= item.bbox.hx));
+        });
+    }
 }

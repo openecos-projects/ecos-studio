@@ -121,11 +121,19 @@ impl MacroNets {
                                 || name.is_empty();
                             let endpoint_instance = if io { "" } else { name };
                             let pin = db
-                                .query_endpoint_pin_name(endpoint_instance, &endpoint.pin_name)
-                                .into_iter()
-                                .filter_map(|id| db.find_shape(id))
-                                .map(|shape| shape.bbox)
-                                .reduce(rect_union)
+                                .resolve_endpoint_pins(&[(endpoint_instance, &endpoint.pin_name)])
+                                .first()
+                                .and_then(|geometry| geometry.pin_bbox)
+                                .or_else(|| {
+                                    db.query_endpoint_pin_name(
+                                        endpoint_instance,
+                                        &endpoint.pin_name,
+                                    )
+                                    .into_iter()
+                                    .filter_map(|id| db.resolve_shape_id(id))
+                                    .map(|shape| shape.bbox)
+                                    .reduce(rect_union)
+                                })
                                 .map(center);
                             if io {
                                 return pin.map(Endpoint::Io);

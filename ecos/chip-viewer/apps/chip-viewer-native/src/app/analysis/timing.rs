@@ -462,13 +462,13 @@ impl TimingPanelState {
             TimingOverlayMode::Routed | TimingOverlayMode::Both
         ) {
             for shape_id in &geometry.wire_shape_ids {
-                let Some(shape) = db.find_shape(*shape_id) else {
+                let Some(shape) = db.resolve_shape_id(*shape_id) else {
                     continue;
                 };
                 if !shape.bbox.intersects(viewport) {
                     continue;
                 }
-                let shape_geometry = db.shape_geometry(shape);
+                let shape_geometry = shape.geometry;
                 let outer = egui::Stroke::new(
                     2.2_f32,
                     egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
@@ -484,13 +484,13 @@ impl TimingPanelState {
                 (&geometry.capture_clock_path, CAPTURE_CLOCK_COLOR),
             ] {
                 for shape_id in &clock_path.wire_shape_ids {
-                    let Some(shape) = db.find_shape(*shape_id) else {
+                    let Some(shape) = db.resolve_shape_id(*shape_id) else {
                         continue;
                     };
                     if !shape.bbox.intersects(viewport) {
                         continue;
                     }
-                    let shape_geometry = db.shape_geometry(shape);
+                    let shape_geometry = shape.geometry;
                     let outer = egui::Stroke::new(
                         2.6_f32,
                         egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
@@ -555,13 +555,13 @@ impl TimingPanelState {
                     .and_then(|route_index| geometry.stages.get(route_index))
             {
                 for shape_id in &route_geometry.wire_shape_ids {
-                    let Some(shape) = db.find_shape(*shape_id) else {
+                    let Some(shape) = db.resolve_shape_id(*shape_id) else {
                         continue;
                     };
                     if !shape.bbox.intersects(viewport) {
                         continue;
                     }
-                    let shape_geometry = db.shape_geometry(shape);
+                    let shape_geometry = shape.geometry;
                     paint_shape_overlay(
                         painter,
                         shape_geometry,
@@ -923,7 +923,7 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
             if anchor_bbox.is_none() {
                 anchor_bbox = shape_ids
                     .first()
-                    .and_then(|shape_id| db.find_shape(*shape_id))
+                    .and_then(|shape_id| db.resolve_shape_id(*shape_id))
                     .map(|shape| shape.bbox);
             }
         }
@@ -977,7 +977,7 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.find_shape(shape_id) {
+            if let Some(shape) = db.resolve_shape_id(shape_id) {
                 expand_bbox(&mut geometry.bbox, shape.bbox);
                 expand_bbox(&mut stage_wire_bbox, shape.bbox);
             }
@@ -1121,7 +1121,7 @@ fn resolve_timing_clock_path_geometry(
             if anchor_bbox.is_none() {
                 anchor_bbox = shape_ids
                     .first()
-                    .and_then(|shape_id| db.find_shape(*shape_id))
+                    .and_then(|shape_id| db.resolve_shape_id(*shape_id))
                     .map(|shape| shape.bbox);
             }
         } else if stage_index > 0 {
@@ -1170,7 +1170,7 @@ fn resolve_timing_clock_path_geometry(
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.find_shape(shape_id) {
+            if let Some(shape) = db.resolve_shape_id(shape_id) {
                 expand_bbox(&mut geometry.bbox, shape.bbox);
                 expand_bbox(&mut stage_wire_bbox, shape.bbox);
             }
@@ -1285,14 +1285,12 @@ fn trim_net_route_shapes(
     let nodes = shape_ids
         .iter()
         .filter_map(|shape_id| {
-            let shape = db.find_shape(*shape_id)?;
-            let owner = db.owner_for_shape(shape)?;
-            let is_via = OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via);
+            let shape = db.resolve_shape_id(*shape_id)?;
             Some(TimingRouteShape {
                 shape_id: *shape_id,
                 layer_id: shape.layer_id,
                 bbox: shape.bbox,
-                is_via,
+                is_via: shape.owner_type == OwnerType::Via,
             })
         })
         .collect::<Vec<_>>();
@@ -1986,5 +1984,39 @@ mod tests {
         assert_eq!(endpoint.anchor_bbox, None);
         assert!(route.stages.is_empty());
         assert!(route.wire_shape_ids.is_empty());
+    }
+
+    #[test]
+    fn timing_route_trim_keeps_three_layer_via_connection_in_v2() {
+        crate::v2_fixture::pair(|_v1, db| {
+            let nodes = db.shape_parts(3).collect::<Vec<_>>();
+            assert_eq!(
+                nodes
+                    .iter()
+                    .map(|part| part.layer_id)
+                    .collect::<BTreeSet<_>>(),
+                BTreeSet::from([1, 2, 3])
+            );
+            let route = trim_net_route_shapes(
+                &db,
+                &[2, 3],
+                Rect32 {
+                    lx: 490,
+                    ly: 390,
+                    hx: 510,
+                    hy: 410,
+                },
+                Rect32 {
+                    lx: 800,
+                    ly: 350,
+                    hx: 850,
+                    hy: 420,
+                },
+            );
+            assert!(
+                route.is_some(),
+                "v2 wire route must cross the expanded via layers"
+            );
+        });
     }
 }

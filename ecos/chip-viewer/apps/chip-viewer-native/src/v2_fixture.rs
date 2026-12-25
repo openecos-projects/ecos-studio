@@ -368,3 +368,44 @@ pub(crate) fn pair(run: impl FnOnce(ChipViewDb, ChipViewDb)) {
     run(open(1), open(2));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(test)]
+mod v2_regressions {
+    use super::*;
+    use chipgeom_format::{OwnerType, Point32};
+
+    #[test]
+    fn v2_macro_instances_via_parts_and_selection_queries_are_available() {
+        pair(|_v1, v2| {
+            let macro_shape = crate::macro_staging::instance_shape(&v2, "U1")
+                .expect("v2 macro instance resolves by instance name");
+            assert_eq!(macro_shape.owner_type, OwnerType::InstanceBBox);
+            assert_eq!(macro_shape.bbox, rect(100, 100, 700, 700));
+            assert_eq!(v2.primitive_name(&macro_shape), Some("U1"));
+
+            let via_parts = v2.shape_parts(3).collect::<Vec<_>>();
+            assert_eq!(
+                via_parts.len(),
+                3,
+                "all bottom/cut/top via rectangles resolve"
+            );
+            assert_eq!(
+                via_parts
+                    .iter()
+                    .map(|part| part.layer_id)
+                    .collect::<Vec<_>>(),
+                [1, 2, 3]
+            );
+            assert!(via_parts
+                .iter()
+                .all(|part| part.owner_type == OwnerType::Via));
+
+            let picked =
+                v2.pick_primitives_where(&[1, 2, 3], Point32 { x: 500, y: 400 }, 1.0, |_| true);
+            assert!(picked
+                .iter()
+                .any(|part| part.shape_id == 3 && part.owner_type == OwnerType::Via));
+            assert!(v2.resolve_shape_id(3).is_some());
+        });
+    }
+}

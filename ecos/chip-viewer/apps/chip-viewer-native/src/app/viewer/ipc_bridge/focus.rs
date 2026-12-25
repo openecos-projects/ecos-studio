@@ -87,8 +87,8 @@ impl LoadedViewer {
                 let shape = ids
                     .as_ref()
                     .and_then(|ids| ids.first())
-                    .and_then(|id| self.db.find_shape(*id));
-                shape_id = shape.map(|shape| shape.id);
+                    .and_then(|id| self.db.resolve_shape_id(*id));
+                shape_id = shape.map(|shape| shape.shape_id);
                 group_bounds.or_else(|| shape.map(|shape| shape.bbox))
             }
         };
@@ -130,24 +130,22 @@ impl LoadedViewer {
     }
 
     fn reveal_studio_shape(&mut self, id: ShapeId) {
-        let Some(shape) = self.db.find_shape(id) else {
+        let Some(detail) = self.db.shape_detail(id) else {
             return;
         };
         if let Some(layer) = self
             .layers
             .iter_mut()
-            .find(|l| l.layer_id == shape.layer_id)
+            .find(|l| l.layer_id == detail.shape.layer_id)
         {
             layer.visible = true;
         }
-        if let Some(category) = self.db.owner_for_shape(shape).and_then(|owner| {
-            drawing_category_for_owner_with_context(
-                &self.db,
-                owner,
-                Some(&self.clock_drivers),
-                &self.special_paths,
-            )
-        }) {
+        if let Some(category) = drawing_category_for_owner_with_context(
+            &self.db,
+            &detail.owner,
+            Some(&self.clock_drivers),
+            &self.special_paths,
+        ) {
             self.object_visibility.set_category_visible(category, true);
         }
     }
@@ -161,7 +159,7 @@ impl LoadedViewer {
         self.net_selection
             .highlighted
             .iter()
-            .filter_map(|&id| self.db.find_shape(id).map(|shape| shape.bbox))
+            .filter_map(|&id| self.db.resolve_shape_id(id).map(|shape| shape.bbox))
             .reduce(|mut bounds, next| {
                 bounds.include(next);
                 bounds

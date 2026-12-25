@@ -384,7 +384,15 @@ impl LoadedViewer {
     }
 
     fn studio_selection(&self) -> Selection {
-        let Some(shape) = self.selected.and_then(|id| self.db.find_shape(id)) else {
+        let Some(selected_id) = self.selected else {
+            return Selection::default();
+        };
+        let detail = self.db.shape_detail(selected_id);
+        let Some(shape) = detail
+            .as_ref()
+            .map(|detail| detail.shape)
+            .or_else(|| self.db.find_shape(selected_id).copied())
+        else {
             return Selection::default();
         };
         let mut selection = Selection {
@@ -398,8 +406,9 @@ impl LoadedViewer {
             bbox: Some(bbox_array(shape.bbox)),
             ..Default::default()
         };
-        if let Some(owner) = self.db.owner_for_shape(shape) {
-            let name = self.db.owner_name(owner);
+        if let Some(detail) = detail.as_ref() {
+            let owner = &detail.owner;
+            let name = detail.owner_name.as_deref();
             let local = self
                 .db
                 .owner_local_name(owner)

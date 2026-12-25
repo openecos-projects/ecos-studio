@@ -1125,7 +1125,8 @@ fn drawing_shape_category_counts(
     };
     for shape in db.snapshot().shapes() {
         if shape.state == ShapeState::Alive as u8 {
-            count(shape.layer_id, db.owner_for_shape(shape));
+            let owner = db.snapshot().owners().get(shape.owner_index as usize);
+            count(shape.layer_id, owner);
         }
     }
     for p in db.instanced_refs().filter_map(|r| db.resolve_primitive(r)) {

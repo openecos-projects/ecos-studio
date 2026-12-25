@@ -108,10 +108,10 @@ impl LoadedViewer {
         ui.spacing_mut().button_padding.x = 4.0;
         let names = self
             .selected
-            .and_then(|id| self.db.find_shape(id))
-            .map(|shape| {
-                let owner = self.db.owner_for_shape(shape);
-                let name = owner.and_then(|owner| self.db.owner_name(owner));
+            .and_then(|id| self.db.shape_detail(id))
+            .map(|detail| {
+                let owner = Some(&detail.owner);
+                let name = detail.owner_name.as_deref();
                 let mut names: Vec<String> = name.map(str::to_string).into_iter().collect();
                 for endpoint in super::selection_connectivity_endpoints(&self.db, owner, name) {
                     names.push(endpoint.instance_name.clone());
@@ -245,13 +245,13 @@ impl LoadedViewer {
         self.clock_tree_overlay.set(selection, highlight, &shapes);
         self.rebuild_highlights();
         let focus = focus_target_for_shape_ids(&shapes, |id| {
-            self.db.find_shape(id).map(|shape| shape.bbox)
+            self.db.resolve_shape_id(id).map(|shape| shape.bbox)
         })
         .map(|mut focus| {
             if let Some(shape_id) = selected_shapes
                 .iter()
                 .copied()
-                .find(|shape_id| self.db.find_shape(*shape_id).is_some())
+                .find(|shape_id| self.db.resolve_shape_id(*shape_id).is_some())
             {
                 focus.select_shape_id = Some(shape_id);
             }

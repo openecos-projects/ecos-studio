@@ -90,10 +90,10 @@ impl Resolver {
             .db
             .query_endpoint_pin_name(instance, local)
             .iter()
-            .filter_map(|id| self.db.find_shape(*id))
-            .map(|s| Shape {
-                bbox: s.bbox,
-                layer: s.layer_id,
+            .filter_map(|id| self.db.resolve_shape_id(*id))
+            .map(|p| Shape {
+                bbox: p.bbox,
+                layer: p.layer_id,
                 via: None,
             })
             .collect();
@@ -134,16 +134,32 @@ impl Resolver {
             let shapes = ids
                 .iter()
                 .filter_map(|id| {
-                    let shape = self.db.find_shape(*id)?;
-                    let owner = self.db.owner_for_shape(shape)?;
-                    let via = (OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via))
-                        .then_some((owner.owner_id, owner.path0, owner.path1, owner.path2));
-                    Some(Shape {
-                        bbox: shape.bbox,
-                        layer: shape.layer_id,
+                    let physical = self.db.resolve_shape_id(*id)?;
+                    let via = (physical.owner_type == OwnerType::Via).then_some((
+                        physical.owner_ref.owner_id,
+                        physical.owner_ref.path0,
+                        physical.owner_ref.path1,
+                        physical.owner_ref.path2,
+                    ));
+                    if via.is_some() {
+                        return Some(
+                            self.db
+                                .shape_parts(*id)
+                                .map(|part| Shape {
+                                    bbox: part.bbox,
+                                    layer: part.layer_id,
+                                    via,
+                                })
+                                .collect::<Vec<_>>(),
+                        );
+                    }
+                    Some(vec![Shape {
+                        bbox: physical.bbox,
+                        layer: physical.layer_id,
                         via,
-                    })
+                    }])
                 })
+                .flatten()
                 .collect();
             self.nets.insert(net.clone(), Graph::new(shapes));
         }

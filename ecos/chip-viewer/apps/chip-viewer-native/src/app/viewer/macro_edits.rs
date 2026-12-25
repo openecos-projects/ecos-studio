@@ -132,8 +132,10 @@ impl LoadedViewer {
             }
         };
         let (shape_id, expected_version) =
-            match crate::macro_staging::instance_shape(&self.db, &head.name) {
-                Some(shape) => (shape.id, shape.version),
+            match crate::macro_staging::instance_shape(&self.db, &head.name)
+                .and_then(|shape| self.db.shape_detail(shape.shape_id))
+            {
+                Some(detail) => (detail.shape.id, detail.shape.version),
                 None => (0, 0),
             };
         let (current_status, inside_core) = self

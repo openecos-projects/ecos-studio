@@ -863,18 +863,14 @@ impl LoadedViewer {
             info_panel_label(ui, "No shape selected");
             return;
         };
-        let detail;
-        let (shape, owner) = if let Some(shape) = self.db.find_shape(shape_id) {
-            (shape, self.db.owner_for_shape(shape))
-        } else if let Some(placement) = self.db.shape_detail(shape_id) {
-            detail = placement;
-            (&detail.shape, Some(&detail.owner))
-        } else {
+        let Some(detail) = self.db.shape_detail(shape_id) else {
             info_panel_label(ui, "Selected shape is no longer available");
             return;
         };
-        let owner_name = owner.and_then(|owner| self.db.owner_name(owner));
-        let owner_local_name = owner.and_then(|owner| self.db.owner_local_name(owner));
+        let shape = &detail.shape;
+        let owner = Some(&detail.owner);
+        let owner_name = detail.owner_name.as_deref();
+        let owner_local_name = detail.owner_local_name.as_deref();
         self.selection_coordinates(ui, shape);
         if owner.is_some_and(|owner| {
             matches!(
@@ -3441,18 +3437,17 @@ impl LoadedViewer {
         let Some(shape_id) = self.selected else {
             return false;
         };
-        let Some(shape) = self.db.find_shape(shape_id) else {
+        let Some(detail) = self.db.shape_detail(shape_id) else {
             return false;
         };
+        let shape = &detail.shape;
         if shape.state != ShapeState::Alive as u8
             || shape.kind != ShapeKind::Rect as u8
             || !self.shape_is_visible(shape)
         {
             return false;
         }
-        let Some(owner) = self.db.owner_for_shape(shape) else {
-            return false;
-        };
+        let owner = &detail.owner;
         if !instance_move_is_allowed(owner.owner_type) {
             self.last_edit_result = Some(format!(
                 "instance move is not supported for {}",
@@ -3744,10 +3739,10 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_ref() else {
             return false;
         };
-        let Some(shape) = self.db.find_shape(shape_id) else {
+        let Some(shape) = self.db.resolve_shape_id(shape_id) else {
             return false;
         };
-        let Some(name) = crate::macro_staging::shape_instance_name(&self.db, shape) else {
+        let Some(name) = crate::macro_staging::shape_instance_name(&self.db, &shape) else {
             return false;
         };
         staging.is_macro_instance(&self.db, name)
@@ -3768,8 +3763,8 @@ impl LoadedViewer {
         let shape_id = self
             .pick_editable_instance_bbox_at(point, tolerance_dbu)
             .filter(|shape_id| self.placed_shape_is_macro(*shape_id))?;
-        let shape = self.db.find_shape(shape_id)?;
-        let name = crate::macro_staging::shape_instance_name(&self.db, shape)?;
+        let shape = self.db.resolve_shape_id(shape_id)?;
+        let name = crate::macro_staging::shape_instance_name(&self.db, &shape)?;
         Some((MacroTarget::Placed(name.to_owned()), Some(shape_id)))
     }
 
@@ -3798,8 +3793,8 @@ impl LoadedViewer {
         };
         let preferred_is_selected = preferred.is_some_and(|shape_id| {
             self.db
-                .find_shape(shape_id)
-                .and_then(|shape| crate::macro_staging::shape_instance_name(&self.db, shape))
+                .resolve_shape_id(shape_id)
+                .and_then(|shape| crate::macro_staging::shape_instance_name(&self.db, &shape))
                 .is_some_and(|name| {
                     staging
                         .selection
@@ -3810,9 +3805,9 @@ impl LoadedViewer {
             preferred
         } else {
             staging.selection.iter().find_map(|target| match target {
-                MacroTarget::Placed(name) => {
-                    staging.placed_shape(&self.db, name).map(|shape| shape.id)
-                }
+                MacroTarget::Placed(name) => staging
+                    .placed_shape(&self.db, name)
+                    .map(|shape| shape.shape_id),
                 MacroTarget::Staged(_) => None,
             })
         };
@@ -4475,13 +4470,13 @@ impl LoadedViewer {
                 };
                 if self
                     .db
-                    .find_shape(edit.shape_id)
+                    .resolve_shape_id(edit.shape_id)
                     .is_none_or(|old| old.bbox != shape.bbox)
                 {
                     return false;
                 }
-                edit.shape_id = shape.id;
-                paths.suppress_placed(&db, shape.id);
+                edit.shape_id = shape.shape_id;
+                paths.suppress_placed(&db, shape.shape_id);
                 true
             });
         }
@@ -4826,7 +4821,7 @@ impl LoadedViewer {
             .and_then(|staging| staging.edited_shape_at(point, tolerance_dbu))
             .filter(|id| {
                 self.db
-                    .find_shape(*id)
+                    .resolve_shape_id(*id)
                     .is_some_and(|shape| self.shape_is_visible(shape))
             })
         {
@@ -4840,14 +4835,17 @@ impl LoadedViewer {
         };
         pick_top_editable_instance_bbox(
             self.db
-                .query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, point_bbox)
+                .query_layer_primitives(
+                    LAYOUT_GEOMETRY_LAYER,
+                    point_bbox,
+                    PrimitiveDetailMode::FullDetail,
+                )
                 .into_iter()
                 .filter_map(|shape| {
-                    let owner = self.db.owner_for_shape(shape)?;
-                    (!self.special_paths.suppressed(&self.db, shape)
+                    (!self.special_paths.suppressed_primitive(&shape)
                         && self.shape_is_visible(shape)
                         && self.shape_is_drawn_at_current_zoom(shape))
-                    .then_some((shape, owner))
+                    .then_some(shape)
                 }),
             point,
             tolerance_dbu,

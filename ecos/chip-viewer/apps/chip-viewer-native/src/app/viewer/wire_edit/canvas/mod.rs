@@ -135,11 +135,11 @@ impl LoadedViewer {
             WirePick::Wire(id) | WirePick::Via(id) => Some(id),
             WirePick::Snapshot(id) => {
                 let object = self.wire_snapshot_object(id)?;
-                let shape = self.db.find_shape(id)?;
+                let shape = self.db.resolve_shape_id(id)?;
                 let bbox = shape.bbox;
                 let target = Target {
                     shape_id: id,
-                    net: self.db.owner_name(self.db.owner_for_shape(shape)?)?.into(),
+                    net: self.db.primitive_name(&shape)?.into(),
                     layer: self
                         .layers
                         .iter()
@@ -154,7 +154,7 @@ impl LoadedViewer {
                         (id, WirePick::Wire(id))
                     }
                     WireObject::Via(via) => {
-                        let (_, parts) = self.via_parts(shape, self.db.owner_for_shape(shape)?);
+                        let (_, parts) = self.via_parts(&shape);
                         let id = self.wires.track_via(target, via);
                         self.wires.register_via_parts(id, parts.iter().copied());
                         (id, WirePick::Via(id))
@@ -236,7 +236,8 @@ impl LoadedViewer {
         }
     }
 
-    fn via_parts(&self, shape: &ShapeRecord, owner: &OwnerRef) -> ViaParts {
+    fn via_parts(&self, shape: &ResolvedPrimitive) -> ViaParts {
+        let owner = &shape.owner_ref;
         let key = (owner.owner_id, owner.path0, owner.path1, owner.path2);
         let mut cache = self.wire_tools.via_cache.borrow_mut();
         if cache.epoch != self.snapshot_epoch {
@@ -249,15 +250,16 @@ impl LoadedViewer {
             .or_insert_with(|| {
                 let mut bounds = shape.bbox;
                 let mut parts = Vec::new();
-                for id in self.db.query_owner_shapes(OwnerType::Via, owner.owner_id) {
-                    let Some(part) = self.db.find_shape(id) else {
-                        continue;
-                    };
-                    if self.db.owner_for_shape(part).is_some_and(|o| {
-                        (o.path0, o.path1, o.path2) == (owner.path0, owner.path1, owner.path2)
-                    }) {
+                for part in self.db.shape_parts(shape.shape_id) {
+                    if part.owner_type == OwnerType::Via
+                        && (
+                            part.owner_ref.path0,
+                            part.owner_ref.path1,
+                            part.owner_ref.path2,
+                        ) == (owner.path0, owner.path1, owner.path2)
+                    {
                         bounds = union_rect(bounds, part.bbox);
-                        parts.push(id);
+                        parts.push(shape.shape_id);
                     }
                 }
                 (bounds, parts.into())
@@ -266,10 +268,10 @@ impl LoadedViewer {
     }
 
     fn wire_snapshot_object(&self, id: u64) -> Option<WireObject> {
-        let s = self.db.find_shape(id)?;
-        let owner = self.db.owner_for_shape(s)?;
-        let kind = OwnerType::from_raw(owner.owner_type)?;
-        let net = self.db.owner_name(owner)?.to_owned();
+        let s = self.db.resolve_shape_id(id)?;
+        let owner = &s.owner_ref;
+        let kind = s.owner_type;
+        let net = self.db.primitive_name(&s)?.to_owned();
         let parent = if kind == OwnerType::Via {
             OwnerType::from_raw((owner.owner_id >> 56) as u8)?
         } else {
@@ -297,7 +299,7 @@ impl LoadedViewer {
         }
         .to_owned();
         let b = if kind == OwnerType::Via {
-            self.via_parts(s, owner).0
+            self.via_parts(&s).0
         } else {
             s.bbox
         };
@@ -310,7 +312,7 @@ impl LoadedViewer {
         ];
         match kind {
             OwnerType::NetWireSegment | OwnerType::SpecialWireSegment => {
-                let (mut points, width) = match self.db.shape_geometry(s) {
+                let (mut points, width) = match s.geometry {
                     ShapeGeometry::Line(line) => (
                         vec![[line.begin.x, line.begin.y], [line.end.x, line.end.y]],
                         line.width.max(1),
@@ -321,7 +323,7 @@ impl LoadedViewer {
                     ShapeGeometry::Rect(_) => (vec![[center[0], b.ly], [center[0], b.hy]], size[0]),
                     _ => return None,
                 };
-                if !pdn && matches!(self.db.shape_geometry(s), ShapeGeometry::Rect(_)) {
+                if !pdn && matches!(s.geometry, ShapeGeometry::Rect(_)) {
                     let axis = usize::from(size[1] > size[0]);
                     let mid = points[0][axis].midpoint(points[1][axis]);
                     points[0][axis] = points[0][axis].saturating_add(width / 2).min(mid);

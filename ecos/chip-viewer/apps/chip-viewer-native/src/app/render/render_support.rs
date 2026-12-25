@@ -3405,20 +3405,39 @@ pub(super) fn instance_move_is_allowed(owner_type: u8) -> bool {
 /// point. Exact containment wins over near-misses; within each group the
 /// later candidate in iteration order wins, preserving the previous
 /// topmost-shape behavior. `tolerance_dbu` is 0 for an exact hit test.
-pub(super) fn pick_top_editable_instance_bbox<'a>(
-    candidates: impl IntoIterator<Item = (&'a ShapeRecord, &'a OwnerRef)>,
+pub(super) trait EditableInstanceCandidate {
+    fn candidate(self) -> (Rect32, ShapeId, u8, bool);
+}
+
+impl EditableInstanceCandidate for (&ShapeRecord, &OwnerRef) {
+    fn candidate(self) -> (Rect32, ShapeId, u8, bool) {
+        (
+            self.0.bbox,
+            self.0.id,
+            self.1.owner_type,
+            self.0.state == ShapeState::Alive as u8 && self.0.kind == ShapeKind::Rect as u8,
+        )
+    }
+}
+
+impl EditableInstanceCandidate for chip_view_db::ResolvedPrimitive {
+    fn candidate(self) -> (Rect32, ShapeId, u8, bool) {
+        (self.bbox, self.shape_id, self.owner_type as u8, true)
+    }
+}
+
+pub(super) fn pick_top_editable_instance_bbox(
+    candidates: impl IntoIterator<Item = impl EditableInstanceCandidate>,
     point: Point32,
     tolerance_dbu: i32,
 ) -> Option<ShapeId> {
     let mut best: Option<(i64, std::cmp::Reverse<usize>, ShapeId)> = None;
-    for (index, (shape, owner)) in candidates.into_iter().enumerate() {
-        if !(shape.state == ShapeState::Alive as u8
-            && shape.kind == ShapeKind::Rect as u8
-            && OwnerType::from_raw(owner.owner_type) == Some(OwnerType::InstanceBBox))
-        {
+    for (index, candidate) in candidates.into_iter().enumerate() {
+        let (bbox, shape_id, owner_type, rect_alive) = candidate.candidate();
+        if !(rect_alive && OwnerType::from_raw(owner_type) == Some(OwnerType::InstanceBBox)) {
             continue;
         }
-        let distance = i64::from(rect_edge_distance_dbu(shape.bbox, point));
+        let distance = i64::from(rect_edge_distance_dbu(bbox, point));
         if distance > i64::from(tolerance_dbu) {
             continue;
         }
@@ -3427,7 +3446,7 @@ pub(super) fn pick_top_editable_instance_bbox<'a>(
             .as_ref()
             .is_none_or(|(best_distance, best_index, _)| key < (*best_distance, *best_index))
         {
-            best = Some((distance, std::cmp::Reverse(index), shape.id));
+            best = Some((distance, std::cmp::Reverse(index), shape_id));
         }
     }
     best.map(|(_, _, shape_id)| shape_id)

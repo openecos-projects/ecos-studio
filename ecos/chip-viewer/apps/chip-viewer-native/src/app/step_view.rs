@@ -176,7 +176,7 @@ impl StepView {
                 }
             };
             for shape in db.snapshot().shapes() {
-                if let Some(owner) = db.owner_for_shape(shape) {
+                if let Some(owner) = db.snapshot().owners().get(shape.owner_index as usize) {
                     consider(shape.layer_id, owner);
                 }
             }
