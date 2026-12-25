@@ -1368,7 +1368,7 @@ describe('ChipViewerService', () => {
         open: false,
       })
       send({ ...state, step: 'Placement', manifest_path: nextManifest })
-      send({
+      const selection = {
         type: 'selection_changed',
         shape_id: 1,
         layer_id: null,
@@ -1380,7 +1380,8 @@ describe('ChipViewerService', () => {
         cell_kind: null,
         pin_name: null,
         bbox: null,
-      })
+      }
+      send(selection)
       await vi.waitFor(() =>
         expect(selections).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -1391,6 +1392,19 @@ describe('ChipViewerService', () => {
           }),
         ),
       )
+      expect(selections.mock.calls[0][0]).not.toHaveProperty('mask')
+      const via = { ...selection, owner_type: 'Via', shape_id: 2 }
+      const parts = [
+        { mask: 0, layerId: 3, layerName: 'M1', bbox: [0, 0, 8, 8] },
+        { mask: 2, layerId: 4, layerName: 'V1', bbox: [2, 2, 6, 6] },
+      ]
+      for (const { mask, layerId, layerName, bbox } of parts) {
+        send({ ...via, mask, layer_id: layerId, layer_name: layerName, bbox })
+      }
+      await vi.waitFor(() => expect(selections).toHaveBeenCalledTimes(3))
+      parts.forEach((part, i) => {
+        expect(selections.mock.calls[i + 1][0]).toMatchObject({ shapeId: 2, ...part })
+      })
       await service.focusTarget({
         workspacePath,
         step: 'Placement',
