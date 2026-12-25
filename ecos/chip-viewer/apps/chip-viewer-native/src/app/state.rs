@@ -210,6 +210,7 @@ struct LoadedViewer {
     highlighted: BTreeSet<ShapeId>,
     clock_tree_overlay: clock_tree::ClockTreeOverlay,
     selected: Option<ShapeId>,
+    selected_primitive: Option<PrimitiveRef>,
     pick_pixel: Option<[i32; 2]>,
     pending_focus: Option<PendingFocus>,
     macro_interaction: Option<MacroCanvasInteraction>,
@@ -356,6 +357,7 @@ struct GpuLabelKey {
     layers: u64,
     visibility: ObjectVisibility,
     selected: Option<ShapeId>,
+    selected_primitive: Option<PrimitiveRef>,
 }
 
 struct GpuLabelResult {

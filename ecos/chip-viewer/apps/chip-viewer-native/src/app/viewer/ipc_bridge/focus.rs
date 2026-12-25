@@ -118,7 +118,7 @@ impl LoadedViewer {
                 self.layer_stack.height(),
             );
             self.view3d_fitted = true;
-            self.selected = shape_id;
+            self.select_shape(shape_id);
             return Ok(());
         }
         self.pending_focus = Some(PendingFocus {

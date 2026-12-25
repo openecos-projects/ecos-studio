@@ -200,6 +200,42 @@ pub(super) struct ReloadOutcome {
 }
 
 impl LoadedViewer {
+    fn load_macro_staging(&mut self, db: &ChipViewDb) {
+        let staging = self
+            .launch_macro_staging
+            .as_ref()
+            .filter(|(manifest, _)| manifest == &db.snapshot().manifest().path)
+            .and_then(|(_, file)| MacroStagingState::load(file, db));
+        self.manifest_macro_mode = staging.is_some();
+        self.macro_staging = staging.or_else(|| MacroStagingState::snapshot_inventory(db));
+    }
+
+    // IDs from different schema versions are unrelated, even at the same manifest path.
+    pub(super) fn reset_snapshot_ids(&mut self, db: &ChipViewDb) {
+        self.select_shape(None);
+        self.shape_id_text.clear();
+        self.pan_drag.reset();
+        self.macro_interaction = None;
+        self.draft = None;
+        self.pending_edit = None;
+        self.pending_macro_history = None;
+        self.macro_history = Default::default();
+        self.macro_review = Default::default();
+        self.macro_browser = Default::default();
+        if self.macro_staging.is_some() {
+            self.load_macro_staging(db);
+        }
+        self.wires = Default::default();
+        self.wire_tools = Default::default();
+        self.wire_diagnostics.clear();
+        if self.edit_domain.is_wire() {
+            self.session_dirty = false;
+        }
+        self.gpu_tile_instances.clear();
+        self.gpu_labels = None;
+        self.label_collector.clear();
+    }
+
     /// Completes an in-flight background reload when the worker has finished:
     /// swaps the prepared snapshot in atomically and runs the follow-up the
     /// trigger requested, including a refresh result or a request to close.
@@ -245,14 +281,7 @@ impl LoadedViewer {
                     self.replace_step(prepared, name, std::mem::take(paths.as_mut()));
                     self.configure_domain(*domain);
                     if *domain == crate::EditDomain::Macro {
-                        let staging = self
-                            .launch_macro_staging
-                            .as_ref()
-                            .filter(|(manifest, _)| manifest == &self.db.snapshot().manifest().path)
-                            .and_then(|(_, file)| MacroStagingState::load(file, &self.db));
-                        self.manifest_macro_mode = staging.is_some();
-                        self.macro_staging =
-                            staging.or_else(|| MacroStagingState::snapshot_inventory(&self.db));
+                        self.load_macro_staging(&Arc::clone(&self.db));
                         self.left_dock_tab = Some(LeftDockTab::Macros);
                     }
                 } else {

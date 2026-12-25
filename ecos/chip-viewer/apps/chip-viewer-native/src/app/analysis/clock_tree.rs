@@ -259,7 +259,7 @@ impl LoadedViewer {
         });
         let located = focus.is_some() || fallback.is_some();
         if let Some(focus) = focus {
-            self.selected = focus.select_shape_id;
+            self.select_shape(focus.select_shape_id);
             self.pending_focus = Some(focus);
         } else if let Some(bbox) = fallback {
             let margin = self

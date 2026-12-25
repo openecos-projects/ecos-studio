@@ -12,7 +12,7 @@ pub(in crate::app) struct IpcBridge {
     client: Client,
     mode: ViewerMode,
     last_selection: Selection,
-    selection_version: Option<(u64, Option<ShapeId>)>,
+    selection_version: Option<(u64, Option<ShapeId>, Option<PrimitiveRef>)>,
     last_state: Option<State>,
     updating: Option<String>,
     reload_request: Option<String>,
@@ -230,7 +230,11 @@ impl ChipViewerApp {
         if let Some(mut bridge) = self.ipc.take() {
             self.publish_studio_state(&mut bridge);
             if let ViewerState::Loaded(viewer) = &mut self.state {
-                let version = (viewer.snapshot_epoch, viewer.selected);
+                let version = (
+                    viewer.snapshot_epoch,
+                    viewer.selected,
+                    viewer.selected_primitive,
+                );
                 if bridge.selection_version != Some(version) {
                     let selection = viewer.studio_selection();
                     if bridge.last_selection == selection
@@ -387,7 +391,7 @@ impl LoadedViewer {
         let Some(selected_id) = self.selected else {
             return Selection::default();
         };
-        let detail = self.db.shape_detail(selected_id);
+        let detail = self.selection_info();
         let Some(shape) = detail
             .as_ref()
             .map(|detail| detail.shape)
@@ -398,6 +402,7 @@ impl LoadedViewer {
         let mut selection = Selection {
             shape_id: Some(shape.id),
             layer_id: Some(shape.layer_id),
+            mask: self.selected_via_mask(),
             layer_name: self
                 .layers
                 .iter()

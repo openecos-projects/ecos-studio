@@ -209,7 +209,7 @@ impl LoadedViewer {
         let mut hits = Vec::new();
         for (&id, w) in self.wires.overlay_wires.iter().rev() {
             if self.wire_layer(w).is_some() && w.rects().any(hit) {
-                hits.push((w.layer != self.wire_tools.layer, WirePick::Wire(id)));
+                hits.push((w.layer != self.wire_tools.layer, WirePick::Wire(id), None));
             }
         }
         for (&id, v) in self.wires.overlay_vias.iter().rev() {
@@ -225,7 +225,7 @@ impl LoadedViewer {
                 }
             });
             if present {
-                hits.push((!active, WirePick::Via(id)));
+                hits.push((!active, WirePick::Via(id), None));
             }
         }
         let active = self
@@ -233,28 +233,32 @@ impl LoadedViewer {
             .iter()
             .find(|l| l.name == self.wire_tools.layer)
             .map(|l| l.layer_id);
-        for id in self.pick_shape_stack_at(pos, world, canvas, layers, slop) {
-            if !self.wires.suppressed_shapes.contains(&id) {
+        for p in self.pick_shape_stack_at(pos, world, canvas, layers, slop) {
+            if !self.wires.suppressed_shapes.contains(&p.shape_id) {
                 hits.push((
-                    self.db.resolve_shape_id(id).map(|s| s.layer_id) != active,
-                    WirePick::Snapshot(id),
+                    Some(p.layer_id) != active,
+                    WirePick::Snapshot(p.shape_id),
+                    Some(p.primitive),
                 ));
             }
         }
-        hits.sort_by_key(|(inactive, _)| *inactive);
+        hits.sort_by_key(|(inactive, ..)| *inactive);
         let repeat = self
             .wire_tools
             .last_pick
             .is_some_and(|old| old.distance(pos) <= 1.0);
         let ix = if cycle || repeat {
             hits.iter()
-                .position(|(_, p)| Some(*p) == self.wire_tools.selected)
+                .position(|(_, p, reference)| {
+                    Some(*p) == self.wire_tools.selected && *reference == self.selected_primitive
+                })
                 .map_or(0, |i| (i + 1) % hits.len())
         } else {
             0
         };
         self.wire_tools.last_pick = Some(pos);
-        self.wire_tools.selected = hits.get(ix).map(|(_, p)| *p);
+        self.wire_tools.selected = hits.get(ix).map(|(_, p, _)| *p);
+        self.selected_primitive = hits.get(ix).and_then(|(_, _, reference)| *reference);
         self.selected = match self.wire_tools.selected {
             Some(WirePick::Snapshot(id)) => Some(id),
             _ => None,

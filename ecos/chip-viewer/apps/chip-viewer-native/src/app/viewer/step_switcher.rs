@@ -314,7 +314,7 @@ impl LoadedViewer {
         self.analysis_tab_user_selected = false;
         self.analysis_tab = AnalysisTab::Map;
         self.switching_analysis = true;
-        self.selected = None;
+        self.select_shape(None);
         self.highlighted.clear();
         self.replace_db(prepared);
         if preserve {

@@ -9,12 +9,26 @@ impl LoadedViewer {
     }
 
     pub(super) fn pick_shape_at_3d(
-        &self,
+        &mut self,
         pos: egui::Pos2,
         canvas: egui::Rect,
         world: Rect32,
         query_layer_ids: &[LayerId],
     ) -> Option<ShapeId> {
+        let hits = self
+            .ray_hits(pos, canvas, world, query_layer_ids)
+            .unwrap_or_default();
+        let pixel = [pos.x.round() as i32, pos.y.round() as i32];
+        self.cycle_pick(pixel, &hits)
+    }
+
+    fn ray_hits(
+        &self,
+        pos: egui::Pos2,
+        canvas: egui::Rect,
+        world: Rect32,
+        query_layer_ids: &[LayerId],
+    ) -> Option<Vec<(ShapeId, PrimitiveRef)>> {
         let ray = self.camera_ctrl_3d.current.ray_from_screen(
             [pos.x, pos.y],
             [canvas.left(), canvas.top()],
@@ -45,7 +59,8 @@ impl LoadedViewer {
         let layers = LayerRenderIndex::new(&self.layers);
         let mut cache =
             OwnerCategoryCache::new(self.clock_drivers.clone(), self.special_paths.clone());
-        let mut best: Option<(f32, usize, ShapeId)> = None;
+        let cycle = self.db.snapshot().is_v2();
+        let mut hits = Vec::new();
         for (order, shape) in query_layer_ids.iter().enumerate().flat_map(|(order, &id)| {
             self.db
                 .physical_layer_primitives(id, viewport)
@@ -98,13 +113,23 @@ impl LoadedViewer {
             let Some((min, max)) = slice.clip_box(min, max) else {
                 continue;
             };
-            if let Some(t) = ray
-                .intersect_aabb(min, max)
-                .filter(|&t| best.is_none_or(|prev| (t, order, shape.shape_id) < prev))
-            {
-                best = Some((t, order, shape.shape_id));
+            if let Some(t) = ray.intersect_aabb(min, max) {
+                let key = (t, order, shape.shape_id);
+                if !cycle {
+                    // V1 only needs the nearest intersection, even on dense layouts.
+                    if hits.first().is_some_and(|&(best, _)| best <= key) {
+                        continue;
+                    }
+                    hits.clear();
+                }
+                hits.push((key, shape.primitive));
             }
         }
-        best.map(|(_, _, shape_id)| shape_id)
+        hits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        Some(
+            hits.into_iter()
+                .map(|((_, _, id), prim)| (id, prim))
+                .collect(),
+        )
     }
 }

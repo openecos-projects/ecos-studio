@@ -4,6 +4,8 @@ use crate::wires::{OverlayVia, OverlayWire, Target};
 mod geometry;
 mod gestures;
 mod preview;
+#[cfg(test)]
+mod snapshot_tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WireTool {
@@ -161,7 +163,7 @@ impl LoadedViewer {
                     }
                 };
                 self.wire_tools.selected = Some(pick);
-                self.selected = None;
+                self.select_shape(None);
                 Some(id)
             }
         }
@@ -205,7 +207,7 @@ impl LoadedViewer {
             }
         }
         self.wire_tools.selected = None;
-        self.selected = None;
+        self.select_shape(None);
         self.wire_changed();
     }
     pub(super) fn wire_toggle_fixed(&mut self) {
@@ -248,20 +250,28 @@ impl LoadedViewer {
             .entries
             .entry(key)
             .or_insert_with(|| {
-                let mut bounds = shape.bbox;
-                let mut parts = Vec::new();
-                for part in self.db.shape_parts(shape.shape_id) {
-                    if part.owner_type == OwnerType::Via
-                        && (
-                            part.owner_ref.path0,
-                            part.owner_ref.path1,
-                            part.owner_ref.path2,
-                        ) == (owner.path0, owner.path1, owner.path2)
-                    {
-                        bounds = union_rect(bounds, part.bbox);
-                        parts.push(shape.shape_id);
-                    }
+                if self.db.snapshot().is_v2() {
+                    let bounds = self
+                        .db
+                        .shape_parts(shape.shape_id)
+                        .fold(shape.bbox, |bounds, part| union_rect(bounds, part.bbox));
+                    return (bounds, Arc::from([shape.shape_id]));
                 }
+                // V1 allocates one ID per rectangle. The owner identifies the net,
+                // not the via; path3 distinguishes parts of the same via.
+                let mut bounds = shape.bbox;
+                let mut parts = self.db.query_owner_shapes(OwnerType::Via, owner.owner_id);
+                parts.retain(|&id| {
+                    let Some(part) = self.db.resolve_shape_id(id) else {
+                        return false;
+                    };
+                    let o = part.owner_ref;
+                    if (o.path0, o.path1, o.path2) != (owner.path0, owner.path1, owner.path2) {
+                        return false;
+                    }
+                    bounds = union_rect(bounds, part.bbox);
+                    true
+                });
                 (bounds, parts.into())
             })
             .clone()

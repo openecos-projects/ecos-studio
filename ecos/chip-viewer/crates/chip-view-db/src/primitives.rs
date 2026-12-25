@@ -474,18 +474,34 @@ impl ChipViewDb {
 
     pub(super) fn placement_detail(&self, shape_id: ShapeId) -> Option<ShapeDetail> {
         let p = self.resolve_shape_id(shape_id)?;
-        let owner_name = match p.primitive {
-            PrimitiveRef::InstanceBBox(i) | PrimitiveRef::InstanceHalo(i) => {
-                let inst = &self.snapshot.instances()[i as usize];
-                self.snapshot.name_by_id(inst.name_id)
+        self.resolved_detail(&p)
+    }
+
+    /// Describe the actual hit rectangle, not the enclosing placement or via.
+    pub fn primitive_detail(&self, reference: PrimitiveRef) -> Option<ShapeDetail> {
+        let p = self.resolve_primitive(reference)?;
+        if matches!(reference, PrimitiveRef::FlatShape(_)) {
+            return self.shape_detail(p.shape_id);
+        }
+        self.resolved_detail(&p)
+    }
+
+    fn resolved_detail(&self, p: &ResolvedPrimitive) -> Option<ShapeDetail> {
+        let mut owner_name = self.primitive_name(p).map(str::to_owned);
+        if let PrimitiveRef::InstanceDetail { inst_idx, .. } = p.primitive {
+            if let (OwnerType::InstancePinPortShape, Some(pin), Some(instance)) = (
+                p.owner_type,
+                &owner_name,
+                self.snapshot
+                    .name_by_id(self.snapshot.instances()[inst_idx as usize].name_id),
+            ) {
+                owner_name = Some(format!("{instance}/{pin}"));
             }
-            PrimitiveRef::ViaPart { .. } => self.owner_name(&p.owner_ref),
-            _ => return None,
-        };
+        }
         Some(ShapeDetail {
-            shape: self.primitive_record(&p)?,
+            shape: self.primitive_record(p)?,
             owner: p.owner_ref,
-            owner_name: owner_name.map(str::to_owned),
+            owner_name,
             owner_local_name: self.owner_local_name(&p.owner_ref).map(str::to_owned),
         })
     }
