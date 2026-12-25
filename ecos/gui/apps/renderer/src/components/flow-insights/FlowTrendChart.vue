@@ -54,6 +54,7 @@ export interface FlowTrendSeries {
   unit: string
   color?: string
   yAxisIndex?: 0 | 1
+  step?: 'end'
   dashed?: boolean
   stack?: string
   symbol?: string
@@ -80,6 +81,7 @@ const props = withDefaults(
     yMax?: number
     negativeBand?: boolean
     categoryStates?: FlowInsightTone[]
+    numberedAxis?: boolean
     deltaTooltip?: boolean
     mode?: 'cartesian' | 'pie'
   }>(),
@@ -274,6 +276,7 @@ async function renderChart(): Promise<void> {
 
   // Long corner names need room below the axis even in the narrow timing panel.
   const denseLabels =
+    !props.numberedAxis &&
     !showStateIcons &&
     props.categories.length >= 8 &&
     props.categories.some((name) => name.length >= 12)
@@ -315,10 +318,11 @@ async function renderChart(): Promise<void> {
           interval: 0,
           rotate: denseLabels
             ? 60
-            : !showStateIcons && props.categories.length > 8
+            : !props.numberedAxis && !showStateIcons && props.categories.length > 8
               ? 38
               : 0,
           formatter: (value: string, index: number) => {
+            if (props.numberedAxis) return `#${index + 1}`
             const state = props.categoryStates?.[index]
             return state ? `${value}\n${flowInsightStepStateIcon(state)}` : value
           },
@@ -366,6 +370,7 @@ async function renderChart(): Promise<void> {
           : item.values,
         yAxisIndex: item.yAxisIndex ?? 0,
         connectNulls: false,
+        step: item.step,
         stack: item.stack,
         barMaxWidth: 28,
         itemStyle: {
@@ -428,6 +433,7 @@ watch(
       props.yMax,
       props.negativeBand,
       props.categoryStates,
+      props.numberedAxis,
       props.deltaTooltip,
       props.mode,
     ] as const,

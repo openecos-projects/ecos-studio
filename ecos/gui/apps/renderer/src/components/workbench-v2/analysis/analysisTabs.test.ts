@@ -433,6 +433,56 @@ it('shows synthetic coverage, copies EMIR data and distinguishes SPEF from STA',
   await nextTick()
   expect(w.text()).toContain('已用于 STA')
 })
+it('marks only actual changes and distinguishes a measured interval from a single step', async () => {
+  const props = trendsFixture()
+  const row = (id: string) => props.dbTrends.rows.find((r) => r.id === id)!
+  Object.assign(row('instance_count'), {
+    values: [1000, 1010, 1010],
+    deltas: [null, 10, 0],
+  })
+  Object.assign(row('wire_len'), {
+    values: [10, 8, 9],
+    deltas: [null, -2, 1],
+    deltaStates: ['neutral', 'improvement', 'regression'],
+  })
+  Object.assign(row('core_utilization'), {
+    values: [0.52, null, 0.545],
+    deltas: [null, null, 0.025],
+  })
+  const w = mount(AnalysisConvergenceTab, { props })
+  const instances = w.get('tbody tr')
+  expect(instances.findAll('[data-change]')).toHaveLength(1)
+  expect(instances.get('[data-change="neutral"]').text()).toContain('Δ +10')
+  expect(instances.get('[data-change]').attributes('title')).toContain(
+    '#1 Placement → #2 Routing',
+  )
+  expect(w.get('td[data-change="improvement"]').text()).toContain('✓ -2')
+  expect(w.get('td[data-change="regression"]').text()).toContain('! +1')
+  expect(w.get('td[data-change="interval"]').text()).toContain('#1 ↔ #3 +2.5 pp')
+  await click(w, 'Core utilization ·')
+  expect(
+    w.getComponent({ name: 'FlowTrendChart' }).props('series')[0].step,
+  ).toBeUndefined()
+  await click(w, 'Cells & netlist')
+  await w.get('input').setValue(true)
+  expect(w.findAll('thead th').map((th) => th.text())).toEqual([
+    'Metric × Step',
+    '#2 Routing',
+  ])
+  const chart = w.getComponent({ name: 'FlowTrendChart' })
+  expect(chart.props('categories')).toEqual(['#1 Placement', '#2 Routing', '#3 STA'])
+  expect(chart.props('series')[0]).toMatchObject({
+    step: 'end',
+    values: [1000, 1010, 1010],
+  })
+  setLocale('zh-CN')
+  await nextTick()
+  await click(w, '面积与利用率')
+  expect(w.get('td[data-change="interval"]').attributes('title')).toContain(
+    '跨缺失步骤的区间变化 +2.5 个百分点',
+  )
+})
+
 it('filters database trends, focuses a metric, toggles composition and sorts runtime vs memory', async () => {
   const w = mount(AnalysisConvergenceTab, { props: trendsFixture() })
   expect(w.findAll('.ea-kpi')[2].text()).toContain('STA')
@@ -648,7 +698,7 @@ it('filters the complete DRC preview before limiting rows, and explains unavaila
   expect(w.text()).not.toContain('No matching records')
 })
 
-it('shows power provenance, supply risks, macro modeling caveats and cell trajectory', () => {
+it('shows power provenance, supply risks, and macro modeling caveats', () => {
   const { power } = fixture()
   power.power.groups.push({ ...power.power.groups[0], group: 'memory', totalUw: 0 })
   power.emir.supplyCoverage!.suppliesWithoutBothContacts = 52
@@ -674,30 +724,6 @@ it('shows power provenance, supply risks, macro modeling caveats and cell trajec
   expect(w.text()).toContain('Macro power model unverified')
   expect(w.text()).toContain('IR drop may be underestimated')
   expect(w.text()).toContain('Supplies missing contacts · 52')
-  const c = mount(AnalysisConvergenceTab, {
-    props: {
-      ...trendsFixture(),
-      trajectory: {
-        points: [
-          {
-            step: 'cts',
-            cellCount: 12500,
-            cellGrowthVsSynth: 1.25,
-            stdUt: null,
-            setupWnsNs: null,
-            holdWnsNs: null,
-            congestionSeverity: null,
-          },
-        ],
-        finalCellGrowth: 1.3,
-        sharpestGrowthStep: 'cts',
-        sharpestGrowthDelta: 0.25,
-      },
-    },
-  })
-  expect(c.text()).toContain('12,500')
-  expect(c.text()).toContain('Sharpest growth · Δ 0.25')
-  expect(c.text()).toContain('Final cell growth · 1.3×')
   expect(
     mount(AnalysisPhysicalTab, { props: { physical: fixture().physical } }).text(),
   ).toContain('Q_A = Logic / (Core − Macro)')

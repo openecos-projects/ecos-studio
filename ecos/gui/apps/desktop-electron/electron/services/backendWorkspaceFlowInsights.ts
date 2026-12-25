@@ -1,5 +1,9 @@
 import {
+  eccFlowStepKey,
+  engineeringSnapshotMetricStep,
+  flowStepDefinition,
   parseProjectManifestFlowStep,
+  type EccEngineeringMetric,
   type ReadSection,
   type WorkspaceCongestionStatistic,
   type WorkspaceDrcHotspot,
@@ -74,6 +78,41 @@ function metricValue(
         (corner === undefined || metric.corner === corner),
     )?.value ?? null
   )
+}
+
+// QoR aggregates Floor and Place. Database points need the emitting ECC substep.
+function databaseStepKey(name: string): string {
+  const id = parseProjectManifestFlowStep(name)
+  const key = eccFlowStepKey(name)
+  if (!id) return key
+  const { eccNames } = flowStepDefinition(id)
+  if (eccNames.length === 1) return eccFlowStepKey(eccNames[0])
+  // ECC publishes post_floorplan under the scope "floorplan".
+  if (key === 'floorplan' || key === 'floor') return 'postfloorplan'
+  if (key === 'macro' || key === 'macroplace') return 'macroplacement'
+  return key === 'diffopt' ? 'diffsizing' : key
+}
+
+function databaseValues(metrics: ReadSection<EccEngineeringMetric[]>) {
+  const values = new Map<string, Map<string, number>>()
+  if (metrics.status === 'ready' || metrics.status === 'partial') {
+    for (const metric of metrics.data) {
+      if (!TREND_METRIC_IDS.has(metric.id)) continue
+      const id = engineeringSnapshotMetricStep(metric)
+      if (!id) continue
+      const group = metric.analysis_group.replace(/_metrics$/, '')
+      const source = [metric.scope, group].find(
+        (name) => parseProjectManifestFlowStep(name) === id,
+      )
+      if (!source && flowStepDefinition(id).eccNames.length > 1) continue
+      const key = databaseStepKey(source ?? id)
+      const row = values.get(key) ?? new Map<string, number>()
+      if (!row.has(metric.id)) row.set(metric.id, metric.value)
+      values.set(key, row)
+    }
+  }
+  return (name: string, metricId: string) =>
+    values.get(databaseStepKey(name))?.get(metricId) ?? null
 }
 
 function trendVerdict(
@@ -275,6 +314,7 @@ export function flowInsightsSection(
       definitions.set(metric.id, metric)
     }
   }
+  const databaseValue = databaseValues(snapshot.sections.metrics)
   const trends = [...definitions.values()].map((definition) => {
     let previous: number | null = null
     return {
@@ -283,7 +323,7 @@ export function flowInsightsSection(
       unit: definition.unit ?? '',
       polarity: definition.polarity,
       points: flow.data.steps.map((step) => {
-        const value = metricValue(qor.data, step.name, definition.id)
+        const value = databaseValue(step.name, definition.id)
         const delta = value === null || previous === null ? null : value - previous
         if (value !== null) previous = value
         return {
@@ -302,16 +342,16 @@ export function flowInsightsSection(
     data: {
       trends,
       composition: flow.data.steps.map((step) => {
-        const totalCount = metricValue(qor.data, step.name, 'instance_count')
-        const totalArea = metricValue(qor.data, step.name, 'instance_area')
-        const stdCellCount = metricValue(qor.data, step.name, 'std_cell_count')
-        const stdCellArea = metricValue(qor.data, step.name, 'std_cell_area')
-        const clockCount = metricValue(qor.data, step.name, 'clock_count')
-        const clockArea = metricValue(qor.data, step.name, 'clock_area')
-        const macroCount = metricValue(qor.data, step.name, 'macro_count')
-        const macroArea = metricValue(qor.data, step.name, 'macro_area')
-        const ioPadCount = metricValue(qor.data, step.name, 'io_pad_count')
-        const ioPadArea = metricValue(qor.data, step.name, 'io_pad_area')
+        const totalCount = databaseValue(step.name, 'instance_count')
+        const totalArea = databaseValue(step.name, 'instance_area')
+        const stdCellCount = databaseValue(step.name, 'std_cell_count')
+        const stdCellArea = databaseValue(step.name, 'std_cell_area')
+        const clockCount = databaseValue(step.name, 'clock_count')
+        const clockArea = databaseValue(step.name, 'clock_area')
+        const macroCount = databaseValue(step.name, 'macro_count')
+        const macroArea = databaseValue(step.name, 'macro_area')
+        const ioPadCount = databaseValue(step.name, 'io_pad_count')
+        const ioPadArea = databaseValue(step.name, 'io_pad_area')
         return {
           stepId: step.stepId,
           stdCellCount,

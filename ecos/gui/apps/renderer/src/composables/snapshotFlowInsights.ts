@@ -2,6 +2,7 @@ import type {
   WorkspaceArtifactDescriptor,
   WorkspaceDrcInsights,
   WorkspaceFlowInsightsSummary,
+  WorkspaceFlowSummary,
   WorkspaceOverviewCore,
   WorkspaceStaInsights,
 } from '@ecos-studio/shared'
@@ -9,6 +10,7 @@ import {
   buildDrcRelatedMetrics,
   buildStepResourcesModel,
   canonicalStepKey,
+  isStructuralJump,
   type DbTrendMetricRow,
   type DbTrendModel,
   type DrcLayerTypeMatrix,
@@ -42,12 +44,12 @@ export interface FlowInsightsData {
 }
 
 function trendRows(
-  steps: FlowInsightStep[],
+  steps: WorkspaceFlowSummary['steps'],
   insights: WorkspaceFlowInsightsSummary,
 ): DbTrendMetricRow[] {
   return insights.trends.map((trend) => {
     const pointByStep = new Map(trend.points.map((point) => [point.stepId, point]))
-    const points = steps.map((step) => pointByStep.get(step.name))
+    const points = steps.map((step) => pointByStep.get(step.stepId))
     return {
       id: trend.id,
       label: trend.name,
@@ -56,19 +58,26 @@ function trendRows(
       polarity: trend.polarity,
       values: points.map((point) => point?.value ?? null),
       deltas: points.map((point) => point?.delta ?? null),
-      deltaStates: points.map((point) =>
-        !point || point.value === null
-          ? 'missing'
-          : point.verdict === 'not-comparable' || point.verdict === 'unchanged'
-            ? 'neutral'
-            : point.verdict,
-      ),
+      deltaStates: points.map((point, index) => {
+        if (point?.value == null) return 'missing'
+        const previous = points[index - 1]?.value
+        if (
+          previous != null &&
+          point.delta != null &&
+          isStructuralJump(canonicalStepKey(steps[index].name), previous, point.delta)
+        ) {
+          return 'structural'
+        }
+        return point.verdict === 'not-comparable' || point.verdict === 'unchanged'
+          ? 'neutral'
+          : point.verdict
+      }),
     }
   })
 }
 
 function composition(
-  steps: FlowInsightStep[],
+  steps: WorkspaceFlowSummary['steps'],
   insights: WorkspaceFlowInsightsSummary,
   field: 'num' | 'area',
 ): InstanceCompositionModel {
@@ -106,7 +115,7 @@ function composition(
       label: definition.label,
       values: steps.map((step) => {
         const point = insights.composition.find(
-          (candidate) => candidate.stepId === step.name,
+          (candidate) => candidate.stepId === step.stepId,
         )
         return point?.[definition.metricId as keyof typeof point] as number | null
       }),
@@ -249,7 +258,7 @@ export function buildSnapshotFlowInsights(
     successful: step.state === 'succeeded' || step.state === 'skipped',
     tool: step.toolId ?? '',
   }))
-  const rows = trendRows(steps, insights.data)
+  const rows = trendRows(flow.data.steps, insights.data)
   const artifacts = overview.artifacts
   const artifactItems =
     artifacts?.status === 'ready' || artifacts?.status === 'partial'
@@ -268,8 +277,8 @@ export function buildSnapshotFlowInsights(
     dbTrends: rows.length ? { rows, steps } : null,
     instanceComposition: rows.length
       ? {
-          num: composition(steps, insights.data, 'num'),
-          area: composition(steps, insights.data, 'area'),
+          num: composition(flow.data.steps, insights.data, 'num'),
+          area: composition(flow.data.steps, insights.data, 'area'),
         }
       : null,
     drc: drcSummaryFromSnapshot(insights.data.drc),

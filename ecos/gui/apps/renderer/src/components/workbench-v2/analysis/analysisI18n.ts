@@ -28,9 +28,6 @@ const labels = {
   ],
   missingContacts: ['Supplies missing contacts', '接触不完整的供电项'],
   unmappedCurrent: ['Unmapped supply / ground current', '未映射电源 / 地电流'],
-  growth: ['Cell growth vs synthesis', '相对综合阶段的单元增长'],
-  sharpest: ['Sharpest growth', '增长最快阶段'],
-  finalGrowth: ['Final cell growth', '最终单元增长'],
   unavailablePreview: [
     'Detail preview unavailable ({0} total). Inspect in Chip Viewer or export CSV when details are loaded.',
     '明细预览不可用（总计 {0} 条，请在 Chip Viewer 查看或在明细载入后导出 CSV）。',
@@ -316,10 +313,13 @@ const labels = {
   cells: ['Cells & netlist', '单元与网表'],
   wires: ['Wirelength & vias', '线长与通孔'],
   changed: ['Changes only', '仅看变化'],
-  legend: [
-    '▲ Improvement · ▼ Regression · ▮ Structural change (filler) · — Missing',
-    '▲ 改善 · ▼ 退化 · ▮ 结构性变化（填充单元）· — 缺失',
-  ],
+  trendChange: ['Change', '数值变化'],
+  trendImprovement: ['Improvement', '改善'],
+  trendRegression: ['Regression', '退化'],
+  trendStructural: ['Structural change', '结构性变化'],
+  trendInterval: ['Change across missing steps', '跨缺失步骤的区间变化'],
+  trendMissing: ['Missing', '缺失'],
+  percentagePoints: ['pp', '个百分点'],
   trend: ['Metric trends', '指标趋势'],
   classes: ['Cell composition across stages', '单元构成跨阶段演进'],
   subset: [
