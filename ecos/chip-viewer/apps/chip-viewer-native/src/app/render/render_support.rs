@@ -3130,45 +3130,9 @@ pub(super) fn edit_poll_repaint_interval(has_pending_command: bool) -> Option<Du
 
 pub(super) fn snapshot_signature_for_db(db: &ChipViewDb) -> SnapshotFileSignature {
     let manifest = db.snapshot().manifest();
-    let mut paths = vec![
-        manifest.path.clone(),
-        manifest.meta.clone(),
-        manifest.shapes.clone(),
-        manifest.owners.clone(),
-        manifest.payload.clone(),
-        manifest.names.clone(),
-        manifest.name_index.clone(),
-        manifest.sidmap.clone(),
-        manifest.view.clone(),
-    ];
-    if let Some(layers) = &manifest.layers {
-        paths.push(layers.clone());
-    }
-    if let Some(sites) = &manifest.sites {
-        paths.push(sites.clone());
-    }
-    if let Some(masters) = &manifest.masters {
-        paths.push(masters.clone());
-    }
-    if let Some(vias) = &manifest.vias {
-        paths.push(vias.clone());
-    }
-    if let Some(grids) = &manifest.grids {
-        paths.push(grids.clone());
-    }
-    if let Some(connectivity) = &manifest.connectivity {
-        paths.push(connectivity.clone());
-    }
-    if let Some(buses) = &manifest.buses {
-        paths.push(buses.clone());
-    }
-    if let Some(groups) = &manifest.groups {
-        paths.push(groups.clone());
-    }
-    if let Some(delta) = &manifest.delta {
-        paths.push(delta.clone());
-    }
-    snapshot_file_signature(paths)
+    snapshot_file_signature(
+        std::iter::once(manifest.path.clone()).chain(manifest.side_files().map(Path::to_path_buf)),
+    )
 }
 
 pub(super) fn snapshot_file_signature(

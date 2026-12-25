@@ -35,11 +35,83 @@ impl ShapeIdIndex {
         shapes: &'a [ShapeRecord],
         shape_id: ShapeId,
     ) -> Option<&'a ShapeRecord> {
-        let index = match self.dense_base {
-            Some(base) => usize::try_from(shape_id.checked_sub(base)?).ok()?,
-            None => *self.by_id.get(&shape_id)?,
-        };
-        shapes.get(index)
+        shapes.get(self.index(shape_id)?)
+    }
+
+    pub(super) fn index(&self, shape_id: ShapeId) -> Option<usize> {
+        match self.dense_base {
+            Some(base) => usize::try_from(shape_id.checked_sub(base)?).ok(),
+            None => self.by_id.get(&shape_id).copied(),
+        }
+    }
+}
+
+/// The writer orders both placement tables by physical ID. Search the maps
+/// directly in that case, storing only exceptions and independent halo IDs.
+#[derive(Default)]
+pub(super) struct V2ShapeIdIndex {
+    extra: Vec<(ShapeId, PrimitiveRef)>,
+    ordered_vias: bool,
+    ordered_instances: bool,
+}
+
+impl V2ShapeIdIndex {
+    pub fn new(s: &GeometrySnapshot) -> Self {
+        let ordered_vias = s.via_instances().is_sorted_by_key(|v| v.shape_id);
+        let ordered_instances = s.instances().is_sorted_by_key(|i| i.shape_id);
+        let mut extra = Vec::new();
+        if !ordered_vias {
+            for (i, via) in s.via_instances().iter().enumerate() {
+                extra.push((
+                    via.shape_id,
+                    PrimitiveRef::ViaPart {
+                        via_idx: i as u32,
+                        local_rect_idx: 0,
+                    },
+                ));
+            }
+        }
+        for (i, inst) in s.instances().iter().enumerate() {
+            if !ordered_instances {
+                extra.push((inst.shape_id, PrimitiveRef::InstanceBBox(i as u32)));
+            }
+            if inst.has_halo != 0 && inst.halo_shape_id_off != 0 {
+                if let Some(id) = inst.shape_id.checked_add(inst.halo_shape_id_off.into()) {
+                    extra.push((id, PrimitiveRef::InstanceHalo(i as u32)));
+                }
+            }
+        }
+        extra.sort_unstable_by_key(|row| row.0);
+        Self {
+            extra,
+            ordered_vias,
+            ordered_instances,
+        }
+    }
+
+    pub fn find(&self, s: &GeometrySnapshot, id: ShapeId) -> Option<PrimitiveRef> {
+        if self.ordered_vias {
+            if let Ok(i) = s.via_instances().binary_search_by_key(&id, |v| v.shape_id) {
+                return Some(PrimitiveRef::ViaPart {
+                    via_idx: i as u32,
+                    local_rect_idx: 0,
+                });
+            }
+        }
+        if self.ordered_instances {
+            if let Ok(i) = s
+                .instances()
+                .binary_search_by_key(&id, |inst| inst.shape_id)
+            {
+                return Some(PrimitiveRef::InstanceBBox(i as u32));
+            }
+        }
+        let i = self.extra.binary_search_by_key(&id, |row| row.0).ok()?;
+        Some(self.extra[i].1)
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.extra.capacity() * size_of::<(ShapeId, PrimitiveRef)>()
     }
 }
 

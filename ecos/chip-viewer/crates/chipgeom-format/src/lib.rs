@@ -2,6 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
 pub const GEOMETRY_SCHEMA_VERSION: u32 = 1;
+pub const GEOMETRY_SCHEMA_VERSION_V2: u32 = 2;
 const _: () = assert!(cfg!(target_endian = "little"));
 pub const GEOMETRY_FILE_MAGIC: u64 = 0x4543_4745_4f4d_3031;
 pub const GEOMETRY_FILE_HEADER_SIZE: usize = core::mem::size_of::<GeometryFileHeader>();
@@ -14,7 +15,11 @@ pub mod replay;
 pub mod replay_analysis;
 pub mod replay_binary;
 mod replay_object;
+pub mod transform;
 pub use clock_tree::*;
+pub use transform::{
+    normalize_rect, transform_instance_point, transform_instance_rect, transform_via_rect,
+};
 
 pub type ShapeId = u64;
 pub type ShapeVersion = u32;
@@ -189,6 +194,144 @@ pub enum GeometryFileKind {
     ClockTreeEdges = 14,
     ClockTreeTiming = 15,
     ClockTreeStrings = 16,
+    MasterGeomTable = 17,
+    MasterGeomRects = 18,
+    ViaGeomTable = 19,
+    ViaGeomRects = 20,
+    Instances = 21,
+    ViaInstances = 22,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct MasterGeomRecord {
+    pub master_id: u32,
+    pub name_id: NameId,
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub rect_first: u32,
+    pub rect_count: u32,
+    pub pin_rect_count: u32,
+    pub master_kind: u8,
+    pub has_high_layers: u8,
+    pub reserved0: u16,
+    pub layer_mask_low: u64,
+    pub layer_mask_high: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct MasterLocalRectRecord {
+    pub layer_id: LayerId,
+    pub kind: u8,
+    pub reserved0: u8,
+    pub pin_name_id: NameId,
+    pub local_rect: Rect32,
+    pub path1: u16,
+    pub path2: u16,
+    pub path3: u16,
+    pub reserved1: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct ViaMasterGeomRecord {
+    pub via_master_id: u32,
+    pub local_name_id: NameId,
+    pub rect_first: u32,
+    pub rect_count: u32,
+    pub local_bbox: Rect32,
+    pub layer_mask_low: u64,
+    pub layer_mask_high: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct ViaLocalRectRecord {
+    pub layer_id: LayerId,
+    pub part: u8,
+    pub reserved0: u8,
+    pub local_rect: Rect32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct InstanceRecord {
+    pub shape_id: ShapeId,
+    pub owner_id: OwnerId,
+    pub path0: u32,
+    pub master_id: u32,
+    pub name_id: NameId,
+    pub local_name_id: NameId,
+    pub x: i32,
+    pub y: i32,
+    pub orient: u8,
+    pub has_halo: u8,
+    pub flags: u16,
+    pub halo_shape_id_off: u32,
+    pub bbox: Rect32,
+    pub halo_bbox: Rect32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct ViaInstanceRecord {
+    pub shape_id: ShapeId,
+    pub owner_id: OwnerId,
+    pub path0: u32,
+    pub path1: u32,
+    pub path2: u32,
+    pub via_master_id: u32,
+    pub local_name_id: NameId,
+    pub x: i32,
+    pub y: i32,
+    pub orient: u8,
+    pub mask_bottom: u8,
+    pub mask_cut: u8,
+    pub mask_top: u8,
+    pub flags: u16,
+    pub reserved0: u16,
+    pub world_bbox: Rect32,
+    pub reserved1: u32,
+}
+
+// Keep the mmap ABI locked to GeometrySnapshotSchema.h even in non-test builds.
+const _: () = assert_v2_layout();
+
+const fn assert_v2_layout() {
+    use core::mem::{offset_of, size_of};
+    macro_rules! layout {
+        ($record:ty, $size:literal, $($field:ident: $offset:literal),+ $(,)?) => {
+            assert!(size_of::<$record>() == $size);
+            $(assert!(offset_of!($record, $field) == $offset);)+
+        };
+    }
+    layout!(MasterGeomRecord, 56,
+        master_id: 0, name_id: 4, origin_x: 8, origin_y: 12, width: 16, height: 20,
+        rect_first: 24, rect_count: 28, pin_rect_count: 32, master_kind: 36,
+        has_high_layers: 37, reserved0: 38, layer_mask_low: 40, layer_mask_high: 48,
+    );
+    layout!(MasterLocalRectRecord, 32,
+        layer_id: 0, kind: 2, reserved0: 3, pin_name_id: 4, local_rect: 8,
+        path1: 24, path2: 26, path3: 28, reserved1: 30,
+    );
+    layout!(ViaMasterGeomRecord, 48,
+        via_master_id: 0, local_name_id: 4, rect_first: 8, rect_count: 12,
+        local_bbox: 16, layer_mask_low: 32, layer_mask_high: 40,
+    );
+    layout!(ViaLocalRectRecord, 20, layer_id: 0, part: 2, reserved0: 3, local_rect: 4);
+    layout!(InstanceRecord, 80,
+        shape_id: 0, owner_id: 8, path0: 16, master_id: 20, name_id: 24, local_name_id: 28,
+        x: 32, y: 36, orient: 40, has_halo: 41, flags: 42, halo_shape_id_off: 44,
+        bbox: 48, halo_bbox: 64,
+    );
+    layout!(ViaInstanceRecord, 72,
+        shape_id: 0, owner_id: 8, path0: 16, path1: 20, path2: 24, via_master_id: 28,
+        local_name_id: 32, x: 36, y: 40, orient: 44, mask_bottom: 45, mask_cut: 46,
+        mask_top: 47, flags: 48, reserved0: 50, world_bbox: 52, reserved1: 68,
+    );
 }
 
 #[repr(C)]
@@ -344,6 +487,24 @@ mod tests {
         assert_eq!(GeometryFileKind::ClockTreeMeta as u16, 12);
         assert_eq!(GeometryFileKind::ClockTreeStrings as u16, 16);
         assert_eq!(core::mem::size_of::<GeometryViewTileRecord>(), 36);
+    }
+
+    #[test]
+    fn v2_records_match_cpp_snapshot_schema() {
+        assert_v2_layout();
+        use GeometryFileKind::*;
+        assert_eq!(
+            [
+                MasterGeomTable,
+                MasterGeomRects,
+                ViaGeomTable,
+                ViaGeomRects,
+                Instances,
+                ViaInstances
+            ]
+            .map(|kind| kind as u16),
+            [17, 18, 19, 20, 21, 22]
+        );
     }
 
     #[test]

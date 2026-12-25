@@ -1,7 +1,68 @@
 use super::*;
 
 impl ChipViewDb {
-    /// Hit-test live geometry in a spatially bounded aperture, topmost record first.
+    /// Hit-test the actual geometry, including individual via parts and cell details.
+    /// V2 draws layers in the supplied order, then primitives in logical order;
+    /// V1 retains its global snapshot order. Return the topmost hit first.
+    pub fn pick_primitives_where(
+        &self,
+        layer_ids: &[u16],
+        point: Point32,
+        slop: f64,
+        mut include: impl FnMut(&ResolvedPrimitive) -> bool,
+    ) -> Vec<ResolvedPrimitive> {
+        let slop = slop.max(0.0);
+        let bounds = aperture(point, slop.ceil() as u32);
+        let mut hits = Vec::new();
+        for (i, &layer) in layer_ids.iter().enumerate().rev() {
+            if layer_ids[i + 1..].contains(&layer) {
+                continue;
+            }
+            let start = hits.len();
+            self.for_each_pick_candidate(layer, bounds, |p| {
+                if hit(p.geometry, point, slop) {
+                    hits.push(p);
+                }
+            });
+            if self.v2.is_some() {
+                hits[start..]
+                    .sort_unstable_by_key(|p| std::cmp::Reverse(p.primitive.logical_order()));
+            }
+        }
+        if self.v2.is_none() {
+            hits.sort_unstable_by_key(|p| std::cmp::Reverse(p.primitive.logical_order()));
+        }
+        hits.retain(|p| include(p));
+        hits
+    }
+
+    fn for_each_pick_candidate(
+        &self,
+        layer: u16,
+        bounds: Rect32,
+        mut visit: impl FnMut(ResolvedPrimitive),
+    ) {
+        self.for_each_physical_ref(
+            layer,
+            bounds,
+            PrimitiveDetailMode::FullDetail,
+            |reference| {
+                if let PrimitiveRef::FlatShape(i) = reference {
+                    if !is_pickable_shape_kind(self.snapshot.shapes()[i].kind) {
+                        return;
+                    }
+                }
+                if let Some(p) = self
+                    .resolve_primitive(reference)
+                    .filter(|p| p.bbox.intersects(bounds))
+                {
+                    visit(p);
+                }
+            },
+        );
+    }
+
+    /// Physical selection stack. Several visible rectangles can share one ID.
     pub fn pick_shapes_where(
         &self,
         layer_ids: &[u16],
@@ -9,35 +70,78 @@ impl ChipViewDb {
         slop: f64,
         mut include: impl FnMut(&ShapeRecord) -> bool,
     ) -> Vec<ShapeId> {
-        let slop = slop.max(0.0);
-        let radius = slop.ceil() as i32;
-        let bounds = Rect32 {
-            lx: point.x.saturating_sub(radius),
-            ly: point.y.saturating_sub(radius),
-            hx: point.x.saturating_add(radius),
-            hy: point.y.saturating_add(radius),
-        };
-        let shapes = self.snapshot.shapes();
-        let mut indices = Vec::new();
-        for &layer in layer_ids {
-            indices.extend(
-                self.layer_index
-                    .spatial_candidate_indices(shapes, layer, bounds),
-            );
+        let mut seen = HashSet::new();
+        self.pick_primitives_where(layer_ids, point, slop, |p| {
+            self.primitive_record(p)
+                .is_some_and(|shape| include(&shape))
+        })
+        .into_iter()
+        .map(|p| p.shape_id)
+        .filter(|&id| self.v2.is_none() || seen.insert(id))
+        .collect()
+    }
+
+    pub(super) fn point_candidates(&self, layers: &[u16], bounds: Rect32) -> Vec<ShapeId> {
+        if self.v2.is_none() {
+            return self.query_layers_intersect(layers, bounds);
         }
-        indices.sort_unstable_by(|a, b| b.cmp(a));
-        indices.dedup();
-        indices
-            .into_iter()
-            .filter_map(|index| {
-                let shape = &shapes[index];
-                (shape.state == ShapeState::Alive as u8
-                    && is_pickable_shape_kind(shape.kind)
-                    && include(shape)
-                    && hit(self.shape_geometry(shape), point, slop))
-                .then_some(shape.id)
-            })
-            .collect()
+        let mut ids = Vec::new();
+        let mut seen = HashSet::new();
+        for &layer in layers {
+            let start = ids.len();
+            self.for_each_pick_candidate(layer, bounds, |p| {
+                if seen.insert(p.shape_id) {
+                    ids.push(p.shape_id);
+                }
+            });
+            ids[start..].sort_unstable();
+        }
+        ids
+    }
+
+    pub(super) fn nearest_primitive(
+        &self,
+        layers: &[u16],
+        point: Point32,
+        max_distance: Option<i32>,
+    ) -> Option<NearestShape> {
+        // Expand until the best distance fits inside the aperture. This also
+        // bounds unqualified searches without flattening the entire design.
+        let limit = max_distance.map_or(u32::MAX, |d| d.max(0) as u32);
+        let mut radius = limit.min(16);
+        loop {
+            let mut best = None;
+            let bounds = aperture(point, radius);
+            for &layer in layers {
+                self.for_each_pick_candidate(layer, bounds, |p| {
+                    let key = (rect_distance_squared(p.bbox, point), layer, p.shape_id);
+                    if best.is_none_or(|old| key < old) {
+                        best = Some(key);
+                    }
+                });
+            }
+            if let Some((distance_squared, _, shape_id)) = best {
+                if radius == u32::MAX || distance_squared <= u64::from(radius).pow(2) {
+                    return Some(NearestShape {
+                        shape_id,
+                        distance_squared,
+                    });
+                }
+            }
+            if radius == limit {
+                return None;
+            }
+            radius = radius.saturating_mul(2).min(limit);
+        }
+    }
+}
+
+pub(super) fn aperture(point: Point32, radius: u32) -> Rect32 {
+    Rect32 {
+        lx: point.x.saturating_sub_unsigned(radius),
+        ly: point.y.saturating_sub_unsigned(radius),
+        hx: point.x.saturating_add_unsigned(radius),
+        hy: point.y.saturating_add_unsigned(radius),
     }
 }
 

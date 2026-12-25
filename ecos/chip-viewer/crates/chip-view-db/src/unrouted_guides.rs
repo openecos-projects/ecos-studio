@@ -103,13 +103,14 @@ struct NetGuideInputs<'a> {
     endpoints: Vec<&'a ConnectivityMetadata>,
 }
 
-pub(super) fn build_unrouted_net_guides(
+pub(super) fn build_unrouted_net_guides<'a>(
     shapes: &[ShapeRecord],
     owners: &[OwnerRef],
     name_index: &OwnerNameIndex,
     net_index: &NetMetadataIndex,
     endpoints: &[ConnectivityMetadata],
     clock_tree: Option<&ClockTreeSnapshot>,
+    placed: impl Fn() -> Option<super::instance_pins::PlacedPins<'a>>,
 ) -> Vec<UnroutedNetGuide> {
     if endpoints.is_empty() && clock_tree.is_none_or(|tree| tree.edges.is_empty()) {
         return Vec::new();
@@ -162,8 +163,9 @@ pub(super) fn build_unrouted_net_guides(
         if endpoints.is_empty() && clock_drivers.as_ref().is_none_or(BTreeMap::is_empty) {
             continue;
         }
-        let lookup =
-            lookup.get_or_insert_with(|| EndpointPinLookup::from_parts(shapes, owners, name_index));
+        let lookup = lookup.get_or_insert_with(|| {
+            EndpointPinLookup::from_parts(shapes, owners, name_index, placed())
+        });
         let net_kind = if clock_drivers.is_some() {
             clock_net_kind(net_index, net)
         } else {

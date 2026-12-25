@@ -1147,6 +1147,7 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
             sidmap: 70,
             delta: 80,
             view: 90,
+            ..Default::default()
         },
         index_bytes: chip_view_db::ChipViewIndexMemoryStats {
             layer_index_bytes: 100,

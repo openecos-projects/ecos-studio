@@ -901,6 +901,21 @@ fn open_timings_json(timings: &OpenTimings) -> Value {
     })
 }
 
+// Even an empty v2 table has a mapped header. Omit absent tables to preserve v1 output.
+fn instancing_sizes(stats: &ChipViewMemoryStats) -> impl Iterator<Item = (&'static str, usize)> {
+    let sizes = &stats.mapped_bytes;
+    [
+        ("masters_geom", sizes.masters_geom),
+        ("masters_rects", sizes.masters_rects),
+        ("vias_geom", sizes.vias_geom),
+        ("vias_rects", sizes.vias_rects),
+        ("instances", sizes.instances),
+        ("via_instances", sizes.via_instances),
+    ]
+    .into_iter()
+    .filter(|(_, size)| *size != 0)
+}
+
 fn print_memory_stats(stats: &ChipViewMemoryStats) {
     println!("mmap_bytes.total={}", stats.mapped_bytes.total());
     println!("mmap_bytes.meta={}", stats.mapped_bytes.meta);
@@ -912,6 +927,9 @@ fn print_memory_stats(stats: &ChipViewMemoryStats) {
     println!("mmap_bytes.sidmap={}", stats.mapped_bytes.sidmap);
     println!("mmap_bytes.delta={}", stats.mapped_bytes.delta);
     println!("mmap_bytes.view={}", stats.mapped_bytes.view);
+    for (key, size) in instancing_sizes(stats) {
+        println!("mmap_bytes.{key}={size}");
+    }
     println!("index_bytes.total={}", stats.index_bytes.total_bytes);
     println!("index_bytes.layer={}", stats.index_bytes.layer_index_bytes);
     println!("index_bytes.shape={}", stats.index_bytes.shape_index_bytes);
@@ -945,7 +963,7 @@ fn print_delta_stats(stats: &DeltaStats) {
 }
 
 fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
-    json!({
+    let mut result = json!({
         "mmap_bytes": {
             "total": stats.mapped_bytes.total(),
             "meta": stats.mapped_bytes.meta,
@@ -968,7 +986,11 @@ fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
             "connectivity": stats.index_bytes.connectivity_index_bytes,
         },
         "mapped_plus_index_bytes": stats.mapped_plus_index_bytes,
-    })
+    });
+    for (key, size) in instancing_sizes(stats) {
+        result["mmap_bytes"][key] = Value::from(size);
+    }
+    result
 }
 
 fn delta_stats_json(stats: &DeltaStats) -> Value {
@@ -1532,6 +1554,7 @@ mod tests {
                 sidmap: 7,
                 delta: 8,
                 view: 9,
+                ..Default::default()
             },
             index_bytes: chip_view_db::ChipViewIndexMemoryStats {
                 layer_index_bytes: 10,
@@ -1548,11 +1571,23 @@ mod tests {
         assert_eq!(value["mmap_bytes"]["total"], 45);
         assert_eq!(value["mmap_bytes"]["delta"], 8);
         assert_eq!(value["mmap_bytes"]["view"], 9);
+        assert!(value["mmap_bytes"].get("instances").is_none());
         assert_eq!(value["index_bytes"]["total"], 150);
         assert_eq!(value["index_bytes"]["name"], 40);
         assert_eq!(value["index_bytes"]["net"], 0);
         assert_eq!(value["index_bytes"]["connectivity"], 50);
         assert_eq!(value["mapped_plus_index_bytes"], 195);
+    }
+
+    #[test]
+    fn memory_stats_json_includes_mapped_instancing_tables() {
+        let mut stats = chip_view_db::ChipViewMemoryStats::default();
+        stats.mapped_bytes.instances = 136;
+        stats.mapped_bytes.via_instances = 56;
+        let value = memory_stats_json(&stats);
+        assert_eq!(value["mmap_bytes"]["instances"], 136);
+        assert_eq!(value["mmap_bytes"]["via_instances"], 56);
+        assert_eq!(value["mmap_bytes"]["total"], 192);
     }
 
     #[test]

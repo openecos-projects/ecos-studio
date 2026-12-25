@@ -53,13 +53,13 @@ impl Geometry {
         }
     }
 
-    fn pin_lookup(&self) -> EndpointPinLookup {
+    fn pin_lookup(&self) -> EndpointPinLookup<'_> {
         let names = OwnerNameIndex::from_shapes_and_names(
             &self.shapes,
             &self.owners,
             self.names.iter().cloned(),
         );
-        EndpointPinLookup::from_parts(&self.shapes, &self.owners, &names)
+        EndpointPinLookup::from_parts(&self.shapes, &self.owners, &names, None)
     }
 
     fn guides(
@@ -80,6 +80,7 @@ impl Geometry {
             &NetMetadataIndex::from_nets(nets),
             endpoints,
             clock_tree,
+            || None,
         )
     }
 }

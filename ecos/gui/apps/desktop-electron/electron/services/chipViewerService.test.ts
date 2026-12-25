@@ -2588,7 +2588,7 @@ describe('ChipViewerService', () => {
         step: STEP_NAME,
       }),
     ).rejects.toThrow(
-      `No saved layout data is available for ${STEP_NAME}: manifest schema_version 99 is unsupported; expected 1. Run this step again to generate layout data before opening Chip Viewer.`,
+      `No saved layout data is available for ${STEP_NAME}: manifest schema_version 99 is unsupported; expected 1 or 2. Run this step again to generate layout data before opening Chip Viewer.`,
     )
     expect(execFile).not.toHaveBeenCalled()
     expect(spawnProcess).not.toHaveBeenCalled()

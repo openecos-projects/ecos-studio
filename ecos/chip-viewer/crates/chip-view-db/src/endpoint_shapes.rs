@@ -1,6 +1,9 @@
 //! Endpoint rectangles and routed overlay queries share a single path-sorted
 //! pin index. Ordinals address the mapped geometry and retain shape-table order.
-use super::{lookup_name_variants, OwnerNameIndex};
+use super::{
+    instance_pins::PlacedPins, lookup_name_variants, union_rect, EndpointPinGeometry,
+    OwnerNameIndex,
+};
 use chipgeom_format::{OwnerRef, OwnerType, Rect32, ShapeId, ShapeRecord, ShapeState};
 use std::{collections::HashMap, sync::Arc};
 
@@ -30,7 +33,6 @@ impl PinNames {
         let id = self.exact.intern(name);
         if id as usize == self.variants.len() {
             let variants = lookup_name_variants(name)
-                .into_iter()
                 .map(|variant| {
                     let lower = variant.to_ascii_lowercase();
                     let base = lower
@@ -189,8 +191,54 @@ impl EndpointShapes {
         result
     }
 
+    pub(super) fn resolve_placed(
+        &self,
+        records: &[ShapeRecord],
+        placed: PlacedPins<'_>,
+        instance: &str,
+        pin: &str,
+    ) -> EndpointPinGeometry {
+        let mut result = EndpointPinGeometry::default();
+        let instance = instance.trim();
+        if instance.is_empty() {
+            if !pin.trim().is_empty() {
+                result.pin_bbox = self.top_port_bbox(pin.trim());
+            }
+            return result;
+        }
+        for inst in placed.named(instance) {
+            let bbox = if inst.has_halo != 0 {
+                union_rect(inst.bbox, inst.halo_bbox)
+            } else {
+                inst.bbox
+            };
+            result.instance_bbox = Some(result.instance_bbox.map_or(bbox, |r| union_rect(r, bbox)));
+            result.pin_bbox = [
+                result.pin_bbox,
+                placed.timing_bbox(inst, pin),
+                self.pin_bbox(records, inst.path0, pin),
+            ]
+            .into_iter()
+            .flatten()
+            .reduce(union_rect);
+        }
+        result
+    }
+
+    #[cfg(test)]
     pub(super) fn query(&self, records: &[ShapeRecord], instance: &str, pin: &str) -> Vec<ShapeId> {
+        self.query_with_placements(records, None, instance, pin)
+    }
+
+    pub(super) fn query_with_placements(
+        &self,
+        records: &[ShapeRecord],
+        placed: Option<PlacedPins<'_>>,
+        instance: &str,
+        pin: &str,
+    ) -> Vec<ShapeId> {
         let mut shapes = Vec::new();
+        let mut placements = Vec::new();
         if instance.is_empty() {
             for name in lookup_name_variants(pin) {
                 if let Some(found) = self.ports.get(name) {
@@ -199,11 +247,20 @@ impl EndpointShapes {
             }
         } else {
             let qualified = format!("{instance}/{pin}");
-            let symbols: Vec<_> = lookup_name_variants(&qualified)
-                .into_iter()
+            let variants: Vec<_> = lookup_name_variants(&qualified)
                 .chain(lookup_name_variants(pin))
-                .filter_map(|name| self.names.exact.0.get(name).copied())
                 .collect();
+            let symbols: Vec<_> = variants
+                .iter()
+                .filter_map(|&name| self.names.exact.0.get(name).copied())
+                .collect();
+            let mut collect_path = |path| {
+                shapes.extend(
+                    self.pins_for(path)
+                        .filter(|p| symbols.contains(&p.symbol))
+                        .map(|p| p.ordinal),
+                );
+            };
             for instance in lookup_name_variants(instance) {
                 let first = self
                     .instances
@@ -212,17 +269,30 @@ impl EndpointShapes {
                     .iter()
                     .take_while(|(name, _)| name.trim() == instance)
                 {
-                    shapes.extend(
-                        self.pins_for(*path)
-                            .filter(|p| symbols.contains(&p.symbol))
-                            .map(|p| p.ordinal),
-                    );
+                    collect_path(*path);
+                }
+                if let Some(placed) = placed {
+                    for inst in placed.named(instance) {
+                        collect_path(inst.path0);
+                        if variants
+                            .iter()
+                            .any(|name| placed.exact_bbox(inst, name).is_some())
+                        {
+                            placements.push(inst.shape_id);
+                        }
+                    }
                 }
             }
         }
         shapes.sort_unstable();
         shapes.dedup();
-        shapes.into_iter().map(|i| records[i].id).collect()
+        placements.sort_unstable();
+        placements.dedup();
+        shapes
+            .into_iter()
+            .map(|i| records[i].id)
+            .chain(placements)
+            .collect()
     }
 }
 
