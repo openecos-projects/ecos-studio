@@ -6,6 +6,8 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+pub(crate) mod calibration;
+
 pub(crate) const WORLD: Rect32 = rect(0, 0, 1000, 1000);
 const BODY: Rect32 = rect(100, 100, 700, 700);
 const HALO: Rect32 = rect(80, 70, 730, 740);
@@ -13,7 +15,7 @@ const PAD: Rect32 = rect(800, 200, 950, 500);
 const VIA_OWNER: u64 = ((OwnerType::NetWireSegment as u64) << 56) | 7;
 const FIXED: u16 = RouteStatus::Fixed as u16;
 
-const fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
+pub(crate) const fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
     Rect32 { lx, ly, hx, hy }
 }
 
@@ -159,7 +161,6 @@ impl Files<'_> {
 
     fn open(&self) -> ChipViewDb {
         use GeometryFileKind::*;
-        fs::create_dir_all(self.dir).unwrap();
         let v2 = self.version == 2;
         let mut bytes = Vec::new();
         let mut names = Vec::new();
@@ -180,7 +181,6 @@ impl Files<'_> {
         name(OwnerType::Via, VIA_OWNER, "data");
         let mut owners = Vec::new();
         let mut shapes = Vec::new();
-        let mut sidmap = Vec::new();
         let mut add = |layer_id, bbox, ty: OwnerType, owner_id, path0, name_id, flags, mask| {
             let owner = OwnerRef {
                 owner_type: ty as u8,
@@ -202,10 +202,6 @@ impl Files<'_> {
                 ..Default::default()
             });
             owners.push(owner);
-            sidmap.push(GeometrySidMapRecord {
-                shape_id: id,
-                owner,
-            });
         };
         add(0, WORLD, OwnerType::Die, 0, 0, 0, 0, 0);
         if !v2 {
@@ -301,13 +297,51 @@ impl Files<'_> {
                     });
                     payload.extend_from_slice(bytemuck::bytes_of(&line));
                     owners.push(owner);
-                    sidmap.push(GeometrySidMapRecord {
-                        shape_id: id,
-                        owner,
-                    });
                 }
             }
         }
+        fs::write(
+            self.dir.join("masters"),
+            "RAM\tBLOCK\tcore\tX\t0\t0\t600\t600\t1\t0\nPADX\tPAD\tcore\tX\t0\t0\t150\t300\t1\t0\n",
+        )
+        .unwrap();
+        fs::write(
+            self.dir.join("grids"),
+            "track\t0\tx\t300\t100\t4\t3\tM1\ngcell\t0\ty\t400\t100\t2\t0\t\n",
+        )
+        .unwrap();
+        fs::write(
+            self.dir.join("connections"),
+            "data\tsignal\tinstance_pin\tU1\tA\tRAM\n",
+        )
+        .unwrap();
+        self.finish(
+            &shapes,
+            &owners,
+            &payload,
+            (&names, &bytes),
+            if v2 { 7 } else { shapes.len() as u64 + 1 },
+            extra,
+        )
+    }
+
+    fn finish(
+        &self,
+        shapes: &[ShapeRecord],
+        owners: &[OwnerRef],
+        payload: &[u8],
+        (names, bytes): (&[GeometryNameRecord], &[u8]),
+        next_shape_id: ShapeId,
+        extra: &str,
+    ) -> ChipViewDb {
+        use GeometryFileKind::*;
+        let sidmap: Vec<_> = shapes
+            .iter()
+            .map(|shape| GeometrySidMapRecord {
+                shape_id: shape.id,
+                owner: owners[shape.owner_index as usize],
+            })
+            .collect();
         let payload_size = payload.len() as u64;
         let count = shapes.len() as u64;
         self.write(
@@ -319,32 +353,17 @@ impl Files<'_> {
                 payload_size,
                 name_record_count: names.len() as u64,
                 name_payload_size: bytes.len() as u64,
-                next_shape_id: if v2 { 7 } else { count + 1 },
+                next_shape_id,
                 ..Default::default()
             }],
         );
-        self.write("shapes", Shapes, &shapes);
-        self.write("owners", Owners, &owners);
+        self.write("shapes", Shapes, shapes);
+        self.write("owners", Owners, owners);
         self.write("sidmap", SidMap, &sidmap);
-        self.write("names", Names, &bytes);
-        self.write("index", NameIndex, &names);
-        self.write("payload", Payload, &payload);
-        fs::write(
-            self.dir.join("masters"),
-            "RAM\tBLOCK\tcore\tX\t0\t0\t600\t600\t1\t0\nPADX\tPAD\tcore\tX\t0\t0\t150\t300\t1\t0\n",
-        )
-        .unwrap();
+        self.write("names", Names, bytes);
+        self.write("index", NameIndex, names);
+        self.write("payload", Payload, payload);
         fs::write(self.dir.join("layers"), "1\t1\trouting\tx\t2\t3\t4\tM1\n2\t2\tcut\ty\t2\t3\t4\tV1\n3\t3\trouting\ty\t2\t3\t4\tM2\n").unwrap();
-        fs::write(
-            self.dir.join("grids"),
-            "track\t0\tx\t300\t100\t4\t3\tM1\ngcell\t0\ty\t400\t100\t2\t0\t\n",
-        )
-        .unwrap();
-        fs::write(
-            self.dir.join("connections"),
-            "data\tsignal\tinstance_pin\tU1\tA\tRAM\n",
-        )
-        .unwrap();
         let path = self.dir.join("geometry.manifest");
         fs::write(&path, format!("schema_version={}\nshape_count={count}\nowner_count={count}\npayload_size={payload_size}\nmeta=meta\nshapes=shapes\nowners=owners\nsidmap=sidmap\npayload=payload\nnames=names\nname_index=index\nlayers=layers\nmasters=masters\ngrids=grids\nconnectivity=connections\n{extra}\n", self.version)).unwrap();
         ChipViewDb::open(path).unwrap()
@@ -352,6 +371,10 @@ impl Files<'_> {
 }
 
 pub(crate) fn pair(run: impl FnOnce(ChipViewDb, ChipViewDb)) {
+    pair_with(|files| files.open(), run);
+}
+
+fn pair_with(open: impl Fn(&Files<'_>) -> ChipViewDb, run: impl FnOnce(ChipViewDb, ChipViewDb)) {
     static SERIAL: AtomicUsize = AtomicUsize::new(0);
     let root = std::env::temp_dir().join(format!(
         "chip-native-pair-{}-{}",
@@ -359,11 +382,9 @@ pub(crate) fn pair(run: impl FnOnce(ChipViewDb, ChipViewDb)) {
         SERIAL.fetch_add(1, Ordering::Relaxed)
     ));
     let open = |version| {
-        Files {
-            dir: &root.join(format!("v{version}")),
-            version,
-        }
-        .open()
+        let dir = root.join(format!("v{version}"));
+        fs::create_dir_all(&dir).unwrap();
+        open(&Files { dir: &dir, version })
     };
     run(open(1), open(2));
     fs::remove_dir_all(root).unwrap();

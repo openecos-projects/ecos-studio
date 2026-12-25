@@ -276,6 +276,10 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "cpu_calibration_tests.rs"]
+mod calibration;
+
+#[cfg(test)]
 #[path = "wire_panel_snapshot.rs"]
 mod wire_panel_snapshot;
 
