@@ -294,7 +294,7 @@ export class PdkInventoryService {
         if (existing?.installationId) {
           if (
             existing.installationId === installation.id &&
-            isDeepStrictEqual(existing.requirement, request.requirement)
+            isDeepStrictEqual(existing.requirement, requirement)
           ) {
             return publicBinding(existing)
           }
@@ -362,16 +362,9 @@ export class PdkInventoryService {
         return await this.workspaceInstallation(inventory, installationId, requirement)
       }
       if (!projectId) {
-        const installation = await this.uniqueEligibleInstallation(
-          inventory,
-          request.requirement,
-        )
+        const installation = await this.uniqueEligibleInstallation(inventory, requirement)
         if (!installation) throw new Error('Project PDK Requirement is unbound')
-        return await this.workspaceInstallation(
-          inventory,
-          installation.id,
-          request.requirement,
-        )
+        return await this.workspaceInstallation(inventory, installation.id, requirement)
       }
       const resolution = await this.bindingResolution(
         inventory,
