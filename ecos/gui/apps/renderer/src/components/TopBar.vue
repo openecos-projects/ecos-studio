@@ -91,6 +91,18 @@
       <ShutdownStatusButton />
       <NotificationCenter />
       <ThemePaletteButton />
+      <button
+        type="button"
+        class="window-btn topbar-locale-btn"
+        :title="t('switchLanguage')"
+        :aria-label="t('switchLanguage')"
+        @click="toggleLocale"
+      >
+        <i class="ri-global-line" aria-hidden="true" />
+        <span class="topbar-locale-code" translate="no">{{
+          locale === 'en' ? 'ZH' : 'EN'
+        }}</span>
+      </button>
       <template v-if="desktopApi">
         <!-- 最小化 -->
         <button
@@ -271,7 +283,7 @@ const titleLabel = computed(() => {
   })
 })
 
-const { t } = useI18n()
+const { locale, t, toggleLocale } = useI18n()
 const copilot = useCopilotStore()
 const paletteShortcut = commandPaletteShortcut(navigator.platform)
 const backgroundTasks = ref<InstanceType<typeof BackgroundTasksButton> | null>(null)
@@ -789,6 +801,21 @@ const handleClose = async () => {
 .window-btn.active {
   background: var(--bg-secondary);
   color: var(--accent-color);
+}
+
+.topbar-locale-btn {
+  width: auto;
+  min-width: 46px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 15px;
+}
+
+.topbar-locale-code {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1;
 }
 
 .window-btn-close {
