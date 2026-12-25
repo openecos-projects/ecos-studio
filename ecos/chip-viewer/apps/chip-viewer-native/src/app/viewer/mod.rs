@@ -3445,6 +3445,16 @@ impl LoadedViewer {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn begin_edit_drag_for_test(
+        &mut self,
+        pos: egui::Pos2,
+        world: Rect32,
+        canvas: egui::Rect,
+    ) -> bool {
+        self.begin_edit_drag(pos, world, canvas)
+    }
+
     fn begin_edit_drag(&mut self, pos: egui::Pos2, world: Rect32, canvas: egui::Rect) -> bool {
         if !can_start_edit_command(
             self.draft.is_some(),
@@ -3462,9 +3472,13 @@ impl LoadedViewer {
             return false;
         };
         let shape = &detail.shape;
+        let is_visible = self
+            .db
+            .resolve_shape_id(shape_id)
+            .is_some_and(|prim| self.shape_is_visible(prim));
         if shape.state != ShapeState::Alive as u8
             || shape.kind != ShapeKind::Rect as u8
-            || !self.shape_is_visible(shape)
+            || !is_visible
         {
             return false;
         }

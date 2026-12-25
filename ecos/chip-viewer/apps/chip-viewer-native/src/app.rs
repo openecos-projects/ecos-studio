@@ -78,6 +78,9 @@ mod snapshot_reload;
 mod step_report;
 mod step_view;
 mod theme_fonts;
+#[cfg(test)]
+#[path = "app/render/v2_gpu_e2e_tests.rs"]
+mod v2_gpu_e2e_tests;
 pub(crate) use theme_fonts::{install_cjk_fonts, UiTheme};
 #[path = "app/analysis/timing.rs"]
 mod timing;

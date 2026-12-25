@@ -344,6 +344,45 @@ impl Drop for GpuTileWorker {
 }
 
 #[cfg(test)]
+pub(super) fn build_tile_for_test(
+    db: &ChipViewDb,
+    layers: &[LayerUiState],
+    bbox: Rect32,
+) -> GpuTileData {
+    let special_paths = Arc::new(SpecialInstancePaths::from_db(db));
+    let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths.clone());
+    let request = TileRequest {
+        key: gpu_layers::GpuLayerVisibility::new(layers).buffer_key(1, 0, 0, 0),
+        bbox,
+        layer_ids: gpu_layers::GpuLayerVisibility::query_ids(layers),
+        layers: LayerRenderIndex::new(layers),
+        special_paths,
+    };
+    let zoom_rules = ZoomVisibilityRules::new(db);
+    if db.snapshot().is_v2() {
+        request
+            .build(
+                db,
+                &mut cache,
+                &zoom_rules,
+                || true,
+                |layer| PrimitiveRef::query(db, &request.special_paths, layer, request.bbox),
+            )
+            .unwrap()
+    } else {
+        request
+            .build(
+                db,
+                &mut cache,
+                &zoom_rules,
+                || true,
+                |layer| usize::query(db, &request.special_paths, layer, request.bbox),
+            )
+            .unwrap()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
