@@ -4,7 +4,7 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { useI18n } from './index'
 import { installDomTranslator } from './dom'
-import { ui } from './messages'
+import { translateText, ui } from './messages'
 
 const { setLocale } = useI18n()
 let root: HTMLElement
@@ -131,3 +131,74 @@ it('preserves spaces and literal replacement tokens inside mirrored UI templates
   setLocale('zh-CN')
   expect(root.textContent).toBe('RTL 差异 · /tmp/a  b/$&.sv')
 })
+
+it('translates runtime notices outside mirrored components without touching user content', () => {
+  const notices = [
+    '布线后预期频率低于目标 125.5 MHz，请缩短关键路径后复测。',
+    'unmapped_memory · 存储器未映射，请检查同步读写模板或绑定 SRAM 宏。',
+    '检查服务地址是否包含 /v1，Ollama 请确认 /api/tags 可用。',
+    '服务已连接，请先下载或加载模型，再刷新列表。',
+    '工作区已切换，请重新预估。',
+    "Error invoking remote method 'area:run': Error: 请选择当前窗口已授权的项目。",
+    '实测利用率 106%。固定框架请先核对可用面积，勿自动扩框。',
+    '端口位宽不匹配，请核对 RTL 端口声明与接口规范。MPC66 的 io_in、io_out 和 io_oe 均为 66 位。',
+    '派生低利用率工作区，等单元面积下预计核心面积 +20%。固定框架请先检查面积限制。',
+    'ram · SRAM 需核对 1R/2W · 同步读 · 需写掩码支持',
+    '第 3 轮修复未通过',
+    'Yosys · ECC 综合失败，请检查设计和综合配置。 · ERROR: synthesis failed PDK ECC 默认 · LEF / Liberty（含 IO、Macro）使用 PDK 默认库',
+    '参数：保持时间修复裕量 · 工艺角',
+    '停在步骤 布线',
+    'Post-Synth STA 超时 · Yosys 面积 123 µm² · 单元 32 · 宏单元 2',
+  ]
+  const user = '我的自定义说明，保存 / 工作区已切换，请重新预估。'
+  root.innerHTML = '<section></section><aside data-user-content></aside>'
+  const section = root.querySelector('section')!
+  const aside = root.querySelector('aside')!
+  aside.textContent = user
+  aside.title = notices[4]
+  for (const message of notices) {
+    const p = document.createElement('p')
+    p.textContent = message
+    section.append(p)
+  }
+  stop = installDomTranslator(root)
+  const first = root.innerHTML
+  for (const p of section.children) expect(p.textContent).not.toMatch(/\p{Script=Han}/u)
+  expect(section.textContent).toContain('125.5 MHz')
+  expect(section.textContent).toContain('Hold fix margin')
+  expect(section.textContent).toContain('Stopped at step Routing')
+  expect(aside.textContent).toBe(user)
+  expect(aside.title).toBe(notices[4])
+  setLocale('zh-CN')
+  expect(Array.from(section.children, (p) => p.textContent)).toEqual(notices)
+  setLocale('en')
+  expect(root.innerHTML).toBe(first)
+})
+
+it.each([false, true])(
+  'translates whole groups or preserves the original verbatim (mirrored %s)',
+  (mirrored) => {
+    expect(translateText('保存！取消？设置。', 'en', mirrored)).toBe(
+      'Save! Cancel? Settings.',
+    )
+    expect(
+      translateText(
+        '保存 · 取消 → 设置 / 布线，综合、布局：工艺角；压降',
+        'en',
+        mirrored,
+      ),
+    ).toBe('Save · Cancel → Settings / Routing, Synthesis, Placement: Corner; IR drop')
+    expect(translateText('已应用 参数：保持时间修复裕量', 'en', mirrored)).toBe(
+      'Applied Parameters: Hold fix margin',
+    )
+    for (const source of [
+      '保存。我的私人备注！',
+      '参数：自定义名称',
+      '  已应用 参数：自拟内容  ',
+      '设置 / 未知用户输入',
+      '第 2 轮修复未知状态',
+    ]) {
+      expect(translateText(source, 'en', mirrored)).toBe(source)
+    }
+  },
+)

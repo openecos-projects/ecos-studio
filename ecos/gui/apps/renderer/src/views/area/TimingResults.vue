@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ui } from '@/i18n/messages'
+import { runtimeText, ui } from '@/i18n/messages'
 
 import { computed } from 'vue'
 import type { TimingEstimateResult } from '@ecos-studio/shared'
@@ -59,7 +59,7 @@ const ns = (value?: number | null) => (value == null ? '—' : value.toFixed(3) 
       <span class="badge">{{ measurement.sdcSource }}</span>
       <span>{{ measurement.profileId }} · {{ analysis.evidenceLevel }}</span>
     </div>
-    <aside>{{ ui('Zero-wireload ·') }} {{ analysis.disclaimer }}</aside>
+    <aside>{{ ui('Zero-wireload ·') }} {{ runtimeText(analysis.disclaimer) }}</aside>
     <p v-if="stale" role="status">{{ ui('上次投影 · 参数待确认') }}</p>
     <p v-if="!sta" role="alert">
       {{ ui('未获得完整 STA 结果 ·') }} {{ measurement.status }}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ui } from '@/i18n/messages'
+import { runtimeText, ui } from '@/i18n/messages'
 
 import { watch } from 'vue'
 import { AiRtlIntakeReport } from '@ecos/ai-ui'
@@ -117,10 +117,10 @@ function onAdvancedToggle(event: Event) {
           class="simple-row"
           data-testid="simple-project-rtl-banner"
         >
-          <span class="summary-chip accent"
+          <span class="summary-chip accent" data-user-content
             >{{ ui('当前项目 ·') }} {{ projectContext.projectName }}</span
           >
-          <span class="simple-note">
+          <span class="simple-note" data-user-content>
             {{
               projectLoading
                 ? ui('正在读取当前项目配置…')
@@ -167,7 +167,7 @@ function onAdvancedToggle(event: Event) {
                 : ui('选择 RTL 文件')
             }}
           </button>
-          <span v-if="!usingProjectSource" class="simple-note">
+          <span v-if="!usingProjectSource" class="simple-note" data-user-content>
             {{
               paths.length
                 ? ui('{0} · {1} 个文件', paths[0], inspection?.files.length ?? 0)
@@ -183,7 +183,8 @@ function onAdvancedToggle(event: Event) {
             {{ ui('查看已扫描文件（') }}{{ inspection.files.length }} {{ ui('个）') }}
           </summary>
           <div v-for="file in inspection.files" :key="file.path" class="simple-note">
-            {{ file.relativePath }} {{ file.testbench ? ui('· 测试台，不参与综合') : '' }}
+            <span data-user-content>{{ file.relativePath }}</span>
+            {{ file.testbench ? ui('· 测试台，不参与综合') : '' }}
           </div>
         </details>
       </fieldset>
@@ -212,17 +213,17 @@ function onAdvancedToggle(event: Event) {
         </span>
       </div>
 
-      <div class="summary-badges" data-testid="simple-summary-badges">
+      <div class="summary-badges" data-testid="simple-summary-badges" data-user-content>
         <span class="summary-chip">{{
           usingProjectSource
-            ? `项目 ${projectContext?.projectName || name || '当前项目'}`
-            : `工程 ${name || '待命名'}`
+            ? ui('项目 {0}', projectContext?.projectName || name || ui('当前项目'))
+            : ui('工程 {0}', name || ui('待命名'))
         }}</span>
         <span v-if="usingProjectSource" class="summary-chip">
-          {{ ui('工作区') }} {{ workspaceId || '自动编号' }}
+          {{ ui('工作区') }} {{ workspaceId || ui('自动编号') }}
         </span>
         <span v-if="!hasMultipleTopCandidates" class="summary-chip">
-          {{ ui('顶层') }} {{ top || '待识别' }}
+          {{ ui('顶层') }} {{ top || ui('待识别') }}
         </span>
         <span class="summary-chip">
           {{
@@ -266,7 +267,8 @@ function onAdvancedToggle(event: Event) {
 
       <div v-if="ppaPreflight && inspection?.ppa" class="ppa-box">
         <p v-if="inspection.ppa.error" class="simple-note" role="status">
-          {{ ui('PPA 快速评估：') }}{{ inspection.ppa.error }} {{ ui('可继续原流程。') }}
+          {{ ui('PPA 快速评估：') }} {{ runtimeText(inspection.ppa.error) }}
+          {{ ui('可继续原流程。') }}
         </p>
         <PpaSummaryView
           v-if="inspection.ppa.estimate"
@@ -297,7 +299,7 @@ function onAdvancedToggle(event: Event) {
     >
       <summary>
         <strong>{{ ui('更多选项（已自动配置）') }}</strong>
-        <span class="simple-note">{{ advancedSummary }}</span>
+        <span class="simple-note" data-user-content>{{ advancedSummary }}</span>
       </summary>
       <fieldset class="advanced-body" :disabled="busy || !!created">
         <template v-if="usingProjectSource">
@@ -440,7 +442,9 @@ function onAdvancedToggle(event: Event) {
             {{ ui('条') }}
           </summary>
           <div v-for="(item, index) in inspection.fastcheck.diagnostics" :key="index">
-            {{ item.engine }} · {{ item.path }} {{ item.line }} · {{ item.message }}
+            {{ item.engine }} ·
+            <span data-user-content>{{ item.path }} {{ item.line }}</span> ·
+            {{ item.message }}
           </div>
         </details>
       </fieldset>

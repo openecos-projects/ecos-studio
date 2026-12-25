@@ -5,11 +5,64 @@ const ts = require('typescript')
 const { parse } = require('vue/compiler-sfc')
 export const normalize = (value) => value.trim().replace(/\s+/g, ' ')
 export const han = /\p{Script=Han}/u
-export function scan(file, emit) {
+export function scan(file, emit, { runtime = false } = {}) {
   const source = readFileSync(file, 'utf8')
   function script(text, offset, context = 'script') {
     const sf = ts.createSourceFile(file + '.ts', text, ts.ScriptTarget.Latest, true)
     function walk(n) {
+      if (runtime) {
+        if (
+          ts.isCallExpression(n) &&
+          /^(?:console|logger|log)\.(?:trace|debug|info|log|warn|error)$/.test(
+            n.expression.getText(sf),
+          )
+        )
+          return
+        if (
+          (ts.isVariableDeclaration(n) || ts.isPropertyAssignment(n)) &&
+          /^(?:system_?prompt|developer_?prompt)$/i.test(n.name.getText(sf))
+        )
+          return
+        if (
+          ts.isObjectLiteralExpression(n) &&
+          n.properties.some(
+            (p) =>
+              ts.isPropertyAssignment(p) &&
+              p.name.getText(sf) === 'role' &&
+              ts.isStringLiteralLike(p.initializer) &&
+              p.initializer.text === 'system',
+          )
+        )
+          return
+        // This evidence is appended only to the model prompt. The error branches
+        // above it also stream to the user and must remain in the audit.
+        if (
+          file.endsWith('/copilotService.ts') &&
+          ts.isBinaryExpression(n) &&
+          n.left.getText(sf) === 'evidence' &&
+          n.right.getText(sf).includes('JSON.stringify(estimate)')
+        )
+          return
+        // Check the string actually emitted, including punctuation around slots.
+        if (
+          ts.isBinaryExpression(n) &&
+          n.operatorToken.kind === ts.SyntaxKind.PlusToken
+        ) {
+          let count = 0
+          function concatenate(part) {
+            if (
+              ts.isBinaryExpression(part) &&
+              part.operatorToken.kind === ts.SyntaxKind.PlusToken
+            )
+              return concatenate(part.left) + concatenate(part.right)
+            if (ts.isStringLiteralLike(part)) return part.text
+            walk(part)
+            return '{' + count++ + '}'
+          }
+          emit(normalize(concatenate(n)), context, n.getStart(sf), n.end, '', n)
+          return
+        }
+      }
       if (
         ts.isCallExpression(n) &&
         n.arguments.length >= 2 &&
@@ -35,7 +88,8 @@ export function scan(file, emit) {
           : n.text
         const p = n.parent
         const paired =
-          (ts.isArrayLiteralExpression(p) &&
+          (!runtime &&
+            ts.isArrayLiteralExpression(p) &&
             p.elements.length === 2 &&
             !file.startsWith('packages/') &&
             p.elements.every(ts.isStringLiteralLike) &&
@@ -99,13 +153,19 @@ export function scan(file, emit) {
   }
   if (descriptor.template?.ast) visit(descriptor.template.ast)
 }
-export const files = globSync(
+function productionFiles(pattern) {
+  return globSync(pattern)
+    .filter(
+      (f) =>
+        !/(?:\.(test|spec|d)\.ts|\/__tests__\/|\/fixtures\/|\/i18n\/(en|zh-CN)\.ts)/.test(
+          f,
+        ),
+    )
+    .sort()
+}
+export const files = productionFiles(
   '{apps/renderer,packages/ai-ui,packages/error-ui}/src/**/*.{vue,ts}',
 )
-  .filter(
-    (f) =>
-      !/(?:\.(test|spec|d)\.ts|\/__tests__\/|\/fixtures\/|\/i18n\/(en|zh-CN)\.ts)/.test(
-        f,
-      ),
-  )
-  .sort()
+export const runtimeFiles = productionFiles(
+  '{apps/desktop-electron/electron,packages/shared/src}/**/*.ts',
+)

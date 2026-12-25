@@ -41,7 +41,11 @@ usual. The step is “Antenna” in both locales, while the check is
 components. Only text nodes and the placeholder, title, aria-label and alt
 attributes participate. The observer remembers each source in a WeakMap
 and restores the latest source when the language changes or a node leaves.
-Templates outside the kits accept numeric substitutions only.
+English lookup resolves known templates, sentences and clauses up to five
+levels deep. If any Han characters remain, the whole source is preserved.
+Use `runtimeText(message)` for application-generated notices embedded in a
+larger label. Keep explicit `ui()` arguments opaque for names and user input.
+Chinese template matching outside the kits accepts numeric values only.
 
 Mark user content, identifiers and path containers with `data-user-content`
 or `translate="no"`, even if the value looks like a known command. See
@@ -62,7 +66,10 @@ pnpm run build
 ```
 
 The audit parses production TypeScript and Vue templates in the renderer,
-ai-ui and error-ui. It checks unpaired Han literals, English template text,
+ai-ui and error-ui. It also checks runtime messages in Electron, shared
+contracts and selected AI producers. This includes joined strings and
+provider error-code pairs. Developer logs and model-only instructions are
+excluded. The audit checks unpaired Han literals, English template text,
 UI attributes, literal helper calls and common English caption fields.
 It checks ordered message keys, placeholder parity, English copy, parameter
 card fallbacks and violation terminology. Technical units, code examples,

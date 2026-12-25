@@ -1,7 +1,7 @@
 // Run from ecos/gui using only the checked-in catalogs.
 import { readFileSync } from 'node:fs'
 import { verifyEdaI18n } from './verify-eda-i18n.ts'
-import { files, scan, han } from './studio-i18n-sources.mjs'
+import { files, runtimeFiles, scan, han } from './studio-i18n-sources.mjs'
 import { stepAliases } from '../apps/renderer/src/i18n/stepAliases.ts'
 import en from '../apps/renderer/src/i18n/en.ts'
 import zh from '../apps/renderer/src/i18n/zh-CN.ts'
@@ -307,13 +307,52 @@ for (const file of files) {
     }
   })
 }
+const runtimeMessages = new Set()
+for (const file of runtimeFiles) {
+  scan(
+    file,
+    (value) => {
+      if (!han.test(value)) return
+      runtimeMessages.add(value)
+      if (!Object.hasOwn(english, value) && !terms.has(value))
+        issues.push(file + ' missing runtime English: ' + value)
+    },
+    { runtime: true },
+  )
+}
+console.log(
+  runtimeFiles.length,
+  'runtime files,',
+  runtimeMessages.size,
+  'Chinese runtime messages',
+)
+// These mirrored producers assemble warnings and diagnosis summaries from
+// shared phrases. Check their literals as well as the rendered combinations.
+for (const name of [
+  'areaEstimator',
+  'timingEstimator',
+  'diagnosis',
+  'intake',
+  'ppaSolver',
+  'verilog',
+  'rtlStudio',
+]) {
+  const file = 'packages/ai-core/src/' + name + '.ts'
+  scan(file, (value) => {
+    if (!han.test(value)) return
+    translations.add(value)
+    if (!Object.hasOwn(english, value) && !terms.has(value))
+      issues.push(file + ' missing English: ' + value)
+  })
+}
 // Read the built-in content supplied to AiDemoGallery, excluding file bodies,
 // generated course notes and RTL. These live outside of the component itself.
 for (const file of ['packages/ai-core/src/demoTemplates.ts', 'apps/courseLabs.ts']) {
-  scan(file, (value, kind, start, end, field) => {
+  scan(file, (value, kind, start, end, field, node) => {
     if (
       !han.test(value) ||
-      !['name', 'label', 'description'].includes(field.replaceAll('"', ''))
+      (!['name', 'label', 'description'].includes(field.replaceAll('"', '')) &&
+        node?.parent?.expression?.getText() !== 'badges.push')
     )
       return
     translations.add(value)

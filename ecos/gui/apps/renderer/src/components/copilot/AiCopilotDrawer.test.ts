@@ -214,6 +214,27 @@ describe('EDA Copilot drawer', () => {
     wrapper.unmount()
   })
 
+  it('localizes a streamed service notice without translating the response or history', async () => {
+    const { store, wrapper, dispatch } = setup()
+    store.open = true
+    await flushPromises()
+    await wrapper.get('[aria-label="快捷提问"] button').trigger('click')
+    const text = '当前模型未开启工具调用，已切换为纯对话诊断。\n\n**保存**\n\n    取消'
+    dispatch({ runId: 'run', type: 'text.delta', text })
+    await flushPromises()
+    const original = wrapper.get('.markdown').html()
+    useI18n().setLocale('en')
+    await flushPromises()
+    expect(wrapper.get('.markdown').text()).toContain('Switched to chat-only diagnosis')
+    expect(wrapper.get('.markdown strong').text()).toBe('保存')
+    expect(wrapper.get('.markdown code').text()).toBe('取消')
+    expect(store.turns[0].text).toBe(text)
+    useI18n().setLocale('zh-CN')
+    await flushPromises()
+    expect(wrapper.get('.markdown').html()).toBe(original)
+    wrapper.unmount()
+  })
+
   it('opens with an editable diagnostic draft and waits for explicit Send', async () => {
     const { store, wrapper, copilot } = setup()
     const prompt = 'Please diagnose the RTL review finding in rtl/mux.sv:12.'
