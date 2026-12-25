@@ -13,6 +13,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
   DesktopProjectDirectoryEntry,
+  FrontendReviewUpdate,
   DesktopProjectTextFileChunk,
   DesktopProjectTextFileTail,
   HdlModuleDiscoveryRequest,
@@ -21,6 +22,7 @@ import type {
   ScannedRtlDirectory,
   WorkspaceDirectoryReplacement,
 } from '@ecos-studio/shared'
+import { isFixedReviewRun, saveReviewSettings } from './frontendReviewSettings'
 import { isPathWithinRoot } from './pathScope'
 import { scanRtlDirectory as scanRtlDirectoryFiles } from './rtlDirectoryScanner'
 import { discoverHdlModules as discoverHdlModulesFromSources } from './hdlModuleDiscovery'
@@ -527,6 +529,23 @@ export class WorkspaceService {
   async readProjectBinaryFile(path: string): Promise<Uint8Array> {
     const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
     return new Uint8Array(await readFile(canonicalPath))
+  }
+
+  async updateFrontendReview(update: FrontendReviewUpdate): Promise<void> {
+    const root = await this.projectScopeProvider.getProjectRoot()
+    if (update?.root !== root) throw new Error('The active workspace changed.')
+    if (await isFixedReviewRun(root))
+      throw new Error('Saved ECC-FE project runs are read only.')
+    const target = join(root, 'home', 'parameters.json')
+    const path = await this.projectScopeProvider.requestWritableProjectPathAccess(target)
+    if (path !== target)
+      throw new Error('Review requires a local workspace parameters file.')
+    await this.assertCanWriteProjectTextFile(path)
+    await saveReviewSettings(path, update, async () => {
+      if ((await this.projectScopeProvider.getProjectRoot()) !== root)
+        throw new Error('The active workspace changed.')
+      await this.assertCanWriteProjectTextFile(path)
+    })
   }
 
   async writeProjectTextFile(path: string, content: string): Promise<void> {

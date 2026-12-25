@@ -1,3 +1,4 @@
+import { frontendReviewSettings } from '@ecos-studio/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   mkdir,
@@ -77,6 +78,152 @@ describe('WorkspaceService', () => {
     )
   })
 
+  it('merges only edited Review keys and rejects outdated or malformed settings', async () => {
+    const root = await createTempDir('ecos-fe-review-')
+    await mkdir(join(root, 'home'))
+    const path = join(root, 'home', 'parameters.json')
+    const data = {
+      'Design Tool': 'frontend',
+      review_timing_corners: ['slow.lib'],
+      review_sync_groups: ['a:b'],
+      userData: { untouched: true },
+    }
+    await writeFile(path, JSON.stringify(data))
+    const { service } = createWorkspaceService(root, path)
+    const previous = frontendReviewSettings(data)
+    const settings = {
+      ...previous,
+      review_liberty: 'lib/tt.lib',
+      review_rtl_buddy_cdc: false,
+    }
+    const update = { root, previous, settings }
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        settings: { ...settings, review_power: true },
+      }),
+    ).rejects.toThrow('SDC')
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        settings: { ...settings, other: 1 } as typeof settings,
+      }),
+    ).rejects.toThrow('Invalid')
+    await service.updateFrontendReview(update)
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        settings: { ...settings, review_sdc: 'clk.sdc' },
+      }),
+    ).rejects.toThrow('changed')
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+      ...data,
+      review_liberty: 'lib/tt.lib',
+      review_rtl_buddy_cdc: false,
+    })
+    expect(await readdir(join(root, 'home'))).toEqual(['parameters.json'])
+  })
+  it('creates a new local Review SDC without overwriting a user file or accepting arbitrary Tcl', async () => {
+    const root = await createTempDir('ecos-review-sdc-')
+    const home = join(root, 'home')
+    await mkdir(home)
+    const path = join(home, 'parameters.json')
+    const raw = JSON.stringify({ 'Design Tool': 'frontend', other: 123 })
+    await writeFile(path, raw)
+    const { service } = createWorkspaceService(root, path)
+    const previous = frontendReviewSettings({})
+    const name = 'review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc'
+    const target = join(home, name)
+    const generatedSdc = {
+      clock: 'clk',
+      frequencyMHz: 100,
+      inputDelayNs: 1,
+      outputDelayNs: 1,
+      inputs: ['reset', 'data*'],
+    }
+    const settings = { ...previous, review_sdc: target }
+    const update = { root, previous, settings, generatedSdc }
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        settings: { ...settings, review_sdc: join(root, name) },
+      }),
+    ).rejects.toThrow('path')
+    await expect(
+      service.updateFrontendReview({
+        ...update,
+        generatedSdc: { ...generatedSdc, clock: 'clk; exit' },
+      }),
+    ).rejects.toThrow('ports')
+    await writeFile(target, 'user constraints')
+    await expect(service.updateFrontendReview(update)).rejects.toThrow('EEXIST')
+    expect(await readFile(target, 'utf8')).toBe('user constraints')
+    expect(await readFile(path, 'utf8')).toBe(raw)
+    const newTarget = target.replace('412fd348', '612fd348')
+    await service.updateFrontendReview({
+      ...update,
+      settings: { ...settings, review_sdc: newTarget },
+    })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+      ...JSON.parse(raw),
+      review_sdc: newTarget,
+    })
+    expect(await readFile(newTarget, 'utf8')).toContain(
+      'create_clock -name CLK_clk -period 10 [get_ports clk]',
+    )
+  })
+  it('discards a newly created SDC if the workspace changes before commit', async () => {
+    const root = await createTempDir('ecos-review-race-')
+    const home = join(root, 'home')
+    await mkdir(home)
+    const path = join(home, 'parameters.json')
+    const raw = JSON.stringify({ 'Design Tool': 'frontend' })
+    await writeFile(path, raw)
+    const { service, projectScopeProvider } = createWorkspaceService(root, path)
+    vi.mocked(projectScopeProvider.getProjectRoot)
+      .mockResolvedValueOnce(root)
+      .mockResolvedValueOnce(root)
+      .mockResolvedValueOnce('/other')
+    const previous = frontendReviewSettings({})
+    await expect(
+      service.updateFrontendReview({
+        root,
+        previous,
+        settings: {
+          ...previous,
+          review_sdc: join(home, 'review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc'),
+        },
+        generatedSdc: {
+          clock: 'clock',
+          frequencyMHz: 100,
+          inputDelayNs: 1,
+          outputDelayNs: 1,
+          inputs: ['en'],
+        },
+      }),
+    ).rejects.toThrow('workspace changed')
+    expect(await readFile(path, 'utf8')).toBe(raw)
+    expect(await readdir(home)).toEqual(['parameters.json'])
+  })
+  it('blocks Review edits in a running workspace, another workspace, and a saved CLI run', async () => {
+    const project = await createTempDir('ecos-fe-review-lock-')
+    const root = join(project, 'runs', 'full')
+    const path = join(root, 'home', 'parameters.json')
+    const { service } = createWorkspaceService(root, path, {
+      runtimeMutationGuard: { isWorkspaceRuntimeActive: vi.fn().mockReturnValue(true) },
+    })
+    const previous = frontendReviewSettings({})
+    const update = { root, previous, settings: { ...previous, review_sdc: 'clk.sdc' } }
+    await expect(
+      service.updateFrontendReview({ ...update, root: project }),
+    ).rejects.toThrow('workspace changed')
+    await expect(service.updateFrontendReview(update)).rejects.toThrow(
+      'workspace flow is running',
+    )
+    await mkdir(join(project, '.ecc-fe', 'template'), { recursive: true })
+    await writeFile(join(project, 'ecc-fe.toml'), '')
+    await expect(service.updateFrontendReview(update)).rejects.toThrow('read only')
+  })
   it('reads project-scoped text through the validated canonical path', async () => {
     const directory = await createTempDir('ecos-workspace-service-')
     const filePath = join(directory, 'flow.json')

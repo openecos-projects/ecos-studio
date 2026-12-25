@@ -1,7 +1,7 @@
 <template>
   <div class="frontend-workspace wave-workspace-clean">
-    <section class="wave-workspace-layout">
-      <aside class="wave-list">
+    <section class="wave-workspace-layout" :class="{ collapsed: !listVisible }">
+      <aside v-show="listVisible" class="wave-list">
         <button
           v-for="item in waveItems"
           :key="item.path"
@@ -23,8 +23,19 @@
         </div>
       </aside>
 
-      <section class="wave-viewer-panel">
+      <section ref="panel" class="wave-viewer-panel">
         <div class="wave-header">
+          <button
+            v-if="!fullscreen"
+            type="button"
+            class="text-action"
+            :aria-expanded="listVisible"
+            :aria-label="listLabel"
+            :title="listLabel"
+            @click="listVisible = !listVisible"
+          >
+            <i class="ri-side-bar-line" aria-hidden="true"></i>
+          </button>
           <div v-if="activeWaveform" class="wave-title">
             <i class="ri-pulse-line"></i>
             <div>
@@ -38,11 +49,14 @@
             <button
               type="button"
               class="text-action"
+              v-if="!fullscreen"
+              :aria-label="t('frontendSrcWaveSplit')"
+              :title="t('frontendSrcWaveSplit')"
               :aria-pressed="split"
               @click="$emit('toggle-split')"
             >
               <i class="ri-layout-column-line" aria-hidden="true" />
-              {{ t('frontendSrcWaveSplit') }}
+              <span>{{ t('frontendSrcWaveSplit') }}</span>
             </button>
             <button
               type="button"
@@ -58,13 +72,29 @@
               v-if="activeWaveform"
               type="button"
               class="text-action"
+              :aria-label="t('frontendOpenWaveExternal')"
+              :title="t('frontendOpenWaveExternal')"
               @click="$emit('open-wave-external', activeWaveform.path)"
             >
               <i class="ri-external-link-line"></i>
-              Open
+              <span>Open</span>
+            </button>
+            <button
+              type="button"
+              class="text-action"
+              :disabled="!activeWaveform && !fullscreen"
+              :title="fullscreenLabel"
+              :aria-label="fullscreenLabel"
+              @click="toggleFullscreen"
+            >
+              <i
+                :class="fullscreen ? 'ri-fullscreen-exit-line' : 'ri-fullscreen-line'"
+                aria-hidden="true"
+              ></i>
             </button>
           </div>
         </div>
+        <p v-if="fullscreenError" role="alert">{{ fullscreenError }}</p>
         <div v-if="activeWaveform" class="surfer-shell wave-surfer-shell">
           <iframe
             :key="`${props.viewerReloadKey ?? 0}:${manualReloadKey}`"
@@ -98,7 +128,7 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 interface WaveSelection {
   path: string
@@ -126,6 +156,29 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const listVisible = ref(true)
+const listLabel = computed(() =>
+  t(listVisible.value ? 'frontendHideWaveList' : 'frontendShowWaveList'),
+)
+const panel = ref<HTMLElement | null>(null)
+const fullscreen = ref(false)
+const fullscreenError = ref('')
+const fullscreenLabel = computed(() =>
+  t(fullscreen.value ? 'frontendExitWaveFullscreen' : 'frontendWaveFullscreen'),
+)
+function syncFullscreen() {
+  fullscreen.value = !!panel.value && document.fullscreenElement === panel.value
+}
+async function toggleFullscreen() {
+  fullscreenError.value = ''
+  try {
+    if (fullscreen.value) await document.exitFullscreen()
+    else await panel.value?.requestFullscreen()
+  } catch (error) {
+    fullscreenError.value = error instanceof Error ? error.message : String(error)
+  }
+}
+onMounted(() => document.addEventListener('fullscreenchange', syncFullscreen))
 const manualReloadKey = ref(0)
 const frameRef = ref<HTMLIFrameElement | null>(null)
 const waveformError = computed(() => Boolean(props.waveformError))
@@ -135,12 +188,14 @@ watch(frameRef, (frame) => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreen)
   emit('frame-change', null)
 })
 </script>
 
 <style scoped>
 .wave-workspace-clean {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -163,6 +218,9 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
+.wave-workspace-layout.collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
 .wave-list {
   display: flex;
   flex-direction: column;
@@ -192,13 +250,13 @@ onBeforeUnmount(() => {
 
 .wave-row:hover,
 .wave-row.active {
-  border-color: rgba(var(--accent-rgb, 59, 130, 246), 0.3);
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  border-color: var(--accent-ink);
+  background: var(--accent-soft);
 }
 
 .wave-row i {
   flex-shrink: 0;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   font-size: 16px;
 }
 
@@ -229,6 +287,7 @@ onBeforeUnmount(() => {
 }
 
 .wave-viewer-panel {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -251,12 +310,15 @@ onBeforeUnmount(() => {
 }
 
 .wave-actions {
+  flex-shrink: 0;
   display: flex;
   gap: 4px;
   margin-inline-start: auto;
 }
 
 .wave-title {
+  flex: 1 1 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -265,7 +327,7 @@ onBeforeUnmount(() => {
 
 .wave-title > i {
   flex-shrink: 0;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   font-size: 18px;
 }
 
@@ -303,8 +365,8 @@ onBeforeUnmount(() => {
   padding: 7px 10px;
   border: 0;
   border-radius: 7px;
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.1);
-  color: var(--accent-color);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
   cursor: pointer;
 }
 
@@ -369,7 +431,33 @@ onBeforeUnmount(() => {
   border-radius: 0;
 }
 
-@media (max-width: 1180px) {
+.text-action[aria-pressed='true'],
+.text-action:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--accent-color);
+}
+.text-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+[role='alert'] {
+  padding: 5px;
+  color: var(--danger-color);
+}
+@container (max-width: 560px) {
+  .wave-actions span,
+  .wave-title span,
+  .wave-title > i {
+    display: none;
+  }
+  .wave-header {
+    gap: 4px;
+    padding: 6px;
+  }
+  .text-action {
+    padding: 6px;
+  }
+}
+@container (max-width: 900px) {
   .wave-workspace-layout {
     grid-template-columns: minmax(6rem, 23%) minmax(0, 1fr);
   }

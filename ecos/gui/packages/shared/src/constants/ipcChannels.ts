@@ -78,6 +78,7 @@ export const desktopApiIpcChannels = {
   workspaceReadOptionalProjectTextFileChunk:
     'workspace:read-optional-project-text-file-chunk',
   workspaceReadProjectBinaryFile: 'workspace:read-project-binary-file',
+  workspaceUpdateFrontendReview: 'workspace:update-frontend-review',
   workspaceWriteProjectTextFile: 'workspace:write-project-text-file',
   workspaceImportMacroLocationFile: 'workspace:import-macro-location-file',
   workspaceListProjectDirectory: 'workspace:list-project-directory',

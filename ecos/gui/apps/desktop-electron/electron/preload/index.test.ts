@@ -40,6 +40,7 @@ async function loadDesktopBridge() {
     studioMeta: NonNullable<DesktopApi['studioMeta']>
     studioSources: NonNullable<DesktopApi['studioSources']>
     studioStorage: NonNullable<DesktopApi['studioStorage']>
+    runtime: { flow: { runStep(request: unknown): Promise<unknown> } }
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
@@ -107,6 +108,7 @@ async function loadDesktopBridge() {
       resetLayoutEdits(request: unknown): Promise<unknown>
       readLayoutEditSummary(request: unknown): Promise<unknown>
       openWaveformExternal(path: string): Promise<void>
+      updateFrontendReview(update: unknown): Promise<void>
       readProjectTextFile(path: string): Promise<unknown>
       listProjectDirectory(path: string): Promise<unknown>
       prepareProjectDirectoryReplacement(path: string): Promise<unknown>
@@ -115,6 +117,9 @@ async function loadDesktopBridge() {
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
     }
     diagnostics: import('@ecos-studio/shared').WorkspaceDiagnosticsApi
+    workspaceResources: {
+      resolveStepInfo(request: unknown): Promise<unknown>
+    }
     workspaceCreationModel: {
       validate(request: unknown): Promise<unknown>
     }
@@ -160,6 +165,29 @@ describe('preload desktop bridge contract', () => {
     )
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.resourcesInstall,
+      request,
+    )
+  })
+
+  it('forwards Review settings', async () => {
+    const bridge = await loadDesktopBridge()
+    const request = {
+      root: '/work/demo',
+      settings: {
+        review_sdc: '/work/demo/home/review-412fd348-9543-4577-a6ce-8d9d60d5c152.sdc',
+      },
+      generatedSdc: {
+        clock: 'clk',
+        frequencyMHz: 100,
+        inputDelayNs: 1,
+        outputDelayNs: 1,
+        inputs: ['en'],
+      },
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce(undefined)
+    await bridge.workspace.updateFrontendReview(request)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceUpdateFrontendReview,
       request,
     )
   })
@@ -212,6 +240,36 @@ describe('preload desktop bridge contract', () => {
       [desktopApiIpcChannels.studioMetaRead, root],
       [desktopApiIpcChannels.studioMetaUpdate, root, patch],
     ])
+  })
+
+  it('keeps diagnostic reports when a single Review check finds violations', async () => {
+    const bridge = await loadDesktopBridge()
+    const error = {
+      name: 'EccRuntimeServiceError',
+      code: 'command_failed',
+      message: 'command_failed',
+      details: { data: { selection: { target: 'clockcross', outcome: 'violations' } } },
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error })
+    await expect(
+      bridge.runtime.flow
+        .runStep({ step: 'review.cdc' })
+        .catch((e) => structuredClone(e)),
+    ).resolves.toEqual(error)
+  })
+
+  it('preserves serializable flow resource warnings', async () => {
+    const bridge = await loadDesktopBridge()
+    const error = {
+      name: 'Error',
+      message: 'Update available',
+      code: 'RESOURCE_UPDATE_AVAILABLE',
+      details: { resources: [{ id: 'lib' }] },
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error })
+    await expect(
+      bridge.runtime.flow.runStep({ step: 'review' }).catch((e) => structuredClone(e)),
+    ).resolves.toEqual(error)
   })
 
   it('exposes read-only Replay settings and launches through the viewer channel', async () => {
@@ -355,6 +413,16 @@ describe('preload desktop bridge contract', () => {
       [desktopApiIpcChannels.inspectProjectDoctor, { projectPath }],
       [desktopApiIpcChannels.repairProjectDoctor, { projectPath, action: 'fix' }],
     ])
+  })
+
+  it('requests ECC-FE checks without accepting a command or workspace path', async () => {
+    const bridge = await loadDesktopBridge()
+    const request = { step: 'review', id: 'frontend_review_scope' }
+    await bridge.workspaceResources.resolveStepInfo(request)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceResourcesResolveStepInfo,
+      request,
+    )
   })
 
   it('routes Workspace creation validation through its typed IPC channel', async () => {

@@ -23,7 +23,9 @@ vi.mock('@/composables/useWorkspace', () => ({
 }))
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 
-const currentProject = ref({ path: '/work/confirmed' })
+const currentProject = ref<{ path: string; designTool?: 'frontend' | 'backend' }>({
+  path: '/work/confirmed',
+})
 const workspaceSession = ref({ sessionId: 'session-confirmed' })
 const route = reactive({ fullPath: '/workspace/home' })
 
@@ -150,6 +152,40 @@ describe('ResourceStalenessDialog', () => {
     expect(useResourceStalenessGuard().pendingRequest.value).toBeNull()
     wrapper.unmount()
   })
+
+  it.each(['Run anyway', 'Update and run'])(
+    'releases the frontend dialog on %s while the operation is still running',
+    async (decision) => {
+      currentProject.value = { path: '/work/confirmed', designTool: 'frontend' }
+      const wrapper = mount(ResourceStalenessDialog, { global: { plugins: [PrimeVue] } })
+      let finish!: () => void
+      const running = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      const retry = vi.fn((_allowStale: boolean) => running)
+      const guard = useResourceStalenessGuard()
+      try {
+        requestConfirmation([TOOL_ITEM], retry)
+        await nextTick()
+        const button = buttonByText(decision)!
+        button.click()
+        button.click()
+        await flushPromises()
+        expect(retry).toHaveBeenCalledExactlyOnceWith(decision === 'Run anyway')
+        expect(guard.pendingRequest.value).toBeNull()
+        expect(dialogText()).not.toContain('Starting…')
+        requestConfirmation([PDK_ITEM])
+        await flushPromises()
+        expect(buttonByText('Run anyway')?.disabled).toBe(false)
+        finish()
+        await flushPromises()
+        expect(dialogText()).toContain('ICS55 PDK')
+      } finally {
+        finish()
+        wrapper.unmount()
+      }
+    },
+  )
 
   it.each(['workspace', 'session', 'route'])(
     'cancels the confirmation synchronously when the %s changes',

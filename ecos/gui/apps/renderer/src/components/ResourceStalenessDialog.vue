@@ -86,7 +86,7 @@ import { useResourceStalenessGuard } from '@/composables/useResourceStalenessGua
 import { useWorkspace } from '@/composables/useWorkspace'
 import { usePluginStore } from '@/stores/pluginStore'
 
-const { pendingRequest, dismiss, runAnyway, retryAfterUpdates } =
+const { pendingRequest, dismiss, startFrontendRun, runAnyway, retryAfterUpdates } =
   useResourceStalenessGuard()
 const pluginStore = usePluginStore()
 const { currentProject, workspaceSession } = useWorkspace()
@@ -160,6 +160,7 @@ function handleVisibleChange(visible: boolean): void {
 
 async function confirmRunAnyway(): Promise<void> {
   if (busy.value) return
+  if (currentProject.value?.designTool === 'frontend') return startFrontendRun(true)
   runningAnyway.value = true
   try {
     await runAnyway()
@@ -187,6 +188,7 @@ async function updateAndRun(): Promise<void> {
       updateError.value = failure
       return
     }
+    if (currentProject.value?.designTool === 'frontend') return startFrontendRun(false)
     await retryAfterUpdates()
   } finally {
     updating.value = false

@@ -7,7 +7,10 @@ import FrontendLeftSidebar from './FrontendLeftSidebar.vue'
 const runAllFlow = vi.hoisted(() => vi.fn(async () => undefined))
 const currentStage = ref('wave')
 const drawerStorageKey = 'ecos.frontend.progressDrawerCollapsed'
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({ push: vi.fn() }),
+}))
 vi.mock('@/composables/useCurrentStage', () => ({
   useCurrentStage: () => ({ currentStage }),
 }))

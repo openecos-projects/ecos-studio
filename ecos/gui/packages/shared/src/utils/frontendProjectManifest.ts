@@ -252,7 +252,6 @@ export function registerWorkspaceInManifest(
     manifest.project_type === 'frontend'
       ? resolveFrontendProjectKind(manifest, input.config)
       : undefined
-  const profile = projectManifestProfileFor(manifest.project_type, designKind)
   const workspacePath = normalizeProjectManifestPath(input.workspacePath)
   const workspaceId =
     basenameProjectManifestPath(workspacePath) || nextManifestWorkspaceId(manifest)
@@ -260,6 +259,20 @@ export function registerWorkspaceInManifest(
     (workspace) =>
       workspace.workspace_id === workspaceId ||
       normalizeProjectManifestPath(workspace.workspace_path) === workspacePath,
+  )
+  const rtlConfig = input.config?.parameters
+  const includeSimulation = rtlConfig
+    ? Boolean(
+        String(rtlConfig.testbench_suite ?? '').trim() ||
+        String(rtlConfig.testbench_top ?? '').trim() ||
+        rtlConfig.testbench_stimulus === 'auto' ||
+        rtlConfig.testbench_stimulus === 'fifo',
+      )
+    : existingWorkspace?.end_step === 'sim'
+  const profile = projectManifestProfileFor(
+    manifest.project_type,
+    designKind,
+    includeSimulation,
   )
   const sourceStep = input.sourceStep
     ? normalizeProjectManifestStage(manifest.project_type, input.sourceStep)
@@ -282,7 +295,12 @@ export function registerWorkspaceInManifest(
   const startStep = input.startStep
     ? normalizeProjectManifestStage(manifest.project_type, input.startStep)
     : sourceStep
-      ? nextProjectManifestStage(manifest.project_type, sourceStep, designKind)
+      ? nextProjectManifestStage(
+          manifest.project_type,
+          sourceStep,
+          designKind,
+          includeSimulation,
+        )
       : normalizeProjectManifestStage(
           manifest.project_type,
           existingWorkspace?.start_step ?? profile.defaultStartStep,
@@ -291,7 +309,9 @@ export function registerWorkspaceInManifest(
     ? normalizeProjectManifestStage(manifest.project_type, input.endStep)
     : normalizeProjectManifestStage(
         manifest.project_type,
-        existingWorkspace?.end_step ?? profile.defaultEndStep,
+        designKind === 'generic_rtl' && rtlConfig
+          ? profile.defaultEndStep
+          : (existingWorkspace?.end_step ?? profile.defaultEndStep),
       )
   if (
     designKind === 'generic_rtl' &&
@@ -591,8 +611,9 @@ export function nextProjectManifestStage(
   projectType: ProjectManifestType,
   step: ProjectManifestStage | string,
   designKind?: FrontendDesignKind,
+  includeSimulation = false,
 ): ProjectManifestStage {
-  const profile = projectManifestProfileFor(projectType, designKind)
+  const profile = projectManifestProfileFor(projectType, designKind, includeSimulation)
   const normalized = normalizeProjectManifestStage(projectType, step)
   const index = profile.flowSteps.indexOf(normalized)
   return profile.flowSteps[

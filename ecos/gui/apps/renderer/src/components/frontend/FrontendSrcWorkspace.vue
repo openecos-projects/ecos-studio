@@ -2,6 +2,19 @@
   <div class="frontend-workspace src-workspace-clean">
     <section class="source-layout source-layout-clean">
       <aside class="source-list">
+        <section v-if="finding" class="review-context" aria-label="Review finding">
+          <button
+            type="button"
+            :disabled="editor?.isDirty || editor?.busy"
+            @click="$emit('back-to-review')"
+          >
+            <i aria-hidden="true" class="ri-arrow-left-line"></i> Back to diagnostics
+          </button>
+          <small v-if="editor?.isDirty">Save your edits before returning.</small>
+          <FrontendReviewFinding :issue="finding"
+            ><small>Last review · {{ finding.location }}</small></FrontendReviewFinding
+          >
+        </section>
         <header class="source-search">
           <input
             v-model="query"
@@ -25,6 +38,7 @@
               :key="`${match.item.path}:${match.line}`"
               type="button"
               class="source-row"
+              :disabled="!!finding && (editor?.isDirty || editor?.busy)"
               :title="match.item.path"
               @click="
                 $emit('open-source', match.item, {
@@ -51,6 +65,7 @@
               :key="item.path"
               type="button"
               class="source-row"
+              :disabled="!!finding && (editor?.isDirty || editor?.busy)"
               :class="{
                 active: activeSource?.path === item.path,
                 diagnostic: Boolean(item.diagnostics?.total),
@@ -83,6 +98,7 @@
         </div>
       </aside>
       <FrontendSourceEditor
+        ref="editor"
         :source="activeSource"
         :focus-target="sourceFocusTarget"
         @select-source="$emit('select-source', $event)"
@@ -96,6 +112,9 @@
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
 import { useFrontendSourceSearch } from '../frontendSourceSearch'
+import { ref } from 'vue'
+import FrontendReviewFinding from './FrontendReviewFinding.vue'
+import type { ReviewFinding } from './reviewDiagnostics'
 import FrontendSourceEditor from '@/components/FrontendSourceEditor.vue'
 
 interface PathItem {
@@ -118,7 +137,9 @@ interface FrontendSourceSelection {
   path: string
 }
 
+const editor = ref<InstanceType<typeof FrontendSourceEditor>>()
 const props = defineProps<{
+  finding?: ReviewFinding | null
   activeSource: FrontendSourceSelection | null
   sourceArtifacts: PathItem[]
   sourceFocusTarget: {
@@ -142,6 +163,7 @@ defineEmits<{
     position?: { line: number; column: number },
   ): void
   (event: 'select-source', item: PathItem | null): void
+  (event: 'back-to-review'): void
   (event: 'refresh'): void
 }>()
 const { t } = useI18n()
@@ -212,6 +234,41 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
   font-size: 0.75rem;
 }
 
+.review-context {
+  padding: 0 14px 16px;
+  max-height: 75%;
+  overflow: auto;
+  border-bottom: 1px solid var(--border-color);
+}
+.review-context button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0;
+  position: sticky;
+  top: 0;
+  width: 100%;
+  background: var(--bg-primary);
+  border: 0;
+  color: var(--accent-color);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.review-context button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.review-context small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.review-context > small {
+  display: block;
+  color: var(--warn-color);
+  margin-bottom: 10px;
+}
 .source-list-body {
   display: flex;
   flex: 1;
@@ -235,17 +292,22 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
   text-align: left;
 }
 
-.source-row:hover,
+.source-row:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.source-row:not(:disabled):hover,
 .source-row.active {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
+  background: var(--accent-soft);
 }
 
 .source-row.diagnostic {
-  border-left-color: rgba(245, 158, 11, 0.75);
+  border-left-color: var(--warn-color);
 }
 
 .source-row.diagnostic.error {
-  border-left-color: rgba(239, 68, 68, 0.85);
+  border-left-color: var(--danger-color);
 }
 
 .source-row span {
@@ -288,7 +350,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
   min-width: 28px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.12);
+  background: var(--warn-bg);
   color: var(--warn-color);
   font-size: 10px;
   font-style: normal;
@@ -297,7 +359,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
 }
 
 .source-diagnostic-badge.error {
-  background: rgba(239, 68, 68, 0.12);
+  background: var(--danger-bg);
   color: var(--danger-color);
 }
 

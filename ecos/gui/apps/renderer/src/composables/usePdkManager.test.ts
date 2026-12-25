@@ -199,6 +199,7 @@ const desktopBridge = {
     readOptionalProjectTextFile: async () => null,
     readProjectTextFileTail: async () => null,
     readProjectBinaryFile: async () => new Uint8Array(),
+    updateFrontendReview: async () => undefined,
     writeProjectTextFile: async () => undefined,
     importMacroLocationFile: async () => undefined,
     listProjectDirectory: async () => [],

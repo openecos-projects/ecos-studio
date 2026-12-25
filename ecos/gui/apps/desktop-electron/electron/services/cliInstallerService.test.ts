@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process'
+import { buildShimScript, buildEnvFileContent } from './cliInstallerArtifacts'
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
 import {
@@ -878,3 +880,43 @@ describe('CliInstallerService', () => {
     expect(status.source).toBe('external')
   })
 })
+
+it.skipIf(process.platform !== 'linux')(
+  'delegates fe to the Studio frontend even with a legacy external ECC',
+  () => {
+    const dataDir = createTempDir('ecos-fe-cli-')
+    const script = join(dataDir, 'ecos-ecc')
+    const frontend = join(dataDir, 'front end')
+    writeFileSync(
+      frontend,
+      '#!/bin/sh\nprintf "%s\\n" "$ECC_FE_PROGRAM" "$@"\nexit 7\n',
+      { mode: 0o755 },
+    )
+    writeFileSync(join(dataDir, 'ecc'), '#!/bin/sh\necho backend\n', { mode: 0o755 })
+    writeFileSync(
+      join(dataDir, 'env'),
+      buildEnvFileContent({
+        runtimeEnv: { ECOS_FE_CLI: frontend, CHIPCOMPILER_ECC_FE_ROOT: dataDir },
+        toolPathValue: '',
+        platform: 'linux',
+        eccBinDir: dataDir,
+      }),
+    )
+    writeFileSync(
+      script,
+      buildShimScript({
+        dataDir,
+        externalBinDir: dataDir,
+        isPackaged: false,
+        devWrapper: '',
+      }),
+      { mode: 0o755 },
+    )
+    const result = spawnSync(script, ['fe', 'run', '--workspace', 'two words'], {
+      encoding: 'utf8',
+    })
+    expect(result.status).toBe(7)
+    expect(result.stdout).toBe('ecos-ecc fe\nrun\n--workspace\ntwo words\n')
+    expect(spawnSync(script, ['status'], { encoding: 'utf8' }).stdout).toBe('backend\n')
+  },
+)

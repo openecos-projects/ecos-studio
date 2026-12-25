@@ -691,7 +691,10 @@ export function useWorkspace() {
         selectedPath = project.path
       } else {
         // 1. 弹出文件夹选择对话框
-        selectedPath = await pickDirectory('Select ECOS Studio Project Directory')
+        selectedPath = await getDesktopApi().dialog.pickDirectory({
+          title: 'Select ECOS Studio Project Directory',
+          ...(options.designTool === 'frontend' && { frontendWorkspace: true }),
+        })
         if (!isLatestOpenProjectRequest()) return false
         if (!selectedPath) return false
       }

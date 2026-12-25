@@ -848,6 +848,59 @@ describe('WorkspaceResourceService', () => {
     })
   })
 
+  it('loads settings before the first Review and keeps them available on doctor failure', async () => {
+    const root = await tempWorkspace()
+    await writeWorkspace(root, [{ name: 'review', tool: 'fe', state: 'Unstart' }])
+    const reviewDoctor = vi.fn().mockRejectedValue(new Error('Missing CLI'))
+    const service = new WorkspaceResourceService({
+      projectScopeProvider: provider(root),
+      reviewDoctor,
+    })
+    const request = { step: 'review', id: 'frontend_review_settings' } as const
+    expect((await service.resolveStepInfo(request)).response).toBe('error')
+    expect(reviewDoctor).not.toHaveBeenCalled()
+    await writeJson(join(root, 'home', 'parameters.json'), {
+      'Design Tool': 'frontend',
+      review_rtl_buddy_cdc: 'false',
+    })
+    expect(await service.resolveStepInfo(request)).toMatchObject({
+      response: 'available',
+      info: {
+        root,
+        readOnly: false,
+        settings: { review_rtl_buddy_cdc: false },
+        toolError: expect.stringContaining('Missing CLI'),
+      },
+    })
+    expect(reviewDoctor).toHaveBeenCalledWith(root)
+  })
+  it('reads Review checks only for a finished FE step in the active workspace', async () => {
+    const root = await tempWorkspace()
+    const readReviewScope = vi
+      .fn()
+      .mockResolvedValue({ scope: { status: 'tool_limited' } })
+    const service = new WorkspaceResourceService({
+      projectScopeProvider: provider(root),
+      readReviewScope,
+    })
+    const request = { step: 'review', id: 'frontend_review_scope' } as const
+    await writeWorkspace(root, [{ name: 'review', tool: 'fe', state: 'Ongoing' }])
+    expect((await service.resolveStepInfo(request)).response).toBe('error')
+    await writeWorkspace(root, [
+      { name: 'review', tool: 'fe', state: 'Incomplete' },
+      { name: 'sim', tool: 'verilator' },
+    ])
+    expect((await service.resolveStepInfo({ ...request, step: 'sim' })).response).toBe(
+      'error',
+    )
+    expect(readReviewScope).not.toHaveBeenCalled()
+    expect(await service.resolveStepInfo(request)).toMatchObject({
+      response: 'available',
+      info: { scope: { status: 'tool_limited' } },
+    })
+    expect(readReviewScope).toHaveBeenCalledWith(root)
+  })
+
   it('hydrates a completed frontend detail snapshot with local QoR artifacts', async () => {
     const root = await tempWorkspace()
     await writeWorkspace(root, [{ name: 'review', tool: 'fe', state: 'Ongoing' }])

@@ -1009,7 +1009,10 @@ Three steps (the left step strip allows going back):
    **General RTL:** choose Verilog/SystemVerilog sources or a filelist, set the
    top module, and optionally provide a clock port and target frequency. It
    needs no CPU adapter, SoC harness, toolchain, or test suite. This profile runs
-   **Prepare → RTL Review → Elaboration → Lint**; simulation is not included.
+   **Prepare → RTL Review → Elaboration → Lint** by default. To add **Sim**,
+   select **Generate automatic stimulus** or use **Choose Suite** to import a
+   trusted ECC-FE JSON suite. A suite can execute test code. Keep testbenches
+   and headers relative to the suite file.
 
    **CPU Core:**
 
@@ -1033,7 +1036,7 @@ Three steps (the left step strip allows going back):
 
 - **Left icon rail** — Home, Prepare, Src, Review, Elab, Lint, Sim, Wave (Src
   and Wave are fullscreen views; the others are flow steps). Status badges as in
-  the flow overview. General RTL omits the CPU simulation and waveform steps.
+  the flow overview. General RTL shows Sim when verification is configured.
 - **Flow Overview** (collapsible) — Done / Run / Fail / Wait counters, a total progress
   bar, the step list with per-step peak memory and runtime, and (on Home) the
   run-mode dropdown (**Run Frontend Flow** / **ReRun Frontend Flow**) plus the
@@ -1058,13 +1061,100 @@ evidence; missing, stale, or running results do not imply a passing check.
 
 ### Prepare
 
-Overview tiles, a configuration card with prepare-readiness, an inputs card
-(CPU RTL vs. total RTL, includes, defines, ownership bars, per-source file
-lists), contracts status, and the runtime plan.
+Expand **Prepare** in the flow overview to inspect **Configuration**,
+**RTL inputs**, **Interfaces**, or **Runtime plan**. Open a file from
+**RTL inputs** to inspect its source. **Run Prepare** refreshes all four
+views together.
 
 ### RTL Review
 
-A left rail switches review modes:
+**Review run** shows whether the step succeeded. **Checks** counts the
+individual checks that passed. A successful run can have skipped checks
+or optional checks marked **Not requested**. Use **Set up** on a row to
+go to its setting. **Recorded checks** refers to the last report when
+ECC-FE cannot confirm its freshness.
+
+**Run all 7** checks the saved configuration and starts RTL Review when
+all seven checks are enabled and ready. Otherwise it opens setup with
+all checks selected. Choose a single-clock SDC file and a Liberty library,
+then select **Save & run all 7**. ECC-FE checks the saved files and tools
+before running. If a dependency is missing, the settings stay saved.
+Correct the file or use **Manage tools**, then retry.
+
+Open **Configure** to select clock constraints (SDC) and a Liberty cell
+library. The library enables mapping and area estimation. Enable EQY to
+check equivalence. OpenSTA timing and power also require clock constraints.
+For power, supply both the VCD activity file and its scope, or leave both
+empty to use estimated activity.
+
+For single-clock timing and power, select **Create SDC** beside **Clock
+constraints**. Confirm the module and clock input from the Review netlist.
+Before the first Review, Studio can use the CPU interface definition when
+available. Otherwise, run a basic Review first or choose an existing file
+with the folder button. Set the frequency in MHz and the input and output
+delays in ns. Replace the example 1 ns delays with your interface budget.
+At 100 MHz, the preview should show a 10 ns period.
+
+**Generate & use** adds the constraints to the draft. Enable **OpenSTA
+timing** and **OpenSTA power** as needed. Both use the same SDC and Liberty
+library. **Save** creates a new file under `home/` without replacing the
+old one. **Cancel** discards the draft. Review the timing coverage and
+power activity assumptions in the results.
+
+For **Mapping & area**, select **Set up** or **Choose from PDK** beside
+**Liberty library**. Choose the installed ICS55 version that matches your
+target. **Use recommended** selects the typical 1.2 V, 25 °C library
+(SVT on ICS55 2.0.0, H7CR on 1.10.102) for an initial area estimate when
+a unique match is available. To use a different corner, choose the cell
+library, process corner, voltage and temperature, then **Use selected**.
+The options reflect the files in that installation. Use the folder button
+for other libraries. Check that mapping shows **Auto**, then **Save** to
+keep the setting without running Review.
+
+1. Open **Manage tools** to check what ECC-FE can use with the saved settings.
+   Use **Install** for missing Yosys, ClockCross or rtl-buddy-cdc packages.
+   Yosys includes EQY. To import a trusted local installation, select the
+   folder containing `bin/eqy` or `bin/sta`. **Recheck tools** preserves
+   unsaved edits. **Ready** means the tool is available.
+2. Return to **Checks** and select **Save & run** after changing settings.
+   Select **RTL Review** and **Run** to repeat the configured checks. Saved project runs
+   keep their original settings.
+3. In **Checks**, expand a row to read its evidence. ClockCross lists clock
+   domain crossings (CDC) separately from reset domain crossings (RDC).
+   rtl-buddy-cdc gives an additional advisory result. Read the activity
+   source next to the power estimate.
+
+![Single-clock counter with seven passing Review checks and estimated power](asset/frontend-review-counter.png)
+
+Expand **RTL Review** in the flow overview and choose a check to run it
+independently. For example, **Run Timing** rebuilds the structure and cell
+mapping, then runs OpenSTA with your saved constraints. **Run CDC + RDC**
+runs ClockCross once for both domains. Select **CDC** or **RDC** to see
+findings for that domain.
+
+**Single run** shows the dependencies and the result of the selected check.
+Choose **View full Review result** to return to the previous full report.
+A single run uses the saved settings and does not count as a completed
+Review for handoff. ECC-FE refreshes Prepare when the inputs have changed.
+Run the full review to update the handoff evidence. Single runs require an
+ECC-FE runtime that supports `review.<check>` targets.
+
+In **Timing**, each corner lists the library and clock period when available.
+The table shows the worst setup and hold slack and the startpoint and endpoint
+of each reported path.
+
+![Timing check with its structural and mapping dependencies](asset/frontend-review-timing.png)
+
+Use **Needs attention** to isolate issues. In this two-clock example,
+ClockCross finds one unsynchronized crossing. Equivalence is inconclusive
+and the timing analysis requires one named clock, so timing and power
+have only partial results. Check the freshness warning before relying on
+earlier results.
+
+![Two-clock design with a CDC violation and partial timing and power results](asset/frontend-review-crossings.png)
+
+Use **Diagnostics** to inspect findings and jump to available source locations.
+**Analysis** contains the detailed review modes:
 
 - **Source Scan** — RTL rule violations (severity-colored, waived markers);
   click an issue to jump to source.
@@ -1073,8 +1163,7 @@ A left rail switches review modes:
 - **Modules** — Yosys module risk-ranking cards (risk level plus
   cells/mux/arith/mem/fanout/fanin/depth/score).
 
-The **Review** tab contains the review views; use the **QoR** tab for the
-step's quality gates and measured results.
+Use **QoR** to inspect the quality gates and measured results.
 
 ### Elaboration (Elab)
 
@@ -1094,7 +1183,14 @@ step's quality gates and measured results.
 
 ### Simulation (Sim)
 
-Simulation, cases, and waveforms in this section apply to the CPU Core profile.
+For **General RTL**, automatic stimulus uses the clock and reset polarity
+you specify (for example, `rst_n:low`). With **None (sample only)**, a
+successful run confirms sampling. Output correctness needs an independent
+comparison. Use a suite for multiple clocks. Inspect the results and log
+for each case and seed to distinguish build failures, timeouts and failed
+output checks.
+
+The following controls apply to **CPU Core**.
 
 - **Suite** dropdown; choosing `cpu_tests` reveals a **Mode** dropdown
   (Selected / All) and a **Cases** multi-select (run Prepare first to load CPU
@@ -1104,9 +1200,17 @@ Simulation, cases, and waveforms in this section apply to the CPU Core profile.
   Size / Debug / Custom), optimization level, ISA, ABI, iterations, data size,
   extra CFLAGS, and a float-reporting checkbox, plus a build summary.
 - A run-context card shows the current selection, displayed result, and result
-  freshness.
+  freshness. Reopening a workspace restores the suite and mode from the last
+  result. Selected CPU tests are restored only if every name is still available.
+  Refreshing the view keeps your manual choices.
 
 ### Cases and Waveforms
+
+For multiple results, use **Find a case**, the status filter, or **Failures
+first** to narrow or reorder the table. These controls leave the next run
+unchanged. Select a CPU case and expand **Comparison details** to inspect
+reported instruction counts, skipped commits, checked fields and the first
+mismatch when differential testing is enabled.
 
 The **Cases** tab lists regression results:
 
@@ -1135,7 +1239,10 @@ The **Src** view is a fullscreen source workspace:
 
 The **Wave** view lists waveform files per case on the left and embeds the
 **Surfer** waveform viewer on the right (loading and error overlays included).
-**Open** launches the waveform in an external Surfer application.
+Hide the waveform list to widen the viewer or use the fullscreen button to
+focus on one waveform. **Src + Wave** keeps the editor alongside the viewer
+and stacks the two panes in narrower windows. **Open** launches the waveform
+in an external Surfer application.
 
 ---
 

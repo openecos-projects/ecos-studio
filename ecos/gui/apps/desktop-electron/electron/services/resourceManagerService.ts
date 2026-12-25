@@ -4,6 +4,7 @@ import {
   isAbortError,
   orderDownloadSources,
 } from './resourceDownloadPolicy'
+import { explicitFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
 import { pdkDownloadSize, pdkVersionSizes } from './resourceSizeAccounting'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
@@ -57,6 +58,7 @@ import {
 } from './pdkInventoryService'
 import { fetchGitHubBranchHead, parseGitHubArchiveCommit } from './mpcUpdateProbe'
 import { isUpdateCheckStale } from './resourceUpdatePolicy'
+import { includeCrossingTools, reconcileFrontendLocks } from './frontendResourceLocks'
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
   validateMpcSpec,
@@ -289,7 +291,7 @@ interface RegistryMpc {
   versions: RegistryMpcVersion[]
 }
 
-interface ResourceRegistry {
+export interface ResourceRegistry {
   schema_version: number
   tools: RegistryTool[]
   pdks: RegistryPdk[]
@@ -670,7 +672,9 @@ export class ResourceManagerService {
     let activeYosysRoot: string | null = null
     let activeSurferRoot: string | null = null
     const frontendResourceRoots: string[] = []
+    const frontendResourceHashes: string[] = []
     let activeSocRoot: string | null = null
+    let standaloneSlang: string | undefined
     let standaloneVerilator: { executable: string; resourceRoot: string } | null = null
     let bundledVerilator: { executable: string; resourceRoot: string } | null = null
 
@@ -691,6 +695,7 @@ export class ResourceManagerService {
 
       if (isFrontendResourceTool(toolKind)) {
         frontendResourceRoots.push(entry.path)
+        frontendResourceHashes.push(readSha256(entry.sha256) ?? '')
         if (toolKind.startsWith('ecc-fe-soc-')) {
           activeSocRoot = entry.path
         }
@@ -737,9 +742,27 @@ export class ResourceManagerService {
       if (toolKind === 'kepler-formal') {
         env.CHIPCOMPILER_KEPLER_FORMAL_ROOT = entry.path
       }
+      if (options.designTool === 'frontend') {
+        // ECC-FE resolves these selectors before PATH. Respect explicit selections.
+        const selector =
+          toolKind === 'clockcross'
+            ? 'ECOS_CLOCKCROSS'
+            : toolKind === 'rtl-buddy-cdc'
+              ? 'ECOS_RTL_BUDDY_CDC'
+              : undefined
+        if (selector && !env[selector]?.trim()) {
+          const executable = await resolveRuntimeExecutable(
+            entry,
+            options.platform,
+            toolKind,
+          )
+          if (executable) env[selector] = executable
+        }
+      }
       const slangExecutable = runtimeTools.get('slang')
       if (slangExecutable) {
         env.ECOS_SLANG = slangExecutable
+        if (toolKind === 'slang') standaloneSlang = slangExecutable
       }
       const verilatorExecutable = runtimeTools.get('verilator')
       if (verilatorExecutable) {
@@ -773,7 +796,22 @@ export class ResourceManagerService {
       }
     }
 
-    if (toolBinDirs.length > 0) {
+    // Use the same frontend in Studio, the integrated terminal and ECC's fe delegate.
+    const developmentRoot = explicitFrontendDevelopmentRoot(baseEnv)
+    if (developmentRoot) {
+      const command = join(developmentRoot, 'bin', 'ecc-fe')
+      if (await isUsableExecutable(command, options.platform)) {
+        env.ECOS_FE_CLI = command
+        env.ECOS_FE_COMPILER_ROOT = developmentRoot
+        delete env.ECOS_FE_RUNTIME_SHA256
+        preferredToolBinDirs.unshift(dirname(command))
+      }
+    }
+    if (env.ECOS_FE_COMPILER_ROOT && env.ECOS_FE_CLI) {
+      env.CHIPCOMPILER_ECC_FE_ROOT = env.ECOS_FE_COMPILER_ROOT
+    }
+
+    if (toolBinDirs.length > 0 || preferredToolBinDirs.length > 0) {
       const pathKey = pathKeyForRuntimeEnv(env)
       env[pathKey] = mergeRuntimePath(
         env[pathKey] ?? '',
@@ -782,6 +820,9 @@ export class ResourceManagerService {
       )
     }
 
+    // Match ECC-FE's standalone preference even when the suite is listed last.
+    if (options.designTool === 'frontend' && standaloneSlang)
+      env.ECOS_SLANG = standaloneSlang
     const activeVerilator = standaloneVerilator ?? bundledVerilator
     if (activeVerilator) {
       env.ECOS_VERILATOR = activeVerilator.executable
@@ -796,6 +837,10 @@ export class ResourceManagerService {
       env.ECOS_SURFER_ASSETS_PATH = activeSurferRoot
     }
     if (frontendResourceRoots.length > 0) {
+      if (options.designTool === 'frontend') {
+        // The sidecar compares its launch environment, even for in-place updates.
+        env.ECOS_FE_RESOURCE_SHA256S = frontendResourceHashes.join(',')
+      }
       env.ECOS_FE_RESOURCE_ROOTS = mergePathList(
         env.ECOS_FE_RESOURCE_ROOTS ?? '',
         frontendResourceRoots,
@@ -2753,7 +2798,7 @@ export class ResourceManagerService {
         signal,
       )
       throwIfAborted(signal)
-      const registry = withBuiltinMpcs(remoteRegistry, this.registryUrl)
+      const registry = withBuiltinResources(remoteRegistry, this.registryUrl)
       await mkdir(dirname(cacheFile), { recursive: true })
       await writeFile(cacheFile, serializeRegistryCache(remoteRegistry), 'utf8')
       this.registryMemory = registry
@@ -2766,7 +2811,7 @@ export class ResourceManagerService {
 
     throwIfAborted(signal)
     try {
-      const registry = withBuiltinMpcs(
+      const registry = withBuiltinResources(
         parseCachedRegistry(
           JSON.parse(await readFile(cacheFile, 'utf8')),
           this.registryUrl,
@@ -2787,7 +2832,7 @@ export class ResourceManagerService {
 
   private async readCachedRegistry(cacheFile: string): Promise<RegistryCacheResult> {
     try {
-      const registry = withBuiltinMpcs(
+      const registry = withBuiltinResources(
         parseCachedRegistry(
           JSON.parse(await readFile(cacheFile, 'utf8')),
           this.registryUrl,
@@ -2813,7 +2858,7 @@ export class ResourceManagerService {
           this.fetchImpl,
           AbortSignal.timeout(REGISTRY_BACKGROUND_REFRESH_TIMEOUT_MS),
         )
-        const registry = withBuiltinMpcs(remoteRegistry, this.registryUrl)
+        const registry = withBuiltinResources(remoteRegistry, this.registryUrl)
         await mkdir(dirname(cacheFile), { recursive: true })
         await writeFile(cacheFile, serializeRegistryCache(remoteRegistry), 'utf8')
         const changed = JSON.stringify(this.registryMemory) !== JSON.stringify(registry)
@@ -3843,7 +3888,7 @@ function parseRegistry(value: unknown): ResourceRegistry {
   }
 }
 
-function withBuiltinMpcs(
+function withBuiltinResources(
   registry: ResourceRegistry,
   registryUrl: string,
 ): ResourceRegistry {
@@ -3852,12 +3897,16 @@ function withBuiltinMpcs(
   for (const mpc of BUILTIN_MPCS) {
     if (!mpcs.has(mpc.id)) mpcs.set(mpc.id, mpc)
   }
-  return { ...registry, mpcs: Array.from(mpcs.values()) }
+  return {
+    ...registry,
+    tools: includeCrossingTools(registry.tools, currentPlatform()),
+    mpcs: Array.from(mpcs.values()),
+  }
 }
 
 function createBuiltInMpcRegistry(registryUrl: string): ResourceRegistry | null {
   if (registryUrl !== DEFAULT_REGISTRY_URL) return null
-  return withBuiltinMpcs(
+  return withBuiltinResources(
     {
       schema_version: 2,
       tools: [],
@@ -4270,7 +4319,17 @@ async function readRegistryFromUrl(
   if (!response.ok) {
     throw new Error(`Registry request failed with ${response.status}: ${url}`)
   }
-  return parseRegistry(await response.json())
+  const registry = parseRegistry(await response.json())
+  if (url === DEFAULT_REGISTRY_URL) {
+    await reconcileFrontendLocks(
+      registry,
+      currentPlatform(),
+      fetchImpl,
+      parseRegistry,
+      signal,
+    )
+  }
+  return registry
 }
 
 function getInstalledTools(

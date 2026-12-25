@@ -122,6 +122,24 @@ describe('Source drafts', () => {
     })
   })
 
+  it('explains denied external reads and re-enables the editor after a successful reload', async () => {
+    const message =
+      'Refusing to grant access outside current project root: /outside/core.sv'
+    readText.mockRejectedValueOnce(new Error(message))
+    const wrapper = mount(FrontendSourceEditor, { props: { source: core } })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(wrapper.get('.source-state').text()).toBe('Not loaded')
+    expect(wrapper.get('.source-error summary').text()).toContain('Allow Access')
+    expect(wrapper.get('.source-error').text()).toContain(message)
+    expect(wrapper.get('button[title="Save"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('button[title="Reload"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.source-error').exists()).toBe(false)
+    expect(wrapper.get('.source-state').text()).toBe('Saved')
+    wrapper.unmount()
+  })
+
   it('restores per-file drafts and clears a draft after reloading or saving', async () => {
     const wrapper = mount(FrontendSourceEditor, { props: { source: core } })
     await vi.dynamicImportSettled()

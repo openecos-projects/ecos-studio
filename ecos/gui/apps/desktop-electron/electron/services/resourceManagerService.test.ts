@@ -1975,6 +1975,7 @@ describe('ResourceManagerService', () => {
             name: 'ecc-fe-soc-ysyx-am',
             version: '0.1.0-alpha.0-ecos',
             path: eccFeSocRoot,
+            sha256: 'b'.repeat(64),
             executable: '',
             detected_executables: [],
             active: true,
@@ -2084,8 +2085,25 @@ describe('ResourceManagerService', () => {
     expect(env.VERILATOR_ROOT).toBe(join(verilatorRoot, 'share', 'verilator'))
     expect(env.ECOS_FE_CLI).toBe(join(eccFeRoot, 'bin', 'ecc-fe'))
     expect(env.ECOS_FE_COMPILER_ROOT).toBe(eccFeRoot)
+    expect(env.CHIPCOMPILER_ECC_FE_ROOT).toBe(eccFeRoot)
+    const dev = await service.createRuntimeEnv(
+      { ...baseEnv, ECOS_FE_DEV_ROOT: eccFeRoot },
+      { platform: 'linux', designTool: 'frontend' },
+    )
+    expect(dev.PATH?.split(':').slice(0, 2)).toEqual([
+      packagedBin,
+      join(eccFeRoot, 'bin'),
+    ])
+    expect(dev.ECOS_FE_CLI).toBe(join(eccFeRoot, 'bin', 'ecc-fe'))
+    expect(dev.ECOS_FE_RUNTIME_SHA256).toBeUndefined()
     expect(env.ECOS_FE_RESOURCE_ROOTS).toBe(`${eccFeSocRoot}:${eccFeExamplesRoot}`)
     expect(env.ECOS_FE_SOC_ROOT).toBe(eccFeSocRoot)
+    expect(env.ECOS_FE_RESOURCE_SHA256S).toBeUndefined()
+    const frontend = await service.createRuntimeEnv(baseEnv, {
+      platform: 'linux',
+      designTool: 'frontend',
+    })
+    expect(frontend.ECOS_FE_RESOURCE_SHA256S).toBe('b'.repeat(64) + ',')
     expect(env.RISCV_PREFIX).toBe('riscv32-unknown-elf-')
     expect(env.RISCV).toBe(riscvRoot)
     expect(env.RISCV_TOOLCHAIN).toBe(riscvRoot)
@@ -2146,6 +2164,63 @@ describe('ResourceManagerService', () => {
     expect(env.ECOS_VERILATOR).not.toBe(join(ossRoot, 'bin', 'yosys'))
     expect(env.VERILATOR_ROOT).toBe(join(ossRoot, 'share', 'verilator'))
     expect(env.PATH?.split(':')).toEqual([join(ossRoot, 'bin'), '/usr/bin'])
+  })
+
+  it('resolves Review tools and prioritizes standalone Slang for frontend workspaces', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const registryPath = join(root, 'registry.json')
+    await writeYosysRegistry(registryPath)
+    const dirs = testResourceDirs(root)
+    const service = new ResourceManagerService({
+      ...dirs,
+      registryUrl: 'file://' + registryPath,
+    })
+    const installed: Record<string, unknown> = {}
+    for (const name of ['slang', 'clockcross', 'rtl-buddy-cdc', 'yosys']) {
+      const path = join(dirs.toolsDir, name, '1')
+      await mkdir(join(path, 'bin'), { recursive: true })
+      const executables = name === 'yosys' ? ['bin/yosys', 'bin/slang'] : ['bin/' + name]
+      for (const file of executables)
+        await writeFile(join(path, file), '#!/bin/sh\n', { mode: 0o755 })
+      installed['tool:' + name] = {
+        type: 'tool',
+        name,
+        version: '1',
+        path,
+        executable: executables[0],
+        detected_executables: executables,
+        active: true,
+        managed: true,
+      }
+    }
+    await mkdir(dirs.resourcesDir, { recursive: true })
+    await writeFile(
+      join(dirs.resourcesDir, 'manifest.json'),
+      JSON.stringify({ schema_version: 1, installed }),
+    )
+    const options = { platform: 'linux', designTool: 'frontend' } as const
+    const env = await service.createRuntimeEnv({ PATH: '/usr/bin' }, options)
+    expect(env.ECOS_SLANG).toBe(join(dirs.toolsDir, 'slang/1/bin/slang'))
+    expect(env.ECOS_CLOCKCROSS).toBe(join(dirs.toolsDir, 'clockcross/1/bin/clockcross'))
+    expect(env.ECOS_RTL_BUDDY_CDC).toBe(
+      join(dirs.toolsDir, 'rtl-buddy-cdc/1/bin/rtl-buddy-cdc'),
+    )
+    const explicit = await service.createRuntimeEnv(
+      { ECOS_CLOCKCROSS: '/custom/clockcross' },
+      options,
+    )
+    expect(explicit.ECOS_CLOCKCROSS).toBe('/custom/clockcross')
+    const backend = await service.createRuntimeEnv(
+      {},
+      { platform: 'linux', designTool: 'backend' },
+    )
+    expect(backend.ECOS_CLOCKCROSS).toBeUndefined()
+    const sta = join(root, 'local-opensta')
+    await mkdir(join(sta, 'bin'), { recursive: true })
+    await writeFile(join(sta, 'bin/sta'), '#!/bin/sh\n', { mode: 0o755 })
+    await service.importLocalPath('tool:sta', sta)
+    const refreshed = await service.createRuntimeEnv({}, options)
+    expect(refreshed.PATH?.split(':')).toContain(join(sta, 'bin'))
   })
 
   it('prefers standalone Verilator regardless of Resource Manager manifest order', async () => {
@@ -9642,7 +9717,17 @@ describe('ResourceManagerService', () => {
     await mkdir(join(first, 'prtech'), { recursive: true })
     await mkdir(join(second, 'IP'), { recursive: true })
     await mkdir(join(second, 'prtech'), { recursive: true })
-    const service = new ResourceManagerService(testResourceDirs(root))
+    // getResource also loads registry metadata. Keep this local inventory test offline.
+    const registryPath = join(root, 'registry.json')
+    await writeIcs55Registry(registryPath, {
+      url: 'https://example.invalid/ics55.tar',
+      sha256: 'a'.repeat(64),
+      size: 20,
+    })
+    const service = new ResourceManagerService({
+      ...testResourceDirs(root),
+      registryUrl: 'file://' + registryPath,
+    })
 
     const firstResource = await service.importPdkPath(first)
     const duplicate = await service.importPdkPath(first)

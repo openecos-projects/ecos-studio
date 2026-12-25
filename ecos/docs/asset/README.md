@@ -6,6 +6,14 @@ the first-launch dashboard and `backend-wizard.png` shows the three-step
 wizard. `project-management.png`, `backend-workbench.png`, and
 `step-actions.png` show a newly created GCD workspace before its first run.
 
+The RTL Review panels were captured in the Electron desktop build using an
+isolated profile at 1200 × 800. `frontend-review-counter.png` shows the
+single-clock counter after Lint. `frontend-review-crossings.png` shows a
+two-clock design with an unsynchronized data path after Review stopped.
+`frontend-review-timing.png` shows the expanded Review tree and a separate
+Timing run for the counter. The completed Prepare and Review stages account
+for the two completed steps. The single run leaves the flow progress unchanged.
+
 ## Earlier captures
 
 The original desktop screenshots were captured on 2026-10-19 from ECOS Studio

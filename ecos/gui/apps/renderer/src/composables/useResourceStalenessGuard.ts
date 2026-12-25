@@ -70,6 +70,15 @@ export function useResourceStalenessGuard() {
     pendingRequest.value = null
   }
 
+  async function startFrontendRun(allowStale: boolean): Promise<void> {
+    const request = pendingRequest.value
+    if (!request) return
+    // ECC-FE resolves only at completion. Release the modal before dispatch so
+    // progress and cancellation remain accessible without invalidating the context.
+    pendingRequest.value = null
+    await request.retry(allowStale)
+  }
+
   async function runAnyway(): Promise<void> {
     const request = pendingRequest.value
     if (!request) return
@@ -88,6 +97,7 @@ export function useResourceStalenessGuard() {
     pendingRequest: computed(() => pendingRequest.value),
     dismiss,
     requestStalenessConfirmation,
+    startFrontendRun,
     runAnyway,
     retryAfterUpdates,
   }

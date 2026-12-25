@@ -4,6 +4,7 @@ import {
   normalizeSimCaseNameForComparison,
   SIM_SUITE_IDS,
   simContextsEqual,
+  restoreSimSelection,
 } from './simRunContext'
 
 describe('simRunContext', () => {
@@ -45,4 +46,28 @@ describe('simRunContext', () => {
       ),
     ).toBe(false)
   })
+})
+
+it('restores CoreMark without converting it to a CPU test', () => {
+  const coremark = {
+    suite: 'coremark',
+    mode: 'selected',
+    cases: ['coremark.soc'],
+  } as const
+  expect(
+    restoreSimSelection({ ...coremark, cases: [...coremark.cases] }, ['add'], ['add']),
+  ).toEqual(coremark)
+})
+
+it('restores an entire saved selection or falls back without running an unintended subset', () => {
+  const saved = {
+    suite: 'cpu_tests' as const,
+    mode: 'selected' as const,
+    cases: ['cases/sub.soc.bin', 'mul.soc'],
+  }
+  expect(restoreSimSelection(saved, ['add', 'mul', 'sub'], ['add']).cases).toEqual([
+    'sub',
+    'mul',
+  ])
+  expect(restoreSimSelection(saved, ['add', 'sub'], ['add']).cases).toEqual(['add'])
 })

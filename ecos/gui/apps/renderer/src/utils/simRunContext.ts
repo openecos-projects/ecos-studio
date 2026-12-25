@@ -36,3 +36,40 @@ function normalizedCaseKey(items: string[]): string {
     .sort()
     .join('\n')
 }
+
+// Only catalog names can be sent to a new run. Result names may include .soc or .soc.bin.
+export function restoreSimSelection(
+  result: SimRunContext | null,
+  available: string[],
+  defaults: string[],
+): SimRunContext {
+  if (result?.suite === 'coremark' || result?.mode === 'all') return result
+  const catalog = new Map(
+    available.map((name) => [normalizeSimCaseNameForComparison(name), name]),
+  )
+  const selected = result?.cases.map((name) =>
+    catalog.get(normalizeSimCaseNameForComparison(name)),
+  )
+  const cases =
+    selected?.length && selected.every((name): name is string => !!name)
+      ? [...new Set(selected)]
+      : defaults.length
+        ? defaults
+        : available.slice(0, 1)
+  return { suite: 'cpu_tests', mode: 'selected', cases }
+}
+
+export function filterSimResults<T extends { name: string; ok: boolean }>(
+  results: T[],
+  query: string,
+  status: 'all' | 'failed' | 'passed',
+  failuresFirst: boolean,
+) {
+  const term = query.trim().toLowerCase()
+  const rows = results.filter(
+    (row) =>
+      (status === 'all' || row.ok === (status === 'passed')) &&
+      row.name.toLowerCase().includes(term),
+  )
+  return failuresFirst ? rows.sort((a, b) => Number(a.ok) - Number(b.ok)) : rows
+}

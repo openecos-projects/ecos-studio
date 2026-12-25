@@ -1,3 +1,4 @@
+import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import { diagnosticInput, repairInput } from '../services/eccCli/workspaceRepairInput'
 import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
 import {
@@ -109,6 +110,7 @@ import {
   type WorkspaceDirectoryReplacement,
   type WorkspaceOpenOrFocusResult,
   type WorkspaceResourceIndex,
+  type FrontendReviewUpdate,
   type WorkspaceStepInfoRequest,
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
@@ -193,6 +195,7 @@ const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.studioSourcesWriteFile,
   desktopApiIpcChannels.studioSourcesScaffoldTemplate,
   desktopApiIpcChannels.projectManifestMutate,
+  desktopApiIpcChannels.workspaceUpdateFrontendReview,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
   desktopApiIpcChannels.workspaceResetLayoutEdits,
   desktopApiIpcChannels.workspaceImportMacroLocationFile,
@@ -386,6 +389,7 @@ export interface DesktopBridgeServices {
     restoreProjectDirectoryReplacement(replacementId: string): Promise<void>
     finalizeProjectDirectoryReplacement(replacementId: string): Promise<void>
     retainProjectDirectoryReplacement(replacementId: string): Promise<void>
+    updateFrontendReview(update: FrontendReviewUpdate): Promise<void>
     writeProjectTextFile(path: string, content: string): Promise<void>
     importMacroLocationFile(sourcePath: string): Promise<void>
     listProjectDirectory(path: string): Promise<DesktopProjectDirectoryEntry[]>
@@ -806,6 +810,32 @@ async function pickDirectory(
     throw new Error('Please select a directory, not a file.')
   }
 
+  if (options?.frontendWorkspace === true) {
+    const choices = await frontendProjectRuns(selectedPath)
+    if (choices) {
+      if (choices.length === 1) return choices[0]
+      const parent = getEventWindow(event)
+      if (!choices.length) {
+        await dialog.showMessageBox(parent, {
+          type: 'info',
+          message: 'No saved ECC-FE runs',
+          detail:
+            'In this project directory, run ecc-fe run --to prepare, then open the project again.',
+        })
+        return null
+      }
+      const run = await dialog.showOpenDialog(parent, {
+        title: 'Select a saved ECC-FE run',
+        buttonLabel: 'Open Run',
+        defaultPath: join(selectedPath, 'runs'),
+        properties: ['openDirectory'],
+      })
+      if (run.canceled) return null
+      if (!choices.includes(run.filePaths[0]))
+        throw new Error('Select a saved run under this project’s runs directory.')
+      return run.filePaths[0]
+    }
+  }
   return selectedPath
 }
 
@@ -2151,6 +2181,11 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.workspaceReadProjectBinaryFile, async (_event, path) => {
     return await services.workspaceService.readProjectBinaryFile(path as string)
+  })
+
+  handle(desktopApiIpcChannels.workspaceUpdateFrontendReview, async (event, update) => {
+    requireBackendMutationAllowed(event)
+    await services.workspaceService.updateFrontendReview(update as FrontendReviewUpdate)
   })
 
   handle(

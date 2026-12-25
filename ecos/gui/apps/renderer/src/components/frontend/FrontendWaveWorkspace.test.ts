@@ -7,6 +7,7 @@ it('reuses the viewer when changing waveforms or split mode and reloads on deman
   const first = { path: '/work/first.vcd' }
   const second = { path: '/work/second.vcd' }
   const wrapper = mount(FrontendWaveWorkspace, {
+    attachTo: document.body,
     props: {
       activeWaveform: first,
       surferViewerUrl: 'about:blank',
@@ -25,6 +26,11 @@ it('reuses the viewer when changing waveforms or split mode and reloads on deman
   expect(wrapper.emitted('toggle-split')).toHaveLength(1)
   await wrapper.setProps({ split: true })
   expect(toggle.attributes('aria-pressed')).toBe('true')
+  expect(wrapper.get('iframe').element).toBe(initialFrame)
+  await wrapper.get('[aria-label="Hide waveform list"]').trigger('click')
+  expect(wrapper.get('.wave-list').isVisible()).toBe(false)
+  await wrapper.get('[aria-label="Show waveform list"]').trigger('click')
+  expect(wrapper.get('.wave-list').isVisible()).toBe(true)
   expect(wrapper.get('iframe').element).toBe(initialFrame)
   await wrapper.get('[aria-label="Reload viewer"]').trigger('click')
   const manuallyReloadedFrame = wrapper.get('iframe').element

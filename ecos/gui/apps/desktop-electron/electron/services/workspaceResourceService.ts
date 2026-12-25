@@ -1,6 +1,12 @@
 import { open, readdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { eccFlowStepKey, isObsoleteFlowStepName } from '@ecos-studio/shared'
+import { reviewHistory } from './frontendProjectRuns'
+import { isFixedReviewRun } from './frontendReviewSettings'
+import {
+  frontendReviewSettings,
+  eccFlowStepKey,
+  isObsoleteFlowStepName,
+} from '@ecos-studio/shared'
 import type {
   WorkspaceResourceFile,
   WorkspaceResourceIndex,
@@ -34,6 +40,9 @@ interface CachedIndexEntry {
 }
 
 interface WorkspaceResourceServiceOptions {
+  reviewCapabilities?: () => Promise<Record<string, unknown>>
+  reviewDoctor?: (root: string) => Promise<Record<string, unknown>[]>
+  readReviewScope?: (root: string) => Promise<Record<string, unknown>>
   projectScopeProvider: Pick<
     ProjectScopeProvider,
     'getProjectRoot' | 'requestProjectPathAccess'
@@ -66,7 +75,14 @@ export class WorkspaceResourceService {
   private inFlightIndex: { root: string; promise: Promise<IndexBuildResult> } | null =
     null
 
+  private readonly reviewCapabilities: WorkspaceResourceServiceOptions['reviewCapabilities']
+  private readonly reviewDoctor: WorkspaceResourceServiceOptions['reviewDoctor']
+  private readonly readReviewScope: WorkspaceResourceServiceOptions['readReviewScope']
+
   constructor(options: WorkspaceResourceServiceOptions) {
+    this.reviewCapabilities = options.reviewCapabilities
+    this.reviewDoctor = options.reviewDoctor
+    this.readReviewScope = options.readReviewScope
     this.projectScopeProvider = options.projectScopeProvider
   }
 
@@ -181,7 +197,11 @@ export class WorkspaceResourceService {
         }
       }
 
-      const stepInfoResult = await this.buildStepInfoResponse(request.id, step)
+      const stepInfoResult = await this.buildStepInfoResponse(
+        request.id,
+        step,
+        index.root,
+      )
       const info = stepInfoResult.info
       if (request.id === 'layout' && stepKey === 'antennacheck') {
         const antenna = step.resources.feature.step
@@ -614,6 +634,7 @@ export class WorkspaceResourceService {
   private async buildStepInfoResponse(
     id: WorkspaceStepInfoRequest['id'],
     step: WorkspaceStepResource,
+    root: string,
   ): Promise<StepInfoBuildResult> {
     switch (id) {
       case 'layout':
@@ -647,6 +668,46 @@ export class WorkspaceResourceService {
         return await this.buildDensityMapInfo(step)
       case 'sta':
         return stepInfo({ sta: nestedResourcePaths(step.resources.report.sta) })
+      case 'frontend_review_runs': {
+        if (step.name !== 'review' || step.tool !== 'fe' || !this.reviewCapabilities)
+          throw new Error('Select RTL Review.')
+        const [capabilities, history] = await Promise.all([
+          this.reviewCapabilities(),
+          reviewHistory(root),
+        ])
+        return stepInfo({ root, ...capabilities, history })
+      }
+      case 'frontend_review_settings': {
+        if (step.name !== 'review' || step.tool !== 'fe')
+          throw new Error('Select RTL Review.')
+        const parameters = await this.readParameters()
+        if (
+          parameters?.['Design Tool'] !== 'frontend' ||
+          (await this.projectScopeProvider.getProjectRoot()) !== root
+        )
+          throw new Error('Select an ECC-FE workspace.')
+        const settings = frontendReviewSettings(parameters)
+        const readOnly = await isFixedReviewRun(root)
+        try {
+          const tools = await this.reviewDoctor?.(root)
+          return stepInfo({ root, settings, readOnly, tools })
+        } catch (error) {
+          return stepInfo({
+            root,
+            settings,
+            readOnly,
+            toolError: formatErrorMessage('Tool check failed', error),
+          })
+        }
+      }
+      case 'frontend_review_scope':
+        if (step.name !== 'review' || step.tool !== 'fe' || !this.readReviewScope) {
+          throw new Error('Review checks require an ECC-FE Review step.')
+        }
+        if (!['success', 'invalid', 'incomplete'].includes(step.state.toLowerCase())) {
+          throw new Error('No completed Review run is available.')
+        }
+        return stepInfo(await this.readReviewScope(root))
       case 'frontend_detail':
         return await this.buildFrontendDetailInfo(step)
     }
@@ -776,6 +837,9 @@ export class WorkspaceResourceService {
       case 'config':
         return configFiles(step)
       case 'maps':
+      case 'frontend_review_scope':
+      case 'frontend_review_runs':
+      case 'frontend_review_settings':
         return []
       case 'sta':
         return resourceRecordValues(step.resources.report.sta)
