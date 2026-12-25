@@ -1,3 +1,4 @@
+import { formatLocale, ui } from '@/i18n/messages'
 import { computed, ref, watch, type Ref } from 'vue'
 import { resolveWorkspaceStepInfoApi } from '@/api/workspaceResources'
 import { record, text } from './reviewMeasurements'
@@ -58,9 +59,11 @@ export function useReviewRuns(
   })
   const notice = computed(() => {
     if (busy.value || supported.value) return ''
-    if (problem.value) return problem.value
-    if (!result.value.root) return 'Checking ECC-FE support…'
-    return 'This ECC-FE build cannot run this check separately. Update ECC-FE in Resource Manager or run the full RTL Review.'
+    if (problem.value) return ui(problem.value)
+    if (!result.value.root) return ui('Checking ECC-FE support…')
+    return ui(
+      'This ECC-FE build cannot run this check separately. Update ECC-FE in Resource Manager or run the full RTL Review.',
+    )
   })
   const history = computed(() => {
     const rows = result.value.history
@@ -74,7 +77,12 @@ export function useReviewRuns(
         !text(item.path)
       )
         return []
-      return [{ path: text(item.path), time: new Date(item.modified).toLocaleString() }]
+      return [
+        {
+          path: text(item.path),
+          time: new Date(item.modified).toLocaleString(formatLocale()),
+        },
+      ]
     })
   })
 

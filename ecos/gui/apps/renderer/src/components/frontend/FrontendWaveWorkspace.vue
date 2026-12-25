@@ -79,7 +79,7 @@
               @click="$emit('open-wave-external', activeWaveform.path)"
             >
               <i class="ri-external-link-line"></i>
-              <span>Open</span>
+              <span>{{ ui('Open') }}</span>
             </button>
             <button
               type="button"

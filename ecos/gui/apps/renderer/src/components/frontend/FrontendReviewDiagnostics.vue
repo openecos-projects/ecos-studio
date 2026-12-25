@@ -1,12 +1,12 @@
 <template>
-  <section class="diagnostics" aria-label="Review diagnostics">
+  <section class="diagnostics" :aria-label="t('frontendReviewDiagnostics')">
     <p v-if="running || loading || !finished || !report" role="status">
       {{
         running
-          ? 'Review in progress…'
+          ? ui('Review in progress…')
           : loading
-            ? 'Reading review findings…'
-            : 'No report available. Run RTL Review to load diagnostics.'
+            ? ui('Reading review findings…')
+            : ui('No report available. Run RTL Review to load diagnostics.')
       }}
     </p>
     <template v-else>
@@ -18,22 +18,22 @@
           <i aria-hidden="true" class="ri-search-line"></i>
           <input
             type="search"
-            aria-label="Search review findings"
-            placeholder="Search rule, file or signal"
+            :aria-label="ui('Search review findings')"
+            :placeholder="ui('Search rule, file or signal')"
             v-model="query"
           />
         </label>
-        <select v-model="severity" aria-label="Filter review findings">
-          <option value="all">All findings</option>
-          <option value="error">Errors</option>
-          <option value="warning">Warnings</option>
-          <option value="info">Info</option>
-          <option value="waived">Waived</option>
+        <select v-model="severity" :aria-label="ui('Filter review findings')">
+          <option value="all">{{ ui('All findings') }}</option>
+          <option value="error">{{ ui('Errors') }}</option>
+          <option value="warning">{{ ui('Warnings') }}</option>
+          <option value="info">{{ ui('Info') }}</option>
+          <option value="waived">{{ ui('Waived') }}</option>
         </select>
-        <span>{{ filtered.length }} of {{ issues.length }}</span>
+        <span>{{ filtered.length }} {{ ui('of') }} {{ issues.length }}</span>
       </div>
       <div v-if="selected" class="split">
-        <div ref="list" class="list" aria-label="Findings">
+        <div ref="list" class="list" :aria-label="ui('Findings')">
           <button
             v-for="item in filtered"
             :key="item.key"
@@ -47,8 +47,8 @@
               :class="item.waived ? 'ri-shield-check-line' : icons[item.severity]"
             ></i>
             <span>
-              <strong>{{ item.title }}</strong>
-              <small :title="item.target || item.source">{{
+              <strong data-user-content>{{ item.title }}</strong>
+              <small data-user-content :title="item.target || item.source">{{
                 item.location || item.category
               }}</small>
             </span>
@@ -60,6 +60,7 @@
               v-if="selected.target"
               class="open"
               type="button"
+              data-user-content
               :title="selected.target"
               @click="emit('open', selected)"
             >
@@ -69,21 +70,26 @@
             </button>
             <small v-else>{{
               selected.ambiguous
-                ? 'Multiple matching files. Select the intended file in Src.'
-                : 'No source location in this report.'
+                ? ui('Multiple matching files. Select the intended file in Src.')
+                : ui('No source location in this report.')
             }}</small>
           </FrontendReviewFinding>
         </div>
       </div>
-      <p v-else-if="!issues.length">No findings in this report.</p>
+      <p v-else-if="!issues.length">{{ ui('No findings in this report.') }}</p>
       <p v-else>
-        No matching findings.
-        <button class="open" type="button" @click="clearFilters">Clear filters</button>
+        {{ ui('No matching findings.') }}
+        <button class="open" type="button" @click="clearFilters">
+          {{ ui('Clear filters') }}
+        </button>
       </p>
     </template>
   </section>
 </template>
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
+const { t } = useI18n()
+import { ui } from '@/i18n/messages'
 import { computed, ref, watch } from 'vue'
 import FrontendReviewFinding from './FrontendReviewFinding.vue'
 import type { ReviewFinding } from './reviewDiagnostics'
