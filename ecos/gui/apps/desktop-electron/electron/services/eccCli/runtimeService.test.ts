@@ -1,4 +1,7 @@
-import { prepareWorkspaceCreateBinding } from '../workspacePdkBindings'
+import {
+  prepareWorkspaceCreateBindingPlan,
+  commitDeferredWorkspacePdkBinding,
+} from '../workspacePdkBindings'
 import type {
   EccWorkspaceCreateRequest,
   EccWorkspaceUpdateRequest,
@@ -700,13 +703,13 @@ describe('ECC CLI RTL import planning', () => {
     ).toThrow('not several')
   })
 
-  it('binds the selected installation using the ID written by ecc init', async () => {
+  it('leaves the selected installation for journal finalization after ecc init', async () => {
     const root = await mkdtemp(join(tmpdir(), 'create-pdk-'))
     temporaryDirectories.push(root)
     const bindInstallation = vi.fn()
     const commands: string[][] = []
     mockCliRun(commands)
-    const prepared = await prepareWorkspaceCreateBinding(
+    const plan = await prepareWorkspaceCreateBindingPlan(
       {
         pdkInventoryService: {
           bindInstallation,
@@ -714,7 +717,7 @@ describe('ECC CLI RTL import planning', () => {
           validateWorkspace: vi.fn(),
           previewWorkspaceInstallation: vi
             .fn()
-            .mockResolvedValue({ root: '/pdks/ics55' }),
+            .mockResolvedValue({ id: 'selected', root: '/pdks/ics55' }),
         },
       },
       request({
@@ -741,16 +744,24 @@ describe('ECC CLI RTL import planning', () => {
         root_path: root,
         base_design: {},
         objectives: {},
-        workspaces: [],
+        workspaces: [{ workspace_id: 'ws_1', workspace_path: join(root, 'ws_1') }],
       }),
     )
-    await service.createWorkspace({ ...prepared })
+    await mkdir(join(root, 'ws_1'), { recursive: true })
+    const created = await service.createWorkspace(plan.request)
     expect(commands[0]).toEqual(expect.arrayContaining(['init', root]))
-    expect(bindInstallation).toHaveBeenCalledWith(
+    expect(bindInstallation).not.toHaveBeenCalled()
+    await commitDeferredWorkspacePdkBinding(
+      { eccRuntimeService: service, pdkInventoryService: { bindInstallation } },
+      plan.deferredPdkBinding!,
+      created.directory,
+    )
+    expect(bindInstallation).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         projectId: 'proj_real',
         installationId: 'selected',
       }),
+      { preserveDifferentBinding: true },
     )
   })
 

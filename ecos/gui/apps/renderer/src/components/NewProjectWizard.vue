@@ -2059,9 +2059,16 @@ const wizardTitle = computed(() =>
 const standaloneWorkspace = computed(() =>
   Boolean(props.initialConfig?.standaloneWorkspace),
 )
-const lockWorkspaceDirectory = computed(() =>
-  Boolean(props.initialConfig?.lockWorkspaceDirectory && props.initialConfig?.directory),
-)
+const lockWorkspaceDirectory = computed(() => {
+  const initial = props.initialConfig
+  const hubCreate =
+    initial?.project_context?.mode === 'select' &&
+    initial.managedWorkspaceRoot &&
+    !isReconfiguringWorkspace.value &&
+    !initial.source_context &&
+    initial.designTool !== 'frontend'
+  return Boolean(initial?.lockWorkspaceDirectory && initial.directory && !hubCreate)
+})
 const lockProjectContext = computed(() =>
   Boolean(
     (props.initialConfig?.lockProjectContext || lockWorkspaceDirectory.value) &&

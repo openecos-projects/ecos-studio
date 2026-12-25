@@ -152,3 +152,21 @@ describe('formatFilelistEntry', () => {
     expect(() => formatFilelistEntry('src/my\nfile.v')).toThrow('line break')
   })
 })
+
+it.each(['+incdir+top.v', '-top.v', '`top.v', '#top.v'])(
+  'escapes a reserved leading character in %s',
+  (path) => {
+    const entry = formatFilelistEntry(path)
+    expect(parseFilelistContent(entry)[0]).toMatchObject({
+      kind: 'file',
+      path: './' + path,
+    })
+  },
+)
+
+it.each(['\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029'])(
+  'rejects ECC line separator %j',
+  (separator) => {
+    expect(() => formatFilelistEntry('a' + separator + 'b.v')).toThrow('line break')
+  },
+)

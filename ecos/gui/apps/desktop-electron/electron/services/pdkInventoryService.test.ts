@@ -1280,7 +1280,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     }
     const options = { preserveDifferentBinding: true }
     jsonWriter.mockClear()
-    for (const requirement of [ics55(), ics55()]) {
+    for (const requirement of [ics55(), { ...ics55(), familyId: 'ICS-55' }]) {
       await expect(
         service.bindInstallation({ ...binding, requirement }, options),
       ).resolves.toEqual(binding)
@@ -1310,6 +1310,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
       if (change === 'Installation') {
         const root = join(projectRoot, 'second')
         await mkdir(root)
+        await writeFile(join(root, 'VERSION'), 'ics55-v2')
         const second = await service.importInstallation({
           displayName: 'Second',
           familyId: 'ics55',
@@ -1317,7 +1318,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
         })
         selected.installationId = second.id
       } else {
-        selected.requirement = ics55('ics55-v1')
+        selected.requirement = ics55('ics55-v2')
       }
       await service.bindInstallation(selected)
       const before = await readFile(inventoryPath, 'utf8')
@@ -1350,7 +1351,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     const request = {
       projectMode: 'create' as const,
       projectRoot: join(projectRoot, 'not-created'),
-      requirement: ics55(),
+      requirement: { ...ics55(), familyId: 'icsprout55' },
     }
     const before = await readFile(inventoryPath, 'utf8')
     await expect(service.previewWorkspaceInstallation(request)).resolves.toEqual(
@@ -1382,7 +1383,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     await service.bindInstallation({ ...project, installationId: installation.id })
     const root = join(projectRoot, 'second')
     await mkdir(root)
-    await writeFile(join(root, 'VERSION'), 'ics55-v1')
+    await writeFile(join(root, 'VERSION'), 'ics55-v2')
     const second = await service.importInstallation({
       displayName: 'Second',
       familyId: 'ics55',
