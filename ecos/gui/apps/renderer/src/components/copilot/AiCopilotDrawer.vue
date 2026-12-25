@@ -118,7 +118,7 @@
           :key="item.id"
           :value="item.id"
         >
-          {{ item.title }}
+          {{ item.id === 'default' ? ui(item.title) : item.title }}
         </option>
       </select>
       <button
@@ -247,7 +247,7 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '@/i18n/messages'
+import { runtimeText, ui } from '@/i18n/messages'
 
 import { useEcosupStore } from '@/stores/ecosupStore'
 import { routerKey } from 'vue-router'
@@ -317,7 +317,7 @@ const readinessNotice = computed(() => {
   }
   if (agent && ['error', 'unsupported_cli'].includes(agent.availability)) {
     return agent.detail
-      ? ui('ECC Agent 不可用：{0}', agent.detail)
+      ? ui('ECC Agent 不可用：{0}', runtimeText(agent.detail))
       : ui('ECC Agent 不可用。')
   }
   const config = store.status.config

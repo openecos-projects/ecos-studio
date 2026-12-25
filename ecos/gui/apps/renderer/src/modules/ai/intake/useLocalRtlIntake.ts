@@ -112,8 +112,11 @@ export function useLocalRtlIntake(
   const advancedSummary = computed(() => {
     const parts = usingProjectSource.value
       ? [
-          `复用项目 ${projectContext.value?.projectName || name.value.trim() || '当前项目'}`,
-          `工作区 ${workspaceId.value.trim() || '自动编号'}`,
+          ui(
+            '复用项目 {0}',
+            projectContext.value?.projectName || name.value.trim() || ui('当前项目'),
+          ),
+          ui('工作区 {0}', workspaceId.value.trim() || ui('自动编号')),
         ]
       : [
           mode.value === 'reference' ? ui('原位引用') : ui('复制隔离'),

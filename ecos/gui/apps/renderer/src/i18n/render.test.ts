@@ -2,13 +2,30 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { buildPhasedIntakeReport } from '@ecos/ai-core/intake'
 import { BUILTIN_DEMO_TEMPLATES } from '@ecos/ai-core/demos'
 import { courseLabs } from '../../../courseLabs'
-import { AiDemoGallery, AiProposalGuardBanner, AiJobTrackerCard } from '@ecos/ai-ui'
+import {
+  AiDemoGallery,
+  AiProposalGuardBanner,
+  AiJobTrackerCard,
+  AiRtlIntakeReport,
+} from '@ecos/ai-ui'
 import { SafeEvidenceFallback } from '@ecos/error-ui'
 import AutopilotLaunch from '@/modules/ai/autopilot/AutopilotLaunch.vue'
 import SimpleRtlIntakeForm from '@/modules/ai/intake/SimpleRtlIntakeForm.vue'
 import ProjectCompareHistoryPanel from '@/components/project-hub/ProjectCompareHistoryPanel.vue'
+import {
+  estimatePhysicalImplementation,
+  analyzePostSynthTiming,
+  type EccAreaMeasurementV1,
+  type EccTimingMeasurementV1,
+} from '@ecos/ai-core'
+import areaFixture from '../../../../packages/ai-core/src/__tests__/area.json'
+import timingFixture from '../../../../packages/ai-core/src/__tests__/timing.json'
+import AreaReport from '@/views/area/AreaReport.vue'
+import TimingResults from '@/views/area/TimingResults.vue'
+import { translateText } from './messages'
 import { installDomTranslator } from './dom'
 import { useI18n } from './index'
 
@@ -116,4 +133,90 @@ it('translates built-in and course gallery copy, retaining template IDs and orig
   expect(visible()).toContain('MPC66 投片')
   setLocale('en')
   expect(visible()).toBe(first)
+})
+
+const smallModuleWarning =
+  '小模块（映射标准单元面积 < 1500 µm²）的边界、Tap、Endcap 和布线固定开销占比高于中型模块，实际 Die 面积可能达到映射面积的约 3 倍或更高。ICS55 9T gcd 签核 Core 约为映射面积的 3×，仅供参考。'
+
+it('renders the full ICS55 area warning, risk evidence and template advice in both locales', async () => {
+  const measurement = areaFixture as EccAreaMeasurementV1
+  const physicalEstimate = estimatePhysicalImplementation({
+    measurement,
+    targetProfile: 'mpw',
+  })
+  expect(physicalEstimate.warnings).toContain(smallModuleWarning)
+  const translated = translateText(smallModuleWarning, 'en')
+  expect(translated).toContain('For small modules')
+  expect(translated).toContain('ICS55 9T gcd core area at signoff was about 3×')
+  expect(translated).not.toMatch(/\p{Script=Han}/u)
+  const report = mount(AreaReport, {
+    attachTo: document.body,
+    props: {
+      stale: false,
+      estimate: {
+        measurement,
+        physicalEstimate,
+        snapshotId: 'snapshot',
+        fit: {
+          profile: 'mpw',
+          pricingMode: 'area_only',
+          blockingReasons: ['MPW 要求宽、高均不小于 1000 µm，面积不小于 1.0 mm²。'],
+          advisories: ['请核实封装引脚映射和 IO 环容量。'],
+          disclaimer:
+            '本结果仅为离线面积规划预估，不构成流片签核保证或正式报价。最终面积以 Signoff 版图为准，正式金额以 ECOS Factory 审单报价为准。',
+        },
+      },
+    },
+  })
+  stop = installDomTranslator()
+  const first = visible()
+  expect(first).not.toMatch(/\p{Script=Han}/u)
+  expect(report.get('p.warning').text()).toBe(translated)
+  expect(first).toContain('High fanout')
+  expect(first).toContain('I/O ring capacity')
+  expect(first).toContain('official quote')
+  setLocale('zh-CN')
+  await nextTick()
+  expect(report.get('p.warning').text()).toBe(smallModuleWarning)
+  expect(visible()).toContain('请核实封装引脚映射和 IO 环容量。')
+  setLocale('en')
+  await nextTick()
+  expect(visible()).toBe(first)
+})
+
+it('translates the assembled STA disclaimer, warnings and RTL recommendations', () => {
+  const measurement = {
+    ...timingFixture,
+    warnings: ['Post-Synth STA 超时，已保留综合实测面积和宏单元统计。'],
+  } as EccTimingMeasurementV1
+  const record = {
+    measurement,
+    mode: 'timing',
+    snapshotId: 'snapshot',
+    physicalEstimate: null,
+    fit: null,
+    timingAnalysis: analyzePostSynthTiming({ measurement }),
+  } as const
+  mount(TimingResults, {
+    attachTo: document.body,
+    props: { record, busy: false, stale: false },
+  })
+  stop = installDomTranslator()
+  expect(visible()).not.toMatch(/\p{Script=Han}/u)
+  expect(visible()).toContain('Post-Synth STA timed out')
+  expect(visible()).toContain('post-route parasitic extraction')
+})
+
+it('translates nested MPC66 validation issues and preserves port widths', () => {
+  const report = buildPhasedIntakeReport({
+    files: [
+      { path: 'top.sv', content: 'module chip(input clock, input reset); endmodule' },
+    ],
+    mpcContract: 'mpc66_v1',
+  })
+  mount(AiRtlIntakeReport, { attachTo: document.body, props: { report } })
+  stop = installDomTranslator()
+  expect(visible()).not.toMatch(/\p{Script=Han}/u)
+  expect(visible()).toContain('MPC66 check failed')
+  expect(visible()).toContain('"io_in" (input [65:0])')
 })

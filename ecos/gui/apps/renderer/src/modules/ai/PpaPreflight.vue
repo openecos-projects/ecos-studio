@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ui } from '@/i18n/messages'
+import { runtimeText, ui } from '@/i18n/messages'
 
 import type { PpaPreflightResult } from '@ecos-studio/shared'
 import PpaSummaryView from '@/views/area/PpaSummaryView.vue'
@@ -14,7 +14,7 @@ defineProps<{ busy: boolean; result?: PpaPreflightResult; goal?: number }>()
     >
     <template v-if="enabled">
       <p v-if="result?.error" role="alert">
-        {{ result.error }} {{ ui('可继续原流程。') }}
+        {{ runtimeText(result.error) }} {{ ui('可继续原流程。') }}
       </p>
       <PpaSummaryView v-if="result?.estimate" :estimate="result.estimate" />
       <p v-if="goal && result?.estimate?.target && goal !== result.estimate.target">

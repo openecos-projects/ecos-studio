@@ -388,7 +388,8 @@ function apply(current = false, autopilot = false) {
               v-for="(finding, index) in report.designability.findings.slice(0, 6)"
               :key="index"
             >
-              {{ finding.file }}:{{ finding.line }} · {{ finding.message }}
+              <span data-user-content>{{ finding.file }}:{{ finding.line }}</span> ·
+              {{ finding.message }}
             </div>
           </details>
           <template v-if="!projectRoot">

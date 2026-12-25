@@ -74,6 +74,22 @@ describe('CliInstallerCard', () => {
     expect(wrapper.text()).toContain('Reinstall')
   })
 
+  it('localizes a failed PDK verification separately from the installation path', async () => {
+    mocks.fetchStatus.mockResolvedValue(
+      baseState({
+        error: '/tmp/保存/ics55 — PDK 校验失败。请检查 PDK 根目录和校验清单后重试。',
+      }),
+    )
+    const wrapper = mount(CliInstallerCard)
+    await flushPromises()
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.get('[data-user-content]').text()).toBe('/tmp/保存/ics55')
+    expect(alert.text()).toContain(
+      'PDK verification failed. Check the PDK root directory',
+    )
+    wrapper.unmount()
+  })
+
   it('shows an install action when not installed', async () => {
     mocks.fetchStatus.mockResolvedValue(
       baseState({

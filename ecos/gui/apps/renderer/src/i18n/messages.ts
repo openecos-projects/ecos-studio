@@ -24,50 +24,122 @@ export function ui(source: string, ...values: unknown[]): string {
   )
 }
 
+/** Render an assembled application message before combining it with other UI copy. */
+export function runtimeText(source: string): string {
+  return translateText(source, activeLocale.value)
+}
+
 export function formatLocale() {
   return activeLocale.value === 'zh-CN' ? 'zh-CN' : 'en-US'
 }
 
-// Vue coalesces literals and interpolations in a text node. Restrict automatic
-// substitution to known UI templates and numeric counts. Preserve captures verbatim.
+// Match literal separators without interpreting captures as regular expressions.
+const han = /\p{Script=Han}/u
 function patterns(messages: Map<string, string>) {
   return [...messages]
     .filter(([key]) => key.includes('{0}'))
     .map(([key, translation]) => ({
-      parts: key.split(slot).filter((_, index) => index % 2 === 0),
+      parts: key.split(/\{\d+\}/),
       translation,
       weight: key.replace(slot, '').length,
     }))
     .sort((a, b) => b.weight - a.weight)
 }
-const templates = { en: patterns(en), 'zh-CN': patterns(zh) }
-function lookup(text: string, locale: Locale, mirrored: boolean) {
-  const dict = locale === 'en' ? en : zh
-  if (text.length > 2000 || (locale === 'en' && !/\p{Script=Han}/u.test(text))) return
-  for (const { parts, translation, weight } of templates[locale]) {
-    if (
-      (!mirrored && weight < 3) ||
-      !text.startsWith(parts[0]) ||
-      !text.endsWith(parts.at(-1)!)
-    )
-      continue
-    let at = parts[0].length
-    const values: string[] = []
-    for (let i = 1; i < parts.length; i++) {
-      const end =
-        i === parts.length - 1
-          ? text.length - parts[i].length
-          : text.indexOf(parts[i], at)
-      if (end < at || (!parts[i] && i !== parts.length - 1)) break
-      const capture = text.slice(at, end)
-      if (!mirrored && !/^[\d.,+%−-]+$/.test(capture)) break
-      values.push(capture)
-      at = end + parts[i].length
-    }
-    if (values.length === parts.length - 1)
-      return translation.replace(slot, (_, id) => values[Number(id)])
+const englishTemplates = patterns(en).filter(({ parts }) =>
+  parts.some((part) => han.test(part)),
+)
+const chineseTemplates = patterns(zh)
+
+function match(text: string, parts: string[], allowAdjacent = false) {
+  const last = parts.at(-1)!
+  if (!text.startsWith(parts[0]) || !text.endsWith(last)) return
+  let at = parts[0].length
+  const values: string[] = []
+  for (let i = 1; i < parts.length; i++) {
+    const end =
+      i === parts.length - 1 ? text.length - last.length : text.indexOf(parts[i], at)
+    // Adjacent English slots retain their order. Capture their combined text
+    // in the final slot without guessing a boundary inside a name or a value.
+    if (end < at || (!allowAdjacent && !parts[i] && i !== parts.length - 1)) return
+    values.push(text.slice(at, end))
+    at = end + parts[i].length
   }
-  if (!mirrored) return
+  return values
+}
+
+const punctuation: Record<string, string> = {
+  '。': '.',
+  '！': '!',
+  '？': '?',
+  '，': ', ',
+  '、': ', ',
+  '：': ': ',
+  '；': '; ',
+}
+
+// A split or template is atomic. Unknown Han in even one slot keeps the
+// entire source intact. Keep spaces and replacement tokens in opaque values.
+function lookupEnglish(text: string, depth = 0): string | undefined {
+  const exact = en.get(normalize(text))
+  if (exact !== undefined) return exact
+  if (depth >= 5 || text.length > 2000 || !han.test(text)) return
+  const nested = (part: string) =>
+    han.test(part) ? (lookupEnglish(part.trim(), depth + 1) ?? part) : part
+  // Electron may wrap a known IPC failure in an English exception prefix.
+  const prefix = text.match(/^(?:Error invoking remote method '[^']+': )?Error: /)?.[0]
+  if (prefix) {
+    const body = nested(text.slice(prefix.length))
+    if (!han.test(body)) return prefix + body
+  }
+  // Prefer complete sentences over a trailing slot swallowing the next message.
+  const sentences = text.split(/(?<=[。！？])\s*/u)
+  if (sentences.length > 1) {
+    const joined = sentences
+      .map((part) =>
+        han.test(part)
+          ? nested(part)
+          : part.replace(/[。！？]$/u, (mark) => punctuation[mark]),
+      )
+      .join(' ')
+    if (!han.test(joined)) return joined
+  }
+  for (const { parts, translation } of englishTemplates) {
+    const values = match(text, parts, true)
+    if (!values) continue
+    const result = translation.replace(slot, (_, id) => nested(values[Number(id)]))
+    if (!han.test(result) && !/[。！？；，：]/u.test(result))
+      return result.trim().replaceAll('、', ', ')
+    // Avoid retrying shorter, more permissive templates with the same input.
+    break
+  }
+  const mark = text.slice(-1)
+  if (/[。！？]/u.test(mark)) {
+    const body = nested(text.slice(0, -1))
+    if (!han.test(body)) return /[.!?]$/.test(body) ? body : body + punctuation[mark]
+  }
+  // Keep punctuation inside complete hints when splitting a list of them.
+  for (const separator of [/( · |；)/, /( → | \/ |[，、：])/]) {
+    const pieces = text.split(separator)
+    if (pieces.length === 1) continue
+    const joined = pieces
+      .map((piece, i) => (i % 2 ? (punctuation[piece] ?? piece) : nested(piece)))
+      .join('')
+    if (!han.test(joined)) return joined
+  }
+}
+
+function lookupChinese(text: string, mirrored: boolean) {
+  for (const { parts, translation, weight } of chineseTemplates) {
+    if (!mirrored && weight < 3) continue
+    const values = match(text, parts)
+    if (!values || (!mirrored && values.some((value) => !/^[\d.,+%−-]+$/.test(value))))
+      continue
+    return translation.replace(slot, (_, id) => values[Number(id)])
+  }
+}
+
+// Mirrored components also render compact labels decorated with units and counts.
+function decorated(text: string, dict: Map<string, string>) {
   const parts = text.split(
     /( · | → | \/ |[：，；、]|(?<![A-Za-z\d])[\d,.]+%?|[✓×★·▲▼()（）])/,
   )
@@ -83,7 +155,10 @@ function lookup(text: string, locale: Locale, mirrored: boolean) {
     } else if (/[\p{Letter}]/u.test(key) && !/^([A-Z]{2,}|ns|ms|s|MB|MHz|µm)$/.test(key))
       return
   }
-  if (changed) return parts.join('')
+  if (changed) {
+    const result = parts.join('')
+    if (dict === zh || !han.test(result)) return result
+  }
 }
 
 export function translateText(source: string, locale: Locale, mirrored = false): string {
@@ -97,12 +172,24 @@ export function translateText(source: string, locale: Locale, mirrored = false):
     key.endsWith(en.get(key)!)
   )
     return key.split(' / ')[0]
-  if (!mirrored && !en.has(key) && !zh.has(key) && /[\\/]|\.\w+$/.test(key)) return source
-  // Ignore layout whitespace in fixed copy only. Interpolated file names
-  // and model output may contain significant runs of spaces.
-  const translated =
-    (locale === 'en' ? en : zh).get(key) ?? lookup(source.trim(), locale, mirrored)
-  return translated === undefined
+  const dict = locale === 'en' ? en : zh
+  let translated = dict.get(key)
+  const text = source.trim()
+  if (translated === undefined && text.length <= 2000) {
+    if (
+      !mirrored &&
+      (locale === 'zh-CN'
+        ? /[\\/]|\.\w+$/.test(key)
+        : /^(?:[A-Za-z]:)?[\\/]|^\S+[\\/]\S+$|^\S+\.\w+$/.test(key))
+    )
+      return source
+    if (locale === 'en') {
+      if (!han.test(text)) return source
+      translated = lookupEnglish(text)
+    } else translated = lookupChinese(text, mirrored)
+    if (mirrored) translated ??= decorated(text, dict)
+  }
+  return translated === undefined || (locale === 'en' && han.test(translated))
     ? source
     : source.replace(/\S[\s\S]*\S|\S/, () => translated)
 }

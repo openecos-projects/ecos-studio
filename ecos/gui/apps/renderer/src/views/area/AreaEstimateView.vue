@@ -279,13 +279,13 @@ async function askAboutLatest() {
             </button>
           </div>
           <div v-if="directory" class="toolbar">
-            <span>{{ directory }}</span
+            <span data-user-content>{{ directory }}</span
             ><button type="button" :disabled="locked" @click="clearFiles">
               {{ ui('清空') }}
             </button>
           </div>
           <div v-if="files.length" class="toolbar">
-            <span
+            <span data-user-content
               >{{ files.map((f) => f.path).join(' · ')
               }}{{ ui('（编辑首个文件）') }}</span
             ><button type="button" :disabled="locked" @click="clearFiles">
@@ -306,10 +306,10 @@ async function askAboutLatest() {
         <div v-else class="stack">
           <small>{{ ui('PROJECT / RTL') }}</small>
           <h2 data-user-content>{{ projectName }}</h2>
-          <span v-if="resolvedProjectRoot"
+          <span v-if="resolvedProjectRoot" data-user-content
             >{{ ui('项目目录') }} {{ resolvedProjectRoot }}</span
           >
-          <span v-if="workspace && workspace !== resolvedProjectRoot">{{
+          <span v-if="workspace && workspace !== resolvedProjectRoot" data-user-content>{{
             workspace
           }}</span>
           <p>

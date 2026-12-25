@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { runtimeText } from '@/i18n/messages'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import {
@@ -1096,7 +1097,7 @@ const hasContent = computed(() =>
         }}
       </p>
       <p v-if="blockedBy.diagnosis?.summary" class="wb-muted step-diag-suggestion">
-        {{ label('Root cause', '根因') }}: {{ blockedBy.diagnosis.summary }}
+        {{ label('Root cause', '根因') }}: {{ runtimeText(blockedBy.diagnosis.summary) }}
       </p>
       <div class="wb-row step-diag-actions">
         <button
