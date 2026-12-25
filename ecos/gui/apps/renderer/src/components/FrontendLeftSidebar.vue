@@ -86,7 +86,7 @@
     <aside
       v-if="showWorkspaceProgressPanel"
       class="flex w-[clamp(216px,20vw,260px)] shrink-0 flex-col overflow-hidden border-r border-(--border-subtle) bg-(--bg-primary)"
-      aria-label="Frontend flow overview"
+      :aria-label="ui('Frontend flow overview')"
     >
       <header
         class="flex items-center gap-2 border-b border-(--border-subtle) px-3 py-2.5"

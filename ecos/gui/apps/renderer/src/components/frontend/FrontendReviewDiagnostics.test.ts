@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useI18n } from '@/i18n'
+import { installDomTranslator } from '@/i18n/dom'
 import FrontendSrcWorkspace from './FrontendSrcWorkspace.vue'
 import FrontendReviewDiagnostics from './FrontendReviewDiagnostics.vue'
 import { resolveReviewSource, type ReviewFinding } from './reviewDiagnostics'
@@ -76,6 +78,34 @@ describe('Review source resolution', () => {
 })
 
 describe('Review diagnostics', () => {
+  it('preserves diagnostic text and source paths across locale changes', async () => {
+    const w = mount(FrontendReviewDiagnostics, {
+      props: {
+        ...props,
+        selectedKey: 'first',
+        issues: [{ ...issue, title: 'Save', detail: 'Open' }],
+      },
+    })
+    const { setLocale } = useI18n()
+    const stop = installDomTranslator(w.element)
+    try {
+      for (const language of ['zh-CN', 'en'] as const) {
+        setLocale(language)
+        await flushPromises()
+        expect(w.get('h3').text()).toBe('Save')
+        expect(w.get('.finding p').text()).toBe('Open')
+        expect(w.get('.inspector .open').attributes('title')).toBe(target)
+        expect(w.get('input').attributes('placeholder')).toBe(
+          language === 'en' ? 'Search rule, file or signal' : '搜索规则、文件或信号',
+        )
+      }
+    } finally {
+      stop()
+      setLocale('en')
+      w.unmount()
+    }
+  })
+
   it('retains the exact selected issue on a shared line and emits its source', async () => {
     const w = mount(FrontendReviewDiagnostics, {
       props: { ...props, selectedKey: 'second' },

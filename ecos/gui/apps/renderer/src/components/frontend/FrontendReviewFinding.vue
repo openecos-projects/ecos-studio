@@ -5,24 +5,30 @@
         issue.waived ? 'Waived' : issue.severity
       }}</span>
       <span>{{ issue.category }}</span>
-      <span v-if="issue.confidence">{{ issue.confidence }} confidence</span>
+      <span v-if="issue.confidence">{{ ui('{0} confidence', issue.confidence) }}</span>
       <span v-if="issue.ownership">{{ issue.ownership }}</span>
     </div>
-    <h3>{{ issue.title }}</h3>
+    <h3 data-user-content>{{ issue.title }}</h3>
     <slot />
-    <p v-if="issue.detail">{{ issue.detail }}</p>
-    <div v-if="issue.evidenceLabel || issue.anchor" class="evidence">
+    <p data-user-content v-if="issue.detail">{{ issue.detail }}</p>
+    <div v-if="issue.evidenceLabel || issue.anchor" class="evidence" data-user-content>
       <code v-if="issue.anchor">{{ issue.anchor }}</code>
       <small v-if="issue.evidenceLabel">{{ issue.evidenceLabel }}</small>
     </div>
     <div v-if="issue.recommendation" class="suggestion">
-      <strong><i aria-hidden="true" class="ri-lightbulb-line"></i> Recommendation</strong>
-      <p>{{ issue.recommendation }}</p>
+      <strong
+        ><i aria-hidden="true" class="ri-lightbulb-line"></i>
+        {{ ui('Recommendation') }}</strong
+      >
+      <p data-user-content>{{ issue.recommendation }}</p>
     </div>
-    <p v-if="issue.waived && issue.waiver?.reason">Waiver · {{ issue.waiver.reason }}</p>
+    <p v-if="issue.waived && issue.waiver?.reason">
+      {{ ui('Waiver ·') }} <span data-user-content>{{ issue.waiver.reason }}</span>
+    </p>
   </article>
 </template>
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 import type { ReviewFinding } from './reviewDiagnostics'
 defineProps<{ issue: ReviewFinding }>()
 </script>

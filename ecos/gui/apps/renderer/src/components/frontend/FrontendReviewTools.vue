@@ -5,37 +5,43 @@
       <div>
         <strong>{{ tool.name }}</strong>
         <small :title="checks[tool.id]?.path || warnings[tool.id]">
-          {{ displayPath(checks[tool.id]?.path) || tool.hint }}
+          {{ displayPath(checks[tool.id]?.path) || ui(tool.hint) }}
         </small>
       </div>
       <span v-if="checks[tool.id]?.status === 'pass'" class="ready">
-        <i class="ri-check-line" aria-hidden="true"></i> Ready
+        <i class="ri-check-line" aria-hidden="true"></i> {{ ui('Ready') }}
       </span>
       <button
         v-else-if="tool.local || warnings[tool.id]"
         type="button"
         :disabled="disabled || busy"
-        :aria-label="(tool.local ? 'Import ' : 'Install ') + tool.name"
+        :aria-label="ui(tool.local ? 'Import {0}' : 'Install {0}', tool.name)"
         @click="manage(tool)"
       >
-        {{ active === tool.id ? 'Working…' : tool.local ? 'Import' : 'Install' }}
+        {{
+          active === tool.id ? ui('Working…') : tool.local ? ui('Import') : ui('Install')
+        }}
       </button>
-      <span v-else>Not checked</span>
+      <span v-else>{{ ui('Not checked') }}</span>
     </div>
     <p role="status" v-if="active">{{ progress }}</p>
     <p role="alert" v-else-if="failure">{{ failure }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
     <p v-else>
-      Install uses Resource Manager, including required dependencies. Import links a
-      trusted local folder containing the named executable.
+      {{
+        ui(
+          'Install uses Resource Manager, including required dependencies. Import links a trusted local folder containing the named executable.',
+        )
+      }}
     </p>
     <button type="button" :disabled="busy || disabled" @click="refresh">
-      <i class="ri-refresh-line" aria-hidden="true"></i> Recheck tools
+      <i class="ri-refresh-line" aria-hidden="true"></i> {{ ui('Recheck tools') }}
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 import { onBeforeUnmount, ref } from 'vue'
 import { getDesktopApi } from '@/platform/desktop'
 
@@ -124,7 +130,7 @@ async function manage(tool: (typeof tools)[number]) {
   try {
     if (tool.local) {
       const path = await api.dialog.pickDirectory({
-        title: 'Select ' + tool.name + ' folder containing bin/' + tool.id,
+        title: ui('Select {0} folder containing bin/{1}', tool.name, tool.id),
       })
       if (!path || disposed) return
       await api.resources.importLocalPath({ resourceId, path })
@@ -143,10 +149,11 @@ async function manage(tool: (typeof tools)[number]) {
       message.value =
         'Registered. ECC-FE checks this tool when the corresponding analysis is enabled in saved settings.'
     else if (check.status !== 'pass')
-      failure.value =
-        tool.name +
-        ' is still unavailable. ' +
-        (props.warnings[tool.id] || 'Check the selected tool and environment.')
+      failure.value = ui(
+        '{0} is still unavailable. {1}',
+        tool.name,
+        props.warnings[tool.id] || ui('Check the selected tool and environment.'),
+      )
   } catch (error) {
     failure.value = error instanceof Error ? error.message : String(error)
   } finally {

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useI18n } from '@/i18n'
 import FrontendReviewSetup from './FrontendReviewSetup.vue'
 
 const {
@@ -63,6 +64,31 @@ enableAutoUnmount(afterEach)
 beforeEach(() => vi.resetAllMocks())
 
 describe('Review setup', () => {
+  it('switches languages without replacing the selected checks or SDC draft', async () => {
+    const wrapper = await open()
+    const { setLocale } = useI18n()
+    const timing = wrapper.get('#review_timing')
+    const sdc = wrapper.get<HTMLInputElement>('#review_sdc')
+    await timing.setValue(true)
+    await sdc.setValue('/design/Save.sdc')
+    try {
+      setLocale('zh-CN')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Review 设置')
+      expect(timing.attributes('aria-label')).toBe('OpenSTA 时序分析')
+      expect(sdc.attributes('placeholder')).toBe('选择 SDC 文件')
+      expect(wrapper.get('footer .primary').text()).toBe('保存并运行')
+    } finally {
+      setLocale('en')
+      await flushPromises()
+    }
+    expect(timing.attributes('aria-label')).toBe('OpenSTA timing')
+    expect((timing.element as HTMLInputElement).checked).toBe(true)
+    expect(sdc.element.value).toBe('/design/Save.sdc')
+    expect(read).toHaveBeenCalledOnce()
+    expect(update).not.toHaveBeenCalled()
+  })
+
   it('shows tool availability separately from selection and only runs after saving', async () => {
     const wrapper = await open({
       tools: [

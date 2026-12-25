@@ -1,32 +1,33 @@
 <template>
-  <div class="case-filters" role="group" aria-label="Case results">
+  <div class="case-filters" role="group" :aria-label="ui('Case results')">
     <label>
       <i class="ri-search-line" aria-hidden="true"></i>
       <input
         v-model="query"
         type="search"
-        aria-label="Search results"
-        placeholder="Find a case"
+        :aria-label="ui('Search results')"
+        :placeholder="ui('Find a case')"
       />
     </label>
-    <select v-model="status" aria-label="Filter results">
-      <option value="all">All results</option>
-      <option value="failed">Failed</option>
-      <option value="passed">Passed</option>
+    <select v-model="status" :aria-label="ui('Filter results')">
+      <option value="all">{{ ui('All results') }}</option>
+      <option value="failed">{{ ui('Failed') }}</option>
+      <option value="passed">{{ ui('Passed') }}</option>
     </select>
     <button
       type="button"
-      aria-label="Failures first"
+      :aria-label="ui('Failures first')"
       :aria-pressed="failuresFirst"
       @click="failuresFirst = !failuresFirst"
     >
-      <i class="ri-sort-desc" aria-hidden="true"></i> Failures first
+      <i class="ri-sort-desc" aria-hidden="true"></i> {{ ui('Failures first') }}
     </button>
     <span aria-live="polite">{{ shown }} / {{ total }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 defineProps<{ shown: number; total: number }>()
 const query = defineModel<string>('query', { required: true })
 const status = defineModel<'all' | 'failed' | 'passed'>('status', { required: true })

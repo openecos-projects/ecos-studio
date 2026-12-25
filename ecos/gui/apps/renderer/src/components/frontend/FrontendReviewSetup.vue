@@ -5,7 +5,7 @@
     :draggable="false"
     :closable="!saving && !toolBusy"
     :close-on-escape="!saving && !toolBusy"
-    aria-label="Review setup"
+    :aria-label="t('frontendReviewSetup')"
     :style="{ width: 'min(810px, calc(100vw - 48px))' }"
     :pt="{
       content: { style: 'padding:0' },
@@ -17,33 +17,35 @@
     <template #header>
       <div class="heading">
         <i aria-hidden="true" class="ri-equalizer-line"></i>
-        {{ full ? 'Run all 7 checks' : 'Review setup' }}
+        {{ full ? ui('Run all 7 checks') : t('frontendReviewSetup') }}
         <code v-if="topModule">{{ topModule }}</code>
       </div>
     </template>
     <div v-if="!previous" class="loading" :role="error ? 'alert' : 'status'">
-      {{ error || 'Reading workspace settings and checking tools…' }}
-      <button v-if="error" @click="load">Retry</button>
+      {{ error || ui('Reading workspace settings and checking tools…') }}
+      <button v-if="error" @click="load">{{ ui('Retry') }}</button>
     </div>
     <div v-else ref="layout" class="layout">
       <section class="inputs">
-        <h3>Design inputs</h3>
+        <h3>{{ ui('Design inputs') }}</h3>
         <p v-if="full && !readOnly" class="preflight" role="status">
           <strong>{{
             persisted
-              ? 'Settings saved. Review has not started.'
-              : 'All seven checks selected'
+              ? ui('Settings saved. Review has not started.')
+              : ui('All seven checks selected')
           }}</strong>
           {{
             dirty
-              ? 'Save to validate files and check EQY, Make and OpenSTA before running.'
-              : 'ECC-FE checks saved inputs and tools before running.'
+              ? ui(
+                  'Save to validate files and check EQY, Make and OpenSTA before running.',
+                )
+              : ui('ECC-FE checks saved inputs and tools before running.')
           }}
         </p>
         <template v-for="file in files" :key="file.key">
           <div v-if="file.key !== 'review_power_vcd' || draft.review_power" class="field">
             <div class="field-head">
-              <label :for="file.key">{{ file.label }}</label>
+              <label :for="file.key">{{ ui(file.label) }}</label>
               <button
                 v-if="file.key !== 'review_power_vcd' && !readOnly"
                 :class="file.key === 'review_sdc' ? 'create-sdc' : 'from-pdk'"
@@ -69,21 +71,21 @@
                 :id="file.key"
                 v-model.trim="draft[file.key]"
                 :title="draft[file.key]"
-                :placeholder="file.placeholder"
+                :placeholder="ui(file.placeholder)"
                 @input="manualFile(file.key)"
                 :disabled="locked"
                 @focus="($event.target as HTMLInputElement).select()"
               />
               <button
                 v-if="draft[file.key]"
-                :aria-label="'Clear ' + file.label"
+                :aria-label="ui('Clear {0}', ui(file.label))"
                 :disabled="locked"
                 @click="setFile(file.key, '')"
               >
                 <i aria-hidden="true" class="ri-close-line"></i>
               </button>
               <button
-                :aria-label="'Choose ' + file.label"
+                :aria-label="ui('Choose {0}', ui(file.label))"
                 :disabled="locked"
                 @click="pick(file)"
               >
@@ -95,7 +97,7 @@
                 full && !readOnly && !draft[file.key] && file.key !== 'review_power_vcd'
               "
               role="alert"
-              >Required · {{ file.hint }}</small
+              >Required · {{ ui(file.hint) }}</small
             >
             <small
               v-else-if="draft[file.key] === previous[file.key] && warnings[file.check]"
@@ -112,17 +114,17 @@
             <small v-else-if="file.key === 'review_liberty' && librarySummary">{{
               librarySummary
             }}</small>
-            <small v-else>{{ file.hint }}</small>
+            <small v-else>{{ ui(file.hint) }}</small>
           </div>
         </template>
         <div v-if="draft.review_power" class="field">
-          <label for="review_power_scope">VCD scope</label>
+          <label for="review_power_scope">{{ ui('VCD scope') }}</label>
           <div class="path">
             <input
               id="review_power_scope"
               v-model.trim="draft.review_power_scope"
               :disabled="locked"
-              placeholder="tb/dut"
+              :placeholder="ui('tb/dut')"
             />
           </div>
         </div>
@@ -162,13 +164,13 @@
       </section>
       <section v-else class="checks">
         <div class="switcher">
-          <h3>{{ showTools ? 'Review tools' : 'Review checks' }}</h3>
+          <h3>{{ showTools ? ui('Review tools') : t('frontendReviewChecks') }}</h3>
           <button type="button" :disabled="toolBusy" @click="showTools = !showTools">
             <i
               aria-hidden="true"
               :class="showTools ? 'ri-arrow-left-line' : 'ri-tools-line'"
             ></i>
-            {{ showTools ? 'Checks' : 'Manage tools' }}
+            {{ ui(showTools ? 'Checks' : 'Manage tools') }}
           </button>
         </div>
         <FrontendReviewTools
@@ -183,11 +185,11 @@
           <div v-for="row in rows" :key="row.name" class="item">
             <i aria-hidden="true" :class="row.icon"></i>
             <div>
-              <strong>{{ row.name }}</strong>
+              <strong>{{ ui(row.name) }}</strong>
               <small
-                >{{ row.hint
+                >{{ ui(row.hint)
                 }}<span v-if="warnings[row.tool]" :title="warnings[row.tool]">
-                  · Tool unavailable</span
+                  {{ ui('· Tool unavailable') }}</span
                 ></small
               >
             </div>
@@ -196,11 +198,11 @@
               :id="row.key"
               type="checkbox"
               role="switch"
-              :aria-label="row.name"
+              :aria-label="ui(row.name)"
               v-model="draft[row.key]"
               :disabled="locked || full"
             />
-            <span v-else class="auto">{{ row.auto }}</span>
+            <span v-else class="auto">{{ ui(row.auto) }}</span>
           </div>
         </template>
       </section>
@@ -208,7 +210,7 @@
     <template #footer v-if="previous">
       <footer>
         <div v-if="readOnly">
-          Saved CLI runs are read only. Edit the project for a new run.
+          {{ ui('Saved CLI runs are read only. Edit the project for a new run.') }}
         </div>
         <div v-else-if="picker && !error">
           {{
@@ -216,21 +218,23 @@
           }}
         </div>
         <div v-else-if="error || problem" role="alert">
-          <i aria-hidden="true" class="ri-alert-line"></i> {{ error || problem }}
+          <i aria-hidden="true" class="ri-alert-line"></i> {{ ui(error || problem) }}
         </div>
-        <div v-else-if="disabled">Wait for the workspace to become idle.</div>
+        <div v-else-if="disabled">{{ ui('Wait for the workspace to become idle.') }}</div>
         <div v-else-if="full && (saving || toolBusy)" role="status">
-          Checking files and tools…
+          {{ ui('Checking files and tools…') }}
         </div>
-        <div v-else-if="full && diagnostics" role="alert">{{ diagnostics }}</div>
-        <div v-else-if="full">Runs RTL Review only.</div>
-        <div v-else-if="toolError" :title="toolError">Tool status unavailable</div>
+        <div v-else-if="full && diagnostics" role="alert">{{ ui(diagnostics) }}</div>
+        <div v-else-if="full">{{ ui('Runs RTL Review only.') }}</div>
+        <div v-else-if="toolError" :title="toolError">
+          {{ ui('Tool status unavailable') }}
+        </div>
         <div v-else>
-          <i aria-hidden="true" class="ri-information-line"></i> Tool status reflects
-          saved settings.
+          <i aria-hidden="true" class="ri-information-line"></i>
+          {{ ui('Tool status reflects saved settings.') }}
         </div>
         <button :disabled="saving || toolBusy" @click="emit('close')">
-          {{ readOnly || persisted ? 'Close' : 'Cancel' }}
+          {{ readOnly || persisted ? ui('Close') : ui('Cancel') }}
         </button>
         <template v-if="!readOnly">
           <button
@@ -238,7 +242,7 @@
             :disabled="locked || !!picker || !!problem || !dirty"
             @click="save(false)"
           >
-            Save
+            {{ ui('Save') }}
           </button>
           <button
             class="primary"
@@ -249,11 +253,11 @@
             >{{
               full
                 ? dirty
-                  ? 'Save & run all 7'
-                  : 'Retry all 7'
+                  ? ui('Save & run all 7')
+                  : ui('Retry all 7')
                 : dirty
-                  ? 'Save & run'
-                  : 'Run review'
+                  ? ui('Save & run')
+                  : ui('Run review')
             }}
           </button>
         </template>
@@ -262,6 +266,7 @@
   </Dialog>
 </template>
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 import { computed, ref, shallowRef, onMounted, nextTick, onBeforeUnmount } from 'vue'
 import FrontendSdcEditor from './FrontendSdcEditor.vue'
 import FrontendLibraryPicker from './FrontendLibraryPicker.vue'
@@ -349,14 +354,13 @@ const diagnostics = computed(() => {
     )
   })
   if (failed.length)
-    return (
-      'Check ' +
-      failed.map((id) => required[id] || id).join(', ') +
-      '. ' +
-      warnings.value[failed[0]]
+    return ui(
+      'Check {0}. {1}',
+      failed.map((id) => required[id] || id).join(', '),
+      warnings.value[failed[0]],
     )
   if (!dirty.value && absent.length)
-    return 'No diagnostic result for ' + absent.join(', ') + '. Recheck tools.'
+    return ui('No diagnostic result for {0}. Recheck tools.', absent.join(', '))
   return ''
 })
 const files = [
@@ -538,8 +542,8 @@ async function pick(file: (typeof files)[number]) {
   try {
     const path = await getDesktopApi().dialog.pickFiles({
       multiple: false,
-      title: 'Choose ' + file.label,
-      filters: [{ name: file.label, extensions: [file.extension] }],
+      title: ui('Choose {0}', ui(file.label)),
+      filters: [{ name: ui(file.label), extensions: [file.extension] }],
     })
     if (path?.[0]) setFile(file.key, path[0])
   } catch (e) {

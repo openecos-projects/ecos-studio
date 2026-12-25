@@ -262,8 +262,8 @@ const canLint = computed(() =>
 )
 const sourceStateText = computed(() => {
   if (saving.value) return 'Saving'
-  if (loading.value) return 'Loading'
-  if (externalAccessDenied.value) return 'Not loaded'
+  if (loading.value) return ui('Loading')
+  if (externalAccessDenied.value) return ui('Not loaded')
   return isDirty.value ? 'Unsaved' : 'Saved'
 })
 const lintCounts = computed(() => countVerilatorDiagnostics(diagnostics.value))

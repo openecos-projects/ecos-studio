@@ -107,7 +107,7 @@
           :disabled="!workspaceRuntimeReady"
           @click="reviewSetupFocus = 'default'"
         >
-          <i aria-hidden="true" class="ri-equalizer-line"></i> Configure
+          <i aria-hidden="true" class="ri-equalizer-line"></i> {{ ui('Configure') }}
         </button>
         <button
           v-if="isReviewStep && !runBusy"
@@ -117,11 +117,11 @@
             !workspaceRuntimeReady ||
             isFlowExecutionActiveForWorkspace(currentProject?.path || '')
           "
-          title="Check inputs and tools, then run all seven RTL checks"
+          :title="ui('Check inputs and tools, then run all seven RTL checks')"
           @click="reviewSetupFocus = 'all'"
         >
-          <i class="ri-play-list-2-line" aria-hidden="true"></i> Run all
-          {{ reviewChecks.length }}
+          <i class="ri-play-list-2-line" aria-hidden="true"></i>
+          {{ t('frontendReviewRunAll', { count: reviewChecks.length }) }}
         </button>
         <button
           v-if="!isSimStep && !isGlobalSrcView"
@@ -138,12 +138,14 @@
           ></i>
           {{
             runBusy
-              ? `Cancel ${runPhaseDisplayLabel(runPhase)}`
+              ? ui('Cancel {0}', runPhaseDisplayLabel(runPhase))
               : selectedSection
                 ? isPrepareStep
-                  ? 'Run Prepare'
-                  : 'Run ' + selectedAction?.label
-                : 'Run'
+                  ? ui('Run Prepare')
+                  : t('frontendReviewRunSelected', {
+                      check: ui(selectedAction?.label ?? ''),
+                    })
+                : ui('Run')
           }}
         </button>
         <button
@@ -326,7 +328,7 @@
           <section v-if="!isGlobalSrcView && !isGlobalWaveView" class="step-compact-meta">
             <div>
               <span>{{
-                snapshot ? 'Full Review' : isReviewStep ? 'Review run' : 'Status'
+                ui(snapshot ? 'Full Review' : isReviewStep ? 'Review run' : 'Status')
               }}</span>
               <strong :class="stateClass(currentStepDisplayState)">{{
                 currentStepDisplayState
@@ -340,8 +342,12 @@
                 limited: reviewPassed < reviewChecks.length || reviewScope.warning.value,
               }"
             >
-              <span>{{ reviewScope.warning.value ? 'Recorded checks' : 'Checks' }}</span>
-              <strong>{{ reviewPassed }}/{{ reviewChecks.length }} passed</strong>
+              <span>{{
+                ui(reviewScope.warning.value ? 'Recorded checks' : 'Checks')
+              }}</span>
+              <strong>{{
+                ui('{0}/{1} passed', reviewPassed, reviewChecks.length)
+              }}</strong>
             </div>
             <div>
               <span>{{ ui('Runtime') }}</span>
@@ -411,8 +417,8 @@
                     :disabled="runBusy"
                     @change="selectionInitialized = true"
                   >
-                    <option value="selected">Selected</option>
-                    <option value="all">All</option>
+                    <option value="selected">{{ ui('Selected') }}</option>
+                    <option value="all">{{ ui('All') }}</option>
                   </select>
                 </label>
                 <div
@@ -635,22 +641,22 @@
               >{{ reviewRuns.notice.value }}</span
             >
             <span v-if="reviewRuns.historyError.value" role="alert">{{
-              reviewRuns.historyError.value
+              ui(reviewRuns.historyError.value)
             }}</span>
             <select
               v-if="reviewRuns.history.value.length"
-              aria-label="Single run history"
+              :aria-label="ui('Single run history')"
               @change="reviewRuns.showHistory"
             >
               <option value="">
-                Single run history ({{ reviewRuns.history.value.length }})
+                {{ ui('Single run history ({0})', reviewRuns.history.value.length) }}
               </option>
               <option
                 v-for="(row, i) in reviewRuns.history.value"
                 :key="row.path"
                 :value="row.path"
               >
-                {{ i === 0 ? 'Latest · ' : '' }}{{ row.time }}
+                {{ i === 0 ? ui('Latest ·') + ' ' : '' }}{{ row.time }}
               </option>
             </select>
           </div>
@@ -659,8 +665,8 @@
             class="snapshot-strip"
             role="status"
           >
-            <i class="ri-loader-4-line animate-spin"></i> Running
-            {{ selectedAction.label }}…
+            <i class="ri-loader-4-line animate-spin"></i>
+            {{ t('frontendReviewRunningSelected', { check: ui(selectedAction.label) }) }}
           </div>
           <div v-else-if="snapshot" class="snapshot-strip" role="status">
             <i class="ri-history-line" aria-hidden="true"></i>
@@ -669,7 +675,12 @@
                 ? 'Saved single run · inputs may have changed'
                 : 'Single run'
             }}</strong>
-            <span :title="snapshot.path">{{ snapshot.chain }}</span>
+            <span :title="snapshot.path">{{
+              snapshot.chain
+                .split(' → ')
+                .map((name) => ui(name))
+                .join(' → ')
+            }}</span>
             <button type="button" class="check-link" @click="discardSnapshot">
               View full Review result
             </button>
@@ -1260,7 +1271,12 @@
                   No findings report available.
                 </p>
                 <p v-else-if="selectedSection && !selectedCrossings.length">
-                  No {{ selectedSection.toUpperCase() }} findings listed in this report.
+                  {{
+                    ui(
+                      'No {0} findings listed in this report.',
+                      selectedSection.toUpperCase(),
+                    )
+                  }}
                 </p>
                 <button
                   v-for="issue in selectedCrossings"
@@ -1270,7 +1286,8 @@
                   @click="openReviewIssue(issue)"
                 >
                   <i :class="problemIcon(issue.severity)"></i>
-                  {{ issue.waived ? 'Waived · ' : '' }}{{ issue.title }}
+                  {{ issue.waived ? ui('Waived ·') + ' ' : ''
+                  }}<span data-user-content>{{ issue.title }}</span>
                   <span v-if="reviewIssueSource(issue)">{{
                     reviewIssueLocationLabel(issue)
                   }}</span>
@@ -2114,7 +2131,9 @@
                                 "
                                 type="button"
                                 class="path-pill path-button difftest-jump"
-                                :title="`Open disassembly at ${caseDifftestPc(testCase)}`"
+                                :title="
+                                  ui('Open disassembly at {0}', caseDifftestPc(testCase))
+                                "
                                 @click.stop="
                                   openDisassembly(testCase, caseDifftestPc(testCase))
                                 "
@@ -2140,8 +2159,8 @@
                                 :title="
                                   disassemblyPanelOpen &&
                                   selectedCase?.name === testCase.name
-                                    ? 'Hide disassembly'
-                                    : `Open ${testCase.name} disassembly`
+                                    ? ui('Hide disassembly')
+                                    : ui('Open {0} disassembly', testCase.name)
                                 "
                                 @click.stop="toggleDisassembly(testCase)"
                               >
@@ -2262,7 +2281,11 @@
                   </span>
                   <em class="problem-target">
                     {{
-                      problem.sourcePath ? 'Src' : problem.reviewIssue ? 'Review' : 'Log'
+                      problem.sourcePath
+                        ? 'Src'
+                        : problem.reviewIssue
+                          ? ui('Review')
+                          : ui('Log')
                     }}
                   </em>
                 </button>
@@ -2316,6 +2339,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { ui, formatLocale } from '@/i18n/messages'
 
 import {
@@ -3510,9 +3534,9 @@ const availableLogs = computed(() => {
   if (!selected) return logs
   const caseLogs = [
     selected.compile_log
-      ? { label: `${selected.name} compile log`, path: selected.compile_log }
+      ? { label: ui('{0} compile log', selected.name), path: selected.compile_log }
       : null,
-    selected.log ? { label: `${selected.name} log`, path: selected.log } : null,
+    selected.log ? { label: ui('{0} log', selected.name), path: selected.log } : null,
     selected.report_log
       ? { label: ui('{0} report log', selected.name), path: selected.report_log }
       : null,
@@ -3759,6 +3783,7 @@ const reviewReport = computed<RtlReviewReport | null>(() => {
     return review
   return null
 })
+const { t } = useI18n()
 const selectedAction = computed(() =>
   isReviewStep.value ? reviewAction(selectedSection.value) : undefined,
 )
@@ -4562,19 +4587,20 @@ const visibleTabs = computed(() => {
   }
   const tabs: Array<{ id: TabId; label: string; icon: string }> = []
   if (isReviewStep.value) {
-    tabs.push({ id: 'checks', label: 'Checks', icon: 'ri-list-check-3' })
-    tabs.push({ id: 'diagnostics', label: 'Diagnostics', icon: 'ri-search-eye-line' })
-    tabs.push({ id: 'review', label: 'Analysis', icon: 'ri-node-tree' })
+    tabs.push({ id: 'checks', label: ui('Checks'), icon: 'ri-list-check-3' })
+    tabs.push({ id: 'diagnostics', label: ui('Diagnostics'), icon: 'ri-search-eye-line' })
+    tabs.push({ id: 'review', label: ui('Analysis'), icon: 'ri-node-tree' })
   } else if (isElabStep.value)
-    tabs.push({ id: 'elab', label: 'Elab', icon: 'ri-node-tree' })
-  else if (isLintStep.value) tabs.push({ id: 'lint', label: 'Lint', icon: 'ri-bug-line' })
+    tabs.push({ id: 'elab', label: ui('Elab'), icon: 'ri-node-tree' })
+  else if (isLintStep.value)
+    tabs.push({ id: 'lint', label: ui('Lint'), icon: 'ri-bug-line' })
   else if (isSimStep.value)
-    tabs.push({ id: 'cases', label: 'Cases', icon: 'ri-list-check-3' })
-  else tabs.push({ id: 'summary', label: 'Summary', icon: 'ri-dashboard-3-line' })
+    tabs.push({ id: 'cases', label: ui('Cases'), icon: 'ri-list-check-3' })
+  else tabs.push({ id: 'summary', label: ui('Summary'), icon: 'ri-dashboard-3-line' })
   if (section.value)
     tabs.unshift({
       id: 'section',
-      label: section.value[1],
+      label: ui(section.value[1]),
       icon: 'ri-corner-down-right-line',
     })
   tabs.push({
@@ -4828,8 +4854,8 @@ async function onReviewSaved(run: boolean) {
     await refresh()
     showToast({
       severity: 'success',
-      summary: 'Review settings saved',
-      detail: 'Run RTL Review to update the results.',
+      summary: ui('Review settings saved'),
+      detail: ui('Run RTL Review to update the results.'),
       life: 4000,
     })
   }
@@ -5148,7 +5174,7 @@ function simResultFreshnessText(): {
   message: string
 } {
   if (!isSimStep.value || isGenericRtl.value)
-    return { state: 'empty', message: 'No simulation context' }
+    return { state: 'empty', message: ui('No simulation context') }
   if (runBusy.value)
     return { state: 'running', message: ui('Running {0}', runningSimSuiteLabel.value) }
   const result = resultSimRunContext.value
@@ -5834,11 +5860,12 @@ function normalizeReviewIssues(items: RtlReviewIssue[]): RtlReviewIssue[] {
     .map((item) => ({
       severity:
         item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info',
-      category: String(item.code || item.category || 'review'),
+      category: String(item.category || item.code || 'review'),
       title: String(item.title || item.code || 'RTL review issue'),
       detail: String(item.message || item.detail || ''),
       source: reviewIssueSource(item),
-      location: parseFrontendReviewFinding(item, currentProject.value?.path) ?? undefined,
+      sourceLocation:
+        parseFrontendReviewFinding(item, currentProject.value?.path) ?? undefined,
       line: reviewIssueLine(item),
       column: reviewIssueColumn(item),
       evidence: item.evidence || {},
@@ -5869,7 +5896,7 @@ function reviewIssueToProblem(issue: ReviewFinding): ConsoleProblem {
   return {
     severity: issue.severity,
     reviewIssue: issue,
-    title: `RTL Review · ${issue.title}`,
+    title: ui('RTL Review · {0}', issue.title),
     detail: issue.recommendation || issue.detail,
     sourcePath: issue.target,
     line: issue.line,
@@ -6074,7 +6101,9 @@ function titleCase(value: string): string {
 }
 
 function openReviewIssue(issue: RtlReviewIssue): void {
-  const finding = reviewFindings.value.find((item) => item.key === reviewIssueKey(issue))
+  const finding =
+    displayedFindings.value.find((item) => item.key === reviewIssueKey(issue)) ??
+    reviewFindings.value.find((item) => item.key === reviewIssueKey(issue))
   if (!finding) return
   if (activeTab.value !== 'diagnostics') reviewFilters.value = initialReviewFilters()
   reviewFilters.value.key = finding.key
@@ -6091,14 +6120,15 @@ function openReviewIssue(issue: RtlReviewIssue): void {
 }
 
 function reviewIssueLocationLabel(issue: RtlReviewIssue): string {
-  if (issue.location) return `${issue.location.file}:${issue.location.line}`
+  if (issue.sourceLocation)
+    return `${issue.sourceLocation.file}:${issue.sourceLocation.line}`
   const source = resolveDiagnosticSourcePath(reviewIssueSource(issue))
   const line = reviewIssueLine(issue)
   return shortPath(source) + (line ? ':' + line : '')
 }
 
 function reviewDiagnosticPrompt(issue: RtlReviewIssue): string {
-  const location = issue.location ? reviewIssueLocationLabel(issue) : ''
+  const location = issue.sourceLocation ? reviewIssueLocationLabel(issue) : ''
   return frontendDiagnosticPrompt(
     'RTL Review',
     {
@@ -6329,12 +6359,8 @@ function openSourceAt(path: string, line: number, column: number, exact = false)
       : diagnosticMatchesPath(targetPath, item.path) ||
         diagnosticMatchesPath(path, item.path)
   const source =
-    sourceArtifacts.value.find((item) => diagnosticMatchesPath(targetPath, item.path)) ||
-    sourceArtifacts.value.find((item) => diagnosticMatchesPath(path, item.path)) ||
-    reviewSourceArtifacts.value.find((item) =>
-      diagnosticMatchesPath(targetPath, item.path),
-    ) ||
-    reviewSourceArtifacts.value.find((item) => diagnosticMatchesPath(path, item.path))
+    sourceArtifacts.value.find(matchingSource) ||
+    reviewSourceArtifacts.value.find(matchingSource)
   focusSource(normalizeWorkspacePath(source?.path || targetPath), source, line, column)
 }
 

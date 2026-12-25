@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useI18n } from '@/i18n'
+import { createPinia } from 'pinia'
 import { reactive, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
@@ -79,7 +81,7 @@ async function mountWorkbench(path = '/workspace/home') {
   const wrapper = mount(FrontendWorkspaceView, {
     attachTo: document.body,
     global: {
-      plugins: [router],
+      plugins: [router, createPinia()],
       stubs: {
         FrontendSourceEditor: true,
         MonacoLogViewer: true,
@@ -301,6 +303,17 @@ it('leaves the single-check route before starting a full Review so resource conf
     query: { ...query, feSection: 'timing' },
   })
   await flushPromises()
+  expect(wrapper.get('.run-btn').text()).toBe('Run Timing')
+  const { setLocale } = useI18n()
+  try {
+    setLocale('zh-CN')
+    await flushPromises()
+    expect(wrapper.get('.run-btn').text()).toBe('运行 时序')
+    expect(router.currentRoute.value.query.feSection).toBe('timing')
+  } finally {
+    setLocale('en')
+    await flushPromises()
+  }
   expect(wrapper.get('.run-btn').text()).toBe('Run Timing')
   let routeAtRun
   runStep.mockImplementationOnce(async () => {
