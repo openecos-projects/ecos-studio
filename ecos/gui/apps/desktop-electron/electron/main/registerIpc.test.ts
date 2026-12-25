@@ -328,6 +328,7 @@ function registerHandlers() {
       continueInitialization: vi.fn(),
       entriesForWindow: vi.fn().mockResolvedValue([]),
       generation: 0,
+      markPdkBindingCommitted: vi.fn().mockResolvedValue(undefined),
       markUnfinished: vi.fn().mockResolvedValue(undefined),
       markWorkspaceCreated: vi.fn().mockResolvedValue(undefined),
       onInvalidated: vi.fn(() => () => undefined),
@@ -1544,6 +1545,107 @@ describe('registerIpc', () => {
     expect(services.resourceManagerService.cancelResource).toHaveBeenCalledWith(
       'tool:yosys',
     )
+  })
+
+  it('journals the previewed Installation and binds only the identity discovered after registration', async () => {
+    const { handlers, services } = registerHandlers()
+    const {
+      eccRuntimeService: runtime,
+      pdkInventoryService: inventory,
+      workspaceCreationJournal: journal,
+    } = services
+    const requirement = { familyId: 'ics55', version: null, manualConfig: null }
+    const payload = workspaceCreateRequest({
+      projectMode: 'create',
+      projectRoot: '/link/new',
+      targetDirectory: '/link/new/ws_1',
+      pdkRequirement: requirement,
+    })
+    const result = { directory: '/real/new/ws_1', workspaceHandle: 'handle-1' }
+    const project = { projectId: 'proj_new_ecc', projectRoot: '/real/new' }
+    const binding = { installationId: 'pdk:ics55:new', requirement }
+    inventory.previewWorkspaceInstallation.mockResolvedValue({
+      id: binding.installationId,
+      root: '/pdks/ics55',
+    })
+    runtime.createWorkspace.mockResolvedValue(result)
+    runtime.discoverProject.mockResolvedValue(project)
+    await expect(
+      handlers.get(desktopApiIpcChannels.productCommandExecute)?.(
+        { sender: { id: 7 } },
+        {
+          command: 'workspace.create',
+          payload,
+        },
+      ),
+    ).resolves.toEqual({ ...result, creationId: 'creation-1' })
+
+    expect(journal.begin).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({
+        workspaceBindings: { inputs: {}, pdk: { root: '/pdks/ics55' } },
+      }),
+      { deferredPdkBinding: binding },
+    )
+    expect(runtime.createWorkspace.mock.calls[0]?.[0]).not.toHaveProperty(
+      'deferredPdkBinding',
+    )
+    expect(inventory.resolveBinding).not.toHaveBeenCalled()
+    expect(inventory.validateWorkspace).not.toHaveBeenCalled()
+    expect(journal.registerWorkspace).toHaveBeenCalledBefore(runtime.discoverProject)
+    expect(runtime.discoverProject).toHaveBeenCalledWith(result.directory)
+    expect(inventory.bindInstallation).toHaveBeenCalledExactlyOnceWith(
+      { ...binding, ...project },
+      { preserveDifferentBinding: true },
+    )
+    expect(inventory.bindInstallation).toHaveBeenCalledBefore(
+      journal.markPdkBindingCommitted,
+    )
+    expect(journal.markPdkBindingCommitted).toHaveBeenCalledWith('creation-1', 7)
+  })
+
+  it('leaves a failed post-create binding unfinished with manifest ownership recorded', async () => {
+    const { handlers, services } = registerHandlers()
+    const {
+      eccRuntimeService: runtime,
+      pdkInventoryService: inventory,
+      workspaceCreationJournal: journal,
+    } = services
+    const payload = workspaceCreateRequest({
+      projectMode: 'create',
+      projectRoot: '/new',
+      targetDirectory: '/new/ws_1',
+      pdkInstallationId: 'pdk:ics55:new',
+      pdkRequirement: { familyId: 'ics55', version: null, manualConfig: null },
+    })
+    inventory.previewWorkspaceInstallation.mockResolvedValue({
+      id: payload.pdkInstallationId,
+      root: '/pdks/ics55',
+    })
+    runtime.createWorkspace.mockResolvedValue({
+      directory: payload.targetDirectory,
+      workspaceHandle: 'handle-1',
+    })
+    runtime.discoverProject.mockResolvedValue({
+      projectId: 'proj_new_ecc',
+      projectRoot: '/new',
+    })
+    const conflict =
+      'Project PDK Binding already points to another Installation or Requirement'
+    inventory.bindInstallation.mockRejectedValue(new Error(conflict))
+    await expect(
+      handlers.get(desktopApiIpcChannels.productCommandExecute)?.(
+        { sender: { id: 7 } },
+        {
+          command: 'workspace.create',
+          payload,
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, error: { message: conflict } })
+    expect(journal.registerWorkspace).toHaveBeenCalledBefore(inventory.bindInstallation)
+    expect(journal.markPdkBindingCommitted).not.toHaveBeenCalled()
+    expect(journal.markUnfinished).toHaveBeenCalledWith('creation-1', conflict, 7)
+    expect(runtime.releaseWorkspace).toHaveBeenCalledWith({ workspaceHandle: 'handle-1' })
   })
 
   it('preserves and rejects an invalid existing Binding before workspace creation', async () => {
@@ -3273,6 +3375,39 @@ describe('registerIpc', () => {
     ).resolves.toEqual(result)
 
     expect(services.eccRuntimeService.exportSignoff).toHaveBeenCalledWith(request)
+  })
+
+  it('rejects a new-Project draft on workspace.update before preparing a deferred binding', async () => {
+    const { handlers, services } = registerHandlers()
+    const event = { sender: { id: 11 } }
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'handle-1',
+    })
+    await openBackendWorkspace(handlers, event, { directory: '/work/demo' })
+    await expect(
+      handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
+        command: 'workspace.update',
+        payload: {
+          commandId: 'update-1',
+          expectedWorkspaceRevision: 1,
+          workspaceHandle: 'handle-1',
+          draft: workspaceCreateRequest({
+            projectMode: 'create',
+            projectRoot: '/work',
+            pdkRequirement: { familyId: 'ics55', version: null, manualConfig: null },
+          }),
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Workspace update cannot create a Project' },
+    })
+    expect(
+      services.pdkInventoryService.previewWorkspaceInstallation,
+    ).not.toHaveBeenCalled()
+    expect(services.workspaceCreationJournal.begin).not.toHaveBeenCalled()
+    expect(services.eccRuntimeService.updateWorkspace).not.toHaveBeenCalled()
   })
 
   it('routes workspace.update with retainBackup and invalidates workspace projections', async () => {

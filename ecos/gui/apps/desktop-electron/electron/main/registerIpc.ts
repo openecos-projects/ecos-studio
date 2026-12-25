@@ -92,7 +92,6 @@ import {
   type ResourceList,
   type MpcSpecReadResult,
   type PdkBinding,
-  type PdkBindRequest,
   type PdkImportRequest,
   type PdkInstallationSnapshot,
   type PdkLocateRequest,
@@ -136,6 +135,10 @@ import {
   workspaceWindowRegistry,
   type WorkspaceWindowLike,
 } from '../services/workspaceWindowRegistry'
+import type {
+  PdkInventoryService,
+  PdkWorkspacePreviewRequest,
+} from '../services/pdkInventoryService'
 import { executeProductCommand } from '../services/productCommandService'
 import {
   assessRunStaleness,
@@ -146,7 +149,10 @@ import { validateWorkspaceCreate } from '../services/workspaceCreateValidation'
 import { rememberWorkspaceParameterCatalog } from '../services/workspaceParameterCatalogCache'
 import {
   authorizeBackendProjectRootForCreate,
+  commitDeferredWorkspacePdkBinding,
+  type DeferredWorkspacePdkBinding,
   prepareWorkspaceCreateBinding,
+  prepareWorkspaceCreateBindingPlan,
   prepareWorkspaceOpenBinding,
 } from '../services/workspacePdkBindings'
 import { registerBackgroundLifecycleIpc } from './registerBackgroundLifecycleIpc'
@@ -449,15 +455,13 @@ export interface DesktopBridgeServices {
     onRegistryChanged(listener: () => void): () => void
   }
   pdkInventoryService: {
-    bindInstallation(request: PdkBindRequest): Promise<PdkBinding>
+    bindInstallation: PdkInventoryService['bindInstallation']
     importInstallation(request: PdkImportRequest): Promise<PdkInstallationSnapshot>
     listInstallations(): Promise<PdkInstallationSnapshot[]>
     listBindings(): Promise<PdkBinding[]>
     locateInstallation(request: PdkLocateRequest): Promise<PdkInstallationSnapshot>
     previewWorkspaceInstallation(
-      request: import('@ecos-studio/shared').PdkWorkspaceValidationRequest & {
-        installationId?: string
-      },
+      request: PdkWorkspacePreviewRequest,
     ): Promise<PdkInstallationSnapshot>
     removeInstallation(installationId: string): Promise<{ unboundProjectIds: string[] }>
     resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null>
@@ -570,6 +574,7 @@ export interface DesktopBridgeServices {
     begin(
       ownerWindowId: number,
       request: EccWorkspaceCreateRequest,
+      options?: { deferredPdkBinding?: DeferredWorkspacePdkBinding },
     ): Promise<{ creationId: string; targetDirectory: string }>
     complete(creationId: string, ownerWindowId: number): Promise<void>
     continueInitialization(
@@ -583,6 +588,7 @@ export interface DesktopBridgeServices {
     ): Promise<boolean>
     entriesForWindow(windowId: number): Promise<EccBackgroundWorkspaceCreation[]>
     generation: number
+    markPdkBindingCommitted(creationId: string, ownerWindowId: number): Promise<void>
     markUnfinished(
       creationId: string,
       issue: string,
@@ -2696,10 +2702,15 @@ export function registerIpc(
       })
     }
     const ownerWindowId = typeof event.sender.id === 'number' ? event.sender.id : 0
+    let deferredPdkBinding: DeferredWorkspacePdkBinding | undefined
     return await executeProductCommand(request, {
       beginCreate: services.workspaceCreationJournal
         ? (createRequest) =>
-            services.workspaceCreationJournal!.begin(ownerWindowId, createRequest)
+            deferredPdkBinding
+              ? services.workspaceCreationJournal!.begin(ownerWindowId, createRequest, {
+                  deferredPdkBinding,
+                })
+              : services.workspaceCreationJournal!.begin(ownerWindowId, createRequest)
         : undefined,
       abandonCreate: services.workspaceCreationJournal
         ? (creationId) =>
@@ -2768,10 +2779,30 @@ export function registerIpc(
       prepareCreate: async (createRequest) => {
         // Updates already own a live workspace handle. Registering the parent
         // here would redirect subsequent dashboard reads away from that workspace.
-        if (!isRecord(request) || request.command !== 'workspace.update') {
-          await authorizeBackendProjectRootForCreate(services, createRequest)
+        if (!isRecord(request) || request.command !== 'workspace.create') {
+          if (createRequest.projectMode === 'create') {
+            throw new Error('Workspace update cannot create a Project')
+          }
+          return await prepareWorkspaceCreateBinding(services, createRequest)
         }
-        return await prepareWorkspaceCreateBinding(services, createRequest)
+        await authorizeBackendProjectRootForCreate(services, createRequest)
+        const plan = await prepareWorkspaceCreateBindingPlan(services, createRequest)
+        deferredPdkBinding = plan.deferredPdkBinding
+        return plan.request
+      },
+      finalizeCreate: async (result, creationId) => {
+        if (!deferredPdkBinding) return
+        const directory = workspaceDirectoryFromResult(result)
+        if (!directory) {
+          throw new Error('Created Workspace directory is required for PDK binding')
+        }
+        await commitDeferredWorkspacePdkBinding(services, deferredPdkBinding, directory)
+        if (creationId) {
+          await services.workspaceCreationJournal!.markPdkBindingCommitted(
+            creationId,
+            ownerWindowId,
+          )
+        }
       },
       runtime: services.eccRuntimeService,
       trackCreateResult: (result) => {

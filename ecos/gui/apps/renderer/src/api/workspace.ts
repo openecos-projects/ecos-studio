@@ -215,6 +215,12 @@ export function backendWorkspaceOptions(
   const macroPlacementApplies = parameterApplies(['macroplacement'])
   const mpc = config.mpc as ProjectManifestMpc | null | undefined
   const projectContext = config.project_context
+  // Without an SDC, `ecc project apply` needs the new project's clock budget
+  // even when a supplied netlist skips synthesis.
+  const needsProjectFrequency =
+    projectContext?.mode === 'create' &&
+    config.design_input_mode === 'post_synthesis' &&
+    !config.sdc
 
   return {
     designTool: 'backend',
@@ -305,7 +311,7 @@ export function backendWorkspaceOptions(
                 parameters.sta_max_parallel_corners ?? 1,
             }
           : {}),
-        ...(synthesisApplies
+        ...(synthesisApplies || needsProjectFrequency
           ? {
               [specKey('frequency_max', 'design.frequency_mhz')]: numberValue(
                 parameters.frequency_max,

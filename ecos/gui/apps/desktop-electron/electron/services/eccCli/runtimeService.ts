@@ -116,6 +116,7 @@ import { stepSubprocessArgs } from './workspaceExecution'
 import {
   discoverProject,
   readProjectManifest,
+  readWorkspaceCreateCommandIds,
   readWorkspaceFlow,
   workspaceDirectoryForId,
   workspaceEntryForDirectory,
@@ -834,6 +835,7 @@ export class EccCliRuntimeService {
   async inspectWorkspaceIdentity(directory: string) {
     const snapshot = await readPersistedEngineeringSnapshot(directory)
     return {
+      createCommandIds: await readWorkspaceCreateCommandIds(directory),
       workspaceId: snapshot.workspaceId,
       workspaceRevision: snapshot.workspaceRevision,
     }

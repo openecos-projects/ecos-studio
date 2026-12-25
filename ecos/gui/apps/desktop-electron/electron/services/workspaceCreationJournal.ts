@@ -15,12 +15,15 @@ import {
   requireCreationRecovery,
   workspaceCreationIdentityMatches,
   type CreationPathAuthorizer,
+  type WorkspaceCreationIdentity,
 } from './workspaceCreationJournalAuthorization'
 import {
   boundedIssue,
   isCreationJournalRecord,
+  isDeferredPdkBinding,
   monotonicCreationStage,
   normalizeCreationPath,
+  pendingPdkBinding,
   projectCreationRecord,
   sanitizedRecord,
   type CreationJournalRecord,
@@ -33,6 +36,7 @@ import {
   removeOwnedRegistrations,
   type WorkspaceCreationRegistrationOptions,
 } from './workspaceCreationRegistrations'
+import type { DeferredWorkspacePdkBinding } from './workspacePdkBindings'
 
 interface InvalidJournal {
   entry: EccBackgroundWorkspaceCreation
@@ -41,10 +45,12 @@ interface InvalidJournal {
 
 export interface WorkspaceCreationJournalOptions
   extends WorkspaceCreationRegistrationOptions, CreationPathAuthorizer {
+  commitDeferredPdkBinding?(
+    binding: DeferredWorkspacePdkBinding,
+    directory: string,
+  ): Promise<void>
   directory: string
-  inspectWorkspaceIdentity(
-    targetDirectory: string,
-  ): Promise<{ workspaceId?: string; workspaceRevision?: number }>
+  inspectWorkspaceIdentity(targetDirectory: string): Promise<WorkspaceCreationIdentity>
 }
 
 export class WorkspaceCreationJournal {
@@ -83,8 +89,14 @@ export class WorkspaceCreationJournal {
   async begin(
     ownerWindowId: number,
     request: EccWorkspaceCreateRequest,
+    options: { deferredPdkBinding?: DeferredWorkspacePdkBinding } = {},
   ): Promise<CreationJournalRecord> {
     await this.initialize()
+    const deferredPdkBinding =
+      options.deferredPdkBinding && sanitizedRecord({ ...options.deferredPdkBinding })
+    if (deferredPdkBinding !== undefined && !isDeferredPdkBinding(deferredPdkBinding)) {
+      throw new Error('Invalid deferred PDK binding.')
+    }
     if (
       [...this.records.values()].some(
         (record) =>
@@ -126,6 +138,7 @@ export class WorkspaceCreationJournal {
       createdAt: now,
       creationId: randomUUID(),
       intent: {
+        ...(deferredPdkBinding ? { deferredPdkBinding, pdkBindingCommitted: false } : {}),
         ...(request.projectId ? { projectId: request.projectId } : {}),
         projectRoot,
         workspaceBindings: sanitizedRecord(request.workspaceBindings),
@@ -149,6 +162,9 @@ export class WorkspaceCreationJournal {
     return this.serialize(creationId, async () => {
       const record = this.requireRecord(creationId)
       requireActiveCreationOwner(record, ownerWindowId)
+      if (pendingPdkBinding(record)) {
+        throw new Error('Workspace PDK binding is not committed.')
+      }
       await authorizeCreationRecord(this.options, record)
       const withManifest = await this.advance(
         await confirmManifestRegistration(this.options, record, false),
@@ -194,6 +210,14 @@ export class WorkspaceCreationJournal {
         await confirmManifestRegistration(this.options, record, true),
         'manifest-registered',
       )
+    })
+  }
+
+  markPdkBindingCommitted(creationId: string, ownerWindowId: number): Promise<void> {
+    return this.serialize(creationId, async () => {
+      const record = this.requireRecord(creationId)
+      requireActiveCreationOwner(record, ownerWindowId)
+      if (pendingPdkBinding(record)) await this.persistPdkBindingCommitted(record)
     })
   }
 
@@ -288,12 +312,29 @@ export class WorkspaceCreationJournal {
         await this.updateUnfinished(record, issue)
         return { recovered: false, issue }
       }
-      const withManifest = await this.advance(
+      let registered = await this.advance(
         await confirmManifestRegistration(this.options, record, true),
         'manifest-registered',
       )
+      const binding = pendingPdkBinding(registered)
+      if (binding) {
+        try {
+          if (!this.options.commitDeferredPdkBinding) {
+            throw new Error('Workspace PDK binding recovery is unavailable.')
+          }
+          await this.options.commitDeferredPdkBinding(binding, registered.targetDirectory)
+          registered = await this.persistPdkBindingCommitted(registered)
+        } catch (error) {
+          const issue = boundedIssue(
+            error instanceof Error ? error.message : String(error),
+          )
+          // Retain the ownership evidence persisted when registration first succeeded.
+          await this.updateUnfinished(this.requireRecord(creationId), issue)
+          return { recovered: false, issue }
+        }
+      }
       const withApplication = await this.advance(
-        await confirmApplicationRegistration(this.options, withManifest, true),
+        await confirmApplicationRegistration(this.options, registered, true),
         'application-registered',
       )
       await this.finish(withApplication, true)
@@ -344,7 +385,7 @@ export class WorkspaceCreationJournal {
         ) {
           throw new Error('Managed Workspace registration evidence is missing.')
         }
-        if (parsed.stage === 'completed') {
+        if (parsed.stage === 'completed' && !pendingPdkBinding(parsed)) {
           await rm(path, { force: true })
           this.recordRecovered(parsed)
           continue
@@ -361,6 +402,7 @@ export class WorkspaceCreationJournal {
         if (record !== parsed) await this.write(record)
         try {
           if (
+            !pendingPdkBinding(record) &&
             (await isUnambiguouslyComplete(this.options, record)) &&
             workspaceCreationIdentityMatches(
               record,
@@ -419,6 +461,20 @@ export class WorkspaceCreationJournal {
     const record = this.records.get(creationId)
     if (!record) throw new Error('Workspace creation journal was not found.')
     return record
+  }
+
+  private async persistPdkBindingCommitted(
+    record: CreationJournalRecord,
+  ): Promise<CreationJournalRecord> {
+    const updated = {
+      ...record,
+      intent: { ...record.intent, pdkBindingCommitted: true },
+      updatedAt: Date.now(),
+    }
+    await this.write(updated)
+    this.records.set(record.creationId, updated)
+    this.invalidate()
+    return updated
   }
 
   private async advance(

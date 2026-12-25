@@ -297,6 +297,39 @@ describe('workspace desktop bridge', () => {
     })
   })
 
+  it('keeps the clock budget for a new netlist project without an SDC', () => {
+    const config = {
+      directory: '/projects/minirv/ws_0001',
+      project_context: {
+        mode: 'create' as const,
+        project_name: 'minirv',
+        project_root: '/projects/minirv',
+        project_json_path: '/projects/minirv/project.json',
+      },
+      design_input_mode: 'post_synthesis' as const,
+      flow_config: {
+        start_step: 'pre_floorplan',
+        end_step: 'harden',
+        steps: ['pre_floorplan', 'harden'],
+      },
+      origin_def: '',
+      origin_verilog: '/source/MiniRV_Synthesis.v.gz',
+      parameters: { design: 'minirv', top_module: 'MiniRV', frequency_max: 75 },
+      pdk: 'ics55',
+      pdk_root: '/pdks/ics55',
+      rtl_list: [],
+    }
+    const options = backendWorkspaceOptions(config, config.directory)
+    expect(options.workspaceSpec.parameters).toMatchObject({ 'design.frequency_mhz': 75 })
+    const constrained = backendWorkspaceOptions(
+      { ...config, sdc: '/source/design.sdc' },
+      config.directory,
+    )
+    expect(constrained.workspaceSpec.parameters).not.toHaveProperty([
+      'design.frequency_mhz',
+    ])
+  })
+
   it('omits parameters inapplicable to a branched flow range', async () => {
     const options = backendWorkspaceOptions(
       {
