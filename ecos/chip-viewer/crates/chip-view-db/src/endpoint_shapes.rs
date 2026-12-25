@@ -1,8 +1,8 @@
 //! Endpoint rectangles and routed overlay queries share a single path-sorted
 //! pin index. Ordinals address the mapped geometry and retain shape-table order.
 use super::{
-    instance_pins::PlacedPins, lookup_name_variants, union_rect, EndpointPinGeometry,
-    OwnerNameIndex,
+    instance_pins::PlacedPins, instancing::master_rects, lookup_name_variants, union_rect,
+    ChipViewDb, EndpointPinGeometry, OwnerNameIndex, PrimitiveRef, ResolvedPrimitive,
 };
 use chipgeom_format::{OwnerRef, OwnerType, Rect32, ShapeId, ShapeRecord, ShapeState};
 use std::{collections::HashMap, sync::Arc};
@@ -74,6 +74,52 @@ fn canonical_name(names: &OwnerNameIndex, owner: &OwnerRef, cursor: &mut usize) 
     }
     let &(id, name) = entries.get(*cursor)?;
     (id == target).then_some(name)
+}
+
+fn pin_variants<'a>(qualified: &'a str, pin: &'a str) -> Vec<&'a str> {
+    lookup_name_variants(qualified)
+        .chain(lookup_name_variants(pin))
+        .collect()
+}
+
+impl ChipViewDb {
+    /// Return individual world-space pin rectangles, including template and flat ports.
+    pub fn query_endpoint_pin_primitives(
+        &self,
+        instance_name: &str,
+        pin_name: &str,
+    ) -> Vec<ResolvedPrimitive> {
+        let ids = self.query_endpoint_pin_name(instance_name, pin_name);
+        let mut result = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(p) = self.resolve_shape_id(id) else {
+                continue;
+            };
+            let PrimitiveRef::InstanceBBox(inst_idx) = p.primitive else {
+                result.push(p);
+                continue;
+            };
+            // A template pin shares its placement ID, not its layer or extent.
+            let inst = &self.snapshot.instances()[inst_idx as usize];
+            let master = &self.snapshot.master_geometries()[inst.master_id as usize];
+            let qualified = format!("{instance_name}/{pin_name}");
+            let variants = pin_variants(&qualified, pin_name);
+            for (i, local) in master_rects(&self.snapshot, master).iter().enumerate() {
+                if local.kind == 0
+                    && self
+                        .snapshot
+                        .name_by_id(local.pin_name_id)
+                        .is_some_and(|name| variants.contains(&name.trim()))
+                {
+                    result.extend(self.resolve_primitive(PrimitiveRef::InstanceDetail {
+                        inst_idx,
+                        local_rect_idx: i as u32,
+                    }));
+                }
+            }
+        }
+        result
+    }
 }
 
 impl EndpointShapes {
@@ -247,9 +293,7 @@ impl EndpointShapes {
             }
         } else {
             let qualified = format!("{instance}/{pin}");
-            let variants: Vec<_> = lookup_name_variants(&qualified)
-                .chain(lookup_name_variants(pin))
-                .collect();
+            let variants = pin_variants(&qualified, pin);
             let symbols: Vec<_> = variants
                 .iter()
                 .filter_map(|&name| self.names.exact.0.get(name).copied())

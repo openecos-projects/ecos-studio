@@ -7,7 +7,7 @@ use anyhow::Result;
 use chip_display::LayerRole;
 use chip_view_db::{
     ChipViewDb, ChipViewMemoryStats, DeltaStats, NearestShape, OpenTimings, OwnerLocalInfo,
-    ShapeGeometry, SnapshotStats,
+    PrimitiveDetailMode, PrimitiveRef, ShapeGeometry, SnapshotStats,
 };
 use chipgeom_format::{
     OwnerRef, OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
@@ -174,7 +174,7 @@ fn main() -> Result<()> {
     if let Some(bbox) = stats.bbox {
         println!("bbox={} {} {} {}", bbox.lx, bbox.ly, bbox.hx, bbox.hy);
     }
-    for (owner_type, count) in stats.owner_type_counts {
+    for (&owner_type, count) in &stats.owner_type_counts {
         println!(
             "owner_type.{}={}",
             ChipViewDb::owner_type_label(owner_type),
@@ -417,17 +417,7 @@ fn main() -> Result<()> {
                 shape_ids.len()
             );
         } else {
-            let mut count = 0usize;
-            let mut first_shape = None;
-            for shape in db.snapshot().shapes() {
-                let Some(owner) = db.owner_for_shape(shape) else {
-                    continue;
-                };
-                if ChipViewDb::owner_type_label(owner.owner_type) == owner_type {
-                    count += 1;
-                    first_shape.get_or_insert(shape.id);
-                }
-            }
+            let (count, first_shape) = query_owner_type(&db, &stats, &owner_type);
             println!("owner_type_query.{}={}", owner_type, count);
             if let Some(shape_id) = first_shape {
                 println!(
@@ -438,7 +428,7 @@ fn main() -> Result<()> {
         }
     }
     if let Some(shape_id) = args.shape_id {
-        if let Some(shape) = db.find_shape(shape_id) {
+        if let Some((shape, owner)) = query_shape(&db, shape_id) {
             println!("shape.{}.version={}", shape_id, shape.version);
             println!("shape.{}.layer={}", shape_id, shape.layer_id);
             println!("shape.{}.kind={}", shape_id, shape_kind_label(shape.kind));
@@ -451,7 +441,7 @@ fn main() -> Result<()> {
                 "shape.{}.bbox={} {} {} {}",
                 shape_id, shape.bbox.lx, shape.bbox.ly, shape.bbox.hx, shape.bbox.hy
             );
-            if let Some(owner) = db.owner_for_shape(shape) {
+            if let Some(owner) = owner.as_ref() {
                 println!(
                     "shape.{}.owner={} {} {} {} {} {}",
                     shape_id,
@@ -467,7 +457,7 @@ fn main() -> Result<()> {
                     print_owner_local_info_text(shape_id, local_name);
                 }
             }
-            print_shape_geometry_text(shape_id, db.shape_geometry(shape));
+            print_shape_geometry_text(shape_id, db.shape_geometry(&shape));
         } else {
             println!("shape.{}.missing=true", shape_id);
         }
@@ -607,8 +597,74 @@ impl NameQueryKind {
     }
 }
 
+fn query_shape(db: &ChipViewDb, id: ShapeId) -> Option<(ShapeRecord, Option<OwnerRef>)> {
+    if let Some(detail) = db.shape_detail(id) {
+        return Some((detail.shape, Some(detail.owner)));
+    }
+    // Legacy geometry-only snapshots can omit the owner table.
+    db.find_shape(id).map(|shape| (*shape, None))
+}
+
+fn query_owner_type(
+    db: &ChipViewDb,
+    stats: &SnapshotStats,
+    label: &str,
+) -> (usize, Option<ShapeId>) {
+    let Some(kind) = owner_type_from_label(label) else {
+        return (0, None);
+    };
+    let Some(&count) = stats.owner_type_counts.get(&(kind as u8)) else {
+        return (0, None);
+    };
+    let snapshot = db.snapshot();
+    let first = snapshot
+        .shapes()
+        .iter()
+        .find(|s| {
+            s.state == ShapeState::Alive as u8
+                && db
+                    .owner_for_shape(s)
+                    .is_some_and(|owner| owner.owner_type == kind as u8)
+        })
+        .map(|s| s.id)
+        .or_else(|| match kind {
+            // Don't expand all cell interiors to find the first via or grid.
+            OwnerType::Via => snapshot
+                .via_instances()
+                .iter()
+                .find(|v| snapshot.via_geometries()[v.via_master_id as usize].rect_count != 0)
+                .map(|v| v.shape_id),
+            OwnerType::InstanceBBox
+            | OwnerType::InstanceHalo
+            | OwnerType::InstancePinPortShape
+            | OwnerType::Obs => db
+                .instanced_refs()
+                .filter_map(|r| db.resolve_primitive(r))
+                .find(|p| p.owner_type == kind)
+                .map(|p| p.shape_id),
+            _ => None, // Synthesized grid lines have no physical shape ID.
+        });
+    (count, first)
+}
+
+fn layer_shape_ids(db: &ChipViewDb, layer_id: u16, bbox: Rect32) -> Vec<ShapeId> {
+    if !db.snapshot().is_v2() {
+        return db.query_layer_intersect(layer_id, bbox);
+    }
+    let mut ids = Vec::new();
+    db.for_each_layer_primitive(layer_id, bbox, PrimitiveDetailMode::FullDetail, |p| {
+        if !matches!(p.primitive, PrimitiveRef::GridLine(_)) {
+            ids.push(p.shape_id);
+        }
+    });
+    // Like point queries, report each physical ID once, even for multi-cut vias.
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 fn query_layer(db: &ChipViewDb, layer_id: u16, bbox: Rect32) -> LayerQueryReport {
-    let shape_ids = db.query_layer_intersect(layer_id, bbox);
+    let shape_ids = layer_shape_ids(db, layer_id, bbox);
     LayerQueryReport {
         bbox,
         candidate_count: db.layer_viewport_candidate_count(layer_id, bbox),
@@ -685,7 +741,7 @@ fn bench_viewport(db: &ChipViewDb, layer_id: u16, bbox: Rect32, iterations: usiz
     let mut hit_count = 0usize;
     for _ in 0..iterations {
         let start = Instant::now();
-        let hits = db.query_layer_intersect(layer_id, bbox);
+        let hits = layer_shape_ids(db, layer_id, bbox);
         let elapsed = start.elapsed();
         hit_count = hits.len();
         samples.push(elapsed.as_nanos());
@@ -1444,11 +1500,16 @@ fn print_json(
                 owner_query_json(owner_type, owner_id, shape_ids)
             })
         }),
+        "owner_type_query": args.owner_type.as_deref().filter(|_| args.owner_id.is_none()).map(|label| {
+            let (hits, first) = query_owner_type(db, stats, label);
+            json!({"owner_type": label, "hits": hits, "first_shape_id": first})
+        }),
         "shape_query": args.shape_id.map(|shape_id| {
+            let detail = query_shape(db, shape_id);
             shape_query_json(
                 shape_id,
-                db.find_shape(shape_id).map(|shape| {
-                    let owner = db.owner_for_shape(shape);
+                detail.as_ref().map(|(shape, owner)| {
+                    let owner = owner.as_ref();
                     let owner_local_name = owner.and_then(|owner| db.owner_local_name(owner));
                     (shape, owner, owner_local_name, db.shape_geometry(shape))
                 }),

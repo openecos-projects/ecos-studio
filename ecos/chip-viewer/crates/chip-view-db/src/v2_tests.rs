@@ -842,6 +842,31 @@ fn endpoint_queries_merge_template_and_flat_ports_by_path_without_bus_siblings()
         assert_eq!(db.query_endpoint_pin_name("right/u", "right/u/D[0]"), [8]);
         assert!(db.query_endpoint_pin_name("left/u", "d[0]").is_empty());
         assert_eq!(db.query_endpoint_pin_name("", "top/OUT"), [2, 4]);
+        let pins = |instance, pin| {
+            db.query_endpoint_pin_primitives(instance, pin)
+                .into_iter()
+                .map(|p| (p.shape_id, p.layer_id, p.bbox))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pins("left/u", "D[0]"),
+            [
+                (3, 1, rect(110, 202, 114, 204)),
+                (6, 1, rect(102, 198, 104, 202)),
+                (6, 1, rect(106, 202, 108, 204)),
+            ]
+        );
+        assert_eq!(
+            pins("right/u", "right/u/D[0]"),
+            [
+                (8, 1, rect(308, 402, 312, 404)),
+                (8, 1, rect(306, 406, 308, 408)),
+            ]
+        );
+        assert_eq!(
+            pins("", "top/OUT"),
+            [(2, 1, rect(0, 80, 2, 82)), (4, 1, rect(4, 82, 6, 84))]
+        );
         let timing = |instance_bbox, pin_bbox| EndpointPinGeometry {
             instance_bbox,
             pin_bbox,

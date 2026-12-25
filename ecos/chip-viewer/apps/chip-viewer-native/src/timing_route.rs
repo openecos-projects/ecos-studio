@@ -1,7 +1,7 @@
 //! Resolve a timing net arc against the same native geometry used by the STA viewer.
 //! No flylines: every XY stroke stays inside a selected wire/via rectangle.
-use chip_view_db::ChipViewDb;
-use chipgeom_format::{OwnerType, Rect32};
+use chip_view_db::{ChipViewDb, PrimitiveRef, ResolvedPrimitive};
+use chipgeom_format::{OwnerType, Rect32, ShapeId};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -29,15 +29,55 @@ pub struct Route {
     pub strokes: Vec<Stroke>,
     pub length: f64,
 }
-#[derive(Clone, Debug)]
-struct Shape {
-    bbox: Rect32,
-    layer: u16,
-    // All layers/cuts of one real via share this native owner path.
-    via: Option<(u64, u32, u32, u32)>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViaKey {
+    Placement(u32),
+    // Flat exports assign each rectangle a separate ID but share the via path.
+    Flat(u64, u32, u32, u32),
 }
+
+#[derive(Clone, Debug)]
+pub(crate) struct Shape {
+    pub(crate) shape_id: ShapeId,
+    pub(crate) bbox: Rect32,
+    layer: u16,
+    via: Option<ViaKey>,
+}
+
+impl From<ResolvedPrimitive> for Shape {
+    fn from(p: ResolvedPrimitive) -> Self {
+        let owner = p.owner_ref;
+        let via = match p.primitive {
+            PrimitiveRef::ViaPart { via_idx, .. } => Some(ViaKey::Placement(via_idx)),
+            PrimitiveRef::FlatShape(_) if p.owner_type == OwnerType::Via => Some(ViaKey::Flat(
+                owner.owner_id,
+                owner.path0,
+                owner.path1,
+                owner.path2,
+            )),
+            _ => None,
+        };
+        Self {
+            shape_id: p.shape_id,
+            bbox: p.bbox,
+            layer: p.layer_id,
+            via,
+        }
+    }
+}
+
 impl Shape {
-    fn connects(&self, other: &Self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn wire(shape_id: ShapeId, layer: u16, bbox: Rect32) -> Self {
+        Self {
+            shape_id,
+            bbox,
+            layer,
+            via: None,
+        }
+    }
+
+    pub(crate) fn connects(&self, other: &Self) -> bool {
         intersects(self.bbox, other.bbox)
             && (self.layer == other.layer || self.via.is_some() && self.via == other.via)
     }
@@ -88,14 +128,9 @@ impl Resolver {
             .filter(|s| !s.is_empty());
         let shapes: Vec<_> = self
             .db
-            .query_endpoint_pin_name(instance, local)
-            .iter()
-            .filter_map(|id| self.db.resolve_shape_id(*id))
-            .map(|p| Shape {
-                bbox: p.bbox,
-                layer: p.layer_id,
-                via: None,
-            })
+            .query_endpoint_pin_primitives(instance, local)
+            .into_iter()
+            .map(Shape::from)
             .collect();
         let bbox = shapes.iter().map(|s| s.bbox).reduce(|a, b| Rect32 {
             lx: a.lx.min(b.lx),
@@ -133,33 +168,8 @@ impl Resolver {
             }
             let shapes = ids
                 .iter()
-                .filter_map(|id| {
-                    let physical = self.db.resolve_shape_id(*id)?;
-                    let via = (physical.owner_type == OwnerType::Via).then_some((
-                        physical.owner_ref.owner_id,
-                        physical.owner_ref.path0,
-                        physical.owner_ref.path1,
-                        physical.owner_ref.path2,
-                    ));
-                    if via.is_some() {
-                        return Some(
-                            self.db
-                                .shape_parts(*id)
-                                .map(|part| Shape {
-                                    bbox: part.bbox,
-                                    layer: part.layer_id,
-                                    via,
-                                })
-                                .collect::<Vec<_>>(),
-                        );
-                    }
-                    Some(vec![Shape {
-                        bbox: physical.bbox,
-                        layer: physical.layer_id,
-                        via,
-                    }])
-                })
-                .flatten()
+                .flat_map(|&id| self.db.shape_parts(id))
+                .map(Shape::from)
                 .collect();
             self.nets.insert(net.clone(), Graph::new(shapes));
         }
@@ -326,17 +336,43 @@ fn center(b: Rect32) -> [i64; 2] {
 mod tests {
     use super::*;
     fn shape(b: [i32; 4], layer: u16) -> Shape {
-        Shape {
-            bbox: Rect32 {
+        Shape::wire(
+            0,
+            layer,
+            Rect32 {
                 lx: b[0],
                 ly: b[1],
                 hx: b[2],
                 hy: b[3],
             },
-            layer,
-            via: None,
-        }
+        )
     }
+    #[test]
+    fn template_pin_anchors_the_same_m1_route_as_a_flat_pin() {
+        crate::v2_fixture::pair(|flat, instanced| {
+            for db in [flat, instanced] {
+                let mut resolver = Resolver::new(db);
+                let pin = resolver.pin("U1:A", "U1");
+                assert_eq!(pin.bbox, Some([250, 300, 500, 450]));
+                let sink = Pin {
+                    net: Some("data".into()),
+                    shapes: vec![shape([800, 350, 850, 420], 1)],
+                    ..Default::default()
+                };
+                let route = resolver.connect(&pin, &sink).expect("M1 wire reaches U1/A");
+                assert_eq!(
+                    route.strokes[0].a,
+                    Point {
+                        x: 375,
+                        y: 385,
+                        layer: 1
+                    }
+                );
+                assert_eq!(route.strokes.last().unwrap().b.x, 825);
+            }
+        });
+    }
+
     #[test]
     fn follows_real_dogleg_and_excludes_dead_end_without_diagonals() {
         let graph = Graph::new(vec![
@@ -362,7 +398,7 @@ mod tests {
             .route(&[source.clone()], &[sink.clone()])
             .is_none());
         let mut lower = shape([8, 0, 12, 4], 1);
-        lower.via = Some((7, 0, 0, 0));
+        lower.via = Some(ViaKey::Flat(7, 0, 0, 0));
         let mut upper = shape([8, 0, 12, 4], 3);
         upper.via = lower.via;
         let graph = Graph::new(vec![
@@ -376,7 +412,7 @@ mod tests {
             .strokes
             .iter()
             .any(|s| s.a.layer != s.b.layer && s.a.x == s.b.x && s.a.y == s.b.y));
-        upper.via = Some((8, 0, 0, 0));
+        upper.via = Some(ViaKey::Flat(8, 0, 0, 0));
         assert!(Graph::new(vec![source.clone(), lower, upper, sink.clone()])
             .route(&[source], &[sink])
             .is_none());

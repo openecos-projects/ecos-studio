@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use chip_view_db::ChipViewDb;
+use chip_view_db::{ChipViewDb, ResolvedPrimitive};
 use chipgeom_format::{OwnerType, Rect32, ShapeId};
 use eframe::egui;
 
 use crate::timing::{TimingAnalysis, TimingAnalysisType, TimingPath, TimingStage};
+use crate::timing_route::Shape as TimingRouteShape;
 
 use super::{
     contextual_map_focus_bbox, ecos_border, ecos_text_primary, ecos_text_secondary, ecos_warning,
@@ -129,12 +130,11 @@ struct TimingPathGeometry {
     truncated_routed_shapes: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct TimingRouteShape {
-    shape_id: ShapeId,
-    layer_id: u16,
-    bbox: Rect32,
-    is_via: bool,
+fn timing_route_parts<'a>(
+    db: &'a ChipViewDb,
+    ids: &'a [ShapeId],
+) -> impl Iterator<Item = ResolvedPrimitive> + 'a {
+    ids.iter().flat_map(|&id| db.shape_parts(id))
 }
 
 pub(super) struct TimingPanelState {
@@ -461,10 +461,7 @@ impl TimingPanelState {
             self.overlay_mode,
             TimingOverlayMode::Routed | TimingOverlayMode::Both
         ) {
-            for shape_id in &geometry.wire_shape_ids {
-                let Some(shape) = db.resolve_shape_id(*shape_id) else {
-                    continue;
-                };
+            for shape in timing_route_parts(db, &geometry.wire_shape_ids) {
                 if !shape.bbox.intersects(viewport) {
                     continue;
                 }
@@ -483,10 +480,7 @@ impl TimingPanelState {
                 (&geometry.launch_clock_path, LAUNCH_CLOCK_COLOR),
                 (&geometry.capture_clock_path, CAPTURE_CLOCK_COLOR),
             ] {
-                for shape_id in &clock_path.wire_shape_ids {
-                    let Some(shape) = db.resolve_shape_id(*shape_id) else {
-                        continue;
-                    };
+                for shape in timing_route_parts(db, &clock_path.wire_shape_ids) {
                     if !shape.bbox.intersects(viewport) {
                         continue;
                     }
@@ -554,10 +548,7 @@ impl TimingPanelState {
                 timing_selected_route_stage_index(&path.stages, stage_index)
                     .and_then(|route_index| geometry.stages.get(route_index))
             {
-                for shape_id in &route_geometry.wire_shape_ids {
-                    let Some(shape) = db.resolve_shape_id(*shape_id) else {
-                        continue;
-                    };
+                for shape in timing_route_parts(db, &route_geometry.wire_shape_ids) {
                     if !shape.bbox.intersects(viewport) {
                         continue;
                     }
@@ -921,9 +912,8 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                     .collect()
             });
             if anchor_bbox.is_none() {
-                anchor_bbox = shape_ids
-                    .first()
-                    .and_then(|shape_id| db.resolve_shape_id(*shape_id))
+                anchor_bbox = timing_route_parts(db, shape_ids)
+                    .next()
                     .map(|shape| shape.bbox);
             }
         }
@@ -977,7 +967,7 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.resolve_shape_id(shape_id) {
+            for shape in db.shape_parts(shape_id) {
                 expand_bbox(&mut geometry.bbox, shape.bbox);
                 expand_bbox(&mut stage_wire_bbox, shape.bbox);
             }
@@ -1119,9 +1109,8 @@ fn resolve_timing_clock_path_geometry(
                     .collect()
             });
             if anchor_bbox.is_none() {
-                anchor_bbox = shape_ids
-                    .first()
-                    .and_then(|shape_id| db.resolve_shape_id(*shape_id))
+                anchor_bbox = timing_route_parts(db, shape_ids)
+                    .next()
                     .map(|shape| shape.bbox);
             }
         } else if stage_index > 0 {
@@ -1170,7 +1159,7 @@ fn resolve_timing_clock_path_geometry(
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.resolve_shape_id(shape_id) {
+            for shape in db.shape_parts(shape_id) {
                 expand_bbox(&mut geometry.bbox, shape.bbox);
                 expand_bbox(&mut stage_wire_bbox, shape.bbox);
             }
@@ -1282,17 +1271,8 @@ fn trim_net_route_shapes(
     source_bbox: Rect32,
     sink_bbox: Rect32,
 ) -> Option<Vec<ShapeId>> {
-    let nodes = shape_ids
-        .iter()
-        .filter_map(|shape_id| {
-            let shape = db.resolve_shape_id(*shape_id)?;
-            Some(TimingRouteShape {
-                shape_id: *shape_id,
-                layer_id: shape.layer_id,
-                bbox: shape.bbox,
-                is_via: shape.owner_type == OwnerType::Via,
-            })
-        })
+    let nodes = timing_route_parts(db, shape_ids)
+        .map(TimingRouteShape::from)
         .collect::<Vec<_>>();
     if nodes.len() < 2 {
         return None;
@@ -1330,19 +1310,20 @@ fn shortest_timing_route_shape_ids(
         starts.iter().copied(),
         |i| sinks.contains(&i),
         |i| {
-            nodes.iter().enumerate().filter_map(move |(j, other)| {
-                (i != j && timing_route_shapes_connect(&nodes[i], other)).then_some(j)
-            })
+            nodes
+                .iter()
+                .enumerate()
+                .filter_map(move |(j, other)| (i != j && nodes[i].connects(other)).then_some(j))
         },
     )
-    .map(|indices| indices.into_iter().map(|i| nodes[i].shape_id).collect())
-}
-
-fn timing_route_shapes_connect(left: &TimingRouteShape, right: &TimingRouteShape) -> bool {
-    if !left.bbox.intersects(right.bbox) {
-        return false;
-    }
-    left.is_via || right.is_via || left.layer_id == right.layer_id
+    .map(|indices| {
+        let mut seen = BTreeSet::new();
+        indices
+            .into_iter()
+            .map(|i| nodes[i].shape_id)
+            .filter(|id| seen.insert(*id))
+            .collect()
+    })
 }
 
 fn timing_stage_net_name(db: &ChipViewDb, stage: &TimingStage) -> Option<String> {
@@ -1920,12 +1901,7 @@ mod tests {
         hx: i32,
         hy: i32,
     ) -> TimingRouteShape {
-        TimingRouteShape {
-            shape_id,
-            layer_id,
-            bbox: Rect32 { lx, ly, hx, hy },
-            is_via: false,
-        }
+        TimingRouteShape::wire(shape_id, layer_id, Rect32 { lx, ly, hx, hy })
     }
 
     #[test]
@@ -1945,17 +1921,22 @@ mod tests {
 
     #[test]
     fn shortest_route_crosses_layers_only_through_a_via() {
-        let mut via = route_shape(2, 2, 8, -2, 12, 12);
-        via.is_via = true;
-        let nodes = vec![
-            route_shape(1, 1, 0, 0, 10, 10),
-            via,
-            route_shape(3, 3, 10, 0, 20, 10),
-        ];
+        crate::v2_fixture::pair(|_, db| {
+            let mut nodes = vec![route_shape(1, 1, 400, 390, 430, 410)];
+            nodes.extend(db.shape_parts(3).map(TimingRouteShape::from));
+            nodes.push(route_shape(4, 3, 490, 460, 510, 490));
+            assert_eq!(
+                shortest_timing_route_shape_ids(&nodes, &[0], &[4]),
+                Some(vec![1, 3, 4])
+            );
 
-        let route = shortest_timing_route_shape_ids(&nodes, &[0], &[2]).unwrap();
-
-        assert_eq!(route, vec![1, 2, 3]);
+            // The top extends beyond the horizontal bottom metal. M1 cannot touch it.
+            nodes[0] = route_shape(1, 1, 490, 320, 510, 340);
+            assert_eq!(shortest_timing_route_shape_ids(&nodes, &[0], &[4]), None);
+            // Inside the placement envelope, outside both arms of the cross.
+            nodes[0] = route_shape(1, 1, 400, 330, 435, 340);
+            assert_eq!(shortest_timing_route_shape_ids(&nodes, &[0], &[4]), None);
+        });
     }
 
     #[test]
@@ -1997,25 +1978,17 @@ mod tests {
                     .collect::<BTreeSet<_>>(),
                 BTreeSet::from([1, 2, 3])
             );
-            let route = trim_net_route_shapes(
-                &db,
-                &[2, 3],
-                Rect32 {
-                    lx: 490,
-                    ly: 390,
-                    hx: 510,
-                    hy: 410,
-                },
-                Rect32 {
-                    lx: 800,
-                    ly: 350,
-                    hx: 850,
-                    hy: 420,
-                },
+            let rect = |lx, ly, hx, hy| Rect32 { lx, ly, hx, hy };
+            let source = rect(800, 350, 850, 420);
+            let top = rect(490, 460, 510, 465);
+            let empty_corner = rect(425, 335, 435, 340);
+            assert_eq!(
+                trim_net_route_shapes(&db, &[2, 3], source, top),
+                Some(vec![2, 3])
             );
-            assert!(
-                route.is_some(),
-                "v2 wire route must cross the expanded via layers"
+            assert_eq!(
+                trim_net_route_shapes(&db, &[2, 3], source, empty_corner),
+                None
             );
         });
     }

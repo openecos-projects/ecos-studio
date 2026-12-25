@@ -2323,6 +2323,16 @@ impl ChipViewDb {
     }
 
     pub fn layer_viewport_candidate_count(&self, layer_id: u16, bbox: Rect32) -> usize {
+        if self.v2.is_some() {
+            let mut count = 0;
+            self.for_each_physical_ref(
+                layer_id,
+                normalize_rect(bbox),
+                PrimitiveDetailMode::FullDetail,
+                |_| count += 1,
+            );
+            return count;
+        }
         self.layer_index
             .query_candidate_count(self.snapshot.shapes(), layer_id, bbox)
     }
@@ -2379,12 +2389,41 @@ impl ChipViewDb {
     }
 
     pub fn query_owner_shapes(&self, owner_type: OwnerType, owner_id: u64) -> Vec<ShapeId> {
-        self.indexed_names().query_owner(
+        let mut ids = self.indexed_names().query_owner(
             self.snapshot.shapes(),
             self.snapshot.owners(),
             owner_type as u8,
             owner_id,
-        )
+        );
+        // Owner rows index physical objects. Template owners share the cell ID,
+        // so only inspect the matching placement's master, not every detail.
+        if self.v2.is_some()
+            && matches!(owner_type, OwnerType::InstancePinPortShape | OwnerType::Obs)
+        {
+            for (i, inst) in self.snapshot.instances().iter().enumerate() {
+                let matches = if owner_type == OwnerType::Obs {
+                    inst.owner_id == owner_id
+                } else {
+                    u64::from(inst.path0) == owner_id >> 32
+                };
+                if !matches {
+                    continue;
+                }
+                let master = &self.snapshot.master_geometries()[inst.master_id as usize];
+                if (0..master.rect_count).any(|local_rect_idx| {
+                    self.resolve_primitive(PrimitiveRef::InstanceDetail {
+                        inst_idx: i as u32,
+                        local_rect_idx,
+                    })
+                    .is_some_and(|p| p.owner_type == owner_type && p.owner_id == owner_id)
+                }) {
+                    ids.push(inst.shape_id);
+                }
+            }
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        ids
     }
 
     pub fn query_owner_name_for_owner_types(
