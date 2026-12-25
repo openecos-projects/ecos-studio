@@ -104,6 +104,9 @@ it('explores the completed large-data workspace through Engineering Analysis', a
       if (message.type() === 'error') errors.push(message.text())
     })
     page.setDefaultTimeout(12000)
+    await page
+      .getByRole('button', { name: 'New Backend Workspace', exact: true })
+      .waitFor()
     await registerWorkspaceRoot(page, ws.workspaceDir)
     await openWorkspaceInUi(page, ws)
     const nav = page.locator('.workspace-tabs')
@@ -141,7 +144,24 @@ it('explores the completed large-data workspace through Engineering Analysis', a
       'Verification',
       'Power & Integrity',
       'Convergence & Compute',
+      'Tuning advisor',
     ])
+    await tab('Convergence & Compute').click()
+    const area = hub.locator('tbody tr').filter({ hasText: 'Instance area' })
+    await area.waitFor()
+    expect(await hub.getByText('Cell growth vs synthesis').count()).toBe(0)
+    expect(await area.locator('td[data-change]').count()).toBe(6)
+    expect(await area.locator('td[data-change="interval"]').count()).toBe(5)
+    const instances = hub.locator('tbody tr').filter({ hasText: 'Instances' })
+    expect(await instances.locator('td[data-change="structural"]').innerText()).toContain(
+      '+2,000',
+    )
+    await page.screenshot({ path: join(outDir, 'database-trends.png') })
+    await hub.getByRole('checkbox', { name: 'Changes only' }).check()
+    expect(await area.locator('td').count()).toBe(10)
+    await hub.locator('.flow-trend-chart').first().scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(outDir, 'database-changes.png') })
+    await tab('Overview').click()
     await tab('Timing & Clock').locator('.status-dot.wb-bad').waitFor()
     await tab('Verification').locator('.status-dot.wb-bad').waitFor()
     expect(await hub.locator('.ea-queue').innerText()).toContain('Design rule closure')

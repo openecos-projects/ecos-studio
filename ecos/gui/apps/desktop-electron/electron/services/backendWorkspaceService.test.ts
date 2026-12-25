@@ -919,6 +919,62 @@ describe('BackendWorkspaceService', () => {
     expect(readEngineeringSnapshot).toHaveBeenCalledOnce()
   })
 
+  it('keeps each database measurement on its emitting floorplan or placement substep', async () => {
+    const snapshot = engineeringSnapshot()
+    const names = [
+      'pre_floorplan',
+      'macro_placement',
+      'post_floorplan',
+      'preplace',
+      'placement',
+      'diff_sizing',
+      'cts',
+    ]
+    snapshot.flow = {
+      steps: names.map((name) => ({ name, tool: 'ecc', state: 'Success' })),
+    }
+    snapshot.metrics = [
+      engineeringMetric('instance_count', 115, { scope: 'placement' }),
+      engineeringMetric('instance_count', 110, { scope: 'floorplan' }),
+      engineeringMetric('instance_count', 100, { scope: 'pre_floorplan' }),
+      engineeringMetric('instance_count', 107, { scope: 'macroplacement' }),
+      engineeringMetric('instance_count', 113, { scope: 'diff_sizing' }),
+      engineeringMetric('instance_count', 113, { scope: 'cts' }),
+      engineeringMetric('std_cell_count', 88, { scope: 'preplace' }),
+      engineeringMetric('std_cell_count', 90, { scope: 'placement' }),
+    ]
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: persistedReadService(snapshot),
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const { overview } = await runWithWindowScope(56, () => service.getOverview())
+    const insights = overview.flowInsights
+    if (insights?.status !== 'ready') throw new Error('Missing database trends')
+    const points = insights.data.trends.find(
+      (trend) => trend.id === 'instance_count',
+    )!.points
+    expect(points.map((point) => point.stepId)).toEqual(names)
+    expect(points.map((point) => point.value)).toEqual([
+      100,
+      107,
+      110,
+      null,
+      115,
+      113,
+      113,
+    ])
+    expect(points.map((point) => point.delta)).toEqual([null, 7, 3, null, 5, -2, 0])
+    expect(insights.data.composition.map((point) => point.stdCellCount)).toEqual([
+      null,
+      null,
+      null,
+      88,
+      90,
+      null,
+      null,
+    ])
+  })
+
   it('projects bounded v6 overview sections without inlined analysis payloads', async () => {
     const snapshot = engineeringSnapshot()
     snapshot.workspaceRevision = 8

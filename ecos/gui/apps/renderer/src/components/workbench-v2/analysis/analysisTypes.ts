@@ -51,7 +51,6 @@ export interface PowerProps extends Loadable {
   power: EngineeringPowerIntegrity | undefined
 }
 export interface ConvergenceProps extends Loadable {
-  trajectory?: Qor['stageTrajectory']
   dbTrends: DbTrendModel | null
   instanceComposition:
     | InstanceCompositionModel

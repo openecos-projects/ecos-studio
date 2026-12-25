@@ -276,6 +276,22 @@ async function populate(root: string) {
       metric(step, 'instance_area', 'Instance area', 4000 + 25 * i, 'um2', 'area_cost'),
     )
   }
+  for (const [step, count] of Object.entries({
+    synthesis: 1000,
+    pre_floorplan: 1020,
+    macro_placement: 1020,
+    post_floorplan: 1025,
+    preplace: 1025,
+    placement: 1030,
+    diff_sizing: 1028,
+    cts: 1090,
+    legalization: 1090,
+    timing_optimization: 1095,
+    routing: 1095,
+    filler: 3095,
+  })) {
+    metrics.push(metric(step, 'instance_count', 'Instances', count, 'count', 'area_cost'))
+  }
   const grid = file(
     'placement',
     'feature/egr_congestion_map/placement_egr_union_overflow.csv',

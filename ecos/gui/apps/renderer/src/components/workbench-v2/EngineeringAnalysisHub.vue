@@ -158,7 +158,6 @@ function trendsCsv() {
     <AnalysisConvergenceTab
       v-else
       :db-trends="dbTrends"
-      :trajectory="comparison?.qorSnapshotExtension?.stageTrajectory"
       :instance-composition="instanceComposition"
       :step-resources="stepResources"
       @export-csv="trendsCsv"

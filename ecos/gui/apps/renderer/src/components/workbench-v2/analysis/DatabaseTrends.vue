@@ -4,16 +4,12 @@ import type {
   DbTrendModel,
   DbTrendMetricRow,
 } from '@/components/flow-insights/flowInsightsData'
-import {
-  metricHeatLevel,
-  flowInsightStepTone,
-} from '@/components/flow-insights/flowInsightsData'
 import FlowTrendChart, {
   type FlowTrendSeries,
 } from '@/components/flow-insights/FlowTrendChart.vue'
 import { useAnalysisI18n } from './analysisI18n'
 import type { ConvergenceProps } from './analysisTypes'
-import { num, pct } from './analysisFormat'
+import { num, unit } from './analysisFormat'
 import AnalysisSubTabs from './AnalysisSubTabs.vue'
 const props = defineProps<{
   model: DbTrendModel
@@ -24,47 +20,87 @@ const preset = ref('all')
 const changed = ref(false)
 const active = ref<string[]>([])
 const field = ref<'num' | 'area'>('num')
-const categories = computed(() => props.model.steps.map((s) => label(s.name, s.key)))
-const states = computed(() =>
-  props.model.steps.map((s) => (s.successful ? 'good' : flowInsightStepTone(s.state))),
+const categories = computed(() =>
+  props.model.steps.map((s, i) => `#${i + 1} ${label(s.name)}`),
 )
 const presets = ['all', 'utilArea', 'cells', 'wires'] as const
+function priority(id: string) {
+  return id === 'instance_count' ? 0 : id === 'instance_area' ? 1 : 2
+}
 const rows = computed(() =>
-  props.model.rows.filter((row) => {
-    const group = /wire|via/.test(row.id)
-      ? 'wires'
-      : /area|utilization/.test(row.id)
-        ? 'utilArea'
-        : 'cells'
-    return (
-      (preset.value === 'all' || preset.value === group) &&
-      (!changed.value || row.deltas.some((d) => d != null && d !== 0))
-    )
-  }),
+  props.model.rows
+    .filter((row) => {
+      const group = /wire|via/.test(row.id)
+        ? 'wires'
+        : /area|utilization|occupancy/.test(row.id)
+          ? 'utilArea'
+          : 'cells'
+      return (
+        (preset.value === 'all' || preset.value === group) &&
+        (!changed.value || row.deltas.some((d) => d != null && d !== 0))
+      )
+    })
+    .sort((a, b) => priority(a.id) - priority(b.id)),
 )
-const markers = {
-  improvement: '▲',
-  regression: '▼',
-  structural: '▮',
-  neutral: '',
-  missing: '',
-}
+const legend = {
+  neutral: ['Δ', 'trendChange'],
+  improvement: ['✓', 'trendImprovement'],
+  regression: ['!', 'trendRegression'],
+  structural: ['▮', 'trendStructural'],
+  interval: ['↔', 'trendInterval'],
+  missing: ['—', 'trendMissing'],
+} as const
+
 function value(v: number | null, u: string) {
-  return v != null && u === 'ratio' ? pct(v * 100) : num(v)
+  return v != null && u === 'ratio' ? unit(v * 100, '%', 4) : num(v)
 }
+
+function trendCells(row: DbTrendMetricRow) {
+  let previous = -1
+  return row.values.map((v, i) => {
+    const from = previous
+    if (v != null) previous = i
+    const delta = row.deltas[i]
+    const current = value(v, row.unit)
+    const step = categories.value[i]
+    if (v == null || from < 0 || !delta) {
+      return { current, title: step + ' · ' + current }
+    }
+    // A gap tells us the net change, but cannot identify which step caused it.
+    const kind = from === i - 1 ? row.deltaStates[i] : 'interval'
+    const [symbol, key] = legend[kind]
+    const amount =
+      row.unit === 'ratio'
+        ? num(delta * 100, 4) + ' ' + t('percentagePoints')
+        : num(delta)
+    const signed = (delta > 0 ? '+' : '') + amount
+    const baseline = value(row.values[from], row.unit)
+    const title = [
+      categories.value[from] + ' → ' + step,
+      baseline + ' → ' + current,
+      t(key) + ' ' + signed,
+    ].join('\n')
+    const marker = kind === 'interval' ? `#${from + 1} ↔ #${i + 1}` : symbol
+    return { current, title, kind, change: marker + ' ' + signed }
+  })
+}
+const matrix = computed(() => rows.value.map((row) => ({ row, cells: trendCells(row) })))
+const columns = computed(() =>
+  categories.value
+    .map((name, i) => ({ name, i }))
+    .filter(
+      ({ i }) => !changed.value || matrix.value.some(({ cells }) => cells[i].change),
+    ),
+)
 function chartUnit(u: string) {
   return (
-    ({ ratio: '%', um2: 'µm²', um: 'µm', count: t('count') } as Record<string, string>)[
-      u
-    ] ?? u
+    (
+      { ratio: '%', um2: 'µm²', 'um^2': 'µm²', um: 'µm', count: t('count') } as Record<
+        string,
+        string
+      >
+    )[u] ?? u
   )
-}
-function heat(row: DbTrendMetricRow, i: number) {
-  const level = metricHeatLevel(row.values, row.values[i])
-  if (row.deltaStates[i] === 'structural') return 'var(--warn-bg)'
-  return level == null
-    ? ''
-    : 'color-mix(in srgb,var(--accent-color) ' + level * 20 + '%,transparent)'
 }
 watch(
   rows,
@@ -98,13 +134,15 @@ const series = computed<FlowTrendSeries[]>(() =>
   plotted.value.map((row) => ({
     id: row.id,
     type: 'line',
+    // ECharts extends a step line horizontally into the next missing sample.
+    step: row.values.includes(null) ? undefined : 'end',
     label: label(row.id, row.label),
     values: row.values.map((v) => (v != null && row.unit === 'ratio' ? v * 100 : v)),
     unit: chartUnit(row.unit),
     yAxisIndex: chartUnit(row.unit) === units.value[0] ? 0 : 1,
     polarity: row.polarity,
     deltaStates: row.deltaStates,
-    deltas: row.deltas,
+    deltas: row.deltas.map((v) => (v != null && row.unit === 'ratio' ? v * 100 : v)),
   })),
 )
 const compositionModel = computed(() => {
@@ -139,41 +177,37 @@ const classes = computed<FlowTrendSeries[]>(() => {
         <thead>
           <tr>
             <th>{{ t('metric') }} × {{ t('step') }}</th>
-            <th v-for="(step, i) in categories" :key="i">{{ step }}</th>
+            <th v-for="{ name, i } in columns" :key="i" :title="model.steps[i].name">
+              {{ name }}
+            </th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in rows" :key="r.id">
+          <tr v-for="{ row: r, cells } in matrix" :key="r.id">
             <th>
               <button class="ea-link" type="button" @click="active = [r.id]">
                 {{ label(r.id, r.label) }} · {{ chartUnit(r.unit) }}
               </button>
             </th>
             <td
-              v-for="(v, i) in r.values"
+              v-for="{ i } in columns"
               :key="i"
-              :style="{ background: heat(r, i) }"
-              :title="r.deltas[i] != null ? 'Δ ' + value(r.deltas[i], r.unit) : ''"
+              :data-change="cells[i].kind"
+              :title="cells[i].title"
             >
-              <span
-                class="ea-value"
-                :data-tone="
-                  r.deltaStates[i] === 'improvement'
-                    ? 'good'
-                    : r.deltaStates[i] === 'regression'
-                      ? 'bad'
-                      : 'warn'
-                "
-                >{{ markers[r.deltaStates[i]] }}</span
-              >
-              {{ value(v, r.unit) }}
+              {{ cells[i].current }}
+              <small v-if="cells[i].change">{{ cells[i].change }}</small>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
     <span class="ea-muted" v-else>{{ t('none') }}</span>
-    <span class="ea-muted">{{ t('legend') }}</span>
+    <div v-if="rows.length" class="ea-row ea-muted">
+      <span v-for="([symbol, key], kind) in legend" :key="kind" :data-change="kind">
+        <b>{{ symbol }}</b> {{ t(key) }}
+      </span>
+    </div>
   </section>
   <section class="ea-card" v-if="series.length">
     <h3>{{ t('trend') }}</h3>
@@ -192,7 +226,7 @@ const classes = computed<FlowTrendSeries[]>(() => {
     <FlowTrendChart
       :label="t('trend')"
       :categories="categories"
-      :category-states="states"
+      :numbered-axis="categories.length > 8"
       :series="series"
       :left-unit="units[0]"
       :right-unit="units[1]"
@@ -215,10 +249,40 @@ const classes = computed<FlowTrendSeries[]>(() => {
       v-if="classes.length"
       :label="t('classes')"
       :categories="categories"
-      :category-states="states"
+      :numbered-axis="categories.length > 8"
       :series="classes"
       :left-unit="classes[0].unit"
     />
     <span v-else class="ea-muted">{{ t('empty') }}</span>
   </details>
 </template>
+
+<style scoped>
+[data-change] {
+  --change-color: var(--accent-color);
+}
+[data-change='improvement'] {
+  --change-color: var(--success-color);
+}
+[data-change='regression'] {
+  --change-color: var(--error-color);
+}
+[data-change='structural'] {
+  --change-color: var(--warning-color);
+}
+[data-change='interval'],
+[data-change='missing'] {
+  --change-color: var(--text-secondary);
+}
+td[data-change] {
+  background: color-mix(in srgb, var(--change-color) 10%, transparent);
+}
+[data-change] :is(b, small) {
+  color: var(--change-color);
+  font-size: 11px;
+  font-weight: 600;
+}
+small {
+  display: block;
+}
+</style>
