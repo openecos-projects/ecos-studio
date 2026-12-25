@@ -2,7 +2,7 @@ import { watch } from 'vue'
 import { useI18n } from './index'
 import { translateText } from './messages'
 
-const attributes = ['placeholder', 'title', 'aria-label', 'alt']
+const attributes = ['placeholder', 'title', 'aria-label', 'alt', 'label']
 const boundaries = [
   'translate',
   'data-user-content',
@@ -75,6 +75,7 @@ export function installDomTranslator(root: Element = document.body) {
   const { locale } = useI18n()
   const originals = new WeakMap<Node, Map<string, Original>>()
   function update(node: Node, key: string, restore: boolean) {
+    if (key === 'label' && !(node instanceof HTMLOptGroupElement)) return
     const slots = originals.get(node)
     const prior = slots?.get(key)
     if (restore && !prior) return
