@@ -4,6 +4,7 @@ import {
   isAbortError,
   orderDownloadSources,
 } from './resourceDownloadPolicy'
+import { explicitFrontendDevelopmentRoot } from './frontendDevelopmentRoot'
 import { pdkDownloadSize, pdkVersionSizes } from './resourceSizeAccounting'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
@@ -795,7 +796,22 @@ export class ResourceManagerService {
       }
     }
 
-    if (toolBinDirs.length > 0) {
+    // Use the same frontend in Studio, the integrated terminal and ECC's fe delegate.
+    const developmentRoot = explicitFrontendDevelopmentRoot(baseEnv)
+    if (developmentRoot) {
+      const command = join(developmentRoot, 'bin', 'ecc-fe')
+      if (await isUsableExecutable(command, options.platform)) {
+        env.ECOS_FE_CLI = command
+        env.ECOS_FE_COMPILER_ROOT = developmentRoot
+        delete env.ECOS_FE_RUNTIME_SHA256
+        preferredToolBinDirs.unshift(dirname(command))
+      }
+    }
+    if (env.ECOS_FE_COMPILER_ROOT && env.ECOS_FE_CLI) {
+      env.CHIPCOMPILER_ECC_FE_ROOT = env.ECOS_FE_COMPILER_ROOT
+    }
+
+    if (toolBinDirs.length > 0 || preferredToolBinDirs.length > 0) {
       const pathKey = pathKeyForRuntimeEnv(env)
       env[pathKey] = mergeRuntimePath(
         env[pathKey] ?? '',

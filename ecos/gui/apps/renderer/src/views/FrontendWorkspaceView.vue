@@ -121,7 +121,8 @@
           type="button"
           class="run-btn"
           :class="{ danger: runBusy }"
-          :disabled="!runBusy && !workspaceRuntimeReady"
+          :disabled="!runBusy && (!workspaceRuntimeReady || !!reviewRuns.notice.value)"
+          :title="reviewRuns.notice.value || undefined"
           @click="runBusy ? cancelCurrentRun() : runCurrentStep()"
         >
           <i
@@ -143,7 +144,7 @@
           class="refresh-btn"
           aria-label="Refresh"
           :disabled="loading"
-          @click="refresh"
+          @click="refreshWorkspace"
         >
           <i
             aria-hidden="true"
@@ -611,6 +612,40 @@
           </div>
 
           <div
+            v-if="
+              selectedAction &&
+              !runBusy &&
+              (reviewRuns.notice.value || reviewRuns.history.value.length)
+            "
+            class="snapshot-strip review-history"
+          >
+            <span
+              v-if="reviewRuns.notice.value"
+              role="status"
+              :title="reviewRuns.command.value"
+              >{{ reviewRuns.notice.value }}</span
+            >
+            <span v-if="reviewRuns.historyError.value" role="alert">{{
+              reviewRuns.historyError.value
+            }}</span>
+            <select
+              v-if="reviewRuns.history.value.length"
+              aria-label="Single run history"
+              @change="reviewRuns.showHistory"
+            >
+              <option value="">
+                Single run history ({{ reviewRuns.history.value.length }})
+              </option>
+              <option
+                v-for="(row, i) in reviewRuns.history.value"
+                :key="row.path"
+                :value="row.path"
+              >
+                {{ i === 0 ? 'Latest · ' : '' }}{{ row.time }}
+              </option>
+            </select>
+          </div>
+          <div
             v-if="runningTarget && selectedAction?.target === runningTarget"
             class="snapshot-strip"
             role="status"
@@ -620,7 +655,11 @@
           </div>
           <div v-else-if="snapshot" class="snapshot-strip" role="status">
             <i class="ri-history-line" aria-hidden="true"></i>
-            <strong>Single run</strong>
+            <strong>{{
+              snapshot.historical
+                ? 'Saved single run · inputs may have changed'
+                : 'Single run'
+            }}</strong>
             <span :title="snapshot.path">{{ snapshot.chain }}</span>
             <button type="button" class="check-link" @click="discardSnapshot">
               View full Review result
@@ -2303,6 +2342,7 @@ import {
   type ReviewFinding,
   type RtlReviewIssue,
 } from '@/components/frontend/reviewDiagnostics'
+import { useReviewRuns } from '@/components/frontend/useReviewRuns'
 import { provideReviewScope } from '@/components/frontend/useReviewScope'
 import {
   publishSectionBadges,
@@ -3653,6 +3693,16 @@ const selectedAction = computed(() =>
 )
 const runningTarget = ref('')
 const snapshots = ref<Record<string, SelectedReview>>({})
+const reviewRuns = useReviewRuns(
+  () =>
+    isReviewStep.value && workspaceSession.value.state === 'active' && currentStep.value
+      ? currentProject.value?.path || ''
+      : '',
+  () => workspaceSession.value.sessionId,
+  selectedAction,
+  runBusy,
+  snapshots,
+)
 const snapshot = computed(() =>
   selectedAction.value ? snapshots.value[selectedAction.value.target] : undefined,
 )
@@ -3767,7 +3817,9 @@ publishSectionBadges(() => {
     const last = snapshots.value[key]
     if (key === runningTarget.value) badges[id] = info('Running')
     else if (last) {
-      if (
+      if (last.historical) {
+        badges[id] = info('History')
+      } else if (
         key === 'clockcross' &&
         ['passed', 'violations'].includes(String(last.selection.outcome))
       ) {
@@ -4476,6 +4528,11 @@ async function readWorkspaceResourceIndexWithRetry(
 
   if (lastError) throw lastError
   return null
+}
+
+function refreshWorkspace() {
+  reviewRuns.reload()
+  return refresh()
 }
 
 async function refresh(): Promise<void> {
@@ -9113,6 +9170,15 @@ button:disabled {
   padding: 8px 12px;
   color: var(--text-secondary);
   font-size: 12px;
+}
+.review-history select {
+  max-width: 100%;
+  padding: 4px 8px;
+  font: inherit;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
 }
 .snapshot-strip button {
   margin: 0 0 0 auto;

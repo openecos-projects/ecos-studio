@@ -91,6 +91,7 @@ export type DesktopSettingsValue =
     }
 
 export interface DesktopDirectoryDialogOptions {
+  frontendWorkspace?: boolean
   title?: string
 }
 

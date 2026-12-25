@@ -2085,6 +2085,17 @@ describe('ResourceManagerService', () => {
     expect(env.VERILATOR_ROOT).toBe(join(verilatorRoot, 'share', 'verilator'))
     expect(env.ECOS_FE_CLI).toBe(join(eccFeRoot, 'bin', 'ecc-fe'))
     expect(env.ECOS_FE_COMPILER_ROOT).toBe(eccFeRoot)
+    expect(env.CHIPCOMPILER_ECC_FE_ROOT).toBe(eccFeRoot)
+    const dev = await service.createRuntimeEnv(
+      { ...baseEnv, ECOS_FE_DEV_ROOT: eccFeRoot },
+      { platform: 'linux', designTool: 'frontend' },
+    )
+    expect(dev.PATH?.split(':').slice(0, 2)).toEqual([
+      packagedBin,
+      join(eccFeRoot, 'bin'),
+    ])
+    expect(dev.ECOS_FE_CLI).toBe(join(eccFeRoot, 'bin', 'ecc-fe'))
+    expect(dev.ECOS_FE_RUNTIME_SHA256).toBeUndefined()
     expect(env.ECOS_FE_RESOURCE_ROOTS).toBe(`${eccFeSocRoot}:${eccFeExamplesRoot}`)
     expect(env.ECOS_FE_SOC_ROOT).toBe(eccFeSocRoot)
     expect(env.ECOS_FE_RESOURCE_SHA256S).toBeUndefined()

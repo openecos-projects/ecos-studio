@@ -91,6 +91,7 @@ export interface WorkspaceStepInfoRequest {
     | 'sta'
     | 'config'
     | 'frontend_detail'
+    | 'frontend_review_runs'
     | 'frontend_review_scope'
     | 'frontend_review_settings'
 }

@@ -72,6 +72,7 @@ import {
 } from '../services/surferProtocolService'
 import { bindWindowEvents } from '../services/windowService'
 import {
+  createReviewCapabilities,
   createReviewDoctor,
   createReviewScopeReader,
 } from '../services/frontendReviewScope'
@@ -308,6 +309,9 @@ function getDesktopServices() {
     readGrantProvider: projectReadGrantStore,
   })
   const workspaceResourceService = new WorkspaceResourceService({
+    reviewCapabilities: createReviewCapabilities(runtimeEnv, () =>
+      runtimeEnvProvider('frontend'),
+    ),
     reviewDoctor: createReviewDoctor(runtimeEnv, () => runtimeEnvProvider('frontend')),
     readReviewScope: createReviewScopeReader(runtimeEnv, () =>
       runtimeEnvProvider('frontend'),

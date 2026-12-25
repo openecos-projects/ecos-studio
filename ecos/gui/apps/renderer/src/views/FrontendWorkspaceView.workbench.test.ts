@@ -316,3 +316,31 @@ it('leaves the single-check route before starting a full Review so resource conf
   expect(runStep.mock.calls[0][0].data.step).toBe('review')
   expect(routeAtRun).toEqual(query)
 })
+
+it('keeps full Review accessible when the runtime lacks single checks', async () => {
+  const review = { name: 'review', tool: 'fe', state: 'Unstart', runtime: '' }
+  loadResourceIndex.mockResolvedValue({ status: 'available', flow: { steps: [review] } })
+  loadDetail.mockResolvedValue({
+    ...review,
+    step: 'review',
+    summary: {},
+    logs: [],
+    reports: [],
+    artifacts: [],
+  })
+  readReview.mockResolvedValue({
+    response: 'available',
+    info: { root: '/work/demo', supported: false, history: [] },
+  })
+  const { wrapper, router } = await mountWorkbench('/workspace/review')
+  await router.replace({
+    path: '/workspace/review',
+    query: { ...query, feSection: 'timing' },
+  })
+  await flushPromises()
+  expect(wrapper.get('.run-btn').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('Update ECC-FE')
+  await router.replace({ path: '/workspace/review', query })
+  await flushPromises()
+  expect(wrapper.get('.run-btn').attributes('disabled')).toBeUndefined()
+})

@@ -89,3 +89,35 @@ export function createReviewScopeReader(
     }
   }
 }
+
+// ECC-FE initially shipped single checks without a version change or a
+// dedicated capability. Those builds document the selector in run --help.
+export function createReviewCapabilities(
+  env: NodeJS.ProcessEnv,
+  runtimeEnv: () => Promise<NodeJS.ProcessEnv>,
+) {
+  const resolveLaunch = createFrontendCliLaunchResolver({ env })
+  return async () => {
+    const launch = resolveLaunch(await runtimeEnv())
+    const query = async (...args: string[]) =>
+      (
+        await promisify(execFile)(launch.command, [...launch.args, ...args], {
+          env: { ...launch.env, NO_COLOR: '1' },
+          timeout: 15000,
+          windowsHide: true,
+        })
+      ).stdout
+    const version: unknown = JSON.parse(await query('version', '--json'))
+    if (!record(version)) throw new Error('Invalid ECC-FE version response.')
+    const targets = Array.isArray(version.review_targets)
+      ? version.review_targets.filter((item): item is string => typeof item === 'string')
+      : undefined
+    return {
+      command: launch.command,
+      targets,
+      supported: targets
+        ? targets.length > 0
+        : /\breview\.timing\b/.test(await query('run', '--help')),
+    }
+  }
+}

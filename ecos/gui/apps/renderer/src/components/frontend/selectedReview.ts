@@ -34,6 +34,15 @@ export async function loadSelectedReview(
     selection?.target !== action.target
   )
     throw new Error('This ECC-FE runtime did not return the requested check.')
+  return readReviewReport(root, action, path, { selection, state: text(result.state) })
+}
+
+export async function readReviewReport(
+  root: string,
+  action: ReviewAction,
+  path: string,
+  live?: { selection: Record<string, unknown>; state: string },
+) {
   const relative = path.slice(root.length + 1)
   if (
     !path.startsWith(root + '/') ||
@@ -46,11 +55,15 @@ export async function loadSelectedReview(
   const snapshot = record(JSON.parse(await readProjectTextFile(path)))
   const saved = record(snapshot?.selection)
   const report = record(snapshot?.review)
-  const checks = record(selection.checks)
+  const selection = live?.selection ?? saved
+  const checks = record(selection?.checks)
   if (
     !report ||
     saved?.selector !== action.step ||
+    saved.target !== action.target ||
     saved.report !== path ||
+    !selection ||
+    !text(selection.outcome) ||
     saved.outcome !== selection.outcome ||
     !checks ||
     !record(checks[action.target])
@@ -69,7 +82,8 @@ export async function loadSelectedReview(
     selection,
     path,
     chain,
-    state: text(result.state),
+    historical: !live,
+    state: live?.state ?? (selection.outcome === 'passed' ? 'Success' : 'Incomplete'),
     warning: blocked ? 'Blocked by ' + blocked + (reason ? ' · ' + reason : '') : '',
   }
 }

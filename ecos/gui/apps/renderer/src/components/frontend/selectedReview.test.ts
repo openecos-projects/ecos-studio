@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { failedCheckData, loadSelectedReview, reviewAction } from './selectedReview'
+import {
+  failedCheckData,
+  loadSelectedReview,
+  readReviewReport,
+  reviewAction,
+} from './selectedReview'
 
 const read = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/projectFiles', () => ({ readProjectTextFile: read }))
@@ -49,6 +54,21 @@ describe('Single Review checks', () => {
     expect(result.warning).toContain('Missing Liberty')
     expect(result.chain).toBe('Structure → Mapping & area → Timing')
     expect(result.state).toBe('Incomplete')
+  })
+
+  it('loads a saved diagnostic without claiming a fresh result', async () => {
+    read.mockResolvedValueOnce(JSON.stringify({ selection, review: { issues: [] } }))
+    expect(await readReviewReport('/work', action, selection.report)).toMatchObject({
+      historical: true,
+      state: 'Incomplete',
+      warning: expect.stringContaining('Missing Liberty'),
+    })
+    read.mockResolvedValueOnce(
+      JSON.stringify({ selection: { ...selection, target: 'power' }, review: {} }),
+    )
+    await expect(readReviewReport('/work', action, selection.report)).rejects.toThrow(
+      /match/,
+    )
   })
 
   it('rejects foreign paths and unrelated reports', async () => {

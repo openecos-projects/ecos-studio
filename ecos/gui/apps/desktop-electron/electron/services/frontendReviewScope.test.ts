@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
-import { createReviewDoctor, createReviewScopeReader } from './frontendReviewScope'
+import {
+  createReviewCapabilities,
+  createReviewDoctor,
+  createReviewScopeReader,
+} from './frontendReviewScope'
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn() }))
 
@@ -64,4 +68,23 @@ describe('ECC-FE review scope', () => {
     respond({}, 2)
     await expect(read(root)).rejects.toThrow('Could not run')
   })
+})
+
+it('distinguishes matching version strings using declared targets and legacy help', async () => {
+  const read = createReviewCapabilities({}, async () => ({ ECOS_FE_CLI: '/tool/ecc-fe' }))
+  function reply(stdout: string) {
+    vi.mocked(execFile).mockImplementationOnce((...args: unknown[]) => {
+      const done = args.at(-1) as (e: unknown, output: unknown) => void
+      done(null, { stdout })
+      return {} as ReturnType<typeof execFile>
+    })
+  }
+  reply(JSON.stringify({ ecc_fe: '0.1.0a0', review_targets: ['review.mapping'] }))
+  expect(await read()).toMatchObject({ targets: ['review.mapping'], supported: true })
+  reply(JSON.stringify({ ecc_fe: '0.1.0a0' }))
+  reply('--only Run exactly one step')
+  expect(await read()).toMatchObject({ supported: false })
+  reply(JSON.stringify({ ecc_fe: '0.1.0a0' }))
+  reply('--only Run an isolated Review check, e.g. review.timing')
+  expect(await read()).toMatchObject({ supported: true })
 })

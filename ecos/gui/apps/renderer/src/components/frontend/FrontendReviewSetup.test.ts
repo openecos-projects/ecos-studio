@@ -95,6 +95,36 @@ describe('Review setup', () => {
     expect(wrapper.emitted('saved')).toEqual([[true]])
   })
 
+  it('shows the invalid SDC line before starting a configured Review', async () => {
+    const settings = {
+      review_liberty: 'typ.lib',
+      review_sdc: 'clock.sdc',
+      review_timing: true,
+    }
+    const wrapper = await open({ settings })
+    read.mockResolvedValueOnce({
+      response: 'available',
+      info: {
+        root,
+        settings,
+        tools: [
+          {
+            check: 'review.sdc',
+            status: 'fail',
+            error: 'unsupported review.sdc command at line 1',
+          },
+        ],
+      },
+    })
+    await wrapper.get('footer .primary').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('unsupported review.sdc command at line 1')
+    expect(wrapper.emitted('saved')).toBeUndefined()
+    await wrapper.get('footer .primary').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('saved')).toEqual([[true]])
+  })
+
   it('keeps activity optional, requires a matching VCD scope and surfaces save conflicts', async () => {
     const wrapper = await open({
       settings: { review_liberty: 'pdk:demo.lib', review_sdc: 'clock.sdc' },

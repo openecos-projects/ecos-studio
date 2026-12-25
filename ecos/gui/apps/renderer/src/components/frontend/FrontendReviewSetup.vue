@@ -101,7 +101,7 @@
               v-else-if="draft[file.key] === previous[file.key] && warnings[file.check]"
               role="alert"
               :title="warnings[file.check]"
-              >Saved file missing or invalid</small
+              >{{ warnings[file.check] }}</small
             >
             <small v-else-if="file.key === 'review_sdc' && generatedSdc">{{
               t('frontendSdcDraft', {
@@ -560,13 +560,17 @@ async function save(run: boolean) {
     })
     if (disposed) return
     generatedSdc.value = undefined
-    if (full) {
+    const needsConstraints = draft.value.review_timing || draft.value.review_power
+    if (full || (run && needsConstraints)) {
       if (dirty.value) {
         previous.value = { ...draft.value }
         persisted.value = true
       }
       await recheck()
-      if (disposed || readOnly.value || props.disabled || diagnostics.value) {
+      const invalid = full
+        ? diagnostics.value
+        : warnings.value['review.sdc'] || warnings.value['review.liberty']
+      if (disposed || readOnly.value || props.disabled || invalid) {
         if (!disposed && persisted.value) emit('persisted')
         return
       }
@@ -760,6 +764,7 @@ label {
   font-weight: 600;
 }
 small {
+  overflow-wrap: anywhere;
   display: block;
   color: var(--text-secondary);
   font-size: 11.5px;

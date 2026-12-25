@@ -1,3 +1,4 @@
+import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import { diagnosticInput, repairInput } from '../services/eccCli/workspaceRepairInput'
 import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
 import {
@@ -809,6 +810,32 @@ async function pickDirectory(
     throw new Error('Please select a directory, not a file.')
   }
 
+  if (options?.frontendWorkspace === true) {
+    const choices = await frontendProjectRuns(selectedPath)
+    if (choices) {
+      if (choices.length === 1) return choices[0]
+      const parent = getEventWindow(event)
+      if (!choices.length) {
+        await dialog.showMessageBox(parent, {
+          type: 'info',
+          message: 'No saved ECC-FE runs',
+          detail:
+            'In this project directory, run ecc-fe run --to prepare, then open the project again.',
+        })
+        return null
+      }
+      const run = await dialog.showOpenDialog(parent, {
+        title: 'Select a saved ECC-FE run',
+        buttonLabel: 'Open Run',
+        defaultPath: join(selectedPath, 'runs'),
+        properties: ['openDirectory'],
+      })
+      if (run.canceled) return null
+      if (!choices.includes(run.filePaths[0]))
+        throw new Error('Select a saved run under this project’s runs directory.')
+      return run.filePaths[0]
+    }
+  }
   return selectedPath
 }
 
