@@ -115,6 +115,7 @@ export interface DesktopSaveFileDialogOptions {
 }
 
 export interface DesktopRtlSourceDialogOptions {
+  frontendFolders?: boolean
   title?: string
   multiple?: boolean
 }
@@ -386,6 +387,9 @@ export interface DesktopApi {
     repairConsistency(projectRoot: string): Promise<ProjectDoctorRepairResult>
   }
   dialog: {
+    openFrontend(): Promise<
+      import('../types/frontendInputs.ts').FrontendInputs | string | null
+    >
     pickDirectory(options?: DesktopDirectoryDialogOptions): Promise<string | null>
     pickFiles(options?: DesktopFileDialogOptions): Promise<string[] | null>
     saveFile(options?: DesktopSaveFileDialogOptions): Promise<string | null>
@@ -394,6 +398,39 @@ export interface DesktopApi {
     ): Promise<PickedRtlSources | null>
   }
   workspace: {
+    openFrontendDirectory(root: string, folder: string): Promise<void>
+    listFrontendDirectory(
+      root: string,
+      folder: string,
+    ): Promise<import('../types/frontendInputs.ts').FrontendDiskEntry[]>
+    pickFrontendSources(root: string): Promise<string[]>
+    saveFrontendSources(
+      change: import('../types/frontendInputs.ts').FrontendSourceChange,
+    ): Promise<import('../types/frontendInputs.ts').FrontendInputs>
+    frontendRtlProject(
+      root: string,
+    ): Promise<import('../types/frontendInputs.ts').FrontendRtlProject | null>
+    frontendRtlHistory(
+      root: string,
+    ): Promise<import('../types/frontendInputs.ts').FrontendRtlRevision[]>
+    commitFrontendRtl(
+      root: string,
+      message: string,
+      expectedHead: string,
+    ): Promise<import('../types/frontendInputs.ts').FrontendRtlProject>
+    listFrontendArtifacts(
+      root: string,
+      folder: string,
+    ): Promise<import('../types/frontendInputs.ts').FrontendDiskEntry[]>
+    readFrontendArtifact(root: string, path: string): Promise<string>
+    openFrontendArtifacts(root: string, folder: string): Promise<void>
+    frontendRevisionFiles(root: string, revision: string): Promise<string[]>
+    readFrontendRevision(root: string, revision: string, path: string): Promise<string>
+    exportFrontendRevision(root: string, revision: string): Promise<string | null>
+    restoreFrontendRevision(root: string, revision: string): Promise<boolean>
+    frontendInputs(): Promise<import('../types/frontendInputs.ts').FrontendInputs | null>
+    closeFrontendPreview(root: string): Promise<void>
+    previewFrontendInput(path: string): Promise<string>
     resetLayoutEdits(
       request: EccLayoutEditResetRequest,
     ): Promise<EccLayoutEditResetResult>

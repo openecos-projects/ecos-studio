@@ -15,94 +15,144 @@
             ><small>Last review · {{ finding.location }}</small></FrontendReviewFinding
           >
         </section>
-        <header class="source-search">
-          <input
-            v-model="query"
-            type="search"
-            maxlength="200"
-            :placeholder="t('frontendSourceSearch')"
-            :aria-label="t('frontendSourceSearch')"
-          />
-          <label
-            ><input v-model="searchContents" type="checkbox" />
-            {{ t('frontendSourceSearchInFiles') }}</label
+        <FrontendFileTabs
+          v-if="genericRtl && !finding"
+          v-model="view"
+          workspace
+          :pending="manager?.pending"
+        />
+        <template v-if="genericRtl">
+          <p v-if="loading && !finding && view !== 'sources'" class="search-status">
+            Reading inputs…
+          </p>
+          <p
+            v-else-if="error && !finding && view !== 'sources'"
+            class="search-status"
+            role="alert"
           >
-        </header>
-        <div class="source-list-body">
-          <template v-if="searchContents && term">
-            <p v-if="searching" class="search-status" role="status">
-              {{ t('frontendSourceSearching') }}
-            </p>
-            <button
-              v-for="match in matches"
-              :key="`${match.item.path}:${match.line}`"
-              type="button"
-              class="source-row"
-              :disabled="!!finding && (editor?.isDirty || editor?.busy)"
-              :title="match.item.path"
-              @click="
-                $emit('open-source', match.item, {
-                  line: match.line,
-                  column: match.column,
-                })
-              "
-            >
-              <span>
-                <strong>{{ sourceDisplayName(match.item) }}:{{ match.line }}</strong>
-                <small>{{ match.excerpt }}</small>
-              </span>
-            </button>
-            <p v-if="!searching && !matches.length" class="search-status">
-              {{ t('frontendSourceNoMatches') }}
-            </p>
-            <p v-if="partial" class="search-status">
-              {{ t('frontendSourceSearchPartial') }}
-            </p>
+            {{ error }} <button @click="loadInputs">Retry</button>
+          </p>
+          <template v-else-if="inputs">
+            <FrontendSourceManager
+              v-show="view === 'files' && !finding"
+              ref="manager"
+              :key="inputs.selection?.revision ?? inputs.root"
+              :inputs="inputs"
+              :active="artifact || activeSource?.path"
+              compact
+              :blocked="inputsBlocked || editor?.isDirty || editor?.busy"
+              @select="openInput"
+              @preview="artifact = $event"
+              @saved="saved"
+              @restored="editor?.reloadSource?.()"
+            />
+            <FrontendInputTree
+              v-show="view === 'inputs' && !finding"
+              :inputs="inputs"
+              :active="activeSource?.path"
+              compact
+              @select="openInput"
+            />
           </template>
-          <template v-else>
-            <button
-              v-for="item in filtered"
-              :key="item.path"
-              type="button"
-              class="source-row"
-              :disabled="!!finding && (editor?.isDirty || editor?.busy)"
-              :class="{
-                active: activeSource?.path === item.path,
-                diagnostic: Boolean(item.diagnostics?.total),
-                error: Boolean(item.diagnostics?.errors),
-              }"
-              :title="item.path"
-              @click="$emit('open-source', item)"
+        </template>
+        <template v-if="!genericRtl || finding || view === 'sources'">
+          <header class="source-search">
+            <input
+              v-model="query"
+              type="search"
+              maxlength="200"
+              :placeholder="t('frontendSourceSearch')"
+              :aria-label="t('frontendSourceSearch')"
+            />
+            <label
+              ><input v-model="searchContents" type="checkbox" />
+              {{ t('frontendSourceSearchInFiles') }}</label
             >
-              <i :class="fileIcon(item.path)"></i>
-              <span>
-                <strong>{{ sourceDisplayName(item) }}</strong>
-                <small>{{ shortPath(item.path) }}</small>
-              </span>
-              <em
-                v-if="item.diagnostics?.total"
-                class="source-diagnostic-badge"
-                :class="{ error: Boolean(item.diagnostics?.errors) }"
+          </header>
+          <div class="source-list-body">
+            <template v-if="searchContents && term">
+              <p v-if="searching" class="search-status" role="status">
+                {{ t('frontendSourceSearching') }}
+              </p>
+              <button
+                v-for="match in matches"
+                :key="`${match.item.path}:${match.line}`"
+                type="button"
+                class="source-row"
+                :disabled="!!finding && (editor?.isDirty || editor?.busy)"
+                :title="match.item.path"
+                @click="
+                  $emit('open-source', match.item, {
+                    line: match.line,
+                    column: match.column,
+                  })
+                "
               >
-                {{ sourceDiagnosticLabel(item.diagnostics) }}
-              </em>
-            </button>
-            <div v-if="sourceArtifacts.length === 0" class="empty-panel compact">
-              <i class="ri-code-s-slash-line"></i>
-              <span>{{ t('frontendSourceEmpty') }}</span>
-            </div>
-            <p v-else-if="!filtered.length" class="search-status">
-              {{ t('frontendSourceNoMatches') }}
-            </p>
-          </template>
-        </div>
+                <span>
+                  <strong>{{ sourceDisplayName(match.item) }}:{{ match.line }}</strong>
+                  <small>{{ match.excerpt }}</small>
+                </span>
+              </button>
+              <p v-if="!searching && !matches.length" class="search-status">
+                {{ t('frontendSourceNoMatches') }}
+              </p>
+              <p v-if="partial" class="search-status">
+                {{ t('frontendSourceSearchPartial') }}
+              </p>
+            </template>
+            <template v-else>
+              <button
+                v-for="item in filtered"
+                :key="item.path"
+                type="button"
+                class="source-row"
+                :disabled="!!finding && (editor?.isDirty || editor?.busy)"
+                :class="{
+                  active: activeSource?.path === item.path,
+                  diagnostic: Boolean(item.diagnostics?.total),
+                  error: Boolean(item.diagnostics?.errors),
+                }"
+                :title="item.path"
+                @click="$emit('open-source', item)"
+              >
+                <i :class="fileIcon(item.path)"></i>
+                <span>
+                  <strong>{{ sourceDisplayName(item) }}</strong>
+                  <small>{{ shortPath(item.path) }}</small>
+                </span>
+                <em
+                  v-if="item.diagnostics?.total"
+                  class="source-diagnostic-badge"
+                  :class="{ error: Boolean(item.diagnostics?.errors) }"
+                >
+                  {{ sourceDiagnosticLabel(item.diagnostics) }}
+                </em>
+              </button>
+              <div v-if="sourceArtifacts.length === 0" class="empty-panel compact">
+                <i class="ri-code-s-slash-line"></i>
+                <span>{{ t('frontendSourceEmpty') }}</span>
+              </div>
+              <p v-else-if="!filtered.length" class="search-status">
+                {{ t('frontendSourceNoMatches') }}
+              </p>
+            </template>
+          </div>
+        </template>
       </aside>
+      <FrontendArtifactPreview
+        v-if="artifact && inputs"
+        :root="inputs.root"
+        :path="artifact"
+        @close="artifact = ''"
+      />
       <FrontendSourceEditor
+        v-show="!artifact"
         ref="editor"
+        :read-only="pinned || loading"
         :source="activeSource"
         :focus-target="sourceFocusTarget"
         @select-source="$emit('select-source', $event)"
-        @saved="$emit('refresh')"
+        @saved="sourceSaved"
         @linted="$emit('refresh')"
       />
     </section>
@@ -112,7 +162,13 @@
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
 import { useFrontendSourceSearch } from '../frontendSourceSearch'
-import { ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { getDesktopApi } from '@/platform/desktop'
+import type { FrontendInputs, FrontendInput } from '@ecos-studio/shared'
+import FrontendArtifactPreview from './FrontendArtifactPreview.vue'
+import FrontendFileTabs from './FrontendFileTabs.vue'
+import FrontendSourceManager from './FrontendSourceManager.vue'
+import FrontendInputTree from './FrontendInputTree.vue'
 import FrontendReviewFinding from './FrontendReviewFinding.vue'
 import type { ReviewFinding } from './reviewDiagnostics'
 import FrontendSourceEditor from '@/components/FrontendSourceEditor.vue'
@@ -150,13 +206,15 @@ const props = defineProps<{
   } | null
   sourceItems: SourcePathItem[]
   projectPath?: string
+  genericRtl?: boolean
+  inputsBlocked?: boolean
   fileIcon: (path: string) => string
   shortPath: (path: string) => string
   sourceDiagnosticLabel: (count: DiagnosticCount) => string
   sourceDisplayName: (item: PathItem) => string
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (
     event: 'open-source',
     item: PathItem,
@@ -166,6 +224,60 @@ defineEmits<{
   (event: 'back-to-review'): void
   (event: 'refresh'): void
 }>()
+const inputs = ref<FrontendInputs>()
+const manager = ref<InstanceType<typeof FrontendSourceManager>>()
+const view = ref<'files' | 'inputs' | 'sources'>('files')
+const pinned = computed(
+  () =>
+    !!inputs.value?.project?.workspaces.find(
+      (workspace) => workspace.root === inputs.value?.root,
+    )?.revision,
+)
+const artifact = ref('')
+watch([view, () => props.finding, () => props.activeSource?.path], () => {
+  artifact.value = ''
+})
+function sourceSaved() {
+  void manager.value?.refreshProject()
+  emit('refresh')
+}
+function openInput(file: FrontendInput) {
+  artifact.value = ''
+  emit('open-source', { path: file.path, label: file.path.split('/').pop() || file.path })
+}
+async function saved(report: FrontendInputs) {
+  inputs.value = report
+  emit('refresh')
+  await nextTick()
+  void manager.value?.refreshProject()
+}
+const loading = ref(false)
+const error = ref('')
+async function loadInputs() {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await getDesktopApi().workspace.frontendInputs()
+    if (!data || data.root !== props.projectPath)
+      throw new Error(
+        'Project inputs unavailable. Check your ECC-FE runtime and workspace.',
+      )
+    inputs.value = data
+    if (!data.selection?.revision && !data.project) view.value = 'inputs'
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    loading.value = false
+  }
+}
+watch(
+  () => props.genericRtl,
+  (show) => {
+    if (show && !inputs.value) void loadInputs()
+  },
+  { immediate: true },
+)
 const { t } = useI18n()
 const { query, searchContents, searching, partial, matches, filtered, term } =
   useFrontendSourceSearch(
@@ -191,7 +303,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
 
 .source-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  grid-template-columns: clamp(280px, 25%, 350px) minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }

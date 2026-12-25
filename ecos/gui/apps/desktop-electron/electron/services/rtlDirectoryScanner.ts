@@ -17,10 +17,13 @@ const SKIP_DIR_NAMES = new Set([
   'target',
 ])
 
-export async function scanRtlDirectory(path: string): Promise<ScannedRtlDirectory> {
+export async function scanRtlDirectory(
+  path: string,
+  kind: 'hdl' | 'frontend' = 'hdl',
+): Promise<ScannedRtlDirectory> {
   const canonicalPath = normalizeLocalPath(await realpath(path))
   const files: string[] = []
-  await walkDirectory(canonicalPath, files)
+  await walkDirectory(canonicalPath, files, kind === 'frontend')
   files.sort((left, right) => left.localeCompare(right))
   return {
     rootPath: canonicalPath,
@@ -28,19 +31,31 @@ export async function scanRtlDirectory(path: string): Promise<ScannedRtlDirector
   }
 }
 
-async function walkDirectory(currentPath: string, files: string[]): Promise<void> {
+async function walkDirectory(
+  currentPath: string,
+  files: string[],
+  frontend: boolean,
+): Promise<void> {
   const entries = await readdir(currentPath, { withFileTypes: true })
   for (const entry of entries) {
     const entryPath = join(currentPath, entry.name)
     if (entry.isDirectory()) {
-      if (SKIP_DIR_NAMES.has(entry.name)) {
+      if (
+        SKIP_DIR_NAMES.has(entry.name) ||
+        (frontend &&
+          (entry.name.startsWith('.') ||
+            ['archive', 'runs', '__pycache__'].includes(entry.name)))
+      ) {
         continue
       }
-      await walkDirectory(entryPath, files)
+      await walkDirectory(entryPath, files, frontend)
       continue
     }
 
-    if (entry.isFile() && isHdlFilePath(entryPath)) {
+    if (
+      entry.isFile() &&
+      (frontend ? /\.(sv|v|svh|vh)$/i.test(entry.name) : isHdlFilePath(entryPath))
+    ) {
       files.push(normalizeLocalPath(entryPath))
     }
   }

@@ -369,8 +369,9 @@ export function registerWorkspaceInManifest(
     manifest.project_type === 'backend'
       ? manifest.qor_baseline === null ||
         manifest.qor_baseline.workspace_id === workspaceId
-      : manifest.workspaces[0]?.workspace_id === workspaceId ||
-        manifest.workspaces.length === 0
+      : !rtlConfig?.rtl_revision &&
+        (manifest.workspaces[0]?.workspace_id === workspaceId ||
+          manifest.workspaces.length === 0)
 
   return {
     ...manifest,

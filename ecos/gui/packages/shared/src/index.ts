@@ -677,3 +677,13 @@ export {
   type FrontendReviewSettings,
   type FrontendReviewUpdate,
 } from './types/frontendReview.ts'
+export {
+  frontendInputRoles,
+  frontendSourceFolder,
+  type FrontendInput,
+  type FrontendRtlProject,
+  type FrontendRtlRevision,
+  type FrontendInputs,
+  type FrontendDiskEntry,
+  type FrontendSourceChange,
+} from './types/frontendInputs.ts'

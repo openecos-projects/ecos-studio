@@ -178,6 +178,7 @@ interface FrontendStepDetail {
 }
 
 const props = defineProps<{
+  readOnly?: boolean
   source: FrontendSourceSelection | null
   focusTarget?: {
     path?: string
@@ -242,9 +243,10 @@ const saving = computed(
   () => localSaveInFlight.value || activeDraft.value?.saveToken !== undefined,
 )
 const busy = computed(() => loading.value || saving.value || lintRunning.value)
-defineExpose({ isDirty, busy })
+defineExpose({ isDirty, busy, reloadSource })
 const canSave = computed(() =>
   Boolean(
+    !props.readOnly &&
     isDirty.value &&
     !busy.value &&
     !externalAccessDenied.value &&
@@ -260,6 +262,7 @@ const sourceStateText = computed(() => {
   if (saving.value) return 'Saving'
   if (loading.value) return 'Loading'
   if (externalAccessDenied.value) return 'Not loaded'
+  if (props.readOnly) return 'Read only'
   return isDirty.value ? 'Unsaved' : 'Saved'
 })
 const lintCounts = computed(() => countVerilatorDiagnostics(diagnostics.value))
@@ -357,6 +360,19 @@ watch(
   () => props.focusTarget?.token,
   () => {
     focusExternalTarget()
+  },
+)
+
+watch(
+  () => props.readOnly,
+  (readOnly) => {
+    editor?.updateOptions({
+      readOnly:
+        !!readOnly ||
+        loading.value ||
+        sourceTruncated.value ||
+        externalAccessDenied.value,
+    })
   },
 )
 
@@ -477,7 +493,7 @@ async function loadSource({ reload = false } = {}): Promise<void> {
     if (token === loadToken) {
       loading.value = false
       editor?.updateOptions({
-        readOnly: sourceTruncated.value || externalAccessDenied.value,
+        readOnly: !!props.readOnly || sourceTruncated.value || externalAccessDenied.value,
       })
     }
   }
@@ -487,6 +503,7 @@ async function saveSource(): Promise<void> {
   const sourcePath = activeSource.value?.path
   const targetModel = sourceModel
   if (
+    props.readOnly ||
     externalAccessDenied.value ||
     !sourcePath ||
     !targetModel ||

@@ -1,3 +1,25 @@
+import {
+  inspectFrontendInputs,
+  readFrontendInput,
+} from '../services/frontendInputPreview'
+import {
+  FrontendSourceAccess,
+  openFrontendFolder,
+  saveSharedRtl,
+} from '../services/frontendSourceAccess'
+import {
+  artifactPath,
+  listArtifacts,
+  readArtifact,
+  validateRtlProject,
+} from '../services/frontendArtifacts'
+import type {
+  FrontendInputs,
+  FrontendSourceChange,
+  FrontendRtlProject,
+  FrontendRtlRevision,
+} from '@ecos-studio/shared'
+import { scanRtlDirectory } from '../services/rtlDirectoryScanner'
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
 import { diagnosticInput, repairInput } from '../services/eccCli/workspaceRepairInput'
 import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
@@ -195,6 +217,10 @@ const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.studioSourcesWriteFile,
   desktopApiIpcChannels.studioSourcesScaffoldTemplate,
   desktopApiIpcChannels.projectManifestMutate,
+  desktopApiIpcChannels.workspaceSaveFrontendSources,
+  desktopApiIpcChannels.workspaceRestoreFrontendRevision,
+  desktopApiIpcChannels.workspaceExportFrontendRevision,
+  desktopApiIpcChannels.workspaceCommitFrontendRtl,
   desktopApiIpcChannels.workspaceUpdateFrontendReview,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
   desktopApiIpcChannels.workspaceResetLayoutEdits,
@@ -477,6 +503,23 @@ export interface DesktopBridgeServices {
     cancelOperationLegacy(
       operationId?: string,
     ): Promise<{ cancelled: boolean; operationId?: string }>
+    rtlVersion(
+      directory: string,
+      revision: string,
+      action: string,
+      options?: { path?: string; digest?: string },
+    ): Promise<unknown>
+    rtlProject(directory: string): Promise<FrontendRtlProject | null>
+    rtlHistory(directory: string): Promise<FrontendRtlRevision[]>
+    commitRtl(
+      directory: string,
+      message: string,
+      expectedHead: string,
+      approved: string[],
+    ): Promise<FrontendRtlProject>
+    updateSources(change: FrontendSourceChange): Promise<unknown>
+    isWorkspaceRuntimeActive(directory: string): boolean
+    inspectInputs(directory: string, approved: string[]): Promise<unknown>
     catalogList(): Promise<Record<string, unknown>>
     closeWorkspace(workspaceHandle: string): Promise<unknown>
     createWorkspace(
@@ -811,30 +854,38 @@ async function pickDirectory(
   }
 
   if (options?.frontendWorkspace === true) {
-    const choices = await frontendProjectRuns(selectedPath)
-    if (choices) {
-      if (choices.length === 1) return choices[0]
-      const parent = getEventWindow(event)
-      if (!choices.length) {
-        await dialog.showMessageBox(parent, {
-          type: 'info',
-          message: 'No saved ECC-FE runs',
-          detail:
-            'In this project directory, run ecc-fe run --to prepare, then open the project again.',
-        })
-        return null
-      }
-      const run = await dialog.showOpenDialog(parent, {
-        title: 'Select a saved ECC-FE run',
-        buttonLabel: 'Open Run',
-        defaultPath: join(selectedPath, 'runs'),
-        properties: ['openDirectory'],
+    return pickSavedRun(event, selectedPath, await frontendProjectRuns(selectedPath))
+  }
+  return selectedPath
+}
+
+async function pickSavedRun(
+  event: IpcMainInvokeEvent,
+  selectedPath: string,
+  choices: string[] | null,
+) {
+  if (choices) {
+    if (choices.length === 1) return choices[0]
+    const parent = getEventWindow(event)
+    if (!choices.length) {
+      await dialog.showMessageBox(parent, {
+        type: 'info',
+        message: 'No saved ECC-FE runs',
+        detail:
+          'In this project directory, run ecc-fe run --to prepare, then open the project again.',
       })
-      if (run.canceled) return null
-      if (!choices.includes(run.filePaths[0]))
-        throw new Error('Select a saved run under this project’s runs directory.')
-      return run.filePaths[0]
+      return null
     }
+    const run = await dialog.showOpenDialog(parent, {
+      title: 'Select a saved ECC-FE run',
+      buttonLabel: 'Open Run',
+      defaultPath: join(selectedPath, 'runs'),
+      properties: ['openDirectory'],
+    })
+    if (run.canceled) return null
+    if (!choices.includes(run.filePaths[0]))
+      throw new Error('Select a saved run under this project’s runs directory.')
+    return run.filePaths[0]
   }
   return selectedPath
 }
@@ -913,6 +964,22 @@ async function pickRtlSources(
   event: IpcMainInvokeEvent,
   options?: DesktopRtlSourceDialogOptions,
 ): Promise<PickedRtlSources | null> {
+  if (options?.frontendFolders) {
+    const result = await dialog.showOpenDialog(getEventWindow(event), {
+      properties: ['openDirectory', 'multiSelections'],
+      title: options.title,
+    })
+    if (result.canceled || !result.filePaths.length) return null
+    const files = new Set<string>()
+    const directories: string[] = []
+    for (const path of result.filePaths) {
+      const scanned = await scanRtlDirectory(path, 'frontend')
+      directories.push(scanned.rootPath)
+      for (const file of scanned.files) files.add(file)
+    }
+    return { files: [...files], directories }
+  }
+
   const result = await dialog.showOpenDialog(getEventWindow(event), {
     properties:
       options?.multiple === false ? ['openFile'] : ['openFile', 'multiSelections'],
@@ -2033,6 +2100,355 @@ export function registerIpc(
     },
   )
 
+  const sourceAccess = new WeakMap<IpcMainInvokeEvent['sender'], FrontendSourceAccess>()
+  const previews = new WeakMap<IpcMainInvokeEvent['sender'], FrontendInputs>()
+  const confirmInput = async (event: IpcMainInvokeEvent, path: string) => {
+    const result = await dialog.showMessageBox(getEventWindow(event), {
+      type: 'warning',
+      title: 'External Frontend Sources',
+      message: 'Allow read-only access to this external file?',
+      detail: path,
+      buttons: ['Not Now', 'Allow Access'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    return result.response === 1
+  }
+  const inspect = async (event: IpcMainInvokeEvent, root: string) => {
+    const runtime = services.frontendRpcRuntimeService
+    const hello = (await runtime.rpcHello()) as { capabilities?: string[] }
+    if (!hello.capabilities?.includes('project.inspect')) return null
+    const inputs = await inspectFrontendInputs(
+      root,
+      (dir, approved) => runtime.inspectInputs(dir, approved),
+      (path) => confirmInput(event, path),
+    )
+    if (
+      inputs?.layout === 'workspace' &&
+      hello.capabilities.includes('project.rtl_state')
+    ) {
+      inputs.project =
+        validateRtlProject(inputs.root, await runtime.rtlProject(inputs.root)) ??
+        undefined
+    }
+    return inputs
+  }
+  handle(desktopApiIpcChannels.dialogOpenFrontend, async (event) => {
+    const path = await pickDirectory(event, {
+      title: 'Select ECOS Studio Project Directory',
+    })
+    if (!path) return null
+    previews.delete(event.sender)
+    sourceAccess.delete(event.sender)
+    const choices = await frontendProjectRuns(path)
+    if (!choices) return path
+    const inputs = await inspect(event, path)
+    if (!inputs) return pickSavedRun(event, path, choices)
+    previews.set(event.sender, inputs)
+    sourceAccess.set(event.sender, new FrontendSourceAccess(inputs))
+    return inputs
+  })
+  handle(desktopApiIpcChannels.workspaceCloseFrontendPreview, (event, root) => {
+    if (previews.get(event.sender)?.root === root) {
+      previews.delete(event.sender)
+      sourceAccess.delete(event.sender)
+    }
+  })
+  handle(desktopApiIpcChannels.workspacePreviewFrontendInput, async (event, path) => {
+    const inputs = previews.get(event.sender)
+    if (!inputs) throw new Error('Reopen the project to preview its files.')
+    const text = await readFrontendInput(inputs, path, (file) =>
+      confirmInput(event, file),
+    )
+    if (previews.get(event.sender) !== inputs) throw new Error('Project changed.')
+    return text
+  })
+  handle(desktopApiIpcChannels.workspaceFrontendInputs, async (event) => {
+    const root = await services.workspaceService.getProjectRoot()
+    if (!root) return null
+    const inputs = await inspect(event, root)
+    if (root !== (await services.workspaceService.getProjectRoot()))
+      throw new Error('Workspace changed.')
+    if (inputs) sourceAccess.set(event.sender, new FrontendSourceAccess(inputs))
+    return inputs
+  })
+
+  const accessFor = async (event: IpcMainInvokeEvent, root: unknown) => {
+    const access = sourceAccess.get(event.sender)
+    if (
+      !access ||
+      access.inputs.root !== root ||
+      (access.inputs.layout === 'workspace' &&
+        (await services.workspaceService.getProjectRoot()) !== root) ||
+      sourceAccess.get(event.sender) !== access
+    )
+      throw new Error('Reopen the project to manage files.')
+    return access
+  }
+  handle(
+    desktopApiIpcChannels.workspaceOpenFrontendDirectory,
+    async (event, root, folder) => {
+      const access = await accessFor(event, root)
+      const directory = await access.directory(folder)
+      if (access !== (await accessFor(event, root))) throw new Error('Project changed.')
+      await openFrontendFolder(directory, (path) => shell.openPath(path))
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceListFrontendDirectory,
+    async (event, root, folder) => {
+      const access = await accessFor(event, root)
+      return access.list(folder)
+    },
+  )
+  const rtlRuntime = services.frontendRpcRuntimeService
+  const revisionAccess = async (
+    event: IpcMainInvokeEvent,
+    root: unknown,
+    revision: unknown,
+  ) => {
+    const access = await accessFor(event, root)
+    if (
+      typeof revision !== 'string' ||
+      !access.inputs.project?.history.some((item) => item.id === revision)
+    )
+      throw new Error('Choose a revision from this project.')
+    return { directory: access.inputs.root, revision, access }
+  }
+  handle(
+    desktopApiIpcChannels.workspaceFrontendRevisionFiles,
+    async (event, root, id) => {
+      const { directory, revision } = await revisionAccess(event, root, id)
+      return rtlRuntime.rtlVersion(directory, revision, 'files')
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceReadFrontendRevision,
+    async (event, root, id, path) => {
+      const { directory, revision } = await revisionAccess(event, root, id)
+      if (typeof path !== 'string') throw new Error('Choose a file from the revision.')
+      return rtlRuntime.rtlVersion(directory, revision, 'read', { path })
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceExportFrontendRevision,
+    async (event, root, id) => {
+      requireBackendMutationAllowed(event)
+      const { directory, revision, access } = await revisionAccess(event, root, id)
+      const path = await pickDirectory(event, {
+        title: 'Export RTL version to a new folder in…',
+      })
+      if (!path) return null
+      if (access !== (await accessFor(event, root))) throw new Error('Workspace changed.')
+      return rtlRuntime.rtlVersion(directory, revision, 'export', { path })
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceRestoreFrontendRevision,
+    async (event, root, id) => {
+      requireBackendMutationAllowed(event)
+      const { directory, revision, access } = await revisionAccess(event, root, id)
+      const selected = access.inputs.selection
+      const busy = () =>
+        access.inputs.project?.workspaces.some((item) =>
+          rtlRuntime.isWorkspaceRuntimeActive(item.root),
+        )
+      if (!selected?.revision || busy())
+        throw new Error('Open an idle working tree to restore RTL files.')
+      const plan = (await rtlRuntime.rtlVersion(directory, revision, 'plan')) as {
+        digest: string
+        paths: string[]
+      }
+      if (!plan.paths.length)
+        throw new Error('The selected files already match this revision.')
+      if (!plan.paths.every((path) => selected.paths.includes(path)) || !plan.digest)
+        throw new Error('Selection changed. Reopen the workspace to restore files.')
+      const answer = await dialog.showMessageBox(getEventWindow(event), {
+        type: 'warning',
+        title: 'Restore RTL version',
+        message:
+          'Replace the following original files with version ' +
+          revision.slice(0, 8) +
+          '?',
+        detail: [
+          'This includes external link targets. Current contents will be backed up in .ecos/backups/.',
+          '',
+          ...plan.paths,
+        ].join('\n'),
+        buttons: ['Cancel', 'Back up and restore'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      if (answer.response !== 1) return false
+      requireBackendMutationAllowed(event)
+      if (access !== (await accessFor(event, root)) || busy())
+        throw new Error('Workspace changed or a run started.')
+      return rtlRuntime.rtlVersion(directory, revision, 'restore', {
+        digest: plan.digest,
+      })
+    },
+  )
+  handle(desktopApiIpcChannels.workspaceFrontendRtlProject, async (event, root) => {
+    const access = await accessFor(event, root)
+    if (!access.inputs.project) return null
+    const result = validateRtlProject(
+      access.inputs.root,
+      await rtlRuntime.rtlProject(access.inputs.root),
+    )
+    if (access !== (await accessFor(event, root))) throw new Error('Workspace changed.')
+    access.inputs.project = result ?? undefined
+    return result
+  })
+  handle(desktopApiIpcChannels.workspaceFrontendRtlHistory, async (_event, root) => {
+    const project = await requireStudioProject(root)
+    const hello = (await rtlRuntime.rpcHello()) as { capabilities?: string[] }
+    if (!hello.capabilities?.includes('project.rtl_history')) return []
+    return rtlRuntime.rtlHistory(project)
+  })
+  handle(
+    desktopApiIpcChannels.workspaceCommitFrontendRtl,
+    async (event, root, message, expectedHead) => {
+      requireBackendMutationAllowed(event)
+      const access = await accessFor(event, root)
+      const { inputs } = access
+      const selected = inputs.selection
+      if (
+        !inputs.project ||
+        !selected?.revision ||
+        typeof message !== 'string' ||
+        !message.trim() ||
+        message.length > 4096 ||
+        typeof expectedHead !== 'string' ||
+        expectedHead !== (inputs.project.history[0]?.id ?? '')
+      )
+        throw new Error('Refresh the project and enter a commit message.')
+      if (rtlRuntime.isWorkspaceRuntimeActive(inputs.root))
+        throw new Error('Wait for the current run to finish.')
+      if ((await services.workspaceService.listPendingExternalReadRoots?.())?.length)
+        throw new Error(
+          'Reopen the workspace and approve external source access before committing.',
+        )
+      if (access !== (await accessFor(event, root))) throw new Error('Workspace changed.')
+      const project = validateRtlProject(
+        inputs.root,
+        await rtlRuntime.commitRtl(
+          inputs.root,
+          message.trim(),
+          expectedHead,
+          selected.paths,
+        ),
+      )
+      if (!project || access !== (await accessFor(event, root)))
+        throw new Error('Reopen to check the saved version.')
+      inputs.project = project
+      return project
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceListFrontendArtifacts,
+    async (event, root, folder) => {
+      const access = await accessFor(event, root)
+      const files = await listArtifacts(access.inputs, folder)
+      if (access !== (await accessFor(event, root))) throw new Error('Workspace changed.')
+      return files
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceReadFrontendArtifact,
+    async (event, root, path) => {
+      const access = await accessFor(event, root)
+      const text = await readArtifact(access.inputs, path)
+      if (access !== (await accessFor(event, root))) throw new Error('Workspace changed.')
+      return text
+    },
+  )
+  handle(
+    desktopApiIpcChannels.workspaceOpenFrontendArtifacts,
+    async (event, root, folder) => {
+      const access = await accessFor(event, root)
+      const path = await artifactPath(access.inputs, folder, true)
+      if (!(await stat(path)).isDirectory() || access !== (await accessFor(event, root)))
+        throw new Error('Select a workspace directory.')
+      await openFrontendFolder(path, (dir) => shell.openPath(dir))
+    },
+  )
+  handle(desktopApiIpcChannels.workspacePickFrontendSources, async (event, root) => {
+    const access = await accessFor(event, root)
+    const files = await pickFiles(event, {
+      title: 'Add RTL sources',
+      multiple: true,
+      filters: [
+        { name: 'RTL sources and headers', extensions: ['v', 'sv', 'vh', 'svh'] },
+      ],
+    })
+    if (access !== (await accessFor(event, root))) throw new Error('Project changed.')
+    return access.pick(files ?? [])
+  })
+  handle(desktopApiIpcChannels.workspaceSaveFrontendSources, async (event, value) => {
+    requireBackendMutationAllowed(event)
+    const change = value as FrontendSourceChange
+    const access = await accessFor(event, change?.root)
+    await access.validate(change, async (paths) => {
+      const confirmation = await dialog.showMessageBox(getEventWindow(event), {
+        type: 'question',
+        title: 'External Frontend Sources',
+        message: 'Allow ECC-FE to read these external sources?',
+        detail: [
+          'ECC-FE checks selected sources and archives removed links. Original files are kept.',
+          '',
+          ...paths,
+        ].join('\n'),
+        buttons: ['Cancel', 'Allow read access'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      return confirmation.response === 1
+    })
+    const runtime = services.frontendRpcRuntimeService
+    requireBackendMutationAllowed(event)
+    if (access !== (await accessFor(event, change.root)))
+      throw new Error('Project changed.')
+    if (runtime.isWorkspaceRuntimeActive(change.root))
+      throw new Error('Wait for the current run to finish.')
+    const data = await runtime.updateSources(change)
+    const updated = await inspectFrontendInputs(
+      change.root,
+      async () => data,
+      async () => false,
+    )
+    if (!updated || sourceAccess.get(event.sender) !== access)
+      throw new Error('Project changed. Reopen to check the saved inputs.')
+    const external = (path: string) => !path.startsWith(change.root + '/')
+    if (
+      updated.layout === 'workspace' &&
+      (change.paths.some(external) || access.inputs.selection?.paths?.some(external))
+    ) {
+      try {
+        await registerProjectRoot(event, change.root)
+      } catch (error) {
+        throw new Error(
+          'Inputs were saved. Reopen the workspace to refresh external access.',
+          { cause: error },
+        )
+      }
+      if (sourceAccess.get(event.sender) !== access)
+        throw new Error('Workspace changed after saving.')
+    }
+    if (access.inputs.project) {
+      updated.project =
+        validateRtlProject(updated.root, await runtime.rtlProject(updated.root)) ??
+        undefined
+      if (access !== (await accessFor(event, change.root)))
+        throw new Error('Workspace changed.')
+    }
+    if (previews.get(event.sender) === access.inputs) previews.set(event.sender, updated)
+    sourceAccess.set(event.sender, new FrontendSourceAccess(updated))
+    return updated
+  })
+
   handle(desktopApiIpcChannels.dialogPickDirectory, async (event, options) => {
     return await pickDirectory(
       event,
@@ -2060,9 +2476,13 @@ export function registerIpc(
   })
 
   handle(desktopApiIpcChannels.workspaceRegisterProjectRoot, async (_event, path) => {
-    const projectRoot = await services.workspaceService.registerProjectRoot(
-      path as string,
-    )
+    previews.delete(_event.sender)
+    sourceAccess.delete(_event.sender)
+    return registerProjectRoot(_event, path as string)
+  })
+
+  async function registerProjectRoot(_event: IpcMainInvokeEvent, path: string) {
+    const projectRoot = await services.workspaceService.registerProjectRoot(path)
     if (typeof _event.sender.id === 'number') {
       services.backendWorkspaceService.clearWindow(_event.sender.id)
     }
@@ -2104,7 +2524,7 @@ export function registerIpc(
       }
     }
     return projectRoot
-  })
+  }
 
   handle(desktopApiIpcChannels.workspaceRegisterProjectReadRoot, async (_event, path) => {
     return await services.workspaceService.registerProjectReadRoot(path as string)
@@ -2112,6 +2532,8 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.workspaceClearProjectRoot, async (event) => {
     const sender = event.sender
+    sourceAccess.delete(sender)
+    previews.delete(sender)
     await services.workspaceService.clearProjectRoot()
     if (typeof sender.id === 'number') {
       services.backendWorkspaceService.clearWindow(sender.id)
@@ -2192,10 +2614,42 @@ export function registerIpc(
     desktopApiIpcChannels.workspaceWriteProjectTextFile,
     async (event, path, content) => {
       requireBackendMutationAllowed(event)
-      await services.workspaceService.writeProjectTextFile(
-        path as string,
-        content as string,
-      )
+      const access = sourceAccess.get(event.sender)
+      if (
+        access?.inputs.sourceRoot &&
+        typeof path === 'string' &&
+        access.inputs.selection?.paths?.includes(path)
+      ) {
+        const inputs = access.inputs
+        if (access !== (await accessFor(event, inputs.root)))
+          throw new Error('Workspace changed.')
+        await saveSharedRtl(inputs, path, content, async () => {
+          const confirmation = await dialog.showMessageBox(getEventWindow(event), {
+            type: 'warning',
+            title: 'Save shared RTL source',
+            message: 'Save changes to the original file used by live workspaces?',
+            detail: path,
+            buttons: ['Cancel', 'Save original'],
+            cancelId: 0,
+            defaultId: 0,
+            noLink: true,
+          })
+          if (confirmation.response !== 1) throw new Error('Original file unchanged.')
+          requireBackendMutationAllowed(event)
+          if (
+            access !== (await accessFor(event, inputs.root)) ||
+            inputs.project?.workspaces.some((ws) =>
+              rtlRuntime.isWorkspaceRuntimeActive(ws.root),
+            )
+          )
+            throw new Error('Workspace changed or a run started.')
+        })
+      } else {
+        await services.workspaceService.writeProjectTextFile(
+          path as string,
+          content as string,
+        )
+      }
       invalidateBackendWorkspaceForSender(event.sender)
       services.backendProjectComparisonService.invalidateWorkspace(path as string)
     },
@@ -2819,6 +3273,16 @@ export function registerIpc(
     const designTool = requireDesignTool(runtimeRequest.designTool)
     if (designTool !== 'frontend') {
       throw new Error('Backend workspace creation requires a Product Command')
+    }
+    const parameters = runtimeRequest.payload.parameters as
+      | Record<string, unknown>
+      | undefined
+    if (parameters?.rtl_project_root || parameters?.rtl_revision) {
+      const hello = (await rtlRuntime.rpcHello()) as { capabilities?: string[] }
+      if (!hello.capabilities?.includes('project.rtl_history'))
+        throw new Error(
+          'Update ECC-FE to create a workspace with shared or versioned RTL.',
+        )
     }
     const result = await services.frontendRpcRuntimeService.createWorkspace(
       runtimeRequest.payload,
