@@ -57,7 +57,7 @@ const facts = computed(() => {
       {{
         t(
           'Existing settings are preserved. ECC excludes this parameter from guidance.',
-          '保留原配置，ECC 不对此参数生成调优建议。',
+          '保留原配置，ECC 不对此参数生成调参建议。',
         )
       }}
     </div>

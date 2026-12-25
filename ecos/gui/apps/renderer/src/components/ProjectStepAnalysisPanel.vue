@@ -2,9 +2,9 @@
   <section
     class="step-analysis"
     :class="{ 'has-findings-status': findingsReadStatus }"
-    aria-label="Step analysis"
+    :aria-label="ui('Step analysis')"
   >
-    <nav class="step-rail" aria-label="Flow steps">
+    <nav class="step-rail" :aria-label="ui('Flow steps')">
       <button
         v-for="tab in stepTabs"
         :key="tab.step"
@@ -20,7 +20,7 @@
         :title="stepTabTitle(tab)"
         @click="emit('select-step', tab.step)"
       >
-        <span class="step-rail-name">{{ tab.step }}</span>
+        <span class="step-rail-name">{{ stepTitleFor(tab.step) }}</span>
         <span class="step-rail-mark" :class="stepTabTone(tab)" aria-hidden="true">
           {{ stepTabBadge(tab) }}
         </span>
@@ -28,13 +28,13 @@
     </nav>
 
     <div class="verdict-bar">
-      <div class="workspace-picker" role="group" aria-label="Workspace">
+      <div class="workspace-picker" role="group" :aria-label="ui('Workspace')">
         <button
           type="button"
           class="workspace-cycle"
           :disabled="!canSelectPreviousWorkspace"
-          title="Previous workspace"
-          aria-label="Previous workspace"
+          :title="ui('Previous workspace')"
+          :aria-label="ui('Previous workspace')"
           @click="moveActiveWorkspace(-1)"
         >
           <i class="ri-arrow-left-s-line" aria-hidden="true"></i>
@@ -48,11 +48,11 @@
           :title="
             activeWorkspaceChip
               ? workspaceChipTitle(activeWorkspaceChip)
-              : 'Select workspace'
+              : ui('Select workspace')
           "
           @click="workspacePickerOpen = !workspacePickerOpen"
         >
-          <small>Workspace</small>
+          <small>{{ ui('Workspace') }}</small>
           <span class="workspace-selector-value">
             <i
               class="status-dot"
@@ -67,10 +67,12 @@
             >
               {{ activeWorkspaceChip.findingCount }}
             </em>
-            <small v-if="activeWorkspaceChip?.isBaseline" class="chip-role">base</small>
-            <small v-if="activeWorkspaceChip?.isBest" class="chip-role accent"
-              >best</small
-            >
+            <small v-if="activeWorkspaceChip?.isBaseline" class="chip-role">{{
+              ui('base')
+            }}</small>
+            <small v-if="activeWorkspaceChip?.isBest" class="chip-role accent">{{
+              ui('best')
+            }}</small>
           </span>
           <i
             class="workspace-selector-chevron"
@@ -82,14 +84,14 @@
           type="button"
           class="workspace-cycle"
           :disabled="!canSelectNextWorkspace"
-          title="Next workspace"
-          aria-label="Next workspace"
+          :title="ui('Next workspace')"
+          :aria-label="ui('Next workspace')"
           @click="moveActiveWorkspace(1)"
         >
           <i class="ri-arrow-right-s-line" aria-hidden="true"></i>
         </button>
         <small class="workspace-picker-total"
-          >{{ workspaceChips.length }} workspaces</small
+          >{{ workspaceChips.length }} {{ ui('workspaces') }}</small
         >
 
         <div
@@ -103,8 +105,8 @@
             <input
               v-model="workspacePickerQuery"
               type="search"
-              placeholder="Search workspace"
-              aria-label="Search workspaces"
+              :placeholder="ui('Search workspace')"
+              :aria-label="ui('Search workspaces')"
             />
           </label>
           <ul v-if="visibleWorkspacePickerOptions.length > 0" role="listbox">
@@ -119,7 +121,9 @@
                 @click="selectWorkspaceFromPicker(chip.workspaceId)"
               >
                 <i class="status-dot" :class="chip.tone" aria-hidden="true"></i>
-                <span class="workspace-picker-option-name">{{ chip.workspaceName }}</span>
+                <span data-user-content class="workspace-picker-option-name">{{
+                  chip.workspaceName
+                }}</span>
                 <span class="workspace-picker-option-status">{{ chip.statusLabel }}</span>
                 <em
                   v-if="chip.findingCount > 0"
@@ -128,12 +132,14 @@
                 >
                   {{ chip.findingCount }}
                 </em>
-                <small v-if="chip.isBaseline" class="chip-role">base</small>
-                <small v-if="chip.isBest" class="chip-role accent">best</small>
+                <small v-if="chip.isBaseline" class="chip-role">{{ ui('base') }}</small>
+                <small v-if="chip.isBest" class="chip-role accent">{{
+                  ui('best')
+                }}</small>
               </button>
             </li>
           </ul>
-          <p v-else class="workspace-picker-empty">No matching workspace.</p>
+          <p v-else class="workspace-picker-empty">{{ ui('No matching workspace.') }}</p>
           <button
             v-if="canToggleWorkspacePickerPreview"
             type="button"
@@ -143,14 +149,14 @@
           >
             {{
               workspacePickerShowsAll
-                ? 'Show fewer'
-                : `Show all ${workspacePickerOptions.length}`
+                ? ui('Show fewer')
+                : ui('Show all {0}', workspacePickerOptions.length)
             }}
           </button>
         </div>
       </div>
 
-      <div class="verdict" aria-label="Step verdict">
+      <div class="verdict" :aria-label="ui('Step verdict')">
         <span v-if="verdict.status" class="verdict-badge" :class="verdict.status">
           {{ verdict.label }}
         </span>
@@ -162,7 +168,7 @@
       </div>
     </div>
 
-    <div class="mode-bar" role="tablist" aria-label="Step analysis view">
+    <div class="mode-bar" role="tablist" :aria-label="ui('Step analysis view')">
       <button
         v-for="option in modeOptions"
         :key="option.id"
@@ -190,10 +196,13 @@
     </div>
 
     <div v-if="mode === 'findings'" class="step-body">
-      <section class="issue-pane" aria-label="Issues">
+      <section class="issue-pane" :aria-label="ui('Issues')">
         <header class="pane-header">
-          <span class="pane-title">Issues</span>
-          <div class="severity-filters" aria-label="Filter issues by finding channel">
+          <span class="pane-title">{{ ui('Issues') }}</span>
+          <div
+            class="severity-filters"
+            :aria-label="ui('Filter issues by finding channel')"
+          >
             <button
               v-for="filter in issueFilters"
               :key="filter.id"
@@ -229,7 +238,7 @@
         <p v-else class="pane-empty">{{ issueEmptyMessage }}</p>
       </section>
 
-      <section class="evidence-pane" aria-label="Evidence">
+      <section class="evidence-pane" :aria-label="ui('Evidence')">
         <article
           v-if="evidenceIssue"
           class="evidence-card"
@@ -237,14 +246,16 @@
         >
           <header>
             <strong class="evidence-kind">{{ evidenceIssue.kind }}</strong>
-            <span v-if="evidenceIssue.blocking" class="evidence-flag">blocking</span>
+            <span v-if="evidenceIssue.blocking" class="evidence-flag">{{
+              ui('blocking')
+            }}</span>
             <span v-if="evidenceIssue.severity" class="evidence-severity">
               {{ evidenceIssue.severity }}
             </span>
           </header>
           <dl class="evidence-facts">
             <div>
-              <dt>Actual</dt>
+              <dt>{{ ui('Actual') }}</dt>
               <dd class="mono strong">{{ evidenceIssue.actual }}</dd>
             </div>
             <div v-if="evidenceIssue.expected">
@@ -252,11 +263,11 @@
               <dd class="mono">{{ evidenceIssue.expected }}</dd>
             </div>
             <div v-if="evidenceIssue.condition">
-              <dt>Pass condition</dt>
+              <dt>{{ ui('Pass condition') }}</dt>
               <dd class="mono">{{ evidenceIssue.condition }}</dd>
             </div>
             <div>
-              <dt>Source</dt>
+              <dt>{{ ui('Source') }}</dt>
               <dd class="mono">
                 {{ evidenceIssue.location ?? evidenceIssue.source }}
                 <span v-if="evidenceMetricId(evidenceIssue)" class="evidence-metric-id">
@@ -272,7 +283,7 @@
         </article>
         <p v-else-if="!selectedIssue" class="pane-empty">{{ evidenceEmptyMessage }}</p>
 
-        <section class="evidence-block" aria-label="Step metrics">
+        <section class="evidence-block" :aria-label="ui('Step metrics')">
           <header class="pane-header">
             <span class="pane-title">Metrics</span>
             <small>{{ metricsCaption }}</small>
@@ -302,7 +313,7 @@
           <p v-else class="pane-empty">
             {{
               evidenceEmptyState ??
-              `No V3 metrics were reported for ${selectedStep} in this workspace.`
+              `No V3 metrics were reported for ${stepTitleFor(selectedStep)} in this workspace.`
             }}
           </p>
         </section>
@@ -350,10 +361,12 @@
       </section>
     </div>
 
-    <section v-else class="compare-view" aria-label="Cross-workspace comparison">
+    <section v-else class="compare-view" :aria-label="ui('Cross-workspace comparison')">
       <header class="compare-summary">
         <div class="compare-summary-head">
-          <span class="pane-title">{{ selectedStep }} across workspaces</span>
+          <span class="pane-title"
+            >{{ stepTitleFor(selectedStep) }} {{ ui('across workspaces') }}</span
+          >
           <small class="compare-caption">{{ compareCaption }}</small>
           <span
             v-if="activeCompareVerdict"
@@ -365,10 +378,12 @@
               <strong>{{
                 abbreviateWorkspaceName(activeCompareVerdict.workspaceName)
               }}</strong>
-              <small v-if="activeCompareVerdict.isBaseline" class="chip-role">base</small>
-              <small v-if="activeCompareVerdict.isBest" class="chip-role accent"
-                >best</small
-              >
+              <small v-if="activeCompareVerdict.isBaseline" class="chip-role">{{
+                ui('base')
+              }}</small>
+              <small v-if="activeCompareVerdict.isBest" class="chip-role accent">{{
+                ui('best')
+              }}</small>
             </span>
             <span
               v-if="activeCompareVerdict.segments.length > 0"
@@ -385,7 +400,11 @@
             <small class="verdict-card-summary">{{ activeCompareVerdict.summary }}</small>
           </span>
           <small v-else class="compare-no-baseline">
-            No baseline workspace is set, so no value here can be read as better or worse.
+            {{
+              ui(
+                'No baseline workspace is set, so no value here can be read as better or worse.',
+              )
+            }}
           </small>
         </div>
 
@@ -393,7 +412,7 @@
           <div
             class="compare-column-filters"
             role="group"
-            aria-label="Which workspaces to compare"
+            :aria-label="ui('Which workspaces to compare')"
           >
             <button
               v-for="option in columnFilterOptions"
@@ -415,8 +434,8 @@
             <input
               v-model="columnQuery"
               type="search"
-              placeholder="Filter workspaces"
-              aria-label="Filter comparison columns by workspace name"
+              :placeholder="ui('Filter workspaces')"
+              :aria-label="ui('Filter comparison columns by workspace name')"
             />
           </label>
 
@@ -428,16 +447,16 @@
             :aria-pressed="onlyDiffering"
             @click="onlyDiffering = !onlyDiffering"
           >
-            Only differing {{ compareMatrix.differingCount }}
+            {{ ui('Only differing') }} {{ compareMatrix.differingCount }}
           </button>
           <button
             v-if="compareScopeIsNarrowed"
             type="button"
             class="scope-reset"
-            title="Show every workspace again, in the project's own order"
+            :title="ui('Show every workspace again, in the project\'s own order')"
             @click="resetCompareScope"
           >
-            Reset
+            {{ ui('Reset') }}
           </button>
           <small class="compare-column-count">{{ compareColumnCount }}</small>
         </div>
@@ -452,7 +471,7 @@
           :aria-rowcount="compareVisibleRowCount + compareGroups.length + 1"
         >
           <div class="compare-row" role="row" :style="compareGridStyle">
-            <div role="columnheader" class="compare-corner">Metric</div>
+            <div role="columnheader" class="compare-corner">{{ ui('Metric') }}</div>
             <div
               v-for="column in compareMatrix.columns"
               :key="column.workspaceId"
@@ -471,8 +490,8 @@
                 <span class="compare-head-name">
                   {{ abbreviateWorkspaceName(column.workspaceName) }}
                 </span>
-                <small v-if="column.isBaseline">base</small>
-                <small v-else-if="column.isBest" class="accent">best</small>
+                <small v-if="column.isBaseline">{{ ui('base') }}</small>
+                <small v-else-if="column.isBest" class="accent">{{ ui('best') }}</small>
               </button>
             </div>
           </div>
@@ -531,7 +550,7 @@
                 >
                   <span class="compare-value">
                     <strong>{{ cell.value }}</strong>
-                    <small v-if="cell.leads" class="lead-flag">best</small>
+                    <small v-if="cell.leads" class="lead-flag">{{ ui('best') }}</small>
                   </span>
                   <small v-if="cell.delta" class="compare-delta" :class="cell.deltaTone">
                     {{ cell.delta }}
@@ -560,20 +579,32 @@
       </div>
 
       <footer class="compare-legend">
-        <span><i class="legend-swatch good"></i>Better than the baseline</span>
+        <span
+          ><i class="legend-swatch good"></i>{{ ui('Better than the baseline') }}</span
+        >
         <span><i class="legend-swatch bad"></i>Worse</span>
         <span>
           <i class="legend-swatch neutral"></i>
-          No reported direction, so the bar shows only which way the value moved
+          {{
+            ui('No reported direction, so the bar shows only which way the value moved')
+          }}
         </span>
-        <span>Full bar = {{ barFullScalePercent }}% change or more</span>
-        <span class="compare-legend-hint">Click a metric to rank the columns by it</span>
+        <span
+          >{{ ui('Full bar =') }} {{ barFullScalePercent
+          }}{{ ui('% change or more') }}</span
+        >
+        <span class="compare-legend-hint">{{
+          ui('Click a metric to rank the columns by it')
+        }}</span>
       </footer>
     </section>
   </section>
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import {
   abbreviateWorkspaceName,
@@ -686,14 +717,14 @@ const issueEmptyMessage = computed(
   () =>
     evidenceEmptyState.value ??
     (issueCounts.value.total === 0
-      ? `No findings reported for ${props.selectedStep} in this workspace.`
+      ? `No findings reported for ${stepTitleFor(props.selectedStep)} in this workspace.`
       : 'No findings match this filter.'),
 )
 const evidenceEmptyMessage = computed(
   () =>
     evidenceEmptyState.value ??
     (issueCounts.value.total === 0
-      ? `No findings reported for ${props.selectedStep} in this workspace.`
+      ? `No findings reported for ${stepTitleFor(props.selectedStep)} in this workspace.`
       : 'No findings match this filter.'),
 )
 
@@ -875,8 +906,8 @@ const compareVisibleRowCount = computed(() =>
 )
 const compareEmptyMessage = computed(() =>
   compareMatrix.value.rowCount === 0
-    ? `No V3 metrics were reported for ${props.selectedStep} in the workspaces shown.`
-    : `Every ${props.selectedStep} metric matches the baseline.`,
+    ? `No V3 metrics were reported for ${stepTitleFor(props.selectedStep)} in the workspaces shown.`
+    : `Every ${stepTitleFor(props.selectedStep)} metric matches the baseline.`,
 )
 const modeOptions = computed(() => [
   {
@@ -887,15 +918,15 @@ const modeOptions = computed(() => [
   },
   {
     id: 'compare' as const,
-    label: 'Compare',
+    label: ui('Compare'),
     count: compareMatrix.value.rowCount === 0 ? null : compareMatrix.value.differingCount,
     tone: 'neutral',
   },
 ])
 const modeHint = computed(() =>
   mode.value === 'findings'
-    ? `${activeWorkspace.value?.workspaceName ?? 'No workspace'} · ${props.selectedStep}`
-    : `${compareMatrix.value.columns.length} workspaces · ${props.selectedStep}`,
+    ? `${activeWorkspace.value?.workspaceName ?? 'No workspace'} · ${stepTitleFor(props.selectedStep)}`
+    : `${compareMatrix.value.columns.length} workspaces · ${stepTitleFor(props.selectedStep)}`,
 )
 const metricsCaption = computed(() => {
   const name = activeWorkspace.value?.workspaceName ?? 'No workspace'
@@ -994,11 +1025,12 @@ function stepTabBadge(tab: StepTab): string {
 
 function stepTabTitle(tab: StepTab): string {
   if (tab.analysisAvailability === 'unavailable')
-    return `${tab.step}: analysis unavailable`
-  if (tab.analysisAvailability === 'incomplete') return `${tab.step}: analysis incomplete`
+    return `${stepTitleFor(tab.step)}: analysis unavailable`
+  if (tab.analysisAvailability === 'incomplete')
+    return `${stepTitleFor(tab.step)}: analysis incomplete`
   if (tab.analysisAvailability === 'pending')
-    return `${tab.step}: analysis details load when selected`
-  return `${tab.step}: ${tab.findingCount} findings, ${tab.blockingCount} listed as blocking`
+    return `${stepTitleFor(tab.step)}: analysis details load when selected`
+  return `${stepTitleFor(tab.step)}: ${tab.findingCount} findings, ${tab.blockingCount} listed as blocking`
 }
 
 function workspaceChipTitle(chip: StepWorkspaceChip): string {

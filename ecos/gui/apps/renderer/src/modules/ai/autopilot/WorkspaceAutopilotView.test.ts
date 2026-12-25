@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from 'vitest'
+import { installDomTranslator } from '@/i18n/dom'
+import { useI18n } from '@/i18n'
+import { afterEach, expect, it, vi, beforeEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia } from 'pinia'
@@ -37,6 +39,9 @@ afterEach(() => {
   readFlow.mockReset()
   vi.clearAllMocks()
 })
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 enableAutoUnmount(afterEach)
 const sessionId = 'ap-123'
 const input = { projectRoot, sessionId }
@@ -261,9 +266,7 @@ it('detects a running manual flow and defaults to attach_active with its runId',
   expect((modeSelect.element as HTMLSelectElement).value).toBe('attach_active')
   expect(modeSelect.attributes('disabled')).toBeDefined()
   expect(view.findAll('input[type=checkbox]')).toHaveLength(0)
-  expect(view.get('button[type=submit]').text()).toContain(
-    '接管当前运行并启动 AI Autopilot',
-  )
+  expect(view.get('button[type=submit]').text()).toContain('接管当前运行并启动 AI 托管')
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
@@ -422,7 +425,7 @@ it('defaults existing workspace progress to resume_existing and allows switching
   )
   const modeSelect = view.get('select[aria-label="启动方式"]')
   expect((modeSelect.element as HTMLSelectElement).value).toBe('resume_existing')
-  expect(view.get('button[type=submit]').text()).toContain('从当前进度续接 AI Autopilot')
+  expect(view.get('button[type=submit]').text()).toContain('从当前进度续接 AI 托管')
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
@@ -434,7 +437,7 @@ it('defaults existing workspace progress to resume_existing and allows switching
   expect(api.startAutopilot.mock.calls[0][0]).not.toHaveProperty('attachRunId')
   api.startAutopilot.mockClear()
   await modeSelect.setValue('fresh')
-  expect(view.get('button[type=submit]').text()).toContain('启动 AI Autopilot')
+  expect(view.get('button[type=submit]').text()).toContain('启动 AI 托管')
   await view.get('form').trigger('submit')
   await flushPromises()
   expect(api.startAutopilot).toHaveBeenCalledWith(
@@ -720,7 +723,7 @@ it('refreshes status, repair rounds and live step progress after accepting a rec
   api.getAutopilot.mockResolvedValue(resumedRepair)
   await click(view, '85 MHz')
   await vi.waitFor(() =>
-    expect(view.text()).toContain('第 2 轮修复 · 正在执行：Place（已完成 1 / 3 步）'),
+    expect(view.text()).toContain('第 2 轮修复 · 正在执行：Placement（已完成 1 / 3 步）'),
   )
   expect(view.text()).toContain('实时播报 · 第 2 轮修复')
   expect(view.text()).toContain('design.frequency_mhz=85')
@@ -875,4 +878,25 @@ it('passes useMpc66 and project default frequency to AutopilotLaunch and normali
       targetFrequencyMhz: 240,
     }),
   )
+})
+
+it('switches the workspace launch view and its mirrored stages without resetting the form', async () => {
+  const { view } = await render([], '?launch=1', 'systemd_user')
+  const stop = installDomTranslator(view.element)
+  try {
+    const hours = view.get('input[type=number]')
+    await hours.setValue(6)
+    const initial = view.text()
+    expect(initial).toContain('systemd --user 后台常驻')
+    useI18n().setLocale('en')
+    await flushPromises()
+    expect(view.text()).not.toMatch(/\p{Script=Han}/u)
+    expect(view.text()).toContain('Run as systemd --user daemon')
+    useI18n().setLocale('zh-CN')
+    await flushPromises()
+    expect(view.text()).toBe(initial)
+    expect(hours.element).toHaveProperty('value', '6')
+  } finally {
+    stop()
+  }
 })

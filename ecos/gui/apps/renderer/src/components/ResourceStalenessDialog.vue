@@ -2,7 +2,7 @@
   <Dialog
     :visible="request !== null"
     modal
-    header="Resource Updates Available"
+    :header="ui('Resource Updates Available')"
     :style="{ width: 'min(520px, calc(100vw - 32px))' }"
     :contentStyle="{ padding: '20px 24px' }"
     :closable="!busy"
@@ -12,8 +12,12 @@
   >
     <div v-if="request" class="staleness-content">
       <p class="staleness-description">
-        Updates are available for resources used by the {{ request.runLabel }}. Running
-        with the installed versions keeps current behavior; updating first is recommended.
+        {{ ui('Updates are available for resources used by the') }} {{ request.runLabel
+        }}{{
+          ui(
+            '. Running with the installed versions keeps current behavior; updating first is recommended.',
+          )
+        }}
       </p>
 
       <ul class="staleness-list">
@@ -37,12 +41,15 @@
       <p v-if="updateError" class="staleness-error">{{ updateError }}</p>
       <p v-if="!allUpdatable" class="staleness-hint">
         <template v-if="needsPdkReconfiguration">
-          PDK version upgrades require a new project binding and workspace configuration.
-          Install the new version in Resource Manager, then reconfigure the workspace.
+          {{
+            ui(
+              'PDK version upgrades require a new project binding and workspace configuration. Install the new version in Resource Manager, then reconfigure the workspace.',
+            )
+          }}
         </template>
-        <template v-else
-          >Some resources can only be updated from Resource Manager.</template
-        >
+        <template v-else>{{
+          ui('Some resources can only be updated from Resource Manager.')
+        }}</template>
       </p>
 
       <div class="staleness-actions">
@@ -52,7 +59,7 @@
           :disabled="busy"
           @click="dismiss"
         >
-          Cancel
+          {{ ui('Cancel') }}
         </button>
         <button
           type="button"
@@ -61,7 +68,7 @@
           @click="confirmRunAnyway"
         >
           <i v-if="runningAnyway" class="ri-loader-4-line staleness-spinner" />
-          <span>{{ runningAnyway ? 'Starting…' : 'Run anyway' }}</span>
+          <span>{{ runningAnyway ? ui('Starting…') : ui('Run anyway') }}</span>
         </button>
         <button
           type="button"
@@ -70,7 +77,7 @@
           @click="updateAndRun"
         >
           <i v-if="updating" class="ri-loader-4-line staleness-spinner" />
-          <span>{{ updating ? 'Updating…' : 'Update and run' }}</span>
+          <span>{{ updating ? 'Updating…' : ui('Update and run') }}</span>
         </button>
       </div>
     </div>
@@ -78,6 +85,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Dialog from 'primevue/dialog'

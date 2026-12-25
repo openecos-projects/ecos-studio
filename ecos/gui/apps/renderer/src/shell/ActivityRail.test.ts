@@ -41,7 +41,7 @@ describe('ActivityRail', () => {
     expect(workspace.attributes('aria-description')).toContain('Open a workspace')
     await workspace.trigger('click')
     expect(wrapper.emitted('open-workspace')).toBeUndefined()
-    await wrapper.get('[aria-label="RTL Quick Assessment"]').trigger('click')
+    await wrapper.get('[aria-label="RTL Quick Estimate"]').trigger('click')
     await expect.poll(() => router.currentRoute.value.path).toBe('/area-estimate')
     await wrapper.get('[aria-label="Projects"]').trigger('click')
     await router.isReady()

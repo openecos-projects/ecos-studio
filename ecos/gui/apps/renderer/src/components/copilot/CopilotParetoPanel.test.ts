@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 
 import { mount } from '@vue/test-utils'
 import type { CopilotSweepCandidate, CopilotSweepComparison } from '@ecos-studio/shared'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import CopilotParetoPanel from './CopilotParetoPanel.vue'
 
 const metrics = {
@@ -63,6 +64,9 @@ const comparison: CopilotSweepComparison = {
   adoptRequiresConfirmation: true,
 }
 
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 describe('Copilot Pareto panel', () => {
   it('plots measured candidates and the clean frontier, exposes full metrics and selects by keyboard', async () => {
     const wrapper = mount(CopilotParetoPanel, {
@@ -93,7 +97,7 @@ describe('Copilot Pareto panel', () => {
     expect(point.attributes('aria-pressed')).toBe('true')
     expect(inspect.text()).toContain('cand-dominated')
     await wrapper.findAll('tbody .select').slice(-1)[0]!.trigger('click')
-    expect(inspect.text()).toContain('失败步骤 route')
+    expect(inspect.text()).toContain('失败步骤 Routing')
   })
 
   it('uses a common fallback axis and keeps comparisons usable with missing measurements', async () => {
@@ -104,7 +108,7 @@ describe('Copilot Pareto panel', () => {
     const wrapper = mount(CopilotParetoPanel, {
       props: { comparison: withoutArea, policy: 'read-only' },
     })
-    expect(wrapper.get('svg').text()).toContain('Utilization')
+    expect(wrapper.get('svg').text()).toContain('利用率')
     await wrapper.setProps({
       comparison: {
         ...withoutArea,

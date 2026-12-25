@@ -3,6 +3,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatLocale } from '@/i18n/messages'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import * as echarts from 'echarts/core'
@@ -45,7 +46,7 @@ const chartHeight = computed(
 
 function compactNumber(value: number): string {
   if (!Number.isFinite(value)) return '--'
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat(formatLocale(), {
     notation: Math.abs(value) >= 10000 ? 'compact' : 'standard',
     maximumFractionDigits: 1,
   }).format(value)

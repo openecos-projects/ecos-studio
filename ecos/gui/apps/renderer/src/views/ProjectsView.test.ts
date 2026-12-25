@@ -1028,7 +1028,7 @@ describe('ProjectsView background lifecycle integration', () => {
   })
 
   it.each([
-    ['en', 'Tuning advisor'],
+    ['en', 'Tuning Advisor'],
     ['zh-CN', '调参建议'],
   ] as const)(
     'opens the tuning advisor for the selected backend workspace in %s',
@@ -1193,8 +1193,12 @@ describe('ProjectsView background lifecycle integration', () => {
     }
 
     it.each([
-      ['projects-new-simple-mode', 'local_intake', '导入本地 RTL'],
-      ['projects-new-rtl-studio', 'rtl_studio', 'RTL Studio · AI 生成新项目'],
+      ['projects-new-simple-mode', 'local_intake', 'Import local RTL'],
+      [
+        'projects-new-rtl-studio',
+        'rtl_studio',
+        'RTL Studio · Generate a new project with AI',
+      ],
     ])(
       'opens the creation shortcut %s inside the dialog header',
       async (testId, id, label) => {
@@ -1945,9 +1949,9 @@ describe('ProjectsView background lifecycle integration', () => {
       const wrapper = await openBranchPopover()
 
       // Unstart rows may still carry stale artifacts from an earlier run.
-      expect((popoverRow(wrapper, 'place').element as HTMLButtonElement).disabled).toBe(
-        true,
-      )
+      expect(
+        (popoverRow(wrapper, 'Placement').element as HTMLButtonElement).disabled,
+      ).toBe(true)
       expect(
         (popoverRow(wrapper, 'Floorplan').element as HTMLButtonElement).disabled,
       ).toBe(true)
@@ -1956,7 +1960,7 @@ describe('ProjectsView background lifecycle integration', () => {
       expect((ctsRow.element as HTMLButtonElement).disabled).toBe(true)
       expect(ctsRow.find('.popover-step-add').exists()).toBe(false)
 
-      const routeRow = popoverRow(wrapper, 'route')
+      const routeRow = popoverRow(wrapper, 'Routing')
       expect((routeRow.element as HTMLButtonElement).disabled).toBe(false)
       expect(routeRow.find('.popover-step-add').exists()).toBe(true)
     })

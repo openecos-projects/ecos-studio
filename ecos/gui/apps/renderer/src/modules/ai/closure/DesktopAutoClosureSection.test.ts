@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core/closure'
@@ -22,6 +23,9 @@ vi.mock('@/api/aiWorkspace', () => ({
   aiWorkspaceApi: { autoClosureStatus, launchAutoClosure, selectBaseline, openCandidate },
 }))
 vi.mock('@/stores/copilotStore', () => ({ useCopilotStore: () => store }))
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
+
 enableAutoUnmount(afterEach)
 const winner = {
   workspaceId: 'cand_closure_9t_timing_9t',

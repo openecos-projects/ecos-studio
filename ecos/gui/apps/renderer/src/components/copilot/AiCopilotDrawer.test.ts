@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 
 import { mount, flushPromises } from '@vue/test-utils'
 import { routerKey } from 'vue-router'
@@ -11,7 +12,7 @@ import type {
   CopilotStreamEvent,
   CopilotSweepComparison,
 } from '@ecos-studio/shared'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { useCopilotStore } from '@/stores/copilotStore'
 import AiCopilotDrawer from './AiCopilotDrawer.vue'
 
@@ -151,6 +152,9 @@ function setup() {
     dispatch: (event: CopilotStreamEvent) => listener?.(event),
   }
 }
+
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
 
 describe('EDA Copilot drawer', () => {
   it('prevents submissions and rechecks after guided setup', async () => {
@@ -379,7 +383,7 @@ it('captures a viewport from the visual request and opens the same step in Chip 
     },
   })
   await flushPromises()
-  expect(wrapper.get('details.capture summary').text()).toMatch(/route.*120 × 80/)
+  expect(wrapper.get('details.capture summary').text()).toMatch(/Routing.*120 × 80/)
   expect(wrapper.get('.capture img').attributes('src')).toBe(dataUrl)
   expect(wrapper.get('.capture-path').text()).toBe('/work/demo/view.png')
   await wrapper.get('details.capture button').trigger('click')
@@ -892,7 +896,7 @@ it('shares Resource Manager progress and cancellation with an open drawer', asyn
   })
   await install
   await flushPromises()
-  expect(wrapper.get('.agent-setup').text()).toContain('Previous profile preserved')
+  expect(wrapper.get('.agent-setup').text()).toContain('已保留原环境')
   expect(ecosup.busy).toBe(false)
   wrapper.unmount()
 })

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import { autopilotStatusLabel, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import type { JourneyState } from '@/components/workbench-v2/workspaceJourney'
@@ -35,16 +37,16 @@ const stages = [
 ]
 const action = computed(() => {
   if (props.state === 'failed')
-    return { stage: 3, label: '检查失败原因', run: () => emit('inspect') }
+    return { stage: 3, label: ui('检查失败原因'), run: () => emit('inspect') }
   if (props.state === 'awaiting_manual_macros')
-    return { stage: 3, label: '打开原生版图放置宏', run: () => emit('inspect') }
+    return { stage: 3, label: ui('打开原生版图放置宏'), run: () => emit('inspect') }
   if (props.state === 'running')
-    return { stage: 3, label: '查看运行进度', run: () => emit('inspect') }
+    return { stage: 3, label: ui('查看运行进度'), run: () => emit('inspect') }
   if (props.state === 'finished' && !props.stale) {
     if (props.layout && !viewed.value)
       return {
         stage: 4,
-        label: '打开 Native Chip Viewer',
+        label: ui('打开版图视图'),
         run: () => {
           emit('viewer')
           viewed.value = true
@@ -52,36 +54,46 @@ const action = computed(() => {
       }
     return {
       stage: 4,
-      label: '检查并导出 Signoff',
+      label: ui('检查并导出 Signoff'),
       run: () => emit('signoff'),
       disabled: props.busy,
     }
   }
-  return { stage: 3, label: '运行后端流程', run: () => emit('run'), disabled: props.busy }
+  return {
+    stage: 3,
+    label: ui('运行后端流程'),
+    run: () => emit('run'),
+    disabled: props.busy,
+  }
 })
 const autopilotLabel = computed(() => {
-  if (props.activeAutopilot) return '查看 AI 托管中'
-  if (props.state === 'running') return '交由 AI 接管当前运行'
-  return 'AI Autopilot 托管流片'
+  if (props.activeAutopilot) return ui('查看 AI 托管中')
+  if (props.state === 'running') return ui('交由 AI 接管当前运行')
+  return ui('AI 托管流片')
 })
 const autopilotTitle = computed(() => {
   if (props.activeAutopilot)
-    return `当前工作区 AI Autopilot 托管中（${autopilotStatusLabel(props.activeAutopilot.status as AutopilotStatus)}），点击查看当前 AI Autopilot 托管进度`
+    return ui(
+      '当前工作区 AI 托管中（{0}），点击查看当前 AI 托管进度',
+      ui(autopilotStatusLabel(props.activeAutopilot.status as AutopilotStatus)),
+    )
   if (props.state === 'running')
-    return '当前有手动 Flow 运行中：点击进入 AI Autopilot 页面，可一键接管当前运行，不会中断或重跑'
-  return '进入独立 AI 自动编排页（支持从当前进度续接或全新托管）'
+    return ui(
+      '当前有手动流程运行中：点击进入 AI 托管页面，可一键接管当前运行，不会中断或重跑',
+    )
+  return ui('进入 AI 托管页（支持从当前进度续接或全新托管）')
 })
 </script>
 <template>
-  <section class="guide wb-row" aria-label="流片极简">
-    <strong class="guide-heading">流片极简</strong>
+  <section class="guide wb-row" :aria-label="ui('流片极简')">
+    <strong class="guide-heading">{{ ui('流片极简') }}</strong>
     <ol class="wb-row">
       <li
         v-for="(step, i) in stages"
         :key="step"
         :aria-current="action.stage === i + 1 ? 'step' : undefined"
       >
-        {{ '①②③④'[i] }} {{ step }}
+        {{ '①②③④'[i] }} {{ ui(step) }}
       </li>
     </ol>
     <button
@@ -99,7 +111,7 @@ const autopilotTitle = computed(() => {
       :disabled="store.switchingMode || !store.status"
       @click="store.setExperienceMode('expert')"
     >
-      切到 EDA 专家视图
+      {{ ui('切到 EDA 专家视图') }}
     </button>
   </section>
 </template>

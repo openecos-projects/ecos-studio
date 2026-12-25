@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
@@ -60,7 +61,8 @@ const container = computed(() =>
             class="px-3 py-2"
           >
             <div>
-              {{ change.stepLabel }} · {{ formatParameterTitle(change.param, t) }}
+              {{ stepTitleFor(change.stepLabel) }} ·
+              {{ formatParameterTitle(change.param, t) }}
             </div>
             <div class="font-mono text-[10px] break-all text-(--text-secondary)">
               {{ change.param }}
@@ -84,7 +86,7 @@ const container = computed(() =>
             :key="step.stepId"
             class="rounded-full border border-(--border-color) px-2 py-1"
           >
-            {{ step.label }}
+            {{ stepTitleFor(step.label) }}
           </li>
         </ul>
       </section>
@@ -119,7 +121,7 @@ const container = computed(() =>
           preview.startsWithFirstStep
             ? t('stepConfigSaveAndRerunFull')
             : t('stepConfigSaveAndRerunStep', {
-                step: preview.earliestStepLabel ?? preview.earliestStepId,
+                step: stepTitleFor(preview.earliestStepLabel ?? preview.earliestStepId),
               })
         }}
       </button>

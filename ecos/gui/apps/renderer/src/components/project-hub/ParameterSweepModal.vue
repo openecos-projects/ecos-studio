@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref } from 'vue'
 import Dialog from 'primevue/dialog'
 import { flowStepRegistry } from '@ecos-studio/shared'
@@ -67,6 +68,7 @@ const result = computed(() =>
         ><span>{{ t('source') }}</span
         ><select v-model="sourceWorkspaceId" :disabled="busy || !!recipe">
           <option
+            data-user-content
             v-for="workspace in workspaces"
             :key="workspace.id"
             :value="workspace.id"
@@ -108,7 +110,7 @@ const result = computed(() =>
           :placeholder="kind === 'frequency' ? '80, 100, 120' : '0.55, 0.65, 0.75'"
       /></label>
       <div v-if="result.plan" class="hub-row hub-span" aria-live="polite">
-        <strong>{{ t('startStep') }} · {{ result.plan.fromStep }}</strong>
+        <strong>{{ t('startStep') }} · {{ stepTitleFor(result.plan.fromStep) }}</strong>
         <span
           v-for="variant in result.plan.variants"
           :key="variant.id"

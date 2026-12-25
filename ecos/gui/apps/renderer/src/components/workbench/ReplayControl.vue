@@ -3,7 +3,7 @@
     v-if="enabled"
     type="button"
     class="replay-entry"
-    title="Layout Replay"
+    :title="ui('Layout Replay')"
     :disabled="busy"
     @click="openReplay"
   >
@@ -11,7 +11,7 @@
       :class="busy ? 'ri-loader-4-line replay-spinner' : 'ri-play-circle-line'"
       aria-hidden="true"
     />
-    {{ busy ? 'Opening Replay…' : 'Replay' }}
+    {{ busy ? ui('Opening Replay…') : ui('Replay') }}
   </button>
   <Dialog
     :visible="showLoading"
@@ -19,7 +19,7 @@
     :closable="false"
     :close-on-escape="false"
     :draggable="false"
-    header="Preparing Layout Replay"
+    :header="ui('Preparing Layout Replay')"
     :style="{ width: '440px', maxWidth: '90vw' }"
   >
     <div class="replay-loading" role="status" aria-live="polite">
@@ -33,7 +33,7 @@
       <div
         class="replay-loading-track"
         role="progressbar"
-        aria-label="Replay preparation"
+        :aria-label="ui('Replay preparation')"
         :aria-valuenow="progressPercent"
         :aria-valuemin="0"
         :aria-valuemax="100"
@@ -42,19 +42,23 @@
       </div>
       <div class="replay-loading-counts">
         <span>{{
-          progress?.steps ? 'Step ' + progress.step + ' / ' + progress.steps : 'Steps: —'
+          progress?.steps
+            ? ui('Step') + ' ' + progress.step + ' / ' + progress.steps
+            : ui('Steps: —')
         }}</span>
         <span>{{
           progress?.frames
             ? 'Frame ' + progress.frame + ' / ' + progress.frames
-            : 'Frames: —'
+            : ui('Frames: —')
         }}</span>
       </div>
       <div class="replay-loading-footer">
         <span>Elapsed {{ elapsed }}s</span>
-        <span>Large designs may take longer</span>
+        <span>{{ ui('Large designs may take longer') }}</span>
       </div>
-      <p v-if="stalled" role="alert">No new loading progress for 30 seconds.</p>
+      <p v-if="stalled" role="alert">
+        {{ ui('No new loading progress for 30 seconds.') }}
+      </p>
       <button type="button" class="replay-entry replay-dismiss" @click="dismissLoading">
         Dismiss
       </button>
@@ -63,17 +67,19 @@
   <Dialog
     v-model:visible="showError"
     modal
-    header="Layout Replay"
+    :header="ui('Layout Replay')"
     :style="{ width: '400px' }"
   >
     <p role="alert">{{ error }}</p>
     <p v-if="missingCapture">
-      Replay becomes available after a run with capture enabled completes.
+      {{ ui('Replay becomes available after a run with capture enabled completes.') }}
     </p>
   </Dialog>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ReplayLoadingProgress } from '@ecos-studio/shared'
 import Dialog from 'primevue/dialog'

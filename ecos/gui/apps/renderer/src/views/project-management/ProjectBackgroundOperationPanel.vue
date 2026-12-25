@@ -2,7 +2,7 @@
   <section
     v-if="operation || finalization"
     class="operation-shell"
-    aria-label="Background Operation"
+    :aria-label="ui('Background Operation')"
   >
     <div class="operation-panel" :class="{ attention: needsAttention }">
       <span class="operation-state" role="status">
@@ -13,15 +13,18 @@
         operation?.currentStep || operation?.step || 'Workspace finalization'
       }}</strong>
       <span class="operation-kind">{{
-        operation?.kind === 'step' ? 'Step run' : 'Full Flow'
+        operation?.kind === 'step' ? ui('Step run') : ui('Full Flow')
       }}</span>
-      <span class="operation-workspace" :title="operation?.workspaceDirectory">{{
-        workspaceName
-      }}</span>
+      <span
+        data-user-content
+        class="operation-workspace"
+        :title="operation?.workspaceDirectory"
+        >{{ workspaceName }}</span
+      >
       <span
         v-if="operation"
         class="operation-time"
-        :title="`Started ${formatTime(operation.createdAt)}`"
+        :title="ui('Started {0}', formatTime(operation.createdAt))"
         >{{ formatTime(operation.updatedAt) }}</span
       >
       <span
@@ -36,12 +39,12 @@
           v-if="operation && operation.interruptibility !== 'forbidden'"
           type="button"
           class="operation-action"
-          aria-label="Cancel background Flow"
+          :aria-label="ui('Cancel background Flow')"
           :disabled="operation.cancelRequested || busy"
           @click="cancelOperation"
         >
           <i class="ri-stop-circle-line" aria-hidden="true"></i>
-          {{ operation.cancelRequested ? 'Cancelling' : 'Cancel' }}
+          {{ operation.cancelRequested ? ui('Cancelling') : ui('Cancel') }}
         </button>
         <button
           v-if="finalization?.state === 'snapshot-failed'"
@@ -51,16 +54,16 @@
           @click="retrySnapshot"
         >
           <i class="ri-refresh-line" aria-hidden="true"></i>
-          Retry Snapshot
+          {{ ui('Retry Snapshot') }}
         </button>
         <button
           type="button"
           class="operation-action primary"
-          aria-label="Open Workspace"
+          :aria-label="ui('Open Workspace')"
           @click="$emit('open-workspace')"
         >
           <i class="ri-arrow-right-up-line" aria-hidden="true"></i>
-          Open Workspace
+          {{ ui('Open Workspace') }}
         </button>
       </div>
     </div>
@@ -68,6 +71,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, formatLocale } from '@/i18n/messages'
+
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -108,9 +113,10 @@ const workspaceName = computed(
 )
 const needsAttention = computed(() => finalization.value?.state === 'snapshot-failed')
 const stateText = computed(() => {
-  if (operation.value?.cancelRequested) return 'Cancelling'
-  if (operation.value) return operation.value.state === 'queued' ? 'Queued' : 'Running'
-  return needsAttention.value ? 'Needs attention' : 'Finalizing'
+  if (operation.value?.cancelRequested) return ui('Cancelling')
+  if (operation.value)
+    return operation.value.state === 'queued' ? 'Queued' : ui('Running')
+  return needsAttention.value ? ui('Needs attention') : 'Finalizing'
 })
 const stateIcon = computed(() => {
   if (needsAttention.value) return 'ri-error-warning-line'
@@ -126,8 +132,8 @@ async function cancelOperation(): Promise<void> {
 
   await runAction(async () => {
     const accepted = await requestConfirmation({
-      title: 'Cancel background Flow?',
-      message: `Cancel the Flow running in ${workspaceName.value}?`,
+      title: ui('Cancel background Flow?'),
+      message: ui('Cancel the Flow running in {0}?', workspaceName.value),
       confirmLabel: 'Cancel Flow',
       cancelLabel: 'Keep running',
       tone: 'warn',
@@ -175,7 +181,7 @@ function normalizePath(path: string): string {
 
 function formatTime(timestamp: number): string {
   const date = new Date(timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp)
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(formatLocale(), {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',

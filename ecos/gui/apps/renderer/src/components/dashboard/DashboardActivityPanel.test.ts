@@ -33,7 +33,7 @@ describe('DashboardActivityPanel', () => {
       'Open',
       'Open',
     ])
-    expect(wrapper.text()).toContain('sta')
+    expect(wrapper.text()).toContain('STA')
     for (const button of buttons.slice(0, 3)) await button.trigger('click')
     expect(wrapper.emitted('open-workspace')).toEqual(
       items.slice(0, 3).map(({ project, action }) => [project, action]),

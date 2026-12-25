@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import type { PpaSummary } from '@ecos-studio/shared'
 import { shallowReactive } from 'vue'
 
@@ -42,7 +43,8 @@ export function comparePpa(after: PpaSummary, before: PpaSummary) {
 
 export function optimizationPrompt(estimate: PpaSummary) {
   return (
-    '请根据以下历史评估核对当前 RTL，分析最差关键路径，预览保持功能一致的流水线优化和仿真验证方案。零线负载估算，仅供参考，非物理签核。' +
-    JSON.stringify(estimate)
+    ui(
+      '请根据以下历史评估核对当前 RTL，分析最差关键路径，预览保持功能一致的流水线优化和仿真验证方案。零线负载估算，仅供参考，非物理签核。',
+    ) + JSON.stringify(estimate)
   )
 }

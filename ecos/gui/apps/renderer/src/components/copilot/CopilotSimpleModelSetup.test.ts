@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { h } from 'vue'
-import { expect, it, vi } from 'vitest'
+import { expect, it, vi, beforeEach, afterEach } from 'vitest'
 import type {
   CopilotConfigSaveInput,
   CopilotProbeResult,
@@ -104,6 +105,9 @@ function setup(encryptionAvailable = false) {
     card: () => wrapper.get('.connection-card').text(),
   }
 }
+
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
 
 it('shows empty, pending, verifying and ready states for a one-click local selection', async () => {
   const { wrapper, status, click, probe, save, pill, card, configure } = setup()

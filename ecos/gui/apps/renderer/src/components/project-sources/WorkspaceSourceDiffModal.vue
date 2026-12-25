@@ -80,7 +80,9 @@ watch(
       <article v-for="file in changes" :key="file.relativePath" class="diff-file">
         <header>
           <span class="diff-pill" :data-status="file.status">{{ t(file.label) }}</span>
-          <strong class="font-mono-tech">{{ file.relativePath }}</strong>
+          <strong data-user-content class="font-mono-tech">{{
+            file.relativePath
+          }}</strong>
         </header>
         <div
           class="diff-code font-mono-tech"

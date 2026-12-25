@@ -1,9 +1,9 @@
+import { stepTitleFor } from '@/i18n/steps'
 import {
   eccCliFlowStepId,
   flowStepRegistry,
   type ProjectWorkspaceFlowState,
 } from '@ecos-studio/shared'
-import { getStepMetadata } from '@/api/type'
 import type { ProjectWorkspace } from '@/utils/projectManagement'
 
 export interface StepChoice {
@@ -20,7 +20,7 @@ export function workspaceStepChoices(
   if (entries.length)
     return entries.map(([name, state]) => ({
       id: eccCliFlowStepId(name),
-      label: getStepMetadata(name)?.label ?? name,
+      label: stepTitleFor(name),
       completed: ['success', 'warning', 'reused', 'skipped'].includes(state),
     }))
   const first = flowStepRegistry.findIndex((s) => s.id === workspace.startStep)
@@ -30,7 +30,7 @@ export function workspaceStepChoices(
     .flatMap((s) =>
       s.eccNames.map((name) => ({
         id: eccCliFlowStepId(name),
-        label: getStepMetadata(name)?.label ?? name,
+        label: stepTitleFor(name),
         completed: false,
       })),
     )

@@ -2,7 +2,9 @@
   <Dialog
     :visible="request !== null"
     modal
-    :header="isRebuildable ? 'Snapshot Rebuild Required' : 'Workspace Identity Mismatch'"
+    :header="
+      isRebuildable ? ui('Snapshot Rebuild Required') : ui('Workspace Identity Mismatch')
+    "
     :style="{ width: 'min(480px, calc(100vw - 32px))' }"
     :contentStyle="{ padding: '20px 24px' }"
     :closable="!rebuilding"
@@ -12,23 +14,33 @@
   >
     <div v-if="request" class="snapshot-recovery-content">
       <p v-if="isRebuildable" class="snapshot-recovery-description">
-        The Engineering Snapshot of this workspace is unreadable or uses an unsupported
-        schema version, so the workspace cannot be opened as-is
-        <code>(snapshot_rebuild_required)</code>. ECOS Studio left the file untouched.
-        Rebuilding deletes <code>home/engineering-snapshot.json</code> and regenerates it
-        from the workspace's flow state on the next open.
+        {{
+          ui(
+            'The Engineering Snapshot of this workspace is unreadable or uses an unsupported schema version, so the workspace cannot be opened as-is',
+          )
+        }}
+        <code>(snapshot_rebuild_required)</code
+        >{{ ui('. ECOS Studio left the file untouched. Rebuilding deletes') }}
+        <code>home/engineering-snapshot.json</code>
+        {{ ui("and regenerates it from the workspace's flow state on the next open.") }}
       </p>
       <p v-else class="snapshot-recovery-description">
-        The Engineering Snapshot belongs to a different workspace identity, which usually
-        means the workspace directory was copied by hand
-        <code>(snapshot_identity_mismatch)</code>. Opening is refused to protect the
-        original workspace's data. To work on a copy, create a new workspace or branch
-        from the Projects view instead.
+        {{
+          ui(
+            'The Engineering Snapshot belongs to a different workspace identity, which usually means the workspace directory was copied by hand',
+          )
+        }}
+        <code>(snapshot_identity_mismatch)</code
+        >{{
+          ui(
+            ". Opening is refused to protect the original workspace's data. To work on a copy, create a new workspace or branch from the Projects view instead.",
+          )
+        }}
       </p>
 
       <dl class="snapshot-recovery-facts">
         <div>
-          <dt>Workspace</dt>
+          <dt>{{ ui('Workspace') }}</dt>
           <dd class="snapshot-recovery-path">{{ request.directory }}</dd>
         </div>
         <div v-if="request.detail && request.detail !== request.code">
@@ -44,7 +56,7 @@
           :disabled="rebuilding"
           @click="dismiss"
         >
-          {{ isRebuildable ? 'Cancel' : 'Close' }}
+          {{ isRebuildable ? ui('Cancel') : ui('Close') }}
         </button>
         <button
           v-if="isRebuildable"
@@ -54,7 +66,7 @@
           @click="rebuild"
         >
           <i v-if="rebuilding" class="ri-loader-4-line snapshot-recovery-spinner" />
-          <span>{{ rebuilding ? 'Rebuilding…' : 'Rebuild Snapshot' }}</span>
+          <span>{{ rebuilding ? 'Rebuilding…' : ui('Rebuild Snapshot') }}</span>
         </button>
       </div>
     </div>
@@ -62,6 +74,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import Dialog from 'primevue/dialog'
 import { SNAPSHOT_REBUILD_REQUIRED } from '@ecos-studio/shared'
@@ -92,7 +106,7 @@ async function rebuild(): Promise<void> {
   } catch (error) {
     showToast({
       severity: 'error',
-      summary: 'Snapshot Rebuild Failed',
+      summary: ui('Snapshot Rebuild Failed'),
       detail: error instanceof Error ? error.message : String(error),
     })
   } finally {

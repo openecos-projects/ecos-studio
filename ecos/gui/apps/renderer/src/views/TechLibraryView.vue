@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, onMounted, ref, watch } from 'vue'
 import { getWorkspaceResourceIndexApi } from '@/api/workspaceResources'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -282,18 +284,18 @@ onMounted(() => {
   <div class="tech-library-view">
     <header class="tech-topbar">
       <div class="title-block">
-        <h1>Tech Library</h1>
+        <h1>{{ ui('Tech Library') }}</h1>
         <div
           class="source-pill font-mono-tech tabular-nums"
           :title="techData?.summary.packageRoot || ''"
         >
           <i class="ri-database-2-line"></i>
-          <span>{{ techData ? sourceLabel : 'Workspace tech package' }}</span>
+          <span>{{ techData ? sourceLabel : ui('Workspace tech package') }}</span>
         </div>
       </div>
       <button class="reload-button" type="button" :disabled="isLoading" @click="loadTech">
         <i :class="isLoading ? 'ri-loader-4-line spin' : 'ri-refresh-line'"></i>
-        <span>Reload</span>
+        <span>{{ ui('Reload') }}</span>
       </button>
     </header>
 
@@ -302,7 +304,7 @@ onMounted(() => {
       class="tech-workbench"
       :class="{ overview: activeSection === 'overview' }"
     >
-      <aside class="tech-nav" aria-label="Tech Library sections">
+      <aside class="tech-nav" :aria-label="ui('Tech Library sections')">
         <button
           v-for="section in sections"
           :key="section.id"
@@ -333,7 +335,7 @@ onMounted(() => {
             }}</strong>
             <span>{{ techData.summary.design || 'Unknown design' }}</span>
           </div>
-          <div class="summary-metrics" aria-label="Tech resource counts">
+          <div class="summary-metrics" :aria-label="ui('Tech resource counts')">
             <div>
               <span>Layers</span>
               <strong class="font-mono-tech tabular-nums">{{
@@ -341,13 +343,13 @@ onMounted(() => {
               }}</strong>
             </div>
             <div>
-              <span>Sites</span>
+              <span>{{ ui('Sites') }}</span>
               <strong class="font-mono-tech tabular-nums">{{
                 techData.summary.siteCount
               }}</strong>
             </div>
             <div>
-              <span>Vias</span>
+              <span>{{ ui('Vias') }}</span>
               <strong class="font-mono-tech tabular-nums">{{
                 techData.summary.viaCount
               }}</strong>
@@ -366,8 +368,12 @@ onMounted(() => {
             <div class="panel-heading">
               <i class="ri-file-list-3-line"></i>
               <div>
-                <h2>Package Summary</h2>
-                <p>Workspace-level technology data loaded from the view package.</p>
+                <h2>{{ ui('Package Summary') }}</h2>
+                <p>
+                  {{
+                    ui('Workspace-level technology data loaded from the view package.')
+                  }}
+                </p>
               </div>
             </div>
             <dl class="overview-list">
@@ -378,10 +384,13 @@ onMounted(() => {
             </dl>
           </section>
 
-          <section class="resource-summary tech-card" aria-label="Tech Library resources">
+          <section
+            class="resource-summary tech-card"
+            :aria-label="ui('Tech Library resources')"
+          >
             <div class="resource-summary-header">
-              <span>Resources</span>
-              <strong>4 groups</strong>
+              <span>{{ ui('Resources') }}</span>
+              <strong>{{ ui('4 groups') }}</strong>
             </div>
             <button
               v-for="section in resourceSections"
@@ -408,12 +417,12 @@ onMounted(() => {
               <i :class="activeSectionConfig.icon"></i>
               <div>
                 <h2>{{ activeSectionConfig.label }}</h2>
-                <span>{{ activeRows.length }} shown</span>
+                <span>{{ activeRows.length }} {{ ui('shown') }}</span>
               </div>
             </div>
             <label class="search-box">
               <i class="ri-search-line"></i>
-              <input v-model="search" type="search" placeholder="Search by name" />
+              <input v-model="search" type="search" :placeholder="ui('Search by name')" />
             </label>
           </div>
 
@@ -457,8 +466,8 @@ onMounted(() => {
             <div v-else class="table-empty">
               <i class="ri-search-eye-line"></i>
               <span
-                >No {{ activeSectionConfig.shortLabel.toLowerCase() }} match this
-                search.</span
+                >{{ ui('No') }} {{ activeSectionConfig.shortLabel.toLowerCase() }}
+                {{ ui('match this search.') }}</span
               >
             </div>
           </div>
@@ -473,8 +482,8 @@ onMounted(() => {
         <section v-if="hasPreview" class="preview-panel tech-card">
           <div class="inspector-heading">
             <div>
-              <span>Preview</span>
-              <strong>{{ selected ? itemName(selected) : 'No selection' }}</strong>
+              <span>{{ ui('Preview') }}</span>
+              <strong>{{ selected ? itemName(selected) : ui('No selection') }}</strong>
             </div>
             <span class="mode-chip font-mono-tech tabular-nums">{{ previewMode }}</span>
           </div>
@@ -506,7 +515,9 @@ onMounted(() => {
 
     <main v-else class="empty-state">
       <i :class="isLoading ? 'ri-loader-4-line spin' : 'ri-database-2-line'"></i>
-      <h2>{{ isLoading ? 'Loading Tech Library' : 'No Tech Library Available' }}</h2>
+      <h2>
+        {{ isLoading ? ui('Loading Tech Library') : ui('No Tech Library Available') }}
+      </h2>
       <p>
         {{
           error ||

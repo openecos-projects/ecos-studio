@@ -1,26 +1,26 @@
 <template>
   <div class="insight-module">
-    <div v-if="!model" class="insight-empty">Waiting for flow data…</div>
+    <div v-if="!model" class="insight-empty">{{ ui('Waiting for flow data…') }}</div>
     <template v-else>
       <div class="resource-summary">
         <div class="resource-kpi">
-          <span>Total runtime</span>
+          <span>{{ ui('Total runtime') }}</span>
           <strong>{{ formatDuration(model.totalRuntimeSeconds) }}</strong>
         </div>
         <div class="resource-kpi">
-          <span>Peak memory</span>
+          <span>{{ ui('Peak memory') }}</span>
           <strong>{{
             model.peakMemoryMb === null ? '--' : formatMemory(model.peakMemoryMb)
           }}</strong>
         </div>
         <div v-if="bottleneckStep" class="resource-kpi is-accent">
-          <span>Bottleneck step</span>
+          <span>{{ ui('Bottleneck step') }}</span>
           <strong>{{ bottleneckStep }}</strong>
         </div>
       </div>
       <div class="resource-chart">
         <FlowTrendChart
-          label="Step runtime and peak memory"
+          :label="ui('Step runtime and peak memory')"
           :categories="stepLabels"
           :series="chartSeries"
           :category-states="stepStates"
@@ -31,19 +31,20 @@
         />
         <label class="resource-log-toggle">
           <input v-model="logScale" type="checkbox" />
-          Log scale
+          {{ ui('Log scale') }}
         </label>
       </div>
       <div class="resource-chart">
         <header class="resource-subheader">
-          <h3>Runtime waterfall</h3>
+          <h3>{{ ui('Runtime waterfall') }}</h3>
           <span class="resource-hint"
-            >cumulative {{ formatDuration(waterfall.completedRuntimeSeconds) }}</span
+            >{{ ui('cumulative') }}
+            {{ formatDuration(waterfall.completedRuntimeSeconds) }}</span
           >
         </header>
         <FlowTrendChart
-          label="Cumulative step runtime"
-          :categories="waterfall.categories"
+          :label="ui('Cumulative step runtime')"
+          :categories="stepLabels"
           :series="waterfallSeries"
           :category-states="stepStates"
           left-unit="s"
@@ -55,6 +56,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import FlowTrendChart from './FlowTrendChart.vue'
 import type { FlowTrendSeries } from './FlowTrendChart.vue'
@@ -68,7 +72,9 @@ const props = defineProps<{ model: StepResourcesModel | null }>()
 
 const logScale = ref(false)
 
-const stepLabels = computed(() => props.model?.steps.map((step) => step.key) ?? [])
+const stepLabels = computed(
+  () => props.model?.steps.map((step) => stepTitleFor(step.name)) ?? [],
+)
 const stepStates = computed(
   () => props.model?.steps.map((step) => flowInsightStepTone(step.state)) ?? [],
 )
@@ -101,7 +107,7 @@ const waterfallSeries = computed<FlowTrendSeries[]>(() => {
     },
     {
       id: 'runtime-completed',
-      label: 'Completed',
+      label: ui('Completed'),
       type: 'bar',
       values: waterfall.value.durations.map((value, index) =>
         index === runningIndex ? null : value,
@@ -111,7 +117,7 @@ const waterfallSeries = computed<FlowTrendSeries[]>(() => {
     },
     {
       id: 'runtime-running',
-      label: 'Running',
+      label: ui('Running'),
       type: 'bar',
       values: waterfall.value.durations.map((value, index) =>
         index === runningIndex ? value : null,
@@ -143,7 +149,7 @@ const bottleneckStep = computed(() => {
   const indices = [model.runtimeBottleneckIndex, model.memoryBottleneckIndex].filter(
     (index) => index >= 0,
   )
-  const names = Array.from(new Set(indices.map((index) => model.steps[index]?.key ?? '')))
+  const names = Array.from(new Set(indices.map((index) => stepLabels.value[index] ?? '')))
   return names.filter(Boolean).join(' / ') || null
 })
 

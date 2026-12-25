@@ -1,8 +1,8 @@
 <template>
-  <section class="workspace-qor" aria-label="Quality of Results">
+  <section class="workspace-qor" :aria-label="ui('Quality of Results')">
     <header class="workspace-qor__header">
       <div>
-        <span>Quality of Results</span>
+        <span>{{ ui('Quality of Results') }}</span>
         <strong>{{ stepLabel }}</strong>
       </div>
       <div class="workspace-qor__signals">
@@ -15,8 +15,14 @@
     </header>
 
     <section v-if="qor.findings.length" class="workspace-qor__section">
-      <header><span>Review Findings</span></header>
-      <ul class="workspace-qor__hotspots" tabindex="0" aria-label="Review findings">
+      <header>
+        <span>{{ ui('Review Findings') }}</span>
+      </header>
+      <ul
+        class="workspace-qor__hotspots"
+        tabindex="0"
+        :aria-label="ui('Review findings')"
+      >
         <li v-for="(finding, index) in qor.findings" :key="index">
           <span>
             <strong>{{ finding.severity }} · {{ finding.code }}</strong>
@@ -39,11 +45,13 @@
     </section>
 
     <section v-if="failedCases.length" class="workspace-qor__section">
-      <header><span>Failed Simulation Cases</span></header>
+      <header>
+        <span>{{ ui('Failed Simulation Cases') }}</span>
+      </header>
       <ul class="workspace-qor__hotspots">
         <li v-for="(testCase, index) in failedCases" :key="index">
           <span>
-            <strong>{{ testCase.name }}</strong>
+            <strong data-user-content>{{ testCase.name }}</strong>
             <p v-if="caseFailure(testCase)">{{ caseFailure(testCase) }}</p>
             <FrontendDiagnosticButton :prompt="casePrompt(testCase)" />
           </span>
@@ -62,8 +70,8 @@
 
       <section class="workspace-qor__section">
         <header>
-          <span>Quality Gates</span>
-          <small>{{ passingGateCount }}/{{ qor.gates.length }} passed</small>
+          <span>{{ ui('Quality Gates') }}</span>
+          <small>{{ passingGateCount }}/{{ qor.gates.length }} {{ ui('passed') }}</small>
         </header>
         <div class="workspace-qor__gates">
           <div v-for="gate in qor.gates" :key="gate.id" class="workspace-qor__gate">
@@ -79,8 +87,8 @@
 
       <section class="workspace-qor__section">
         <header>
-          <span>Measured Results</span>
-          <small>{{ qor.metrics.length }} metrics</small>
+          <span>{{ ui('Measured Results') }}</span>
+          <small>{{ qor.metrics.length }} {{ ui('metrics') }}</small>
         </header>
         <dl class="workspace-qor__metrics">
           <div v-for="metric in qor.metrics" :key="metric.id">
@@ -93,10 +101,10 @@
 
       <section v-if="qor.hotspots.length" class="workspace-qor__section">
         <header>
-          <span>Hotspots</span>
-          <small>{{ qor.hotspots.length }} reported</small>
+          <span>{{ ui('Hotspots') }}</span>
+          <small>{{ qor.hotspots.length }} {{ ui('reported') }}</small>
         </header>
-        <ul class="workspace-qor__hotspots" tabindex="0" aria-label="QoR hotspots">
+        <ul class="workspace-qor__hotspots" tabindex="0" :aria-label="ui('QoR hotspots')">
           <li v-for="hotspot in qor.hotspots" :key="hotspot.id">
             <i :class="frontendQorHotspotIcon(hotspot.severity)" aria-hidden="true"></i>
             <span>
@@ -113,13 +121,15 @@
       <i :class="frontendQorStatusIcon(qor.status)" aria-hidden="true"></i>
       <div>
         <strong>{{ frontendQorStatusLabel(qor.status) }}</strong>
-        <span>No complete QoR artifact set is available for this step.</span>
+        <span>{{ ui('No complete QoR artifact set is available for this step.') }}</span>
       </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed } from 'vue'
 import FrontendDiagnosticButton from '@/components/frontend/FrontendDiagnosticButton.vue'
 import FrontendQorInputSnapshot from '@/components/frontend/FrontendQorInputSnapshot.vue'

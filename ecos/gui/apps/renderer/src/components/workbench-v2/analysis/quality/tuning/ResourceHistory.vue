@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { formatLocale } from '@/i18n/messages'
 import { computed, ref, watch } from 'vue'
 import { duration } from '../../analysisFormat'
 import { formatValue, qualityLabel, qualityTone } from '../qualityLabels'
@@ -42,7 +44,7 @@ const order = ref<'flow' | 'elapsedSeconds' | 'peakRssMiB'>('flow')
 const steps = computed(() => {
   const text = search.value.trim().toLowerCase()
   const rows = history.value.steps.filter((s) =>
-    (s.step + ' ' + s.tool).toLowerCase().includes(text),
+    (s.step + ' ' + stepTitleFor(s.step) + ' ' + s.tool).toLowerCase().includes(text),
   )
   const key = order.value
   if (key !== 'flow') rows.sort((a, b) => (b[key]?.median ?? -1) - (a[key]?.median ?? -1))
@@ -87,6 +89,7 @@ function preview() {
           <tr v-for="w in history.workspaces" :key="w.workspaceId">
             <th scope="row" class="qt-wrap">
               <button
+                data-user-content
                 type="button"
                 class="ea-link"
                 :title="t('Open workspace', '打开工作区')"
@@ -167,7 +170,7 @@ function preview() {
                   :aria-pressed="row.step === selected?.step"
                   @click="chosen = row.step"
                 >
-                  {{ row.step }}
+                  {{ stepTitleFor(row.step) }}
                 </button>
                 <span class="qt-note">{{ row.tool }}</span>
               </th>
@@ -201,7 +204,10 @@ function preview() {
         </table>
       </div>
       <div v-if="selected" class="qt-panel ea-stack" aria-live="polite">
-        <strong>{{ selected.step }} · {{ t('Sample details', '样本依据') }}</strong>
+        <strong
+          >{{ stepTitleFor(selected.step) }} ·
+          {{ t('Sample details', '样本依据') }}</strong
+        >
         <div>
           {{ t('Workspaces', '工作区') }} ·
           <code>{{ selected.sourceIds.join(', ') || '—' }}</code>
@@ -249,7 +255,7 @@ function preview() {
       <div v-if="history.index" class="ea-muted">
         {{ t('External index', '工作区外的项目索引') }} ·
         {{ indexStatus[history.index.status] }} ·
-        {{ history.index.bytes.toLocaleString() }} B ·
+        {{ history.index.bytes.toLocaleString(formatLocale()) }} B ·
         {{ t('Matching / stored', '匹配 / 已存') }} {{ history.index.matched }} /
         {{ history.index.stored }}
         <span class="qt-note">{{

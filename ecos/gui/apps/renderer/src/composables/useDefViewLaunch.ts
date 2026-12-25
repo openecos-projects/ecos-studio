@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { currentStudioTheme } from '@/stores/themeStore'
 import { getDesktopApi } from '@/platform/desktop'
 import { beginChipViewerOpening } from './chipViewerOpeningStatus'
@@ -64,7 +65,7 @@ export async function launchDefView(
     openingStatus.finish()
     deps.showToast({
       severity: 'error',
-      summary: 'DEF View Error',
+      summary: ui('DEF View Error'),
       detail: error instanceof Error ? error.message : String(error),
       life: 15000,
     })

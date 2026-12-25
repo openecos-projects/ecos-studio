@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { formatLocale } from '@/i18n/messages'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 defineProps<{
@@ -41,8 +43,8 @@ function durationSeconds(run: EccRuntimeOperation): string {
       </thead>
       <tbody>
         <tr v-for="run in runs" :key="run.operationId">
-          <td>{{ new Date(toEpochMs(run.createdAt)).toLocaleString() }}</td>
-          <td>{{ run.currentStep || run.step || run.kind }}</td>
+          <td>{{ new Date(toEpochMs(run.createdAt)).toLocaleString(formatLocale()) }}</td>
+          <td>{{ stepTitleFor(run.currentStep || run.step || run.kind) }}</td>
           <td>{{ run.state }}</td>
           <td>{{ run.workspaceRevision ?? '—' }}</td>
           <td>{{ durationSeconds(run) }} s</td>

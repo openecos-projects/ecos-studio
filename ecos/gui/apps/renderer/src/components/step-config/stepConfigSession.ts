@@ -1,5 +1,6 @@
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, reactive, type InjectionKey } from 'vue'
-import { getStepMetadata, StepEnum } from '@/api/type'
+import { StepEnum } from '@/api/type'
 import { eccFlowStepKey, type EccWorkspaceParameterRecord } from '@ecos-studio/shared'
 import {
   cloneParameterValue,
@@ -141,7 +142,7 @@ export function createStepConfigSession() {
       }
       overrides.set(key, {
         step,
-        stepLabel: getStepMetadata(step)?.label ?? step,
+        stepLabel: stepTitleFor(step),
         persistedStepId: entry.persistedStepId,
         param,
         applies: meta.applies,

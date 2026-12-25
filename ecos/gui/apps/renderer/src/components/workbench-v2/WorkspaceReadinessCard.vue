@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed } from 'vue'
 import type { WorkspaceCheckResult } from '@ecos-studio/shared'
 import { readinessIssues } from './useWorkspaceReadiness'
@@ -47,7 +48,7 @@ function itemSummary(item: NonNullable<WorkspaceCheckResult['checks']>[number]) 
       }}
       <template v-if="blockers && result.earliestBlockedStep">
         · {{ label('Earliest impact', '最早影响') }}
-        {{ result.earliestBlockedStep }}</template
+        {{ stepTitleFor(result.earliestBlockedStep) }}</template
       ></strong
     >
     <ul>
@@ -55,7 +56,7 @@ function itemSummary(item: NonNullable<WorkspaceCheckResult['checks']>[number]) 
         <span class="check-summary" :title="itemSummary(item)">{{
           itemSummary(item)
         }}</span>
-        <code v-if="item.step">{{ item.step }}</code>
+        <code v-if="item.step">{{ stepTitleFor(item.step) }}</code>
         <button
           v-for="jump in readinessJumps(item, result.diagnostics)"
           :key="jump.action.id"

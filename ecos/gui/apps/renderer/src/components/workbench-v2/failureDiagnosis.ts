@@ -124,7 +124,7 @@ function guidance(
       'open_macros',
       label(
         'Save macro positions in Chip Viewer, then resume.',
-        '在 Chip Viewer 中保存宏单元位置，然后继续运行。',
+        '在版图视图中保存宏单元位置，然后继续运行。',
       ),
     ]
   switch (category) {

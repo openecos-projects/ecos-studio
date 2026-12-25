@@ -99,7 +99,9 @@
               <p class="mt-1 truncate text-(--text-secondary)">
                 {{ sourceContext.projectName || projectContext.project_name }} /
                 {{ sourceContext.workspaceName || sourceContext.workspaceId }} /
-                {{ t('sourceStepOutput', { step: sourceContext.step ?? '' }) }}
+                {{
+                  t('sourceStepOutput', { step: stepTitleFor(sourceContext.step ?? '') })
+                }}
               </p>
             </div>
           </div>
@@ -315,10 +317,12 @@
                         >
                           <span class="min-w-0">
                             <span
+                              data-user-content
                               class="block truncate text-sm font-semibold text-(--text-primary)"
                               >{{ project.name }}</span
                             >
                             <span
+                              data-user-content
                               class="mt-0.5 block truncate font-mono text-[11px] text-(--text-secondary)"
                               :title="project.path"
                               >{{ project.path }}</span
@@ -561,7 +565,7 @@
                         :key="stage"
                         :value="stage"
                       >
-                        {{ stage }}
+                        {{ stepTitleFor(stage) }}
                       </option>
                     </optgroup>
                   </select>
@@ -1025,6 +1029,7 @@
                             ></i>
                           </span>
                           <span
+                            data-user-content
                             class="block truncate font-mono text-xs text-(--text-secondary)"
                             :title="pdk.path"
                             >{{ pdk.path }}</span
@@ -1229,6 +1234,7 @@
                           class="flex items-center justify-between gap-3 rounded-lg border border-(--border-color) bg-(--bg-primary)/60 px-3 py-1.5"
                         >
                           <span
+                            data-user-content
                             class="min-w-0 truncate font-mono text-xs text-(--text-primary)"
                             :title="path"
                             >{{ path }}</span
@@ -1527,6 +1533,7 @@
                                     {{ displayPdkResourceName(file) }}
                                   </span>
                                   <span
+                                    data-user-content
                                     class="mt-1 block font-mono text-[11px] leading-5 break-all text-(--text-secondary)"
                                   >
                                     {{ file }}
@@ -1865,6 +1872,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { isNetlistOnlyFlowEntry } from '@/utils/workspaceBranchWizardRequest'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from '@/i18n'
@@ -1895,7 +1905,7 @@ import {
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
-import { FLOW_START_DISABLED_STEPS, getStepMetadata, sameFlowStepName } from '@/api/type'
+import { FLOW_START_DISABLED_STEPS, sameFlowStepName } from '@/api/type'
 import {
   CTS_MAX_FANOUT_RANGE,
   WORKSPACE_FLOW_DEFAULTS,
@@ -2375,19 +2385,19 @@ watch(workspaceCreationModel, (model) => {
 
 function flowStepDescription(stepId: string): string {
   return t('wizardFlowStepDescription', {
-    step: getStepMetadata(stepId)?.label ?? stepId,
+    step: stepTitleFor(stepId),
   })
 }
 
 const pdkWizardSteps = computed<PdkWizardStep[]>(() => [
   {
     key: 'tech_lef',
-    title: 'Tech LEF',
+    title: ui('Tech LEF'),
     description: t('techLefDescription'),
   },
   {
     key: 'cell_lef',
-    title: 'Cell LEF',
+    title: ui('Cell LEF'),
     description: t('cellLefDescription'),
   },
   {
@@ -3342,8 +3352,8 @@ const creationSummary = computed(() =>
           ? Number(config.value.parameters.frequency_max)
           : '',
       pdk: selectedPdk.value?.name || config.value.pdk,
-      start: flowStartStep.value,
-      end: flowEndStep.value,
+      start: stepTitleFor(flowStartStep.value),
+      end: stepTitleFor(flowEndStep.value),
     },
     t,
   ),

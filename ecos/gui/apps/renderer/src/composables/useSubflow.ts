@@ -1,10 +1,13 @@
+import { stepTitleFor } from '@/i18n/steps'
+
+import { ui } from '@/i18n/messages'
 import { ref, computed, onScopeDispose, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from './useWorkspace'
 import { convertRemoteToLocalPath } from '@/utils/projectPaths'
 import { readProjectTextFile } from '@/utils/projectFiles'
 import { resolveProjectPathAccess } from '@/utils/projectFs'
-import { FrontendStepEnum, InfoEnum, StepEnum, getStepMetadata } from '@/api/type'
+import { FrontendStepEnum, InfoEnum, StepEnum } from '@/api/type'
 import { resolveWorkspaceStepInfoApi } from '@/api/workspaceResources'
 import {
   backendRuntimeEventKind,
@@ -74,8 +77,8 @@ function getStepEnumFromPath(path: string): WorkspaceFlowStep | undefined {
  * 根据 StepEnum 生成显示名称
  */
 function getStepDisplayName(stepEnum: WorkspaceFlowStep): string {
-  const label = getStepMetadata(stepEnum)?.label ?? stepEnum
-  return `Run ${label}`
+  const label = stepTitleFor(stepEnum)
+  return ui('Run {0}', label)
 }
 
 /**
@@ -106,7 +109,7 @@ function convertSubflowToSteps(subflow: SubflowData): SubflowStepItem[] {
   return subflow.steps.map((step, index) => ({
     id: `step-${index}`,
     name: step.name,
-    description: `Peak Memory: ${step['peak memory (mb)']} MB`,
+    description: ui('Peak Memory: {0} MB', step['peak memory (mb)']),
     status: mapState(step.state),
     duration: step.runtime || undefined,
     peakMemory: step['peak memory (mb)'],
@@ -139,7 +142,10 @@ export function useSubflow() {
   const subflowSteps = ref<SubflowStepItem[]>([])
   const isLoading = ref(false)
   const error = ref<string | null>(null)
-  const currentStepTitle = ref('Run Flow')
+  const activeStep = ref<WorkspaceFlowStep>()
+  const currentStepTitle = computed(() =>
+    activeStep.value ? getStepDisplayName(activeStep.value) : ui('Run Flow'),
+  )
   const currentStepEngine = ref('ECC Engine')
   let runtimeUpdateRevision = 0
   let stepExecutionActive = false
@@ -152,7 +158,7 @@ export function useSubflow() {
     if (subflowSteps.value.length === 0) return
     subflowSteps.value = subflowSteps.value.map((step, index) => ({
       ...step,
-      description: 'Peak Memory: 0 MB',
+      description: ui('Peak Memory: 0 MB'),
       duration: undefined,
       peakMemory: undefined,
       status: startImmediately && index === 0 ? 'running' : 'pending',
@@ -172,7 +178,7 @@ export function useSubflow() {
         {
           id: `step-${subflowSteps.value.length}`,
           name,
-          description: `Peak Memory: ${peakMemory ?? 0} MB`,
+          description: ui('Peak Memory: {0} MB', peakMemory ?? 0),
           status: mapState(state),
           duration: runtime || undefined,
           peakMemory,
@@ -184,7 +190,7 @@ export function useSubflow() {
     const current = next[index]!
     next[index] = {
       ...current,
-      description: `Peak Memory: ${peakMemory ?? 0} MB`,
+      description: ui('Peak Memory: {0} MB', peakMemory ?? 0),
       duration: runtime || undefined,
       peakMemory,
       status: mapState(state),
@@ -279,7 +285,7 @@ export function useSubflow() {
           subflowSteps.value = result.detail.data.subflow.steps.map((step, index) => ({
             id: `step-${index}`,
             name: step.name,
-            description: `Peak Memory: ${step.peakMemoryMb ?? 0} MB`,
+            description: ui('Peak Memory: {0} MB', step.peakMemoryMb ?? 0),
             status: mapState(step.state),
             duration: step.runtime || undefined,
             peakMemory: step.peakMemoryMb,
@@ -381,7 +387,7 @@ export function useSubflow() {
   function clearSubflow(): void {
     subflowSteps.value = []
     error.value = null
-    currentStepTitle.value = 'Run Flow'
+    activeStep.value = undefined
     currentStepEngine.value = 'ECC Engine'
   }
 
@@ -389,7 +395,7 @@ export function useSubflow() {
    * 更新当前步骤信息
    */
   function updateCurrentStep(stepEnum: WorkspaceFlowStep): void {
-    currentStepTitle.value = getStepDisplayName(stepEnum)
+    activeStep.value = stepEnum
     currentStepEngine.value = 'ECC Engine'
   }
 

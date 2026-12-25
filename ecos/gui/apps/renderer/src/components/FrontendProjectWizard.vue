@@ -18,8 +18,8 @@
         <button
           type="button"
           class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-(--border-color) bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-tertiary) hover:text-(--text-primary)"
-          :title="isWizardMaximized ? 'Restore window' : 'Maximize window'"
-          :aria-label="isWizardMaximized ? 'Restore window' : 'Maximize window'"
+          :title="isWizardMaximized ? ui('Restore window') : ui('Maximize window')"
+          :aria-label="isWizardMaximized ? ui('Restore window') : ui('Maximize window')"
           :aria-pressed="isWizardMaximized"
           @click="isWizardMaximized = !isWizardMaximized"
         >
@@ -30,8 +30,8 @@
         </button>
         <button
           type="button"
-          title="Close"
-          aria-label="Close"
+          :title="ui('Close')"
+          :aria-label="ui('Close')"
           class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-(--border-color) bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-tertiary) hover:text-(--text-primary) disabled:cursor-not-allowed disabled:bg-(--bg-tertiary) disabled:text-(--text-secondary)"
           :disabled="isCreating"
           @click="requestClose"
@@ -51,12 +51,12 @@
             >
               {{
                 initialConfig?.replaceExistingWorkspace
-                  ? 'Reconfigure Workspace'
-                  : 'New Workspace'
+                  ? ui('Reconfigure Workspace')
+                  : ui('New Workspace')
               }}
             </h1>
             <p class="mt-1 text-sm text-(--text-secondary)">
-              Frontend verification setup
+              {{ ui('Frontend verification setup') }}
             </p>
           </div>
 
@@ -115,13 +115,13 @@
               >
                 <div class="mb-8">
                   <h2 class="text-2xl font-bold text-(--text-primary)">
-                    Project & Workspace
+                    {{ ui('Project & Workspace') }}
                   </h2>
                   <p class="mt-2 text-(--text-secondary)">
                     {{
                       lockProjectContext
-                        ? 'Create a workspace in the selected frontend project.'
-                        : 'Choose the frontend project that will own this workspace.'
+                        ? ui('Create a workspace in the selected frontend project.')
+                        : ui('Choose the frontend project that will own this workspace.')
                     }}
                   </p>
                 </div>
@@ -145,7 +145,7 @@
                         "
                         @click="setProjectMode('select')"
                       >
-                        Select Project
+                        {{ ui('Select Project') }}
                       </button>
                       <button
                         type="button"
@@ -157,7 +157,7 @@
                         "
                         @click="setProjectMode('create')"
                       >
-                        Create Project
+                        {{ ui('Create Project') }}
                       </button>
                     </div>
 
@@ -172,7 +172,7 @@
                       <div>
                         <label
                           class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                          >Project Root
+                          >{{ ui('Project Root') }}
                           <span class="text-(--danger-color)">*</span></label
                         >
                         <div class="flex gap-3">
@@ -180,7 +180,7 @@
                             :value="projectContext.project_root"
                             readonly
                             type="text"
-                            placeholder="Choose an existing frontend project..."
+                            :placeholder="ui('Choose an existing frontend project...')"
                             :class="[
                               'min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none',
                               lockProjectContext ? 'cursor-default' : 'cursor-pointer',
@@ -194,7 +194,7 @@
                             @click="selectProjectRoot"
                           >
                             <i class="ri-folder-open-line"></i>
-                            Browse
+                            {{ ui('Browse') }}
                           </button>
                         </div>
                       </div>
@@ -206,10 +206,10 @@
                         <div class="flex items-center justify-between">
                           <span
                             class="text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                            >Recent Frontend Projects</span
+                            >{{ ui('Recent Frontend Projects') }}</span
                           >
                           <span class="text-[11px] text-(--text-secondary)"
-                            >{{ projectHistory.length }} projects</span
+                            >{{ projectHistory.length }} {{ ui('projects') }}</span
                           >
                         </div>
                         <div
@@ -230,10 +230,12 @@
                           >
                             <span class="min-w-0">
                               <span
+                                data-user-content
                                 class="block truncate text-sm font-semibold text-(--text-primary)"
                                 >{{ project.name }}</span
                               >
                               <span
+                                data-user-content
                                 class="mt-0.5 block truncate font-mono text-[11px] text-(--text-secondary)"
                                 :title="project.path"
                                 >{{ project.path }}</span
@@ -249,7 +251,7 @@
                         v-else-if="!lockProjectContext && isLoadingProjectHistory"
                         class="text-xs text-(--text-secondary)"
                       >
-                        Loading recent frontend projects...
+                        {{ ui('Loading recent frontend projects...') }}
                       </p>
                       <p
                         v-else-if="!lockProjectContext && projectHistoryError"
@@ -263,7 +265,7 @@
                       <div>
                         <label
                           class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                          >Project Parent Path
+                          >{{ ui('Project Parent Path') }}
                           <span class="text-(--danger-color)">*</span></label
                         >
                         <div class="flex gap-3">
@@ -271,7 +273,7 @@
                             :value="projectParentPath"
                             readonly
                             type="text"
-                            placeholder="Choose where to create the project..."
+                            :placeholder="ui('Choose where to create the project...')"
                             class="min-w-0 flex-1 cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none"
                             @click="selectProjectParentPath"
                           />
@@ -281,7 +283,7 @@
                             @click="selectProjectParentPath"
                           >
                             <i class="ri-folder-open-line"></i>
-                            Browse
+                            {{ ui('Browse') }}
                           </button>
                         </div>
                       </div>
@@ -290,12 +292,13 @@
                     <div class="mt-5">
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Project Name <span class="text-(--danger-color)">*</span></label
+                        >{{ ui('Project Name') }}
+                        <span class="text-(--danger-color)">*</span></label
                       >
                       <input
                         v-model.trim="projectContext.project_name"
                         type="text"
-                        placeholder="e.g. project_fe"
+                        :placeholder="ui('e.g. project_fe')"
                         :readonly="lockProjectContext"
                         :class="[
                           'w-full rounded-lg border bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)',
@@ -320,7 +323,7 @@
                       <div>
                         <span
                           class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                          >Project Path</span
+                          >{{ ui('Project Path') }}</span
                         >
                         <p
                           class="mt-1 truncate font-mono text-(--text-primary)"
@@ -332,7 +335,7 @@
                       <div>
                         <span
                           class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                          >Project Metadata</span
+                          >{{ ui('Project Metadata') }}</span
                         >
                         <p
                           class="mt-1 truncate font-mono text-(--text-primary)"
@@ -350,13 +353,13 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Workspace Name
+                        >{{ ui('Workspace Name') }}
                         <span class="text-(--danger-color)">*</span></label
                       >
                       <input
                         v-model.trim="workspaceName"
                         type="text"
-                        placeholder="e.g. ws_0001"
+                        :placeholder="ui('e.g. ws_0001')"
                         :disabled="lockWorkspaceDirectory"
                         class="w-full rounded-lg border bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                         :class="
@@ -377,12 +380,13 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Design Name <span class="text-(--danger-color)">*</span></label
+                        >{{ ui('Design Name') }}
+                        <span class="text-(--danger-color)">*</span></label
                       >
                       <input
                         v-model.trim="config.parameters.design"
                         type="text"
-                        placeholder="e.g. ysyx_00000000_soc"
+                        :placeholder="ui('e.g. ysyx_00000000_soc')"
                         :readonly="
                           lockProjectContext ||
                           (projectContext.mode === 'select' &&
@@ -411,12 +415,12 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Description</label
+                        >{{ ui('Description') }}</label
                       >
                       <textarea
                         v-model="config.parameters.description"
                         rows="3"
-                        placeholder="Briefly describe this frontend flow..."
+                        :placeholder="ui('Briefly describe this frontend flow...')"
                         class="w-full resize-none rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                       ></textarea>
                     </div>
@@ -426,7 +430,7 @@
                       :disabled="designKindLocked || isLoadingProjectManifest"
                     >
                       <legend class="text-sm font-semibold text-(--text-primary)">
-                        Design Type
+                        {{ ui('Design Type') }}
                       </legend>
                       <div class="grid gap-3 sm:grid-cols-2">
                         <label
@@ -462,14 +466,16 @@
                         </label>
                       </div>
                       <p v-if="designKindLocked" class="text-xs text-(--text-secondary)">
-                        The design type follows the existing project or workspace.
+                        {{
+                          ui('The design type follows the existing project or workspace.')
+                        }}
                       </p>
                     </fieldset>
 
                     <div>
                       <span
                         class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                        >Workspace Location</span
+                        >{{ ui('Workspace Location') }}</span
                       >
                       <p
                         class="mt-1 truncate rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2.5 font-mono text-sm text-(--text-primary)"
@@ -492,13 +498,13 @@
               >
                 <div class="mb-8">
                   <h2 class="text-2xl font-bold text-(--text-primary)">
-                    {{ isCpuCore ? 'Verification Setup' : 'RTL Setup' }}
+                    {{ isCpuCore ? ui('Verification Setup') : ui('RTL Setup') }}
                   </h2>
                   <p class="mt-2 text-(--text-secondary)">
                     {{
                       isCpuCore
-                        ? 'CPU source, harness, toolchain, and tests.'
-                        : 'Select the RTL sources and their top module.'
+                        ? ui('CPU source, harness, toolchain, and tests.')
+                        : ui('Select the RTL sources and their top module.')
                     }}
                   </p>
                 </div>
@@ -520,14 +526,14 @@
                 />
                 <div v-else-if="catalogLoading" class="state-panel">
                   <i class="ri-loader-4-line animate-spin"></i>
-                  <span>Loading catalog</span>
+                  <span>{{ ui('Loading catalog') }}</span>
                 </div>
 
                 <div v-else-if="catalogUnavailable" class="state-panel failed">
                   <i class="ri-error-warning-line"></i>
                   <span>{{ catalogError || 'Frontend catalog is unavailable.' }}</span>
                   <button type="button" class="text-action" @click="loadCatalog">
-                    Retry
+                    {{ ui('Retry') }}
                   </button>
                 </div>
 
@@ -538,7 +544,7 @@
                         >CPU <span class="text-(--danger-color)">*</span></label
                       >
                       <span class="text-xs text-(--text-secondary)"
-                        >{{ visibleCores.length }} options</span
+                        >{{ visibleCores.length }} {{ ui('options') }}</span
                       >
                     </div>
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -559,7 +565,8 @@
                       for="cpu-top-module"
                       class="mb-2 block text-sm font-semibold text-(--text-primary) transition-colors group-focus-within:text-(--text-primary)"
                     >
-                      CPU Top Module <span class="text-(--danger-color)">*</span>
+                      {{ ui('CPU Top Module') }}
+                      <span class="text-(--danger-color)">*</span>
                     </label>
                     <input
                       id="cpu-top-module"
@@ -567,7 +574,7 @@
                       type="text"
                       autocomplete="off"
                       spellcheck="false"
-                      placeholder="e.g. ysyx_00000000"
+                      :placeholder="ui('e.g. ysyx_00000000')"
                       :aria-invalid="Boolean(cpuTopModuleError)"
                       :class="[
                         'w-full rounded-xl border bg-(--bg-secondary) px-4 py-3.5 font-mono text-(--text-primary) transition-colors placeholder:text-(--text-secondary) focus:bg-(--bg-primary) focus:outline-none',
@@ -583,7 +590,11 @@
                       <i class="ri-error-warning-fill"></i> {{ cpuTopModuleError }}
                     </p>
                     <p v-else class="mt-2 text-xs text-(--text-secondary)">
-                      This must match the module declaration in the selected CPU sources.
+                      {{
+                        ui(
+                          'This must match the module declaration in the selected CPU sources.',
+                        )
+                      }}
                     </p>
                   </section>
 
@@ -596,16 +607,20 @@
                     >
                       <div>
                         <label class="text-sm font-semibold text-(--text-primary)"
-                          >CPU Design Files
+                          >{{ ui('CPU Design Files') }}
                           <span class="text-(--danger-color)">*</span></label
                         >
                         <p class="mt-1 text-xs text-(--text-secondary)">
-                          Provide an existing filelist or select the RTL files directly.
+                          {{
+                            ui(
+                              'Provide an existing filelist or select the RTL files directly.',
+                            )
+                          }}
                         </p>
                       </div>
                       <div
                         class="cpu-source-mode"
-                        aria-label="CPU design file input method"
+                        :aria-label="ui('CPU design file input method')"
                       >
                         <button
                           type="button"
@@ -613,7 +628,7 @@
                           @click="selectCpuSourceMode('filelist')"
                         >
                           <i class="ri-file-list-3-line"></i>
-                          <span>Use filelist</span>
+                          <span>{{ ui('Use filelist') }}</span>
                         </button>
                         <button
                           type="button"
@@ -621,14 +636,14 @@
                           @click="selectCpuSourceMode('files')"
                         >
                           <i class="ri-folder-open-line"></i>
-                          <span>Select RTL files</span>
+                          <span>{{ ui('Select RTL files') }}</span>
                         </button>
                       </div>
                     </div>
 
                     <div v-if="cpuSourceMode === 'filelist'" class="mt-5">
                       <PathPicker
-                        label="CPU Source Filelist"
+                        :label="ui('CPU Source Filelist')"
                         required
                         icon="ri-file-list-3-line"
                         :model-value="config.parameters.cpu_filelist"
@@ -642,10 +657,13 @@
                           <i class="ri-folder-code-line"></i>
                         </div>
                         <div>
-                          <strong>Choose CPU RTL sources</strong>
+                          <strong>{{ ui('Choose CPU RTL sources') }}</strong>
                           <p>
-                            Open a source folder and select the Verilog, SystemVerilog,
-                            and header files that make up your CPU.
+                            {{
+                              ui(
+                                'Open a source folder and select the Verilog, SystemVerilog, and header files that make up your CPU.',
+                              )
+                            }}
                           </p>
                         </div>
                         <button
@@ -654,7 +672,11 @@
                           @click="selectCpuRtlFiles"
                         >
                           <i class="ri-folder-open-line"></i>
-                          {{ selectedCpuRtlFiles.length ? 'Add files' : 'Choose files' }}
+                          {{
+                            selectedCpuRtlFiles.length
+                              ? ui('Add files')
+                              : ui('Choose files')
+                          }}
                         </button>
                         <button
                           v-if="selectedCpuRtlFiles.length"
@@ -662,24 +684,26 @@
                           class="cpu-source-clear-action"
                           @click="clearCpuRtlFiles"
                         >
-                          Clear selection
+                          {{ ui('Clear selection') }}
                         </button>
                         <div class="cpu-source-summary">
-                          <span>Accepted formats</span>
-                          <strong>.v / .sv / headers</strong>
-                          <span>Selected</span>
-                          <strong>{{ selectedCpuRtlFiles.length }} files</strong>
+                          <span>{{ ui('Accepted formats') }}</span>
+                          <strong>{{ ui('.v / .sv / headers') }}</strong>
+                          <span>{{ ui('Selected') }}</span>
+                          <strong
+                            >{{ selectedCpuRtlFiles.length }} {{ ui('files') }}</strong
+                          >
                         </div>
                       </div>
 
                       <div class="cpu-source-selection">
                         <div class="cpu-source-selection-head">
                           <div>
-                            <strong>Selected files</strong>
+                            <strong>{{ ui('Selected files') }}</strong>
                             <span>{{
                               selectedCpuRtlFiles.length
-                                ? 'Ready for interface validation'
-                                : 'No RTL files selected'
+                                ? ui('Ready for interface validation')
+                                : ui('No RTL files selected')
                             }}</span>
                           </div>
                           <span class="cpu-source-count">{{
@@ -689,7 +713,9 @@
 
                         <div v-if="!selectedCpuRtlFiles.length" class="cpu-source-empty">
                           <i class="ri-file-add-line"></i>
-                          <span>Your selected source files will appear here.</span>
+                          <span>{{
+                            ui('Your selected source files will appear here.')
+                          }}</span>
                         </div>
                         <div v-else class="custom-scrollbar cpu-source-file-list">
                           <div
@@ -706,7 +732,7 @@
                             </div>
                             <button
                               type="button"
-                              title="Remove file"
+                              :title="ui('Remove file')"
                               @click="removeCpuRtlFile(file)"
                             >
                               <i class="ri-close-line"></i>
@@ -734,7 +760,7 @@
                             {{
                               cpuSelectionConfirming
                                 ? 'Validating...'
-                                : 'Confirm selection'
+                                : ui('Confirm selection')
                             }}
                           </button>
                         </div>
@@ -745,20 +771,24 @@
                       v-if="selectedCoreId === CUSTOM_FILELIST_ID"
                       class="mt-3 text-xs leading-relaxed text-(--text-secondary)"
                     >
-                      The selected CPU sources must define exactly one
-                      <code>{{ config.parameters.cpu_top_module }}</code> module with the
-                      YSYX BlackBox interface shown below. Source filenames are
-                      unrestricted.
+                      {{ ui('The selected CPU sources must define exactly one') }}
+                      <code>{{ config.parameters.cpu_top_module }}</code>
+                      {{
+                        ui(
+                          'module with the YSYX BlackBox interface shown below. Source filenames are unrestricted.',
+                        )
+                      }}
                     </p>
                   </section>
 
                   <section>
                     <div class="mb-3 flex items-center justify-between gap-3">
                       <label class="text-sm font-semibold text-(--text-primary)"
-                        >SoC Harness <span class="text-(--danger-color)">*</span></label
+                        >{{ ui('SoC Harness') }}
+                        <span class="text-(--danger-color)">*</span></label
                       >
                       <span class="text-xs text-(--text-secondary)"
-                        >{{ visibleSocHarnesses.length }} options</span
+                        >{{ visibleSocHarnesses.length }} {{ ui('options') }}</span
                       >
                     </div>
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -778,7 +808,7 @@
                     <div>
                       <label
                         class="mb-3 block text-sm font-semibold text-(--text-primary)"
-                        >Toolchain</label
+                        >{{ ui('Toolchain') }}</label
                       >
                       <div class="space-y-2">
                         <button
@@ -805,7 +835,7 @@
                     <div>
                       <label
                         class="mb-3 block text-sm font-semibold text-(--text-primary)"
-                        >Test Suite</label
+                        >{{ ui('Test Suite') }}</label
                       >
                       <div class="space-y-2">
                         <button
@@ -845,25 +875,28 @@
                           class="flex items-center gap-2 text-sm font-bold text-(--text-primary)"
                         >
                           <i class="ri-code-box-line text-(--text-primary)"></i>
-                          <span>CPU Top IO Contract</span>
+                          <span>{{ ui('CPU Top IO Contract') }}</span>
                         </div>
                         <p class="mt-1 text-xs text-(--text-secondary)">
-                          The user CPU filelist must define this exact CPU top module
-                          interface.
+                          {{
+                            ui(
+                              'The user CPU filelist must define this exact CPU top module interface.',
+                            )
+                          }}
                         </p>
                       </div>
                       <div class="grid min-w-0 grid-cols-2 gap-2 text-xs sm:grid-cols-3">
                         <div class="cpu-top-contract-metric">
-                          <span>Module</span>
+                          <span>{{ ui('Module') }}</span>
                           <strong>{{ requiredCpuTopModule }}</strong>
                         </div>
                         <div class="cpu-top-contract-metric">
-                          <span>IO Count</span>
-                          <strong>{{ cpuTopPortCount }} ports</strong>
+                          <span>{{ ui('IO Count') }}</span>
+                          <strong>{{ cpuTopPortCount }} {{ ui('ports') }}</strong>
                         </div>
                         <div class="cpu-top-contract-metric col-span-2 sm:col-span-1">
-                          <span>Match</span>
-                          <strong>Name + direction + width</strong>
+                          <span>{{ ui('Match') }}</span>
+                          <strong>{{ ui('Name + direction + width') }}</strong>
                         </div>
                       </div>
                     </div>
@@ -873,15 +906,15 @@
                       class="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3"
                     >
                       <div class="cpu-top-contract-metric">
-                        <span>CPU Reset PC</span>
+                        <span>{{ ui('CPU Reset PC') }}</span>
                         <strong>{{ requiredCpuResetVector || '-' }}</strong>
                       </div>
                       <div class="cpu-top-contract-metric">
-                        <span>Program Link Base</span>
+                        <span>{{ ui('Program Link Base') }}</span>
                         <strong>{{ defaultProgramLinkBase || '-' }}</strong>
                       </div>
                       <div class="cpu-top-contract-metric">
-                        <span>Boot Payload Base</span>
+                        <span>{{ ui('Boot Payload Base') }}</span>
                         <strong>{{ bootloaderPayloadLinkBase || '-' }}</strong>
                       </div>
                     </div>
@@ -896,9 +929,9 @@
                           class="text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
                           >{{ requiredCpuTopModule }}.sv</span
                         >
-                        <span class="text-xs font-medium text-(--text-secondary)"
-                          >module and complete IO contract must match</span
-                        >
+                        <span class="text-xs font-medium text-(--text-secondary)">{{
+                          ui('module and complete IO contract must match')
+                        }}</span>
                       </div>
                       <pre
                         class="custom-scrollbar max-h-72 overflow-auto p-4 text-[11px] leading-relaxed text-(--text-primary)"
@@ -955,23 +988,23 @@
                     ></i>
                   </div>
                   <h2 class="text-2xl font-bold text-(--text-primary)">
-                    Review & Create
+                    {{ ui('Review & Create') }}
                   </h2>
                   <p class="mt-2 text-(--text-secondary)">{{ validationSummary }}</p>
                 </div>
 
                 <div class="space-y-5">
                   <ReviewSection
-                    title="Project details"
+                    :title="ui('Project details')"
                     icon="ri-folder-info-line"
                     @edit="jumpToStep(1)"
                   >
                     <ReviewItem
-                      label="Project Name"
+                      :label="ui('Project Name')"
                       :value="projectContext.project_name || '-'"
                     />
                     <ReviewItem
-                      label="Project Mode"
+                      :label="ui('Project Mode')"
                       :value="
                         projectContext.mode === 'create'
                           ? 'Create Project'
@@ -979,18 +1012,21 @@
                       "
                     />
                     <ReviewItem
-                      label="Project Root"
+                      :label="ui('Project Root')"
                       :value="projectContext.project_root || '-'"
                       monospace
                       wide
                     />
-                    <ReviewItem label="Workspace Name" :value="workspaceName || '-'" />
                     <ReviewItem
-                      label="Design Name"
+                      :label="ui('Workspace Name')"
+                      :value="workspaceName || '-'"
+                    />
+                    <ReviewItem
+                      :label="ui('Design Name')"
                       :value="config.parameters.design || '-'"
                     />
                     <ReviewItem
-                      label="Workspace Location"
+                      :label="ui('Workspace Location')"
                       :value="config.directory || '-'"
                       monospace
                       wide
@@ -999,19 +1035,22 @@
 
                   <ReviewSection
                     v-if="isCpuCore"
-                    title="Verification setup"
+                    :title="ui('Verification setup')"
                     icon="ri-file-list-3-line"
                     @edit="jumpToStep(2)"
                   >
-                    <ReviewItem label="CPU Source" :value="selectedCore?.name || '-'" />
+                    <ReviewItem
+                      :label="ui('CPU Source')"
+                      :value="selectedCore?.name || '-'"
+                    />
                     <ReviewItem
                       v-if="selectedCoreId === CUSTOM_FILELIST_ID"
-                      label="CPU Top Module"
+                      :label="ui('CPU Top Module')"
                       :value="requiredCpuTopModule || '-'"
                       monospace
                     />
                     <ReviewItem
-                      label="Core Capability"
+                      :label="ui('Core Capability')"
                       :value="
                         capabilityLabel(
                           validation?.normalized.core_capability ||
@@ -1020,47 +1059,50 @@
                       "
                     />
                     <ReviewItem
-                      label="SoC Harness"
+                      :label="ui('SoC Harness')"
                       :value="selectedSocHarness?.name || '-'"
                     />
                     <ReviewItem label="Combination" :value="combinationSummary" wide />
                     <ReviewItem
-                      label="Compatible Tests"
+                      :label="ui('Compatible Tests')"
                       :value="compatibleTestSuitesLabel"
                     />
                     <ReviewItem
-                      label="Toolchain"
+                      :label="ui('Toolchain')"
                       :value="selectedToolchain?.name || '-'"
                     />
                     <ReviewItem
-                      label="Test Suite"
+                      :label="ui('Test Suite')"
                       :value="selectedTestSuite?.name || '-'"
                     />
-                    <ReviewItem label="CPU Input Method" :value="cpuSourceMethodLabel" />
                     <ReviewItem
-                      label="CPU Design Files"
+                      :label="ui('CPU Input Method')"
+                      :value="cpuSourceMethodLabel"
+                    />
+                    <ReviewItem
+                      :label="ui('CPU Design Files')"
                       :value="cpuSourceReviewValue"
                       monospace
                       wide
                     />
                     <ReviewItem
-                      label="CPU Reset PC"
+                      :label="ui('CPU Reset PC')"
                       :value="requiredCpuResetVector || '-'"
                       monospace
                     />
                     <ReviewItem
-                      label="Program Link Base"
+                      :label="ui('Program Link Base')"
                       :value="defaultProgramLinkBase || '-'"
                       monospace
                     />
                     <ReviewItem
-                      label="Boot Payload Base"
+                      :label="ui('Boot Payload Base')"
                       :value="bootloaderPayloadLinkBase || '-'"
                       monospace
                       wide
                     />
                     <ReviewItem
-                      label="Default Flow"
+                      :label="ui('Default Flow')"
                       value="prepare -> review -> elab -> lint -> sim"
                       monospace
                       wide
@@ -1069,25 +1111,25 @@
 
                   <ReviewSection
                     v-if="!isCpuCore"
-                    title="General RTL setup"
+                    :title="ui('General RTL setup')"
                     icon="ri-code-box-line"
                     @edit="jumpToStep(2)"
                   >
                     <ReviewItem
-                      label="Top Module"
+                      :label="ui('Top Module')"
                       :value="config.parameters.top_module"
                       monospace
                     />
                     <ReviewItem
-                      label="Clock"
+                      :label="ui('Clock')"
                       :value="config.parameters.clock || 'Not specified'"
                     />
                     <ReviewItem
-                      label="Frequency (MHz)"
+                      :label="ui('Frequency (MHz)')"
                       :value="String(config.parameters.frequency_max)"
                     />
                     <ReviewItem
-                      label="RTL Sources"
+                      :label="ui('RTL Sources')"
                       :value="config.filelist || config.rtl_list.join(', ')"
                       wide
                       monospace
@@ -1175,7 +1217,7 @@
               @click="prevStep"
             >
               <i class="ri-arrow-left-line"></i>
-              Back
+              {{ ui('Back') }}
             </button>
             <div v-else></div>
 
@@ -1185,7 +1227,7 @@
                 :disabled="isCreating"
                 @click="requestClose"
               >
-                Cancel
+                {{ ui('Cancel') }}
               </button>
 
               <button
@@ -1194,7 +1236,7 @@
                 :disabled="!canProceed"
                 @click="nextStep"
               >
-                Continue
+                {{ ui('Continue') }}
                 <i class="ri-arrow-right-line"></i>
               </button>
 
@@ -1209,11 +1251,11 @@
                 {{
                   initialConfig?.replaceExistingWorkspace
                     ? isCreating
-                      ? 'Saving Changes...'
-                      : 'Save Changes'
+                      ? ui('Saving Changes...')
+                      : ui('Save Changes')
                     : isCreating
-                      ? 'Creating Workspace...'
-                      : 'Create Workspace'
+                      ? ui('Creating Workspace...')
+                      : ui('Create Workspace')
                 }}
               </button>
             </div>
@@ -1225,6 +1267,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import {
   computed,
   defineComponent,
@@ -1426,9 +1470,9 @@ let cpuTopContractScrollPending = false
 let projectManifestLoadGeneration = 0
 
 const steps = computed(() => [
-  { id: 1, title: 'Project Setup' },
-  { id: 2, title: isCpuCore.value ? 'Verification Setup' : 'RTL Setup' },
-  { id: 3, title: 'Review & Create' },
+  { id: 1, title: ui('Project Setup') },
+  { id: 2, title: isCpuCore.value ? ui('Verification Setup') : ui('RTL Setup') },
+  { id: 3, title: ui('Review & Create') },
 ])
 
 const catalog = ref<FrontendCatalogPayload>(createEmptyCatalog())
@@ -2019,8 +2063,9 @@ function normalizeCoreEntry(
   return {
     ...entry,
     name: 'My CPU Top',
-    description:
+    description: ui(
       'Use CPU RTL sources that provide one configurable top module matching the YSYX BlackBox interface.',
+    ),
     top_module: CUSTOM_CPU_TOP_MODULE,
     cpu_wrapper_top: CUSTOM_CPU_TOP_MODULE,
     required_cpu_top_module: CUSTOM_CPU_TOP_MODULE,
@@ -2181,7 +2226,7 @@ async function selectProjectRoot(): Promise<void> {
   if (lockProjectContext.value) return
   const desktopApi = getDesktopApi()
   const result = await desktopApi.dialog.pickDirectory({
-    title: 'Select Frontend Project Root',
+    title: ui('Select Frontend Project Root'),
   })
   if (!result) return
 
@@ -2197,7 +2242,7 @@ async function selectProjectParentPath(): Promise<void> {
   if (lockProjectContext.value) return
   const desktopApi = getDesktopApi()
   const result = await desktopApi.dialog.pickDirectory({
-    title: 'Select Frontend Project Parent Path',
+    title: ui('Select Frontend Project Parent Path'),
   })
   if (!result) return
   projectParentPath.value = normalizePath(result)
@@ -2286,7 +2331,7 @@ const selectCpuFilelist = async () => {
         extensions: ['f', 'fl', 'filelist'],
       },
     ],
-    title: 'Select CPU RTL Filelist',
+    title: ui('Select CPU RTL Filelist'),
   })
   const selected = result?.[0]
   if (selected) {
@@ -2313,7 +2358,7 @@ async function selectCpuRtlFiles(): Promise<void> {
         extensions: ['v', 'sv', 'vh', 'svh'],
       },
     ],
-    title: 'Select CPU RTL Files',
+    title: ui('Select CPU RTL Files'),
   })
   if (!result?.length) return
 
@@ -2543,11 +2588,11 @@ const CatalogCard = defineComponent({
     }
     const comboLabel = () => {
       if (!props.compatibility) return ''
-      if (props.compatibility.support_level === 'supported') return 'Ready'
+      if (props.compatibility.support_level === 'supported') return ui('Ready')
       if (props.compatibility.support_level === 'experimental') return 'Experimental'
       if (props.compatibility.status === 'needs_cpu_adapter') return 'Needs CPU Adapter'
       if (props.compatibility.status === 'needs_soc_adapter') return 'Needs SoC Adapter'
-      return 'Blocked'
+      return ui('Blocked')
     }
     return () =>
       h(
@@ -2730,7 +2775,7 @@ const PathPicker = defineComponent({
             h('input', {
               value: props.modelValue,
               readonly: true,
-              placeholder: 'Choose a file...',
+              placeholder: ui('Choose a file...'),
               class:
                 'w-full cursor-pointer truncate rounded-xl border border-(--border-color) bg-(--bg-secondary) py-3 pl-10 pr-4 text-(--text-primary) transition-colors placeholder:text-(--text-secondary) focus:bg-(--bg-primary)',
               onClick: () => emit('browse'),

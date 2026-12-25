@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { jumpLabel, type DiagnosticJump } from './diagnosticActions'
 import { isWorkspaceRepairAction, type RemediationAction } from '@ecos-studio/shared'
 import { computed, ref, watch } from 'vue'
@@ -33,7 +34,7 @@ function knownAction(key?: string): key is FailureAction {
 const eccActions = new Map<string, [FailureAction, string, string]>([
   [
     'open_macro_editor',
-    ['open_macros', 'Place macros in Chip Viewer', '在 Chip Viewer 中摆放宏单元'],
+    ['open_macros', 'Place macros in Chip Viewer', '在版图视图中摆放宏单元'],
   ],
   ['run_doctor', ['open_doctor', 'Check tool availability', '检查工具可用性']],
   ['reduce_parallelism', ['open_params', 'Reduce parallelism', '降低并行度']],
@@ -135,7 +136,8 @@ async function copy(text: string, report = false) {
         label('Inferred from log', '根据日志推断')
       }}</span>
       <span v-if="diagnosis.causeStep || diagnosis.step" class="wb-pill"
-        >{{ label('Cause', '根因') }} · {{ diagnosis.causeStep || diagnosis.step }}</span
+        >{{ label('Cause', '根因') }} ·
+        {{ stepTitleFor((diagnosis.causeStep || diagnosis.step)!) }}</span
       >
       <span v-if="diagnosis.substage" class="wb-pill">{{ diagnosis.substage }}</span>
     </div>
@@ -150,7 +152,8 @@ async function copy(text: string, report = false) {
       </span>
     </div>
     <p v-if="impacted.length" class="wb-muted">
-      {{ label('Affected steps', '受影响步骤') }} · {{ impacted.join(', ') }}
+      {{ label('Affected steps', '受影响步骤') }} ·
+      {{ impacted.map(stepTitleFor).join(', ') }}
     </p>
     <div class="wb-row">
       <button

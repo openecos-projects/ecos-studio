@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { getCurrentInstance, inject } from 'vue'
 import { getActivePinia } from 'pinia'
 import { routerKey, type LocationQueryValue } from 'vue-router'
@@ -67,8 +69,8 @@ function openFullEstimate() {
 }
 </script>
 <template>
-  <section class="card" aria-label="Copilot PPA 评估">
-    <strong>快速 PPA 评估 · 项目 RTL</strong>
+  <section class="card" :aria-label="ui('Copilot PPA 评估')">
+    <strong>{{ ui('快速 PPA 评估 · 项目 RTL') }}</strong>
     <PpaSummaryView :estimate="estimate" />
     <div>
       <button
@@ -76,7 +78,7 @@ function openFullEstimate() {
         :disabled="disabled"
         @click="$emit('prompt', optimizationPrompt(estimate))"
       >
-        优化关键路径
+        {{ ui('优化关键路径') }}
       </button>
       <button
         v-if="estimate.expected != null"
@@ -85,13 +87,17 @@ function openFullEstimate() {
         @click="
           $emit(
             'prompt',
-            '请推演评估 ' + estimate.snapshotId + ' 在高拥塞条件下的频率范围。',
+            ui('请推演评估') +
+              ' ' +
+              estimate.snapshotId +
+              ' ' +
+              ui('在高拥塞条件下的频率范围。'),
           )
         "
       >
-        推演高拥塞
+        {{ ui('推演高拥塞') }}
       </button>
-      <button type="button" @click="openFullEstimate">完整评估</button>
+      <button type="button" @click="openFullEstimate">{{ ui('完整评估') }}</button>
     </div>
   </section>
 </template>

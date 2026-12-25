@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { ref } from 'vue'
 import {
   buildLocalServerTuningBudget,
@@ -56,44 +58,52 @@ function launch() {
 </script>
 <template>
   <DesktopAiDialog
-    title="启动自动调参"
+    :title="ui('启动自动调参')"
     :busy="busy"
     :error="error"
     @close="emit('close')"
   >
     <form @submit.prevent="launch">
-      <p>源工作区 · {{ workspaceId }}　候选方案在独立工作区运行，采纳前需确认。</p>
+      <p>
+        {{ ui('源工作区 ·') }} {{ workspaceId }}　{{
+          ui('候选方案在独立工作区运行，采纳前需确认。')
+        }}
+      </p>
       <fieldset :disabled="busy">
         <div class="ai-fields">
           <label
-            >优化目标<select v-model="objective" class="ai-input">
-              <option value="balanced">均衡</option>
-              <option value="timing">时序优先</option>
-              <option value="area">面积优先</option>
-              <option value="power">低功耗</option>
+            >{{ ui('优化目标')
+            }}<select v-model="objective" class="ai-input">
+              <option value="balanced">{{ ui('均衡') }}</option>
+              <option value="timing">{{ ui('时序优先') }}</option>
+              <option value="area">{{ ui('面积优先') }}</option>
+              <option value="power">{{ ui('低功耗') }}</option>
             </select></label
           >
           <label
-            >搜索模式<select
+            >{{ ui('搜索模式')
+            }}<select
               v-model="mode"
               class="ai-input"
               @change="budget = buildLocalServerTuningBudget(mode)"
             >
-              <option value="quick_converge">快速达标</option>
-              <option value="deep_pareto">深度 Pareto 寻优</option>
+              <option value="quick_converge">{{ ui('快速达标') }}</option>
+              <option value="deep_pareto">{{ ui('深度 Pareto 寻优') }}</option>
             </select></label
           >
           <label
-            >规划方式<select v-model="plannerMode" class="ai-input">
-              <option value="auto">自动</option>
-              <option value="deterministic">离线确定性引擎</option>
-              <option value="step_approval">逐轮批准</option>
+            >{{ ui('规划方式')
+            }}<select v-model="plannerMode" class="ai-input">
+              <option value="auto">{{ ui('自动') }}</option>
+              <option value="deterministic">{{ ui('离线确定性引擎') }}</option>
+              <option value="step_approval">{{ ui('逐轮批准') }}</option>
             </select></label
           >
         </div>
         <div class="ai-fields">
           <label
-            >运行时间上限（小时）<input
+            >{{ ui('运行时间上限（小时）')
+            }}<input
               class="ai-input"
               type="number"
               required
@@ -103,7 +113,8 @@ function launch() {
               step="any"
           /></label>
           <label
-            >最多轮数<input
+            >{{ ui('最多轮数')
+            }}<input
               class="ai-input"
               type="number"
               required
@@ -112,7 +123,8 @@ function launch() {
               :max="MAX_TUNING_ROUNDS"
           /></label>
           <label
-            >每轮候选数<input
+            >{{ ui('每轮候选数')
+            }}<input
               class="ai-input"
               type="number"
               required
@@ -123,8 +135,9 @@ function launch() {
         </div>
         <div class="ai-row">
           <label class="ai-choice"
-            ><input type="checkbox" v-model="budget.enableSynthesisScreen" />L1
-            综合快筛</label
+            ><input type="checkbox" v-model="budget.enableSynthesisScreen" />{{
+              ui('L1 综合快筛')
+            }}</label
           >
           <label class="ai-choice">
             <input
@@ -132,26 +145,26 @@ function launch() {
               v-model="budget.enablePreRouteCongestionGate"
               aria-describedby="pre-route-risk-note"
             />
-            L2 布线前风险提示
+            {{ ui('L2 布线前风险提示') }}
           </label>
-          <span id="pre-route-risk-note" class="ai-note"
-            >发现拥塞风险时仅提示，不会自动终止运行。</span
-          >
+          <span id="pre-route-risk-note" class="ai-note">{{
+            ui('发现拥塞风险时仅提示，不会自动终止运行。')
+          }}</span>
         </div>
-        <strong>硬性约束（可选）</strong>
+        <strong>{{ ui('硬性约束（可选）') }}</strong>
         <div class="ai-fields">
           <label v-for="[key, label] in fields" :key="key"
-            >{{ label
+            >{{ ui(label)
             }}<input
               class="ai-input"
               type="number"
               :min="key === 'targetFrequencyMhz' ? 1 : 0"
               :step="key === 'maxTdrcCount' ? 1 : 'any'"
-              placeholder="不限"
+              :placeholder="ui('不限')"
               @input="setLimit(key, $event)"
           /></label>
         </div>
-        <button class="ai-btn primary">确认启动调参</button>
+        <button class="ai-btn primary">{{ ui('确认启动调参') }}</button>
       </fieldset>
     </form>
   </DesktopAiDialog>

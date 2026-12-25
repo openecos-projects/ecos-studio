@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 const labels = {
   ready: ['已接入可用', '已接入 · 模型可用'],
   pending: ['待验证', '已配置 · 待验证'],
@@ -11,7 +12,7 @@ defineProps<{ state: keyof typeof labels; compact?: boolean }>()
 </script>
 <template>
   <span class="connection-pill" :data-state="state" :class="{ compact }">{{
-    labels[state][compact ? 0 : 1]
+    ui(labels[state][compact ? 0 : 1])
   }}</span>
 </template>
 <style scoped>

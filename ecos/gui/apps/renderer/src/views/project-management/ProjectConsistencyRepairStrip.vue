@@ -7,6 +7,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import {
   consistencyRepairFailureMessage,
@@ -52,14 +54,14 @@ async function repair(): Promise<void> {
       notifications.addNotification({
         message: consistencyRepairFailureMessage(result),
         severity: 'error',
-        title: 'Project consistency repair incomplete',
+        title: ui('Project consistency repair incomplete'),
       })
     }
   } catch (error) {
     notifications.addNotification({
       message: error instanceof Error ? error.message : String(error),
       severity: 'error',
-      title: 'Project consistency repair failed',
+      title: ui('Project consistency repair failed'),
     })
   } finally {
     busy.value = false

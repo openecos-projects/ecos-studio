@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import {
   extractDesignReportData,
@@ -245,8 +246,8 @@ export function useSignoffPackageExport({
     if (!workspace) {
       showToast({
         severity: 'warn',
-        summary: 'Signoff Package Not Available',
-        detail: 'Open an eligible workspace before exporting a signoff package.',
+        summary: ui('Signoff Package Not Available'),
+        detail: ui('Open an eligible workspace before exporting a signoff package.'),
       })
       return
     }
@@ -295,7 +296,7 @@ export function useSignoffPackageExport({
 
       const design = signoffPackageDesignName(parameters, workspace.workspacePath)
       const outputPath = await api.dialog.saveFile({
-        title: 'Export Signoff Package',
+        title: ui('Export Signoff Package'),
         defaultPath: signoffPackageDefaultPath(workspace.workspacePath, design),
         ensureDirectory: true,
         filters: [{ name: 'Signoff Package', extensions: ['tar.gz'] }],
@@ -363,14 +364,17 @@ export function useSignoffPackageExport({
 
       showToast({
         severity: 'success',
-        summary: 'Signoff Package Exported',
-        detail: `Saved package and design summaries to ${'outputPath' in result ? result.outputPath : outputPath}`,
+        summary: ui('Signoff Package Exported'),
+        detail: ui(
+          'Saved package and design summaries to {0}',
+          'outputPath' in result ? result.outputPath : outputPath,
+        ),
       })
     } catch (error) {
       if (!isActiveWorkspace(workspace)) return
       showToast({
         severity: 'error',
-        summary: 'Failed to Export Signoff Package',
+        summary: ui('Failed to Export Signoff Package'),
         detail: exportErrorDetail(error),
       })
     }

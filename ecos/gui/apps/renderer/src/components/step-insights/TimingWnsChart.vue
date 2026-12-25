@@ -1,8 +1,12 @@
 <template>
   <section v-if="rows.length > 1" class="timing-chart-card">
     <header class="timing-subheader">
-      <h3>{{ metricTitle }} by Corner</h3>
-      <div class="timing-chart-metric" role="group" aria-label="Corner chart metric">
+      <h3>{{ metricTitle }} {{ ui('by Corner') }}</h3>
+      <div
+        class="timing-chart-metric"
+        role="group"
+        :aria-label="ui('Corner chart metric')"
+      >
         <button type="button" :aria-pressed="metric === 'wns'" @click="metric = 'wns'">
           WNS
         </button>
@@ -13,12 +17,14 @@
     </header>
     <p class="timing-hint">
       {{
-        metric === 'wns' ? 'Worst slack per corner' : 'Total negative slack per corner'
+        metric === 'wns'
+          ? ui('Worst slack per corner')
+          : ui('Total negative slack per corner')
       }}
-      · ▲ setup · ▼ hold · ns · zero reference line
+      {{ ui('· ▲ setup · ▼ hold · ns · zero reference line') }}
     </p>
     <FlowTrendChart
-      :label="`Setup and hold ${metricTitle} across corners`"
+      :label="ui('Setup and hold {0} across corners', metricTitle)"
       :categories="chartCorners"
       :series="timingSeries"
       left-unit="ns"
@@ -30,6 +36,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import FlowTrendChart from '../flow-insights/FlowTrendChart.vue'
 import type { FlowTrendSeries } from '../flow-insights/FlowTrendChart.vue'
@@ -47,7 +55,7 @@ const chartCorners = computed(() => props.rows.map((row) => row.corner))
 const timingSeries = computed<FlowTrendSeries[]>(() => [
   {
     id: `setup-${metric.value}`,
-    label: `Setup ${metricTitle.value}`,
+    label: ui('Setup {0}', metricTitle.value),
     type: 'line',
     values: props.rows.map((row) => row.setup?.[metric.value] ?? null),
     unit: 'ns',
@@ -56,7 +64,7 @@ const timingSeries = computed<FlowTrendSeries[]>(() => [
   },
   {
     id: `hold-${metric.value}`,
-    label: `Hold ${metricTitle.value}`,
+    label: ui('Hold {0}', metricTitle.value),
     type: 'line',
     values: props.rows.map((row) => row.hold?.[metric.value] ?? null),
     unit: 'ns',

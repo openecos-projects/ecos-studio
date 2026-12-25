@@ -11,7 +11,7 @@
     @update:visible="onVisibleUpdate"
   >
     <div v-if="railItems.length" class="data-summary">
-      <nav class="data-summary-rail" aria-label="Data snapshot categories">
+      <nav class="data-summary-rail" :aria-label="ui('Data snapshot categories')">
         <header>
           <i class="ri-dashboard-2-line" aria-hidden="true" />
           <h3>Snapshots</h3>
@@ -37,11 +37,11 @@
         <header class="data-summary-pane-header">
           <div>
             <i class="ri-table-line" aria-hidden="true" />
-            <h3>Design Statis</h3>
+            <h3>{{ ui('Design Statis') }}</h3>
           </div>
           <span class="data-summary-total">
             {{ designStatis.rowCount }}
-            <small>metrics</small>
+            <small>{{ ui('metrics') }}</small>
           </span>
         </header>
 
@@ -56,7 +56,7 @@
                 <i class="ri-list-check-2" aria-hidden="true" />
                 <h4>{{ group.label }}</h4>
               </div>
-              <span>{{ group.rows.length }} metrics</span>
+              <span>{{ group.rows.length }} {{ ui('metrics') }}</span>
             </header>
             <table class="design-statis-table">
               <tbody>
@@ -78,7 +78,7 @@
           </div>
           <span class="data-summary-total">
             {{ formatDashboardValue(activeModel.total, activeModel.unit) }}
-            <small>total</small>
+            <small>{{ ui('total') }}</small>
           </span>
         </header>
 
@@ -87,7 +87,7 @@
             <div class="data-summary-chart-card">
               <div
                 class="data-summary-composition-bar"
-                :aria-label="`${activeModel.label} composition`"
+                :aria-label="ui('{0} composition', activeModel.label)"
                 role="img"
               >
                 <span
@@ -104,7 +104,7 @@
                   <i class="ri-list-check-2" aria-hidden="true" />
                   <h4>Composition</h4>
                 </div>
-                <span>{{ activeModel.rows.length }} parts</span>
+                <span>{{ activeModel.rows.length }} {{ ui('parts') }}</span>
               </header>
               <ul>
                 <li v-for="row in activeModel.rows" :key="row.id" class="has-swatch">
@@ -121,14 +121,14 @@
             <div class="data-summary-chart-card">
               <StepSnapshotBars
                 v-if="activeModel.chartRows.length"
-                :label="`${activeModel.label} distribution`"
+                :label="ui('{0} distribution', activeModel.label)"
                 :rows="activeModel.chartRows"
                 :unit="barUnit"
                 height="100%"
               />
               <div v-else class="data-summary-chart-empty">
                 <i class="ri-bar-chart-horizontal-line" aria-hidden="true" />
-                <span>No non-zero bins</span>
+                <span>{{ ui('No non-zero bins') }}</span>
               </div>
             </div>
             <div class="data-summary-rows">
@@ -137,7 +137,7 @@
                   <i class="ri-list-check-2" aria-hidden="true" />
                   <h4>Distribution</h4>
                 </div>
-                <span>{{ activeModel.rows.length }} bins</span>
+                <span>{{ activeModel.rows.length }} {{ ui('bins') }}</span>
               </header>
               <ul>
                 <li v-for="row in activeModel.rows" :key="row.id">
@@ -156,6 +156,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import type {
@@ -206,7 +208,7 @@ const railItems = computed<RailItem[]>(() => {
     items.push({
       id: DESIGN_STATIS_ID,
       icon: 'ri-table-line',
-      label: 'Design Statis',
+      label: ui('Design Statis'),
       badge: `${props.designStatis.rowCount}`,
     })
   }

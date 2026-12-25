@@ -7,10 +7,10 @@
     <header v-if="!dialogOnly" class="flow-insights-header">
       <div class="flow-insights-title">
         <i class="ri-grid-line" aria-hidden="true" />
-        <h2>Data Snapshot</h2>
+        <h2>{{ ui('Data Snapshot') }}</h2>
       </div>
       <span v-if="loading" class="flow-insights-loading">
-        <i class="ri-loader-4-line spin" aria-hidden="true" /> refreshing…
+        <i class="ri-loader-4-line spin" aria-hidden="true" /> {{ ui('refreshing…') }}
       </span>
     </header>
 
@@ -18,7 +18,7 @@
       v-if="!dialogOnly"
       class="data-snapshot-grid"
       role="list"
-      aria-label="Data snapshot modules"
+      :aria-label="ui('Data snapshot modules')"
     >
       <div
         v-for="(cell, index) in snapshotCells"
@@ -107,6 +107,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { useI18n } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'

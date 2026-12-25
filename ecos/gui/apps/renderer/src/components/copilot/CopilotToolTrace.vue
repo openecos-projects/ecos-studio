@@ -25,7 +25,7 @@
       "
     />
     <details v-if="traces.length">
-      <summary>MCP 调用 · {{ traces.length }}</summary>
+      <summary>{{ ui('MCP 调用 ·') }} {{ traces.length }}</summary>
       <details v-for="trace in traces" :key="trace.call.id" class="call">
         <summary>
           <code>{{ trace.call.name }}</code>
@@ -33,7 +33,7 @@
           <span v-if="trace.result" :data-ok="trace.result.ok">
             {{ trace.result.ok ? 'OK' : 'ERR' }} · {{ trace.result.durationMs }} ms
           </span>
-          <span v-else>执行中</span>
+          <span v-else>{{ ui('执行中') }}</span>
         </summary>
         <pre>{{ json(trace.call.args) }}</pre>
         <pre v-if="trace.result">{{ json(trace.result.result) }}</pre>
@@ -42,7 +42,7 @@
     <details v-for="capture in captures" :key="capture.id" class="capture">
       <summary>
         <i class="ri-image-line" aria-hidden="true"></i>
-        版图截图 <span class="badge">{{ capture.step }}</span>
+        {{ ui('版图截图') }} <span class="badge">{{ stepTitleFor(capture.step) }}</span>
         <span v-if="capture.width && capture.height" class="badge">
           {{ capture.width }} × {{ capture.height }}
         </span>
@@ -51,7 +51,7 @@
       <img
         v-if="capture.dataUrl?.startsWith('data:image/png;base64,')"
         :src="capture.dataUrl"
-        :alt="`${capture.step} 版图截图`"
+        :alt="ui('{0} 版图截图', stepTitleFor(capture.step))"
         loading="lazy"
       />
       <button
@@ -59,7 +59,7 @@
         :disabled="Boolean(store.visualBusy)"
         @click="store.openCapture(capture, context)"
       >
-        在 Chip Viewer 中查看
+        {{ ui('在版图视图中查看') }}
       </button>
     </details>
     <div v-if="actions.length" class="actions">
@@ -75,14 +75,14 @@
         :key="action.id"
         type="button"
         :disabled="Boolean(store.visualBusy) || action.executed"
-        :title="action.capturedPath ?? action.step"
+        :title="action.capturedPath ?? stepTitleFor(action.step)"
         @click="store.executeVisualAction(action, context)"
       >
         <i
           :class="action.executed ? 'ri-check-line' : 'ri-focus-3-line'"
           aria-hidden="true"
         ></i>
-        {{ action.needsViewerOpen ? '打开 Chip Viewer · ' : '' }}{{ action.label }}
+        {{ action.needsViewerOpen ? ui('打开版图视图 ·') + ' ' : '' }}{{ action.label }}
       </button>
     </div>
     <article
@@ -91,31 +91,31 @@
       class="candidate"
     >
       <div class="candidate-header">
-        <strong>候选参数</strong>
+        <strong>{{ ui('候选参数') }}</strong>
         <code>{{ candidate.candidateId }}</code>
       </div>
       <p>{{ candidate.summary }}</p>
       <details v-if="candidate.diffPreview !== undefined">
-        <summary>比较变更</summary>
+        <summary>{{ ui('比较变更') }}</summary>
         <pre>{{ json(candidate.diffPreview) }}</pre>
       </details>
-      <span v-if="candidate.adopted" class="badge">已采用</span>
+      <span v-if="candidate.adopted" class="badge">{{ ui('已采用') }}</span>
       <template v-else-if="candidate.requiresConfirmation">
         <button
           v-if="confirming !== index"
           type="button"
           :disabled="!canAdopt"
-          :title="canAdopt ? undefined : '采用候选参数需要 workspace-write 权限'"
+          :title="canAdopt ? undefined : ui('采用候选参数需要 workspace-write 权限')"
           @click="confirming = index"
         >
-          采用候选参数…
+          {{ ui('采用候选参数…') }}
         </button>
         <div v-else class="confirmation">
-          <p>将这些参数写入当前 Workspace？</p>
+          <p>{{ ui('将这些参数写入当前 Workspace？') }}</p>
           <button type="button" :disabled="!canAdopt" @click="adopt(candidate)">
-            确认采用
+            {{ ui('确认采用') }}
           </button>
-          <button type="button" @click="confirming = null">取消</button>
+          <button type="button" @click="confirming = null">{{ ui('取消') }}</button>
         </div>
       </template>
     </article>
@@ -123,6 +123,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import { normalizeAiEvent, type AiActionSuggestion } from '@ecos/ai-core'
 import { AiActionChips } from '@ecos/ai-ui'
@@ -195,14 +198,15 @@ const canAdopt = computed(
 )
 
 function previewUnavailable(baselineWorkspaceId: string): string {
-  if (store.busy || store.refreshing || store.clearing) return '等待当前 Copilot 操作完成'
-  if (store.status?.config.mode !== 'byok') return '预览采纳需要 BYOK 模式'
+  if (store.busy || store.refreshing || store.clearing)
+    return ui('等待当前 Copilot 操作完成')
+  if (store.status?.config.mode !== 'byok') return ui('预览采纳需要 BYOK 模式')
   if (
     !props.context?.workspacePath ||
     props.context.workspacePath !== store.status.activeContext.workspacePath ||
     baselineWorkspaceId !== store.status.activeContext.workspaceId
   )
-    return '请打开基线 Workspace'
+    return ui('请打开基线 Workspace')
   return ''
 }
 

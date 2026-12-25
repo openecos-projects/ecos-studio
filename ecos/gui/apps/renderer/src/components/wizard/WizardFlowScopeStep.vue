@@ -86,11 +86,11 @@
             :value="step.name"
             :disabled="step.startDisabled"
           >
-            {{ step.name }}
+            {{ stepTitleFor(step.name) }}
           </option>
         </select>
         <p v-else class="mt-1 font-semibold text-(--text-primary)">
-          {{ flowStartStep }}
+          {{ stepTitleFor(flowStartStep) }}
         </p>
       </div>
       <div>
@@ -109,7 +109,7 @@
             :value="option.name"
             :disabled="index < flowStartIndex"
           >
-            {{ option.name }}
+            {{ stepTitleFor(option.name) }}
           </option>
         </select>
       </div>
@@ -130,7 +130,7 @@
     >
       {{
         t('sourceFlowRange', {
-          start: sourceContext.startStep || flowStartStep,
+          start: stepTitleFor(sourceContext.startStep || flowStartStep),
           workspace: sourceContext.workspaceName || sourceContext.workspaceId || '—',
         })
       }}
@@ -171,7 +171,7 @@
                   <span>{{ index + 1 }}</span>
                 </span>
                 <span class="min-w-0 font-semibold break-words text-(--text-primary)">{{
-                  step.name
+                  stepTitleFor(step.name)
                 }}</span>
               </span>
               <input
@@ -336,6 +336,7 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { sameFlowStepName } from '@/api/type'
 import { useI18n } from '@/i18n'
 import WorkspaceExecutionSettings from '../WorkspaceExecutionSettings.vue'

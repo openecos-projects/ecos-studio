@@ -92,7 +92,9 @@ const measurements = computed(() => {
       >
         <div>
           <strong>{{ source(r.source) }}</strong>
-          <span v-if="r.workspaceId" class="qt-note">{{ r.workspaceId }}</span>
+          <span data-user-content v-if="r.workspaceId" class="qt-note">{{
+            r.workspaceId
+          }}</span>
           <span v-if="r.origin" class="qt-note"
             >{{ r.source === 'benchmark' ? t('Release', '版本') : t('Cause', '原因') }} ·
             {{ r.origin }}</span

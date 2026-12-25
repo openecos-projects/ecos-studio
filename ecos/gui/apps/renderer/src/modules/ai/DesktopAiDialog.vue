@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { onMounted, ref } from 'vue'
 defineProps<{ title: string; busy: boolean; error: string }>()
 defineEmits<{ close: [] }>()
@@ -14,7 +16,12 @@ onMounted(() => dialog.value?.showModal())
   >
     <header>
       <strong>{{ title }}</strong
-      ><button class="ai-btn" aria-label="关闭" :disabled="busy" @click="$emit('close')">
+      ><button
+        class="ai-btn"
+        :aria-label="ui('关闭')"
+        :disabled="busy"
+        @click="$emit('close')"
+      >
         <i class="ri-close-line" />
       </button>
     </header>

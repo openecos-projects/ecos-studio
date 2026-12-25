@@ -97,30 +97,32 @@
           aria-modal="true"
           aria-labelledby="workspace-update-backup-title"
         >
-          <p class="workspace-update-backup-eyebrow">Update Workspace</p>
-          <h2 id="workspace-update-backup-title">Backup Original Workspace?</h2>
-          <p>Keep a copy of the current workspace before replacing it.</p>
+          <p class="workspace-update-backup-eyebrow">{{ ui('Update Workspace') }}</p>
+          <h2 id="workspace-update-backup-title">
+            {{ ui('Backup Original Workspace?') }}
+          </h2>
+          <p>{{ ui('Keep a copy of the current workspace before replacing it.') }}</p>
           <div class="workspace-update-backup-actions">
             <button
               type="button"
               class="workspace-update-backup-secondary"
               @click="cancelWorkspaceUpdateBackup"
             >
-              Cancel
+              {{ ui('Cancel') }}
             </button>
             <button
               type="button"
               class="workspace-update-backup-secondary"
               @click="runWorkspaceUpdate(false)"
             >
-              Do Not Backup
+              {{ ui('Do Not Backup') }}
             </button>
             <button
               type="button"
               class="workspace-update-backup-primary"
               @click="confirmWorkspaceUpdateBackup"
             >
-              Backup Original
+              {{ ui('Backup Original') }}
             </button>
           </div>
         </section>
@@ -180,7 +182,7 @@
     <Dialog
       :visible="pdkNameDialogVisible"
       modal
-      header="Import PDK"
+      :header="ui('Import PDK')"
       :style="{ width: 'min(420px, calc(100vw - 32px))' }"
       :draggable="false"
       @update:visible="updatePdkNameDialogVisibility"
@@ -189,7 +191,7 @@
         for="pdk-name"
         class="mb-2 block text-sm font-semibold text-(--text-primary)"
       >
-        PDK Name
+        {{ ui('PDK Name') }}
       </label>
       <InputText
         id="pdk-name"
@@ -206,7 +208,7 @@
           class="rounded border border-(--border-color) px-3 py-1.5 text-sm text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
           @click="cancelPdkName"
         >
-          Cancel
+          {{ ui('Cancel') }}
         </button>
         <button
           type="button"
@@ -214,7 +216,7 @@
           :disabled="!pdkNameDraft.trim()"
           @click="confirmPdkName"
         >
-          Import
+          {{ ui('Import') }}
         </button>
       </div>
     </Dialog>
@@ -230,7 +232,7 @@
       :visible="showStepConfigDialog"
       modal
       maximizable
-      header="Step Configuration"
+      :header="ui('Step Configuration')"
       :style="{ width: 'min(1440px, calc(100vw - 32px))' }"
       :draggable="false"
       @update:visible="updateStepConfigDialogVisibility"
@@ -251,11 +253,11 @@
         Boolean(runPromptSession && runPromptSession === workspaceSession.sessionId)
       "
       modal
-      header="Run workspace flow?"
+      :header="ui('Run workspace flow?')"
       :draggable="false"
       @update:visible="runPromptSession = ''"
     >
-      <p>{{ currentProject?.path }}</p>
+      <p data-user-content>{{ currentProject?.path }}</p>
       <div class="workspace-update-backup-actions">
         <button
           type="button"
@@ -263,14 +265,14 @@
           autofocus
           @click="runPromptSession = ''"
         >
-          Not now
+          {{ ui('Not now') }}
         </button>
         <button
           type="button"
           class="workspace-update-backup-primary"
           @click="runRebuiltWorkspace"
         >
-          <i class="ri-play-fill" aria-hidden="true" /> Run flow
+          <i class="ri-play-fill" aria-hidden="true" /> {{ ui('Run flow') }}
         </button>
       </div>
     </Dialog>
@@ -297,6 +299,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import MissingCornerNotice from './components/MissingCornerNotice.vue'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { EcosErrorBoundary } from '@ecos/error-ui'
@@ -581,7 +585,11 @@ watch(
       severity: 'info',
       summary:
         updates.length === 1 ? 'Resource update available' : 'Resource updates available',
-      detail: `${names.join(', ')}${remainder > 0 ? ` and ${remainder} more` : ''} — open Resource Manager to update.`,
+      detail: ui(
+        '{0}{1} — open Resource Manager to update.',
+        names.join(', '),
+        remainder > 0 ? ` and ${remainder} more` : '',
+      ),
       life: 6000,
     })
   },
@@ -660,7 +668,7 @@ function updateStepConfigDialogVisibility(visible: boolean): void {
 const pendingWorkspaceUpdatePath = ref('')
 const showWorkspaceUpdateBackupDialog = ref(false)
 const workspaceWizardTitle = computed(() => {
-  return reconfigureWorkspacePath.value ? 'Update Workspace' : 'New Workspace'
+  return reconfigureWorkspacePath.value ? ui('Update Workspace') : ui('New Workspace')
 })
 
 const showAboutDialog = ref(false)
@@ -834,7 +842,7 @@ async function syncProjectManagedWorkspace(
     } catch (error) {
       showToast({
         severity: 'warn',
-        summary: 'Design Spec Not Saved',
+        summary: ui('Design Spec Not Saved'),
         detail: error instanceof Error ? error.message : String(error),
       })
     }
@@ -848,8 +856,8 @@ async function openWorkspaceReconfigureWizard() {
   if (!workspacePath) {
     showToast({
       severity: 'warn',
-      summary: 'Workspace Required',
-      detail: 'Open a workspace before updating it.',
+      summary: ui('Workspace Required'),
+      detail: ui('Open a workspace before updating it.'),
       life: 15000,
     })
     return
@@ -894,7 +902,7 @@ async function openWorkspaceReconfigureWizard() {
     console.error('Failed to prepare workspace reconfiguration:', error)
     showToast({
       severity: 'error',
-      summary: 'Failed to Update Workspace',
+      summary: ui('Failed to Update Workspace'),
       detail: error instanceof Error ? error.message : String(error),
       life: 15000,
     })
@@ -979,14 +987,14 @@ function useDefViewMenuAction() {
     if (issue) {
       showToast({
         severity: 'warn',
-        summary: 'DEF View',
+        summary: ui('DEF View'),
         detail: issue,
       })
       return
     }
     const api = desktopApi.value ?? (await waitForDesktopApi())
     const picked = await api.dialog.pickFiles({
-      title: 'Select a DEF layout to view',
+      title: ui('Select a DEF layout to view'),
       filters: [{ name: 'DEF Layout', extensions: ['def', 'def.gz'] }],
     })
     if (!picked?.length) return
@@ -1010,7 +1018,7 @@ function handleViewGds(): void {
   if (issue) {
     showToast({
       severity: 'warn',
-      summary: 'GDS Layout',
+      summary: ui('GDS Layout'),
       detail: issue,
     })
     return

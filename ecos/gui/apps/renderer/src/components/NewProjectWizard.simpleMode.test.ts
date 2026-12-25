@@ -261,7 +261,7 @@ describe('NewProjectWizard simple mode integration', () => {
       'ws_0002',
     )
     expect(wrapper.get('[data-testid="simple-create-and-run"]').text()).toContain(
-      '一键创建工作区并自动运行后端',
+      'Create workspace and run backend',
     )
 
     await wrapper.get('[data-testid="simple-create-and-run"]').trigger('click')

@@ -186,7 +186,7 @@ it('explains missing or conflicting evidence without offering unselected referen
   await button(w, 'Check evidence').trigger('click')
   expect(w.get('details[open]').text()).toContain('technical diagnostics')
   await w.setProps({ locale: 'zh' })
-  expect(w.text()).toContain('先解决已记录的阻断项')
+  expect(w.text()).toContain('先解决已记录的阻塞项')
   expect(w.text()).toContain('不同证据支持的取值不一致')
   expect(w.emitted('preview')).toBeUndefined()
 })

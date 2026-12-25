@@ -1,5 +1,5 @@
 <template>
-  <section class="analysis-panel mockup-analysis-panel" aria-label="Analysis">
+  <section class="analysis-panel mockup-analysis-panel" :aria-label="ui('Analysis')">
     <div class="analysis-heading">
       <div class="analysis-title-group">
         <p id="project-analysis-subtitle" class="analysis-subtitle">
@@ -13,7 +13,7 @@
         v-if="hasProjectData"
         class="analysis-tabs tab-strip"
         role="tablist"
-        aria-label="Analysis views"
+        :aria-label="ui('Analysis views')"
       >
         <button
           id="analysis-tab-dashboard"
@@ -26,7 +26,7 @@
           @click="selectAnalysisTab('dashboard')"
           @keydown="handleAnalysisTabKeydown($event, 'dashboard')"
         >
-          Dashboard
+          {{ ui('Dashboard') }}
         </button>
         <button
           id="analysis-tab-step"
@@ -39,7 +39,7 @@
           @click="selectAnalysisTab('step')"
           @keydown="handleAnalysisTabKeydown($event, 'step')"
         >
-          Step Analysis
+          {{ ui('Step Analysis') }}
         </button>
       </div>
     </div>
@@ -65,13 +65,13 @@
       class="analysis-dashboard"
       v-show="selectedAnalysisTab === 'dashboard'"
     >
-      <section class="dash-health" aria-label="Project health">
+      <section class="dash-health" :aria-label="ui('Project health')">
         <div class="dash-progress">
-          <span class="dash-eyebrow">Flow progress</span>
+          <span class="dash-eyebrow">{{ ui('Flow progress') }}</span>
           <p class="dash-progress-headline">
             <strong>{{ health.flowLabel }}</strong>
             <small>
-              workspaces completed every step
+              {{ ui('workspaces completed every step') }}
               <em v-if="health.stepsNote">· {{ health.stepsNote }}</em>
             </small>
           </p>
@@ -92,7 +92,7 @@
           </ul>
         </div>
 
-        <ul class="dash-checks" aria-label="Signoff readiness">
+        <ul class="dash-checks" :aria-label="ui('Signoff readiness')">
           <li
             v-for="check in health.checks"
             :key="check.id"
@@ -107,21 +107,21 @@
 
         <div class="dash-actions">
           <span class="dash-baseline-chip">
-            <span class="dash-eyebrow">Baseline</span>
+            <span class="dash-eyebrow">{{ ui('Baseline') }}</span>
             <strong>{{ baselineDisplayLabel }}</strong>
           </span>
           <div v-if="baselineConfirmId" class="dash-baseline-confirm" role="group">
-            <small>Make {{ baselineConfirmId }} the baseline?</small>
+            <small>Make {{ baselineConfirmId }} {{ ui('the baseline?') }}</small>
             <button
               type="button"
               class="dash-btn primary"
               :disabled="mutationsDisabled"
               @click="confirmBaseline"
             >
-              Confirm
+              {{ ui('Confirm') }}
             </button>
             <button type="button" class="dash-btn" @click="baselineConfirmId = null">
-              Cancel
+              {{ ui('Cancel') }}
             </button>
           </div>
           <template v-else>
@@ -132,7 +132,7 @@
               :title="setBaselineTitle"
               @click="requestBaseline(selectedWorkspaceId)"
             >
-              Set baseline
+              {{ ui('Set baseline') }}
             </button>
           </template>
         </div>
@@ -147,6 +147,7 @@
           <span class="dash-eyebrow">{{ t('qorBestWorkspace') }}</span>
           <div class="dash-recommend-headline">
             <button
+              data-user-content
               type="button"
               class="dash-recommend-id"
               @click="selectWorkspace(recommendation.workspaceId)"
@@ -179,7 +180,7 @@
             class="dash-btn primary dash-recommend-action"
             @click="drillDown(recommendation.workspaceId, null)"
           >
-            Open in Step Analysis
+            {{ ui('Open in Step Analysis') }}
           </button>
         </section>
         <section
@@ -188,7 +189,9 @@
           :aria-label="t('qorBestWorkspace')"
         >
           <span class="dash-eyebrow">{{ t('qorBestWorkspace') }}</span>
-          <p class="dash-recommend-reason">No workspace has an eligible QoR score yet.</p>
+          <p class="dash-recommend-reason">
+            {{ ui('No workspace has an eligible QoR score yet.') }}
+          </p>
         </section>
 
         <ProjectQorSnapshotPanel
@@ -207,9 +210,9 @@
         />
       </div>
 
-      <section class="dash-compare" aria-label="Workspace comparison">
+      <section class="dash-compare" :aria-label="ui('Workspace comparison')">
         <header class="dash-section-head">
-          <span>Workspace comparison</span>
+          <span>{{ ui('Workspace comparison') }}</span>
           <small>{{ dashboardWorkspaceResultLabel }}</small>
         </header>
         <div class="dash-compare-controls">
@@ -218,8 +221,8 @@
             <input
               v-model="dashboardWorkspaceQuery"
               type="search"
-              placeholder="Search workspace"
-              aria-label="Search workspace comparison"
+              :placeholder="ui('Search workspace')"
+              :aria-label="ui('Search workspace comparison')"
             />
           </label>
           <button
@@ -229,23 +232,23 @@
             :aria-pressed="dashboardAttentionOnly"
             @click="dashboardAttentionOnly = !dashboardAttentionOnly"
           >
-            Attention only
+            {{ ui('Attention only') }}
           </button>
           <button
             v-if="dashboardWorkspaceQuery || dashboardAttentionOnly"
             type="button"
             class="dash-compare-reset"
-            title="Reset workspace comparison filters"
+            :title="ui('Reset workspace comparison filters')"
             @click="resetDashboardWorkspaceFilters"
           >
-            Reset
+            {{ ui('Reset') }}
           </button>
         </div>
         <div
           ref="dashboardCompareTable"
           class="dash-compare-table"
           role="grid"
-          aria-label="Workspace comparison"
+          :aria-label="ui('Workspace comparison')"
           :aria-rowcount="filteredDashboardWorkspaceRows.length + 1"
           :aria-colcount="dashboardMetricRows.length + 6"
           @scroll.passive="handleDashboardCompareScroll"
@@ -266,7 +269,7 @@
               <button
                 type="button"
                 class="dash-sort-action"
-                :title="`Sort by ${column.label}`"
+                :title="ui('Sort by {0}', column.label)"
                 @click="toggleDashboardSort(column.key)"
               >
                 <span>{{ column.label }}</span>
@@ -292,7 +295,7 @@
               <button
                 type="button"
                 class="dash-sort-action"
-                :title="`Sort by ${metric.label}`"
+                :title="ui('Sort by {0}', metric.label)"
                 @click="toggleDashboardSort(metric.id)"
               >
                 <span>{{ metric.label }}</span>
@@ -305,7 +308,7 @@
               </button>
             </div>
             <div role="columnheader" class="dash-compare-head is-action">
-              <span>Debug</span>
+              <span>{{ ui('Debug') }}</span>
             </div>
           </div>
 
@@ -325,7 +328,7 @@
                     type="button"
                     class="dash-cell-action"
                     :title="row.workspaceId"
-                    :aria-label="`Select workspace ${row.workspaceId}`"
+                    :aria-label="ui('Select workspace {0}', row.workspaceId)"
                     @click="selectWorkspace(row.workspaceId)"
                   >
                     <i
@@ -334,9 +337,15 @@
                       :title="row.statusLabel"
                       aria-hidden="true"
                     ></i>
-                    <span class="dash-workspace-id">{{ row.workspaceId }}</span>
-                    <em v-if="row.isRecommended" class="dash-badge is-best">best</em>
-                    <em v-if="row.isBaseline" class="dash-badge is-baseline">base</em>
+                    <span data-user-content class="dash-workspace-id">{{
+                      row.workspaceId
+                    }}</span>
+                    <em v-if="row.isRecommended" class="dash-badge is-best">{{
+                      ui('best')
+                    }}</em>
+                    <em v-if="row.isBaseline" class="dash-badge is-baseline">{{
+                      ui('base')
+                    }}</em>
                   </button>
                 </div>
                 <div role="gridcell" class="dash-compare-cell is-progress">
@@ -399,10 +408,10 @@
                   <button
                     type="button"
                     class="dash-drill-action"
-                    :aria-label="`Debug ${row.workspaceId} in Step Analysis`"
+                    :aria-label="ui('Debug {0} in Step Analysis', row.workspaceId)"
                     @click="drillDown(row.workspaceId, null)"
                   >
-                    Debug
+                    {{ ui('Debug') }}
                   </button>
                 </div>
               </template>
@@ -411,12 +420,12 @@
         </div>
       </section>
 
-      <section class="dash-attention" aria-label="Needs attention">
+      <section class="dash-attention" :aria-label="ui('Needs attention')">
         <header class="dash-section-head">
-          <span>Needs attention</span>
+          <span>{{ ui('Needs attention') }}</span>
           <small>
             <template v-if="attentionItems.length > 0">{{ attentionSummary }}</template>
-            <template v-else>No open findings</template>
+            <template v-else>{{ ui('No open findings') }}</template>
           </small>
         </header>
         <ul v-if="visibleAttentionItems.length > 0" class="dash-attention-list">
@@ -428,7 +437,7 @@
             <button
               type="button"
               class="dash-attention-action"
-              :aria-label="`Debug ${item.title} in ${item.workspaceId}`"
+              :aria-label="ui('Debug {0} in {1}', item.title, item.workspaceId)"
               :title="attentionMarkTitle(item)"
               @click="
                 drillDown(item.workspaceId, item.step, item.step ? item.metric : null)
@@ -437,7 +446,7 @@
               <span class="dash-attention-severity">{{ attentionMark(item) }}</span>
               <span class="dash-attention-origin">
                 {{ item.workspaceId }}
-                <em v-if="item.step">/ {{ item.step }}</em>
+                <em v-if="item.step">/ {{ stepTitleFor(item.step) }}</em>
               </span>
               <span class="dash-attention-title">{{ item.title }}</span>
               <span v-if="item.detail" class="dash-attention-detail">
@@ -459,8 +468,8 @@
         >
           {{
             attentionExpanded
-              ? 'Show fewer'
-              : `Show all ${attentionItems.length} findings`
+              ? ui('Show fewer')
+              : ui('Show all {0} findings', attentionItems.length)
           }}
         </button>
       </section>
@@ -493,20 +502,20 @@
 
     <div v-if="!hasProjectData" class="metrics-empty-state">
       <i class="ri-line-chart-line" aria-hidden="true"></i>
-      <strong>No project data available</strong>
-      <span
-        >Import a project or create one, then add a workspace to populate analysis.</span
-      >
+      <strong>{{ ui('No project data available') }}</strong>
+      <span>{{
+        ui('Import a project or create one, then add a workspace to populate analysis.')
+      }}</span>
       <div class="empty-state-actions">
         <button
           type="button"
           class="empty-state-action primary"
           @click="emit('import-project')"
         >
-          Import Project
+          {{ ui('Import Project') }}
         </button>
         <button type="button" class="empty-state-action" @click="emit('new-project')">
-          New Project
+          {{ ui('New Project') }}
         </button>
       </div>
     </div>
@@ -514,6 +523,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ProjectStepFindingsProjectionState } from '@/stores/backendProjectComparisonSession'
 import ProjectQorScoreChart from '@/components/ProjectQorScoreChart.vue'

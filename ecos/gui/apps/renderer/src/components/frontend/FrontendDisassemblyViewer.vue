@@ -2,30 +2,30 @@
   <section class="disassembly-viewer">
     <div v-if="!path" class="disassembly-empty">
       <i class="ri-code-s-slash-line"></i>
-      <span>This case has no disassembly artifact.</span>
+      <span>{{ ui('This case has no disassembly artifact.') }}</span>
     </div>
     <template v-else>
       <header class="disassembly-toolbar">
         <div class="disassembly-title">
           <strong :title="path">{{ fileName(path) }}</strong>
-          <span :title="path">{{ path }}</span>
+          <span data-user-content :title="path">{{ path }}</span>
         </div>
         <div class="disassembly-actions">
-          <label class="address-field" title="Instruction address">
+          <label class="address-field" :title="ui('Instruction address')">
             <i class="ri-map-pin-line"></i>
             <input
               v-model="addressInput"
               type="text"
               spellcheck="false"
               placeholder="0x80000000"
-              aria-label="Instruction address"
+              :aria-label="ui('Instruction address')"
               @keydown.enter="jumpToInputAddress"
             />
           </label>
           <button
             type="button"
             class="icon-action"
-            title="Jump to address"
+            :title="ui('Jump to address')"
             :disabled="loading || !addressInput.trim()"
             @click="jumpToInputAddress"
           >
@@ -34,7 +34,7 @@
           <button
             type="button"
             class="icon-action"
-            title="Reload disassembly"
+            :title="ui('Reload disassembly')"
             :disabled="loading"
             @click="void loadDisassembly()"
           >
@@ -44,7 +44,7 @@
             v-if="closable"
             type="button"
             class="icon-action"
-            title="Close disassembly"
+            :title="ui('Close disassembly')"
             @click="emit('close')"
           >
             <i class="ri-close-line"></i>
@@ -62,7 +62,7 @@
         ></div>
         <div v-if="loading" class="disassembly-overlay">
           <i class="ri-loader-4-line spin"></i>
-          <span>Loading disassembly</span>
+          <span>{{ ui('Loading disassembly') }}</span>
         </div>
       </div>
     </template>
@@ -70,6 +70,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import type * as Monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useWorkspace } from '@/composables/useWorkspace'

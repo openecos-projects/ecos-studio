@@ -11,9 +11,9 @@
         </div>
         <span>{{ t('emirPanelAdvisory') }}</span>
       </header>
-      <LayoutInspectButton :workspace-path="workspacePath" step="emir" overlay="ir"
-        >Inspect Map in Chip Viewer</LayoutInspectButton
-      >
+      <LayoutInspectButton :workspace-path="workspacePath" step="emir" overlay="ir">{{
+        ui('Inspect Map in Chip Viewer')
+      }}</LayoutInspectButton>
       <dl class="emir-grid">
         <div v-for="row in rows" :key="row.id">
           <dt>
@@ -33,6 +33,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { useI18n } from '@/i18n'

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
@@ -76,7 +78,7 @@ watch(
     try {
       const project = await discoverProjectForWorkspace(path)
       if (!project || project.project_type === 'frontend' || !activeEntry(project, path))
-        throw Error('请打开已注册到工程的后端工作区。')
+        throw Error(ui('请打开已注册到工程的后端工作区。'))
       if (!stale) manifest.value = project
     } catch (error) {
       if (!stale) contextError.value = String(error)
@@ -149,10 +151,10 @@ async function openCandidate(id: string, signoff = false) {
           class="wb-button wb-primary"
           @click="router.push('/workspace/home')"
         >
-          ← 返回工作区 Flow
+          {{ ui('← 返回工作区 Flow') }}
         </button>
         <div class="ai-tools-title">
-          <h1>AI 调参与收敛</h1>
+          <h1>{{ ui('AI 调参与收敛') }}</h1>
           <span v-if="manifest">{{ manifest.name }} / {{ workspaceId }}</span>
         </div>
         <button
@@ -166,14 +168,14 @@ async function openCandidate(id: string, signoff = false) {
             })
           "
         >
-          AI Autopilot · 托管中
+          {{ ui('AI 托管 · 运行中') }}
         </button>
       </header>
 
       <div
         class="ai-tools-tabs"
         role="tablist"
-        aria-label="AI 调参与收敛"
+        :aria-label="ui('AI 调参与收敛')"
         @keydown="moveTab"
       >
         <button
@@ -188,15 +190,17 @@ async function openCandidate(id: string, signoff = false) {
           :aria-controls="`ai-tools-panel-${item.id}`"
           @click="selectTab(item.id)"
         >
-          {{ item.label }}
+          {{ ui(item.label) }}
           <span v-if="item.id === 'tuning' && activeTuning" class="wb-pill wb-good">
-            {{ activeTuning.status === 'awaiting_approval' ? '待批准' : '进行中' }}
+            {{
+              activeTuning.status === 'awaiting_approval' ? ui('待批准') : ui('进行中')
+            }}
           </span>
           <span
             v-if="item.id === 'closure' && closureRecommended"
             class="wb-pill wb-warn"
           >
-            建议探索
+            {{ ui('建议探索') }}
           </span>
         </button>
       </div>

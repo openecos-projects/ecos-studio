@@ -1,7 +1,9 @@
 <template>
   <div class="space-y-6">
     <div>
-      <h3 class="text-lg font-semibold text-(--text-primary)">General RTL Setup</h3>
+      <h3 class="text-lg font-semibold text-(--text-primary)">
+        {{ ui('General RTL Setup') }}
+      </h3>
       <p class="mt-1 text-sm text-(--text-secondary)">
         Prepare → RTL Review → Elaboration → Lint. Add automatic stimulus or a
         verification suite to run simulation after lint.
@@ -9,63 +11,70 @@
     </div>
     <div class="grid gap-4 sm:grid-cols-2">
       <label class="space-y-2 text-sm text-(--text-primary)">
-        <span>Top Module <span class="text-red-500">*</span></span>
+        <span>{{ ui('Top Module') }} <span class="text-red-500">*</span></span>
         <input
           v-model.trim="topModule"
           class="rtl-input"
-          placeholder="e.g. simple_counter"
+          :placeholder="ui('e.g. simple_counter')"
         />
       </label>
       <label class="space-y-2 text-sm text-(--text-primary)">
-        <span>Clock Port (optional)</span>
-        <input v-model.trim="clock" class="rtl-input" placeholder="e.g. clk" />
+        <span>{{ ui('Clock Port (optional)') }}</span>
+        <input v-model.trim="clock" class="rtl-input" :placeholder="ui('e.g. clk')" />
       </label>
       <label class="space-y-2 text-sm text-(--text-primary)">
-        <span>Target Frequency (MHz)</span>
+        <span>{{ ui('Target Frequency (MHz)') }}</span>
         <input v-model.number="frequency" class="rtl-input" type="number" min="1" />
       </label>
     </div>
     <section class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/30 p-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <h4 class="font-semibold text-(--text-primary)">Design Sources</h4>
+        <h4 class="font-semibold text-(--text-primary)">{{ ui('Design Sources') }}</h4>
         <div class="flex gap-2">
           <button type="button" class="rtl-button" @click="pickFilelist">
-            Choose Filelist
+            {{ ui('Choose Filelist') }}
           </button>
           <button type="button" class="rtl-button" @click="pickSources">
-            Choose RTL Files
+            {{ ui('Choose RTL Files') }}
           </button>
         </div>
       </div>
       <p class="mt-2 text-xs text-(--text-secondary)">
-        Choose a filelist or Verilog/SystemVerilog files. Include at least one .v or .sv
-        source.
+        {{
+          ui(
+            'Choose a filelist or Verilog/SystemVerilog files. Include at least one .v or .sv source.',
+          )
+        }}
       </p>
       <div v-if="filelist" class="mt-4 flex items-center gap-3">
         <span class="min-w-0 flex-1 font-mono text-sm break-all">{{ filelist }}</span>
         <button
           type="button"
-          aria-label="Remove filelist"
+          :aria-label="ui('Remove filelist')"
           class="rtl-button"
           @click="filelist = ''"
         >
-          Remove
+          {{ ui('Remove') }}
         </button>
       </div>
       <ul v-else-if="rtlFiles.length" class="mt-4 max-h-64 space-y-2 overflow-auto">
         <li v-for="file in rtlFiles" :key="file" class="flex items-center gap-3">
-          <span class="min-w-0 flex-1 font-mono text-sm break-all">{{ file }}</span>
+          <span data-user-content class="min-w-0 flex-1 font-mono text-sm break-all">{{
+            file
+          }}</span>
           <button
             type="button"
-            :aria-label="`Remove ${file}`"
+            :aria-label="ui('Remove {0}', file)"
             class="rtl-button"
             @click="rtlFiles = rtlFiles.filter((item) => item !== file)"
           >
-            Remove
+            {{ ui('Remove') }}
           </button>
         </li>
       </ul>
-      <p v-else class="mt-4 text-sm text-(--text-secondary)">No sources selected.</p>
+      <p v-else class="mt-4 text-sm text-(--text-secondary)">
+        {{ ui('No sources selected.') }}
+      </p>
     </section>
     <section
       class="space-y-3 rounded-xl border border-(--border-color) bg-(--bg-secondary)/30 p-5"
@@ -156,6 +165,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ui } from '@/i18n/messages'
+
 import { getDesktopApi } from '@/platform/desktop'
 
 defineProps<{ issues: string[] }>()
@@ -208,7 +219,7 @@ function removeSuite() {
 
 async function pickFilelist() {
   const selected = await getDesktopApi().dialog.pickFiles({
-    title: 'Select RTL Filelist',
+    title: ui('Select RTL Filelist'),
     multiple: false,
     filters: [{ name: 'Filelists', extensions: ['f', 'fl', 'filelist'] }],
   })
@@ -219,7 +230,7 @@ async function pickFilelist() {
 
 async function pickSources() {
   const selected = await getDesktopApi().dialog.pickFiles({
-    title: 'Select RTL Sources',
+    title: ui('Select RTL Sources'),
     multiple: true,
     filters: [{ name: 'Verilog / SystemVerilog', extensions: ['v', 'sv', 'vh', 'svh'] }],
   })

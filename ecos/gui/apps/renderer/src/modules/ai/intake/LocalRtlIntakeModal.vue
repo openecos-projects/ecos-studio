@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { ref } from 'vue'
 import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
 import DesktopAiDialog from '../DesktopAiDialog.vue'
@@ -16,7 +18,7 @@ function switchToCustomWizard() {
 
 <template>
   <DesktopAiDialog
-    title="本地 RTL 极简流片"
+    :title="ui('本地 RTL 极简流片')"
     :busy="busy"
     :error="error"
     @close="emit('close')"

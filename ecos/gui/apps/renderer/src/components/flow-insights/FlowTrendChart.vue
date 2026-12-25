@@ -3,6 +3,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatLocale } from '@/i18n/messages'
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import * as echarts from 'echarts/core'
@@ -107,14 +108,14 @@ let resizeObserver: ResizeObserver | null = null
 
 function compactNumber(value: number): string {
   if (!Number.isFinite(value)) return '--'
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat(formatLocale(), {
     notation: Math.abs(value) >= 10000 ? 'compact' : 'standard',
     maximumFractionDigits: 1,
   }).format(value)
 }
 
 function formatExact(value: number): string {
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value)
+  return new Intl.NumberFormat(formatLocale(), { maximumFractionDigits: 2 }).format(value)
 }
 
 function seriesColor(

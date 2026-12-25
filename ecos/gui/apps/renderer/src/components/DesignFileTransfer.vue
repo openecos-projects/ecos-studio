@@ -2,13 +2,15 @@
   <div class="design-file-transfer">
     <div class="mb-3 flex items-center justify-between gap-3">
       <div class="min-w-0">
-        <h4 class="text-sm font-semibold text-(--text-primary)">Directory Selection</h4>
+        <h4 class="text-sm font-semibold text-(--text-primary)">
+          {{ ui('Directory Selection') }}
+        </h4>
         <p class="mt-0.5 truncate text-xs text-(--text-secondary)" :title="rootPath">
           {{ rootPath }}
         </p>
       </div>
       <span class="shrink-0 text-xs font-medium text-(--text-secondary)">
-        {{ selectedFiles.length }} / {{ allFiles.length }} selected
+        {{ selectedFiles.length }} / {{ allFiles.length }} {{ ui('selected') }}
       </span>
     </div>
 
@@ -21,7 +23,7 @@
         >
           <span
             class="text-xs font-semibold tracking-wider text-(--text-secondary) uppercase"
-            >Available Files</span
+            >{{ ui('Available Files') }}</span
           >
         </div>
         <div class="custom-scrollbar flex-1 overflow-y-auto p-2">
@@ -29,7 +31,7 @@
             v-if="availableFiles.length === 0"
             class="px-2 py-4 text-center text-xs text-(--text-secondary)"
           >
-            All RTL files in this directory are selected.
+            {{ ui('All RTL files in this directory are selected.') }}
           </p>
           <DesignFileTransferTree
             v-else
@@ -47,7 +49,7 @@
           type="button"
           class="transfer-action"
           :disabled="leftSelection.length === 0"
-          title="Add selected files"
+          :title="ui('Add selected files')"
           @click="addSelected"
         >
           <i class="ri-arrow-right-line"></i>
@@ -56,7 +58,7 @@
           type="button"
           class="transfer-action"
           :disabled="availableFiles.length === 0"
-          title="Add all files"
+          :title="ui('Add all files')"
           @click="addAll"
         >
           <i class="ri-arrow-right-double-line"></i>
@@ -65,7 +67,7 @@
           type="button"
           class="transfer-action"
           :disabled="rightSelection.length === 0"
-          title="Remove selected files"
+          :title="ui('Remove selected files')"
           @click="removeSelected"
         >
           <i class="ri-arrow-left-line"></i>
@@ -74,7 +76,7 @@
           type="button"
           class="transfer-action"
           :disabled="selectedFiles.length === 0"
-          title="Remove all files"
+          :title="ui('Remove all files')"
           @click="removeAll"
         >
           <i class="ri-arrow-left-double-line"></i>
@@ -89,7 +91,7 @@
         >
           <span
             class="text-xs font-semibold tracking-wider text-(--text-secondary) uppercase"
-            >Selected Files</span
+            >{{ ui('Selected Files') }}</span
           >
         </div>
         <div class="custom-scrollbar flex-1 space-y-1 overflow-y-auto p-2">
@@ -97,7 +99,7 @@
             v-if="selectedFiles.length === 0"
             class="px-2 py-4 text-center text-xs text-(--text-secondary)"
           >
-            No RTL files selected from this directory.
+            {{ ui('No RTL files selected from this directory.') }}
           </p>
           <button
             v-for="file in selectedFiles"
@@ -109,7 +111,7 @@
                 ? 'border border-(--accent-color)/30 bg-(--accent-color)/10'
                 : 'border border-transparent hover:bg-(--bg-secondary)/60'
             "
-            :title="`${displayRelativePath(file)} — double-click to remove`"
+            :title="ui('{0} — double-click to remove', displayRelativePath(file))"
             @click="toggleRightSelection(file)"
             @dblclick.prevent="removeFile(file)"
           >
@@ -125,6 +127,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import DesignFileTransferTree from './DesignFileTransferTree.vue'
 import { buildRtlFileTree, filterRtlTreeFiles } from '@/utils/rtlFileTree'

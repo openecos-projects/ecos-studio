@@ -14,7 +14,7 @@
       >
         <div class="min-w-0">
           <p class="text-xs font-bold tracking-wide text-(--accent-color) uppercase">
-            PDK Resource Selection
+            {{ ui('PDK Resource Selection') }}
           </p>
           <h2
             id="pdk-resource-picker-title"
@@ -23,13 +23,13 @@
             {{ resourceTitle }}
           </h2>
           <p class="mt-1 text-xs text-(--text-secondary)">
-            {{ availableFiles.length }} resource files
+            {{ availableFiles.length }} {{ ui('resource files') }}
           </p>
         </div>
         <button
           type="button"
           class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors duration-200 hover:text-(--text-primary)"
-          title="Close"
+          :title="ui('Close')"
           @click="closeDialog"
         >
           <i class="ri-close-line text-lg"></i>
@@ -47,11 +47,12 @@
             v-model="searchQuery"
             type="text"
             class="min-w-0 flex-1 bg-transparent text-sm text-(--text-primary) outline-none"
-            placeholder="Search file or folder"
+            :placeholder="ui('Search file or folder')"
           />
         </label>
         <span class="shrink-0 text-xs font-semibold text-(--text-secondary)">
-          {{ draftSelectedFiles.length }} / {{ availableFiles.length }} selected
+          {{ draftSelectedFiles.length }} / {{ availableFiles.length }}
+          {{ ui('selected') }}
         </span>
       </div>
 
@@ -93,11 +94,11 @@
           v-if="activeSource.unavailable"
           type="button"
           class="mt-1 inline-flex cursor-pointer items-center gap-1 text-xs text-amber-600 hover:underline"
-          title="Retry directory scan"
+          :title="ui('Retry directory scan')"
           @click="emit('retry-source', activeSource.rootPath)"
         >
           <i class="ri-refresh-line" aria-hidden="true"></i>
-          Directory unavailable. Retry scan
+          {{ ui('Directory unavailable. Retry scan') }}
         </button>
       </div>
 
@@ -111,9 +112,11 @@
             class="flex items-center justify-between gap-3 border-b border-(--border-color)/60 bg-(--bg-secondary)/40 px-4 py-3"
           >
             <div>
-              <h3 class="text-sm font-bold text-(--text-primary)">PDK Folder Browser</h3>
+              <h3 class="text-sm font-bold text-(--text-primary)">
+                {{ ui('PDK Folder Browser') }}
+              </h3>
               <p class="mt-0.5 text-xs text-(--text-secondary)">
-                {{ filteredAvailableFiles.length }} available files
+                {{ filteredAvailableFiles.length }} {{ ui('available files') }}
               </p>
             </div>
           </div>
@@ -122,7 +125,7 @@
               v-if="filteredAvailableFiles.length === 0"
               class="rounded-lg border border-dashed border-(--border-color) px-4 py-8 text-center text-xs text-(--text-secondary)"
             >
-              No matching files.
+              {{ ui('No matching files.') }}
             </p>
             <DesignFileTransferTree
               v-else
@@ -139,7 +142,7 @@
           <button
             type="button"
             class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-(--accent-color) bg-(--accent-action) text-(--accent-text) hover:bg-(--accent-action-hover) disabled:cursor-not-allowed disabled:opacity-35"
-            title="Add to selection"
+            :title="ui('Add to selection')"
             :disabled="availableSelection.length === 0"
             @click="addSelected"
           >
@@ -148,7 +151,7 @@
           <button
             type="button"
             class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-(--accent-color) bg-(--accent-action) text-(--accent-text) hover:bg-(--accent-action-hover) disabled:cursor-not-allowed disabled:opacity-35"
-            title="Remove from selection"
+            :title="ui('Remove from selection')"
             :disabled="selectedSelection.length === 0"
             @click="removeSelected"
           >
@@ -163,9 +166,11 @@
             class="flex items-center justify-between gap-3 border-b border-(--border-color)/60 bg-(--bg-secondary)/40 px-4 py-3"
           >
             <div>
-              <h3 class="text-sm font-bold text-(--text-primary)">Selected Paths</h3>
+              <h3 class="text-sm font-bold text-(--text-primary)">
+                {{ ui('Selected Paths') }}
+              </h3>
               <p class="mt-0.5 text-xs text-(--text-secondary)">
-                {{ draftSelectedFiles.length }} selected
+                {{ draftSelectedFiles.length }} {{ ui('selected') }}
               </p>
             </div>
           </div>
@@ -174,7 +179,7 @@
               v-if="draftSelectedFiles.length === 0"
               class="rounded-lg border border-dashed border-(--border-color) px-4 py-8 text-center text-xs text-(--text-secondary)"
             >
-              No file selected.
+              {{ ui('No file selected.') }}
             </p>
             <button
               v-for="file in draftSelectedFiles"
@@ -195,6 +200,7 @@
                   displayRelativePath(file)
                 }}</span>
                 <span
+                  data-user-content
                   class="mt-1 block font-mono text-[11px] break-all text-(--text-secondary)"
                   >{{ file }}</span
                 >
@@ -212,14 +218,14 @@
           class="rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:border-(--accent-color)/45"
           @click="closeDialog"
         >
-          Cancel
+          {{ ui('Cancel') }}
         </button>
         <button
           type="button"
           class="rounded-md bg-(--accent-action) px-4 py-2 text-xs font-bold text-(--accent-text) hover:bg-(--accent-action-hover)"
           @click="saveSelection"
         >
-          Save
+          {{ ui('Save') }}
         </button>
       </footer>
     </section>
@@ -227,6 +233,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import DesignFileTransferTree from './DesignFileTransferTree.vue'
 import { buildRtlFileTree } from '@/utils/rtlFileTree'

@@ -122,7 +122,7 @@ describe('BackgroundTasksButton', () => {
     await vi.waitFor(() => {
       expect(wrapper.text()).toContain('demo / ws_1')
     })
-    expect(wrapper.text()).toContain('Route')
+    expect(wrapper.text()).toContain('Routing')
     expect(wrapper.text()).toContain('demo / ws_2')
     expect(wrapper.text()).toContain('Creating Workspace')
 
@@ -156,7 +156,7 @@ describe('BackgroundTasksButton', () => {
 
     await vi.waitFor(() => {
       expect(testState.operationProjection).toHaveBeenCalledTimes(2)
-      expect(wrapper.text()).toContain('Route')
+      expect(wrapper.text()).toContain('Routing')
       expect(wrapper.get('.background-tasks-trigger').text()).toContain('1')
     })
 

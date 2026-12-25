@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { useI18n } from '@/i18n'
 import type { Project } from '@/types'
 import type { DashboardAttentionItem, DashboardProjectAction } from './dashboardModel'
@@ -71,6 +72,7 @@ const launchActions = [
             role="img"
           />
           <span
+            data-user-content
             class="dashboard-ellipsis dashboard-activity-name"
             :title="item.project.path"
             >{{ item.project.name }}</span
@@ -78,10 +80,10 @@ const launchActions = [
           <span
             v-if="item.kind !== 'completed'"
             class="dashboard-ellipsis dashboard-activity-detail"
-            :title="item.stepLabel || undefined"
+            :title="stepTitleFor(item.stepLabel) || undefined"
           >
             {{
-              item.stepLabel ||
+              stepTitleFor(item.stepLabel) ||
               (item.kind === 'issue' ? t('dashboardIssue') : t('dashboardRunning'))
             }}
           </span>

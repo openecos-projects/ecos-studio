@@ -102,7 +102,7 @@ export function jumpLabel({ action, step }: DiagnosticJump, label: Label) {
       return label('Step parameters', '步骤参数')
     case 'chip_viewer.macro_placement':
     case 'open_macro_editor':
-      return label('Place macros in Chip Viewer', '在 Chip Viewer 中摆放宏单元')
+      return label('Place macros in Chip Viewer', '在版图视图中摆放宏单元')
     case 'chip_viewer.coords':
       return label('Open layout', '打开版图')
     case 'resource_manager':

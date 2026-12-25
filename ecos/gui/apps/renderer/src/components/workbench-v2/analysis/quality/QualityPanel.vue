@@ -22,7 +22,7 @@ const emit = defineEmits<{
 const { locale: language } = useAnalysisI18n()
 const locale = computed(() => (language.value === 'zh-CN' ? 'zh' : 'en'))
 const label = (en: string, zh: string) => (locale.value === 'zh' ? zh : en)
-const title = computed(() => label('Tuning advisor', '调参建议'))
+const title = computed(() => label('Tuning Advisor', '调参建议'))
 const { report, request, pending, error, refresh, preview } = useQualityReport(
   () => props.source,
   props.revision,
@@ -33,7 +33,7 @@ const errorText = computed(() => ({
     '当前会话已无法访问这个工作区。',
   ),
   unsupported: label(
-    'This ECC runtime does not support the tuning advisor. Use the engineering overview or upgrade ECC.',
+    'This ECC runtime does not support Tuning Advisor. Use the engineering overview or upgrade ECC.',
     '当前 ECC 版本不支持调参建议。可返回工程总览，或升级 ECC 后重试。',
   ),
   stale: label(

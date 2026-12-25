@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref } from 'vue'
 import type { QualityAnalysisReport } from '@ecos-studio/shared'
 import { analysisLabel } from '../analysisI18n'
@@ -109,7 +110,7 @@ const parameters = computed(
           <div class="ea-row">
             <strong class="ea-value ea-dot">{{ t(entry.severity) }}</strong>
             <strong>{{ t(entry.code) }}</strong>
-            <span v-if="entry.step" class="ea-muted">{{ entry.step }}</span>
+            <span v-if="entry.step" class="ea-muted">{{ stepTitleFor(entry.step) }}</span>
           </div>
           <div v-if="entry.metric" class="ea-row">
             <span :title="entry.metric">{{ metric(entry.metric) }}</span>
@@ -121,7 +122,7 @@ const parameters = computed(
           </div>
           <div v-if="entry.affectedSteps.length" class="ea-muted">
             {{ label('Affected steps', '受影响步骤') }} ·
-            {{ entry.affectedSteps.join(' → ') }}
+            {{ entry.affectedSteps.map(stepTitleFor).join(' → ') }}
           </div>
           <div class="qa-origin ea-row">
             <span v-if="entry.gate"
@@ -191,14 +192,23 @@ const parameters = computed(
         <dt>{{ label('Recorded run status', '执行记录') }}</dt>
         <dd>{{ t(report.states.execution) }}</dd>
         <dt>{{ label('Step range', '起止步骤') }}</dt>
-        <dd>{{ scope.startStep ?? '—' }} → {{ scope.endStep ?? '—' }}</dd>
+        <dd>
+          {{ stepTitleFor(scope.startStep ?? '—') }} →
+          {{ stepTitleFor(scope.endStep ?? '—') }}
+        </dd>
         <template v-for="[name, steps] of spanRows" :key="name">
           <dt>{{ name }}</dt>
-          <dd>{{ steps.join(' → ') || '—' }}</dd>
+          <dd>{{ steps.map(stepTitleFor).join(' → ') || '—' }}</dd>
         </template>
         <template v-if="scope.failedStep || scope.failureKind">
           <dt>{{ label('First failure', '首次失败') }}</dt>
-          <dd>{{ [scope.failedStep, scope.failureKind].filter(Boolean).join(' · ') }}</dd>
+          <dd>
+            {{
+              [scope.failedStep && stepTitleFor(scope.failedStep), scope.failureKind]
+                .filter(Boolean)
+                .join(' · ')
+            }}
+          </dd>
         </template>
         <dt>{{ label('Source', '来源') }}</dt>
         <dd class="qa-source">{{ scope.source }}</dd>
@@ -213,7 +223,7 @@ const parameters = computed(
         <div class="qa-sources ea-stack" v-if="report.issues.length">
           <div class="ea-row" v-for="(issue, index) of report.issues" :key="index">
             <b>{{ t(issue.code) }}</b>
-            <span>{{ issue.step }}</span>
+            <span>{{ issue.step && stepTitleFor(issue.step) }}</span>
             <span class="qa-source">{{ issue.source }}</span>
           </div>
         </div>

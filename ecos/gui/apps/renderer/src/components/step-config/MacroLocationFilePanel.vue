@@ -22,14 +22,14 @@
           type="button"
           class="btn-text macro-location-update"
           :disabled="disabled || loading || updating"
-          title="Replace macro_location.tcl"
+          :title="ui('Replace macro_location.tcl')"
           @click="updateFile"
         >
           <i
             :class="updating ? 'ri-loader-4-line spin' : 'ri-upload-2-line'"
             aria-hidden="true"
           />
-          {{ updating ? 'Updating…' : 'Update' }}
+          {{ updating ? 'Updating…' : ui('Update') }}
         </button>
       </div>
     </header>
@@ -44,11 +44,11 @@
 
     <div v-if="loading" class="macro-location-state">
       <i class="ri-loader-4-line spin" aria-hidden="true" />
-      Loading file…
+      {{ ui('Loading file…') }}
     </div>
     <div v-else-if="content === null" class="macro-location-state">
       <i class="ri-file-forbid-line" aria-hidden="true" />
-      File not found
+      {{ ui('File not found') }}
     </div>
     <Textarea
       v-else
@@ -57,12 +57,14 @@
       rows="10"
       readonly
       class="macro-location-textarea w-full font-mono text-[11px]"
-      aria-label="macro_location.tcl content"
+      :aria-label="ui('macro_location.tcl content')"
     />
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import { useI18n } from '@/i18n'
 import { buildChipViewerOpenRequest } from '@/components/drawingAreaChipViewer'
@@ -158,7 +160,7 @@ async function updateFile(): Promise<void> {
 
   error.value = null
   const selected = await getDesktopApi().dialog.pickFiles({
-    title: 'Select macro_location.tcl',
+    title: ui('Select macro_location.tcl'),
     multiple: false,
     filters: [{ name: 'Tcl files', extensions: ['tcl'] }],
   })

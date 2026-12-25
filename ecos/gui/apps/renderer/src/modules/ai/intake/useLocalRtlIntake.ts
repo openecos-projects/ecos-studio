@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import {
   joinLocalPath,
@@ -88,20 +89,24 @@ export function useLocalRtlIntake(
   const attentionReason = computed(() => {
     if (!report.value) return ''
     if (report.value.structure.state !== 'pass')
-      return '未识别到有效的可综合顶层模块，请检查所选 RTL 文件或调整顶层模块。'
+      return ui('未识别到有效的可综合顶层模块，请检查所选 RTL 文件或调整顶层模块。')
     if (
       mpc.value &&
       (!report.value.mpc66Check?.passed || noClock.value || clock.value !== 'clock')
     )
-      return '当前设计未满足 MPC66 v1 五端口与 clock 时钟契约，可在下方取消 MPC66 检查或修改源码。'
+      return ui(
+        '当前设计未满足 MPC66 v1 五端口与 clock 时钟契约，可在下方取消 MPC66 检查或修改源码。',
+      )
     if (!noClock.value && !clock.value.trim())
-      return '未自动识别到时钟端口，请在“更多选项”中填写时钟端口名或勾选“无时钟（组合逻辑）”。'
+      return ui(
+        '未自动识别到时钟端口，请在“更多选项”中填写时钟端口名或勾选“无时钟（组合逻辑）”。',
+      )
     if (!noClock.value && !(frequency.value > 0))
-      return '请在“更多选项”中填写大于 0 的目标频率 (MHz)。'
+      return ui('请在“更多选项”中填写大于 0 的目标频率 (MHz)。')
     if (usingProjectSource.value && !workspaceIdValid.value)
-      return '工作区名称仅支持英文字母、数字、._-，且须以字母或数字开头。'
+      return ui('工作区名称仅支持英文字母、数字、._-，且须以字母或数字开头。')
     if (!usingProjectSource.value && !name.value.trim())
-      return '请在“更多选项”中填写工程名。'
+      return ui('请在“更多选项”中填写工程名。')
     return ''
   })
   const advancedSummary = computed(() => {
@@ -111,15 +116,15 @@ export function useLocalRtlIntake(
           `工作区 ${workspaceId.value.trim() || '自动编号'}`,
         ]
       : [
-          mode.value === 'reference' ? '原位引用' : '复制隔离',
-          name.value.trim() ? `工程 ${name.value.trim()}` : '自动命名',
+          mode.value === 'reference' ? ui('原位引用') : ui('复制隔离'),
+          name.value.trim() ? ui('工程 {0}', name.value.trim()) : ui('自动命名'),
         ]
     parts.push(
       noClock.value
-        ? '无时钟'
+        ? ui('无时钟')
         : clock.value.trim()
           ? `${clock.value.trim()} · ${frequency.value} MHz`
-          : '时钟待确认',
+          : ui('时钟待确认'),
     )
     if (mpc.value) parts.push('MPC66')
     return parts.join(' · ')

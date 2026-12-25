@@ -1,3 +1,4 @@
+import { translateText } from '@/i18n/messages'
 import type { EccEngineeringMetric, WorkspacePhaseTable } from '@ecos-studio/shared'
 import type { Locale } from '@/i18n'
 import { analysisLabel } from '../workbench-v2/analysis/analysisI18n'
@@ -124,7 +125,7 @@ export function metricGroups(
       .flatMap((m, index) => {
         if (sectionOf(m) !== key) return []
         const term = terms.get(termKey(m.id))
-        const en = analysisLabel('en', m.id, m.display_name)
+        const en = translateText(analysisLabel('en', m.id, m.display_name), 'en')
         const cn = term?.zh || analysisLabel('zh-CN', m.id, m.display_name)
         const corner =
           m.corner === 'all_configured_corners'
@@ -176,7 +177,7 @@ const tableTitles: Record<WorkspacePhaseTable['id'], [string, string]> = {
   sta_corner_coverage: ['STA corners', 'STA 工艺角'],
   rcx_corner_coverage: ['RCX corners', 'RCX 工艺角'],
   cts_clocks: ['Per-clock results', '分时钟结果'],
-  emir_worst_rails: ['Worst voltage drops', '电源网络最大压降'],
+  emir_worst_rails: ['Worst IR drops', '电源网络最大压降'],
   routing_dr_hotspots: ['Detailed routing hotspots', '详细布线热点'],
   lvs_entity_counts: ['LVS entity counts', 'LVS 实体统计'],
 }

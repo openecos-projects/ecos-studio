@@ -61,7 +61,7 @@ describe('DashboardResumeHero', () => {
     expect(wrapper.text()).toContain('Flow Running')
     expect(wrapper.get('h2').text()).toBe('GCD')
     expect(wrapper.text()).toContain('GCD')
-    expect(wrapper.text()).toContain('route')
+    expect(wrapper.text()).toContain('Routing')
     expect(wrapper.get('progress').attributes('value')).toBe('63')
     expect(wrapper.get('.dashboard-button--primary').text()).toBe('View Running Flow')
     await wrapper.get('.dashboard-button--primary').trigger('click')
@@ -92,7 +92,7 @@ describe('DashboardResumeHero', () => {
       },
     })
     for (const text of [
-      'Failed · sta',
+      'Failed · STA',
       'Chip',
       'ics55',
       'gcd_core',

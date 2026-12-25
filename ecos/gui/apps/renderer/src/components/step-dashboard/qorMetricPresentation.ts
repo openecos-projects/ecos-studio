@@ -1,3 +1,4 @@
+import { formatLocale } from '@/i18n/messages'
 import type {
   EccEngineeringMetric,
   WorkspacePhaseTable,
@@ -49,7 +50,7 @@ export function formatDashboardValue(
     if (value === 0) return chinese ? '否' : 'No'
     return '--'
   }
-  if (unit === 'count') return Math.round(value).toLocaleString()
+  if (unit === 'count') return Math.round(value).toLocaleString(formatLocale())
   // Preserve nonzero measurements below the fixed precision of the display unit.
   function fixed(n: number, places: number) {
     const text = n.toFixed(places)
@@ -62,14 +63,17 @@ export function formatDashboardValue(
   if (unit === 'percent') unit = '%'
   if (unit === 'ns') return fixed(value, 3) + ' ns'
   if (unit === 'MHz') return fixed(value, Number.isInteger(value) ? 0 : 3) + ' MHz'
-  if (!unit) return Number.isInteger(value) ? value.toLocaleString() : fixed(value, 3)
+  if (!unit)
+    return Number.isInteger(value)
+      ? value.toLocaleString(formatLocale())
+      : fixed(value, 3)
   const symbol =
     unit === 'uW' ? 'µW' : unit === 'ohm' ? 'Ω' : unit === 'um^2' ? 'µm²' : unit
   const digits =
     unit === 'um^2' && Math.abs(value) >= 0.0001
       ? { maximumFractionDigits: 4 }
       : { maximumSignificantDigits: 6 }
-  return value.toLocaleString('en-US', digits) + ' ' + symbol
+  return value.toLocaleString(formatLocale(), digits) + ' ' + symbol
 }
 
 export interface StepMeasurements {

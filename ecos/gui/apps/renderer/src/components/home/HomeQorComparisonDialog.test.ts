@@ -49,7 +49,7 @@ describe('HomeQorComparisonDialog', () => {
       expect(wrapper.text()).toContain('72.0')
       expect(wrapper.text()).toContain('QoR diagnostic clues')
       expect(wrapper.text()).toContain('For reference only')
-      expect(wrapper.text()).toContain('Engineering Analysis → Tuning advisor')
+      expect(wrapper.text()).toContain('Engineering Analysis → Tuning Advisor')
       expect(wrapper.text()).toContain('Review density')
       setLocale('zh-CN')
       await nextTick()

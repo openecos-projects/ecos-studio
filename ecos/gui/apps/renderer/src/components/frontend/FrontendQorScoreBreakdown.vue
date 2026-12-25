@@ -7,7 +7,7 @@
     <header>
       <div>
         <span>{{ score.label }}</span>
-        <small>Scoring model v{{ score.scoringVersion }}</small>
+        <small>{{ ui('Scoring model v') }}{{ score.scoringVersion }}</small>
       </div>
       <strong>
         <span>{{ formatScore(score.value) }}</span>
@@ -40,6 +40,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, formatLocale } from '@/i18n/messages'
+
 import type {
   FrontendQorScore,
   FrontendQorScoreComponent,
@@ -60,7 +62,7 @@ function componentPercent(component: FrontendQorScoreComponent): number {
 }
 
 function formatScore(value: number): string {
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value)
+  return new Intl.NumberFormat(formatLocale(), { maximumFractionDigits: 1 }).format(value)
 }
 </script>
 

@@ -37,7 +37,12 @@
           class="rounded-lg border border-(--border-color) bg-(--bg-primary) p-2"
           @change="selectDesign(Number(($event.target as HTMLSelectElement).value))"
         >
-          <option v-for="design in designs" :key="design.index" :value="design.index">
+          <option
+            data-user-content
+            v-for="design in designs"
+            :key="design.index"
+            :value="design.index"
+          >
             {{ design.designName }}
           </option>
         </select>

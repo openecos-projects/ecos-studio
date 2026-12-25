@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, type Ref } from 'vue'
 import { parseProjectManifestFlowStep } from '@ecos-studio/shared'
 import type { ProjectStepFindingsProjectionState } from '@/stores/backendProjectComparisonSession'
@@ -75,7 +76,10 @@ export function useProjectStepEvidence(
         ? {
             icon: 'ri-history-line',
             tone: 'stale',
-            label: `Configuration updated. ${props.selectedStep} needs a rerun; previous results are excluded from comparison.`,
+            label: ui(
+              'Configuration updated. {0} needs a rerun; previous results are excluded from comparison.',
+              props.selectedStep,
+            ),
           }
         : null
     const value = findings.value
@@ -84,7 +88,7 @@ export function useProjectStepEvidence(
       return {
         icon: 'ri-error-warning-line',
         tone: 'error',
-        label: `Findings unavailable · ${findingsIssueLabel(value.issue.code)}`,
+        label: ui('Findings unavailable · {0}', findingsIssueLabel(value.issue.code)),
       }
     const previous = readOnly.value
       ? 'Configuration updated. Showing read-only results from the previous run.'
@@ -100,8 +104,9 @@ export function useProjectStepEvidence(
       return {
         icon: 'ri-alert-line',
         tone: 'stale',
-        label:
+        label: ui(
           'Some artifact files could not be read. The remaining committed results are available for comparison but are not complete.',
+        ),
       }
     }
     if (previous) return { icon: 'ri-history-line', tone: 'stale', label: previous }
@@ -109,7 +114,7 @@ export function useProjectStepEvidence(
       return { icon: 'ri-time-line', tone: 'loading', label: emptyMessage.value }
     return value.status === 'ready'
       ? null
-      : { icon: 'ri-loader-4-line', tone: 'loading', label: 'Loading findings' }
+      : { icon: 'ri-loader-4-line', tone: 'loading', label: ui('Loading findings') }
   })
   const verdict = computed<StepVerdict>(() => {
     if (emptyMessage.value)
@@ -117,9 +122,9 @@ export function useProjectStepEvidence(
         status: 'no_data',
         label:
           mode.value === 'findings' && findings.value?.status === 'error'
-            ? 'Unavailable'
+            ? ui('Unavailable')
             : pending.value
-              ? 'Needs rerun'
+              ? ui('Needs rerun')
               : 'Not run',
         summary: emptyMessage.value,
         facts: [],
@@ -132,9 +137,9 @@ export function useProjectStepEvidence(
     return readOnly.value
       ? {
           ...result,
-          label: 'Previous result',
+          label: ui('Previous result'),
           facts: result.facts.map((fact) =>
-            fact.label === 'Flow' ? { ...fact, label: 'Previous flow' } : fact,
+            fact.label === 'Flow' ? { ...fact, label: ui('Previous flow') } : fact,
           ),
         }
       : result

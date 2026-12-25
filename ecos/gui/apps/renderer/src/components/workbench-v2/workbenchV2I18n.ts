@@ -2,13 +2,13 @@ import { useI18n } from '@/i18n'
 import type { AnalysisTab } from './workbenchNavigation'
 
 export const analysisTabLabels = {
-  overview: ['Overview', '收敛总览'],
+  overview: ['Overview', '总览'],
   timing: ['Timing & Clock', '时序与时钟'],
   physical: ['Physical & Routing', '物理与布线'],
-  verification: ['Verification', '物理验证'],
+  verification: ['Verification', '验证'],
   power: ['Power & Integrity', '功耗与完整性'],
   convergence: ['Convergence & Compute', '收敛与算力'],
-  quality: ['Tuning advisor', '调参建议'],
+  quality: ['Tuning Advisor', '调参建议'],
 } as const satisfies Record<AnalysisTab, readonly [string, string]>
 
 const messages = {
@@ -77,7 +77,7 @@ const messages = {
   specSetup: ['Setup WNS', '建立 WNS'],
   specHold: ['Hold WNS', '保持 WNS'],
   specArea: ['Die area', '芯片面积'],
-  specDrc: ['DRC violations', 'DRC 违规'],
+  specDrc: ['DRC violations', 'DRC 违例'],
   specPower: ['Total power', '总功耗'],
   specIrDrop: ['IR drop', 'IR 压降'],
   run: ['Run Full Flow', '运行完整流程'],
@@ -85,7 +85,7 @@ const messages = {
   resumeShort: ['Resume', '继续运行'],
   range: ['Run Range', '运行区间'],
   fork: ['Fork', '派生工作区'],
-  viewer: ['Open Chip Viewer', '打开 Chip Viewer'],
+  viewer: ['Open Chip Viewer', '打开版图视图'],
   moreShort: ['More', '更多'],
   preflight: ['Preflight Check', '运行前检查'],
   refresh: ['Refresh', '刷新'],

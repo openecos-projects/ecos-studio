@@ -9,14 +9,14 @@
     :data-check-state="step.checkState"
     role="button"
     tabindex="0"
-    :aria-label="`${step.label} · ${badgeLabel || statusLabel(step.status)}`"
+    :aria-label="`${stepTitle} · ${badgeLabel || statusLabel(step.status)}`"
     :aria-pressed="Boolean(selected)"
     @click="$emit('details', step)"
     @keydown.enter.prevent="$emit('details', step)"
     @keydown.space.prevent="$emit('details', step)"
   >
-    <header :title="step.label">
-      <span>{{ step.label }}</span>
+    <header :title="stepTitle">
+      <span>{{ stepTitle }}</span>
       <span class="step-header-icons">
         <span
           v-if="step.notices?.length"
@@ -69,7 +69,7 @@
         <div v-if="ownLayout?.url" class="step-thumb-frame">
           <img
             :src="ownLayout.url"
-            :alt="t('flowStepLayoutImage', { step: step.label })"
+            :alt="t('flowStepLayoutImage', { step: stepTitle })"
           />
         </div>
         <div v-else class="step-visual-box">
@@ -125,17 +125,17 @@
     :data-status="step.status"
     :data-check-state="step.checkState"
   >
-    <header :title="step.label">{{ step.label }}</header>
+    <header :title="stepTitle">{{ stepTitle }}</header>
     <div class="step-resources">
       <button
         type="button"
         class="step-state"
         :class="`is-${step.status}`"
         :title="
-          t('flowStepRunStatus', { status: statusLabel(step.status), step: step.label })
+          t('flowStepRunStatus', { status: statusLabel(step.status), step: stepTitle })
         "
         :aria-label="
-          t('flowStepRunStatus', { status: statusLabel(step.status), step: step.label })
+          t('flowStepRunStatus', { status: statusLabel(step.status), step: stepTitle })
         "
         :disabled="step.status === 'running'"
         @click="$emit('run', step)"
@@ -166,7 +166,7 @@
       :aria-label="
         macroPlacementSourceAvailable
           ? t('flowStepPlaceMacrosLabel')
-          : t('flowStepOpenNamedLayout', { step: step.label })
+          : t('flowStepOpenNamedLayout', { step: stepTitle })
       "
       :title="layoutTitle"
       @click="$emit('layout', step)"
@@ -174,7 +174,7 @@
       <img
         v-if="ownLayout?.url"
         :src="ownLayout.url"
-        :alt="t('flowStepLayoutImage', { step: step.label })"
+        :alt="t('flowStepLayoutImage', { step: stepTitle })"
       />
       <span v-else-if="layoutAvailable"
         ><i class="ri-cpu-line" aria-hidden="true" /> {{ t('chipViewerOpen') }}</span
@@ -203,7 +203,7 @@
       </span>
       <button
         type="button"
-        :aria-label="t('flowStepChecklistDetails', { step: step.label })"
+        :aria-label="t('flowStepChecklistDetails', { step: stepTitle })"
         @click="$emit('checklist', step)"
       >
         {{ t('details') }}
@@ -212,14 +212,14 @@
     <footer>
       <button
         type="button"
-        :aria-label="t('flowStepReportsLabel', { step: step.label })"
+        :aria-label="t('flowStepReportsLabel', { step: stepTitle })"
         @click="$emit('reports', step)"
       >
         {{ t('flowStepReports') }}
       </button>
       <button
         type="button"
-        :aria-label="t('flowStepLogLabel', { step: step.label })"
+        :aria-label="t('flowStepLogLabel', { step: stepTitle })"
         @click="$emit('log', step)"
       >
         {{ t('flowStepLog') }}
@@ -227,8 +227,8 @@
       <button
         v-if="configurable"
         type="button"
-        :aria-label="t('flowConfigureStep', { step: step.label })"
-        :title="t('flowConfigureStep', { step: step.label })"
+        :aria-label="t('flowConfigureStep', { step: stepTitle })"
+        :title="t('flowConfigureStep', { step: stepTitle })"
         @click="$emit('configure', step)"
       >
         <i class="ri-settings-3-line" aria-hidden="true" />
@@ -237,8 +237,8 @@
         v-if="isForkableFlowStep(step)"
         type="button"
         :disabled="!hasNextStep || step.status !== 'succeeded'"
-        :aria-label="t('flowForkStep', { step: step.label })"
-        :title="t('flowForkStep', { step: step.label })"
+        :aria-label="t('flowForkStep', { step: stepTitle })"
+        :title="t('flowForkStep', { step: stepTitle })"
         @click="$emit('fork', step)"
       >
         <i class="ri-git-branch-line" aria-hidden="true" />
@@ -248,6 +248,7 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import type { FlowDiagnosticBadge } from '../workbench-v2/flowDiagnostics'
 import { computed } from 'vue'
 import { sameFlowStepName } from '@/api/type'
@@ -275,6 +276,7 @@ const props = defineProps<{
   runtimeRatio?: number
 }>()
 const { t } = useI18n()
+const stepTitle = computed(() => stepTitleFor(props.step.label))
 const { label } = useWorkbenchI18n()
 defineEmits<{
   details: [step: DashboardFlowStep]
@@ -366,8 +368,7 @@ const layoutTitle = computed(() => {
     return t('flowStepPlaceMacrosTitle')
   }
   return (
-    props.step.thumbnail?.reason ??
-    t('flowStepOpenChipViewer', { step: props.step.label })
+    props.step.thumbnail?.reason ?? t('flowStepOpenChipViewer', { step: stepTitle.value })
   )
 })
 </script>

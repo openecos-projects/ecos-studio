@@ -154,13 +154,13 @@ export function buildStepAiDiagnosis(input: {
       quickPrompt:
         '请排查 ' +
         stepId +
-        ' 的手动摆放要求，说明如何在 Chip Viewer 中检查并保存宏单元位置。',
+        ' 的手动摆放要求，说明如何在版图视图中检查并保存宏单元位置。',
       actions: [
         {
           id: 'layout',
           kind: 'jump_layout',
           stepId: 'macro_placement',
-          label: '打开 Chip Viewer',
+          label: '打开版图视图',
         },
         { id: 'logs', kind: 'jump_step', stepId, label: '查看日志' },
       ],

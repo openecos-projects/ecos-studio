@@ -98,7 +98,7 @@
             class="storage-project tech-card"
           >
             <summary :title="project.projectRoot">
-              <span class="storage-name">{{ project.name }}</span>
+              <span data-user-content class="storage-name">{{ project.name }}</span>
               <span class="font-mono-tech tabular-nums">{{
                 formatBytes(project.totalBytes)
               }}</span>
@@ -128,9 +128,12 @@
               <ul v-else class="workspace-list">
                 <li v-for="workspace in project.workspaces" :key="workspace.workspaceId">
                   <div class="workspace-line">
-                    <span class="storage-name" :title="workspace.path">{{
-                      workspace.name
-                    }}</span>
+                    <span
+                      data-user-content
+                      class="storage-name"
+                      :title="workspace.path"
+                      >{{ workspace.name }}</span
+                    >
                     <span class="font-mono-tech tabular-nums">{{
                       formatBytes(workspace.sizeBytes)
                     }}</span>

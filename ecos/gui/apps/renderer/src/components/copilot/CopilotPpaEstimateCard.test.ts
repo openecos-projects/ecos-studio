@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { routerKey } from 'vue-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import type { CopilotStatus, PpaSummary } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
 import CopilotPpaEstimateCard from './CopilotPpaEstimateCard.vue'
+
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
 
 enableAutoUnmount(afterEach)
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import type { QualityAnalysisReport } from '@ecos-studio/shared'
 import { analysisLabel } from '../analysisI18n'
@@ -35,7 +36,7 @@ watch(
 const unit = computed(() => props.evidence.units[selected.value] ?? '')
 const steps = computed(() =>
   props.evidence.stages.map((row, i) => ({
-    label: row.step,
+    label: stepTitleFor(row.step),
     tool: row.tool,
     index: i,
     amount: row.metrics[selected.value],

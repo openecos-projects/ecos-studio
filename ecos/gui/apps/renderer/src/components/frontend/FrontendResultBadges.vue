@@ -1,11 +1,13 @@
 <template>
   <div v-if="coverageLabels.length || noClock" class="result-badges">
     <span v-for="label in coverageLabels" :key="label" class="coverage">{{ label }}</span>
-    <span v-if="noClock" title="no_clock">无时钟</span>
+    <span v-if="noClock" title="no_clock">{{ ui('无时钟') }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed } from 'vue'
 import { frontendCoverageLabels } from '@/utils/frontendDesignPresentation'
 import type { FrontendCoverage } from '@/utils/frontendQor'

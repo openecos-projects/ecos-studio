@@ -1,3 +1,4 @@
+import { stepTitleFor } from '@/i18n/steps'
 import { isMacroGds } from './signoffChecks'
 import { boundedCoreUtilStep, nextCoreUtilForCongestion } from '@ecos/ai-core'
 import type { PersistedStepNotice, RemediationAction } from '@ecos-studio/shared'
@@ -78,13 +79,15 @@ function roundToTwo(value: number): number {
 export function stepDisplayName(stepId?: string | null): string {
   if (!stepId) return ''
   const metadata = getStepMetadata(stepId)
-  if (!metadata || metadata.label.toLowerCase() === stepId.toLowerCase()) return stepId
-  return `${metadata.label} (${stepId})`
+  if (!metadata) return stepId
+  const title = stepTitleFor(stepId)
+  if (metadata.label.toLowerCase() === stepId.toLowerCase()) return title
+  return `${title} (${stepId})`
 }
 
 export function stepShortLabel(stepId?: string | null): string {
   if (!stepId) return ''
-  return getStepMetadata(stepId)?.label ?? stepId
+  return stepTitleFor(stepId)
 }
 
 export function extractActionParameters(
@@ -129,7 +132,7 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
     case 'floorplan.core_util':
       return {
         key,
-        title: label('Core utilization', '核心利用率'),
+        title: label('Core Utilization', '核心利用率'),
         type: 'number',
         min: 0.05,
         max: 0.95,
@@ -179,7 +182,7 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
     case 'sta.max_parallel_corners':
       return {
         key,
-        title: label('STA parallel corners', 'STA 并行 Corner 数'),
+        title: label('Max parallel STA corners', 'STA 最大并行 Corner'),
         type: 'integer',
         min: 1,
         max: 16,
@@ -631,7 +634,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           'Open Chip Viewer, arrange the hard macros inside the core, and click Save & Resume Flow.',
-          '请打开 Chip Viewer 将宏单元摆放在核心区域内，完成后点击「Save & Resume Flow」继续流程。',
+          '请打开版图视图 将宏单元摆放在核心区域内，完成后点击「Save & Resume Flow」继续流程。',
         ),
         chips,
       }
@@ -644,7 +647,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           'Open Chip Viewer to adjust and re-save macro placements, then rerun from Macro Placement.',
-          '请在 Chip Viewer 中重新调整并保存宏单元位置，然后从宏单元布局阶段继续重跑。',
+          '请在版图视图中重新调整并保存宏单元位置，然后从宏单元布局阶段继续重跑。',
         ),
         chips,
       }
@@ -696,7 +699,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           'Check overlap and macro constraints in Chip Viewer before retrying legalization.',
-          '请先在 Chip Viewer 中检查重叠位置与固定宏单元约束，再重试合法化。',
+          '请先在版图视图中检查重叠位置与固定宏单元约束，再重试合法化。',
         ),
         chips,
       }
@@ -712,7 +715,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           'Locate affected nets in Chip Viewer and check pin access, routing overflow and the final DRC count.',
-          '请在 Chip Viewer 中定位未布通线网，核对引脚可达性、路由溢出与最终 DRC 总数。',
+          '请在版图视图中定位未布通线网，核对引脚可达性、路由溢出与最终 DRC 总数。',
         ),
         chips,
       }
@@ -983,7 +986,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           `Locate violations in Chip Viewer or inspect the ${checker} table in Engineering Analysis.`,
-          `可在 Chip Viewer 中直接定位违例坐标，或前往「工程分析 → ${checker}」查看详细违例列表。`,
+          `可在版图视图中直接定位违例坐标，或前往「工程分析 → ${checker}」查看详细违例列表。`,
         ),
         chips,
       }

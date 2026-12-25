@@ -459,7 +459,7 @@ it('marks only actual changes and distinguishes a measured interval from a singl
   expect(w.get('td[data-change="improvement"]').text()).toContain('✓ -2')
   expect(w.get('td[data-change="regression"]').text()).toContain('! +1')
   expect(w.get('td[data-change="interval"]').text()).toContain('#1 ↔ #3 +2.5 pp')
-  await click(w, 'Core utilization ·')
+  await click(w, 'Core Utilization ·')
   expect(
     w.getComponent({ name: 'FlowTrendChart' }).props('series')[0].step,
   ).toBeUndefined()
@@ -620,7 +620,7 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
   expect(w.text()).toContain('Interconnect-dominated')
   expect(w.text()).toContain('QoR diagnostic clues')
   expect(w.text()).toContain('For reference only')
-  expect(w.text()).toContain('Engineering Analysis → Tuning advisor')
+  expect(w.text()).toContain('Engineering Analysis → Tuning Advisor')
   expect(w.text()).not.toContain('Recommended actions')
   expect(w.text()).not.toContain('Lower floorplan.core_util to 0.42')
   expect(w.text()).toContain('This warning does not stop the run')

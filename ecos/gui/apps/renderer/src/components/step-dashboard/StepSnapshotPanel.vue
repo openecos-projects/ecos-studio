@@ -4,8 +4,8 @@
     <button
       type="button"
       class="snapshot-tile snapshot-summary-entry"
-      title="Open data summary"
-      aria-label="Open data summary"
+      :title="ui('Open data summary')"
+      :aria-label="ui('Open data summary')"
       @click="emit('open')"
     >
       <span class="snapshot-tile-head">
@@ -13,8 +13,8 @@
         <i class="ri-arrow-right-up-line" aria-hidden="true" />
       </span>
       <span class="snapshot-tile-copy">
-        <strong>Summary</strong>
-        <small>View step data charts</small>
+        <strong>{{ ui('Summary') }}</strong>
+        <small>{{ ui('View step data charts') }}</small>
       </span>
     </button>
     <button
@@ -41,6 +41,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 /**
  * A snapshot action tile, e.g. the DRC module tile that mirrors the Home
  * dashboard's Data Snapshot grid. Rendered right after the Summary entry.

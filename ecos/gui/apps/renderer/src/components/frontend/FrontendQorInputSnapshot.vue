@@ -1,23 +1,25 @@
 <template>
-  <section class="frontend-qor-input-snapshot" aria-label="Input snapshot">
+  <section class="frontend-qor-input-snapshot" :aria-label="ui('Input snapshot')">
     <i class="ri-fingerprint-line" aria-hidden="true"></i>
     <div>
       <header>
-        <strong>Input snapshot</strong>
+        <strong>{{ ui('Input snapshot') }}</strong>
         <span :class="{ 'is-tracked': fingerprint }">
-          {{ fingerprint ? 'Tracked' : 'Not tracked' }}
+          {{ fingerprint ? ui('Tracked') : ui('Not tracked') }}
         </span>
       </header>
       <p>
         {{
           fingerprint
-            ? 'RTL sources, included headers, and macro definitions were recorded for this result.'
-            : 'This result does not include a reproducible RTL input identity.'
+            ? ui(
+                'RTL sources, included headers, and macro definitions were recorded for this result.',
+              )
+            : ui('This result does not include a reproducible RTL input identity.')
         }}
       </p>
       <details v-if="fingerprint">
-        <summary title="Show the complete SHA-256 input identity">
-          Technical identity
+        <summary :title="ui('Show the complete SHA-256 input identity')">
+          {{ ui('Technical identity') }}
           <i class="ri-arrow-down-s-line" aria-hidden="true"></i>
         </summary>
         <code>{{ fingerprint }}</code>
@@ -27,6 +29,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 defineProps<{
   fingerprint: string
 }>()

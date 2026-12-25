@@ -1,6 +1,9 @@
+import { stepTitleFor } from '@/i18n/steps'
+
+import { ui } from '@/i18n/messages'
 import { computed, nextTick, ref, unref, watch, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { getStepMetadata, sameFlowStepName, StepEnum } from '@/api/type'
+import { sameFlowStepName, StepEnum } from '@/api/type'
 import {
   readWorkspaceStepConfigurationApi,
   updateWorkspaceStepConfigurationApi,
@@ -551,7 +554,7 @@ export function useStepConfigInfo(
   function notifyStepConfigSaveFailure(detail: string): void {
     showToast({
       severity: 'error',
-      summary: 'Failed to save parameters',
+      summary: ui('Failed to save parameters'),
       detail,
       life: 6000,
     })
@@ -589,7 +592,7 @@ export function useStepConfigInfo(
     const committed = stepConfigCommittedDraft.value ?? {}
     return Object.entries(editablePatch(draft, committed)).map(([param, after]) => ({
       step,
-      stepLabel: getStepMetadata(step)?.label ?? step,
+      stepLabel: stepTitleFor(step),
       persistedStepId: stepId,
       param,
       applies: stepConfigParameterMeta.value[param]?.applies,

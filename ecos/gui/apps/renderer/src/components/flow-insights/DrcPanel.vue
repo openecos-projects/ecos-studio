@@ -182,7 +182,7 @@
                   void focusRule(inspectedType.name, inspectedType.maxLayer || undefined)
                 "
               >
-                {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+                {{ label('Locate in Chip Viewer', '在版图视图中定位') }}
               </button>
             </header>
             <ul class="drc-detail-layers">

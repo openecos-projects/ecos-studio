@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { AiAutoClosurePanel } from '@ecos/ai-ui'
 import type {
@@ -195,18 +197,20 @@ function layout(workspaceId: string) {
         :aria-expanded="expanded"
         @click="disclosureOpen = !disclosureOpen"
       >
-        <i :class="expanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'" /> ICS55
-        9T 自动收敛 {{ needsClosure ? '· 建议探索配方' : '' }}
+        <i :class="expanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'" />
+        {{ ui('ICS55 9T 自动收敛') }} {{ needsClosure ? ui('· 建议探索配方') : '' }}
       </button>
       <template v-if="expanded && projectRoot">
-        <button class="wb-button" :disabled="busy" @click="refresh">刷新候选</button>
+        <button class="wb-button" :disabled="busy" @click="refresh">
+          {{ ui('刷新候选') }}
+        </button>
         <button
           v-if="status?.bestWorkspaceId"
           class="wb-button"
           :disabled="busy"
           @click="layout(status.bestWorkspaceId)"
         >
-          用 Native Chip Viewer 打开最优版图
+          {{ ui('用版图视图打开最优版图') }}
         </button>
         <button
           v-if="
@@ -218,15 +222,17 @@ function layout(workspaceId: string) {
           :disabled="busy || promoting === status.bestWorkspaceId"
           @click="promote(status.bestWorkspaceId)"
         >
-          {{ promoting === status.bestWorkspaceId ? '设置中…' : '设为基线' }}
+          {{ promoting === status.bestWorkspaceId ? ui('设置中…') : ui('设为基线') }}
         </button>
         <template v-if="policy === 'read-only'">
-          <button class="wb-button" @click="store.openSettings()">切换权限设置</button>
-          <span class="wb-muted"
-            >在高级设置的 ECC 权限中选择「候选」或「工作区写入」。</span
-          >
+          <button class="wb-button" @click="store.openSettings()">
+            {{ ui('切换权限设置') }}
+          </button>
+          <span class="wb-muted">{{
+            ui('在高级设置的 ECC 权限中选择「候选」或「工作区写入」。')
+          }}</span>
         </template>
-        <span v-else class="wb-muted">并发探索权限：{{ policy }}</span>
+        <span v-else class="wb-muted">{{ ui('并发探索权限：') }}{{ policy }}</span>
       </template>
     </div>
     <template v-if="expanded && projectRoot">

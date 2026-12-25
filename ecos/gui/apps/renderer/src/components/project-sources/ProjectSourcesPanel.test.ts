@@ -149,7 +149,7 @@ describe('ProjectSourcesPanel', () => {
       expect(buttons().some((button) => button.text().includes('RTL Studio'))).toBe(false)
       await wrapper.setProps({ showRtlStudio: true })
       await buttons()
-        .find((button) => button.text() === 'RTL Studio 生成源码')!
+        .find((button) => button.text() === 'RTL Studio generated sources')!
         .trigger('click')
       expect(wrapper.emitted('open-rtl-studio')).toEqual([[]])
     } finally {

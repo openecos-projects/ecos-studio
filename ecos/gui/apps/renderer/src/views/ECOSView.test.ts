@@ -125,7 +125,7 @@ describe('ECOSView', () => {
       await flushPromises()
       const button = wrapper
         .findAll('.dashboard-actions button')
-        .find((item) => item.text().includes('继续查看'))
+        .find((item) => item.text().includes('Resume viewing'))
       await button!.trigger('click')
       await flushPromises()
       expect(openProject).toHaveBeenCalledWith(

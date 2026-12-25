@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "sourceRepo": "ecc_web",
+  "sourceCommit": "8605d7966a550ae96c5b83cff0796749d947b2e3",
+  "files": [
+    {
+      "path": "en.json",
+      "sha256": "95287f5dd58c5663f04833b89adf7265b08db3e769d3aa923f8051eb3f4608c4"
+    },
+    {
+      "path": "glossary.json",
+      "sha256": "acba7776d3dcecd21161a2fc1ec6fc4135e0f849e052ee427596d8c6cb6f8873"
+    },
+    {
+      "path": "index.ts",
+      "sha256": "b2b14361e83b76067cf88ef58fad12bee64e06f857f207f24012f40b77c60145"
+    },
+    {
+      "path": "zh.json",
+      "sha256": "54206f780983a95d77576ab1547732805b778e6614e3ee793eb3983d704cec40"
+    }
+  ],
+  "bundleSha256": "179434bffa20377aba44fc90894820ced7f4c2a0147d3506f9b1f509d3569f9d"
+}

@@ -103,6 +103,6 @@ describe('FlowInsightsPanel', () => {
 
     expect(wrapper.text()).toContain('LVS Results · Layout versus schematic')
     await wrapper.setProps({ selectedModule: 'antenna' })
-    expect(wrapper.text()).toContain('Antenna Check · Antenna verification')
+    expect(wrapper.text()).toContain('Antenna check · Antenna verification')
   })
 })

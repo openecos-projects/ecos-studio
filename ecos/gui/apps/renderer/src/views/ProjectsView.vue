@@ -7,10 +7,11 @@
             <i class="ri-arrow-left-line" aria-hidden="true" /> {{ hubT('back') }}
           </button>
           <h1 id="project-manager-title">{{ hubT('hub') }}</h1>
-          <small
-            >① 建工程 / 导入 RTL → ② 快速面积 / 时序评估（可选） → ③ 新建工作区并运行后端
-            → ④ 版图检视与 Signoff 交付</small
-          >
+          <small>{{
+            ui(
+              '① 建工程 / 导入 RTL → ② 快速面积 / 时序评估（可选） → ③ 新建工作区并运行后端 → ④ 版图检视与 Signoff 交付',
+            )
+          }}</small>
         </div>
       </header>
 
@@ -260,7 +261,7 @@
                     workspaceCountLabel(selectedProject.workspaces.length)
                   }}</span>
                 </div>
-                <p class="font-mono-tech" :title="selectedProject.path">
+                <p data-user-content class="font-mono-tech" :title="selectedProject.path">
                   {{ selectedProject.path }}
                 </p>
               </div>
@@ -315,7 +316,7 @@
                   data-testid="projects-rtl-assessment"
                   @click="openRtlAssessment"
                 >
-                  RTL 快速评估
+                  {{ ui('RTL 快速评估') }}
                 </button>
               </div>
             </header>
@@ -653,7 +654,7 @@
             @click="openSimpleRtlIntakeFromProjects"
           >
             <i class="ri-flashlight-line" aria-hidden="true"></i>
-            <span>导入本地 RTL · 极简建工程并跑后端</span>
+            <span>{{ ui('导入本地 RTL · 极简建工程并跑后端') }}</span>
           </button>
           <button
             type="button"
@@ -662,7 +663,7 @@
             @click="openNewProjectRtlStudio"
           >
             <i class="ri-magic-line" aria-hidden="true"></i>
-            <span>RTL Studio · AI 生成新项目</span>
+            <span>{{ ui('RTL Studio · AI 生成新项目') }}</span>
           </button>
         </header>
 
@@ -777,6 +778,7 @@
               <span>{{ t('projectsViewMPCDesign') }}</span>
               <select v-model="selectedProjectMpcDesignIndex">
                 <option
+                  data-user-content
                   v-for="design in projectMpcDesigns"
                   :key="design.index"
                   :value="design.index"
@@ -929,6 +931,7 @@
               <span>{{ t('projectsViewMPCDesign') }}</span>
               <select v-model="selectedProjectMpcDesignIndex">
                 <option
+                  data-user-content
                   v-for="design in projectMpcDesigns"
                   :key="design.index"
                   :value="design.index"
@@ -994,7 +997,7 @@
           <p class="manager-eyebrow">{{ t('projectsViewWorkspaceBranch') }}</p>
           <h2 id="branch-draft-title">{{ t('createWorkspace') }}</h2>
           <p>
-            {{ branchDraft.sourceWorkspaceId }} / {{ branchDraft.step }}
+            {{ branchDraft.sourceWorkspaceId }} / {{ stepTitleFor(branchDraft.step) }}
             {{ t('projectsViewOutput') }}
           </p>
         </header>
@@ -1172,6 +1175,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
@@ -1432,7 +1438,7 @@ function activeRunnerSessionForWorkspace(
 
 function runnerSessionFlowLabel(session: RunnerActiveOperationSummary): string {
   if (locale.value === 'zh-CN') {
-    return session.kind === 'tuning' ? 'AI 自动调参运行中' : 'AI Autopilot 运行中'
+    return session.kind === 'tuning' ? ui('AI 自动调参运行中') : ui('AI 托管运行中')
   }
   return session.kind === 'tuning'
     ? `AI Tuning ${t('flowStepRunning')}`
@@ -3103,8 +3109,8 @@ async function createWorkspaceForProject(
           : {}),
         design: project.designName,
         description: verificationSource
-          ? `Verify updated project sources against ${verificationSource.id}`
-          : 'Created from Project Management',
+          ? ui('Verify updated project sources against {0}', verificationSource.id)
+          : ui('Created from Project Management'),
       },
       project_context: {
         mode: 'select',

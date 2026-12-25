@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useI18n } from '@/i18n'
 import { flushPromises, mount, enableAutoUnmount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -19,6 +20,9 @@ import fixture from '../../../../../packages/ai-core/src/__tests__/area.json'
 import { useNotificationStore } from '@/stores/notificationStore'
 import AreaEstimateView from './AreaEstimateView.vue'
 import { optimizationPrompt, recentPpa } from './quickPpa'
+
+beforeEach(() => useI18n().setLocale('zh-CN'))
+afterEach(() => useI18n().setLocale('en'))
 
 enableAutoUnmount(afterEach)
 const run = vi.fn(),
@@ -182,7 +186,7 @@ it('renders local measurements, scenario waterfall, all risks and offline fit, t
     }),
   )
   for (const text of [
-    'Measured',
+    '实测',
     '1.44',
     '非 STA',
     'Compact',
@@ -317,7 +321,7 @@ it('restores the last workspace summary without synthesis and compares a new run
       targetProfile: 'mpc-frame',
     },
   ])
-  expect(first.text()).not.toContain('RTL Before → After')
+  expect(first.text()).not.toContain('RTL 修改前 → 修改后')
   first.unmount()
 
   workspaceSession.value.workspaceRevision = 8
@@ -343,7 +347,7 @@ it('restores the last workspace summary without synthesis and compares a new run
   rerun.element.click()
   await flushPromises()
   expect(timingRun).toHaveBeenCalledTimes(2)
-  expect(history.text()).toContain('RTL Before → After')
+  expect(history.text()).toContain('RTL 修改前 → 修改后')
   expect(history.text()).toContain('ΔMapped Area -10.00 %')
   expect(history.text()).toContain('两次评估条件不同，差值仅供参考。')
   expect(history.text()).not.toContain('工作区配置已变更')
@@ -401,15 +405,15 @@ it('defaults to one combined run with expandable measured paths and reprojects b
   expect(run).not.toHaveBeenCalled()
   expect(view.findAll('.path-group')).toHaveLength(4)
   for (const text of [
-    'Setup WNS',
-    'Setup TNS',
-    'Setup NVP',
+    '建立时间 WNS',
+    '建立时间 TNS',
+    '建立时间 NVP',
     '6.420 ns',
     '279.33 MHz',
     '非签核 STA',
-    'Optimistic',
-    'Expected',
-    'Conservative',
+    '乐观',
+    '预期',
+    '保守',
     'DELAY 1',
     'Fanout',
     'RTL 优化建议',
@@ -762,7 +766,7 @@ it('shows legacy synthesis statistics without enabling projections and clears th
   await flushPromises()
   const panel = '[aria-label="综合实测统计"]'
   expect(view.get(panel).text()).toMatch(/STA 超时.*123.5.*94858.*宏单元 0/)
-  expect(view.text()).not.toContain('Setup WNS')
+  expect(view.text()).not.toContain('建立时间 WNS')
   expect(view.find('[role="alert"]').exists()).toBe(false)
   await view.get('form').trigger('submit')
   await flushPromises()
@@ -786,5 +790,26 @@ it('shows measured area and macro counts when STA times out', async () => {
   expect(view.text()).toContain('STA 超时')
   expect(view.text()).toContain('综合实测标准单元面积')
   expect(view.text()).toContain('宏单元')
-  expect(view.text()).not.toContain('Setup WNS')
+  expect(view.text()).not.toContain('建立时间 WNS')
+})
+
+it('switches estimate modes and editor labels without replacing the RTL buffer', async () => {
+  const { setLocale } = useI18n()
+  setLocale('en')
+  const view = await mountView()
+  const text = view.get('textarea')
+  const rtl = 'module demo; // 保存\nendmodule'
+  await text.setValue(rtl)
+  expect(view.get('h1').text()).toBe('RTL Quick Estimate')
+  const modes = view.findAll('.mode').map((button) => button.text())
+  expect(modes.join(' ')).not.toMatch(/\p{Script=Han}/u)
+  setLocale('zh-CN')
+  await flushPromises()
+  expect(view.get('h1').text()).toBe('RTL 快速评估')
+  expect(view.get('.mode').text()).toContain('面积')
+  setLocale('en')
+  await flushPromises()
+  expect(view.findAll('.mode').map((button) => button.text())).toEqual(modes)
+  expect(view.get('textarea').element).toBe(text.element)
+  expect((text.element as HTMLTextAreaElement).value).toBe(rtl)
 })

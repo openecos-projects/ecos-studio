@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import { autopilotStatusLabel, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import type { EccRuntimeOperation, WorkspaceCheckResult } from '@ecos-studio/shared'
@@ -87,22 +90,24 @@ const menuTrigger = ref<HTMLElement>()
 const { t } = useI18n()
 const { w, label } = useWorkbenchI18n()
 const autopilotLabel = computed(() => {
-  if (props.activeAutopilot) return 'AI 托管中'
-  if (props.status === 'running') return '交由 AI 接管'
-  if (props.resumable || props.status === 'failed') return 'AI Autopilot 托管'
-  return 'AI Autopilot 托管流片'
+  if (props.activeAutopilot) return ui('AI 托管中')
+  if (props.status === 'running') return ui('交由 AI 接管')
+  if (props.resumable || props.status === 'failed') return ui('AI 托管')
+  return ui('AI 托管流片')
 })
 const autopilotTitle = computed(() => {
-  if (props.activeAutopilot) return '点击查看当前 AI Autopilot 托管进度'
+  if (props.activeAutopilot) return ui('点击查看当前 AI 托管进度')
   if (props.status === 'running')
-    return '当前有手动 Flow 运行中：点击进入 AI Autopilot 页面，可一键接管当前运行，不会中断或重跑'
+    return ui(
+      '当前有手动流程运行中：点击进入 AI 托管页面，可一键接管当前运行，不会中断或重跑',
+    )
   if (props.resumable || props.status === 'failed')
-    return '进入独立 AI 自动编排页（支持从当前进度续接或全新托管）'
-  return '进入独立 AI 自动编排页（摸底→实现→修复→签核）'
+    return ui('进入 AI 托管页（支持从当前进度续接或全新托管）')
+  return ui('进入 AI 托管页（摸底→实现→修复→签核）')
 })
 const autopilotStatusText = computed(() =>
   props.activeAutopilot
-    ? autopilotStatusLabel(props.activeAutopilot.status as AutopilotStatus)
+    ? ui(autopilotStatusLabel(props.activeAutopilot.status as AutopilotStatus))
     : '',
 )
 const issueSummary = computed(() => {
@@ -191,7 +196,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
               ? label('Awaiting Macros', '等待宏布局')
               : w(status)
           }}<template v-if="status === 'failed' && statusStep">
-            · {{ statusStep }}</template
+            · {{ stepTitleFor(statusStep) }}</template
           >
         </button>
         <button
@@ -210,7 +215,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
         v-if="!guided"
         class="workbench-ai-controls"
         role="group"
-        aria-label="AI Autopilot"
+        :aria-label="ui('AI Autopilot')"
       >
         <button
           class="wb-button wb-pill ai-autopilot-entry"
@@ -248,11 +253,14 @@ function switchWorkspace(event: Event, selectedId?: string) {
           @click="emit('aiTools')"
         >
           <span v-if="activeTuning" class="ai-status-dot" aria-hidden="true" />
-          AI 调参与收敛
+          {{ ui('AI 调参与收敛') }}
           <template v-if="activeTuning">
-            · {{ activeTuning.status === 'awaiting_approval' ? '待批准' : '进行中' }}
+            ·
+            {{
+              activeTuning.status === 'awaiting_approval' ? ui('待批准') : ui('进行中')
+            }}
           </template>
-          <template v-else-if="closureRecommended"> · 建议收敛</template>
+          <template v-else-if="closureRecommended"> {{ ui('· 建议收敛') }}</template>
         </button>
         <button
           v-show="status !== 'running'"

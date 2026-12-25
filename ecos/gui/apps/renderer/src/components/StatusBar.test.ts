@@ -129,3 +129,17 @@ describe('StatusBar', () => {
     expect(wrapper.find('.status-workspace').exists()).toBe(false)
   })
 })
+
+it('round-trips the active locale without changing the workspace label', async () => {
+  const wrapper = mount(StatusBar, {
+    props: { activeWorkspaceLabel: 'Save' },
+    global: { plugins: [createPinia(), testRouter()] },
+  })
+  const button = wrapper.get('.status-locale-toggle')
+  for (const lang of ['zh-CN', 'en']) {
+    await button.trigger('click')
+    expect(document.documentElement.lang).toBe(lang)
+    expect(localStorage.getItem('ecos-studio-locale')).toBe(lang)
+    expect(wrapper.get('.status-workspace-label').text()).toBe('Save')
+  }
+})

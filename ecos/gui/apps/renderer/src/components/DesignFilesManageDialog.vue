@@ -8,18 +8,21 @@
       <div class="design-files-dialog-header">
         <div>
           <h3 class="text-lg font-semibold text-(--text-primary)">
-            Manage RTL Design Files
+            {{ ui('Manage RTL Design Files') }}
           </h3>
           <p class="mt-1 text-xs text-(--text-secondary)">
-            Browse folders or files, then use the transfer panel to add or remove RTL from
-            this workspace.
+            {{
+              ui(
+                'Browse folders or files, then use the transfer panel to add or remove RTL from this workspace.',
+              )
+            }}
           </p>
         </div>
         <button
           type="button"
           class="dialog-close"
-          aria-label="Close"
-          title="Close"
+          :aria-label="ui('Close')"
+          :title="ui('Close')"
           @click="handleCancel"
         >
           <i class="ri-close-line"></i>
@@ -29,7 +32,7 @@
       <div class="design-files-dialog-body">
         <p v-if="loading" class="flex items-center gap-2 text-sm text-(--text-secondary)">
           <i class="ri-loader-4-line animate-spin"></i>
-          Loading workspace RTL files...
+          {{ ui('Loading workspace RTL files...') }}
         </p>
         <p v-else-if="loadError" class="text-sm text-red-500">{{ loadError }}</p>
 
@@ -52,11 +55,14 @@
                 <i class="ri-upload-cloud-2-line text-3xl text-(--text-secondary)"></i>
               </div>
               <h4 class="mb-1 text-base font-semibold text-(--text-primary)">
-                Add RTL Design Files
+                {{ ui('Add RTL Design Files') }}
               </h4>
               <p class="mb-4 max-w-md text-sm text-(--text-secondary)">
-                Browse individual HDL files or scan a design folder to populate the
-                transfer panel.
+                {{
+                  ui(
+                    'Browse individual HDL files or scan a design folder to populate the transfer panel.',
+                  )
+                }}
               </p>
               <div class="relative">
                 <button
@@ -64,7 +70,7 @@
                   class="inline-flex items-center gap-2 rounded-md bg-(--accent-action) px-6 py-2.5 font-medium text-(--accent-text) hover:bg-(--accent-action-hover)"
                   @click="toggleBrowseMenu"
                 >
-                  Browse
+                  {{ ui('Browse') }}
                   <i
                     class="ri-arrow-down-s-line transition-transform duration-200"
                     :class="{ 'rotate-180': showBrowseMenu }"
@@ -80,7 +86,7 @@
                     @click="browseRtlFiles"
                   >
                     <i class="ri-file-code-line text-blue-500"></i>
-                    Select RTL files...
+                    {{ ui('Select RTL files...') }}
                   </button>
                   <button
                     type="button"
@@ -88,7 +94,7 @@
                     @click="browseRtlFolder"
                   >
                     <i class="ri-folder-open-line text-yellow-500/80"></i>
-                    Select design folder...
+                    {{ ui('Select design folder...') }}
                   </button>
                 </div>
               </div>
@@ -98,7 +104,7 @@
                 class="mt-4 flex items-center justify-center gap-2 text-sm text-(--text-secondary)"
               >
                 <i class="ri-loader-4-line animate-spin"></i>
-                Scanning RTL files in the selected directory...
+                {{ ui('Scanning RTL files in the selected directory...') }}
               </div>
               <p v-else-if="manualFilePickError" class="mt-4 text-xs text-red-500">
                 {{ manualFilePickError }}
@@ -125,13 +131,13 @@
             class="mt-4 flex items-center gap-1 text-xs text-(--text-secondary)"
           >
             <i class="ri-information-line"></i>
-            No RTL files were found in the selected directory.
+            {{ ui('No RTL files were found in the selected directory.') }}
           </p>
 
           <div class="mt-6 space-y-3">
             <div class="flex items-center justify-between">
               <h4 class="text-sm font-semibold text-(--text-primary)">
-                Workspace RTL Files
+                {{ ui('Workspace RTL Files') }}
                 <span class="ml-2 rounded-full bg-(--bg-secondary) px-2 py-0.5 text-xs">{{
                   workingPaths.length
                 }}</span>
@@ -141,8 +147,11 @@
               v-if="workingPaths.length === 0"
               class="px-1 text-sm text-(--text-secondary)"
             >
-              No RTL files in this workspace yet. Browse files or a folder above to add
-              some.
+              {{
+                ui(
+                  'No RTL files in this workspace yet. Browse files or a folder above to add some.',
+                )
+              }}
             </p>
             <div v-else class="custom-scrollbar max-h-52 space-y-2 overflow-y-auto pr-1">
               <div
@@ -156,7 +165,10 @@
                     <p class="truncate text-sm font-medium text-(--text-primary)">
                       {{ basename(file) }}
                     </p>
-                    <p class="truncate text-xs text-(--text-secondary) opacity-70">
+                    <p
+                      data-user-content
+                      class="truncate text-xs text-(--text-secondary) opacity-70"
+                    >
                       {{ file }}
                     </p>
                   </div>
@@ -164,7 +176,7 @@
                 <button
                   type="button"
                   class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
-                  title="Remove from workspace"
+                  :title="ui('Remove from workspace')"
                   @click="removeWorkspaceFile(file)"
                 >
                   <i class="ri-delete-bin-line"></i>
@@ -182,7 +194,7 @@
           :disabled="saving"
           @click="handleCancel"
         >
-          Cancel
+          {{ ui('Cancel') }}
         </button>
         <button
           type="button"
@@ -191,7 +203,7 @@
           @click="handleSave"
         >
           <i v-if="saving" class="ri-loader-4-line mr-1 animate-spin"></i>
-          Save Changes
+          {{ ui('Save Changes') }}
         </button>
       </div>
     </div>
@@ -202,17 +214,25 @@
     >
       <div :class="inline ? undefined : 'design-files-confirm-dialog'">
         <h4 class="text-base font-semibold text-(--text-primary)">
-          Keep Current Run Results?
+          {{ ui('Keep Current Run Results?') }}
         </h4>
         <p class="mt-2 text-sm leading-relaxed text-(--text-secondary)">
-          RTL design files were updated. Do you want to keep the existing flow run results
-          and artifacts in this workspace?
+          {{
+            ui(
+              'RTL design files were updated. Do you want to keep the existing flow run results and artifacts in this workspace?',
+            )
+          }}
         </p>
         <p class="mt-3 text-xs leading-relaxed text-(--text-secondary)">
           Choosing
-          <span class="font-medium text-(--text-primary)">Clear and Reset</span> reuses
-          the same cleanup logic as ReRun: step outputs are removed and home/flow state is
-          reset.
+          <span class="font-medium text-(--text-primary)">{{
+            ui('Clear and Reset')
+          }}</span>
+          {{
+            ui(
+              'reuses the same cleanup logic as ReRun: step outputs are removed and home/flow state is reset.',
+            )
+          }}
         </p>
         <div class="design-files-confirm-actions">
           <button
@@ -221,7 +241,7 @@
             :disabled="clearingRunResults"
             @click="handleKeepRunResults"
           >
-            Keep Results
+            {{ ui('Keep Results') }}
           </button>
           <button
             type="button"
@@ -230,7 +250,7 @@
             @click="handleClearRunResults"
           >
             <i v-if="clearingRunResults" class="ri-loader-4-line mr-1 animate-spin"></i>
-            Clear and Reset
+            {{ ui('Clear and Reset') }}
           </button>
         </div>
       </div>
@@ -239,6 +259,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   isHdlFilePath,
@@ -377,7 +399,7 @@ function showDirectoryUploadFailurePrompt() {
   manualFilePickError.value = DIRECTORY_UPLOAD_FAILURE_MESSAGE
   showToast({
     severity: 'warn',
-    summary: 'Folder Upload Failed',
+    summary: ui('Folder Upload Failed'),
     detail: DIRECTORY_UPLOAD_FAILURE_MESSAGE,
     life: 15000,
   })
@@ -392,7 +414,7 @@ async function browseRtlFiles() {
   try {
     picked = await getDesktopApi().dialog.pickRtlSources({
       multiple: true,
-      title: 'Add RTL Design Files',
+      title: ui('Add RTL Design Files'),
     })
   } catch (error) {
     if (error instanceof Error && error.message.includes('not folders')) {
@@ -432,7 +454,7 @@ async function browseRtlFolder() {
   let directoryPath: string | null = null
   try {
     directoryPath = await getDesktopApi().dialog.pickDirectory({
-      title: 'Select RTL Design Folder',
+      title: ui('Select RTL Design Folder'),
     })
   } catch (error) {
     directoryScanError.value =
@@ -535,15 +557,15 @@ async function handleClearRunResults() {
 
     showToast({
       severity: 'success',
-      summary: 'Workspace Reset',
-      detail: 'Previous flow run results were cleared.',
+      summary: ui('Workspace Reset'),
+      detail: ui('Previous flow run results were cleared.'),
       life: 15000,
     })
     closeDialog()
   } catch (error) {
     showToast({
       severity: 'error',
-      summary: 'Reset Failed',
+      summary: ui('Reset Failed'),
       detail:
         error instanceof Error ? error.message : 'Failed to clear workspace run results.',
       life: 15000,
@@ -581,7 +603,7 @@ async function handleSave() {
       if (result.skipped.length > 0) {
         showToast({
           severity: 'warn',
-          summary: 'Some Files Skipped',
+          summary: ui('Some Files Skipped'),
           detail: result.skipped
             .map((entry) => `${entry.path}: ${entry.reason}`)
             .join('\n'),
@@ -592,15 +614,15 @@ async function handleSave() {
 
     showToast({
       severity: 'success',
-      summary: 'RTL Files Updated',
-      detail: `${toAdd.length} added, ${toRemove.length} removed.`,
+      summary: ui('RTL Files Updated'),
+      detail: ui('{0} added, {1} removed.', toAdd.length, toRemove.length),
       life: 15000,
     })
     showRunResultsConfirm.value = true
   } catch (error) {
     showToast({
       severity: 'error',
-      summary: 'Save RTL Files Failed',
+      summary: ui('Save RTL Files Failed'),
       detail:
         error instanceof Error ? error.message : 'Failed to update workspace filelist.',
       life: 15000,

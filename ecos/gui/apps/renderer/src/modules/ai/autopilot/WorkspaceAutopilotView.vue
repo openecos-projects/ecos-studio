@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { scoutBadge } from '@/utils/evidenceBadges'
 import { useRoute, useRouter } from 'vue-router'
@@ -27,7 +30,6 @@ import {
   type RunnerPersistenceInfo,
 } from '@ecos-studio/shared'
 import { readWorkspaceFlowResourceApi } from '@/api/workspaceResources'
-import { getStepMetadata } from '@/api/type'
 import { aiRunnerApi } from '@/api/aiRunner'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -133,7 +135,7 @@ const workspaceRun = computed<ManualActiveRun | null>(() => {
     return {
       runId: process.run_id,
       state: 'running',
-      description: '运行中的 ECC 任务',
+      description: ui('运行中的 ECC 任务'),
       source: 'manifest',
     }
   return null
@@ -261,8 +263,10 @@ const designContext = computed(() => {
     design?.frequency_mhz ??
     defaultFrequencyMhz.value
   return [
-    top && '顶层 ' + top,
-    config?.noClock || (!config && !clock) ? '无时钟' : clock && '时钟 ' + clock,
+    top && ui('顶层') + ' ' + top,
+    config?.noClock || (!config && !clock)
+      ? ui('无时钟')
+      : clock && ui('时钟') + ' ' + clock,
     frequency && frequency + ' MHz',
   ]
     .filter(Boolean)
@@ -275,11 +279,7 @@ const plannerModel = computed(() => {
   return config?.sourceKind === 'local-cli' ? config.localCliTool : config?.model
 })
 function stepLabel(id: string) {
-  return (
-    getStepMetadata(normalizeAutopilotStepToken(id))?.label ??
-    getStepMetadata(id)?.label ??
-    id
-  )
+  return stepTitleFor(normalizeAutopilotStepToken(id) || id)
 }
 function timelineSteps(steps: readonly unknown[]) {
   return steps.flatMap((step) => {
@@ -329,7 +329,7 @@ const liveOperation = computed(() => {
 })
 const flowSteps = computed(() =>
   polledSteps.value.length
-    ? polledSteps.value
+    ? polledSteps.value.map((step) => ({ ...step, label: stepLabel(step.id) }))
     : timelineSteps(liveOperation.value?.flow?.steps ?? []),
 )
 const activeStep = computed(
@@ -357,12 +357,18 @@ const broadcastDetail = computed(() => {
     return ''
   if (current.status === 'diagnosing' || (!flowSteps.value.length && !activeStep.value))
     return liveAutopilotFallbackDetail(current)
-  const prefix = current.repairRound > 0 ? `第 ${current.repairRound} 轮修复 · ` : ''
+  const prefix =
+    current.repairRound > 0 ? ui('第 {0} 轮修复 ·', current.repairRound) + ' ' : ''
   const progress = flowSteps.value.length
-    ? `已完成 ${completedSteps.value} / ${flowSteps.value.length} 步`
+    ? ui('已完成 {0} / {1} 步', completedSteps.value, flowSteps.value.length)
     : ''
   return activeStep.value
-    ? `${prefix}正在执行：${stepLabel(activeStep.value)}${progress ? `（${progress}）` : ''}`
+    ? ui(
+        '{0}正在执行：{1}{2}',
+        prefix,
+        stepLabel(activeStep.value),
+        progress ? `（${progress}）` : '',
+      )
     : prefix + progress
 })
 function syncCurrentWorkspaceOverview() {
@@ -385,11 +391,15 @@ function liveAutopilotFallbackDetail(current: AutopilotSessionSnapshot): string 
   if (current.status === 'repairing' && current.repairRound > 0) {
     const action = latestRepair?.actionSummary
     return action
-      ? `第 ${current.repairRound} 轮修复已启动（${action}），正在等待 ECC 步骤进度…`
-      : `第 ${current.repairRound} 轮修复已启动，正在等待 ECC 步骤进度…`
+      ? ui(
+          '第 {0} 轮修复已启动（{1}），正在等待 ECC 步骤进度…',
+          current.repairRound,
+          action,
+        )
+      : ui('第 {0} 轮修复已启动，正在等待 ECC 步骤进度…', current.repairRound)
   }
-  if (current.status === 'diagnosing') return '正在分析最新结果并规划下一步修复方案…'
-  if (current.activeJobId) return '已提交 ECC 运行任务，正在读取实时步骤进度…'
+  if (current.status === 'diagnosing') return ui('正在分析最新结果并规划下一步修复方案…')
+  if (current.activeJobId) return ui('已提交 ECC 运行任务，正在读取实时步骤进度…')
   return ''
 }
 watch(
@@ -496,10 +506,7 @@ function openLiveLogs() {
     )
 }
 function confirmCancellation() {
-  if (
-    active.value &&
-    window.confirm('确定要取消当前正在运行的 AI Autopilot 托管任务吗？')
-  )
+  if (active.value && window.confirm(ui('确定要取消当前正在运行的 AI 托管任务吗？')))
     void cancel()
 }
 // Dashboard links use one session URL. Resolve ownership before opening the tuning panel.
@@ -539,7 +546,7 @@ watch(
       if (stale) return
       const entry = m && activeEntry(m, path)
       if (!m || !entry || m.project_type === 'frontend')
-        throw Error('请打开已注册到工程的后端工作区。')
+        throw Error(ui('请打开已注册到工程的后端工作区。'))
       workspaceId.value = entry.workspace_id
       manifest.value = m
     } catch (e) {
@@ -694,39 +701,39 @@ function reconnect() {
     <main>
       <header>
         <div class="title">
-          <h1><i class="ri-rocket-line" /> AI Autopilot</h1>
-          <strong>{{ manifest?.name }}</strong>
+          <h1><i class="ri-rocket-line" /> {{ ui('AI Autopilot') }}</h1>
+          <strong data-user-content>{{ manifest?.name }}</strong>
         </div>
         <div class="row">
-          <span v-if="persistence" class="badge" :title="persistence.detail"
-            ><i class="ri-server-line" /> {{ persistence.label }}</span
+          <span v-if="persistence" class="badge" :title="ui(persistence.detail)"
+            ><i class="ri-server-line" /> {{ ui(persistence.label) }}</span
           >
           <button class="control" @click="returnToWorkspace()">
-            <i class="ri-arrow-left-line" /> 返回 Workspace
+            <i class="ri-arrow-left-line" /> {{ ui('返回 Workspace') }}
           </button>
         </div>
       </header>
       <details v-if="status?.lingerEnabled === false">
-        <summary>退出 Linux 登录后仍需运行？</summary>
-        请启用用户服务并执行 <code>loginctl enable-linger $USER</code>。
+        <summary>{{ ui('退出 Linux 登录后仍需运行？') }}</summary>
+        {{ ui('请启用用户服务并执行') }} <code>loginctl enable-linger $USER</code>。
       </details>
       <p v-if="contextError" role="alert">{{ contextError }}</p>
       <div v-if="error" role="alert">
         {{ error }}
-        <button class="control" @click="reconnect">重试连接</button>
+        <button class="control" @click="reconnect">{{ ui('重试连接') }}</button>
       </div>
       <section
         v-if="manualActiveRun"
         class="attach-banner"
         role="region"
-        aria-label="检测到运行中的手动任务"
+        :aria-label="ui('检测到运行中的手动任务')"
       >
         <div class="attach-banner-copy">
-          <strong>检测到运行中的手动 Flow</strong>
+          <strong>{{ ui('检测到运行中的手动 Flow') }}</strong>
           <p>
-            检测到当前工作区 ({{ workspaceId }}) 正在后台运行手动 Flow（{{
-              manualActiveRun.runId
-            }}）。切到此页面不会中断该任务，也不会自动接管。
+            {{ ui('检测到当前工作区 (') }}{{ workspaceId
+            }}{{ ui(') 正在后台运行手动 Flow（') }}{{ manualActiveRun.runId
+            }}{{ ui('）。切到此页面不会中断该任务，也不会自动接管。') }}
           </p>
           <small v-if="manualActiveRun.description">{{
             manualActiveRun.description
@@ -738,10 +745,10 @@ function reconnect() {
             :disabled="busy || !status"
             @click="attachManualRun"
           >
-            立即交由 AI 接管当前运行
+            {{ ui('立即交由 AI 接管当前运行') }}
           </button>
           <button class="control" @click="returnToWorkspace(workspaceId, projectRoot)">
-            返回工作区查看实时日志
+            {{ ui('返回工作区查看实时日志') }}
           </button>
         </div>
       </section>
@@ -749,15 +756,17 @@ function reconnect() {
         <div class="row">
           <span v-if="designContext">{{ designContext }}</span>
           <span class="badge">{{
-            plannerModel ? '模型 ' + plannerModel : '离线确定性引擎 · 可直接运行'
+            plannerModel
+              ? ui('模型') + ' ' + plannerModel
+              : ui('离线确定性引擎 · 可直接运行')
           }}</span>
           <button v-if="active" class="control" :disabled="busy" @click="openLiveLogs">
-            查看工作区实时日志
+            {{ ui('查看工作区实时日志') }}
           </button>
         </div>
         <div class="row">
           <label
-            >Workspace
+            >{{ ui('Workspace') }}
             <select
               class="control"
               :value="session?.workspaceId ?? workspaceId"
@@ -765,6 +774,7 @@ function reconnect() {
               @change="workspaceId = ($event.target as HTMLSelectElement).value"
             >
               <option
+                data-user-content
                 v-if="
                   session &&
                   !manifest.workspaces.some(
@@ -784,37 +794,39 @@ function reconnect() {
             </select>
           </label>
           <label
-            >托管会话
+            >{{ ui('托管会话') }}
             <select
               class="control"
               :value="session?.sessionId ?? ''"
               :disabled="busy"
               @change="select(($event.target as HTMLSelectElement).value)"
             >
-              <option value="">新建托管</option>
+              <option value="">{{ ui('新建托管') }}</option>
               <option v-for="s in sessions" :key="s.sessionId" :value="s.sessionId">
-                {{ s.workspaceId }} · {{ autopilotStatusLabel(s.status) }} ·
+                {{ s.workspaceId }} · {{ ui(autopilotStatusLabel(s.status)) }} ·
                 {{ s.sessionId.slice(0, 8) }}
               </option>
             </select>
           </label>
           <button v-if="session" class="control" :disabled="busy" @click="select('')">
-            ＋ 新建托管
+            {{ ui('＋ 新建托管') }}
           </button>
         </div>
-        <p v-if="loading" role="status">正在连接托管服务…</p>
+        <p v-if="loading" role="status">{{ ui('正在连接托管服务…') }}</p>
         <template v-else-if="session">
           <div
             v-if="session.attachedFromManualJob || session.startMode === 'attach_active'"
             class="ai-row session-origin"
           >
-            <span class="badge"><i class="ri-links-line" /> 已接管手动运行</span>
+            <span class="badge"
+              ><i class="ri-links-line" /> {{ ui('已接管手动运行') }}</span
+            >
           </div>
           <div
             v-else-if="session.startMode === 'resume_existing'"
             class="ai-row session-origin"
           >
-            <span class="badge"><i class="ri-history-line" /> 进度续接</span>
+            <span class="badge"><i class="ri-history-line" /> {{ ui('进度续接') }}</span>
           </div>
           <div v-if="session.scout" class="ai-row">
             <span class="wb-pill">{{
@@ -826,7 +838,7 @@ function reconnect() {
                 !session.config.noClock &&
                 !Number.isFinite(session.scout.setupWnsNs)
               "
-              >静态时序分析未完成</span
+              >{{ ui('静态时序分析未完成') }}</span
             >
           </div>
           <AiAutopilotTimeline
@@ -857,7 +869,8 @@ function reconnect() {
             @submit.prevent="resume"
           >
             <label
-              >临时密钥（仅限本次会话内存）<input
+              >{{ ui('临时密钥（仅限本次会话内存）')
+              }}<input
                 ref="credential"
                 class="control"
                 type="password"
@@ -866,14 +879,14 @@ function reconnect() {
                 required
                 :disabled="busy"
             /></label>
-            <button class="control" :disabled="busy">提交并继续</button>
+            <button class="control" :disabled="busy">{{ ui('提交并继续') }}</button>
             <button
               class="control"
               type="button"
               :disabled="busy"
               @click="decide('fallback_offline', true)"
             >
-              改用纯离线确定性引擎继续
+              {{ ui('改用纯离线确定性引擎继续') }}
             </button>
           </form>
           <AiParetoFrontierCard
@@ -905,7 +918,7 @@ function reconnect() {
         </template>
         <template v-else>
           <p v-if="requested() && !requestedSession" role="alert">
-            当前工程中未找到该托管会话。
+            {{ ui('当前工程中未找到该托管会话。') }}
           </p>
           <AutopilotLaunch
             :project-root="projectRoot"

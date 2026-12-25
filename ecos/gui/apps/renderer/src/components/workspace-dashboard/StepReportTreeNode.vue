@@ -11,7 +11,7 @@
         :class="expanded ? 'ri-folder-open-line' : 'ri-folder-line'"
         aria-hidden="true"
       />
-      <span>{{ node.name }}</span>
+      <span data-user-content>{{ node.name }}</span>
     </button>
     <button
       v-else
@@ -21,7 +21,7 @@
       @click="$emit('select', node.file)"
     >
       <i class="ri-file-text-line" aria-hidden="true" />
-      <span>{{ node.name }}</span>
+      <span data-user-content>{{ node.name }}</span>
     </button>
     <ul v-if="node.type === 'folder' && expanded">
       <StepReportTreeNode
