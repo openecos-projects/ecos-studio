@@ -3,6 +3,7 @@ import type {
   EccBackgroundWorkspaceCreation,
   EccWorkspaceCreationStage,
 } from '@ecos-studio/shared'
+import type { DeferredWorkspacePdkBinding } from './workspacePdkBindings'
 
 export interface RegistrationOwnership {
   beforeFingerprint: string | null
@@ -16,6 +17,8 @@ export interface CreationJournalRecord {
   createdAt: number
   creationId: string
   intent: {
+    deferredPdkBinding?: DeferredWorkspacePdkBinding
+    pdkBindingCommitted?: boolean
     projectId?: string
     projectRoot: string
     workspaceBindings: Record<string, unknown>
@@ -35,6 +38,12 @@ export interface CreationJournalRecord {
   version: 1
   workspaceId?: string
   workspaceRevision?: number
+}
+
+export function pendingPdkBinding(
+  record: CreationJournalRecord,
+): DeferredWorkspacePdkBinding | undefined {
+  return record.intent.pdkBindingCommitted ? undefined : record.intent.deferredPdkBinding
 }
 
 export function projectCreationRecord(
@@ -87,6 +96,11 @@ export function isCreationJournalRecord(value: unknown): value is CreationJourna
     ].includes(String(value.stage)) &&
     isRecord(intent) &&
     isNonEmptyString(intent.projectRoot) &&
+    (intent.deferredPdkBinding === undefined
+      ? intent.pdkBindingCommitted === undefined
+      : isDeferredPdkBinding(intent.deferredPdkBinding) &&
+        (intent.pdkBindingCommitted === undefined ||
+          typeof intent.pdkBindingCommitted === 'boolean')) &&
     (intent.projectId === undefined || isNonEmptyString(intent.projectId)) &&
     isRecord(intent.workspaceBindings) &&
     isRecord(intent.workspaceSpec) &&
@@ -96,6 +110,32 @@ export function isCreationJournalRecord(value: unknown): value is CreationJourna
         Number.isInteger(value.workspaceRevision) &&
         value.workspaceRevision >= 0)) &&
     hasValidStageEvidence(value)
+  )
+}
+
+export function isDeferredPdkBinding(
+  value: unknown,
+): value is DeferredWorkspacePdkBinding {
+  if (!isRecord(value) || !isNonEmptyString(value.installationId)) return false
+  const requirement = value.requirement
+  if (
+    !isRecord(requirement) ||
+    !isNonEmptyString(requirement.familyId) ||
+    (requirement.version !== null && !isNonEmptyString(requirement.version))
+  ) {
+    return false
+  }
+  const manual = requirement.manualConfig
+  return (
+    manual === null ||
+    (isRecord(manual) &&
+      isNonEmptyString(manual.techLef) &&
+      Array.isArray(manual.cellLefs) &&
+      manual.cellLefs.length > 0 &&
+      manual.cellLefs.every(isNonEmptyString) &&
+      Array.isArray(manual.liberty) &&
+      manual.liberty.length > 0 &&
+      manual.liberty.every(isNonEmptyString))
   )
 }
 

@@ -13,6 +13,8 @@ import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 
 const PROJECT_MAX_BYTES = 4 * 1024 * 1024
 const FLOW_MAX_BYTES = 4 * 1024 * 1024
+const WORKSPACE_COMMANDS_MAX_BYTES = 4 * 1024 * 1024
+const WORKSPACE_CREATE_OPERATIONS = new Set(['create', 'derive', 'refresh'])
 const SUPPORTED_FLOW_SCHEMA_VERSIONS = new Set<number>([1, 3])
 // ECC publishes JSON via a same-directory temp file + atomic rename, so a
 // read can briefly race the replacement and observe ENOENT on the old path.
@@ -73,6 +75,25 @@ export async function discoverProject(
     }
   }
   return null
+}
+
+export async function readWorkspaceCreateCommandIds(
+  directory: string,
+): Promise<string[]> {
+  const ledger = await readBoundedJson(
+    join(directory, 'home', 'workspace-commands.json'),
+    WORKSPACE_COMMANDS_MAX_BYTES,
+  ).catch(() => null)
+  if (!isRecord(ledger) || ledger.schemaVersion !== 1 || !isRecord(ledger.commands))
+    return []
+  return Object.entries(ledger.commands).flatMap(([commandId, entry]) =>
+    isRecord(entry) &&
+    isRecord(entry.metadata) &&
+    typeof entry.metadata.operation === 'string' &&
+    WORKSPACE_CREATE_OPERATIONS.has(entry.metadata.operation)
+      ? [commandId]
+      : [],
+  )
 }
 
 export async function readWorkspaceFlow(directory: string): Promise<PersistedFlow> {

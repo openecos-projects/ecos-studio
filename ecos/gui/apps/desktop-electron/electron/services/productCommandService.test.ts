@@ -346,64 +346,79 @@ describe('executeProductCommand Workspace creation', () => {
     expect(prepareCreate).not.toHaveBeenCalled()
   })
 
-  it('journals registration failure and releases the uncommitted Runtime handle', async () => {
-    const failCreate = vi.fn().mockResolvedValue(undefined)
-    const releaseWorkspace = vi.fn().mockResolvedValue({ ok: true })
-    const registerCreateWorkspace = vi
-      .fn()
-      .mockRejectedValue(new Error('manifest unavailable'))
-    const payload = {
-      commandId: 'command-1',
-      projectId: 'project-1',
-      projectRoot: '/projects/demo',
-      targetDirectory: '/projects/demo/ws_1',
-      workspaceBindings: {},
-      workspaceSpec: {},
-    }
+  it.each(['registration', 'finalization'])(
+    'journals %s failure and releases the uncommitted Runtime handle',
+    async (stage) => {
+      const failCreate = vi.fn().mockResolvedValue(undefined)
+      const releaseWorkspace = vi.fn().mockResolvedValue({ ok: true })
+      const registerCreateWorkspace = vi.fn()
+      const finalizeCreate = vi.fn()
+      const trackCreateResult = vi.fn()
+      const error = new Error(`${stage} failed`)
+      const failingAction =
+        stage === 'registration' ? registerCreateWorkspace : finalizeCreate
+      failingAction.mockRejectedValue(error)
+      const payload = {
+        commandId: 'command-1',
+        projectId: 'project-1',
+        projectRoot: '/projects/demo',
+        targetDirectory: '/projects/demo/ws_1',
+        workspaceBindings: {},
+        workspaceSpec: {},
+      }
 
-    await expect(
-      executeProductCommand(
-        { command: 'workspace.create', payload },
-        {
-          executeWorkspaceRun: vi.fn(),
-          beginCreate: vi.fn().mockResolvedValue({
-            creationId: 'creation-1',
-            targetDirectory: payload.targetDirectory,
-          }),
-          failCreate,
-          markCreateWorkspaceCreated: vi.fn().mockResolvedValue(undefined),
-          ownsWorkspaceHandle: () => false,
-          prepareCreate: vi.fn(async (request) => request),
-          registerCreateWorkspace,
-          runtime: {
-            cancelOperation: vi.fn(),
-            createWorkspace: vi.fn().mockResolvedValue({
-              directory: payload.targetDirectory,
-              workspaceHandle: 'handle-1',
+      await expect(
+        executeProductCommand(
+          { command: 'workspace.create', payload },
+          {
+            executeWorkspaceRun: vi.fn(),
+            beginCreate: vi.fn().mockResolvedValue({
+              creationId: 'creation-1',
+              targetDirectory: payload.targetDirectory,
             }),
-            deriveWorkspace: vi.fn(),
-            exportSignoff: vi.fn(),
-            openWorkspace: vi.fn(),
-            releaseWorkspace,
-            resetFlow: vi.fn(),
-            retryFinalSnapshot: vi.fn(),
-            startFlowOperation: vi.fn(),
-            startStepOperation: vi.fn(),
-            updateWorkspaceStepConfiguration: vi.fn(),
-            updateWorkspaceConfiguration: vi.fn(),
-            updateWorkspace: vi.fn(),
+            failCreate,
+            finalizeCreate,
+            markCreateWorkspaceCreated: vi.fn().mockResolvedValue(undefined),
+            ownsWorkspaceHandle: () => false,
+            prepareCreate: vi.fn(async (request) => request),
+            registerCreateWorkspace,
+            runtime: {
+              cancelOperation: vi.fn(),
+              createWorkspace: vi.fn().mockResolvedValue({
+                directory: payload.targetDirectory,
+                workspaceHandle: 'handle-1',
+              }),
+              deriveWorkspace: vi.fn(),
+              exportSignoff: vi.fn(),
+              openWorkspace: vi.fn(),
+              releaseWorkspace,
+              resetFlow: vi.fn(),
+              retryFinalSnapshot: vi.fn(),
+              startFlowOperation: vi.fn(),
+              startStepOperation: vi.fn(),
+              updateWorkspaceStepConfiguration: vi.fn(),
+              updateWorkspaceConfiguration: vi.fn(),
+              updateWorkspace: vi.fn(),
+            },
+            trackCreateResult,
           },
-          trackCreateResult: vi.fn(),
-        },
-      ),
-    ).rejects.toThrow('manifest unavailable')
+        ),
+      ).rejects.toBe(error)
 
-    expect(failCreate).toHaveBeenCalledWith('creation-1', expect.any(Error))
-    expect(releaseWorkspace).toHaveBeenCalledWith({ workspaceHandle: 'handle-1' })
-  })
+      if (stage === 'registration') expect(finalizeCreate).not.toHaveBeenCalled()
+      expect(trackCreateResult).not.toHaveBeenCalled()
+      expect(failCreate).toHaveBeenCalledWith('creation-1', error)
+      expect(releaseWorkspace).toHaveBeenCalledWith({ workspaceHandle: 'handle-1' })
+    },
+  )
 
   it('creates the Runtime Workspace at the journal-authorized target', async () => {
-    const createWorkspace = vi.fn().mockResolvedValue({})
+    const result = { directory: '/projects/real/ws_1', workspaceHandle: 'handle-1' }
+    const createWorkspace = vi.fn().mockResolvedValue(result)
+    const markCreateWorkspaceCreated = vi.fn()
+    const registerCreateWorkspace = vi.fn()
+    const finalizeCreate = vi.fn()
+    const trackCreateResult = vi.fn()
     const payload = {
       commandId: 'command-1',
       projectRoot: '/projects/link',
@@ -421,10 +436,11 @@ describe('executeProductCommand Workspace creation', () => {
           targetDirectory: '/projects/real/ws_1',
         }),
         failCreate: vi.fn(),
-        markCreateWorkspaceCreated: vi.fn(),
+        markCreateWorkspaceCreated,
         ownsWorkspaceHandle: () => false,
         prepareCreate: vi.fn(async (request) => request),
-        registerCreateWorkspace: vi.fn(),
+        registerCreateWorkspace,
+        finalizeCreate,
         runtime: {
           cancelOperation: vi.fn(),
           createWorkspace,
@@ -440,10 +456,15 @@ describe('executeProductCommand Workspace creation', () => {
           updateWorkspaceConfiguration: vi.fn(),
           updateWorkspace: vi.fn(),
         },
-        trackCreateResult: vi.fn(),
+        trackCreateResult,
       },
     )
 
+    expect(createWorkspace).toHaveBeenCalledBefore(markCreateWorkspaceCreated)
+    expect(markCreateWorkspaceCreated).toHaveBeenCalledBefore(registerCreateWorkspace)
+    expect(registerCreateWorkspace).toHaveBeenCalledBefore(finalizeCreate)
+    expect(finalizeCreate).toHaveBeenCalledWith(result, 'creation-1')
+    expect(finalizeCreate).toHaveBeenCalledBefore(trackCreateResult)
     expect(createWorkspace).toHaveBeenCalledWith({
       ...payload,
       targetDirectory: '/projects/real/ws_1',
