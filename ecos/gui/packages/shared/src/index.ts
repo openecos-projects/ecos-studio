@@ -1,5 +1,5 @@
 export * from './contracts/qualityAnalysis.ts'
-export { sanitizeDiagnosticText } from './utils/diagnosticText.ts'
+export { emirTechnologyProblem, sanitizeDiagnosticText } from './utils/diagnosticText.ts'
 export {
   clockConstraintCandidates,
   hasCreateClock,

@@ -1424,7 +1424,8 @@ export default {
     '检查 place.target_density 和 floorplan.core_util 后重新运行布局。',
   flowDiagnosticPlaceStep: 'Placement',
   flowDiagnosticEmir: 'EMIR 工艺文件',
-  flowDiagnosticEmirDetail: 'EMIR 工艺文件为合成文件或缺失。请为签核选择实际工艺文件。',
+  flowDiagnosticEmirDetail:
+    '请将 emir.technology_file_path 设为现有工艺 .tech 文件的绝对路径。合成数据不能用于签核。',
   flowDiagnosticEmirStep: 'EMIR',
   flowDiagnosticClock: '时钟约束问题',
   flowDiagnosticClockDetail: '检查时钟端口名和 SDC 时钟约束。',

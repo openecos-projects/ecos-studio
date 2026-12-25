@@ -1,3 +1,4 @@
+import { emirTechnologyProblem } from '@ecos-studio/shared'
 import { StepEnum } from '@/api/type'
 import type { MessageKey } from '@/i18n'
 
@@ -28,8 +29,7 @@ const rules: Array<FlowDiagnostic & { pattern: RegExp }> = [
     detailKey: 'flowDiagnosticEmirDetail',
     stepLabelKey: 'flowDiagnosticEmirStep',
     targetStep: StepEnum.EMIR,
-    pattern:
-      /ics55_synthetic\.tech\b|(?:\bemir\b[^\r\n]*\btech(?:nology)?[ _-]*file\b[^\r\n]*(?:missing|not found|unavailable)|\b(?:missing|no|cannot find)\b[^\r\n]*\bemir\b[^\r\n]*\btech(?:nology)?[ _-]*file)/i,
+    pattern: emirTechnologyProblem,
   },
   {
     id: 'clock',

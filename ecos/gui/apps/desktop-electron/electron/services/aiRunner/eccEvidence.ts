@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path'
 import {
   ECC_FLOW_STEPS,
+  emirTechnologyProblem,
   parseQorReport,
   persistedStepName,
   type WorkspaceMetricsSummary,
@@ -150,7 +151,14 @@ export async function readMetrics(dir: string, id: string, selected?: Step[]) {
       Number.isSafeInteger(snap?.workspaceRevision) && snap.workspaceRevision > 0
         ? Number(snap.workspaceRevision)
         : undefined,
-    irDropRatio: max('emir_ir_drop_ratio'),
+    irDropRatio: max(
+      'emir_ir_drop_ratio',
+      'emir_vdd_worst_drop_ratio',
+      'emir_vss_worst_bounce_ratio',
+    ),
+    vddDropRatio: max('emir_vdd_worst_drop_ratio'),
+    vssBounceRatio: max('emir_vss_worst_bounce_ratio'),
+    emirTestOnly: max('emir_technology_is_synthetic', 'emir_exploratory') === 1,
     emViolations: max('emir_em_violation_count'),
     antennaViolations: max('antenna_violation_count'),
     cellArea: max('synthesis_cell_area'),
@@ -302,6 +310,12 @@ async function buildOutcome(
   const step = failed ? persistedStepName(failed.name) : toStep
   // Prefer structured DiagnosticRecord v2 / failure.code over free-text EDA log regexes.
   const structuredCode = extractStructuredDiagnosticCode(failed?.failure ?? result?.error)
+  const invalidTechnology =
+    !ok &&
+    [failed?.failure, result?.error].some(
+      (failure) =>
+        failure && emirTechnologyProblem.test(JSON.stringify(failure).slice(0, 8192)),
+    )
   const category = structuredCode
     ? mapDiagnosticCodeToCategory(structuredCode)
     : (() => {
@@ -319,6 +333,7 @@ async function buildOutcome(
     completed,
     failedStep: ok ? undefined : step.replace(/[^a-zA-Z_@]/g, '').slice(0, 64),
     category,
+    ...(invalidTechnology && { emirTechnologyProblem: true }),
   }
 }
 export async function flowOutcome(

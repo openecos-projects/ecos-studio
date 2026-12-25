@@ -958,3 +958,64 @@ it('extracts additive ECC-QoR V5 evidence from qor_report.json into EccOutcome',
     prescriptions: [{ root_cause_code: 'setup.rtl_logic_depth_bound' }],
   })
 })
+
+it.each([
+  'EMIR technology file is unset.',
+  'EMIR technology file requires an absolute path, got process.tech.',
+  'EMIR technology file does not exist or is not a file at /missing.tech.',
+])('keeps EMIR configuration evidence from the run receipt: %s', async (message) => {
+  write('build/home/flow.json', {
+    steps: [{ name: 'emir', state: 'Incomplete', failure: { code: 'step_failed' } }],
+  })
+  write('build/log/r1.run.json', {
+    run_id: 'r1',
+    workspace_id: 'main',
+    state: 'failed',
+    error: { code: 'workspace_invalid', message },
+  })
+  expect(await ecc.inspect(step)).toMatchObject({
+    ok: false,
+    emirTechnologyProblem: true,
+  })
+})
+
+it('recognizes configuration errors before preflight creates a receipt', async () => {
+  const child = new ChildProcess()
+  cli.spawnDetached.mockResolvedValueOnce(child)
+  await ecc.launch(step)
+  writeFileSync(
+    join(root, 'build/log/r1.launch.log'),
+    'kind=error message="EMIR technology file is unset."',
+  )
+  child.emit('exit', 1, null)
+  expect(await ecc.inspect(step)).toMatchObject({
+    ok: false,
+    completed: [],
+    emirTechnologyProblem: true,
+  })
+})
+
+it.each(['emir_technology_is_synthetic', 'emir_exploratory'])(
+  'keeps both rails and the %s evidence flag',
+  async (id) => {
+    write('build/home/flow.json', {
+      run_id: 'r1',
+      steps: [{ name: 'emir', state: 'success' }],
+    })
+    write('build/home/engineering-snapshot.json', {
+      workspaceId: 'main',
+      metrics: [
+        { id, value: 1 },
+        { id: 'emir_ir_drop_ratio', value: 0.06 },
+        { id: 'emir_vdd_worst_drop_ratio', value: 0.01 },
+        { id: 'emir_vss_worst_bounce_ratio', value: 0.06 },
+      ],
+    })
+    expect(await ecc.inspect(step)).toMatchObject({
+      irDropRatio: 0.06,
+      vddDropRatio: 0.01,
+      vssBounceRatio: 0.06,
+      emirTestOnly: true,
+    })
+  },
+)
