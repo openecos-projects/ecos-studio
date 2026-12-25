@@ -11,7 +11,8 @@ use chip_display::{FillPattern, LayerRole, LayerStack, LayerStyle};
 use chip_render::{RenderCacheStats, RenderPlanCache, ViewTilePlaneCache};
 use chip_view_db::{
     ChipViewDb, ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, GridMetadata, LayerSummary,
-    NearestShape, OwnerLocalInfo, ShapeGeometry, SnapshotStats, UnroutedNetGuide,
+    NearestShape, OwnerLocalInfo, PrimitiveDetailMode, PrimitiveRef, ResolvedPrimitive,
+    ShapeGeometry, SnapshotStats, UnroutedNetGuide,
 };
 use chipgeom_format::{
     GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, LayerId, OwnerRef,
@@ -146,6 +147,9 @@ static RENDER_STATS_LOGGER: OnceLock<Option<Mutex<LineWriter<std::fs::File>>>> =
 static LAST_RENDER_STATS_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 // Keep the state definitions in a focused file while retaining app-module privacy.
+#[path = "app/render/render_shape.rs"]
+mod render_shape;
+use render_shape::{LayerItem, RenderShape};
 mod special_instances;
 use special_instances::{special_detail_pin, SpecialInstancePaths};
 include!("app/state.rs");

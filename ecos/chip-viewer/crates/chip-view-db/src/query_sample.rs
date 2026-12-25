@@ -98,6 +98,17 @@ impl ChipViewDb {
         limit: usize,
     ) -> impl Iterator<Item = &ShapeRecord> {
         let shapes = self.snapshot.shapes();
+        self.layer_record_indices(layer, bbox, limit)
+            .map(|index| &shapes[index])
+    }
+
+    pub(super) fn layer_record_indices(
+        &self,
+        layer: u16,
+        bbox: Rect32,
+        limit: usize,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let shapes = self.snapshot.shapes();
         let viewport = rect_envelope(bbox);
         let coverage = (limit > 0)
             .then(|| {
@@ -126,7 +137,6 @@ impl ChipViewDb {
                     .map(|entry| entry.index),
             )
             .take(limit)
-            .map(|index| &shapes[index])
     }
 }
 

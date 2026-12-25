@@ -43,6 +43,8 @@ mod replay;
 mod slice3d;
 mod timing;
 mod timing_route;
+#[cfg(test)]
+mod v2_fixture;
 
 use std::path::{Path, PathBuf};
 

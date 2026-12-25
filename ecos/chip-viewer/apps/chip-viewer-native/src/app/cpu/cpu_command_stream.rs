@@ -42,7 +42,7 @@ impl SceneSink for Commands {
 pub(in crate::app::cpu_scene) fn build_command_stream(
     request: &SceneRequest,
     is_current: &(impl Fn() -> bool + Sync),
-    mut consume: impl FnMut(PaintPacket) -> bool,
+    consume: impl FnMut(PaintPacket) -> bool,
 ) -> Option<CpuScene> {
     if let Some(source) = request
         .world_source
@@ -51,6 +51,18 @@ pub(in crate::app::cpu_scene) fn build_command_stream(
     {
         return build_from_source(source, request, is_current, consume);
     }
+    if request.db.snapshot().is_v2() {
+        build_layers::<PrimitiveRef>(request, is_current, consume)
+    } else {
+        build_layers::<usize>(request, is_current, consume)
+    }
+}
+
+fn build_layers<Item: LayerItem>(
+    request: &SceneRequest,
+    is_current: &(impl Fn() -> bool + Sync),
+    mut consume: impl FnMut(PaintPacket) -> bool,
+) -> Option<CpuScene> {
     let started = Instant::now();
     let workers = worker_count();
     let mut scene = empty_scene(&request.key, Arc::clone(&request.pattern_textures));
@@ -63,11 +75,14 @@ pub(in crate::app::cpu_scene) fn build_command_stream(
         workers,
         is_current,
         |layer| {
-            request
-                .special_paths
-                .ordered_layer_indices(&request.db, layer, request.key.viewport)
+            Item::query(
+                &request.db,
+                &request.special_paths,
+                layer,
+                request.key.viewport,
+            )
         },
-        |indices: Arc<[usize]>, range| {
+        |indices, range| {
             build_chunk_sink_indices(
                 request,
                 &indices[range],

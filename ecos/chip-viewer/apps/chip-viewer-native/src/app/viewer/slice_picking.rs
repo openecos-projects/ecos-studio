@@ -48,23 +48,31 @@ impl LoadedViewer {
         let mut best: Option<(f32, usize, ShapeId)> = None;
         for (order, shape) in query_layer_ids.iter().enumerate().flat_map(|(order, &id)| {
             self.db
-                .query_layer_intersect_bounded(id, viewport, usize::MAX)
+                .physical_layer_primitives(id, viewport)
                 .map(move |shape| (order, shape))
         }) {
-            let owner = self.db.owner_for_shape(shape);
-            if !is_renderable_shape(shape)
+            let category = cache.get(self.geometry_epoch, &self.db, &shape.owner_ref);
+            if gpu3d_instances::excluded_owner(Some(shape.owner_type))
+                || !shape.drawable(&self.db, &self.special_paths)
                 || !shape_is_visible_fast(
                     shape,
-                    owner.and_then(|o| OwnerType::from_raw(o.owner_type)),
-                    owner.and_then(|o| cache.get(self.geometry_epoch, &self.db, o)),
+                    Some(shape.owner_type),
+                    category,
                     &layers,
                     &self.object_visibility,
                 )
             {
                 continue;
             }
-            let Some(([lx, ly, hx, hy], _)) =
-                crate::canvas_gpu3d::geometry_to_instance(self.db.shape_geometry(shape))
+            let detail = special_detail_pin(Some(shape.owner_type), category);
+            let geometry = detail.map_or(shape.geometry, |pin| {
+                let parent = self
+                    .special_paths
+                    .get(shape.owner_ref.path0)
+                    .map(|(_, bbox)| bbox);
+                gpu3d_instances::detail_geometry(shape.geometry, pin, parent)
+            });
+            let Some(([lx, ly, hx, hy], _)) = crate::canvas_gpu3d::geometry_to_instance(geometry)
             else {
                 continue;
             };
@@ -76,20 +84,25 @@ impl LoadedViewer {
                         z0: 0.0,
                         z1: 400.0,
                     });
-            let min = crate::camera3d::Vec3::new(lx as f32, ly as f32, band.z0 * scale);
-            let max = crate::camera3d::Vec3::new(
-                hx as f32,
-                hy as f32,
-                band.z1.max(band.z0 + 1.0) * scale,
-            );
+            let (z0, z1) = if let Some(pin) = detail {
+                crate::cell_style::special_detail_z_band(band.z0, band.z1, pin)
+            } else if shape.layer_id == LAYOUT_GEOMETRY_LAYER {
+                category
+                    .and_then(DrawingCategory::instance_class)
+                    .map_or((band.z0, band.z1), |kind| kind.z_band_3d())
+            } else {
+                (band.z0, band.z1)
+            };
+            let min = crate::camera3d::Vec3::new(lx as f32, ly as f32, z0 * scale);
+            let max = crate::camera3d::Vec3::new(hx as f32, hy as f32, z1.max(z0 + 1.0) * scale);
             let Some((min, max)) = slice.clip_box(min, max) else {
                 continue;
             };
             if let Some(t) = ray
                 .intersect_aabb(min, max)
-                .filter(|&t| best.is_none_or(|prev| (t, order, shape.id) < prev))
+                .filter(|&t| best.is_none_or(|prev| (t, order, shape.shape_id) < prev))
             {
-                best = Some((t, order, shape.id));
+                best = Some((t, order, shape.shape_id));
             }
         }
         best.map(|(_, _, shape_id)| shape_id)

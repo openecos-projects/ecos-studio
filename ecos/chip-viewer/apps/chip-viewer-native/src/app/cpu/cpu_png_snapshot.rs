@@ -22,8 +22,24 @@ pub(in crate::app) fn render_png_viewport(mut request: SceneRequest) -> Result<R
         request.key.font_texture_size,
         vec![],
     );
-    let scene = builder::build_with_workers(&request, &|| true, builder::worker_count())
+    let mut scene = builder::build_with_workers(&request, &|| true, builder::worker_count())
         .ok_or("Could not prepare the viewport geometry")?;
+    // Live rendering draws uncached parameterized grids after the base scene.
+    // A screenshot has no live overlay pass; emit those same lines exactly once.
+    if !request.key.cache_overlays
+        && request.db.grid_metadata().iter().any(|grid| {
+            parameterized_grid_is_visible(
+                grid,
+                &request.grid_layers,
+                request.key.visibility,
+                request.key.zoom,
+            )
+        })
+    {
+        let (grids, _) =
+            overlays::build(&request, || true).ok_or("Could not prepare the viewport grids")?;
+        scene.meshes.extend(grids);
+    }
     let [width, height] = request.key.screen_size;
     #[cfg(target_os = "linux")]
     if let Ok(Some(mut raster)) = offscreen_snapshot(&scene, &request) {
@@ -148,6 +164,89 @@ mod tests {
         assert!(screenshot
             .pixels()
             .any(|pixel| pixel.0 != background.to_array()));
+    }
+
+    #[test]
+    fn paired_snapshots_match_pixels_with_overlapping_pin_obs_wire_and_via() {
+        crate::v2_fixture::pair(|flat, instanced| {
+            let fixture = super::super::tests::Fixture::new();
+            let request_for = |db: ChipViewDb| {
+                let mut request = fixture.request(1.5, 1.0);
+                request.layer_ids = vec![0, 1, 2, 3];
+                request.grid_layers = (1..=3)
+                    .map(|id| crate::app::tests::layer_state(id, true))
+                    .collect();
+                request.grid_layers[0].name = "M1".into();
+                request.layers = LayerRenderIndex::new(&request.grid_layers);
+                request.zoom_rules = ZoomVisibilityRules::new(&db);
+                request.special_paths = Arc::new(SpecialInstancePaths::from_db(&db));
+                request.data_bounds = db.stats().bbox;
+                request.db = Arc::new(db);
+                request.key.cache_overlays = false;
+                request
+            };
+            let flat = request_for(flat);
+            let instanced = request_for(instanced);
+            #[cfg(target_os = "linux")]
+            for zoom in [1.0, 1.25, 3.0] {
+                let commands = |request: &SceneRequest| {
+                    let mut request = request.clone();
+                    request.key.zoom = zoom;
+                    request.key.viewport = Rect32 {
+                        lx: 350,
+                        ly: 350,
+                        hx: 550,
+                        hy: 550,
+                    };
+                    let mut commands = Vec::new();
+                    builder::build_command_stream(&request, &|| true, |packet| {
+                        if let builder::PaintPacket::Commands(chunk) = packet {
+                            commands.extend(chunk);
+                        }
+                        true
+                    })
+                    .unwrap();
+                    assert!(!commands.is_empty());
+                    commands
+                };
+                assert_eq!(commands(&flat), commands(&instanced));
+            }
+            let render = |mut request: SceneRequest| {
+                let labels = builder::collect_labels(&request, &|| true).unwrap();
+                assert!(!labels.is_empty());
+                if request.db.snapshot().is_v2() {
+                    request.key.selected = Some(4);
+                    assert!(!builder::promoted(&request).is_empty());
+                    request.key.selected = None;
+                    #[cfg(target_os = "linux")]
+                    {
+                        let seed = builder::build_ui_initial_scene(&request).unwrap();
+                        request.initial_scene = Some(Arc::new(seed));
+                        let refined =
+                            builder::build_initial_scene_with_budget(&request, &|| true, &|| true)
+                                .unwrap();
+                        assert!(
+                            refined.covers_initial_records(request.initial_scene.as_ref().unwrap())
+                        );
+                    }
+                }
+                render_png_viewport(request).unwrap()
+            };
+            let expected = render(flat);
+            let actual = render(instanced);
+            assert!(actual
+                .pixels()
+                .any(|p| p.0 != egui::Color32::BLACK.to_array()));
+            assert_eq!(actual.dimensions(), expected.dimensions());
+            assert_eq!(
+                actual
+                    .pixels()
+                    .zip(expected.pixels())
+                    .filter(|(a, b)| a != b)
+                    .count(),
+                0
+            );
+        });
     }
 
     #[test]

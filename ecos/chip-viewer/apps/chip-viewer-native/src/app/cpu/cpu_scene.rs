@@ -147,6 +147,8 @@ pub(super) struct CpuScene {
     completed_labels: Arc<LabelCompletion>,
     pub(super) overlay_drawn: usize,
     initial_records: Option<Arc<[ShapeId]>>,
+    #[cfg(target_os = "linux")]
+    initial_primitives: Option<Arc<std::collections::HashSet<PrimitiveRef>>>,
     priority: Option<Arc<PriorityCache>>,
     priority_collector: Option<PriorityBuilder>,
     world_source: Option<Arc<world_source::WorldSource>>,
@@ -651,13 +653,17 @@ impl SceneKey {
 impl CpuScene {
     /// Counts cannot prove that a refinement contains spatially dispersed UI
     /// seeds. This set is independent of their layer/shape paint ordering.
+    #[cfg(target_os = "linux")]
     pub(in crate::app::cpu_scene) fn covers_initial_records(&self, initial: &Self) -> bool {
         self.key == initial.key
             && match (&self.initial_records, &initial.initial_records) {
                 (Some(prepared), Some(required)) => {
                     required.iter().all(|id| prepared.binary_search(id).is_ok())
                 }
-                _ => false,
+                _ => match (&self.initial_primitives, &initial.initial_primitives) {
+                    (Some(prepared), Some(required)) => required.is_subset(prepared),
+                    _ => false,
+                },
             }
     }
 

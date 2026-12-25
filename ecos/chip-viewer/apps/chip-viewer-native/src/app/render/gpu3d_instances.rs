@@ -21,6 +21,36 @@ struct LayerAppearance {
     colors: [[u8; 4]; 2],
 }
 
+pub(super) fn excluded_owner(kind: Option<OwnerType>) -> bool {
+    matches!(
+        kind,
+        Some(
+            OwnerType::TrackGrid
+                | OwnerType::GCellGrid
+                | OwnerType::Die
+                | OwnerType::Core
+                | OwnerType::Row
+                | OwnerType::Region
+                | OwnerType::Slot
+        )
+    )
+}
+
+// The picking ray must see the same inset as the visible obstruction.
+pub(super) fn detail_geometry(
+    geometry: ShapeGeometry,
+    pin: bool,
+    parent: Option<Rect32>,
+) -> ShapeGeometry {
+    let (false, ShapeGeometry::Rect(rect), Some(parent)) = (pin, geometry, parent) else {
+        return geometry;
+    };
+    let coords = |r: Rect32| [r.lx, r.ly, r.hx, r.hy].map(i64::from);
+    let [lx, ly, hx, hy] =
+        crate::cell_style::inset_special_obs_rect(coords(rect), coords(parent)).map(|v| v as i32);
+    ShapeGeometry::Rect(Rect32 { lx, ly, hx, hy })
+}
+
 impl BuildInput {
     pub(super) fn new(viewer: &LoadedViewer) -> Self {
         Self {
@@ -139,6 +169,26 @@ impl BuildInput {
         total_budget: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<Vec<GpuShapeInstance3d>> {
+        if self.db.snapshot().is_v2() {
+            self.build_layers(world, query_layer_ids, total_budget, cancelled, |id| {
+                self.db.physical_layer_primitives(id, viewport)
+            })
+        } else {
+            self.build_layers(world, query_layer_ids, total_budget, cancelled, |id| {
+                self.db
+                    .query_layer_intersect_bounded(id, viewport, usize::MAX)
+            })
+        }
+    }
+
+    fn build_layers<S: RenderShape, I: Iterator<Item = S>>(
+        &self,
+        world: Rect32,
+        query_layer_ids: &[LayerId],
+        total_budget: usize,
+        cancelled: &dyn Fn() -> bool,
+        query: impl Fn(LayerId) -> I,
+    ) -> Option<Vec<GpuShapeInstance3d>> {
         let layer_index = &LayerRenderIndex::new(&self.layers);
         let mut instances = Vec::new();
 
@@ -182,10 +232,9 @@ impl BuildInput {
             if cancelled() {
                 return None;
             }
-            let count = self
-                .db
-                .query_layer_intersect_bounded(layer_id, viewport, usize::MAX)
-                .count();
+            let count = query(layer_id).enumerate().try_fold(0, |_, (i, _)| {
+                (i % 4096 != 0 || !cancelled()).then_some(i + 1)
+            })?;
             total_query_shapes += count;
             let layer_info = self.layers.iter().find(|l| l.layer_id == layer_id);
             let role = layer_info
@@ -207,8 +256,8 @@ impl BuildInput {
             ));
         }
 
-        let mut pack = |shape: &ShapeRecord, layer: LayerAppearance| {
-            if overlays.contains(&shape.id) {
+        let mut pack = |shape: S, layer: LayerAppearance| {
+            if overlays.contains(&shape.id()) && shape.replaces_body() {
                 return None;
             }
             let (style, geometry, role, z0, z1) = self.shape_style(
@@ -221,13 +270,10 @@ impl BuildInput {
                 &layer.colors,
             )?;
             let mut inst = pack_gpu_instance_3d(geometry, style, role, z0, z1, 0)?;
-            let owner = self.db.owner_for_shape(shape);
+            let owner = shape.owner(&self.db);
             inst._pad = [
-                if shape_uses_layer_visibility(
-                    shape,
-                    owner.and_then(|o| OwnerType::from_raw(o.owner_type)),
-                ) {
-                    layer_index.gpu_slot(shape.layer_id) as u32
+                if shape.uses_layer(owner.and_then(|o| OwnerType::from_raw(o.owner_type))) {
+                    layer_index.gpu_slot(shape.layer()) as u32
                 } else {
                     128
                 },
@@ -240,11 +286,11 @@ impl BuildInput {
         instances.reserve(remaining_budget.min(total_query_shapes));
 
         let prioritize = total_query_shapes > remaining_budget && !self.special_paths.is_empty();
-        let special_type = |shape: &ShapeRecord| {
-            self.db.owner_for_shape(shape).and_then(|owner| {
+        let special_type = |shape: S| {
+            shape.owner(&self.db).and_then(|owner| {
                 let ty = OwnerType::from_raw(owner.owner_type)?;
                 (matches!(ty, OwnerType::Obs | OwnerType::InstancePinPortShape)
-                    || (ty == OwnerType::InstanceBBox && shape.layer_id == LAYOUT_GEOMETRY_LAYER))
+                    || (ty == OwnerType::InstanceBBox && shape.layer() == LAYOUT_GEOMETRY_LAYER))
                     .then(|| self.special_paths.get(owner.path0).map(|_| ty))
                     .flatten()
             })
@@ -254,11 +300,7 @@ impl BuildInput {
             for (layer, layer_id, count) in &mut layer_queries {
                 let mut groups = [0usize; 2];
                 let mut bulk = 0;
-                for (index, shape) in self
-                    .db
-                    .query_layer_intersect_bounded(*layer_id, viewport, usize::MAX)
-                    .enumerate()
-                {
+                for (index, shape) in query(*layer_id).enumerate() {
                     if index % 4096 == 0 && cancelled() {
                         return None;
                     }
@@ -300,11 +342,7 @@ impl BuildInput {
                 }
                 let mut sampled = 0;
                 let mut seen = 0;
-                for (i, shape) in self
-                    .db
-                    .query_layer_intersect_bounded(layer_id, viewport, usize::MAX)
-                    .enumerate()
-                {
+                for (i, shape) in query(layer_id).enumerate() {
                     if i % 4096 == 0 && cancelled() {
                         return None;
                     }
@@ -331,10 +369,8 @@ impl BuildInput {
             let stride = total_query_shapes.div_ceil(bulk_budget).max(1);
             let mut offset = 0;
             for (layer, layer_id, count) in layer_queries {
-                for shape in self
-                    .db
-                    .query_layer_intersect_bounded(layer_id, viewport, usize::MAX)
-                    .filter(|s| !prioritize || special_type(s).is_none())
+                for shape in query(layer_id)
+                    .filter(|s| !prioritize || special_type(*s).is_none())
                     .skip(offset)
                     .step_by(stride)
                 {
@@ -365,16 +401,14 @@ impl BuildInput {
         cancelled: &dyn Fn() -> bool,
         instances: &mut Vec<GpuShapeInstance3d>,
     ) -> Option<()> {
-        for &shape_id in overlays {
+        for shape in overlays.iter().flat_map(|&id| self.db.shape_parts(id)) {
+            let shape_id = shape.shape_id;
             if instances.len() >= total_budget {
                 break;
             }
             if cancelled() {
                 return None;
             }
-            let Some(shape) = self.db.find_shape(shape_id) else {
-                continue;
-            };
             let band =
                 self.layer_stack
                     .band(shape.layer_id)
@@ -439,31 +473,16 @@ impl BuildInput {
     fn shape_style(
         &self,
         cache: &mut OwnerCategoryCache,
-        shape: &ShapeRecord,
+        shape: impl RenderShape,
         layers: &LayerRenderIndex,
         role: chip_display::LayerRole,
         z0: f32,
         z1: f32,
         colors: &[[u8; 4]; 2],
     ) -> Option<(LayerStyle, ShapeGeometry, chip_display::LayerRole, f32, f32)> {
-        let owner = self.db.owner_for_shape(shape);
+        let owner = shape.owner(&self.db);
         let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-        if self.special_paths.suppressed(&self.db, shape)
-            || !is_renderable_shape(shape)
-            || matches!(
-                owner_type,
-                Some(
-                    OwnerType::TrackGrid
-                        | OwnerType::GCellGrid
-                        | OwnerType::Die
-                        | OwnerType::Core
-                        | OwnerType::Row
-                        | OwnerType::InstanceHalo
-                        | OwnerType::Region
-                        | OwnerType::Slot
-                )
-            )
-        {
+        if !shape.drawable(&self.db, &self.special_paths) || excluded_owner(owner_type) {
             return None;
         }
         let owner_category = owner.and_then(|owner| cache.get(0, &self.db, owner));
@@ -476,22 +495,15 @@ impl BuildInput {
         ) {
             return None;
         }
-        let mut geometry = self.db.shape_geometry(shape);
+        let geometry = shape.geometry(&self.db);
         if let Some(pin) = special_detail_pin(owner_type, owner_category) {
-            let mut style = *layers.get_style(shape.layer_id)?;
+            let mut style = *layers.get_style(shape.layer())?;
             style.rgba = colors[usize::from(pin)];
             let style = solid_owner_texture_style(style, 255, 255, 1);
-            if let (false, ShapeGeometry::Rect(rect), Some((_, parent))) = (
-                pin,
-                &mut geometry,
-                owner.and_then(|o| self.special_paths.get(o.path0)),
-            ) {
-                let coords = |r: Rect32| [r.lx, r.ly, r.hx, r.hy].map(i64::from);
-                let [lx, ly, hx, hy] =
-                    crate::cell_style::inset_special_obs_rect(coords(*rect), coords(parent))
-                        .map(|v| v as i32);
-                *rect = Rect32 { lx, ly, hx, hy };
-            }
+            let parent = owner
+                .and_then(|o| self.special_paths.get(o.path0))
+                .map(|(_, bbox)| bbox);
+            let geometry = detail_geometry(geometry, pin, parent);
             let (z0, z1) = crate::cell_style::special_detail_z_band(z0, z1, pin);
             return Some((style, geometry, role, z0, z1));
         }
@@ -557,6 +569,54 @@ impl BuildInput {
         }
         Some(instances)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn instanced_3d_highlights_all_via_parts_and_preserves_cell_details() {
+    use crate::canvas_gpu3d::{FLAG_HIGHLIGHTED, FLAG_SELECTED};
+    use crate::v2_fixture::WORLD;
+    crate::v2_fixture::pair(|_, db| {
+        let mut visibility = ObjectVisibility::default();
+        visibility.set_all_visible(true);
+        let input = BuildInput {
+            clock_drivers: db_clock_drivers(&db),
+            special_paths: Arc::new(SpecialInstancePaths::from_db(&db)),
+            db: Arc::new(db),
+            layers: (1..=3)
+                .map(|i| crate::app::tests::layer_state(i, true))
+                .collect(),
+            layer_stack: chip_display::LayerStack { bands: vec![] },
+            object_visibility: visibility,
+            selected: Some(3),
+            highlighted: [4, 5].into(),
+            clock_highlight: None,
+        };
+        let result = input
+            .build_exact_instances(WORLD, WORLD, &[0, 1, 2, 3], 100, &|| false)
+            .unwrap();
+        let selected: Vec<_> = result
+            .iter()
+            .filter(|i| i.flags & FLAG_SELECTED != 0)
+            .map(|i| i.rect_dbu)
+            .collect();
+        assert_eq!(
+            selected,
+            [
+                [420, 355, 580, 445],
+                [475, 375, 525, 425],
+                [450, 330, 550, 470]
+            ]
+        );
+        assert_eq!(
+            result
+                .iter()
+                .filter(|i| i.flags & FLAG_HIGHLIGHTED != 0)
+                .count(),
+            2
+        );
+        assert!(result.iter().any(|i| i.rect_dbu == [250, 300, 500, 450]));
+    });
 }
 
 fn cell_style_and_band(

@@ -268,18 +268,16 @@ fn run_search(
         if !is_current() {
             return None;
         }
-        let Some(shape) = request.db.find_shape(shape_id) else {
+        let Some(shape) = request.db.resolve_shape_id(shape_id) else {
             continue;
         };
-        let owner = request.db.owner_for_shape(shape);
         matches.push(SearchMatchItem {
             shape_id,
             bbox: shape.bbox,
-            kind: owner.map_or("shape", |owner| {
-                ChipViewDb::owner_type_label(owner.owner_type)
-            }),
-            label: owner
-                .and_then(|owner| request.db.owner_name(owner))
+            kind: ChipViewDb::owner_type_label(shape.owner_ref.owner_type),
+            label: request
+                .db
+                .primitive_name(&shape)
                 .map_or_else(|| format!("Shape {shape_id}"), str::to_owned),
         });
     }

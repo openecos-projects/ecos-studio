@@ -137,102 +137,19 @@ impl GpuTileWorker {
                     if !is_current() {
                         continue;
                     }
-                    let mut physical_cells = PhysicalCells::default();
-                    let mut instances = Vec::new();
-                    let mut labels = Vec::new();
-                    let mut counts = BTreeMap::new();
-                    'layers: for &layer in &request.layer_ids {
-                        if !is_current() {
+                    let data = if db.snapshot().is_v2() {
+                        request.build(&db, &mut owner_cache, &zoom_rules, is_current, |layer| {
+                            PrimitiveRef::query(&db, &request.special_paths, layer, request.bbox)
+                        })
+                    } else {
+                        request.build(&db, &mut owner_cache, &zoom_rules, is_current, |layer| {
+                            special_paths.order_indices(&db, grid.query(layer, request.bbox))
+                        })
+                    };
+                    if let Some(data) = data {
+                        if outgoing.send((request.key, Arc::new(data))).is_err() {
                             break;
                         }
-                        let indices =
-                            special_paths.order_indices(&db, grid.query(layer, request.bbox));
-                        instances.reserve(indices.len());
-                        for (index, &record) in indices.iter().enumerate() {
-                            if index % 4096 == 0 && !is_current() {
-                                break 'layers;
-                            }
-                            let shape = &db.snapshot().shapes()[record];
-                            if request.special_paths.suppressed(&db, shape)
-                                || !is_renderable_shape(shape)
-                            {
-                                continue;
-                            }
-                            let owner = db.owner_for_shape(shape);
-                            let owner_type =
-                                owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                            if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
-                                continue;
-                            }
-                            let owner_category = owner.and_then(|owner| {
-                                owner_cache.get(request.key.geometry_epoch, &db, owner)
-                            });
-                            let Some(base_style) = request.layers.get_style(shape.layer_id) else {
-                                continue;
-                            };
-                            let style = request.layers.shape_style(
-                                shape.flags,
-                                *base_style,
-                                owner,
-                                owner_type,
-                                owner_category,
-                            );
-                            let layer_slot = request.layers.gpu_slot(shape.layer_id);
-                            let geometry = db.shape_geometry(shape);
-                            let category = owner_category.map_or(
-                                crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
-                                |category| category as u8,
-                            );
-                            let context_only = special_detail_pin(owner_type, owner_category)
-                                .is_none()
-                                && owner_type.is_some_and(|owner_type| {
-                                    is_context_owner_type(owner_type as u8)
-                                });
-                            let label_kind = owner.zip(owner_type).and_then(|(owner, ty)| {
-                                shape_label_kind(ty, owner)
-                                    .filter(|_| !physical_cells.skip_label(owner, owner_category))
-                            });
-                            if let (ShapeGeometry::Rect(rect), Some(kind)) = (geometry, label_kind)
-                            {
-                                labels.push(GpuLabelRecord {
-                                    shape_id: shape.id,
-                                    owner_index: shape.owner_index,
-                                    rect,
-                                    kind,
-                                    category,
-                                    context_only,
-                                    layer_slot,
-                                });
-                            }
-                            *counts
-                                .entry((layer_slot, category, context_only))
-                                .or_default() += 1;
-                            instances.push(crate::canvas_gpu::pack_gpu_instance(
-                                geometry,
-                                style,
-                                category,
-                                context_only,
-                                layer_slot,
-                            ));
-                        }
-                    }
-                    if !is_current() {
-                        continue;
-                    }
-                    instances.shrink_to_fit();
-                    labels.shrink_to_fit();
-                    let instances = Arc::new(instances);
-                    let byte_size = instances.capacity()
-                        * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>()
-                        + labels.capacity() * std::mem::size_of::<GpuLabelRecord>();
-                    let data = Arc::new(GpuTileData {
-                        instances,
-                        labels,
-                        visibility_counts: counts,
-                        byte_size,
-                    });
-                    if outgoing.send((request.key, data)).is_err() {
-                        break;
                     }
                 }
             });
@@ -249,7 +166,108 @@ impl GpuTileWorker {
             cancelled,
         }
     }
+}
 
+impl TileRequest {
+    fn build<Item: LayerItem>(
+        &self,
+        db: &ChipViewDb,
+        owner_cache: &mut OwnerCategoryCache,
+        zoom_rules: &ZoomVisibilityRules,
+        is_current: impl Fn() -> bool,
+        query: impl Fn(LayerId) -> Arc<[Item]>,
+    ) -> Option<GpuTileData> {
+        let mut physical_cells = PhysicalCells::default();
+        let mut instances = Vec::new();
+        let mut labels = Vec::new();
+        let mut counts = BTreeMap::new();
+        for &layer in &self.layer_ids {
+            if !is_current() {
+                return None;
+            }
+            let indices = query(layer);
+            instances.reserve(indices.len());
+            for (index, &record) in indices.iter().enumerate() {
+                if index % 4096 == 0 && !is_current() {
+                    return None;
+                }
+                let Some(shape) = record.resolve(db) else {
+                    continue;
+                };
+                if !shape.drawable(db, &self.special_paths) {
+                    continue;
+                }
+                let owner = shape.owner(db);
+                let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+                if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
+                    continue;
+                }
+                let owner_category =
+                    owner.and_then(|owner| owner_cache.get(self.key.geometry_epoch, db, owner));
+                let Some(base_style) = self.layers.get_style(shape.layer()) else {
+                    continue;
+                };
+                let style = self.layers.shape_style(
+                    shape.flags(),
+                    *base_style,
+                    owner,
+                    owner_type,
+                    owner_category,
+                );
+                let layer_slot = self.layers.gpu_slot(shape.layer());
+                let geometry = shape.geometry(db);
+                let category = owner_category.map_or(
+                    crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
+                    |category| category as u8,
+                );
+                let context_only = special_detail_pin(owner_type, owner_category).is_none()
+                    && owner_type.is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
+                let label_kind = owner.zip(owner_type).and_then(|(owner, ty)| {
+                    shape_label_kind(ty, owner)
+                        .filter(|_| !physical_cells.skip_label(owner, owner_category))
+                });
+                if let (ShapeGeometry::Rect(rect), Some(kind)) = (geometry, label_kind) {
+                    labels.push(GpuLabelRecord {
+                        shape_id: shape.id(),
+                        label_index: shape.label_index(),
+                        rect,
+                        kind,
+                        category,
+                        context_only,
+                        layer_slot,
+                    });
+                }
+                *counts
+                    .entry((layer_slot, category, context_only))
+                    .or_default() += 1;
+                instances.push(crate::canvas_gpu::pack_gpu_instance(
+                    geometry,
+                    style,
+                    category,
+                    context_only,
+                    layer_slot,
+                ));
+            }
+        }
+        if !is_current() {
+            return None;
+        }
+        instances.shrink_to_fit();
+        labels.shrink_to_fit();
+        let instances = Arc::new(instances);
+        let byte_size = instances.capacity()
+            * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>()
+            + labels.capacity() * std::mem::size_of::<GpuLabelRecord>();
+        Some(GpuTileData {
+            instances,
+            labels,
+            visibility_counts: counts,
+            byte_size,
+        })
+    }
+}
+
+impl GpuTileWorker {
     pub(super) fn set_shape_filter(&mut self, paths: Arc<SpecialInstancePaths>) {
         self.special_paths = paths;
     }
@@ -328,6 +346,58 @@ impl Drop for GpuTileWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_gpu_tiles_keep_order_styles_labels_and_context() {
+        fn tile<I: LayerItem>(db: &ChipViewDb) -> GpuTileData {
+            let layers: Vec<_> = (1..=3)
+                .map(|i| crate::app::tests::layer_state(i, true))
+                .collect();
+            let special_paths = Arc::new(SpecialInstancePaths::from_db(db));
+            let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths.clone());
+            let request = TileRequest {
+                key: gpu_layers::GpuLayerVisibility::new(&layers).buffer_key(1, 0, 0, 0),
+                bbox: crate::v2_fixture::WORLD,
+                layer_ids: gpu_layers::GpuLayerVisibility::query_ids(&layers),
+                layers: LayerRenderIndex::new(&layers),
+                special_paths,
+            };
+            request
+                .build(
+                    db,
+                    &mut cache,
+                    &ZoomVisibilityRules::new(db),
+                    || true,
+                    |layer| I::query(db, &request.special_paths, layer, request.bbox),
+                )
+                .unwrap()
+        }
+        crate::v2_fixture::pair(|flat, instanced| {
+            let a = tile::<usize>(&flat);
+            let b = tile::<PrimitiveRef>(&instanced);
+            assert_eq!(b.instances.len(), 10);
+            assert_eq!(a.visibility_counts, b.visibility_counts);
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&a.instances),
+                bytemuck::cast_slice::<_, u8>(&b.instances)
+            );
+            let labels: Vec<_> = b
+                .labels
+                .iter()
+                .map(|l| l.info(&instanced).unwrap().text)
+                .collect();
+            assert_eq!(labels, ["U1", "IO1", "data", "A"]);
+            assert!(b.labels.iter().all(|l| !l.context_only));
+            assert_eq!(
+                b.labels
+                    .iter()
+                    .filter(|l| l.is_template_pin(&instanced))
+                    .count(),
+                1
+            );
+            assert!(a.labels.iter().all(|l| !l.is_template_pin(&flat)));
+        });
+    }
 
     #[test]
     fn cache_evicts_distant_idle_tiles_first_and_protects_the_current_frame() {

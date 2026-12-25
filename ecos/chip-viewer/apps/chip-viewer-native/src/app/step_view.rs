@@ -164,22 +164,24 @@ impl StepView {
         }
         if candidates.iter().any(|&candidate| candidate) {
             let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
-            for shape in db.snapshot().shapes() {
-                if shape.layer_id == LAYOUT_GEOMETRY_LAYER
-                    || physical_layers.contains(&shape.layer_id)
-                {
-                    continue;
-                }
-                let Some(owner) = db.owner_for_shape(shape) else {
-                    continue;
-                };
-                if candidates[usize::from(owner.owner_type)]
+            let mut consider = |layer, owner: &OwnerRef| {
+                if layer != LAYOUT_GEOMETRY_LAYER
+                    && !physical_layers.contains(&layer)
+                    && candidates[usize::from(owner.owner_type)]
                     && cache
                         .get(0, db, owner)
                         .is_some_and(|c| objects.is_category_visible(c))
                 {
-                    physical_layers.insert(shape.layer_id);
+                    physical_layers.insert(layer);
                 }
+            };
+            for shape in db.snapshot().shapes() {
+                if let Some(owner) = db.owner_for_shape(shape) {
+                    consider(shape.layer_id, owner);
+                }
+            }
+            for p in db.instanced_refs().filter_map(|r| db.resolve_primitive(r)) {
+                consider(p.layer_id, &p.owner_ref);
             }
         }
         Some(Self {

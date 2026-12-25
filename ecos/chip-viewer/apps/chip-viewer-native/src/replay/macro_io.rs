@@ -2,7 +2,7 @@
 use super::cell_style::{is_io_master_type, is_macro_master_type};
 use crate::macro_orient::MacroOrientation as D4;
 use anyhow::{ensure, Result};
-use chip_view_db::{ChipViewDb, OwnerLocalInfo};
+use chip_view_db::{ChipViewDb, OwnerLocalInfo, PrimitiveRef};
 use chipgeom_format::{
     replay::{Object, Orientation},
     OwnerType, ShapeState,
@@ -96,24 +96,70 @@ impl MacroIoCatalog {
             .collect();
         let mut by_path = BTreeMap::new();
         for details in [false, true] {
-            for (i, s) in snap.shapes().iter().enumerate() {
+            let flat = (0..snap.shapes().len()).map(PrimitiveRef::FlatShape);
+            let cells = snap.instances().iter().enumerate().flat_map(|(i, inst)| {
+                let inst_idx = i as u32;
+                let count = if details {
+                    snap.master_geometries()[inst.master_id as usize].rect_count
+                } else {
+                    0
+                };
+                (!details)
+                    .then_some(PrimitiveRef::InstanceBBox(inst_idx))
+                    .into_iter()
+                    .chain(
+                        (0..count).map(move |local_rect_idx| PrimitiveRef::InstanceDetail {
+                            inst_idx,
+                            local_rect_idx,
+                        }),
+                    )
+            });
+            for (i, reference) in flat.chain(cells).enumerate() {
                 if i % 16384 == 0 {
                     ensure!(alive(), "Seek superseded");
                 }
-                if s.state != ShapeState::Alive as u8 {
-                    continue;
-                }
-                let Some(owner) = db.owner_for_shape(s) else {
-                    continue;
+                let resolved;
+                let (owner, b, layer_id, placement) = match reference {
+                    PrimitiveRef::FlatShape(index) => {
+                        let s = &snap.shapes()[index];
+                        if s.state != ShapeState::Alive as u8 {
+                            continue;
+                        }
+                        let Some(owner) = db.owner_for_shape(s) else {
+                            continue;
+                        };
+                        (owner, s.bbox, s.layer_id, None)
+                    }
+                    PrimitiveRef::InstanceBBox(idx)
+                    | PrimitiveRef::InstanceDetail { inst_idx: idx, .. } => {
+                        let inst = &snap.instances()[idx as usize];
+                        if details && !by_path.contains_key(&inst.path0) {
+                            continue;
+                        }
+                        let Some(p) = db.resolve_primitive(reference) else {
+                            continue;
+                        };
+                        resolved = p;
+                        (
+                            &resolved.owner_ref,
+                            resolved.bbox,
+                            resolved.layer_id,
+                            Some(inst),
+                        )
+                    }
+                    _ => continue,
                 };
-                let b = s.bbox;
                 let bbox = [b.lx, b.ly, b.hx, b.hy].map(i64::from);
                 if !details && owner.owner_type == OwnerType::InstanceBBox as u8 {
-                    let Some(info) = db.owner_local_name(owner).and_then(OwnerLocalInfo::parse)
+                    let info = db.owner_local_name(owner).and_then(OwnerLocalInfo::parse);
+                    let Some(master) = placement
+                        .and_then(|inst| {
+                            snap.name_by_id(
+                                snap.master_geometries()[inst.master_id as usize].name_id,
+                            )
+                        })
+                        .or_else(|| info.as_ref()?.field("master"))
                     else {
-                        continue;
-                    };
-                    let Some(master) = info.field("master") else {
                         continue;
                     };
                     let kind = if cat.macro_masters.contains(master) {
@@ -123,7 +169,10 @@ impl MacroIoCatalog {
                     } else {
                         continue;
                     };
-                    let Some(&name) = names.get(&owner.owner_id) else {
+                    let Some(name) = placement
+                        .and_then(|inst| snap.name_by_id(inst.name_id))
+                        .or_else(|| names.get(&owner.owner_id).copied())
+                    else {
                         continue;
                     };
                     by_path.insert(
@@ -134,7 +183,13 @@ impl MacroIoCatalog {
                                 kind,
                                 master: master.into(),
                                 snapshot_bbox: bbox,
-                                snapshot_orient: final_orients.get(name).cloned(),
+                                snapshot_orient: placement
+                                    .and_then(|inst| {
+                                        ["R0", "R90", "R180", "R270", "MX", "MY", "MX90", "MY90"]
+                                            .get(inst.orient as usize)
+                                            .map(|s| s.to_string())
+                                    })
+                                    .or_else(|| final_orients.get(name).cloned()),
                                 shapes: Vec::new(),
                             },
                         ),
@@ -144,20 +199,20 @@ impl MacroIoCatalog {
                         OwnerType::from_raw(owner.owner_type),
                         Some(OwnerType::Obs | OwnerType::InstancePinPortShape)
                     )
-                    && s.layer_id != 0
+                    && layer_id != 0
                     && b.hx > b.lx
                     && b.hy > b.ly
                 {
                     let Some((_, g)) = by_path.get_mut(&owner.path0) else {
                         continue;
                     };
-                    let Some(layer) = layers.get(&s.layer_id) else {
+                    let Some(layer) = layers.get(&layer_id) else {
                         continue;
                     };
                     let rel_bbox = std::array::from_fn(|i| bbox[i] - g.snapshot_bbox[i % 2]);
                     g.shapes.push(SpecialDetailShape {
                         rel_bbox,
-                        layer_id: s.layer_id,
+                        layer_id,
                         layer_name: (*layer).clone(),
                         is_pin: owner.owner_type == OwnerType::InstancePinPortShape as u8,
                         area: (bbox[2] - bbox[0]) as u64 * (bbox[3] - bbox[1]) as u64,

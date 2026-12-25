@@ -150,62 +150,58 @@ impl InstanceSpatialIndex {
         Self { masters, tree }
     }
 
-    pub fn query(
-        &self,
-        s: &GeometrySnapshot,
+    fn query<'a>(
+        &'a self,
+        s: &'a GeometrySnapshot,
         layer: LayerId,
         viewport: Rect32,
         mode: PrimitiveDetailMode,
-        mut visit: impl FnMut(PrimitiveRef),
-    ) {
-        if mode == PrimitiveDetailMode::OverviewOnly && layer != 0 {
-            return;
-        }
-        for hit in self
-            .tree
+        limit: usize,
+    ) -> impl Iterator<Item = PrimitiveRef> + 'a {
+        self.tree
             .locate_in_envelope_intersecting(rect_envelope(viewport))
-        {
-            let inst_idx = hit.index as u32;
-            let inst = &s.instances()[hit.index];
-            if layer == 0 {
-                visit(PrimitiveRef::InstanceBBox(inst_idx));
-                if inst.has_halo != 0 {
-                    visit(PrimitiveRef::InstanceHalo(inst_idx));
-                }
-            }
-            let id = inst.master_id as usize;
-            let master = &s.master_geometries()[id];
-            if mode != PrimitiveDetailMode::FullDetail
-                || !matches_mask(
-                    layer,
-                    master.layer_mask_low,
-                    master.layer_mask_high,
-                    master.has_high_layers != 0,
-                )
-            {
-                continue;
-            }
-            let mut emit = |i: usize| {
-                visit(PrimitiveRef::InstanceDetail {
-                    inst_idx,
-                    local_rect_idx: i as u32,
-                })
-            };
-            if master.rect_count > LINEAR_RECT_LIMIT {
-                if let Some(tree) = self.masters[id].by_layer.get(&layer) {
-                    let query = rect_envelope(local_viewport(viewport, inst, master));
-                    for local in tree.locate_in_envelope_intersecting(query) {
-                        emit(local.index);
-                    }
-                }
-            } else {
-                for (i, local) in master_rects(s, master).iter().enumerate() {
-                    if local.layer_id == layer {
-                        emit(i);
-                    }
-                }
-            }
-        }
+            .take(limit)
+            .flat_map(move |hit| {
+                let inst_idx = hit.index as u32;
+                let inst = &s.instances()[hit.index];
+                let body = (layer == 0).then_some(PrimitiveRef::InstanceBBox(inst_idx));
+                let halo = (layer == 0 && inst.has_halo != 0)
+                    .then_some(PrimitiveRef::InstanceHalo(inst_idx));
+                let id = inst.master_id as usize;
+                let master = &s.master_geometries()[id];
+                let details = mode == PrimitiveDetailMode::FullDetail
+                    && matches_mask(
+                        layer,
+                        master.layer_mask_low,
+                        master.layer_mask_high,
+                        master.has_high_layers != 0,
+                    );
+                let linear = (details && master.rect_count <= LINEAR_RECT_LIMIT)
+                    .then(|| master_rects(s, master))
+                    .into_iter()
+                    .flat_map(|rows| rows.iter().enumerate())
+                    .filter_map(move |(i, local)| (local.layer_id == layer).then_some(i));
+                let indexed = (details && master.rect_count > LINEAR_RECT_LIMIT)
+                    .then(|| self.masters[id].by_layer.get(&layer))
+                    .flatten()
+                    .into_iter()
+                    .flat_map(move |tree| {
+                        tree.locate_in_envelope_intersecting(rect_envelope(local_viewport(
+                            viewport, inst, master,
+                        )))
+                    })
+                    .map(|local| local.index);
+                body.into_iter()
+                    .chain(halo)
+                    .chain(
+                        linear
+                            .chain(indexed)
+                            .map(move |i| PrimitiveRef::InstanceDetail {
+                                inst_idx,
+                                local_rect_idx: i as u32,
+                            }),
+                    )
+            })
     }
 }
 
@@ -222,32 +218,32 @@ impl ViaSpatialIndex {
         ))
     }
 
-    pub fn query(
-        &self,
-        s: &GeometrySnapshot,
+    fn query<'a>(
+        &'a self,
+        s: &'a GeometrySnapshot,
         layer: LayerId,
         viewport: Rect32,
-        mut visit: impl FnMut(PrimitiveRef),
-    ) {
-        for hit in self
-            .0
+        limit: usize,
+    ) -> impl Iterator<Item = PrimitiveRef> + 'a {
+        self.0
             .locate_in_envelope_intersecting(rect_envelope(viewport))
-        {
-            let via = &s.via_instances()[hit.index];
-            let m = &s.via_geometries()[via.via_master_id as usize];
-            let overflow = m.layer_mask_low == u64::MAX && m.layer_mask_high == u64::MAX;
-            if !matches_mask(layer, m.layer_mask_low, m.layer_mask_high, overflow) {
-                continue;
-            }
-            for (i, local) in via_rects(s, m).iter().enumerate() {
-                if local.layer_id == layer {
-                    visit(PrimitiveRef::ViaPart {
+            .take(limit)
+            .flat_map(move |hit| {
+                let via = &s.via_instances()[hit.index];
+                let m = &s.via_geometries()[via.via_master_id as usize];
+                let overflow = m.layer_mask_low == u64::MAX && m.layer_mask_high == u64::MAX;
+                let rows = if matches_mask(layer, m.layer_mask_low, m.layer_mask_high, overflow) {
+                    via_rects(s, m)
+                } else {
+                    &[]
+                };
+                rows.iter().enumerate().filter_map(move |(i, local)| {
+                    (local.layer_id == layer).then_some(PrimitiveRef::ViaPart {
                         via_idx: hit.index as u32,
                         local_rect_idx: i as u32,
-                    });
-                }
-            }
-        }
+                    })
+                })
+            })
     }
 }
 
@@ -356,20 +352,28 @@ impl Instancing {
 
     // Avoid visiting every placement on a full-chip query for a flat-only
     // layer, or every via when asking for layout geometry on layer zero.
-    pub fn query_placements(
-        &self,
-        s: &GeometrySnapshot,
+    pub fn placement_refs<'a>(
+        &'a self,
+        s: &'a GeometrySnapshot,
         layer: LayerId,
         viewport: Rect32,
         mode: PrimitiveDetailMode,
-        mut visit: impl FnMut(PrimitiveRef),
-    ) {
-        if self.counts.instance_layers.contains(&layer) {
-            self.instances.query(s, layer, viewport, mode, &mut visit);
-        }
-        if self.counts.via_layers.contains(&layer) {
-            self.vias.query(s, layer, viewport, visit);
-        }
+        limit: usize,
+    ) -> impl Iterator<Item = PrimitiveRef> + 'a {
+        let cells = self.counts.instance_layers.contains(&layer)
+            && (layer == 0 || mode == PrimitiveDetailMode::FullDetail);
+        let vias = self.counts.via_layers.contains(&layer);
+        cells
+            .then(|| self.instances.query(s, layer, viewport, mode, limit))
+            .into_iter()
+            .flatten()
+            .take(limit)
+            .chain(
+                vias.then(|| self.vias.query(s, layer, viewport, limit))
+                    .into_iter()
+                    .flatten()
+                    .take(limit),
+            )
     }
 
     pub fn layer_counts(&self) -> &BTreeMap<LayerId, usize> {

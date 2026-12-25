@@ -50,7 +50,8 @@ struct GpuCachedLabel {
 // Retain only geometry and owner references until the label fits on screen.
 struct GpuLabelRecord {
     shape_id: ShapeId,
-    owner_index: u32,
+    // V1: mapped owner index. V2: template pin offset, or u32::MAX for a physical label.
+    label_index: u32,
     rect: Rect32,
     kind: ShapeLabelKind,
     category: u8,
@@ -1105,14 +1106,11 @@ fn drawing_shape_category_counts(
 ) -> DrawingCounts {
     let mut counts = DrawingCounts::default();
     let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
-    for shape in db.snapshot().shapes() {
-        if shape.state != chipgeom_format::ShapeState::Alive as u8 {
-            continue;
-        }
-        let owner = db.owner_for_shape(shape);
+    let mut count = |layer_id, owner: Option<&OwnerRef>| {
         let owner_type = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
         let category = owner.and_then(|o| cache.get(0, db, o));
-        let layer = shape_uses_layer_visibility(shape, owner_type).then_some(shape.layer_id);
+        let layer = (layer_id != LAYOUT_GEOMETRY_LAYER && owner_uses_layer_visibility(owner_type))
+            .then_some(layer_id);
         *counts
             .shapes
             .entry(layer)
@@ -1124,6 +1122,14 @@ fn drawing_shape_category_counts(
                 *counts.objects.entry(category).or_default() += 1;
             }
         }
+    };
+    for shape in db.snapshot().shapes() {
+        if shape.state == ShapeState::Alive as u8 {
+            count(shape.layer_id, db.owner_for_shape(shape));
+        }
+    }
+    for p in db.instanced_refs().filter_map(|r| db.resolve_primitive(r)) {
+        count(p.layer_id, Some(&p.owner_ref));
     }
     counts
 }
@@ -1175,12 +1181,24 @@ fn drawing_category_for_owner_with_context(
             }
         }
         OwnerType::InstanceHalo => DrawingCategory::Halo,
-        OwnerType::InstanceBBox => match clock_drivers.map_or_else(
-            || crate::instance_visibility::classify_instance(db, owner),
-            |clocks| {
-                crate::instance_visibility::classify_instance_with_clocks(db, owner, Some(clocks))
-            },
-        ) {
+        OwnerType::InstanceBBox => match db
+            .snapshot()
+            .is_v2()
+            .then(|| special_paths.get(owner.path0))
+            .flatten()
+            .map(|(kind, _)| kind)
+            .unwrap_or_else(|| {
+                clock_drivers.map_or_else(
+                    || crate::instance_visibility::classify_instance(db, owner),
+                    |clocks| {
+                        crate::instance_visibility::classify_instance_with_clocks(
+                            db,
+                            owner,
+                            Some(clocks),
+                        )
+                    },
+                )
+            }) {
             crate::instance_visibility::InstanceClass::Macro => DrawingCategory::InstanceMacro,
             crate::instance_visibility::InstanceClass::IoCell => DrawingCategory::InstanceIo,
             crate::instance_visibility::InstanceClass::Clock => DrawingCategory::InstanceClock,
@@ -1452,14 +1470,14 @@ impl LayerRenderIndex {
 
 #[inline]
 fn shape_is_visible_fast(
-    shape: &ShapeRecord,
+    shape: impl RenderShape,
     owner_type: Option<OwnerType>,
     owner_category: Option<DrawingCategory>,
     layer_index: &LayerRenderIndex,
     object_visibility: &ObjectVisibility,
 ) -> bool {
-    let layer_visible = if shape_uses_layer_visibility(shape, owner_type) {
-        layer_index.is_layer_visible(shape.layer_id)
+    let layer_visible = if shape.uses_layer(owner_type) {
+        layer_index.is_layer_visible(shape.layer())
     } else {
         true
     };
@@ -1470,14 +1488,14 @@ fn shape_is_visible_fast(
 
 #[inline]
 fn visible_style_for_shape_fast<'a>(
-    shape: &ShapeRecord,
+    shape: impl RenderShape,
     owner: Option<&'a OwnerRef>,
     owner_type: Option<OwnerType>,
     owner_category: Option<DrawingCategory>,
     layer_index: &'a LayerRenderIndex,
 ) -> Option<LayerStyle> {
-    let layer_id = shape.layer_id;
-    let base_style = if shape_uses_layer_visibility(shape, owner_type) {
+    let layer_id = shape.layer();
+    let base_style = if shape.uses_layer(owner_type) {
         if layer_index.is_layer_visible(layer_id) {
             layer_index.get_style(layer_id)?
         } else {
@@ -1486,7 +1504,13 @@ fn visible_style_for_shape_fast<'a>(
     } else {
         layer_index.get_style(layer_id)?
     };
-    Some(layer_index.shape_style(shape.flags, *base_style, owner, owner_type, owner_category))
+    Some(layer_index.shape_style(
+        shape.flags(),
+        *base_style,
+        owner,
+        owner_type,
+        owner_category,
+    ))
 }
 
 impl SearchMode {
