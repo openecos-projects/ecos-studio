@@ -366,4 +366,70 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    #[ignore]
+    fn real_replay_v1_vs_v2_parity() {
+        let dir = std::env::var("ECOS_REAL_GOLDEN_DIR")
+            .expect("Set ECOS_REAL_GOLDEN_DIR to golden_snapshots directory");
+        let root = std::path::Path::new(&dir);
+        for name in ["s35932", "croc_medium", "croc_clk", "ysyx210340"] {
+            let m1 = root.join(format!("{name}_v1/geometry.manifest"));
+            let m2 = root.join(format!("{name}_v2/geometry.manifest"));
+            if !m1.is_file() || !m2.is_file() {
+                continue;
+            }
+            let db1 = ChipViewDb::open(&m1).unwrap();
+            let db2 = ChipViewDb::open(&m2).unwrap();
+            let h1 = hydrate(&db1).unwrap();
+            let h2 = hydrate(&db2).unwrap();
+            assert_eq!(h1.len(), h2.len(), "{name} replay hydrate object count");
+            assert_eq!(h1, h2, "{name} replay hydrate object map mismatch");
+
+            let cat1 =
+                crate::replay::macro_io::MacroIoCatalog::from_db(&db1, &HashMap::new(), &|| true)
+                    .unwrap();
+            let cat2 =
+                crate::replay::macro_io::MacroIoCatalog::from_db(&db2, &HashMap::new(), &|| true)
+                    .unwrap();
+            assert_eq!(
+                cat1.instances.len(),
+                cat2.instances.len(),
+                "{name} replay MacroIoCatalog instance count"
+            );
+            for (k, v1) in &cat1.instances {
+                let v2 = &cat2.instances[k];
+                assert_eq!(v1.kind, v2.kind, "{name} macro_io {k} kind");
+                assert_eq!(
+                    v1.shapes.len(),
+                    v2.shapes.len(),
+                    "{name} macro_io {k} shapes len"
+                );
+            }
+
+            let ct1 = db1.clock_tree().unwrap();
+            let ct2 = db2.clock_tree().unwrap();
+            if let (Some(t1), Some(t2)) = (ct1, ct2) {
+                let o1 = crate::replay::clock::ClockOverlay::from_flylines(&t1);
+                let o2 = crate::replay::clock::ClockOverlay::from_flylines(&t2);
+                assert_eq!(o1.len(), o2.len(), "{name} replay ClockOverlay flylines");
+                assert!(
+                    o2.len() > 0,
+                    "{name} expected non-empty replay clock flylines"
+                );
+                eprintln!(
+                    "PASS [Replay {name}] hydrate={} objects (100% equal), macro_io={} instances, clock_flylines={}",
+                    h2.len(),
+                    cat2.instances.len(),
+                    o2.len()
+                );
+            } else {
+                eprintln!(
+                    "PASS [Replay {name}] hydrate={} objects (100% equal), macro_io={} instances",
+                    h2.len(),
+                    cat2.instances.len()
+                );
+            }
+        }
+    }
 }
