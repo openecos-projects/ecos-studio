@@ -1066,3 +1066,40 @@ it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or 
       : 'cts.skew_bound=0.04',
   ])
 })
+
+it('stops for an EMIR technology path before proposing electrical repairs', async () => {
+  await h.start()
+  h.respond = (s) =>
+    s.key === 'first_pass'
+      ? {
+          ...outcome,
+          ok: false,
+          failedStep: 'emir',
+          category: 'emir_ir_drop',
+          emirTechnologyProblem: true,
+        }
+      : outcome
+  await h.client.startSession(h.auto())
+  const a = (await h.wait('failed')).autopilot!
+  expect(a.errorMessage).toContain('emir.technology_file_path')
+  expect(a.repairHistory).toEqual([])
+  expect(h.launched.some((s) => s.key.startsWith('repair-'))).toBe(false)
+})
+
+it('shows both rails and withholds tapeout readiness for test-only EMIR evidence', async () => {
+  await h.start()
+  h.respond = () => ({
+    ...outcome,
+    emirTestOnly: true,
+    vddDropRatio: 0.01,
+    vssBounceRatio: 0.02,
+    irDropRatio: 0.02,
+  })
+  await h.client.startSession(h.auto())
+  const { delivery } = (await h.wait('failed')).autopilot!
+  expect(delivery?.readyForTapeout).toBe(false)
+  expect(delivery?.gates.find((g) => g.id === 'emir')).toMatchObject({
+    status: 'warn',
+    detail: expect.stringMatching(/VDD .*1\.00%.*VSS .*2\.00%/),
+  })
+})

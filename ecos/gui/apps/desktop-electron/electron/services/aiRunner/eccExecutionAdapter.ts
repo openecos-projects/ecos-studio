@@ -5,6 +5,7 @@ import {
 } from '@ecos/ai-core'
 import { lstat, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
+import { emirTechnologyProblem } from '@ecos-studio/shared'
 import type {
   AutopilotRepairCategory,
   DesktopRtlFile,
@@ -64,6 +65,7 @@ export interface EccOutcome {
   metrics: WorkspaceMetricsSummary
   completed: string[]
   failedStep?: string
+  emirTechnologyProblem?: boolean
   category?: AutopilotRepairCategory
   cellCount?: number | null
   clockPeriodNs?: number | null
@@ -81,6 +83,9 @@ export interface EccOutcome {
   skippedSteps?: string[]
   cellArea?: number | null
   irDropRatio?: number | null
+  vddDropRatio?: number | null
+  vssBounceRatio?: number | null
+  emirTestOnly?: boolean
   emViolations?: number | null
   antennaViolations?: number | null
 }
@@ -464,6 +469,26 @@ export class EccCliAdapter implements EccExecutionAdapter {
         /^kind=error\b|^\s*[[{].*"kind"\s*:\s*"error"/.test(line),
       )
       const message = diagnostic ?? lines.join('\n')
+      // Preflight can exit before writing a receipt. Never attribute a previous
+      // run's completed steps or metrics to this attempt.
+      if (emirTechnologyProblem.test(message)) {
+        return {
+          ok: false,
+          failedStep: 'emir',
+          emirTechnologyProblem: true,
+          completed: [],
+          metrics: {
+            setupWns: null,
+            holdWns: null,
+            drcCount: null,
+            lvsCount: null,
+            dieArea: null,
+            coreUtilization: null,
+            frequencyMaxMhz: null,
+            powerTotalUw: null,
+          },
+        }
+      }
       throw new EccCliCommandError(
         launch.code ?? 1,
         launch.signal ? 'ECC 启动进程因 ' + launch.signal + ' 终止。' : '',

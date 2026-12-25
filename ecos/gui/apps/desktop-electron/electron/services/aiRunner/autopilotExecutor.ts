@@ -111,7 +111,8 @@ function scout(ctx: ExecutionContext, r: EccOutcome) {
 function diagnose(
   ctx: ExecutionContext,
   r: EccOutcome,
-): AutopilotRepairCategory | undefined {
+): AutopilotRepairCategory | 'emir_configuration' | undefined {
+  if (r.emirTechnologyProblem) return 'emir_configuration'
   if (r.category) return r.category
   const a = ctx.job.autopilot!
   const m = r.metrics
@@ -236,10 +237,13 @@ async function repair(ctx: ExecutionContext) {
       job.outcomes[previous ? 'repair-' + previous.round : 'first_pass'] ??
       job.outcomes.scout
     const category = diagnose(ctx, r)
-    if (category === 'flow_or_infra') {
+    if (category === 'flow_or_infra' || category === 'emir_configuration') {
       a.status = 'failed'
       a.stopReason = 'unrecoverable_failure'
-      a.errorMessage = 'ECC 流程异常，请检查工作区和运行日志。'
+      a.errorMessage =
+        category === 'emir_configuration'
+          ? '请在 EMIR 配置中将 emir.technology_file_path 设为实际工艺 .tech 文件的绝对路径，然后重新运行。'
+          : 'ECC 流程异常，请检查工作区和运行日志。'
       return false
     }
     if (!category) return true

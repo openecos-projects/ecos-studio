@@ -49,6 +49,17 @@ export function delivery(
             result.emViolations === 0
           ? true
           : null
+  const integrity = gate('emir', '电源完整性', /^emir$/, emir)
+  if (result.emirTestOnly && integrity.status !== 'fail') {
+    integrity.status = 'warn'
+    integrity.detail = '合成或探索性 EMIR 数据不能用于签核。'
+  }
+  const measurements = [integrity.detail]
+  if (result.vddDropRatio != null)
+    measurements.push('VDD 压降 ' + (result.vddDropRatio * 100).toFixed(2) + '%')
+  if (result.vssBounceRatio != null)
+    measurements.push('VSS 地弹 ' + (result.vssBounceRatio * 100).toFixed(2) + '%')
+  integrity.detail = measurements.join(' · ')
   const gates = [
     gate('syntax', '语法与接口', /^synthesis$/),
     gate('lec', '逻辑等价', /lec/),
@@ -69,7 +80,7 @@ export function delivery(
       result.antennaViolations ? false : m.drcCount === null ? null : m.drcCount === 0,
     ),
     gate('lvs', '版图与网表', /^lvs$/, m.lvsCount === null ? null : m.lvsCount === 0),
-    gate('emir', '电源完整性', /^emir$/, emir),
+    integrity,
   ]
   const signoffGateStatus =
     !result.ok ||

@@ -1491,7 +1491,7 @@ export default {
   flowDiagnosticPlaceStep: 'Placement',
   flowDiagnosticEmir: 'EMIR technology file',
   flowDiagnosticEmirDetail:
-    'The EMIR technology file is synthetic or missing. Select the process technology file for signoff.',
+    'Set emir.technology_file_path to the absolute path of an existing process .tech file. Synthetic data cannot be used for signoff.',
   flowDiagnosticEmirStep: 'EMIR',
   flowDiagnosticClock: 'Clock constraint issue',
   flowDiagnosticClockDetail: 'Check the clock port name and SDC clock constraints.',
