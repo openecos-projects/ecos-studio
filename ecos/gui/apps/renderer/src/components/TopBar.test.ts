@@ -432,3 +432,29 @@ describe('TopBar Copilot toggle', () => {
     wrapper.unmount()
   })
 })
+
+describe('TopBar locale toggle', () => {
+  afterEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  it('renders a globe language toggle directly to the right of Appearance and switches locales', async () => {
+    const wrapper = mount(TopBar)
+    const palette = wrapper.get('.theme-palette-btn')
+    const localeBtn = wrapper.get('.topbar-locale-btn')
+    expect(palette.element.nextElementSibling).toBe(localeBtn.element)
+    expect(localeBtn.find('.ri-global-line').exists()).toBe(true)
+    expect(localeBtn.text()).toBe('ZH')
+    expect(localeBtn.attributes('aria-label')).toBe('Switch language to Chinese')
+
+    await localeBtn.trigger('click')
+    expect(useI18n().locale.value).toBe('zh-CN')
+    expect(localeBtn.text()).toBe('EN')
+    expect(localeBtn.attributes('aria-label')).toBe('切换为英语')
+
+    await localeBtn.trigger('click')
+    expect(useI18n().locale.value).toBe('en')
+    expect(localeBtn.text()).toBe('ZH')
+    wrapper.unmount()
+  })
+})
