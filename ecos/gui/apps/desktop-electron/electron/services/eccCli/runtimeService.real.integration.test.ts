@@ -6,6 +6,8 @@ import type {
 import { randomUUID } from 'node:crypto'
 import {
   access,
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -33,7 +35,7 @@ describeReal('ECC CLI runtime real integration', () => {
   afterAll(async () => {
     await Promise.allSettled(services.map((service) => service.shutdown()))
     if (testRoot && process.env.ECOS_REAL_ECC_KEEP !== '1') {
-      await rm(testRoot, { force: true, recursive: true })
+      await removeTree(testRoot)
     }
   })
 
@@ -80,7 +82,7 @@ describeReal('ECC CLI runtime real integration', () => {
       )
     } finally {
       await service.shutdown()
-      await rm(root, { force: true, recursive: true })
+      await removeTree(root)
     }
   }, 120_000)
 
@@ -243,7 +245,7 @@ describeReal('ECC CLI runtime real integration', () => {
     } finally {
       await service.shutdown()
       if (process.env.ECOS_REAL_ECC_KEEP !== '1') {
-        await rm(root, { force: true, recursive: true })
+        await removeTree(root)
       }
     }
   }, 120_000)
@@ -570,4 +572,26 @@ function requiredRevision(value: { workspaceRevision?: number }): number {
     throw new Error('Workspace revision is unavailable')
   }
   return Number(value.workspaceRevision)
+}
+
+async function unsealDirectoryTree(root: string): Promise<void> {
+  let info
+  try {
+    info = await lstat(root)
+  } catch {
+    return
+  }
+  if (!info.isDirectory()) return
+  await chmod(root, 0o700).catch(() => undefined)
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => unsealDirectoryTree(join(root, entry.name))),
+  )
+}
+
+async function removeTree(root: string): Promise<void> {
+  await unsealDirectoryTree(root)
+  await rm(root, { force: true, recursive: true })
 }
