@@ -341,6 +341,18 @@ impl LoadedViewer {
         edit_domain: Option<crate::EditDomain>,
     ) -> Result<(), String> {
         self.navigation_guard()?;
+        // Studio can materialize a step after this viewer opened. Rediscover
+        // from the active workspace, never from the incoming IPC path.
+        if !self
+            .step_catalog
+            .steps
+            .iter()
+            .any(|e| e.manifest_path == manifest)
+        {
+            if let Some(active) = self.step_catalog.current() {
+                self.step_catalog = StepCatalog::discover(&active.manifest_path);
+            }
+        }
         let entry = self
             .step_catalog
             .steps

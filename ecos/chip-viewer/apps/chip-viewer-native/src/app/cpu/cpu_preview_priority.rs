@@ -222,7 +222,7 @@ pub(in crate::app::cpu_scene) struct PriorityBuilder {
 
 impl PriorityBuilder {
     pub(in crate::app::cpu_scene) fn eligible(request: &SceneRequest) -> bool {
-        !request.db.snapshot().is_v2()
+        !request.db.snapshot().is_instanced()
             && request.data_bounds.is_some_and(|world| {
                 let view = request.key.viewport;
                 view.lx <= world.lx

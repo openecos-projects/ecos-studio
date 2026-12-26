@@ -60,7 +60,7 @@ impl SpecialInstancePaths {
         bbox: Rect32,
         detail_mode: PrimitiveDetailMode,
     ) -> Arc<[PrimitiveRef]> {
-        if !db.snapshot().is_v2() {
+        if !db.snapshot().is_instanced() {
             return self
                 .ordered_layer_indices(db, layer, bbox)
                 .iter()
@@ -216,7 +216,7 @@ impl SpecialInstancePaths {
             return Self::default();
         }
         let snapshot = db.snapshot();
-        if snapshot.is_v2() {
+        if snapshot.is_instanced() {
             let kinds: Vec<_> = snapshot
                 .master_geometries()
                 .iter()

@@ -8,7 +8,7 @@ use chipgeom_format::{
     ClockTreeStatus, GeometryFileHeader, GeometryFileKind, GeometryMetaRecord, GeometryNameRecord,
     GeometrySidMapRecord, InstanceRecord, MasterGeomRecord, MasterLocalRectRecord, OwnerRef,
     OwnerType, Rect32, ShapeRecord, ShapeState, ViaInstanceRecord, ViaLocalRectRecord,
-    ViaMasterGeomRecord, CLOCK_NODE_OWNER_VALID, CLOCK_TREE_SCHEMA_VERSION,
+    ViaMasterGeomRecord, WireSegmentRecord, CLOCK_NODE_OWNER_VALID, CLOCK_TREE_SCHEMA_VERSION,
     GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC, GEOMETRY_SCHEMA_VERSION_V2,
 };
 
@@ -19,6 +19,7 @@ shape_count=1
 owner_count=1
 payload_size=0
 instance_count=2
+wire_count=1
 via_instance_count=1
 master_geom_count=1
 via_geom_count=1
@@ -34,6 +35,7 @@ masters_rects=geometry.masters_rects.bin
 vias_geom=geometry.vias_geom.bin
 vias_rects=geometry.vias_rects.bin
 instances=geometry.instances.bin
+wires=geometry.wires.bin
 via_instances=geometry.vias.bin
 grids=geometry.grids.txt
 ";
@@ -46,6 +48,11 @@ fn write_records<T: Pod>(dir: &Path, key: &str, kind: GeometryFileKind, records:
         header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
         file_kind: kind as u16,
         record_size: size_of::<T>() as u32,
+        reserved0: match kind {
+            GeometryFileKind::Wires => 2,
+            GeometryFileKind::ViaInstances => 3,
+            _ => 0,
+        },
         record_count: records.len() as u64,
         payload_size: payload.len() as u64,
         ..Default::default()
@@ -55,7 +62,7 @@ fn write_records<T: Pod>(dir: &Path, key: &str, kind: GeometryFileKind, records:
     fs::write(dir.join(format!("geometry.{key}.bin")), bytes).unwrap();
 }
 
-fn fixture(dir: &Path) -> PathBuf {
+pub(super) fn fixture(dir: &Path) -> PathBuf {
     use GeometryFileKind::*;
     let path = dir.join("geometry.manifest");
     fs::write(&path, MANIFEST).unwrap();
@@ -92,7 +99,7 @@ fn fixture(dir: &Path) -> PathBuf {
         owner_count: 1,
         name_record_count: index.len() as u64,
         name_payload_size: names.len() as u64,
-        next_shape_id: 5,
+        next_shape_id: 6,
         ..Default::default()
     };
     write_records(dir, "meta", Meta, &[meta]);
@@ -142,14 +149,21 @@ fn fixture(dir: &Path) -> PathBuf {
         ..Default::default()
     };
     let instances = [0, 1].map(|i| InstanceRecord {
-        shape_id: 3 + u64::from(i),
+        shape_id: 4 + u64::from(i),
         path0: i,
         name_id: 4 + i,
         orient: 7,
         ..Default::default()
     });
+    let wire = WireSegmentRecord {
+        owner_id: 93,
+        path0: 1 << 31,
+        mask: 255,
+        layer_id: 42,
+        ..Default::default()
+    };
+    write_records(dir, "wires", Wires, &[wire]);
     let placement = ViaInstanceRecord {
-        shape_id: 2,
         mask_cut: 3,
         ..Default::default()
     };
@@ -167,6 +181,7 @@ fn opens_nonempty_v2_without_view_and_maps_all_sidecars() {
     let dir = tempfile::tempdir().unwrap();
     let snapshot = GeometrySnapshot::open(fixture(dir.path())).unwrap();
     let manifest = snapshot.manifest();
+    assert!(snapshot.is_instanced());
     assert!(snapshot.is_v2());
     assert_eq!(snapshot.schema_version(), 2);
     assert_eq!(manifest.view, None);
@@ -199,6 +214,8 @@ fn opens_nonempty_v2_without_view_and_maps_all_sidecars() {
         Some("u1")
     );
     assert_eq!(snapshot.via_instances()[0].mask_cut, 3);
+    assert_eq!(snapshot.wire_base_shape_id(), 2);
+    assert_eq!(snapshot.via_base_shape_id(), 3);
     let sizes = snapshot.file_sizes();
     assert_eq!(sizes.view, 0);
     assert_eq!(
@@ -208,9 +225,10 @@ fn opens_nonempty_v2_without_view_and_maps_all_sidecars() {
             sizes.vias_geom,
             sizes.vias_rects,
             sizes.instances,
-            sizes.via_instances
+            sizes.via_instances,
+            sizes.wires
         ],
-        [56, 32, 48, 20, 160, 72].map(|size| GEOMETRY_FILE_HEADER_SIZE + size)
+        [56, 32, 48, 20, 160, 48, 40].map(|size| GEOMETRY_FILE_HEADER_SIZE + size)
     );
     let files: Vec<_> = manifest.side_files().collect();
     let mut total = 0;
@@ -288,7 +306,7 @@ fn rejects_mismatched_manifest_counts_and_invalid_binary_headers() {
             let original = fs::read(&file).unwrap();
             for (offset, mask) in [
                 (offset_of!(GeometryFileHeader, magic), 1),
-                (offset_of!(GeometryFileHeader, schema_version), 3), // 2 -> 1
+                (offset_of!(GeometryFileHeader, schema_version), 1),
                 (offset_of!(GeometryFileHeader, file_kind), 1),
                 (offset_of!(GeometryFileHeader, record_size), 1),
                 (offset_of!(GeometryFileHeader, record_count), 1),
@@ -326,7 +344,10 @@ fn rejects_invalid_template_ranges_and_instance_references() {
             u32::MAX,
         ),
         ("vias_geom", offset_of!(ViaMasterGeomRecord, rect_count), 2),
+        ("instances", offset_of!(InstanceRecord, shape_id), 3),
         ("instances", offset_of!(InstanceRecord, master_id), 1),
+        ("vias", offset_of!(ViaInstanceRecord, orient), 8),
+        ("wires", offset_of!(WireSegmentRecord, is_special), 2),
         ("vias", offset_of!(ViaInstanceRecord, via_master_id), 1),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -403,6 +424,111 @@ clock_tree_strings=geometry.ct_strings.bin
         ),
     )
     .unwrap();
+}
+
+pub(crate) fn compress(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn compressed_v2_snapshot_with_virtual_clock_owners_and_compact_routes() {
+    use chipgeom_format::{transform_via_rect, GEOMETRY_FILE_FLAG_ZLIB};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = fixture(dir);
+    add_clock_tree(dir, 2);
+    let via = ViaInstanceRecord {
+        x: 20,
+        y: -4,
+        orient: 3,
+        mask_cut: 5,
+        ..Default::default()
+    };
+    write_records(dir, "vias", GeometryFileKind::ViaInstances, &[via]);
+    let mut heap = 0;
+    for file in fs::read_dir(dir).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|e| e != "bin") {
+            continue;
+        }
+        let bytes = fs::read(&file).unwrap();
+        let (head, payload) = bytes.split_at(GEOMETRY_FILE_HEADER_SIZE);
+        let mut header: GeometryFileHeader = bytemuck::pod_read_unaligned(head);
+        header.flags = GEOMETRY_FILE_FLAG_ZLIB;
+        if !file.file_name().unwrap().to_str().unwrap().contains(".ct_") {
+            heap += payload.len().next_multiple_of(8);
+        }
+        fs::write(
+            file,
+            [bytemuck::bytes_of(&header), &compress(payload)].concat(),
+        )
+        .unwrap();
+    }
+    let snapshot = GeometrySnapshot::open(&path).unwrap();
+    assert!(snapshot.is_instanced());
+    assert_eq!(snapshot.wires()[0].mask, 255);
+    assert_eq!(snapshot.wire_base_shape_id(), 2);
+    assert_eq!(snapshot.via_base_shape_id(), 3);
+    assert!(snapshot
+        .manifest()
+        .side_files()
+        .any(|p| p.ends_with("geometry.wires.bin")));
+    assert_eq!(snapshot.mapped_bytes().total(), 0);
+    assert_eq!(snapshot.decoded_heap_bytes(), heap);
+    assert_eq!(snapshot.via_instances(), &[via]);
+    assert_eq!(
+        snapshot.via_instances()[0].world_bbox(&snapshot.via_geometries()[0]),
+        transform_via_rect(snapshot.via_geometries()[0].local_bbox, 20, -4, 3)
+    );
+    assert_eq!(
+        snapshot.clock_tree().unwrap().unwrap().nodes[0].owner_index,
+        2
+    );
+    assert_eq!(
+        read_die_bounds(snapshot.manifest()).unwrap(),
+        Some(snapshot.shapes()[0].bbox)
+    );
+    drop(snapshot);
+    let file = dir.join("geometry.vias.bin");
+    let mut bytes = fs::read(&file).unwrap();
+    bytemuck::from_bytes_mut::<GeometryFileHeader>(&mut bytes[..GEOMETRY_FILE_HEADER_SIZE])
+        .reserved0 = 2;
+    fs::write(file, bytes).unwrap();
+    assert!(GeometrySnapshot::open(path).is_err());
+}
+
+#[test]
+fn rejects_unknown_flags_truncated_trailing_and_wrong_length_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("table");
+    let data = vec![42; 1024 * 1024 + 3];
+    let stream = compress(&data);
+    let read = |flags, len, payload: &[u8]| {
+        let header = GeometryFileHeader {
+            magic: GEOMETRY_FILE_MAGIC,
+            schema_version: GEOMETRY_SCHEMA_VERSION_V2,
+            header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
+            file_kind: GeometryFileKind::Names as u16,
+            flags,
+            record_size: 1,
+            record_count: len,
+            payload_size: len,
+            ..Default::default()
+        };
+        fs::write(&path, [bytemuck::bytes_of(&header), payload].concat()).unwrap();
+        crate::Table::<u8>::open(&path, GeometryFileKind::Names, GEOMETRY_SCHEMA_VERSION_V2)
+    };
+    let len = data.len() as u64;
+    assert_eq!(read(1, len, &stream).unwrap().records(), data);
+    assert!(read(3, len, &stream).is_err());
+    assert!(read(2, len, &data).is_err());
+    assert!(read(1, len, &stream[..stream.len() - 1]).is_err());
+    assert!(read(1, len, &[&stream[..], &[0]].concat()).is_err());
+    assert!(read(1, len - 1, &stream).is_err());
+    assert!(read(1, len + 1, &stream).is_err());
 }
 
 #[test]

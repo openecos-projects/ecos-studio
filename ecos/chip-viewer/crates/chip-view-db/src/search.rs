@@ -268,11 +268,21 @@ impl ChipViewDb {
                         return results.finish(is_current);
                     }
                 }
+                for (index, wire) in self.snapshot.wires().iter().enumerate() {
+                    check_current(index, is_current)?;
+                    let kind = wire.owner_type();
+                    if matching_owners.contains(&(kind as u8, wire.owner_id))
+                        && owner_types.is_none_or(|types| types.contains(&kind))
+                        && results.insert(self.snapshot.wire_base_shape_id() + index as u64)
+                    {
+                        return results.finish(is_current);
+                    }
+                }
                 for (index, via) in self.snapshot.via_instances().iter().enumerate() {
                     check_current(index, is_current)?;
                     if matching_owners.contains(&(OwnerType::Via as u8, via.owner_id))
                         && owner_types.is_none_or(|types| types.contains(&OwnerType::Via))
-                        && results.insert(via.shape_id)
+                        && results.insert(self.snapshot.via_base_shape_id() + index as u64)
                     {
                         return results.finish(is_current);
                     }

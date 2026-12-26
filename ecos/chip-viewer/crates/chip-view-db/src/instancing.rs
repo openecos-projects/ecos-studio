@@ -16,6 +16,9 @@ use crate::{
     PrimitiveDetailMode, PrimitiveRef, SnapshotStats, SynthesizedGrids, ViewTileIndex,
 };
 
+mod wires;
+use wires::WireLayerIndex;
+
 const LINEAR_RECT_LIMIT: u32 = 200;
 type Tree = RTree<LayerSpatialEntry>;
 
@@ -213,7 +216,10 @@ impl ViaSpatialIndex {
             s.via_instances()
                 .iter()
                 .enumerate()
-                .map(|(i, via)| entry(i, via.world_bbox))
+                .map(|(i, via)| {
+                    let master = &s.via_geometries()[via.via_master_id as usize];
+                    entry(i, via.world_bbox(master))
+                })
                 .collect(),
         ))
     }
@@ -229,7 +235,7 @@ impl ViaSpatialIndex {
             .locate_in_envelope_intersecting(rect_envelope(viewport))
             .take(limit)
             .flat_map(move |hit| {
-                let via = &s.via_instances()[hit.index];
+                let via = s.via_instances().get(hit.index).expect("indexed via");
                 let m = &s.via_geometries()[via.via_master_id as usize];
                 let overflow = m.layer_mask_low == u64::MAX && m.layer_mask_high == u64::MAX;
                 let rows = if matches_mask(layer, m.layer_mask_low, m.layer_mask_high, overflow) {
@@ -315,6 +321,7 @@ impl LogicalCounts {
 pub(crate) struct Instancing {
     instances: InstanceSpatialIndex,
     vias: ViaSpatialIndex,
+    wires: WireLayerIndex,
     pub grids: SynthesizedGrids,
     pub ids: V2ShapeIdIndex,
     pub pins: OnceLock<crate::instance_pins::InstancePinIndex>,
@@ -325,7 +332,8 @@ pub(crate) struct Instancing {
 
 impl Instancing {
     pub fn new(s: &GeometrySnapshot) -> Self {
-        let (instances, vias, grids, ids) = std::thread::scope(|scope| {
+        let (instances, vias, wires, grids, ids) = std::thread::scope(|scope| {
+            let wires = scope.spawn(|| WireLayerIndex::new(s.wires()));
             let instances = scope.spawn(|| InstanceSpatialIndex::new(s));
             let vias = scope.spawn(|| ViaSpatialIndex::new(s));
             let grids = SynthesizedGrids::from_snapshot(s);
@@ -333,12 +341,15 @@ impl Instancing {
             (
                 instances.join().expect("instance index worker panicked"),
                 vias.join().expect("via index worker panicked"),
+                wires.join().expect("wire index worker panicked"),
                 grids,
                 ids,
             )
         });
-        let counts = LogicalCounts::new(s, &grids);
+        let mut counts = LogicalCounts::new(s, &grids);
+        wires.add_counts(&mut counts);
         Self {
+            wires,
             instances,
             vias,
             grids,
@@ -363,11 +374,15 @@ impl Instancing {
         let cells = self.counts.instance_layers.contains(&layer)
             && (layer == 0 || mode == PrimitiveDetailMode::FullDetail);
         let vias = self.counts.via_layers.contains(&layer);
-        cells
+        let instances = cells
             .then(|| self.instances.query(s, layer, viewport, mode, limit))
             .into_iter()
             .flatten()
+            .take(limit);
+        self.wires
+            .query(s.wires(), layer, viewport)
             .take(limit)
+            .chain(instances)
             .chain(
                 vias.then(|| self.vias.query(s, layer, viewport, limit))
                     .into_iter()
@@ -387,6 +402,9 @@ impl Instancing {
         }
         let mut include =
             |bbox| stats.bbox = Some(stats.bbox.map_or(bbox, |r| union_rect(r, bbox)));
+        for bounds in self.wires.bounds() {
+            include(bounds);
+        }
         for tree in [&self.instances.tree, &self.vias.0] {
             if tree.size() != 0 {
                 let e = tree.root().envelope();
@@ -419,8 +437,7 @@ impl Instancing {
     }
 
     pub fn add_memory(&self, stats: &mut ChipViewIndexMemoryStats) {
-        let spatial = *self.spatial_bytes.get_or_init(|| self.spatial_bytes());
-        let ids = self.ids.bytes();
+        let spatial = *self.spatial_bytes.get_or_init(|| self.spatial_bytes()) + self.wires.bytes();
         let views = self
             .synthesized_view_tiles
             .get()
@@ -432,8 +449,7 @@ impl Instancing {
         let pins = self.pins.get().map_or(0, |index| index.estimated_bytes);
         stats.name_index_bytes += pins;
         stats.layer_index_bytes += spatial;
-        stats.shape_index_bytes += ids;
         stats.view_index_bytes += views;
-        stats.total_bytes += spatial + ids + views + pins;
+        stats.total_bytes += spatial + views + pins;
     }
 }

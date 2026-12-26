@@ -169,7 +169,7 @@ impl BuildInput {
         total_budget: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<Vec<GpuShapeInstance3d>> {
-        if self.db.snapshot().is_v2() {
+        if self.db.snapshot().is_instanced() {
             self.build_layers(world, query_layer_ids, total_budget, cancelled, |id| {
                 self.db.physical_layer_primitives(id, viewport)
             })

@@ -71,7 +71,7 @@ pub(super) fn build_with_workers(
     is_current: &(impl Fn() -> bool + Sync),
     workers: usize,
 ) -> Option<CpuScene> {
-    if request.db.snapshot().is_v2() {
+    if request.db.snapshot().is_instanced() {
         return stream::build_reference(request, is_current, workers);
     }
     let started = Instant::now();

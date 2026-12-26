@@ -97,23 +97,27 @@ struct LoadingViewer {
     started_at: Instant,
     receiver: Receiver<Result<PreparedViewer, String>>,
     edit_domain: crate::EditDomain,
-    readonly_while_running: bool,
-    initial_session_dirty: bool,
-    edit_command_dir: Option<PathBuf>,
-    edit_result_dir: Option<PathBuf>,
-    macro_staging_path: Option<PathBuf>,
-    drc_data_path: Option<PathBuf>,
-    drc_statis_path: Option<PathBuf>,
-    antenna_data_path: Option<PathBuf>,
-    antenna_statis_path: Option<PathBuf>,
-    lvs_data_path: Option<PathBuf>,
-    map_root_path: Option<PathBuf>,
-    sta_feature_dir: Option<PathBuf>,
-    pub target_format: wgpu::TextureFormat,
-    pub render_mode: crate::RenderMode,
+    launch: ViewerLaunch,
 }
 
-struct PreparedViewer {
+pub(super) struct ViewerLaunch {
+    pub(super) readonly_while_running: bool,
+    pub(super) initial_session_dirty: bool,
+    pub(super) edit_command_dir: Option<PathBuf>,
+    pub(super) edit_result_dir: Option<PathBuf>,
+    pub(super) macro_staging_path: Option<PathBuf>,
+    pub(super) drc_data_path: Option<PathBuf>,
+    pub(super) drc_statis_path: Option<PathBuf>,
+    pub(super) antenna_data_path: Option<PathBuf>,
+    pub(super) antenna_statis_path: Option<PathBuf>,
+    pub(super) lvs_data_path: Option<PathBuf>,
+    pub(super) map_root_path: Option<PathBuf>,
+    pub(super) sta_feature_dir: Option<PathBuf>,
+    pub(super) target_format: wgpu::TextureFormat,
+    pub(super) render_mode: crate::RenderMode,
+}
+
+pub(super) struct PreparedViewer {
     step_catalog: viewer::StepCatalog,
     special_paths: Arc<SpecialInstancePaths>,
     step_view: Option<step_view::StepView>,
@@ -1186,7 +1190,7 @@ fn drawing_category_for_owner_with_context(
         OwnerType::InstanceHalo => DrawingCategory::Halo,
         OwnerType::InstanceBBox => match db
             .snapshot()
-            .is_v2()
+            .is_instanced()
             .then(|| special_paths.get(owner.path0))
             .flatten()
             .map(|(kind, _)| kind)

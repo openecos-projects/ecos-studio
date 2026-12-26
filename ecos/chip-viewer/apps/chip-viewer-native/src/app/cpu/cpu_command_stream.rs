@@ -51,7 +51,7 @@ pub(in crate::app::cpu_scene) fn build_command_stream(
     {
         return build_from_source(source, request, is_current, consume);
     }
-    if request.db.snapshot().is_v2() {
+    if request.db.snapshot().is_instanced() {
         build_layers::<PrimitiveRef>(request, is_current, consume)
     } else {
         build_layers::<usize>(request, is_current, consume)

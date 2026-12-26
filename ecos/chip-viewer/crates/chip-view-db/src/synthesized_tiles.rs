@@ -127,6 +127,9 @@ impl Instancing {
                 pyramid.add(shape.layer_id, shape.bbox, 1);
             }
         }
+        for wire in s.wires() {
+            pyramid.add(wire.layer_id, wire.rect, 1);
+        }
         let masters: Vec<_> = s
             .master_geometries()
             .iter()
@@ -170,13 +173,14 @@ impl Instancing {
         for via in s.via_instances() {
             let id = via.via_master_id as usize;
             let master = &s.via_geometries()[id];
-            let fits = single_tile(via.world_bbox);
+            let world_bbox = via.world_bbox(master);
+            let fits = single_tile(world_bbox);
             let place = |rect| transform_via_rect(rect, via.x, via.y, via.orient);
             for group in &vias[id] {
                 // world_bbox bounds all parts. Keep the actual per-layer extent
                 // so a narrow cut never inherits the metal enclosure's coverage.
                 let bbox = if group.bbox == master.local_bbox {
-                    via.world_bbox
+                    world_bbox
                 } else {
                     place(group.bbox)
                 };

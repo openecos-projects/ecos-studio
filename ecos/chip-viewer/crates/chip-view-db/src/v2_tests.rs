@@ -3,8 +3,8 @@ use super::*;
 use chipgeom_format::{
     GeometryFileHeader, GeometryFileKind, GeometryMetaRecord, GeometryNameRecord,
     GeometrySidMapRecord, InstanceRecord, MasterGeomRecord, MasterLocalRectRecord,
-    ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord, GEOMETRY_FILE_HEADER_SIZE,
-    GEOMETRY_FILE_MAGIC, GEOMETRY_SCHEMA_VERSION_V2,
+    ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord, WireSegmentRecord,
+    GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC, GEOMETRY_SCHEMA_VERSION_V2,
 };
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,9 +15,14 @@ fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
 }
 
 fn write<T: Pod>(path: &Path, kind: GeometryFileKind, rows: &[T]) {
+    write_table(path, kind, rows, 0);
+}
+
+fn write_table<T: Pod>(path: &Path, kind: GeometryFileKind, rows: &[T], reserved0: u64) {
     let header = GeometryFileHeader {
         magic: GEOMETRY_FILE_MAGIC,
         schema_version: GEOMETRY_SCHEMA_VERSION_V2,
+        reserved0,
         header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
         file_kind: kind as u16,
         record_size: size_of::<T>() as u32,
@@ -55,6 +60,8 @@ shape_count={flat_count}
 owner_count={flat_count}
 payload_size=0
 instance_count={instance_count}
+wire_count=0
+wires=wires.bin
 via_instance_count=1
 master_geom_count={master_count}
 via_geom_count=1
@@ -88,8 +95,206 @@ layers=layers.txt
     )
     .unwrap();
     write::<u8>(&dir.join("payload.bin"), Payload, &[]);
+    write::<WireSegmentRecord>(&dir.join("wires.bin"), Wires, &[]);
     write_via(&dir, flat_count + 1);
     run(&ChipViewDb::open(&path).unwrap());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn compact_routes_preserve_overlap_picking_cold_search_and_via_bounds() {
+    use GeometryFileKind::*;
+    let dir = std::env::temp_dir().join(format!("chip-view-db-v2-routes-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let bbox = rect(1, 2, 30, 40);
+    let owners = [OwnerType::IoPinPortShape, OwnerType::Blockage].map(|kind| OwnerRef {
+        owner_type: kind as u8,
+        ..Default::default()
+    });
+    let shapes = [0, 1].map(|i| ShapeRecord {
+        id: u64::from(i) + 1,
+        owner_index: i,
+        state: ShapeState::Alive as u8,
+        kind: ShapeKind::Rect as u8,
+        layer_id: 1,
+        bbox,
+        ..Default::default()
+    });
+    let sidmap = [0, 1].map(|i| GeometrySidMapRecord {
+        shape_id: shapes[i].id,
+        owner: owners[i],
+    });
+    let wire = WireSegmentRecord {
+        owner_id: 21,
+        path0: 1 << 31,
+        path1: 9,
+        path2: u16::MAX,
+        flags: 0x1234,
+        mask: 253,
+        layer_id: 1,
+        rect: bbox,
+        ..Default::default()
+    };
+    let wires = [
+        wire,
+        WireSegmentRecord {
+            is_special: 1,
+            path0: 0,
+            rect: rect(100, 100, 120, 120),
+            ..wire
+        },
+    ];
+    let local = rect(-2, -3, 4, 5);
+    let mut manifest = String::from("schema_version=2\nshape_count=2\nowner_count=2\npayload_size=0\ninstance_count=0\nmaster_geom_count=0\nvia_geom_count=1\nvia_instance_count=2\nwire_count=2\ngrids=grids.txt\n");
+    macro_rules! table {
+        ($name:literal, $kind:ident, $rows:expr, $base:expr) => {{
+            write_table(&dir.join($name), $kind, $rows, $base);
+            manifest.push_str(concat!($name, "=", $name, "\n"));
+        }};
+    }
+    table!(
+        "meta",
+        Meta,
+        &[GeometryMetaRecord {
+            shape_count: 2,
+            owner_count: 2,
+            name_record_count: 1,
+            name_payload_size: 3,
+            next_shape_id: 7,
+            ..Default::default()
+        }],
+        0
+    );
+    table!("shapes", Shapes, &shapes, 0);
+    table!("owners", Owners, &owners, 0);
+    table!("sidmap", SidMap, &sidmap, 0);
+    table!("payload", Payload, b"", 0);
+    table!("names", Names, b"sig", 0);
+    table!(
+        "name_index",
+        NameIndex,
+        &[GeometryNameRecord {
+            owner_id: 21,
+            owner_type: OwnerType::NetWireSegment as u8,
+            name_size: 3,
+            ..Default::default()
+        }],
+        0
+    );
+    table!(
+        "masters_geom",
+        MasterGeomTable,
+        &[] as &[MasterGeomRecord],
+        0
+    );
+    table!(
+        "masters_rects",
+        MasterGeomRects,
+        &[] as &[MasterLocalRectRecord],
+        0
+    );
+    table!("instances", Instances, &[] as &[InstanceRecord], 0);
+    table!("wires", Wires, &wires, 3);
+    table!(
+        "vias_geom",
+        ViaGeomTable,
+        &[ViaMasterGeomRecord {
+            local_bbox: local,
+            rect_count: 1,
+            layer_mask_low: 4,
+            ..Default::default()
+        }],
+        0
+    );
+    table!(
+        "vias_rects",
+        ViaGeomRects,
+        &[ViaLocalRectRecord {
+            layer_id: 2,
+            part: 1,
+            local_rect: local,
+            ..Default::default()
+        }],
+        0
+    );
+    table!(
+        "via_instances",
+        ViaInstances,
+        &[90, 180].map(|x| ViaInstanceRecord {
+            x,
+            owner_id: 22,
+            y: 80,
+            orient: 1,
+            mask_cut: 7,
+            ..Default::default()
+        }),
+        5
+    );
+    fs::write(dir.join("grids.txt"), "").unwrap();
+    fs::write(dir.join("geometry.manifest"), manifest).unwrap();
+    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let pattern = Regex::new("^sig$").unwrap();
+    let search = || {
+        db.query_owner_name_pattern_bounded(
+            &pattern,
+            Some(&[OwnerType::NetWireSegment]),
+            10,
+            || true,
+        )
+        .unwrap()
+        .shape_ids
+    };
+    assert!(db.name_index.get().is_none());
+    assert_eq!(search(), [3]);
+    assert_eq!(db.query_owner_shapes(OwnerType::NetWireSegment, 21), [3]);
+    assert_eq!(db.query_owner_name("sig"), [3]);
+    assert_eq!(search(), [3]);
+    let hits = db.pick_primitives_where(&[1], Point32 { x: 10, y: 10 }, 0.0, |_| true);
+    assert_eq!(
+        hits.iter().map(|p| p.owner_type).collect::<Vec<_>>(),
+        [
+            OwnerType::NetWireSegment,
+            OwnerType::Blockage,
+            OwnerType::IoPinPortShape
+        ]
+    );
+    let hit = hits[0];
+    assert_eq!(
+        (
+            hit.primitive,
+            hit.shape_id,
+            hit.mask,
+            hit.flags,
+            hit.owner_ref.path2
+        ),
+        (PrimitiveRef::WireSegment(0), 3, 253, 0x1234, 65535)
+    );
+    assert_eq!(
+        db.resolve_shape_id(4).unwrap().owner_type,
+        OwnerType::SpecialWireSegment
+    );
+    let via = db.resolve_shape_id(5).unwrap();
+    assert_eq!(
+        via.bbox,
+        chipgeom_format::transform_via_rect(local, 90, 80, 1)
+    );
+    assert_eq!(
+        db.query_layer_primitives(2, via.bbox, FullDetail)[0].mask,
+        7
+    );
+    assert_eq!(db.query_layer_intersect(2, via.bbox), [5]);
+    assert_eq!(db.query_layers_intersect(&[1], bbox), [1, 2, 3]);
+    assert_eq!(db.query_cached_layer_intersect(1, bbox), [1, 2, 3]);
+    assert_eq!(db.layer_query_candidate_count(1), 4);
+    assert_eq!(db.query_owner_shapes(OwnerType::Via, 22), [5, 6]);
+    assert_eq!(
+        db.resolve_shape_id(6).unwrap().bbox,
+        chipgeom_format::transform_via_rect(local, 180, 80, 1)
+    );
+    assert!(db.resolve_shape_id(7).is_none());
+    assert_eq!(db.stats().shape_count, 6);
+    assert!(db.view_tile_count() > 0);
+    drop(db);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -240,7 +445,6 @@ fn write_via(dir: &Path, shape_id: ShapeId) {
         ..Default::default()
     });
     let placement = ViaInstanceRecord {
-        shape_id,
         owner_id: 91,
         path0: 8,
         path1: 9,
@@ -252,12 +456,16 @@ fn write_via(dir: &Path, shape_id: ShapeId) {
         mask_bottom: 2,
         mask_cut: 3,
         mask_top: 4,
-        world_bbox: rect(4092, 95, 4100, 105),
         ..Default::default()
     };
     write(&dir.join("vias.bin"), ViaGeomTable, &[via]);
     write(&dir.join("parts.bin"), ViaGeomRects, &parts);
-    write(&dir.join("placements.bin"), ViaInstances, &[placement]);
+    write_table(
+        &dir.join("placements.bin"),
+        ViaInstances,
+        &[placement],
+        shape_id,
+    );
 }
 
 #[test]

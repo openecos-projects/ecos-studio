@@ -5,14 +5,16 @@ impl GpuLabelRecord {
     // A template port shares the placement ID. Selecting the body must not
     // promote all of its pin labels, which have independent IDs in v1.
     pub(super) fn is_template_pin(&self, db: &ChipViewDb) -> bool {
-        db.snapshot().is_v2() && self.kind == ShapeLabelKind::Pin && self.label_index != u32::MAX
+        db.snapshot().is_instanced()
+            && self.kind == ShapeLabelKind::Pin
+            && self.label_index != u32::MAX
     }
 
     pub(super) fn info(&self, db: &ChipViewDb) -> Option<GpuCachedLabel> {
         let geometry = ShapeGeometry::Rect(self.rect);
         // Keep tile records at the v1 size. Only eligible labels pay for v2
         // resolution. Exceptional flat pin ports have their own physical ID.
-        if !db.snapshot().is_v2() {
+        if !db.snapshot().is_instanced() {
             let owner = db.snapshot().owners().get(self.label_index as usize)?;
             return shape_label_info(&geometry, Some(owner), db.owner_name(owner), self.shape_id);
         }

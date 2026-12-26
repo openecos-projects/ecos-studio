@@ -214,7 +214,7 @@ mod tests {
             let render = |mut request: SceneRequest| {
                 let labels = builder::collect_labels(&request, &|| true).unwrap();
                 assert!(!labels.is_empty());
-                if request.db.snapshot().is_v2() {
+                if request.db.snapshot().is_instanced() {
                     request.key.selected = Some(4);
                     assert!(!builder::promoted(&request).is_empty());
                     request.key.selected = None;

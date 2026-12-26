@@ -1,9 +1,9 @@
-//! Memory-mapped v2 templates and placements. V1 has no instancing sidecars.
+//! Instanced templates and placements. V1 has no instancing sidecars.
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use chipgeom_format::{
-    GeometryFileKind, InstanceRecord, MasterGeomRecord, MasterLocalRectRecord, ViaInstanceRecord,
-    ViaLocalRectRecord, ViaMasterGeomRecord, GEOMETRY_SCHEMA_VERSION_V2,
+    GeometryFileKind, InstanceRecord, MasterGeomRecord, MasterLocalRectRecord, ShapeId,
+    ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord, WireSegmentRecord,
 };
 
 use crate::{GeometryManifest, GeometryMappedBytes, GeometrySnapshot, OptionalRecords};
@@ -15,54 +15,67 @@ pub(super) struct Instancing {
     vias_rects: OptionalRecords<ViaLocalRectRecord>,
     instances: OptionalRecords<InstanceRecord>,
     via_instances: OptionalRecords<ViaInstanceRecord>,
+    wires: OptionalRecords<WireSegmentRecord>,
 }
 
 impl Instancing {
     pub(super) fn open(manifest: &GeometryManifest) -> Result<Self> {
         let version = manifest.schema_version;
-        let tables = Self {
-            masters_geom: OptionalRecords::open(
-                manifest.masters_geom.as_deref(),
-                GeometryFileKind::MasterGeomTable,
-                version,
-            )?,
-            masters_rects: OptionalRecords::open(
-                manifest.masters_rects.as_deref(),
-                GeometryFileKind::MasterGeomRects,
-                version,
-            )?,
-            vias_geom: OptionalRecords::open(
-                manifest.vias_geom.as_deref(),
-                GeometryFileKind::ViaGeomTable,
-                version,
-            )?,
-            vias_rects: OptionalRecords::open(
-                manifest.vias_rects.as_deref(),
-                GeometryFileKind::ViaGeomRects,
-                version,
-            )?,
-            instances: OptionalRecords::open(
-                manifest.instances.as_deref(),
-                GeometryFileKind::Instances,
-                version,
-            )?,
-            via_instances: OptionalRecords::open(
-                manifest.via_instances.as_deref(),
-                GeometryFileKind::ViaInstances,
-                version,
-            )?,
-        };
-        if version == GEOMETRY_SCHEMA_VERSION_V2 {
-            tables.validate(manifest)?;
-        }
-        Ok(tables)
+        let (masters_geom, masters_rects, vias_geom, vias_rects, instances, via_instances, wires) =
+            parallel_reads!(
+                masters_geom = OptionalRecords::open(
+                    manifest.masters_geom.as_deref(),
+                    GeometryFileKind::MasterGeomTable,
+                    version
+                ),
+                masters_rects = OptionalRecords::open(
+                    manifest.masters_rects.as_deref(),
+                    GeometryFileKind::MasterGeomRects,
+                    version
+                ),
+                vias_geom = OptionalRecords::open(
+                    manifest.vias_geom.as_deref(),
+                    GeometryFileKind::ViaGeomTable,
+                    version
+                ),
+                vias_rects = OptionalRecords::open(
+                    manifest.vias_rects.as_deref(),
+                    GeometryFileKind::ViaGeomRects,
+                    version
+                ),
+                instances = OptionalRecords::open(
+                    manifest.instances.as_deref(),
+                    GeometryFileKind::Instances,
+                    version
+                ),
+                via_instances = OptionalRecords::open(
+                    manifest.via_instances.as_deref(),
+                    GeometryFileKind::ViaInstances,
+                    version
+                ),
+                wires = OptionalRecords::open(
+                    manifest.wires.as_deref(),
+                    GeometryFileKind::Wires,
+                    version
+                ),
+            )?;
+        Ok(Self {
+            masters_geom,
+            masters_rects,
+            vias_geom,
+            vias_rects,
+            instances,
+            via_instances,
+            wires,
+        })
     }
 
-    fn validate(&self, manifest: &GeometryManifest) -> Result<()> {
+    pub(super) fn validate(&self, manifest: &GeometryManifest, end: ShapeId) -> Result<()> {
         let masters = self.masters_geom.records();
         let vias = self.vias_geom.records();
         let instances = self.instances.records();
         let via_instances = self.via_instances.records();
+        let wires = self.wires.records();
         for (key, declared, actual) in [
             (
                 "master_geom_count",
@@ -76,12 +89,36 @@ impl Instancing {
                 manifest.via_instance_count,
                 via_instances.len(),
             ),
+            ("wire_count", manifest.wire_count, wires.len()),
         ] {
             ensure!(
                 declared == Some(actual as u64),
                 "manifest {key} does not match record count {actual}"
             );
         }
+
+        let mut next = manifest
+            .shape_count
+            .checked_add(1)
+            .context("flat shape ID overflow")?;
+        for (base, len) in [
+            (self.wires.base_id(), wires.len()),
+            (self.via_instances.base_id(), via_instances.len()),
+        ] {
+            ensure!(
+                base == if len == 0 { 0 } else { next } && u32::try_from(len).is_ok(),
+                "invalid compact shape ID range"
+            );
+            next = next
+                .checked_add(len as u64)
+                .context("compact shape ID overflow")?;
+        }
+        ensure!(
+            wires
+                .iter()
+                .all(|w| w.is_special <= 1 && w.rect.lx <= w.rect.hx && w.rect.ly <= w.rect.hy),
+            "invalid compact wire"
+        );
 
         let master_rects = self.masters_rects.records().len() as u64;
         let via_rects = self.vias_rects.records().len() as u64;
@@ -106,14 +143,34 @@ impl Instancing {
                 (instance.master_id as usize) < masters.len(),
                 "instances[{i}] master_id is out of bounds"
             );
+            ensure!(
+                instance.shape_id == next
+                    && (instance.has_halo == 0 || instance.halo_shape_id_off == 1),
+                "invalid instance or halo shape ID"
+            );
+            next = next
+                .checked_add(1 + u64::from(instance.has_halo != 0))
+                .context("instance shape ID overflow")?;
         }
+        ensure!(next == end, "invalid next_shape_id");
         for (i, via) in via_instances.iter().enumerate() {
             ensure!(
                 (via.via_master_id as usize) < vias.len(),
                 "via_instances[{i}] via_master_id is out of bounds"
             );
+            ensure!(via.orient <= 7, "invalid via_instances[{i}] orientation");
         }
         Ok(())
+    }
+
+    pub(super) fn decoded_heap_bytes(&self) -> usize {
+        self.masters_geom.decoded_len()
+            + self.masters_rects.decoded_len()
+            + self.vias_geom.decoded_len()
+            + self.vias_rects.decoded_len()
+            + self.instances.decoded_len()
+            + self.via_instances.decoded_len()
+            + self.wires.decoded_len()
     }
 
     pub(super) fn mapped_bytes(&self) -> GeometryMappedBytes {
@@ -124,6 +181,7 @@ impl Instancing {
             vias_rects: self.vias_rects.mapped_len(),
             instances: self.instances.mapped_len(),
             via_instances: self.via_instances.mapped_len(),
+            wires: self.wires.mapped_len(),
             ..Default::default()
         }
     }
@@ -150,7 +208,21 @@ impl GeometrySnapshot {
         self.instancing.instances.records()
     }
 
+    pub fn wires(&self) -> &[WireSegmentRecord] {
+        self.instancing.wires.records()
+    }
+
+    pub fn wire_base_shape_id(&self) -> ShapeId {
+        self.instancing.wires.base_id()
+    }
+
+    /// Placements in physical ID order, starting at [`Self::via_base_shape_id`].
     pub fn via_instances(&self) -> &[ViaInstanceRecord] {
         self.instancing.via_instances.records()
+    }
+
+    /// First physical via ID, or zero for an empty table.
+    pub fn via_base_shape_id(&self) -> ShapeId {
+        self.instancing.via_instances.base_id()
     }
 }

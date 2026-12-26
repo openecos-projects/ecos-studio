@@ -97,25 +97,33 @@ fn open(files: &Files<'_>) -> ChipViewDb {
             }
         }
     }
-    for (layer, bbox) in [
+    let wires = [
         (1, rect(280, 54, 520, 74)),
         (3, rect(390, 44, 410, 84)),
         (3, rect(680, 52, 720, 76)),
-    ] {
-        add(
-            layer,
-            bbox,
-            OwnerType::NetWireSegment,
-            OwnerRef {
-                owner_id: 7,
-                ..Default::default()
-            },
-        );
-    }
+    ];
     let extra = if v2 {
         placements(files);
-        "instance_count=8\nvia_instance_count=1\nmaster_geom_count=1\nvia_geom_count=1\nmasters_geom=mg\nmasters_rects=mr\ninstances=cells\nvias_geom=vg\nvias_rects=vr\nvia_instances=vias"
+        let records = wires.map(|(layer_id, rect)| WireSegmentRecord {
+            layer_id,
+            rect,
+            owner_id: 7,
+            ..Default::default()
+        });
+        files.write_table("wires", Wires, &records, 1);
+        "wire_count=3\nwires=wires\ninstance_count=8\nvia_instance_count=1\nmaster_geom_count=1\nvia_geom_count=1\nmasters_geom=mg\nmasters_rects=mr\ninstances=cells\nvias_geom=vg\nvias_rects=vr\nvia_instances=vias"
     } else {
+        for (layer, bbox) in wires {
+            add(
+                layer,
+                bbox,
+                OwnerType::NetWireSegment,
+                OwnerRef {
+                    owner_id: 7,
+                    ..Default::default()
+                },
+            );
+        }
         for (layer, bbox) in [
             (1, rect(392, 60, 408, 68)),
             (2, rect(398, 62, 402, 66)),
@@ -221,19 +229,18 @@ fn placements(files: &Files<'_>) {
             ..Default::default()
         }),
     );
-    files.write(
+    files.write_table(
         "vias",
         ViaInstances,
         &[ViaInstanceRecord {
-            shape_id: 4,
             owner_id: VIA_OWNER,
             x: 400,
             y: 64,
-            world_bbox: rect(392, 56, 408, 72),
             mask_bottom: 1,
             mask_cut: 2,
             mask_top: 3,
             ..Default::default()
         }],
+        4,
     );
 }

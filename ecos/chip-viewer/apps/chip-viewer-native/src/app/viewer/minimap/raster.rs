@@ -181,7 +181,7 @@ impl Job {
     fn draw(&self, stale: impl Fn() -> bool) -> Option<egui::ColorImage> {
         let mut raster = Raster::new(self.key.world, self.key.size, self.background);
         if self.db.view_tile_count() == 0 {
-            if self.db.snapshot().is_v2() {
+            if self.db.snapshot().is_instanced() {
                 // A snapshot without usable overview tiles can still be entirely
                 // instanced. Bound the fallback independently of template sizes.
                 let limit = SAMPLE_LIMIT.div_ceil(self.layers.style_map.len().max(1));

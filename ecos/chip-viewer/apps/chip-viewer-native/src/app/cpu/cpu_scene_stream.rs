@@ -48,7 +48,7 @@ fn build_output(
     consume: impl FnMut(&[egui::ClippedPrimitive], &[Option<geometry::PackedMesh>]) -> bool,
     output: geometry::GeometryOutput,
 ) -> Option<CpuScene> {
-    if request.db.snapshot().is_v2() {
+    if request.db.snapshot().is_instanced() {
         build_layers::<PrimitiveRef>(request, is_current, consume, output, worker_count())
     } else {
         build_layers::<usize>(request, is_current, consume, output, worker_count())

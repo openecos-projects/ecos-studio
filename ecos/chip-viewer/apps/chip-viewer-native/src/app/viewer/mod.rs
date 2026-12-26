@@ -327,6 +327,10 @@ impl LoadedViewer {
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
+        if let Some(error) = self.db.snapshot().deferred_metadata_error() {
+            ui.colored_label(ecos_warning(), error);
+            ui.separator();
+        }
         self.right_dock(ui);
     }
 
@@ -951,10 +955,10 @@ impl LoadedViewer {
             self.db.master_metadata().len(),
             self.db.via_metadata().len(),
             self.db.grid_metadata().len(),
-            self.db.connectivity_metadata().len(),
-            self.db.net_metadata().len(),
-            self.db.bus_metadata().len(),
-            self.db.group_metadata().len(),
+            self.db.snapshot().connectivity_count(),
+            self.db.snapshot().net_count(),
+            self.db.snapshot().bus_count(),
+            self.db.snapshot().group_count(),
         ) {
             info_panel_label(ui, line);
         }
@@ -1787,6 +1791,9 @@ impl LoadedViewer {
         }
         let geometry_drawn_shapes =
             drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
+        if geometry_drawn_shapes > 0 {
+            crate::first_frame::layout_drawn(ui.ctx());
+        }
         if !is_interacting && cached_gpu_labels.is_none() {
             self.queue_selected_pin_label(world, canvas);
         }

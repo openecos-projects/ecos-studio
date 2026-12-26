@@ -46,72 +46,42 @@ impl ShapeIdIndex {
     }
 }
 
-/// The writer orders both placement tables by physical ID. Search the maps
-/// directly in that case, storing only exceptions and independent halo IDs.
-#[derive(Default)]
+/// The reader validates contiguous route IDs and sorted instance/halo pairs.
+/// Only the two route ranges need to be stored, regardless of placement count.
 pub(super) struct V2ShapeIdIndex {
-    extra: Vec<(ShapeId, PrimitiveRef)>,
-    ordered_vias: bool,
-    ordered_instances: bool,
+    wires: std::ops::Range<ShapeId>,
+    vias: std::ops::Range<ShapeId>,
 }
 
 impl V2ShapeIdIndex {
     pub fn new(s: &GeometrySnapshot) -> Self {
-        let ordered_vias = s.via_instances().is_sorted_by_key(|v| v.shape_id);
-        let ordered_instances = s.instances().is_sorted_by_key(|i| i.shape_id);
-        let mut extra = Vec::new();
-        if !ordered_vias {
-            for (i, via) in s.via_instances().iter().enumerate() {
-                extra.push((
-                    via.shape_id,
-                    PrimitiveRef::ViaPart {
-                        via_idx: i as u32,
-                        local_rect_idx: 0,
-                    },
-                ));
-            }
-        }
-        for (i, inst) in s.instances().iter().enumerate() {
-            if !ordered_instances {
-                extra.push((inst.shape_id, PrimitiveRef::InstanceBBox(i as u32)));
-            }
-            if inst.has_halo != 0 && inst.halo_shape_id_off != 0 {
-                if let Some(id) = inst.shape_id.checked_add(inst.halo_shape_id_off.into()) {
-                    extra.push((id, PrimitiveRef::InstanceHalo(i as u32)));
-                }
-            }
-        }
-        extra.sort_unstable_by_key(|row| row.0);
+        let range = |base: ShapeId, len: usize| base..base + len as u64;
         Self {
-            extra,
-            ordered_vias,
-            ordered_instances,
+            wires: range(s.wire_base_shape_id(), s.wires().len()),
+            vias: range(s.via_base_shape_id(), s.via_instances().len()),
         }
     }
 
     pub fn find(&self, s: &GeometrySnapshot, id: ShapeId) -> Option<PrimitiveRef> {
-        if self.ordered_vias {
-            if let Ok(i) = s.via_instances().binary_search_by_key(&id, |v| v.shape_id) {
-                return Some(PrimitiveRef::ViaPart {
-                    via_idx: i as u32,
-                    local_rect_idx: 0,
-                });
+        if self.wires.contains(&id) {
+            return Some(PrimitiveRef::WireSegment((id - self.wires.start) as u32));
+        }
+        if self.vias.contains(&id) {
+            return Some(PrimitiveRef::ViaPart {
+                via_idx: (id - self.vias.start) as u32,
+                local_rect_idx: 0,
+            });
+        }
+        let instances = s.instances();
+        match instances.binary_search_by_key(&id, |inst| inst.shape_id) {
+            Ok(i) => Some(PrimitiveRef::InstanceBBox(i as u32)),
+            Err(pos) => {
+                let i = pos.checked_sub(1)?;
+                let inst = &instances[i];
+                (inst.has_halo != 0 && id == inst.shape_id + 1)
+                    .then_some(PrimitiveRef::InstanceHalo(i as u32))
             }
         }
-        if self.ordered_instances {
-            if let Ok(i) = s
-                .instances()
-                .binary_search_by_key(&id, |inst| inst.shape_id)
-            {
-                return Some(PrimitiveRef::InstanceBBox(i as u32));
-            }
-        }
-        let i = self.extra.binary_search_by_key(&id, |row| row.0).ok()?;
-        Some(self.extra[i].1)
-    }
-
-    pub fn bytes(&self) -> usize {
-        self.extra.capacity() * size_of::<(ShapeId, PrimitiveRef)>()
     }
 }
 

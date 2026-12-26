@@ -1,9 +1,17 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { findInvalidSnapshotManifest } from './chipViewerManifest'
+import { assertContainedPath, findInvalidSnapshotManifest } from './chipViewerManifest'
 
 const common = {
   shape_count: '10',
@@ -25,6 +33,7 @@ const v2 = {
   via_instance_count: '0',
   master_geom_count: '1',
   via_geom_count: '0',
+  wire_count: '0',
   masters_geom: 'geometry.masters_geom.bin',
   masters_rects: 'geometry.masters_rects.bin',
   vias_geom: 'geometry.vias_geom.bin',
@@ -32,6 +41,7 @@ const v2 = {
   instances: 'geometry.instances.bin',
   via_instances: 'geometry.vias.bin',
   grids: 'geometry.grids.txt',
+  wires: 'geometry.wires.bin',
 }
 
 describe('geometry snapshot manifest', () => {
@@ -52,6 +62,48 @@ describe('geometry snapshot manifest', () => {
 
   afterAll(async () => {
     await rm(root, { recursive: true, force: true })
+  })
+
+  it('rechecks the canonical path when ECC publishes the manifest after ENOENT', async () => {
+    const path = join(geometry, 'geometry.manifest')
+    const temporary = `${path}.tmp`
+    await writeFile(temporary, '')
+    let probes = 0
+    const publish = async (candidate: string) => {
+      if (candidate !== path) return realpath(candidate)
+      probes++
+      try {
+        return await realpath(candidate)
+      } catch (error) {
+        await rename(temporary, path)
+        throw error
+      }
+    }
+    await expect(
+      assertContainedPath(geometry, path, publish, 'Manifest'),
+    ).resolves.toBeUndefined()
+    expect(probes).toBe(2)
+  })
+
+  it('rejects a dangling link and an escape on the canonical retry', async () => {
+    const dangling = join(geometry, 'dangling')
+    await symlink(join(geometry, 'missing'), dangling)
+    await expect(
+      assertContainedPath(geometry, dangling, realpath, 'Manifest'),
+    ).rejects.toThrow('outside')
+
+    const path = join(geometry, 'retry.bin')
+    const replace = async (candidate: string) => {
+      if (candidate !== path) return realpath(candidate)
+      if (!existsSync(path)) {
+        await writeFile(path, '')
+        throw Object.assign(new Error('not published'), { code: 'ENOENT' })
+      }
+      return join(root, 'outside.bin')
+    }
+    await expect(
+      assertContainedPath(geometry, path, replace, 'Manifest'),
+    ).rejects.toThrow('outside')
   })
 
   function validate(entries: Record<string, string>) {
@@ -77,6 +129,12 @@ describe('geometry snapshot manifest', () => {
     expect(await validate(v2)).toBeNull()
   })
 
+  it('rejects unknown versions even with all instanced sidecars', async () => {
+    expect(await validate({ ...v2, schema_version: '99' })).toBe(
+      'manifest schema_version 99 is unsupported; expected 1 or 2',
+    )
+  })
+
   it.each(Object.keys(v2))('rejects a missing v2 key: %s', async (key) => {
     const entries: Record<string, string> = { ...v2 }
     delete entries[key]
@@ -88,6 +146,7 @@ describe('geometry snapshot manifest', () => {
     'via_instance_count',
     'master_geom_count',
     'via_geom_count',
+    'wire_count',
   ])('validates v2 %s as a non-negative integer', async (key) => {
     expect(await validate({ ...v2, [key]: '-1' })).toBe(
       `manifest ${key} is not a non-negative integer: -1`,
@@ -100,7 +159,7 @@ describe('geometry snapshot manifest', () => {
     )
   })
 
-  it.each(['masters_rects', 'via_instances', 'grids', 'layers'])(
+  it.each(['masters_rects', 'via_instances', 'wires', 'grids', 'layers'])(
     'rejects a missing v2 sidecar for %s',
     async (key) => {
       expect(await validate({ ...v2, [key]: 'missing.bin' })).toBe(
@@ -112,6 +171,7 @@ describe('geometry snapshot manifest', () => {
   it.each([
     ['instances', '../outside.bin'],
     ['vias_geom', 'linked.bin'],
+    ['wires', 'linked.bin'],
     ['layers', '../outside.bin'],
   ])('rejects v2 sidecar escapes through %s', async (key, path) => {
     expect(await validate({ ...v2, [key]: path })).toContain(

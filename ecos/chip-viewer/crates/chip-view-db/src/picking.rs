@@ -2,7 +2,8 @@ use super::*;
 
 impl ChipViewDb {
     /// Hit-test the actual geometry, including individual via parts and cell details.
-    /// V2 draws layers in the supplied order, then primitives in logical order;
+    /// Instanced snapshots draw layers in the supplied order, then flat shapes,
+    /// compact wires, instance details and via parts in logical order;
     /// V1 retains its global snapshot order. Return the topmost hit first.
     pub fn pick_primitives_where(
         &self,

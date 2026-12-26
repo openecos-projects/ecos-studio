@@ -287,39 +287,17 @@ fn is_hardware_adapter(info: &wgpu::AdapterInfo) -> bool {
     ) && !is_software_adapter(info)
 }
 
-fn probe_hardware_adapter(
-    backends: wgpu::Backends,
-) -> (Option<wgpu::AdapterInfo>, Option<wgpu::AdapterInfo>) {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends,
-        ..Default::default()
-    });
-    let mut first_info = None;
-    let mut hardware_info = None;
-
-    for adapter in instance.enumerate_adapters(backends) {
-        let info = adapter.get_info();
-        eprintln!(
-            "ECOS GPU probe: backend={:?}, type={:?}, name={}, driver={}",
-            info.backend, info.device_type, info.name, info.driver
-        );
-        if first_info.is_none() {
-            first_info = Some(info.clone());
-        }
-        if is_hardware_adapter(&info) && hardware_info.is_none() {
-            hardware_info = Some(info);
-        }
-    }
-
-    (hardware_info, first_info)
-}
-
 fn print_startup_diagnostics(
     env: &GraphicsEnvironment,
-    hardware_adapter: Option<&wgpu::AdapterInfo>,
-    fallback_adapter: Option<&wgpu::AdapterInfo>,
+    cc: &eframe::CreationContext<'_>,
     render_mode: RenderMode,
 ) {
+    let adapter = cc
+        .wgpu_render_state
+        .as_ref()
+        .map(|rs| rs.adapter.get_info());
+    let hardware_adapter = adapter.as_ref().filter(|info| is_hardware_adapter(info));
+    let fallback_adapter = adapter.as_ref().filter(|_| hardware_adapter.is_none());
     let platform = if env.is_wsl {
         "WSL2 / WSLg"
     } else if cfg!(target_os = "linux") {
@@ -410,32 +388,30 @@ fn print_startup_diagnostics(
 pub fn select_adapter_from_candidates(
     adapters: &[wgpu::Adapter],
     surface: Option<&wgpu::Surface<'_>>,
+    require_hardware: bool,
 ) -> Result<wgpu::Adapter, String> {
-    for adapter in adapters {
-        let info = adapter.get_info();
-        let surface_ok = surface.map_or(true, |s| adapter.is_surface_supported(s));
-        if surface_ok && is_hardware_adapter(&info) {
-            eprintln!(
-                "ECOS eframe: selected hardware GPU '{}' ({:?})",
-                info.name, info.backend
-            );
-            return Ok(adapter.clone());
-        }
-    }
+    let compatible = adapters
+        .iter()
+        .filter(|adapter| surface.is_none_or(|s| adapter.is_surface_supported(s)))
+        .map(|adapter| (adapter, is_hardware_adapter(&adapter.get_info())));
+    preferred_adapter(compatible, require_hardware).cloned()
+}
 
-    for adapter in adapters {
-        let info = adapter.get_info();
-        let surface_ok = surface.map_or(true, |s| adapter.is_surface_supported(s));
-        if surface_ok {
-            eprintln!(
-                "ECOS eframe: fallback to surface-compatible adapter '{}' ({:?})",
-                info.name, info.backend
-            );
-            return Ok(adapter.clone());
+fn preferred_adapter<T>(
+    compatible: impl Iterator<Item = (T, bool)>,
+    require_hardware: bool,
+) -> Result<T, String> {
+    let mut fallback = None;
+    for (adapter, hardware) in compatible {
+        if hardware {
+            return Ok(adapter);
         }
+        fallback.get_or_insert(adapter);
     }
-
-    Err("No surface-compatible graphics adapter found".to_string())
+    if require_hardware {
+        return Err("No hardware graphics adapter found".into());
+    }
+    fallback.ok_or_else(|| "No surface-compatible graphics adapter found".into())
 }
 
 pub fn create_native_options(
@@ -445,9 +421,14 @@ pub fn create_native_options(
     let perf_fullscreen = env_flag_requested(std::env::var("ECOS_PERF_FULLSCREEN").ok().as_deref());
     match render_mode {
         RenderMode::Gpu => {
+            let allow_software_gpu = env_flag_requested(
+                std::env::var("ECOS_PERF_ALLOW_SOFTWARE_GPU")
+                    .ok()
+                    .as_deref(),
+            );
             let adapter_selector: egui_wgpu::NativeAdapterSelectorMethod = std::sync::Arc::new(
                 move |adapters: &[wgpu::Adapter], surface: Option<&wgpu::Surface<'_>>| {
-                    select_adapter_from_candidates(adapters, surface)
+                    select_adapter_from_candidates(adapters, surface, !allow_software_gpu)
                 },
             );
 
@@ -514,7 +495,10 @@ fn take_ipc_token(cli_token: Option<String>) -> Option<String> {
     cli_token.or_else(|| env_token.filter(|token| !token.is_empty()))
 }
 
+mod first_frame;
+
 fn main() -> Result<()> {
+    first_frame::start();
     let mut args = Args::parse();
     // Remove the token while startup is still single-threaded and before any child can inherit it.
     let ipc_token = take_ipc_token(args.ipc_token.take());
@@ -526,12 +510,6 @@ fn main() -> Result<()> {
         .ok()
         .map(|v| canvas_gpu::env_flag_requested(Some(&v)))
         .unwrap_or(false);
-    let allow_software_gpu = env_flag_requested(
-        std::env::var("ECOS_PERF_ALLOW_SOFTWARE_GPU")
-            .ok()
-            .as_deref(),
-    );
-
     let env_mode = std::env::var("ECOS_RENDER_MODE").ok().and_then(|v| {
         match v.to_ascii_lowercase().as_str() {
             "gpu" => Some(RenderMode::Gpu),
@@ -549,32 +527,15 @@ fn main() -> Result<()> {
 
     let wgpu_backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
 
-    let (render_mode, hardware_adapter, fallback_adapter) = if forced_egui_only {
-        (RenderMode::EguiOnly, None, None)
+    let render_mode = if forced_egui_only {
+        RenderMode::EguiOnly
     } else if args.render_mode == Some(RenderMode::Software)
         || env_mode == Some(RenderMode::Software)
     {
-        let (hw, fb) = probe_hardware_adapter(wgpu_backends);
-        (RenderMode::Software, hw, fb)
-    } else if args.render_mode == Some(RenderMode::Gpu) || env_mode == Some(RenderMode::Gpu) {
-        let (hw, fb) = probe_hardware_adapter(wgpu_backends);
-        (RenderMode::Gpu, hw, fb)
+        RenderMode::Software
     } else {
-        let (hw, fb) = probe_hardware_adapter(wgpu_backends);
-        if hw.is_some() {
-            (RenderMode::Gpu, hw, fb)
-        } else {
-            (RenderMode::EguiOnly, hw, fb)
-        }
+        RenderMode::Gpu
     };
-
-    print_startup_diagnostics(
-        &env,
-        hardware_adapter.as_ref(),
-        fallback_adapter.as_ref(),
-        render_mode,
-    );
-    eprintln!("ECOS eframe: selected mode = {:?}", render_mode);
 
     let mut native_options = create_native_options(render_mode, wgpu_backends);
 
@@ -590,6 +551,7 @@ fn main() -> Result<()> {
             "Chip Viewer · Replay",
             native_options,
             Box::new(move |cc| {
+                print_startup_diagnostics(&env, cc, render_mode);
                 app::install_cjk_fonts(&cc.egui_ctx);
                 replay.configure_theme(&cc.egui_ctx, args.theme);
                 replay.configure_renderer(cc);
@@ -600,67 +562,51 @@ fn main() -> Result<()> {
     }
 
     let ipc_token_for_fallback = ipc_token.clone();
-    let manifest = args.manifest.clone();
     let edit_domain = EditDomain::launch(&args.mode, args.edit_domain);
-    let edit_command_dir = args.edit_command_dir.clone();
-    let edit_result_dir = args.edit_result_dir.clone();
-    let edit_dirty = args.edit_dirty;
-    let macro_staging_file = args.macro_staging_file.clone();
-    let drc_data = args.drc_data.clone();
-    let drc_statis = args.drc_statis.clone();
-    let antenna_data = args.antenna_data.clone();
-    let antenna_statis = args.antenna_statis.clone();
-    let lvs_data = args.lvs_data.clone();
-    let map_root = args.map_root.clone();
-    let sta_feature_dir = args.sta_feature_dir.clone();
+    let receiver = ChipViewerApp::spawn_loader(args.manifest.clone(), edit_domain);
 
     let run_result = eframe::run_native(
         "Chip Viewer",
         native_options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            let supports_canvas = cc
+                .wgpu_render_state
+                .as_ref()
+                .is_some_and(|rs| rs.device.limits().max_storage_buffers_per_shader_stage >= 1);
             let actual_render_mode = match render_mode {
-                RenderMode::Gpu => {
-                    let has_wgpu = _cc.wgpu_render_state.as_ref().is_some_and(|rs| {
-                        let limits = rs.device.limits();
-                        let info = rs.adapter.get_info();
-                        limits.max_storage_buffers_per_shader_stage >= 1
-                            && (is_hardware_adapter(&info) || allow_software_gpu)
-                    });
-                    if has_wgpu {
-                        RenderMode::Gpu
-                    } else {
-                        RenderMode::EguiOnly
-                    }
-                }
-                RenderMode::Software => RenderMode::Software,
-                RenderMode::EguiOnly => RenderMode::EguiOnly,
+                RenderMode::Gpu if !supports_canvas => RenderMode::EguiOnly,
+                mode => mode,
             };
-
-            app::install_cjk_fonts(&_cc.egui_ctx);
+            print_startup_diagnostics(&env, cc, actual_render_mode);
+            app::install_cjk_fonts(&cc.egui_ctx);
             Ok(Box::new(
-                ChipViewerApp::open(
-                    manifest,
+                ChipViewerApp::open_with_receiver(
+                    receiver,
+                    args.manifest,
                     edit_domain,
-                    args.readonly_while_running,
-                    edit_command_dir,
-                    edit_result_dir,
-                    edit_dirty,
-                    macro_staging_file,
-                    drc_data,
-                    drc_statis,
-                    antenna_data,
-                    antenna_statis,
-                    lvs_data,
-                    map_root,
-                    sta_feature_dir,
-                    _cc.wgpu_render_state
-                        .as_ref()
-                        .map(|s| s.target_format)
-                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
-                    actual_render_mode,
+                    app::ViewerLaunch {
+                        readonly_while_running: args.readonly_while_running,
+                        edit_command_dir: args.edit_command_dir,
+                        edit_result_dir: args.edit_result_dir,
+                        initial_session_dirty: args.edit_dirty,
+                        macro_staging_path: args.macro_staging_file,
+                        drc_data_path: args.drc_data,
+                        drc_statis_path: args.drc_statis,
+                        antenna_data_path: args.antenna_data,
+                        antenna_statis_path: args.antenna_statis,
+                        lvs_data_path: args.lvs_data,
+                        map_root_path: args.map_root,
+                        sta_feature_dir: args.sta_feature_dir,
+                        target_format: cc
+                            .wgpu_render_state
+                            .as_ref()
+                            .map(|s| s.target_format)
+                            .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
+                        render_mode: actual_render_mode,
+                    },
                 )
                 .with_theme(args.theme)
-                .with_studio_ipc(args.ipc_port, ipc_token, &_cc.egui_ctx),
+                .with_studio_ipc(args.ipc_port, ipc_token, &cc.egui_ctx),
             ))
         }),
     );
@@ -958,8 +904,29 @@ mod tests {
     }
 
     #[test]
+    fn adapter_policy_prefers_hardware_and_requires_explicit_software_opt_in() {
+        let software = [("llvmpipe", false), ("softpipe", false)];
+        assert_eq!(
+            preferred_adapter(software.into_iter(), true).unwrap_err(),
+            "No hardware graphics adapter found"
+        );
+        assert_eq!(
+            preferred_adapter(software.into_iter(), false).unwrap(),
+            "llvmpipe"
+        );
+        for required in [false, true] {
+            let mixed = software.into_iter().chain([("gpu", true)]);
+            assert_eq!(preferred_adapter(mixed, required).unwrap(), "gpu");
+        }
+    }
+
+    #[test]
     fn test_select_adapter_from_candidates_empty_returns_err() {
-        let result = select_adapter_from_candidates(&[], None);
+        assert_eq!(
+            select_adapter_from_candidates(&[], None, true).unwrap_err(),
+            "No hardware graphics adapter found"
+        );
+        let result = select_adapter_from_candidates(&[], None, false);
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err(),

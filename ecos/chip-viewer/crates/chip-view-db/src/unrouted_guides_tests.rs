@@ -10,6 +10,7 @@ fn point(x: i32, y: i32) -> Point32 {
 struct Geometry {
     shapes: Vec<ShapeRecord>,
     owners: Vec<OwnerRef>,
+    wires: Vec<chipgeom_format::WireSegmentRecord>,
     names: Vec<(u8, u64, String)>,
 }
 
@@ -74,8 +75,11 @@ impl Geometry {
             self.names.iter().cloned(),
         );
         build_unrouted_net_guides(
-            &self.shapes,
-            &self.owners,
+            GuideGeometry {
+                shapes: &self.shapes,
+                owners: &self.owners,
+                wires: &self.wires,
+            },
             &name_index,
             &NetMetadataIndex::from_nets(nets),
             endpoints,
@@ -798,6 +802,26 @@ fn legacy_clock_polarity_considers_io_inputs_and_outputs() {
     let conflicting = guides_for(&[("", "CLK_OUT"), ("BUF", "Z"), ("missing", "Y")]);
     assert_eq!(conflicting.len(), 1);
     assert!(!conflicting[0].directed);
+}
+
+#[test]
+fn compact_routing_suppresses_flylines() {
+    let mut geometry = Geometry::default();
+    geometry.pin("a", "Y", point(0, 0));
+    geometry.pin("b", "A", point(10, 0));
+    let endpoints = [
+        endpoint("n", "a", "Y", "output"),
+        endpoint("n", "b", "A", "input"),
+    ];
+    geometry
+        .names
+        .push((OwnerType::NetWireSegment as u8, 42, "n".into()));
+    assert_eq!(geometry.guides(&endpoints, &[], None).len(), 1);
+    geometry.wires.push(chipgeom_format::WireSegmentRecord {
+        owner_id: 42,
+        ..Default::default()
+    });
+    assert!(geometry.guides(&endpoints, &[], None).is_empty());
 }
 
 #[test]

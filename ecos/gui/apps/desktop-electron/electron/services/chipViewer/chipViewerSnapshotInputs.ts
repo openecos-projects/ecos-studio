@@ -5,6 +5,7 @@ import type {
   ChipViewerSnapshotPaths,
   WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
+import { canMaterialize } from './chipViewerMaterialize'
 import { isPathWithinRoot } from '../pathScope'
 import {
   assertContainedPath,
@@ -124,6 +125,7 @@ export function isDefViewStep(step: unknown): boolean {
 type ChipViewerMode = NonNullable<ChipViewerOpenRequest['mode']>
 
 interface SnapshotResolverOptions {
+  materialize(workspacePath: string, step: string): Promise<void>
   resolveStepInfo(step: string, workspacePath?: string): Promise<WorkspaceStepInfoResult>
   fileExists(path: string): boolean
   readTextFile(path: string): Promise<string>
@@ -189,12 +191,7 @@ export class ChipViewerSnapshotResolver {
     return firstPath === secondPath
   }
 
-  private async resolveSnapshotInputs(
-    projectPath: string,
-    step: string,
-    mode: ChipViewerMode,
-    fixedScope = false,
-  ): Promise<SnapshotInputs> {
+  private async resolveLayout(projectPath: string, step: string, fixedScope: boolean) {
     const layoutInfo = await this.options.resolveStepInfo(
       step,
       fixedScope ? projectPath : undefined,
@@ -222,6 +219,57 @@ export class ChipViewerSnapshotResolver {
         'Geometry manifest',
       )
     }
+    return { layoutInfo, dbPath, defPath, gdsPath, imagePath, stepLabel, manifestPath }
+  }
+
+  /** Resolve against the published workspace, never the currently focused tab. */
+  async prewarmCandidate(projectPath: string, step: string) {
+    const { materialization } = await this.resolveCandidate(projectPath, step, true)
+    return materialization
+  }
+
+  private async resolveCandidate(projectPath: string, step: string, fixedScope: boolean) {
+    const layout = await this.resolveLayout(projectPath, step, fixedScope)
+    if (!layout.manifestPath || this.options.fileExists(layout.manifestPath)) {
+      return { layout, materialization: null }
+    }
+    const possible = await canMaterialize(
+      this.options,
+      projectPath,
+      layout.manifestPath,
+      layout.stepLabel,
+      layout.defPath && !layout.layoutInfo.missing.includes(layout.defPath)
+        ? layout.defPath
+        : null,
+    )
+    // Canonicalize before the final existence check and synchronous in-flight lookup.
+    const workspace = possible ? await this.options.realPath(projectPath) : null
+    const materialization =
+      workspace && !this.options.fileExists(layout.manifestPath)
+        ? { workspace, step: layout.stepLabel }
+        : null
+    return { layout, materialization }
+  }
+
+  private async resolveSnapshotInputs(
+    projectPath: string,
+    step: string,
+    mode: ChipViewerMode,
+    fixedScope: boolean,
+  ): Promise<SnapshotInputs> {
+    const candidate = await this.resolveCandidate(projectPath, step, fixedScope)
+    let layout = candidate.layout
+    if (candidate.materialization) {
+      const { workspace, step: label } = candidate.materialization
+      await this.options.materialize(workspace, label)
+      // Re-read the same workspace even if Studio changed tabs while ECC held the lock.
+      layout = await this.resolveLayout(projectPath, step, true)
+      if (!layout.manifestPath || !this.options.fileExists(layout.manifestPath)) {
+        throw new Error(`ECC did not publish a geometry manifest for ${step}`)
+      }
+    }
+    const { layoutInfo, dbPath, defPath, gdsPath, imagePath, stepLabel, manifestPath } =
+      layout
     const viewManifest =
       mode === 'view' && manifestPath && this.options.fileExists(manifestPath)
         ? manifestPath

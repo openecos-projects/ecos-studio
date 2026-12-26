@@ -60,6 +60,7 @@ import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
 import { readWorkspaceFlowFile } from './eccCli/persistedState'
 
 interface BackendWorkspaceServiceOptions {
+  onOverviewPublished?: (workspaceRoot: string, overview: WorkspaceOverviewCore) => void
   workspaceRootProvider: {
     getProjectRoot(): Promise<string>
   }
@@ -207,6 +208,7 @@ export class BackendWorkspaceService {
           current.workspaceRoot = workspaceRoot
           this.observeWorkspace(current, workspaceRoot, watchedRoots)
           current.coalescedRequests = 0
+          this.options.onOverviewPublished?.(workspaceRoot, publishedResult.overview)
         }
         return canPublish && current.generation !== result.generation
           ? { ...result, generation: current.generation }

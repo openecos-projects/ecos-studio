@@ -43,6 +43,7 @@ const GEOMETRY_SCHEMAS = {
       'via_instance_count',
       'master_geom_count',
       'via_geom_count',
+      'wire_count',
     ],
     requiredFiles: [
       ...COMMON_FILE_KEYS,
@@ -53,6 +54,7 @@ const GEOMETRY_SCHEMAS = {
       'instances',
       'via_instances',
       'grids',
+      'wires',
     ],
     optionalFiles: COMMON_OPTIONAL_FILE_KEYS,
   },
@@ -93,18 +95,21 @@ export async function assertContainedPath(
   let candidate = root
   for (const segment of relative(root, path).split(sep).filter(Boolean)) {
     candidate = join(candidate, segment)
+    let canonical: string
     try {
-      const canonical = await realPath(candidate)
-      if (!isPathWithinRoot(canonical, canonicalRoot)) throw outside()
+      canonical = await realPath(candidate)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const entry = await lstat(candidate).catch((cause: NodeJS.ErrnoException) => {
         if (cause.code !== 'ENOENT') throw cause
       })
-      // A dangling symlink is different from an output that has yet to be written.
-      if (entry) throw outside()
-      return
+      if (!entry) return
+      if (entry.isSymbolicLink()) throw outside()
+      // ECC may have atomically published this segment since ENOENT. Retry once,
+      // checking its actual destination and every remaining segment as usual.
+      canonical = await realPath(candidate)
     }
+    if (!isPathWithinRoot(canonical, canonicalRoot)) throw outside()
   }
 }
 
@@ -163,7 +168,7 @@ export async function findInvalidSnapshotManifest(
     return `manifest schema_version ${schemaVersion} is unsupported; expected 1 or 2`
   }
   if (version === 2 && values.has('view')) {
-    return 'manifest schema_version 2 must not contain view'
+    return `manifest schema_version ${version} must not contain view`
   }
   const { requiredNumbers, requiredFiles, optionalFiles } = GEOMETRY_SCHEMAS[version]
 
@@ -187,7 +192,8 @@ export async function findInvalidSnapshotManifest(
     }
   }
 
-  for (const key of [...requiredFiles, ...optionalFiles]) {
+  const displayFiles = [...values.keys()].filter((key) => key.startsWith('display.'))
+  for (const key of [...requiredFiles, ...optionalFiles, ...displayFiles]) {
     const value = values.get(key)
     if (!value) {
       if (requiredFiles.includes(key)) {

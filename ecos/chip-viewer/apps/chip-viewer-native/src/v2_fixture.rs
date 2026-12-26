@@ -26,7 +26,18 @@ struct Files<'a> {
 
 impl Files<'_> {
     fn write<T: bytemuck::Pod>(&self, key: &str, kind: GeometryFileKind, records: &[T]) {
+        self.write_table(key, kind, records, 0);
+    }
+
+    fn write_table<T: bytemuck::Pod>(
+        &self,
+        key: &str,
+        kind: GeometryFileKind,
+        records: &[T],
+        reserved0: ShapeId,
+    ) {
         let header = GeometryFileHeader {
+            reserved0,
             magic: GEOMETRY_FILE_MAGIC,
             schema_version: self.version,
             header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
@@ -141,21 +152,20 @@ impl Files<'_> {
                 ..Default::default()
             }),
         );
-        self.write(
+        self.write_table(
             "vias",
             ViaInstances,
             &[ViaInstanceRecord {
-                shape_id: 3,
                 owner_id: VIA_OWNER,
                 x: 500,
                 y: 400,
-                world_bbox: rect(420, 330, 580, 470),
                 flags: FIXED,
                 mask_bottom: 1,
                 mask_cut: 2,
                 mask_top: 3,
                 ..Default::default()
             }],
+            3,
         );
     }
 
@@ -224,20 +234,24 @@ impl Files<'_> {
             add(1, rect(140, 140, 600, 600), OwnerType::Obs, 8, 8, 2, 0, 0);
             add(0, PAD, OwnerType::InstanceBBox, 9, 9, 6, 0, 0);
         }
-        add(
-            1,
-            rect(200, 350, 850, 420),
-            OwnerType::NetWireSegment,
-            7,
-            0,
-            0,
-            FIXED,
-            0,
-        );
+        let wire = rect(200, 350, 850, 420);
         let extra = if v2 {
             self.placements();
-            "instance_count=2\nvia_instance_count=1\nmaster_geom_count=2\nvia_geom_count=1\nmasters_geom=mg\nmasters_rects=mr\ninstances=cells\nvias_geom=vg\nvias_rects=vr\nvia_instances=vias"
+            self.write_table(
+                "wires",
+                Wires,
+                &[WireSegmentRecord {
+                    owner_id: 7,
+                    layer_id: 1,
+                    flags: FIXED,
+                    rect: wire,
+                    ..Default::default()
+                }],
+                2,
+            );
+            "wire_count=1\nwires=wires\ninstance_count=2\nvia_instance_count=1\nmaster_geom_count=2\nvia_geom_count=1\nmasters_geom=mg\nmasters_rects=mr\ninstances=cells\nvias_geom=vg\nvias_rects=vr\nvia_instances=vias"
         } else {
+            add(1, wire, OwnerType::NetWireSegment, 7, 0, 0, FIXED, 0);
             for (layer, bbox) in [
                 (1, rect(420, 355, 580, 445)),
                 (2, rect(475, 375, 525, 425)),
@@ -404,6 +418,10 @@ mod v2_regressions {
             assert_eq!(macro_shape.bbox, rect(100, 100, 700, 700));
             assert_eq!(v2.primitive_name(&macro_shape), Some("U1"));
 
+            assert_eq!(
+                v2.resolve_shape_id(2).unwrap().primitive,
+                chip_view_db::PrimitiveRef::WireSegment(0)
+            );
             let via_parts = v2.shape_parts(3).collect::<Vec<_>>();
             assert_eq!(
                 via_parts.len(),

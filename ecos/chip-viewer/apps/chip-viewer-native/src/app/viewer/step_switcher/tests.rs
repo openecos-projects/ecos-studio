@@ -234,9 +234,10 @@ fn step_handoff_preserves_matching_cameras_and_reselects_the_analysis_dock() {
 #[test]
 fn clean_step_switch_applies_supplied_edit_domain_after_reload() {
     let (root, mut viewer) = close_test_loaded_viewer("switch-wire-domain");
+    viewer.step_catalog = StepCatalog::discover(&manifest(&root, "05_place_ecc"));
+    // Published by ECC after the original catalog was built.
     let path = manifest(&root, "10_routing_ecc");
     write_empty_snapshot(path.parent().unwrap(), false);
-    viewer.step_catalog = StepCatalog::discover(&path);
     let switch = |viewer: &mut LoadedViewer| {
         viewer.request_studio_step(
             "routing",

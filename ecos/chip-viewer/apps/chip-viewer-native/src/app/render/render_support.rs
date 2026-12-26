@@ -3252,8 +3252,12 @@ pub(super) fn diagnostics_lines(
 ) -> Vec<String> {
     let mut lines = vec![
         format!("mmap bytes: {}", memory.mapped_bytes.total()),
+        format!("decoded heap bytes: {}", memory.decoded_heap_bytes),
         format!("index bytes: {}", memory.index_bytes.total_bytes),
-        format!("total memory: {}", memory.mapped_plus_index_bytes),
+        format!(
+            "total memory: {}",
+            memory.mapped_plus_index_bytes + memory.decoded_heap_bytes
+        ),
         format!("view tiles: {view_tile_count}"),
         cache_stats_line("exact cache", exact_cache),
         cache_stats_line("tile cache", tile_cache),

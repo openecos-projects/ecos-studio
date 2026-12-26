@@ -98,7 +98,7 @@ impl SynthesizedGrids {
     /// V1 already stores these lines as flat shapes.
     pub fn from_snapshot(snapshot: &GeometrySnapshot) -> Self {
         let mut result = Self::empty();
-        if !snapshot.is_v2() || snapshot.grid_metadata().is_empty() {
+        if !snapshot.is_instanced() || snapshot.grid_metadata().is_empty() {
             return result;
         }
         let mut core = None;

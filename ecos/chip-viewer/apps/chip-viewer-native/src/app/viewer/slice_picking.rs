@@ -59,7 +59,7 @@ impl LoadedViewer {
         let layers = LayerRenderIndex::new(&self.layers);
         let mut cache =
             OwnerCategoryCache::new(self.clock_drivers.clone(), self.special_paths.clone());
-        let cycle = self.db.snapshot().is_v2();
+        let cycle = self.db.snapshot().is_instanced();
         let mut hits = Vec::new();
         for (order, shape) in query_layer_ids.iter().enumerate().flat_map(|(order, &id)| {
             self.db

@@ -250,7 +250,7 @@ impl LoadedViewer {
             .entries
             .entry(key)
             .or_insert_with(|| {
-                if self.db.snapshot().is_v2() {
+                if self.db.snapshot().is_instanced() {
                     let bounds = self
                         .db
                         .shape_parts(shape.shape_id)

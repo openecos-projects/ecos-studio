@@ -805,7 +805,7 @@ fn instance_master_name(db: &ChipViewDb, shape: &ResolvedPrimitive) -> Option<St
 
 /// The placed `InstanceBBox` primitive for an instance name, if any.
 pub(crate) fn instance_shape(db: &ChipViewDb, instance: &str) -> Option<ResolvedPrimitive> {
-    if db.snapshot().is_v2() {
+    if db.snapshot().is_instanced() {
         return (0..db.snapshot().instances().len())
             .filter_map(|index| {
                 db.resolve_primitive(chip_view_db::PrimitiveRef::InstanceBBox(index as u32))

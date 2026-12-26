@@ -149,7 +149,7 @@ pub(in crate::app::cpu_scene) fn collect_labels(
     request: &SceneRequest,
     is_current: &(impl Fn() -> bool + Sync),
 ) -> Option<Arc<ShapeLabelCollector>> {
-    if request.db.snapshot().is_v2() {
+    if request.db.snapshot().is_instanced() {
         // Do not materialize all expanded references just to refresh labels.
         let mut chunks = Vec::new();
         stream::run_records(

@@ -8,6 +8,7 @@ fn table<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKind, recor
         magic: GEOMETRY_FILE_MAGIC,
         schema_version: GEOMETRY_SCHEMA_VERSION_V2,
         header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
+        reserved0: u64::from(kind == GeometryFileKind::ViaInstances),
         file_kind: kind as u16,
         record_size: size_of::<T>() as u32,
         record_count: records.len() as u64,
@@ -24,7 +25,7 @@ fn snapshot(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
     fs::write(dir.join("grids"), "").unwrap();
     fs::write(dir.join("manifest"), "schema_version=2\ngrids=grids\nshape_count=0\nowner_count=0\npayload_size=0\n\
-        instance_count=1\nvia_instance_count=1\nmaster_geom_count=1\nvia_geom_count=1\n\
+        wire_count=0\nwires=wires\ninstance_count=1\nvia_instance_count=1\nmaster_geom_count=1\nvia_geom_count=1\n\
         meta=meta\nshapes=shapes\nowners=owners\npayload=payload\nnames=names\nname_index=index\nsidmap=sidmap\n\
         masters_geom=mg\nmasters_rects=mr\ninstances=cells\nvias_geom=vg\nvias_rects=vr\nvia_instances=vias\n").unwrap();
     table(
@@ -36,6 +37,7 @@ fn snapshot(dir: &Path) {
             ..Default::default()
         }],
     );
+    table::<WireSegmentRecord>(dir, "wires", Wires, &[]);
     table::<ShapeRecord>(dir, "shapes", Shapes, &[]);
     table::<OwnerRef>(dir, "owners", Owners, &[]);
     table::<GeometrySidMapRecord>(dir, "sidmap", SidMap, &[]);
@@ -93,15 +95,8 @@ fn snapshot(dir: &Path) {
         ..Default::default()
     };
     let placement = ViaInstanceRecord {
-        shape_id: 1,
         x: 10,
         y: 10,
-        world_bbox: Rect32 {
-            lx: 11,
-            ly: 11,
-            hx: 13,
-            hy: 13,
-        },
         ..Default::default()
     };
     table(dir, "vg", ViaGeomTable, &[via]);

@@ -49,6 +49,8 @@ export function artifactDescriptor(
     name: artifact.name,
     ...(sourceRevision === undefined ? {} : { sourceRevision }),
     ...(artifact.stepId ? { stepId: artifact.stepId } : {}),
+    ...(artifact.kind === 'layout_geometry' &&
+      artifact.materializable === true && { materializable: true }),
     ...(timingCorner ? { timingCorner } : {}),
   }
 }

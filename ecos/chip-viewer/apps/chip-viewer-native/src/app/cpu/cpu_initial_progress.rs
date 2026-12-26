@@ -48,7 +48,7 @@ pub(in crate::app::cpu_scene) fn build_initial_scene_with_budget(
     is_current: &(impl Fn() -> bool + Sync),
     within_budget: &impl Fn() -> bool,
 ) -> Option<CpuScene> {
-    if request.db.snapshot().is_v2() {
+    if request.db.snapshot().is_instanced() {
         return primitives::build(request, is_current, within_budget, MAX_CANDIDATES);
     }
     const SHAPES_PER_CHUNK: usize = 32;
@@ -189,7 +189,7 @@ pub(in crate::app::cpu_scene) fn build_ui_initial_scene(
 ) -> Option<CpuScene> {
     const UI_BUDGET: Duration = Duration::from_millis(3);
     let started = Instant::now();
-    if request.db.snapshot().is_v2() {
+    if request.db.snapshot().is_instanced() {
         return primitives::build(
             request,
             &|| true,

@@ -15,6 +15,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PrimitiveRef {
     FlatShape(usize),
+    WireSegment(u32),
     InstanceBBox(u32),
     InstanceHalo(u32),
     InstanceDetail { inst_idx: u32, local_rect_idx: u32 },
@@ -26,17 +27,18 @@ impl PrimitiveRef {
     pub(super) fn logical_order(self) -> (u8, usize, u64) {
         match self {
             Self::FlatShape(i) => (0, i, 0),
-            Self::InstanceBBox(i) => (1, i as usize, 0),
-            Self::InstanceHalo(i) => (1, i as usize, 1),
+            Self::WireSegment(i) => (1, i as usize, 0),
+            Self::InstanceBBox(i) => (2, i as usize, 0),
+            Self::InstanceHalo(i) => (2, i as usize, 1),
             Self::InstanceDetail {
                 inst_idx,
                 local_rect_idx,
-            } => (1, inst_idx as usize, 2 + u64::from(local_rect_idx)),
+            } => (2, inst_idx as usize, 2 + u64::from(local_rect_idx)),
             Self::ViaPart {
                 via_idx,
                 local_rect_idx,
-            } => (2, via_idx as usize, u64::from(local_rect_idx)),
-            Self::GridLine(i) => (3, i as usize, 0),
+            } => (3, via_idx as usize, u64::from(local_rect_idx)),
+            Self::GridLine(i) => (4, i as usize, 0),
         }
     }
 }
@@ -107,10 +109,22 @@ pub fn resolve_primitive(
             // accepting an invalid index into a populated table or a v2 snapshot.
             let owner = match snapshot.owners().get(shape.owner_index as usize) {
                 Some(owner) => *owner,
-                None if !snapshot.is_v2() && snapshot.owners().is_empty() => OwnerRef::default(),
+                None if !snapshot.is_instanced() && snapshot.owners().is_empty() => {
+                    OwnerRef::default()
+                }
                 None => return None,
             };
             (shape.id, shape.layer_id, owner, shape.bbox, shape.flags)
+        }
+        PrimitiveRef::WireSegment(i) => {
+            let wire = snapshot.wires().get(i as usize)?;
+            (
+                snapshot.wire_base_shape_id() + u64::from(i),
+                wire.layer_id,
+                wire.owner(),
+                wire.rect,
+                wire.flags,
+            )
         }
         PrimitiveRef::InstanceBBox(i) => {
             let inst = snapshot.instances().get(i as usize)?;
@@ -201,7 +215,13 @@ pub fn resolve_primitive(
                 ..via_owner(via, master)
             };
             let bbox = transform_via_rect(local.local_rect, via.x, via.y, via.orient);
-            (via.shape_id, local.layer_id, owner, bbox, via.flags)
+            (
+                snapshot.via_base_shape_id() + u64::from(via_idx),
+                local.layer_id,
+                owner,
+                bbox,
+                via.flags,
+            )
         }
         PrimitiveRef::GridLine(i) => {
             let grid = grids.line(i)?;
@@ -269,7 +289,11 @@ impl ChipViewDb {
                 _ => None,
             };
             let count = via.map_or(1, |i| {
-                let v = &self.snapshot.via_instances()[i as usize];
+                let v = self
+                    .snapshot
+                    .via_instances()
+                    .get(i as usize)
+                    .expect("resolved via");
                 self.snapshot.via_geometries()[v.via_master_id as usize].rect_count
             });
             (0..count).filter_map(move |local_rect_idx| match via {
@@ -306,7 +330,9 @@ impl ChipViewDb {
             })
         });
         let lines = self.v2.as_ref().map_or(0, |v| v.grids.lines.len());
-        cells
+        (0..s.wires().len() as u32)
+            .map(PrimitiveRef::WireSegment)
+            .chain(cells)
             .chain(vias)
             .chain((0..lines).map(|i| PrimitiveRef::GridLine(i as u32)))
     }
@@ -420,8 +446,9 @@ impl ChipViewDb {
         let PrimitiveRef::ViaPart { via_idx, .. } = reference else {
             return self.resolve_primitive(reference);
         };
-        let via = &self.snapshot.via_instances()[via_idx as usize];
+        let via = self.snapshot.via_instances().get(via_idx as usize)?;
         let master = &self.snapshot.via_geometries()[via.via_master_id as usize];
+        let bbox = via.world_bbox(master);
         // The writer can retain a placement even when no nonempty part was
         // emitted. Keep it addressable by ID without inventing a drawable part.
         if master.rect_count == 0 {
@@ -432,14 +459,14 @@ impl ChipViewDb {
                 owner_type: OwnerType::Via,
                 owner_id: via.owner_id,
                 owner_ref: via_owner(via, master),
-                bbox: via.world_bbox,
-                geometry: ShapeGeometry::Rect(via.world_bbox),
+                bbox,
+                geometry: ShapeGeometry::Rect(bbox),
                 flags: via.flags,
                 mask: 0,
             });
         }
         let mut result = self.resolve_primitive(reference)?;
-        result.bbox = via.world_bbox;
+        result.bbox = bbox;
         result.geometry = ShapeGeometry::Rect(result.bbox);
         Some(result)
     }
@@ -456,7 +483,7 @@ impl ChipViewDb {
                     .ok()?
                     .checked_add(i)?
             }
-            PrimitiveRef::ViaPart { .. } => u32::MAX,
+            PrimitiveRef::WireSegment(_) | PrimitiveRef::ViaPart { .. } => u32::MAX,
             PrimitiveRef::GridLine(_) => return None,
         };
         Some(ShapeRecord {

@@ -133,6 +133,11 @@ impl ChipViewDb {
     /// traversing the spatial index only for newly exposed world rectangles.
     /// This caches record indices, never pixels, styles or approximate geometry.
     pub fn query_cached_layer_intersect(&self, layer: u16, bounds: Rect32) -> Vec<ShapeId> {
+        // The window cache stores flat record indices only. Instanced layers
+        // use their own spatial indexes and can have multiple parts per ID.
+        if self.snapshot.is_instanced() {
+            return self.query_layer_intersect(layer, bounds);
+        }
         let shapes = self.snapshot.shapes();
         self.query_cached_layer_record_indices(layer, bounds)
             .iter()

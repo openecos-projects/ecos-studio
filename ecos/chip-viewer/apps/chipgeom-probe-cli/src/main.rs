@@ -7,7 +7,7 @@ use anyhow::Result;
 use chip_display::LayerRole;
 use chip_view_db::{
     ChipViewDb, ChipViewMemoryStats, DeltaStats, NearestShape, OpenTimings, OwnerLocalInfo,
-    PrimitiveDetailMode, PrimitiveRef, ShapeGeometry, SnapshotStats,
+    ShapeGeometry, SnapshotStats,
 };
 use chipgeom_format::{
     OwnerRef, OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
@@ -629,11 +629,16 @@ fn query_owner_type(
         .map(|s| s.id)
         .or_else(|| match kind {
             // Don't expand all cell interiors to find the first via or grid.
+            OwnerType::NetWireSegment | OwnerType::SpecialWireSegment => snapshot
+                .wires()
+                .iter()
+                .position(|w| w.owner_type() == kind)
+                .map(|i| snapshot.wire_base_shape_id() + i as u64),
             OwnerType::Via => snapshot
                 .via_instances()
                 .iter()
-                .find(|v| snapshot.via_geometries()[v.via_master_id as usize].rect_count != 0)
-                .map(|v| v.shape_id),
+                .position(|v| snapshot.via_geometries()[v.via_master_id as usize].rect_count != 0)
+                .map(|i| snapshot.via_base_shape_id() + i as u64),
             OwnerType::InstanceBBox
             | OwnerType::InstanceHalo
             | OwnerType::InstancePinPortShape
@@ -647,24 +652,8 @@ fn query_owner_type(
     (count, first)
 }
 
-fn layer_shape_ids(db: &ChipViewDb, layer_id: u16, bbox: Rect32) -> Vec<ShapeId> {
-    if !db.snapshot().is_v2() {
-        return db.query_layer_intersect(layer_id, bbox);
-    }
-    let mut ids = Vec::new();
-    db.for_each_layer_primitive(layer_id, bbox, PrimitiveDetailMode::FullDetail, |p| {
-        if !matches!(p.primitive, PrimitiveRef::GridLine(_)) {
-            ids.push(p.shape_id);
-        }
-    });
-    // Like point queries, report each physical ID once, even for multi-cut vias.
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
 fn query_layer(db: &ChipViewDb, layer_id: u16, bbox: Rect32) -> LayerQueryReport {
-    let shape_ids = layer_shape_ids(db, layer_id, bbox);
+    let shape_ids = db.query_layer_intersect(layer_id, bbox);
     LayerQueryReport {
         bbox,
         candidate_count: db.layer_viewport_candidate_count(layer_id, bbox),
@@ -741,7 +730,7 @@ fn bench_viewport(db: &ChipViewDb, layer_id: u16, bbox: Rect32, iterations: usiz
     let mut hit_count = 0usize;
     for _ in 0..iterations {
         let start = Instant::now();
-        let hits = layer_shape_ids(db, layer_id, bbox);
+        let hits = db.query_layer_intersect(layer_id, bbox);
         let elapsed = start.elapsed();
         hit_count = hits.len();
         samples.push(elapsed.as_nanos());
@@ -967,12 +956,14 @@ fn instancing_sizes(stats: &ChipViewMemoryStats) -> impl Iterator<Item = (&'stat
         ("vias_rects", sizes.vias_rects),
         ("instances", sizes.instances),
         ("via_instances", sizes.via_instances),
+        ("wires", sizes.wires),
     ]
     .into_iter()
     .filter(|(_, size)| *size != 0)
 }
 
 fn print_memory_stats(stats: &ChipViewMemoryStats) {
+    println!("decoded_heap_bytes={}", stats.decoded_heap_bytes);
     println!("mmap_bytes.total={}", stats.mapped_bytes.total());
     println!("mmap_bytes.meta={}", stats.mapped_bytes.meta);
     println!("mmap_bytes.shapes={}", stats.mapped_bytes.shapes);
@@ -1020,6 +1011,7 @@ fn print_delta_stats(stats: &DeltaStats) {
 
 fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
     let mut result = json!({
+        "decoded_heap_bytes": stats.decoded_heap_bytes,
         "mmap_bytes": {
             "total": stats.mapped_bytes.total(),
             "meta": stats.mapped_bytes.meta,
@@ -1626,8 +1618,11 @@ mod tests {
                 connectivity_index_bytes: 50,
                 total_bytes: 150,
             },
+            decoded_heap_bytes: 128,
             mapped_plus_index_bytes: 195,
         });
+
+        assert_eq!(value["decoded_heap_bytes"], 128);
 
         assert_eq!(value["mmap_bytes"]["total"], 45);
         assert_eq!(value["mmap_bytes"]["delta"], 8);

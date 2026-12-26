@@ -106,6 +106,7 @@ pub struct ChipViewIndexMemoryStats {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChipViewMemoryStats {
     pub mapped_bytes: GeometryMappedBytes,
+    pub decoded_heap_bytes: usize,
     pub index_bytes: ChipViewIndexMemoryStats,
     pub mapped_plus_index_bytes: usize,
 }
@@ -1783,9 +1784,17 @@ impl ChipViewDb {
         Ok(db)
     }
 
+    /// Initial interactive launch only. Reloads and step changes must validate
+    /// the entire replacement snapshot before committing it.
+    pub fn open_for_viewer(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        let (db, _) =
+            Self::open_internal(|| GeometrySnapshot::open_for_viewer(manifest_path), false)?;
+        Ok(db)
+    }
+
     /// Opens the database with auxiliary indexes built concurrently and reports
     /// per-phase timings. V2 tile synthesis remains lazy. This is intended for diagnostics and benchmarks;
-    /// normal viewer startup uses [`ChipViewDb::open`] to defer indexes that
+    /// normal viewer startup uses [`ChipViewDb::open_for_viewer`] to defer indexes that
     /// are not needed to prepare the initial geometry. Unrouted net guides are
     /// always lazy, so `OpenTimings::net_guides` is zero.
     pub fn open_with_timings(manifest_path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
@@ -1802,7 +1811,7 @@ impl ChipViewDb {
         let snapshot_open = snapshot_start.elapsed();
 
         let (optional, layer_index, shape_index, v2) = std::thread::scope(|scope| {
-            let v2 = snapshot.is_v2().then(|| {
+            let v2 = snapshot.is_instanced().then(|| {
                 scope.spawn(|| timed(|| Box::new(instancing::Instancing::new(&snapshot))))
             });
             let connectivity = build_auxiliary_indexes.then(|| {
@@ -1813,7 +1822,7 @@ impl ChipViewDb {
             let nets = build_auxiliary_indexes.then(|| {
                 scope.spawn(|| timed(|| NetMetadataIndex::from_nets(snapshot.net_metadata())))
             });
-            let views = (build_auxiliary_indexes && !snapshot.is_v2()).then(|| {
+            let views = (build_auxiliary_indexes && !snapshot.is_instanced()).then(|| {
                 scope.spawn(|| timed(|| ViewTileIndex::from_tiles(snapshot.view_tile_records())))
             });
             let layers = scope.spawn(|| timed(|| LayerShapeIndex::from_shapes(snapshot.shapes())));
@@ -1957,10 +1966,10 @@ impl ChipViewDb {
             master_count: self.snapshot.master_metadata().len(),
             via_count: self.snapshot.via_metadata().len(),
             grid_count: self.snapshot.grid_metadata().len(),
-            connectivity_count: self.snapshot.connectivity_metadata().len(),
-            net_count: self.snapshot.net_metadata().len(),
-            bus_count: self.snapshot.bus_metadata().len(),
-            group_count: self.snapshot.group_metadata().len(),
+            connectivity_count: self.snapshot.connectivity_count(),
+            net_count: self.snapshot.net_count(),
+            bus_count: self.snapshot.bus_count(),
+            group_count: self.snapshot.group_count(),
             ..SnapshotStats::default()
         };
 
@@ -2042,13 +2051,7 @@ impl ChipViewDb {
     /// excluded so UI controls cannot infer technology from rendered shapes.
     pub fn layer_catalog(&self) -> Vec<LayerSummary> {
         layer_catalog_from_counts(self.snapshot.layer_metadata(), |layer_id| {
-            self.layer_index.candidate_count(layer_id)
-                + self
-                    .v2
-                    .as_ref()
-                    .and_then(|v2| v2.layer_counts().get(&layer_id))
-                    .copied()
-                    .unwrap_or_default()
+            self.layer_query_candidate_count(layer_id)
         })
     }
 
@@ -2104,8 +2107,11 @@ impl ChipViewDb {
 
     fn build_unrouted_net_guides(&self) -> Vec<UnroutedNetGuide> {
         unrouted_guides::build_unrouted_net_guides(
-            self.snapshot.shapes(),
-            self.snapshot.owners(),
+            unrouted_guides::GuideGeometry {
+                shapes: self.snapshot.shapes(),
+                owners: self.snapshot.owners(),
+                wires: self.snapshot.wires(),
+            },
             self.name_index(),
             self.net_index(),
             self.snapshot.connectivity_metadata(),
@@ -2274,12 +2280,28 @@ impl ChipViewDb {
             .find(|master| master.name == name)
     }
 
+    /// Each physical ID appears once per layer, even for a multi-cut via.
     pub fn query_layer_intersect(&self, layer_id: u16, bbox: Rect32) -> Vec<ShapeId> {
+        if self.snapshot.is_instanced() {
+            let mut ids: Vec<_> = self
+                .physical_layer_primitives(layer_id, bbox)
+                .map(|p| p.shape_id)
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            return ids;
+        }
         self.layer_index
             .query_layer_intersect(self.snapshot.shapes(), layer_id, bbox)
     }
 
     pub fn query_layers_intersect(&self, layer_ids: &[u16], bbox: Rect32) -> Vec<ShapeId> {
+        if self.snapshot.is_instanced() {
+            return layer_ids
+                .iter()
+                .flat_map(|&layer| self.query_layer_intersect(layer, bbox))
+                .collect();
+        }
         self.layer_index
             .query_layers_intersect(self.snapshot.shapes(), layer_ids, bbox)
     }
@@ -2310,6 +2332,8 @@ impl ChipViewDb {
             .nearest_shape(self.snapshot.shapes(), layer_ids, point, max_distance)
     }
 
+    /// Borrowed records only exist for flat shapes. Use `physical_layer_primitives`
+    /// for a complete layer, including compact and instanced geometry.
     pub fn query_layer_intersect_records(&self, layer_id: u16, bbox: Rect32) -> Vec<&ShapeRecord> {
         self.layer_index
             .query_layer_intersect_indices(self.snapshot.shapes(), layer_id, bbox)
@@ -2320,6 +2344,12 @@ impl ChipViewDb {
 
     pub fn layer_query_candidate_count(&self, layer_id: u16) -> usize {
         self.layer_index.candidate_count(layer_id)
+            + self
+                .v2
+                .as_ref()
+                .and_then(|v| v.layer_counts().get(&layer_id))
+                .copied()
+                .unwrap_or_default()
     }
 
     pub fn layer_viewport_candidate_count(&self, layer_id: u16, bbox: Rect32) -> usize {
@@ -2358,6 +2388,7 @@ impl ChipViewDb {
             v2.add_memory(&mut index_bytes);
         }
         ChipViewMemoryStats {
+            decoded_heap_bytes: self.snapshot.decoded_heap_bytes(),
             mapped_plus_index_bytes: mapped_bytes.total() + index_bytes.total_bytes,
             mapped_bytes,
             index_bytes,
@@ -2813,6 +2844,40 @@ mod tests {
         for (name, kind) in expected {
             assert_eq!(db.editable_net_kind_for_name(name), Some(kind));
         }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn viewer_stats_do_not_decode_connectivity_but_reloads_validate_it() {
+        use chipgeom_format::display::{MAGIC, RECORDS_ZLIB, VERSION};
+        let manifest = write_open_fixture();
+        let dir = manifest.parent().unwrap();
+        writeln!(
+            File::options().append(true).open(&manifest).unwrap(),
+            "connectivity=endpoints.gdisplay\nnets=nets.txt"
+        )
+        .unwrap();
+        std::fs::write(dir.join("nets.txt"), "clk\tclock\n").unwrap();
+        let metadata = br#"{"kind":"connectivity","key":"test","label":"test"}"#;
+        let mut bytes = MAGIC.to_vec();
+        for value in [VERSION, RECORDS_ZLIB, metadata.len() as u32, 0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(2_u64.to_le_bytes());
+        bytes.extend(8_u64.to_le_bytes());
+        bytes.extend(metadata);
+        bytes.extend(b"not zlib");
+        std::fs::write(dir.join("endpoints.gdisplay"), bytes).unwrap();
+        assert!(ChipViewDb::open(&manifest).is_err());
+        assert!(ChipViewDb::open_allow_empty_view(&manifest).is_err());
+        let db = ChipViewDb::open_for_viewer(&manifest).unwrap();
+        assert_eq!(db.stats().connectivity_count, 2);
+        assert_eq!(db.stats().net_count, 1);
+        assert_eq!(db.net_kind_for_name("clk"), Some("clock"));
+        assert!(db.snapshot().deferred_metadata_error().is_none());
+        assert!(db.connectivity_for_net("clk").is_empty());
+        assert!(db.snapshot().deferred_metadata_error().is_some());
         drop(db);
         std::fs::remove_dir_all(dir).unwrap();
     }

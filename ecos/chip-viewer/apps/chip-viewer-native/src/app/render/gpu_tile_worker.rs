@@ -137,7 +137,7 @@ impl GpuTileWorker {
                     if !is_current() {
                         continue;
                     }
-                    let data = if db.snapshot().is_v2() {
+                    let data = if db.snapshot().is_instanced() {
                         request.build(&db, &mut owner_cache, &zoom_rules, is_current, |layer| {
                             PrimitiveRef::query(&db, &request.special_paths, layer, request.bbox)
                         })
@@ -359,7 +359,7 @@ pub(super) fn build_tile_for_test(
         special_paths,
     };
     let zoom_rules = ZoomVisibilityRules::new(db);
-    if db.snapshot().is_v2() {
+    if db.snapshot().is_instanced() {
         request
             .build(
                 db,
