@@ -10,12 +10,12 @@ mod schedule;
 #[path = "cpu_layer_baseline.rs"]
 mod baseline;
 
-pub(super) fn run_records<Output: Send>(
+pub(in crate::app::cpu_scene::builder) fn run_records<Item: LayerItem, Output: Send>(
     layers: &[LayerId],
     workers: usize,
     is_current: &(impl Fn() -> bool + Sync),
-    query: impl Fn(LayerId) -> Arc<[usize]> + Sync,
-    build: impl Fn(Arc<[usize]>, Range<usize>) -> Option<Output> + Sync,
+    query: impl Fn(LayerId) -> Arc<[Item]> + Sync,
+    build: impl Fn(Arc<[Item]>, Range<usize>) -> Option<Output> + Sync,
     consume: impl FnMut(Output) -> bool,
 ) -> Option<Duration> {
     run_shared(layers, workers, is_current, query, build, consume)

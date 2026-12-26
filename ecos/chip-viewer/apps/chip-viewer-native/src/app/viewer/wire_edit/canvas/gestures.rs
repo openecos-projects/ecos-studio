@@ -147,7 +147,7 @@ impl LoadedViewer {
             self.wire_tools.secondary_selection.clear();
             let id = self.wires.add_wire(w);
             self.wire_tools.selected = Some(WirePick::Wire(id));
-            self.selected = None;
+            self.select_shape(None);
             self.wire_tools.points.clear();
         } else {
             self.last_edit_result = Some("Choose a target net and routing layer".into());
@@ -369,7 +369,7 @@ impl LoadedViewer {
                             self.wire_tools.secondary_selection.clear();
                             let id = self.wires.add_via(v);
                             self.wire_tools.selected = Some(WirePick::Via(id));
-                            self.selected = None;
+                            self.select_shape(None);
                         } else {
                             self.last_edit_result =
                                 Some("Choose a target net and via master or layer pair".into());

@@ -1,7 +1,7 @@
 //! Reconstruct the static Replay object table from the verified native snapshot.
 use super::large_frame::{fnv_update, LargeFramePolicy, SamplingSummary, FNV_OFFSET};
 use anyhow::{ensure, Context, Result};
-use chip_view_db::{ChipViewDb, OwnerLocalInfo, ShapeGeometry};
+use chip_view_db::{ChipViewDb, OwnerLocalInfo, PrimitiveRef, ShapeGeometry};
 use chipgeom_format::{replay::Object, OwnerType, Rect32, ShapeState};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -33,7 +33,7 @@ impl PinAverage {
 pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
     hydrate_with_policy(
         db,
-        &LargeFramePolicy::for_shared_shapes(db.snapshot().shapes().len()),
+        &LargeFramePolicy::for_shared_shapes(db.stats().shape_count),
         &|| true,
     )
     .map(|(objects, _)| objects)
@@ -89,30 +89,56 @@ pub(super) fn hydrate_with_policy(
     let mut ordinals = HashMap::new();
     let mut objects = BTreeMap::new();
 
-    for (index, shape) in snapshot.shapes().iter().enumerate() {
+    let flat = (0..snapshot.shapes().len()).map(PrimitiveRef::FlatShape);
+    for (index, reference) in flat.chain(db.instanced_refs()).enumerate() {
         if index % 65_536 == 0 {
             ensure!(alive(), "Seek superseded");
         }
-        if shape.state != ShapeState::Alive as u8 {
-            continue;
-        }
-        let owner = db
-            .owner_for_shape(shape)
-            .context("Missing shared geometry owner")?;
+        // Keep v1 alias order and defer payload decoding until after sampling.
+        let resolved;
+        let (owner, b, layer_id, local_name) = match reference {
+            PrimitiveRef::FlatShape(i) => {
+                let shape = &snapshot.shapes()[i];
+                if shape.state != ShapeState::Alive as u8 {
+                    continue;
+                }
+                (
+                    db.owner_for_shape(shape)
+                        .context("Missing shared geometry owner")?,
+                    shape.bbox,
+                    shape.layer_id,
+                    None,
+                )
+            }
+            _ => {
+                resolved = db
+                    .resolve_primitive(reference)
+                    .context("Missing shared geometry primitive")?;
+                let name = match reference {
+                    PrimitiveRef::InstanceBBox(_)
+                    | PrimitiveRef::InstanceHalo(_)
+                    | PrimitiveRef::InstanceDetail { .. } => db.primitive_name(&resolved),
+                    _ => None,
+                };
+                (&resolved.owner_ref, resolved.bbox, resolved.layer_id, name)
+            }
+        };
+        let name = || {
+            local_name
+                .or_else(|| names.get(&(owner.owner_type, owner.owner_id)).copied())
+                .unwrap_or("")
+        };
         let kind = match OwnerType::from_raw(owner.owner_type) {
             Some(OwnerType::InstancePinPortShape) => {
                 if policy.strip_instance_pins() {
                     summary.stripped_pins();
                     continue;
                 }
-                let name = names
-                    .get(&(owner.owner_type, owner.owner_id))
-                    .copied()
-                    .unwrap_or("");
+                let name = name();
                 pin_averages
                     .entry((owner.path0, name))
                     .or_default()
-                    .include(shape.bbox);
+                    .include(b);
                 continue;
             }
             Some(OwnerType::Obs) => continue,
@@ -125,7 +151,6 @@ pub(super) fn hydrate_with_policy(
             Some(OwnerType::SpecialWireSegment) => "pdn",
             _ => ChipViewDb::owner_type_label(owner.owner_type),
         };
-        let b = shape.bbox;
         ensure!(
             b.lx <= b.hx && b.ly <= b.hy,
             "Invalid shared geometry bounds"
@@ -135,7 +160,7 @@ pub(super) fn hydrate_with_policy(
                 "via" | "wire" | "route_patch" => {
                     let mut hash = fnv_update(FNV_OFFSET, &[owner.owner_type]);
                     hash = fnv_update(hash, &owner.owner_id.to_le_bytes());
-                    hash = fnv_update(hash, &shape.layer_id.to_le_bytes());
+                    hash = fnv_update(hash, &layer_id.to_le_bytes());
                     for coord in [b.lx, b.ly, b.hx, b.hy] {
                         hash = fnv_update(hash, &coord.to_le_bytes());
                     }
@@ -148,10 +173,7 @@ pub(super) fn hydrate_with_policy(
                 continue;
             }
         }
-        let name = names
-            .get(&(owner.owner_type, owner.owner_id))
-            .copied()
-            .unwrap_or("");
+        let name = name();
         let bbox = [b.lx, b.ly, b.hx, b.hy].map(i64::from);
         let mut object = Object {
             kind: kind.into(),
@@ -164,7 +186,15 @@ pub(super) fn hydrate_with_policy(
         };
         let id = if kind == "instance" {
             let info = db.owner_local_name(owner).and_then(OwnerLocalInfo::parse);
-            if let Some(master) = info.as_ref().and_then(|i| i.field("master")) {
+            let master = match reference {
+                PrimitiveRef::InstanceBBox(i) => snapshot.name_by_id(
+                    snapshot.master_geometries()
+                        [snapshot.instances()[i as usize].master_id as usize]
+                        .name_id,
+                ),
+                _ => None,
+            };
+            if let Some(master) = master.or_else(|| info.as_ref().and_then(|i| i.field("master"))) {
                 object.master = master.into();
                 if macros.contains(master) {
                     object.kind = "macro".into();
@@ -185,8 +215,8 @@ pub(super) fn hydrate_with_policy(
             id
         } else {
             object.layer = layers
-                .get(&shape.layer_id)
-                .map_or_else(|| shape.layer_id.to_string(), |s| s.to_string());
+                .get(&layer_id)
+                .map_or_else(|| layer_id.to_string(), |s| s.to_string());
             if kind == "via" {
                 let parent = OwnerType::from_raw((owner.owner_id >> 56) as u8);
                 let net_kind = match parent {
@@ -196,7 +226,11 @@ pub(super) fn hydrate_with_policy(
                 };
                 object.attributes.insert("net_kind".into(), net_kind.into());
             }
-            if let ShapeGeometry::Line(line) = db.shape_geometry(shape) {
+            if let Some(ShapeGeometry::Line(line)) = match reference {
+                PrimitiveRef::FlatShape(i) => Some(db.shape_geometry(&snapshot.shapes()[i])),
+                PrimitiveRef::GridLine(_) => db.resolve_primitive(reference).map(|p| p.geometry),
+                _ => None,
+            } {
                 object.attributes.insert("segment".into(), json!({
                     "begin":[line.begin.x,line.begin.y],"end":[line.end.x,line.end.y],"width":line.width
                 }));
@@ -269,6 +303,52 @@ fn shape_key(object: &Object, ordinals: &mut HashMap<u64, usize>) -> Result<Stri
 mod tests {
     use super::*;
     #[test]
+    fn v2_replay_reconstructs_cells_ports_halos_grids_and_individual_via_parts() {
+        crate::v2_fixture::pair(|flat, instanced| {
+            let a = hydrate(&flat).unwrap();
+            let b = hydrate(&instanced).unwrap();
+            assert_eq!(a.len(), b.len());
+            assert_eq!(flat.stats().shape_count, instanced.stats().shape_count);
+            for (key, object) in a.iter() {
+                assert_eq!(
+                    serde_json::to_value(object.as_ref()).unwrap(),
+                    serde_json::to_value(b[key].as_ref()).unwrap(),
+                    "{key}"
+                );
+            }
+            assert_eq!(b["inst:U1"].kind, "macro");
+            assert_eq!(
+                b["inst:U1"].attributes["pins"]["A"],
+                json!({"net":"data","position":[375,375]})
+            );
+            assert_eq!(b["halo:U1"].bbox, [80, 70, 730, 740]);
+            assert_eq!(b.values().filter(|o| o.kind == "via").count(), 3);
+            assert_eq!(
+                b.values()
+                    .filter(|o| o.attributes.contains_key("segment"))
+                    .count(),
+                6
+            );
+            let cat = crate::replay::macro_io::MacroIoCatalog::from_db(
+                &instanced,
+                &HashMap::new(),
+                &|| true,
+            )
+            .unwrap();
+            assert_eq!(
+                cat.instances["IO1"].kind,
+                crate::replay::macro_io::SpecialKind::IoCell
+            );
+            let shapes = &cat.instances["U1"].shapes;
+            assert_eq!(shapes.len(), 2);
+            assert_eq!(
+                (shapes[1].is_pin, shapes[1].rel_bbox),
+                (true, [150, 200, 400, 350])
+            );
+        });
+    }
+
+    #[test]
     fn streamed_ids_match_canonical_json_bytes_and_duplicate_ordinals() {
         let fields = json!({"bbox":[-12,20,34,56],"kind":"wire","layer":"金属","name":"net\"α","net_kind":"signal","segment":{"end":[34,56],"begin":[-12,20],"width":4}});
         let object: Object = serde_json::from_value(fields.clone()).unwrap();
@@ -284,6 +364,72 @@ mod tests {
                 shape_key(&object, &mut ordinals).unwrap(),
                 format!("g:wire:{hash:016x}:{i}")
             );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn real_replay_v1_vs_v2_parity() {
+        let dir = std::env::var("ECOS_REAL_GOLDEN_DIR")
+            .expect("Set ECOS_REAL_GOLDEN_DIR to golden_snapshots directory");
+        let root = std::path::Path::new(&dir);
+        for name in ["s35932", "croc_medium", "croc_clk", "ysyx210340"] {
+            let m1 = root.join(format!("{name}_v1/geometry.manifest"));
+            let m2 = root.join(format!("{name}_v2/geometry.manifest"));
+            if !m1.is_file() || !m2.is_file() {
+                continue;
+            }
+            let db1 = ChipViewDb::open(&m1).unwrap();
+            let db2 = ChipViewDb::open(&m2).unwrap();
+            let h1 = hydrate(&db1).unwrap();
+            let h2 = hydrate(&db2).unwrap();
+            assert_eq!(h1.len(), h2.len(), "{name} replay hydrate object count");
+            assert_eq!(h1, h2, "{name} replay hydrate object map mismatch");
+
+            let cat1 =
+                crate::replay::macro_io::MacroIoCatalog::from_db(&db1, &HashMap::new(), &|| true)
+                    .unwrap();
+            let cat2 =
+                crate::replay::macro_io::MacroIoCatalog::from_db(&db2, &HashMap::new(), &|| true)
+                    .unwrap();
+            assert_eq!(
+                cat1.instances.len(),
+                cat2.instances.len(),
+                "{name} replay MacroIoCatalog instance count"
+            );
+            for (k, v1) in &cat1.instances {
+                let v2 = &cat2.instances[k];
+                assert_eq!(v1.kind, v2.kind, "{name} macro_io {k} kind");
+                assert_eq!(
+                    v1.shapes.len(),
+                    v2.shapes.len(),
+                    "{name} macro_io {k} shapes len"
+                );
+            }
+
+            let ct1 = db1.clock_tree().unwrap();
+            let ct2 = db2.clock_tree().unwrap();
+            if let (Some(t1), Some(t2)) = (ct1, ct2) {
+                let o1 = crate::replay::clock::ClockOverlay::from_flylines(&t1);
+                let o2 = crate::replay::clock::ClockOverlay::from_flylines(&t2);
+                assert_eq!(o1.len(), o2.len(), "{name} replay ClockOverlay flylines");
+                assert!(
+                    o2.len() > 0,
+                    "{name} expected non-empty replay clock flylines"
+                );
+                eprintln!(
+                    "PASS [Replay {name}] hydrate={} objects (100% equal), macro_io={} instances, clock_flylines={}",
+                    h2.len(),
+                    cat2.instances.len(),
+                    o2.len()
+                );
+            } else {
+                eprintln!(
+                    "PASS [Replay {name}] hydrate={} objects (100% equal), macro_io={} instances",
+                    h2.len(),
+                    cat2.instances.len()
+                );
+            }
         }
     }
 }

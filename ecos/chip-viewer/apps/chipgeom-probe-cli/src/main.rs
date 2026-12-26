@@ -174,7 +174,7 @@ fn main() -> Result<()> {
     if let Some(bbox) = stats.bbox {
         println!("bbox={} {} {} {}", bbox.lx, bbox.ly, bbox.hx, bbox.hy);
     }
-    for (owner_type, count) in stats.owner_type_counts {
+    for (&owner_type, count) in &stats.owner_type_counts {
         println!(
             "owner_type.{}={}",
             ChipViewDb::owner_type_label(owner_type),
@@ -417,17 +417,7 @@ fn main() -> Result<()> {
                 shape_ids.len()
             );
         } else {
-            let mut count = 0usize;
-            let mut first_shape = None;
-            for shape in db.snapshot().shapes() {
-                let Some(owner) = db.owner_for_shape(shape) else {
-                    continue;
-                };
-                if ChipViewDb::owner_type_label(owner.owner_type) == owner_type {
-                    count += 1;
-                    first_shape.get_or_insert(shape.id);
-                }
-            }
+            let (count, first_shape) = query_owner_type(&db, &stats, &owner_type);
             println!("owner_type_query.{}={}", owner_type, count);
             if let Some(shape_id) = first_shape {
                 println!(
@@ -438,7 +428,7 @@ fn main() -> Result<()> {
         }
     }
     if let Some(shape_id) = args.shape_id {
-        if let Some(shape) = db.find_shape(shape_id) {
+        if let Some((shape, owner)) = query_shape(&db, shape_id) {
             println!("shape.{}.version={}", shape_id, shape.version);
             println!("shape.{}.layer={}", shape_id, shape.layer_id);
             println!("shape.{}.kind={}", shape_id, shape_kind_label(shape.kind));
@@ -451,7 +441,7 @@ fn main() -> Result<()> {
                 "shape.{}.bbox={} {} {} {}",
                 shape_id, shape.bbox.lx, shape.bbox.ly, shape.bbox.hx, shape.bbox.hy
             );
-            if let Some(owner) = db.owner_for_shape(shape) {
+            if let Some(owner) = owner.as_ref() {
                 println!(
                     "shape.{}.owner={} {} {} {} {} {}",
                     shape_id,
@@ -467,7 +457,7 @@ fn main() -> Result<()> {
                     print_owner_local_info_text(shape_id, local_name);
                 }
             }
-            print_shape_geometry_text(shape_id, db.shape_geometry(shape));
+            print_shape_geometry_text(shape_id, db.shape_geometry(&shape));
         } else {
             println!("shape.{}.missing=true", shape_id);
         }
@@ -605,6 +595,61 @@ impl NameQueryKind {
             Self::Group => db.query_group_name(name),
         }
     }
+}
+
+fn query_shape(db: &ChipViewDb, id: ShapeId) -> Option<(ShapeRecord, Option<OwnerRef>)> {
+    if let Some(detail) = db.shape_detail(id) {
+        return Some((detail.shape, Some(detail.owner)));
+    }
+    // Legacy geometry-only snapshots can omit the owner table.
+    db.find_shape(id).map(|shape| (*shape, None))
+}
+
+fn query_owner_type(
+    db: &ChipViewDb,
+    stats: &SnapshotStats,
+    label: &str,
+) -> (usize, Option<ShapeId>) {
+    let Some(kind) = owner_type_from_label(label) else {
+        return (0, None);
+    };
+    let Some(&count) = stats.owner_type_counts.get(&(kind as u8)) else {
+        return (0, None);
+    };
+    let snapshot = db.snapshot();
+    let first = snapshot
+        .shapes()
+        .iter()
+        .find(|s| {
+            s.state == ShapeState::Alive as u8
+                && db
+                    .owner_for_shape(s)
+                    .is_some_and(|owner| owner.owner_type == kind as u8)
+        })
+        .map(|s| s.id)
+        .or_else(|| match kind {
+            // Don't expand all cell interiors to find the first via or grid.
+            OwnerType::NetWireSegment | OwnerType::SpecialWireSegment => snapshot
+                .wires()
+                .iter()
+                .position(|w| w.owner_type() == kind)
+                .map(|i| snapshot.wire_base_shape_id() + i as u64),
+            OwnerType::Via => snapshot
+                .via_instances()
+                .iter()
+                .position(|v| snapshot.via_geometries()[v.via_master_id as usize].rect_count != 0)
+                .map(|i| snapshot.via_base_shape_id() + i as u64),
+            OwnerType::InstanceBBox
+            | OwnerType::InstanceHalo
+            | OwnerType::InstancePinPortShape
+            | OwnerType::Obs => db
+                .instanced_refs()
+                .filter_map(|r| db.resolve_primitive(r))
+                .find(|p| p.owner_type == kind)
+                .map(|p| p.shape_id),
+            _ => None, // Synthesized grid lines have no physical shape ID.
+        });
+    (count, first)
 }
 
 fn query_layer(db: &ChipViewDb, layer_id: u16, bbox: Rect32) -> LayerQueryReport {
@@ -901,7 +946,24 @@ fn open_timings_json(timings: &OpenTimings) -> Value {
     })
 }
 
+// Even an empty v2 table has a mapped header. Omit absent tables to preserve v1 output.
+fn instancing_sizes(stats: &ChipViewMemoryStats) -> impl Iterator<Item = (&'static str, usize)> {
+    let sizes = &stats.mapped_bytes;
+    [
+        ("masters_geom", sizes.masters_geom),
+        ("masters_rects", sizes.masters_rects),
+        ("vias_geom", sizes.vias_geom),
+        ("vias_rects", sizes.vias_rects),
+        ("instances", sizes.instances),
+        ("via_instances", sizes.via_instances),
+        ("wires", sizes.wires),
+    ]
+    .into_iter()
+    .filter(|(_, size)| *size != 0)
+}
+
 fn print_memory_stats(stats: &ChipViewMemoryStats) {
+    println!("decoded_heap_bytes={}", stats.decoded_heap_bytes);
     println!("mmap_bytes.total={}", stats.mapped_bytes.total());
     println!("mmap_bytes.meta={}", stats.mapped_bytes.meta);
     println!("mmap_bytes.shapes={}", stats.mapped_bytes.shapes);
@@ -912,6 +974,9 @@ fn print_memory_stats(stats: &ChipViewMemoryStats) {
     println!("mmap_bytes.sidmap={}", stats.mapped_bytes.sidmap);
     println!("mmap_bytes.delta={}", stats.mapped_bytes.delta);
     println!("mmap_bytes.view={}", stats.mapped_bytes.view);
+    for (key, size) in instancing_sizes(stats) {
+        println!("mmap_bytes.{key}={size}");
+    }
     println!("index_bytes.total={}", stats.index_bytes.total_bytes);
     println!("index_bytes.layer={}", stats.index_bytes.layer_index_bytes);
     println!("index_bytes.shape={}", stats.index_bytes.shape_index_bytes);
@@ -945,7 +1010,8 @@ fn print_delta_stats(stats: &DeltaStats) {
 }
 
 fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
-    json!({
+    let mut result = json!({
+        "decoded_heap_bytes": stats.decoded_heap_bytes,
         "mmap_bytes": {
             "total": stats.mapped_bytes.total(),
             "meta": stats.mapped_bytes.meta,
@@ -968,7 +1034,11 @@ fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
             "connectivity": stats.index_bytes.connectivity_index_bytes,
         },
         "mapped_plus_index_bytes": stats.mapped_plus_index_bytes,
-    })
+    });
+    for (key, size) in instancing_sizes(stats) {
+        result["mmap_bytes"][key] = Value::from(size);
+    }
+    result
 }
 
 fn delta_stats_json(stats: &DeltaStats) -> Value {
@@ -1422,11 +1492,16 @@ fn print_json(
                 owner_query_json(owner_type, owner_id, shape_ids)
             })
         }),
+        "owner_type_query": args.owner_type.as_deref().filter(|_| args.owner_id.is_none()).map(|label| {
+            let (hits, first) = query_owner_type(db, stats, label);
+            json!({"owner_type": label, "hits": hits, "first_shape_id": first})
+        }),
         "shape_query": args.shape_id.map(|shape_id| {
+            let detail = query_shape(db, shape_id);
             shape_query_json(
                 shape_id,
-                db.find_shape(shape_id).map(|shape| {
-                    let owner = db.owner_for_shape(shape);
+                detail.as_ref().map(|(shape, owner)| {
+                    let owner = owner.as_ref();
                     let owner_local_name = owner.and_then(|owner| db.owner_local_name(owner));
                     (shape, owner, owner_local_name, db.shape_geometry(shape))
                 }),
@@ -1532,6 +1607,7 @@ mod tests {
                 sidmap: 7,
                 delta: 8,
                 view: 9,
+                ..Default::default()
             },
             index_bytes: chip_view_db::ChipViewIndexMemoryStats {
                 layer_index_bytes: 10,
@@ -1542,17 +1618,32 @@ mod tests {
                 connectivity_index_bytes: 50,
                 total_bytes: 150,
             },
+            decoded_heap_bytes: 128,
             mapped_plus_index_bytes: 195,
         });
+
+        assert_eq!(value["decoded_heap_bytes"], 128);
 
         assert_eq!(value["mmap_bytes"]["total"], 45);
         assert_eq!(value["mmap_bytes"]["delta"], 8);
         assert_eq!(value["mmap_bytes"]["view"], 9);
+        assert!(value["mmap_bytes"].get("instances").is_none());
         assert_eq!(value["index_bytes"]["total"], 150);
         assert_eq!(value["index_bytes"]["name"], 40);
         assert_eq!(value["index_bytes"]["net"], 0);
         assert_eq!(value["index_bytes"]["connectivity"], 50);
         assert_eq!(value["mapped_plus_index_bytes"], 195);
+    }
+
+    #[test]
+    fn memory_stats_json_includes_mapped_instancing_tables() {
+        let mut stats = chip_view_db::ChipViewMemoryStats::default();
+        stats.mapped_bytes.instances = 136;
+        stats.mapped_bytes.via_instances = 56;
+        let value = memory_stats_json(&stats);
+        assert_eq!(value["mmap_bytes"]["instances"], 136);
+        assert_eq!(value["mmap_bytes"]["via_instances"], 56);
+        assert_eq!(value["mmap_bytes"]["total"], 192);
     }
 
     #[test]

@@ -1147,6 +1147,7 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
             sidmap: 70,
             delta: 80,
             view: 90,
+            ..Default::default()
         },
         index_bytes: chip_view_db::ChipViewIndexMemoryStats {
             layer_index_bytes: 100,
@@ -1157,6 +1158,7 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
             connectivity_index_bytes: 0,
             total_bytes: 1000,
         },
+        decoded_heap_bytes: 48,
         mapped_plus_index_bytes: 1450,
     };
     let delta = chip_view_db::DeltaStats {
@@ -1182,8 +1184,9 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
         diagnostics_lines(&memory, &delta, 12, exact_cache, tile_cache),
         vec![
             "mmap bytes: 450",
+            "decoded heap bytes: 48",
             "index bytes: 1000",
-            "total memory: 1450",
+            "total memory: 1498",
             "view tiles: 12",
             "exact cache: 2 entries, 7 hits, 8 misses",
             "tile cache: 4 entries, 9 hits, 10 misses",
@@ -1208,6 +1211,7 @@ fn diagnostics_lines_report_empty_delta_log_without_latest_record() {
         ),
         vec![
             "mmap bytes: 0",
+            "decoded heap bytes: 0",
             "index bytes: 0",
             "total memory: 0",
             "view tiles: 0",

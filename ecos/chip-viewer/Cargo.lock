@@ -749,6 +749,7 @@ name = "chipgeom-probe"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "chip-display",
  "chip-view-db",
  "chipgeom-format",
@@ -763,6 +764,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "chipgeom-format",
+ "flate2",
  "memmap2",
  "rmp-serde",
  "serde",

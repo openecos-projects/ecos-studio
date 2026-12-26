@@ -7,7 +7,27 @@ use chipgeom_format::{
     CLOCK_NODE_OWNER_VALID, CLOCK_NODE_POSITION_VALID, CLOCK_NODE_ROOT, CLOCK_NODE_SINK,
     CLOCK_TIMING_ARRIVAL_VALID, CLOCK_TIMING_PREDECESSOR_VALID, CLOCK_TIMING_SLEW_VALID,
 };
-use chipgeom_reader::ClockTreeSnapshot;
+use chipgeom_reader::{ClockTreeOwner, ClockTreeSnapshot};
+
+use crate::{primitives::instance_owner, ChipViewDb, OwnerRef, OwnerType};
+
+impl ChipViewDb {
+    /// Resolve a clock binding in the combined flat-owner / placement space.
+    /// Virtual owners are synthesized by value, never indexed into owners.bin.
+    pub fn clock_tree_owner(&self, owner_index: u32) -> Option<OwnerRef> {
+        match self.snapshot.clock_tree_owner(owner_index)? {
+            ClockTreeOwner::Owner(owner) => Some(*owner),
+            ClockTreeOwner::Instance(inst) => Some(instance_owner(inst, OwnerType::InstanceBBox)),
+        }
+    }
+}
+
+impl ClockNode {
+    /// Dereference this node's optional binding using its source database.
+    pub fn owner(&self, db: &ChipViewDb) -> Option<OwnerRef> {
+        db.clock_tree_owner(self.owner_index?)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClockSubtreeStats {
@@ -473,7 +493,8 @@ fn node_from_record(
         x_dbu: record.x,
         y_dbu: record.y,
         position_valid: record.flags & CLOCK_NODE_POSITION_VALID != 0,
-        owner_index: (record.flags & CLOCK_NODE_OWNER_VALID != 0).then_some(record.owner_index),
+        owner_index: (record.flags & CLOCK_NODE_OWNER_VALID != 0 && record.owner_index != u32::MAX)
+            .then_some(record.owner_index),
         root: record.flags & CLOCK_NODE_ROOT != 0,
         sink: record.flags & CLOCK_NODE_SINK != 0 || record.kind == ClockNodeKind::Sink as u8,
         arrival_ns,

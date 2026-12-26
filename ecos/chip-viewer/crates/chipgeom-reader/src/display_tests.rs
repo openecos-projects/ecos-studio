@@ -2,7 +2,17 @@ use super::*;
 use serde_json::json;
 
 fn file(encoding: u32, count: u64, records: &[u8], offsets: &[u64]) -> tempfile::NamedTempFile {
-    let metadata = serde_json::to_vec(&json!({"kind":"map","key":"test","label":"test"})).unwrap();
+    table_file("map", encoding, count, records, offsets)
+}
+
+fn table_file(
+    kind: &str,
+    encoding: u32,
+    count: u64,
+    records: &[u8],
+    offsets: &[u64],
+) -> tempfile::NamedTempFile {
+    let metadata = serde_json::to_vec(&json!({"kind":kind,"key":"test","label":"test"})).unwrap();
     let mut bytes = MAGIC.to_vec();
     for field in [
         VERSION,
@@ -22,13 +32,125 @@ fn file(encoding: u32, count: u64, records: &[u8], offsets: &[u64]) -> tempfile:
         .to_le_bytes(),
     );
     bytes.extend(metadata);
-    bytes.extend(records);
+    let mut payload = records.to_vec();
     for offset in offsets {
-        bytes.extend(offset.to_le_bytes());
+        payload.extend(offset.to_le_bytes());
     }
-    let file = tempfile::NamedTempFile::new().unwrap();
+    if encoding == RECORDS_ZLIB {
+        bytes[32..40].copy_from_slice(&(records.len() as u64).to_le_bytes());
+        bytes.extend(super::super::v2_tests::compress(&payload));
+    } else {
+        bytes.extend(payload);
+    }
+    let file = tempfile::Builder::new()
+        .suffix(".gdisplay")
+        .tempfile()
+        .unwrap();
     std::fs::write(file.path(), bytes).unwrap();
     file
+}
+
+#[test]
+fn counts_skip_inflation_and_first_access_releases_the_asset() {
+    let data = file(RECORDS_ZLIB, 3, &[1, 2, 3], &[0, 1, 2, 3]);
+    let table = LazyDisplayTable::<u8>::open(
+        Some(data.path()),
+        "map",
+        MetadataLoad::Viewer,
+        |_| unreachable!(),
+    )
+    .unwrap();
+    let LazyDisplayTable::Deferred { state, records, .. } = &table else {
+        panic!("expected deferred table")
+    };
+    assert_eq!(table.count(), 3);
+    assert!(records.get().is_none());
+    let decoded = {
+        let guard = state.lock().unwrap();
+        let asset = guard.as_ref().unwrap();
+        assert!(asset.decoded.get().is_none());
+        Arc::downgrade(&asset.decoded)
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| assert_eq!(table.records_result().unwrap(), [1, 2, 3]));
+        }
+    });
+    assert!(state.lock().unwrap().is_none());
+    assert!(decoded.upgrade().is_none());
+    assert_eq!(table.count(), 3);
+    assert_eq!(table.records(), [1, 2, 3]);
+}
+
+#[test]
+fn viewer_defers_only_binary_auxiliary_records_and_remembers_corruption() {
+    use crate::GeometrySnapshot;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = crate::v2_tests::fixture(dir.path());
+    let base = fs::read_to_string(&manifest).unwrap();
+    for (key, kind) in [
+        ("connectivity", "connectivity"),
+        ("buses", "bus"),
+        ("groups", "group"),
+        ("nets", "net"),
+    ] {
+        let name = format!("{key}.gdisplay");
+        let path = dir.path().join(&name);
+        fs::write(&manifest, format!("{base}{key}={name}\n")).unwrap();
+        fs::write(&path, b"bad header").unwrap();
+        assert!(GeometrySnapshot::open_for_viewer(&manifest).is_err());
+        fs::copy(file(RECORDS_ZLIB, 1, &[1], &[0, 1]).path(), &path).unwrap();
+        assert!(GeometrySnapshot::open_for_viewer(&manifest).is_err());
+        let bad = table_file(kind, RECORDS_ZLIB, 1, &[1], &[0, 1]);
+        let mut bytes = fs::read(bad.path()).unwrap();
+        bytes.pop(); // Truncate only the zlib trailer, leaving header and metadata valid.
+        fs::write(&path, bytes).unwrap();
+        assert!(GeometrySnapshot::open(&manifest).is_err());
+        assert!(GeometrySnapshot::open_allow_empty_view(&manifest).is_err());
+        let viewer = GeometrySnapshot::open_for_viewer(&manifest);
+        if key == "nets" {
+            assert!(viewer.is_err());
+            continue;
+        }
+        let snapshot = viewer.unwrap();
+        assert_eq!(
+            snapshot.connectivity_count() + snapshot.bus_count() + snapshot.group_count(),
+            1
+        );
+        assert_eq!(snapshot.net_count(), 0);
+        assert_eq!(snapshot.deferred_metadata_error(), None);
+        for _ in 0..2 {
+            assert!(snapshot.connectivity_metadata().is_empty());
+            assert!(snapshot.bus_metadata().is_empty());
+            assert!(snapshot.group_metadata().is_empty());
+            assert!(snapshot.deferred_metadata_error().unwrap().contains(kind));
+        }
+    }
+    fs::write(&manifest, format!("{base}connectivity=bad.txt\n")).unwrap();
+    fs::write(dir.path().join("bad.txt"), "invalid row").unwrap();
+    assert!(GeometrySnapshot::open_for_viewer(&manifest).is_err());
+}
+
+#[test]
+fn compressed_records_are_lazy_shared_and_validate_the_entire_index() {
+    let good = file(RECORDS_ZLIB, 3, &[1, 2, 3], &[0, 1, 2, 3]);
+    let data = DisplayAsset::open(good.path()).unwrap();
+    assert!(data.decoded.get().is_none());
+    assert_eq!(data.clone().record::<u8>(1).unwrap(), 2);
+    assert!(data.decoded.get().is_some());
+    for offsets in [
+        &[1, 1, 2, 3][..],
+        &[0, 1, 3, 2],
+        &[0, 1, 1, 3],
+        &[0, 1, 2, 4],
+        &[0, 1, 2],
+        &[0, 1, 2, 3, 4],
+    ] {
+        let bad = file(RECORDS_ZLIB, 3, &[1, 2, 3], offsets);
+        let data = DisplayAsset::open(bad.path()).unwrap();
+        assert!(data.record::<u8>(0).is_err(), "{offsets:?}");
+    }
 }
 
 #[test]

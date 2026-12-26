@@ -286,6 +286,63 @@ impl AnalysisData {
     }
 }
 
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TestAnalysisSummary {
+    pub(super) drc_count: Option<usize>,
+    pub(super) drc_error: Option<String>,
+    pub(super) antenna_count: Option<usize>,
+    pub(super) antenna_error: Option<String>,
+    pub(super) lvs_anomalies: Option<usize>,
+    pub(super) map_count: usize,
+    pub(super) map_error: Option<String>,
+    pub(super) has_timing_dir: bool,
+    pub(super) has_step_report: bool,
+}
+
+#[cfg(test)]
+pub(super) fn load_analysis_summary_for_test(
+    step: Option<&str>,
+    db: &ChipViewDb,
+) -> TestAnalysisSummary {
+    let mut paths = AnalysisPaths {
+        step: step.map(str::to_owned),
+        ..AnalysisPaths::default()
+    };
+    let manifest = db.snapshot().manifest();
+    paths.report_directory = step_report::step_directory(&manifest.path).map(Path::to_owned);
+    let has_sibling_timing = paths.owns_manifest_sidecar("timing")
+        && manifest.path.with_file_name("timing_paths.json").is_file();
+    paths.manifest =
+        (!manifest.display.is_empty() || has_sibling_timing).then(|| manifest.path.clone());
+    if paths.owns_manifest_sidecar("drc") {
+        paths.drc_data = manifest.drc.clone();
+    }
+    paths.fallback_map_roots = [
+        manifest
+            .path
+            .parent()
+            .map(|parent| parent.join("ir"))
+            .filter(|root| root.join("ir_drop.json").is_file()),
+        crate::map_data::power_map_root(&manifest.path),
+    ];
+    let data = AnalysisData::load(paths);
+    TestAnalysisSummary {
+        drc_count: data.drc_overlay.as_ref().map(|o| o.violations.len()),
+        drc_error: data.drc_overlay.and_then(|o| o.load_error),
+        antenna_count: data.antenna_overlay.as_ref().map(|o| o.violations.len()),
+        antenna_error: data.antenna_overlay.and_then(|o| o.load_error),
+        lvs_anomalies: data.lvs_analysis.as_ref().map(|l| l.anomaly_count()),
+        map_count: data
+            .map_catalog
+            .as_ref()
+            .map_or(0, |c| c.categories.iter().map(|cat| cat.items.len()).sum()),
+        map_error: data.map_catalog_error,
+        has_timing_dir: data.timing_directory.is_some(),
+        has_step_report: data.step_report.is_some(),
+    }
+}
+
 pub(super) struct AnalysisLoader {
     pub(super) report_only: bool,
     receiver: Receiver<AnalysisData>,

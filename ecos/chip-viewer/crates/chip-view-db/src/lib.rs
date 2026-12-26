@@ -19,8 +19,17 @@ use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
 mod editable_nets;
+mod grids;
+mod instance_pins;
+mod instancing;
+mod primitives;
+mod synthesized_tiles;
+pub use grids::SynthesizedGrids;
+pub use primitives::{resolve_primitive, PrimitiveDetailMode, PrimitiveRef, ResolvedPrimitive};
 mod picking;
 mod unrouted_guides;
+#[cfg(test)]
+mod v2_tests;
 pub use unrouted_guides::UnroutedNetGuide;
 
 mod view_tiles;
@@ -58,6 +67,7 @@ pub struct ChipViewDb {
     net_index: OnceLock<NetMetadataIndex>,
     shape_index: ShapeIdIndex,
     snapshot: GeometrySnapshot,
+    v2: Option<Box<instancing::Instancing>>,
     view_index: OnceLock<ViewTileIndex>,
     stats: OnceLock<SnapshotStats>,
     window_queries: query_window::WindowQueries,
@@ -96,6 +106,7 @@ pub struct ChipViewIndexMemoryStats {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChipViewMemoryStats {
     pub mapped_bytes: GeometryMappedBytes,
+    pub decoded_heap_bytes: usize,
     pub index_bytes: ChipViewIndexMemoryStats,
     pub mapped_plus_index_bytes: usize,
 }
@@ -105,7 +116,9 @@ pub struct ChipViewMemoryStats {
 /// phases are built in parallel, so their individual durations overlap.
 /// `open` builds only the geometry-query indexes; name, net, connectivity and
 /// view indexes are lazy and therefore report zero until requested. The
-/// diagnostic `open_with_timings` eagerly builds them for comparable reports.
+/// diagnostic `open_with_timings` eagerly builds them for comparable reports,
+/// except that v2 view tiles are always synthesized on demand. The v2 spatial
+/// indexes are timed together with the flat layer directory.
 /// `net_guides` is always zero because guides are lazy on first access.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenTimings {
@@ -738,7 +751,12 @@ impl OwnerNameIndex {
                 snapshot.owner_name(record)?,
             ))
         });
-        Self::from_names(owner_names)
+        let placements = snapshot.instances().iter().flat_map(|inst| {
+            let name = snapshot.name_by_id(inst.name_id);
+            owner_shapes::instance_shapes(inst)
+                .filter_map(move |(kind, _)| Some((kind as u8, inst.owner_id, name?)))
+        });
+        Self::from_names(placements.chain(owner_names))
     }
 
     fn from_names<S: AsRef<str>>(owner_names: impl IntoIterator<Item = (u8, u64, S)>) -> Self {
@@ -1016,18 +1034,13 @@ impl ConnectivityIndex {
     }
 }
 
-fn lookup_name_variants(name: &str) -> Vec<&str> {
+fn lookup_name_variants(name: &str) -> impl Iterator<Item = &str> {
     let name = name.trim();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    if let Some((_, local_name)) = name.rsplit_once('/') {
-        let local_name = local_name.trim();
-        if !local_name.is_empty() && local_name != name {
-            return vec![name, local_name];
-        }
-    }
-    vec![name]
+    let local = name
+        .rsplit_once('/')
+        .map(|(_, local)| local.trim())
+        .filter(|&local| !local.is_empty() && local != name);
+    (!name.is_empty()).then_some(name).into_iter().chain(local)
 }
 
 fn push_connectivity_index(
@@ -1159,6 +1172,13 @@ pub fn layer_summaries_from_shapes_and_metadata(
         }
         *counts.entry(shape.layer_id).or_insert(0) += 1;
     }
+    layer_summaries_from_counts(counts, metadata)
+}
+
+fn layer_summaries_from_counts(
+    counts: BTreeMap<u16, usize>,
+    metadata: &[LayerMetadata],
+) -> Vec<LayerSummary> {
     let metadata_by_layer = metadata
         .iter()
         .map(|metadata| (metadata.layer_id, metadata))
@@ -1311,6 +1331,19 @@ fn is_pickable_shape_kind(kind: u8) -> bool {
     kind == ShapeKind::Rect as u8 || kind == ShapeKind::Line as u8 || kind == ShapeKind::Point as u8
 }
 
+/// Count occupied rstar child buffers, including branch nodes. A leaf occupies
+/// an entire RTreeNode, not just the payload. Cache the result on immutable trees.
+fn tree_storage_bytes<T: RTreeObject>(parent: &rstar::ParentNode<T>) -> usize {
+    let children = parent.children();
+    let mut bytes = size_of_val(children);
+    for child in children {
+        if let rstar::RTreeNode::Parent(node) = child {
+            bytes += tree_storage_bytes(node);
+        }
+    }
+    bytes
+}
+
 pub(crate) fn rect_envelope(rect: Rect32) -> AABB<[i32; 2]> {
     AABB::from_corners(
         [rect.lx.min(rect.hx), rect.ly.min(rect.hy)],
@@ -1435,6 +1468,7 @@ fn query_pin_shape_ids_from_parts(
     )
 }
 
+#[cfg(test)]
 fn query_pin_shape_ids_from_endpoint_refs(
     shapes: &[ShapeRecord],
     owners: &[OwnerRef],
@@ -1663,12 +1697,9 @@ fn legacy_endpoint_pins_from_parts(
     resolved
 }
 
-#[cfg(test)]
 fn pin_name_matches(requested: &str, owner_name: &str) -> bool {
-    let requested = lookup_name_variants(requested);
-    let owner_name = lookup_name_variants(owner_name);
-    requested.iter().any(|requested_name| {
-        owner_name.iter().any(|owner_name| {
+    lookup_name_variants(requested).any(|requested_name| {
+        lookup_name_variants(owner_name).any(|owner_name| {
             requested_name.eq_ignore_ascii_case(owner_name)
                 || requested_name
                     .split_once('[')
@@ -1753,9 +1784,17 @@ impl ChipViewDb {
         Ok(db)
     }
 
-    /// Opens the database with all indexes built concurrently and reports
-    /// per-phase timings. This is intended for diagnostics and benchmarks;
-    /// normal viewer startup uses [`ChipViewDb::open`] to defer indexes that
+    /// Initial interactive launch only. Reloads and step changes must validate
+    /// the entire replacement snapshot before committing it.
+    pub fn open_for_viewer(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        let (db, _) =
+            Self::open_internal(|| GeometrySnapshot::open_for_viewer(manifest_path), false)?;
+        Ok(db)
+    }
+
+    /// Opens the database with auxiliary indexes built concurrently and reports
+    /// per-phase timings. V2 tile synthesis remains lazy. This is intended for diagnostics and benchmarks;
+    /// normal viewer startup uses [`ChipViewDb::open_for_viewer`] to defer indexes that
     /// are not needed to prepare the initial geometry. Unrouted net guides are
     /// always lazy, so `OpenTimings::net_guides` is zero.
     pub fn open_with_timings(manifest_path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
@@ -1771,7 +1810,10 @@ impl ChipViewDb {
         let snapshot = open_snapshot()?;
         let snapshot_open = snapshot_start.elapsed();
 
-        let (optional, layer_index, shape_index) = std::thread::scope(|scope| {
+        let (optional, layer_index, shape_index, v2) = std::thread::scope(|scope| {
+            let v2 = snapshot.is_instanced().then(|| {
+                scope.spawn(|| timed(|| Box::new(instancing::Instancing::new(&snapshot))))
+            });
             let connectivity = build_auxiliary_indexes.then(|| {
                 scope.spawn(|| {
                     timed(|| ConnectivityIndex::from_endpoints(snapshot.connectivity_metadata()))
@@ -1780,7 +1822,7 @@ impl ChipViewDb {
             let nets = build_auxiliary_indexes.then(|| {
                 scope.spawn(|| timed(|| NetMetadataIndex::from_nets(snapshot.net_metadata())))
             });
-            let views = build_auxiliary_indexes.then(|| {
+            let views = (build_auxiliary_indexes && !snapshot.is_instanced()).then(|| {
                 scope.spawn(|| timed(|| ViewTileIndex::from_tiles(snapshot.view_tile_records())))
             });
             let layers = scope.spawn(|| timed(|| LayerShapeIndex::from_shapes(snapshot.shapes())));
@@ -1797,6 +1839,7 @@ impl ChipViewDb {
                 optional,
                 layers.join().expect("layer index worker panicked"),
                 shapes.join().expect("shape index worker panicked"),
+                v2.map(|job| job.join().expect("instancing index worker panicked")),
             )
         });
         let (connectivity, nets, views, names) = optional;
@@ -1816,7 +1859,9 @@ impl ChipViewDb {
             connectivity_index: connectivity_elapsed.as_micros(),
             net_index: net_elapsed.as_micros(),
             view_index: view_elapsed.as_micros(),
-            layer_index: layer_elapsed.as_micros(),
+            layer_index: layer_elapsed
+                .max(v2.as_ref().map_or(Duration::ZERO, |(_, elapsed)| *elapsed))
+                .as_micros(),
             shape_index: shape_elapsed.as_micros(),
             name_index: name_elapsed.as_micros(),
             net_guides: 0,
@@ -1833,6 +1878,7 @@ impl ChipViewDb {
             net_index: OnceLock::new(),
             shape_index,
             snapshot,
+            v2: v2.map(|(index, _)| index),
             view_index: OnceLock::new(),
             stats: Default::default(),
             window_queries: Default::default(),
@@ -1840,7 +1886,9 @@ impl ChipViewDb {
         if build_auxiliary_indexes {
             let _ = db.connectivity_index.set(connectivity_index);
             let _ = db.net_index.set(net_index);
-            let _ = db.view_index.set(view_index);
+            if db.v2.is_none() {
+                let _ = db.view_index.set(view_index);
+            }
             let _ = db.name_index.set(name_index);
         }
         Ok((db, timings))
@@ -1862,9 +1910,17 @@ impl ChipViewDb {
         })
     }
 
-    fn view_index(&self) -> &ViewTileIndex {
-        self.view_index
-            .get_or_init(|| ViewTileIndex::from_tiles(self.snapshot.view_tile_records()))
+    fn view_tiles(&self) -> (&[GeometryViewTileRecord], &ViewTileIndex) {
+        if let Some(v2) = &self.v2 {
+            let (tiles, index) = v2.view_tiles(&self.snapshot);
+            return (tiles, index);
+        }
+        let tiles = self.snapshot.view_tiles();
+        (
+            tiles,
+            self.view_index
+                .get_or_init(|| ViewTileIndex::from_tiles(tiles)),
+        )
     }
 
     /// Build the optional indexes used by labels, category classification and
@@ -1873,7 +1929,7 @@ impl ChipViewDb {
         std::thread::scope(|scope| {
             scope.spawn(|| self.name_index());
             scope.spawn(|| self.net_index());
-            scope.spawn(|| self.view_index());
+            scope.spawn(|| self.view_tiles());
             scope.spawn(|| self.connectivity_index());
         });
     }
@@ -1910,10 +1966,10 @@ impl ChipViewDb {
             master_count: self.snapshot.master_metadata().len(),
             via_count: self.snapshot.via_metadata().len(),
             grid_count: self.snapshot.grid_metadata().len(),
-            connectivity_count: self.snapshot.connectivity_metadata().len(),
-            net_count: self.snapshot.net_metadata().len(),
-            bus_count: self.snapshot.bus_metadata().len(),
-            group_count: self.snapshot.group_metadata().len(),
+            connectivity_count: self.snapshot.connectivity_count(),
+            net_count: self.snapshot.net_count(),
+            bus_count: self.snapshot.bus_count(),
+            group_count: self.snapshot.group_count(),
             ..SnapshotStats::default()
         };
 
@@ -1942,6 +1998,9 @@ impl ChipViewDb {
             }
         }
 
+        if let Some(v2) = &self.v2 {
+            v2.add_stats(&mut stats);
+        }
         stats
     }
 
@@ -1958,6 +2017,9 @@ impl ChipViewDb {
     }
 
     pub fn shape_detail(&self, shape_id: ShapeId) -> Option<ShapeDetail> {
+        if self.v2.is_some() && self.find_shape(shape_id).is_none() {
+            return self.placement_detail(shape_id);
+        }
         let mut detail = shape_detail_from_parts(
             &self.shape_index,
             self.snapshot.shapes(),
@@ -1973,10 +2035,15 @@ impl ChipViewDb {
     }
 
     pub fn layer_summaries(&self) -> Vec<LayerSummary> {
-        layer_summaries_from_shapes_and_metadata(
-            self.snapshot.shapes(),
-            self.snapshot.layer_metadata(),
-        )
+        let mut counts = self
+            .v2
+            .as_ref()
+            .map(|v2| v2.layer_counts().clone())
+            .unwrap_or_default();
+        for (&layer, indices) in &self.layer_index.by_layer {
+            *counts.entry(layer).or_default() += indices.len();
+        }
+        layer_summaries_from_counts(counts, self.snapshot.layer_metadata())
     }
 
     /// Returns the physical-layer catalog defined by the IDB-derived layer
@@ -1984,7 +2051,7 @@ impl ChipViewDb {
     /// excluded so UI controls cannot infer technology from rendered shapes.
     pub fn layer_catalog(&self) -> Vec<LayerSummary> {
         layer_catalog_from_counts(self.snapshot.layer_metadata(), |layer_id| {
-            self.layer_index.candidate_count(layer_id)
+            self.layer_query_candidate_count(layer_id)
         })
     }
 
@@ -2040,12 +2107,16 @@ impl ChipViewDb {
 
     fn build_unrouted_net_guides(&self) -> Vec<UnroutedNetGuide> {
         unrouted_guides::build_unrouted_net_guides(
-            self.snapshot.shapes(),
-            self.snapshot.owners(),
+            unrouted_guides::GuideGeometry {
+                shapes: self.snapshot.shapes(),
+                owners: self.snapshot.owners(),
+                wires: self.snapshot.wires(),
+            },
             self.name_index(),
             self.net_index(),
             self.snapshot.connectivity_metadata(),
             self.snapshot.clock_tree().ok().flatten(),
+            || self.placed_pins(),
         )
     }
 
@@ -2077,7 +2148,7 @@ impl ChipViewDb {
                 query_bus_shape_ids_from_parts(
                     self.snapshot.shapes(),
                     self.snapshot.owners(),
-                    self.name_index(),
+                    self.indexed_names(),
                     bus,
                 )
             })
@@ -2090,7 +2161,7 @@ impl ChipViewDb {
                 query_group_shape_ids_from_parts(
                     self.snapshot.shapes(),
                     self.snapshot.owners(),
-                    self.name_index(),
+                    self.indexed_names(),
                     group,
                 )
             })
@@ -2098,28 +2169,30 @@ impl ChipViewDb {
     }
 
     pub fn query_pin_name(&self, pin_name: &str) -> Vec<ShapeId> {
-        let endpoints = self.connectivity_for_pin(pin_name);
-        query_pin_shape_ids_from_endpoint_refs(
-            self.snapshot.shapes(),
-            self.snapshot.owners(),
-            self.name_index(),
-            &endpoints,
-            pin_name,
-        )
+        // Keep the unbounded API's prewarming behavior while sharing the
+        // exact same pin, net and placement expansion as interactive search.
+        self.connectivity_index();
+        self.indexed_names();
+        self.query_pin_name_bounded(pin_name, usize::MAX, &|| true)
+            .expect("unconditional pin search cannot be cancelled")
+            .shape_ids
     }
 
     pub fn query_endpoint_pin_name(&self, instance_name: &str, pin_name: &str) -> Vec<ShapeId> {
-        self.endpoint_index()
-            .query(self.snapshot.shapes(), instance_name, pin_name)
+        self.endpoint_index().query_with_placements(
+            self.snapshot.shapes(),
+            self.placed_pins(),
+            instance_name,
+            pin_name,
+        )
     }
 
     /// Prepare the indexes used by interactive timing-path selection on the report loader thread.
     pub fn prewarm_timing_endpoints(&self) {
         let shapes = self.snapshot.shapes();
-        let owners = self.snapshot.owners();
         if shapes.len() < PARALLEL_SCAN_MIN_SHAPES || self.endpoint_shapes.get().is_some() {
             self.endpoint_index();
-            self.name_index().owner_shapes(shapes, owners);
+            self.indexed_names();
             return;
         }
         // Grouping shape IDs is independent of reading names. Only the thread
@@ -2127,7 +2200,7 @@ impl ChipViewDb {
         std::thread::scope(|scope| {
             let mut rows = None;
             let names = self.name_index.get_or_init(|| {
-                rows = Some(scope.spawn(|| owner_shapes::OwnerRows::build(shapes, owners)));
+                rows = Some(scope.spawn(|| owner_shapes::OwnerRows::from_snapshot(&self.snapshot)));
                 OwnerNameIndex::from_snapshot(&self.snapshot)
             });
             scope.spawn(|| self.endpoint_index());
@@ -2135,13 +2208,16 @@ impl ChipViewDb {
                 Some(job) => {
                     names.index_owner_rows(job.join().expect("owner index worker panicked"))
                 }
-                None => names.build_owner_shapes(shapes, owners),
+                None => {
+                    names.index_owner_rows(owner_shapes::OwnerRows::from_snapshot(&self.snapshot))
+                }
             });
         });
     }
 
     fn endpoint_index(&self) -> &EndpointShapes {
         self.endpoint_shapes.get_or_init(|| {
+            self.placed_pins();
             EndpointShapes::new(
                 self.snapshot.shapes(),
                 self.snapshot.owners(),
@@ -2155,6 +2231,15 @@ impl ChipViewDb {
     pub fn resolve_endpoint_pins(&self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
         if requests.is_empty() {
             return Vec::new();
+        }
+        if let Some(placed) = self.placed_pins() {
+            let endpoints = self.endpoint_index();
+            return requests
+                .iter()
+                .map(|&(instance, pin)| {
+                    endpoints.resolve_placed(self.snapshot.shapes(), placed, instance, pin)
+                })
+                .collect();
         }
         resolve_endpoint_pins_from_parts(
             self.snapshot.shapes(),
@@ -2195,18 +2280,34 @@ impl ChipViewDb {
             .find(|master| master.name == name)
     }
 
+    /// Each physical ID appears once per layer, even for a multi-cut via.
     pub fn query_layer_intersect(&self, layer_id: u16, bbox: Rect32) -> Vec<ShapeId> {
+        if self.snapshot.is_instanced() {
+            let mut ids: Vec<_> = self
+                .physical_layer_primitives(layer_id, bbox)
+                .map(|p| p.shape_id)
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            return ids;
+        }
         self.layer_index
             .query_layer_intersect(self.snapshot.shapes(), layer_id, bbox)
     }
 
     pub fn query_layers_intersect(&self, layer_ids: &[u16], bbox: Rect32) -> Vec<ShapeId> {
+        if self.snapshot.is_instanced() {
+            return layer_ids
+                .iter()
+                .flat_map(|&layer| self.query_layer_intersect(layer, bbox))
+                .collect();
+        }
         self.layer_index
             .query_layers_intersect(self.snapshot.shapes(), layer_ids, bbox)
     }
 
     pub fn query_layers_at_point(&self, layer_ids: &[u16], point: Point32) -> Vec<ShapeId> {
-        self.query_layers_intersect(layer_ids, point_bbox(point))
+        self.point_candidates(layer_ids, point_bbox(point))
     }
 
     pub fn query_layers_near_point(
@@ -2215,16 +2316,7 @@ impl ChipViewDb {
         point: Point32,
         radius: i32,
     ) -> Vec<ShapeId> {
-        let radius = radius.max(0);
-        self.query_layers_intersect(
-            layer_ids,
-            Rect32 {
-                lx: point.x.saturating_sub(radius),
-                ly: point.y.saturating_sub(radius),
-                hx: point.x.saturating_add(radius),
-                hy: point.y.saturating_add(radius),
-            },
-        )
+        self.point_candidates(layer_ids, picking::aperture(point, radius.max(0) as u32))
     }
 
     pub fn nearest_shape(
@@ -2233,10 +2325,15 @@ impl ChipViewDb {
         point: Point32,
         max_distance: Option<i32>,
     ) -> Option<NearestShape> {
+        if self.v2.is_some() {
+            return self.nearest_primitive(layer_ids, point, max_distance);
+        }
         self.layer_index
             .nearest_shape(self.snapshot.shapes(), layer_ids, point, max_distance)
     }
 
+    /// Borrowed records only exist for flat shapes. Use `physical_layer_primitives`
+    /// for a complete layer, including compact and instanced geometry.
     pub fn query_layer_intersect_records(&self, layer_id: u16, bbox: Rect32) -> Vec<&ShapeRecord> {
         self.layer_index
             .query_layer_intersect_indices(self.snapshot.shapes(), layer_id, bbox)
@@ -2247,20 +2344,39 @@ impl ChipViewDb {
 
     pub fn layer_query_candidate_count(&self, layer_id: u16) -> usize {
         self.layer_index.candidate_count(layer_id)
+            + self
+                .v2
+                .as_ref()
+                .and_then(|v| v.layer_counts().get(&layer_id))
+                .copied()
+                .unwrap_or_default()
     }
 
     pub fn layer_viewport_candidate_count(&self, layer_id: u16, bbox: Rect32) -> usize {
+        if self.v2.is_some() {
+            let mut count = 0;
+            self.for_each_physical_ref(
+                layer_id,
+                normalize_rect(bbox),
+                PrimitiveDetailMode::FullDetail,
+                |_| count += 1,
+            );
+            return count;
+        }
         self.layer_index
             .query_candidate_count(self.snapshot.shapes(), layer_id, bbox)
     }
 
     pub fn view_tile_count(&self) -> usize {
-        self.snapshot.view_tile_records().len()
+        self.v2.as_ref().map_or_else(
+            || self.snapshot.view_tiles().len(),
+            |v2| v2.view_tiles(&self.snapshot).0.len(),
+        )
     }
 
     pub fn memory_stats(&self) -> ChipViewMemoryStats {
         let mapped_bytes = self.snapshot.mapped_bytes();
-        let index_bytes = ChipViewIndexMemoryStats::from_indexes(
+        let mut index_bytes = ChipViewIndexMemoryStats::from_indexes(
             &self.layer_index,
             &self.shape_index,
             self.view_index.get(),
@@ -2268,7 +2384,11 @@ impl ChipViewDb {
             self.net_index.get(),
             self.connectivity_index.get(),
         );
+        if let Some(v2) = &self.v2 {
+            v2.add_memory(&mut index_bytes);
+        }
         ChipViewMemoryStats {
+            decoded_heap_bytes: self.snapshot.decoded_heap_bytes(),
             mapped_plus_index_bytes: mapped_bytes.total() + index_bytes.total_bytes,
             mapped_bytes,
             index_bytes,
@@ -2285,27 +2405,56 @@ impl ChipViewDb {
         layer_id: u16,
         bbox: Rect32,
     ) -> Vec<&GeometryViewTileRecord> {
-        self.view_index()
-            .query_tiles(self.snapshot.view_tile_records(), lod_level, layer_id, bbox)
+        let (tiles, index) = self.view_tiles();
+        index.query_tiles(tiles, lod_level, layer_id, bbox)
     }
 
     pub fn query_owner_name(&self, name: &str) -> Vec<ShapeId> {
-        self.name_index()
+        self.indexed_names()
             .query(self.snapshot.shapes(), self.snapshot.owners(), name)
     }
 
     pub fn query_owner_name_pattern(&self, pattern: &Regex) -> Vec<ShapeId> {
-        self.name_index()
+        self.indexed_names()
             .query_pattern(self.snapshot.shapes(), self.snapshot.owners(), pattern)
     }
 
     pub fn query_owner_shapes(&self, owner_type: OwnerType, owner_id: u64) -> Vec<ShapeId> {
-        self.name_index().query_owner(
+        let mut ids = self.indexed_names().query_owner(
             self.snapshot.shapes(),
             self.snapshot.owners(),
             owner_type as u8,
             owner_id,
-        )
+        );
+        // Owner rows index physical objects. Template owners share the cell ID,
+        // so only inspect the matching placement's master, not every detail.
+        if self.v2.is_some()
+            && matches!(owner_type, OwnerType::InstancePinPortShape | OwnerType::Obs)
+        {
+            for (i, inst) in self.snapshot.instances().iter().enumerate() {
+                let matches = if owner_type == OwnerType::Obs {
+                    inst.owner_id == owner_id
+                } else {
+                    u64::from(inst.path0) == owner_id >> 32
+                };
+                if !matches {
+                    continue;
+                }
+                let master = &self.snapshot.master_geometries()[inst.master_id as usize];
+                if (0..master.rect_count).any(|local_rect_idx| {
+                    self.resolve_primitive(PrimitiveRef::InstanceDetail {
+                        inst_idx: i as u32,
+                        local_rect_idx,
+                    })
+                    .is_some_and(|p| p.owner_type == owner_type && p.owner_id == owner_id)
+                }) {
+                    ids.push(inst.shape_id);
+                }
+            }
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        ids
     }
 
     pub fn query_owner_name_for_owner_types(
@@ -2313,17 +2462,9 @@ impl ChipViewDb {
         name: &str,
         owner_types: &[OwnerType],
     ) -> Vec<ShapeId> {
-        let owner_type_values: Vec<u8> = owner_types
-            .iter()
-            .map(|owner_type| *owner_type as u8)
-            .collect();
         self.query_owner_name(name)
             .into_iter()
-            .filter(|shape_id| {
-                self.find_shape(*shape_id)
-                    .and_then(|shape| self.owner_for_shape(shape))
-                    .is_some_and(|owner| owner_type_values.contains(&owner.owner_type))
-            })
+            .filter(|&id| self.shape_has_owner_type(id, owner_types))
             .collect()
     }
 
@@ -2332,21 +2473,23 @@ impl ChipViewDb {
         pattern: &Regex,
         owner_types: &[OwnerType],
     ) -> Vec<ShapeId> {
-        let owner_type_values: Vec<u8> = owner_types
-            .iter()
-            .map(|owner_type| *owner_type as u8)
-            .collect();
         self.query_owner_name_pattern(pattern)
             .into_iter()
-            .filter(|shape_id| {
-                self.find_shape(*shape_id)
-                    .and_then(|shape| self.owner_for_shape(shape))
-                    .is_some_and(|owner| owner_type_values.contains(&owner.owner_type))
-            })
+            .filter(|&id| self.shape_has_owner_type(id, owner_types))
             .collect()
     }
 
+    fn shape_has_owner_type(&self, id: ShapeId, types: &[OwnerType]) -> bool {
+        self.resolve_shape_id(id)
+            .is_some_and(|p| types.contains(&p.owner_type))
+    }
+
     pub fn pick_top_rect(&self, layer_ids: &[u16], point: Point32) -> Option<ShapeId> {
+        if self.v2.is_some() {
+            return self.pick_top_shape_where(layer_ids, point, |shape| {
+                shape.kind == ShapeKind::Rect as u8
+            });
+        }
         self.layer_index
             .pick_top_rect(self.snapshot.shapes(), layer_ids, point)
     }
@@ -2355,7 +2498,7 @@ impl ChipViewDb {
         self.pick_top_shape_where(layer_ids, point, |_| true)
     }
 
-    /// Picks the last matching shape in snapshot record order at the given point.
+    /// Picks the topmost matching shape in logical drawing order.
     pub fn pick_top_shape_where(
         &self,
         layer_ids: &[u16],
@@ -2405,6 +2548,25 @@ impl ChipViewDb {
     }
 
     pub fn owner_name(&self, owner: &OwnerRef) -> Option<&str> {
+        // V2 stores instance names as local strings, not owner-name records.
+        // The writer visits placements in path0 order, skipping unplaced cells.
+        if self.v2.is_some()
+            && matches!(
+                OwnerType::from_raw(owner.owner_type),
+                Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo | OwnerType::Obs)
+            )
+        {
+            let instances = self.snapshot.instances();
+            if let Some(name) = instances
+                .binary_search_by_key(&owner.path0, |i| i.path0)
+                .ok()
+                .map(|idx| &instances[idx])
+                .filter(|i| i.owner_id == owner.owner_id)
+                .and_then(|i| self.snapshot.name_by_id(i.name_id))
+            {
+                return Some(name);
+            }
+        }
         if self.name_index.get().is_none()
             && matches!(
                 OwnerType::from_raw(owner.owner_type),
@@ -2687,6 +2849,40 @@ mod tests {
     }
 
     #[test]
+    fn viewer_stats_do_not_decode_connectivity_but_reloads_validate_it() {
+        use chipgeom_format::display::{MAGIC, RECORDS_ZLIB, VERSION};
+        let manifest = write_open_fixture();
+        let dir = manifest.parent().unwrap();
+        writeln!(
+            File::options().append(true).open(&manifest).unwrap(),
+            "connectivity=endpoints.gdisplay\nnets=nets.txt"
+        )
+        .unwrap();
+        std::fs::write(dir.join("nets.txt"), "clk\tclock\n").unwrap();
+        let metadata = br#"{"kind":"connectivity","key":"test","label":"test"}"#;
+        let mut bytes = MAGIC.to_vec();
+        for value in [VERSION, RECORDS_ZLIB, metadata.len() as u32, 0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(2_u64.to_le_bytes());
+        bytes.extend(8_u64.to_le_bytes());
+        bytes.extend(metadata);
+        bytes.extend(b"not zlib");
+        std::fs::write(dir.join("endpoints.gdisplay"), bytes).unwrap();
+        assert!(ChipViewDb::open(&manifest).is_err());
+        assert!(ChipViewDb::open_allow_empty_view(&manifest).is_err());
+        let db = ChipViewDb::open_for_viewer(&manifest).unwrap();
+        assert_eq!(db.stats().connectivity_count, 2);
+        assert_eq!(db.stats().net_count, 1);
+        assert_eq!(db.net_kind_for_name("clk"), Some("clock"));
+        assert!(db.snapshot().deferred_metadata_error().is_none());
+        assert!(db.connectivity_for_net("clk").is_empty());
+        assert!(db.snapshot().deferred_metadata_error().is_some());
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn normal_open_defers_auxiliary_indexes_until_a_consumer_requests_them() {
         let manifest = write_open_fixture();
         let directory = manifest.parent().unwrap().to_path_buf();
@@ -2706,6 +2902,11 @@ mod tests {
             LayerIndices::Compact(_)
         ));
         let viewport = db.stats().bbox.unwrap();
+        let hits = db.query_layer_primitives(1, viewport, PrimitiveDetailMode::FullDetail);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].primitive, PrimitiveRef::FlatShape(0));
+        assert_eq!(db.resolve_shape_id(1).unwrap().bbox, viewport);
+        assert!(db.resolve_shape_id(2).is_none());
         let queried_indices = db.query_cached_layer_record_indices(1, viewport);
         assert_eq!(queried_indices.as_ref(), &[0]);
         assert_eq!(db.query_cached_layer_intersect(1, viewport), vec![1]);
@@ -2731,6 +2932,11 @@ mod tests {
         let db = ChipViewDb::open(&manifest).unwrap();
         let point = Point32 { x: 16, y: 5 };
         assert!(db.pick_top_shape(&[1], point).is_none());
+        let primitive_hits = db.pick_primitives_where(&[1, 1], point, 6.0, |p| {
+            p.owner_type == OwnerType::NetWireSegment
+        });
+        assert_eq!(primitive_hits.len(), 1);
+        assert_eq!(primitive_hits[0].primitive, PrimitiveRef::FlatShape(0));
         assert_eq!(db.pick_shapes_where(&[1, 1], point, 6.0, |_| true), [1]);
         assert!(db.pick_shapes_where(&[1], point, 5.9, |_| true).is_empty());
         assert!(db.pick_shapes_where(&[1], point, 6.0, |_| false).is_empty());

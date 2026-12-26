@@ -87,6 +87,8 @@ function validSelection(
     (value.shape_id === null || safeUnsignedInteger(value.shape_id)) &&
     (value.layer_id === null ||
       (integer(value.layer_id) && value.layer_id >= 0 && value.layer_id <= 65535)) &&
+    (value.mask === undefined ||
+      (integer(value.mask) && value.mask >= -2147483648 && value.mask <= 2147483647)) &&
     [value.layer_name, value.instance_name, value.net_name, value.pin_name].every(
       nullableString,
     ) &&

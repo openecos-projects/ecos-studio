@@ -12,7 +12,7 @@ pub(in crate::app) struct IpcBridge {
     client: Client,
     mode: ViewerMode,
     last_selection: Selection,
-    selection_version: Option<(u64, Option<ShapeId>)>,
+    selection_version: Option<(u64, Option<ShapeId>, Option<PrimitiveRef>)>,
     last_state: Option<State>,
     updating: Option<String>,
     reload_request: Option<String>,
@@ -230,7 +230,11 @@ impl ChipViewerApp {
         if let Some(mut bridge) = self.ipc.take() {
             self.publish_studio_state(&mut bridge);
             if let ViewerState::Loaded(viewer) = &mut self.state {
-                let version = (viewer.snapshot_epoch, viewer.selected);
+                let version = (
+                    viewer.snapshot_epoch,
+                    viewer.selected,
+                    viewer.selected_primitive,
+                );
                 if bridge.selection_version != Some(version) {
                     let selection = viewer.studio_selection();
                     if bridge.last_selection == selection
@@ -384,12 +388,21 @@ impl LoadedViewer {
     }
 
     fn studio_selection(&self) -> Selection {
-        let Some(shape) = self.selected.and_then(|id| self.db.find_shape(id)) else {
+        let Some(selected_id) = self.selected else {
+            return Selection::default();
+        };
+        let detail = self.selection_info();
+        let Some(shape) = detail
+            .as_ref()
+            .map(|detail| detail.shape)
+            .or_else(|| self.db.find_shape(selected_id).copied())
+        else {
             return Selection::default();
         };
         let mut selection = Selection {
             shape_id: Some(shape.id),
             layer_id: Some(shape.layer_id),
+            mask: self.selected_via_mask(),
             layer_name: self
                 .layers
                 .iter()
@@ -398,8 +411,9 @@ impl LoadedViewer {
             bbox: Some(bbox_array(shape.bbox)),
             ..Default::default()
         };
-        if let Some(owner) = self.db.owner_for_shape(shape) {
-            let name = self.db.owner_name(owner);
+        if let Some(detail) = detail.as_ref() {
+            let owner = &detail.owner;
+            let name = detail.owner_name.as_deref();
             let local = self
                 .db
                 .owner_local_name(owner)

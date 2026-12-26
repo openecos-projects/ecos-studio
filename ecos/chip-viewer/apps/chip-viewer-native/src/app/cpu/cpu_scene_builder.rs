@@ -71,6 +71,9 @@ pub(super) fn build_with_workers(
     is_current: &(impl Fn() -> bool + Sync),
     workers: usize,
 ) -> Option<CpuScene> {
+    if request.db.snapshot().is_instanced() {
+        return stream::build_reference(request, is_current, workers);
+    }
     let started = Instant::now();
     let mut ids = Vec::new();
     for &layer in &request.layer_ids {
@@ -148,6 +151,8 @@ pub(super) fn empty_scene(key: &SceneKey, pattern_textures: Arc<PatternTextureSe
         completed_labels: Arc::default(),
         overlay_drawn: 0,
         initial_records: None,
+        #[cfg(target_os = "linux")]
+        initial_primitives: None,
         priority: None,
         priority_collector: None,
         world_source: None,
@@ -156,22 +161,13 @@ pub(super) fn empty_scene(key: &SceneKey, pattern_textures: Arc<PatternTextureSe
 
 pub(super) fn build_chunk_indices(
     request: &SceneRequest,
-    indices: &[usize],
+    indices: &[impl LayerItem],
     is_current: &(impl Fn() -> bool + Sync),
     output: geometry::GeometryOutput,
 ) -> Option<CpuScene> {
     let shapes = indices
         .iter()
-        .filter_map(|index| request.db.snapshot().shapes().get(*index));
-    build_chunk_from_shapes(request, shapes, is_current, output)
-}
-
-fn build_chunk_from_shapes<'a>(
-    request: &SceneRequest,
-    shapes: impl Iterator<Item = &'a ShapeRecord>,
-    is_current: &(impl Fn() -> bool + Sync),
-    output: geometry::GeometryOutput,
-) -> Option<CpuScene> {
+        .filter_map(|index| index.resolve(&request.db));
     let key = &request.key;
     let sink = match output {
         geometry::GeometryOutput::Reference => geometry::GeometryMeshSink::new_with_patterns(
@@ -207,19 +203,19 @@ fn build_chunk_sink<Sink: SceneSink>(
 
 pub(super) fn build_chunk_sink_indices<Sink: SceneSink>(
     request: &SceneRequest,
-    indices: &[usize],
+    indices: &[impl LayerItem],
     is_current: &(impl Fn() -> bool + Sync),
     sink: Sink,
 ) -> Option<(CpuScene, Sink)> {
     let shapes = indices
         .iter()
-        .filter_map(|index| request.db.snapshot().shapes().get(*index));
+        .filter_map(|index| index.resolve(&request.db));
     build_chunk_sink_records(request, shapes, is_current, sink)
 }
 
-fn build_chunk_sink_records<'a, Sink: SceneSink>(
+fn build_chunk_sink_records<Sink: SceneSink, S: RenderShape>(
     request: &SceneRequest,
-    records: impl Iterator<Item = &'a ShapeRecord>,
+    records: impl Iterator<Item = S>,
     is_current: &(impl Fn() -> bool + Sync),
     mut sink: Sink,
 ) -> Option<(CpuScene, Sink)> {
@@ -235,10 +231,10 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         if index % 1024 == 0 && !is_current() {
             return None;
         }
-        if request.special_paths.suppressed(&request.db, shape) || !is_renderable_shape(shape) {
+        if !shape.drawable(&request.db, &request.special_paths) {
             continue;
         }
-        let owner = request.db.owner_for_shape(shape);
+        let owner = shape.owner(&request.db);
         let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
         let special_detail = owner.is_some_and(|o| request.special_paths.contains_detail(o));
         if !special_detail && !request.zoom_rules.is_drawn_at_zoom(owner_type, key.zoom) {
@@ -264,7 +260,7 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         else {
             continue;
         };
-        shapes.push((shape, owner, request.db.shape_geometry(shape), style));
+        shapes.push((shape, shape.geometry(&request.db), style));
     }
     let mut scene = empty_scene(key, Arc::clone(&request.pattern_textures));
     if sink.capture_priority() {
@@ -273,15 +269,15 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
     scene.filter_duration = filter_started.elapsed();
     let pass = chip_render::geometry2d::GeometryPass::new(key.world, key.canvas, key.zoom, key.pan);
     let mut label_candidates = label_collection::Collector::default();
-    for (index, (shape, owner, geometry, style)) in shapes.iter().enumerate() {
+    for (index, &(shape, geometry, style)) in shapes.iter().enumerate() {
         if index % 1024 == 0 && !is_current() {
             return None;
         }
         if let Some(priority) = &mut scene.priority_collector {
-            priority.observe(shape.id, shape.bbox, *style);
+            priority.observe(shape.id(), shape.bbox(), style);
         }
-        sink.begin_shape(shape.bbox, *geometry, *style);
-        let primitives = pass.draw(*geometry, style, &mut sink);
+        sink.begin_shape(shape.bbox(), geometry, style);
+        let primitives = pass.draw(geometry, &style, &mut sink);
         sink.end_shape();
         if primitives == 0 {
             continue;
@@ -291,7 +287,12 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         if !sink.collect_labels() {
             continue;
         }
-        label_candidates.observe_visible(*geometry, *owner, &request.db, key);
+        label_candidates.observe_visible(
+            geometry,
+            shape.owner(&request.db),
+            || shape.name(&request.db),
+            key,
+        );
     }
     if !is_current() {
         return None;
