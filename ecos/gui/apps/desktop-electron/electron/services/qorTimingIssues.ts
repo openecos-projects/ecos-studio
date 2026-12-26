@@ -47,7 +47,13 @@ export function normalizeStaTimingIssues(
   }
   const rawTotal = record ? record.total_issue_count : preview?.issueCount
   const total = validatedCount(rawTotal)
+  // Endpoint coverage and the bounded list of detailed paths are independent.
+  const hasViolations =
+    (validatedCount(record?.total_violating_endpoints) ?? 0) > 0 ||
+    (validatedCount(record?.reported_violating_endpoints) ?? 0) > 0
   const truncated =
+    record?.details_truncated === true ||
+    record?.endpoints_truncated === true ||
     (record ? record.issues_truncated : preview?.issuesTruncated) === true ||
     (rawTotal !== undefined && total !== rows.length)
   // Snapshot previews prove risk, but empty samples do not prove corner coverage.
@@ -116,7 +122,7 @@ export function normalizeStaTimingIssues(
   return {
     status: hasMissingCorners
       ? 'incomplete'
-      : rows.length > 0 || (total ?? 0) > 0
+      : hasViolations || rows.length > 0 || (total ?? 0) > 0
         ? 'at_risk'
         : truncated
           ? 'incomplete'

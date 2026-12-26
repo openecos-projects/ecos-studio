@@ -499,6 +499,9 @@ it('resolves PDK root from ecc.toml or defaultPdk when manifest base_design.pdk_
       pdk_requirement: { familyId: 'ics55', version: null, manualConfig: null },
     }
     await save()
+    const tech = join(pdkDir, 'techfile/tech/ICsprout55_TYP.tech')
+    await mkdir(join(pdkDir, 'techfile/tech'), { recursive: true })
+    await writeFile(tech, '')
     const defaultPdk = vi.fn(async () => pdkDir)
     const fromDefault = new AutoClosureService({ ...runner, defaultPdk })
     await fromDefault.launch({
@@ -508,6 +511,11 @@ it('resolves PDK root from ecc.toml or defaultPdk when manifest base_design.pdk_
       recipes: ['balanced', 'compact'],
     })
     expect(defaultPdk).toHaveBeenCalledOnce()
+    expect(runner.create).toHaveBeenLastCalledWith(
+      root,
+      expect.any(String),
+      expect.arrayContaining(['emir.technology_file_path=' + tech]),
+    )
 
     // 3. Rejects non-9T fallback PDK
     await writeFile(join(pdkDir, 'VERSION'), 'unknown-pdk')

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { normalizeStaTimingIssues } from './qorTimingIssues'
 import { flowStepRegistry } from '@ecos-studio/shared'
 import {
   buildProjectQorTrendSummary,
@@ -36,6 +37,30 @@ function routeMetricText(value: number): string {
 }
 
 describe('qorAnalysis', () => {
+  it('distinguishes violating endpoint coverage from detailed timing paths', () => {
+    const analysis = normalizeStaTimingIssues({
+      workspaceId: 'ws',
+      workspaceName: 'ws',
+      workspaceKey: 'ws',
+      createdAt: '',
+      status: 'success',
+      branchFrom: null,
+      stepMetricTexts: {},
+      stepStatuses: {},
+      staTimingIssuesText: JSON.stringify({
+        schema_version: 1,
+        near_fail_slack_ns: 0.05,
+        missing_corners: [],
+        issues: [],
+        total_issue_count: 0,
+        total_violating_endpoints: 12,
+        reported_violating_endpoints: 0,
+        endpoints_truncated: true,
+      }),
+    })
+    expect(analysis).toMatchObject({ status: 'at_risk', truncated: true, issues: [] })
+  })
+
   it('keeps project gate membership in sync with the flow step registry', () => {
     const registryGateSteps = flowStepRegistry
       .filter((step) => step.gate)

@@ -258,13 +258,16 @@ export const evidence = project({
     activity: choice('vcd', 'default', 'unknown'),
     groups: list(project({ name: text, totalUw: maybeNumber, percent: maybeNumber })),
     corners: list(project({ ...power, name: text })),
-    emir: project({
-      synthetic: nullable(flag),
-      exploratory: nullable(flag),
-      emViolations: maybeCount,
-      irDropRatio: maybeNumber,
-      emCoveragePercent: maybeNumber,
-      supplyCoveragePercent: maybeNumber,
-    }),
+    emir: project(
+      {
+        synthetic: nullable(flag),
+        exploratory: nullable(flag),
+        emViolations: maybeCount,
+        irDropRatio: maybeNumber,
+        emCoveragePercent: maybeNumber,
+        supplyCoveragePercent: maybeNumber,
+      },
+      { vddWorstDropRatio: maybeNumber, vssWorstBounceRatio: maybeNumber },
+    ),
   }),
 })

@@ -234,6 +234,7 @@ export {
   ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
   persistedStepName,
+  rtl2gdsRangeIncludesEmir,
   type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
 export {

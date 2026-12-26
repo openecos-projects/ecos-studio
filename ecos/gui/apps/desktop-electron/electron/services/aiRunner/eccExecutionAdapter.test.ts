@@ -26,6 +26,7 @@ function manifest(
   path: string,
   runtimeProcesses?: Record<string, unknown>,
   skip_steps?: string[],
+  child?: string,
 ) {
   write('project.json', {
     schema_version: 1,
@@ -37,6 +38,16 @@ function manifest(
     objectives: {},
     workspaces: [
       { workspace_id: 'main', workspace_path: path, status: 'ready', skip_steps },
+      ...(child
+        ? [
+            {
+              workspace_id: child,
+              workspace_path: child,
+              source_workspace_id: 'main',
+              status: 'ready',
+            },
+          ]
+        : []),
     ],
     ...(runtimeProcesses ? { runtime_processes: runtimeProcesses } : {}),
   })
@@ -69,6 +80,73 @@ beforeEach(() => {
   })
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
+it('resolves the project PDK for a fresh Autopilot workspace', async () => {
+  mkdirSync(join(root, 'pdk/techfile/tech'), { recursive: true })
+  const tech = join(root, 'pdk/techfile/tech/ICsprout55_TYP.tech')
+  writeFileSync(tech, '')
+  writeFileSync(join(root, 'ecc.toml'), '[pdk]\nname = "ics55"\nroot = "pdk"\n')
+  cli.run.mockImplementationOnce(async () => {
+    manifest('build', undefined, undefined, 'fresh')
+    mkdirSync(join(root, 'fresh/home'), { recursive: true })
+    return { stdout: '', stderr: '', exitCode: 0 }
+  })
+  await ecc.prepare({ ...step, workspaceId: 'fresh', sets: [] })
+  expect(cli.run.mock.calls[0][0]).toContain('emir.technology_file_path=' + tech)
+})
+
+it.each([
+  ['', 'Unstart', true],
+  ['/prior/config/ics55_synthetic.tech', 'Unstart', true],
+  ['/user/custom.tech', 'Unstart', false],
+  ['', 'Success', false],
+] as const)(
+  'protects inherited EMIR settings on a fork (%s, %s)',
+  async (path, state, applies) => {
+    mkdirSync(join(root, 'pdk/techfile/tech'), { recursive: true })
+    const tech = join(root, 'pdk/techfile/tech/ICsprout55_TYP.tech')
+    writeFileSync(tech, '')
+    cli.run.mockImplementationOnce(async () => {
+      manifest('build', undefined, undefined, 'child')
+      mkdirSync(join(root, 'child/home'), { recursive: true })
+      write('child/home/engineering-snapshot.json', {
+        workspaceId: 'child',
+        workspaceRevision: 1,
+        cause: 'workspace.derived',
+        flow: { steps: [{ name: 'emir', state }] },
+        workspaceSpec: {
+          pdk: { familyId: 'ics55' },
+          parameters: { 'emir.technology_file_path': path },
+        },
+        workspaceBindings: { pdk: { root: join(root, 'pdk') } },
+      })
+      return { stdout: '', stderr: '', exitCode: 0 }
+    })
+    await ecc.prepare({
+      ...step,
+      workspaceId: 'child',
+      sourceWorkspaceId: 'main',
+      sets: [],
+    })
+    expect(cli.run).toHaveBeenCalledTimes(applies ? 2 : 1)
+    if (applies)
+      expect(cli.run.mock.calls[1][0]).toEqual([
+        'param',
+        'apply',
+        '--project',
+        root,
+        '--workspace',
+        'child',
+        '--expected-revision',
+        '1',
+        '--command-id',
+        'r1-emir',
+        '--no-wait',
+        '--set',
+        'emir.technology_file_path=' + tech,
+      ])
+  },
+)
+
 it('checks the project catalog against the active workspace flow, including precise firstAffected', async () => {
   const support = {
     schemaVersion: 1,

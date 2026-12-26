@@ -52,6 +52,10 @@ const clock = computed(() => insights.value.find((i) => i.id === 'clock'))
 const items = computed<AnalysisKpi[]>(() => {
   const m = e.value
   const ir = m?.topIrHotspots[0]
+  const rails = [
+    m?.vddWorstDropRatio != null && 'VDD ' + pct(m.vddWorstDropRatio * 100),
+    m?.vssWorstBounceRatio != null && 'VSS ' + pct(m.vssWorstBounceRatio * 100),
+  ].filter(Boolean)
   const em = m?.emViolationCount ?? m?.emSummary?.violations
   return [
     {
@@ -68,9 +72,12 @@ const items = computed<AnalysisKpi[]>(() => {
     },
     {
       label: t('ir'),
-      value: mv(ir?.dropMv),
+      value: rails.length
+        ? pct(m?.irDropRatio != null ? m.irDropRatio * 100 : null)
+        : mv(ir?.dropMv),
       detail:
-        pct(m?.irDropRatio != null ? m.irDropRatio * 100 : ir?.dropPercent) + ' VDD',
+        rails.join(' · ') ||
+        pct(m?.irDropRatio != null ? m.irDropRatio * 100 : ir?.dropPercent),
     },
     {
       label: t('em'),

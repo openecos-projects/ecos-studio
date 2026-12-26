@@ -1,3 +1,5 @@
+import { ECC_POST_HARDEN_STEPS } from './eccStepDirectories.ts'
+
 /**
  * Canonical ECC flow step catalog shared by the Electron main process and the
  * renderer. Keep this list in ECC flow order.
@@ -32,6 +34,16 @@ export type EccFlowStep = (typeof ECC_FLOW_STEPS)[number]
 export const ECC_FLOW_STEP_SET: ReadonlySet<string> = new Set(ECC_FLOW_STEPS)
 
 export const ECC_CATALOG_END_STEP: EccFlowStep = ECC_FLOW_STEPS[ECC_FLOW_STEPS.length - 1]
+
+/** Range-only requests can include EMIR without enumerating intermediate steps. */
+export function rtl2gdsRangeIncludesEmir(from?: string, to?: string): boolean {
+  const afterEmir = (step: string) =>
+    step.toLowerCase() === 'harden' ||
+    ECC_POST_HARDEN_STEPS.some((name) => name === step.toLowerCase())
+  return (
+    (!from || !afterEmir(from)) && (!to || to.toLowerCase() === 'emir' || afterEmir(to))
+  )
+}
 
 /** Default tool names when extending a short source flow to the catalog end. */
 export const ECC_DEFAULT_STEP_TOOLS: Record<EccFlowStep, string> = {

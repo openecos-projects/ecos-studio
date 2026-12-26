@@ -1,3 +1,9 @@
+import {
+  applyForkEmir,
+  includesEmir,
+  withoutLegacyEmir,
+  workspaceEmirSettings,
+} from './workspaceEmir'
 import { checkCapabilities } from '../cliSelfCheck'
 import { isDeepStrictEqual } from 'node:util'
 import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
@@ -689,6 +695,25 @@ export class EccCliRuntimeService {
         running = args
         await this.cli.run(args, { cwd: projectRoot })
         if (args === rtlImport) imported = true
+        if (request.deriveFrom && args[0] === 'workspace' && options.resolveDerivedEmir) {
+          const manifest = await readProjectManifest(projectRoot)
+          const target = await declaredWorkspaceForDirectory(
+            manifest,
+            request.targetDirectory,
+          )
+          if (
+            target &&
+            target.entry.source_workspace_id === request.deriveFrom.workspaceId &&
+            target.entry.workspace_id === basename(request.targetDirectory) &&
+            isPathWithinRoot(target.directory, projectRoot)
+          ) {
+            const snapshot = await readPersistedEngineeringSnapshot(
+              target.directory,
+              target.entry.workspace_id,
+            )
+            await applyForkEmir(this.cli, projectRoot, snapshot, request.commandId)
+          }
+        }
       }
     } catch (error) {
       await rollbackScaffoldInit?.().catch((cleanupError) => {
@@ -2961,6 +2986,8 @@ function workspaceCreateRtlImport(
 }
 
 interface WorkspaceCreateOptions {
+  resolveDerivedEmir?: boolean
+  settings?: readonly string[]
   existingProjectTiming?: ExistingProjectTiming
   inPlaceRtl?: string[]
   timingInput?: string
@@ -2970,14 +2997,36 @@ async function workspaceCreateOptions(
   request: EccWorkspaceCreateRequest,
   projectRoot: string,
 ): Promise<WorkspaceCreateOptions> {
-  if (
-    request.deriveFrom ||
-    request.projectMode === 'create' ||
-    inputRolePaths(request).has('sdc')
-  ) {
-    return {}
+  const spec = request.workspaceSpec
+  const flow = requireRecord(spec.flow)
+  const selection = {
+    family: requireString(requireRecord(spec.pdk).familyId),
+    preset: optionalString(flow.flowId) ?? undefined,
+    from: optionalString(flow.fromStepId) ?? undefined,
+    to: optionalString(flow.throughStepId) ?? undefined,
   }
-  return { existingProjectTiming: await inspectExistingProjectTiming(projectRoot) }
+  const sets = parameterSets(spec.parameters)
+  if (request.deriveFrom) {
+    if (!includesEmir(selection)) return { settings: sets }
+    const settings = withoutLegacyEmir(sets)
+    return {
+      settings,
+      resolveDerivedEmir: !settings.some((set) =>
+        set.startsWith('emir.technology_file_path='),
+      ),
+    }
+  }
+  const settings = await workspaceEmirSettings(projectRoot, sets, {
+    ...selection,
+    pdkRoot: requireString(requireRecord(request.workspaceBindings.pdk).root),
+  })
+  if (request.projectMode === 'create' || inputRolePaths(request).has('sdc')) {
+    return { settings }
+  }
+  return {
+    settings,
+    existingProjectTiming: await inspectExistingProjectTiming(projectRoot),
+  }
 }
 
 export function projectSettingsArgs(
@@ -3140,7 +3189,9 @@ export function workspaceCreateCommands(
     ) {
       throw new Error('Creating from output requires a continuation step and endpoint.')
     }
-    const parameters = parameterArgs(request.workspaceSpec.parameters)
+    const parameters = (
+      options?.settings ?? parameterSets(request.workspaceSpec.parameters)
+    ).flatMap((set) => ['--set', set])
     return [
       [
         'workspace',
@@ -3197,10 +3248,9 @@ export function workspaceCreateCommands(
       '--no-wait',
       ...workspaceFlowArgs(request.workspaceSpec),
       ...executionArgs,
-      ...parameterArgs(
-        request.workspaceSpec.parameters,
-        preserveSdc ? 'design.frequency_mhz' : undefined,
-      ),
+      ...(options?.settings ?? parameterSets(request.workspaceSpec.parameters))
+        .filter((set) => !preserveSdc || !set.startsWith('design.frequency_mhz='))
+        .flatMap((set) => ['--set', set]),
     ],
   ]
 }
@@ -3284,11 +3334,13 @@ async function legacyOriginRtlImportArgs(
   return rtlImportArgs(session.projectRoot, { verilog })
 }
 
-function parameterArgs(value: unknown, omitKey?: string): string[] {
+function parameterSets(value: unknown): string[] {
   if (!isRecord(value)) return []
   return Object.entries(value)
-    .filter(([key]) => key !== omitKey)
-    .flatMap(([key, parameter]) => ['--set', `${key}=${encodeCliValue(parameter)}`])
+    .filter(
+      ([key, parameter]) => key !== 'emir.technology_file_path' || parameter != null,
+    )
+    .map(([key, parameter]) => `${key}=${encodeCliValue(parameter)}`)
 }
 
 function encodeCliValue(value: unknown): string {

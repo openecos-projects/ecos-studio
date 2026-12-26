@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from 'node:fs/promises'
@@ -178,6 +179,21 @@ it.each(['reference', 'copy'] as const)(
       )
   },
 )
+it('uses the selected ICS55 technology during project intake', async () => {
+  const pdkRoot = join(root, 'pdk')
+  const tech = join(pdkRoot, 'techfile/tech/ICsprout55_TYP.tech')
+  await mkdir(join(pdkRoot, 'techfile/tech'), { recursive: true })
+  await writeFile(tech, '')
+  const run = vi
+    .fn<EccCliProcess['run']>()
+    .mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
+  await createProjectFromIntake(
+    { ...(await counter()), pdkRoot, importMode: 'reference' },
+    { run },
+  )
+  expect(run.mock.calls[2][0]).toContain('emir.technology_file_path=' + tech)
+})
+
 it.runIf(process.env.ECOS_REAL_ECC_WRAPPER && process.env.ECOS_REAL_PDK_ROOT)(
   'opens the created manifest using Studio with the real ECC CLI',
   async () => {
@@ -199,6 +215,21 @@ it.runIf(process.env.ECOS_REAL_ECC_WRAPPER && process.env.ECOS_REAL_PDK_ROOT)(
       geometry: { clock_tree: true },
       config_overrides: { sta: { max_parallel_corners: 5 } },
     })
+    const technology = join(
+      process.env.ECOS_REAL_PDK_ROOT!,
+      'techfile/tech/ICsprout55_TYP.tech',
+    )
+    if (
+      await stat(technology).then(
+        (entry) => entry.isFile(),
+        () => false,
+      )
+    ) {
+      const config = join(result.projectPath, result.workspaceId, 'config/emir_ecc.json')
+      expect(JSON.parse(await readFile(config, 'utf8')).technology_file_path).toBe(
+        technology,
+      )
+    }
     const runtime = new EccCliRuntimeService({
       resolveLaunch: () => ({ command: process.env.ECOS_REAL_ECC_WRAPPER! }),
     })

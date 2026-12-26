@@ -157,6 +157,15 @@ describe('quality analysis request controls', () => {
 })
 
 describe('quality analysis projections', () => {
+  it('preserves optional supply and ground ratios in EMIR evidence', () => {
+    const report = qualityReportFixture()
+    report.evidence.power.emir.vddWorstDropRatio = 0
+    report.evidence.power.emir.vssWorstBounceRatio = 0.04
+    expect(parseQualityAnalysisReport(report).evidence.power.emir).toEqual(
+      report.evidence.power.emir,
+    )
+  })
+
   it('preserves measured zeros, unknowns and unrounded negative slack', () => {
     const report = qualityReportFixture()
     report.timing.status = 'partial'

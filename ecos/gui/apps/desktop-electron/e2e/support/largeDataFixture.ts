@@ -324,6 +324,13 @@ async function populate(root: string) {
       total_uw: 496,
     },
   })
+  await feature('emir', {
+    emir: {
+      emir_ir_drop_ratio: 0.04,
+      emir_vdd_worst_drop_ratio: 0.02,
+      emir_vss_worst_bounce_ratio: 0.04,
+    },
+  })
   const ir = {
     schema: 'ecos.emir.ir.v1',
     coordinate_unit: 'dbu',

@@ -16,6 +16,38 @@ function baseConfig(overrides: Partial<WorkspaceConfig> = {}): WorkspaceConfig {
 }
 
 describe('backendWorkspaceOptions ecc.toml persistence payload', () => {
+  it('preserves a wizard EMIR override in the workspace parameters', () => {
+    const path = '/foundry/user.tech'
+    const options = backendWorkspaceOptions(
+      baseConfig({ parameters: { 'emir.technology_file_path': path } }),
+      '/projects/gcd/runs/baseline',
+    )
+    expect(options.workspaceSpec.parameters).toMatchObject({
+      'emir.technology_file_path': path,
+    })
+  })
+
+  it.each([
+    ['synthesis', 'Harden', true],
+    ['synthesis', 'emir', true],
+    ['synthesis', 'sta', false],
+    ['harden', 'harden', false],
+  ] as const)(
+    'handles a nested EMIR override for %s through %s',
+    (start_step, end_step, enabled) => {
+      const path = '/user/selected.tech'
+      const options = backendWorkspaceOptions(
+        baseConfig({
+          parameters: { emir: { technology_file_path: path } },
+          flow_config: { start_step, end_step, steps: [] },
+        }),
+        '/projects/gcd/runs/baseline',
+      )
+      const params = options.workspaceSpec.parameters as Record<string, unknown>
+      expect(params['emir.technology_file_path']).toBe(enabled ? path : undefined)
+    },
+  )
+
   it('omits eccPdkConfig when no external paths or manual selection exist', () => {
     const options = backendWorkspaceOptions(
       baseConfig({ pdk_config_mode: 'default' }),
