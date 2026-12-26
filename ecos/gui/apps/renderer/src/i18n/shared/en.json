@@ -1,4 +1,7 @@
 {
+  "最差电压偏差": "Worst voltage deviation",
+  "VDD 供电压降": "VDD supply drop",
+  "VSS 地弹": "VSS ground bounce",
   "# EDA Copilot 诊断报告": "# EDA Copilot diagnostics",
   "# 单时钟域无需配置；多异步时钟可添加 set_clock_groups -asynchronous": "# No configuration needed for single-clock domain; add set_clock_groups -asynchronous for multiple asynchronous clocks",
   "# 双工作区对比：{0} vs {1}": "# Dual Workspace Comparison: {0} vs {1}",
