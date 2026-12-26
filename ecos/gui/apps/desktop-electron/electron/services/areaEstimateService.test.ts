@@ -8,7 +8,8 @@ import measurement from '../../../../packages/ai-core/src/__tests__/area.json'
 import { AreaEstimateService, fitAreaEnvelope } from './areaEstimateService'
 import { readAreaFiles } from './areaEstimateCli'
 
-const real = '/var/tmp/ecos-factory-ecc05/ecc-source'
+const realEcc =
+  process.env.ECOS_REAL_ECC_WRAPPER?.trim() || process.env.ECOS_REAL_ECC_BIN?.trim()
 const input = {
   targetProfile: 'mpc-frame',
   topModule: 'test',
@@ -42,10 +43,10 @@ async function mockCli(script = 'cat "$FIXTURE/$1"', timeoutMs = 5000) {
   return { root, service, log: () => readFile(join(root, 'log'), 'utf8') }
 }
 
-it.skipIf(!existsSync(real))(
-  'measures RTL using real ecc-source and the installed ICS55 PDK',
+it.runIf(realEcc)(
+  'measures RTL using real ECC and the installed ICS55 PDK',
   async () => {
-    vi.stubEnv('ECC_AREA_ESTIMATE_BIN', real)
+    vi.stubEnv('ECC_AREA_ESTIMATE_BIN', realEcc)
     const service = new AreaEstimateService({
       executable: () => null,
       environment: () => process.env,
@@ -62,10 +63,10 @@ it.skipIf(!existsSync(real))(
   100000,
 )
 
-it.skipIf(!existsSync(real))(
+it.runIf(realEcc)(
   'normalizes a real coarse memory inventory and blocks unknown cells',
   async () => {
-    vi.stubEnv('ECC_AREA_ESTIMATE_BIN', real)
+    vi.stubEnv('ECC_AREA_ESTIMATE_BIN', realEcc)
     const service = new AreaEstimateService({
       executable: () => null,
       environment: () => process.env,

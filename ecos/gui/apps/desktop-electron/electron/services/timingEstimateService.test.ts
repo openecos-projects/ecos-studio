@@ -9,7 +9,8 @@ import { createPpaPreflight } from './ai/ppaPreflight'
 import { geometry } from './estimateTestGeometry'
 import { TimingEstimateService, timingEstimateTimeout } from './timingEstimateService'
 
-const real = '/var/tmp/ecos-factory-ecc05/ecc-source'
+const realEcc =
+  process.env.ECOS_REAL_ECC_WRAPPER?.trim() || process.env.ECOS_REAL_ECC_BIN?.trim()
 const gcd = new URL('../../../../../../ecc/docs/examples/gcd/gcd.v', import.meta.url)
 const input = {
   targetProfile: 'mpc-frame',
@@ -37,10 +38,10 @@ async function mockCli(script = 'cat "$FIXTURE/$1"', timeoutMs = 5000) {
   return { root, service, log: () => readFile(join(root, 'log'), 'utf8') }
 }
 
-it.skipIf(!existsSync(real) || !existsSync(gcd))(
+it.runIf(realEcc && existsSync(gcd))(
   'measures real ICS55 9T gcd and reuses the netlist offline',
   async () => {
-    vi.stubEnv('ECC_TIMING_ESTIMATE_BIN', real)
+    vi.stubEnv('ECC_TIMING_ESTIMATE_BIN', realEcc)
     vi.stubEnv('ECC_AREA_ESTIMATE_BIN', '/unused')
     const environment = vi.fn(() => process.env)
     const service = new TimingEstimateService({ executable: () => null, environment })
