@@ -20,7 +20,17 @@ export type StaExecution = Awaited<ReturnType<typeof readSta>>
 
 /** Shared by timing and RCX. Power-only reads never open timing path files. */
 export async function readSta(step: StepFiles) {
-  const data = await step.feature()
+  const [data, publication] = await Promise.all([
+    step.feature(),
+    step.json('feature/sta_published_corners.json'),
+  ])
+  // A valid empty manifest explicitly disowns earlier runs' corner files.
+  const published =
+    publication.schema_version === 1 && Array.isArray(publication.corners)
+      ? new Set(
+          strings(publication.corners).filter((name) => name.split('/').length === 2),
+        )
+      : null
   const sta = fields(data.sta)
   const metrics = fields(sta.signoff_metrics)
   const coverage = fields(metrics.coverage)
@@ -50,6 +60,7 @@ export async function readSta(step: StepFiles) {
   }
   const loadedCorners = [...new Set(candidates)].filter(
     (name) =>
+      (!published || published.has(name)) &&
       !missing.has(name) &&
       name.length <= 256 &&
       name

@@ -412,6 +412,22 @@ it('localizes mixed-case power groups while preserving unrecognized names', asyn
     'CustomCell',
   ])
 })
+it('labels each EMIR rail separately across locale changes', async () => {
+  const { power } = fixture()
+  Object.assign(power.emir, {
+    vddWorstDropRatio: 0,
+    vssWorstBounceRatio: 0.04,
+    irDropRatio: 0.04,
+  })
+  const w = mount(AnalysisPowerTab, { props: { power } })
+  expect(w.text()).toContain('Worst voltage deviation')
+  expect(w.text()).toContain('VDD 0% · VSS 4%')
+  setLocale('zh-CN')
+  await nextTick()
+  expect(w.text()).toContain('最大电压偏差')
+  expect(w.text()).toContain('VDD 0% · VSS 4%')
+})
+
 it('shows synthetic coverage, copies EMIR data and distinguishes SPEF from STA', async () => {
   const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const w = mount(AnalysisPowerTab, { props: { power: fixture().power } })

@@ -28,6 +28,7 @@ import {
   createdProjectRoot,
   removeCreatedProjectRoot,
 } from '../eccCli/createdProjectRoot'
+import { workspaceEmirSettings } from '../eccCli/workspaceEmir'
 import { readProjectManifest } from '../eccCli/persistedState'
 import { isPathWithinRoot } from '../pathScope'
 import {
@@ -432,8 +433,9 @@ export async function createIntakeWorkspace(
   root: string,
   id: string,
   sets: readonly string[] = [],
-  range?: { from?: string; to?: string },
+  range?: { from?: string; to?: string; pdkRoot?: string; preset?: string },
 ) {
+  const settings = await workspaceEmirSettings(root, sets, range)
   await cli.run(
     [
       'workspace',
@@ -448,7 +450,7 @@ export async function createIntakeWorkspace(
       '--no-wait',
       ...(range?.from ? ['--from', range.from] : []),
       ...(range?.to ? ['--to', range.to] : []),
-      ...sets.flatMap((s) => ['--set', s]),
+      ...settings.flatMap((s) => ['--set', s]),
     ],
     { cwd: root },
   )
@@ -594,7 +596,9 @@ export async function createWorkspaceFromIntake(
     workspaceSets.push('design.frequency_mhz=' + frequencyMhz)
   }
 
-  await createIntakeWorkspace(cli, root, workspaceId, workspaceSets)
+  await createIntakeWorkspace(cli, root, workspaceId, workspaceSets, {
+    pdkRoot: toml.pdkRoot ?? pdk,
+  })
   return { projectPath: root, workspaceId }
 }
 
@@ -719,7 +723,9 @@ async function createProject(
         ],
         { cwd: root },
       )
-      await createIntakeWorkspace(cli, root, 'main', intakeWorkspaceDefaults())
+      await createIntakeWorkspace(cli, root, 'main', intakeWorkspaceDefaults(), {
+        pdkRoot: pdk,
+      })
     }
     const result: DesktopRtlStudioApplyResult = draft
       ? await applyDraftTransactionally(

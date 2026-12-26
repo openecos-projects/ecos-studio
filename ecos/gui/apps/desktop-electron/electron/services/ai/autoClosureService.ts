@@ -26,6 +26,7 @@ import {
 } from '../studioSourcesJail'
 import { isPathWithinRoot } from '../pathScope'
 import { isIcs55Family, isIcs55ReleaseCandidate, isIcs55V2Release } from '../ics55Pdk'
+import { workspaceEmirSettings } from '../eccCli/workspaceEmir'
 import { readProjectManifest, readWorkspaceFlowFile } from '../eccCli/persistedState'
 import { workspaceFlowStepStatus } from '../workspaceQorAnalysis'
 import {
@@ -406,7 +407,15 @@ export class AutoClosureService {
             sets: settings,
           })
         } else {
-          await this.runner.create(root, row.workspaceId, settings)
+          // Intake reads the project binding. Only this service knows the inventory fallback.
+          if (!base.pdk_root?.trim() && !eccPdk.root && rawPdk) {
+            const resolved = await workspaceEmirSettings(root, settings, {
+              fallbackPdkRoot: rawPdk,
+            })
+            await this.runner.create(root, row.workspaceId, [...resolved])
+          } else {
+            await this.runner.create(root, row.workspaceId, settings)
+          }
         }
         existing.push(row)
         await persist(root, existing)

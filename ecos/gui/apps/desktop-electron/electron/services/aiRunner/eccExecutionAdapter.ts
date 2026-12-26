@@ -23,6 +23,7 @@ import {
 } from '../workspaceParametersFile'
 import { verifyRtl } from '../ai/rtlChecks'
 import { EccCliProcess, EccCliCommandError, processNotFound } from '../eccCli/cliProcess'
+import { applyForkEmir, workspaceEmirSettings } from '../eccCli/workspaceEmir'
 import { readProjectManifest } from '../eccCli/persistedState'
 import {
   isObjectiveSetting,
@@ -319,6 +320,7 @@ export class EccCliAdapter implements EccExecutionAdapter {
   async prepare(s: EccStep) {
     const { projectRoot: root, workspaceId: id, sourceWorkspaceId: source } = s
     let w = await workspace(root, id)
+    const creatingFork = !w && !!source
     if (w && s.expectedSourceRevision != null) throw Error('Workspace target exists')
     if (w) {
       if (w.active) throw Error('Workspace busy')
@@ -346,7 +348,19 @@ export class EccCliAdapter implements EccExecutionAdapter {
       await this.checkSettings(s)
       const command = source
         ? ['workspace', 'fork', source, id, '--from', s.fromStep ?? 'synthesis']
-        : ['workspace', 'create', id, '--path', path]
+        : [
+            'workspace',
+            'create',
+            id,
+            '--path',
+            path,
+            ...(
+              await workspaceEmirSettings(root, [], {
+                fallbackPdkRoot:
+                  process.env.ECC_PDK_ROOT || process.env.CHIPCOMPILER_ICS55_PDK_ROOT,
+              })
+            ).flatMap((set) => ['--set', set]),
+          ]
       await this.command(root, [
         ...command,
         '--project',
@@ -363,6 +377,10 @@ export class EccCliAdapter implements EccExecutionAdapter {
       (source && (w.entry.source_workspace_id !== source || w.dir !== join(root, id)))
     )
       throw Error('Workspace unavailable')
+    if (creatingFork) {
+      const snapshot = await engineering(w.dir, id)
+      if (snapshot) await applyForkEmir(this.cli, root, snapshot, s.runId)
+    }
     // This ECC revision uses param apply for a batch of config overrides.
     const groups = new Map<string, string[]>()
     for (const set of s.sets) {

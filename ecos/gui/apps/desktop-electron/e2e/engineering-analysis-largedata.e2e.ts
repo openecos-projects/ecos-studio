@@ -144,7 +144,7 @@ it('explores the completed large-data workspace through Engineering Analysis', a
       'Verification',
       'Power & Integrity',
       'Convergence & Compute',
-      'Tuning advisor',
+      'Tuning Advisor',
     ])
     await tab('Convergence & Compute').click()
     const area = hub.locator('tbody tr').filter({ hasText: 'Instance area' })
@@ -223,6 +223,9 @@ it('explores the completed large-data workspace through Engineering Analysis', a
     ).toBe(100)
     await tab('Power & Integrity').click()
     expect(await hub.locator('.ea-kpi').first().innerText()).toContain('0.496 mW')
+
+    expect(await hub.locator('.ea-kpi').nth(1).innerText()).toContain('VDD 2% · VSS 4%')
+    await page.screenshot({ path: join(outDir, 'power-integrity.png') })
 
     // exportCsv creates a Blob download. Route Electron's native download destination into this run.
     const downloads = join(ws.projectRoot, '..', 'exports')

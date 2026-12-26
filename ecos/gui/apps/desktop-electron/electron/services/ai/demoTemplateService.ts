@@ -115,7 +115,11 @@ export async function createDemoProject(
     }
     const workspace = template.defaultWorkspace
     const { workspaceId, sets } = workspace
-    await createIntakeWorkspace(cli, root, workspaceId, sets, workspace)
+    await createIntakeWorkspace(cli, root, workspaceId, sets, {
+      ...workspace,
+      pdkRoot: pdk,
+      preset: template.flowPreset,
+    })
     return { projectPath: root, workspaceId, workspacePath: join(root, workspaceId) }
   } catch (error) {
     // Before init publishes a manifest, only the original empty directory is safe to remove.

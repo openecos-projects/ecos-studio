@@ -365,6 +365,8 @@ export interface EngineeringPowerIntegrity {
     available: boolean
     stepId: string | null
     irDropRatio: number | null
+    vddWorstDropRatio?: number | null
+    vssWorstBounceRatio?: number | null
     emViolationCount: number | null
     technologyIsSynthetic: boolean
     exploratory: boolean

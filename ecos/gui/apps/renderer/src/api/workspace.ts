@@ -2,6 +2,7 @@ import {
   WORKSPACE_FLOW_DEFAULTS,
   assertWorkspaceCreateMaxFanout,
   frontendDesignKindFromConfig,
+  rtl2gdsRangeIncludesEmir,
 } from '@ecos-studio/shared'
 import { ICS55_DEFAULT_CORE_UTIL } from '@ecos/ai-core'
 import { toDesktopBridgeData } from './desktopPayload'
@@ -205,6 +206,12 @@ export function backendWorkspaceOptions(
   )
   const parameterApplies = (aliases: string[]) =>
     normalizedSteps.size === 0 || aliases.some((alias) => normalizedSteps.has(alias))
+  const emirApplies = flowSteps.length
+    ? parameterApplies(['emir'])
+    : rtl2gdsRangeIncludesEmir(startStep, endStep)
+  const emirTechnology =
+    parameters['emir.technology_file_path'] ??
+    (parameters.emir as Record<string, unknown> | undefined)?.technology_file_path
   const synthesisApplies = parameterApplies(['synthesis'])
   const floorplanApplies = parameterApplies([
     'prefloorplan',
@@ -322,6 +329,9 @@ export function backendWorkspaceOptions(
           }
         : {}),
       parameters: {
+        ...(emirApplies && typeof emirTechnology === 'string' && emirTechnology.trim()
+          ? { 'emir.technology_file_path': emirTechnology }
+          : {}),
         ...(parameterApplies(['sta'])
           ? {
               [specKey('sta_max_parallel_corners', 'sta.max_parallel_corners')]:

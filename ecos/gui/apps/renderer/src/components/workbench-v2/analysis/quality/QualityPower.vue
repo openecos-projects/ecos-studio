@@ -80,7 +80,15 @@ const powerMetrics = computed(
           <dt>{{ label('EM violations', 'EM 违例') }}</dt>
           <dd>{{ value(emir.emViolations) }}</dd>
         </div>
-        <div>
+        <div v-if="emir.vddWorstDropRatio != null">
+          <dt>{{ label('VDD IR drop', 'VDD 压降') }}</dt>
+          <dd>{{ value(emir.vddWorstDropRatio * 100, '%') }}</dd>
+        </div>
+        <div v-if="emir.vssWorstBounceRatio != null">
+          <dt>{{ label('VSS ground bounce', 'VSS 地弹') }}</dt>
+          <dd>{{ value(emir.vssWorstBounceRatio * 100, '%') }}</dd>
+        </div>
+        <div v-if="emir.vddWorstDropRatio == null && emir.vssWorstBounceRatio == null">
           <dt>{{ label('IR drop ratio', 'IR 压降比') }}</dt>
           <dd>{{ value(emir.irDropRatio) }}</dd>
         </div>
