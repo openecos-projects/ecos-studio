@@ -214,24 +214,35 @@ else:
 }
 
 // Xvfb has no window manager. Deliver the standard WM_DELETE_WINDOW message
-// to the top-level window owned by this particular viewer.
+// to viewable top-level windows owned by this viewer that advertise it.
 export async function closeNativeWindow(pid: number) {
   await exec('perl', [
     '-MX11::Protocol',
     '-e',
     `
     my $x = X11::Protocol->new;
+    my $pid_atom = $x->atom("_NET_WM_PID");
+    my $proto_atom = $x->atom("WM_PROTOCOLS");
+    my $delete_atom = $x->atom("WM_DELETE_WINDOW");
     my (undef, undef, @children) = $x->QueryTree($x->root);
+    my $sent = 0;
     for my $window (@children) {
-      my ($value) = $x->GetProperty($window,$x->atom("_NET_WM_PID"),"AnyPropertyType",0,1,0);
+      my ($value) = $x->GetProperty($window,$pid_atom,"AnyPropertyType",0,1,0);
       next unless length($value) == 4 && unpack("L",$value) == $ARGV[0];
-      my $event = $x->pack_event(name=>"ClientMessage",window=>$window,type=>$x->atom("WM_PROTOCOLS"),
-        format=>32,data=>pack("L5",$x->atom("WM_DELETE_WINDOW"),0,0,0,0));
+      my %attr = $x->GetWindowAttributes($window);
+      next unless ($attr{map_state} // "") eq "Viewable";
+      my ($protocols) = $x->GetProperty($window,$proto_atom,"AnyPropertyType",0,16,0);
+      next unless grep { $_ == $delete_atom } unpack("L*",$protocols);
+      my $event = $x->pack_event(name=>"ClientMessage",window=>$window,type=>$proto_atom,
+        format=>32,data=>pack("L5",$delete_atom,0,0,0,0));
       $x->SendEvent($window,0,0,$event);
+      $sent++;
+    }
+    if ($sent > 0) {
       $x->flush;
       exit 0;
     }
-    die "No native window for PID $ARGV[0]";
+    die "No viewable WM_DELETE_WINDOW window for PID $ARGV[0]";
   `,
     String(pid),
   ])

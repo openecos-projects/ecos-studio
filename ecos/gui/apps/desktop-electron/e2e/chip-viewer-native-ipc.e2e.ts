@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { ChipViewerHello, ChipViewerWireState } from '@ecos-studio/shared'
 import { ChipViewerService } from '../electron/services/chipViewerService'
 import { WorkspaceResourceService } from '../electron/services/workspaceResourceService'
@@ -109,7 +109,7 @@ for (const mode of ['view', 'edit'] as const) {
           kind: 'density',
           enabled: false,
         })
-        await closeNativeWindow(child!.pid!)
+        await vi.waitFor(() => closeNativeWindow(child!.pid!), { timeout: 10000 })
       } else {
         expect(opened.macroStaging).toMatchObject({ enabled: true })
         const viewer = service
