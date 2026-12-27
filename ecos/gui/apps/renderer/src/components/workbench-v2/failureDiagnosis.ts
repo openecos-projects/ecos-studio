@@ -49,7 +49,8 @@ export interface FailureDiagnosis {
   fingerprint: string
 }
 export const relevantErrorLine =
-  /\b(error|fatal|failed|failure|exception|killed|timeout|out of memory)\b/i
+  /\b(error|fatal|failed|failure|exception|killed|timeout|out of memory)\b|\bexec:[^\n]*\bnot found\b|command not found|cannot execute binary file|error while loading shared libraries|permission denied/i
+const replayNoiseLine = /^Replay unavailable for\b/i
 type Label = (en: string, zh: string) => string
 
 export const actionLabels = {
@@ -202,10 +203,12 @@ export function diagnoseFailure(
   },
   label: (en: string, zh: string) => string = (en) => en,
 ): FailureDiagnosis {
-  const lines = (input.logs ?? '')
+  const rawLines = (input.logs ?? '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
+  const filteredLines = rawLines.filter((line) => !replayNoiseLine.test(line))
+  const lines = filteredLines.length ? filteredLines : rawLines
   const errors = lines
     .filter(
       (line) => relevantErrorLine.test(line) || extractLogSourceLinks(line).length > 0,
