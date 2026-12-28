@@ -23,20 +23,26 @@ const props = defineProps<{
   flowSteps?: ReadonlyArray<{ id: string; label?: string; state: string }>
 }>()
 defineEmits<{ cancel: [sessionId: string]; retry: [sessionId: string] }>()
-const steps = computed(() =>
+const flowSteps = computed(() =>
   (props.flowSteps ?? []).map(({ id, label, state }) => ({
     stepId: id,
     name: label,
-    state: autopilotFlowStepState(state),
+    state,
   })),
 )
+const steps = computed(() =>
+  flowSteps.value.map((s) => ({ ...s, state: autopilotFlowStepState(s.state) })),
+)
 const step = computed(() => {
+  const running = steps.value.find((s) => s.state === 'active')
+  if (running) return { id: running.stepId, label: running.name || running.stepId }
   const token = normalizeAutopilotStepToken(props.activeStep)
   const match = token
     ? steps.value.find((s) =>
         [s.stepId, s.name].some((name) => normalizeAutopilotStepToken(name) === token),
       )
-    : steps.value.find((s) => s.state === 'active')
+    : undefined
+  if (match?.state === 'done') return { id: null, label: null }
   return {
     id: match?.stepId || props.activeStep,
     label: match?.name || match?.stepId || props.activeStep,
@@ -47,7 +53,10 @@ const pills = computed(() =>
     s.stepId === step.value.id && s.state === 'pending' ? { ...s, state: 'active' } : s,
   ),
 )
-const options = computed(() => ({ activeStep: props.activeStep, flowSteps: steps.value }))
+const options = computed(() => ({
+  activeStep: step.value.id,
+  flowSteps: flowSteps.value,
+}))
 const stages = computed(() => computeAutopilotStageProgress(props.session, options.value))
 const displayStage = computed(() =>
   resolveAutopilotDisplayStage(props.session, options.value),

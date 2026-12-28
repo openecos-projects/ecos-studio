@@ -332,14 +332,21 @@ const flowSteps = computed(() =>
     ? polledSteps.value.map((step) => ({ ...step, label: stepLabel(step.id) }))
     : timelineSteps(liveOperation.value?.flow?.steps ?? []),
 )
-const activeStep = computed(
-  () =>
-    flowSteps.value.find((step) => step.state === 'running')?.id ||
-    liveOperation.value?.currentStep ||
-    liveOperation.value?.ongoingSteps?.[0] ||
-    liveOperation.value?.step ||
-    null,
-)
+const activeStep = computed(() => {
+  const running = flowSteps.value.find((step) => step.state === 'running')
+  if (running) return running.id
+  const operation = liveOperation.value
+  const fallback =
+    operation?.currentStep || operation?.ongoingSteps?.[0] || operation?.step
+  if (!fallback) return null
+  const token = normalizeAutopilotStepToken(fallback)
+  const completed = flowSteps.value.some(
+    (step) =>
+      (step.state === 'succeeded' || step.state === 'warning') &&
+      normalizeAutopilotStepToken(step.id) === token,
+  )
+  return completed ? null : fallback
+})
 const completedSteps = computed(
   () =>
     flowSteps.value.filter(

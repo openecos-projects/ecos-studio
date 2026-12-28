@@ -466,6 +466,96 @@ const firstPass = {
   repairHistory: [],
   pendingDecision: null,
 }
+
+it.each(['zh-CN', 'en'] as const)(
+  'moves from filler to LVS without a stale broadcast in %s',
+  async (locale) => {
+    vi.useFakeTimers()
+    const flow = (filler: string, lvs: string) => ({
+      run_id: 'run-live',
+      steps: [
+        { name: '13_filler_ecc', state: filler },
+        { name: 'lvs', state: lvs },
+      ],
+    })
+    readFlow.mockResolvedValue(flow('Ongoing', 'Unstart'))
+    const { view } = await render([firstPass], '?session=ap-123', 'detached_daemon', {
+      operations: [
+        {
+          operationId: 'run-live',
+          projectRoot,
+          workspaceId: 'main',
+          state: 'running',
+          currentStep: 'filler',
+        },
+      ],
+    })
+    const stop = installDomTranslator(view.element)
+    try {
+      useI18n().setLocale(locale)
+      await flushPromises()
+      const physical = view.get('.stages [data-stage="first_pass"]')
+      const repair = view.get('.stages [data-stage="repair"]')
+      expect(physical.attributes('data-state')).toBe('active')
+      expect(physical.get('strong').text()).toBe(
+        locale === 'en' ? 'Place and route' : '布局布线',
+      )
+      expect(physical.get('.step-hint').text()).toBe('Filler')
+      expect(repair.attributes('data-state')).toBe('pending')
+      expect(repair.get('strong').text()).toBe(
+        locale === 'en' ? 'Automated signoff repair' : '智能签核修复',
+      )
+      readFlow.mockResolvedValue(flow('Success', 'Unstart'))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(physical.attributes('data-state')).toBe('done')
+      expect(repair.attributes('data-state')).toBe('active')
+      expect(repair.find('.step-hint').exists()).toBe(false)
+      expect(view.get('.inset[aria-live] p').text()).not.toContain('Filler')
+      readFlow.mockResolvedValue(flow('Success', 'Ongoing'))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(repair.get('.step-hint').text()).toBe('LVS')
+      expect(repair.text()).toContain(
+        locale === 'en' ? 'Signoff check in progress' : '签核检查中',
+      )
+      expect(view.get('.inset[aria-live] p').text()).toContain('LVS')
+    } finally {
+      stop()
+      view.unmount()
+      vi.useRealTimers()
+    }
+  },
+)
+
+it.each(['zh-CN', 'en'] as const)(
+  'keeps a failed filler on the physical card in %s',
+  async (locale) => {
+    readFlow.mockResolvedValue({
+      run_id: 'run-live',
+      steps: [
+        { name: 'filler', state: 'Failed' },
+        { name: 'lvs', state: 'Blocked' },
+        { name: 'harden', state: 'Blocked' },
+      ],
+    })
+    const { view } = await render([
+      { ...firstPass, activeJobId: null, status: 'failed', currentStage: 'repair' },
+    ])
+    const stop = installDomTranslator(view.element)
+    try {
+      useI18n().setLocale(locale)
+      await flushPromises()
+      const physical = view.get('.stages [data-stage="first_pass"]')
+      expect(physical.attributes('data-state')).toBe('failed')
+      expect(physical.text()).toContain(locale === 'en' ? 'Place and route' : '布局布线')
+      expect(view.get('.stages [data-stage="repair"]').attributes('data-state')).toBe(
+        'pending',
+      )
+    } finally {
+      stop()
+    }
+  },
+)
+
 it('moves the live card, status, strip and clock from STA to hardening across polls', async () => {
   vi.useFakeTimers()
   try {

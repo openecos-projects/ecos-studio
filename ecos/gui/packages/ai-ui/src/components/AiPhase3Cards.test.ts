@@ -114,18 +114,75 @@ const session: AutopilotSessionRecord = {
   finishedAt: null,
 }
 describe('Autopilot timeline', () => {
+  const firstPass = {
+    ...session,
+    currentStage: 'first_pass',
+    status: 'running_first_pass',
+    repairRound: 0,
+    pendingDecision: null,
+  } as const
+
+  it('keeps filler in implementation and clears its hint before LVS starts', async () => {
+    const flowSteps = (state: string, lvs: string) => [
+      { id: '13_filler_ecc', label: 'Filler', state },
+      { id: 'lvs', label: 'LVS', state: lvs },
+    ]
+    const card = mount(AiAutopilotTimeline, {
+      props: {
+        session: firstPass,
+        activeStep: 'filler',
+        flowSteps: flowSteps('Ongoing', 'pending'),
+      },
+    })
+    const physical = card.get('[data-stage="first_pass"]')
+    const repair = card.get('[data-stage="repair"]')
+    expect(physical.attributes('data-state')).toBe('active')
+    expect(physical.get('.step-hint').text()).toBe('Filler')
+    expect(repair.attributes('data-state')).toBe('pending')
+    await card.setProps({ flowSteps: flowSteps('Success', 'pending') })
+    expect(physical.attributes('data-state')).toBe('done')
+    expect(repair.attributes('data-state')).toBe('active')
+    expect(repair.find('.step-hint').exists()).toBe(false)
+    expect(card.find('.timer').exists()).toBe(false)
+    await card.setProps({ flowSteps: flowSteps('Success', 'running') })
+    expect(repair.text()).toContain('签核检查中')
+    expect(repair.get('.step-hint').text()).toBe('LVS')
+    expect(card.get('.step-strip [aria-current]').text()).toBe('LVS')
+  })
+
+  it('does not blame blocked checks or packaging for a failed filler', () => {
+    const card = mount(AiAutopilotTimeline, {
+      props: {
+        session: { ...firstPass, currentStage: 'repair', status: 'failed' },
+        flowSteps: [
+          { id: 'filler', state: 'failed' },
+          { id: 'lvs', state: 'blocked' },
+          { id: 'harden', state: 'blocked' },
+        ],
+      },
+    })
+    expect(card.get('[data-stage="first_pass"]').attributes('data-state')).toBe('failed')
+    expect(card.get('[data-stage="repair"]').attributes('data-state')).toBe('pending')
+  })
+
+  it('allows STA to start signoff when filler was skipped', () => {
+    const card = mount(AiAutopilotTimeline, {
+      props: {
+        session: firstPass,
+        flowSteps: [
+          { id: 'filler', state: 'Skipped' },
+          { id: 'STA', state: 'Ongoing' },
+        ],
+      },
+    })
+    expect(card.get('[data-stage="repair"] .step-hint').text()).toBe('STA')
+  })
+
   it('follows live steps and resets the step clock without resetting the session', async () => {
     vi.useFakeTimers()
     try {
-      const live = {
-        ...session,
-        currentStage: 'first_pass',
-        status: 'running_first_pass',
-        repairRound: 0,
-        pendingDecision: null,
-      } as const
       const card = mount(AiAutopilotTimeline, {
-        props: { session: live, activeStep: 'routing' },
+        props: { session: firstPass, activeStep: 'routing' },
       })
       expect(card.get('.execution .rail').classes()).toContain('sweep')
       expect(card.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()

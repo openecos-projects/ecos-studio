@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   autopilotStatusLabel,
   computeAutopilotStageProgress,
+  isFillerStep,
   isHardenStep,
+  isPhysicalImplementationStep,
+  isPostFillerSignoffStep,
   isPostRouteSignoffStep,
   normalizeAutopilotStepToken,
   resolveAutopilotDisplayStage as stage,
@@ -107,4 +110,218 @@ describe('ECC display stages', () => {
     expect(label(first, undefined, { activeStep: 'STA' })).toBe('签核检查中')
     expect(label(repairing, 'repair')).toBe(autopilotStatusLabel('repairing'))
   })
+})
+
+describe('post-filler boundary', () => {
+  const completed = { stepId: '13_filler_ecc', state: 'Success' }
+  const blocked = ['lvs', 'drc', 'sta', 'harden'].map((name) => ({
+    name,
+    state: 'blocked',
+  }))
+
+  it.each([
+    ['place', 'placement'],
+    ['route', 'routing'],
+    ['timing_opt', 'timing_optimization'],
+    ['legal', 'legalization'],
+    ['antenna', 'antenna_check'],
+    ['postlec', 'post_route_lec'],
+    ['macro', 'macro_placement'],
+    ['macroplace', 'macro_placement'],
+    ['01_synthesis_yosys', 'synthesis'],
+    ['02_lec_yosys_lec', 'lec'],
+    ['06_placement_dreamplace', 'placement'],
+    ['11_timing_optimization_sizer', 'timing_optimization'],
+    ['pre_route_sta_opensta', 'pre_route_sta'],
+    ['lvs_netgen', 'lvs'],
+    ['drc_magic', 'drc'],
+    ['17_post_route_lec_kepler_formal', 'post_route_lec'],
+    ['23_chip_finish_klayout', 'chip_finish'],
+  ])('normalizes %s to %s', (raw, token) => {
+    expect(normalizeAutopilotStepToken(raw)).toBe(token)
+  })
+
+  it.each([
+    'synthesis',
+    'lec',
+    'lec@routing',
+    'pre_floorplan',
+    'init_floorplan',
+    'floorplan',
+    'macro_placement',
+    'post_floorplan',
+    'preplace',
+    'placement',
+    'global_placement',
+    'detail_placement',
+    'diff_opt',
+    'diff_sizing',
+    'cts',
+    'legalization',
+    'timing_optimization',
+    'routing',
+    'global_route',
+    'detail_route',
+    'pdn',
+    'pre_route_sta',
+    'filler',
+    '13_filler_ecc',
+  ])('keeps %s in physical implementation through failure', (stepId) => {
+    expect(isPhysicalImplementationStep(stepId)).toBe(true)
+    expect(isPostFillerSignoffStep(stepId)).toBe(false)
+    for (const state of ['running', 'failed', 'blocked']) {
+      const running = state === 'running'
+      const progress = computeAutopilotStageProgress(
+        {
+          currentStage: 'repair',
+          status: running ? 'running_first_pass' : 'failed',
+          repairRound: 0,
+        },
+        { flowSteps: [{ stepId, state }, ...blocked], lastJobStep: 'harden' },
+      )
+      expect(progress[2]).toMatchObject({
+        label: '布局布线',
+        status: running ? 'active' : 'failed',
+      })
+      expect(progress[3]).toMatchObject({ label: '智能签核修复', status: 'pending' })
+    }
+  })
+
+  it.each([
+    'pending',
+    'not-started',
+    'active',
+    'Ongoing',
+    'running',
+    'failed',
+    'blocked',
+  ])('ignores stale signoff and packaging while any filler is %s', (state) => {
+    const flowSteps = [
+      completed,
+      { name: 'Filler', state },
+      { name: 'sta', state: 'running' },
+    ]
+    for (const status of ['running_first_pass', 'diagnosing'] as const)
+      expect(
+        stage({ status, currentStage: 'repair' }, { flowSteps, activeStep: 'harden' }),
+      ).toBe('first_pass')
+  })
+
+  it.each(['first_pass', 'repair'] as const)(
+    'attributes a filler failure to first pass from %s',
+    (currentStage) => {
+      const session = { status: 'failed', currentStage, repairRound: 0 } as const
+      const flowSteps = [{ name: 'filler', state: 'Failed' }, ...blocked]
+      expect(stage(session, { flowSteps, lastJobStep: 'sta' })).toBe('first_pass')
+      expect(stage(session, { lastJobStep: '13_filler_ecc' })).toBe('first_pass')
+      expect(stage({ ...session, repairRound: 1 }, { flowSteps })).toBe('repair')
+    },
+  )
+
+  it('keeps pre-filler diagnosis in the original round', () => {
+    const session = { status: 'diagnosing', currentStage: 'repair' } as const
+    const flowSteps = [{ name: 'routing', state: 'failed' }, ...blocked]
+    expect(stage(session, { flowSteps })).toBe('first_pass')
+    expect(stage(session, { lastJobStep: 'routing' })).toBe('first_pass')
+    expect(stage({ ...session, repairRound: 1 }, { flowSteps })).toBe('repair')
+    expect(stage(session, { flowSteps: [completed], lastJobStep: 'filler' })).toBe(
+      'repair',
+    )
+  })
+
+  it('starts checks in the gap after filler only if downstream work is scheduled', () => {
+    expect(isFillerStep(completed.stepId)).toBe(true)
+    const options = {
+      activeStep: 'filler',
+      flowSteps: [completed, { stepId: 'lvs', state: 'not-started' }],
+    }
+    const progress = computeAutopilotStageProgress(first, options)
+    expect(progress[2].status).toBe('done')
+    expect(progress[3]).toMatchObject({ status: 'active', stateLabel: '签核检查中' })
+    expect(
+      stage(first, { flowSteps: [completed, { name: 'harden', state: 'pending' }] }),
+    ).toBe('repair')
+    expect(
+      stage(first, { flowSteps: [completed, { name: 'lvs', state: 'Skipped' }] }),
+    ).toBe('first_pass')
+  })
+
+  it.each([
+    'lvs',
+    'drc',
+    'antenna_check',
+    'post_route_lec',
+    '17_post_route_lec_kepler_formal',
+    'rcx',
+    'sta',
+    'power_analysis',
+    'emir',
+  ])('starts signoff at %s after filler', (name) => {
+    expect(isPostFillerSignoffStep(name)).toBe(true)
+    expect(isPostRouteSignoffStep(name)).toBe(true)
+    const progress = computeAutopilotStageProgress(first, {
+      activeStep: 'filler',
+      flowSteps: [completed, { name, state: 'running' }],
+    })
+    expect(progress[2].status).toBe('done')
+    expect(progress[3]).toMatchObject({ status: 'active', stateLabel: '签核检查中' })
+  })
+
+  it('ignores skipped filler and downstream blocks after a signoff failure', () => {
+    expect(
+      stage(first, {
+        flowSteps: [
+          { name: 'filler', state: ' Skipped ' },
+          { name: 'sta', state: 'running' },
+        ],
+      }),
+    ).toBe('repair')
+    const progress = computeAutopilotStageProgress(
+      { ...first, status: 'failed' },
+      {
+        flowSteps: [
+          completed,
+          { name: 'sta', state: 'failed' },
+          { name: 'harden', state: 'blocked' },
+        ],
+        lastJobStep: 'harden',
+      },
+    )
+    expect(progress.slice(2, 5).map((item) => item.status)).toEqual([
+      'done',
+      'failed',
+      'pending',
+    ])
+  })
+
+  it.each([
+    'harden',
+    '23_chip_finish_klayout',
+    '24_dummy_fill_klayout',
+    '25_gds_drc_klayout',
+    '26_density_check_klayout',
+    '27_gds_antenna_klayout',
+    '28_gds_lvs_klayout',
+  ])('marks clean signoff complete at %s', (stepId) => {
+    const options = { flowSteps: [completed, { stepId, state: 'running' }] }
+    const progress = computeAutopilotStageProgress(first, options)
+    expect(progress[2].status).toBe('done')
+    expect(progress[3]).toMatchObject({ status: 'done', stateLabel: '签核通过' })
+    expect(progress[4].status).toBe('active')
+    expect(label(first, undefined, options)).toBe('终版出图与打包中')
+  })
+
+  it.each(['placement', 'routing', 'filler'])(
+    'stays in repair during a rerun of %s',
+    (name) => {
+      const flowSteps = [
+        { name, state: 'running' },
+        { name: 'harden', state: 'running' },
+      ]
+      expect(stage(repairing, { flowSteps, activeStep: 'harden' })).toBe('repair')
+      expect(stage({ ...first, status: 'repairing' }, { activeStep: name })).toBe(
+        'repair',
+      )
+    },
+  )
 })
