@@ -212,6 +212,11 @@ jobs:
           run_id="$(python3 -c 'import json; print(json.load(open(".github/ecc-ci-toolchain.json"))["ecc_run_id"])')"
           bash .github/scripts/wait-ecc-ci.sh "$(git rev-parse HEAD:ecc)" "$run_id"
 
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Test ECC Toolchain Installation
         run: python3 -B -m unittest discover -s .github/scripts/tests -p 'test_*.py'
 
