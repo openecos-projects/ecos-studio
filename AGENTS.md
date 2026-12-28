@@ -50,7 +50,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   do not replace or cancel product CI results.
 - Resolve third-party E2E inputs from a successful packaged-design job in the
   pinned ECC CI run. Keep PDK and Sizer artifacts in that same run, and reuse
-  its OSS CAD Suite release and Kepler artifact run. The original ECC
+  its OSS CAD Suite release and Kepler release archive. The original ECC
   design-suite commit remains recorded as provenance.
   Preserve the uploaded `ecc-toolchain-provenance` manifest when diagnosing
   toolchain differences; do not substitute the latest available tools.
