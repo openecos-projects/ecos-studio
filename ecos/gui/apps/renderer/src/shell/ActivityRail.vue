@@ -19,12 +19,14 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const items = [
+const primaryItems = [
   { path: '/', label: 'shellDashboard', icon: 'ri-home-5-line' },
   { path: '/projects', label: 'shellProjects', icon: 'ri-folder-chart-line' },
   { path: '/workspace/home', label: 'shellActiveWorkspace', icon: 'ri-cpu-line' },
-  { path: '/tools', label: 'shellResourcesPdk', icon: 'ri-tools-line' },
   { path: '/area-estimate', label: 'shellAreaEstimate', icon: 'ri-ruler-2-line' },
+] as const
+const secondaryItems = [
+  { path: '/tools', label: 'shellResourcesPdk', icon: 'ri-tools-line' },
   { path: '/mpc', label: 'shellMpcTemplates', icon: 'ri-layout-grid-line' },
 ] as const
 
@@ -39,7 +41,7 @@ function isRetainedWorkspaceItem(path: string): boolean {
   return path === '/workspace/home' && props.workspaceOpen && !isCurrent(path)
 }
 
-function itemTitle(item: (typeof items)[number]): string {
+function itemTitle(item: (typeof primaryItems)[number]): string {
   if (item.path === '/workspace/home') {
     if (!props.workspaceOpen) return t('shellNoWorkspace')
     const workspaceName = props.workspaceName?.trim()
@@ -56,8 +58,8 @@ function navigate(path: string): void {
 
 <template>
   <nav class="activity-rail shell-chrome" :aria-label="t('shellGlobalNavigation')">
-    <div class="rail-group">
-      <span v-for="item in items" :key="item.path" :title="itemTitle(item)">
+    <div class="rail-group" data-rail-group="primary">
+      <span v-for="item in primaryItems" :key="item.path" :title="itemTitle(item)">
         <button
           type="button"
           :class="{ 'has-retained-workspace': isRetainedWorkspaceItem(item.path) }"
@@ -79,16 +81,28 @@ function navigate(path: string): void {
             role="img"
             :aria-label="t('shellActiveJobs', { count: activeCount })"
           />
-          <span
-            v-if="item.path === '/tools' && resourcesNeedAttention"
-            class="rail-dot rail-warning"
-            role="img"
-            :aria-label="t('shellResourcesAttention')"
-          />
         </button>
       </span>
     </div>
-    <div class="rail-group">
+    <div class="rail-group" data-rail-group="secondary">
+      <button
+        v-for="item in secondaryItems"
+        :key="item.path"
+        type="button"
+        :title="t(item.label)"
+        :aria-label="t(item.label)"
+        :aria-current="isCurrent(item.path) ? 'page' : undefined"
+        @click="navigate(item.path)"
+      >
+        <i :class="item.icon" aria-hidden="true" />
+        <span
+          v-if="item.path === '/tools' && resourcesNeedAttention"
+          class="rail-dot rail-warning"
+          role="img"
+          :aria-label="t('shellResourcesAttention')"
+        />
+      </button>
+      <div class="rail-divider" aria-hidden="true" />
       <button
         type="button"
         :title="t('shellDoctor')"
@@ -132,6 +146,12 @@ function navigate(path: string): void {
   display: grid;
   gap: 4px;
   padding: 7px 5px;
+}
+
+.rail-divider {
+  height: 1px;
+  margin: 2px 5px;
+  background: var(--border-color);
 }
 
 .activity-rail button {
