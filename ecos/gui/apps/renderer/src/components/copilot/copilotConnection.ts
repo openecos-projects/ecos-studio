@@ -1,3 +1,4 @@
+import { runtimeText, ui } from '@/i18n/messages'
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { CopilotPublicConfig, CopilotStatus } from '@ecos-studio/shared'
@@ -13,12 +14,12 @@ export const featureLabels = {
 
 export function connectionError(error: unknown, ...secrets: (string | undefined)[]) {
   let text = error instanceof Error ? error.message : String(error)
-  for (const secret of secrets) if (secret) text = text.replaceAll(secret, '[已隐藏]')
+  for (const secret of secrets) if (secret) text = text.replaceAll(secret, ui('[已隐藏]'))
   return text
     .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
     .replace(
       /(?:Bearer\s+|(?:api[_ -]?key|token|authorization)\s*[:=]\s*(?:Bearer\s+)?|sk-)[^\s，]+/gi,
-      '[已隐藏]',
+      ui('[已隐藏]'),
     )
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 200)
@@ -40,7 +41,7 @@ function target(config: CopilotPublicConfig) {
   ])
 }
 
-// Retain the last verification across popover closes, without retaining input keys.
+// Retain the last verification across settings sessions, without retaining input keys.
 export const useConnectionCheck = defineStore('copilot-connection-check', () => {
   const store = useCopilotStore()
   const checking = ref(false)
@@ -80,26 +81,28 @@ export const useConnectionCheck = defineStore('copilot-connection-check', () => 
       const result = await store.probeCapabilities()
       verifiedAt = result.capabilities.lastVerifiedAt
       if (!result.ok || !result.capabilities.streaming)
-        throw Error(result.error || '未收到有效的流式对话响应。')
+        throw Error(result.error || ui('未收到有效的流式对话响应。'))
       last.value = { target: id, verifiedAt, latency: result.latencyMs }
       const features = [
-        '流式',
-        result.capabilities.toolCalling && '工具',
-        result.capabilities.structuredOutput && '结构化',
-        result.capabilities.vision && '识图',
+        ui('流式'),
+        result.capabilities.toolCalling && ui('工具'),
+        result.capabilities.structuredOutput && ui('结构化'),
+        result.capabilities.vision && ui('识图'),
       ]
         .filter(Boolean)
         .join('/')
-      const prefix = action === 'import' ? `已导入并启用：${name} · ` : ''
+      const prefix = action === 'import' ? ui('已导入并启用：{0} ·', name) + ' ' : ''
       return (
-        prefix + `已接入并验证可用：${name}（延迟 ${result.latencyMs} ms · ${features}）`
+        prefix +
+        ui('已接入并验证可用：{0}（延迟 {1} ms · {2}）', name, result.latencyMs, features)
       )
     } catch (cause) {
       const error = connectionError(cause, secret)
       last.value = { target: id, error, verifiedAt }
       return (
-        (action !== 'manual' ? '已保存配置，但连通性验证失败：' : '连通性验证失败：') +
-        error
+        (action !== 'manual'
+          ? ui('已保存配置，但连通性验证失败：')
+          : ui('连通性验证失败：')) + runtimeText(error)
       )
     }
   }

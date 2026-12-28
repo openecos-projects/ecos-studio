@@ -50,9 +50,9 @@
           class="icon-button"
           :aria-label="ui('Copilot 设置')"
           :title="ui('Copilot 设置')"
-          :disabled="!store.status"
-          :aria-expanded="showConfig"
-          @click="showConfig = !showConfig"
+          aria-haspopup="dialog"
+          :aria-expanded="store.showConfig"
+          @click="store.openSettings()"
         >
           <i class="ri-settings-3-line" aria-hidden="true"></i>
         </button>
@@ -70,18 +70,9 @@
     <CopilotModelBar
       v-if="store.status"
       :status="store.status"
-      :expanded="showConfig"
-      @configure="showConfig = !showConfig"
+      :expanded="store.showConfig"
+      @configure="store.openSettings()"
     />
-    <div v-if="store.status" class="status">
-      <span class="tag">{{ store.status.config.policy }}</span>
-      <span
-        v-if="['error', 'unsupported_cli'].includes(store.status.eccMcp.availability)"
-        class="tag"
-        :title="store.status.eccMcp.detail ?? undefined"
-        >{{ ui('ECC MCP 不可用') }}</span
-      >
-    </div>
     <AgentSetup
       v-if="store.status"
       compact
@@ -90,22 +81,43 @@
       @resources="openResources"
     />
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-    <div v-if="!canSend" class="context readiness-notice" role="status">
-      <span>{{ readinessNotice }}</span>
-      <button
-        v-if="!store.agentReady && !store.refreshing && store.status"
-        type="button"
-        class="tag"
-        @click="store.refresh()"
-      >
-        {{ ui('重新检测') }}
-      </button>
-      <button type="button" class="tag" @click="store.openSettings()">
-        {{ ui('打开模型设置') }}
-      </button>
-    </div>
-    <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
-    <div v-if="store.threads.length && !showConfig" class="threads">
+    <section
+      v-if="showReadinessBanner"
+      class="readiness-banner readiness-notice"
+      role="status"
+    >
+      <div class="readiness-message">
+        <i
+          :class="modelFailed ? 'ri-error-warning-line' : 'ri-robot-2-line'"
+          aria-hidden="true"
+        ></i>
+        <span>{{ readinessNotice }}</span>
+      </div>
+      <div class="readiness-actions">
+        <button type="button" class="readiness-primary" @click="store.openSettings()">
+          {{ ui('配置 AI 模型') }}
+        </button>
+        <button
+          v-if="canRecheck"
+          type="button"
+          class="readiness-secondary"
+          :disabled="readinessPending"
+          @click="recheckReadiness"
+        >
+          {{ ui('重新检测') }}
+        </button>
+        <button
+          v-if="canUseOffline"
+          type="button"
+          class="readiness-secondary"
+          :disabled="readinessPending"
+          @click="switchToOffline"
+        >
+          {{ ui('离线分析') }}
+        </button>
+      </div>
+    </section>
+    <div v-if="store.threads.length" class="threads">
       <select
         :aria-label="ui('当前对话')"
         :value="store.status?.selectedThreadId"
@@ -264,6 +276,7 @@ import AgentSetup from '../AgentSetup.vue'
 import CopilotModelBar from './CopilotModelBar.vue'
 import CopilotTurnCards from './CopilotTurnCards.vue'
 import { workspaceJobs } from './copilotCards'
+import { connectionError, useConnectionCheck } from './copilotConnection'
 import { useCopilotActions } from './useCopilotActions'
 import {
   COPILOT_MAX_WIDTH,
@@ -272,7 +285,6 @@ import {
 } from '@/stores/copilotStore'
 import CopilotRtlDiffCard from './CopilotRtlDiffCard.vue'
 import CopilotMacroPreviewCard from './CopilotMacroPreviewCard.vue'
-import CopilotConfigPopover from './CopilotConfigPopover.vue'
 import CopilotToolTrace from './CopilotToolTrace.vue'
 import { copilotDiagnosticMarkdown } from './copilotDiagnosticMarkdown'
 import { renderCopilotMarkdown } from './copilotMarkdown'
@@ -280,7 +292,7 @@ import { renderCopilotMarkdown } from './copilotMarkdown'
 const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
 const router = inject(routerKey, null)
 const store = useCopilotStore()
-const { showConfig } = storeToRefs(store)
+const check = useConnectionCheck()
 const { draft } = storeToRefs(store)
 const notice = ref('')
 const scrollArea = ref<HTMLElement | null>(null)
@@ -289,16 +301,43 @@ function openResources() {
   store.open = false
   void router?.push({ name: 'PluginTools' })
 }
-const canManageHistory = computed(
-  () =>
-    !store.busy &&
-    !store.refreshing &&
-    !store.clearing &&
-    !store.resolvingProposal &&
-    !store.switchingMode &&
-    Boolean(context.value?.workspacePath),
+const connection = computed(() =>
+  store.status ? check.display(store.status, store.role) : null,
 )
-const canSend = computed(() => canManageHistory.value && store.agentReady)
+const modelUnconfigured = computed(() => connection.value?.state === 'empty')
+const modelFailed = computed(() => connection.value?.state === 'failed')
+const isOfflineMode = computed(() => store.status?.config.sourceKind === 'offline')
+const isTransientlyBusy = computed(
+  () =>
+    store.switchingMode ||
+    store.clearing ||
+    store.resolvingProposal ||
+    store.busy ||
+    store.refreshing,
+)
+const canManageHistory = computed(
+  () => !isTransientlyBusy.value && Boolean(context.value?.workspacePath),
+)
+const canSend = computed(
+  () =>
+    canManageHistory.value &&
+    store.agentReady &&
+    !modelUnconfigured.value &&
+    !modelFailed.value,
+)
+const showReadinessBanner = computed(
+  () => !isTransientlyBusy.value && (!canSend.value || isOfflineMode.value),
+)
+const canRecheck = computed(() =>
+  Boolean(store.status && !store.refreshing && (!store.agentReady || modelFailed.value)),
+)
+const canUseOffline = computed(() =>
+  Boolean(
+    store.status &&
+    !isOfflineMode.value &&
+    (modelUnconfigured.value || modelFailed.value),
+  ),
+)
 const readinessNotice = computed(() => {
   if (!props.workspacePath && !context.value?.workspacePath)
     return ui('请先打开一个后端工作区。')
@@ -320,14 +359,39 @@ const readinessNotice = computed(() => {
       ? ui('ECC Agent 不可用：{0}', runtimeText(agent.detail))
       : ui('ECC Agent 不可用。')
   }
-  const config = store.status.config
-  if (
-    config.sourceKind === 'offline' ||
-    (config.mode === 'byok' && !config.model?.trim())
-  )
-    return ui('请先配置可用模型。')
+  if (modelUnconfigured.value) return ui('请先配置可用模型。')
+  if (modelFailed.value)
+    return connection.value?.error
+      ? ui('当前模型不可用：{0}', runtimeText(connection.value.error))
+      : ui('当前模型连接异常，请检查模型设置。')
+  if (isOfflineMode.value) return ui('当前为离线分析模式，仅运行本地工作区诊断。')
   return ui('请等待 ECC Agent 就绪。')
 })
+const readinessPending = ref(false)
+async function recheckReadiness() {
+  readinessPending.value = true
+  try {
+    await store.refresh()
+    if (modelFailed.value && store.status?.config.mode === 'byok')
+      await check.verify(store.status.config, 'manual')
+  } finally {
+    readinessPending.value = false
+  }
+}
+async function switchToOffline() {
+  readinessPending.value = true
+  try {
+    await store.saveConfig({
+      sourceKind: 'offline',
+      mode: 'byok',
+      egressPolicy: 'local_only',
+    })
+  } catch (cause) {
+    store.error = runtimeText(connectionError(cause))
+  } finally {
+    readinessPending.value = false
+  }
+}
 const sendButtonTitle = computed(() => {
   if (!canSend.value) return readinessNotice.value
   if (!draft.value.trim()) return ui('请先输入提问内容')
@@ -443,10 +507,7 @@ watch(
   () => store.open,
   (open) => {
     if (open) void store.refresh()
-    else {
-      showConfig.value = false
-      stopResize()
-    }
+    else stopResize()
   },
   { immediate: true },
 )
@@ -465,12 +526,6 @@ watch(
   async (id) => {
     if (!id) return
     if (router) await router.push({ path: '/workspace/ai-tools', query: { tuning: id } })
-  },
-)
-watch(
-  () => store.draft,
-  (value) => {
-    if (value) showConfig.value = false
   },
 )
 const ecosup = useEcosupStore()
@@ -531,11 +586,11 @@ select {
   background: var(--bg-primary);
   font-size: 13px;
   padding-bottom: var(--terminal-panel-height, 0px);
-  overflow-y: auto;
+  overflow: hidden;
 }
 .resize {
   position: absolute;
-  inset: 0 auto 0 -3px;
+  inset: 0 auto 0 0;
   z-index: 2;
   width: 6px;
   cursor: col-resize;
@@ -549,7 +604,6 @@ select {
 header,
 .heading,
 .header-actions,
-.status,
 .context {
   display: flex;
   align-items: center;
@@ -587,11 +641,6 @@ button:disabled {
 .icon-button:hover:enabled {
   background: var(--bg-secondary);
 }
-.status {
-  padding: 0 14px;
-  flex-wrap: wrap;
-}
-
 .tag {
   font-size: 11px;
   border: 1px solid var(--border-color);
@@ -612,11 +661,53 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.context.readiness-notice {
-  flex-wrap: wrap;
+.readiness-banner {
+  margin: 6px 14px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 12px;
 }
-.readiness-notice span:first-of-type {
-  white-space: normal;
+.readiness-message {
+  display: flex;
+  gap: 6px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.readiness-message i {
+  color: var(--accent-ink, var(--accent-color));
+}
+.readiness-message .ri-error-warning-line {
+  color: var(--warning-color);
+}
+.readiness-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.readiness-actions button {
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+}
+.readiness-primary {
+  border: 1px solid transparent;
+  background: var(--accent-action, var(--accent-color));
+  color: var(--accent-text);
+}
+.readiness-primary:hover {
+  background: var(--accent-action-hover);
+}
+.readiness-secondary {
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.readiness-secondary:hover:enabled {
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 .notice {
   margin: 4px 14px;
@@ -624,8 +715,8 @@ button:disabled {
 }
 .conversation {
   flex: 1;
-  min-height: 96px;
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
   padding: 14px;
 }
 .conversation > .ecos-ai {

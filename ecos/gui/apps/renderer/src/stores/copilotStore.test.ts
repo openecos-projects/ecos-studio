@@ -70,6 +70,28 @@ beforeEach(() => {
 })
 
 describe('Copilot renderer store', () => {
+  it('opens and closes settings independently of the drawer and remembers the view', () => {
+    const { store } = setup()
+    expect(store.showConfig).toBe(false)
+    store.openSettings()
+    expect(store.showConfig).toBe(true)
+    expect(store.settingsView).toBe('simple')
+    expect(store.open).toBe(false)
+    store.openSettings('advanced')
+    expect(store.settingsView).toBe('advanced')
+    expect(store.open).toBe(false)
+    store.closeSettings()
+    expect(store.showConfig).toBe(false)
+    expect(store.open).toBe(false)
+
+    store.open = true
+    store.openSettings()
+    expect(store.settingsView).toBe('advanced')
+    expect(store.open).toBe(true)
+    store.closeSettings()
+    expect(store.open).toBe(true)
+  })
+
   it('starts closed, clamps width, and streams events for the active run', async () => {
     const { store, dispatch, api, unsubscribe } = setup()
     expect(store.open).toBe(false)

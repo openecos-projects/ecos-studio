@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { useI18n } from '@/i18n'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { h } from 'vue'
 import { expect, it, vi, beforeEach, afterEach } from 'vitest'
@@ -11,7 +11,7 @@ import type {
   DiscoveredLocalModel,
 } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
-import CopilotConfigPopover from './CopilotConfigPopover.vue'
+import CopilotSettingsModal from './CopilotSettingsModal.vue'
 import CopilotModelBar from './CopilotModelBar.vue'
 import { modelBadge } from './copilotCards'
 
@@ -60,6 +60,7 @@ function setup(encryptionAvailable = false) {
       policy: 'read-only',
       egressPolicy: 'local_only',
     },
+    eccMcp: { availability: 'ready', prerequisitesReady: true, mcpSupported: true },
     localModels: [local, protectedModel],
     localClis: { claude: { availability: 'ready' } },
   } as CopilotStatus
@@ -76,19 +77,20 @@ function setup(encryptionAvailable = false) {
     return verified
   })
   const configure = vi.fn()
+  store.showConfig = true
   const wrapper = mount(
     {
       render: () =>
         h('div', [
           h(CopilotModelBar, { status, expanded: false, onConfigure: configure }),
-          h(CopilotConfigPopover, { status }),
+          h(CopilotSettingsModal),
         ]),
     },
-    { global: { plugins: [pinia] } },
+    { attachTo: document.body, global: { plugins: [pinia] } },
   )
   const click = async (label: string) => {
     await wrapper
-      .findAll('button')
+      .findAll('dialog button')
       .find((button) => button.text().includes(label))!
       .trigger('click')
     await flushPromises()
@@ -101,23 +103,31 @@ function setup(encryptionAvailable = false) {
     save,
     click,
     configure,
-    pill: () => wrapper.get('.model-bar .connection-pill').text(),
+    pill: () => {
+      const button = wrapper.get('.model-bar button.model-pill')
+      return {
+        state: button.attributes('data-state'),
+        model: button.get('.model-name').text(),
+        scope: button.get('.scope-tag').text(),
+      }
+    },
     card: () => wrapper.get('.connection-card').text(),
   }
 }
 
+enableAutoUnmount(afterEach)
 beforeEach(() => useI18n().setLocale('zh-CN'))
 afterEach(() => useI18n().setLocale('en'))
 
 it('shows empty, pending, verifying and ready states for a one-click local selection', async () => {
   const { wrapper, status, click, probe, save, pill, card, configure } = setup()
-  expect(pill()).toBe('未接入')
+  expect(pill()).toEqual({ state: 'empty', model: '未配置模型', scope: '本机' })
   expect(card()).toContain('未接入模型')
   expect(modelBadge(status, 'chat')).toMatchObject({ label: '未配置模型', warning: null })
   status.config.model = 'pending'
   await flushPromises()
-  expect(pill()).toBe('待验证')
-  await click('待验证')
+  expect(pill()).toEqual({ state: 'pending', model: 'pending', scope: '本机' })
+  await wrapper.get('button.model-pill').trigger('click')
   expect(configure).toHaveBeenCalledOnce()
   const pending = Promise.withResolvers<CopilotProbeResult>()
   probe.mockImplementationOnce(async () => {
@@ -126,13 +136,14 @@ it('shows empty, pending, verifying and ready states for a one-click local selec
     return result
   })
   await click('qwen')
+  expect(pill()).toEqual({ state: 'checking', model: 'qwen', scope: '本机' })
   expect(card()).toContain('正在验证连通性')
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({ model: 'qwen', credentialMode: 'none' }),
   )
   pending.resolve(verified)
   await flushPromises()
-  expect(pill()).toBe('已接入可用')
+  expect(pill()).toEqual({ state: 'ready', model: 'qwen', scope: '本机' })
   expect(wrapper.get('.model[aria-pressed="true"]').text()).toContain('当前已启用')
   for (const label of [
     '已接入 · 模型可用',
@@ -178,10 +189,10 @@ it.each([true, false])(
     expect(key.element.value).toBe('')
     await key.setValue(apiKey)
     await click('探测模型')
-    const form = wrapper.get('form.config').element
-    form.scrollTop = 150
+    const body = wrapper.get('.copilot-settings-body').element
+    body.scrollTop = 150
     await click('reasoner')
-    expect(form.scrollTop).toBe(0)
+    expect(body.scrollTop).toBe(0)
     expect(wrapper.get('.model[aria-pressed="true"]').text()).toContain('reasoner')
     expect(save).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -249,13 +260,13 @@ it('keeps quick settings after a failed check, redacts errors and retries withou
   expect(card()).toContain('请检查 API Key')
   expect(wrapper.text()).toContain('已保存配置，但连通性验证失败：HTTP 401')
   expect(wrapper.text()).not.toContain(key)
-  expect(pill()).toBe('不可用')
+  expect(pill()).toEqual({ state: 'failed', model: 'quick', scope: '本机' })
   probe.mockRejectedValueOnce(Error('Authorization: Bearer ' + key))
   await click('立即验证可用性')
   expect(wrapper.text()).not.toContain(key)
   await click('立即验证可用性')
   expect(save).toHaveBeenCalledOnce()
-  expect(pill()).toBe('已接入可用')
+  expect(pill()).toEqual({ state: 'ready', model: 'quick', scope: '本机' })
   expect(card()).not.toContain('失败')
 })
 
@@ -266,19 +277,19 @@ it('verifies pending settings and distinguishes offline and CLI states', async (
   expect(card()).toContain('已配置 · 待验证')
   await click('立即验证可用性')
   expect(save).not.toHaveBeenCalled()
-  expect(pill()).toBe('已接入可用')
+  expect(pill()).toEqual({ state: 'ready', model: 'local', scope: '本机' })
   status.config.sourceKind = 'offline'
   await flushPromises()
   expect(card()).toContain('纯离线模式')
-  expect(pill()).toBe('离线分析')
+  expect(pill()).toEqual({ state: 'offline', model: '离线分析', scope: '离线' })
   status.config.sourceKind = 'local-cli'
   status.config.mode = 'local-cli'
   await flushPromises()
-  expect(pill()).toBe('已接入可用')
+  expect(pill()).toEqual({ state: 'ready', model: 'Claude Code', scope: '本机 CLI' })
   expect(card()).toContain('Claude Code')
   status.localClis.claude.availability = 'missing'
   await flushPromises()
-  expect(pill()).toBe('不可用')
+  expect(pill()).toEqual({ state: 'failed', model: 'Claude Code', scope: '本机 CLI' })
   expect(card()).toContain('CLI 不可用')
 })
 
@@ -288,4 +299,24 @@ it('explains auth in advanced mode and removes the old timeout label', async () 
   expect(wrapper.text()).toContain('本机鉴权服务需要 API Key')
   expect(wrapper.text()).toContain('keyring')
   expect(wrapper.findAll('button').map((b) => b.text())).toContain('测试连接与能力自检')
+})
+
+it('localizes the model bar, connection status and simple setup in place', async () => {
+  const { wrapper, status, pill } = setup()
+  status.config.model = 'qwen'
+  status.capabilities = verified.capabilities
+  await flushPromises()
+  expect(pill()).toEqual({ state: 'ready', model: 'qwen', scope: '本机' })
+  expect(wrapper.get('.connection-card').text()).toContain('✓ 工具')
+  expect(wrapper.get('.simple-setup').text()).toContain('检测到本机鉴权服务')
+  useI18n().setLocale('en')
+  await flushPromises()
+  for (const selector of ['.model-bar', '.connection-card', '.simple-setup']) {
+    expect(wrapper.get(selector).element.outerHTML).not.toMatch(/\p{Script=Han}/u)
+  }
+  expect(pill()).toMatchObject({ state: 'ready', model: 'qwen' })
+  useI18n().setLocale('zh-CN')
+  await flushPromises()
+  expect(pill()).toEqual({ state: 'ready', model: 'qwen', scope: '本机' })
+  expect(wrapper.get('.connection-card').text()).toContain('✓ 工具')
 })

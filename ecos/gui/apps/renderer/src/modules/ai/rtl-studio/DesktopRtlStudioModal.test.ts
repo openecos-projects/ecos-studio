@@ -10,6 +10,7 @@ const {
   applyDraft,
   pickLocalRtl,
   openProject,
+  openSettings,
   push,
   config,
 } = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ const {
   applyDraft: vi.fn(),
   pickLocalRtl: vi.fn(),
   openProject: vi.fn(),
+  openSettings: vi.fn(),
   push: vi.fn(),
   config: { mode: 'byok', sourceKind: 'offline', model: 'rtl' },
 }))
@@ -27,7 +29,7 @@ vi.mock('@/api/aiWorkspace', () => ({
 vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
 vi.mock('@/stores/copilotStore', () => ({
-  useCopilotStore: () => ({ status: { config } }),
+  useCopilotStore: () => ({ status: { config }, openSettings }),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 beforeEach(() => useI18n().setLocale('zh-CN'))
@@ -67,9 +69,7 @@ it('uses offline templates, offers model settings and reports missing tools hone
     ...draft,
     simulation: { simulatorAvailable: false, passed: false },
   })
-  const modal = mount(DesktopRtlStudioModal, {
-    global: { stubs: { CopilotConfigPopover: true } },
-  })
+  const modal = mount(DesktopRtlStudioModal)
   expect(modal.get('input[value=llm]').attributes('disabled')).toBeDefined()
   await modal.get('.ai-btn.primary').trigger('click')
   await flushPromises()
@@ -85,7 +85,13 @@ it('uses offline templates, offers model settings and reports missing tools hone
     .findAll('button')
     .find((b) => b.text() === '模型设置')!
     .trigger('click')
-  expect(modal.find('copilot-config-popover-stub').exists()).toBe(true)
+  expect(openSettings).toHaveBeenCalledOnce()
+  expect(modal.get('[role=tabpanel] textarea').element).toHaveProperty(
+    'value',
+    rtl.content,
+  )
+  expect(modal.get('footer button').attributes('disabled')).toBeDefined()
+  expect(modal.emitted('close')).toBeUndefined()
 })
 it('auto-loads a local example, re-simulates edited testbench and applies all files to a new project', async () => {
   const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
@@ -210,14 +216,19 @@ it('keeps attribution guidance in the model prompt without submitting it', async
 })
 
 it('offers model settings from an offline model-only preset', async () => {
-  const modal = mount(DesktopRtlStudioModal, {
-    global: { stubs: { CopilotConfigPopover: true } },
-  })
+  const modal = mount(DesktopRtlStudioModal)
   await modal
     .findAll('button')
     .find((button) => button.text().includes('打开模型设置'))!
     .trigger('click')
-  expect(modal.find('copilot-config-popover-stub').exists()).toBe(true)
+  expect(openSettings).toHaveBeenCalledOnce()
+  expect(modal.get('input[value="offline-template"]').element).toHaveProperty(
+    'checked',
+    true,
+  )
+  expect(modal.get('.ai-btn.primary').attributes('disabled')).toBeUndefined()
+  expect(modal.emitted('close')).toBeUndefined()
+  expect(generateDraft).not.toHaveBeenCalled()
 })
 
 it('shows new project settings before the project and Autopilot actions', async () => {

@@ -217,9 +217,13 @@ export const useCopilotStore = defineStore('copilot', () => {
   }
 
   const showConfig = ref(false)
-  function openSettings() {
-    open.value = true
+  const settingsView = ref<'simple' | 'advanced'>('simple')
+  function openSettings(view?: 'simple' | 'advanced') {
+    if (view) settingsView.value = view
     showConfig.value = true
+  }
+  function closeSettings() {
+    showConfig.value = false
   }
 
   const width = ref(420)
@@ -680,7 +684,9 @@ export const useCopilotStore = defineStore('copilot', () => {
     launchedTuningId,
     draft,
     openWithPrompt,
+    settingsView,
     openSettings,
+    closeSettings,
     showConfig,
     role,
     threads,

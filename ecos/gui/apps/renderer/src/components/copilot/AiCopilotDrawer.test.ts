@@ -15,6 +15,7 @@ import type {
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { useCopilotStore } from '@/stores/copilotStore'
 import AiCopilotDrawer from './AiCopilotDrawer.vue'
+import { useConnectionCheck } from './copilotConnection'
 
 const { fetchTools } = vi.hoisted(() => ({ fetchTools: vi.fn() }))
 vi.mock('@/stores/pluginStore', () => ({ usePluginStore: () => ({ fetchTools }) }))
@@ -149,6 +150,13 @@ function setup() {
     chipViewer,
     push,
     pinia,
+    noticeAction: (label: string) => {
+      const button = wrapper
+        .findAll('.readiness-notice button')
+        .find((b) => b.text() === label)
+      if (!button) throw Error('Missing readiness action ' + label)
+      return button
+    },
     dispatch: (event: CopilotStreamEvent) => listener?.(event),
   }
 }
@@ -257,21 +265,30 @@ describe('EDA Copilot drawer', () => {
     wrapper.unmount()
   })
 
-  it('offers a blank write-only API key field and saves a new key', async () => {
-    const { store, wrapper, copilot } = setup()
-    store.open = true
-    await flushPromises()
-    await wrapper.get('button[aria-label="Copilot 设置"]').trigger('click')
-    const field = wrapper.get('input[type="password"][aria-label="快捷 API Key"]')
-    expect((field.element as HTMLInputElement).value).toBe('')
-    const apiKey = crypto.randomUUID()
-    await field.setValue(apiKey)
-    await wrapper.get('form.config').trigger('submit')
-    await flushPromises()
-    expect(copilot.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ apiKey }))
-    expect((field.element as HTMLInputElement).value).toBe('')
-    wrapper.unmount()
-  })
+  it.each(['button[aria-label="Copilot 设置"]', 'button.model-pill'])(
+    'opens separate settings from %s and keeps the conversation list visible',
+    async (selector) => {
+      const { store, wrapper } = setup()
+      const openSettings = vi.spyOn(store, 'openSettings')
+      store.open = true
+      await flushPromises()
+      expect(store.showConfig).toBe(false)
+      await wrapper.get(selector).trigger('click')
+      expect(openSettings).toHaveBeenCalledOnce()
+      expect(store.showConfig).toBe(true)
+      expect(wrapper.find('form.config').exists()).toBe(false)
+      expect(wrapper.get('.threads').isVisible()).toBe(true)
+      expect(wrapper.get('.threads select').text()).toContain('第二个')
+      store.draft = 'Keep this draft'
+      await flushPromises()
+      expect(store.showConfig).toBe(true)
+      store.open = false
+      await flushPromises()
+      expect(wrapper.find('aside').exists()).toBe(false)
+      expect(store.showConfig).toBe(true)
+      wrapper.unmount()
+    },
+  )
 
   it('requires a separate explicit candidate confirmation in the drawer', async () => {
     const { store, wrapper, copilot, dispatch } = setup()
@@ -556,7 +573,7 @@ it('dispatches a shared layout chip and only submits saved proposal IDs on confi
   wrapper.unmount()
 })
 
-it('shows model capabilities, warning, egress and toggles settings from the badge', async () => {
+it('shows the model, scope, capabilities, warning, policy and modes in the model bar', async () => {
   const { wrapper, store } = setup()
   store.open = true
   await flushPromises()
@@ -573,20 +590,32 @@ it('shows model capabilities, warning, egress and toggles settings from the badg
   }
   status.hints = ['工具不可用']
   await flushPromises()
-  const badge = wrapper.get('button.model')
-  expect(badge.text()).toContain('LAN-7B')
-  expect(badge.text()).toContain('工具不可用')
+  const bar = wrapper.get('.model-bar')
+  const badge = bar.get('button.model-pill')
+  expect(badge.attributes('data-state')).toBe('ready')
   expect(badge.attributes('data-scope')).toBe('intranet')
-  expect(wrapper.get('.features').text()).toContain('intranet_only')
-  expect(wrapper.findAll('.features .enabled')).toHaveLength(2)
-  await badge.trigger('click')
-  expect(wrapper.find('form.config').exists()).toBe(true)
-  await badge.trigger('click')
-  expect(wrapper.find('form.config').exists()).toBe(false)
+  expect(badge.find('.status-dot').exists()).toBe(true)
+  expect(badge.get('.model-name').text()).toBe('LAN-7B')
+  expect(badge.get('.scope-tag').text()).toBe('内网')
+  expect(badge.attributes('title')).toContain('工具不可用')
+  expect(badge.attributes('title')).toContain('流式')
+  expect(badge.attributes('title')).toContain('结构化')
+  expect(bar.get('.policy-tag').text()).toBe('workspace-write')
+  expect(bar.findAll('.modes button').map((button) => button.text())).toEqual([
+    '流片极简',
+    'EDA 专家',
+  ])
+  expect(wrapper.find('div.status').exists()).toBe(false)
+  expect(bar.find('.mcp-tag').exists()).toBe(false)
+  status.eccMcp.availability = 'unsupported_cli'
+  await flushPromises()
+  expect(bar.get('.mcp-tag').text()).toContain('ECC MCP 不可用')
+  status.eccMcp.availability = 'ready'
   status.config.experienceMode = 'expert'
   status.config.sourceKind = 'offline'
   await flushPromises()
   expect(badge.attributes('data-scope')).toBe('offline')
+  expect(badge.attributes('data-state')).toBe('offline')
   expect(wrapper.get('.ai-guard').text()).toContain('安全副本')
   wrapper.unmount()
 })
@@ -923,7 +952,7 @@ it('shares Resource Manager progress and cancellation with an open drawer', asyn
 })
 
 it('explains why chat is disabled and opens model settings from the notice', async () => {
-  const { wrapper, store, copilot } = setup()
+  const { wrapper, store, copilot, noticeAction } = setup()
   const status = await copilot.getStatus()
   copilot.getStatus.mockResolvedValue({
     ...status,
@@ -932,17 +961,14 @@ it('explains why chat is disabled and opens model settings from the notice', asy
   await wrapper.setProps({ workspacePath: null })
   store.open = true
   await flushPromises()
-  expect(wrapper.text()).toContain('请先打开一个后端工作区')
-  await wrapper
-    .findAll('button')
-    .find((button) => button.text() === '打开模型设置')!
-    .trigger('click')
+  expect(wrapper.get('.readiness-notice').text()).toContain('请先打开一个后端工作区')
+  await noticeAction('配置 AI 模型').trigger('click')
   expect(store.showConfig).toBe(true)
   wrapper.unmount()
 })
 
 it('reports missing local prerequisites explicitly and enables sending after one-click import refresh', async () => {
-  const { wrapper, store, copilot } = setup()
+  const { wrapper, store, copilot, noticeAction } = setup()
   const readyStatus = await copilot.getStatus()
   const localConfig = {
     id: 'cfg-1',
@@ -968,10 +994,6 @@ it('reports missing local prerequisites explicitly and enables sending after one
   ;(copilot as Record<string, unknown>).importLocalConfig = vi.fn(
     async () => importedConfig,
   )
-  ;(copilot as Record<string, unknown>).discoverLocalModels = vi.fn(async () => [])
-  ;(copilot as Record<string, unknown>).discoverLocalConfigs = vi.fn(async () => [
-    localConfig,
-  ])
   copilot.getStatus
     .mockResolvedValueOnce({
       ...readyStatus,
@@ -1001,28 +1023,101 @@ it('reports missing local prerequisites explicitly and enables sending after one
     true,
   )
 
-  await wrapper
-    .findAll('button')
-    .find((button) => button.text() === '打开模型设置')!
-    .trigger('click')
-  await wrapper.get('.simple-setup input[type="checkbox"]').setValue(true)
-  await wrapper
-    .findAll('.simple-setup button')
-    .find((button) => button.text().includes('一键导入'))!
-    .trigger('click')
+  await noticeAction('配置 AI 模型').trigger('click')
+  expect(store.showConfig).toBe(true)
+  expect(wrapper.find('form.config').exists()).toBe(false)
+  await store.importLocalConfig({
+    sourcePath: localConfig.sourcePath,
+    allowExternal: true,
+  })
   await flushPromises()
   expect(wrapper.find('.readiness-notice').exists()).toBe(false)
   expect(wrapper.get<HTMLButtonElement>('button[type="submit"]').element.title).toBe(
     '请先输入提问内容',
   )
   await wrapper.get('textarea').setValue('检查当前工作区')
-  expect(store.showConfig).toBe(false)
+  expect(store.showConfig).toBe(true)
+  store.closeSettings()
   const submit = wrapper.get<HTMLButtonElement>('button[type="submit"]')
   expect(submit.element.disabled).toBe(false)
   await wrapper.get('.composer').trigger('submit')
   expect(copilot.sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({ prompt: '检查当前工作区' }),
   )
+  wrapper.unmount()
+})
+
+it.each(['empty', 'failed'] as const)(
+  'guides users with an %s model connection through settings and offline analysis',
+  async (state) => {
+    const { wrapper, store, copilot, noticeAction, pinia } = setup()
+    const status = await copilot.getStatus()
+    if (state === 'empty') status.config.model = ''
+    copilot.getStatus.mockResolvedValue(status)
+    store.open = true
+    await flushPromises()
+    if (state === 'failed') {
+      const probe = vi
+        .spyOn(store, 'probeCapabilities')
+        .mockRejectedValue(Error('HTTP 503'))
+      await useConnectionCheck(pinia).verify(store.status!.config, 'manual')
+      await flushPromises()
+      expect(wrapper.get('.readiness-notice').text()).toContain('HTTP 503')
+      const refresh = vi.spyOn(store, 'refresh')
+      await noticeAction('重新检测').trigger('click')
+      await flushPromises()
+      expect(refresh).toHaveBeenCalledOnce()
+      expect(probe).toHaveBeenCalledTimes(2)
+    }
+    expect(wrapper.get('button.model-pill').attributes('data-state')).toBe(state)
+    await wrapper.get('textarea').setValue('Review')
+    expect(
+      wrapper.get<HTMLButtonElement>('.composer button[type=submit]').element.disabled,
+    ).toBe(true)
+    await wrapper.get('.composer').trigger('submit')
+    expect(copilot.sendMessage).not.toHaveBeenCalled()
+    await noticeAction('配置 AI 模型').trigger('click')
+    expect(store.showConfig).toBe(true)
+    expect(wrapper.find('form.config').exists()).toBe(false)
+    store.closeSettings()
+    const offline = {
+      ...status,
+      config: { ...status.config, sourceKind: 'offline', egressPolicy: 'local_only' },
+    }
+    copilot.getStatus.mockResolvedValue(offline)
+    await noticeAction('离线分析').trigger('click')
+    await flushPromises()
+    expect(copilot.saveConfig).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sourceKind: 'offline', egressPolicy: 'local_only' }),
+    )
+    expect(wrapper.get('button.model-pill').attributes('data-state')).toBe('offline')
+    expect(wrapper.get('.readiness-notice').text()).toContain('离线分析')
+    expect(
+      wrapper.get<HTMLButtonElement>('.composer button[type=submit]').element.disabled,
+    ).toBe(false)
+    wrapper.unmount()
+  },
+)
+
+it('switches the model bar and guided actions between Chinese and English in place', async () => {
+  const { wrapper, store, noticeAction } = setup()
+  store.open = true
+  await flushPromises()
+  store.status!.config.model = ''
+  await flushPromises()
+  expect(wrapper.get('.model-bar').text()).toContain('未配置模型')
+  expect(wrapper.get('.readiness-notice').text()).toContain('配置 AI 模型')
+  useI18n().setLocale('en')
+  await flushPromises()
+  for (const selector of ['.model-bar', '.readiness-notice']) {
+    expect(wrapper.get(selector).element.outerHTML).not.toMatch(/\p{Script=Han}/u)
+  }
+  expect(wrapper.get('button.model-pill').attributes('data-state')).toBe('empty')
+  useI18n().setLocale('zh-CN')
+  await flushPromises()
+  expect(wrapper.get('.model-bar').text()).toContain('未配置模型')
+  await noticeAction('配置 AI 模型').trigger('click')
+  expect(store.showConfig).toBe(true)
   wrapper.unmount()
 })
 

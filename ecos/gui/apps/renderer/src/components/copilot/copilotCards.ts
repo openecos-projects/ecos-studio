@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { projectRuntimeFlowSteps } from '@/composables/backendFlowProjection'
 import type {
   AiModelCapabilityBadgeState,
@@ -18,13 +19,14 @@ export function modelBadge(
   const { config, capabilities, hints } = status
   const offline = config.sourceKind === 'offline'
   const cli = config.mode === 'local-cli'
-  const label = offline
-    ? '离线分析'
+  const rawModel = offline
+    ? ui('离线分析')
     : cli
       ? config.localCliTool === 'codex'
         ? 'Codex'
         : 'Claude Code'
-      : config.roleBindings?.[role]?.trim() || config.model?.trim() || '未配置模型'
+      : config.roleBindings?.[role]?.trim() || config.model?.trim()
+  const label = rawModel || ui('未配置模型')
   const networkScope = offline
     ? 'offline'
     : config.sourceKind === 'local-discovered'
@@ -32,7 +34,7 @@ export function modelBadge(
       : config.sourceKind === 'intranet-server'
         ? 'intranet'
         : 'external'
-  const configured = label !== '未配置模型'
+  const configured = Boolean(rawModel)
   const verified =
     configured &&
     !offline &&
@@ -54,19 +56,19 @@ export function modelBadge(
         : cli
           ? status.localClis?.[config.localCliTool]?.availability === 'ready'
             ? null
-            : 'CLI 不可用'
+            : ui('CLI 不可用')
           : verified && hints?.length
             ? hints[0]
             : verified && capabilities?.streaming
               ? null
-              : '能力未验证',
+              : ui('能力未验证'),
   }
 }
 
 export function modelConnection(model: AiModelCapabilityBadgeState) {
   if (model.transport === 'offline') return 'offline'
   if (model.transport === 'local-cli') return model.warning ? 'failed' : 'ready'
-  if (model.label === '未配置模型') return 'empty'
+  if (model.label === '未配置模型' || model.label === ui('未配置模型')) return 'empty'
   return model.capabilities.streaming ? 'ready' : 'pending'
 }
 
@@ -121,7 +123,7 @@ export function tuningCard({
       ? args.sets.filter((s): s is string => typeof s === 'string')
       : undefined,
     rationale: numeric(args.maxWallSec)
-      ? '最长运行时间 ' + args.maxWallSec + ' 秒'
+      ? ui('最长运行时间 {0} 秒', args.maxWallSec)
       : undefined,
     status: status === 'applied' ? 'launched' : status,
   }
@@ -142,7 +144,7 @@ export function workspaceJobs(
     return [
       {
         jobId: job.operationId,
-        title: job.kind === 'flow' ? '工作区流程' : job.step,
+        title: job.kind === 'flow' ? ui('工作区流程') : job.step,
         status: job.state,
         currentStep: job.currentStep || job.step,
         completedSteps: steps?.filter((s) =>

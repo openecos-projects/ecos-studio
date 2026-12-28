@@ -19,7 +19,6 @@ import type {
   DesktopRtlContract,
   DesktopRtlFile,
 } from '@ecos-studio/shared'
-import CopilotConfigPopover from '@/components/copilot/CopilotConfigPopover.vue'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { aiWorkspaceApi } from '@/api/aiWorkspace'
 import DesktopAiDialog from '../DesktopAiDialog.vue'
@@ -34,7 +33,6 @@ const emit = defineEmits<{ close: [] }>()
 const store = useCopilotStore()
 const { busy, error, target, name, created, suggestName, perform, pickTarget, open } =
   useLocalProject(() => emit('close'))
-const settings = ref(false)
 const model = computed(() => {
   const config = store.status?.config
   if (!config || config.sourceKind === 'offline' || config.mode !== 'byok') return ''
@@ -58,7 +56,7 @@ const saved = ref(false)
 
 function choosePreset(item: (typeof RTL_STUDIO_PRESETS)[number]) {
   if (offline.value && !hasTemplate(item.id)) {
-    settings.value = true
+    store.openSettings()
     return
   }
   select(item)
@@ -281,204 +279,201 @@ function apply(current = false, autopilot = false) {
             :disabled="busy"
           />{{ ui('离线参考模板（无需模型）') }}</label
         >
-        <button class="ai-btn" :disabled="busy" @click="settings = !settings">
-          {{ settings ? ui('返回草稿') : ui('模型设置') }}
+        <button
+          class="ai-btn"
+          :disabled="busy"
+          aria-haspopup="dialog"
+          @click="store.openSettings()"
+        >
+          {{ ui('模型设置') }}
         </button>
       </div>
-      <template v-if="settings">
-        <CopilotConfigPopover v-if="store.status" :status="store.status" />
-        <p v-else role="alert">{{ store.error || '正在读取模型配置…' }}</p>
-      </template>
+      <p class="ai-note" v-if="!model">
+        {{ ui('未配置可用的模型端点。可直接使用离线模板，或在模型设置中连接本机模型。') }}
+      </p>
+      <div class="ai-row">
+        <button
+          v-for="item in RTL_STUDIO_PRESETS"
+          :key="item.id"
+          class="ai-btn"
+          :disabled="busy"
+          :aria-pressed="preset.id === item.id && (offline || prompt === item.prompt)"
+          :title="ui(item.subtitle)"
+          @click="choosePreset(item)"
+        >
+          {{ ui(item.title)
+          }}{{ offline && !hasTemplate(item.id) ? ' ' + ui('· 打开模型设置') : '' }}
+        </button>
+      </div>
+      <textarea
+        v-if="!offline"
+        v-model="prompt"
+        class="ai-input"
+        rows="3"
+        maxlength="16384"
+        :disabled="busy"
+        :aria-label="ui('芯片需求')"
+        :placeholder="ui('描述模块端口、时序行为和仿真检查点…')"
+      />
       <template v-else>
-        <p class="ai-note" v-if="!model">
-          {{
-            ui('未配置可用的模型端点。可直接使用离线模板，或在模型设置中连接本机模型。')
-          }}
+        <p v-if="initialPrompt" class="ai-note">
+          {{ ui('RTL 归因建议 ·') }} <span data-user-content>{{ initialPrompt }}</span
+          >{{ ui('（配置模型后可使用此提示）') }}
         </p>
+        <p class="ai-note">{{ ui(preset.prompt) }}</p>
+      </template>
+      <div class="ai-row">
+        <label
+          >{{ ui('时钟') }}
+          <select class="ai-input" v-model="clockMode" :disabled="busy">
+            <option value="auto">{{ ui('自动') }}</option>
+            <option value="clocked">{{ ui('有时钟') }}</option>
+            <option value="no_clock">{{ ui('无时钟') }}</option>
+          </select></label
+        >
+        <label
+          >{{ ui('接口') }}
+          <select class="ai-input" v-model="contract" :disabled="busy">
+            <option value="generic">{{ ui('通用') }}</option>
+            <option value="mpc66_v1">MPC66 v1</option>
+          </select></label
+        >
+        <button
+          class="ai-btn primary"
+          :disabled="busy || (!offline && !prompt.trim())"
+          @click="generate()"
+        >
+          {{ offline ? ui('载入离线模板') : ui('生成 RTL 与测试台') }}
+        </button>
+        <span v-if="busy" role="status">{{ ui('处理中…') }}</span>
+      </div>
+      <PpaPreflight
+        v-model="ppaPreflight"
+        :busy="busy"
+        :result="edited ? undefined : draft?.ppa"
+        :goal="frequency"
+      />
+      <template v-if="draft">
         <div class="ai-row">
+          <strong>{{
+            draft.source === 'llm' ? ui('模型草稿') : ui('离线参考模板')
+          }}</strong>
+          <span class="ai-note">{{
+            draft.simulation.simulatorAvailable
+              ? ui('iverilog / vvp · 隔离仿真')
+              : ui('本机未安装 iverilog / vvp · 未验证')
+          }}</span>
           <button
-            v-for="item in RTL_STUDIO_PRESETS"
-            :key="item.id"
+            v-if="edited || ppaPreflight"
             class="ai-btn"
             :disabled="busy"
-            :aria-pressed="preset.id === item.id && (offline || prompt === item.prompt)"
-            :title="ui(item.subtitle)"
-            @click="choosePreset(item)"
+            @click="generateOfflineCheck"
           >
-            {{ ui(item.title)
-            }}{{ offline && !hasTemplate(item.id) ? ' ' + ui('· 打开模型设置') : '' }}
+            {{ ui('重新体检') }}
           </button>
+          <span v-if="!offline" class="ai-note">{{
+            ui('继续优化代码会向当前模型发送草稿和修改要求。')
+          }}</span>
         </div>
-        <textarea
-          v-if="!offline"
-          v-model="prompt"
-          class="ai-input"
-          rows="3"
-          maxlength="16384"
-          :disabled="busy"
-          :aria-label="ui('芯片需求')"
-          :placeholder="ui('描述模块端口、时序行为和仿真检查点…')"
-        />
-        <template v-else>
-          <p v-if="initialPrompt" class="ai-note">
-            {{ ui('RTL 归因建议 ·') }} <span data-user-content>{{ initialPrompt }}</span
-            >{{ ui('（配置模型后可使用此提示）') }}
-          </p>
-          <p class="ai-note">{{ ui(preset.prompt) }}</p>
-        </template>
-        <div class="ai-row">
-          <label
-            >{{ ui('时钟') }}
-            <select class="ai-input" v-model="clockMode" :disabled="busy">
-              <option value="auto">{{ ui('自动') }}</option>
-              <option value="clocked">{{ ui('有时钟') }}</option>
-              <option value="no_clock">{{ ui('无时钟') }}</option>
-            </select></label
+        <details v-if="report?.designability.findings.length" class="ai-note">
+          <summary>
+            {{ ui('词法体检发现') }} {{ report.designability.findings.length }}
+            {{ ui('项风险') }}
+          </summary>
+          <div
+            v-for="(finding, index) in report.designability.findings.slice(0, 6)"
+            :key="index"
           >
-          <label
-            >{{ ui('接口') }}
-            <select class="ai-input" v-model="contract" :disabled="busy">
-              <option value="generic">{{ ui('通用') }}</option>
-              <option value="mpc66_v1">MPC66 v1</option>
-            </select></label
-          >
-          <button
-            class="ai-btn primary"
-            :disabled="busy || (!offline && !prompt.trim())"
-            @click="generate()"
-          >
-            {{ offline ? ui('载入离线模板') : ui('生成 RTL 与测试台') }}
-          </button>
-          <span v-if="busy" role="status">{{ ui('处理中…') }}</span>
-        </div>
-        <PpaPreflight
-          v-model="ppaPreflight"
-          :busy="busy"
-          :result="edited ? undefined : draft?.ppa"
-          :goal="frequency"
-        />
-        <template v-if="draft">
-          <div class="ai-row">
-            <strong>{{
-              draft.source === 'llm' ? ui('模型草稿') : ui('离线参考模板')
-            }}</strong>
-            <span class="ai-note">{{
-              draft.simulation.simulatorAvailable
-                ? ui('iverilog / vvp · 隔离仿真')
-                : ui('本机未安装 iverilog / vvp · 未验证')
-            }}</span>
-            <button
-              v-if="edited || ppaPreflight"
-              class="ai-btn"
-              :disabled="busy"
-              @click="generateOfflineCheck"
-            >
-              {{ ui('重新体检') }}
-            </button>
-            <span v-if="!offline" class="ai-note">{{
-              ui('继续优化代码会向当前模型发送草稿和修改要求。')
-            }}</span>
+            <span data-user-content>{{ finding.file }}:{{ finding.line }}</span> ·
+            {{ finding.message }}
           </div>
-          <details v-if="report?.designability.findings.length" class="ai-note">
-            <summary>
-              {{ ui('词法体检发现') }} {{ report.designability.findings.length }}
-              {{ ui('项风险') }}
-            </summary>
-            <div
-              v-for="(finding, index) in report.designability.findings.slice(0, 6)"
-              :key="index"
+        </details>
+        <template v-if="!projectRoot">
+          <strong>{{ ui('新工程配置') }}</strong>
+          <div class="ai-fields">
+            <label
+              >{{ ui('新工程名')
+              }}<input
+                class="ai-input"
+                v-model.trim="name"
+                maxlength="80"
+                :disabled="busy"
+            /></label>
+            <label class="ai-choice"
+              ><span
+                ><input type="checkbox" v-model="noClock" :disabled="busy" />
+                {{ ui('无时钟') }}</span
+              ></label
             >
-              <span data-user-content>{{ finding.file }}:{{ finding.line }}</span> ·
-              {{ finding.message }}
-            </div>
-          </details>
-          <template v-if="!projectRoot">
-            <strong>{{ ui('新工程配置') }}</strong>
-            <div class="ai-fields">
+            <template v-if="!noClock">
               <label
-                >{{ ui('新工程名')
+                >{{ ui('时钟端口')
+                }}<input class="ai-input" v-model.trim="clock" :disabled="busy"
+              /></label>
+              <label
+                >{{ ui('目标频率 (MHz)')
                 }}<input
                   class="ai-input"
-                  v-model.trim="name"
-                  maxlength="80"
+                  type="number"
+                  min="0"
+                  v-model.number="frequency"
                   :disabled="busy"
               /></label>
-              <label class="ai-choice"
-                ><span
-                  ><input type="checkbox" v-model="noClock" :disabled="busy" />
-                  {{ ui('无时钟') }}</span
-                ></label
-              >
-              <template v-if="!noClock">
-                <label
-                  >{{ ui('时钟端口')
-                  }}<input class="ai-input" v-model.trim="clock" :disabled="busy"
-                /></label>
-                <label
-                  >{{ ui('目标频率 (MHz)')
-                  }}<input
-                    class="ai-input"
-                    type="number"
-                    min="0"
-                    v-model.number="frequency"
-                    :disabled="busy"
-                /></label>
-              </template>
-            </div>
-            <div class="ai-row">
-              <button
-                class="ai-btn"
-                :disabled="busy"
-                @click="
-                  perform(async () => {
-                    await pickTarget()
-                  })
-                "
-              >
-                {{ ui('选择目标目录') }}
-              </button>
-              <span class="ai-note"
-                >{{ target || '打开时选择新工程的父目录' }}
-                {{ ui('· 仅新增文件，不覆盖已有文件') }}</span
-              >
-            </div>
-          </template>
-          <p v-else class="ai-note">
-            {{ ui('目标项目：') }}{{ projectRoot }}
-            {{ ui('· 仅新增文件，不覆盖已有文件') }}
-          </p>
-          <AiRtlDraftPreview
-            :files="files"
-            :top-module="draft.topModule"
-            :clock-port="clock"
-            :no-clock="noClock"
-            :mpc66-check="report?.mpc66Check"
-            :fastcheck-summary="
-              edited
-                ? null
-                : { ...draft.fastcheck, diagnostics: draft.fastcheck.diagnostics ?? [] }
-            "
-            :simulation="diagnostics"
-            :simulation-available="draft.simulation.simulatorAvailable"
-            :busy="busy"
-            :can-refine="!offline && !!model"
-            :primary-apply-label="
-              projectRoot ? ui('应用到当前工程') : ui('打开工程并进入工作区')
-            "
-            @update-file="edit"
-            @simulate="simulate"
-            @refine="generate"
-            @apply-primary="apply(Boolean(projectRoot))"
-          />
-          <button
-            v-if="!projectRoot"
-            class="ai-btn"
-            :disabled="busy"
-            @click="apply(false, true)"
-          >
-            {{ ui('交给 AI 托管全自动流片') }}
-          </button>
+            </template>
+          </div>
+          <div class="ai-row">
+            <button
+              class="ai-btn"
+              :disabled="busy"
+              @click="
+                perform(async () => {
+                  await pickTarget()
+                })
+              "
+            >
+              {{ ui('选择目标目录') }}
+            </button>
+            <span class="ai-note"
+              >{{ target || '打开时选择新工程的父目录' }}
+              {{ ui('· 仅新增文件，不覆盖已有文件') }}</span
+            >
+          </div>
         </template>
+        <p v-else class="ai-note">
+          {{ ui('目标项目：') }}{{ projectRoot }}
+          {{ ui('· 仅新增文件，不覆盖已有文件') }}
+        </p>
+        <AiRtlDraftPreview
+          :files="files"
+          :top-module="draft.topModule"
+          :clock-port="clock"
+          :no-clock="noClock"
+          :mpc66-check="report?.mpc66Check"
+          :fastcheck-summary="
+            edited
+              ? null
+              : { ...draft.fastcheck, diagnostics: draft.fastcheck.diagnostics ?? [] }
+          "
+          :simulation="diagnostics"
+          :simulation-available="draft.simulation.simulatorAvailable"
+          :busy="busy"
+          :can-refine="!offline && !!model"
+          :primary-apply-label="
+            projectRoot ? ui('应用到当前工程') : ui('打开工程并进入工作区')
+          "
+          @update-file="edit"
+          @simulate="simulate"
+          @refine="generate"
+          @apply-primary="apply(Boolean(projectRoot))"
+        />
+        <button
+          v-if="!projectRoot"
+          class="ai-btn"
+          :disabled="busy"
+          @click="apply(false, true)"
+        >
+          {{ ui('交给 AI 托管全自动流片') }}
+        </button>
       </template>
     </template>
   </DesktopAiDialog>

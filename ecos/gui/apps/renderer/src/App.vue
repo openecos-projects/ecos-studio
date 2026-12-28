@@ -72,6 +72,7 @@
     <Toast position="top-right" class="app-toast" />
     <AppConfirmDialog />
     <DesktopAiModals />
+    <CopilotSettingsModal />
     <MissingCornerNotice v-if="route.name !== 'PluginTools'" />
     <ChipViewerOpeningStatus />
 
@@ -341,6 +342,7 @@ import { useShellController } from '@/shell/useShellController'
 import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
 import '@/shell/shell.css'
 import DesktopAiModals from '@/modules/ai/entry/DesktopAiModals.vue'
+import CopilotSettingsModal from '@/components/copilot/CopilotSettingsModal.vue'
 import AiCopilotDrawer from '@/components/copilot/AiCopilotDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'

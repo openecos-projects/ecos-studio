@@ -9,6 +9,15 @@
           {{ ui('重新扫描') }}
         </button>
       </div>
+      <button
+        type="button"
+        class="preset-qwen"
+        :disabled="busy"
+        @click="applyLocalQwenPreset"
+      >
+        <i class="ri-server-line" aria-hidden="true" />
+        {{ ui('本机 / 内网 Qwen（OpenAI 兼容）') }}
+      </button>
       <div v-if="readyLocal.length || profiles.length || activeManual" class="models">
         <button
           v-if="activeManual"
@@ -41,9 +50,9 @@
             ></strong
           >
           <small
-            >{{ scopeLabel[item.networkScope] }} ·
+            >{{ ui(scopeLabel[item.networkScope]) }} ·
             <template v-if="!item.model || !item.label.includes(item.model)"
-              >{{ item.model || '未指定模型' }} ·
+              >{{ item.model || ui('未指定模型') }} ·
             </template>
             {{ item.hasApiKey ? ui('含 Key') : ui('无 Key') }}</small
           >
@@ -70,8 +79,13 @@
         </button>
       </div>
       <p v-else-if="noModelsOllama" class="hint">
-        {{ ui('检测到本机 Ollama 服务已运行（') }}{{ noModelsOllama.baseUrl
-        }}{{ ui('），但尚未拉取模型。 可执行') }} <code>ollama pull qwen2.5:7b</code>
+        {{
+          ui(
+            '检测到本机 Ollama 服务已运行（{0}），但尚未拉取模型。可执行',
+            noModelsOllama.baseUrl,
+          )
+        }}
+        <code>ollama pull qwen2.5:7b</code>
         {{ ui('后点「重新扫描」。') }}
       </p>
       <p v-else-if="stoppedOllama" class="hint">
@@ -86,10 +100,10 @@
         class="config-item"
       >
         <p class="hint">
-          {{ ui('检测到本机鉴权服务（') }}{{ service.baseUrl }}）<template
-            v-if="!activeManual || service.baseUrl !== status.config.baseUrl"
-            >{{ ui('· 需填写 API Key 探测或导入配置文件') }}</template
-          >
+          {{ ui('检测到本机鉴权服务（{0}）', service.baseUrl) }}
+          <template v-if="!activeManual || service.baseUrl !== status.config.baseUrl">{{
+            ui('· 需填写 API Key 探测或导入配置文件')
+          }}</template>
         </p>
         <button type="button" :disabled="busy" @click="prefill(service.baseUrl)">
           {{ ui('填入地址') }}
@@ -148,10 +162,10 @@
           <div class="config-info">
             <div class="config-title">
               <strong>{{ item.label }}</strong>
-              <span class="pill">{{ scopeLabel[item.networkScope] }}</span>
+              <span class="pill">{{ ui(scopeLabel[item.networkScope]) }}</span>
               <span class="pill">{{ item.hasApiKey ? ui('含 Key') : ui('无 Key') }}</span>
             </div>
-            <small>{{ item.model || '未指定模型' }} · {{ item.baseUrl }}</small>
+            <small>{{ item.model || ui('未指定模型') }} · {{ item.baseUrl }}</small>
             <small data-user-content class="path">{{ item.sourcePath }}</small>
           </div>
           <button
@@ -173,7 +187,11 @@
       </label>
     </section>
 
-    <details class="card">
+    <details
+      class="card"
+      :open="quickOpen"
+      @toggle="quickOpen = ($event.target as HTMLDetailsElement).open"
+    >
       <summary>{{ ui('③ 极简手动填写（地址 + 模型 + Key）') }}</summary>
       <div class="quick-form">
         <div class="row">
@@ -215,16 +233,17 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '@/i18n/messages'
+import { runtimeText, ui } from '@/i18n/messages'
 
 import { computed, ref, watch } from 'vue'
-import type {
-  CopilotByokProviderKind,
-  CopilotConfigSaveInput,
-  CopilotPublicConfig,
-  CopilotStatus,
-  DiscoveredLocalConfig,
-  DiscoveredLocalModel,
+import {
+  COPILOT_BYOK_PRESETS,
+  type CopilotByokProviderKind,
+  type CopilotConfigSaveInput,
+  type CopilotPublicConfig,
+  type CopilotStatus,
+  type DiscoveredLocalConfig,
+  type DiscoveredLocalModel,
 } from '@ecos-studio/shared'
 import { useCopilotStore } from '@/stores/copilotStore'
 import CopilotConnectionStatus from './CopilotConnectionStatus.vue'
@@ -248,10 +267,33 @@ const keyInput = ref<HTMLInputElement>()
 const probedBaseUrl = ref('')
 const probedModels = ref<string[]>([])
 
+const quickOpen = ref(false)
 const quickProvider = ref<CopilotByokProviderKind>(props.status.config.byokProvider)
 const quickBaseUrl = ref(props.status.config.baseUrl)
 const quickModel = ref(props.status.config.model)
 const quickKey = ref('')
+let quickQwenPreset = false
+
+watch(
+  [quickBaseUrl, quickProvider, quickModel],
+  () => {
+    quickQwenPreset = false
+  },
+  { flush: 'sync' },
+)
+
+function applyLocalQwenPreset() {
+  const preset = COPILOT_BYOK_PRESETS.find((item) => item.id === 'local-qwen')!
+  endpointInput.value = preset.baseUrl
+  quickProvider.value = preset.provider
+  quickBaseUrl.value = preset.baseUrl
+  quickModel.value = preset.model
+  quickQwenPreset = true
+  quickOpen.value = true
+  message.value = ui(
+    '已预填本机 / 内网 Qwen（OpenAI 兼容），可点击「探测模型」或「保存并启用」。',
+  )
+}
 
 watch(
   () => props.status.localModels,
@@ -377,7 +419,7 @@ async function perform(action: () => Promise<string>, verifying = false) {
   try {
     message.value = await action()
   } catch (error) {
-    message.value = connectionError(error, endpointKey.value, quickKey.value)
+    message.value = runtimeText(connectionError(error, endpointKey.value, quickKey.value))
   } finally {
     working.value = false
     if (verifying) check.checking = false
@@ -437,9 +479,15 @@ function connect(
   model: string,
   key = '',
   provider?: CopilotByokProviderKind,
+  intranetPreset = false,
 ) {
   return perform(async () => {
     const input = endpoint(url, key, provider)
+    // Match the advanced preset without changing ordinary loopback connections.
+    if (intranetPreset) {
+      input.sourceKind = 'intranet-server'
+      input.egressPolicy = 'intranet_only'
+    }
     const { config } = props.status
     const same =
       config.baseUrl === input.baseUrl && config.byokProvider === input.byokProvider
@@ -515,6 +563,7 @@ function saveQuick() {
     quickModel.value,
     quickKey.value,
     quickProvider.value,
+    quickQwenPreset,
   )
 }
 
@@ -569,26 +618,29 @@ button:hover:not(:disabled) {
 .config-item button {
   flex-shrink: 0;
 }
-.probe-row {
-  flex-wrap: wrap;
-}
-.probe-row input:first-child {
-  flex-basis: 100%;
+.preset-qwen {
+  justify-self: start;
+  border-radius: 999px;
+  padding: 7px 12px;
+  color: var(--accent-ink, var(--accent-color));
+  background: var(--accent-soft);
+  font-weight: 550;
 }
 .simple-setup {
   display: grid;
-  gap: 10px;
+  gap: 14px;
 }
 .card {
   display: grid;
-  gap: 8px;
-  padding: 10px;
+  gap: 12px;
+  padding: 16px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-primary);
 }
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -596,25 +648,35 @@ button:hover:not(:disabled) {
 .probe-row,
 .row {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .probe-row input,
 .row input,
 .row select {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
+}
+.probe-row input:first-child {
+  flex: 2 1 260px;
 }
 .models {
   display: grid;
-  gap: 6px;
-  max-height: 150px;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+  max-height: 240px;
   overflow: auto;
+  padding: 3px;
 }
 .model {
   display: grid;
   text-align: left;
-  gap: 2px;
-  padding: 7px 9px;
+  gap: 5px;
+  padding: 12px;
+  align-content: start;
+}
+.model:hover:not(:disabled) {
+  box-shadow: 0 2px 5px rgb(6 13 24 / 12%);
 }
 .config-item {
   display: flex;

@@ -672,6 +672,13 @@ export const COPILOT_BYOK_PRESETS = [
     model: '',
   },
   {
+    id: 'local-qwen',
+    label: 'Local / Intranet Qwen (OpenAI-compatible)',
+    provider: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:9931/v1',
+    model: 'Qwen4-35B-A3B',
+  },
+  {
     id: 'custom',
     label: 'Custom',
     provider: 'openai-compatible',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ui } from '@/i18n/messages'
+import { runtimeText, ui } from '@/i18n/messages'
 
 import { computed } from 'vue'
 import type { CopilotStatus } from '@ecos-studio/shared'
@@ -22,10 +22,7 @@ const scopes = { loopback: '本机', intranet: '内网', external: '公网', off
       <strong>{{ ui('当前 AI 模型接入状态') }}</strong>
       <CopilotConnectionPill :state="info.state" />
     </div>
-    <div
-      v-if="info.state !== 'offline' && info.model.label !== '未配置模型'"
-      class="line details"
-    >
+    <div v-if="info.state !== 'offline' && info.state !== 'empty'" class="line details">
       <strong data-user-content>{{ info.model.label }}</strong>
       <span>{{
         info.model.transport === 'local-cli'
@@ -49,7 +46,8 @@ const scopes = { loopback: '本机', intranet: '内网', external: '公网', off
         ui('CLI 不可用，请检查安装和登录状态。')
       }}</template>
       <template v-else
-        >{{ info.error }} {{ ui('请检查 API Key、端口和服务是否已启动。') }}</template
+        >{{ info.error && runtimeText(info.error) }}
+        {{ ui('请检查 API Key、端口和服务是否已启动。') }}</template
       >
     </p>
     <button
