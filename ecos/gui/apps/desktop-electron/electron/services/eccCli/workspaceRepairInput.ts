@@ -6,6 +6,7 @@ import {
   type WorkspaceDiagnosticInput,
   type WorkspaceRepairApplyRequest,
 } from '@ecos-studio/shared'
+import { assertActiveStep } from './persistedState'
 import { validAssignment } from './tuningCatalog'
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v)
@@ -64,6 +65,7 @@ export function repairParameters({
   } else {
     const step = params.from_step || params.step
     if (typeof step !== 'string' || !step.trim()) throw invalid()
+    assertActiveStep(step)
     const flat = Object.entries(params).filter(
       ([key]) => key !== 'step' && key !== 'from_step',
     )

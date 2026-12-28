@@ -21,11 +21,11 @@
       "digest": "sha256:04ca9a1b71f48f4147f36f6941669d8569dc3fe4f708c64c8d4403f2ecdcae1b",
       "size_in_bytes": 606511556
     },
-    "ecc-sizer": {
-      "id": 18106995071,
-      "name": "ecc-sizer",
-      "digest": "sha256:b33454cf01f067cc17164a7fa7d6cd7c860b5a6dee002c86f8b2ac8f252c5f66",
-      "size_in_bytes": 85454364
+    "ecc-placeopt": {
+      "id": 17212392764,
+      "name": "ecc-placeopt",
+      "digest": "sha256:e3de7161c8b913a838d2eee6818cf30b4df4d79adca5f9c1e5314d3bdcef143e",
+      "size_in_bytes": 85419316
     }
   },
   "kepler_asset": {

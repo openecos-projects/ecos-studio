@@ -18,14 +18,14 @@ it('filters the visible log, jumps to the mapped source error and opens diagnost
       segments: [
         {
           stepName: 'place',
-          tool: 'DreamPlace',
+          tool: 'PlaceOpt',
           state: 'failed',
           failed: true,
           missing: false,
         },
       ],
       contentByKey: {
-        ['place\u001fDreamPlace']:
+        ['place\u001fPlaceOpt']:
           '========\nWARN: density\nERROR: HPWL = inf\nERROR: second',
       },
       executionActive: false,

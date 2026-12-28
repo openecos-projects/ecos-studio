@@ -14,30 +14,32 @@ import { expect, it } from 'vitest'
 import { buildEnvFileContent, buildShimScript } from '../cliInstallerArtifacts'
 import { createEccRuntimeEnv } from '../eccCli/runtimeEnv'
 import { runtimeTreeDigest } from './treeDigest'
-import { materializeSizer } from './sizerSeed'
+import { materializePlaceOpt } from './placeoptSeed'
 
 it.each(['downloaded', 'external'])(
-  'persists an offline Sizer after AppImage unmount with empty PATH (%s ECC)',
+  'persists an offline PlaceOpt after AppImage unmount with empty PATH (%s ECC)',
   async (kind) => {
     const dir = mkdtempSync(join(tmpdir(), 'ecos 中文 '))
     try {
       const mount = join(dir, '.mount_Studio')
-      const seed = join(mount, 'binaries/sizer')
+      const seed = join(mount, 'binaries/ecc-placeopt')
       const data = join(dir, 'ecos-studio/ecc-runtime')
       const bin = join(data, 'version/binaries')
       for (const path of [
         join(seed, 'bin'),
-        join(seed, 'src'),
+        join(seed, 'share/ecc-placeopt'),
         bin,
         join(bin, '_internal/ecc_tools_bin/lib'),
       ])
         mkdirSync(path, { recursive: true })
       symlinkSync('version', join(data, 'current'))
-      writeFileSync(join(seed, 'src/sizer_os.tcl'), 'test')
-      writeFileSync(join(seed, 'bin/Sizer'), '#!/bin/sh\necho ready\n', { mode: 0o755 })
+      writeFileSync(join(seed, 'share/ecc-placeopt/build-manifest.json'), 'test')
+      writeFileSync(join(seed, 'bin/ecc-placeopt'), '#!/bin/sh\necho ready\n', {
+        mode: 0o755,
+      })
       writeFileSync(
         join(bin, 'ecc'),
-        '#!/bin/sh\nexec "$CHIPCOMPILER_ECC_SIZER_ROOT/bin/Sizer"\n',
+        '#!/bin/sh\nexec "$CHIPCOMPILER_ECC_PLACEOPT_ROOT/bin/ecc-placeopt"\n',
         { mode: 0o755 },
       )
       const tree_sha256 = runtimeTreeDigest(seed)
@@ -61,10 +63,15 @@ it.each(['downloaded', 'external'])(
       })
       const root = join(dir, 'ecos/trees', tree_sha256)
       expect(env.LD_LIBRARY_PATH).toBe(join(bin, '_internal/ecc_tools_bin/lib'))
-      expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(root)
+      expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBe(root)
       expect(
         JSON.parse(readFileSync(join(root, '.ecos-complete.json'), 'utf8')),
-      ).toMatchObject({ tree_sha256, component_id: 'ecc-sizer', ownership: 'managed' })
+      ).toMatchObject({
+        tree_sha256,
+        component_id: 'ecc-placeopt',
+        source_url: 'studio://binaries/ecc-placeopt',
+        ownership: 'managed',
+      })
       const vars = {
         ECC_PDK_ROOT: '/pdk',
         CHIPCOMPILER_ICS55_PDK_ROOT: '/pdk',
@@ -89,8 +96,8 @@ it.each(['downloaded', 'external'])(
       expect(wrapper + content).not.toContain('.mount_')
       const shim = join(dir, 'ecos-ecc')
       writeFileSync(shim, wrapper, { mode: 0o755 })
-      writeFileSync(join(seed, 'src/sizer_os.tcl'), 'changed')
-      expect(() => materializeSizer(seed, join(dir, 'other'))).toThrow('mismatch')
+      writeFileSync(join(seed, 'share/ecc-placeopt/build-manifest.json'), 'changed')
+      expect(() => materializePlaceOpt(seed, join(dir, 'other'))).toThrow('mismatch')
       rmSync(mount, { recursive: true })
       expect(
         (await promisify(execFile)(shim, [], { env: { PATH: '' }, encoding: 'utf8' }))

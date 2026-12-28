@@ -5,7 +5,7 @@ import {
 } from './resourceManagementPolicy'
 
 it.each([
-  ['backend', ['ecc', 'yosys', 'ecc-sizer', 'kepler-formal']],
+  ['backend', ['ecc', 'yosys', 'ecc-placeopt', 'kepler-formal']],
   ['agent', ['ecos-agent', 'ecc-fe', 'slang', 'verilator']],
   [
     'cpu-sim',

@@ -3,7 +3,18 @@ import { useI18n } from './index'
 import { ui, translateText } from './messages'
 import { stepTitleFor } from './steps'
 import { verifyEdaI18n } from '../../../../scripts/verify-eda-i18n'
-import { EDA_FLOW_STEPS, edaGlossary as glossary, sharedEn, sharedZh } from './shared'
+import {
+  ECC_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_FLOW_STEPS,
+  persistedStepName,
+} from '@ecos-studio/shared'
+import {
+  EDA_FLOW_STEPS,
+  LEGACY_EDA_FLOW_STEPS,
+  edaGlossary as glossary,
+  sharedEn,
+  sharedZh,
+} from './shared'
 import english from './english.json'
 import chinese from './chinese.json'
 import { stepAliases } from './stepAliases'
@@ -15,52 +26,10 @@ import { useProjectHubI18n } from '../components/project-hub/projectHubI18n'
 
 const { setLocale, t } = useI18n()
 afterEach(() => setLocale('en'))
-const steps = {
-  synthesis: 'Synthesis',
-  pre_floorplan: 'Pre-floorplan',
-  macro_placement: 'Macro placement',
-  post_floorplan: 'Post-floorplan',
-  preplace: 'Pre-placement',
-  placement: 'Placement',
-  diff_sizing: 'Diff sizing',
-  legalization: 'Legalization',
-  cts: 'CTS',
-  timing_optimization: 'Timing optimization',
-  routing: 'Routing',
-  filler: 'Filler',
-  rcx: 'RCX',
-  sta: 'STA',
-  power_analysis: 'Power analysis',
-  emir: 'EMIR',
-  drc: 'DRC',
-  lvs: 'LVS',
-  antenna_check: 'Antenna',
-  post_route_lec: 'Post-route LEC',
-  harden: 'Harden',
-} as const
 const stages = [
-  'Synthesis',
-  'preFloorplan',
-  'macroPlacement',
-  'postFloorplan',
-  'preplace',
-  'place',
-  'diff_sizing',
-  'legalization',
-  'CTS',
-  'Timing optimization',
-  'route',
-  'filler',
-  'RCX',
-  'sta',
-  'powerAnalysis',
-  'emir',
-  'drc',
-  'lvs',
-  'antennaCheck',
-  'postRouteLec',
-  'Harden',
-] as const
+  ...ECC_FLOW_STEPS.filter((step) => step !== 'lec'),
+  ...ECC_LEGACY_RETIRED_FLOW_STEPS,
+]
 it('matches all exported files and the bundle SHA-256 to the sync manifest', () => {
   expect(verifyEdaI18n()).toBe(4)
 })
@@ -78,8 +47,11 @@ it.each(['en', 'zh-CN'] as const)(
   'aligns all ECC flow and analysis steps in %s',
   (locale) => {
     setLocale(locale)
-    expect(Object.values(steps)).toEqual(EDA_FLOW_STEPS)
-    for (const [index, [id, name]] of Object.entries(steps).entries()) {
+    expect(EDA_FLOW_STEPS).toHaveLength(17)
+    const labels = [...EDA_FLOW_STEPS, ...LEGACY_EDA_FLOW_STEPS]
+    expect(stages).toHaveLength(labels.length)
+    for (const [index, name] of labels.entries()) {
+      const id = persistedStepName(stages[index]!)
       expect(glossary[name]).toBe(name)
       expect(ui(name)).toBe(name)
       expect(t(`stage.${stages[index]!}.label`)).toBe(name)

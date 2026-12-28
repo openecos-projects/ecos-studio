@@ -168,8 +168,8 @@ export function buildPreRunIssues(
       'params',
       'High core utilization',
       '核心利用率偏高',
-      `Core utilization is set to ${coreUtil} (${pct}%). CTS and timing optimization typically add 15–30% cell area and may exceed the 99% legalization limit. Recommended: 0.45–0.65.`,
-      `当前核心利用率为 ${coreUtil}（${pct}%）。CTS 时钟树综合与 Sizer 时序优化通常会额外增加 15%–30% 单元面积，极易超过 99% 上限导致合法化失败，建议调整为 0.45–0.65。`,
+      `Core utilization is set to ${coreUtil} (${pct}%). Leave space for clock buffers and routing. PlaceOpt may exceed the 99% utilization limit. Recommended: 0.45–0.65.`,
+      `当前核心利用率为 ${coreUtil}（${pct}%）。请为时钟缓冲器和布线预留空间，否则 PlaceOpt 可能超过 99% 利用率上限，建议调整为 0.45–0.65。`,
     )
   }
   if (
@@ -185,8 +185,8 @@ export function buildPreRunIssues(
       'params',
       'Target density below core utilization',
       '布局目标密度低于核心利用率',
-      `place.target_density (${targetDensity}) is lower than floorplan.core_util (${coreUtil}); DreamPlace will ignore it and place at the actual utilization.`,
-      `布局目标密度 place.target_density（${targetDensity}）低于核心利用率（${coreUtil}），DreamPlace 将忽略该设置并按实际利用率布局。`,
+      `place.target_density (${targetDensity}) is lower than floorplan.core_util (${coreUtil}); PlaceOpt will ignore it and place at the actual utilization.`,
+      `布局目标密度 place.target_density（${targetDensity}）低于核心利用率（${coreUtil}），PlaceOpt 将忽略该设置并按实际利用率布局。`,
     )
   }
   return issues

@@ -28,7 +28,8 @@ For example, the desktop command “Open” means “打开”. Identical shared
 entries belong only in `shared/en.json` or `shared/zh.json`.
 `shared/glossary.json` takes precedence in both directions.
 
-Keep the 21 names in `EDA_FLOW_STEPS` and the Floorplan label in English
+Keep the 17 active names in `EDA_FLOW_STEPS`, the historical names in
+`LEGACY_EDA_FLOW_STEPS`, and the Floorplan label in English
 in both locales. Use `stepTitleFor` for display and keep persisted IDs,
 route aliases and tool names unchanged. Translate explanatory text as
 usual. The step is “Antenna” in both locales, while the check is

@@ -75,7 +75,7 @@ describe('notificationStore', () => {
       severity: 'error',
       title: 'Place interrupted',
       message: 'Previous place run was interrupted.',
-      logFile: '/work/demo/place_dreamplace/log/place.log',
+      logFile: '/work/demo/05_placement_placeopt/log/place.log',
     })
 
     expect(store.notifications.value).toEqual([
@@ -83,7 +83,7 @@ describe('notificationStore', () => {
         id,
         key: 'operation-1',
         title: 'Place interrupted',
-        logFile: '/work/demo/place_dreamplace/log/place.log',
+        logFile: '/work/demo/05_placement_placeopt/log/place.log',
       }),
     ])
   })

@@ -35,6 +35,7 @@ interface ExtractDesignReportInput {
     gui?: string
     runtime?: string
     ecc?: string
+    placeopt?: string
     dreamplace?: string
     eccTools?: string
   } | null
@@ -104,6 +105,17 @@ export const STAGE_CANONICAL_NAMES: Record<string, string> = {
   floor: 'Floor',
   floorplan_ecc: 'Floor',
   macro_placement: 'Floor',
+  macro_placement_ecc: 'Floor',
+  macro_placement_placeopt: 'Floor',
+  macroplacement_dreamplace: 'Floor',
+  macro_placement_dreamplace: 'Floor',
+  preplace: 'Preplace',
+  preplace_sizer: 'Preplace',
+  diff_opt: 'Diff Opt',
+  diff_opt_dreamplace: 'Diff Opt',
+  diff_sizing: 'Diff Sizing',
+  diff_sizing_dreamplace: 'Diff Sizing',
+  placement_placeopt: 'Place',
   placement: 'Place',
   place: 'Place',
   place_dreamplace: 'Place',
@@ -112,10 +124,12 @@ export const STAGE_CANONICAL_NAMES: Record<string, string> = {
   global_placement: 'Place',
   detailed_placement: 'Place',
   cts: 'CTS',
+  cts_placeopt: 'CTS',
   cts_ecc: 'CTS',
   legalization: 'Legal',
   legal: 'Legal',
   legalization_dreamplace: 'Legal',
+  'timing opt': 'Sizer',
   'timing optimization': 'Sizer',
   timing_optimization: 'Sizer',
   timing_optimization_sizer: 'Sizer',
@@ -123,6 +137,7 @@ export const STAGE_CANONICAL_NAMES: Record<string, string> = {
   routing: 'Route',
   route: 'Route',
   route_ecc: 'Route',
+  routing_placeopt: 'Route',
   routing_ecc: 'Route',
   global_route: 'Route',
   detail_route: 'Route',
@@ -149,7 +164,7 @@ export const STAGE_CANONICAL_NAMES: Record<string, string> = {
 }
 
 export function canonicalizeStageName(name: string): string {
-  const normalized = name.trim().toLowerCase()
+  const normalized = name.trim().toLowerCase().replace(/^\d+_/, '')
   return STAGE_CANONICAL_NAMES[normalized] || name.trim()
 }
 
@@ -710,10 +725,22 @@ export function extractDesignReportData(
   }
 
   // 2. Physical Metrics
+  const layoutStages = [
+    'Harden',
+    'Route',
+    'Sizer',
+    'Legal',
+    'CTS',
+    'Diff Sizing',
+    'Diff Opt',
+    'Place',
+    'Preplace',
+    'Floor',
+  ]
   const dieAreaRes = queryMetric(
     'Physical',
     'Die Area',
-    ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
+    layoutStages,
     [
       'Design Layout.die_area',
       'die_area_um2',
@@ -730,7 +757,7 @@ export function extractDesignReportData(
   const coreAreaRes = queryMetric(
     'Physical',
     'Core Area',
-    ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
+    layoutStages,
     [
       'Design Layout.core_area',
       'core_area_um2',
@@ -747,7 +774,7 @@ export function extractDesignReportData(
   const utilRes = queryMetric(
     'Physical',
     'Core Utilization',
-    ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
+    layoutStages,
     [
       'Design Layout.core_usage',
       'core_utilization',
@@ -763,7 +790,7 @@ export function extractDesignReportData(
     return queryMetric(
       'Physical',
       label,
-      ['Harden', 'Route', 'Legal', 'Place', 'Floor'],
+      layoutStages,
       ['Design Layout.' + key, id, id + '_pct'],
       '%',
     ).value
@@ -783,7 +810,7 @@ export function extractDesignReportData(
   const stdCellAreaRes = queryMetric(
     'Physical',
     'Standard Cell Area',
-    ['Harden', 'Route', 'Legal', 'Place', 'Floor', 'Synth'],
+    [...layoutStages, 'Synth'],
     [
       'Instances.logic.area',
       'Instances.total.area',
@@ -801,7 +828,7 @@ export function extractDesignReportData(
   const macroAreaRes = queryMetric(
     'Physical',
     'Macro Area',
-    ['Harden', 'Route', 'Place', 'Floor'],
+    ['Harden', 'Route', 'CTS', 'Place', 'Floor'],
     ['Instances.macros.area', 'macro_area', 'macro_area_um2', 'macroArea'],
     'um2',
   )
@@ -810,7 +837,7 @@ export function extractDesignReportData(
   const macroCountRes = queryMetric(
     'Physical',
     'Macro Count',
-    ['Harden', 'Route', 'Place', 'Floor'],
+    ['Harden', 'Route', 'CTS', 'Place', 'Floor'],
     ['Instances.macros.num', 'macro_count', 'num_macros', 'macroCount'],
     'count',
   )
@@ -819,12 +846,13 @@ export function extractDesignReportData(
   const instCountRes = queryMetric(
     'Physical',
     'Total Instances',
-    ['Harden', 'Route', 'Sizer', 'Legal', 'CTS', 'Place', 'Floor', 'Synth'],
+    [...layoutStages, 'Synth'],
     [
       'Design Statis.num_instances',
       'Instances.total.num',
       'design.num_cells',
       'instance_count',
+      'cell_count',
       'instances',
       'instanceCount',
       'num_cells',
@@ -853,7 +881,7 @@ export function extractDesignReportData(
   const combCellRes = queryMetric(
     'Physical',
     'Combinational Cell Count',
-    ['Harden', 'Route', 'Place', 'Synth'],
+    ['Harden', 'Route', 'CTS', 'Place', 'Synth'],
     [
       'Instances.logic.num',
       'combinational_cells',
@@ -886,7 +914,7 @@ export function extractDesignReportData(
   const netCountRes = queryMetric(
     'Physical',
     'Total Nets',
-    ['Harden', 'Route', 'Sizer', 'Legal', 'CTS', 'Place', 'Floor', 'Synth'],
+    [...layoutStages, 'Synth'],
     [
       'Design Statis.num_nets',
       'design.num_wires',
@@ -995,10 +1023,11 @@ export function extractDesignReportData(
   const setupWnsRes = queryMetric(
     'Timing',
     'Setup WNS',
-    ['STA', 'Route', 'CTS', 'Place', 'Synth'],
+    ['STA', 'Route', 'Sizer', 'Legal', 'CTS', 'Place', 'Synth'],
     [
       'sta_setup_wns',
       'setup_wns',
+      'setup_wns_ns',
       'setup.wns',
       'summary.setup.wns',
       'summary.wns',
@@ -1015,10 +1044,11 @@ export function extractDesignReportData(
   const setupTnsRes = queryMetric(
     'Timing',
     'Setup TNS',
-    ['STA', 'Route', 'CTS', 'Place', 'Synth'],
+    ['STA', 'Route', 'Sizer', 'Legal', 'CTS', 'Place', 'Synth'],
     [
       'sta_setup_tns',
       'setup_tns',
+      'setup_tns_ns',
       'setup.tns',
       'summary.setup.tns',
       'summary.tns',
@@ -1034,10 +1064,11 @@ export function extractDesignReportData(
   const holdWnsRes = queryMetric(
     'Timing',
     'Hold WNS',
-    ['STA', 'Route', 'CTS', 'Place'],
+    ['STA', 'Route', 'Sizer', 'Legal', 'CTS', 'Place'],
     [
       'sta_hold_wns',
       'hold_wns',
+      'hold_wns_ns',
       'hold.wns',
       'summary.hold.wns',
       'hold_worst_negative_slack',
@@ -1051,10 +1082,11 @@ export function extractDesignReportData(
   const holdTnsRes = queryMetric(
     'Timing',
     'Hold TNS',
-    ['STA', 'Route', 'CTS', 'Place'],
+    ['STA', 'Route', 'Sizer', 'Legal', 'CTS', 'Place'],
     [
       'sta_hold_tns',
       'hold_tns',
+      'hold_tns_ns',
       'hold.tns',
       'summary.hold.tns',
       'hold_total_negative_slack',
@@ -1678,7 +1710,7 @@ export function extractDesignReportData(
         (st: unknown) =>
           isRecord(st) &&
           typeof st.name === 'string' &&
-          /^(Route|route_ecc|Harden|Harden_ecc)$/i.test(st.name) &&
+          ['Route', 'Harden'].includes(canonicalizeStageName(st.name)) &&
           /^(Success|Complete)$/i.test(String(st.state)),
       )
     if (isRouteSuccess || (routedWirelengthUm !== null && routedWirelengthUm > 0)) {

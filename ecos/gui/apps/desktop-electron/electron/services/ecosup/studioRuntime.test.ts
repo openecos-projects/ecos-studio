@@ -127,8 +127,11 @@ it('falls back to a ready 9T PDK from inventory when the inherited root is inval
   )
   const resolved = await runtime.agentEnvironment({
     PATH: '/usr/bin',
+    CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/runtime',
+    ECC_PLACEOPT_BINARY: '/override/ecc-placeopt',
     CHIPCOMPILER_ICS55_PDK_ROOT: invalidRoot,
   })
+  expect(resolved.PATH).toBe('/override:/runtime/bin:/usr/bin')
   expect(resolved.ECC_PDK_ROOT).toBe(managedRoot)
   expect(resolved.CHIPCOMPILER_ICS55_PDK_ROOT).toBe(managedRoot)
 

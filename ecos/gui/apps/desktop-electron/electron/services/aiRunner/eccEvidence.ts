@@ -1,13 +1,18 @@
 import { basename, dirname, join } from 'node:path'
 import {
   ECC_FLOW_STEPS,
+  isRetiredEccFlowStep,
   emirTechnologyProblem,
   parseQorReport,
   persistedStepName,
   type WorkspaceMetricsSummary,
   type EccWorkspaceInspectSignoffResult,
 } from '@ecos-studio/shared'
-import { inspectStepFailureEvidence, readPpaPhysicalMetrics } from '@ecos/ai-core'
+import {
+  activePlanStep,
+  inspectStepFailureEvidence,
+  readPpaPhysicalMetrics,
+} from '@ecos/ai-core'
 import { withSourceDirectory, missing, readSourceText } from '../studioSourcesJail'
 import type { EccOutcome } from './eccExecutionAdapter'
 import { desktopText } from '../errorEnvelope'
@@ -48,10 +53,13 @@ function implementationReadings(readings: Reading[], steps: Step[]) {
   )
   const aliases: Record<string, string> = {
     floorplan: 'post_floorplan',
-    diff_opt: 'diff_sizing',
+    // The 22-step flow can contain both entries. Only alias an absent producer.
+    diff_opt: steps.some((s) => s.name === 'diff_opt') ? 'diff_opt' : 'diff_sizing',
     final_route: 'routing',
   }
-  return readings.filter(({ scope }) => !scope || finished.has(aliases[scope] ?? scope))
+  return readings.filter(
+    ({ scope }) => !scope || finished.has(scope) || finished.has(aliases[scope]),
+  )
 }
 
 function verificationTotal(readings: Reading[], name: 'drc' | 'lvs', steps: Step[]) {
@@ -242,7 +250,7 @@ export async function resolveTargetStep(
   const steps: Step[] = Array.isArray(flow?.steps) ? flow.steps : []
   const skipped = skippedSteps(steps, configured)
   const catalog = ECC_FLOW_STEPS.map(persistedStepName)
-  const target = persistedStepName(preferred)
+  const target = activePlanStep(preferred)
   const available = steps.length
     ? steps.map((step) => persistedStepName(step.name))
     : catalog
@@ -298,7 +306,9 @@ async function buildOutcome(
     .filter(
       (name) =>
         known.includes(name) ||
-        (name.startsWith('lec@') && known.includes(name.slice(4))),
+        isRetiredEccFlowStep(name) ||
+        (name.startsWith('lec@') &&
+          (known.includes(name.slice(4)) || isRetiredEccFlowStep(name.slice(4)))),
     )
   const ok =
     (!result || result.state === 'succeeded') &&

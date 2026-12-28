@@ -187,6 +187,9 @@ export type {
 } from './contracts/desktopApi.ts'
 export {
   ECC_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_PERSISTED_STEPS,
+  isRetiredEccFlowStep,
   flowStepNameMatches,
   persistedStepName,
   rtl2gdsRangeIncludesEmir,
@@ -450,6 +453,7 @@ export {
   projectAnalysisArtifactPolicy,
   projectManagementFrontendWorkspaceSummaryPaths,
   projectManagementStaTimingIssuesPath,
+  legacyProjectManagementWorkspaceStepAnalysisSpecs,
   projectManagementWorkspaceStepAnalysisSpecs,
 } from './utils/projectManagementSummary.ts'
 export {
@@ -473,6 +477,10 @@ export {
   DEFAULT_ICS55_DATA_VERSION,
 } from './constants/pdk.ts'
 export {
+  activeFlowStepRegistry,
+  activeFlowStepCanonicalIds,
+  isLegacyFlowStep,
+  flowStepCanonicalIds,
   flowStepDefinition,
   flowStepRegistry,
   eccFlowStepKey,

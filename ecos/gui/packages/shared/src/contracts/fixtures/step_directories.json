@@ -21,7 +21,11 @@
     "persisted": "macro_placement",
     "tool": "ecc",
     "base": "macro_placement_ecc",
-    "legacy": ["macroPlacement_dreamplace", "macro_placement_dreamplace"]
+    "legacy": [
+      "macro_placement_placeopt",
+      "macroPlacement_dreamplace",
+      "macro_placement_dreamplace"
+    ]
   },
   "postFloorplan": {
     "persisted": "post_floorplan",
@@ -37,9 +41,9 @@
   },
   "place": {
     "persisted": "placement",
-    "tool": "dreamplace",
-    "base": "placement_dreamplace",
-    "legacy": ["place_dreamplace"]
+    "tool": "placeopt",
+    "base": "placement_placeopt",
+    "legacy": ["placement_dreamplace", "place_dreamplace"]
   },
   "diff_sizing": {
     "persisted": "diff_sizing",
@@ -47,7 +51,12 @@
     "base": "diff_sizing_dreamplace",
     "legacy": ["diff_sizing_dreamplace"]
   },
-  "CTS": { "persisted": "cts", "tool": "ecc", "base": "cts_ecc", "legacy": ["CTS_ecc"] },
+  "CTS": {
+    "persisted": "cts",
+    "tool": "placeopt",
+    "base": "cts_placeopt",
+    "legacy": ["cts_ecc", "CTS_ecc"]
+  },
   "legalization": {
     "persisted": "legalization",
     "tool": "dreamplace",
@@ -62,9 +71,9 @@
   },
   "route": {
     "persisted": "routing",
-    "tool": "ecc",
-    "base": "routing_ecc",
-    "legacy": ["route_ecc"]
+    "tool": "placeopt",
+    "base": "routing_placeopt",
+    "legacy": ["routing_ecc", "route_ecc"]
   },
   "filler": {
     "persisted": "filler",
@@ -72,8 +81,18 @@
     "base": "filler_ecc",
     "legacy": ["filler_ecc"]
   },
-  "lvs": { "persisted": "lvs", "tool": "ecc", "base": "lvs_ecc", "legacy": ["lvs_ecc"] },
-  "drc": { "persisted": "drc", "tool": "ecc", "base": "drc_ecc", "legacy": ["drc_ecc"] },
+  "lvs": {
+    "persisted": "lvs",
+    "tool": "ecc",
+    "base": "lvs_ecc",
+    "legacy": ["lvs_ecc"]
+  },
+  "drc": {
+    "persisted": "drc",
+    "tool": "ecc",
+    "base": "drc_ecc",
+    "legacy": ["drc_ecc"]
+  },
   "antennaCheck": {
     "persisted": "antenna_check",
     "tool": "ecc",
@@ -86,8 +105,18 @@
     "base": "post_route_lec_kepler_formal",
     "legacy": ["postRouteLec_kepler_formal", "postRouteLec_yosys_lec"]
   },
-  "RCX": { "persisted": "rcx", "tool": "ecc", "base": "rcx_ecc", "legacy": ["RCX_ecc"] },
-  "sta": { "persisted": "sta", "tool": "ecc", "base": "sta_ecc", "legacy": ["sta_ecc"] },
+  "RCX": {
+    "persisted": "rcx",
+    "tool": "ecc",
+    "base": "rcx_ecc",
+    "legacy": ["RCX_ecc"]
+  },
+  "sta": {
+    "persisted": "sta",
+    "tool": "ecc",
+    "base": "sta_ecc",
+    "legacy": ["sta_ecc"]
+  },
   "powerAnalysis": {
     "persisted": "power_analysis",
     "tool": "ecc",

@@ -62,9 +62,11 @@ const targets = [
     step: StepEnum.PRE_FLOORPLAN,
     keys: ['floorplan.core_util', 'floorplan.die_builder.mode'],
   },
-  { step: StepEnum.PLACEMENT, keys: ['place.target_density', 'place.stop_overflow'] },
-  { step: StepEnum.CTS, keys: ['cts.max_fanout'] },
-  { step: StepEnum.TIMING_OPT, keys: ['timing_opt.hold_margin'] },
+  {
+    step: StepEnum.PLACEMENT,
+    keys: ['place.target_density', 'place.stop_overflow', 'place.cell_padding_sites'],
+  },
+  { step: StepEnum.CTS, keys: ['cts.max_fanout', 'cts.skew_bound'] },
 ]
 type Available = Extract<EccWorkspaceStepConfigurationReadResult, { status: 'available' }>
 const records = shallowRef<{ step: StepEnum; keys: string[]; config: Available }[]>([])
@@ -72,13 +74,20 @@ const notice = shallowRef('')
 const loading = shallowRef(false)
 const restoring = shallowRef(false)
 const editor = shallowRef<InstanceType<typeof WorkspaceStepConfigDialog>>()
-const recipeValues = new Map<string, number>()
+const recipeValues = new Map<string, unknown>()
 let restored = false
 const sessionRef = shallowRef<ReturnType<typeof createStepConfigSession>>()
 const parameters = computed<RecipeParameter[]>(() =>
   records.value.flatMap(({ keys, config }) =>
     config.parameters.flatMap((record) => {
-      if (!keys.includes(record.param) || typeof record.value !== 'number') return []
+      if (!keys.includes(record.param)) return []
+      const current =
+        record.param === 'cts.skew_bound' &&
+        typeof record.value === 'string' &&
+        record.value.trim()
+          ? Number(record.value)
+          : record.value
+      if (typeof current !== 'number' || !Number.isFinite(current)) return []
       const firstAffected =
         'firstAffected' in record && typeof record.firstAffected === 'string'
           ? record.firstAffected
@@ -94,7 +103,7 @@ const parameters = computed<RecipeParameter[]>(() =>
       return [
         {
           key: record.param,
-          current: record.value,
+          current,
           step: config.stepId,
           support: 'support' in record ? record.support : undefined,
           firstAffected,
@@ -171,12 +180,14 @@ function fill(session: ReturnType<typeof createStepConfigSession>, recipe: PpaRe
           config.parameters.map((record) => [record.param, toStepParameterMeta(record)]),
         ),
       )
-    for (const { key, proposed } of changes)
-      recipeValues.set(workspaceParameterKey(config.stepId, key), proposed)
-    session.updateDraft(step, {
-      ...session.draftFor(step),
-      ...Object.fromEntries(changes.map(({ key, proposed }) => [key, proposed])),
-    })
+    const draft = { ...session.draftFor(step) }
+    for (const { key, proposed } of changes) {
+      // ECC can expose CTS skew as a decimal string. Preserve the catalog type.
+      const value = typeof draft[key] === 'string' ? String(proposed) : proposed
+      recipeValues.set(workspaceParameterKey(config.stepId, key), value)
+      draft[key] = value
+    }
+    session.updateDraft(step, draft)
   }
   if (recipe.changes[0]) emit('selectStep', recipe.changes[0].step)
   notice.value = recipe.changes.length

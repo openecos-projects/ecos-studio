@@ -2,7 +2,7 @@ import { ui } from '@/i18n/messages'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from './useWorkspace'
-import { CMDEnum, StateEnum, StepEnum } from '@/api/type'
+import { CMDEnum, isHistoricalStep, StateEnum, StepEnum } from '@/api/type'
 import {
   runStepApi,
   rtl2gdsApi,
@@ -82,6 +82,7 @@ function clearTransientInteractionLocks() {
 export function useFlowRunner() {
   const {
     currentProject,
+    historicalWorkspace,
     ensureApiReady,
     showToast,
     invalidateWorkspaceResources,
@@ -236,6 +237,7 @@ export function useFlowRunner() {
     // 从动态路由参数获取当前步骤
     const step = options.step ?? getCurrentStep()
 
+    if (historicalWorkspace?.value || isHistoricalStep(step)) return null
     if (!step) {
       console.warn('Unable to get current step')
       return null
@@ -373,6 +375,11 @@ export function useFlowRunner() {
    * 前端通过 useWorkspace 中已建立的 runtime event 连接实时接收。
    */
   async function runAllFlow(options: FlowRunOptions = {}): Promise<any | null> {
+    if (
+      historicalWorkspace?.value ||
+      [options.fromStep, options.toStep].some(isHistoricalStep)
+    )
+      return null
     const isCurrentContext = captureResourceStalenessContext()
     if (!(await ensureApiReady())) {
       return null

@@ -183,9 +183,11 @@ export function qualityTuningFixture(
   workspaceId = 'ws_current',
   workspaceRevision = 1,
   trialWorkspaceId = 'ws_trial',
+  // The renderer also exercises the historical report and its original key.
+  tool: 'sizer' | 'placeopt' = 'sizer',
 ) {
   const report = qualityReportFixture(workspaceId, workspaceRevision)
-  const key = 'timing_opt.hold_margin'
+  const key = tool === 'placeopt' ? 'cts.skew_bound' : 'timing_opt.hold_margin'
   const objective = 'sta_setup_wns'
   const from = 0.1
   const to = 0.05
@@ -211,7 +213,7 @@ export function qualityTuningFixture(
     step: null,
     type: 'float',
     unit: 'ns',
-    firstAffected: 'timing_opt',
+    firstAffected: tool === 'placeopt' ? 'cts' : 'timing_opt',
     outputOnly: false,
     source: 'workspace',
     status: 'resolved',

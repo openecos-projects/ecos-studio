@@ -1,5 +1,7 @@
+import { isLegacyFlowStep } from './flowStepRegistry.ts'
 import {
   eccStepAnalysisPaths,
+  legacyDirectoryRecords,
   eccStaTimingIssuesPath,
 } from '../contracts/eccStepDirectories.ts'
 
@@ -28,23 +30,33 @@ function stepAnalysisSpec(
   return { step, eccStepIds, ...eccStepAnalysisPaths(eccStepIds[0]) }
 }
 
+const allAnalysisSpecs: readonly ProjectManagementStepAnalysisSpec[] = [
+  stepAnalysisSpec('Synth', ['Synthesis']),
+  stepAnalysisSpec('Floor', ['postFloorplan', 'preFloorplan', 'macroPlacement']),
+  stepAnalysisSpec('Place', ['place', 'preplace', 'diff_sizing']),
+  stepAnalysisSpec('CTS', ['CTS']),
+  stepAnalysisSpec('Legal', ['legalization']),
+  stepAnalysisSpec('Timing Opt', ['Timing optimization']),
+  stepAnalysisSpec('Route', ['route']),
+  stepAnalysisSpec('Filler', ['filler']),
+  stepAnalysisSpec('LVS', ['lvs']),
+  stepAnalysisSpec('DRC', ['drc']),
+  stepAnalysisSpec('RCX', ['RCX']),
+  stepAnalysisSpec('STA', ['sta']),
+  stepAnalysisSpec('Power Analysis', ['powerAnalysis']),
+  stepAnalysisSpec('Harden', ['Harden']),
+]
+
+export const legacyProjectManagementWorkspaceStepAnalysisSpecs: readonly ProjectManagementStepAnalysisSpec[] =
+  allAnalysisSpecs.map((spec) => ({
+    ...spec,
+    ...eccStepAnalysisPaths(spec.eccStepIds[0], legacyDirectoryRecords),
+  }))
+
 export const projectManagementWorkspaceStepAnalysisSpecs: readonly ProjectManagementStepAnalysisSpec[] =
-  [
-    stepAnalysisSpec('Synth', ['Synthesis']),
-    stepAnalysisSpec('Floor', ['postFloorplan', 'preFloorplan', 'macroPlacement']),
-    stepAnalysisSpec('Place', ['place', 'preplace', 'diff_sizing']),
-    stepAnalysisSpec('CTS', ['CTS']),
-    stepAnalysisSpec('Legal', ['legalization']),
-    stepAnalysisSpec('Timing Opt', ['Timing optimization']),
-    stepAnalysisSpec('Route', ['route']),
-    stepAnalysisSpec('Filler', ['filler']),
-    stepAnalysisSpec('LVS', ['lvs']),
-    stepAnalysisSpec('DRC', ['drc']),
-    stepAnalysisSpec('RCX', ['RCX']),
-    stepAnalysisSpec('STA', ['sta']),
-    stepAnalysisSpec('Power Analysis', ['powerAnalysis']),
-    stepAnalysisSpec('Harden', ['Harden']),
-  ]
+  allAnalysisSpecs
+    .filter(({ step }) => !isLegacyFlowStep(step))
+    .map((spec) => (spec.step === 'Place' ? stepAnalysisSpec('Place', ['place']) : spec))
 
 export const projectManagementStaTimingIssuesPath = eccStaTimingIssuesPath()
 

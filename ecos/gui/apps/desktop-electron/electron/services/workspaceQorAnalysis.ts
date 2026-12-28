@@ -1,7 +1,7 @@
 import {
   engineeringSnapshotMetricStep,
   parseProjectManifestFlowStep,
-  projectManifestFlowSteps,
+  flowStepCanonicalIds,
   reconcileAdvisoryChecklistFindings,
   type EccEngineeringSnapshot,
   type EccEngineeringAnalysisArtifactRef,
@@ -111,7 +111,7 @@ function snapshotMetric(value: unknown): MetricValue | null {
 }
 
 const QOR_STEP_ORDER = new Map(
-  projectManifestFlowSteps.map((step, order) => [step, order] as const),
+  flowStepCanonicalIds.map((step, order) => [step, order] as const),
 )
 
 // The producer only projects metrics from succeeded steps, so a step present

@@ -48,7 +48,7 @@ it('orders blocked DRVs before failing timing, verification and advisory signals
   expect(rows[0]).toMatchObject({
     id: 'drv',
     severity: 'blocked',
-    paramStep: 'timingOptimization',
+    paramStep: 'cts',
     layoutStep: 'sta',
   })
   expect(rows.filter((r) => r.severity === 'fail').map((r) => r.id)).toEqual([

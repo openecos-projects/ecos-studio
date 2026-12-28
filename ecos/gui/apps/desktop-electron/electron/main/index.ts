@@ -358,7 +358,7 @@ function getDesktopServices() {
     agentEnvironment: bindAgentEnv,
   } = createStudioRuntime(
     eccRuntimeOptions,
-    runtimeEnv.CHIPCOMPILER_ECC_SIZER_ROOT,
+    runtimeEnv.CHIPCOMPILER_ECC_PLACEOPT_ROOT,
     resourceManagerService,
     cliInstallerService,
     runtimeInUse,

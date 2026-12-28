@@ -43,7 +43,7 @@ def lock_responses():
     return [
         {"head_sha": SHA},
         {"jobs": [{"id": 9, "name": "E2E (gcd)", "conclusion": "success"}]},
-        artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+        artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
         {"sha": KEPLER_SHA}, {"assets": [ASSET]},
     ]
 
@@ -145,7 +145,7 @@ class ToolchainTests(unittest.TestCase):
             {"head_sha": SHA}, {"jobs": []}, {"status": "in_progress"},
             {"jobs": [{"name": "E2E (gcd)", "id": 9,
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
-            LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+            LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
             {"sha": KEPLER_SHA}, {"assets": [ASSET]},
         ]
         self.assertEqual(toolchain.resolve(1, SHA, 60)["ecc_job_id"], 9)
@@ -166,7 +166,7 @@ class ToolchainTests(unittest.TestCase):
             {"jobs": [{"name": "E2E (gcd)", "id": 9,
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
             LOGS,
-            artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+            artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
             {"sha": KEPLER_SHA}, {"assets": [ASSET]},
         ]
         self.assertEqual(toolchain.resolve(1, SHA, 0), self.locked_manifest())
@@ -182,7 +182,7 @@ class ToolchainTests(unittest.TestCase):
             {"jobs": [dict(pending, status="completed", conclusion="success"),
                       dict(pending, name="E2E (other)", conclusion="failure"),
                       VERSIONS_JOB]},
-            LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+            LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
             {"sha": KEPLER_SHA}, {"assets": [ASSET]},
         ]
         self.assertEqual(toolchain.resolve(1, SHA, 60)["ecc_job_id"], 9)
@@ -194,7 +194,7 @@ class ToolchainTests(unittest.TestCase):
             {"head_sha": SHA},
             {"jobs": [{"name": "E2E (gcd)", "id": 9,
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
-            LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+            LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
             {"sha": "e" * 40},
         ]
         with self.assertRaisesRegex(ValueError, "Kepler commit"):
@@ -207,8 +207,8 @@ class ToolchainTests(unittest.TestCase):
             "kepler_release": RELEASE, "kepler_sha": KEPLER_SHA,
             "kepler_archive": ARCHIVE, "kepler_sha256": SHA256,
             "artifacts": toolchain.artifact_records(
-                artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
-                ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer")),
+                artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
+                ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt")),
             "kepler_asset": ASSET.copy(),
         }
 
@@ -256,7 +256,7 @@ class ToolchainTests(unittest.TestCase):
             api.side_effect = [
                 {"head_sha": SHA},
                 {"jobs": [{"id": 9, "name": "E2E (gcd)", "conclusion": "success"}]},
-                artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+                artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
             ]
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "artifact metadata"):
                 toolchain.verify_lock(manifest, 1, SHA)

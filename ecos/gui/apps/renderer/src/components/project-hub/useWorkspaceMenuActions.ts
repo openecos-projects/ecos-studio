@@ -8,7 +8,7 @@ import type {
 } from '@/utils/projectManagement'
 import { useProjectHubI18n } from './projectHubI18n'
 import { createProjectHubFork } from './projectHubWorkspaces'
-import { workspaceStepChoices } from './workspaceStepChoices'
+import { hasHistoricalSteps, workspaceStepChoices } from './workspaceStepChoices'
 import * as cli from './workspaceCliActions'
 
 export type WorkspaceMenuAction =
@@ -75,6 +75,7 @@ export function useWorkspaceMenuActions(context: {
         pending.value.has(w.workspacePath)
       )
     return (
+      (action !== 'exportSignoff' && hasHistoricalSteps(w, context.flow(w.id))) ||
       context.disabled() ||
       pending.value.has(w.workspacePath) ||
       (w.status === 'archived' && action !== 'exportSignoff') ||

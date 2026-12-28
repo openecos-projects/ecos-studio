@@ -34,6 +34,7 @@ pub fn prepare(
                     .ancestors()
                     .nth(4)
                     .ok_or_else(|| anyhow::anyhow!("No feature owner"))?;
+                let step = crate::step_name::token(&step);
                 [format!("{step}.db.json"), format!("{step}.step.json")]
                     .iter()
                     .filter_map(|name| within(&workspace, &owner.join("feature").join(name)).ok())
@@ -161,6 +162,7 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
             "place_congestion_egr_overflow_total",
             "place_congestion_egr_overflow_max",
             "place_rudy_utilization_max",
+            "instance_count",
             "core_utilization",
         ],
         "preplace" | "diffsizing" | "diffopt" | "diffbuffering" | "timingoptimization" => &[
@@ -178,6 +180,8 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
             "cts_buffer_area",
             "clock_wirelength",
             "cts_clock_tree_max_level",
+            "instance_count",
+            "core_utilization",
         ],
         "routing" => &[
             "route_dr_total_wirelength",
@@ -185,6 +189,8 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
             "route_dr_total_violation_count",
             "route_dr_total_patch_count",
             "route_la_total_overflow",
+            "instance_count",
+            "core_utilization",
         ],
         "filler" => &[
             "filler_count",

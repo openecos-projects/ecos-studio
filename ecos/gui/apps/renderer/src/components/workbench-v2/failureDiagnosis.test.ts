@@ -161,6 +161,23 @@ it.each([
   ).toBe('unknown')
 })
 
+it('recognizes PlaceOpt capacity evidence and translates old rerun selectors', () => {
+  expect(
+    diagnoseFailure({ step: 'cts', logs: 'PlaceOpt utilization 104.5%' }).overflowPct,
+  ).toBe(104.5)
+  expect(
+    diagnoseFailure({
+      step: 'routing',
+      persistedFailure: {
+        kind: 'tool_error',
+        message: 'Failed',
+        summary: 'Failed',
+        recovery_start_step: 'timing_optimization',
+      },
+    }).recoveryStartStep,
+  ).toBe('routing')
+})
+
 it('classifies utilization overflow as physical_capacity with localized copy and facts', () => {
   const persistedFailure = {
     code: 'placement.area_or_density_infeasible',

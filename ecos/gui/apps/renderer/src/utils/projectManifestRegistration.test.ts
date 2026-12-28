@@ -221,7 +221,7 @@ describe('projectManifestRegistration', () => {
       projectContext: { projectRoot: '/projects/gcd', projectName: 'gcd' },
       routeQuery: {
         sourceStep: 'postRouteLec',
-        startStep: 'legalization',
+        startStep: 'routing',
         endStep: 'sta',
       },
     })
@@ -232,7 +232,7 @@ describe('projectManifestRegistration', () => {
         type: 'register-workspace',
         input: expect.objectContaining({
           sourceStep: 'PostRouteLEC',
-          startStep: 'Legal',
+          startStep: 'Route',
           endStep: 'STA',
         }),
       }),
@@ -265,7 +265,7 @@ describe('projectManifestRegistration', () => {
         type: 'register-workspace',
         input: expect.objectContaining({
           startStep: 'MacroPlacement',
-          endStep: 'TimingOpt',
+          endStep: 'Route',
         }),
       }),
     )
@@ -360,19 +360,19 @@ describe('projectManifestRegistration', () => {
         pdk: 'ics55',
         pdk_root: '',
         parameters: {},
-        origin_def: '/projects/gcd/ws_0002/CTS_ecc/output/gcd_CTS.def.gz',
-        origin_verilog: '/projects/gcd/ws_0002/CTS_ecc/output/gcd_CTS.v.gz',
+        origin_def: '/projects/gcd/ws_0002/06_cts_placeopt/output/gcd_CTS.def.gz',
+        origin_verilog: '/projects/gcd/ws_0002/06_cts_placeopt/output/gcd_CTS.v.gz',
         rtl_list: [],
         flow_config: {
-          start_step: 'legalization',
+          start_step: 'routing',
           end_step: 'Harden',
-          steps: ['legalization', 'Harden'],
+          steps: ['routing', 'Harden'],
         },
         source_context: {
           workspaceId: 'ws_0002',
           workspacePath: '/projects/gcd/ws_0002',
           step: 'CTS',
-          outputPath: '/projects/gcd/ws_0002/CTS_ecc/output/gcd_CTS.def.gz',
+          outputPath: '/projects/gcd/ws_0002/06_cts_placeopt/output/gcd_CTS.def.gz',
           outputType: 'def',
         },
       },
@@ -386,9 +386,9 @@ describe('projectManifestRegistration', () => {
         input: expect.objectContaining({
           sourceWorkspaceId: 'ws_0002',
           sourceStep: 'CTS',
-          sourceOutputPath: '/projects/gcd/ws_0002/CTS_ecc/output/gcd_CTS.def.gz',
+          sourceOutputPath: '/projects/gcd/ws_0002/06_cts_placeopt/output/gcd_CTS.def.gz',
           sourceOutputType: 'def',
-          startStep: 'Legal',
+          startStep: 'Route',
           endStep: 'Harden',
         }),
       }),

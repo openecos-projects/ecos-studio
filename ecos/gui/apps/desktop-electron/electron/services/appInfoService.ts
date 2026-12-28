@@ -4,7 +4,7 @@ import type { VersionInfo } from '@ecos-studio/shared'
 type SpawnLike = typeof spawnChild
 type EccComponentVersions = Pick<
   VersionInfo,
-  'runtime' | 'ecc' | 'dreamplace' | 'eccTools'
+  'runtime' | 'ecc' | 'placeopt' | 'dreamplace' | 'eccTools'
 >
 
 export interface AppInfoServiceOptions {
@@ -71,7 +71,6 @@ export class AppInfoService {
     }
 
     return {
-      dreamplace: UNKNOWN_VERSION,
       ecc: await this.getLegacyEccVersion(),
       eccTools: UNKNOWN_VERSION,
       runtime: DEFAULT_RUNTIME,
@@ -109,8 +108,11 @@ export class AppInfoService {
   private async getStructuredEccVersions(): Promise<EccComponentVersions | null> {
     const payload = await this.versionPayload()
     if (!payload) return null
+    const placeopt = stringValue(payload.placeopt, '')
+    const dreamplace = stringValue(payload.dreamplace, '')
     return {
-      dreamplace: stringValue(payload.dreamplace, UNKNOWN_VERSION),
+      ...(placeopt && { placeopt }),
+      ...(dreamplace && { dreamplace }),
       ecc: stringValue(payload.version ?? payload.ecc, UNKNOWN_VERSION),
       eccTools: stringValue(payload.ecc_tools, UNKNOWN_VERSION),
       runtime: DEFAULT_RUNTIME,

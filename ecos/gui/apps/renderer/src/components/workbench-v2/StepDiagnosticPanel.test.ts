@@ -28,9 +28,9 @@ const repairContext = {
 
 function makeStep(overrides: Partial<DashboardFlowStep> = {}): DashboardFlowStep {
   return {
-    id: 'timing_optimization',
-    path: 'timingOptimization',
-    label: 'Sizer',
+    id: 'cts',
+    path: 'CTS',
+    label: 'CTS',
     status: 'failed',
     runtime: '1 m 9 s',
     peakMemoryMb: 3843,
@@ -44,15 +44,15 @@ function makeStep(overrides: Partial<DashboardFlowStep> = {}): DashboardFlowStep
 
 function makeUtilizationDiagnosis() {
   return diagnoseFailure({
-    step: 'timing_optimization',
+    step: 'cts',
     persistedFailure: {
       kind: 'input_error',
       code: 'placement.area_or_density_infeasible',
       confidence: 'confirmed',
       summary:
-        'timing_optimization(sizer) worker reported failure: RuntimeError: utilization 111.82% is larger than the 99.00% limit. Please change the core size.',
+        'cts(placeopt) worker reported failure: RuntimeError: utilization 111.82% is larger than the 99.00% limit. Please change the core size.',
       message:
-        'timing_optimization(sizer) worker reported failure: RuntimeError: utilization 111.82% is larger than the 99.00% limit.',
+        'cts(placeopt) worker reported failure: RuntimeError: utilization 111.82% is larger than the 99.00% limit.',
       recovery_start_step: 'pre_floorplan',
       facts: {
         utilization_pct: 111.82,
@@ -136,7 +136,7 @@ describe('StepDiagnosticPanel', () => {
       target_workspace: 'ws_0006_fix_2',
       fingerprint: 'fp-55',
       changes: [],
-      invalidates_steps: ['pre_floorplan', 'timing_optimization'],
+      invalidates_steps: ['pre_floorplan', 'cts'],
       rerun_from_step: 'pre_floorplan',
       warnings: [],
     })
@@ -151,7 +151,7 @@ describe('StepDiagnosticPanel', () => {
       target_workspace: '/projects/gcd2/ws_0006_fix_2',
       rerun_from_step: 'pre_floorplan',
       changes: [],
-      invalidates_steps: ['pre_floorplan', 'timing_optimization'],
+      invalidates_steps: ['pre_floorplan', 'cts'],
       warnings: [],
       verification: { blocker_resolved: true, remaining_blockers: 0, diagnostics: [] },
     })
@@ -304,8 +304,8 @@ describe('StepDiagnosticPanel', () => {
       props: {
         step: makeStep({ id: 'routing', label: 'Route', status: 'queued' }),
         blockedBy: {
-          stepId: 'timing_optimization',
-          label: 'Sizer',
+          stepId: 'cts',
+          label: 'CTS',
           diagnosis: makeUtilizationDiagnosis(),
         },
       },
@@ -314,7 +314,7 @@ describe('StepDiagnosticPanel', () => {
       expect(blockedWrapper.text()).toContain('Blocked by Upstream Failure')
       expect(blockedWrapper.text()).toContain('111.82%')
       await blockedWrapper.get('button.wb-primary').trigger('click')
-      expect(blockedWrapper.emitted('selectStep')).toEqual([['timing_optimization']])
+      expect(blockedWrapper.emitted('selectStep')).toEqual([['cts']])
     } finally {
       blockedWrapper.unmount()
     }
@@ -562,14 +562,14 @@ describe('StepDiagnosticPanel', () => {
 it.each([
   ['input_error', '103.04'],
   ['tool_error', '103.44'],
-])('forks only the utilization after a Sizer %s', async (kind, pct) => {
+])('forks only the utilization after a PlaceOpt %s', async (kind, pct) => {
   const diagnosis = diagnoseFailure({
-    step: 'timing_optimization',
+    step: 'cts',
     persistedFailure: {
       kind,
-      summary: 'Sizer failed',
+      summary: 'PlaceOpt failed',
       code: 'step.failed',
-      message: 'Sizer failed',
+      message: 'PlaceOpt failed',
       evidence: [{ text: `utilization ${pct}% is larger than the 99.00% limit` }],
     },
   })

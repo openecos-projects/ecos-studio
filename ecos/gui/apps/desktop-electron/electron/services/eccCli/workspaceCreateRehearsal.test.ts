@@ -28,8 +28,8 @@ afterEach(async () => {
 // Output captured from `ecc workspace create --plain` (ECC 60d9c5ac) when the
 // selected flow needs tools that are not installed.
 const ENV_NOT_READY = [
-  'kind=error error=env_not_ready reason="sizer: Build ecc-sizer." preset=rtl2gds doctor="ecc doctor --project proj"',
-  'component=sizer status=fail required=True detail="required by timing optimization steps" remediation="Build ecc-sizer."',
+  'kind=error error=env_not_ready reason="placeopt: Build ecc-placeopt." preset=rtl2gds doctor="ecc doctor --project proj"',
+  'component=placeopt status=fail required=True detail="required by placement, CTS and routing" remediation="Build ecc-placeopt."',
   '',
 ].join('\n')
 
@@ -114,12 +114,12 @@ describe('Workspace creation rehearsal', () => {
           details: {
             doctor: 'ecc doctor --project proj',
             preset: 'rtl2gds',
-            reason: 'sizer: Build ecc-sizer.',
+            reason: 'placeopt: Build ecc-placeopt.',
             records: [
               {
-                component: 'sizer',
-                detail: 'required by timing optimization steps',
-                remediation: 'Build ecc-sizer.',
+                component: 'placeopt',
+                detail: 'required by placement, CTS and routing',
+                remediation: 'Build ecc-placeopt.',
                 required: 'True',
                 status: 'fail',
               },

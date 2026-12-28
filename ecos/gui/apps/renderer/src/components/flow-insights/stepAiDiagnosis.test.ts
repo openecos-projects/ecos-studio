@@ -78,7 +78,7 @@ describe('offline step diagnosis', () => {
       ]),
     })
     expect(diagnostic?.knownCase).toMatchObject({ calibrated: true, advice: '校准建议' })
-    expect(diagnostic?.repairFields?.[0].key).toBe('timing_opt.hold_margin')
+    expect(diagnostic?.repairFields?.[0].key).toBe('cts.skew_bound')
     expect(diagnostic?.summary).not.toContain('没有通过')
   })
   it('recognizes blocked gates even without a dashboard, and attaches native navigation', () => {

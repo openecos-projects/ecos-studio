@@ -4,6 +4,7 @@ import {
   type StepMeasurements,
 } from '@/components/step-dashboard/qorMetricPresentation'
 import {
+  eccFlowStepKey,
   parseProjectManifestFlowStep,
   type WorkspaceDrcInsights,
   type WorkspaceStaInsights,
@@ -230,7 +231,7 @@ export function snapshotStepDashboardData(
   }
   const measurements = stepMeasurements(detail.analysis)
   detail = { ...detail, analysis: { ...detail.analysis, metrics: measurements.metrics } }
-  const normalizedStep = detail.step.name.trim().toLowerCase()
+  const normalizedStep = eccFlowStepKey(detail.step.name)
   const distributions = metricDistributions(detail)
   const sta = staDashboardInsights(detail.analysis.sta ?? null)
   const physical = physicalInsights(detail)
@@ -295,7 +296,7 @@ export function snapshotStepDashboardData(
     ),
     rcxInsights: normalizedStep === 'rcx' ? (detail.analysis.rcx ?? null) : null,
     staInsights: sta.insights,
-    stepInsights: ['place', 'cts', 'legalization', 'route', 'filler'].includes(
+    stepInsights: ['placement', 'cts', 'legalization', 'routing', 'filler'].includes(
       normalizedStep,
     )
       ? physical

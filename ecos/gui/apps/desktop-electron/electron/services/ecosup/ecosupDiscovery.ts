@@ -308,7 +308,7 @@ export async function managedBinding(
   for (const [id, key] of Object.entries({
     ecc: '',
     yosys: 'CHIPCOMPILER_OSS_CAD_DIR',
-    'ecc-sizer': 'CHIPCOMPILER_ECC_SIZER_ROOT',
+    'ecc-placeopt': 'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
     'kepler-formal': 'CHIPCOMPILER_KEPLER_FORMAL_ROOT',
     'ecc-fe': 'ECOS_FE_CLI',
     slang: 'ECOS_SLANG',
@@ -316,7 +316,8 @@ export async function managedBinding(
     'ecos-agent': 'ECOS_AGENT_BIN',
   })) {
     const selected = result.trees?.[id]
-    if (key && !selected && !result.env?.[key]) continue
+    const binary = id === 'ecc-placeopt' && result.env?.ECC_PLACEOPT_BINARY
+    if (key && !selected && !result.env?.[key] && !binary) continue
     const { root, version, sha256, size } = await verifyTree(id)
     if (id === 'ecc') {
       bin = executable(root)
@@ -333,6 +334,11 @@ export async function managedBinding(
     const value = key.startsWith('CHIPCOMPILER_') ? root : join(executable(root, id), id)
     if (result.env?.[key] && result.env[key] !== value)
       throw new Error('Incorrect ' + key)
+    if (binary) {
+      if (binary !== join(root, 'bin', id) || binary !== join(executable(root, id), id))
+        throw new Error('Incorrect ECC_PLACEOPT_BINARY')
+      env.ECC_PLACEOPT_BINARY = binary
+    }
     env[key] = value
     tools[id] = {
       name: id,

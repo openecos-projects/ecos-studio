@@ -20,7 +20,7 @@ const rules: Array<FlowDiagnostic & { pattern: RegExp }> = [
     stepLabelKey: 'flowDiagnosticPlaceStep',
     targetStep: StepEnum.PLACEMENT,
     pattern:
-      /\bdensity\s+overflow\b|\bHPWL\s*[:=]\s*(?:[+-]?inf(?:inity)?|nan)\b|\bdreamplace\b[^\r\n]*(?:overflow|\bnan\b)|\b(?:placement|density)\b[^\r\n]*\bnan\b/i,
+      /\bdensity\s+overflow\b|\bHPWL\s*[:=]\s*(?:[+-]?inf(?:inity)?|nan)\b|\b(?:placeopt|dreamplace)\b[^\r\n]*(?:overflow|\bnan\b)|\b(?:placement|density)\b[^\r\n]*\bnan\b/i,
   },
   {
     id: 'emir',

@@ -896,9 +896,9 @@ describe('preload desktop bridge contract', () => {
   it('forwards GDS viewer discovery and KLayout launch requests through IPC', async () => {
     const bridge = await loadDesktopBridge()
     const findReq = { workspacePath: '/work/ws', step: 'harden' }
-    const openReq = { gdsPath: '/work/ws/21_harden_ecc/output/gcd_harden.gds' }
+    const openReq = { gdsPath: '/work/ws/17_harden_ecc/output/gcd_harden.gds' }
     ipcRenderer.invoke
-      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, stepDirectory: '21_harden_ecc' })
+      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, stepDirectory: '17_harden_ecc' })
       .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, executable: '/usr/bin/klayout' })
 
     await expect(bridge.gdsViewer.findStepGds(findReq)).resolves.toMatchObject({

@@ -6,7 +6,8 @@ const backendKeys = [
   'ECOS_ECC_BIN',
   'ECC_PDK_ROOT',
   'CHIPCOMPILER_ICS55_PDK_ROOT',
-  'CHIPCOMPILER_ECC_SIZER_ROOT',
+  'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
+  'ECC_PLACEOPT_BINARY',
   'CHIPCOMPILER_KEPLER_FORMAL_ROOT',
   'ECOS_PROFILE',
   'ECOS_SNAPSHOT_DIGEST',
@@ -31,8 +32,10 @@ export function applyEcosupBindingEnv(
   const dev = env.ECOS_FE_DEV_ROOT?.trim()
   const keys = [...frontendKeys]
   if (!dev) keys.push(...compilerKeys)
-  if (designTool === 'backend') keys.push(...backendKeys)
-  else for (const key of backendKeys) delete env[key]
+  if (designTool === 'backend') {
+    keys.push(...backendKeys)
+    if (verified.CHIPCOMPILER_ECC_PLACEOPT_ROOT) delete env.ECC_PLACEOPT_BINARY
+  } else for (const key of backendKeys) delete env[key]
   for (const key of keys) {
     if (verified[key]) env[key] = verified[key]
   }

@@ -12,6 +12,7 @@ import time
 
 ECC_REPO = "openecos-projects/ecc"
 KEPLER_REPO = "openecos-projects/kepler-formal"
+ECC_ARTIFACTS = ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt")
 
 # ECC dependency-version log key -> lock/GITHUB_OUTPUT field and format.
 TOOLCHAIN_OUTPUTS = {
@@ -129,7 +130,7 @@ def resolve(run_id, sha, timeout):
     manifest.update({"ecc_sha": sha, "ecc_run_id": str(run_id), "ecc_job_id": job["id"]})
     manifest["artifacts"] = artifact_records(
         api(f"repos/{ECC_REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
-        ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+        ECC_ARTIFACTS,
     )
     manifest["kepler_asset"] = verify_kepler_release(
         manifest["kepler_release"], manifest["kepler_sha"],
@@ -152,7 +153,7 @@ def verify_lock(manifest, run_id, sha):
         raise ValueError("Locked ECC design validation job is no longer successful")
     actual = artifact_records(
         api(f"repos/{ECC_REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
-        ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+        ECC_ARTIFACTS,
     )
     if actual != manifest["artifacts"]:
         raise ValueError("ECC runtime artifact metadata differs from the validated lock")

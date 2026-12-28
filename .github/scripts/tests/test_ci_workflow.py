@@ -430,9 +430,9 @@ class GateTests(unittest.TestCase):
                 pr = event == "pull_request"
                 self.assertEqual(evaluate(expression(CI, "cancel-in-progress"), context), pr)
                 self.assertEqual(evaluate(expression(job(MATRIX), "ECOS_E2E_CLI_THROUGH_STEP"), context),
-                                 "diff_sizing" if pr else "")
-                for key, value in (("START_AFTER_STEP", "preplace" if pr else "filler"),
-                                   ("THROUGH_STEP", "diff_sizing" if pr else "")):
+                                 "cts" if pr else "")
+                for key, value in (("START_AFTER_STEP", "post_floorplan" if pr else "filler"),
+                                   ("THROUGH_STEP", "cts" if pr else "")):
                     setting = expression(job(MATRIX), "ECOS_E2E_CONCURRENCY_" + key)
                     self.assertEqual(evaluate(setting, context), value)
 

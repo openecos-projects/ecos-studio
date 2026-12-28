@@ -104,7 +104,7 @@ it(
         throughStepId: 'filler',
       })
       workspaceDir = ws.workspaceDir
-      const operation = await runFlow(page, ws, 'preplace')
+      const operation = await runFlow(page, ws, 'placement')
       expect(
         (await waitFlowTerminal(page, ws, operation.operationId, flowTimeout)).state,
       ).toBe('succeeded')
@@ -126,7 +126,7 @@ it(
           step,
           includeWorkspaceState: true,
         }
-        const downstream = step === 'post_floorplan' ? 'preplace' : 'filler'
+        const downstream = step === 'post_floorplan' ? 'placement' : 'filler'
         const downstreamState = () =>
           readFlowSteps(ws.workspaceDir).then(
             (steps) => steps.find((s) => s.name === downstream)?.state,

@@ -4116,7 +4116,7 @@ pub(super) fn session_action_result_message(result: &SessionActionResult) -> Str
 }
 
 /// Saving a manual macro-placement session records every placement as the
-/// `macro.placements` parameter, which makes macroPlacement skip DreamPlace
+/// `macro.placements` parameter, which makes macroPlacement skip automatic placement
 /// entirely. A save with macros still staged in the unplaced column would
 /// strand them unplaced, so it is rejected until each one has a placement.
 pub(super) fn macro_save_blocker(

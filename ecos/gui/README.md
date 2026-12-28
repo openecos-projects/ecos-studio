@@ -49,11 +49,16 @@ Prepare ECC first from the repository root:
 make setup
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 ```
 
 `make setup` initializes submodules and required resources. If Nix is not
 available, skip `nix develop` and run the `uv sync` command in the normal shell.
+
+For source development, point `CHIPCOMPILER_ECC_PLACEOPT_ROOT` at a portable
+installation with `bin/ecc-placeopt` and `share/ecc-placeopt/build-manifest.json`.
+ECC also accepts `ECC_PLACEOPT_BINARY` as a direct executable override.
+Unset it when reproducing CI so ECC uses the pinned PlaceOpt runtime.
 
 Then install GUI dependencies:
 
@@ -281,8 +286,8 @@ pnpm run desktop:e2e
 ```
 
 Use a Linux desktop or Xvfb with a working ECC runtime, the unzipped ICS55 PDK,
-OSS CAD Suite, Sizer, and Kepler Formal. The required tool environment includes
-`CHIPCOMPILER_OSS_CAD_DIR`, `CHIPCOMPILER_ECC_SIZER_ROOT`, and
+OSS CAD Suite, PlaceOpt, and Kepler Formal. The required tool environment includes
+`CHIPCOMPILER_OSS_CAD_DIR`, `CHIPCOMPILER_ECC_PLACEOPT_ROOT`, and
 `CHIPCOMPILER_KEPLER_FORMAL_ROOT`. Useful overrides:
 
 - `ECOS_E2E_PDK_ROOT`: local PDK root.
@@ -304,6 +309,7 @@ pnpm --filter @ecos-studio/desktop-electron exec vitest run \
   --config vitest.e2e.config.ts e2e/rtl2gds.e2e.ts
 ```
 
+The default 17-step `rtl2gds` flow uses PlaceOpt for placement, CTS and routing.
 CI runs four GCD journeys in parallel: `rtl2gds`, `cli-flow`, `flow-concurrency`,
 and `gui-p0`. A separate native editing job reuses the Linux Chip Viewer binary
 built for the AppImage. **Product E2E** requires the pinned runtime setup, the

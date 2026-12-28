@@ -1,5 +1,8 @@
 import {
   eccFlowStepKey,
+  isRetiredEccFlowStep,
+  isLegacyFlowStep,
+  legacyProjectManagementWorkspaceStepAnalysisSpecs,
   parseProjectManifestFlowStep,
   projectAnalysisArtifactPolicy,
   projectManagementWorkspaceStepAnalysisSpecs,
@@ -27,6 +30,25 @@ type ArtifactStatusRef = Pick<
 >
 type ArtifactRef = ArtifactStatusRef &
   Pick<EccEngineeringAnalysisArtifactRef, 'reference'>
+
+// Before the persisted-name migration, diff_sizing was recorded as diff_opt.
+const historicalSpecs = legacyProjectManagementWorkspaceStepAnalysisSpecs.map((spec) =>
+  spec.step === 'Place'
+    ? { ...spec, eccStepIds: [...spec.eccStepIds, 'diff_opt'] }
+    : spec,
+)
+
+// Use the producer list from the recorded flow. Never infer a retired
+// producer for a new workspace or rewrite an indexed artifact reference.
+export function analysisSpecsFor(
+  artifacts: readonly Pick<ArtifactStatusRef, 'stepId'>[],
+) {
+  return artifacts.some(
+    ({ stepId }) => isRetiredEccFlowStep(stepId) || isLegacyFlowStep(stepId),
+  )
+    ? historicalSpecs
+    : projectManagementWorkspaceStepAnalysisSpecs
+}
 
 function artifactsForSpec<T extends ArtifactStatusRef>(
   artifacts: readonly T[],
@@ -71,7 +93,7 @@ export function projectAnalysisArtifactStatuses(
   const statuses: Partial<
     Record<ProjectManifestFlowStep, ProjectAnalysisArtifactStatuses>
   > = {}
-  for (const spec of projectManagementWorkspaceStepAnalysisSpecs) {
+  for (const spec of analysisSpecsFor(artifacts)) {
     const step = parseProjectManifestFlowStep(spec.step)
     if (!step) continue
     const relevant = artifactsForSpec(artifacts, spec)
@@ -95,7 +117,7 @@ export function projectStepSummaryArtifactRefs(
   artifacts: readonly ArtifactRef[] | null | undefined,
 ): Array<{ reference: string; step: ProjectManifestFlowStep }> {
   if (!artifacts || artifacts.length === 0) return []
-  return projectManagementWorkspaceStepAnalysisSpecs.flatMap((spec) => {
+  return analysisSpecsFor(artifacts).flatMap((spec) => {
     const step = parseProjectManifestFlowStep(spec.step)
     if (!step) return []
     const relevant = artifactsForSpec(artifacts, spec)

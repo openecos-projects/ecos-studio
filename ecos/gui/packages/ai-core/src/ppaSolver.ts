@@ -1,3 +1,4 @@
+import { normalizeAutopilotStepToken } from './flowSteps.js'
 import {
   estimatePhysicalImplementation,
   mappingUtilization,
@@ -33,7 +34,7 @@ export interface WorkspaceMetricsSummary extends RoutingEvidence {
   lvsCount: number | null
   dieArea: number | null
   coreUtilization: number | null
-  /** Post-sizing standard cell utilization as a fraction, independent of the planned core utilization. */
+  /** Measured standard cell utilization as a fraction, independent of the planned core utilization. */
   stdCellUtilization?: number | null
   congestionSeverity?: number | null
   /** Electrical transition, capacitance and fanout violations. */
@@ -249,10 +250,6 @@ const coreKnobs = new Set([
 ])
 const ppaKnobs = new Set([
   'synthesis.strategy',
-  'timing_opt.hold_margin',
-  'sizer.hold_stage.hold_margin',
-  'timing_opt.vt_suffixes',
-  'sizer.vt_suffixes',
   'place.timing_objective_lane',
   'place.timing_sizing_action',
   'qor.profile',
@@ -270,7 +267,12 @@ export function classifyAvailablePpaKnobs(
       if (typeof value !== 'string') continue
       const key = value.slice(value.lastIndexOf(':') + 1).trim()
       if (coreKnobs.has(key)) core.add(key)
-      if (ppaKnobs.has(key)) ppa.add(key)
+      // Expose a margin or VT control only when an active tool catalogs it.
+      if (
+        ppaKnobs.has(key) ||
+        /^(?:placeopt|place|cts|route|routing)\.(?:hold_margin|vt_suffixes)$/.test(key)
+      )
+        ppa.add(key)
     }
   }
   const summary =
@@ -283,9 +285,8 @@ export function classifyAvailablePpaKnobs(
     ppaKeys: [...ppa],
     summary,
     supportsSynthesisStrategy: ppa.has('synthesis.strategy'),
-    supportsHoldMargin:
-      ppa.has('timing_opt.hold_margin') || ppa.has('sizer.hold_stage.hold_margin'),
-    supportsVtSuffixes: ppa.has('timing_opt.vt_suffixes') || ppa.has('sizer.vt_suffixes'),
+    supportsHoldMargin: [...ppa].some((key) => key.endsWith('.hold_margin')),
+    supportsVtSuffixes: [...ppa].some((key) => key.endsWith('.vt_suffixes')),
     supportsTimingObjectiveLane: ppa.has('place.timing_objective_lane'),
     supportsQorProfile: ppa.has('qor.profile'),
     supportsPowerBudget: ppa.has('qor.power_budget_w'),
@@ -301,7 +302,7 @@ export function parsePlacementFailure(log: string) {
   return {
     areaInfeasible:
       pct !== undefined ||
-      /placement\.area_or_density_infeasible|ordinary\s+(?:legality|legalization|row-segment\s+repair)[^\n]*failed|Greedy\s+legalization[^\n]*failed/i.test(
+      /(?:placement|placeopt)\.(?:area_or_density_infeasible|utilization_overflow)|(?:placeopt|dreamplace)[^\n]*(?:legalization|density|area)[ _.-]+(?:failed|infeasible|overflow)|ordinary\s+(?:legality|legalization|row-segment\s+repair)[^\n]*failed|Greedy\s+legalization[^\n]*failed/i.test(
         log,
       ),
     observedUtilizationRatio: pct === undefined ? undefined : Number(pct) / 100,
@@ -458,11 +459,7 @@ for (const token of [
 }
 
 function canonicalPersistedStepToken(input: string): string {
-  const name = input
-    .trim()
-    .replace(/^\d+_/, '')
-    .replace(/_(ecc|yosys|dreamplace|sizer|kepler_formal|opensta|magic|netgen)$/i, '')
-    .toLowerCase()
+  const name = normalizeAutopilotStepToken(input)
   const insertion = /^lec\s*@\s*([^@]+)$/.exec(name.trim())
   const token = stepAliases.get((insertion?.[1] ?? name).replace(/[\s_-]/g, ''))
   if (!token || (insertion && !lecAnchors.includes(token))) return name
@@ -493,7 +490,24 @@ export function readPreRouteWarning(input: PreRouteReadings): PpaPreRouteWarning
   const { stdUtGuard, congestionLimit, setupWnsPeriodRatioGuard, triggerStages } = (
     input.priors ?? DEFAULT_RESOLVED_AGENT_PRIORS
   ).preRoutePruneGates
-  const lastStage = triggerStages
+  // Historical checkpoints are diagnostic inputs only.
+  const checkpoints =
+    completed.has('diff_sizing') ||
+    completed.has('diff_opt') ||
+    completed.has('preplace') ||
+    completed.has('timing_optimization') ||
+    completed.has('legalization')
+      ? [
+          'timing_optimization',
+          'legalization',
+          'cts',
+          'diff_sizing',
+          'diff_opt',
+          'placement',
+          'preplace',
+        ]
+      : triggerStages
+  const lastStage = checkpoints
     .map(canonicalPersistedStepToken)
     .find((step) => completed.has(step))
   if (!lastStage || completed.has('routing') || completed.has('final_route')) return null

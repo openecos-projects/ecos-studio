@@ -155,7 +155,7 @@ it('prefers a structured CLI error over loader warnings on stderr', async () => 
         '-e',
         [
           'process.stderr.write("bash: /opt/conda/lib/libtinfo.so.6: no version information available (required by bash)\\n")',
-          'process.stdout.write("kind=error error=env_not_ready component=sizer\\n")',
+          'process.stdout.write("kind=error error=env_not_ready component=placeopt\\n")',
           'process.exit(1)',
         ].join(';'),
       ],
@@ -163,7 +163,7 @@ it('prefers a structured CLI error over loader warnings on stderr', async () => 
   })
   await expect(cli.run([])).rejects.toMatchObject({
     code: 'env_not_ready',
-    message: 'kind=error error=env_not_ready component=sizer',
+    message: 'kind=error error=env_not_ready component=placeopt',
   })
 })
 

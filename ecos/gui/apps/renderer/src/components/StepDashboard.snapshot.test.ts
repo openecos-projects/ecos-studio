@@ -56,7 +56,7 @@ vi.mock('@/composables/useBackendWorkspaceQor', () => ({
 vi.mock('./workbench-v2/useWorkbenchLogView', () => ({
   useWorkbenchLogView: () => ({
     flowLogView: ref({ segments: [] }),
-    logText: () => 'DPL-001 legalization failed',
+    logText: () => 'PlaceOpt placement: legalization failed',
     loadFailedLog: vi.fn(),
   }),
 }))
@@ -184,7 +184,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
             stepId: 'Place',
             state,
             step,
-            logExcerpt: 'DPL-001 legalization failed',
+            logExcerpt: 'PlaceOpt placement: legalization failed',
           }).triage!.quickPrompt,
         )
       expect(store.turns).toHaveLength(0)
@@ -310,11 +310,9 @@ describe('StepDashboard committed Snapshot rendering', () => {
       const viewerButton = wrapper.get('[aria-label="Open Chip Viewer"]')
       await viewerButton.trigger('click')
 
-      expect(testState.chipViewerOpen).toHaveBeenCalledWith({
-        mode: 'view',
-        projectPath: '/project/ws-a',
-        step,
-      })
+      expect(testState.chipViewerOpen).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: 'view', projectPath: '/project/ws-a', step }),
+      )
     },
   )
 

@@ -103,7 +103,7 @@ const desktopBridge = {
       gui: '0.1.0-alpha.4',
       runtime: 'ECC RPC',
       ecc: 'unknown',
-      dreamplace: 'unknown',
+      placeopt: 'unknown',
     }),
     getEnvironmentDoctor: async () => ({
       summary: {

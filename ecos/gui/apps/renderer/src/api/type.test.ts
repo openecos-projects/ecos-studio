@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { eccFlowStepKey, flowStepRegistry } from '@ecos-studio/shared'
+import {
+  ECC_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_PERSISTED_STEPS,
+  eccFlowStepKey,
+  flowStepRegistry,
+} from '@ecos-studio/shared'
 import {
   FLOW_START_DISABLED_STEPS,
   StepEnum,
   catalogAppliesToFlowStep,
   formatStepToolName,
   getStepMetadata,
+  isHistoricalStep,
   sameFlowStepName,
 } from './type'
 
@@ -59,6 +65,20 @@ describe('sameFlowStepName', () => {
       path: StepEnum.POST_FLOORPLAN,
     })
   })
+})
+
+it('lists active steps in ECC order and resolves historical cards separately', () => {
+  for (const step of ECC_FLOW_STEPS) {
+    expect(isHistoricalStep(step)).toBe(false)
+    expect(getStepMetadata(step)?.path).toBe(step)
+  }
+  for (const id of [...ECC_LEGACY_RETIRED_PERSISTED_STEPS, 'Sizer', 'lec@diff_opt']) {
+    expect(isHistoricalStep(id)).toBe(true)
+    if (!id.includes('@')) expect(getStepMetadata(id)).toBeDefined()
+  }
+  expect(formatStepToolName('placeopt')).toBe('PlaceOpt')
+  expect(formatStepToolName('ecc-placeopt')).toBe('PlaceOpt')
+  expect(formatStepToolName('dreamplace')).toBe('DreamPlace')
 })
 
 describe('formatStepToolName', () => {

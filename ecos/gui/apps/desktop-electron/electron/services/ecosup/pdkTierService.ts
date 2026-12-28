@@ -124,7 +124,8 @@ export class PdkTierService {
       const overrides = [
         'ECC_PDK_ROOT',
         'CHIPCOMPILER_ICS55_PDK_ROOT',
-        'CHIPCOMPILER_ECC_SIZER_ROOT',
+        'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
+        'ECC_PLACEOPT_BINARY',
         'CHIPCOMPILER_OSS_CAD_DIR',
         'CHIPCOMPILER_KEPLER_FORMAL_ROOT',
         'ECOS_PROFILE',
@@ -464,7 +465,7 @@ export class PdkTierService {
           this.plan = undefined
           this.tasks.changed()
           if (this.options.seed && !selection.eccOnly)
-            args.push('--seed', 'ecc-sizer=' + this.options.seed)
+            args.push('--seed', 'ecc-placeopt=' + this.options.seed)
           await mutate(
             ['install', ...args, '--expected-snapshot', plan.preview.snapshotDigest],
             selection,

@@ -2449,7 +2449,7 @@ describe('ResourceManagerService', () => {
     const baseEnv = {
       PATH: '/usr/bin',
       ECOS_ELECTRON_OSS_CAD_DIR: '/packaged/oss-cad-suite',
-      CHIPCOMPILER_ECC_SIZER_ROOT: '/packaged/sizer',
+      CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/packaged/ecc-placeopt',
     }
 
     const env = await service.createRuntimeEnv(baseEnv, { platform: 'linux' })
@@ -10666,9 +10666,9 @@ it('reflects ecosup-managed tools and PDKs in resource listings and dependency r
   const eccDir = join(root, 'trees', 'ecc')
   const yosysDir = join(root, 'trees', 'yosys')
   const agentDir = join(root, 'trees', 'ecos-agent')
-  const sizerDir = join(root, 'trees', 'ecc-sizer')
+  const placeoptDir = join(root, 'trees', 'ecc-placeopt')
   const pdkDir = join(root, 'views', 'ics55-9t')
-  for (const dir of [eccDir, yosysDir, agentDir, sizerDir, pdkDir]) {
+  for (const dir of [eccDir, yosysDir, agentDir, placeoptDir, pdkDir]) {
     await mkdir(dir, { recursive: true })
   }
   const eccBin = join(eccDir, 'ecc')
@@ -10823,10 +10823,10 @@ it('reflects ecosup-managed tools and PDKs in resource listings and dependency r
         sha256: '3'.repeat(64),
         size: 40,
       },
-      'ecc-sizer': {
-        name: 'ecc-sizer',
+      'ecc-placeopt': {
+        name: 'ecc-placeopt',
         version: '0.1.0',
-        path: sizerDir,
+        path: placeoptDir,
         sha256: '4'.repeat(64),
         size: 60,
       },
@@ -10875,8 +10875,8 @@ it('reflects ecosup-managed tools and PDKs in resource listings and dependency r
     source: 'ecosup',
     actions: [],
   })
-  expect(after.find((item) => item.id === 'tool:ecc-sizer')).toMatchObject({
-    display_name: 'ECC Sizer',
+  expect(after.find((item) => item.id === 'tool:ecc-placeopt')).toMatchObject({
+    display_name: 'ECC PlaceOpt',
     category: 'backend',
     status: 'installed',
     source: 'ecosup',

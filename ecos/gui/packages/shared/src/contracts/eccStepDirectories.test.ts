@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { ECC_LEGACY_RETIRED_FLOW_STEPS } from './eccFlowSteps'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -35,28 +36,25 @@ describe('ECC_STEP_DIRECTORIES', () => {
       preFloorplan: 2,
       macroPlacement: 3,
       postFloorplan: 4,
-      preplace: 5,
-      place: 6,
-      diff_opt: 7,
-      diff_sizing: 8,
-      CTS: 9,
-      legalization: 10,
-      'Timing optimization': 11,
-      route: 12,
-      filler: 13,
-      lvs: 14,
-      drc: 15,
-      antennaCheck: 16,
-      postRouteLec: 17,
-      RCX: 18,
-      sta: 19,
-      powerAnalysis: 20,
-      emir: 21,
-      Harden: 22,
+      place: 5,
+      CTS: 6,
+      route: 7,
+      filler: 8,
+      lvs: 9,
+      drc: 10,
+      antennaCheck: 11,
+      postRouteLec: 12,
+      RCX: 13,
+      sta: 14,
+      powerAnalysis: 15,
+      emir: 16,
+      Harden: 17,
     })
     expect(
-      Object.keys(ECC_STEP_DIRECTORIES).filter((step) => !(step in ECC_STEP_FLOW_INDEX)),
-    ).toEqual(['lec', 'defview'])
+      Object.keys(ECC_STEP_DIRECTORIES)
+        .filter((step) => !(step in ECC_STEP_FLOW_INDEX))
+        .sort(),
+    ).toEqual(['lec', 'defview', ...ECC_LEGACY_RETIRED_FLOW_STEPS].sort())
   })
 })
 
@@ -67,7 +65,7 @@ it('resolves the separate KLayout vocabulary without extending the default chain
   expect(ECC_POST_HARDEN_STEP_DIRECTORIES).toEqual(optional)
   ECC_POST_HARDEN_STEPS.forEach((step, i) => {
     expect(ECC_STEP_DIRECTORIES[step]).toBeUndefined()
-    expect(resolveEccStepDirectory(step)).toBe(23 + i + '_' + optional[step].base)
+    expect(resolveEccStepDirectory(step)).toBe(18 + i + '_' + optional[step].base)
     expect(resolveEccStepDirectory(step, [{ name: step }])).toBe(optional[step].base)
     expect(
       resolveEccStepDirectory(step, [
@@ -95,12 +93,74 @@ it('prefers ECC macro placement and honors both historical DreamPlace directorie
 
 describe('step directory spellings', () => {
   it('spells canonical step directories', () => {
-    expect(eccStepDirectoryCanonical('place')).toBe('06_placement_dreamplace')
-    expect(eccStepDirectoryCanonical('placement')).toBe('06_placement_dreamplace')
-    expect(eccStepDirectoryCanonical('sta')).toBe('19_sta_ecc')
-    expect(eccStepDirectoryCanonical('Harden')).toBe('22_harden_ecc')
+    expect(eccStepDirectoryCanonical('place')).toBe('05_placement_placeopt')
+    expect(eccStepDirectoryCanonical('placement')).toBe('05_placement_placeopt')
+    expect(eccStepDirectoryCanonical('sta')).toBe('14_sta_ecc')
+    expect(eccStepDirectoryCanonical('Harden')).toBe('17_harden_ecc')
     // Non-chain steps have no canonical index.
     expect(eccStepDirectoryCanonical('lec')).toBe('lec_kepler_formal')
+  })
+
+  it('resolves both physical chains and honors alternate macro tools', () => {
+    const old = [
+      'preplace',
+      'placement',
+      'diff_opt',
+      'diff_sizing',
+      'cts',
+      'legalization',
+      'timing_optimization',
+      'routing',
+    ].map((name) => ({ name }))
+    expect(old.map(({ name }) => resolveEccStepDirectory(name, old))).toEqual([
+      'preplace_sizer',
+      'placement_dreamplace',
+      'diff_opt_dreamplace',
+      'diff_sizing_dreamplace',
+      'cts_ecc',
+      'legalization_dreamplace',
+      'timing_optimization_sizer',
+      'routing_ecc',
+    ])
+    expect(resolveEccStepDirectory('CTS', [{ name: 'CTS' }])).toBe('CTS_ecc')
+    expect(
+      resolveEccStepDirectory('macroPlacement', [
+        { name: 'macro_placement', tool: 'placeopt' },
+      ]),
+    ).toBe('macro_placement_placeopt')
+    expect(
+      ['place', 'CTS', 'route', 'filler', 'Harden'].map((step) =>
+        resolveEccStepDirectory(step),
+      ),
+    ).toEqual([
+      '05_placement_placeopt',
+      '06_cts_placeopt',
+      '07_routing_placeopt',
+      '08_filler_ecc',
+      '17_harden_ecc',
+    ])
+    const indexed = [
+      ...old,
+      { name: 'legalization', directory: '10_legalization_dreamplace' },
+    ]
+    expect(resolveEccStepDirectory('route', indexed)).toBe('12_routing_ecc')
+    expect(resolveEccStepDirectory('Harden', indexed)).toBe('22_harden_ecc')
+  })
+
+  it('fills missing indexed paths in a 21-step ledger without shifting past CTS', () => {
+    const steps = [
+      { name: 'placement', directory: '06_placement_dreamplace' },
+      { name: 'diff_sizing' },
+      { name: 'cts' },
+      { name: 'routing' },
+      { name: 'harden' },
+    ]
+    expect(resolveEccStepDirectory('diff_sizing', steps)).toBe(
+      '07_diff_sizing_dreamplace',
+    )
+    expect(resolveEccStepDirectory('CTS', steps)).toBe('08_cts_ecc')
+    expect(resolveEccStepDirectory('route', steps)).toBe('11_routing_ecc')
+    expect(resolveEccStepDirectory('Harden', steps)).toBe('21_harden_ecc')
   })
 
   it('rejects unknown steps', () => {
@@ -141,7 +201,7 @@ describe('resolveEccStepDirectory', () => {
     // A record naming the step in the persisted spelling belongs to a
     // post-rename tree; one using the RPC-era spelling predates the rename.
     expect(resolveEccStepDirectory('place', [{ name: 'placement' }])).toBe(
-      'placement_dreamplace',
+      'placement_placeopt',
     )
     expect(resolveEccStepDirectory('Harden', [{ name: 'harden' }])).toBe('harden_ecc')
     expect(resolveEccStepDirectory('Harden', [{ name: 'Harden' }])).toBe('Harden_ecc')
@@ -154,8 +214,8 @@ describe('resolveEccStepDirectory', () => {
   })
 
   it('uses the canonical spelling for a directoryless request', () => {
-    expect(resolveEccStepDirectory('route')).toBe('12_routing_ecc')
-    expect(resolveEccStepDirectory('route', [])).toBe('12_routing_ecc')
+    expect(resolveEccStepDirectory('route')).toBe('07_routing_placeopt')
+    expect(resolveEccStepDirectory('route', [])).toBe('07_routing_placeopt')
     expect(resolveEccStepDirectory('route', [{ name: 'route' }])).toBe('route_ecc')
   })
 
@@ -172,14 +232,14 @@ describe('resolveEccStepDirectory', () => {
 describe('analysis artifact paths', () => {
   it('builds the trio under the resolved directory', () => {
     expect(eccStepAnalysisPaths('lvs')).toEqual({
-      metricsPath: '14_lvs_ecc/analysis/qor_metrics.json',
-      summaryPath: '14_lvs_ecc/analysis/qor_summary.json',
-      hotspotsPath: '14_lvs_ecc/analysis/qor_hotspots.json',
+      metricsPath: '09_lvs_ecc/analysis/qor_metrics.json',
+      summaryPath: '09_lvs_ecc/analysis/qor_summary.json',
+      hotspotsPath: '09_lvs_ecc/analysis/qor_hotspots.json',
     })
     expect(
       eccStepAnalysisPaths('lvs', [{ name: 'lvs', directory: '05_lvs_ecc' }]).metricsPath,
     ).toBe('05_lvs_ecc/analysis/qor_metrics.json')
-    expect(eccStaTimingIssuesPath()).toBe('19_sta_ecc/analysis/sta_timing_issues.json')
+    expect(eccStaTimingIssuesPath()).toBe('14_sta_ecc/analysis/sta_timing_issues.json')
     expect(eccStaTimingIssuesPath([{ name: 'sta', state: 'Success' }])).toBe(
       'sta_ecc/analysis/sta_timing_issues.json',
     )

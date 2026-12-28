@@ -2467,7 +2467,7 @@ describe('useWorkspace openProject', () => {
     onRuntimeEvent?.({
       code: 'interrupted',
       designTool: 'backend',
-      logFile: '/work/demo/place_dreamplace/log/place.log',
+      logFile: '/work/demo/05_placement_placeopt/log/place.log',
       message: 'place was interrupted when the ECC sidecar stopped.',
       method: 'flow.run_step',
       operationId: 'operation-place',
@@ -2480,7 +2480,7 @@ describe('useWorkspace openProject', () => {
     expect(notifications.notifications.value).toEqual([
       expect.objectContaining({
         key: 'operation-place',
-        logFile: '/work/demo/place_dreamplace/log/place.log',
+        logFile: '/work/demo/05_placement_placeopt/log/place.log',
         title: 'Place interrupted',
       }),
     ])

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { stepTitleFor } from '@/i18n/steps'
 import { useI18n } from '@/i18n'
 import ParameterKnowledgeCard from './ParameterKnowledgeCard.vue'
 import type {
@@ -38,7 +39,7 @@ const restriction = computed(() => {
 })
 
 function applyReference(value: KnowledgeValue) {
-  // ECC's DREAMPlace boolean flag is stored as an int in older catalogs.
+  // The placement boolean flag is stored as an int in older catalogs.
   const numericFlag =
     typeof value === 'boolean' &&
     (props.meta?.type === 'int' || typeof props.value === 'number')
@@ -56,7 +57,7 @@ function applyReference(value: KnowledgeValue) {
         {{ param }}
       </div>
       <div v-if="meta?.firstAffected" class="text-[11px] text-(--text-secondary)">
-        {{ t('stepConfigFirstAffected') }} · {{ meta.firstAffected }}
+        {{ t('stepConfigFirstAffected') }} · {{ stepTitleFor(meta.firstAffected) }}
       </div>
       <div v-if="restriction" class="text-[11px] text-(--warning-color)">
         {{ restriction }}

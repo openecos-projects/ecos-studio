@@ -55,6 +55,19 @@ async function fixture() {
   } as unknown as EccWorkspaceRuntimeSnapshot
   return { snapshot, installations: [], source }
 }
+it('preserves recorded historical steps without offering to resume a retired flow', async () => {
+  const context = await fixture()
+  context.snapshot.flow.steps[0].name = 'diff_sizing'
+  const readiness = await experimentReadiness(context)
+  expect(readiness.activeSteps).toEqual(['diff_sizing', 'emir'])
+  expect(readiness.resumeStep).toBeUndefined()
+  const { json } = await exportReceipt(context)
+  expect(JSON.parse(json).stepStates[0]).toEqual({
+    step: 'diff_sizing',
+    state: 'succeeded',
+  })
+})
+
 it('exports a deterministic digest and only allowlisted, measured fields to both formats', async () => {
   const ctx = await fixture()
   const { json, markdown } = await exportReceipt(ctx)
@@ -141,7 +154,7 @@ it('reports the synthesis population and explicit outline separately from later 
   const reading = snapshot.engineeringSnapshot!.metrics[0]
   snapshot.engineeringSnapshot!.metrics = [
     { ...reading, scope: 'synthesis', id: 'synthesis_cell_count', value: 20792 },
-    { ...reading, scope: 'timing_optimization', id: 'std_cell_count', value: 25509 },
+    { ...reading, scope: 'cts', id: 'std_cell_count', value: 25509 },
   ]
   expect(await experimentReadiness(context)).toMatchObject({
     cells: 20792,

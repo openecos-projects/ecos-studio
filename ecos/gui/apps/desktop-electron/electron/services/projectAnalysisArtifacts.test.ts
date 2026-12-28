@@ -50,12 +50,29 @@ describe('projectAnalysisArtifacts', () => {
     })
   })
 
+  it.each([
+    ['placement', '05_placement_placeopt', 'Place'],
+    ['cts', '06_cts_placeopt', 'CTS'],
+    ['routing', '07_routing_placeopt', 'Route'],
+    ['diff_opt', '07_diff_opt_dreamplace', 'Place'],
+    ['diff_sizing', '08_diff_sizing_dreamplace', 'Place'],
+    ['legalization', '10_legalization_dreamplace', 'Legal'],
+    ['timing_optimization', '11_timing_optimization_sizer', 'Timing Opt'],
+  ])('retains the recorded summary path for %s', (id, directory, step) => {
+    const reference = directory + '/analysis/qor_summary.json'
+    const artifacts = [artifact(id, 'qor_summary', reference)]
+    expect(projectStepSummaryArtifactRefs(artifacts)).toEqual([{ reference, step }])
+    expect(projectAnalysisArtifactStatuses(artifacts)).toMatchObject({
+      [step]: { summaryArtifactStatus: 'available' },
+    })
+  })
+
   it('keeps an unavailable preferred artifact from masking a later available producer', () => {
     const artifacts = [
       artifact(
         'place',
         'qor_summary',
-        'place_dreamplace/analysis/qor_summary.json',
+        '06_placement_dreamplace/analysis/qor_summary.json',
         'missing',
       ),
       artifact('preplace', 'qor_summary', 'preplace_sizer/analysis/qor_summary.json'),

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ECC_FLOW_STEPS, persistedStepName } from '@ecos-studio/shared'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
@@ -342,7 +343,11 @@ describe('product e2e: backend rtl2gds journey', () => {
     }
 
     const fileSteps = await readFlowSteps(workspace!.workspaceDir)
-    expect(fileSteps.length).toBeGreaterThan(0)
+    expect(
+      fileSteps
+        .map((step) => step.name)
+        .filter((name) => name !== 'lec' && !name.startsWith('lec@')),
+    ).toEqual(ECC_FLOW_STEPS.filter((step) => step !== 'lec').map(persistedStepName))
     for (const step of fileSteps) {
       expect(
         ADVISORY_STEPS.has(step.name) ? ['Success', 'Incomplete'] : ['Success'],
@@ -360,7 +365,7 @@ describe('product e2e: backend rtl2gds journey', () => {
     await showFlowDag(page)
     const drawer = page.locator('.step-inspector-drawer')
     for (const { step, width, height } of [
-      { step: 'legalization', width: 1280, height: 800 },
+      { step: 'cts', width: 1280, height: 800 },
       { step: 'sta', width: 1024, height: 768 },
     ]) {
       await app.evaluate(
@@ -373,13 +378,13 @@ describe('product e2e: backend rtl2gds journey', () => {
       await drawer.getByRole('tab', { name: /^Metrics/ }).click()
       const metrics = drawer.locator('.step-metrics')
       await metrics.waitFor()
-      if (step === 'legalization') {
+      if (step === 'cts') {
         await expect
           .poll(() => metrics.locator('.metric-row').count())
           .toBeGreaterThan(10)
-        await metrics.getByRole('searchbox').fill('legalization_unplaced_std_cells')
+        await metrics.getByRole('searchbox').fill('cts_buffer_count')
         expect(await metrics.locator('.metric-row').count()).toBe(1)
-        expect(await metrics.innerText()).toContain('Unplaced std cells')
+        expect(await metrics.innerText()).toContain('CTS Buffer Count')
         expect(await metrics.innerText()).not.toContain('feature/')
       } else {
         await metrics.locator('.phase-table tbody tr').first().waitFor()

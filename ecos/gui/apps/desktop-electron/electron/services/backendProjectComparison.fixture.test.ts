@@ -25,7 +25,7 @@ describe('representativeProjectComparisonFixture', () => {
       expect(snapshot.flow).toEqual({
         steps: projectManifestFlowSteps.map((name) => ({ name, state: 'Success' })),
       })
-      expect(snapshot.metrics).toHaveLength(251)
+      expect(snapshot.metrics).toHaveLength(223)
       const declaredArtifacts = projectManagementWorkspaceStepAnalysisSpecs.flatMap(
         (spec) =>
           [spec.metricsPath, spec.summaryPath, spec.hotspotsPath].map(
@@ -48,7 +48,7 @@ describe('representativeProjectComparisonFixture', () => {
         source: { kind: 'feature', path: expect.any(String) },
         step_role: expect.any(String),
       })
-      expect(snapshot.artifacts).toHaveLength(43)
+      expect(snapshot.artifacts).toHaveLength(37)
       expect(snapshot.signoffAssessment.status).toBe('ready')
       expect(snapshot.qorSnapshotExtension).toMatchObject({
         scoringEngine: 'qor-v3',

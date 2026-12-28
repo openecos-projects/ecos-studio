@@ -4,6 +4,7 @@ import { detectFlowDiagnostics } from './flowDiagnostics'
 
 describe('EDA diagnostics', () => {
   it.each([
+    ['PlaceOpt: overflow', StepEnum.PLACEMENT],
     ['DreamPlace: density overflow', StepEnum.PLACEMENT],
     ['HPWL = inf', StepEnum.PLACEMENT],
     ['HPWL = nan', StepEnum.PLACEMENT],
@@ -26,7 +27,7 @@ describe('EDA diagnostics', () => {
 
   it('leaves ordinary progress output alone', () => {
     expect(
-      detectFlowDiagnostics('DreamPlace started\nHPWL = 41\nNo timing violations'),
+      detectFlowDiagnostics('PlaceOpt started\nHPWL = 41\nNo timing violations'),
     ).toEqual([])
   })
 })

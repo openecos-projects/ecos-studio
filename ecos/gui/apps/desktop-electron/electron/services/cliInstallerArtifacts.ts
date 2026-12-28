@@ -47,7 +47,8 @@ export function executableNameFor(platform: NodeJS.Platform): string {
 export const ECC_RUNTIME_ENV_KEYS = new Set([
   'CHIPCOMPILER_ECC_FE_ROOT',
   'ECOS_FE_PYTHON',
-  'CHIPCOMPILER_ECC_SIZER_ROOT',
+  'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
+  'ECC_PLACEOPT_BINARY',
   'ECC_PDK_ROOT',
   'CHIPCOMPILER_ICS55_PDK_ROOT',
   'ECOS_SNAPSHOT_DIGEST',
@@ -97,7 +98,7 @@ export function buildEnvFileContent(options: BuildEnvFileOptions): string {
   const profileTools = runtimeEnv.ECOS_SNAPSHOT_DIGEST
     ? [
         runtimeEnv.CHIPCOMPILER_OSS_CAD_DIR,
-        runtimeEnv.CHIPCOMPILER_ECC_SIZER_ROOT,
+        runtimeEnv.CHIPCOMPILER_ECC_PLACEOPT_ROOT,
         runtimeEnv.CHIPCOMPILER_KEPLER_FORMAL_ROOT,
       ].flatMap((root) =>
         root && isAbsolute(root) && !temporaryMount(root) ? [join(root, 'bin')] : [],

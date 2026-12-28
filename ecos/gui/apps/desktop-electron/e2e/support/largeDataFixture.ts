@@ -281,12 +281,8 @@ async function populate(root: string) {
     pre_floorplan: 1020,
     macro_placement: 1020,
     post_floorplan: 1025,
-    preplace: 1025,
     placement: 1030,
-    diff_sizing: 1028,
     cts: 1090,
-    legalization: 1090,
-    timing_optimization: 1095,
     routing: 1095,
     filler: 3095,
   })) {

@@ -1,4 +1,6 @@
 {
+  "Historical flow steps are read-only.": "历史流程步骤仅供查看。",
+  "Run through CTS at 0.78": "以 0.78 运行至 CTS",
   "% change or more": "% 或更大变化",
   "(MHz)": "（MHz）",
   "(blocked)": "（已阻塞）",
@@ -421,7 +423,7 @@
   "Expand flow overview": "展开流程总览",
   "Expand {0}": "展开{0}",
   "Expected": "预期",
-  "Expected a view package such as gcd_view or placement_dreamplace/output/gcd_placement_view.": "需要 gcd_view 或 placement_dreamplace/output/gcd_placement_view 等视图包。",
+  "Expected a view package such as gcd_view or 05_placement_placeopt/output/gcd_placement_view.": "需要 gcd_view 或 05_placement_placeopt/output/gcd_placement_view 等视图包。",
   "Expected corners": "预期工艺角",
   "Experimental": "实验性",
   "Export All Formats (5 Files)": "导出全部格式（5 个文件）",

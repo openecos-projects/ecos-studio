@@ -40,7 +40,7 @@ the repository-root `AGENTS.md`.
 ## Packaging
 
 - For Linux `make build`, `.github/scripts/build-binaries.sh` stages
-  `chip-viewer-native`, `ecosup`, the `sizer/` offline seed, and the
+  `chip-viewer-native`, `ecosup`, the `ecc-placeopt/` offline seed, and the
   `ecos-agent/` archive and manifest under
   `gui/apps/desktop-electron/resources/binaries/` before Electron packaging.
   ECC is not staged. The managed Studio profile installs or reuses it via

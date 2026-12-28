@@ -39,7 +39,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 - Treat `.github/workflows/ci.yml` as the source of truth for product CI jobs
   and `.github/workflows/pr-metadata.yml` for commit and PR-title checks.
-  Product E2E runs GCD against the pinned ECC runtime on relevant PRs and
+  Product E2E runs the 17-step PlaceOpt flow for GCD against the pinned ECC runtime on relevant PRs and
   `release/v*` pushes, nightly schedules, and manual runs. Pushes to `main`
   skip E2E and run fast checks and packaging for relevant paths.
   Subdomain path routing selects only the affected E2E jobs (`e2e-gui-p0`
@@ -62,7 +62,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   cancel product CI results. GUI integration tests exercise the pinned
   `ecos-agent/` submodule. Its Python test suite runs upstream.
 - Resolve third-party E2E inputs from a successful packaged-design job in the
-  pinned ECC CI run. Keep PDK and Sizer artifacts in that same run, and reuse
+  pinned ECC CI run. Keep PDK and `ecc-placeopt` artifacts in that same run, and reuse
   its OSS CAD Suite release and Kepler release archive. The original ECC
   design-suite commit remains recorded as provenance.
   Preserve the uploaded `ecc-toolchain-provenance` manifest when diagnosing

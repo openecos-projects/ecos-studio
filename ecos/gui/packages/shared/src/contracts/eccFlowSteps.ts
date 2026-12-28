@@ -1,4 +1,10 @@
 import { ECC_POST_HARDEN_STEPS } from './eccStepDirectories.ts'
+import type { ECC_LEGACY_RETIRED_FLOW_STEPS } from './eccRetiredSteps.ts'
+export {
+  ECC_LEGACY_RETIRED_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_PERSISTED_STEPS,
+  isRetiredEccFlowStep,
+} from './eccRetiredSteps.ts'
 
 /**
  * Canonical ECC flow step catalog shared by the Electron main process and the
@@ -10,12 +16,8 @@ export const ECC_FLOW_STEPS = [
   'preFloorplan',
   'macroPlacement',
   'postFloorplan',
-  'preplace',
   'place',
-  'diff_sizing',
   'CTS',
-  'legalization',
-  'Timing optimization',
   'route',
   'filler',
   'lvs',
@@ -51,19 +53,18 @@ export function rtl2gdsRangeIncludesEmir(from?: string, to?: string): boolean {
  * The contract test checks the mapping against `fixtures/persisted_step_names.json`.
  */
 export const ECC_PERSISTED_STEP_NAMES: Readonly<
-  Record<EccFlowStep | 'Floorplan', string>
+  Record<
+    EccFlowStep | (typeof ECC_LEGACY_RETIRED_FLOW_STEPS)[number] | 'Floorplan',
+    string
+  >
 > = {
   Synthesis: 'synthesis',
   lec: 'lec',
   preFloorplan: 'pre_floorplan',
   macroPlacement: 'macro_placement',
   postFloorplan: 'post_floorplan',
-  preplace: 'preplace',
   place: 'placement',
-  diff_sizing: 'diff_sizing',
   CTS: 'cts',
-  legalization: 'legalization',
-  'Timing optimization': 'timing_optimization',
   route: 'routing',
   filler: 'filler',
   lvs: 'lvs',
@@ -75,6 +76,11 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
   powerAnalysis: 'power_analysis',
   emir: 'emir',
   Harden: 'harden',
+  preplace: 'preplace',
+  diff_opt: 'diff_opt',
+  diff_sizing: 'diff_sizing',
+  legalization: 'legalization',
+  'Timing optimization': 'timing_optimization',
   // The shared floorplan configuration key: an RPC candidate target that is
   // not a flow step.
   Floorplan: 'floorplan',
@@ -87,7 +93,7 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
  * ECC names, so converting an already persisted name leaves it unchanged.
  */
 export function persistedStepName(stage: string): string {
-  return ECC_PERSISTED_STEP_NAMES[stage as EccFlowStep | 'Floorplan'] ?? stage
+  return ECC_PERSISTED_STEP_NAMES[stage as keyof typeof ECC_PERSISTED_STEP_NAMES] ?? stage
 }
 
 /**

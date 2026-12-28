@@ -51,7 +51,7 @@ const knobs = {
   density: ['place.target_density', 'place'],
   overflow: ['place.stop_overflow', 'place'],
   cellPadding: ['place.cell_padding_sites', 'place'],
-  holdMargin: ['timing_opt.hold_margin', 'Timing optimization'],
+  skew: ['cts.skew_bound', 'CTS'],
   fanout: ['cts.max_fanout', 'CTS'],
 } as const
 
@@ -62,7 +62,12 @@ export function buildPpaRecipes(
   label: (en: string, zh: string) => string = (en) => en,
 ): PpaRecipe[] {
   const allowed = createTuningParameterFilter(
-    parameters.map(({ key, support }) => ({ param: key, support })),
+    parameters.map(({ key, support, step, firstAffected }) => ({
+      param: key,
+      support,
+      step,
+      firstAffected,
+    })),
   )
   const order = ECC_FLOW_STEPS.map(persistedStepName)
   const rank = (name: string) => order.indexOf(persistedStepName(name))
@@ -160,16 +165,10 @@ export function buildPpaRecipes(
     !(metrics.drcCount ?? 0)
   ) {
     const guard = label(
-      'Increase hold margin. Keep floorplan.core_util and placement density unchanged.',
-      '提高 Hold 裕量，禁止降低 floorplan.core_util 或布局密度修 Hold。',
+      'Tighten the CTS skew bound and recheck hold after routing. Keep utilization and density unchanged.',
+      '收紧 CTS 偏斜上限，布线后复查保持时间。核心利用率和布局密度保持不变。',
     )
-    const changes = change(
-      'holdMargin',
-      guard,
-      (value) => Math.max(0.14, value + 0.08),
-      0.04,
-      0.25,
-    )
+    const changes = change('skew', guard, (value) => Math.min(value, 0.05), 0.04, 0.25)
     return [
       {
         id: 'timing',
@@ -197,7 +196,7 @@ export function buildPpaRecipes(
         ...change('fanout', timing, (value) => Math.min(value, 16), 8, 200),
         ...((metrics.holdWns ?? 0) < 0
           ? []
-          : change('holdMargin', timing, (value) => Math.min(value, 0.05), 0.04, 0.25)),
+          : change('skew', timing, (value) => Math.min(value, 0.05), 0.04, 0.25)),
       ],
     },
     {

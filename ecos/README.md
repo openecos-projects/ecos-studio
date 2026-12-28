@@ -2,6 +2,8 @@
 
 ECOS Studio is a desktop environment for chip design. It combines project and
 workspace management, an RTL-to-GDS flow dashboard, and a native Chip Viewer.
+The default 17-step flow uses PlaceOpt for placement, clock tree synthesis
+and routing. Studio can open historical 21- and 22-step workspaces for read-only review.
 You can run backend flows from the GUI or the built-in terminal. Both use ECC
 and update the same workspace state. An experimental frontend environment
 supports RTL review, elaboration, lint, and CPU verification.
@@ -37,8 +39,8 @@ Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
 corners or **CCS** as needed. The regional routes use CNB and OSS in China
 and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
-components without downloading them twice. The packaged Sizer works as an
-offline seed and stays available to `ecos-ecc` after the AppImage exits.
+components without downloading them twice. Studio installs the bundled
+PlaceOpt runtime offline so `ecos-ecc` can use it after the AppImage exits.
 See the [installation guide](docs/user-guide.md#managing-resources).
 
 Download and run the AppImage on a Linux x86_64 desktop with X11 or Wayland
@@ -111,7 +113,7 @@ make setup
 # Prepare ECC. If Nix is available, enter the dev shell before syncing.
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 
 # Install GUI dependencies and run GUI in dev mode.
 cd ../ecos/gui
@@ -160,7 +162,7 @@ payloads under `gui/apps/desktop-electron/resources/binaries/`:
 
 - `chip-viewer-native` — the native layout viewer.
 - `ecosup` — the installer for managed tools and PDKs.
-- `sizer/` — the offline Sizer runtime seed.
+- `ecc-placeopt/` — the offline PlaceOpt runtime seed.
 - `ecos-agent/` — the Agent Python archive and its manifest.
 
 The repository root `build/` link points to the AppImage and `.deb` output.

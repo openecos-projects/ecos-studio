@@ -1,5 +1,7 @@
 import {
   isObsoleteFlowStepName,
+  flowStepCanonicalIds,
+  isLegacyFlowStep,
   projectManifestFlowSteps,
   parseProjectManifestFlowStep,
   type ProjectAnalysisSnapshot,
@@ -41,7 +43,14 @@ export function buildProjectComparisonSnapshots(
   inputs: ProjectComparisonInput[],
 ): ProjectAnalysisSnapshot[] {
   return inputs.map((input) =>
-    publicSnapshot(buildProjectAnalysisSnapshot(input, FLOW_STEPS)),
+    publicSnapshot(
+      buildProjectAnalysisSnapshot(
+        input,
+        Object.keys(input.stepStatuses).some(isLegacyFlowStep)
+          ? flowStepCanonicalIds
+          : FLOW_STEPS,
+      ),
+    ),
   )
 }
 
@@ -112,7 +121,7 @@ export function buildProjectComparisonSteps(
       if (stepId) stepIds.add(stepId)
     }
   }
-  const knownOrder = new Map(FLOW_STEPS.map((step, order) => [step, order]))
+  const knownOrder = new Map(flowStepCanonicalIds.map((step, order) => [step, order]))
   const metricsByWorkspace = new Map(
     trend.workspaces.map((workspace) => [
       workspace.workspaceId,
@@ -128,7 +137,7 @@ export function buildProjectComparisonSteps(
       stepId,
       order:
         knownOrder.get(stepId as (typeof FLOW_STEPS)[number]) ??
-        FLOW_STEPS.length + unknownSteps.indexOf(stepId),
+        knownOrder.size + unknownSteps.indexOf(stepId),
       name: stepId,
       workspaces: manifest.workspaces.map((workspace) => {
         return {

@@ -2,7 +2,7 @@
 import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref } from 'vue'
 import Dialog from 'primevue/dialog'
-import { flowStepRegistry } from '@ecos-studio/shared'
+import { activeFlowStepRegistry } from '@ecos-studio/shared'
 import type { SweepBatchRecord } from '@ecos-studio/shared'
 import { planParameterSweep, planRecipeSweep, type SweepPlan } from './sweepPlanner'
 import { useProjectHubI18n } from './projectHubI18n'
@@ -28,7 +28,7 @@ const prefix = ref(props.recipe?.prefix ?? 'sweep')
 const key = ref('place.target_density')
 const values = ref('')
 const requestedStep = ref('')
-const steps = flowStepRegistry.filter((step) => !step.flowStartDisabled)
+const steps = activeFlowStepRegistry.filter((step) => !step.flowStartDisabled)
 const result = computed(() =>
   props.recipe
     ? planRecipeSweep({

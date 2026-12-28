@@ -93,6 +93,9 @@ export const metricTerms = {
 
   terminal_legal: '终态合法',
   buffer_commit_skipped: '跳过缓冲器提交',
+  placeopt_before_slew_violating_pins: '优化前转换时间违例引脚数',
+  placeopt_after_slew_violating_pins: '优化后转换时间违例引脚数',
+  placeopt_hold_buffers_inserted: '保持时间修复缓冲器数',
   sizer_before_slew_violating_pins: '优化前转换时间违例引脚数',
   sizer_after_slew_violating_pins: '优化后转换时间违例引脚数',
   sizer_hold_buffers_inserted: '保持时间修复缓冲器数',

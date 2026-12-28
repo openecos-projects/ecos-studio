@@ -19,7 +19,7 @@ enableAutoUnmount(afterEach)
 
 const setup = 'sta_setup_wns'
 const hold = 'sta_hold_wns'
-const key = 'timing_opt.hold_margin'
+const key = 'cts.skew_bound'
 const candidate = 'draft_b'
 const previous = 'baseline_a'
 

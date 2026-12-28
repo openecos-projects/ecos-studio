@@ -1606,7 +1606,7 @@ describe('registerIpc', () => {
       gui: '0.1.0-alpha.4',
       runtime: 'ECC RPC',
       ecc: '0.1.0a4',
-      dreamplace: '0.1.0a2',
+      placeopt: '0.1.0a2',
     }
     services.appInfoService.getVersions.mockResolvedValue(versions)
 
@@ -5808,7 +5808,7 @@ describe('registerIpc', () => {
   it('returns a missing project binary file as an IPC error without warning', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 'web-contents' } }
-    const path = '/tmp/project/place_dreamplace/output/minirv_place.png'
+    const path = '/tmp/project/05_placement_placeopt/output/minirv_placement.png'
     const error = Object.assign(
       new Error(`ENOENT: no such file or directory, open '${path}'`),
       {

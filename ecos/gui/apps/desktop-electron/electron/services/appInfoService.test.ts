@@ -34,6 +34,7 @@ describe('AppInfoService', () => {
     })
     const payload = {
       schema_version: 2,
+      placeopt: '1.2.3',
       version: '0.1.0a12',
       commit: 'a'.repeat(40),
       cli_protocol_version: 2,
@@ -49,8 +50,8 @@ describe('AppInfoService', () => {
     }
 
     await expect(versions).resolves.toEqual({
-      dreamplace: 'unknown',
       ecc: payload.version,
+      placeopt: payload.placeopt,
       eccTools: 'unknown',
       gui: '0.1.0-alpha.9',
       runtime: 'ECC CLI',
@@ -120,7 +121,6 @@ describe('AppInfoService', () => {
     harness.children[1].emit('close', 0, null)
 
     await expect(promise).resolves.toMatchObject({
-      dreamplace: 'unknown',
       ecc: '0.1.0a5',
       eccTools: 'unknown',
       runtime: 'ECC CLI',
@@ -199,7 +199,6 @@ describe('AppInfoService', () => {
     harness.children[0].emit('close', 0, null)
 
     await expect(promise).resolves.toEqual({
-      dreamplace: 'unknown',
       ecc: '0.1.0a5',
       eccTools: 'unknown',
       gui: '0.1.0-alpha.6',
@@ -220,7 +219,6 @@ describe('AppInfoService', () => {
     harness.children[1].emit('close', 127, null)
 
     await expect(promise).resolves.toMatchObject({
-      dreamplace: 'unknown',
       ecc: 'unknown',
       eccTools: 'unknown',
       runtime: 'ECC CLI',

@@ -1,3 +1,5 @@
+import { isHistoricalStep } from '@/api/type'
+import { activePlanStep } from '@ecos/ai-core/autopilot'
 import {
   parseProjectManifestFlowStep,
   projectManifestFrontendFlowSteps,
@@ -269,7 +271,6 @@ const FLOORPLAN_SUBSTEP_MANIFEST_SPELLING: Record<string, string> = {
 
 const MANIFEST_STEP_SPELLING: Record<string, string> = {
   Floor: 'PostFloorplan',
-  'Timing Opt': 'TimingOpt',
   'Post-route LEC': 'PostRouteLEC',
 }
 
@@ -290,7 +291,9 @@ function canonicalManifestStep(value: string, frontend = false): string | undefi
         .replace(/[\s_-]/g, '')
     ]
   if (substep) return substep
-  const canonical = parseProjectManifestFlowStep(value)
+  const canonical = parseProjectManifestFlowStep(
+    isHistoricalStep(value) ? activePlanStep(value) : value,
+  )
   if (!canonical) {
     throw new Error(
       `Flow step "${value}" is not a canonical project.json step. Use names such as Synth or Harden.`,

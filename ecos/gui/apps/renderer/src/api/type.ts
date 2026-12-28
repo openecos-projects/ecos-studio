@@ -1,6 +1,8 @@
 import {
   eccFlowStepKey,
-  flowStepRegistry,
+  activeFlowStepRegistry,
+  isLegacyFlowStep,
+  isRetiredEccFlowStep,
   sameProjectManifestFlowStep,
 } from '@ecos-studio/shared'
 
@@ -78,10 +80,22 @@ export enum StepEnum {
  * because consumers match set membership exactly.
  */
 export const FLOW_START_DISABLED_STEPS: ReadonlySet<string> = new Set(
-  flowStepRegistry
+  activeFlowStepRegistry
     .filter((step) => step.flowStartDisabled)
     .flatMap((step) => [...step.eccNames, ...step.aliases]),
 )
+
+// Retired placement substages share the Place manifest card. Check the
+// persisted name before collapsing it into a canonical UI family.
+export function isHistoricalStep(id: string | undefined): boolean {
+  if (!id) return false
+  const name = id.trim().replace(/^lec@/i, '')
+  return (
+    isRetiredEccFlowStep(name) ||
+    isLegacyFlowStep(name) ||
+    ['diffopt', 'diffsizing', 'preplacement', 'legalize'].includes(eccFlowStepKey(name))
+  )
+}
 
 /** 步骤元数据配置 */
 export interface StepMetadata {
@@ -165,7 +179,7 @@ export const STEP_METADATA: Record<string, StepMetadata> = {
     group: 'run',
   },
   [StepEnum.DIFF_OPT]: {
-    label: 'Diff Optimization',
+    label: 'Diff Opt',
     icon: 'ri-focus-2-line',
     path: StepEnum.DIFF_OPT,
     showInSidebar: false,
@@ -193,10 +207,10 @@ export const STEP_METADATA: Record<string, StepMetadata> = {
     group: 'run',
   },
   [StepEnum.TIMING_OPT.toLowerCase()]: {
-    label: 'Sizer',
+    label: 'Timing optimization',
     icon: 'ri-speed-up-line',
     path: StepEnum.TIMING_OPT,
-    showInSidebar: true,
+    showInSidebar: false,
     group: 'run',
   },
   [StepEnum.ROUTING.toLowerCase()]: {
@@ -294,7 +308,7 @@ export const STEP_METADATA: Record<string, StepMetadata> = {
     label: 'RCX',
     icon: 'ri-flashlight-line',
     path: StepEnum.RCX,
-    showInSidebar: false,
+    showInSidebar: true,
     group: 'run',
   },
   [StepEnum.ABSTRACT_LEF.toLowerCase()]: {
@@ -391,6 +405,8 @@ export function catalogAppliesToFlowStep(appliesTo: string, stepPath: string): b
 
 const STEP_TOOL_LABELS: Record<string, string> = {
   ecc: 'ECC',
+  placeopt: 'PlaceOpt',
+  'ecc-placeopt': 'PlaceOpt',
   dreamplace: 'DreamPlace',
   yosys: 'Yosys',
   yosys_lec: 'Yosys LEC',

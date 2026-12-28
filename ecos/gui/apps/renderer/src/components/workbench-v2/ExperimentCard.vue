@@ -106,9 +106,7 @@ const macro = computed(() => {
       '存在硬宏，流程缺少摆宏步骤，请核对已有位置。',
     )
   const unsupported = scope.value.filter((step) =>
-    ['diff_sizing', 'timing_optimization', 'sta', 'power_analysis', 'emir'].includes(
-      step,
-    ),
+    ['placement', 'cts', 'routing', 'sta', 'power_analysis', 'emir'].includes(step),
   )
   if (unsupported.length)
     return (

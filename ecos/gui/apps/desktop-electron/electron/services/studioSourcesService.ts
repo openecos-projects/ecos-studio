@@ -23,7 +23,10 @@ import {
 } from './studioSourcesJail'
 
 import { isWorkspaceStepDirectory } from './workspaceStepDirectory'
-import { workspaceStepDirectoryName } from './workspaceResourceService'
+import {
+  workspaceStepDirectoryName,
+  workspaceStepFileName,
+} from './workspaceResourceService'
 
 type StepLogRequest = Parameters<StudioSourcesApi['readWorkspaceStepLog']>[0]
 type StepLogResult = Awaited<ReturnType<StudioSourcesApi['readWorkspaceStepLog']>>
@@ -348,8 +351,7 @@ function sameStepName(left: string, right: string) {
 async function stepLogCandidates(workspace: string, stepName: string, tool?: string) {
   const paths = new Set<string>()
   function addDirectory(directory: string, name: string, stepTool?: string) {
-    const stem =
-      stepTool?.toLowerCase() === 'sizer' ? name.toLowerCase().replace(/\s+/g, '_') : name
+    const stem = workspaceStepFileName(name, stepTool ?? '')
     for (const file of [`${stem}.log`, `${stem}.txt`, 'log.txt', 'step.log']) {
       paths.add(`${directory}/log/${file}`)
       paths.add(`${directory}/${file}`)

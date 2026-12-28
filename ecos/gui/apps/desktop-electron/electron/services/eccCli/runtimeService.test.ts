@@ -416,7 +416,7 @@ describe('ECC CLI workspace command planning', () => {
     })
     input.workspaceSpec.flow = {
       flowId: 'rtl2gds',
-      fromStepId: 'diff_sizing',
+      fromStepId: 'cts',
       throughStepId: 'Harden',
     }
     expect(workspaceCreateCommands(input, '/projects/demo')).toEqual([
@@ -428,7 +428,7 @@ describe('ECC CLI workspace command planning', () => {
         '--project',
         '/projects/demo',
         '--from',
-        'diff_sizing',
+        'cts',
         '--to',
         'harden',
         '--command-id',
@@ -2410,7 +2410,7 @@ describe('ECC CLI run registration handshake', () => {
     ['Synthesis', 'synthesis'],
     ['MacroPlacement', 'macro_placement'],
     ['Route', 'routing'],
-    ['Sizer', 'timing_optimization'],
+    ['CTS', 'cts'],
     ['custom', 'custom'],
   ])(
     'passes the workspace step for %s to --only and reports early CLI stderr',
@@ -2436,13 +2436,9 @@ describe('ECC CLI run registration handshake', () => {
         join(directory, 'home', 'flow.json'),
         JSON.stringify({
           schema_version: 1,
-          steps: [
-            'pre_floorplan',
-            'macro_placement',
-            'synthesis',
-            'routing',
-            'timing_optimization',
-          ].map((name) => ({ name, state: 'Pending' })),
+          steps: ['pre_floorplan', 'macro_placement', 'synthesis', 'routing', 'cts'].map(
+            (name) => ({ name, state: 'Pending' }),
+          ),
         }),
       )
       vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
@@ -2668,7 +2664,7 @@ describe('ECC CLI live flow projection', () => {
         peakMemory: 0,
         runtime: '',
         state: 'Ongoing',
-        tool: 'dreamplace',
+        tool: 'placeopt',
       },
     ],
   }
@@ -2861,7 +2857,7 @@ describe('ECC CLI live flow projection', () => {
         {
           name: 'place',
           state: 'Ongoing',
-          tool: 'dreamplace',
+          tool: 'placeopt',
           runtime: '',
           'peak memory (mb)': 120,
         },

@@ -12,7 +12,8 @@ const binding: Binding = {
     ECOS_SNAPSHOT_DIGEST: 'd',
     ECC_PDK_ROOT: '/pdk',
     CHIPCOMPILER_ICS55_PDK_ROOT: '/pdk',
-    CHIPCOMPILER_ECC_SIZER_ROOT: '/sizer',
+    CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/ecc-placeopt',
+    ECC_PLACEOPT_BINARY: '/ecc-placeopt/bin/ecc-placeopt',
     CHIPCOMPILER_KEPLER_FORMAL_ROOT: '/kepler',
     ECOS_FE_CLI: '/fe/bin/ecc-fe',
     ECOS_FE_COMPILER_ROOT: '/fe',
@@ -73,7 +74,8 @@ it('scopes the verified compiler and CPU resources to frontend without backend e
   for (const key of [
     'ECOS_ECC_BIN',
     'ECC_PDK_ROOT',
-    'CHIPCOMPILER_ECC_SIZER_ROOT',
+    'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
+    'ECC_PLACEOPT_BINARY',
     'ECOS_PROFILE',
     'PYTHONPATH',
   ])
@@ -102,6 +104,8 @@ it('keeps a dev compiler override and applies backend variables only for backend
     ECC_PDK_ROOT: '/pdk',
     CHIPCOMPILER_ICS55_PDK_ROOT: '/pdk',
     ECOS_PROFILE: 'studio',
+    CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/ecc-placeopt',
+    ECC_PLACEOPT_BINARY: '/ecc-placeopt/bin/ecc-placeopt',
     ECOS_FE_CLI: '/fe/bin/ecc-fe',
     CHIPCOMPILER_KEPLER_FORMAL_ROOT: '/kepler',
   })

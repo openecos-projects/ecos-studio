@@ -1,3 +1,4 @@
+import { ECC_FLOW_STEPS, persistedStepName } from '@ecos-studio/shared'
 import { describe, expect, it } from 'vitest'
 import { flowEdgePath } from './flowEdgeGeometry'
 import { flowGraphLayout } from './flowGraphLayout'
@@ -107,6 +108,7 @@ describe('flow edge geometry', () => {
 
   it.each(
     [
+      ECC_FLOW_STEPS.filter((id) => id !== 'lec').map(persistedStepName),
       [
         'Synthesis',
         'preFloorplan',

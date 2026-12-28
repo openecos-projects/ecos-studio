@@ -10,12 +10,16 @@ while true; do
   pending=false
   while IFS= read -r run_id; do
     jobs="$(gh api "repos/openecos-projects/ecc/actions/runs/${run_id}/jobs?per_page=100")"
-    publishers="$(jq '[.jobs[] | select(.name == "Build PyInstaller Bundle" or .name == "Fetch PDK" or .name == "Fetch Sizer")]' <<<"$jobs")"
-    if jq -e 'length == 3 and all(.[]; .conclusion == "success")' <<<"$publishers" >/dev/null; then
+    publishers="$(jq '[.jobs[] | select(
+      .name == "Build PyInstaller Bundle" or .name == "Fetch PDK" or .name == "Fetch PlaceOpt"
+    )]' <<<"$jobs")"
+    if jq -e '
+      length == 3 and (map(.name) | unique | length == 3) and all(.[]; .conclusion == "success")
+    ' <<<"$publishers" >/dev/null; then
       artifacts="$(gh api "repos/openecos-projects/ecc/actions/runs/${run_id}/artifacts?per_page=100")"
       if ! jq -e '
         [.artifacts[] | select(.expired == false and .size_in_bytes > 0) | .name] as $names |
-        ["ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"] | all(.[]; . as $name | $names | index($name) != null)
+        ["ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"] | all(.[]; . as $name | $names | index($name) != null)
       ' <<<"$artifacts" >/dev/null; then
         printf 'ECC CI run %s is missing required runtime artifacts\n' "$run_id" >&2
         continue

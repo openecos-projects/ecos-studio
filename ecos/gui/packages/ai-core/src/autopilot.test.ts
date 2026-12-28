@@ -12,6 +12,7 @@ import {
   resolveAutopilotDisplayStatusLabel as label,
 } from './index.js'
 
+const filler = { stepId: '08_filler_ecc', state: 'Success' }
 const first = { status: 'running_first_pass', currentStage: 'first_pass' } as const
 const repairing = { status: 'repairing', currentStage: 'repair', repairRound: 1 } as const
 
@@ -30,9 +31,12 @@ describe('ECC display stages', () => {
   ])('recognizes signoff at %s', (activeStep) => {
     expect(isPostRouteSignoffStep(activeStep)).toBe(true)
     expect(isHardenStep(activeStep)).toBe(false)
-    expect(stage(first, { activeStep })).toBe('repair')
+    expect(stage(first, { activeStep })).toBe('first_pass')
+    expect(stage(first, { activeStep, flowSteps: [filler] })).toBe('repair')
     expect(
-      stage(first, { flowSteps: [{ stepId: '17', name: activeStep, state: 'running' }] }),
+      stage(first, {
+        flowSteps: [filler, { stepId: '17', name: activeStep, state: 'running' }],
+      }),
     ).toBe('repair')
   })
   it.each([
@@ -72,6 +76,7 @@ describe('ECC display stages', () => {
   it('retains the last reached stage through diagnosis, ignoring unrun steps', () => {
     const session = { ...first, status: 'diagnosing' } as const
     const flowSteps = [
+      filler,
       { stepId: 'sta', state: 'succeeded' },
       { name: 'Harden', state: 'pending' },
     ]
@@ -82,13 +87,15 @@ describe('ECC display stages', () => {
     expect(stage(session, { lastJobStep: 'harden', lastJobSucceeded: true })).toBe(
       'harden',
     )
-    expect(stage(session, { lastJobStep: 'emir' })).toBe('repair')
-    flowSteps[1].state = 'succeeded'
+    expect(stage(session, { lastJobStep: 'emir', flowSteps: [filler] })).toBe('repair')
+    flowSteps[2].state = 'succeeded'
     expect(stage(session, { flowSteps })).toBe('harden')
   })
   it.each(['failed', 'blocked'])('locates the %s step', (state) => {
     const session = { ...first, status: 'failed' } as const
-    expect(stage(session, { flowSteps: [{ state, stepId: 'STA' }] })).toBe('repair')
+    expect(stage(session, { flowSteps: [filler, { state, stepId: 'STA' }] })).toBe(
+      'repair',
+    )
     expect(stage(session, { lastJobStep: 'chip_finish' })).toBe('harden')
     expect(
       computeAutopilotStageProgress(session, {
@@ -99,7 +106,8 @@ describe('ECC display stages', () => {
   it('distinguishes clean first-pass checks from real repairs', () => {
     expect(computeAutopilotStageProgress(first)[2].status).toBe('active')
     expect(
-      computeAutopilotStageProgress(first, { activeStep: 'STA' })[3].stateLabel,
+      computeAutopilotStageProgress(first, { activeStep: 'STA', flowSteps: [filler] })[3]
+        .stateLabel,
     ).toBe('签核检查中')
     expect(
       computeAutopilotStageProgress(first, { activeStep: 'harden' })[3].stateLabel,
@@ -107,7 +115,9 @@ describe('ECC display stages', () => {
     expect(
       computeAutopilotStageProgress(repairing, { activeStep: 'harden' })[3].stateLabel,
     ).toBeUndefined()
-    expect(label(first, undefined, { activeStep: 'STA' })).toBe('签核检查中')
+    expect(label(first, undefined, { activeStep: 'STA', flowSteps: [filler] })).toBe(
+      '签核检查中',
+    )
     expect(label(repairing, 'repair')).toBe(autopilotStatusLabel('repairing'))
   })
 })
@@ -130,6 +140,10 @@ describe('post-filler boundary', () => {
     ['macroplace', 'macro_placement'],
     ['01_synthesis_yosys', 'synthesis'],
     ['02_lec_yosys_lec', 'lec'],
+    ['03_macro_placement_placeopt', 'macro_placement'],
+    ['05_placement_placeopt', 'placement'],
+    ['06_cts_placeopt', 'cts'],
+    ['07_routing_placeopt', 'routing'],
     ['06_placement_dreamplace', 'placement'],
     ['11_timing_optimization_sizer', 'timing_optimization'],
     ['pre_route_sta_opensta', 'pre_route_sta'],
@@ -150,6 +164,10 @@ describe('post-filler boundary', () => {
     'floorplan',
     'macro_placement',
     'post_floorplan',
+    '05_placement_placeopt',
+    '06_cts_placeopt',
+    '07_routing_placeopt',
+    '08_filler_ecc',
     'preplace',
     'placement',
     'global_placement',
@@ -218,6 +236,32 @@ describe('post-filler boundary', () => {
     },
   )
 
+  it.each(['09_lvs_ecc', '14_sta_ecc'])(
+    'opens repair only after PlaceOpt filler completes before %s',
+    (name) => {
+      const physical = [
+        '05_placement_placeopt',
+        '06_cts_placeopt',
+        '07_routing_placeopt',
+      ].map((name) => ({ name, state: 'Success' }))
+      const check = { name, state: 'running' }
+      for (const state of ['pending', 'running', 'skipped', 'failed']) {
+        expect(
+          stage(first, {
+            activeStep: name,
+            flowSteps: [...physical, { ...filler, state }, check],
+          }),
+        ).toBe('first_pass')
+      }
+      expect(stage(first, { activeStep: name, flowSteps: [...physical, check] })).toBe(
+        'first_pass',
+      )
+      expect(
+        stage(first, { activeStep: name, flowSteps: [...physical, filler, check] }),
+      ).toBe('repair')
+    },
+  )
+
   it('keeps pre-filler diagnosis in the original round', () => {
     const session = { status: 'diagnosing', currentStage: 'repair' } as const
     const flowSteps = [{ name: 'routing', state: 'failed' }, ...blocked]
@@ -267,7 +311,7 @@ describe('post-filler boundary', () => {
     expect(progress[3]).toMatchObject({ status: 'active', stateLabel: '签核检查中' })
   })
 
-  it('ignores skipped filler and downstream blocks after a signoff failure', () => {
+  it('requires a completed filler and ignores downstream blocks after a signoff failure', () => {
     expect(
       stage(first, {
         flowSteps: [
@@ -275,7 +319,7 @@ describe('post-filler boundary', () => {
           { name: 'sta', state: 'running' },
         ],
       }),
-    ).toBe('repair')
+    ).toBe('first_pass')
     const progress = computeAutopilotStageProgress(
       { ...first, status: 'failed' },
       {

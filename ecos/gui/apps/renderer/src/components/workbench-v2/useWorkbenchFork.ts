@@ -10,7 +10,8 @@ import {
 } from '@/utils/backendProjectManagement'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import type { WorkspaceParameters } from '@/types'
-import { sameFlowStepName } from '@/api/type'
+import { activePlanStep } from '@ecos/ai-core/autopilot'
+import { isHistoricalStep, sameFlowStepName } from '@/api/type'
 import type { ForkSuggestion } from './analysis/quality/tuning/tuningModel'
 import type { PpaRecipe } from './ppaRecipes'
 export function useWorkbenchFork(options: {
@@ -34,11 +35,12 @@ export function useWorkbenchFork(options: {
     report,
     forkFromStep,
   } = options
+  const locked = () => busy.value || nodes.value.some(({ id }) => isHistoricalStep(id))
   function forkableNode(node: DashboardFlowStep): boolean {
     return node.status === 'succeeded' && forkTargets.value.has(node.id)
   }
   async function forkWorkspace(parameters?: Partial<WorkspaceParameters>) {
-    if (busy.value) return
+    if (locked()) return
     const node = [...nodes.value].reverse().find(forkableNode)
     const next = node && forkTargets.value.get(node.id)
     if (node && next) {
@@ -86,10 +88,16 @@ export function useWorkbenchFork(options: {
     'place.target_density': 'target_density',
     'place.stop_overflow': 'target_overflow',
     'cts.max_fanout': 'max_fanout',
-    'timing_opt.hold_margin': 'hold_margin',
+    'cts.skew_bound': 'cts.skew_bound',
+    'place.cell_padding_sites': 'cell_padding_sites',
   } as const
   function forkRecipe(option: PpaRecipe) {
-    if (busy.value) return
+    if (locked()) return
+    if (
+      !option.changes.length ||
+      option.changes.some(({ key }) => !Object.hasOwn(keys, key))
+    )
+      return
     const values = Object.fromEntries(
       option.changes.flatMap(({ key, proposed }) =>
         key in keys ? [[keys[key as keyof typeof keys], proposed]] : [],
@@ -102,7 +110,7 @@ export function useWorkbenchFork(options: {
 
   function branchBefore(fromStep: string) {
     const start = nodes.value.findIndex(({ id }) =>
-      sameFlowStepName(id, fromStep === 'timing_opt' ? 'timing_optimization' : fromStep),
+      sameFlowStepName(id, activePlanStep(fromStep)),
     )
     const sourceNode =
       start > 0
@@ -124,7 +132,7 @@ export function useWorkbenchFork(options: {
 
   function candidate({ key, value, fromStep }: ForkSuggestion) {
     if (
-      busy.value ||
+      locked() ||
       !Object.hasOwn(keys, key) ||
       typeof value !== 'number' ||
       !Number.isFinite(value) ||

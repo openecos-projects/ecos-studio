@@ -142,7 +142,7 @@ const overhead = computed(() => {
       <StaClosure
         v-if="sub === 'sta' && timing.available"
         :timing="timing"
-        @tune="emit('open-params-step', 'timingOptimization')"
+        @tune="emit('open-params-step', 'cts')"
       />
       <template v-else-if="sub === 'cts' && cts?.available">
         <AnalysisKpiStrip :items="overhead" />

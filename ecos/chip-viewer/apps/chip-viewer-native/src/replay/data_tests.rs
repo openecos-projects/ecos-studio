@@ -235,15 +235,31 @@ fn legacy_clock_tree_reference_requires_this_attempts_fresh_snapshot() {
 #[ignore = "set ECOS_REPLAY_TEST_WORKSPACE to a real workspace directory"]
 fn real_workspace_lod_smoke() -> Result<()> {
     let workspace = PathBuf::from(std::env::var("ECOS_REPLAY_TEST_WORKSPACE")?);
-    for step in [
-        "04_post_floorplan_ecc",
-        "06_placement_dreamplace",
-        "11_routing_ecc",
-        "12_filler_ecc",
-        "13_lvs_ecc",
-        "21_harden_ecc",
+    let flow: serde_json::Value = read(&workspace.join("home/flow.json"))?;
+    for kind in [
+        "postfloorplan",
+        "placement",
+        "routing",
+        "filler",
+        "lvs",
+        "harden",
     ] {
-        let replay = workspace.join(step).join("output/geometry/replay");
+        let step = flow["steps"]
+            .as_array()
+            .context("Missing flow steps")?
+            .iter()
+            .rev()
+            .find(|row| {
+                row["name"]
+                    .as_str()
+                    .is_some_and(|name| crate::step_name::kind(name) == kind)
+            })
+            .and_then(|row| row["directory"].as_str())
+            .with_context(|| format!("Missing {kind} directory"))?;
+        let replay = within(
+            &workspace,
+            &workspace.join(step).join("output/geometry/replay"),
+        )?;
         let pointer: serde_json::Value = read(&replay.join("manifest.json"))?;
         let path = within(
             &replay,

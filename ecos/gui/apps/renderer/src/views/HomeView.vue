@@ -69,6 +69,9 @@
             @set-baseline="setBaseline"
             @compare="compareInProjectHub"
           />
+          <p v-if="historical" class="text-sm text-(--text-secondary)" role="status">
+            {{ label('Historical flow steps are read-only.', '历史流程步骤仅供查看。') }}
+          </p>
           <nav class="workspace-tabs" :aria-label="w('workspace')">
             <button
               v-for="id in workbenchTabs"
@@ -341,7 +344,7 @@
     :project-root="projectRoot"
     :raw-content="clockContent"
     :mtime-ms="clockMtime"
-    :readonly="clockReadonly"
+    :readonly="clockReadonly || historical"
     @close="clockOpen = false"
     @source="openClockSource"
     @params="tuneClock"
@@ -410,7 +413,7 @@ import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from '
 import { useRoute, useRouter } from 'vue-router'
 import type { WorkspaceIterationSnapshot } from '@ecos-studio/shared'
 import { resetFlowApi } from '@/api/flow'
-import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
+import { CMDEnum, StepEnum, isHistoricalStep, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
@@ -503,7 +506,11 @@ import { invalidateProjectDiscovery } from '@/utils/projectManagementRead'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { findActiveTuning } from '@/modules/ai/tools/activeTuning'
 import { shouldRecommendClosure } from '@/modules/ai/closure/closureRecommendation'
-import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
+import {
+  activePlanStep,
+  isActiveAutopilotStatus,
+  type AutopilotStatus,
+} from '@ecos/ai-core/autopilot'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import BeginnerWorkspaceGuide from '@/modules/ai/experience/BeginnerWorkspaceGuide.vue'
 import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
@@ -818,7 +825,10 @@ const running = computed(() =>
   ),
 )
 const workspaceBusy = computed(() => running.value || actionPending.value)
-const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
+const historical = computed(() => nodes.value.some(({ id }) => isHistoricalStep(id)))
+const busy = computed(
+  () => historical.value || workspaceBusy.value || hasChipViewerEdits(viewer),
+)
 const overviewSteps = computed(() => sectionData(overview.value?.flow)?.steps ?? [])
 const persistedRoot = computed(() =>
   rootFailure(overviewSteps.value, latest.value?.error?.step),
@@ -918,6 +928,7 @@ const closureRecommended = computed(() =>
 )
 function openAiTools() {
   const tuning = activeTuning.value?.sessionId
+  if (historical.value && !tuning) return
   void router
     .push({
       path: '/workspace/ai-tools',
@@ -933,7 +944,7 @@ function openAutopilot() {
         query: { session: activeAutopilot.value.sessionId },
       })
       ?.catch(report)
-  else void router.push('/workspace/autopilot')?.catch(report)
+  else if (!historical.value) void router.push('/workspace/autopilot')?.catch(report)
 }
 const {
   result: readiness,
@@ -1261,7 +1272,7 @@ function inspectStatus() {
   else navigate('logs')
 }
 function openAnalysisParameters(step: string) {
-  const name = step === 'timing_opt' ? 'timing_optimization' : step
+  const name = historical.value ? step : activePlanStep(step)
   return navigate(
     'params',
     undefined,
@@ -2024,6 +2035,7 @@ function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
   navigate('params')
 }
 async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
+  if (busy.value || experimentPending.value) return
   const id = await experiments.forkSnapshot(snapshot).catch(report)
   if (id) openProjectHub({ hubTab: 'details', workspaceId: id })
 }

@@ -364,7 +364,7 @@ fn pace_process(
         "postfloorplan" => 5.25,
         "preplace" => 1.75,
         "placement" => 14.5,
-        "diffsizing" => 4.5,
+        "diffopt" | "diffsizing" => 4.5,
         "cts" => 2.4,
         "legalization" => 4.5,
         "timingoptimization" => 6.5,

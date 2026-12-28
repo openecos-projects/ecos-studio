@@ -111,17 +111,37 @@ describe('createEccRuntimeEnv', () => {
     )
   })
 
-  it('uses the staged Sizer runtime in development', () => {
+  it('passes through only an executable absolute PlaceOpt override, even without an ECC shim', () => {
+    const fixture = createRepoFixture()
+    const file = join(fixture.repoRoot, 'custom-placeopt')
+    const resolve = (binary: string) =>
+      createEccRuntimeEnv({
+        ...fixture,
+        cwd: fixture.appPath,
+        platform: 'linux',
+        isPackaged: false,
+        dataHome: fixture.repoRoot,
+        env: { ECC_PLACEOPT_BINARY: binary, CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/missing' },
+      })
+    writeFileSync(file, 'fixture', { mode: 0o644 })
+    for (const invalid of [file, fixture.repoRoot, 'relative', ' ']) {
+      expect(resolve(invalid)).toEqual({})
+    }
+    chmodSync(file, 0o755)
+    expect(resolve(file)).toEqual({ ECC_PLACEOPT_BINARY: file })
+  })
+
+  it('uses the staged PlaceOpt runtime in development', () => {
     const fixture = createRepoFixture()
     writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
     const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
     mkdirSync(wrapperDir, { recursive: true })
     writeFileSync(join(wrapperDir, 'ecc-wrapper.sh'), '#!/usr/bin/env bash\n')
-    const sizerRoot = join(fixture.appPath, 'resources', 'binaries', 'sizer')
-    mkdirSync(join(sizerRoot, 'bin'), { recursive: true })
-    mkdirSync(join(sizerRoot, 'src'), { recursive: true })
-    writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
+    const placeoptRoot = join(fixture.appPath, 'resources', 'binaries', 'ecc-placeopt')
+    mkdirSync(join(placeoptRoot, 'bin'), { recursive: true })
+    writeFileSync(join(placeoptRoot, 'bin', 'ecc-placeopt'), '#!/usr/bin/env bash\n', {
+      mode: 0o755,
+    })
 
     const env = createEccRuntimeEnv({
       appPath: fixture.appPath,
@@ -132,27 +152,27 @@ describe('createEccRuntimeEnv', () => {
       userDataPath: fixture.userDataPath,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(sizerRoot)
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBe(placeoptRoot)
   })
 
-  it('replaces an invalid inherited Sizer root with the installed runtime', () => {
+  it('replaces an invalid inherited PlaceOpt root with the installed runtime', () => {
     const fixture = createRepoFixture()
     writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
     const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
     mkdirSync(wrapperDir, { recursive: true })
     writeFileSync(join(wrapperDir, 'ecc-wrapper.sh'), '#!/usr/bin/env bash\n')
     const dataHome = join(fixture.repoRoot, 'data-home')
-    const sizerRoot = join(dataHome, 'ecc', 'tools', 'ecc-sizer', '0.1.0-alpha')
-    mkdirSync(join(sizerRoot, 'bin'), { recursive: true })
-    mkdirSync(join(sizerRoot, 'src'), { recursive: true })
-    writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
+    const placeoptRoot = join(dataHome, 'ecc', 'tools', 'ecc-placeopt', '0.1.0-alpha')
+    mkdirSync(join(placeoptRoot, 'bin'), { recursive: true })
+    writeFileSync(join(placeoptRoot, 'bin', 'ecc-placeopt'), '#!/usr/bin/env bash\n', {
+      mode: 0o755,
+    })
 
     const env = createEccRuntimeEnv({
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/stale/checkout/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/stale/checkout/ecc-placeopt',
         PATH: '/usr/bin',
       },
       isPackaged: false,
@@ -161,10 +181,10 @@ describe('createEccRuntimeEnv', () => {
       dataHome,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(sizerRoot)
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBe(placeoptRoot)
   })
 
-  it('drops an invalid inherited Sizer root when no runtime is installed', () => {
+  it('drops an invalid inherited PlaceOpt root when no runtime is installed', () => {
     const fixture = createRepoFixture()
     writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
     const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
@@ -175,7 +195,7 @@ describe('createEccRuntimeEnv', () => {
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/stale/checkout/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/stale/checkout/ecc-placeopt',
         PATH: '/usr/bin',
       },
       isPackaged: false,
@@ -184,7 +204,7 @@ describe('createEccRuntimeEnv', () => {
       dataHome: join(fixture.repoRoot, 'empty-data-home'),
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
   })
 
   it('leaves Windows development env unchanged', () => {
@@ -323,21 +343,22 @@ describe('createEccRuntimeEnv', () => {
     )
   })
 
-  it('uses the packaged Sizer runtime instead of an inherited host runtime', () => {
+  it('uses the packaged PlaceOpt runtime instead of an inherited host runtime', () => {
     const fixture = createRepoFixture()
     const resourcesPath = join(fixture.repoRoot, 'packaged-resources')
     const binariesPath = join(resourcesPath, 'binaries')
-    const sizerRoot = join(binariesPath, 'sizer')
-    mkdirSync(join(sizerRoot, 'bin'), { recursive: true })
-    mkdirSync(join(sizerRoot, 'src'), { recursive: true })
+    const placeoptRoot = join(binariesPath, 'ecc-placeopt')
+    mkdirSync(join(placeoptRoot, 'bin'), { recursive: true })
+    mkdirSync(join(placeoptRoot, 'share/ecc-placeopt'), { recursive: true })
     writeFileSync(join(binariesPath, 'ecc'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
+    writeFileSync(join(placeoptRoot, 'bin', 'ecc-placeopt'), '#!/usr/bin/env bash\n', {
+      mode: 0o755,
+    })
+    writeFileSync(join(placeoptRoot, 'share/ecc-placeopt/build-manifest.json'), '')
 
-    chmodSync(join(sizerRoot, 'bin/Sizer'), 0o755)
-    const tree_sha256 = runtimeTreeDigest(sizerRoot)
+    const tree_sha256 = runtimeTreeDigest(placeoptRoot)
     writeFileSync(
-      sizerRoot + '.json',
+      placeoptRoot + '.json',
       JSON.stringify({
         platform: 'linux-x86_64',
         tree_sha256,
@@ -349,7 +370,9 @@ describe('createEccRuntimeEnv', () => {
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/host/ecc-placeopt',
+        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/retired',
+        ECC_PLACEOPT_BINARY: '/bin/sh',
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
         PATH: '/usr/bin',
       },
@@ -358,7 +381,9 @@ describe('createEccRuntimeEnv', () => {
       userDataPath: fixture.userDataPath,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(
+    expect(env.ECC_PLACEOPT_BINARY).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBe(
       join(fixture.repoRoot, 'ecos/trees', tree_sha256),
     )
   })
@@ -416,7 +441,7 @@ describe('createEccRuntimeEnv', () => {
     expect(env.PATH).toBe(`${join(resourcesPath, 'binaries')}:/usr/bin`)
     expect(env.CHIPCOMPILER_OSS_CAD_DIR).toBeUndefined()
     expect(env.ECOS_ELECTRON_OSS_CAD_DIR).toBeUndefined()
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
   })
 
   it('removes inherited host OSS CAD vars in packaged mode', () => {
@@ -432,7 +457,9 @@ describe('createEccRuntimeEnv', () => {
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/host/ecc-placeopt',
+        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/retired',
+        ECC_PLACEOPT_BINARY: '/bin/sh',
         CHIPCOMPILER_OSS_CAD_DIR: '/host/oss-cad-suite',
         ECOS_ELECTRON_OSS_CAD_DIR: '/host/electron-oss-cad-suite',
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
@@ -445,7 +472,9 @@ describe('createEccRuntimeEnv', () => {
 
     expect(env.CHIPCOMPILER_OSS_CAD_DIR).toBeUndefined()
     expect(env.ECOS_ELECTRON_OSS_CAD_DIR).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
     expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.ECC_PLACEOPT_BINARY).toBeUndefined()
   })
 
   it('does not inject OSS CAD env when packaged yosys is missing', () => {

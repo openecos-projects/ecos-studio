@@ -36,6 +36,7 @@ export interface ParametersData {
   'Target density': number
   'Target overflow': number
   'Global right padding': number
+  'Cell padding sites'?: number
   'Cell padding x': number
   'Routability opt flag': number
   Clock: string
@@ -119,6 +120,7 @@ export interface ConfigData {
   targetDensity: number
   targetOverflow: number
   globalRightPadding: number
+  cellPaddingSites?: number
   cellPaddingX: number
   routabilityOptFlag: boolean
   clock: string
@@ -155,6 +157,7 @@ function getDefaultConfig(): ConfigData {
     targetDensity: 0.3,
     targetOverflow: 0.1,
     globalRightPadding: 0,
+    cellPaddingSites: undefined,
     cellPaddingX: 600,
     routabilityOptFlag: true,
     clock: '',
@@ -258,13 +261,16 @@ export function parametersHaveChipIdentity(
 
 function normalizeParametersData(raw: ParameterRecord | ParametersData): ParametersData {
   const record = raw as ParameterRecord
-  const dreamplace =
-    record.dreamplace &&
-    typeof record.dreamplace === 'object' &&
-    !Array.isArray(record.dreamplace)
-      ? (record.dreamplace as ParameterRecord)
+  const block = record.placeopt ?? record.place ?? record.dreamplace
+  const placement =
+    block && typeof block === 'object' && !Array.isArray(block)
+      ? (block as ParameterRecord)
       : {}
 
+  const sites =
+    placement.cell_padding_sites ??
+    record['Cell padding sites'] ??
+    record.cell_padding_sites
   return {
     PDK: String(record.PDK ?? record.pdk ?? ''),
     Design: String(record.Design ?? record.design ?? ''),
@@ -278,14 +284,14 @@ function normalizeParametersData(raw: ParameterRecord | ParametersData): Paramet
     Core: normalizeCore(record.Core ?? record.core),
     'Max fanout': Number(record['Max fanout'] ?? record.max_fanout ?? 20),
     'Target density': Number(
-      dreamplace.target_density ??
+      placement.target_density ??
         record['Target density'] ??
         record.target_density ??
         0.3,
     ),
     'Target overflow': Number(
-      dreamplace.stop_overflow ??
-        dreamplace.target_overflow ??
+      placement.stop_overflow ??
+        placement.target_overflow ??
         record['Target overflow'] ??
         record.target_overflow ??
         0.1,
@@ -293,14 +299,16 @@ function normalizeParametersData(raw: ParameterRecord | ParametersData): Paramet
     'Global right padding': Number(
       record['Global right padding'] ?? record.global_right_padding ?? 0,
     ),
+    'Cell padding sites': sites == null ? undefined : Number(sites),
     'Cell padding x': Number(
-      dreamplace.cell_padding_x ??
+      placement.cell_padding_x ??
         record['Cell padding x'] ??
         record.cell_padding_x ??
         600,
     ),
     'Routability opt flag': Number(
-      dreamplace.routability_opt_flag ??
+      placement.routability_opt_flag ??
+        placement.routability_opt ??
         record['Routability opt flag'] ??
         record.routability_opt_flag ??
         1,
@@ -392,6 +400,7 @@ export function transformParametersToConfig(data: ParametersData): ConfigData {
     targetDensity: data['Target density'] ?? 0.3,
     targetOverflow: data['Target overflow'] ?? 0.1,
     globalRightPadding: data['Global right padding'] ?? 0,
+    cellPaddingSites: data['Cell padding sites'],
     cellPaddingX: data['Cell padding x'] ?? 600,
     routabilityOptFlag: !!data['Routability opt flag'],
     clock: data.Clock || '',

@@ -877,6 +877,7 @@ export default {
   'stage.postFloorplan.label': 'Post-floorplan',
   'stage.preplace.label': 'Pre-placement',
   'stage.place.label': 'Placement',
+  'stage.diff_opt.label': 'Diff Opt',
   'stage.diff_sizing.label': 'Diff sizing',
   'stage.CTS.label': 'CTS',
   'stage.legalization.label': 'Legalization',
@@ -1047,7 +1048,7 @@ export default {
   dieHeight: '高度（µm）',
   invalidDieDimensions: '请输入大于零的芯片宽度和高度。',
   highUtilization:
-    '核心利用率超过 70% 会压缩 CTS 时钟树综合与 Sizer 时序优化的空间（通常会额外增加 15%–30% 单元面积），极易超过 99% 上限导致合法化失败，建议设为 0.45–0.65。',
+    '核心利用率超过 70% 会压缩 PlaceOpt 插入时钟缓冲器和布线的空间，建议设为 0.45–0.65。',
   lowUtilization: '核心利用率低于 10% 可能使芯片面积过大。',
   advancedPdk: '高级 PDK 文件覆盖',
   advancedDesignFiles: '设计文件与时序约束（SDC）',
@@ -1154,6 +1155,7 @@ export default {
   skippable: '可跳过',
   clockTree: '时钟树可视化',
   staMaxCorners: 'STA 最大并行 Corner',
+  automaticMacroHint: '取消勾选后，由 iFP 或 PlaceOpt 自动摆放宏单元。',
   manualMacro: '手动布局宏单元',
   eccCreateCheck: 'ECC 创建前检查',
   noCreateIssues: 'ECC 未发现此工作区有问题。',
@@ -1525,22 +1527,22 @@ export default {
     '在 die_util 模式下，实际利用率参与核心区几何构建。实现后的核心利用率是输出指标。在 die_size 模式下，此参数不生效。',
   stepConfigCoreUtilCondition: '此参数仅在 die_util 模式下参与核心区构建。',
   stepConfigCellPaddingMechanism:
-    '水平填充经过量化和容量限制后以布局位点为单位报告。填充会增大可移动单元面积，从而提高 place.target_density 的利用率下限。合法化后恢复尺寸不会改变参数状态。',
+    'PlaceOpt 在布局内的合法化操作前为可移动单元预留水平间距。填充以布局位点为单位，可能提高最低可行密度。',
   stepConfigCellPaddingCondition:
-    '禁用填充时，请求零值有效。正值请求被限制为零时不生效。',
+    '请检查实际填充值。可用面积不足时，PlaceOpt 可能减小间距。',
   stepConfigDensityWeightMechanism:
-    '实际参数是初始化密度权重时使用的配置系数。内部密度权重张量会随布局过程演变。',
-  stepConfigDensityWeightCondition: '此系数用于初始化密度权重。',
+    'PlaceOpt 在全局布局开始时使用该系数初始化密度惩罚项，权重会随优化过程变化。',
+  stepConfigDensityWeightCondition: '请在目标密度相同的条件下比较密度溢出量和线长。',
   stepConfigRoutabilityMechanism:
-    '关闭标志时，布局确认优化已禁用后生效。打开标志时，仅在执行一轮布线驱动的面积调整后生效。',
+    'PlaceOpt 可在全局布局期间调整单元面积，为布线预留空间。',
   stepConfigRoutabilityCondition:
-    '布局必须确认优化已禁用，或实际执行一次布线驱动的面积调整。',
+    '请在布局日志中确认是否调整了面积，并比较布线后的拥塞情况。',
   stepConfigTargetDensityMechanism:
-    '密度目标可能被提高到原生利用率下限，该下限等于可移动单元面积除以核心区可用面积再加 0.05。单元填充会增大可移动面积并抬高下限。密度张量会随布局进度自适应地接近配置目标。',
+    'PlaceOpt 在布局内的合法化操作前按目标密度分布可移动单元。单元填充可能增加所需面积。',
   stepConfigTargetDensityCondition:
-    '低于原生利用率下限的密度请求会被提高到该下限。实际值变化不会创建独立的参数状态。',
+    '目标密度低于可移动单元面积与可用面积之比时，PlaceOpt 会将目标提高到该比值，上限为 1。',
   stepConfigTargetOverflowMechanism:
-    '布局完成后的溢出量必须严格低于实际 stop_overflow 阈值。',
+    'PlaceOpt 使用 stop_overflow 判断何时结束全局布局。较小的阈值可能增加运行时间。',
   stepConfigTargetOverflowCondition:
-    '仅在最终布局溢出量低于实际阈值时生效；读取阈值不足以确认生效。',
+    '请比较最终密度溢出量和阈值，并在布局日志中检查停止原因。',
 } satisfies Partial<Record<MessageKey, string>>

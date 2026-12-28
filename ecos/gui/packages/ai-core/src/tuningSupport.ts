@@ -1,3 +1,5 @@
+import { normalizeAutopilotStepToken } from './flowSteps.js'
+
 export const DISPLAY_PLOT_PARAM_KEYS = [
   'flow.skip_display_plots',
   'geometry.snapshot',
@@ -56,24 +58,27 @@ export function isProtectedTuningKey(rawKey: string): boolean {
   const key = unqualified(rawKey).toLowerCase()
   return (
     !key ||
+    retiredParameter(rawKey) ||
     nonDesignControl(key) ||
     isProtectedWorkspaceParameter(key, '') ||
     /(^|[._-])(macros?|rtl|lib|files?)([._-]|$)/.test(key)
   )
 }
 
-// Compatibility only. Current ECC evaluates the registered native option and
-// Sizer model destination, which can change independently of the public spelling.
+// Legacy records can still claim native support. They cannot make a retired
+// tool or step writable in a new PlaceOpt tuning session.
+const retiredScope =
+  /^(?:preplace|diff[_ -]?(?:opt|sizing)|legal(?:ization)?|timing[_ -]?opt(?:imization)?|sizer|dreamplace)(?:$|[.:])/i
 const retiredRoutingOption = /^(?:route|routing)\.(?:RT\.)?-?enable_timing$/i
-const legacyModelInput =
-  /^(?:timing_opt|sizer)\.(?:vt_suffixes|(?:setup_)?global_routing_rc|placement_wire_(?:rc_corner|resistance_ohm_per_um|capacitance_pf_per_um))$/i
+
+export function retiredParameter(key: string): boolean {
+  return retiredScope.test(key.trim()) || retiredScope.test(unqualified(key))
+}
 
 export function isUnsupportedTuningKey(key: string): boolean {
   const name = unqualified(key)
   return (
-    nonDesignControl(name) ||
-    retiredRoutingOption.test(name) ||
-    legacyModelInput.test(name)
+    nonDesignControl(name) || retiredRoutingOption.test(name) || retiredParameter(key)
   )
 }
 
@@ -84,6 +89,17 @@ export function supportsTuningProposal(row: CatalogEntry, key?: string): boolean
   if (key !== undefined) keys.push(key)
   if (
     keys.some(isProtectedTuningKey) ||
+    [
+      row.firstAffected,
+      row.first_affected,
+      row.step,
+      row.stepId,
+      row.step_id,
+      row.tool,
+    ].some(
+      (value) =>
+        typeof value === 'string' && retiredParameter(normalizeAutopilotStepToken(value)),
+    ) ||
     row.output_only === true ||
     row.outputOnly === true ||
     row.reporting_only === true ||

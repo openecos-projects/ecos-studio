@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
 import {
+  activePlanStep,
+  mergeTuningTargets,
   createTuningParameterFilter,
   isForbiddenTuningParam,
   isProtectedTuningKey,
@@ -71,7 +73,7 @@ it('keeps model inputs, output switches and budget controls out of older catalog
     expect(supportsTuningProposal({ param })).toBe(false)
     expect(supportsTuningProposal({ param, support })).toBe(false)
   }
-  const row = { param: 'timing_opt.hold_margin', support }
+  const row = { param: 'cts.skew_bound', support }
   expect(supportsTuningProposal(row)).toBe(true)
   expect(supportsTuningProposal({ ...row, output_only: true })).toBe(false)
   expect(supportsTuningProposal({ ...row, support: null })).toBe(false)
@@ -96,4 +98,55 @@ it('disambiguates exact readers and rejects unknown or conflicting declarations'
   }
   expect(resolveTuningParameter([route, { param: alias }], alias)).toBeUndefined()
   expect(resolveTuningParameter([route, route], key)).toBeUndefined()
+})
+
+it.each([
+  ['preplace', 'placement'],
+  ['diff_opt', 'placement'],
+  ['diff_sizing', 'placement'],
+  ['legalization', 'cts'],
+  ['timing_optimization', 'routing'],
+])(
+  'keeps %s out of new tuning runs even for a historical supported row',
+  (step, active) => {
+    expect(mergeTuningTargets(null, { fromStep: step }).fromStep).toBe(active)
+    expect(
+      supportsTuningProposal({ param: step + ':place.target_density', support }),
+    ).toBe(false)
+    expect(
+      supportsTuningProposal({
+        param: 'place.target_density',
+        firstAffected: step,
+        support,
+      }),
+    ).toBe(false)
+    expect(
+      supportsTuningProposal({
+        param: 'place.target_density',
+        firstAffected: 'placement',
+        tool: 'placeopt',
+        support,
+      }),
+    ).toBe(true)
+    for (const param of [
+      'timing_opt.hold_margin',
+      'sizer.hold_stage.hold_margin',
+      'dreamplace.target_density',
+    ]) {
+      expect(isForbiddenTuningParam(param, { param, support })).toBe(true)
+    }
+  },
+)
+
+it('translates historical selectors only at plan construction', () => {
+  expect(activePlanStep('11_timing_optimization_sizer')).toBe('routing')
+  expect(activePlanStep('lec@diff_sizing')).toBe('lec@placement')
+  expect(activePlanStep('06_cts_placeopt')).toBe('cts')
+  expect(
+    supportsTuningProposal({
+      param: 'place.target_density',
+      stepId: '08_diff_sizing_dreamplace',
+      support,
+    }),
+  ).toBe(false)
 })

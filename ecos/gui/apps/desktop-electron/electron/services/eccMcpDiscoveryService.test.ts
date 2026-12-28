@@ -60,7 +60,7 @@ describe('ecos-agent discovery', () => {
       missingPrerequisites: [
         'ecc',
         'yosys',
-        'ecc-sizer',
+        'ecc-placeopt',
         'kepler-formal',
         'pdk:ics55',
         'slang',
@@ -87,7 +87,7 @@ describe('ecos-agent discovery', () => {
       'ecc',
       'ecc-fe',
       'yosys',
-      'Sizer',
+      'ecc-placeopt',
       'kepler-formal',
       'slang',
       'verilator',
@@ -131,6 +131,24 @@ describe('ecos-agent discovery', () => {
       localAvailable: false,
     })
   })
+
+  it.each([true, false])(
+    'uses PlaceOpt availability from a current Agent probe (%s)',
+    async (available) => {
+      await fixture(
+        'ecos-agent',
+        JSON.stringify({
+          ...probe,
+          placeoptAvailable: available,
+          placeoptVersion: available ? 'PlaceOpt 2.0' : null,
+        }),
+      )
+      const status = await new EcosAgentDiscoveryService({
+        env: { PATH: root },
+      }).getStatus()
+      expect(status.missingPrerequisites.includes('ecc-placeopt')).toBe(!available)
+    },
+  )
 
   it.each(['', 'relative', '/missing/ecos-agent'])(
     'rejects invalid override %s even with PATH available',

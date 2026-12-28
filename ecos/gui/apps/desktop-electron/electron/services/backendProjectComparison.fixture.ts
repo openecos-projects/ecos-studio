@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 const metricIds: Partial<Record<ProjectManifestFlowStep, string[]>> = {
   Synth: ['synthesis_cell_area', 'runtime_seconds', 'peak_memory_mb'],
   Floor: ['die_area', 'core_utilization'],
+  Place: ['place_hpwl', 'place_grwl'],
   CTS: ['cts_buffer_count', 'cts_buffer_area'],
   Route: ['route_wirelength', 'route_via_count'],
   DRC: ['drc_count'],
@@ -201,11 +202,6 @@ const stepMetricContext: Partial<
   Floor: { analysisGroup: 'postfloorplan_metrics', scope: 'floorplan' },
   Place: { analysisGroup: 'place_metrics', scope: 'placement' },
   CTS: { analysisGroup: 'cts_metrics', scope: 'cts' },
-  Legal: { analysisGroup: 'legalization_metrics', scope: 'legalization' },
-  'Timing Opt': {
-    analysisGroup: 'timing_optimization_metrics',
-    scope: 'timing_optimization',
-  },
   Route: { analysisGroup: 'route_metrics', scope: 'final_route' },
   Filler: { analysisGroup: 'filler_metrics', scope: 'filler' },
   RCX: { analysisGroup: 'rcx_metrics', scope: 'signoff_rcx' },

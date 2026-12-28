@@ -3,7 +3,7 @@ description: Install and verify the runtime and tools from the pinned ECC CI run
 
 inputs:
   ecc-run-id:
-    description: ECC CI run providing the runtime, PDK, and Sizer.
+    description: ECC CI run providing the runtime, PDK, and PlaceOpt.
     required: true
   oss-cad-suite-version:
     description: OSS CAD Suite release validated by ECC.
@@ -52,13 +52,13 @@ runs:
         test -n "$ECC_CI_RUN_ID"
         echo "Using ECC CI run $ECC_CI_RUN_ID for pinned ecc $sha"
         bundle="$RUNNER_TEMP/ecc-bundle"
-        sizer="$RUNNER_TEMP/ecc-sizer"
+        placeopt="$RUNNER_TEMP/ecc-placeopt"
         pdk="$RUNNER_TEMP/pdk/icsprout55-pdk"
         install_root="$RUNNER_TEMP/kepler-formal"
-        mkdir -p "$bundle" "$sizer" "$pdk" "$install_root"
+        mkdir -p "$bundle" "$placeopt" "$pdk" "$install_root"
 
         pids=()
-        for name in ecc-cli-linux-x86_64 ecc-sizer icsprout55-pdk; do
+        for name in ecc-cli-linux-x86_64 ecc-placeopt icsprout55-pdk; do
           (
             dir="$RUNNER_TEMP/artifacts/$name"
             gh run download "$ECC_CI_RUN_ID" --repo openecos-projects/ecc \
@@ -66,7 +66,7 @@ runs:
             unset GH_TOKEN
             case "$name" in
               ecc-cli-linux-x86_64) tar -xf "$dir/ecc.tar" -C "$bundle" ;;
-              ecc-sizer) tar -xzf "$dir/ecc-sizer.tar.gz" -C "$sizer" ;;
+              ecc-placeopt) tar -xzf "$dir/ecc-placeopt.tar.gz" -C "$placeopt" ;;
               icsprout55-pdk)
                 pdk_flags=(-xjf)
                 if command -v lbzip2 >/dev/null; then
@@ -91,7 +91,10 @@ runs:
         wait_all "${pids[@]}"
 
         test -x "$bundle/ecc"
-        test -x "$sizer/bin/Sizer"
+        test -x "$placeopt/bin/ecc-placeopt"
+        test -f "$placeopt/share/ecc-placeopt/build-manifest.json"
+        env -u LD_LIBRARY_PATH -u LD_PRELOAD timeout 10 "$placeopt/bin/ecc-placeopt" --version ||
+          env -u LD_LIBRARY_PATH -u LD_PRELOAD timeout 10 "$placeopt/bin/ecc-placeopt" --help
         test "$(cat "$pdk/VERSION")" = ics55-v2
         test -s "$pdk/techfile/icsprout55.layermap"
         "$bundle/ecc" pdk verify --pdk ics55 --root "$pdk" --profile standard --json
@@ -104,13 +107,13 @@ runs:
         "$marker" --help > "$RUNNER_TEMP/kepler-formal-help.txt"
 
         {
-          echo "$sizer/bin"
+          echo "$placeopt/bin"
           echo "$tool_root"
         } >> "$GITHUB_PATH"
         {
           echo "ECOS_E2E_ECC_BIN_DIR=$bundle"
           echo "ECOS_E2E_PDK_ROOT=$pdk"
-          echo "CHIPCOMPILER_ECC_SIZER_ROOT=$sizer"
+          echo "CHIPCOMPILER_ECC_PLACEOPT_ROOT=$placeopt"
           echo "CHIPCOMPILER_KEPLER_FORMAL_ROOT=$tool_root"
         } >> "$GITHUB_ENV"
 

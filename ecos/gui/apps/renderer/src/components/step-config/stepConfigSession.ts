@@ -40,7 +40,7 @@ export function runtimeConfigurationStep(step: StepEnum): StepEnum {
   return step === StepEnum.FLOORPLAN ? StepEnum.PRE_FLOORPLAN : step
 }
 
-// In ECC 4aca99e5 all place.* schemas have a primary DreamPlace config target.
+// PlaceOpt stores place.* overrides under the persisted placement step.
 export function isStepScopedParameter(param: string): boolean {
   return param.startsWith('place.')
 }
@@ -49,10 +49,6 @@ export function workspaceParameterKey(step: string, param: string): string {
   if (!isStepScopedParameter(param)) return param
   const stepId = eccFlowStepKey(step) === 'placement' ? 'placement' : step
   return `${stepId}:${param}`
-}
-
-function overrideKey(stepId: string, param: string) {
-  return isStepScopedParameter(param) ? `${stepId}:${param}` : param
 }
 
 export function externalParameterConflicts(
@@ -105,7 +101,7 @@ export function createStepConfigSession() {
     // An open draft can survive an ECC refresh. Keep the staged value but
     // use the latest flow boundary when the user confirms invalidation.
     for (const [key, meta] of Object.entries(metadata)) {
-      const staged = overrides.get(overrideKey(persistedStepId, key))
+      const staged = overrides.get(workspaceParameterKey(persistedStepId, key))
       if (staged) staged.firstAffected = meta.firstAffected
     }
   }
@@ -115,7 +111,7 @@ export function createStepConfigSession() {
     if (!entry) return
     const draft = cloneParameterValue(entry.baseline)
     for (const param of Object.keys(entry.metadata)) {
-      const override = overrides.get(overrideKey(entry.persistedStepId, param))
+      const override = overrides.get(workspaceParameterKey(entry.persistedStepId, param))
       if (override) draft[param] = cloneParameterValue(override.after)
     }
     return draft
@@ -126,7 +122,7 @@ export function createStepConfigSession() {
     if (!entry) return
     for (const [param, meta] of Object.entries(entry.metadata)) {
       if (!Object.prototype.hasOwnProperty.call(draft, param)) continue
-      const key = overrideKey(entry.persistedStepId, param)
+      const key = workspaceParameterKey(entry.persistedStepId, param)
       const existing = overrides.get(key)
       const after = draft[param]
       const liveValue = entry.baseline[param]
@@ -168,7 +164,7 @@ export function createStepConfigSession() {
     const entry = entries.get(step)
     if (!entry) return []
     return Object.keys(entry.metadata).flatMap((param) => {
-      const change = overrides.get(overrideKey(entry.persistedStepId, param))
+      const change = overrides.get(workspaceParameterKey(entry.persistedStepId, param))
       return change ? [change] : []
     })
   }
@@ -177,7 +173,7 @@ export function createStepConfigSession() {
     const latest = new Map<string, StepDraft>()
     for (const [step, entry] of entries) {
       for (const change of changesFor(step)) {
-        const key = overrideKey(entry.persistedStepId, change.param)
+        const key = workspaceParameterKey(entry.persistedStepId, change.param)
         const entryRevision = entry.revision ?? -1
         if (entryRevision < (change.baseRevision ?? -1)) continue
         if (entryRevision >= (latest.get(key)?.revision ?? -1)) latest.set(key, entry)
@@ -190,7 +186,7 @@ export function createStepConfigSession() {
 
   function discard(step: StepEnum) {
     for (const change of changesFor(step)) {
-      overrides.delete(overrideKey(change.persistedStepId, change.param))
+      overrides.delete(workspaceParameterKey(change.persistedStepId, change.param))
     }
   }
 
@@ -212,11 +208,12 @@ export function createStepConfigSession() {
     effectiveParameters: readonly EccWorkspaceParameterRecord[] = [],
   ) {
     for (const change of changes) {
-      const key = overrideKey(change.persistedStepId, change.param)
+      const key = workspaceParameterKey(change.persistedStepId, change.param)
       const effective = effectiveParameters.find(({ param }) => param === change.param)
       for (const entry of entries.values()) {
         const meta = entry.metadata[change.param]
-        if (!meta || overrideKey(entry.persistedStepId, change.param) !== key) continue
+        if (!meta || workspaceParameterKey(entry.persistedStepId, change.param) !== key)
+          continue
         if (effective) {
           entry.baseline[change.param] = cloneParameterValue(effective.value)
           entry.metadata[change.param] = toStepParameterMeta(effective)

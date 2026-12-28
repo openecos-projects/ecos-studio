@@ -3,7 +3,9 @@ import {
   MPC_SPEC_PATHS,
   normalizeProjectManifestFlowStep,
   type ProjectManifestMpc,
-  projectManifestFlowSteps,
+  activeFlowStepCanonicalIds,
+  flowStepCanonicalIds,
+  isLegacyFlowStep,
   type BackendProjectComparison,
   type ProjectAnalysisSnapshot,
   type ProjectManifest,
@@ -24,7 +26,7 @@ import {
 import type { Project } from '@/types'
 import { applyProjectResultStates } from './projectResultPresentation'
 
-export const FLOW_STEPS = projectManifestFlowSteps
+export const FLOW_STEPS = activeFlowStepCanonicalIds
 
 export type FlowStep = ProjectManifestFlowStep
 export type ProjectStepStatus = SharedProjectStepStatus
@@ -467,24 +469,27 @@ function buildV3WorkspaceSummaries(
       workspacePath: workspace.workspace_path,
       finalMetrics,
       flowMetrics,
-      steps: FLOW_STEPS.map((step) => {
-        const status =
-          projectWorkspace?.steps.find((cell) => cell.step === step)?.status ?? 'skipped'
-        const analysis = authoritativeSnapshot.steps[step]
-        return {
-          step,
-          title: step,
-          status,
-          metrics: (analysis?.metrics ?? [])
-            .filter(
-              (metric) =>
-                metric.stepRole === 'primary' || metric.stepRole === 'secondary',
-            )
-            .map(v3SummaryMetric)
-            .sort((left, right) => left.label.localeCompare(right.label)),
-          detailHint: detailHintForStep(step),
-        }
-      }),
+      steps: (projectWorkspace?.steps.map((cell) => cell.step) ?? FLOW_STEPS).map(
+        (step) => {
+          const status =
+            projectWorkspace?.steps.find((cell) => cell.step === step)?.status ??
+            'skipped'
+          const analysis = authoritativeSnapshot.steps[step]
+          return {
+            step,
+            title: step,
+            status,
+            metrics: (analysis?.metrics ?? [])
+              .filter(
+                (metric) =>
+                  metric.stepRole === 'primary' || metric.stepRole === 'secondary',
+              )
+              .map(v3SummaryMetric)
+              .sort((left, right) => left.label.localeCompare(right.label)),
+            detailHint: detailHintForStep(step),
+          }
+        },
+      ),
       deltaSummaries: [],
       analysis: authoritativeSnapshot,
     }
@@ -843,7 +848,12 @@ function buildProjectWorkspace(
     ? normalizeProjectManifestFlowStep(workspace.branch_from.source_step)
     : null
 
-  const steps = FLOW_STEPS.map((step) =>
+  const catalog = [startStep, endStep, ...Object.keys(flowStateMap)].some(
+    isLegacyFlowStep,
+  )
+    ? flowStepCanonicalIds
+    : FLOW_STEPS
+  const steps = catalog.map((step) =>
     buildStepCell(workspace, step, startStep, endStep, branchStep, flowStateMap),
   )
 
@@ -976,11 +986,11 @@ function buildFlowStatusHint(
   endStep: FlowStep,
   flowStateMap: ProjectWorkspaceFlowStateMap,
 ): ProjectFlowStatusHint {
-  const startIndex = FLOW_STEPS.indexOf(startStep)
-  const endIndex = FLOW_STEPS.indexOf(endStep)
+  const startIndex = flowStepCanonicalIds.indexOf(startStep)
+  const endIndex = flowStepCanonicalIds.indexOf(endStep)
   const recordedFlow = Object.keys(flowStateMap).length > 0
   const configuredSteps = steps.filter((cell) => {
-    const stepIndex = FLOW_STEPS.indexOf(cell.step)
+    const stepIndex = flowStepCanonicalIds.indexOf(cell.step)
     if (stepIndex < startIndex || stepIndex > endIndex) return false
     return !recordedFlow || flowStateMap[cell.step] !== undefined
   })
@@ -1025,9 +1035,9 @@ function buildStepCell(
   branchStep: FlowStep | null,
   flowStateMap: ProjectWorkspaceFlowStateMap,
 ): ProjectStepCell {
-  const stepIndex = FLOW_STEPS.indexOf(step)
-  const startIndex = FLOW_STEPS.indexOf(startStep)
-  const endIndex = FLOW_STEPS.indexOf(endStep)
+  const stepIndex = flowStepCanonicalIds.indexOf(step)
+  const startIndex = flowStepCanonicalIds.indexOf(startStep)
+  const endIndex = flowStepCanonicalIds.indexOf(endStep)
   const isBeforeStart = stepIndex < startIndex
   const isAfterEnd = stepIndex > endIndex
   let status: ProjectStepStatus
@@ -1039,7 +1049,9 @@ function buildStepCell(
     status = 'skipped'
   } else if (isBeforeStart) {
     status =
-      workspace.branch_from && branchStep && stepIndex <= FLOW_STEPS.indexOf(branchStep)
+      workspace.branch_from &&
+      branchStep &&
+      stepIndex <= flowStepCanonicalIds.indexOf(branchStep)
         ? 'reused'
         : 'skipped'
   } else if (isAfterEnd) {

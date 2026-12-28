@@ -1,3 +1,4 @@
+import { normalizeAutopilotStepToken } from './flowSteps.js'
 import { redactCopilotText } from './playbook.js'
 import type {
   DesignSpecTargets,
@@ -8,6 +9,8 @@ import type {
   PpaRtlAttributionRecommendation,
   PpaSearchMode,
 } from './ppaSolver.js'
+
+export { activePlanStep, normalizeAutopilotStepToken } from './flowSteps.js'
 
 export const AUTOPILOT_RTL_POLICIES = [
   'confirm_before_edit',
@@ -510,33 +513,6 @@ export interface AutopilotStageProgress {
   stateLabel?: string
 }
 
-const stepAliases = new Map([
-  ['synth', 'synthesis'],
-  ['floor', 'floorplan'],
-  ['place', 'placement'],
-  ['route', 'routing'],
-  ['timing_opt', 'timing_optimization'],
-  ['legal', 'legalization'],
-  ['antenna', 'antenna_check'],
-  ['postlec', 'post_route_lec'],
-  ['macro', 'macro_placement'],
-  ['macroplace', 'macro_placement'],
-])
-
-export function normalizeAutopilotStepToken(step?: string | null): string {
-  const token = (step ?? '')
-    .trim()
-    .replace(/^\d+[_ -]+/, '')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_')
-    .replace(
-      /_(ecc|yosys|dreamplace|sizer|kepler_formal|opensta|magic|netgen|klayout|yosys_lec)$/,
-      '',
-    )
-  return stepAliases.get(token) ?? token
-}
-
 const physicalSteps = new Set([
   'synthesis',
   'lec',
@@ -603,7 +579,17 @@ export function isHardenStep(step?: string | null): boolean {
 export function autopilotFlowStepState(state: string): AutopilotStageProgress['status'] {
   const value = state.trim().toLowerCase()
   if (['running', 'ongoing', 'active', 'in_progress'].includes(value)) return 'active'
-  if (['success', 'succeeded', 'done', 'completed', 'warning'].includes(value))
+  if (
+    [
+      'success',
+      'succeeded',
+      'done',
+      'complete',
+      'completed',
+      'warning',
+      'reused',
+    ].includes(value)
+  )
     return 'done'
   if (['failed', 'blocked', 'error'].includes(value)) return 'failed'
   return 'pending'
@@ -645,14 +631,24 @@ export function resolveAutopilotDisplayStage(
   const inRepairRound = status === 'repairing' || (session.repairRound ?? 0) > 0
   const physicalStage = inRepairRound ? 'repair' : 'first_pass'
   const steps = flowSteps
-    .filter(({ state }) => state.trim().toLowerCase() !== 'skipped')
+    .filter(
+      ({ state, stepId, name }) =>
+        isFillerStep(stepId) ||
+        isFillerStep(name) ||
+        state.trim().toLowerCase() !== 'skipped',
+    )
     .map(({ stepId, name, state }) => ({
       state: autopilotFlowStepState(state),
       is: (test: typeof isFillerStep) => test(stepId) || test(name),
     }))
   const fillers = steps.filter((step) => step.is(isFillerStep))
   const fillerIncomplete = fillers.some((step) => step.state !== 'done')
-  const fillerCompleted = fillers.length > 0 && !fillerIncomplete
+  const fillerCompleted =
+    !fillerIncomplete &&
+    (fillers.length > 0 || (isFillerStep(lastJobStep) && lastJobSucceeded === true))
+  // First-pass signoff signals can be stale. Only a completed filler opens
+  // repair. A subsequent repair round can itself rerun physical steps.
+  const signoffStage = fillerCompleted || inRepairRound ? 'repair' : 'first_pass'
 
   if (status === 'failed') {
     // Later blocked steps are consequences of the first failure.
@@ -660,9 +656,9 @@ export function resolveAutopilotDisplayStage(
     const failedAt = (test: typeof isFillerStep) =>
       failed ? failed.is(test) : test(lastJobStep)
     if (fillerIncomplete || failedAt(isPhysicalImplementationStep)) return physicalStage
-    if (failedAt(isPostFillerSignoffStep)) return 'repair'
+    if (failedAt(isPostFillerSignoffStep)) return signoffStage
     if (failedAt(isHardenStep)) return 'harden'
-    return currentStage
+    return currentStage === 'repair' ? signoffStage : currentStage
   }
 
   const matches = (state: AutopilotStageProgress['status'], test: typeof isFillerStep) =>
@@ -692,17 +688,17 @@ export function resolveAutopilotDisplayStage(
       matches('failed', isPostFillerSignoffStep) ||
       fillerCompleted
     )
-      return 'repair'
+      return signoffStage
   }
-  if (live(isPostFillerSignoffStep)) return 'repair'
+  if (live(isPostFillerSignoffStep)) return signoffStage
   // The worker can report the completed filler until the next check starts.
   if (
     fillerCompleted &&
     !physicalFlowFailed &&
     steps.some((step) => step.is(isPostFillerSignoffStep) || step.is(isHardenStep))
   )
-    return 'repair'
-  return currentStage
+    return signoffStage
+  return currentStage === 'repair' ? signoffStage : currentStage
 }
 
 export function resolveAutopilotDisplayStatusLabel(

@@ -7,7 +7,12 @@ export type {
   ProjectWorkspace,
 } from './model'
 
-import type { BackendProjectComparison, ProjectManifest } from '@ecos-studio/shared'
+import {
+  flowStepCanonicalIds,
+  isLegacyFlowStep,
+  type BackendProjectComparison,
+  type ProjectManifest,
+} from '@ecos-studio/shared'
 import type { Project } from '@/types'
 import {
   FLOW_STEPS,
@@ -34,14 +39,19 @@ export function buildProjectManagementProject(
       flowSteps: ['prepare', 'review', 'elab', 'lint', 'sim'],
     }
   }
+  const backend = buildBackendProjectManagementProject(
+    project,
+    manifest,
+    workspaceFlowStates,
+    comparison,
+  )
   return {
-    ...buildBackendProjectManagementProject(
-      project,
-      manifest,
-      workspaceFlowStates,
-      comparison,
-    ),
-    flowSteps: FLOW_STEPS,
+    ...backend,
+    flowSteps: backend.workspaces.some((w) =>
+      w.steps.some((cell) => isLegacyFlowStep(cell.step)),
+    )
+      ? flowStepCanonicalIds
+      : FLOW_STEPS,
   }
 }
 

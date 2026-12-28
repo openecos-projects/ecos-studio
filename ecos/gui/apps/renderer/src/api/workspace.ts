@@ -6,7 +6,7 @@ import {
 } from '@ecos-studio/shared'
 import { ICS55_DEFAULT_CORE_UTIL } from '@ecos/ai-core'
 import { toDesktopBridgeData } from './desktopPayload'
-import { CMDEnum, ResponseEnum, sameFlowStepName, StepEnum } from './type'
+import { CMDEnum, ResponseEnum, isHistoricalStep } from './type'
 import { getDesktopApi } from '@/platform/desktop'
 import {
   projectIdFromName,
@@ -194,6 +194,9 @@ export function backendWorkspaceOptions(
   const flowSteps = config.flow_config?.steps ?? []
   const startStep = config.flow_config?.start_step || flowSteps[0]
   const endStep = config.flow_config?.end_step || flowSteps[flowSteps.length - 1]
+  if ([startStep, endStep, ...flowSteps].some((step) => step && isHistoricalStep(step))) {
+    throw new Error('Historical flow steps are read-only.')
+  }
   const selectedSteps = new Set([...flowSteps, startStep, endStep].filter(Boolean))
   const flowId =
     selectedSteps.size === 1 && selectedSteps.has('defview')
@@ -221,14 +224,11 @@ export function backendWorkspaceOptions(
     'postfloorplan',
   ])
   const ctsApplies = parameterApplies(['cts'])
-  const timingApplies =
-    selectedSteps.size === 0 ||
-    [...selectedSteps].some((step) => sameFlowStepName(step, StepEnum.TIMING_OPT))
+  const skewBound = parameters['cts.skew_bound']
   const placementApplies = parameterApplies(['placement', 'place'])
-  const scopedPlacement = selectedSteps.size === 0 || selectedSteps.has('placement')
   const placementSpecKey = (displayKey: string, fallback: string) => {
     const key = specKey(displayKey, fallback)
-    return scopedPlacement && !key.includes(':') ? `placement:${key}` : key
+    return key.includes(':') ? key : `placement:${key}`
   }
   const macroPlacementApplies = parameterApplies(['macroplacement'])
   const mpc = config.mpc as ProjectManifestMpc | null | undefined
@@ -383,24 +383,28 @@ export function backendWorkspaceOptions(
                 parameters.max_fanout === undefined ? 20 : parameters.max_fanout,
             }
           : {}),
-        // A reviewed timing recipe may carry a margin into the wizard. A
-        // regular workspace must keep the inherited setting or ECC default.
-        ...(timingApplies &&
-        typeof parameters.hold_margin === 'number' &&
-        Number.isFinite(parameters.hold_margin) &&
-        parameters.hold_margin >= 0
-          ? { [specKey('hold_margin', 'timing_opt.hold_margin')]: parameters.hold_margin }
+        // Only an explicit CTS recipe overrides the runtime's inherited skew bound.
+        ...(ctsApplies &&
+        typeof skewBound === 'number' &&
+        Number.isFinite(skewBound) &&
+        skewBound > 0
+          ? { 'cts.skew_bound': String(skewBound) }
           : {}),
         ...(placementApplies
           ? {
+              ...(typeof parameters.cell_padding_sites === 'number' &&
+              Number.isInteger(parameters.cell_padding_sites) &&
+              parameters.cell_padding_sites >= 0
+                ? { 'placement:place.cell_padding_sites': parameters.cell_padding_sites }
+                : {}),
               [placementSpecKey('target_density', 'place.target_density')]: numberValue(
                 parameters.target_density,
                 0.2,
               ),
-              [placementSpecKey(
-                'target_overflow',
-                scopedPlacement ? 'place.stop_overflow' : 'place.target_overflow',
-              )]: numberValue(parameters.target_overflow, 0.1),
+              [placementSpecKey('target_overflow', 'place.stop_overflow')]: numberValue(
+                parameters.target_overflow,
+                0.1,
+              ),
             }
           : {}),
         ...(typeof parameters.geometry_snapshot === 'boolean'

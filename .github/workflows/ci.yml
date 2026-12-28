@@ -913,9 +913,9 @@ jobs:
     # "Install Linux GUI Dependencies" cannot resolve its packages.
     runs-on: ubuntu-22.04
     env:
-      ECOS_E2E_CLI_THROUGH_STEP: ${{ github.event_name == 'pull_request' && 'diff_sizing' || '' }}
-      ECOS_E2E_CONCURRENCY_THROUGH_STEP: ${{ github.event_name == 'pull_request' && 'diff_sizing' || '' }}
-      ECOS_E2E_CONCURRENCY_START_AFTER_STEP: ${{ github.event_name == 'pull_request' && 'preplace' || 'filler' }}
+      ECOS_E2E_CLI_THROUGH_STEP: ${{ github.event_name == 'pull_request' && 'cts' || '' }}
+      ECOS_E2E_CONCURRENCY_THROUGH_STEP: ${{ github.event_name == 'pull_request' && 'cts' || '' }}
+      ECOS_E2E_CONCURRENCY_START_AFTER_STEP: ${{ github.event_name == 'pull_request' && 'post_floorplan' || 'filler' }}
       MALLOC_ARENA_MAX: '2'
       MALLOC_TRIM_THRESHOLD_: '131072'
       MALLOC_MMAP_THRESHOLD_: '131072'

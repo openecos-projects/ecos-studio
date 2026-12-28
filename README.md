@@ -16,8 +16,8 @@ This repository is organized into four main components:
 ### 1. GUI Application (`ecos/`)
 Desktop application providing an integrated development environment for chip design.
 - **Visual Workspace Management** - Create and manage chip design projects
-- **Automated RTL-to-GDS Flow** - One-click execution from Verilog to layout
-- **Integrated Tools** - Yosys (synthesis), ECC-Tools (placement & routing), KLayout (visualization)
+- **Automated RTL-to-GDS Flow** - Run the 17-step `rtl2gds` flow from Verilog to layout
+- **Integrated Tools** - Yosys (synthesis), PlaceOpt (placement, clock tree synthesis and routing), KLayout (visualization)
 - See [ecos/README.md](ecos/README.md) for usage guide
 - See [ECOS Studio User Guide](ecos/docs/user-guide.md) for detailed documentation
 
@@ -26,7 +26,7 @@ Pre-verified infrastructure for composable design, including configurable SoC te
 - [retroSoC](https://github.com/retroSoC)
 
 ### 3. Open Source EDA (`ecc/`)
-**ECOS Chip Compiler (ECC)**: An open-source chip design automation solution that integrates EDA tools (Yosys, ECC-Tools, KLayout) to achieve complete RTL-to-GDS design flow.
+**ECOS Chip Compiler (ECC)**: An open-source chip design automation solution that integrates EDA tools (Yosys, PlaceOpt, ECC-Tools, KLayout) to achieve complete RTL-to-GDS design flow.
 - [ECC Documentation](https://github.com/openecos-projects/ecc)
 
 ### 4. Open Source PDK (`pdk/`)
@@ -54,8 +54,8 @@ Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
 corners or **CCS** as needed. The regional routes use CNB and OSS in China
 and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
-components without downloading them twice. The packaged Sizer works as an
-offline seed and stays available to `ecos-ecc` after the AppImage exits.
+components without downloading them twice. Studio installs the bundled
+PlaceOpt runtime offline so `ecos-ecc` can use it after the AppImage exits.
 See the [installation guide](ecos/docs/user-guide.md#managing-resources).
 
 [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.
@@ -78,7 +78,7 @@ make setup
 # Prepare ECC. If Nix is available, enter the dev shell before syncing.
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 
 # Install GUI dependencies and start the desktop app.
 cd ../ecos/gui
@@ -91,6 +91,11 @@ Python code or the native workspace packages, importing the package again uses
 the updated sources and rebuilds editable native extensions when needed.
 If Nix is not available, skip `nix develop` and run the `uv sync` command in the
 normal shell.
+
+For a local PlaceOpt installation, set `CHIPCOMPILER_ECC_PLACEOPT_ROOT` to
+the portable directory containing `bin/ecc-placeopt`. See the
+[release guide](ecos/docs/release.md#ecc-compatibility-and-linux-artifacts)
+for the package layout and download fallback.
 
 Release builds currently require Linux x86_64 with glibc 2.34 or newer:
 

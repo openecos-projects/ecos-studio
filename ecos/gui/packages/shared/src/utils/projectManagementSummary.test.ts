@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  legacyProjectManagementWorkspaceStepAnalysisSpecs,
   projectManagementFrontendWorkspaceStepAnalysisSpecs,
   projectManagementFrontendWorkspaceSummaryPaths,
   projectManagementStaTimingIssuesPath,
@@ -18,14 +19,12 @@ describe('project management analysis paths', () => {
   })
 
   it('defines the canonical backend analysis steps and paths', () => {
-    expect(projectManagementWorkspaceStepAnalysisSpecs).toHaveLength(14)
+    expect(projectManagementWorkspaceStepAnalysisSpecs).toHaveLength(12)
     expect(projectManagementWorkspaceStepAnalysisSpecs.map((spec) => spec.step)).toEqual([
       'Synth',
       'Floor',
       'Place',
       'CTS',
-      'Legal',
-      'Timing Opt',
       'Route',
       'Filler',
       'LVS',
@@ -39,8 +38,8 @@ describe('project management analysis paths', () => {
       projectManagementWorkspaceStepAnalysisSpecs.find((spec) => spec.step === 'LVS'),
     ).toMatchObject({
       eccStepIds: ['lvs'],
-      metricsPath: '14_lvs_ecc/analysis/qor_metrics.json',
-      summaryPath: '14_lvs_ecc/analysis/qor_summary.json',
+      metricsPath: '09_lvs_ecc/analysis/qor_metrics.json',
+      summaryPath: '09_lvs_ecc/analysis/qor_summary.json',
     })
     expect(
       projectManagementWorkspaceStepAnalysisSpecs.find((spec) => spec.step === 'Floor'),
@@ -51,15 +50,20 @@ describe('project management analysis paths', () => {
     expect(
       projectManagementWorkspaceStepAnalysisSpecs.find((spec) => spec.step === 'Place'),
     ).toMatchObject({
-      eccStepIds: ['place', 'preplace', 'diff_sizing'],
-      metricsPath: '06_placement_dreamplace/analysis/qor_metrics.json',
+      eccStepIds: ['place'],
+      metricsPath: '05_placement_placeopt/analysis/qor_metrics.json',
     })
     expect(
-      projectManagementWorkspaceStepAnalysisSpecs.find(
+      legacyProjectManagementWorkspaceStepAnalysisSpecs.find(
         (spec) => spec.step === 'Timing Opt',
       ),
     ).toMatchObject({
       metricsPath: '11_timing_optimization_sizer/analysis/qor_metrics.json',
     })
+    expect(
+      legacyProjectManagementWorkspaceStepAnalysisSpecs.find(
+        (spec) => spec.step === 'Route',
+      )?.metricsPath,
+    ).toBe('12_routing_ecc/analysis/qor_metrics.json')
   })
 })

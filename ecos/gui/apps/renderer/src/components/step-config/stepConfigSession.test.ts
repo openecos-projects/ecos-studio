@@ -42,7 +42,7 @@ it('preserves persisted scope and committed values on reload, flagging only same
   expect(session.draftFor(step)).toEqual({ [route]: 'MET5', [density]: 0.5 })
 })
 
-it('shares workspace overrides across panels and keeps DreamPlace overrides independent', () => {
+it('shares workspace overrides across panels and isolates historical placement overrides', () => {
   const session = createStepConfigSession()
   const placement = StepEnum.PLACEMENT
   const diff = StepEnum.DIFF_OPT

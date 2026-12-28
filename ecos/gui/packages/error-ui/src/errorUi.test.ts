@@ -85,6 +85,23 @@ function sampleRecord(overrides: Partial<DiagnosticRecord> = {}): DiagnosticReco
 }
 
 describe('@ecos/error-ui (SPI-11, SPI-12, Error Boundary)', () => {
+  it('renders a PlaceOpt tool crash with its original code and summary', () => {
+    const record = sampleRecord({
+      producer: {
+        ...sampleRecord().producer,
+        adapter: 'ecc_placeopt',
+        tool: 'placeopt',
+        rule_id: 'placeopt.sigsegv',
+      },
+      correlation: { step_id: 'routing', attempt_id: 'att_9' },
+      summary: 'PlaceOpt terminated during routing',
+    })
+    const wrapper = mount(DiagnosticCard, { props: { record, audience: 'studio_user' } })
+    expect(wrapper.get('[data-testid="diagnostic-code"]').text()).toBe(record.code)
+    expect(wrapper.get('[data-testid="diagnostic-summary"]').text()).toBe(record.summary)
+    expect(wrapper.get('.ecos-diagnostic-card__tool').text()).toContain('placeopt')
+  })
+
   it('renders unknown evidence safely via SafeEvidenceFallback without executing anything (SPI-11)', () => {
     const CustomLayout = defineComponent({
       props: { evidence: { type: Object, required: true } },

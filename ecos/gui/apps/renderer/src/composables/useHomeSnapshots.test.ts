@@ -208,15 +208,12 @@ describe('useHomeSnapshots', () => {
 
   it('exposes every step with saved geometry, including checkers beyond the 16th card without PNGs', async () => {
     const names = [
+      'Synthesis',
       'preFloorplan',
       'macroPlacement',
       'postFloorplan',
-      'preplace',
       'place',
-      'diff_sizing',
       'CTS',
-      'legalization',
-      'Timing optimization',
       'route',
       'filler',
       'lvs',

@@ -9,7 +9,7 @@ const backendTools = new Set([
   'magic',
   'netgen',
   'oss-cad-suite',
-  'ecc-sizer',
+  'ecc-placeopt',
   'kepler',
   'kepler-formal',
 ])

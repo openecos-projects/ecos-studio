@@ -35,40 +35,40 @@ describe('klayoutService', () => {
   it('finds Harden GDS output from flow.json step directory and prefers *_harden.gds', async () => {
     const ws = await makeTempDir('ecos-klayout-ws-')
     await mkdir(join(ws, 'home'), { recursive: true })
-    await mkdir(join(ws, '21_harden_ecc', 'output'), { recursive: true })
+    await mkdir(join(ws, '17_harden_ecc', 'output'), { recursive: true })
     await writeFile(
       join(ws, 'home', 'flow.json'),
       JSON.stringify({
         schema_version: 3,
-        steps: [{ name: 'harden', directory: '21_harden_ecc', state: 'Success' }],
+        steps: [{ name: 'harden', directory: '17_harden_ecc', state: 'Success' }],
       }),
     )
-    await writeFile(join(ws, '21_harden_ecc', 'output', 'other.gds'), 'gds')
-    await writeFile(join(ws, '21_harden_ecc', 'output', 'gcd_harden.gds'), 'gds')
+    await writeFile(join(ws, '17_harden_ecc', 'output', 'other.gds'), 'gds')
+    await writeFile(join(ws, '17_harden_ecc', 'output', 'gcd_harden.gds'), 'gds')
 
     const found = await findWorkspaceStepGds(ws, 'harden')
     expect(found).toEqual({
-      gdsPath: join(ws, '21_harden_ecc', 'output', 'gcd_harden.gds'),
-      stepDirectory: '21_harden_ecc',
+      gdsPath: join(ws, '17_harden_ecc', 'output', 'gcd_harden.gds'),
+      stepDirectory: '17_harden_ecc',
     })
   })
 
   it('returns null when step has no GDS output', async () => {
     const ws = await makeTempDir('ecos-klayout-empty-')
-    await mkdir(join(ws, '21_harden_ecc', 'output'), { recursive: true })
+    await mkdir(join(ws, '17_harden_ecc', 'output'), { recursive: true })
     const found = await findWorkspaceStepGds(ws, 'harden')
-    expect(found).toEqual({ gdsPath: null, stepDirectory: '21_harden_ecc' })
+    expect(found).toEqual({ gdsPath: null, stepDirectory: '17_harden_ecc' })
   })
 
   it('finds symlinked Harden GDS outputs inside output directory', async () => {
     const ws = await makeTempDir('ecos-klayout-symlink-')
-    await mkdir(join(ws, '21_harden_ecc', 'output'), { recursive: true })
+    await mkdir(join(ws, '17_harden_ecc', 'output'), { recursive: true })
     const target = join(ws, 'real_harden.gds')
     await writeFile(target, 'gds')
-    const linkPath = join(ws, '21_harden_ecc', 'output', 'chip_harden.gds')
+    const linkPath = join(ws, '17_harden_ecc', 'output', 'chip_harden.gds')
     await symlink(target, linkPath)
     const found = await findWorkspaceStepGds(ws, 'harden')
-    expect(found).toEqual({ gdsPath: linkPath, stepDirectory: '21_harden_ecc' })
+    expect(found).toEqual({ gdsPath: linkPath, stepDirectory: '17_harden_ecc' })
   })
 
   it('resolves KLayout from KLAYOUT_BIN and rejects non-executable paths', async () => {

@@ -120,7 +120,7 @@ function backgroundOperation(): EccBackgroundOperation {
   return {
     createdAt: 1,
     currentStep: 'place',
-    currentTool: 'dreamplace',
+    currentTool: 'placeopt',
     error: null,
     flow: {
       steps: [
@@ -136,7 +136,7 @@ function backgroundOperation(): EccBackgroundOperation {
           peakMemory: 0,
           runtime: '',
           state: 'Ongoing',
-          tool: 'dreamplace',
+          tool: 'placeopt',
         },
       ],
     },
@@ -254,7 +254,7 @@ describe('useBackendFlowLogs runtime updates', () => {
       const step = {
         info: {},
         name: 'place',
-        tool: 'dreamplace',
+        tool: 'placeopt',
         state: 'Incomplete',
         resources: { log: { file: { path: '/workspace/demo/place.log' } } },
       }
@@ -342,11 +342,13 @@ describe('useBackendFlowLogs runtime updates', () => {
             name: 'place',
             peakMemoryMb: 0,
             resources: {
-              log: { file: { path: '/workspace/demo/place_dreamplace/log/place.log' } },
+              log: {
+                file: { path: '/workspace/demo/05_placement_placeopt/log/place.log' },
+              },
             },
             runtime: '',
             state: 'Ongoing',
-            tool: 'dreamplace',
+            tool: 'placeopt',
           },
         ],
       },
@@ -376,7 +378,7 @@ describe('useBackendFlowLogs runtime updates', () => {
             expect.objectContaining({
               live: true,
               stepName: 'place',
-              tool: 'dreamplace',
+              tool: 'placeopt',
             }),
             expect.objectContaining({
               live: false,
@@ -399,13 +401,13 @@ describe('useBackendFlowLogs runtime updates', () => {
 
     expect(testState.readOptionalProjectTextFileChunk).toHaveBeenNthCalledWith(
       1,
-      '/workspace/demo/place_dreamplace/log/place.log',
+      '/workspace/demo/05_placement_placeopt/log/place.log',
       0,
       64 * 1024,
     )
     expect(testState.readOptionalProjectTextFileChunk).toHaveBeenNthCalledWith(
       2,
-      '/workspace/demo/place_dreamplace/log/place.log',
+      '/workspace/demo/05_placement_placeopt/log/place.log',
       18,
       64 * 1024,
     )
@@ -426,11 +428,13 @@ describe('useBackendFlowLogs runtime updates', () => {
             name: 'place',
             peakMemoryMb: 0,
             resources: {
-              log: { file: { path: '/workspace/demo/place_dreamplace/log/place.log' } },
+              log: {
+                file: { path: '/workspace/demo/05_placement_placeopt/log/place.log' },
+              },
             },
             runtime: '',
             state: 'Ongoing',
-            tool: 'dreamplace',
+            tool: 'placeopt',
           },
         ],
       },
@@ -478,13 +482,13 @@ describe('useBackendFlowLogs runtime updates', () => {
 
     expect(testState.readOptionalProjectTextFileChunk).toHaveBeenNthCalledWith(
       2,
-      '/workspace/demo/place_dreamplace/log/place.log',
+      '/workspace/demo/05_placement_placeopt/log/place.log',
       12,
       64 * 1024,
     )
     expect(testState.readOptionalProjectTextFileChunk).toHaveBeenNthCalledWith(
       3,
-      '/workspace/demo/place_dreamplace/log/place.log',
+      '/workspace/demo/05_placement_placeopt/log/place.log',
       0,
       64 * 1024,
     )

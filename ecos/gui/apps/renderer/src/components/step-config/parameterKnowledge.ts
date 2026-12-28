@@ -91,6 +91,11 @@ export function resolveParameterKnowledge(
   knobToParamIndex?: Readonly<Record<string, string>>,
 ): ParameterKnowledgeCard | undefined {
   const key = paramKey.toLowerCase()
+  // Old catalogs accepted cell padding in DBU. PlaceOpt accepts site counts directly.
+  if (key === 'place.cell_padding_x') {
+    const padding = parameterKnowledgeCatalog.find((card) => card.knobId === key)
+    return padding && { ...padding, writeMapping: { kind: 'site_to_dbu' } }
+  }
   return (
     parameterKnowledgeCatalog.find((card) => card.knobId === paramKey) ??
     parameterKnowledgeCatalog.find(

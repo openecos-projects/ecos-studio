@@ -26,7 +26,7 @@ async function workspace(
     schema_version: 3,
     steps: [
       ['synthesis', 'yosys', 'PNR'],
-      ['placement', 'dreamplace', 'PNR'],
+      ['placement', 'placeopt', 'PNR'],
       ['lec@placement', 'kepler_formal', 'CHECKER'],
     ].map(([name, tool, category], index) => ({
       name,
@@ -112,6 +112,29 @@ async function project() {
 }
 
 describe('ECC CLI Workspace fork', () => {
+  it('keeps a historical workspace open for inspection and refuses reset and fork', async () => {
+    const { request, runtime, fork } = await project()
+    const path = join(request.directory, 'home/flow.json')
+    const ledger = JSON.stringify({
+      schema_version: 3,
+      steps: [
+        {
+          name: 'placement',
+          directory: '06_placement_dreamplace',
+          state: 'Success',
+          tool: 'dreamplace',
+        },
+      ],
+    })
+    await writeFile(path, ledger)
+    await expect(
+      runtime.workspaceSession(request.workspaceHandle),
+    ).resolves.toMatchObject({ workspaceId: 'source' })
+    await expect(runtime.resetFlow(request)).rejects.toThrow('read-only')
+    await expect(runtime.deriveWorkspace(request)).rejects.toThrow('read-only')
+    expect(fork).not.toHaveBeenCalled()
+    expect(await readFile(path, 'utf8')).toBe(ledger)
+  })
   it('forks from the recorded step without bounding the flow and opens a fresh target session', async () => {
     const { root, request, runtime, fork } = await project()
     const result = await runtime.deriveWorkspace(request)

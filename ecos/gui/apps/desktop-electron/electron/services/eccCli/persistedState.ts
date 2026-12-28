@@ -2,6 +2,8 @@ import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
+  isRetiredEccFlowStep,
+  isLegacyFlowStep,
   parsePersistedStepFailure,
   parsePersistedStepNotices,
   type EccRuntimeStepSnapshot,
@@ -103,6 +105,46 @@ export async function readWorkspaceCreateCommandIds(
       ? [commandId]
       : [],
   )
+}
+
+export function isHistoricalWorkspaceStep(step: {
+  name?: unknown
+  tool?: unknown
+  directory?: unknown
+}) {
+  const anchor = typeof step.name === 'string' ? step.name.replace(/^lec@/i, '') : ''
+  return (
+    isRetiredEccFlowStep(anchor) ||
+    isLegacyFlowStep(anchor) ||
+    (typeof step.tool === 'string' && /^(dreamplace|sizer)$/i.test(step.tool)) ||
+    (typeof step.directory === 'string' && /_(dreamplace|sizer)$/i.test(step.directory))
+  )
+}
+
+export function assertActiveStep(name: string) {
+  if (isHistoricalWorkspaceStep({ name }))
+    throw new Error(
+      'Historical ECC steps are read-only. Create a PlaceOpt workspace to run this flow.',
+    )
+}
+
+/** Check the current ledger at mutation time, keeping historical reads unchanged. */
+export async function assertActiveWorkspace(directory: string) {
+  const flow = await readBoundedJsonOnce(
+    join(directory, 'home', 'flow.json'),
+    FLOW_MAX_BYTES,
+  ).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+    // A newly created workspace may not have published its first flow yet.
+    return null
+  })
+  if (!isRecord(flow) || !Array.isArray(flow.steps)) return
+  for (const step of flow.steps) {
+    if (isRecord(step) && isHistoricalWorkspaceStep(step))
+      throw new Error(
+        'Historical ECC workspaces are read-only. Create a PlaceOpt workspace to run this flow.',
+      )
+  }
 }
 
 export async function readWorkspaceFlow(directory: string): Promise<PersistedFlow> {

@@ -1024,7 +1024,7 @@ it.each([
     .split('\n')
     .find((line) => line.includes(' install '))
   expect(install).toContain('--pdk-profile ' + tier)
-  expect(install).toContain('--seed ecc-sizer=/seed')
+  expect(install).toContain('--seed ecc-placeopt=/seed')
 })
 
 it('reports an older signed channel release without recommending an upgrade', async () => {

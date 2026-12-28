@@ -87,10 +87,10 @@ After building the desktop app, use these scripts for narrower E2E runs:
   editing tests, not the CI `gui-p0` selection.
 
 The E2E Desktop Flow suite under `apps/desktop-electron/e2e/` drives the real
-application through the preload bridge. The `rtl2gds` journey creates a project
-and workspace, runs the full flow, and optionally checks the result with ECC's
-signoff-lit suite. It needs a working toolchain environment
-(`CHIPCOMPILER_OSS_CAD_DIR`, `CHIPCOMPILER_ECC_SIZER_ROOT`,
+application through the preload bridge. It creates a project and workspace,
+runs the 17-step `rtl2gds` flow with PlaceOpt, and optionally checks the
+workspace with ECC's signoff-lit suite. It needs a working toolchain environment
+(`CHIPCOMPILER_OSS_CAD_DIR`, `CHIPCOMPILER_ECC_PLACEOPT_ROOT`,
 `CHIPCOMPILER_KEPLER_FORMAL_ROOT`) and an unzipped ICS55 PDK. Useful overrides:
 `ECOS_E2E_OUT` (evidence directory), `ECOS_E2E_DESIGN_DIR` (an ecc-ci-designs
 style project used by the journey; defaults to the gcd example),
@@ -124,8 +124,8 @@ leave the CLI limit empty and also verify export in the original GUI session
 after a CLI revision completes all 21 steps.
 
 Desktop E2E uses Ubuntu 22.04 and the OSS CAD Suite release
-and Kepler artifact recorded in `.github/ecc-ci-toolchain.json`. The ECC
-bundle, PDK, and Sizer all come from the same workflow run for the exact
+and Kepler release archive recorded in `.github/ecc-ci-toolchain.json`. The ECC
+bundle, PDK, and PlaceOpt all come from the same workflow run for the exact
 pinned ECC commit. Designs without an EMIR technology file use ECC's
 synthetic ICS55 fixture for flow testing; it is not foundry signoff data.
 The GUI journey also verifies reproducible CLI export against its completed
@@ -147,10 +147,10 @@ Two optional settings control only the `finish-both` concurrency scenario.
 `ECOS_E2E_CONCURRENCY_START_AFTER_STEP` delays the second workspace until
 the first completes the named step. By default both start immediately.
 `ECOS_E2E_CONCURRENCY_THROUGH_STEP` sets the last step for both workspaces.
-An empty or unset value runs all 21 steps through `harden`. The start milestone
+An empty or unset value runs all 17 steps through `harden`. The start milestone
 must precede the final step in each workspace's persisted flow. PRs start the
-second workspace after `preplace` and run both through `diff_sizing`, leaving
-`placement` and `diff_sizing` for overlap before routing. Other CI runs start
+second workspace after `post_floorplan` and run both through `cts`, leaving
+`placement` and `cts` for overlap before routing. Other CI runs start
 the second workspace after `filler` and run both through `harden`.
 The simultaneous-start and cancellation scenarios always start both
 workspaces immediately with the full flow available.
@@ -199,6 +199,8 @@ smoke test after changing startup, preload exposure, or a critical IPC path.
 
 ## When Changing Workspace Data
 
+- Keep historical 21- and 22-step workspaces read-only. New default flows use
+  `placement_placeopt`, `cts_placeopt` and `routing_placeopt` for PlaceOpt results.
 - Treat `project.json`, workspace manifests, flow state, and shared serialized
   contracts as compatibility surfaces.
 - Preserve unknown extension fields when normalizing persisted documents unless

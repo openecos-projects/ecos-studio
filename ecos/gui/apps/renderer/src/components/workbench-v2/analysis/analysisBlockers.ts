@@ -188,7 +188,7 @@ export function buildClosureBlockers(
           corner && slack && slackTone(slack) === 'bad'
             ? corner.corner + ' · WNS / TNS (ns) / NVP · ' + slackText(slack)
             : 'WNS · ' + num(fallback, 4) + ' ns',
-        paramStep: 'timingOptimization',
+        paramStep: 'cts',
         layoutStep: 'sta',
       })
     }
@@ -207,7 +207,7 @@ export function buildClosureBlockers(
           drvCounts(timing.drv)
             .map((n) => num(n))
             .join(' / '),
-        paramStep: 'timingOptimization',
+        paramStep: 'cts',
         layoutStep: 'sta',
       })
     const actual = timing.minimumFrequencyMhz ?? specMetrics?.frequencyMhz
@@ -224,7 +224,7 @@ export function buildClosureBlockers(
           ' < ' +
           mhz(target) +
           (setupClosed ? ' · ' + t('fmaxEstimate') : ''),
-        paramStep: 'timingOptimization',
+        paramStep: 'cts',
         layoutStep: 'sta',
       })
     if (timing.missingCorners.length)

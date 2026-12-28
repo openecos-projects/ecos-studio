@@ -311,6 +311,27 @@ describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)
 })
 
 describe('@ecos/error-core ADR-D6 strict ingestion & ranking', () => {
+  it.each(['placement', 'cts', 'routing'])(
+    'decodes PlaceOpt diagnostics for %s',
+    (step) => {
+      const sample = makeValidDiagnostic()
+      const diagnostic = makeValidDiagnostic({
+        producer: { ...sample.producer, adapter: 'ecc_placeopt', tool: 'placeopt' },
+        correlation: { ...sample.correlation, step_id: step },
+        cause_step: step,
+        evidence: [],
+      })
+      expect(decodeDiagnosticInput(diagnostic)).toMatchObject({
+        status: 'native',
+        record: {
+          producer: { tool: 'placeopt' },
+          correlation: { step_id: step },
+          code: diagnostic.code,
+        },
+      })
+    },
+  )
+
   it('enforces D5 fatal crash precedence over structured tool result and rejects cross-attempt mixing', () => {
     const domainDiag = makeValidDiagnostic({
       occurrence_id: 'diag_domain_0001',

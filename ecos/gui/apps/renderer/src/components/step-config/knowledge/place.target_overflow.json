@@ -2,13 +2,13 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "place.target_overflow",
   "tool": {
-    "name": "DREAMPlace",
-    "revision": "ecc.agent.dreamplace_parameter_observer.v3",
-    "source_sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+    "name": "PlaceOpt",
+    "revision": "ecc-placeopt",
+    "source_sha256": "sha256:84d5c3b1f59c7812ad4049b033f5cb54a03782a391e4b57a7cc3d8b35bebc5cd"
   },
-  "stage": "place",
+  "stage": "placement",
   "surface": {
-    "file": "config/dreamplace_ecc.json",
+    "file": "config/placement.json",
     "json_path": ["stop_overflow"],
     "type": "float",
     "unit": "ratio"
@@ -24,79 +24,84 @@
       0.13, 0.14, 0.16, 0.2, 0.3, 0.4, 0.5, 0.75
     ]
   },
-  "write_mapping": { "kind": "identity" },
+  "write_mapping": {
+    "kind": "identity"
+  },
   "consumers": [
     {
-      "consumer_id": "dreamplace.overflow_predicate",
-      "event": "evaluated",
-      "role": "Overflow threshold used by nonlinear convergence and conditional density-weight updates.",
+      "consumer_id": "placeopt.target_overflow",
+      "event": "configured",
+      "role": "PlaceOpt uses stop_overflow when deciding when to end global placement. A smaller threshold can increase runtime.",
       "source_span_ids": [
-        "dreamplace.target_overflow.stop_predicate",
-        "dreamplace.target_overflow.update_mask"
+        "placeopt.target_overflow.config",
+        "placeopt.target_overflow.consumer"
       ]
     }
   ],
-  "runtime_probe_ids": ["dreamplace.overflow_predicate"],
+  "runtime_probe_ids": [],
   "source_spans": [
     {
-      "span_id": "dreamplace.target_overflow.report",
-      "role": "runtime_report_producer",
-      "file": "ecc/agent/data/parameter_runtime_observer.py",
-      "start": 1,
-      "end": 349,
-      "sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+      "span_id": "placeopt.target_overflow.config",
+      "role": "native_configuration",
+      "file": "ecc-placeopt/src/config/config_loader.cpp",
+      "start": 922,
+      "end": 922,
+      "sha256": "sha256:1320f722f03fa076ddddbb695163630e3ad2ad06af621ec3a78fddd72d11d5b1"
     },
     {
-      "span_id": "dreamplace.target_overflow.stop_predicate",
-      "role": "native_predicate",
-      "file": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/NonLinearPlace.py",
-      "start": 302,
-      "end": 351,
-      "sha256": "sha256:72e72ac9194d7cb9ebb63405a629a54dd2f6edc5d6eff1dac4d89cc04464e548"
-    },
-    {
-      "span_id": "dreamplace.target_overflow.update_mask",
+      "span_id": "placeopt.target_overflow.consumer",
       "role": "native_consumer",
-      "file": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/PlaceObj.py",
-      "start": 2172,
-      "end": 2179,
-      "sha256": "sha256:fb4aeb7734d852cb3da7d1efb3a98ba280b7bddf9bd3cbd150d2f8c19c1174a9"
+      "file": "ecc-placeopt/src/non_linear_place/global_place.cpp",
+      "start": 446,
+      "end": 476,
+      "sha256": "sha256:adb8d5880759ecd5b15880734a14772c8a2fa9a5a13b11ca07ff5f66e08f9b69"
     }
   ],
-  "review": { "status": "source-audited" },
+  "review": {
+    "status": "source-audited"
+  },
   "runtime_semantics": {
-    "mechanism": "Effectiveness is determined only by final placement overflow being strictly below the actual stop_overflow threshold; reading the threshold alone is insufficient.",
+    "mechanism": "PlaceOpt uses stop_overflow when deciding when to end global placement. A smaller threshold can increase runtime.",
     "source_span_ids": [
-      "dreamplace.target_overflow.stop_predicate",
-      "dreamplace.target_overflow.update_mask"
+      "placeopt.target_overflow.config",
+      "placeopt.target_overflow.consumer"
     ],
     "metric_relevance": [
       {
         "metric_id": "placement_overflow",
         "relation": "stopping_predicate",
-        "source_span_ids": ["dreamplace.target_overflow.stop_predicate"]
+        "source_span_ids": [
+          "placeopt.target_overflow.config",
+          "placeopt.target_overflow.consumer"
+        ]
       },
       {
         "metric_id": "placement_runtime",
         "relation": "stopping_predicate",
-        "source_span_ids": ["dreamplace.target_overflow.stop_predicate"]
+        "source_span_ids": [
+          "placeopt.target_overflow.config",
+          "placeopt.target_overflow.consumer"
+        ]
       }
     ],
     "interactions": [
       {
         "knob_id": "place.density_weight",
         "relation": "conditional_activation",
-        "source_span_ids": ["dreamplace.target_overflow.update_mask"]
+        "source_span_ids": [
+          "placeopt.target_overflow.config",
+          "placeopt.target_overflow.consumer"
+        ]
       }
     ]
   },
   "effectiveness_conditions": [
     {
-      "kind": "convergence_predicate",
-      "predicate": "Effectiveness is determined only by final placement overflow being strictly below the actual stop_overflow threshold; reading the threshold alone is insufficient.",
+      "kind": "target_overflow",
+      "predicate": "Compare the final density overflow with the threshold and check the stopping reason in the placement log.",
       "source_span_ids": [
-        "dreamplace.target_overflow.stop_predicate",
-        "dreamplace.target_overflow.update_mask"
+        "placeopt.target_overflow.config",
+        "placeopt.target_overflow.consumer"
       ]
     }
   ]

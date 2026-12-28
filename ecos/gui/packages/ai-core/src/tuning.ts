@@ -1,3 +1,4 @@
+import { activePlanStep } from './flowSteps.js'
 import { redactCopilotText } from './playbook.js'
 import type {
   StaPathAttribution,
@@ -245,8 +246,8 @@ export function mergeTuningTargets(
       Object.entries(overrides ?? {}).filter(([, v]) => v !== undefined),
     ),
     objective: overrides?.objective ?? 'balanced',
-    fromStep: overrides?.fromStep ?? 'synthesis',
-    toStep: overrides?.toStep ?? 'sta',
+    fromStep: activePlanStep(overrides?.fromStep ?? 'synthesis'),
+    toStep: activePlanStep(overrides?.toStep ?? 'sta'),
   }
   if (!metricKeys.some((key) => Number.isFinite(targets[key]))) {
     Object.assign(targets, { minSetupWnsNs: 0, minHoldWnsNs: 0, maxDrcCount: 0 })

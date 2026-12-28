@@ -374,7 +374,7 @@ it.each([
     },
   },
 ])(
-  'checks all settings in both modes including Sizer calibration %j',
+  'checks all settings in both modes including retired calibration %j',
   async (request) => {
     for (const mode of ['previewWorkspaceRepair', 'applyWorkspaceRepair'] as const) {
       for (const support of [

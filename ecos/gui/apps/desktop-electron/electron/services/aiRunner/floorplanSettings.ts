@@ -21,7 +21,7 @@ export interface FloorplanSettings {
 export const HOLD_RECIPE_ID: string = 'hold_closure_9t'
 
 const HOLD_SETTING =
-  /^(?:timing_optimization:)?(?:timing_opt|sizer(?:\.hold_stage)?)\.hold_margin=/
+  /^(?:(?:cts|routing|timing_optimization):)?(?:timing_opt|sizer(?:\.hold_stage)?)\.hold_margin=/
 
 export function allowsHoldRepair(set: string, current?: number | null) {
   if (!HOLD_SETTING.test(set)) return true
@@ -54,9 +54,15 @@ export function floorplanSettings(
   for (const record of records) {
     if (holdMargin === undefined) {
       const margin =
+        param(record, 'routing:timing_opt.hold_margin') ??
+        param(record, 'step_params.routing.timing_opt.hold_margin') ??
+        param(record, 'cts:timing_opt.hold_margin') ??
+        param(record, 'step_params.cts.timing_opt.hold_margin') ??
         param(record, 'timing_optimization:timing_opt.hold_margin') ??
         param(record, 'step_params.timing_optimization.timing_opt.hold_margin') ??
         param(record, 'timing_opt.hold_margin') ??
+        param(record, 'placeopt.hold_stage.hold_margin') ??
+        param(record, 'config_overrides.placeopt.hold_stage.hold_margin') ??
         param(record, 'sizer.hold_stage.hold_margin') ??
         param(record, 'config_overrides.sizer.hold_stage.hold_margin')
       if (margin != null) {

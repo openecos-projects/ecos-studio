@@ -187,7 +187,7 @@ it.each([
 )
 
 it.each([
-  ['Success', 'timing_optimization'],
+  ['Success', 'cts'],
   ['Failed', 'placement'],
 ])(
   'starts at the actual first reader after %s placement, preserving only the completed prefix',
@@ -204,22 +204,17 @@ it.each([
       'pre_floorplan',
       'placement',
       'cts',
-      'timing_optimization',
       'routing',
+      'filler',
       'sta',
       'emir',
     ].map((name) => ({ name, state: name === 'placement' ? placement : 'Success' }))
     const parameters = tuningParameters(
       [
         {
-          param: 'timing_opt.hold_margin',
-          firstAffected: 'timing_optimization',
-          support,
-        },
-        {
           param: 'cts.skew_bound',
           firstAffected: 'cts',
-          support: { ...support, consumption: 'not_consumed' },
+          support,
         },
       ],
       flow,
@@ -231,16 +226,14 @@ it.each([
         : outcome
     await h.client.startSession(h.auto())
     const done = (await h.wait('completed')).autopilot!
-    const margin = buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)
-      ? 'timing_opt.hold_margin=0.14'
-      : 'timing_opt.hold_margin=0.12'
+    const skew = 'cts.skew_bound=0.05'
     expect(done.repairHistory[0]).toMatchObject({
       fromStep: expected,
-      appliedSets: [margin],
+      appliedSets: [skew],
     })
     expect(h.launched.find((step) => step.key === 'repair-1')).toMatchObject({
       fromStep: expected,
-      sets: [margin],
+      sets: [skew],
     })
   },
 )
@@ -305,6 +298,36 @@ it('closes the active repair in the durable receipt on cancellation', async () =
   await h.start()
   expect((await h.wait('cancelled')).autopilot?.repairHistory).toEqual(a.repairHistory)
 })
+it.each([
+  ...['placement', 'cts', 'routing', 'filler', 'sta'].map((failedStep) => ({
+    failedStep,
+    completed: ['synthesis', 'placement', 'cts'],
+    skippedSteps: [],
+  })),
+  { failedStep: 'filler', completed: outcome.completed, skippedSteps: [] },
+  { failedStep: 'sta', completed: outcome.completed, skippedSteps: ['filler'] },
+])(
+  'never starts signoff repair without reliable filler completion ($failedStep failure, case $index)',
+  async ({ failedStep, completed, skippedSteps }) => {
+    await h.start()
+    h.respond = (s) =>
+      s.key === 'first_pass'
+        ? {
+            ...outcome,
+            ok: false,
+            failedStep,
+            completed,
+            skippedSteps,
+            category: 'hold_timing',
+          }
+        : outcome
+    await h.client.startSession(h.auto())
+    const a = (await h.wait('failed')).autopilot!
+    expect(a.repairHistory).toEqual([])
+    expect(a.timeline.some((e) => e.stage === 'repair')).toBe(false)
+    expect(h.launched.map((s) => s.key)).toEqual(['scout', 'first_pass'])
+  },
+)
 it('keeps missing gate evidence out of successful tapeout', async () => {
   await h.start()
   h.respond = () => ({ ...outcome, completed: ['synthesis', 'harden'] })
@@ -902,7 +925,7 @@ it('clears attached partial evidence before a failed resume launch', async () =>
 })
 
 it('uses an Anthropic planner proposal from fenced text after a thinking block', async () => {
-  const set = 'timing_opt.hold_margin=0.14'
+  const set = 'cts.skew_bound=0.04'
   const planner = createServer((request, response) => {
     request.resume()
     response.end(
@@ -1047,7 +1070,7 @@ it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or 
   const setupRepair = done.repairHistory[0]
   expect(setupRepair.category).toBe('setup_timing')
   expect(setupRepair.appliedSets).not.toContain('route.RT.-enable_timing=1')
-  expect(setupRepair.appliedSets).toContain('timing_opt.hold_margin=0.05')
+  expect(setupRepair.appliedSets).toContain('cts.skew_bound=0.06')
   expect(setupRepair.appliedSets).not.toContain('route.enable_timing=true')
   expect(
     done.repairHistory
@@ -1059,7 +1082,7 @@ it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or 
   expect(holdRepair.category).toBe('hold_timing')
   expect(
     holdRepair.appliedSets.filter((s) => s.startsWith('timing_opt.hold_margin=')),
-  ).toEqual(['timing_opt.hold_margin=0.14'])
+  ).toEqual([])
   expect(holdRepair.appliedSets.filter((s) => s.startsWith('cts.skew_bound='))).toEqual([
     buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)
       ? 'cts.skew_bound=0.05'

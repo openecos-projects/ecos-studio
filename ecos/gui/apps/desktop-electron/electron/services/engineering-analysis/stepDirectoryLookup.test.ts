@@ -22,8 +22,12 @@ it('uses the latest KLayout ledger directory and state, even when indices differ
   expect(() => step('../gds_lvs')).toThrow('Unknown analysis step')
 })
 
-it.for(['macroPlacement_dreamplace', 'macro_placement_dreamplace'])(
-  'recognizes legacy %s without a ledger and prefers the current ECC base',
+it.for([
+  'macro_placement_placeopt',
+  'macroPlacement_dreamplace',
+  'macro_placement_dreamplace',
+])(
+  'recognizes alternative %s without a ledger and prefers the current ECC base',
   async (legacy, ctx) => {
     const { put, workspacePath } = await fixture(ctx)
     await put('02_' + legacy + '/feature/macroPlacement.step.json', { legacy: true })

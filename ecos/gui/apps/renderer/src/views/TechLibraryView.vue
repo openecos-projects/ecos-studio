@@ -528,7 +528,7 @@ onMounted(() => {
       <p>
         {{
           error ||
-          'Expected a view package such as gcd_view or placement_dreamplace/output/gcd_placement_view.'
+          'Expected a view package such as gcd_view or 05_placement_placeopt/output/gcd_placement_view.'
         }}
       </p>
     </main>

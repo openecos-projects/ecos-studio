@@ -3,8 +3,12 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { ECC_STEP_DIRECTORIES } from './eccStepDirectories'
 import {
   ECC_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_FLOW_STEPS,
+  ECC_LEGACY_RETIRED_PERSISTED_STEPS,
+  isRetiredEccFlowStep,
   ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
   persistedStepName,
@@ -15,10 +19,23 @@ const GOLDEN_PATH = fileURLToPath(
 )
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, string>
 
-it('keeps the 22-step executable catalog ending at Harden', () => {
-  expect(ECC_FLOW_STEPS).toHaveLength(22)
+it('keeps the 17 standard steps plus optional LEC ending at Harden with ECC macro placement', () => {
+  expect(ECC_FLOW_STEPS.filter((step) => step !== 'lec')).toHaveLength(17)
+  for (const step of ['place', 'CTS', 'route']) {
+    expect(ECC_STEP_DIRECTORIES[step].tool).toBe('placeopt')
+  }
+  expect(ECC_FLOW_STEPS.some(isRetiredEccFlowStep)).toBe(false)
+  expect(ECC_LEGACY_RETIRED_FLOW_STEPS.map(persistedStepName)).toEqual(
+    ECC_LEGACY_RETIRED_PERSISTED_STEPS,
+  )
+  for (const step of ECC_LEGACY_RETIRED_FLOW_STEPS) {
+    expect(isRetiredEccFlowStep(step)).toBe(true)
+    expect(isRetiredEccFlowStep(persistedStepName(step))).toBe(true)
+    expect(flowStepNameMatches(persistedStepName(step), step)).toBe(true)
+  }
   expect(ECC_FLOW_STEPS.at(-1)).toBe('Harden')
   expect(ECC_FLOW_STEPS).toContain('macroPlacement')
+  expect(ECC_STEP_DIRECTORIES.macroPlacement.tool).toBe('ecc')
 })
 
 describe('ECC_PERSISTED_STEP_NAMES', () => {
@@ -29,6 +46,7 @@ describe('ECC_PERSISTED_STEP_NAMES', () => {
   it('covers every catalog stage plus the Floorplan pseudo-target in order', () => {
     expect(Object.keys(ECC_PERSISTED_STEP_NAMES)).toEqual([
       ...ECC_FLOW_STEPS,
+      ...ECC_LEGACY_RETIRED_FLOW_STEPS,
       'Floorplan',
     ])
   })

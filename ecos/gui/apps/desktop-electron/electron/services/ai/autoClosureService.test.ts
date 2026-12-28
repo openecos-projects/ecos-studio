@@ -220,7 +220,6 @@ it('rebuilds the exact 9T presets in main with an already-mapped candidate prefi
   expect(runner.create).toHaveBeenCalledWith(root, 'cand_closure_9t_timing_9t', [
     'floorplan.core_util=0.3',
     'placement:place.target_density=0.65',
-    'timing_opt.hold_margin=0.05',
     'cts.skew_bound=0.06',
     'cts.max_fanout=16',
     'placement:place.stop_overflow=0.08',
@@ -336,7 +335,7 @@ it('resolves Hold defaults from the current source and rejects an obsolete selec
   const home = join(root, 'source/home')
   await writeFile(
     join(home, 'params.toml'),
-    '[params.config_overrides.sizer.hold_stage]\nhold_margin = 0.2\n',
+    '[params.config_overrides.placeopt.hold_stage]\nhold_margin = 0.2\n',
   )
   await writeFile(
     join(home, 'flow.json'),
@@ -347,7 +346,8 @@ it('resolves Hold defaults from the current source and rejects an obsolete selec
         'pre_floorplan',
         'placement',
         'cts',
-        'timing_optimization',
+        'routing',
+        'filler',
         'sta',
         'drc',
       ].map((name) => ({ name, state: 'Success' })),
@@ -389,7 +389,7 @@ it('resolves Hold defaults from the current source and rejects an obsolete selec
     expect(forks[0]).toMatchObject({
       fromStep: 'cts',
       expectedSourceRevision: 42,
-      sets: ['timing_opt.hold_margin=0.28', 'cts.skew_bound=0.05'],
+      sets: ['cts.skew_bound=0.05'],
     })
   } else expect(forks[0].workspaceId).toBe('cand_batch_balanced')
 })

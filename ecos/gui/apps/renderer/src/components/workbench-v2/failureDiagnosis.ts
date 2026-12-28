@@ -1,5 +1,6 @@
+import { activePlanStep } from '@ecos/ai-core/autopilot'
 import { sanitizeDiagnosticText } from '@ecos-studio/shared'
-import { sizerOverflow } from './utilizationRescue'
+import { physicalOverflow } from './utilizationRescue'
 import type {
   DiagnosticConfidence,
   PersistedStepFailure,
@@ -219,7 +220,7 @@ export function diagnoseFailure(
   const message = failure?.message ?? input.message
   const excerpt = errors.length ? errors : lines.slice(-6)
   const text = [message, input.logs].filter(Boolean).join('\n')
-  const overflowPct = sizerOverflow(
+  const overflowPct = physicalOverflow(
     input.step,
     failure,
     [text, input.message, input.hint].join('\n'),
@@ -279,11 +280,16 @@ export function diagnoseFailure(
           ui_target: actionHint,
         },
       ]
+  const recoveryStartStep = overflowPct
+    ? 'pre_floorplan'
+    : failure?.recovery_start_step
+      ? activePlanStep(failure.recovery_start_step)
+      : undefined
   const localized = localizeDiagnostic(
     code,
     facts,
     resolvedActions,
-    failure?.recovery_start_step,
+    recoveryStartStep,
     label,
   )
   const rawSummary = (failure?.summary || message?.trim() || '').trim() || undefined
@@ -322,7 +328,7 @@ export function diagnoseFailure(
     causeStep: macro ? 'macro_placement' : (failure?.cause_step ?? input.step),
     affectedSteps: failure?.affected_steps,
     blockedSteps: failure?.blocked_steps,
-    recoveryStartStep: overflowPct ? 'pre_floorplan' : failure?.recovery_start_step,
+    recoveryStartStep,
     substage: failure?.substage,
     facts,
     overflowPct,

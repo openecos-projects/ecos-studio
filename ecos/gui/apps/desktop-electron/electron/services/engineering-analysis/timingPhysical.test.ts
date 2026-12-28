@@ -4,7 +4,7 @@ import { fixture } from './fixture'
 
 it('converts CTS network and longest net DBU to µm once using the workspace scale', async (ctx) => {
   const { put, read } = await fixture(ctx)
-  const cts = '08_cts_ecc/feature/cts'
+  const cts = '06_cts_placeopt/feature/cts'
   await put(cts + '.step.json', {
     cts: { total_clock_wirelength: 143025660, max_clock_wirelength: 427037 },
   })
@@ -12,7 +12,7 @@ it('converts CTS network and longest net DBU to µm once using the workspace sca
   const expected = { totalClockWirelength: 143025.66, maxClockWirelength: 427.037 }
   expect(await lengths()).toMatchObject(expected)
   await put(cts + '.db.json', { 'Design Layout': { design_dbu: -1 } })
-  await put('11_routing_ecc/feature/routing.db.json', {
+  await put('07_routing_placeopt/feature/routing.db.json', {
     'Design Layout': { design_dbu: 2000 },
   })
   expect(await lengths()).toMatchObject({
@@ -130,7 +130,7 @@ it('uses only executed STA corners for timing and RCX even in a power-only reque
       },
     ],
   })
-  await put('08_cts_ecc/feature/cts.step.json', {
+  await put('06_cts_placeopt/feature/cts.step.json', {
     cts: {
       buffer_num: 760,
       timing_quality: {
@@ -221,16 +221,16 @@ it('uses only executed STA corners for timing and RCX even in a power-only reque
 
 it('converts placement DBU once, preserves routed microns, iDB subsets and the overflow bin', async (ctx) => {
   const { put, read } = await fixture(ctx)
-  await put('06_placement_dreamplace/feature/placement.db.json', {
+  await put('05_placement_placeopt/feature/placement.db.json', {
     'Design Layout': { design_dbu: 1000 },
   })
-  await put('06_placement_dreamplace/feature/placement.map.json', {
+  await put('05_placement_placeopt/feature/placement.map.json', {
     Wirelength: { HPWL: 3463477784, FLUTE: 4153567628, GRWL: 4150125000 },
   })
-  await put('07_diff_sizing_dreamplace/feature/diff_sizing.map.json', {
+  await put('06_cts_placeopt/feature/cts.map.json', {
     Congestion: { overflow: { total: { horizontal: 2, vertical: 5 } } },
   })
-  await put('11_routing_ecc/feature/routing.db.json', {
+  await put('07_routing_placeopt/feature/routing.db.json', {
     'Design Layout': {
       design_dbu: 2000,
       core_usage: 0.3,
@@ -255,7 +255,7 @@ it('converts placement DBU once, preserves routed microns, iDB subsets and the o
       cut_layers: [{ layer_name: 'VIA1', via_num: 405056 }],
     },
   })
-  await put('11_routing_ecc/feature/routing.step.json', {
+  await put('07_routing_placeopt/feature/routing.step.json', {
     routing: {
       VR: { total_wire_length: 4499961 },
       DR: [
@@ -272,7 +272,7 @@ it('converts placement DBU once, preserves routed microns, iDB subsets and the o
   const { physical } = await read('physical')
   expect(physical).toMatchObject({
     available: true,
-    sourceStepId: '11_routing_ecc',
+    sourceStepId: '07_routing_placeopt',
     area: {
       logicCount: 90,
       clockSubsetCount: 15,
@@ -304,6 +304,10 @@ it('converts placement DBU once, preserves routed microns, iDB subsets and the o
     ],
   })
   expect(physical?.wirelength.detourRatio).toBeCloseTo(4499961.075 / 3463477.784, 12)
+  expect(physical?.congestionByStep.map((row) => row.stepId)).toEqual([
+    'placement',
+    'cts',
+  ])
   expect(physical?.congestionByStep[1].vhRatio).toBe(2.5)
 })
 

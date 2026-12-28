@@ -1,3 +1,4 @@
+import { normalizeAutopilotStepToken } from './flowSteps.js'
 /** Planning policy for new ICS55 v2 designs. Existing and fixed outlines take precedence. */
 export const ICS55_DEFAULT_CORE_UTIL = 0.45
 export const ICS55_AUTO_CORE_UTIL_FLOOR = 0.4
@@ -60,6 +61,7 @@ const utilizationScopes = [
   ['cts'],
   ['diff_sizing', 'diff_opt'],
   ['placement'],
+  ['preplace'],
   floorplanScopes,
   ['macro_placement'],
   ['pre_floorplan'],
@@ -92,8 +94,12 @@ function readingValue(row: Reading, ratio: boolean): number | null {
  * Exclude filler and signoff repetitions of the same physical design.
  */
 export function readPpaPhysicalMetrics(readings: readonly Reading[]) {
+  const normalized = readings.map((row) => ({
+    ...row,
+    scope: normalizeAutopilotStepToken(row.scope),
+  }))
   function at(ids: string[], checkpoints: string[][], ratio = false) {
-    const candidates = readings.filter((row) => ids.includes(row.id))
+    const candidates = normalized.filter((row) => ids.includes(row.id))
     for (const aliases of checkpoints) {
       const group = candidates.filter((row) => aliases.includes(row.scope ?? ''))
       if (!group.length) continue
@@ -112,7 +118,7 @@ export function readPpaPhysicalMetrics(readings: readonly Reading[]) {
       : measured
   const core = at(
     ['core_utilization'],
-    [['pre_floorplan'], floorplanScopes, [''], ['placement']],
+    [['pre_floorplan'], floorplanScopes, [''], routeScopes, ['cts'], ['placement']],
     true,
   )
   return {

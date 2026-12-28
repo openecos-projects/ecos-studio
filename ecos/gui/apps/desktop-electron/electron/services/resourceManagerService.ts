@@ -386,9 +386,9 @@ const ECOSUP_STANDALONE_TOOL_META: Readonly<
     description: 'Local EDA Agent & ECC MCP runtime managed by ecosup.',
     category: 'agent',
   },
-  'ecc-sizer': {
-    display_name: 'ECC Sizer',
-    description: 'Gate sizing and timing optimization engine managed by ecosup.',
+  'ecc-placeopt': {
+    display_name: 'ECC PlaceOpt',
+    description: 'Placement, clock tree synthesis and routing engine managed by ecosup.',
     category: 'backend',
   },
 }

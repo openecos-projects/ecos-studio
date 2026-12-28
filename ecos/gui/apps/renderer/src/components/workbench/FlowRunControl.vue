@@ -73,7 +73,7 @@ import ExperimentCard from '../workbench-v2/ExperimentCard.vue'
 import { useWorkbenchI18n } from '../workbench-v2/workbenchV2I18n'
 import { normalizeLocalPath } from '@ecos-studio/shared'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
-import { StateEnum } from '@/api/type'
+import { isHistoricalStep, StateEnum } from '@/api/type'
 import { useCurrentStage } from '@/composables/useCurrentStage'
 import { useFlowRunner } from '@/composables/useFlowRunner'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
@@ -157,6 +157,9 @@ const flowRunControlBusy = computed(
   () =>
     preparingRerun.value ||
     isRunning.value ||
+    dynamicFlowStages.value.some((stage) =>
+      isHistoricalStep(stage.stepId ?? stage.path),
+    ) ||
     dynamicFlowStages.value.some((stage) => flowNodeStatus(stage.state) === 'running') ||
     chipViewerSaving.value,
 )

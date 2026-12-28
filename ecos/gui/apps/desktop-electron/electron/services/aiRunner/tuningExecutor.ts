@@ -1,4 +1,5 @@
 import {
+  activePlanStep,
   buildIcs55_9tClosureRecipes,
   isConfirmedCongestion,
   isUnsupportedTuningKey,
@@ -197,7 +198,7 @@ function prune(ctx: ExecutionContext, outcome: EccOutcome, step: string) {
     }
   }
 }
-function recordPreRouteRisk(ctx: ExecutionContext, outcome: EccOutcome) {
+function recordPreRouteRisk(ctx: ExecutionContext, outcome: EccOutcome, stage: string) {
   const m = outcome.metrics
   const measured = readPreRouteWarning({
     priors: ctx.job.priors,
@@ -205,14 +206,14 @@ function recordPreRouteRisk(ctx: ExecutionContext, outcome: EccOutcome) {
     setupWnsNs: m.setupWns,
     clockPeriodNs: outcome.clockPeriodNs,
     completedSteps: outcome.completed,
-    currentStep: 'timing_optimization',
+    currentStep: stage,
   })
   if (measured || outcome.completed.includes('routing')) return measured
   // Preserve a legacy QoR PRUNE as evidence only. Never run its suggested action.
   const warning = outcome.preRouteEarlyWarning
   if (!warning?.triggered) return null
   return {
-    stage: 'timing_optimization',
+    stage,
     reason: 'pre_route_risk' as const,
     autoStop: false as const,
     stdCellUtilization: m.stdCellUtilization ?? null,
@@ -231,13 +232,13 @@ async function targetStep(ctx: ExecutionContext, workspaceId: string, preferred:
     workspaceId,
     preferred,
   )
-  return persistedStepName(resolved ?? fallback)
+  return activePlanStep(resolved ?? fallback)
 }
 async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
   const t = ctx.job.tuning!
   const { enableStagePruning, enableSynthesisScreen, enablePreRouteCongestionGate } =
     t.budget
-  const from = persistedStepName(c.fromStep ?? t.targets.fromStep)
+  const from = activePlanStep(c.fromStep ?? t.targets.fromStep)
   const to = await targetStep(
     ctx,
     c.parentWorkspaceId ?? t.sourceWorkspaceId,
@@ -255,33 +256,40 @@ async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
       source,
       parameters: await ctx.ecc.tuningParameters(t.projectRoot, source, ctx.signal),
     }
+  // Only inspect a historical checkpoint when recovering its recorded result.
+  // A new run always uses the active PlaceOpt CTS checkpoint.
+  const checkpoint = ctx.job.outcomes[c.workspaceId + '-timing_optimization']
   const stages = []
   if (enableStagePruning) {
     if (enableSynthesisScreen && from === 'synthesis' && to !== from)
       stages.push('synthesis')
     if (
       enablePreRouteCongestionGate &&
-      (ctx.tuningScope?.parameters.includes('timing_optimization') ?? true) &&
-      steps.indexOf(from) <= steps.indexOf('timing_optimization') &&
-      steps.indexOf(to) > steps.indexOf('timing_optimization')
+      (checkpoint || (ctx.tuningScope?.parameters.includes('cts') ?? true)) &&
+      steps.indexOf(from) <= steps.indexOf('cts') &&
+      steps.indexOf(to) > steps.indexOf('cts')
     )
-      stages.push('timing_optimization')
+      stages.push('cts')
   }
   stages.push(to)
   c.status = 'running'
   for (const [index, step] of stages.entries()) {
-    const key = c.workspaceId + '-' + step
-    c.currentStep = step
+    const historical = step === 'cts' && step !== to ? checkpoint : undefined
+    const stage = historical ? 'timing_optimization' : step
+    const key = c.workspaceId + '-' + stage
+    c.currentStep = stage
     c.funnelStage = step === 'synthesis' ? 'synthesis_screen' : 'full_candidate'
     c.jobId = runIdFor(t.id, key)
-    const outcome = await ctx.run({
-      workspaceId: c.workspaceId,
-      key,
-      sourceWorkspaceId: c.parentWorkspaceId!,
-      fromStep: index ? undefined : from,
-      toStep: step,
-      sets: index ? [] : c.sets,
-    })
+    const outcome =
+      historical ??
+      (await ctx.run({
+        workspaceId: c.workspaceId,
+        key,
+        sourceWorkspaceId: c.parentWorkspaceId!,
+        fromStep: index ? undefined : from,
+        toStep: step,
+        sets: index ? [] : c.sets,
+      }))
     c.metrics = outcome.metrics
     c.completedSteps = outcome.completed.length
     if (!outcome.ok) {
@@ -289,8 +297,7 @@ async function evaluate(ctx: ExecutionContext, c: TuningCandidateRecord) {
       c.failureSummary = outcome.failedStep ?? 'ECC failed'
       break
     }
-    if (step === 'timing_optimization')
-      c.preRouteWarning = recordPreRouteRisk(ctx, outcome)
+    if (step === 'cts') c.preRouteWarning = recordPreRouteRisk(ctx, outcome, stage)
     if (index < stages.length - 1) c.pruneDetails = prune(ctx, outcome, step)
     if (c.pruneDetails) {
       c.status = 'pruned'

@@ -43,7 +43,7 @@ describe('createBackendRuntimeEventClient', () => {
         kind: 'flow',
         operationId: 'operation-1',
         origin: 'gui',
-        payload: { sourceType: 'step.started', step: 'Place', tool: 'dreamplace' },
+        payload: { sourceType: 'step.started', step: 'Place', tool: 'placeopt' },
         sequence: 7,
         timestamp: 1,
         type: 'execution.progress',

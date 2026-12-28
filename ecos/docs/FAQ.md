@@ -7,7 +7,7 @@
 ECOS Studio is a desktop environment for project and workspace management,
 RTL-to-GDS execution through ECC, native layout viewing, and Agent-assisted
 workflows. The Linux package includes the Agent, Chip Viewer, `ecosup` and
-an offline Sizer seed. Open [Resource Manager](user-guide.md#managing-resources)
+an offline PlaceOpt seed. Open [Resource Manager](user-guide.md#managing-resources)
 to reuse compatible ECC CLI assets, choose an ICS55 9T tier and install or
 import additional tools, PDKs and templates.
 
@@ -116,14 +116,21 @@ progress, include the log and **Help → About → Copy version info** in an iss
 [#48](https://github.com/openecos-projects/ecos-studio/issues/48) describes an
 older timeout issue.
 
-**Q: DreamPlace placement fails with "overflow is significant" or HPWL is infinity/nan**
+**Q: How do I troubleshoot a failed PlaceOpt step?**
 
-High core utilization or target density can prevent placement from converging.
-Open [Parameters & Recipes](user-guide.md#configuring-the-flow) in the backend
-workspace. Under **Floorplan**, try lowering Core Utilization. Under **Placement**,
-try lowering Target Density, increasing Cell Padding, or enabling routability
-optimization. Save the changes and rerun the affected steps. See
-[#50](https://github.com/openecos-projects/ecos-studio/issues/50) for details.
+Open **Log** on the failed placement, CTS or routing card. If the executable
+cannot start, check the installed tools in **Resource Manager**. For a
+development installation, verify that `CHIPCOMPILER_ECC_PLACEOPT_ROOT`
+contains an executable `bin/ecc-placeopt` and `share/ecc-placeopt/build-manifest.json`.
+Check for a stale `ECC_PLACEOPT_BINARY` override. If placement reports
+density overflow, open [Parameters & Recipes](user-guide.md#configuring-the-flow)
+and review Core Utilization and Target Density before rerunning placement.
+
+**Q: Can I resume a historical 21- or 22-step workspace?**
+
+Studio opens historical 21- and 22-step workspaces read-only so you can review
+saved reports and layouts. Create a new workspace under the same project
+to run the 17-step PlaceOpt flow.
 
 **Q: How do I enable Electron host diagnostic logs?**
 

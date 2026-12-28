@@ -57,7 +57,7 @@ describe('step parameter metadata', () => {
       'demo.hidden',
     ])
     expect(
-      filterStepParameters(keys, { ...options, query: 'movable node area' }),
+      filterStepParameters(keys, { ...options, query: 'spread movable cells' }),
     ).toEqual(['place.target_density'])
     expect(filterStepParameters(keys, { ...options, query: 'demo.param' })).toEqual([
       'demo.param',

@@ -1,8 +1,9 @@
 import {
-  flowStepRegistry,
+  activeFlowStepRegistry,
   normalizeProjectManifestFlowStep,
   type SweepBatchRecord,
 } from '@ecos-studio/shared'
+import { isHistoricalStep } from '@/api/type'
 import { finiteMetric } from './specContract'
 import { parameterKeyPattern } from './workspaceCompare'
 
@@ -43,6 +44,13 @@ function normalizedKey(key: string): string {
   return key === 'config.placement.density' ? densityKey : key.trim()
 }
 
+function historicalParameter(key: string): boolean {
+  return key.split(':').some((part) => {
+    const group = part.replace(/^config\./, '').split('.')[0]
+    return isHistoricalStep(group) || /^(timing_opt|dreamplace|sizer)$/i.test(group ?? '')
+  })
+}
+
 function affectedStep(key: string): string {
   const parts = normalizedKey(key).split('.')
   return startByPrefix[parts[0] === 'config' ? parts[1]! : parts[0]!] ?? 'Synth'
@@ -54,7 +62,7 @@ export function earliestAffectedStep(
 ): string {
   const earliest = keys.map(affectedStep)
   if (requested) earliest.push(normalizeProjectManifestFlowStep(requested))
-  return flowStepRegistry.find(({ id }) => earliest.includes(id))?.id ?? 'Synth'
+  return activeFlowStepRegistry.find(({ id }) => earliest.includes(id))?.id ?? 'Synth'
 }
 
 export function uniqueWorkspaceId(preferred: string, occupied: Set<string>): string {
@@ -78,6 +86,7 @@ export function planRecipeSweep(input: {
   const prefix = input.prefix.trim()
   if (!input.sourceWorkspaceId) return { error: 'source' }
   if (!/^[a-z][a-z0-9_-]{0,39}$/i.test(prefix)) return { error: 'prefix' }
+  if (input.changes.some(({ key }) => historicalParameter(key))) return { error: 'key' }
   if (!input.changes.length) return { error: 'values' }
   const occupied = new Set(input.occupiedIds.map((id) => id.toLowerCase()))
   const variants = (['current', 'proposed'] as const).map((version, index) => ({
@@ -115,7 +124,7 @@ export function planParameterSweep(input: {
   const key = input.kind === 'frequency' ? frequencyKey : normalizedKey(input.key.trim())
   if (!input.sourceWorkspaceId) return { error: 'source' }
   if (!/^[a-z][a-z0-9_-]{0,39}$/i.test(prefix)) return { error: 'prefix' }
-  if (!parameterKeyPattern.test(key)) return { error: 'key' }
+  if (!parameterKeyPattern.test(key) || historicalParameter(key)) return { error: 'key' }
   const values = input.values.split(',').map((value) => value.trim())
   if (
     values.length < 2 ||

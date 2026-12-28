@@ -35,6 +35,8 @@ interface AgentProbe {
   cloudProxyAvailable: boolean
   missingCapabilities: string[]
   eccVersion: string | null
+  placeoptAvailable?: boolean
+  placeoptVersion?: string | null
 }
 
 const execute = promisify(execFile)
@@ -137,6 +139,10 @@ function parseProbe(stdout: string): AgentProbe {
     typeof data.cloudProxyAvailable !== 'boolean' ||
     !Array.isArray(data.missingCapabilities) ||
     !data.missingCapabilities.every((v: unknown) => typeof v === 'string') ||
+    !(
+      data.placeoptAvailable === undefined || typeof data.placeoptAvailable === 'boolean'
+    ) ||
+    !(data.placeoptVersion == null || typeof data.placeoptVersion === 'string') ||
     !(data.eccVersion == null || typeof data.eccVersion === 'string')
   )
     throw Error('Invalid ecos-agent v1 probe response.')

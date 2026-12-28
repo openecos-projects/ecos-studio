@@ -1,3 +1,5 @@
+import { isRetiredEccFlowStep } from './eccRetiredSteps.ts'
+
 /**
  * Canonical ECC step-directory vocabulary shared by the Electron main process
  * and the renderer.
@@ -13,14 +15,11 @@
 interface EccStepDirectoryRow {
   /** The step name ECC persists in `home/flow.json` after the rename (`cts`). */
   readonly persisted: string
-  /** The EDA tool the step runs on (`ecc` in `cts_ecc`). */
+  /** The EDA tool the step runs on (`placeopt` in `cts_placeopt`). */
   readonly tool: string
-  /** Unindexed step-directory stem after the rename (`cts_ecc`). */
+  /** Unindexed step-directory stem after the rename (`cts_placeopt`). */
   readonly base: string
-  /**
-   * Pre-rename directory stems (`CTS_ecc`), longest-lived first. Empty when
-   * the stem never moved.
-   */
+  /** Alternative or historical directory stems, including optional macro tools. */
   readonly legacy: readonly string[]
 }
 
@@ -43,7 +42,11 @@ export const ECC_STEP_DIRECTORIES: Readonly<Record<string, EccStepDirectoryRow>>
     persisted: 'macro_placement',
     tool: 'ecc',
     base: 'macro_placement_ecc',
-    legacy: ['macroPlacement_dreamplace', 'macro_placement_dreamplace'],
+    legacy: [
+      'macro_placement_placeopt',
+      'macroPlacement_dreamplace',
+      'macro_placement_dreamplace',
+    ],
   },
   postFloorplan: {
     persisted: 'post_floorplan',
@@ -59,9 +62,9 @@ export const ECC_STEP_DIRECTORIES: Readonly<Record<string, EccStepDirectoryRow>>
   },
   place: {
     persisted: 'placement',
-    tool: 'dreamplace',
-    base: 'placement_dreamplace',
-    legacy: ['place_dreamplace'],
+    tool: 'placeopt',
+    base: 'placement_placeopt',
+    legacy: ['placement_dreamplace', 'place_dreamplace'],
   },
   diff_sizing: {
     persisted: 'diff_sizing',
@@ -69,7 +72,12 @@ export const ECC_STEP_DIRECTORIES: Readonly<Record<string, EccStepDirectoryRow>>
     base: 'diff_sizing_dreamplace',
     legacy: ['diff_sizing_dreamplace'],
   },
-  CTS: { persisted: 'cts', tool: 'ecc', base: 'cts_ecc', legacy: ['CTS_ecc'] },
+  CTS: {
+    persisted: 'cts',
+    tool: 'placeopt',
+    base: 'cts_placeopt',
+    legacy: ['cts_ecc', 'CTS_ecc'],
+  },
   legalization: {
     persisted: 'legalization',
     tool: 'dreamplace',
@@ -84,9 +92,9 @@ export const ECC_STEP_DIRECTORIES: Readonly<Record<string, EccStepDirectoryRow>>
   },
   route: {
     persisted: 'routing',
-    tool: 'ecc',
-    base: 'routing_ecc',
-    legacy: ['route_ecc'],
+    tool: 'placeopt',
+    base: 'routing_placeopt',
+    legacy: ['routing_ecc', 'route_ecc'],
   },
   filler: {
     persisted: 'filler',
@@ -137,7 +145,7 @@ export const ECC_STEP_DIRECTORIES: Readonly<Record<string, EccStepDirectoryRow>>
  *
  * Owned by ECC `chipcompiler/rtl2gds/builder.py::_RTL2GDS_CHAIN`. ECC prefixes
  * recorded step directories with the step's position in the flow it built
- * (`06_placement_dreamplace`), and that position is ledger-local: inserted or
+ * (`05_placement_placeopt`), and that position is ledger-local: inserted or
  * skipped steps renumber it. This table is therefore only the canonical
  * full-flow fallback spelling; a recorded `directory` always wins.
  */
@@ -146,25 +154,46 @@ export const ECC_STEP_FLOW_INDEX: Readonly<Record<string, number>> = {
   preFloorplan: 2,
   macroPlacement: 3,
   postFloorplan: 4,
-  preplace: 5,
-  place: 6,
-  diff_opt: 7,
-  diff_sizing: 8,
-  CTS: 9,
-  legalization: 10,
-  'Timing optimization': 11,
-  route: 12,
-  filler: 13,
-  lvs: 14,
-  drc: 15,
-  antennaCheck: 16,
-  postRouteLec: 17,
-  RCX: 18,
-  sta: 19,
-  powerAnalysis: 20,
-  emir: 21,
-  Harden: 22,
+  place: 5,
+  CTS: 6,
+  route: 7,
+  filler: 8,
+  lvs: 9,
+  drc: 10,
+  antennaCheck: 11,
+  postRouteLec: 12,
+  RCX: 13,
+  sta: 14,
+  powerAnalysis: 15,
+  emir: 16,
+  Harden: 17,
 }
+
+// Only used when a historical ledger omits the directory for a requested step.
+const legacyChain: readonly string[] = [
+  'Synthesis',
+  'preFloorplan',
+  'macroPlacement',
+  'postFloorplan',
+  'preplace',
+  'place',
+  'diff_opt',
+  'diff_sizing',
+  'CTS',
+  'legalization',
+  'Timing optimization',
+  'route',
+  'filler',
+  'lvs',
+  'drc',
+  'antennaCheck',
+  'postRouteLec',
+  'RCX',
+  'sta',
+  'powerAnalysis',
+  'emir',
+  'Harden',
+]
 
 /** Optional KLayout artifacts. Their presence does not authorize running a step. */
 export const ECC_POST_HARDEN_STEPS = [
@@ -228,15 +257,51 @@ function directoryRow(step: string): { stage: string; row: EccStepDirectoryRow }
   return found
 }
 
+/** The pre-rename stem (`place_dreamplace`); equals the base when it never moved. */
+function eccStepLegacyDirectory(step: string): string {
+  const { stage, row } = directoryRow(step)
+  return row.legacy.find((stem) => stem.startsWith(stage + '_')) ?? row.base
+}
+
 /**
- * The canonical full-flow directory (`06_placement_dreamplace`): the base
+ * The canonical full-flow directory (`05_placement_placeopt`): the base
  * prefixed with the step's rtl2gds chain position when it has one.
  */
 export function eccStepDirectoryCanonical(step: string): string {
   const { stage, row } = directoryRow(step)
-  const index = ECC_STEP_FLOW_INDEX[stage] ?? postHardenIndices.get(stage)
-  return index === undefined ? row.base : `${String(index).padStart(2, '0')}_${row.base}`
+  return indexedDirectory(stage, row.base, isRetiredEccFlowStep(stage))
 }
+
+function indexedDirectory(
+  stage: string,
+  stem: string,
+  historical: boolean,
+  flowSteps?: readonly EccFlowStepDirectoryRecord[],
+): string {
+  let index = historical
+    ? [...legacyChain, ...ECC_POST_HARDEN_STEPS].indexOf(stage) + 1
+    : (ECC_STEP_FLOW_INDEX[stage] ?? postHardenIndices.get(stage))
+  // The 21-step ledger has only one differential stage. The 22-step
+  // variant has both diff_opt and diff_sizing before CTS.
+  if (historical && flowSteps && index > legacyChain.indexOf('diff_opt') + 1) {
+    const names = new Set(flowSteps.map((item) => normalizeName(item.name)))
+    if (names.has('diffsizing') && !names.has('diffopt')) index--
+  }
+  return index ? String(index).padStart(2, '0') + '_' + stem : stem
+}
+
+function historicalStem(row: EccStepDirectoryRow): string {
+  return row.tool === 'placeopt' ? row.legacy[0] : row.base
+}
+
+/** Full 22-step paths for read-only historical report fallbacks. */
+export const legacyDirectoryRecords = legacyChain.map((stage) => {
+  const row = ECC_STEP_DIRECTORIES[stage]
+  return {
+    name: row.persisted,
+    directory: indexedDirectory(stage, historicalStem(row), true),
+  }
+})
 
 function recordedDirectory(
   record: EccFlowStepDirectoryRecord | undefined,
@@ -263,13 +328,9 @@ function recordMatchesRow(
  * Resolve the step directory a workspace uses, mirroring ECC
  * `data/step/directories.py`.
  *
- * 1. the latest matching `home/flow.json` record supplies the directory;
- * 2. a record that predates the rename (`place`) keeps the pre-rename stems
- *    (`place_dreamplace`) and one that names the step in the persisted
- *    spelling (`placement`) keeps the unindexed post-rename stem
- *    (`placement_dreamplace`) — the static stand-in for the Python owner's
- *    presence-aware fallback over these same stems;
- * 3. otherwise the canonical post-rename spelling.
+ * The latest matching record wins. For missing paths, distinguish pre-rename
+ * spellings, the old physical chain, and current PlaceOpt ledgers. Only use
+ * known tool stems, never an unchecked tool string as a path.
  */
 export function resolveEccStepDirectory(
   step: string,
@@ -279,10 +340,32 @@ export function resolveEccStepDirectory(
   const record = flowSteps?.findLast((item) => recordMatchesRow(item, stage, row))
   const recorded = recordedDirectory(record)
   if (recorded) return recorded
-  if (flowSteps?.length && !flowSteps.some((item) => recordedDirectory(item))) {
-    const persistedSpelling =
-      typeof record?.name === 'string' && record.name === row.persisted
-    return persistedSpelling ? row.base : (row.legacy[0] ?? row.base)
+  if (flowSteps?.length) {
+    const indexed = flowSteps.some((item) => recordedDirectory(item))
+    const historical =
+      isRetiredEccFlowStep(stage) ||
+      flowSteps.some(
+        (item) =>
+          (typeof item.name === 'string' && isRetiredEccFlowStep(item.name)) ||
+          item.tool === 'dreamplace' ||
+          item.tool === 'sizer' ||
+          /_(?:dreamplace|sizer)$|^(?:\d+_)?(?:cts|routing|route)_ecc$/i.test(
+            recordedDirectory(item) ?? '',
+          ),
+      )
+    const preRename = record?.name === stage && stage !== row.persisted
+    const tool = typeof record?.tool === 'string' ? record.tool.toLowerCase() : ''
+    const candidates = [row.base, ...row.legacy]
+    const named = preRename ? stage : row.persisted
+    const stem =
+      candidates.find((candidate) => candidate === named + '_' + tool) ??
+      candidates.find((candidate) => candidate === row.persisted + '_' + tool) ??
+      (preRename
+        ? eccStepLegacyDirectory(stage)
+        : historical
+          ? historicalStem(row)
+          : row.base)
+    return indexed ? indexedDirectory(stage, stem, historical, flowSteps) : stem
   }
   return eccStepDirectoryCanonical(step)
 }

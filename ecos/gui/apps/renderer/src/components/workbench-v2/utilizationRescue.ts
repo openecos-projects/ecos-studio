@@ -1,13 +1,14 @@
 import { utilizationOverflow, utilizationRescue } from '@ecos/ai-core/diagnosis'
 import type { PersistedStepFailure } from '@ecos-studio/shared'
 
-export function sizerOverflow(
+export function physicalOverflow(
   step: string | undefined,
   failure: PersistedStepFailure | null | undefined,
   text: string,
 ) {
   const evidence = [
     step,
+    /^(place|placement|cts|route|routing)$/i.test(step ?? '') ? 'PlaceOpt' : '',
     failure?.kind,
     failure?.code,
     /timing[_ ]?optimization|preplace/i.test(step ?? '') ? 'Sizer' : '',

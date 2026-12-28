@@ -14,7 +14,7 @@ it('passes the Replay toggle using the ECC catalog key and preserves the selecte
     flow_config: {
       start_step: 'postFloorplan',
       end_step: 'place',
-      steps: ['postFloorplan', 'preplace', 'place'],
+      steps: ['postFloorplan', 'place'],
     },
   }
   const baseline = backendWorkspaceOptions(

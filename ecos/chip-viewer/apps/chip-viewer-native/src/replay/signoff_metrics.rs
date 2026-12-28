@@ -77,6 +77,8 @@ pub(super) fn stage(name: &str) -> String {
     match crate::replay::step_kind(name).as_str() {
         "synthesis" | "synth" => "Synth",
         "legalization" | "legal" => "Legal",
+        "timingoptimization" | "sizer" => "Sizer",
+        "macroplacement" => "MacroPlacement",
         "placement" | "place" => "Place",
         "routing" | "route" => "Route",
         "postfloorplan" => "PostFloorplan",

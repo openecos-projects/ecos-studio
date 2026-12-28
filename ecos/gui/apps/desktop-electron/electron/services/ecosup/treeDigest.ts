@@ -24,12 +24,12 @@ export function runtimeTreeDigest(root: string, normalize = false): string {
     if (stat.isSymbolicLink()) {
       const target = readlinkSync(file)
       if (isAbsolute(target) || !realpathSync(file).startsWith(base + sep))
-        throw new Error(`Unsafe Sizer symlink: ${path}`)
+        throw new Error(`Unsafe PlaceOpt symlink: ${path}`)
       hash.update(`L\0${path}\0${'0777'}\0${target}\0\n`)
       continue
     }
     if (!stat.isDirectory() && !stat.isFile())
-      throw new Error(`Invalid Sizer entry: ${path}`)
+      throw new Error(`Invalid PlaceOpt entry: ${path}`)
     const dir = stat.isDirectory()
     const mode = dir || stat.mode & 0o111 ? '0755' : '0644'
     if (normalize) chmodSync(file, parseInt(mode, 8))

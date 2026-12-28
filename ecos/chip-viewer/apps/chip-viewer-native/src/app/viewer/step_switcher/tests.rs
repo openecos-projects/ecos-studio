@@ -263,3 +263,33 @@ fn clean_step_switch_applies_supplied_edit_domain_after_reload() {
     drop(viewer);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn placeopt_catalog_uses_step_names_without_tool_suffixes() {
+    let root = temp_snapshot_dir("placeopt_steps");
+    let rows = [
+        (
+            "03_macro_placement_placeopt",
+            "macro_placement",
+            "03 · Macro Placement",
+        ),
+        ("05_placement_placeopt", "placement", "05 · Placement"),
+        ("06_cts_placeopt", "cts", "06 · CTS"),
+        ("07_routing_placeopt", "routing", "07 · Routing"),
+        ("08_filler_ecc", "filler", "08 · Filler"),
+        ("17_harden_ecc", "harden", "17 · Harden"),
+    ];
+    for (dir, _, _) in rows.into_iter().rev() {
+        manifest(&root, dir);
+    }
+    let catalog = StepCatalog::discover(&root.join(rows[2].0).join(MANIFEST));
+    assert_eq!(
+        catalog
+            .steps
+            .iter()
+            .map(|s| (s.dir_name.as_str(), s.step.as_str(), s.label.as_str()))
+            .collect::<Vec<_>>(),
+        rows
+    );
+    fs::remove_dir_all(root).unwrap();
+}

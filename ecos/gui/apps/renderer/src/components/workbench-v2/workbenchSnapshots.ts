@@ -1,6 +1,6 @@
 import type { WorkspaceIterationSnapshot } from '@ecos-studio/shared'
 import { readWorkspaceStepConfigurationApi } from '@/api/workspace'
-import { sameFlowStepName, type StepEnum } from '@/api/type'
+import { isHistoricalStep, sameFlowStepName, type StepEnum } from '@/api/type'
 import { configurableFlowStep } from '@/composables/stepConfigDialogState'
 import { toStepParameterMeta } from '@/components/step-config/stepConfigMetadata'
 import {
@@ -15,6 +15,8 @@ export async function prepareSnapshot(
   workspaceHandle: string,
   revision: number,
 ) {
+  if (steps.some(({ id }) => isHistoricalStep(id)))
+    throw new Error('Historical flow steps are read-only.')
   const sets = snapshot.sets.map((set) => {
     const separator = set.indexOf('=')
     if (separator <= 0) throw new Error(set)

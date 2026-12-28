@@ -114,15 +114,16 @@ export function createStudioRuntime(
       delete env.ECC_PDK_ROOT
       delete env.CHIPCOMPILER_ICS55_PDK_ROOT
     }
-    // Agent v1 discovers Verilator on PATH and filters the Sizer and Kepler
+    // Agent v1 discovers Verilator on PATH and filters the PlaceOpt and Kepler
     // root variables before spawning ECC. Keep their binaries reachable.
     const dirs = [env.ECOS_VERILATOR, env.ECOS_SLANG, env.ECOS_FE_CLI].flatMap((file) =>
       file ? [dirname(file)] : [],
     )
     const kepler = env.CHIPCOMPILER_KEPLER_FORMAL_ROOT
     if (kepler) dirs.push(kepler, join(kepler, 'bin'))
-    if (env.CHIPCOMPILER_ECC_SIZER_ROOT)
-      dirs.push(join(env.CHIPCOMPILER_ECC_SIZER_ROOT, 'bin'))
+    if (env.ECC_PLACEOPT_BINARY) dirs.push(dirname(env.ECC_PLACEOPT_BINARY))
+    if (env.CHIPCOMPILER_ECC_PLACEOPT_ROOT)
+      dirs.push(join(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT, 'bin'))
     env.PATH = [...new Set([...dirs, ...(env.PATH?.split(delimiter) ?? [])])]
       .filter(Boolean)
       .join(delimiter)

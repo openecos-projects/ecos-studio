@@ -41,6 +41,7 @@ mod power_map;
 mod replay;
 #[path = "render/slice3d.rs"]
 mod slice3d;
+mod step_name;
 mod timing;
 mod timing_route;
 #[cfg(test)]

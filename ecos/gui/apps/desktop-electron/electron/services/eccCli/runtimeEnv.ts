@@ -16,7 +16,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { resolveContainedSymlinkDir } from '../cliInstallerArtifacts'
 
-import { materializeSizer } from '../ecosup/sizerSeed'
+import { materializePlaceOpt } from '../ecosup/placeoptSeed'
 import { ecosRoots, temporaryMount } from '../ecosup/paths'
 
 type RuntimePlatform = NodeJS.Platform | 'linux' | 'darwin' | 'win32'
@@ -122,16 +122,9 @@ export function resolveExternalEccBinDir(
   platform: RuntimePlatform,
 ): string | null {
   const trimmed = value?.trim()
-  if (!trimmed || !isAbsolute(trimmed)) return null
-  try {
-    const executable = join(trimmed, packagedEccExecutableName(platform))
-    accessSync(executable, fsConstants.X_OK)
-    // X_OK alone accepts a searchable directory on POSIX; the override must
-    // name a regular executable file.
-    return statSync(executable).isFile() ? trimmed : null
-  } catch {
-    return null
-  }
+  return trimmed && isExecutableFile(join(trimmed, packagedEccExecutableName(platform)))
+    ? trimmed
+    : null
 }
 
 /**
@@ -163,37 +156,45 @@ function packagedEccLibraryEnv(
   }
 }
 
-function packagedSizerEnv(
+function packagedPlaceOptEnv(
   binariesPath: string,
   platform: RuntimePlatform,
 ): NodeJS.ProcessEnv {
   if (platform !== 'linux') return {}
 
-  const root = join(binariesPath, 'sizer')
-  return isValidSizerRoot(root) ? { CHIPCOMPILER_ECC_SIZER_ROOT: root } : {}
+  const root = join(binariesPath, 'ecc-placeopt')
+  return isValidPlaceOptRoot(root) ? { CHIPCOMPILER_ECC_PLACEOPT_ROOT: root } : {}
 }
 
-function isValidSizerRoot(root: string): boolean {
-  return (
-    existsSync(join(root, 'bin', 'Sizer')) &&
-    existsSync(join(root, 'src', 'sizer_os.tcl'))
-  )
+function isExecutableFile(file: string): boolean {
+  if (!isAbsolute(file)) return false
+  try {
+    accessSync(file, fsConstants.X_OK)
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
+function isValidPlaceOptRoot(root: string): boolean {
+  // Development builds need no portable package manifest.
+  return isExecutableFile(join(root, 'bin', 'ecc-placeopt'))
 }
 
 /**
- * Resolve the Sizer runtime installed by the ECC installer. Development and
+ * Resolve the PlaceOpt runtime installed by the ECC installer. Development and
  * external-runtime launches do not carry the generated host CLI wrapper, so
  * they must not rely on inherited tool roots pointing at an old checkout.
  */
-function installedSizerEnv(options: EccRuntimeEnvOptions): NodeJS.ProcessEnv {
+function installedPlaceOptEnv(options: EccRuntimeEnvOptions): NodeJS.ProcessEnv {
   if (options.platform !== 'linux') return {}
-  const versionsRoot = join(resolveDataHome(options), 'ecc', 'tools', 'ecc-sizer')
+  const versionsRoot = join(resolveDataHome(options), 'ecc', 'tools', 'ecc-placeopt')
   let versions: string[]
   try {
     versions = readdirSync(versionsRoot, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
       .map((entry) => join(versionsRoot, entry.name))
-      .filter(isValidSizerRoot)
+      .filter(isValidPlaceOptRoot)
       .sort((left, right) =>
         left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }),
       )
@@ -201,12 +202,7 @@ function installedSizerEnv(options: EccRuntimeEnvOptions): NodeJS.ProcessEnv {
     return {}
   }
   const root = versions.at(-1)
-  return root ? { CHIPCOMPILER_ECC_SIZER_ROOT: root } : {}
-}
-
-function withoutInheritedSizerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { CHIPCOMPILER_ECC_SIZER_ROOT: _ignored, ...rest } = env
-  return rest
+  return root ? { CHIPCOMPILER_ECC_PLACEOPT_ROOT: root } : {}
 }
 
 function packagedChipViewerEnv(resourcesPath: string): NodeJS.ProcessEnv {
@@ -301,7 +297,9 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
     const libraryBinariesPath = runtimeBin ?? resolvePackagedBinariesPath(options)
     const resourcesPath = resolvePackagedResourcesPath(options)
     const {
-      CHIPCOMPILER_ECC_SIZER_ROOT: _inheritedSizerRoot,
+      CHIPCOMPILER_ECC_PLACEOPT_ROOT: _inheritedPlaceOptRoot,
+      ECC_PLACEOPT_BINARY: _inheritedPlaceOptBinary,
+      CHIPCOMPILER_ECC_SIZER_ROOT: _retiredSizerRoot,
       CHIPCOMPILER_OSS_CAD_DIR: _inheritedOssCadDir,
       ECOS_ELECTRON_OSS_CAD_DIR: _inheritedElectronOssCadDir,
       ...baseEnv
@@ -311,16 +309,16 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       libraryBinariesPath,
       options.platform,
     )
-    const source = join(resolvePackagedBinariesPath(options), 'sizer')
-    const sizerEnv =
+    const source = join(resolvePackagedBinariesPath(options), 'ecc-placeopt')
+    const placeoptEnv =
       options.platform === 'linux' && existsSync(source)
         ? {
-            CHIPCOMPILER_ECC_SIZER_ROOT: materializeSizer(
+            CHIPCOMPILER_ECC_PLACEOPT_ROOT: materializePlaceOpt(
               source,
               ecosRoots(options.env, options.dataHome).data,
             ),
           }
-        : packagedSizerEnv(libraryBinariesPath, options.platform)
+        : packagedPlaceOptEnv(libraryBinariesPath, options.platform)
     const chipViewerEnv = packagedChipViewerEnv(resourcesPath)
 
     if (runtimeBin) {
@@ -329,7 +327,7 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       return {
         ...baseEnv,
         ...libraryEnv,
-        ...sizerEnv,
+        ...placeoptEnv,
         ...chipViewerEnv,
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
         [nextPath.key]: nextPath.value,
@@ -340,38 +338,36 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       return {
         ...baseEnv,
         ...libraryEnv,
-        ...sizerEnv,
+        ...placeoptEnv,
         ...chipViewerEnv,
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
       }
     }
 
-    return { ...baseEnv, ...sizerEnv, ...chipViewerEnv }
+    return { ...baseEnv, ...placeoptEnv, ...chipViewerEnv }
   }
 
   const externalRuntimeBin = resolveExternalRuntimeBin(options)
   const developmentBinDir = externalRuntimeBin ?? resolveDevelopmentEccBinDir(options)
-  if (!developmentBinDir) {
-    return { ...options.env }
-  }
+  const {
+    CHIPCOMPILER_ECC_PLACEOPT_ROOT: root,
+    ECC_PLACEOPT_BINARY: binary,
+    ...baseEnv
+  } = options.env
+  const inheritedRoot = root?.trim()
+  const override = binary?.trim()
+  if (override && isExecutableFile(override)) baseEnv.ECC_PLACEOPT_BINARY = override
+  if (inheritedRoot && isValidPlaceOptRoot(inheritedRoot))
+    baseEnv.CHIPCOMPILER_ECC_PLACEOPT_ROOT = inheritedRoot
+  else if (!baseEnv.ECC_PLACEOPT_BINARY)
+    Object.assign(
+      baseEnv,
+      installedPlaceOptEnv(options),
+      packagedPlaceOptEnv(resolvePackagedBinariesPath(options), options.platform),
+    )
+  if (!developmentBinDir) return baseEnv
 
-  const inheritedSizerRoot = options.env.CHIPCOMPILER_ECC_SIZER_ROOT?.trim()
-  const baseEnv =
-    inheritedSizerRoot && !isValidSizerRoot(inheritedSizerRoot)
-      ? withoutInheritedSizerEnv(options.env)
-      : options.env
   const nextPath = prependPath(baseEnv, developmentBinDir, options.platform)
-  const sizerEnv = inheritedSizerRoot
-    ? isValidSizerRoot(inheritedSizerRoot)
-      ? {}
-      : {
-          ...installedSizerEnv(options),
-          ...packagedSizerEnv(resolvePackagedBinariesPath(options), options.platform),
-        }
-    : {
-        ...installedSizerEnv(options),
-        ...packagedSizerEnv(resolvePackagedBinariesPath(options), options.platform),
-      }
   // An external bundle ships the same _internal layout as a packaged one;
   // its native tools need the library path in development mode too.
   const libraryEnv = externalRuntimeBin
@@ -380,7 +376,6 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
 
   return {
     ...baseEnv,
-    ...sizerEnv,
     ...libraryEnv,
     [nextPath.key]: nextPath.value,
   }

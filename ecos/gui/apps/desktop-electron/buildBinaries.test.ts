@@ -17,7 +17,7 @@ afterEach(() =>
 )
 
 function fixture(wrapper: string) {
-  const root = mkdtempSync(join(tmpdir(), 'ecos-sizer-stage-'))
+  const root = mkdtempSync(join(tmpdir(), 'ecos-placeopt-stage-'))
   roots.push(root)
   const script = join(root, '.github/scripts/build-binaries.sh')
   mkdirSync(dirname(script), { recursive: true })
@@ -30,26 +30,26 @@ function fixture(wrapper: string) {
   mkdirSync(dirname(digestTarget), { recursive: true })
   copyFileSync(new URL('./' + digestModule, import.meta.url), digestTarget)
   const source = join(root, 'source')
-  for (const name of [
-    'bin/Sizer',
-    'libexec/Sizer',
-    'lib/ld-linux-x86-64.so.2',
-    'src/sizer_os.tcl',
-  ]) {
+  for (const name of ['bin/ecc-placeopt', 'share/ecc-placeopt/build-manifest.json']) {
     const path = join(source, name)
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, name === 'bin/Sizer' ? wrapper : 'fixture', { mode: 0o755 })
+    writeFileSync(path, name === 'bin/ecc-placeopt' ? wrapper : 'fixture', {
+      mode: 0o755,
+    })
   }
-  const target = join(root, 'ecos/gui/apps/desktop-electron/resources/binaries/sizer')
+  const target = join(
+    root,
+    'ecos/gui/apps/desktop-electron/resources/binaries/ecc-placeopt',
+  )
   mkdirSync(target, { recursive: true })
   writeFileSync(join(target, 'previous-runtime'), 'preserve on failure')
   writeFileSync(join(target, '../ecc'), 'unrelated binary')
   const run = () =>
-    spawnSync('bash', [script, '--sizer-only'], {
+    spawnSync('bash', [script, '--placeopt-only'], {
       encoding: 'utf8',
       env: {
         ...process.env,
-        CHIPCOMPILER_ECC_SIZER_ROOT: source,
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: source,
         LD_LIBRARY_PATH: '/unrelated',
         LD_PRELOAD: '',
       },
@@ -57,20 +57,23 @@ function fixture(wrapper: string) {
   return { run, source, target }
 }
 
-it('stages only Sizer after a clean-environment startup probe', () => {
+it('stages only PlaceOpt after a clean-environment startup probe', () => {
   const { run, source, target } = fixture(`#!/usr/bin/env bash
 set -euo pipefail
 [[ ! -v LD_LIBRARY_PATH && ! -v LD_PRELOAD ]]
-[[ "$*" == '-env /dev/null -f /dev/null' ]]
+[[ "$*" == '--version' ]]
 `)
   const result = run()
   expect({ status: result.status, stderr: result.stderr }).toEqual({
     status: 0,
     stderr: '',
   })
-  expect(readFileSync(join(target, 'bin/Sizer'), 'utf8')).toBe(
-    readFileSync(join(source, 'bin/Sizer'), 'utf8'),
+  expect(readFileSync(join(target, 'bin/ecc-placeopt'), 'utf8')).toBe(
+    readFileSync(join(source, 'bin/ecc-placeopt'), 'utf8'),
   )
+  expect(
+    readFileSync(join(target, 'share/ecc-placeopt/build-manifest.json'), 'utf8'),
+  ).toBe('fixture')
   expect(JSON.parse(readFileSync(target + '.json', 'utf8'))).toEqual({
     archive_sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     tree_sha256: expect.stringMatching(/^[a-f0-9]{64}$/),

@@ -200,6 +200,7 @@ export function validateProposals(
               'cts',
               'pre_floorplan',
               'synthesis',
+              'routing',
               'timing_optimization',
             ].includes(parts[0])),
       )
@@ -214,7 +215,7 @@ export function validateProposals(
             value,
           ),
         )
-      else if (knob === 'timing_opt.vt_suffixes' || knob === 'sizer.vt_suffixes') {
+      else if (knob === 'place.openroad_vt_suffixes') {
         let parsed: unknown
         try {
           parsed = JSON.parse(value)

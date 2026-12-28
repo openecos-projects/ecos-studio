@@ -237,8 +237,8 @@ Studio looks for compatible CLI installations at startup. Legacy
 binary and leaves its directory in place. Running jobs keep their starting
 snapshot. The external terminal command is `~/.local/bin/ecos-ecc`.
 
-Both Linux packages include an offline Sizer seed. First use verifies it
-against the package digest and publishes it atomically to
+Both Linux packages include an offline PlaceOpt seed (`ecc-placeopt`).
+On first use, Studio verifies the package digest and publishes the seed atomically to
 `trees/<tree_sha256>`. The GUI and terminal use the persistent tree after
 the AppImage unmounts. Other components still require a verified download
 or a compatible local installation.
@@ -645,12 +645,25 @@ When CTS tree data is available, use the clock topology panel to locate a clock 
 
 ## Running the RTL-to-GDS Flow
 
-The workspace's stored flow determines its step list and order. New default
-flows contain the post-route order `route → filler → lvs → drc →
-antennaCheck → postRouteLec → RCX → sta → powerAnalysis → emir → Harden`.
-The dashboard renders independent post-route checks as branches that converge
-on Harden; persisted order is not a promise that they execute serially.
-Existing workspaces retain their stored sequence.
+New workspaces use the 17-step `rtl2gds` flow by default. The table uses
+the step names stored in `home/flow.json` and accepted by the ECC CLI.
+
+| Steps | Saved order |
+| --- | --- |
+| 1–4 | `synthesis` → `pre_floorplan` → `macro_placement` → `post_floorplan` |
+| 5–7 | `placement` → `cts` → `routing` |
+| 8–12 | `filler` → `lvs` → `drc` → `antenna_check` → `post_route_lec` |
+| 13–17 | `rcx` → `sta` → `power_analysis` → `emir` → `harden` |
+
+PlaceOpt runs placement, clock tree synthesis (CTS) and routing. Inspect
+their results in `placement_placeopt`, `cts_placeopt` and `routing_placeopt`.
+Sizing, legalization and timing optimization run within these steps.
+The dashboard shows independent post-route checks as branches that converge
+on Harden. ECC can run these checks in parallel.
+
+Studio opens historical 21- and 22-step workspaces **read-only**. You can inspect
+their saved steps, reports and layouts. Create a new workspace to run the
+17-step flow. The following run controls apply to current workspaces.
 
 ### Starting and Re-running
 
@@ -785,7 +798,7 @@ ecc status --project /path/to/gcd-project --workspace ws_0001
 # Continue from the first unfinished step.
 ecc run --project /path/to/gcd-project --workspace ws_0001 --resume
 # Rerun exactly one step, even if it previously succeeded.
-ecc run --project /path/to/gcd-project --workspace ws_0001 --only route --force
+ecc run --project /path/to/gcd-project --workspace ws_0001 --only routing --force
 ```
 
 A project-level `ecc param set` supplies defaults for future workspaces. Add
@@ -864,8 +877,9 @@ statistics keep their original source. The separate step dashboard opens the sam
 measurement list from **Quality of Results → QoR details**. The step results are
 trend indicators and do not change existing gates or weights.
 
-- **Legalization** reports uncovered cell area outside rows, overlaps and
-  blocked cell area within the core. These area checks cannot prove site or
+- In historical workspaces, **Legalization** reports uncovered cell area
+  outside rows, overlaps and blocked cell area within the core.
+  These area checks cannot prove site or
   orientation legality. Displacement uses matched movable instances with
   coordinates in both DEF files. The 95th percentile uses the nearest rank.
 - **Filler** shows the last iMJ insertion before antenna repair. Remaining
@@ -1090,7 +1104,7 @@ the viewport as a PNG.
 
 ## ECC MCP (External Coding Agents)
 
-Studio Agent runs strictly locally. Copilot and ECC MCP require `ecos-agent`, `ecc` with Yosys, ECC Sizer and Kepler Formal, the ICS55 9T PDK (`ics55-v2`, lite or higher), `ecc-fe`, `slang` and `verilator`. Studio does not use the cloud MCP proxy.
+Studio Agent runs strictly locally. Copilot and ECC MCP require `ecos-agent`, `ecc` with Yosys, PlaceOpt and Kepler Formal, the ICS55 9T PDK (`ics55-v2`, lite or higher), `ecc-fe`, `slang` and `verilator`. Studio does not use the cloud MCP proxy.
 
 Open **Copilot** or **Resource Manager → ECC MCP** and select **Install missing components**. Studio uses `ecosup` to reuse compatible CLI tools and PDK trees, defaults to the standard PDK for a new installation, and rechecks readiness when setup finishes. You can also run `ecosup install --with-agent` before starting Studio. The RISC-V toolchain and CPU SoC simulation assets are optional. Without `ecosup`, use **Resource Manager → Setup Suites** and select **Recheck** after installation.
 

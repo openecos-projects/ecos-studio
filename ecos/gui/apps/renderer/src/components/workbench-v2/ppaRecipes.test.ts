@@ -6,7 +6,7 @@ const parameters: RecipeParameter[] = [
   { key: 'place.target_density', current: 0.65, step: 'placement' },
   { key: 'floorplan.core_util', current: 0.42, step: 'preFloorplan' },
   { key: 'place.cell_padding_sites', current: 0, step: 'placement', integer: true },
-  { key: 'timing_opt.hold_margin', current: 0.1, step: 'timingOptimization' },
+  { key: 'cts.skew_bound', current: 0.1, step: 'CTS' },
 ]
 describe('PPA recipes', () => {
   it('rejects unavailable options and uses the earliest confirmed consumer from the runtime catalog', () => {
@@ -18,7 +18,7 @@ describe('PPA recipes', () => {
       consumption: 'unknown',
     }
     const current = [
-      { ...parameters[0], support, firstAffected: 'preplace' },
+      { ...parameters[0], support, firstAffected: 'cts' },
       { ...parameters[1], support, firstAffected: 'placement' },
       {
         ...parameters[2],
@@ -39,7 +39,7 @@ describe('PPA recipes', () => {
       drcCount: 18,
       setupWns: -0.1,
     })
-    expect(recipes[0].earliestAffectedStep).toBe('preplace')
+    expect(recipes[0].earliestAffectedStep).toBe('place')
     expect(new Set(recipes.flatMap((r) => r.changes.map((c) => c.key)))).toEqual(
       new Set(['cts.max_fanout', 'place.stop_overflow']),
     )
@@ -67,9 +67,9 @@ describe('PPA recipes', () => {
     expect(recipes[0]?.changes.find(({ key }) => key === 'cts.max_fanout')).toMatchObject(
       { proposed: 16, current: 32, step: 'CTS' },
     )
-    expect(
-      recipes[0]?.changes.find(({ key }) => key === 'timing_opt.hold_margin'),
-    ).toMatchObject({ proposed: 0.05, current: 0.1, step: 'timingOptimization' })
+    expect(recipes[0]?.changes.find(({ key }) => key === 'cts.skew_bound')).toMatchObject(
+      { proposed: 0.05, current: 0.1, step: 'CTS' },
+    )
     expect(
       recipes[1]?.changes.find(({ key }) => key === 'place.cell_padding_sites'),
     ).toMatchObject({ proposed: 1, current: 0 })
@@ -104,7 +104,7 @@ describe('PPA recipes', () => {
       }
     },
   )
-  it('stops at the utilization floor and requires an eligible hold reader for hold-only proposals', () => {
+  it('stops at the utilization floor and requires an eligible CTS reader for hold-only proposals', () => {
     const confirmed = { drcCount: 10, routeLaTotalOverflow: 3 }
     const core = parameters.find(({ key }) => key === 'floorplan.core_util')!
     expect(
@@ -118,15 +118,17 @@ describe('PPA recipes', () => {
       recommendable: true,
       consumption: 'unknown',
     }
-    const margin = parameters.find(({ key }) => key === 'timing_opt.hold_margin')!
+    const margin = parameters.find(({ key }) => key === 'cts.skew_bound')!
     const holdOnly = { setupWns: 0.3, holdWns: -0.04, drcCount: 0 }
-    const enabled = { ...margin, support, firstAffected: 'timing_optimization' }
+    const enabled = { ...margin, support, firstAffected: 'cts' }
     expect(buildPpaRecipes([enabled], holdOnly)[0].changes).toHaveLength(1)
     for (const item of [
       { ...enabled, support: { ...support, recommendable: false } },
       { ...enabled, support: { ...support, native: 'unsupported' } },
       { ...enabled, firstAffected: undefined },
       { ...enabled, firstAffected: 'unknown' },
+      { ...enabled, firstAffected: 'timing_optimization' },
+      { ...enabled, key: 'timing_opt.hold_margin' },
     ])
       expect(buildPpaRecipes([item], holdOnly)[0].changes).toEqual([])
   })
@@ -155,16 +157,14 @@ describe('PPA recipes', () => {
 })
 
 it.each(intensities)(
-  'only raises the hold margin for hold-only failures at %s intensity',
+  'only tightens CTS skew for hold-only failures at %s intensity',
   (intensity) => {
     const recipes = buildPpaRecipes(
       parameters,
       { setupWns: 0.402, holdWns: -0.023, drcCount: 0 },
       intensity,
     )
-    expect(recipes.flatMap((r) => r.changes)).toMatchObject([
-      { key: 'timing_opt.hold_margin' },
-    ])
-    expect(recipes[0].changes[0].proposed).toBeGreaterThan(0.1)
+    expect(recipes.flatMap((r) => r.changes)).toMatchObject([{ key: 'cts.skew_bound' }])
+    expect(recipes[0].changes[0].proposed).toBeLessThan(0.1)
   },
 )
