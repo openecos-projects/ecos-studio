@@ -334,7 +334,12 @@ jobs:
           for ext in deb AppImage; do
             test -n "$(find build/release -type f -name "ECOS-Studio_*.$ext" -size +0c -print -quit)"
           done
+          RELEASE_ARGS=()
+          if [[ "$FULL_TAG" == *-* ]]; then
+            RELEASE_ARGS+=(--prerelease --latest=false)
+          fi
           gh release create "$FULL_TAG" \
             --title "ECOS Studio $FULL_TAG" \
             --notes-file release-notes.md \
+            "${RELEASE_ARGS[@]}" \
             "${ASSETS[@]}"

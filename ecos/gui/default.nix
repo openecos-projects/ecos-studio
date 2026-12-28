@@ -15,7 +15,7 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "ecos-studio";
-  version = "0.1.0-alpha.9";
+  version = "0.2.0-alpha.1";
 
   src =
     with lib.fileset;
