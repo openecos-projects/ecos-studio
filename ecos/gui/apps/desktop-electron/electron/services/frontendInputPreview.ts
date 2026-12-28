@@ -64,6 +64,18 @@ function validInputs(
         value.layout === 'workspace' &&
         value.sourceRoot === dirname(value.root) &&
         value.sourceRoot !== '/')) &&
+    (value.port_error === undefined || typeof value.port_error === 'string') &&
+    (value.ports === undefined ||
+      (Array.isArray(value.ports) &&
+        value.ports.every(
+          (port) =>
+            port &&
+            typeof port.name === 'string' &&
+            port.name.length > 0 &&
+            ['input', 'output', 'inout'].includes(port.direction) &&
+            Number.isSafeInteger(port.width) &&
+            port.width > 0,
+        ))) &&
     validSelection(value.selection) &&
     strings(value.defines) &&
     strings(value.extensions) &&
@@ -95,7 +107,7 @@ export async function inspectFrontendInputs(
     const result = data as Record<string, unknown>
     const path = result.requires_filelist
     if (typeof path === 'string' && isAbsolute(path) && !approved.includes(path)) {
-      if (!(await approve(path))) throw new Error('External filelist access declined.')
+      if (!(await approve(path))) throw new Error('External file access declined.')
       approved.push(path)
       continue
     }

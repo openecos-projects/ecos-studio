@@ -519,7 +519,11 @@ export interface DesktopBridgeServices {
     ): Promise<FrontendRtlProject>
     updateSources(change: FrontendSourceChange): Promise<unknown>
     isWorkspaceRuntimeActive(directory: string): boolean
-    inspectInputs(directory: string, approved: string[]): Promise<unknown>
+    inspectInputs(
+      directory: string,
+      approved: string[],
+      discoverPorts?: boolean,
+    ): Promise<unknown>
     catalogList(): Promise<Record<string, unknown>>
     closeWorkspace(workspaceHandle: string): Promise<unknown>
     createWorkspace(
@@ -2115,16 +2119,41 @@ export function registerIpc(
     })
     return result.response === 1
   }
-  const inspect = async (event: IpcMainInvokeEvent, root: string) => {
+  const inspect = async (
+    event: IpcMainInvokeEvent,
+    root: string,
+    discoverPorts = false,
+  ) => {
     const runtime = services.frontendRpcRuntimeService
-    const hello = (await runtime.rpcHello()) as { capabilities?: string[] }
+    const hello = (await runtime.rpcHello()) as {
+      capabilities?: string[]
+      supportsPortDiscovery?: boolean
+    }
     if (!hello.capabilities?.includes('project.inspect')) return null
+    // Older sidecars reject unknown project.inspect fields. Leave the
+    // existing Review netlist fallback available on those versions.
+    if (discoverPorts && hello.supportsPortDiscovery !== true) return null
     const inputs = await inspectFrontendInputs(
       root,
-      (dir, approved) => runtime.inspectInputs(dir, approved),
-      (path) => confirmInput(event, path),
+      (dir, approved) => runtime.inspectInputs(dir, approved, discoverPorts),
+      async (path) => {
+        if (discoverPorts) {
+          // Reuse only canonical, read-only grants for the active workspace.
+          if (root !== (await services.workspaceService.getProjectRoot()))
+            throw new Error('Workspace changed.')
+          try {
+            return (
+              (await services.workspaceService.requestProjectPathAccess(path)) === path
+            )
+          } catch (error) {
+            if (!isNodeErrorWithCode(error, 'PROJECT_PATH_ACCESS_DENIED')) throw error
+          }
+        }
+        return confirmInput(event, path)
+      },
     )
     if (
+      !discoverPorts &&
       inputs?.layout === 'workspace' &&
       hello.capabilities.includes('project.rtl_state')
     ) {
@@ -2164,15 +2193,21 @@ export function registerIpc(
     if (previews.get(event.sender) !== inputs) throw new Error('Project changed.')
     return text
   })
-  handle(desktopApiIpcChannels.workspaceFrontendInputs, async (event) => {
-    const root = await services.workspaceService.getProjectRoot()
-    if (!root) return null
-    const inputs = await inspect(event, root)
-    if (root !== (await services.workspaceService.getProjectRoot()))
-      throw new Error('Workspace changed.')
-    if (inputs) sourceAccess.set(event.sender, new FrontendSourceAccess(inputs))
-    return inputs
-  })
+  handle(
+    desktopApiIpcChannels.workspaceFrontendInputs,
+    async (event, discoverPorts: unknown = false) => {
+      if (typeof discoverPorts !== 'boolean')
+        throw new Error('Invalid port discovery request.')
+      const root = await services.workspaceService.getProjectRoot()
+      if (!root) return null
+      const inputs = await inspect(event, root, discoverPorts)
+      if (root !== (await services.workspaceService.getProjectRoot()))
+        throw new Error('Workspace changed.')
+      if (inputs && !discoverPorts)
+        sourceAccess.set(event.sender, new FrontendSourceAccess(inputs))
+      return inputs
+    },
+  )
 
   const accessFor = async (event: IpcMainInvokeEvent, root: unknown) => {
     const access = sourceAccess.get(event.sender)

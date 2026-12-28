@@ -42,6 +42,17 @@ describe('FrontendRpcRuntimeService', () => {
     expect(runtime.callRuntime).toHaveBeenNthCalledWith(2, 'frontend.validate_config', {
       core_id: 'custom-filelist',
     })
+    await service.inspectInputs('/work/frontend', [])
+    expect(runtime.callRuntime).toHaveBeenLastCalledWith('project.inspect', {
+      directory: '/work/frontend',
+      approved: [],
+    })
+    await service.inspectInputs('/work/frontend', ['/external.sv'], true)
+    expect(runtime.callRuntime).toHaveBeenLastCalledWith('project.inspect', {
+      directory: '/work/frontend',
+      approved: ['/external.sv'],
+      discover_ports: true,
+    })
     expect(runtime.createWorkspacePayload).toHaveBeenCalledWith({
       directory: '/work/frontend',
     })

@@ -650,7 +650,15 @@ export default {
   frontendOpenWaveExternal: 'Open in external viewer',
   frontendSdcOpen: 'Create SDC',
   frontendSdcTitle: 'Single-clock constraints',
-  frontendSdcLoading: 'Reading Review ports…',
+  frontendSdcLoading: 'Reading top-level ports…',
+  frontendSdcRtl: 'RTL ports',
+  frontendSdcDiscoveryError: 'Could not generate single-clock constraints for this RTL.',
+  frontendSdcRtlMissing:
+    'Could not verify the top-level ports. Check the top module, source files and port widths.',
+  frontendSdcChanged:
+    'The active workspace or top module changed. Reopen the SDC editor.',
+  frontendSdcConfirmClock:
+    'Confirm the selected input is the only clock. Port declarations do not show clock connections.',
   frontendSdcMissing: 'Run a basic RTL Review to identify the top module and its ports.',
   frontendSdcManual:
     'You can also use the folder beside Clock constraints to select a .sdc file.',

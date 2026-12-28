@@ -375,7 +375,8 @@ const desktopApi: DesktopApi = {
         root,
         revision,
       ),
-    frontendInputs: () => invokeDesktop(desktopApiIpcChannels.workspaceFrontendInputs),
+    frontendInputs: (discoverPorts) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceFrontendInputs, discoverPorts),
     closeFrontendPreview: (root) =>
       invokeDesktop(desktopApiIpcChannels.workspaceCloseFrontendPreview, root),
     previewFrontendInput: (path) =>

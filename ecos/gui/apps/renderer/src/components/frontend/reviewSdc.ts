@@ -17,13 +17,14 @@ export interface ClockDesign {
   candidates: string[]
   clock: string
   frequencyMHz: number | undefined
-  source: 'netlist' | 'contract'
+  source: 'netlist' | 'contract' | 'rtl'
 }
 const clockName = /(^|_)(clk|clock)(_|\d|$)/i
 
 export function clockDesign(
   parameters: Record<string, unknown>,
   netlist: { modules: Record<string, Module> } | null,
+  rtl?: { top: string; ports: Port[] },
 ): ClockDesign | null {
   const cpu = parameters.frontend_design_kind === 'cpu_core'
   const expected = cpu ? parameters.required_cpu_top_module : parameters['Top module']
@@ -33,7 +34,10 @@ export function clockDesign(
     (modules.length === 1 ? modules[0] : undefined)
   let ports: Port[]
   const connected = new Set<number>()
-  if (selected) {
+  if (rtl) {
+    if (cpu || !rtl.top || rtl.top !== expected || !Array.isArray(rtl.ports)) return null
+    ports = rtl.ports
+  } else if (selected) {
     const [name, mod] = selected
     if (expected && expected !== name) return null
     ports = Object.entries(mod.ports).map(([name, p]) => ({
@@ -50,27 +54,38 @@ export function clockDesign(
     ports = parameters.required_cpu_top_port_contract
   } else return null
   if (
+    !ports.length ||
     !ports.every(
-      (p) => p && typeof p.name === 'string' && Number.isInteger(p.width) && p.width > 0,
-    )
+      (p) =>
+        p &&
+        typeof p.name === 'string' &&
+        /^[A-Za-z_][A-Za-z0-9_]*$/.test(p.name) &&
+        ['input', 'output', 'inout'].includes(p.direction) &&
+        Number.isSafeInteger(p.width) &&
+        p.width > 0,
+    ) ||
+    new Set(ports.map((p) => p.name)).size !== ports.length
   )
     return null
   const scalar = ports.filter((p) => p.direction === 'input' && p.width === 1)
   const wired = scalar.filter((p) => p.bit !== undefined && connected.has(p.bit))
+  // A source declaration alone cannot establish which input drives sequential logic.
   const candidates = (
     wired.length
       ? wired
-      : scalar.filter((p) => p.name === parameters.Clock || clockName.test(p.name))
+      : scalar.filter(
+          (p) => p.name === parameters.Clock || (!rtl && clockName.test(p.name)),
+        )
   ).map((p) => p.name)
   const frequencyMHz = Number(parameters['Frequency max [MHz]'])
   return {
-    top: String(selected?.[0] ?? expected ?? ''),
+    top: String(rtl?.top ?? selected?.[0] ?? expected ?? ''),
     ports,
     candidates,
     clock: candidates.length === 1 ? candidates[0] : '',
     frequencyMHz:
       Number.isFinite(frequencyMHz) && frequencyMHz > 0 ? frequencyMHz : undefined,
-    source: selected ? 'netlist' : 'contract',
+    source: rtl ? 'rtl' : selected ? 'netlist' : 'contract',
   }
 }
 

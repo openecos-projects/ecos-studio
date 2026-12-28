@@ -332,3 +332,134 @@ it('summarizes omitted checks and links to the relevant settings', async () => {
     ['review_timing'],
   ])
 })
+
+describe('Review dependencies', () => {
+  const reason =
+    'Yosys scripts cannot name paths that contain spaces: /Revision Inputs/core.sv'
+  const crossing = { status: 'skipped', reason: 'Yosys precheck: skipped' }
+  const checks = {
+    yosys_precheck: { status: 'skipped', reason },
+    clockcross: crossing,
+    rtl_buddy_cdc: crossing,
+    mapping: {
+      status: 'failed',
+      reason: 'mapping requires a successful Yosys precheck: ' + reason,
+    },
+    equivalence: {
+      status: 'not_run',
+      reason: 'review.equivalence requires a complete mapping with review.liberty',
+    },
+    timing: {
+      status: 'not_run',
+      reason: 'review.timing requires complete review.liberty mapping and review.sdc',
+    },
+    power: {
+      status: 'not_run',
+      reason: 'review.power requires complete review.liberty mapping and review.sdc',
+    },
+  }
+  const outcomes = {
+    yosys_precheck: 'skipped',
+    clockcross: 'skipped',
+    rtl_buddy_cdc: 'skipped',
+    mapping: 'failed',
+    equivalence: 'skipped',
+    timing: 'skipped',
+    power: 'skipped',
+  }
+
+  it('explains one failed prerequisite across both dependency chains without replacing the recorded verdicts', async () => {
+    read.mockResolvedValue(available({ scope: { checks, outcomes } }))
+    const w = mount(FrontendReviewChecks, { props })
+    await flushPromises()
+    expect(w.findAll('.blocker')).toHaveLength(1)
+    const cause = w.get('.blocker')
+    expect(cause.text()).toContain('Resolve Yosys precheck first')
+    expect(cause.text()).toContain(reason)
+    expect(cause.get('small').text()).toContain('ClockCross CDC / RDC')
+    expect(cause.get('small').text()).toContain('OpenSTA power')
+    expect(w.get('[data-check=mapping] .outcome').text()).toBe('Failed')
+    expect(w.get('[data-check=mapping] .full-reason').text()).toBe(checks.mapping.reason)
+    for (const id of [
+      'clockcross',
+      'rtl_buddy_cdc',
+      'mapping',
+      'equivalence',
+      'timing',
+      'power',
+    ]) {
+      const row = w.get('[data-check=' + id + ']')
+      expect(row.get('.reason').text()).toContain('Yosys precheck')
+      expect(row.find('.configure-check').exists()).toBe(false)
+    }
+    await w.setProps({ section: 'timing' })
+    expect(w.get('.blocker').text()).toContain(reason)
+    expect(w.get('.reason').text()).toContain('Blocked by Mapping & area')
+    expect(w.get('.full-reason').text()).toBe(checks.timing.reason)
+    expect(w.get('.outcome').text()).toBe('Skipped')
+    await w.setProps({ section: 'cdc' })
+    expect(w.get('.blocker').text()).toContain(reason)
+    expect(w.get('.blocker').text()).not.toContain('OpenSTA')
+  })
+
+  it('isolates an independent mapping failure and excludes opt-outs and unresolved results', async () => {
+    const cause = 'review.liberty file not found: slow.lib'
+    read.mockResolvedValue(
+      available({
+        scope: {
+          checks: {
+            ...checks,
+            mapping: { status: 'failed', reason: cause },
+            clockcross: { status: 'unavailable', reason: 'Clockcross not found' },
+            rtl_buddy_cdc: { status: 'disabled' },
+            power: { status: 'not_requested' },
+            equivalence: { status: 'unknown' },
+          },
+          outcomes: {
+            ...outcomes,
+            clockcross: 'unavailable',
+            rtl_buddy_cdc: 'not_requested',
+            power: 'not_requested',
+            equivalence: 'unknown',
+          },
+        },
+      }),
+    )
+    const w = mount(FrontendReviewChecks, { props })
+    await flushPromises()
+    const blocker = w.get('.blocker')
+    expect(blocker.text()).toContain(cause)
+    expect(blocker.get('small').text()).toBe('Blocked checks · OpenSTA timing')
+    expect(w.get('[data-check=power] .outcome').text()).toBe('Not requested')
+    expect(w.get('[data-check=clockcross] .reason').text()).toBe('Clockcross not found')
+    await w.setProps({ section: 'power' })
+    expect(w.find('.blocker').exists()).toBe(false)
+  })
+
+  it('keeps selected-run evidence visible once when the skipped target has no reason', async () => {
+    const snapshot = {
+      selection: {
+        target: 'timing',
+        blocked_by: 'mapping',
+        checks: {
+          mapping: { status: 'failed', reason: 'No cells' },
+          timing: { status: 'skipped' },
+        },
+        outcomes: { mapping: 'failed', timing: 'skipped' },
+      },
+      state: 'Incomplete',
+      warning: 'Blocked by mapping · No cells',
+      report: {},
+      path: '/run',
+      chain: 'Mapping → Timing',
+      historical: true,
+    }
+    const w = mount(FrontendReviewChecks, {
+      props: { ...props, section: 'timing', snapshot },
+    })
+    expect(w.get('[role=alert]').text()).toContain('No cells')
+    expect(w.find('.blocker').exists()).toBe(false)
+    expect(w.get('.reason').text()).toContain('Blocked by Mapping & area')
+    expect(w.find('.configure-check').exists()).toBe(false)
+  })
+})

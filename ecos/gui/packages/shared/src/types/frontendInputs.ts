@@ -24,6 +24,8 @@ export interface FrontendInputs {
   design: string
   top: string
   clock: string
+  ports?: { name: string; direction: 'input' | 'output' | 'inout'; width: number }[]
+  port_error?: string
   files: FrontendInput[]
   defines: string[]
   extensions: string[]
