@@ -1,6 +1,9 @@
 {
   "oss_cad_suite_version": "2026-10-14",
-  "kepler_run_id": "36442480272",
+  "kepler_release": "v0.5.0-nightly.20260929",
+  "kepler_sha": "92759a6cbf58aafb4905de099c862698b2d686fc",
+  "kepler_archive": "kepler-formal-0.5.0-nightly.20260929-linux-x86_64.tar.gz",
+  "kepler_sha256": "1e8ed98e1a635bc21497b63a89cf96410a7a5489d016ea29e7da69c96d9673ae",
   "designs_sha": "21c13c2c9912a3776c1768344a69e9b9009de10b",
   "ecc_sha": "c96c2c8bf90158909fbf45f1c38e476528d8e7dc",
   "ecc_run_id": "50263084993",
@@ -25,13 +28,10 @@
       "size_in_bytes": 85419316
     }
   },
-  "kepler_sha": "92759a6cbf58aafb4905de099c862698b2d686fc",
-  "kepler_artifacts": {
-    "kepler-formal-linux-x64": {
-      "id": 10978757630,
-      "name": "kepler-formal-linux-x64",
-      "digest": "sha256:16b5e223dc3bffbabca8edd51363588b206f446fbea617be4d401d9137444218",
-      "size_in_bytes": 33734495
-    }
+  "kepler_asset": {
+    "id": 599273705,
+    "name": "kepler-formal-0.5.0-nightly.20260929-linux-x86_64.tar.gz",
+    "digest": "sha256:1e8ed98e1a635bc21497b63a89cf96410a7a5489d016ea29e7da69c96d9673ae",
+    "size": 8914916
   }
 }
