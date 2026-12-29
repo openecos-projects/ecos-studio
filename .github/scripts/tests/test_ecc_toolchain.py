@@ -1,7 +1,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -11,8 +11,20 @@ toolchain = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(toolchain)
 SHA = "a" * 40
 DESIGNS_SHA = "b" * 40
+RELEASE = "v0.5.0-nightly.20260929"
+KEPLER_SHA = "c" * 40
+ARCHIVE = "kepler-formal-0.5.0-nightly.20260929-linux-x86_64.tar.gz"
+SHA256 = "d" * 64
+ASSET = {"id": 42, "name": ARCHIVE, "digest": f"sha256:{SHA256}", "size": 123}
+KEPLER_CALLS = [
+    call(f"repos/openecos-projects/kepler-formal/commits/{RELEASE}"),
+    call(f"repos/openecos-projects/kepler-formal/releases/tags/{RELEASE}"),
+]
 LOGS = f"""2026-11-09T09:28:16.2032090Z e2e_designs_git_commit={DESIGNS_SHA}
-2026-11-09T09:28:16.2037712Z kepler_formal_run_id=123
+2026-11-09T09:28:16.2037712Z kepler_formal_release={RELEASE}
+2026-11-09T09:28:16.2037713Z kepler_formal_git_commit={KEPLER_SHA}
+2026-11-09T09:28:16.2037714Z kepler_formal_archive={ARCHIVE}
+2026-11-09T09:28:16.2037715Z kepler_formal_sha256={SHA256}
 2026-11-09T09:28:16.2041014Z oss_cad_suite_version=2026-10-14
 """
 VERSIONS_JOB = {"name": "List dependency versions", "id": 7,
@@ -27,6 +39,15 @@ def artifacts(*names):
     ]}
 
 
+def lock_responses():
+    return [
+        {"head_sha": SHA},
+        {"jobs": [{"id": 9, "name": "E2E (gcd)", "conclusion": "success"}]},
+        artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+        {"sha": KEPLER_SHA}, {"assets": [ASSET]},
+    ]
+
+
 class ToolchainTests(unittest.TestCase):
     def test_packaged_design_job_name(self):
         self.assertTrue(toolchain.is_packaged_design_job("E2E (gcd)"))
@@ -37,18 +58,53 @@ class ToolchainTests(unittest.TestCase):
     def test_version_manifest(self):
         self.assertEqual(toolchain.parse_toolchain(LOGS), {
             "oss_cad_suite_version": "2026-10-14",
-            "kepler_run_id": "123",
+            "kepler_release": RELEASE,
+            "kepler_sha": KEPLER_SHA,
+            "kepler_archive": ARCHIVE,
+            "kepler_sha256": SHA256,
             "designs_sha": DESIGNS_SHA,
         })
 
     def test_missing_or_ambiguous_provenance(self):
         for logs in (LOGS.replace("e2e_designs_git_commit=", "missing="),
                      LOGS.replace(DESIGNS_SHA, "missing"),
-                     LOGS.replace("kepler_formal_run_id=123", "kepler_formal_run_id=${run_id}"),
+                     LOGS.replace("kepler_formal_sha256=", "missing="),
                      LOGS.replace("oss_cad_suite_version=2026-10-14", "oss_cad_suite_version=latest"),
-                     LOGS + "\nkepler_formal_run_id=456\n"):
+                     LOGS + "kepler_formal_release=v1.0.0\n",
+                     LOGS + "kepler_formal_archive=other.tar.gz\n",
+                     LOGS + "kepler_formal_sha256=\n"):
             with self.subTest(logs=logs), self.assertRaises(ValueError):
                 toolchain.parse_toolchain(logs)
+
+    @patch.object(toolchain, "api")
+    def test_invalid_kepler_values_in_logs_and_lock(self, api):
+        invalid = {
+            "kepler_release": ("latest", "v1/other", "v1..2", "v1?ref", "v1 2"),
+            "kepler_sha": ("a" * 39, "A" * 40, "g" * 40),
+            "kepler_archive": ("../tool.tar.gz", "dir/tool.tar.gz", "tool..v1.tar.gz",
+                               "tool.zip", "*.tar.gz"),
+            "kepler_sha256": ("a" * 63, "A" * 64, "g" * 64),
+        }
+        for field, values in invalid.items():
+            for value in values:
+                manifest = self.locked_manifest()
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        toolchain.parse_toolchain(LOGS.replace(manifest[field], value))
+                    manifest[field] = value
+                    with self.assertRaises(ValueError):
+                        toolchain.verify_lock(manifest, 1, SHA)
+        api.assert_not_called()
+
+    def test_release_asset_validation(self):
+        payload = {"assets": [dict(ASSET, name="other.tar.gz"), dict(ASSET, downloads=7)]}
+        self.assertEqual(toolchain.release_asset_record(payload, ARCHIVE, SHA256), ASSET)
+        for assets in ([], [ASSET, ASSET], [dict(ASSET, name="other.tar.gz")],
+                       [dict(ASSET, size=0)], [dict(ASSET, id=None)],
+                       [{k: v for k, v in ASSET.items() if k != "digest"}],
+                       [dict(ASSET, digest="")], [dict(ASSET, digest="sha256:" + "e" * 64)]):
+            with self.subTest(assets=assets), self.assertRaises(ValueError):
+                toolchain.release_asset_record({"assets": assets}, ARCHIVE, SHA256)
 
     def test_artifact_validation(self):
         payload = artifacts("pdk")
@@ -90,8 +146,7 @@ class ToolchainTests(unittest.TestCase):
             {"jobs": [{"name": "E2E (gcd)", "id": 9,
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
             LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
-            {"head_sha": "c" * 40, "conclusion": "success"},
-            artifacts("kepler-formal-linux-x64"),
+            {"sha": KEPLER_SHA}, {"assets": [ASSET]},
         ]
         self.assertEqual(toolchain.resolve(1, SHA, 60)["ecc_job_id"], 9)
         sleep.assert_called_once()
@@ -112,15 +167,10 @@ class ToolchainTests(unittest.TestCase):
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
             LOGS,
             artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
-            {"head_sha": "c" * 40, "conclusion": "success"},
-            artifacts("kepler-formal-linux-x64"),
+            {"sha": KEPLER_SHA}, {"assets": [ASSET]},
         ]
-        manifest = toolchain.resolve(1, SHA, 0)
-        self.assertEqual(manifest["ecc_job_id"], 9)
-        self.assertEqual(manifest["kepler_sha"], "c" * 40)
-        self.assertIn("icsprout55-pdk", manifest["artifacts"])
-        self.assertEqual(api.call_args_list[-1].args[0],
-                         "repos/openecos-projects/kepler-formal/actions/runs/123/artifacts?per_page=100")
+        self.assertEqual(toolchain.resolve(1, SHA, 0), self.locked_manifest())
+        self.assertEqual(api.call_args_list[-2:], KEPLER_CALLS)
 
     @patch.object(toolchain.time, "sleep")
     @patch.object(toolchain, "api")
@@ -133,47 +183,41 @@ class ToolchainTests(unittest.TestCase):
                       dict(pending, name="E2E (other)", conclusion="failure"),
                       VERSIONS_JOB]},
             LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
-            {"head_sha": "c" * 40, "conclusion": "success"},
-            artifacts("kepler-formal-linux-x64"),
+            {"sha": KEPLER_SHA}, {"assets": [ASSET]},
         ]
         self.assertEqual(toolchain.resolve(1, SHA, 60)["ecc_job_id"], 9)
         sleep.assert_called_once()
 
     @patch.object(toolchain, "api")
-    def test_failed_kepler_is_rejected(self, api):
+    def test_mismatched_kepler_release_commit_is_rejected(self, api):
         api.side_effect = [
             {"head_sha": SHA},
             {"jobs": [{"name": "E2E (gcd)", "id": 9,
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
             LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
-            {"head_sha": "c" * 40, "conclusion": "failure"},
+            {"sha": "e" * 40},
         ]
-        with self.assertRaisesRegex(ValueError, "Kepler run"):
+        with self.assertRaisesRegex(ValueError, "Kepler commit"):
             toolchain.resolve(1, SHA, 0)
 
     def locked_manifest(self):
         return {
             "ecc_sha": SHA, "ecc_run_id": "1", "ecc_job_id": 9,
             "oss_cad_suite_version": "2026-10-14", "designs_sha": DESIGNS_SHA,
-            "kepler_run_id": "123", "kepler_sha": "c" * 40,
+            "kepler_release": RELEASE, "kepler_sha": KEPLER_SHA,
+            "kepler_archive": ARCHIVE, "kepler_sha256": SHA256,
             "artifacts": toolchain.artifact_records(
                 artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
                 ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer")),
-            "kepler_artifacts": toolchain.artifact_records(
-                artifacts("kepler-formal-linux-x64"), ("kepler-formal-linux-x64",)),
+            "kepler_asset": ASSET.copy(),
         }
 
     @patch.object(toolchain, "api")
     def test_ci_verifies_lock_without_downloading_logs(self, api):
         manifest = self.locked_manifest()
-        api.side_effect = [
-            {"head_sha": SHA},
-            {"jobs": [{"id": 9, "name": "E2E (gcd)", "conclusion": "success"}]},
-            artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
-            {"head_sha": "c" * 40, "conclusion": "success"},
-            artifacts("kepler-formal-linux-x64"),
-        ]
+        api.side_effect = lock_responses()
         self.assertEqual(toolchain.verify_lock(manifest, 1, SHA), manifest)
+        self.assertEqual(api.call_args_list[-2:], KEPLER_CALLS)
         self.assertTrue(all(not call.args[0].endswith("/logs") for call in api.call_args_list))
 
     @patch.object(toolchain, "api")
@@ -181,7 +225,28 @@ class ToolchainTests(unittest.TestCase):
         for run_id, sha in ((2, SHA), (1, "d" * 40)):
             with self.subTest(run_id=run_id, sha=sha), self.assertRaisesRegex(ValueError, "Update"):
                 toolchain.verify_lock(self.locked_manifest(), run_id, sha)
+        old_lock = self.locked_manifest()
+        del old_lock["kepler_release"]
+        with self.assertRaisesRegex(ValueError, "kepler_release"):
+            toolchain.verify_lock(old_lock, 1, SHA)
         api.assert_not_called()
+
+    @patch.object(toolchain, "api")
+    def test_changed_kepler_lock_is_rejected(self, api):
+        for field, value, error in (("kepler_sha", "e" * 40, "Kepler commit"),
+                                    ("kepler_sha256", "e" * 64, "digest")):
+            manifest = self.locked_manifest()
+            manifest[field] = value
+            api.side_effect = lock_responses()
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, error):
+                toolchain.verify_lock(manifest, 1, SHA)
+        for field, value in (("id", 999), ("name", "other.tar.gz"),
+                             ("digest", "sha256:replaced"), ("size", 456)):
+            manifest = self.locked_manifest()
+            manifest["kepler_asset"][field] = value
+            api.side_effect = lock_responses()
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "asset metadata"):
+                toolchain.verify_lock(manifest, 1, SHA)
 
     @patch.object(toolchain, "api")
     def test_replaced_artifacts_are_rejected(self, api):

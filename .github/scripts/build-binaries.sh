@@ -29,43 +29,71 @@ validate_sizer_startup() {
   fi
 }
 
+read_sizer_revision() {
+  python3 - "${ECC_REVISION_TOML:-$REPO_ROOT/ecc/.github/revision.toml}" <<'PY'
+import re
+import sys
+import tomllib
+
+path = sys.argv[1]
+try:
+    with open(path, "rb") as file:
+        sizer = tomllib.load(file).get("sizer")
+    if not isinstance(sizer, dict):
+        raise ValueError("missing or invalid [sizer] table")
+
+    name = r"[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+    for key, pattern in (("repo", f"{name}/{name}"), ("artifact", name), ("archive", name)):
+        value = sizer.get(key)
+        if not isinstance(value, str) or ".." in value or not re.fullmatch(pattern, value):
+            raise ValueError(f"invalid [sizer].{key}")
+    run_id = sizer.get("run_id")
+    if type(run_id) is not int or run_id <= 0:
+        raise ValueError("[sizer].run_id must be a positive integer")
+    sha256 = sizer.get("sha256")
+    if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise ValueError("[sizer].sha256 must be 64 lowercase hex digits")
+except (OSError, ValueError) as error:
+    sys.exit(f"Cannot read Sizer pin from {path}: {error}. "
+             "Initialize the ecc submodule or set CHIPCOMPILER_ECC_SIZER_ROOT.")
+
+print(sizer["repo"], run_id, sizer["artifact"], sizer["archive"], sha256)
+PY
+}
+
 prepare_sizer_runtime() {
   local source_root="${CHIPCOMPILER_ECC_SIZER_ROOT:-}"
   local download_dir="$REPO_ROOT/ecc/dist/ecc-sizer-download"
   local stage_dir="$REPO_ROOT/ecc/dist/ecos-sizer-runtime"
 
   if ! is_portable_sizer_runtime "$source_root"; then
+    local revision repo run_id artifact archive_name expected_sha256
+    revision="$(read_sizer_revision)" || return 1
+    read -r repo run_id artifact archive_name expected_sha256 <<<"$revision"
+
     if ! command -v gh >/dev/null 2>&1; then
       printf 'Sizer runtime not found; set CHIPCOMPILER_ECC_SIZER_ROOT or install gh for artifact download.\n' >&2
       return 1
     fi
 
-    local run_id
-    run_id="$(
-      gh api 'repos/openecos-projects/ecc-sizer/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20' \
-        --jq '[.workflow_runs[] | select(.conclusion == "success") | .id][0] // empty'
-    )"
-    if [[ -z "$run_id" ]]; then
-      printf 'No successful ecc-sizer CI artifact found on main.\n' >&2
-      return 1
-    fi
-
     rm -rf "$download_dir"
     mkdir -p "$download_dir"
-    printf 'Downloading ecc-sizer-linux-x64 from CI run %s\n' "$run_id"
+    printf 'Downloading %s from %s CI run %s\n' "$artifact" "$repo" "$run_id"
     gh run download "$run_id" \
-      --repo openecos-projects/ecc-sizer \
-      --name ecc-sizer-linux-x64 \
-      --dir "$download_dir"
+      --repo "$repo" \
+      --name "$artifact" \
+      --dir "$download_dir/artifact"
 
     local archive
-    archive="$(find "$download_dir" -name 'ecc-sizer-linux-x64.tar.gz' -print -quit)"
+    archive="$(find "$download_dir/artifact" -type f -name "$archive_name" -print -quit)"
     if [[ -z "$archive" ]]; then
-      printf 'Downloaded ecc-sizer artifact does not contain ecc-sizer-linux-x64.tar.gz.\n' >&2
+      printf 'Downloaded %s artifact does not contain %s.\n' "$artifact" "$archive_name" >&2
       return 1
     fi
-    tar -xzf "$archive" -C "$download_dir"
-    source_root="$(find "$download_dir" -type f -path '*/src/sizer_os.tcl' -printf '%h\n' | sed 's#/src$##' | head -n 1)"
+    printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum -c -
+    mkdir "$download_dir/runtime"
+    tar -xzf "$archive" -C "$download_dir/runtime"
+    source_root="$(find "$download_dir/runtime" -type f -path '*/src/sizer_os.tcl' -printf '%h\n' | sed 's#/src$##' | head -n 1)"
   fi
 
   if ! is_portable_sizer_runtime "$source_root"; then
