@@ -763,7 +763,6 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "chipgeom-format",
- "flate2",
  "memmap2",
  "rmp-serde",
  "serde",

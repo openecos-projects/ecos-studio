@@ -2,24 +2,12 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
 pub const GEOMETRY_SCHEMA_VERSION: u32 = 1;
-pub const GEOMETRY_SCHEMA_VERSION_V2: u32 = 2;
-pub const GEOMETRY_FILE_FLAG_ZLIB: u16 = 1;
-
-pub const fn supported_geometry_schema(version: u32) -> bool {
-    matches!(
-        version,
-        GEOMETRY_SCHEMA_VERSION | GEOMETRY_SCHEMA_VERSION_V2
-    )
-}
-
 const _: () = assert!(cfg!(target_endian = "little"));
 pub const GEOMETRY_FILE_MAGIC: u64 = 0x4543_4745_4f4d_3031;
 pub const GEOMETRY_FILE_HEADER_SIZE: usize = core::mem::size_of::<GeometryFileHeader>();
 
 mod clock_tree;
-mod instanced;
 mod route_flags;
-pub use instanced::*;
 pub use route_flags::{is_manual_edit, RouteStatus, SpecialShapeKind};
 pub mod display;
 pub mod replay;
@@ -201,13 +189,6 @@ pub enum GeometryFileKind {
     ClockTreeEdges = 14,
     ClockTreeTiming = 15,
     ClockTreeStrings = 16,
-    MasterGeomTable = 17,
-    MasterGeomRects = 18,
-    ViaGeomTable = 19,
-    ViaGeomRects = 20,
-    Instances = 21,
-    ViaInstances = 22,
-    Wires = 23,
 }
 
 #[repr(C)]
@@ -363,44 +344,6 @@ mod tests {
         assert_eq!(GeometryFileKind::ClockTreeMeta as u16, 12);
         assert_eq!(GeometryFileKind::ClockTreeStrings as u16, 16);
         assert_eq!(core::mem::size_of::<GeometryViewTileRecord>(), 36);
-    }
-
-    #[test]
-    fn v2_file_kind_discriminants_match_cpp() {
-        assert_eq!(GeometryFileKind::MasterGeomTable as u16, 17);
-        assert_eq!(GeometryFileKind::MasterGeomRects as u16, 18);
-        assert_eq!(GeometryFileKind::ViaGeomTable as u16, 19);
-        assert_eq!(GeometryFileKind::ViaGeomRects as u16, 20);
-        assert_eq!(GeometryFileKind::Instances as u16, 21);
-        assert_eq!(GeometryFileKind::ViaInstances as u16, 22);
-        assert_eq!(GeometryFileKind::Wires as u16, 23);
-    }
-
-    #[test]
-    fn geometry_header_flags_and_reserved0_offsets() {
-        assert_eq!(core::mem::offset_of!(GeometryFileHeader, flags), 18);
-        assert_eq!(core::mem::offset_of!(GeometryFileHeader, reserved0), 40);
-        assert_eq!(GEOMETRY_FILE_FLAG_ZLIB, 1);
-    }
-
-    #[test]
-    fn supported_geometry_versions_preserve_v1() {
-        assert_eq!(GEOMETRY_SCHEMA_VERSION, 1);
-        assert_eq!(GEOMETRY_SCHEMA_VERSION_V2, 2);
-        assert!(!supported_geometry_schema(0));
-        assert!(supported_geometry_schema(1));
-        assert!(supported_geometry_schema(2));
-        assert!(!supported_geometry_schema(3));
-    }
-
-    #[test]
-    fn display_records_zlib_encoding_is_three() {
-        assert_eq!(display::RECORDS, 2);
-        assert_eq!(display::RECORDS_ZLIB, 3);
-        assert!(!display::is_records_encoding(display::CELLS));
-        assert!(display::is_records_encoding(display::RECORDS));
-        assert!(display::is_records_encoding(display::RECORDS_ZLIB));
-        assert!(!display::is_records_encoding(4));
     }
 
     #[test]

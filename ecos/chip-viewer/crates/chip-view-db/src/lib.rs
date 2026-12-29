@@ -12,8 +12,7 @@ use chipgeom_format::{
 };
 pub use chipgeom_reader::{
     BusMetadata, ConnectivityMetadata, GeometryManifest, GeometryMappedBytes, GridMetadata,
-    GroupMetadata, InstancedManifest, InstancedTables, MasterMetadata, NetMetadata, SiteMetadata,
-    ViaMetadata,
+    GroupMetadata, MasterMetadata, NetMetadata, SiteMetadata, ViaMetadata,
 };
 use chipgeom_reader::{GeometrySnapshot, LayerMetadata};
 use regex::Regex;
@@ -45,8 +44,6 @@ pub use search::BoundedShapeSearch;
 pub mod clock_tree;
 mod endpoint_shapes;
 mod owner_shapes;
-#[cfg(test)]
-mod v2_tests;
 use endpoint_shapes::EndpointShapes;
 use owner_shapes::OwnerShapeLookup;
 
@@ -2276,21 +2273,6 @@ impl ChipViewDb {
             mapped_bytes,
             index_bytes,
         }
-    }
-
-    pub fn owned_snapshot_bytes(&self) -> usize {
-        self.snapshot.owned_bytes()
-    }
-
-    pub fn instanced_mapped_bytes(&self) -> usize {
-        self.snapshot.instanced_mapped_bytes()
-    }
-
-    pub fn total_estimated_memory_bytes(&self) -> usize {
-        self.memory_stats()
-            .mapped_plus_index_bytes
-            .saturating_add(self.snapshot.instanced_mapped_bytes())
-            .saturating_add(self.snapshot.owned_bytes())
     }
 
     pub fn delta_stats(&self) -> DeltaStats {
