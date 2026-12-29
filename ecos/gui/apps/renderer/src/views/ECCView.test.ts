@@ -61,6 +61,14 @@ describe('ECC recent workspaces', () => {
     registerProjectRoot.mockImplementation(async (path: string) => path)
   })
 
+  it('does not start wizard prefill after leaving while recent projects load', async () => {
+    routeQuery.value = { projectRoot: '/work/other', workspacePath: '/work/other/ws' }
+    const wrapper = mount(ECCView)
+    wrapper.unmount()
+    await flushPromises()
+    expect(registerProjectRoot).not.toHaveBeenCalled()
+  })
+
   it('filters frontend workspaces before previewing and counting recent entries', async () => {
     recentProjects.value = [
       project('frontend-only', 'frontend'),

@@ -63,6 +63,24 @@ describe('useStepReportDialog', () => {
     scope.stop()
   })
 
+  it('closes a stale loading dialog when the generation advances', async () => {
+    let finish!: () => void
+    testState.getArtifact.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    )
+    const scope = effectScope()
+    const dialog = scope.run(() => useStepReportDialog(ref('Place'), ref('Place')))!
+    const pending = dialog.openReport(report)
+    testState.session!.generation = 1
+    await nextTick()
+    expect(dialog.reportDialog.value).toMatchObject({ visible: false, loading: false })
+    finish()
+    await pending
+    scope.stop()
+  })
+
   it('discards a late report response after the loaded Step changes', async () => {
     let resolve!: (value: unknown) => void
     testState.getArtifact.mockReturnValue(new Promise((done) => (resolve = done)))
@@ -75,6 +93,7 @@ describe('useStepReportDialog', () => {
     currentStep.value = 'CTS'
     loadedStep.value = 'CTS'
     await nextTick()
+    expect(dialog.reportDialog.value.loading).toBe(false)
     resolve({
       workspaceContextId: 'context-a',
       workspaceRevision: 9,

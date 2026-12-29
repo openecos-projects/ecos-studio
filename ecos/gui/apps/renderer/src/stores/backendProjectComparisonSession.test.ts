@@ -97,6 +97,53 @@ describe('backendProjectComparisonSession', () => {
     expect(session.projection.data?.identity.projectName).toBe('Project B')
   })
 
+  it('does not let a previous project’s rejected execution snapshot clear the new project', async () => {
+    let rejectStaleExecution!: (error: Error) => void
+    api.selectProject
+      .mockResolvedValueOnce({ ok: true, projectComparisonContextId: 'a', generation: 0 })
+      .mockResolvedValueOnce({ ok: true, projectComparisonContextId: 'b', generation: 0 })
+    api.getComparison
+      .mockResolvedValueOnce(comparison('A', 'a'))
+      .mockResolvedValueOnce(comparison('B', 'b'))
+    api.getExecutionSnapshot
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectStaleExecution = reject
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        projectComparisonContextId: 'b',
+        generation: 1,
+        data: {
+          operations: [
+            {
+              operationId: 'op-b',
+              projectRootPath: '/b',
+              workspacePath: '/b/ws_1',
+              workspaceId: 'ws_1',
+              kind: 'flow',
+              status: 'running',
+              activeStep: 'Route',
+              startedAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        },
+      })
+    const session = useBackendProjectComparisonSession()
+    const firstSelect = session.selectProject('/a')
+    await vi.waitFor(() => expect(api.getExecutionSnapshot).toHaveBeenCalledTimes(1))
+    await session.selectProject('/b')
+    expect(session.execution.operations).toHaveLength(1)
+    rejectStaleExecution(new Error('stale'))
+    await firstSelect
+    expect(session.execution.operations).toHaveLength(1)
+    expect(session.execution.operations[0]?.operationId).toBe('op-b')
+    session.$dispose()
+  })
+
   it('keeps committed comparison data when refresh returns a structured failure', async () => {
     api.selectProject.mockResolvedValue({
       ok: true,

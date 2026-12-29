@@ -8,7 +8,7 @@ import type {
   DesktopShutdownStatus,
 } from '@ecos-studio/shared'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { aiRunnerApi } from '@/api/aiRunner'
 import { getDesktopApi } from '@/platform/desktop'
 import { useNotificationStore } from '@/stores/notificationStore'
@@ -117,11 +117,22 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     }
   }
 
-  function start(): Promise<void> {
-    const desktopApi = getDesktopApi()
-    if (desktopApi.aiRunner && !runnerTimer) {
+  function syncRunnerPolling() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      clearInterval(runnerTimer)
+      runnerTimer = undefined
+    } else if (runnerTimer === undefined) {
       void refreshRunnerSessions()
       runnerTimer = setInterval(refreshRunnerSessions, 10000)
+    }
+  }
+
+  function start(): Promise<void> {
+    const desktopApi = getDesktopApi()
+    if (desktopApi.aiRunner) {
+      if (typeof document !== 'undefined')
+        document.addEventListener('visibilitychange', syncRunnerPolling)
+      syncRunnerPolling()
     }
     const runtime = desktopApi.ecc?.runtime
     if (runtime) {
@@ -137,17 +148,24 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
         shutdownStatus.value = status
       })
     }
+    const initialStatus = shutdownStatus.value
     return Promise.all([
       runtime ? refresh() : Promise.resolve(),
       desktopApi.shutdown
-        ? desktopApi.shutdown.getStatus().then((status) => {
-            shutdownStatus.value = status
-          })
+        ? desktopApi.shutdown
+            .getStatus()
+            .then((status) => {
+              if (shutdownStatus.value === initialStatus) shutdownStatus.value = status
+            })
+            .catch((error) => console.warn('Failed to read shutdown status:', error))
         : Promise.resolve(),
     ]).then(() => undefined)
   }
 
+  onScopeDispose(dispose)
   function dispose(): void {
+    if (typeof document !== 'undefined')
+      document.removeEventListener('visibilitychange', syncRunnerPolling)
     runnerSequence++
     clearInterval(runnerTimer)
     runnerTimer = undefined

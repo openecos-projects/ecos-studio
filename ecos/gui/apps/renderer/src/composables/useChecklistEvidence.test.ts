@@ -149,6 +149,28 @@ describe('useChecklistEvidence', () => {
     scope.stop()
   })
 
+  it('clears superseded loading entries so the finding can be retried', async () => {
+    let finish!: (value: unknown) => void
+    testState.getChecklistEvidence
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      .mockRejectedValue(Error('missing'))
+    const scope = effectScope()
+    const evidence = scope.run(useChecklistEvidence)!
+    const old = evidence.toggleFinding('a')
+    await evidence.toggleFinding('b')
+    expect(evidence.evidenceState('a')).toBeNull()
+    await evidence.toggleFinding('a')
+    finish({})
+    await old
+    expect(testState.getChecklistEvidence).toHaveBeenCalledTimes(3)
+    expect(evidence.evidenceState('a')?.status).toBe('unavailable')
+    scope.stop()
+  })
+
   it('reports an unavailable state without a committed revision', async () => {
     testState.session!.projection.data = null
     const scope = effectScope()

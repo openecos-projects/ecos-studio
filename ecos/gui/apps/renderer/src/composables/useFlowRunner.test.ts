@@ -194,6 +194,17 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     expect(runStepApi).not.toHaveBeenCalled()
   })
 
+  it('releases the original frontend lock even after switching to a backend workspace', async () => {
+    currentProject.value = { path: '/work/frontend', designTool: 'frontend' }
+    runStepApi.mockImplementationOnce(async () => {
+      currentProject.value = { path: '/work/backend' }
+      return { data: { state: StateEnum.Success, step: StepEnum.FLOORPLAN } }
+    })
+    await useFlowRunner().runFlow({ step: StepEnum.FLOORPLAN })
+    expect(runStepApi).toHaveBeenCalledOnce()
+    expect(flowExecutionActive.value).toBe(false)
+  })
+
   it('keeps frontend flow and step calls on the design-tool runtime bridge', async () => {
     currentProject.value = { path: '/work/frontend-demo', designTool: 'frontend' }
     rtl2gdsApi.mockResolvedValue({

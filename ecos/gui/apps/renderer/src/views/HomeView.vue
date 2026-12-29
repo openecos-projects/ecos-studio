@@ -539,7 +539,7 @@ const signoffPanel = ref<InstanceType<typeof InlineSignoffPanel>>()
 async function reviewSignoff() {
   await navigate('signoff')
   await nextTick()
-  await signoffPanel.value?.exportSignoffPackage()
+  await signoffPanel.value?.exportSignoffPackage()?.catch(report)
 }
 const overview = computed(() => session.projection.data)
 const configuration = computed(() => sectionData(overview.value?.configuration))
@@ -580,7 +580,7 @@ const { comparison, telemetry, recipeMetrics, specMetrics, gates } = useWorkbenc
 const { isRunning, runFlow, runAllFlow } = useFlowRunner()
 const viewer = useChipViewerBridge(workspacePath, undefined, {
   onResumeFlow: (event) => {
-    void handleViewerResumeFlow(event.step)
+    void handleViewerResumeFlow(event.step).catch(report)
   },
 })
 const selection = viewer.selection
@@ -724,14 +724,16 @@ watch(
   () => route.query,
   (query) => {
     if (query.insight || query.tab === 'iterations' || query.analysisTab === 'checklist')
-      void router.replace({
-        path: route.path,
-        query: workbenchQuery(query, tab.value, {
-          analysis: analysisTab.value,
-          step: stepId.value,
-        }),
-        hash: route.hash,
-      })
+      void router
+        .replace({
+          path: route.path,
+          query: workbenchQuery(query, tab.value, {
+            analysis: analysisTab.value,
+            step: stepId.value,
+          }),
+          hash: route.hash,
+        })
+        ?.catch(report)
   },
   { immediate: true },
 )
@@ -889,7 +891,7 @@ watch(
             'Could not auto-open Chip Viewer. Click to launch manually.',
             '未能自动打开版图视图，请点击手动打开。',
           )
-    })()
+    })().catch(report)
   },
   { immediate: true },
 )
@@ -914,18 +916,22 @@ const closureRecommended = computed(() =>
 )
 function openAiTools() {
   const tuning = activeTuning.value?.sessionId
-  void router.push({
-    path: '/workspace/ai-tools',
-    ...(tuning ? { query: { tuning } } : {}),
-  })
+  void router
+    .push({
+      path: '/workspace/ai-tools',
+      ...(tuning ? { query: { tuning } } : {}),
+    })
+    ?.catch(report)
 }
 function openAutopilot() {
   if (activeAutopilot.value)
-    void router.push({
-      path: '/workspace/autopilot',
-      query: { session: activeAutopilot.value.sessionId },
-    })
-  else void router.push('/workspace/autopilot')
+    void router
+      .push({
+        path: '/workspace/autopilot',
+        query: { session: activeAutopilot.value.sessionId },
+      })
+      ?.catch(report)
+  else void router.push('/workspace/autopilot')?.catch(report)
 }
 const {
   result: readiness,
@@ -1262,11 +1268,13 @@ function openAnalysisParameters(step: string) {
 }
 function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
   if (next !== 'logs') clearLog()
-  return router.push({
-    path: route.path,
-    query: workbenchQuery(route.query, next, { analysis, step }),
-    hash: route.hash,
-  })
+  return router
+    .push({
+      path: route.path,
+      query: workbenchQuery(route.query, next, { analysis, step }),
+      hash: route.hash,
+    })
+    ?.catch(report)
 }
 const drawerDismissExclusions =
   '.step-inspector-drawer, .flow-step-card, dialog[open], [role="dialog"], .p-dialog, .p-popover, .p-component-overlay'
@@ -1351,9 +1359,11 @@ function syncExternalWorkspaceProgress(): void {
           .catch(() => undefined)
           .then(runSync)
       : runSync()
-  ).finally(() => {
-    externalSyncInFlight = false
-  })
+  )
+    .catch(report)
+    .finally(() => {
+      externalSyncInFlight = false
+    })
 }
 function recoverBackendWorkspaceSession(): void {
   if (!isViewActive || recoveredOnMount) return
@@ -1375,7 +1385,7 @@ function recoverBackendWorkspaceSession(): void {
     void session.refresh?.()
   }
   if (typeof restoreActiveWorkspaceFileScope === 'function') {
-    void restoreActiveWorkspaceFileScope().finally(startRecovery)
+    void restoreActiveWorkspaceFileScope().catch(report).finally(startRecovery)
     return
   }
   startRecovery()
@@ -1543,12 +1553,19 @@ watch(
       hardenGdsUnavailableReason.value = null
       return
     }
-    void findStepGdsStatus(path, 'harden').then((resolved) => {
-      if (token === hardenGdsLookupToken) {
-        hardenGdsPath.value = resolved.gdsPath
-        hardenGdsUnavailableReason.value = resolved.unavailableReason
-      }
-    })
+    void findStepGdsStatus(path, 'harden')
+      .then((resolved) => {
+        if (token === hardenGdsLookupToken) {
+          hardenGdsPath.value = resolved.gdsPath
+          hardenGdsUnavailableReason.value = resolved.unavailableReason
+        }
+      })
+      .catch((error) => {
+        if (token !== hardenGdsLookupToken) return
+        hardenGdsPath.value = null
+        hardenGdsUnavailableReason.value = 'error'
+        report(error)
+      })
   },
   { immediate: true },
 )
@@ -1570,6 +1587,8 @@ async function openSelectedHardenGds() {
         },
       },
     )
+  } catch (error) {
+    report(error)
   } finally {
     gdsOpening.value = false
   }
@@ -1620,7 +1639,7 @@ async function handleViewerResumeFlow(step: string) {
     refreshed > (workspaceSession.value.workspaceRevision ?? -1)
   )
     workspaceSession.value.workspaceRevision = refreshed
-  void runAllFlow({ resume: true })
+  await runAllFlow({ resume: true })
 }
 async function check(mode: 'run' | 'restart' | 'inspect', options: FlowRunOptions = {}) {
   if ((busy.value && mode !== 'inspect') || actionPending.value) return
@@ -1741,54 +1760,62 @@ async function refreshRepair() {
   )
 }
 async function openRepairedWorkspace(id: string, signoff = false) {
-  const original = workspacePath.value
-  await readPreflight()
-  if (original !== workspacePath.value) return
-  await switchWorkspace(id)
-  if (signoff && studioWorkspaceId.value === id) await navigate('signoff')
+  try {
+    const original = workspacePath.value
+    await readPreflight()
+    if (original !== workspacePath.value) return
+    await switchWorkspace(id)
+    if (signoff && studioWorkspaceId.value === id) await navigate('signoff')
+  } catch (error) {
+    report(error)
+  }
 }
 function openCustomizedRepair(action: RemediationAction) {
   if (!diagnosticContext.value) return
   repair.value = action
 }
 async function applyRepairAndRun(payload: RepairAndRunPayload) {
-  repair.value = undefined
-  const originalPath = workspacePath.value
-  if (payload.workspaceId) {
-    await readPreflight()
-    if (originalPath !== workspacePath.value) return
-    await switchWorkspace(payload.workspaceId)
-    const activeName =
-      studioWorkspaceId.value ?? workspacePath.value?.split(/[/\\]/).pop()
-    if (activeName !== payload.workspaceId) return
-    await Promise.allSettled([session.refresh(), refresh()])
-    await nextTick()
-  } else {
-    await Promise.allSettled([
-      session.refresh(),
-      checkReadiness('fast'),
-      readPreflight(),
-      refresh(),
-    ])
-    await nextTick()
-    if (originalPath !== workspacePath.value) return
-    const refreshed = revision.value
-    if (
-      typeof refreshed === 'number' &&
-      Number.isInteger(refreshed) &&
-      refreshed > (workspaceSession.value.workspaceRevision ?? -1)
-    ) {
-      workspaceSession.value.workspaceRevision = refreshed
+  try {
+    repair.value = undefined
+    const originalPath = workspacePath.value
+    if (payload.workspaceId) {
+      await readPreflight()
+      if (originalPath !== workspacePath.value) return
+      await switchWorkspace(payload.workspaceId)
+      const activeName =
+        studioWorkspaceId.value ?? workspacePath.value?.split(/[/\\]/).pop()
+      if (activeName !== payload.workspaceId) return
+      await Promise.allSettled([session.refresh(), refresh()])
+      await nextTick()
+    } else {
+      await Promise.allSettled([
+        session.refresh(),
+        checkReadiness('fast'),
+        readPreflight(),
+        refresh(),
+      ])
+      await nextTick()
+      if (originalPath !== workspacePath.value) return
+      const refreshed = revision.value
+      if (
+        typeof refreshed === 'number' &&
+        Number.isInteger(refreshed) &&
+        refreshed > (workspaceSession.value.workspaceRevision ?? -1)
+      ) {
+        workspaceSession.value.workspaceRevision = refreshed
+      }
     }
-  }
-  if (busy.value) return
-  if (selectedNode.value) void navigate('flow')
-  if (payload.actionId === 'rerun_step' && payload.rerunFromStep) {
-    await runFlow({ step: payload.rerunFromStep, rerun: true })
-  } else if (payload.rerunFromStep) {
-    await runAllFlow({ fromStep: payload.rerunFromStep })
-  } else {
-    await runAllFlow({ resume: true })
+    if (busy.value) return
+    if (selectedNode.value) void navigate('flow')
+    if (payload.actionId === 'rerun_step' && payload.rerunFromStep) {
+      await runFlow({ step: payload.rerunFromStep, rerun: true })
+    } else if (payload.rerunFromStep) {
+      await runAllFlow({ fromStep: payload.rerunFromStep })
+    } else {
+      await runAllFlow({ resume: true })
+    }
+  } catch (error) {
+    report(error)
   }
 }
 function fix(hint: FailureAction) {
@@ -1834,7 +1861,7 @@ async function forkClockVerification() {
 }
 function openFrequencySweep() {
   clockOpen.value = false
-  void experiments.openSweep('frequency')
+  void experiments.openSweep('frequency')?.catch(report)
 }
 async function openSource(location: LogSourceLocation) {
   const root = projectRoot.value
@@ -1883,19 +1910,17 @@ function action(
   if (id === 'resume' && !busy.value) void check('run', { resume: true })
   if (id === 'range' && !busy.value) rangeOpen.value = true
   if (id === 'reset' && !busy.value) dialog.value = 'reset'
-  if (id === 'fork' && !busy.value) void forkWorkspace()
-  if (id === 'viewer') void openLayout()
+  if (id === 'fork' && !busy.value) void forkWorkspace()?.catch(report)
+  if (id === 'viewer') void openLayout()?.catch(report)
   if (id === 'refresh') {
-    void session.refresh()
-    void readPreflight()
-    void refresh()
+    void Promise.all([session.refresh(), readPreflight(), refresh()]).catch(report)
   }
 }
 function runStep(action: StepRunAction) {
   const step = selectedNode.value
   if (!step || busy.value || !canRunStep.value) return
-  if (action === 'runOnly') void runFlow({ step: step.id })
-  else if (action === 'force') void runFlow({ step: step.id, rerun: true })
+  if (action === 'runOnly') void runFlow({ step: step.id })?.catch(report)
+  else if (action === 'force') void runFlow({ step: step.id, rerun: true })?.catch(report)
   else if (action === 'runFrom') void check('run', { fromStep: step.id })
   else if (action === 'runTo') void check('run', { toStep: step.id })
 }
@@ -1909,7 +1934,7 @@ function runRange(from: string, to: string) {
 function forkSelected() {
   const step = selectedNode.value
   const next = step && forkTargets.value.get(step.id)
-  if (step && next) void forkFromStep(step, next)
+  if (step && next) void forkFromStep(step, next)?.catch(report)
 }
 function projectHubLocation(extra: Record<string, string> = {}) {
   const root = projectRoot.value
@@ -1928,7 +1953,7 @@ function projectHubLocation(extra: Record<string, string> = {}) {
 }
 function openProjectHub(extra?: Record<string, string>) {
   rememberWorkspaceManagementReturnRoute(route)
-  void router.push(projectHubLocation(extra))
+  void router.push(projectHubLocation(extra))?.catch(report)
 }
 function openProjectSource(file: string, line?: number) {
   const root = projectRoot.value
@@ -1936,17 +1961,19 @@ function openProjectSource(file: string, line?: number) {
   const path = workspacePath.value
   if (!root || !id || !path) return false
   rememberWorkspaceManagementReturnRoute(route)
-  void router.push({
-    path: '/workspace/projects',
-    query: {
-      projectRoot: root,
-      hubTab: 'sources',
-      file,
-      ...(line === undefined ? {} : { line: String(line) }),
-      returnWs: id,
-      returnWsPath: path,
-    },
-  })
+  void router
+    .push({
+      path: '/workspace/projects',
+      query: {
+        projectRoot: root,
+        hubTab: 'sources',
+        file,
+        ...(line === undefined ? {} : { line: String(line) }),
+        returnWs: id,
+        returnWsPath: path,
+      },
+    })
+    ?.catch(report)
   return true
 }
 function compareInProjectHub() {
@@ -1985,7 +2012,7 @@ function recordParameterSave(
     recipe: label('PPA recipe', 'PPA 方案'),
     restore: label('Applied snapshot', '已应用快照'),
   }
-  void studio.recordIteration(sets, source, title[source])
+  void studio.recordIteration(sets, source, title[source])?.catch(report)
 }
 function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
   if (busy.value || experimentPending.value) return
@@ -1993,7 +2020,7 @@ function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
   navigate('params')
 }
 async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
-  const id = await experiments.forkSnapshot(snapshot)
+  const id = await experiments.forkSnapshot(snapshot).catch(report)
   if (id) openProjectHub({ hubTab: 'details', workspaceId: id })
 }
 </script>

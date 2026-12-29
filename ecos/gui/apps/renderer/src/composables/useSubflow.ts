@@ -129,6 +129,7 @@ export function useSubflow() {
   // 状态
   const subflowSteps = ref<SubflowStepItem[]>([])
   const isLoading = ref(false)
+  let requestSequence = 0
   const activeStep = ref<WorkspaceFlowStep>()
   const currentStepTitle = computed(() =>
     activeStep.value ? getStepDisplayName(activeStep.value) : ui('Run Flow'),
@@ -215,7 +216,11 @@ export function useSubflow() {
   async function fetchSubflowInfo(stepEnum: WorkspaceFlowStep): Promise<void> {
     const sessionId = workspaceLifecycle.currentSessionId.value
     const expectedRuntimeRevision = runtimeUpdateRevision
-    const isCurrent = () => workspaceLifecycle.isCurrentSession(sessionId)
+    const request = ++requestSequence
+    const isCurrent = () =>
+      request === requestSequence &&
+      activeStep.value === stepEnum &&
+      workspaceLifecycle.isCurrentSession(sessionId)
     isLoading.value = true
 
     try {
@@ -337,6 +342,8 @@ export function useSubflow() {
    * 清空子流程数据
    */
   function clearSubflow(): void {
+    requestSequence++
+    isLoading.value = false
     subflowSteps.value = []
     activeStep.value = undefined
   }

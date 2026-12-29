@@ -102,6 +102,7 @@ router.onError((err, to) => {
 app.use(pinia)
 app.use(router)
 
+app.onUnmount(recovery.dispose)
 app.mount('#app')
 const stopTranslation = installDomTranslator()
 app.onUnmount(stopTranslation)

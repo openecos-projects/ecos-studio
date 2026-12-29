@@ -633,6 +633,8 @@
         class="project-modal-dialog new-project-dialog"
         role="dialog"
         aria-modal="true"
+        :aria-busy="creatingProject"
+        :inert="creatingProject"
         aria-labelledby="new-project-title"
         @keydown="handleModalKeydown($event, 'new-project')"
       >
@@ -816,7 +818,12 @@
           <button type="button" class="secondary-button" @click="closeNewProjectDialog">
             {{ t('cancel') }}
           </button>
-          <button type="button" class="primary-button" @click="createProjectFolderDraft">
+          <button
+            type="button"
+            class="primary-button"
+            :disabled="creatingProject"
+            @click="createProjectFolderDraft"
+          >
             <i class="ri-check-line"></i>
             <span>{{ t('projectsViewCreate') }}</span>
           </button>
@@ -1049,6 +1056,8 @@
         class="project-modal-dialog confirm-dialog"
         role="dialog"
         aria-modal="true"
+        :aria-busy="deletingWorkspace"
+        :inert="deletingWorkspace"
         aria-labelledby="delete-workspace-title"
         @keydown="handleModalKeydown($event, 'delete-workspace')"
       >
@@ -1109,6 +1118,7 @@
             class="secondary-button danger"
             :disabled="
               selectedProjectMutationsDisabled ||
+              deletingWorkspace ||
               !pendingDeleteWorkspace ||
               workspaceMenu.locked(pendingDeleteWorkspace)
             "
@@ -1339,6 +1349,8 @@ const workspaceMenuMaxHeight = ref<string>()
 const rowActionMenuPlacement = ref<'above' | 'below'>('below')
 const pendingDeleteWorkspaceTarget = ref<WorkspaceTarget | null>(null)
 const keepWorkspaceDataOnDelete = ref(true)
+const deletingWorkspace = ref(false)
+const creatingProject = ref(false)
 const deleteWorkspaceError = ref('')
 const pendingDeleteProject = ref<Project | null>(null)
 const projectHistory = ref<Project[]>([])
@@ -1656,6 +1668,7 @@ const projectSources = computed<Project[]>(() => {
 })
 
 const activeModal = computed<ModalId | null>(() => {
+  if (showProjectMpcSelection.value) return 'project-mpc-selection'
   if (showNewProjectDialog.value) return 'new-project'
   if (branchDraft.value) return 'workspace-draft'
   if (pendingDeleteWorkspaceTarget.value) return 'delete-workspace'
@@ -2877,9 +2890,12 @@ async function openWorkspace(
       summary: t('projectsViewWorkspaceNotOpened'),
       detail: t('projectsViewNameIsNotAvailableYet', { name: workspace.workspacePath }),
     })
-    if (!returning && route.fullPath === originFullPath) {
-      const returnRoute = consumeWorkspaceManagementReturnRoute() ?? '/workspace/home'
-      await router.replace(returnRoute)
+    if (
+      !returning &&
+      normalizeProjectManagementLocation(route.fullPath) === originFullPath
+    ) {
+      const returnRoute = consumeWorkspaceManagementReturnRoute()
+      if (returnRoute) await router.replace(returnRoute)
     }
   }
 }
@@ -3127,18 +3143,26 @@ function requestDeleteWorkspace(projectId: string, workspaceId: string) {
 }
 
 function closeDeleteWorkspaceDialog() {
+  if (deletingWorkspace.value) return
   pendingDeleteWorkspaceTarget.value = null
   keepWorkspaceDataOnDelete.value = true
   deleteWorkspaceError.value = ''
 }
 
 async function confirmDeleteWorkspace() {
+  if (deletingWorkspace.value) return
   const target = pendingDeleteWorkspaceTarget.value
+  deletingWorkspace.value = true
   deleteWorkspaceError.value = ''
-  const deleted = await deleteWorkspace(target, {
-    keepWorkspaceData:
-      pendingDeleteWorkspaceIsExternal.value || keepWorkspaceDataOnDelete.value,
-  })
+  let deleted = false
+  try {
+    deleted = await deleteWorkspace(target, {
+      keepWorkspaceData:
+        pendingDeleteWorkspaceIsExternal.value || keepWorkspaceDataOnDelete.value,
+    })
+  } finally {
+    deletingWorkspace.value = false
+  }
   if (deleted) closeDeleteWorkspaceDialog()
 }
 
@@ -3275,6 +3299,7 @@ function openNewProjectDialog() {
 }
 
 function closeNewProjectDialog() {
+  if (creatingProject.value) return
   projectMpcLoadGeneration += 1
   projectMpcSpecLoadGeneration += 1
   showNewProjectDialog.value = false
@@ -3359,8 +3384,6 @@ function cancelProjectMpcSelection() {
     return
   }
   projectRootDraft.value.mpcId = previous.resourceId
-  if (previous.resourceId) void loadProjectMpcSpec(previous.resourceId)
-  else resetProjectMpcSpec()
 }
 
 async function loadProjectMpcs(generation: number): Promise<void> {
@@ -3440,6 +3463,7 @@ async function selectProjectStorageLocation() {
 }
 
 async function createProjectFolderDraft() {
+  if (creatingProject.value) return
   const directory = normalizePath(projectRootDraft.value.directory.trim())
   if (!directory) {
     projectRootError.value = t('projectsViewProjectStorageLocationIsRequired')
@@ -3485,42 +3509,47 @@ async function createProjectFolderDraft() {
         ? { filelist: projectRtlSelection.value.filelist }
         : { verilog: [...projectRtlSelection.value.verilog] }
       : undefined
-  let manifest: ProjectManifest
+  creatingProject.value = true
   try {
-    manifest = await mutateProjectManifest(directory, {
-      type: 'create',
-      name,
-      designName,
-      projectType: projectRootDraft.value.projectType,
-      mpc: selectedProjectMpc.value,
-      ...(rtlImport ? { rtlImport } : {}),
-    })
-  } catch (error) {
-    console.warn('Failed to create project.', error)
-    projectRootError.value = writeFailureDetail('project.json', error)
-    return
-  }
-  const initialSpecTargets =
-    projectRootDraft.value.projectType === 'backend'
-      ? normalizeDesignSpecDraft(projectSpecDraft.value)
-      : null
-  if (initialSpecTargets) {
+    let manifest: ProjectManifest
     try {
-      await studioMetaApi.update(manifest.root_path, {
-        specTargets: initialSpecTargets,
+      manifest = await mutateProjectManifest(directory, {
+        type: 'create',
+        name,
+        designName,
+        projectType: projectRootDraft.value.projectType,
+        mpc: selectedProjectMpc.value,
+        ...(rtlImport ? { rtlImport } : {}),
       })
-      await hub.loadMeta(manifest.root_path)
     } catch (error) {
-      console.warn('Project created but initial Design Spec could not be saved.', error)
-      reportHubError(error)
+      console.warn('Failed to create project.', error)
+      projectRootError.value = writeFailureDetail('project.json', error)
+      return
     }
+    const initialSpecTargets =
+      projectRootDraft.value.projectType === 'backend'
+        ? normalizeDesignSpecDraft(projectSpecDraft.value)
+        : null
+    if (initialSpecTargets) {
+      try {
+        await studioMetaApi.update(manifest.root_path, {
+          specTargets: initialSpecTargets,
+        })
+        await hub.loadMeta(manifest.root_path)
+      } catch (error) {
+        console.warn('Project created but initial Design Spec could not be saved.', error)
+        reportHubError(error)
+      }
+    }
+    try {
+      await applyProjectManifestForProject(manifest, manifest.root_path)
+    } catch (error) {
+      console.warn('Project created but the project cache refresh failed.', error)
+    }
+    selectProject(manifest.root_path)
+  } finally {
+    creatingProject.value = false
   }
-  try {
-    await applyProjectManifestForProject(manifest, manifest.root_path)
-  } catch (error) {
-    console.warn('Project created but the project cache refresh failed.', error)
-  }
-  selectProject(manifest.root_path)
   closeNewProjectDialog()
 }
 

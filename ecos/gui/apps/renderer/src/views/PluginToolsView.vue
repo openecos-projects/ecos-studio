@@ -125,7 +125,7 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
 import { useEcosupStore } from '@/stores/ecosupStore'
 import type { EcosupSuite, ResourceMirrorMode } from '@ecos-studio/shared'
 import PluginQuickSetupSuites from '@/components/plugins/PluginQuickSetupSuites.vue'
@@ -189,13 +189,13 @@ async function openStorage() {
 
 function openStorageProject(projectRoot: string) {
   storageOpen.value = false
-  void router.push({ name: 'Projects', query: { projectRoot } })
+  void router.push({ name: 'Projects', query: { projectRoot } })?.catch(reportActionError)
 }
 const pluginStore = usePluginStore()
 const ecosup = useEcosupStore()
 function reviewPlan(suite: EcosupSuite) {
   pdkPanel.value?.focus()
-  void ecosup.requestSuitePreview(suite)
+  void ecosup.requestSuitePreview(suite)?.catch(reportActionError)
 }
 const { requestConfirmation } = useConfirmDialog()
 const { importPdk } = usePdkManager()
@@ -224,7 +224,7 @@ const resourceStateFingerprint = computed(() =>
 
 watch(resourceStateFingerprint, (next, previous) => {
   if (previous !== undefined && next !== previous) {
-    void mcpCard.value?.refreshStatus()
+    void mcpCard.value?.refreshStatus()?.catch(reportActionError)
   }
 })
 
@@ -232,7 +232,7 @@ async function handleEnvironmentRefresh(): Promise<void> {
   await Promise.all([
     pluginStore.fetchTools({ silent: true }),
     mcpCard.value?.refreshStatus(),
-  ])
+  ]).catch(reportActionError)
 }
 
 async function refreshToolchain() {
@@ -246,7 +246,7 @@ async function handleToolbarRefresh(): Promise<void> {
     refreshToolchain(),
     cliCard.value?.refreshStatus(),
     mcpCard.value?.refreshStatus(),
-  ])
+  ]).catch(reportActionError)
 }
 
 const resourceRows = computed<ResourceRow[]>(() => {
@@ -314,9 +314,9 @@ onMounted(() => {
   void pluginStore.fetchTools()
 })
 
-onUnmounted(() => {
-  pluginStore.cleanup()
-})
+function reportActionError(error: unknown) {
+  pluginStore.error = error instanceof Error ? error.message : String(error)
+}
 
 async function loadMirrorPreference() {
   try {
@@ -371,29 +371,33 @@ async function handleCardAction(
   row: ResourceRow,
   action: PluginCardActionId,
 ): Promise<void> {
-  switch (action) {
-    case 'review_plan':
-      if (row.resource.ecosup_suite) reviewPlan(row.resource.ecosup_suite)
-      return
-    case 'install':
-    case 'update':
-    case 'replace':
-    case 'retry':
-      await runPrimaryAction(row, pluginStore)
-      return
-    case 'cancel':
-      await pluginStore.cancelResource(row.resource.id)
-      return
-    case 'validate':
-      await pluginStore.validatePdk(row.resource.id)
-      return
-    case 'import_local':
-      await handleLocalImport(row)
-      return
-    case 'uninstall':
-    case 'remove_reference':
-      await handleRowRemove(row)
-      return
+  try {
+    switch (action) {
+      case 'review_plan':
+        if (row.resource.ecosup_suite) reviewPlan(row.resource.ecosup_suite)
+        return
+      case 'install':
+      case 'update':
+      case 'replace':
+      case 'retry':
+        await runPrimaryAction(row, pluginStore)
+        return
+      case 'cancel':
+        await pluginStore.cancelResource(row.resource.id)
+        return
+      case 'validate':
+        await pluginStore.validatePdk(row.resource.id)
+        return
+      case 'import_local':
+        await handleLocalImport(row)
+        return
+      case 'uninstall':
+      case 'remove_reference':
+        await handleRowRemove(row)
+        return
+    }
+  } catch (error) {
+    reportActionError(error)
   }
 }
 
@@ -423,6 +427,8 @@ async function handleLocalImport(row?: ResourceRow): Promise<void> {
     }
 
     await pluginStore.importLocalResource(id, path)
+  } catch (error) {
+    reportActionError(error)
   } finally {
     const done = new Set(importingResourceIds.value)
     done.delete(id)
@@ -473,7 +479,7 @@ async function handleHomepage(row: ResourceRow): Promise<void> {
 
 function goHome(): void {
   if (router.options.history.state.back) router.back()
-  else void router.push('/')
+  else void router.push('/')?.catch(reportActionError)
 }
 
 async function openDocs(): Promise<void> {

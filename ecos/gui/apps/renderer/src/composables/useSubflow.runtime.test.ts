@@ -234,6 +234,37 @@ describe('useSubflow runtime refresh', () => {
     })
   })
 
+  it('ignores a late response after a newer step is selected in the same session', async () => {
+    let finish!: (value: unknown) => void
+    testState.getStepDetail.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const subflow = startSubflow()
+    await vi.waitFor(() => {
+      expect(testState.getStepDetail).toHaveBeenCalledTimes(1)
+    })
+    testState.route.path = '/workspace/Harden'
+    testState.resourceVersions!.value = {
+      ...testState.resourceVersions!.value,
+      step: 1,
+    }
+    await vi.waitFor(() => {
+      expect(subflow.subflowSteps.value.map((step) => step.name)).toEqual(['run harden'])
+    })
+    finish({
+      workspaceContextId: 'context-a',
+      workspaceRevision: 9,
+      detail: {
+        status: 'ready',
+        data: { subflow: { steps: [{ name: 'late floorplan', state: 'Success' }] } },
+      },
+    })
+    await nextTick()
+    expect(subflow.subflowSteps.value.map((step) => step.name)).toEqual(['run harden'])
+  })
+
   it('reloads the current subflow when committed facts are invalidated', async () => {
     startSubflow()
 

@@ -57,6 +57,7 @@ export const useBackendProjectComparisonSession = defineStore(
 
     async function selectProject(projectRootLocator: string): Promise<void> {
       const sequence = ++requestSequence
+      executionRequestSequence++
       projectComparisonContextId.value = null
       generation.value = -1
       execution.value = { operations: [] }

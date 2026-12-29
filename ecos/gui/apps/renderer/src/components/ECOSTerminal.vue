@@ -252,6 +252,7 @@ interface TerminalRecord {
   exitCode: number | null
   opened: boolean
   sessionId: string | null
+  disposed: boolean
   shellStartPromise: Promise<void> | null
   surfaceElement: HTMLElement | null
   searchAddon: SearchAddon
@@ -295,7 +296,21 @@ let resizePointerTarget: HTMLElement | null = null
 let resizePointerId: number | null = null
 let sessionListResizePointerTarget: HTMLElement | null = null
 let sessionListResizePointerId: number | null = null
-const pendingShellData = new Map<string, string[]>()
+let disposed = false
+const pendingFrames = new Set<number>()
+const pendingShellData = new Map<string, string>()
+const MAX_PENDING_SESSIONS = 16
+const MAX_PENDING_CHARS = 256 * 1024
+
+function scheduleFrame(callback: () => void) {
+  if (disposed) return
+  let frame = 0
+  frame = requestAnimationFrame(() => {
+    pendingFrames.delete(frame)
+    if (!disposed) callback()
+  })
+  pendingFrames.add(frame)
+}
 
 function getTerminalTheme(): ITheme {
   return {
@@ -331,6 +346,7 @@ function createTerminalRecord(): TerminalRecord {
     exitCode: null,
     opened: false,
     sessionId: null,
+    disposed: false,
     shellStartPromise: null,
     surfaceElement: null,
     searchAddon: new SearchAddon(),
@@ -387,7 +403,8 @@ function fitTerminal() {
   const activeRecord = activeTerminalRecord.value
   if (!activeRecord?.opened) return
 
-  requestAnimationFrame(() => {
+  scheduleFrame(() => {
+    if (activeRecord.disposed) return
     try {
       activeRecord.fitAddon.fit()
       activeRecord.terminal.scrollToBottom()
@@ -399,24 +416,20 @@ function fitTerminal() {
 }
 
 function fitTerminalAfterLayout() {
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      fitTerminal()
-    })
-  })
+  scheduleFrame(() => scheduleFrame(fitTerminal))
 }
 
 function resizeShellSession(record: TerminalRecord) {
   if (!record.sessionId) return
-  void getDesktopApi().shell.resize(
-    record.sessionId,
-    record.terminal.cols,
-    record.terminal.rows,
-  )
+  void getDesktopApi()
+    .shell.resize(record.sessionId, record.terminal.cols, record.terminal.rows)
+    ?.catch(() => {
+      /* The shell may have exited during resize. */
+    })
 }
 
 function writeLine(record: TerminalRecord, value = '') {
-  record.terminal.writeln(value)
+  if (!record.disposed) record.terminal.writeln(value)
 }
 
 async function stopShellSession(record: TerminalRecord) {
@@ -430,6 +443,7 @@ async function stopShellSession(record: TerminalRecord) {
 
   if (!record.sessionId) return
   const sessionId = record.sessionId
+  pendingShellData.delete(sessionId)
   record.sessionId = null
   try {
     await getDesktopApi().shell.kill(sessionId)
@@ -439,7 +453,7 @@ async function stopShellSession(record: TerminalRecord) {
 }
 
 async function startShellSession(record: TerminalRecord, directory?: string) {
-  if (record.sessionId) return
+  if (record.disposed || record.sessionId) return
   if (record.shellStartPromise) return record.shellStartPromise
 
   record.shellStartPromise = createShellSession(record, directory)
@@ -456,16 +470,14 @@ async function createShellSession(record: TerminalRecord, directory?: string) {
       cwd: record.cwdPath ?? undefined,
     })
     record.sessionId = session.sessionId
+    const pendingData = pendingShellData.get(session.sessionId)
+    pendingShellData.delete(session.sessionId)
+    // stopShellSession awaits this start and will kill the late PTY.
+    if (record.disposed) return
     record.label = getShellDisplayName(session.shell)
     record.exitCode = null
     terminalRecords.value = [...terminalRecords.value]
-    const pendingData = pendingShellData.get(session.sessionId) ?? []
-    pendingShellData.delete(session.sessionId)
-    for (const chunk of pendingData) {
-      record.terminal.write(chunk, () => {
-        record.terminal.scrollToBottom()
-      })
-    }
+    if (pendingData) writeShellData(record, pendingData)
     if (directory) {
       const list = /^(cmd|powershell|pwsh)\.exe$/i.test(record.label) ? 'dir' : 'ls -l'
       await getDesktopApi().shell.write(session.sessionId, list + '\r')
@@ -474,6 +486,8 @@ async function createShellSession(record: TerminalRecord, directory?: string) {
     writeLine(record, `[error] ${error instanceof Error ? error.message : String(error)}`)
   } finally {
     record.shellStartPromise = null
+    if (!terminalRecords.value.some((item) => item.shellStartPromise))
+      pendingShellData.clear()
   }
 }
 
@@ -493,7 +507,8 @@ async function ensureActiveTerminal(directory?: string) {
   fitTerminalAfterLayout()
   await startShellSession(record, directory)
   fitTerminalAfterLayout()
-  if (activeTerminalRecord.value === record && props.expanded) record.terminal.focus()
+  if (!record.disposed && activeTerminalRecord.value === record && props.expanded)
+    record.terminal.focus()
 }
 
 function addTerminal() {
@@ -520,7 +535,7 @@ async function activateTerminal(localId: string) {
   fitTerminalAfterLayout()
   if (props.expanded) {
     await startShellSession(record)
-    record.terminal.focus()
+    if (!record.disposed && activeTerminalRecord.value === record) record.terminal.focus()
   }
 }
 
@@ -532,12 +547,12 @@ async function deleteTerminal(localId: string) {
   if (recordIndex === -1) return
 
   const record = terminalRecords.value[recordIndex]
-  const wasActive = record.localId === activeTerminalId.value
-  const remainingRecords = terminalRecords.value.filter(
-    (terminalRecord) => terminalRecord.localId !== localId,
-  )
-
+  if (record.disposed) return
+  record.disposed = true
   await stopShellSession(record)
+  if (disposed) return
+  const wasActive = record.localId === activeTerminalId.value
+  const remainingRecords = terminalRecords.value.filter((item) => item !== record)
   record.unbindTools?.()
   record.terminal.dispose()
   record.surfaceElement = null
@@ -562,7 +577,8 @@ async function deleteTerminal(localId: string) {
   fitTerminalAfterLayout()
   if (props.expanded) {
     await startShellSession(replacementRecord)
-    replacementRecord.terminal.focus()
+    if (!replacementRecord.disposed && activeTerminalRecord.value === replacementRecord)
+      replacementRecord.terminal.focus()
   }
 }
 
@@ -571,23 +587,31 @@ function closePanel() {
   emit('collapse')
 }
 
-function handleShellData(event: { data: string; sessionId: string }) {
-  const record = findRecordBySessionId(event.sessionId)
-  if (!record) {
-    pendingShellData.set(event.sessionId, [
-      ...(pendingShellData.get(event.sessionId) ?? []),
-      event.data,
-    ])
-    return
-  }
-  record.terminal.write(event.data, () => {
-    record.terminal.scrollToBottom()
+function writeShellData(record: TerminalRecord, data: string) {
+  if (record.disposed) return
+  record.terminal.write(data, () => {
+    if (!record.disposed) record.terminal.scrollToBottom()
   })
 }
 
-function handleShellExit(event: { exitCode: number; sessionId: string }) {
+function handleShellData(event: { data: string; sessionId: string }) {
+  if (disposed) return
   const record = findRecordBySessionId(event.sessionId)
-  if (!record) return
+  if (record) return writeShellData(record, event.data)
+  // Only a pending create can legitimately receive data before its id is known.
+  if (!terminalRecords.value.some((item) => !item.disposed && item.shellStartPromise))
+    return
+  const data = (pendingShellData.get(event.sessionId) ?? '') + event.data
+  pendingShellData.set(event.sessionId, data.slice(-MAX_PENDING_CHARS))
+  if (pendingShellData.size > MAX_PENDING_SESSIONS) {
+    pendingShellData.delete(pendingShellData.keys().next().value!)
+  }
+}
+
+function handleShellExit(event: { exitCode: number; sessionId: string }) {
+  pendingShellData.delete(event.sessionId)
+  const record = findRecordBySessionId(event.sessionId)
+  if (!record || record.disposed) return
   record.sessionId = null
   record.exitCode = event.exitCode
   terminalRecords.value = [...terminalRecords.value]
@@ -597,8 +621,10 @@ function handleShellExit(event: { exitCode: number; sessionId: string }) {
 }
 
 function handleData(record: TerminalRecord, data: string) {
-  if (!record.sessionId) return
-  void getDesktopApi().shell.write(record.sessionId, data)
+  if (record.disposed || !record.sessionId) return
+  void getDesktopApi()
+    .shell.write(record.sessionId, data)
+    ?.catch((error) => writeLine(record, String(error)))
 }
 
 function handleResizePointerDown(event: PointerEvent) {
@@ -708,12 +734,17 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  for (const frame of pendingFrames) cancelAnimationFrame(frame)
+  pendingFrames.clear()
+  pendingShellData.clear()
   unsubscribeShellData?.()
   unsubscribeShellExit?.()
   stopTerminalPanelResize()
   stopSessionListResize()
   resizeObserver?.disconnect()
   for (const record of terminalRecords.value) {
+    record.disposed = true
     void stopShellSession(record)
     record.unbindTools?.()
     record.terminal.dispose()

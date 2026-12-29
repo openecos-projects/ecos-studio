@@ -162,7 +162,10 @@ const ns = (value?: number | null) => (value == null ? '—' : value.toFixed(3) 
           <i
             :style="{
               width:
-                Math.min(100, (100 * Math.abs(g.slack ?? 0)) / sta.clockPeriodNs) + '%',
+                sta.clockPeriodNs > 0
+                  ? Math.min(100, (100 * Math.abs(g.slack ?? 0)) / sta.clockPeriodNs) +
+                    '%'
+                  : '0%',
             }"
           />
         </div>

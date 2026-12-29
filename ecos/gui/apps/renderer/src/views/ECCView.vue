@@ -277,15 +277,31 @@ const displayedProjects = computed(() =>
     : backendRecentProjects.value.slice(0, 3),
 )
 
+function reportActionError(error: unknown) {
+  if (!unmounted)
+    showToast({
+      severity: 'error',
+      summary: ui('Workspace Error'),
+      detail: error instanceof Error ? error.message : String(error),
+    })
+}
+
 onMounted(async () => {
-  await loadRecentProjects()
+  await loadRecentProjects()?.catch(reportActionError)
+  if (unmounted) return
   // The workspace left via "Back to Home" is still bound; refresh its
   // persisted summary so the status badge does not wait for window close.
   void snapshotCurrentProject().catch((error) =>
     console.warn('Failed to refresh workspace summary:', error),
   )
-  await prefillWorkspaceDirectory()
+  await prefillWorkspaceDirectory().catch(reportActionError)
 })
+
+function restoreWorkspaceScope() {
+  void restoreActiveWorkspaceFileScope?.()?.catch((error) =>
+    console.warn('Failed to restore workspace file scope:', error),
+  )
+}
 
 onUnmounted(() => {
   unmounted = true
@@ -295,53 +311,61 @@ onUnmounted(() => {
     currentProject?.value?.path
   ) {
     registeredProjectManagementRoot = false
-    void restoreActiveWorkspaceFileScope?.()
+    restoreWorkspaceScope()
   }
 })
 
 const goBack = () => {
-  router.push('/')
+  void router.push('/')?.catch(reportActionError)
 }
 
 const handleOpenProject = async () => {
-  const success = await openProject()
-  if (!success || !currentProject.value?.path) return
-  openedOrCreatedWorkspace = true
-  registeredProjectManagementRoot = false
+  try {
+    const success = await openProject()
+    if (!success || !currentProject.value?.path) return
+    openedOrCreatedWorkspace = true
+    registeredProjectManagementRoot = false
 
-  const projectContext = await resolveOpenProjectContext(currentProject.value.path)
-  await registerProjectManagedWorkspace({
-    workspacePath: currentProject.value.path,
-    projectContext,
-    routeQuery: route.query,
-  })
-  router.push({
-    path: '/workspace/home',
-    query: workspaceRouteQuery(currentProject.value.path, projectContext),
-  })
+    const projectContext = await resolveOpenProjectContext(currentProject.value.path)
+    await registerProjectManagedWorkspace({
+      workspacePath: currentProject.value.path,
+      projectContext,
+      routeQuery: route.query,
+    })
+    await router.push({
+      path: '/workspace/home',
+      query: workspaceRouteQuery(currentProject.value.path, projectContext),
+    })
+  } catch (error) {
+    reportActionError(error)
+  }
 }
 
 const handleOpenRecent = async (project: Project) => {
-  const success = await openProject(project)
-  if (!success) return
-  openedOrCreatedWorkspace = true
-  registeredProjectManagementRoot = false
+  try {
+    const success = await openProject(project)
+    if (!success) return
+    openedOrCreatedWorkspace = true
+    registeredProjectManagementRoot = false
 
-  const workspacePath = currentProject.value?.path ?? project.path
-  const projectContext = await resolveOpenProjectContext(workspacePath)
-  await registerProjectManagedWorkspace({
-    workspacePath,
-    projectContext,
-    routeQuery: route.query,
-  })
-  router.push({
-    path: '/workspace/home',
-    query: workspaceRouteQuery(workspacePath, projectContext),
-  })
+    const workspacePath = currentProject.value?.path ?? project.path
+    const projectContext = await resolveOpenProjectContext(workspacePath)
+    await registerProjectManagedWorkspace({
+      workspacePath,
+      projectContext,
+      routeQuery: route.query,
+    })
+    await router.push({
+      path: '/workspace/home',
+      query: workspaceRouteQuery(workspacePath, projectContext),
+    })
+  } catch (error) {
+    reportActionError(error)
+  }
 }
 
 const handleRemoveRecent = async (projectId: string) => {
-  await removeRecentProject(projectId)
+  await removeRecentProject(projectId)?.catch(reportActionError)
 }
 
 const openWizard = () => {
@@ -358,14 +382,15 @@ const closeWizard = () => {
   resetWizard()
   if (!openedOrCreatedWorkspace && currentProject?.value?.path) {
     registeredProjectManagementRoot = false
-    void restoreActiveWorkspaceFileScope?.()
+    restoreWorkspaceScope()
   }
   if (queryString(route.query.projectRoot)) {
-    router.push('/projects')
+    void router.push('/projects')?.catch(reportActionError)
   }
 }
 
 const prefillWorkspaceDirectory = async () => {
+  if (unmounted) return
   const workspacePath = queryString(route.query.workspacePath)
   if (!workspacePath) return
 
@@ -384,6 +409,7 @@ const prefillWorkspaceDirectory = async () => {
   const endStep = queryString(route.query.endStep)
   const workspaceName = workspacePath.split('/').filter(Boolean).pop() || 'workspace'
   await registerProjectRootForProjectManagement(projectRoot)
+  if (unmounted) return
   initialWizardConfig.value = {
     directory: workspacePath,
     origin_def: originDef,
@@ -426,7 +452,7 @@ async function registerProjectRootForProjectManagement(
     await desktopApi.workspace.registerProjectRoot(projectRoot)
     if (unmounted) {
       if (!openedOrCreatedWorkspace && currentProject?.value?.path) {
-        void restoreActiveWorkspaceFileScope?.()
+        restoreWorkspaceScope()
       }
       return
     }
@@ -458,31 +484,35 @@ const queryString = (value: unknown): string => {
 
 const handleWizardCreate = async (config: WorkspaceConfig, openStepConfig = false) => {
   resetWizard()
-  const success = await newProject(config)
-  if (!success) return
-  openedOrCreatedWorkspace = true
-  registeredProjectManagementRoot = false
+  try {
+    const success = await newProject(config)
+    if (!success) return
+    openedOrCreatedWorkspace = true
+    registeredProjectManagementRoot = false
 
-  const workspacePath = currentProject.value?.path ?? config.directory
-  const projectContext = projectContextFromWorkspaceConfig(config)
-  await registerProjectManagedWorkspace({
-    workspacePath,
-    config,
-    projectContext,
-    routeQuery: route.query,
-    onWarning: (summary, detail) => {
-      showToast({
-        severity: 'warn',
-        summary,
-        detail,
-      })
-    },
-  })
-  if (openStepConfig) requestOpenStepConfigAfterCreate()
-  router.push({
-    path: '/workspace/home',
-    query: workspaceRouteQuery(workspacePath, projectContext),
-  })
+    const workspacePath = currentProject.value?.path ?? config.directory
+    const projectContext = projectContextFromWorkspaceConfig(config)
+    await registerProjectManagedWorkspace({
+      workspacePath,
+      config,
+      projectContext,
+      routeQuery: route.query,
+      onWarning: (summary, detail) => {
+        showToast({
+          severity: 'warn',
+          summary,
+          detail,
+        })
+      },
+    })
+    if (openStepConfig) requestOpenStepConfigAfterCreate()
+    await router.push({
+      path: '/workspace/home',
+      query: workspaceRouteQuery(workspacePath, projectContext),
+    })
+  } catch (error) {
+    reportActionError(error)
+  }
 }
 
 async function resolveOpenProjectContext(

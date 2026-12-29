@@ -641,6 +641,24 @@ it('applies recommended core_util directly to a selected project workspace by op
   expect(router.currentRoute.value.path).toBe('/workspace/home')
 })
 
+it('preserves the assessment when opening the target activates its session during apply', async () => {
+  openProject.mockImplementationOnce(async (project) => {
+    currentProject.value = { name: project.name, path: project.path }
+    await flushPromises()
+    return true
+  })
+  update.mockRejectedValueOnce(Error('write failed'))
+  const { view } = await mountAssessment(
+    '/area-estimate?from=projects&projectRoot=/projects/alu&workspacePath=/projects/alu/ws_0001&workspaceId=ws_0001',
+  )
+  await flushPromises()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  await view.get('[data-testid="area-apply-target-workspace"]').trigger('click')
+  await vi.waitFor(() => expect(update).toHaveBeenCalledOnce())
+  expect(view.text()).toContain('write failed')
+})
+
 it('uses a matching open workspace revision when entering from project management', async () => {
   currentProject.value = { name: 'Workspace', path: '/w' }
   update.mockResolvedValueOnce({ workspaceRevision: 8 })

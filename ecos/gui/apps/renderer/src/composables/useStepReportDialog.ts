@@ -17,10 +17,18 @@ export function useStepReportDialog(
   })
   let requestVersion = 0
 
-  watch(loadedStep, () => {
+  function invalidateReport() {
     requestVersion += 1
     reportDialog.value.visible = false
-  })
+    reportDialog.value.loading = false
+  }
+  watch(loadedStep, invalidateReport)
+  watch(
+    () => session.generation,
+    () => {
+      if (reportDialog.value.loading) invalidateReport()
+    },
+  )
 
   async function openReport(report: StepDashboardReport): Promise<void> {
     const version = ++requestVersion
@@ -60,6 +68,7 @@ export function useStepReportDialog(
         result.workspaceContextId !== contextId ||
         result.workspaceRevision !== revision.data.workspaceRevision
       ) {
+        if (version === requestVersion) invalidateReport()
         return
       }
       if (

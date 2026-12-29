@@ -2784,6 +2784,70 @@ describe('useWorkspace openProject', () => {
     })
   })
 
+  it.each(['open', 'create', 'restore'])(
+    'releases a late %s handle without replacing the foreground workspace',
+    async (first) => {
+      const workspace = useWorkspace()
+      const project = {
+        id: '/work/open',
+        name: 'open',
+        path: '/work/open',
+        lastOpened: new Date(),
+      }
+      const config = {
+        directory: '/work/new',
+        pdk: 'ics55',
+        pdk_root: '/pdk/ics55',
+        parameters: { design: 'new', top_module: 'top', clock: 'clk' },
+        origin_def: '',
+        origin_verilog: '',
+        rtl_list: [],
+      }
+      const success = (directory: string) => ({
+        response: 'success',
+        data: { directory, workspace_handle: `handle:${directory}` },
+        message: [],
+      })
+      let finish!: (value: unknown) => void
+      const deferred = new Promise((resolve) => {
+        finish = resolve
+      })
+      const lateCreate = first === 'create'
+      if (first === 'restore')
+        vi.mocked(desktopApi.workspace.getBoundPath).mockResolvedValueOnce(project.path)
+      if (lateCreate) {
+        createWorkspaceApiMock.mockReturnValueOnce(deferred)
+        loadWorkspaceApiMock.mockResolvedValueOnce(success(project.path))
+      } else {
+        loadWorkspaceApiMock.mockReturnValueOnce(deferred)
+        createWorkspaceApiMock.mockResolvedValueOnce(success(config.directory))
+      }
+      const pending = lateCreate
+        ? workspace.newProject(config)
+        : first === 'restore'
+          ? workspace.loadRecentProjects()
+          : workspace.openProject(project)
+      await vi.waitFor(() =>
+        expect(
+          lateCreate ? createWorkspaceApiMock : loadWorkspaceApiMock,
+        ).toHaveBeenCalledOnce(),
+      )
+      expect(
+        await (lateCreate
+          ? workspace.openProject(project)
+          : workspace.newProject(config)),
+      ).toBe(true)
+      const stale = lateCreate ? config.directory : project.path
+      const winner = lateCreate ? project.path : config.directory
+      finish(success(stale))
+      await pending
+      expect(workspace.currentProject.value?.path).toBe(winner)
+      expect(workspace.workspaceSession.value.workspaceId).toBe(`handle:${winner}`)
+      expect(settingsData.get('current_project_path')).toBe(winner)
+      expect(closeWorkspaceApiMock).toHaveBeenCalledWith(`handle:${stale}`, 'backend')
+    },
+  )
+
   it('rejects a duplicate workspace creation while the first request is pending', async () => {
     const workspace = useWorkspace()
     let resolveCreateWorkspace: ((value: unknown) => void) | undefined

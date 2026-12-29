@@ -38,6 +38,7 @@ const testState = vi.hoisted(() => ({
     lastOpened: new Date('2026-09-04T00:00:00.000Z'),
   },
   route: { fullPath: '/workspace/projects', path: '/workspace/projects', query: {} },
+  routerReplace: vi.fn(),
   routerPush: vi.fn(),
   showToast: vi.fn(),
   registerProjectRoot: vi.fn(async (path: string) => path),
@@ -63,7 +64,7 @@ const testState = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => reactive(testState.route),
-  useRouter: () => ({ push: testState.routerPush, replace: vi.fn() }),
+  useRouter: () => ({ push: testState.routerPush, replace: testState.routerReplace }),
 }))
 vi.mock('../composables/useWorkspace', async () => {
   const { computed } = await import('vue')
@@ -875,6 +876,22 @@ describe('ProjectsView background lifecycle integration', () => {
       label: 'Completed',
       state: 'success',
     })
+  })
+
+  it('stays on /projects if the workspace is unavailable and there is no return route', async () => {
+    testState.route.fullPath = testState.route.path = '/projects'
+    testState.openProject.mockResolvedValue(false)
+    const wrapper = mountHub()
+    await flushPromises()
+    testState.routerReplace.mockClear()
+    await wrapper.get('button[aria-label="Open workspace ws_0001"]').trigger('click')
+    await flushPromises()
+    expect(testState.openProject).toHaveBeenCalledOnce()
+    expect(testState.routerReplace).not.toHaveBeenCalledWith('/workspace/home')
+    expect(testState.routerPush).not.toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/workspace/home' }),
+    )
+    wrapper.unmount()
   })
 
   it('keeps opening after the Project Management route is normalized', async () => {

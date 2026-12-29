@@ -411,6 +411,29 @@ describe('pluginStore', () => {
     expect(store.refreshing).toBe(false)
   })
 
+  it.each(['installResource', 'updateResource'] as const)(
+    'releases progress after %s even when no terminal event arrives',
+    async (method) => {
+      vi.useFakeTimers()
+      const close = vi.fn()
+      vi.mocked(subscribeResourceProgress).mockReturnValue({ close })
+      vi.mocked(listResourcesApi).mockResolvedValue([])
+      const reply = { status: 'started', resource_id: 'tool:yosys' } as const
+      vi.mocked(installResourceApi).mockResolvedValue(reply)
+      vi.mocked(updateResourceApi).mockResolvedValue(reply)
+      const store = usePluginStore()
+      try {
+        await store[method]('tool:yosys')
+        await vi.runAllTimersAsync()
+        expect(close).toHaveBeenCalledOnce()
+        store.$dispose()
+        expect(close).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('installs a PDK resource and subscribes by resourceId', async () => {
     const availablePdk = makePdkResource()
     const installedPdk = makePdkResource({
@@ -874,7 +897,9 @@ describe('pluginStore', () => {
 
     const store = usePluginStore()
     await store.fetchTools()
-    await store.uninstallResource('pdk:ics55')
+    const pending = store.uninstallResource('pdk:ics55')
+    expect(store.resources.find((resource) => resource.path)?.status).toBe('removing')
+    await pending
 
     expect(removePdkInstallationApi).toHaveBeenCalledWith('pdk:ics55')
     expect(subscribeResourceProgress).not.toHaveBeenCalled()

@@ -94,8 +94,8 @@ async function renderChart(): Promise<void> {
           const row = props.rows[item?.dataIndex ?? -1]
           if (!row) return ''
           return [
-            `<strong>${row.label}</strong>`,
-            `${item.marker ?? ''}${compactNumber(row.value)}${props.unit ? ` ${props.unit}` : ''} · ${row.percentLabel}`,
+            `<strong>${echarts.format.encodeHTML(row.label)}</strong>`,
+            `${item.marker ?? ''}${compactNumber(row.value)}${props.unit ? ` ${echarts.format.encodeHTML(props.unit)}` : ''} · ${echarts.format.encodeHTML(row.percentLabel)}`,
           ].join('<br/>')
         },
       },

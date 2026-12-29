@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, shallowRef, watch } from 'vue'
 import { sectionBadgesKey } from '@/components/frontend/frontendSections'
-import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   clearFrontendSourceDraftSession,
   frontendSourceDraftScope,
@@ -115,16 +115,12 @@ onMounted(() => {
   }
 })
 
-onBeforeRouteLeave(() => {
+onUnmounted(() => {
   wrapperActive = false
   clearFrontendSourceDraftSession(workspaceViewKey.value)
   backendWorkspaceSession.dispose()
   clearStepDashboardDataCache()
   clearHomeSnapshotCache()
-})
-
-onUnmounted(() => {
-  wrapperActive = false
 })
 </script>
 

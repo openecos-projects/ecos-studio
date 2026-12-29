@@ -24,8 +24,9 @@ const shutdown = vi.hoisted(() => ({
 }))
 const addNotification = vi.hoisted(() => vi.fn())
 
+const desktop = { ecc: { runtime }, shutdown, aiRunner: undefined as object | undefined }
 vi.mock('@/platform/desktop', () => ({
-  getDesktopApi: () => ({ ecc: { runtime }, shutdown }),
+  getDesktopApi: () => desktop,
 }))
 vi.mock('@/stores/notificationStore', () => ({
   useNotificationStore: () => ({ addNotification }),
@@ -114,6 +115,49 @@ describe('backgroundOperationStore', () => {
     expect(store.runnerSessions).toEqual([])
     get.mockRestore()
   })
+  it('pauses runner polling when hidden and unsubscribes on scope disposal even if shutdown status fails', async () => {
+    const get = vi
+      .spyOn((await import('@/api/aiRunner')).aiRunnerApi, 'getActiveOperationSummaries')
+      .mockResolvedValue([])
+    const page = Object.assign(new EventTarget(), { hidden: false })
+    vi.stubGlobal('document', page)
+    vi.useFakeTimers()
+    desktop.aiRunner = {}
+    const unsubscribe = vi.fn()
+    shutdown.onStatusChanged.mockReturnValueOnce(unsubscribe)
+    shutdown.getStatus.mockRejectedValueOnce(Error('offline'))
+    runtime.operationProjection.mockResolvedValue({
+      creations: [],
+      finalizations: [],
+      generation: 0,
+      operations: [],
+      outcomes: [],
+    })
+    const store = useBackgroundOperationStore()
+    try {
+      await store.start()
+      expect(get).toHaveBeenCalledOnce()
+      page.hidden = true
+      page.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(20000)
+      expect(get).toHaveBeenCalledOnce()
+      page.hidden = false
+      page.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(get).toHaveBeenCalledTimes(3)
+      store.$dispose()
+      page.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(get).toHaveBeenCalledTimes(3)
+      expect(unsubscribe).toHaveBeenCalledOnce()
+    } finally {
+      desktop.aiRunner = undefined
+      get.mockRestore()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps authoritative shutdown status at App lifetime', async () => {
     let update!: (status: DesktopShutdownStatus) => void
     shutdown.onStatusChanged.mockImplementation((listener) => {

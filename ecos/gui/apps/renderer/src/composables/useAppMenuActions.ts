@@ -35,50 +35,54 @@ export function useAppMenuActions({
   viewGds,
 }: AppMenuActionDependencies) {
   const handleMenuAction = async (action: AppMenuAction) => {
-    switch (action) {
-      case appMenuActionIds.newWindow:
-        await createWindow?.()
-        break
-      case appMenuActionIds.newProject:
-        showNewProjectWizard()
-        break
-      case appMenuActionIds.openProject:
-        if (await openProject()) {
-          navigateToWorkspace()
-        }
-        break
-      case appMenuActionIds.manageDesignFiles:
-        await manageDesignFiles?.()
-        break
-      case appMenuActionIds.viewDef:
-        await viewDef?.()
-        break
-      case appMenuActionIds.viewGds:
-        await viewGds?.()
-        break
-      case appMenuActionIds.reconfigureWorkspace:
-        await reconfigureWorkspace?.()
-        break
-      case appMenuActionIds.exportSignoffPackage:
-        await exportSignoffPackage?.()
-        break
-      case appMenuActionIds.exportDesignSummary:
-      case appMenuActionIds.exportDesignMetrics:
-        await (exportDesignSummary || exportDesignMetrics)?.()
-        break
-      case appMenuActionIds.documentation:
-        await openDocumentation()
-        break
-      case appMenuActionIds.about:
-        showAboutDialog()
-        break
-      case appMenuActionIds.zoomIn:
-      case appMenuActionIds.zoomOut:
-      case appMenuActionIds.zoomReset:
-        await adjustZoom?.(action)
-        break
-      default:
-        break
+    try {
+      switch (action) {
+        case appMenuActionIds.newWindow:
+          await createWindow?.()
+          break
+        case appMenuActionIds.newProject:
+          showNewProjectWizard()
+          break
+        case appMenuActionIds.openProject:
+          if (await openProject()) {
+            await navigateToWorkspace()
+          }
+          break
+        case appMenuActionIds.manageDesignFiles:
+          await manageDesignFiles?.()
+          break
+        case appMenuActionIds.viewDef:
+          await viewDef?.()
+          break
+        case appMenuActionIds.viewGds:
+          await viewGds?.()
+          break
+        case appMenuActionIds.reconfigureWorkspace:
+          await reconfigureWorkspace?.()
+          break
+        case appMenuActionIds.exportSignoffPackage:
+          await exportSignoffPackage?.()
+          break
+        case appMenuActionIds.exportDesignSummary:
+        case appMenuActionIds.exportDesignMetrics:
+          await (exportDesignSummary || exportDesignMetrics)?.()
+          break
+        case appMenuActionIds.documentation:
+          await openDocumentation()
+          break
+        case appMenuActionIds.about:
+          showAboutDialog()
+          break
+        case appMenuActionIds.zoomIn:
+        case appMenuActionIds.zoomOut:
+        case appMenuActionIds.zoomReset:
+          await adjustZoom?.(action)
+          break
+        default:
+          break
+      }
+    } catch (error) {
+      console.error('Menu action failed:', action, error)
     }
   }
 

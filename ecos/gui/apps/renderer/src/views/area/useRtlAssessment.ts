@@ -241,6 +241,7 @@ export function useRtlAssessment() {
   const saveError = ref('')
   const locked = computed(() => busy.value || loading.value || saving.value)
   let sequence = 0
+  let applyingWorkspace = false
   let autoRun = route.query.run === '1'
   function api() {
     const bridge = getDesktopApi().areaEstimate
@@ -287,6 +288,7 @@ export function useRtlAssessment() {
       useProject,
     ],
     async () => {
+      if (applyingWorkspace) return
       if (busy.value) void cancel()
       busy.value = false
       reset()
@@ -648,7 +650,15 @@ export function useRtlAssessment() {
     const coreUtil = selectedRecommendedCoreUtil()
     const targetWs = targetWorkspace.value
     const entry = projectEntry.value
-    if (!coreUtil || !targetWs || !entry || typeof openProject !== 'function') return
+    if (
+      applyingWorkspace ||
+      !coreUtil ||
+      !targetWs ||
+      !entry ||
+      typeof openProject !== 'function'
+    )
+      return
+    applyingWorkspace = true
     const token = sequence
     saving.value = true
     saveError.value = ''
@@ -673,7 +683,8 @@ export function useRtlAssessment() {
       const handle = session.state === 'active' ? session.workspaceId : undefined
       if (!handle) throw Error(ui('工作区会话未就绪，请打开工作区后重试。'))
       const snapshot = await getWorkspaceRuntimeSnapshotApi(handle)
-      if (token !== sequence) return
+      if (token !== sequence || workspaceSession.value.sessionId !== session.sessionId)
+        return
       const targetHasFloorplan = snapshot.flow.steps.some(
         (step) => step.name === 'pre_floorplan' || step.name === 'floorplan',
       )
@@ -695,7 +706,8 @@ export function useRtlAssessment() {
           parameters: { 'floorplan.core_util': coreUtil },
         },
       })
-      if (token !== sequence) return
+      if (token !== sequence || workspaceSession.value.sessionId !== session.sessionId)
+        return
       if (!('workspaceRevision' in saved) || typeof saved.workspaceRevision !== 'number')
         throw Error(ui('未收到工作区更新版本，请刷新后重试。'))
       workspaceSession.value.workspaceRevision = saved.workspaceRevision
@@ -713,6 +725,7 @@ export function useRtlAssessment() {
     } catch (e) {
       if (token === sequence) saveError.value = message(e)
     } finally {
+      applyingWorkspace = false
       saving.value = false
     }
   }
