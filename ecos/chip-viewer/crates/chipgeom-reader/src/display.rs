@@ -1,36 +1,28 @@
 //! Indexed, immutable display data; opening a catalog never deserializes records.
-use crate::binary::open_regular_file;
-use crate::compression::{check_zlib_bounds, inflate_exact, MAX_DECODED_BYTES};
 use anyhow::{ensure, Context, Result};
 use chipgeom_format::{display::*, Rect32};
-use memmap2::{Mmap, MmapOptions};
+use memmap2::Mmap;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
-
-type DecodedRecords = Arc<OnceLock<std::result::Result<Vec<u8>, String>>>;
 
 #[derive(Clone, Debug)]
 pub struct DisplayAsset {
     bytes: Arc<Mmap>,
+    decoded: Arc<OnceLock<Vec<u8>>>,
     pub metadata: Value,
     pub encoding: u32,
     pub count: usize,
     data: usize,
     index: usize,
-    decoded: DecodedRecords,
 }
 
 impl DisplayAsset {
     pub fn open(path: &Path) -> Result<Self> {
-        let (file, file_len) = open_regular_file(path)
-            .with_context(|| format!("Open display asset {}", path.display()))?;
-        // Geometry publishers use immutable epoch files and publish the manifest last.
-        let bytes = Arc::new(unsafe { MmapOptions::new().map(&file)? });
-        ensure!(bytes.len() as u64 == file_len, "Display asset size changed");
+        let bytes = Arc::new(crate::map_snapshot_file(path)?);
         ensure!(bytes.len() >= HEADER_SIZE, "Truncated display header");
         ensure!(
             &bytes[..8] == MAGIC && u32_at(&bytes, 8)? == VERSION,
@@ -60,17 +52,20 @@ impl DisplayAsset {
                     .and_then(|n| data.checked_add(n));
                 ensure!(end == Some(bytes.len()), "Display cell count/size mismatch");
             }
+            RECORDS_ZLIB => {
+                ensure!(
+                    record_size == 0 && data < bytes.len(),
+                    "Invalid compressed display header"
+                );
+                record_stream_size(index, count)?;
+            }
             RECORDS => {
                 ensure!(
                     record_size == 0 && index >= data,
                     "Invalid display record header"
                 );
-                let end = count
-                    .checked_add(1)
-                    .and_then(|n| n.checked_mul(8))
-                    .and_then(|n| index.checked_add(n));
                 ensure!(
-                    end == Some(bytes.len()),
+                    record_stream_size(index, count)? == bytes.len(),
                     "Display record index/size mismatch"
                 );
                 ensure!(
@@ -81,13 +76,6 @@ impl DisplayAsset {
                     u64_at(&bytes, bytes.len() - 8)? == (index - data) as u64,
                     "Invalid final display record offset"
                 );
-            }
-            RECORDS_ZLIB => {
-                ensure!(record_size == 0, "Invalid display record header");
-                let decoded_len = decoded_records_len(count, index)?;
-                let stored_len = bytes.len() - data;
-                check_zlib_bounds(stored_len, decoded_len, MAX_DECODED_BYTES)
-                    .context("Invalid compressed display record stream")?;
             }
             _ => anyhow::bail!("Unsupported display encoding"),
         }
@@ -104,61 +92,14 @@ impl DisplayAsset {
             );
         }
         Ok(Self {
+            decoded: Arc::default(),
             bytes,
             metadata,
             encoding,
             count,
             data,
             index,
-            decoded: Arc::new(OnceLock::new()),
         })
-    }
-
-    /// Declared uncompressed byte length of a `RECORDS_ZLIB` payload, or 0 for
-    /// uncompressed encodings that stay memory-mapped.
-    pub fn decoded_records_bytes(&self) -> usize {
-        if self.encoding == RECORDS_ZLIB {
-            decoded_records_len(self.count, self.index).unwrap_or(0)
-        } else {
-            0
-        }
-    }
-
-    /// Ensure compressed record assets are decoded and offset-validated even when
-    /// `count == 0`.
-    pub fn validate_records(&self) -> Result<()> {
-        match self.encoding {
-            RECORDS => Ok(()),
-            RECORDS_ZLIB => {
-                let _ = self.decode_zlib_records()?;
-                Ok(())
-            }
-            _ => anyhow::bail!("Invalid display record encoding"),
-        }
-    }
-
-    fn decode_zlib_records(&self) -> Result<&[u8]> {
-        let result = self.decoded.get_or_init(|| {
-            let decoded_len =
-                decoded_records_len(self.count, self.index).map_err(|err| format!("{err:#}"))?;
-            let compressed = &self.bytes[self.data..];
-            check_zlib_bounds(compressed.len(), decoded_len, MAX_DECODED_BYTES)
-                .map_err(|err| format!("{err:#}"))?;
-
-            let mut buf = Vec::new();
-            buf.try_reserve_exact(decoded_len)
-                .map_err(|err| format!("Failed to allocate decoded display records: {err}"))?;
-            buf.resize(decoded_len, 0);
-            inflate_exact(compressed, &mut buf).map_err(|err| format!("{err:#}"))?;
-
-            validate_decoded_record_offsets(&buf, self.count, self.index)
-                .map_err(|err| format!("{err:#}"))?;
-            Ok(buf)
-        });
-        match result {
-            Ok(buf) => Ok(buf.as_slice()),
-            Err(message) => anyhow::bail!("{message}"),
-        }
     }
 
     pub fn cell(&self, index: usize) -> Result<DisplayCell> {
@@ -186,68 +127,59 @@ impl DisplayAsset {
         })
     }
 
-    pub fn record<T: DeserializeOwned>(&self, index: usize) -> Result<T> {
-        ensure!(
-            is_records_encoding(self.encoding) && index < self.count,
-            "Invalid display record index"
-        );
-        match self.encoding {
-            RECORDS => {
-                let first = usize::try_from(u64_at(&self.bytes, self.index + index * 8)?)?;
-                let last = usize::try_from(u64_at(&self.bytes, self.index + (index + 1) * 8)?)?;
-                ensure!(
-                    first < last && last <= self.index - self.data,
-                    "Invalid display record offsets"
-                );
-                ensure!(
-                    last - first <= MAX_RECORD_BYTES,
-                    "Display record exceeds limit"
-                );
-                Ok(rmp_serde::from_slice(
-                    &self.bytes[self.data + first..self.data + last],
-                )?)
-            }
-            RECORDS_ZLIB => {
-                let decoded = self.decode_zlib_records()?;
-                let first = usize::try_from(u64_at(decoded, self.index + index * 8)?)?;
-                let last = usize::try_from(u64_at(decoded, self.index + (index + 1) * 8)?)?;
-                Ok(rmp_serde::from_slice(&decoded[first..last])?)
-            }
-            _ => unreachable!(),
+    fn decoded_records(&self) -> Result<&[u8]> {
+        if let Some(bytes) = self.decoded.get() {
+            return Ok(bytes);
         }
+        let size = record_stream_size(self.index, self.count)?;
+        let bytes = crate::table::inflate::<u8>(&self.bytes[self.data..], size)?;
+        ensure!(
+            u64_at(&bytes, self.index)? == 0,
+            "Invalid first display record offset"
+        );
+        let mut previous = 0;
+        for i in 1..=self.count {
+            let next = usize::try_from(u64_at(&bytes, self.index + i * 8)?)?;
+            ensure!(
+                previous < next && next <= self.index && next - previous <= MAX_RECORD_BYTES,
+                "Invalid compressed display record offsets"
+            );
+            previous = next;
+        }
+        ensure!(
+            previous == self.index,
+            "Invalid final display record offset"
+        );
+        Ok(self.decoded.get_or_init(|| bytes))
+    }
+
+    pub fn record<T: DeserializeOwned>(&self, index: usize) -> Result<T> {
+        ensure!(index < self.count, "Invalid display record index");
+        let (bytes, data) = match self.encoding {
+            RECORDS => (&self.bytes[..], self.data),
+            RECORDS_ZLIB => (self.decoded_records()?, 0),
+            _ => anyhow::bail!("Invalid display record encoding"),
+        };
+        let first = usize::try_from(u64_at(bytes, self.index + index * 8)?)?;
+        let last = usize::try_from(u64_at(bytes, self.index + (index + 1) * 8)?)?;
+        ensure!(
+            first < last && last <= self.index - data,
+            "Invalid display record offsets"
+        );
+        ensure!(
+            last - first <= MAX_RECORD_BYTES,
+            "Display record exceeds limit"
+        );
+        Ok(rmp_serde::from_slice(&bytes[data + first..data + last])?)
     }
 }
 
-fn decoded_records_len(count: usize, index: usize) -> Result<usize> {
+fn record_stream_size(index: usize, count: usize) -> Result<usize> {
     count
         .checked_add(1)
         .and_then(|n| n.checked_mul(8))
         .and_then(|n| index.checked_add(n))
-        .context("Display record index/size overflow")
-}
-
-fn validate_decoded_record_offsets(buf: &[u8], count: usize, index: usize) -> Result<()> {
-    let first_offset = u64_at(buf, index)?;
-    ensure!(first_offset == 0, "Invalid first display record offset");
-    let final_offset = u64_at(buf, buf.len() - 8)?;
-    ensure!(
-        final_offset == index as u64,
-        "Invalid final display record offset"
-    );
-    let mut prev = 0usize;
-    for i in 0..count {
-        let next = usize::try_from(u64_at(buf, index + (i + 1) * 8)?)?;
-        ensure!(
-            prev < next && next <= index,
-            "Invalid display record offsets"
-        );
-        ensure!(
-            next - prev <= MAX_RECORD_BYTES,
-            "Display record exceeds limit"
-        );
-        prev = next;
-    }
-    Ok(())
+        .context("Display index overflow")
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> Result<u32> {
@@ -271,10 +203,106 @@ fn u64_at(bytes: &[u8], offset: usize) -> Result<u64> {
 #[path = "display_tests.rs"]
 mod tests;
 
-/// Deserialize a typed geometry table without an intermediate JSON value tree.
-pub(crate) fn read_records<T: DeserializeOwned>(path: &Path, kind: &str) -> Result<Vec<T>> {
-    let asset = DisplayAsset::open(path)?;
-    ensure!(asset.metadata["kind"] == kind, "Wrong geometry table kind");
-    asset.validate_records()?;
-    (0..asset.count).map(|i| asset.record(i)).collect()
+impl DisplayAsset {
+    pub(super) fn open_table(path: &Path, kind: &str) -> Result<Self> {
+        let asset = Self::open(path)?;
+        ensure!(asset.metadata["kind"] == kind, "Wrong geometry table kind");
+        Ok(asset)
+    }
+
+    pub(super) fn into_records<T: DeserializeOwned>(self) -> Result<Vec<T>> {
+        // Even an empty compressed table has an offset and a zlib trailer.
+        if self.encoding == RECORDS_ZLIB && self.count == 0 {
+            self.decoded_records()?;
+        }
+        (0..self.count).map(|i| self.record(i)).collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MetadataLoad {
+    Eager,
+    Viewer,
+}
+
+pub(super) enum LazyDisplayTable<T> {
+    Eager(Vec<T>),
+    Deferred {
+        kind: &'static str,
+        count: usize,
+        state: Mutex<Option<DisplayAsset>>,
+        records: OnceLock<Result<Vec<T>, String>>,
+    },
+}
+
+impl<T: DeserializeOwned> LazyDisplayTable<T> {
+    pub(super) fn open(
+        path: Option<&Path>,
+        kind: &'static str,
+        load: MetadataLoad,
+        read_text: fn(&Path) -> Result<Vec<T>>,
+    ) -> Result<Self> {
+        let Some(path) = path else {
+            return Ok(Self::Eager(Vec::new()));
+        };
+        if path.extension().is_none_or(|e| e != "gdisplay") {
+            return read_text(path).map(Self::Eager);
+        }
+        let asset = DisplayAsset::open_table(path, kind)?;
+        match load {
+            MetadataLoad::Eager => asset.into_records().map(Self::Eager),
+            MetadataLoad::Viewer => Ok(Self::Deferred {
+                kind,
+                count: asset.count,
+                state: Mutex::new(Some(asset)),
+                records: OnceLock::new(),
+            }),
+        }
+    }
+
+    pub(super) fn count(&self) -> usize {
+        match self {
+            Self::Eager(records) => records.len(),
+            Self::Deferred { count, .. } => *count,
+        }
+    }
+
+    fn records_result(&self) -> Result<&[T], &str> {
+        match self {
+            Self::Eager(records) => Ok(records),
+            Self::Deferred {
+                kind,
+                state,
+                records,
+                ..
+            } => records
+                .get_or_init(|| {
+                    // Only the initializer takes ownership. Drop the mmap and inflated
+                    // MessagePack buffer before publishing either records or an error.
+                    let asset = state
+                        .lock()
+                        .ok()
+                        .and_then(|mut slot| slot.take())
+                        .context("display table unavailable");
+                    asset.and_then(DisplayAsset::into_records).map_err(|error| {
+                        let message = format!("Failed to decode {kind} metadata: {error:#}");
+                        eprintln!("{message}");
+                        message
+                    })
+                })
+                .as_deref()
+                .map_err(String::as_str),
+        }
+    }
+
+    pub(super) fn records(&self) -> &[T] {
+        self.records_result().unwrap_or(&[])
+    }
+
+    pub(super) fn error(&self) -> Option<&str> {
+        match self {
+            Self::Eager(_) => None,
+            Self::Deferred { records, .. } => records.get()?.as_ref().err().map(String::as_str),
+        }
+    }
 }

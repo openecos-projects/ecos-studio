@@ -83,7 +83,7 @@ impl<'a> Collector<'a> {
     pub(super) fn observe(
         &mut self,
         geometry: chip_view_db::ShapeGeometry,
-        owner: Option<&'a OwnerRef>,
+        owner: Option<&OwnerRef>,
         name: Option<&'a str>,
         key: &SceneKey,
     ) {
@@ -154,8 +154,8 @@ impl<'a> Collector<'a> {
     pub(super) fn observe_visible(
         &mut self,
         geometry: chip_view_db::ShapeGeometry,
-        owner: Option<&'a OwnerRef>,
-        db: &'a ChipViewDb,
+        owner: Option<&OwnerRef>,
+        name: impl FnOnce() -> Option<&'a str>,
         key: &SceneKey,
     ) {
         let chip_view_db::ShapeGeometry::Rect(rect) = geometry else {
@@ -175,7 +175,7 @@ impl<'a> Collector<'a> {
         if !kind.eligible_in(false, visible) {
             return;
         }
-        self.observe(geometry, Some(owner), db.owner_name(owner), key);
+        self.observe(geometry, Some(owner), name(), key);
     }
 
     pub(super) fn publish(
@@ -308,7 +308,7 @@ mod tests {
                 hy: 102,
             }),
             Some(&owner),
-            &request.db,
+            || request.db.owner_name(&owner),
             &request.key,
         );
 

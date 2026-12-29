@@ -9,10 +9,6 @@ pub const RECORDS_ZLIB: u32 = 3;
 pub const MAX_METADATA_BYTES: usize = 1024 * 1024;
 pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
-pub const fn is_records_encoding(value: u32) -> bool {
-    matches!(value, RECORDS | RECORDS_ZLIB)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayCell {
     pub row: u32,

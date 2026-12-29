@@ -43,16 +43,20 @@ pub(super) fn build_with_shapes(
                 key.zoom,
                 key.pan,
             );
-            drawn += paint_unrouted_net_guides(
-                &painter,
-                request.db.unrouted_net_guides(),
-                key.visibility,
-                key.viewport,
-                key.world,
-                key.canvas,
-                key.zoom,
-                key.pan,
-            );
+            // Uncached PNG exports request the grid pass only; flylines are
+            // interactive overlays and are not part of the geometry export.
+            if key.cache_overlays {
+                drawn += paint_unrouted_net_guides(
+                    &painter,
+                    request.db.unrouted_net_guides(),
+                    key.visibility,
+                    key.viewport,
+                    key.world,
+                    key.canvas,
+                    key.zoom,
+                    key.pan,
+                );
+            }
         },
     );
     if !is_current() {

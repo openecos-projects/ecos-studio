@@ -1,821 +1,1132 @@
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use bytemuck::Pod;
+//! End-to-end tests through the public database API and actual mmap sidecars.
+use super::*;
 use chipgeom_format::{
-    ClockEdgeKind, ClockEdgeRecord, ClockEdgeTransition, ClockNodeKind, ClockNodeRecord,
-    ClockRecord, ClockTimingRecord, ClockTreeAnalysisSource, ClockTreeMetaRecord, ClockTreeStage,
-    ClockTreeStatus, GeometryDeltaRecord, GeometryFileHeader, GeometryFileKind, GeometryMetaRecord,
-    GeometryNameRecord, GeometrySidMapRecord, InstanceRecord, MasterGeomRecord,
-    MasterLocalRectRecord, OwnerRef, OwnerType, Point32, Rect32, RectPayload, ShapeKind,
-    ShapeRecord, ShapeState, ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord,
-    WireSegmentRecord, CLOCK_NODE_OWNER_VALID, CLOCK_TIMING_ARRIVAL_VALID,
-    CLOCK_TREE_SCHEMA_VERSION, GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC,
-    GEOMETRY_SCHEMA_VERSION_V2, MASTER_LOCAL_RECT_OBS, MASTER_LOCAL_RECT_PIN,
-    VIA_LOCAL_RECT_BOTTOM, VIA_LOCAL_RECT_CUT, VIA_LOCAL_RECT_TOP,
+    GeometryFileHeader, GeometryFileKind, GeometryMetaRecord, GeometryNameRecord,
+    GeometrySidMapRecord, InstanceRecord, MasterGeomRecord, MasterLocalRectRecord,
+    ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord, WireSegmentRecord,
+    GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC, GEOMETRY_SCHEMA_VERSION_V2,
 };
-use regex::Regex;
+use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use PrimitiveDetailMode::{FullDetail, OverviewOnly};
 
-use crate::{ChipViewDb, OwnerLocalInfo, ShapeGeometry};
-
-fn temp_dir(name: &str) -> PathBuf {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "chip-view-db-v2-{name}-{}-{unique}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
+    Rect32 { lx, ly, hx, hy }
 }
 
-fn write_bin<T: Pod>(path: &Path, kind: GeometryFileKind, records: &[T], reserved0: u64) {
-    let raw = bytemuck::cast_slice::<T, u8>(records);
-    let hdr = GeometryFileHeader {
+fn write<T: Pod>(path: &Path, kind: GeometryFileKind, rows: &[T]) {
+    write_table(path, kind, rows, 0);
+}
+
+fn write_table<T: Pod>(path: &Path, kind: GeometryFileKind, rows: &[T], reserved0: u64) {
+    let header = GeometryFileHeader {
         magic: GEOMETRY_FILE_MAGIC,
         schema_version: GEOMETRY_SCHEMA_VERSION_V2,
+        reserved0,
         header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
         file_kind: kind as u16,
-        flags: 0,
-        record_size: core::mem::size_of::<T>() as u32,
-        record_count: records.len() as u64,
-        payload_size: raw.len() as u64,
-        reserved0,
-        reserved1: 0,
+        record_size: size_of::<T>() as u32,
+        record_count: rows.len() as u64,
+        payload_size: size_of_val(rows) as u64,
+        ..Default::default()
     };
-    let mut bytes = bytemuck::bytes_of(&hdr).to_vec();
-    bytes.extend_from_slice(raw);
-    std::fs::write(path, bytes).unwrap();
+    let mut bytes = bytemuck::bytes_of(&header).to_vec();
+    bytes.extend_from_slice(bytemuck::cast_slice(rows));
+    fs::write(path, bytes).unwrap();
 }
 
-struct V2TestSnapshot {
-    dir: PathBuf,
-    manifest: PathBuf,
-}
-
-impl Drop for V2TestSnapshot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn build_v2_db_fixture(name: &str, include_wire: bool, include_empty_via: bool) -> V2TestSnapshot {
-    let dir = temp_dir(name);
-    let mut name_bytes = Vec::new();
-    let mut name_records = Vec::new();
-    let mut add_name = |kind: OwnerType, owner_id: u64, s: &str| -> u32 {
-        let off = name_bytes.len() as u64;
-        name_bytes.extend_from_slice(s.as_bytes());
-        name_records.push(GeometryNameRecord {
-            owner_type: kind as u8,
-            owner_id,
-            name_offset: off,
-            name_size: s.len() as u32,
-            ..Default::default()
-        });
-        name_records.len() as u32
-    };
-
-    let m_name = add_name(OwnerType::None, 0, "INVX1");
-    let m_local = add_name(OwnerType::None, 0, "master:INVX1 site:SC9T");
-    let pin_a = add_name(OwnerType::None, 0, "A");
-    let pin_y = add_name(OwnerType::None, 0, "Y");
-    let u0_name = add_name(OwnerType::None, 0, "u0");
-    let u1_name = add_name(OwnerType::None, 0, "u1");
-    let via_local = add_name(OwnerType::None, 0, "via:V12 master:V12");
-    add_name(OwnerType::NetWireSegment, 50, "net_ab");
-    let via_owner = ((OwnerType::NetWireSegment as u64) << 56) | 50;
-    add_name(OwnerType::Via, via_owner, "net_ab");
-    // Dynamic flat pin exception on u0/A (path0 = 0, pin_name = "A")
-    add_name(OwnerType::InstancePinPortShape, 999, "A");
-
-    let mut flat_shapes = Vec::new();
-    let mut flat_owners = Vec::new();
-    let mut flat_payload = Vec::new();
-    let mut push_flat = |layer_id: u16, rect: Rect32, owner: OwnerRef| {
-        let owner_index = flat_owners.len() as u32;
-        flat_owners.push(owner);
-        let id = flat_shapes.len() as u64 + 1;
-        let payload_offset = flat_payload.len() as u64;
-        flat_payload.extend_from_slice(bytemuck::bytes_of(&RectPayload { rect }));
-        flat_shapes.push(ShapeRecord {
-            id,
-            version: 1,
-            layer_id,
-            kind: ShapeKind::Rect as u8,
-            state: ShapeState::Alive as u8,
-            owner_index,
-            payload_offset,
-            payload_size: 16,
-            bbox: rect,
-            ..Default::default()
-        });
-    };
-
-    // Flat 0: Die
-    push_flat(
-        0,
-        Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 1000,
-            hy: 1000,
-        },
-        OwnerRef {
-            owner_type: OwnerType::Die as u8,
-            owner_id: 1,
-            ..Default::default()
-        },
-    );
-    // Flat 1: Dynamic pin rect for u0/A at (50..60, 50..60)
-    push_flat(
-        1,
-        Rect32 {
-            lx: 50,
-            ly: 50,
-            hx: 60,
-            hy: 60,
-        },
-        OwnerRef {
-            owner_type: OwnerType::InstancePinPortShape as u8,
-            owner_id: 999,
-            path0: 0,
-            path1: 0,
-            path2: 1,
-            path3: 0,
-            name_id: m_local,
-            ..Default::default()
-        },
-    );
-
-    // Master 0: INVX1 with pin A (0..10, 0..10), pin Y (30..40, 10..20), obs (10..30, 0..20)
-    let master_rects = vec![
-        MasterLocalRectRecord {
-            layer_id: 1,
-            kind: MASTER_LOCAL_RECT_PIN,
-            pin_name_id: pin_a,
-            local_rect: Rect32 {
-                lx: 0,
-                ly: 0,
-                hx: 10,
-                hy: 10,
-            },
-            path1: 0,
-            path2: 0,
-            path3: 0,
-            ..Default::default()
-        },
-        MasterLocalRectRecord {
-            layer_id: 1,
-            kind: MASTER_LOCAL_RECT_PIN,
-            pin_name_id: pin_y,
-            local_rect: Rect32 {
-                lx: 30,
-                ly: 10,
-                hx: 40,
-                hy: 20,
-            },
-            path1: 1,
-            path2: 0,
-            path3: 0,
-            ..Default::default()
-        },
-        MasterLocalRectRecord {
-            layer_id: 3,
-            kind: MASTER_LOCAL_RECT_OBS,
-            pin_name_id: 0,
-            local_rect: Rect32 {
-                lx: 10,
-                ly: 0,
-                hx: 30,
-                hy: 20,
-            },
-            path1: 0,
-            path2: 0,
-            path3: 0,
-            ..Default::default()
-        },
-    ];
-    let masters = vec![MasterGeomRecord {
-        master_id: 0,
-        name_id: m_name,
-        width: 40,
-        height: 20,
-        rect_first: 0,
-        rect_count: master_rects.len() as u32,
-        pin_rect_count: 2,
-        ..Default::default()
-    }];
-
-    // Via 0: normal 3-part via; Via 1: empty via template
-    let via_rects = vec![
-        ViaLocalRectRecord {
-            layer_id: 1,
-            part: VIA_LOCAL_RECT_BOTTOM,
-            local_rect: Rect32 {
-                lx: -5,
-                ly: -5,
-                hx: 5,
-                hy: 5,
-            },
-            ..Default::default()
-        },
-        ViaLocalRectRecord {
-            layer_id: 2,
-            part: VIA_LOCAL_RECT_CUT,
-            local_rect: Rect32 {
-                lx: -2,
-                ly: -2,
-                hx: 2,
-                hy: 2,
-            },
-            ..Default::default()
-        },
-        ViaLocalRectRecord {
-            layer_id: 3,
-            part: VIA_LOCAL_RECT_TOP,
-            local_rect: Rect32 {
-                lx: -6,
-                ly: -6,
-                hx: 6,
-                hy: 6,
-            },
-            ..Default::default()
-        },
-    ];
-    let vias = vec![
-        ViaMasterGeomRecord {
-            via_master_id: 0,
-            local_name_id: via_local,
-            rect_first: 0,
-            rect_count: 3,
-            local_bbox: Rect32 {
-                lx: -6,
-                ly: -6,
-                hx: 6,
-                hy: 6,
-            },
-            ..Default::default()
-        },
-        ViaMasterGeomRecord {
-            via_master_id: 1,
-            local_name_id: via_local,
-            rect_first: 3,
-            rect_count: 0,
-            ..Default::default()
-        },
-    ];
-
-    let wires = if include_wire {
-        vec![WireSegmentRecord {
-            owner_id: 50,
-            path0: 0,
-            path1: 0,
-            path2: 0,
-            layer_id: 1,
-            flags: 0,
-            is_special: 0,
-            mask: 0,
-            rect: Rect32 {
-                lx: 130,
-                ly: 110,
-                hx: 310,
-                hy: 120,
-            },
-        }]
-    } else {
-        Vec::new()
-    };
-
-    let mut via_instances = vec![ViaInstanceRecord {
-        owner_id: via_owner,
-        path0: 0,
-        path1: 0,
-        path2: 0,
-        via_master_id: 0,
-        x: 200,
-        y: 115,
-        orient: 0,
-        ..Default::default()
-    }];
-    if include_empty_via {
-        via_instances.push(ViaInstanceRecord {
-            owner_id: via_owner,
-            path0: 0,
-            path1: 0,
-            path2: 1,
-            via_master_id: 1,
-            x: 250,
-            y: 115,
-            orient: 0,
-            ..Default::default()
-        });
-    }
-
-    let mut next = flat_shapes.len() as u64 + 1;
-    let wire_base = if wires.is_empty() { 0 } else { next };
-    next += wires.len() as u64;
-    let via_base = if via_instances.is_empty() { 0 } else { next };
-    next += via_instances.len() as u64;
-
-    let mut instances = vec![
-        InstanceRecord {
-            shape_id: next,
-            owner_id: 100,
-            path0: 0,
-            master_id: 0,
-            name_id: u0_name,
-            local_name_id: m_local,
-            x: 100,
-            y: 100,
-            orient: 0,
-            bbox: Rect32 {
-                lx: 100,
-                ly: 100,
-                hx: 140,
-                hy: 120,
-            },
-            ..Default::default()
-        },
-        InstanceRecord {
-            shape_id: next + 1,
-            owner_id: 101,
-            path0: 1,
-            master_id: 0,
-            name_id: u1_name,
-            local_name_id: m_local,
-            x: 300,
-            y: 100,
-            orient: 0,
-            bbox: Rect32 {
-                lx: 300,
-                ly: 100,
-                hx: 340,
-                hy: 120,
-            },
-            ..Default::default()
-        },
-    ];
-    next += instances.len() as u64;
-    let _ = &mut instances;
-
-    let sidmap: Vec<_> = flat_shapes
-        .iter()
-        .map(|s| GeometrySidMapRecord {
-            shape_id: s.id,
-            owner: flat_owners[s.owner_index as usize],
-        })
-        .collect();
-    let meta = GeometryMetaRecord {
-        shape_count: flat_shapes.len() as u64,
-        owner_count: flat_owners.len() as u64,
-        payload_size: flat_payload.len() as u64,
-        name_record_count: name_records.len() as u64,
-        name_payload_size: name_bytes.len() as u64,
-        next_shape_id: next,
-        ..Default::default()
-    };
-
-    write_bin(
-        &dir.join("geometry.meta.bin"),
-        GeometryFileKind::Meta,
-        &[meta],
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.shapes.bin"),
-        GeometryFileKind::Shapes,
-        &flat_shapes,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.owners.bin"),
-        GeometryFileKind::Owners,
-        &flat_owners,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.payload.bin"),
-        GeometryFileKind::Payload,
-        &flat_payload,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.names.bin"),
-        GeometryFileKind::Names,
-        &name_bytes,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.name_index.bin"),
-        GeometryFileKind::NameIndex,
-        &name_records,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.sidmap.bin"),
-        GeometryFileKind::SidMap,
-        &sidmap,
-        0,
-    );
-    write_bin::<GeometryDeltaRecord>(
-        &dir.join("geometry.delta.bin"),
-        GeometryFileKind::Delta,
-        &[],
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.wires.bin"),
-        GeometryFileKind::Wires,
-        &wires,
-        wire_base,
-    );
-    write_bin(
-        &dir.join("geometry.masters.geom.bin"),
-        GeometryFileKind::MasterGeomTable,
-        &masters,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.masters.rects.bin"),
-        GeometryFileKind::MasterGeomRects,
-        &master_rects,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.vias.geom.bin"),
-        GeometryFileKind::ViaGeomTable,
-        &vias,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.vias.rects.bin"),
-        GeometryFileKind::ViaGeomRects,
-        &via_rects,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.instances.bin"),
-        GeometryFileKind::Instances,
-        &instances,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.vias.bin"),
-        GeometryFileKind::ViaInstances,
-        &via_instances,
-        via_base,
-    );
-
-    // Clock tree linking node 1 to u1 bbox owner_index = flat_owners.len() + 1 = 3!
-    let ct_strings = b"clk\0u1\0A\0INVX1".to_vec();
-    let ct_clock = ClockRecord {
-        clock_id: 0,
-        master_clock_id: u32::MAX,
-        root_node_first: 0,
-        root_node_count: 1,
-        node_first: 0,
-        node_count: 2,
-        edge_first: 0,
-        edge_count: 1,
-        name_offset: 0,
-        name_size: 3,
-        ..Default::default()
-    };
-    let ct_nodes = [
-        ClockNodeRecord {
-            node_id: 0,
-            clock_id: 0,
-            kind: ClockNodeKind::RootPort as u8,
-            owner_index: u32::MAX,
-            ..Default::default()
-        },
-        ClockNodeRecord {
-            node_id: 1,
-            clock_id: 0,
-            kind: ClockNodeKind::Sink as u8,
-            flags: CLOCK_NODE_OWNER_VALID,
-            owner_index: (flat_owners.len() + 1) as u32,
-            instance_offset: 4,
-            instance_size: 2,
-            pin_offset: 7,
-            pin_size: 1,
-            master_offset: 9,
-            master_size: 5,
-            ..Default::default()
-        },
-    ];
-    let ct_edges = [ClockEdgeRecord {
-        edge_id: 0,
-        from_node: 0,
-        to_node: 1,
-        kind: ClockEdgeKind::Net as u8,
-        polarity: ClockEdgeTransition::Rise as u8,
-        ..Default::default()
-    }];
-    let ct_timing = [ClockTimingRecord {
-        node_id: 1,
-        predecessor_node: 0,
-        source_edge: ClockEdgeTransition::Rise as u8,
-        local_edge: ClockEdgeTransition::Rise as u8,
-        flags: CLOCK_TIMING_ARRIVAL_VALID,
-        arrival_ns: 0.25,
-        ..Default::default()
-    }];
-    let ct_meta = ClockTreeMetaRecord {
-        schema_version: CLOCK_TREE_SCHEMA_VERSION,
-        stage: ClockTreeStage::Cts as u16,
-        status: ClockTreeStatus::CompleteTiming as u16,
-        analysis_source: ClockTreeAnalysisSource::CtsFastSta as u16,
-        node_count: ct_nodes.len() as u64,
-        edge_count: ct_edges.len() as u64,
-        timing_count: ct_timing.len() as u64,
-        string_size: ct_strings.len() as u64,
-        clock_count: 1,
-        root_count: 1,
-        ..Default::default()
-    };
-    let mut ct_meta_raw = bytemuck::bytes_of(&ct_meta).to_vec();
-    ct_meta_raw.extend_from_slice(bytemuck::bytes_of(&ct_clock));
-    ct_meta_raw.extend_from_slice(&0u32.to_le_bytes());
-    let ct_meta_hdr = GeometryFileHeader {
-        magic: GEOMETRY_FILE_MAGIC,
-        schema_version: GEOMETRY_SCHEMA_VERSION_V2,
-        header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
-        file_kind: GeometryFileKind::ClockTreeMeta as u16,
-        record_size: core::mem::size_of::<ClockTreeMetaRecord>() as u32,
-        record_count: 1,
-        payload_size: ct_meta_raw.len() as u64,
-        ..Default::default()
-    };
-    let mut ct_meta_bytes = bytemuck::bytes_of(&ct_meta_hdr).to_vec();
-    ct_meta_bytes.extend_from_slice(&ct_meta_raw);
-    std::fs::write(dir.join("geometry.clock_tree.meta.bin"), ct_meta_bytes).unwrap();
-    write_bin(
-        &dir.join("geometry.clock_tree.nodes.bin"),
-        GeometryFileKind::ClockTreeNodes,
-        &ct_nodes,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.clock_tree.edges.bin"),
-        GeometryFileKind::ClockTreeEdges,
-        &ct_edges,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.clock_tree.timing.bin"),
-        GeometryFileKind::ClockTreeTiming,
-        &ct_timing,
-        0,
-    );
-    write_bin(
-        &dir.join("geometry.clock_tree.strings.bin"),
-        GeometryFileKind::ClockTreeStrings,
-        &ct_strings,
-        0,
-    );
-
-    std::fs::write(
-        dir.join("geometry.layers.txt"),
-        "layer_id\torder\ttype\tdirection\twidth\tpitch_x\tpitch_y\tname\n\
-         1\t1\trouting\thorizontal\t10\t20\t20\tM1\n\
-         2\t2\tcut\tunknown\t4\t0\t0\tV1\n\
-         3\t3\trouting\tvertical\t10\t20\t20\tM2\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("geometry.sites.txt"),
-        "name\tclass\tsymmetry\torient\twidth\theight\tis_overlap\n",
-    )
-    .unwrap();
-    std::fs::write(dir.join("geometry.masters.txt"), "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\nINVX1\tCORE\tSC9T\tX\t0\t0\t40\t20\t2\t1\n").unwrap();
-    std::fs::write(dir.join("geometry.vias.txt"), "name\tmaster\ttype\trule\tbottom\tcut\ttop\tcut_width\tcut_height\tcut_spacing_x\tcut_spacing_y\tenclosure_bottom_x\tenclosure_bottom_y\tenclosure_top_x\tenclosure_top_y\trows\tcols\tdefault\n").unwrap();
-    std::fs::write(
-        dir.join("geometry.grids.txt"),
-        "type\tindex\tdirection\tstart\tstep\tcount\twidth\tlayers\n\
-         track\t0\tx\t500\t100\t2\t2\tM1\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("geometry.connectivity.txt"),
-        "net\tkind\tendpoint_type\tinstance\tpin\tmaster\tpin_direction\n\
-         net_ab\tsignal\tinstance\tu0\tY\tINVX1\toutput\n\
-         net_ab\tsignal\tinstance\tu1\tA\tINVX1\tinput\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("geometry.nets.txt"),
-        "name\tkind\nnet_ab\tsignal\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("geometry.buses.txt"),
-        "name\ttype\tleft\tright\tnet_count\tpin_count\tnets\tpins\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("geometry.groups.txt"),
-        "name\tregion\tinstance_count\tinstances\n",
-    )
-    .unwrap();
-
-    let manifest = dir.join("geometry.manifest");
-    std::fs::write(
-        &manifest,
+fn snapshot_fixture(
+    flat_count: u64,
+    instance_count: u64,
+    master_count: u64,
+    setup: impl FnOnce(&Path) -> &'static str,
+    run: impl FnOnce(&ChipViewDb),
+) {
+    use GeometryFileKind::*;
+    static SERIAL: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "chip-view-db-v2-{}-{}",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("geometry.manifest");
+    let metadata = setup(&dir);
+    fs::write(
+        &path,
         format!(
-            "schema_version=2\n\
-             shape_count={}\n\
-             owner_count={}\n\
-             payload_size={}\n\
-             wire_count={}\n\
-             instance_count={}\n\
-             via_instance_count={}\n\
-             master_geom_count={}\n\
-             via_geom_count={}\n\
-             meta=geometry.meta.bin\n\
-             shapes=geometry.shapes.bin\n\
-             owners=geometry.owners.bin\n\
-             payload=geometry.payload.bin\n\
-             names=geometry.names.bin\n\
-             name_index=geometry.name_index.bin\n\
-             sidmap=geometry.sidmap.bin\n\
-             delta=geometry.delta.bin\n\
-             wires=geometry.wires.bin\n\
-             masters_geom=geometry.masters.geom.bin\n\
-             masters_rects=geometry.masters.rects.bin\n\
-             vias_geom=geometry.vias.geom.bin\n\
-             vias_rects=geometry.vias.rects.bin\n\
-             instances=geometry.instances.bin\n\
-             via_instances=geometry.vias.bin\n\
-             layers=geometry.layers.txt\n\
-             sites=geometry.sites.txt\n\
-             masters=geometry.masters.txt\n\
-             vias=geometry.vias.txt\n\
-             grids=geometry.grids.txt\n\
-             connectivity=geometry.connectivity.txt\n\
-             nets=geometry.nets.txt\n\
-             buses=geometry.buses.txt\n\
-             groups=geometry.groups.txt\n\
-             clock_tree_schema_version=1\n\
-             clock_tree_meta=geometry.clock_tree.meta.bin\n\
-             clock_tree_nodes=geometry.clock_tree.nodes.bin\n\
-             clock_tree_edges=geometry.clock_tree.edges.bin\n\
-             clock_tree_timing=geometry.clock_tree.timing.bin\n\
-             clock_tree_strings=geometry.clock_tree.strings.bin\n",
-            flat_shapes.len(),
-            flat_owners.len(),
-            flat_payload.len(),
-            wires.len(),
-            instances.len(),
-            via_instances.len(),
-            masters.len(),
-            vias.len(),
+            "schema_version=2
+shape_count={flat_count}
+owner_count={flat_count}
+payload_size=0
+instance_count={instance_count}
+wire_count=0
+wires=wires.bin
+via_instance_count=1
+master_geom_count={master_count}
+via_geom_count=1
+meta=meta.bin
+shapes=shapes.bin
+owners=owners.bin
+payload=payload.bin
+names=names.bin
+name_index=name_index.bin
+sidmap=sidmap.bin
+masters_geom=masters.bin
+masters_rects=rects.bin
+vias_geom=vias.bin
+vias_rects=parts.bin
+instances=instances.bin
+via_instances=placements.bin
+grids=grids.txt
+layers=layers.txt
+{metadata}"
         ),
     )
     .unwrap();
-    V2TestSnapshot { dir, manifest }
+    fs::write(
+        dir.join("layers.txt"),
+        "1\t1\trouting\tx\t2\t3\t4\tM1\n2\t2\tcut\ty\t2\t3\t4\tV1\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("grids.txt"),
+        "track\t4\tx\t5\t20\t3\t3\tM1\ngcell\t7\ty\t12\t100\t2\t0\t\n",
+    )
+    .unwrap();
+    write::<u8>(&dir.join("payload.bin"), Payload, &[]);
+    write::<WireSegmentRecord>(&dir.join("wires.bin"), Wires, &[]);
+    write_via(&dir, flat_count + 1);
+    run(&ChipViewDb::open(&path).unwrap());
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn v2_dense_shape_lookup_and_sparse_empty_via_fallback() {
-    let dense_fix = build_v2_db_fixture("dense", true, false);
-    let db = ChipViewDb::open(&dense_fix.manifest).unwrap();
-    assert_eq!(db.shape_index.dense_base, Some(1));
-    assert!(db.shape_index.by_id.is_empty());
-    assert_eq!(db.view_tile_count(), 0);
-    assert!(db
-        .query_view_tiles(
-            0,
-            1,
-            Rect32 {
-                lx: 0,
-                ly: 0,
-                hx: 1000,
-                hy: 1000
-            }
-        )
-        .is_empty());
-
-    let sparse_fix = build_v2_db_fixture("sparse", true, true);
-    let db_sparse = ChipViewDb::open(&sparse_fix.manifest).unwrap();
-    assert_eq!(db_sparse.shape_index.dense_base, None);
-    assert!(!db_sparse.shape_index.by_id.is_empty());
-    for shape in db_sparse.snapshot().shapes() {
-        assert_eq!(db_sparse.find_shape(shape.id).map(|s| s.id), Some(shape.id));
+fn compact_routes_preserve_overlap_picking_cold_search_and_via_bounds() {
+    use GeometryFileKind::*;
+    let dir = std::env::temp_dir().join(format!("chip-view-db-v2-routes-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let bbox = rect(1, 2, 30, 40);
+    let owners = [OwnerType::IoPinPortShape, OwnerType::Blockage].map(|kind| OwnerRef {
+        owner_type: kind as u8,
+        ..Default::default()
+    });
+    let shapes = [0, 1].map(|i| ShapeRecord {
+        id: u64::from(i) + 1,
+        owner_index: i,
+        state: ShapeState::Alive as u8,
+        kind: ShapeKind::Rect as u8,
+        layer_id: 1,
+        bbox,
+        ..Default::default()
+    });
+    let sidmap = [0, 1].map(|i| GeometrySidMapRecord {
+        shape_id: shapes[i].id,
+        owner: owners[i],
+    });
+    let wire = WireSegmentRecord {
+        owner_id: 21,
+        path0: 1 << 31,
+        path1: 9,
+        path2: u16::MAX,
+        flags: 0x1234,
+        mask: 253,
+        layer_id: 1,
+        rect: bbox,
+        ..Default::default()
+    };
+    let wires = [
+        wire,
+        WireSegmentRecord {
+            is_special: 1,
+            path0: 0,
+            rect: rect(100, 100, 120, 120),
+            ..wire
+        },
+    ];
+    let local = rect(-2, -3, 4, 5);
+    let mut manifest = String::from("schema_version=2\nshape_count=2\nowner_count=2\npayload_size=0\ninstance_count=0\nmaster_geom_count=0\nvia_geom_count=1\nvia_instance_count=2\nwire_count=2\ngrids=grids.txt\n");
+    macro_rules! table {
+        ($name:literal, $kind:ident, $rows:expr, $base:expr) => {{
+            write_table(&dir.join($name), $kind, $rows, $base);
+            manifest.push_str(concat!($name, "=", $name, "\n"));
+        }};
     }
+    table!(
+        "meta",
+        Meta,
+        &[GeometryMetaRecord {
+            shape_count: 2,
+            owner_count: 2,
+            name_record_count: 1,
+            name_payload_size: 3,
+            next_shape_id: 7,
+            ..Default::default()
+        }],
+        0
+    );
+    table!("shapes", Shapes, &shapes, 0);
+    table!("owners", Owners, &owners, 0);
+    table!("sidmap", SidMap, &sidmap, 0);
+    table!("payload", Payload, b"", 0);
+    table!("names", Names, b"sig", 0);
+    table!(
+        "name_index",
+        NameIndex,
+        &[GeometryNameRecord {
+            owner_id: 21,
+            owner_type: OwnerType::NetWireSegment as u8,
+            name_size: 3,
+            ..Default::default()
+        }],
+        0
+    );
+    table!(
+        "masters_geom",
+        MasterGeomTable,
+        &[] as &[MasterGeomRecord],
+        0
+    );
+    table!(
+        "masters_rects",
+        MasterGeomRects,
+        &[] as &[MasterLocalRectRecord],
+        0
+    );
+    table!("instances", Instances, &[] as &[InstanceRecord], 0);
+    table!("wires", Wires, &wires, 3);
+    table!(
+        "vias_geom",
+        ViaGeomTable,
+        &[ViaMasterGeomRecord {
+            local_bbox: local,
+            rect_count: 1,
+            layer_mask_low: 4,
+            ..Default::default()
+        }],
+        0
+    );
+    table!(
+        "vias_rects",
+        ViaGeomRects,
+        &[ViaLocalRectRecord {
+            layer_id: 2,
+            part: 1,
+            local_rect: local,
+            ..Default::default()
+        }],
+        0
+    );
+    table!(
+        "via_instances",
+        ViaInstances,
+        &[90, 180].map(|x| ViaInstanceRecord {
+            x,
+            owner_id: 22,
+            y: 80,
+            orient: 1,
+            mask_cut: 7,
+            ..Default::default()
+        }),
+        5
+    );
+    fs::write(dir.join("grids.txt"), "").unwrap();
+    fs::write(dir.join("geometry.manifest"), manifest).unwrap();
+    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let pattern = Regex::new("^sig$").unwrap();
+    let search = || {
+        db.query_owner_name_pattern_bounded(
+            &pattern,
+            Some(&[OwnerType::NetWireSegment]),
+            10,
+            || true,
+        )
+        .unwrap()
+        .shape_ids
+    };
+    assert!(db.name_index.get().is_none());
+    assert_eq!(search(), [3]);
+    assert_eq!(db.query_owner_shapes(OwnerType::NetWireSegment, 21), [3]);
+    assert_eq!(db.query_owner_name("sig"), [3]);
+    assert_eq!(search(), [3]);
+    let hits = db.pick_primitives_where(&[1], Point32 { x: 10, y: 10 }, 0.0, |_| true);
+    assert_eq!(
+        hits.iter().map(|p| p.owner_type).collect::<Vec<_>>(),
+        [
+            OwnerType::NetWireSegment,
+            OwnerType::Blockage,
+            OwnerType::IoPinPortShape
+        ]
+    );
+    let hit = hits[0];
+    assert_eq!(
+        (
+            hit.primitive,
+            hit.shape_id,
+            hit.mask,
+            hit.flags,
+            hit.owner_ref.path2
+        ),
+        (PrimitiveRef::WireSegment(0), 3, 253, 0x1234, 65535)
+    );
+    assert_eq!(
+        db.resolve_shape_id(4).unwrap().owner_type,
+        OwnerType::SpecialWireSegment
+    );
+    let via = db.resolve_shape_id(5).unwrap();
+    assert_eq!(
+        via.bbox,
+        chipgeom_format::transform_via_rect(local, 90, 80, 1)
+    );
+    assert_eq!(
+        db.query_layer_primitives(2, via.bbox, FullDetail)[0].mask,
+        7
+    );
+    assert_eq!(db.query_layer_intersect(2, via.bbox), [5]);
+    assert_eq!(db.query_layers_intersect(&[1], bbox), [1, 2, 3]);
+    assert_eq!(db.query_cached_layer_intersect(1, bbox), [1, 2, 3]);
+    assert_eq!(db.layer_query_candidate_count(1), 4);
+    assert_eq!(db.query_owner_shapes(OwnerType::Via, 22), [5, 6]);
+    assert_eq!(
+        db.resolve_shape_id(6).unwrap().bbox,
+        chipgeom_format::transform_via_rect(local, 180, 80, 1)
+    );
+    assert!(db.resolve_shape_id(7).is_none());
+    assert_eq!(db.stats().shape_count, 6);
+    assert!(db.view_tile_count() > 0);
+    drop(db);
+    fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn v2_bbox_owner_prefix_names_endpoints_and_flat_pin_union() {
-    let fix = build_v2_db_fixture("names", true, false);
-    let db = ChipViewDb::open(&fix.manifest).unwrap();
-
-    // Clock owner_index maps directly to u1 bbox owner!
-    let ct = db.snapshot().clock_tree().unwrap().unwrap();
-    let owner = &db.snapshot().owners()[ct.nodes[1].owner_index as usize];
-    assert_eq!(owner.owner_type, OwnerType::InstanceBBox as u8);
-    assert_eq!(db.owner_name(owner), Some("u1"));
-    let local = OwnerLocalInfo::parse(db.owner_local_name(owner).unwrap()).unwrap();
-    assert_eq!(local.field("master"), Some("INVX1"));
-    assert_eq!(local.field("site"), Some("SC9T"));
-
-    // Endpoint lookup separates u0/A vs u1/A, AND unions u0/A flat + template pin rects!
-    let u0_a_ids = db.query_endpoint_pin_name("u0", "A");
-    let u1_a_ids = db.query_endpoint_pin_name("u1", "A");
-    assert_eq!(
-        u0_a_ids.len(),
+fn fixture(boundary: OwnerType, run: impl FnOnce(&ChipViewDb)) {
+    snapshot_fixture(
+        1,
         2,
-        "u0/A must include both flat dynamic rect and template rect"
+        2,
+        |dir| {
+            write_spatial_fixture(dir, boundary);
+            ""
+        },
+        run,
     );
-    assert_eq!(
-        u1_a_ids.len(),
-        1,
-        "u1/A must only include u1's template rect"
-    );
+}
 
-    let resolved = db.resolve_endpoint_pins(&[("u0", "A"), ("u1", "A")]);
-    assert_eq!(
-        resolved[0].pin_bbox,
-        Some(Rect32 {
-            lx: 50,
-            ly: 50,
-            hx: 110,
-            hy: 110,
-        })
+fn write_spatial_fixture(dir: &Path, boundary: OwnerType) {
+    use GeometryFileKind::*;
+    let owner = OwnerRef {
+        owner_type: boundary as u8,
+        reserved_padding1: 5,
+        ..Default::default()
+    };
+    let shape = ShapeRecord {
+        id: 1,
+        state: ShapeState::Alive as u8,
+        kind: ShapeKind::Rect as u8,
+        bbox: rect(-1, 0, 300000, 1000),
+        ..Default::default()
+    };
+    let names = b"u0master:RAMvia:V12clk";
+    let records =
+        [(0, 2), (2, 10), (12, 7), (19, 3)].map(|(name_offset, name_size)| GeometryNameRecord {
+            owner_type: if name_offset == 19 {
+                OwnerType::Via as u8
+            } else {
+                0
+            },
+            owner_id: 91,
+            name_offset,
+            name_size,
+            ..Default::default()
+        });
+    write(
+        &dir.join("meta.bin"),
+        Meta,
+        &[GeometryMetaRecord {
+            shape_count: 1,
+            owner_count: 1,
+            name_record_count: 4,
+            name_payload_size: names.len() as u64,
+            next_shape_id: 6,
+            ..Default::default()
+        }],
     );
-    assert_eq!(
-        resolved[1].pin_bbox,
-        Some(Rect32 {
-            lx: 300,
-            ly: 100,
-            hx: 310,
-            hy: 110,
-        })
+    write(&dir.join("shapes.bin"), Shapes, &[shape]);
+    write(&dir.join("owners.bin"), Owners, &[owner]);
+    write(&dir.join("names.bin"), Names, names);
+    write(&dir.join("name_index.bin"), NameIndex, &records);
+    write(
+        &dir.join("sidmap.bin"),
+        SidMap,
+        &[GeometrySidMapRecord { shape_id: 1, owner }],
     );
-    assert_eq!(
-        resolved[1].instance_bbox,
-        Some(Rect32 {
-            lx: 300,
-            ly: 100,
-            hx: 340,
-            hy: 120,
-        })
-    );
+    let masters = [
+        MasterGeomRecord {
+            width: 20,
+            height: 10,
+            rect_count: 1,
+            pin_rect_count: 1,
+            layer_mask_low: 2,
+            ..Default::default()
+        },
+        MasterGeomRecord {
+            master_id: 1,
+            width: 20100,
+            height: 100,
+            rect_first: 1,
+            rect_count: 201,
+            has_high_layers: 1,
+            ..Default::default()
+        },
+    ];
+    let mut rects = vec![MasterLocalRectRecord {
+        layer_id: 1,
+        path1: 3,
+        path2: 4,
+        path3: 5,
+        local_rect: rect(0, -10, 20, 1),
+        ..Default::default()
+    }];
+    rects.extend((0..201).map(|i| MasterLocalRectRecord {
+        kind: 1,
+        layer_id: 129,
+        local_rect: rect(100 * i, 20, 100 * i + 2, 30),
+        ..Default::default()
+    }));
+    let instances = [
+        InstanceRecord {
+            shape_id: 3,
+            name_id: 1,
+            local_name_id: 2,
+            owner_id: 17,
+            path0: 9,
+            x: -100,
+            bbox: rect(-100, 0, -80, 10),
+            has_halo: 1,
+            halo_bbox: rect(-105, -3, -75, 13),
+            halo_shape_id_off: 1,
+            ..Default::default()
+        },
+        InstanceRecord {
+            shape_id: 5,
+            master_id: 1,
+            owner_id: 18,
+            path0: 12,
+            x: 1000,
+            y: 1000,
+            orient: 1,
+            bbox: rect(1000, 1000, 1100, 21100),
+            ..Default::default()
+        },
+    ];
+    write(&dir.join("masters.bin"), MasterGeomTable, &masters);
+    write(&dir.join("rects.bin"), MasterGeomRects, &rects);
+    write(&dir.join("instances.bin"), Instances, &instances);
+}
 
-    // Owner search (cold & regex) finds instances and nets
-    let u1_shapes = db.query_owner_name("u1");
-    assert!(!u1_shapes.is_empty());
-    let regex_hits = db.query_owner_name_pattern(&Regex::new("^u[01]$").unwrap());
-    assert!(regex_hits.len() >= 2);
+fn write_via(dir: &Path, shape_id: ShapeId) {
+    use GeometryFileKind::*;
+    let via = ViaMasterGeomRecord {
+        rect_count: 3,
+        local_name_id: 3,
+        local_bbox: rect(-5, -4, 5, 4),
+        layer_mask_low: 6,
+        layer_mask_high: 2,
+        ..Default::default()
+    };
+    let parts = [
+        (1, 0, rect(-5, -2, 5, 2)),
+        (2, 1, rect(-1, 1, 1, 2)),
+        (65, 2, rect(-3, -4, 3, 4)),
+    ]
+    .map(|(layer_id, part, local_rect)| ViaLocalRectRecord {
+        layer_id,
+        part,
+        local_rect,
+        ..Default::default()
+    });
+    let placement = ViaInstanceRecord {
+        owner_id: 91,
+        path0: 8,
+        path1: 9,
+        path2: 10,
+        flags: 77,
+        x: 4096,
+        y: 100,
+        orient: 1,
+        mask_bottom: 2,
+        mask_cut: 3,
+        mask_top: 4,
+        ..Default::default()
+    };
+    write(&dir.join("vias.bin"), ViaGeomTable, &[via]);
+    write(&dir.join("parts.bin"), ViaGeomRects, &parts);
+    write_table(
+        &dir.join("placements.bin"),
+        ViaInstances,
+        &[placement],
+        shape_id,
+    );
 }
 
 #[test]
-fn v2_unrouted_guides_and_spatial_picking_work() {
-    // Without routed wires, net_ab produces an unrouted net guide connecting u0/Y and u1/A!
-    let unrouted = build_v2_db_fixture("unrouted", false, false);
-    let db_unrouted = ChipViewDb::open(&unrouted.manifest).unwrap();
-    let guides = db_unrouted.unrouted_net_guides();
-    assert_eq!(guides.len(), 1);
-    assert_eq!(guides[0].net_name, "net_ab");
+fn overhang_halo_and_rotated_macro_are_spatially_bounded() {
+    fixture(OwnerType::Die, |db| {
+        let outside = rect(-99, -9, -90, -8);
+        let hits = db.query_layer_primitives(1, outside, FullDetail);
+        assert_eq!(hits.len(), 1);
+        let pin = hits[0];
+        assert_eq!(
+            (pin.owner_type, pin.bbox),
+            (OwnerType::InstancePinPortShape, rect(-100, -10, -80, 1))
+        );
+        let o = pin.owner_ref;
+        assert_eq!(
+            (o.path0, o.path1, o.path2, o.path3, o.name_id),
+            (9, 3, 4, 5, 2)
+        );
+        assert!(db
+            .query_layer_primitives(1, outside, OverviewOnly)
+            .is_empty());
+        let halo = db.query_layer_primitives(0, rect(-105, 1, -101, 5), OverviewOnly);
+        assert_eq!(halo.len(), 1);
+        assert_eq!(halo[0].primitive, PrimitiveRef::InstanceHalo(0));
+        let macro_hits = db.query_layer_primitives(129, rect(1071, 16000, 1079, 16002), FullDetail);
+        assert_eq!(macro_hits.len(), 1);
+        assert_eq!(
+            macro_hits[0].primitive,
+            PrimitiveRef::InstanceDetail {
+                inst_idx: 1,
+                local_rect_idx: 150
+            }
+        );
+        assert_eq!(macro_hits[0].bbox, rect(1070, 16000, 1080, 16002));
+        assert!(db
+            .resolve_primitive(PrimitiveRef::InstanceDetail {
+                inst_idx: 0,
+                local_rect_idx: 1
+            })
+            .is_none());
+    });
+}
 
-    // With routed wire on net_ab, unrouted guide is suppressed!
-    let routed = build_v2_db_fixture("routed", true, false);
-    let db_routed = ChipViewDb::open(&routed.manifest).unwrap();
-    assert!(db_routed.unrouted_net_guides().is_empty());
+#[test]
+fn via_parts_preserve_masks_paths_layers_and_physical_id() {
+    fixture(OwnerType::Die, |db| {
+        let window = rect(4092, 95, 4100, 105);
+        for (i, (layer, expected)) in [
+            (1, rect(4094, 95, 4098, 105)),
+            (2, rect(4094, 99, 4095, 101)),
+            (65, rect(4092, 97, 4100, 103)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let hits = db.query_layer_primitives(layer, window, FullDetail);
+            assert_eq!(hits.len(), 1);
+            let p = hits[0];
+            let o = p.owner_ref;
+            assert_eq!(
+                (p.bbox, p.geometry, p.shape_id, p.flags),
+                (expected, ShapeGeometry::Rect(expected), 2, 77)
+            );
+            assert_eq!(
+                (o.path0, o.path1, o.path2, o.path3, o.name_id),
+                (8, 9, 10, (i as u32) << 30, 3)
+            );
+            assert_eq!((p.mask, o.reserved_padding1), (2 + i as i32, 2 + i as u32));
+        }
+        assert!(db
+            .query_layer_primitives(2, rect(4096, 100, 4097, 101), FullDetail)
+            .is_empty());
+        assert_eq!(db.resolve_shape_id(2).unwrap().bbox, window);
+        let detail = db.shape_detail(2).unwrap();
+        assert_eq!(
+            (
+                detail.owner_name.as_deref(),
+                detail.owner_local_name.as_deref()
+            ),
+            (Some("clk"), Some("via:V12"))
+        );
+        assert_eq!(
+            db.shape_geometry(&detail.shape),
+            ShapeGeometry::Rect(window)
+        );
+    });
+}
 
-    // Picking finds both hydrated wire rects and synthesized track grid lines!
-    let wire_hits = db_routed.query_layers_at_point(&[1], Point32 { x: 150, y: 115 });
-    assert!(!wire_hits.is_empty());
-    let grid_hits = db_routed.query_layers_at_point(&[1], Point32 { x: 500, y: 500 });
-    assert_eq!(grid_hits.len(), 1);
-    let grid_shape = db_routed.find_shape(grid_hits[0]).unwrap();
-    assert!(matches!(
-        db_routed.shape_geometry(grid_shape),
-        ShapeGeometry::Line(_)
-    ));
+#[test]
+fn grid_lines_use_core_fallback_and_cpp_end_caps() {
+    fixture(OwnerType::Core, |db| {
+        let track = db.query_layer_primitives(1, rect(27, 1002, 27, 1002), FullDetail);
+        assert_eq!(track.len(), 1);
+        let line = track[0];
+        assert_eq!(
+            line.geometry,
+            ShapeGeometry::Line(LinePayload {
+                begin: Point32 { x: 25, y: 0 },
+                end: Point32 { x: 25, y: 1000 },
+                width: 3,
+                flags: 0
+            })
+        );
+        assert_eq!(
+            (line.owner_id, line.owner_ref.path1, line.owner_ref.path2),
+            (4, 1, 1)
+        );
+        let cells = db.query_layer_primitives(0, rect(300001, 112, 300001, 112), FullDetail);
+        assert_eq!(cells.len(), 1);
+        assert_eq!(
+            (cells[0].owner_type, cells[0].bbox),
+            (OwnerType::GCellGrid, rect(-2, 111, 300001, 113))
+        );
+    });
+}
 
-    // Prewarmed window query matches full scan on M1
-    let full = db_routed.query_layer_intersect(
-        1,
-        Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 1000,
-            hy: 1000,
-        },
+#[test]
+fn logical_stats_match_full_expansion_and_keep_empty_view_lazy() {
+    fixture(OwnerType::Die, |db| {
+        let stats = db.stats();
+        assert_eq!(stats.shape_count, 214);
+        assert_eq!(stats.bbox, Some(rect(-105, -10, 300001, 21100)));
+        assert_eq!(stats.owner_type_counts[&(OwnerType::Obs as u8)], 201);
+        assert_eq!(stats.owner_type_counts[&(OwnerType::Via as u8)], 3);
+        let counts = |rows: Vec<LayerSummary>| {
+            rows.into_iter()
+                .map(|l| (l.layer_id, l.shape_count))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            counts(db.layer_summaries()),
+            [(0, 6), (1, 5), (2, 1), (65, 1), (129, 201)]
+        );
+        assert_eq!(counts(db.layer_catalog()), [(1, 5), (2, 1)]);
+        assert_eq!(db.memory_stats().index_bytes.view_index_bytes, 0);
+        assert!(db.snapshot.view_tiles().is_empty());
+        assert!(db.view_tile_count() > 0);
+        let bytes = db.memory_stats().index_bytes.view_index_bytes;
+        assert!(bytes >= db.view_tile_count() * size_of::<GeometryViewTileRecord>());
+        let viewport = stats.bbox.unwrap();
+        let base = db.query_view_tiles(0, 0, viewport);
+        assert!(base
+            .iter()
+            .any(|t| t.tile_x == -1 && t.bbox == rect(-1, 0, 300000, 1000) && t.shape_count == 1));
+        assert_eq!(db.query_view_tiles(0, 2, viewport).len(), 1);
+        for lod in 0..4 {
+            let tiles = db.query_view_tiles(lod, 129, viewport);
+            assert_eq!(tiles.iter().map(|t| t.shape_count).sum::<u32>(), 201);
+        }
+        assert!(db.query_view_tiles(4, 129, viewport).is_empty());
+        assert_eq!(db.memory_stats().index_bytes.view_index_bytes, bytes);
+    });
+}
+
+#[test]
+fn shape_details_and_clock_bindings_share_virtual_instances() {
+    fixture(OwnerType::Die, |db| {
+        assert_eq!(db.resolve_shape_id(1).unwrap().mask, 5);
+        assert!(db.resolve_shape_id(6).is_none());
+        for (id, kind, bbox) in [
+            (3, OwnerType::InstanceBBox, rect(-100, 0, -80, 10)),
+            (4, OwnerType::InstanceHalo, rect(-105, -3, -75, 13)),
+        ] {
+            let detail = db.shape_detail(id).unwrap();
+            assert_eq!(detail.shape.owner_index, 1);
+            assert_eq!(
+                (
+                    detail.owner_name.as_deref(),
+                    detail.owner_local_name.as_deref()
+                ),
+                (Some("u0"), Some("master:RAM"))
+            );
+            assert_eq!(
+                (detail.owner.owner_type, detail.shape.bbox),
+                (kind as u8, bbox)
+            );
+        }
+        assert_eq!(
+            db.clock_tree_owner(0).unwrap().owner_type,
+            OwnerType::Die as u8
+        );
+        let owner = db.clock_tree_owner(1).unwrap();
+        assert_eq!(db.owner_name(&owner), Some("u0"));
+        assert_eq!(
+            (owner.owner_type, owner.owner_id, owner.path0, owner.name_id),
+            (OwnerType::InstanceBBox as u8, 17, 9, 2)
+        );
+        assert_eq!(db.clock_tree_owner(2).unwrap().path0, 12);
+        assert!(db.clock_tree_owner(3).is_none());
+        assert!(db.clock_tree_owner(u32::MAX).is_none());
+    });
+}
+
+#[test]
+fn picking_returns_real_details_and_deduplicates_only_physical_ids() {
+    fixture(OwnerType::Die, |db| {
+        let point = Point32 { x: -90, y: 0 };
+        let hits = db.pick_primitives_where(&[0, 1, 1], point, 0.0, |_| true);
+        assert_eq!(
+            hits.iter().map(|p| p.primitive).collect::<Vec<_>>(),
+            [
+                PrimitiveRef::InstanceDetail {
+                    inst_idx: 0,
+                    local_rect_idx: 0
+                },
+                PrimitiveRef::InstanceHalo(0),
+                PrimitiveRef::InstanceBBox(0),
+            ]
+        );
+        assert_eq!(db.pick_shapes_where(&[0, 1], point, 0.0, |_| true), [3, 4]);
+        assert_eq!(db.pick_top_rect(&[0], point), Some(4));
+        assert_eq!(
+            db.pick_top_shape_where(&[0], point, |s| s.owner_index == 1
+                && s.bbox == rect(-100, 0, -80, 10)),
+            Some(3)
+        );
+        assert_eq!(db.query_layers_at_point(&[0, 1], point), [3, 4]);
+        let halo = Point32 { x: -104, y: 5 };
+        assert_eq!(db.pick_top_shape(&[0], halo), Some(4));
+        let pin = Point32 { x: -90, y: -9 };
+        assert_eq!(db.pick_top_shape(&[1], pin), Some(3));
+        assert_eq!(db.pick_top_rect(&[0], pin), None);
+        let near = Point32 { x: -90, y: -13 };
+        assert!(db.pick_shapes_where(&[1], near, 2.9, |_| true).is_empty());
+        assert_eq!(db.pick_shapes_where(&[1], near, 3.0, |_| true), [3]);
+        assert_eq!(db.query_layers_near_point(&[1], near, 3), [3]);
+        assert_eq!(db.nearest_shape(&[1], near, Some(2)), None);
+        assert_eq!(
+            db.nearest_shape(&[1], near, Some(3)),
+            Some(NearestShape {
+                shape_id: 3,
+                distance_squared: 9
+            })
+        );
+        let obs = Point32 { x: 1075, y: 16001 };
+        assert_eq!(db.pick_top_rect(&[129], obs), Some(5));
+        assert_eq!(
+            db.pick_primitives_where(&[129], obs, 0.0, |p| p.owner_type == OwnerType::Obs)
+                .len(),
+            1
+        );
+        let grid = Point32 { x: 25, y: 100 };
+        assert!(db
+            .pick_primitives_where(&[1], grid, 0.0, |_| true)
+            .is_empty());
+        assert_eq!(db.pick_top_rect(&[0], grid), Some(1));
+        assert!(db.query_layers_at_point(&[1], grid).is_empty());
+        assert_eq!(db.nearest_shape(&[1], grid, Some(0)), None);
+    });
+}
+
+#[test]
+fn via_picking_tests_each_layer_not_the_world_extent() {
+    fixture(OwnerType::Die, |db| {
+        let point = Point32 { x: 4095, y: 100 };
+        let layers = [1, 2, 65];
+        let hits = db.pick_primitives_where(&layers, point, 0.0, |_| true);
+        assert_eq!(
+            hits.iter()
+                .map(|p| (p.layer_id, p.mask, p.shape_id))
+                .collect::<Vec<_>>(),
+            [(65, 4, 2), (2, 3, 2), (1, 2, 2)]
+        );
+        assert_eq!(db.pick_shapes_where(&layers, point, 0.0, |_| true), [2]);
+        assert_eq!(db.query_layers_at_point(&layers, point), [2]);
+        for layer in layers {
+            assert_eq!(db.pick_top_shape(&[layer], point), Some(2));
+        }
+        let gap = Point32 { x: 4096, y: 100 };
+        assert_eq!(db.pick_top_rect(&[2], gap), None);
+        assert_eq!(
+            db.nearest_shape(&[2], gap, None),
+            Some(NearestShape {
+                shape_id: 2,
+                distance_squared: 1
+            })
+        );
+        assert_eq!(
+            db.pick_top_shape_where(&layers, point, |s| s.layer_id == 2
+                && s.bbox == rect(4094, 99, 4095, 101)),
+            Some(2)
+        );
+        assert_eq!(
+            db.nearest_shape(&[2], Point32 { x: 3994, y: 100 }, None),
+            Some(NearestShape {
+                shape_id: 2,
+                distance_squared: 10000
+            })
+        );
+    });
+}
+
+fn endpoint_fixture(run: impl FnOnce(&ChipViewDb)) {
+    snapshot_fixture(4, 3, 1, write_endpoints, run);
+}
+
+fn write_endpoints(dir: &Path) -> &'static str {
+    use GeometryFileKind::*;
+    let mut names = Vec::new();
+    let records = [
+        (OwnerType::None, 0, "left/u"),
+        (OwnerType::None, 0, "right/u"),
+        (OwnerType::None, 0, "via:V12"),
+        (OwnerType::None, 0, "block/solo"),
+        (OwnerType::None, 0, "D[0]"),
+        (OwnerType::None, 0, "D[1]"),
+        (OwnerType::NetWireSegment, 11, "clk"),
+        (OwnerType::Via, 91, "clk"),
+        (OwnerType::IoPinPortShape, 12, "OUT"),
+        (OwnerType::InstancePinPortShape, 13, "D[0]"),
+        (OwnerType::InstanceBBox, 41, "left_alias"),
+        (OwnerType::Via, 91, "alias_clk"),
+    ]
+    .map(|(kind, owner_id, name)| {
+        let name_offset = names.len() as u64;
+        names.extend_from_slice(name.as_bytes());
+        GeometryNameRecord {
+            owner_type: kind as u8,
+            owner_id,
+            name_offset,
+            name_size: name.len() as u32,
+            ..Default::default()
+        }
+    });
+    let owners = [
+        (OwnerType::NetWireSegment, 11, 0),
+        (OwnerType::IoPinPortShape, 12, 0),
+        (OwnerType::InstancePinPortShape, 13, 11),
+        (OwnerType::IoPinPortShape, 12, 0),
+    ]
+    .map(|(kind, owner_id, path0)| OwnerRef {
+        owner_type: kind as u8,
+        owner_id,
+        path0,
+        ..Default::default()
+    });
+    let shapes: Vec<_> = [
+        rect(0, 0, 10, 5),
+        rect(0, 80, 2, 82),
+        rect(110, 202, 114, 204),
+        rect(4, 82, 6, 84),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, bbox)| ShapeRecord {
+        id: i as u64 + 1,
+        layer_id: 1,
+        owner_index: i as u32,
+        bbox,
+        state: ShapeState::Alive as u8,
+        kind: ShapeKind::Rect as u8,
+        ..Default::default()
+    })
+    .collect();
+    let sidmap: Vec<_> = shapes
+        .iter()
+        .zip(owners)
+        .map(|(s, owner)| GeometrySidMapRecord {
+            shape_id: s.id,
+            owner,
+        })
+        .collect();
+    write(
+        &dir.join("meta.bin"),
+        Meta,
+        &[GeometryMetaRecord {
+            shape_count: 4,
+            owner_count: 4,
+            next_shape_id: 10,
+            name_record_count: records.len() as u64,
+            name_payload_size: names.len() as u64,
+            ..Default::default()
+        }],
     );
-    db_routed.prewarm_render_indexes();
-    let cached = db_routed.query_layer_intersect(
-        1,
-        Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 1000,
-            hy: 1000,
-        },
+    write(&dir.join("shapes.bin"), Shapes, &shapes);
+    write(&dir.join("owners.bin"), Owners, &owners);
+    write(&dir.join("sidmap.bin"), SidMap, &sidmap);
+    write(&dir.join("names.bin"), Names, &names);
+    write(&dir.join("name_index.bin"), NameIndex, &records);
+    write(
+        &dir.join("masters.bin"),
+        MasterGeomTable,
+        &[MasterGeomRecord {
+            width: 20,
+            height: 10,
+            rect_count: 4,
+            pin_rect_count: 3,
+            layer_mask_low: 2,
+            ..Default::default()
+        }],
     );
-    assert_eq!(full, cached);
+    let rects = [
+        (5, rect(2, -2, 4, 2)),
+        (5, rect(6, 2, 8, 4)),
+        (6, rect(16, 4, 18, 8)),
+        (0, rect(-5, -5, 25, 15)),
+    ]
+    .map(|(pin_name_id, local_rect)| MasterLocalRectRecord {
+        layer_id: 1,
+        pin_name_id,
+        local_rect,
+        kind: u8::from(pin_name_id == 0),
+        ..Default::default()
+    });
+    write(&dir.join("rects.bin"), MasterGeomRects, &rects);
+    let instances = [
+        InstanceRecord {
+            shape_id: 6,
+            name_id: 1,
+            owner_id: 41,
+            path0: 11,
+            x: 100,
+            y: 200,
+            bbox: rect(100, 200, 120, 210),
+            has_halo: 1,
+            halo_shape_id_off: 1,
+            halo_bbox: rect(95, 195, 125, 215),
+            ..Default::default()
+        },
+        InstanceRecord {
+            shape_id: 8,
+            name_id: 2,
+            owner_id: 42,
+            path0: 22,
+            x: 300,
+            y: 400,
+            orient: 1,
+            bbox: rect(300, 400, 310, 420),
+            ..Default::default()
+        },
+        InstanceRecord {
+            shape_id: 9,
+            name_id: 4,
+            owner_id: 43,
+            path0: 33,
+            x: 500,
+            y: 600,
+            orient: 5,
+            bbox: rect(500, 600, 520, 610),
+            ..Default::default()
+        },
+    ];
+    write(&dir.join("instances.bin"), Instances, &instances);
+    fs::write(dir.join("groups.txt"), "pair\t\t2\tleft/u,right/u\n").unwrap();
+    fs::write(
+        dir.join("buses.txt"),
+        "signals\tnet\t1\t0\t1\t1\tclk\tOUT\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("connectivity.txt"),
+        "clk\tclock\tinstance\tleft/u\tCK\tBUF\tin\n\
+        fly\tsignal\tinstance\tleft/u\tD[0]\tBUF\tout\n\
+        fly\tsignal\tinstance\tright/u\tD[0]\tBUF\tin\n\
+        fly\tsignal\tinstance\tsolo\tD[0]\tBUF\tin\n\
+        fly\tsignal\tio\t\tOUT\t\tout\n\
+        ambiguous\tsignal\tinstance\tu\tD[0]\tBUF\tout\n\
+        ambiguous\tsignal\tio\t\tOUT\t\tout\n",
+    )
+    .unwrap();
+    "groups=groups.txt\nbuses=buses.txt\nconnectivity=connectivity.txt\n"
+}
+
+#[test]
+fn cold_and_warm_search_agree_on_placements_aliases_and_metadata() {
+    endpoint_fixture(|db| {
+        let check = || {
+            let expected = |ids: &[ShapeId]| {
+                Some(BoundedShapeSearch {
+                    shape_ids: ids.to_vec(),
+                    truncated: false,
+                })
+            };
+            let pattern = Regex::new("^(left/u|clk)$").unwrap();
+            assert_eq!(
+                db.query_owner_name_pattern_bounded(&pattern, None, 4, || true),
+                expected(&[1, 5, 6, 7])
+            );
+            assert_eq!(
+                db.query_owner_name_pattern_bounded(
+                    &pattern,
+                    Some(&[OwnerType::Via, OwnerType::InstanceHalo]),
+                    2,
+                    || true
+                ),
+                expected(&[5, 7])
+            );
+            assert_eq!(
+                db.query_owner_name_pattern_bounded(
+                    &Regex::new("^(left_alias|alias_clk)$").unwrap(),
+                    None,
+                    2,
+                    || true
+                ),
+                expected(&[5, 6])
+            );
+            assert_eq!(
+                db.query_owner_name_pattern_bounded(&pattern, None, 10, || false),
+                None
+            );
+            assert_eq!(
+                db.query_pin_name_bounded("left/u/CK", 5, &|| true),
+                expected(&[1, 5])
+            );
+            assert_eq!(
+                db.query_pin_name_bounded("right/u/D[1]", 1, &|| true),
+                expected(&[8])
+            );
+            assert_eq!(
+                db.query_pin_name_bounded("D[0]", 4, &|| true),
+                expected(&[3, 6, 8, 9])
+            );
+            assert_eq!(
+                db.query_pin_name_bounded("D[1]", 0, &|| true),
+                Some(BoundedShapeSearch {
+                    shape_ids: vec![],
+                    truncated: true
+                })
+            );
+            assert_eq!(
+                db.query_bus_name_bounded("signals", 4, &|| true),
+                expected(&[1, 2, 4, 5])
+            );
+            assert_eq!(
+                db.query_group_name_bounded("pair", 3, &|| true),
+                expected(&[6, 7, 8])
+            );
+            assert_eq!(
+                db.query_group_name_bounded("pair", 1, &|| true),
+                Some(BoundedShapeSearch {
+                    shape_ids: vec![6],
+                    truncated: true
+                })
+            );
+        };
+        check();
+        // With no owner-name matches, the second poll belongs to instances.
+        let polls = std::cell::Cell::new(0);
+        assert!(db
+            .query_owner_name_pattern_bounded(&Regex::new("^right/u$").unwrap(), None, 1, || {
+                polls.set(polls.get() + 1);
+                polls.get() < 2
+            })
+            .is_none());
+        assert_eq!(polls.get(), 2);
+        assert!(db.name_index.get().is_none());
+        assert_eq!(db.query_owner_name("left/u"), [6, 7]);
+        assert_eq!(db.query_owner_name("clk"), [1, 5]);
+        assert_eq!(db.query_owner_shapes(OwnerType::Via, 91), [5]);
+        assert_eq!(db.query_owner_shapes(OwnerType::InstanceBBox, 41), [6]);
+        assert_eq!(db.query_owner_shapes(OwnerType::InstanceHalo, 41), [7]);
+        assert_eq!(
+            db.query_owner_name_pattern(&Regex::new("/u$").unwrap()),
+            [6, 7, 8]
+        );
+        assert_eq!(
+            db.query_owner_name_for_owner_types("clk", &[OwnerType::Via]),
+            [5]
+        );
+        assert_eq!(
+            db.query_owner_name_for_owner_types_pattern(
+                &Regex::new("/u$").unwrap(),
+                &[OwnerType::InstanceBBox]
+            ),
+            [6, 8]
+        );
+        assert_eq!(db.query_group_name("pair"), [6, 7, 8]);
+        assert_eq!(db.query_bus_name("signals"), [1, 2, 4, 5]);
+        assert_eq!(db.query_pin_name("left/u/CK"), [1, 5]);
+        assert_eq!(db.query_pin_name("right/u/D[1]"), [8]);
+        assert_eq!(db.query_pin_name("D[0]"), [3, 6, 8, 9]);
+        check();
+    });
+}
+
+#[test]
+fn endpoint_queries_merge_template_and_flat_ports_by_path_without_bus_siblings() {
+    endpoint_fixture(|db| {
+        db.prewarm_timing_endpoints();
+        assert_eq!(db.query_owner_name("left/u"), [6, 7]);
+        assert_eq!(db.query_endpoint_pin_name("left/u", "D[0]"), [3, 6]);
+        assert_eq!(db.query_endpoint_pin_name("right/u", "right/u/D[0]"), [8]);
+        assert!(db.query_endpoint_pin_name("left/u", "d[0]").is_empty());
+        assert_eq!(db.query_endpoint_pin_name("", "top/OUT"), [2, 4]);
+        let pins = |instance, pin| {
+            db.query_endpoint_pin_primitives(instance, pin)
+                .into_iter()
+                .map(|p| (p.shape_id, p.layer_id, p.bbox))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pins("left/u", "D[0]"),
+            [
+                (3, 1, rect(110, 202, 114, 204)),
+                (6, 1, rect(102, 198, 104, 202)),
+                (6, 1, rect(106, 202, 108, 204)),
+            ]
+        );
+        assert_eq!(
+            pins("right/u", "right/u/D[0]"),
+            [
+                (8, 1, rect(308, 402, 312, 404)),
+                (8, 1, rect(306, 406, 308, 408)),
+            ]
+        );
+        assert_eq!(
+            pins("", "top/OUT"),
+            [(2, 1, rect(0, 80, 2, 82)), (4, 1, rect(4, 82, 6, 84))]
+        );
+        let timing = |instance_bbox, pin_bbox| EndpointPinGeometry {
+            instance_bbox,
+            pin_bbox,
+        };
+        let left = Some(rect(95, 195, 125, 215));
+        assert_eq!(
+            db.resolve_endpoint_pins(&[
+                (" left/u ", "top/d[0]"),
+                ("left/u", "D"),
+                ("left/u", "D[2]"),
+                ("right/u", "D[0]"),
+                ("block/solo", "D[0]"),
+                ("", "OUT"),
+                ("missing", "D[0]")
+            ]),
+            [
+                timing(left, Some(rect(102, 198, 114, 204))),
+                timing(left, Some(rect(102, 198, 118, 208))),
+                timing(left, None),
+                timing(
+                    Some(rect(300, 400, 310, 420)),
+                    Some(rect(306, 402, 312, 408))
+                ),
+                timing(
+                    Some(rect(500, 600, 520, 610)),
+                    Some(rect(512, 598, 518, 604))
+                ),
+                timing(None, Some(rect(0, 80, 6, 84))),
+                EndpointPinGeometry::default(),
+            ]
+        );
+    });
+}
+
+#[test]
+fn guides_use_oriented_pin_unions_and_reject_ambiguous_instance_aliases() {
+    endpoint_fixture(|db| {
+        assert!(db.try_unrouted_net_guides().is_none());
+        assert_eq!(
+            db.unrouted_net_guides(),
+            &[UnroutedNetGuide {
+                net_name: "fly".into(),
+                net_kind: "signal".into(),
+                directed: true,
+                hub: Point32 { x: 108, y: 201 },
+                pin_centers: Arc::from([
+                    Point32 { x: 309, y: 405 },
+                    Point32 { x: 515, y: 601 },
+                    Point32 { x: 3, y: 82 }
+                ]),
+                bbox: rect(0, 80, 518, 604),
+            }]
+        );
+    });
 }

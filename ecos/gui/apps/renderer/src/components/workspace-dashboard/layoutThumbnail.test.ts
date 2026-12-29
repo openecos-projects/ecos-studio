@@ -50,6 +50,12 @@ describe('layout thumbnail actions', () => {
     ).toBe(false)
   })
 
+  it('opens an available headless layout but never a stale one', () => {
+    const headless = thumbnail('route', { hasGeometry: false, materializable: true })
+    expect(isUsableLayoutThumbnail(headless)).toBe(true)
+    expect(isUsableLayoutThumbnail({ ...headless, availability: 'stale' })).toBe(false)
+  })
+
   it('uses preFloorplan geometry as the macro-placement source', () => {
     const preFloorplan = thumbnail('preFloorplan')
     const macroPlacement = thumbnail('macroPlacement')

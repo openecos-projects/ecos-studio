@@ -36,6 +36,8 @@ pub(crate) struct Selection {
     pub cell_kind: Option<String>,
     pub shape_id: Option<u64>,
     pub layer_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<i32>,
     pub layer_name: Option<String>,
     pub instance_name: Option<String>,
     pub net_name: Option<String>,

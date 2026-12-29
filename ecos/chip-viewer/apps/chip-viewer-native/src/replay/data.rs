@@ -119,7 +119,7 @@ impl Recording {
         db: &chip_view_db::ChipViewDb,
         alive: &impl Fn() -> bool,
     ) -> Result<()> {
-        let policy = self.policy.with_shared_shapes(db.snapshot().shapes().len());
+        let policy = self.policy.with_shared_shapes(db.stats().shape_count);
         let (objects, sampling) = super::shared_scene::hydrate_with_policy(db, &policy, alive)?;
         *self.shared_scene.borrow_mut() = Some(objects);
         self.shared_sampling.set(sampling);

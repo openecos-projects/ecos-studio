@@ -2,7 +2,17 @@ use super::*;
 use serde_json::json;
 
 fn file(encoding: u32, count: u64, records: &[u8], offsets: &[u64]) -> tempfile::NamedTempFile {
-    let metadata = serde_json::to_vec(&json!({"kind":"map","key":"test","label":"test"})).unwrap();
+    table_file("map", encoding, count, records, offsets)
+}
+
+fn table_file(
+    kind: &str,
+    encoding: u32,
+    count: u64,
+    records: &[u8],
+    offsets: &[u64],
+) -> tempfile::NamedTempFile {
+    let metadata = serde_json::to_vec(&json!({"kind":kind,"key":"test","label":"test"})).unwrap();
     let mut bytes = MAGIC.to_vec();
     for field in [
         VERSION,
@@ -22,13 +32,125 @@ fn file(encoding: u32, count: u64, records: &[u8], offsets: &[u64]) -> tempfile:
         .to_le_bytes(),
     );
     bytes.extend(metadata);
-    bytes.extend(records);
+    let mut payload = records.to_vec();
     for offset in offsets {
-        bytes.extend(offset.to_le_bytes());
+        payload.extend(offset.to_le_bytes());
     }
-    let file = tempfile::NamedTempFile::new().unwrap();
+    if encoding == RECORDS_ZLIB {
+        bytes[32..40].copy_from_slice(&(records.len() as u64).to_le_bytes());
+        bytes.extend(super::super::v2_tests::compress(&payload));
+    } else {
+        bytes.extend(payload);
+    }
+    let file = tempfile::Builder::new()
+        .suffix(".gdisplay")
+        .tempfile()
+        .unwrap();
     std::fs::write(file.path(), bytes).unwrap();
     file
+}
+
+#[test]
+fn counts_skip_inflation_and_first_access_releases_the_asset() {
+    let data = file(RECORDS_ZLIB, 3, &[1, 2, 3], &[0, 1, 2, 3]);
+    let table = LazyDisplayTable::<u8>::open(
+        Some(data.path()),
+        "map",
+        MetadataLoad::Viewer,
+        |_| unreachable!(),
+    )
+    .unwrap();
+    let LazyDisplayTable::Deferred { state, records, .. } = &table else {
+        panic!("expected deferred table")
+    };
+    assert_eq!(table.count(), 3);
+    assert!(records.get().is_none());
+    let decoded = {
+        let guard = state.lock().unwrap();
+        let asset = guard.as_ref().unwrap();
+        assert!(asset.decoded.get().is_none());
+        Arc::downgrade(&asset.decoded)
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| assert_eq!(table.records_result().unwrap(), [1, 2, 3]));
+        }
+    });
+    assert!(state.lock().unwrap().is_none());
+    assert!(decoded.upgrade().is_none());
+    assert_eq!(table.count(), 3);
+    assert_eq!(table.records(), [1, 2, 3]);
+}
+
+#[test]
+fn viewer_defers_only_binary_auxiliary_records_and_remembers_corruption() {
+    use crate::GeometrySnapshot;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = crate::v2_tests::fixture(dir.path());
+    let base = fs::read_to_string(&manifest).unwrap();
+    for (key, kind) in [
+        ("connectivity", "connectivity"),
+        ("buses", "bus"),
+        ("groups", "group"),
+        ("nets", "net"),
+    ] {
+        let name = format!("{key}.gdisplay");
+        let path = dir.path().join(&name);
+        fs::write(&manifest, format!("{base}{key}={name}\n")).unwrap();
+        fs::write(&path, b"bad header").unwrap();
+        assert!(GeometrySnapshot::open_for_viewer(&manifest).is_err());
+        fs::copy(file(RECORDS_ZLIB, 1, &[1], &[0, 1]).path(), &path).unwrap();
+        assert!(GeometrySnapshot::open_for_viewer(&manifest).is_err());
+        let bad = table_file(kind, RECORDS_ZLIB, 1, &[1], &[0, 1]);
+        let mut bytes = fs::read(bad.path()).unwrap();
+        bytes.pop(); // Truncate only the zlib trailer, leaving header and metadata valid.
+        fs::write(&path, bytes).unwrap();
+        assert!(GeometrySnapshot::open(&manifest).is_err());
+        assert!(GeometrySnapshot::open_allow_empty_view(&manifest).is_err());
+        let viewer = GeometrySnapshot::open_for_viewer(&manifest);
+        if key == "nets" {
+            assert!(viewer.is_err());
+            continue;
+        }
+        let snapshot = viewer.unwrap();
+        assert_eq!(
+            snapshot.connectivity_count() + snapshot.bus_count() + snapshot.group_count(),
+            1
+        );
+        assert_eq!(snapshot.net_count(), 0);
+        assert_eq!(snapshot.deferred_metadata_error(), None);
+        for _ in 0..2 {
+            assert!(snapshot.connectivity_metadata().is_empty());
+            assert!(snapshot.bus_metadata().is_empty());
+            assert!(snapshot.group_metadata().is_empty());
+            assert!(snapshot.deferred_metadata_error().unwrap().contains(kind));
+        }
+    }
+    fs::write(&manifest, format!("{base}connectivity=bad.txt\n")).unwrap();
+    fs::write(dir.path().join("bad.txt"), "invalid row").unwrap();
+    assert!(GeometrySnapshot::open_for_viewer(&manifest).is_err());
+}
+
+#[test]
+fn compressed_records_are_lazy_shared_and_validate_the_entire_index() {
+    let good = file(RECORDS_ZLIB, 3, &[1, 2, 3], &[0, 1, 2, 3]);
+    let data = DisplayAsset::open(good.path()).unwrap();
+    assert!(data.decoded.get().is_none());
+    assert_eq!(data.clone().record::<u8>(1).unwrap(), 2);
+    assert!(data.decoded.get().is_some());
+    for offsets in [
+        &[1, 1, 2, 3][..],
+        &[0, 1, 3, 2],
+        &[0, 1, 1, 3],
+        &[0, 1, 2, 4],
+        &[0, 1, 2],
+        &[0, 1, 2, 3, 4],
+    ] {
+        let bad = file(RECORDS_ZLIB, 3, &[1, 2, 3], offsets);
+        let data = DisplayAsset::open(bad.path()).unwrap();
+        assert!(data.record::<u8>(0).is_err(), "{offsets:?}");
+    }
 }
 
 #[test]
@@ -182,138 +304,4 @@ fn manifest_rejects_duplicate_dataset_entries_and_traversal() {
         .contains("duplicate"));
     std::fs::write(file.path(), "schema_version=1\nshape_count=0\nowner_count=0\npayload_size=0\ndisplay.0000=../outside.gdisplay\n").unwrap();
     assert!(crate::read_manifest(file.path()).is_err());
-}
-
-fn zlib_compress(input: &[u8]) -> Vec<u8> {
-    use flate2::{write::ZlibEncoder, Compression};
-    use std::io::Write;
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(input).unwrap();
-    encoder.finish().unwrap()
-}
-
-fn zlib_records_file(
-    kind: &str,
-    count: u64,
-    blob: &[u8],
-    offsets: &[u64],
-    corrupt_stream: Option<&[u8]>,
-) -> tempfile::NamedTempFile {
-    let metadata =
-        serde_json::to_vec(&json!({"kind": kind, "key": "test_zlib", "label": "test_zlib"}))
-            .unwrap();
-    let mut decoded = Vec::with_capacity(blob.len() + offsets.len() * 8);
-    decoded.extend_from_slice(blob);
-    for offset in offsets {
-        decoded.extend_from_slice(&offset.to_le_bytes());
-    }
-    let compressed = match corrupt_stream {
-        Some(custom) => custom.to_vec(),
-        None => zlib_compress(&decoded),
-    };
-    let mut bytes = MAGIC.to_vec();
-    for field in [VERSION, RECORDS_ZLIB, metadata.len() as u32, 0] {
-        bytes.extend_from_slice(&field.to_le_bytes());
-    }
-    bytes.extend_from_slice(&count.to_le_bytes());
-    // For RECORDS_ZLIB, header `index` is relative to the decoded stream (blob length).
-    bytes.extend_from_slice(&(blob.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&metadata);
-    bytes.extend_from_slice(&compressed);
-    let tmp = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(tmp.path(), bytes).unwrap();
-    tmp
-}
-
-#[test]
-fn records_zlib_roundtrips_identically_to_raw_records() {
-    let r0 = json!({"name": "clk", "kind": "clock"});
-    let r1 = json!({"name": "VDD", "kind": "power"});
-    let mut blob = rmp_serde::to_vec_named(&r0).unwrap();
-    let split = blob.len() as u64;
-    blob.extend(rmp_serde::to_vec_named(&r1).unwrap());
-    let offsets = [0u64, split, blob.len() as u64];
-
-    let raw = file(RECORDS, 2, &blob, &offsets);
-    let compressed = zlib_records_file("net", 2, &blob, &offsets, None);
-
-    let raw_asset = DisplayAsset::open(raw.path()).unwrap();
-    let zlib_asset = DisplayAsset::open(compressed.path()).unwrap();
-    assert_eq!(zlib_asset.encoding, RECORDS_ZLIB);
-    assert_eq!(zlib_asset.count, 2);
-    assert_eq!(zlib_asset.decoded_records_bytes(), blob.len() + 24);
-    assert_eq!(
-        zlib_asset.record::<Value>(0).unwrap(),
-        raw_asset.record::<Value>(0).unwrap()
-    );
-    assert_eq!(
-        zlib_asset.record::<Value>(1).unwrap(),
-        raw_asset.record::<Value>(1).unwrap()
-    );
-    assert!(zlib_asset.record::<Value>(2).is_err());
-
-    let parsed: Vec<crate::NetMetadata> = read_records(compressed.path(), "net").unwrap();
-    assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[0].name, "clk");
-    assert_eq!(parsed[1].name, "VDD");
-}
-
-#[test]
-fn records_zlib_validates_empty_tables_and_rejects_corrupt_empty() {
-    let valid_empty = zlib_records_file("bus", 0, &[], &[0], None);
-    let parsed: Vec<crate::BusMetadata> = read_records(valid_empty.path(), "bus").unwrap();
-    assert!(parsed.is_empty());
-
-    // Corrupt compressed stream in a 0-count asset: open() succeeds lazily, read_records() rejects!
-    let corrupt_empty = zlib_records_file("bus", 0, &[], &[0], Some(&[0x78, 0x01, 0xff, 0xff]));
-    let asset = DisplayAsset::open(corrupt_empty.path()).unwrap();
-    assert_eq!(asset.count, 0);
-    assert!(asset.validate_records().is_err());
-    assert!(read_records::<crate::BusMetadata>(corrupt_empty.path(), "bus").is_err());
-
-    // Wrong offset[0] != 0 in empty compressed table
-    let bad_empty_offset = zlib_records_file("bus", 0, &[], &[1], None);
-    assert!(read_records::<crate::BusMetadata>(bad_empty_offset.path(), "bus").is_err());
-}
-
-#[test]
-fn records_zlib_open_stays_lazy_caches_errors_and_handles_concurrent_clones() {
-    let rec = json!({"net": "a"});
-    let blob = rmp_serde::to_vec_named(&rec).unwrap();
-    let offsets = [0u64, blob.len() as u64];
-
-    // Corrupt stream still opens O(1) without decompressing, then fails and caches error lazily.
-    let corrupt = zlib_records_file("map", 1, &blob, &offsets, Some(&[0x78, 0x01, 0x00, 0xaa]));
-    let asset = DisplayAsset::open(corrupt.path()).unwrap();
-    let clone = asset.clone();
-    let err1 = asset.record::<Value>(0).unwrap_err().to_string();
-    let err2 = clone.record::<Value>(0).unwrap_err().to_string();
-    assert_eq!(err1, err2);
-
-    // Bad intermediate / final offsets rejected on first access.
-    let bad_final = zlib_records_file("map", 1, &blob, &[0, blob.len() as u64 + 1], None);
-    assert!(DisplayAsset::open(bad_final.path())
-        .unwrap()
-        .record::<Value>(0)
-        .is_err());
-    let bad_first = zlib_records_file("map", 1, &blob, &[1, blob.len() as u64], None);
-    assert!(DisplayAsset::open(bad_first.path())
-        .unwrap()
-        .record::<Value>(0)
-        .is_err());
-
-    // Concurrent cloned reads decode once cleanly.
-    let good = zlib_records_file("map", 1, &blob, &offsets, None);
-    let shared = DisplayAsset::open(good.path()).unwrap();
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..4)
-            .map(|_| {
-                let cloned = shared.clone();
-                scope.spawn(move || cloned.record::<Value>(0).unwrap())
-            })
-            .collect();
-        for handle in handles {
-            assert_eq!(handle.join().unwrap(), rec);
-        }
-    });
 }

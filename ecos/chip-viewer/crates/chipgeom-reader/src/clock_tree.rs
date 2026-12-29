@@ -1,4 +1,3 @@
-use core::mem::size_of;
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
@@ -6,12 +5,36 @@ use bytemuck::Pod;
 use chipgeom_format::{
     ClockEdgeKind, ClockEdgeRecord, ClockEdgeTransition, ClockNodeKind, ClockNodeRecord,
     ClockRecord, ClockTimingRecord, ClockTreeAnalysisSource, ClockTreeMetaRecord, ClockTreeStage,
-    ClockTreeStatus, GeometryFileKind, CLOCK_TIMING_ARRIVAL_VALID, CLOCK_TIMING_PREDECESSOR_VALID,
-    CLOCK_TIMING_SLEW_VALID, CLOCK_TREE_SCHEMA_VERSION,
+    ClockTreeStatus, GeometryFileKind, InstanceRecord, OwnerRef, CLOCK_TIMING_ARRIVAL_VALID,
+    CLOCK_TIMING_PREDECESSOR_VALID, CLOCK_TIMING_SLEW_VALID, CLOCK_TREE_SCHEMA_VERSION,
+    GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
 };
 
-use crate::binary::{inspect_table_header, open_table, read_variable_payload};
-use crate::GeometryManifest;
+use crate::{table::TableBytes, GeometryManifest, GeometrySnapshot, Table};
+
+/// A clock node binds to a flat owner or, in v2, an instance after the flat owner table.
+#[derive(Clone, Copy, Debug)]
+pub enum ClockTreeOwner<'a> {
+    Owner(&'a OwnerRef),
+    Instance(&'a InstanceRecord),
+}
+
+impl GeometrySnapshot {
+    /// Resolve a clock-tree virtual owner index. `u32::MAX` denotes an unbound node.
+    pub fn clock_tree_owner(&self, owner_index: u32) -> Option<ClockTreeOwner<'_>> {
+        if owner_index == u32::MAX {
+            return None;
+        }
+        let index = owner_index as usize;
+        let owners = self.owners();
+        if let Some(owner) = owners.get(index) {
+            return Some(ClockTreeOwner::Owner(owner));
+        }
+        self.instances()
+            .get(index - owners.len())
+            .map(ClockTreeOwner::Instance)
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct ClockTreeSnapshot {
@@ -62,7 +85,7 @@ impl ClockTreeSnapshot {
 
 pub(crate) enum ClockTreeRead {
     Absent,
-    Available(ClockTreeSnapshot),
+    Available(Box<ClockTreeSnapshot>),
     Invalid(String),
 }
 
@@ -70,57 +93,14 @@ pub(crate) fn load(manifest: &GeometryManifest) -> ClockTreeRead {
     if let Some(error) = &manifest.clock_tree_error {
         return ClockTreeRead::Invalid(error.clone());
     }
-    let Some(paths) = ClockTreePaths::from_manifest(manifest) else {
+    let paths = ClockTreePaths::from_manifest(manifest);
+    let Some(paths) = paths else {
         return ClockTreeRead::Absent;
     };
     match read_snapshot(manifest, &paths) {
-        Ok(snapshot) => ClockTreeRead::Available(snapshot),
+        Ok(snapshot) => ClockTreeRead::Available(Box::new(snapshot)),
         Err(error) => ClockTreeRead::Invalid(format!("{error:#}")),
     }
-}
-
-/// Read and validate clock-tree metadata and the headers/stored lengths of the
-/// four sibling tables without decompressing or decoding those sibling payloads.
-pub(crate) fn read_summary(manifest: &GeometryManifest) -> Result<Option<ClockTreeMetaRecord>> {
-    if let Some(error) = &manifest.clock_tree_error {
-        bail!("{error}");
-    }
-    let Some(paths) = ClockTreePaths::from_manifest(manifest) else {
-        return Ok(None);
-    };
-    validate_manifest_and_epoch(manifest, &paths)?;
-    let (meta, _) = read_meta_payload(manifest, &paths)?;
-
-    inspect_table_header(
-        &paths.nodes,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeNodes,
-        size_of::<ClockNodeRecord>() as u32,
-        Some(meta.node_count),
-    )?;
-    inspect_table_header(
-        &paths.edges,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeEdges,
-        size_of::<ClockEdgeRecord>() as u32,
-        Some(meta.edge_count),
-    )?;
-    inspect_table_header(
-        &paths.timing,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeTiming,
-        size_of::<ClockTimingRecord>() as u32,
-        Some(meta.timing_count),
-    )?;
-    inspect_table_header(
-        &paths.strings,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeStrings,
-        1,
-        Some(meta.string_size),
-    )?;
-
-    Ok(Some(meta))
 }
 
 struct ClockTreePaths {
@@ -143,35 +123,48 @@ impl ClockTreePaths {
     }
 }
 
-fn validate_manifest_and_epoch(manifest: &GeometryManifest, paths: &ClockTreePaths) -> Result<()> {
+fn read_snapshot(manifest: &GeometryManifest, paths: &ClockTreePaths) -> Result<ClockTreeSnapshot> {
     if manifest.clock_tree_schema_version != Some(CLOCK_TREE_SCHEMA_VERSION) {
         bail!("unsupported clock-tree manifest schema version");
     }
+    let version = manifest.schema_version;
+    let owner_limit = match version {
+        GEOMETRY_SCHEMA_VERSION => manifest.owner_count,
+        GEOMETRY_SCHEMA_VERSION_V2 => manifest
+            .owner_count
+            .checked_add(manifest.instance_count.context("missing instance_count")?)
+            .context("clock-tree virtual owner count overflow")?,
+        _ => bail!("unsupported geometry schema version {version}"),
+    };
     let expected_parent = paths.meta.parent();
     for path in [&paths.nodes, &paths.edges, &paths.timing, &paths.strings] {
         if path.parent() != expected_parent {
             bail!("clock-tree files do not belong to one epoch");
         }
     }
-    Ok(())
-}
 
-fn read_meta_payload(
-    manifest: &GeometryManifest,
-    paths: &ClockTreePaths,
-) -> Result<(ClockTreeMetaRecord, Vec<u8>)> {
-    let (meta_header, meta_payload) = read_variable_payload(
-        &paths.meta,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeMeta,
-        size_of::<ClockTreeMetaRecord>() as u32,
-    )?;
+    // Meta is a mixed table: a single record followed by clocks and root indices.
+    let ((meta_header, meta_bytes), nodes, edges, timing, strings) = parallel_reads!(
+        meta = TableBytes::open(&paths.meta, GeometryFileKind::ClockTreeMeta, version),
+        nodes =
+            Table::<ClockNodeRecord>::open(&paths.nodes, GeometryFileKind::ClockTreeNodes, version),
+        edges =
+            Table::<ClockEdgeRecord>::open(&paths.edges, GeometryFileKind::ClockTreeEdges, version),
+        timing = Table::<ClockTimingRecord>::open(
+            &paths.timing,
+            GeometryFileKind::ClockTreeTiming,
+            version
+        ),
+        strings = Table::<u8>::open(&paths.strings, GeometryFileKind::ClockTreeStrings, version),
+    )
+    .context("invalid clock-tree header or payload")?;
+    let meta_payload = meta_bytes.payload();
     if meta_header.record_size != size_of::<ClockTreeMetaRecord>() as u32
         || meta_header.record_count != 1
     {
         bail!("invalid clock-tree metadata record shape");
     }
-    let meta = read_record::<ClockTreeMetaRecord>(&meta_payload, 0, "clock-tree metadata")?;
+    let meta = read_record::<ClockTreeMetaRecord>(meta_payload, 0, "clock-tree metadata")?;
     if meta.schema_version != CLOCK_TREE_SCHEMA_VERSION {
         bail!(
             "unsupported clock-tree schema version {}",
@@ -194,13 +187,6 @@ fn read_meta_payload(
     if meta_payload.len() != expected_meta_payload {
         bail!("clock-tree metadata payload length does not match its counts");
     }
-    Ok((meta, meta_payload))
-}
-
-fn read_snapshot(manifest: &GeometryManifest, paths: &ClockTreePaths) -> Result<ClockTreeSnapshot> {
-    validate_manifest_and_epoch(manifest, paths)?;
-    let (meta, meta_payload) = read_meta_payload(manifest, paths)?;
-    let clock_bytes = record_bytes::<ClockRecord>(meta.clock_count as usize)?;
     let clocks = cast_records::<ClockRecord>(
         &meta_payload
             [size_of::<ClockTreeMetaRecord>()..size_of::<ClockTreeMetaRecord>() + clock_bytes],
@@ -208,59 +194,23 @@ fn read_snapshot(manifest: &GeometryManifest, paths: &ClockTreePaths) -> Result<
     let roots_start = size_of::<ClockTreeMetaRecord>() + clock_bytes;
     let roots = cast_records::<u32>(&meta_payload[roots_start..])?;
 
-    let nodes_table = open_table::<ClockNodeRecord>(
-        &paths.nodes,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeNodes,
-    )?;
-    if nodes_table.header.record_count != meta.node_count {
-        bail!("invalid clock-tree nodes record shape");
-    }
-    let edges_table = open_table::<ClockEdgeRecord>(
-        &paths.edges,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeEdges,
-    )?;
-    if edges_table.header.record_count != meta.edge_count {
-        bail!("invalid clock-tree edges record shape");
-    }
-    let timing_table = open_table::<ClockTimingRecord>(
-        &paths.timing,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeTiming,
-    )?;
-    if timing_table.header.record_count != meta.timing_count {
-        bail!("invalid clock-tree timing record shape");
-    }
-    let strings_table = open_table::<u8>(
-        &paths.strings,
-        manifest.schema_version,
-        GeometryFileKind::ClockTreeStrings,
-    )?;
-    if strings_table.header.record_size != 1
-        || strings_table.header.record_count != meta.string_size
+    if nodes.header.record_count != meta.node_count
+        || edges.header.record_count != meta.edge_count
+        || timing.header.record_count != meta.timing_count
+        || strings.header.record_count != meta.string_size
     {
-        bail!("invalid clock-tree string record shape");
+        bail!("invalid clock-tree table counts");
     }
 
     let snapshot = ClockTreeSnapshot {
         meta,
         clocks,
-        nodes: nodes_table.into_vec()?,
-        edges: edges_table.into_vec()?,
-        timing: timing_table.into_vec()?,
+        nodes: nodes.records().to_vec(),
+        edges: edges.records().to_vec(),
+        timing: timing.records().to_vec(),
         roots,
-        strings: strings_table.into_vec()?,
+        strings: strings.records().to_vec(),
     };
-    let owner_limit = manifest
-        .owner_count
-        .checked_add(
-            manifest
-                .instanced
-                .as_ref()
-                .map_or(0, |instanced| instanced.instance_count),
-        )
-        .context("clock-tree owner count overflow")?;
     validate(&snapshot, owner_limit)?;
     Ok(snapshot)
 }
@@ -282,7 +232,7 @@ fn read_record<T: Pod>(bytes: &[u8], offset: usize, label: &str) -> Result<T> {
 }
 
 fn cast_records<T: Pod>(bytes: &[u8]) -> Result<Vec<T>> {
-    if bytes.len() % size_of::<T>() != 0 {
+    if !bytes.len().is_multiple_of(size_of::<T>()) {
         bail!("clock-tree record payload is not a whole number of records");
     }
     Ok(bytes
@@ -309,7 +259,7 @@ fn string_ref<'a>(
     Ok(value)
 }
 
-fn validate(snapshot: &ClockTreeSnapshot, owner_count: u64) -> Result<()> {
+fn validate(snapshot: &ClockTreeSnapshot, owner_limit: u64) -> Result<()> {
     let meta = &snapshot.meta;
     if meta.clock_count as usize != snapshot.clocks.len()
         || meta.node_count as usize != snapshot.nodes.len()
@@ -370,7 +320,7 @@ fn validate(snapshot: &ClockTreeSnapshot, owner_count: u64) -> Result<()> {
             bail!("clock-tree node record has invalid identity or clock");
         }
         ClockNodeKind::from_raw(node.kind).context("invalid clock-tree node kind")?;
-        if node.owner_index != u32::MAX && node.owner_index as u64 >= owner_count {
+        if node.owner_index != u32::MAX && node.owner_index as u64 >= owner_limit {
             bail!("clock-tree node owner index is out of bounds");
         }
         string_ref(
@@ -437,5 +387,7 @@ fn validate(snapshot: &ClockTreeSnapshot, owner_count: u64) -> Result<()> {
 fn range_invalid(first: u32, count: u32, len: usize) -> bool {
     (first as usize)
         .checked_add(count as usize)
-        .map_or(true, |end| end > len)
+        .is_none_or(|end| end > len)
 }
+
+use core::mem::size_of;
