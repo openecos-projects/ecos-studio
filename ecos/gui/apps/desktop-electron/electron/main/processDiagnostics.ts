@@ -1,9 +1,9 @@
 import type { App } from 'electron'
 import { appendFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { electronLogger } from '../services/logger'
 
 export interface ProcessDiagnosticsOptions {
+  sessionLogPath?: string
   /** Synchronous writer used for termination paths where async logs are lost. */
   syncWrite?: (line: string) => void
   /** Optional graceful termination handler invoked on first SIGTERM/SIGINT/SIGQUIT. */
@@ -21,7 +21,7 @@ export function installProcessDiagnostics(
     options.syncWrite ??
     ((line: string): void => {
       try {
-        appendFileSync(join(app.getPath('logs'), 'main.log'), `${line}\n`)
+        if (options.sessionLogPath) appendFileSync(options.sessionLogPath, `${line}\n`)
       } catch {
         // The logs directory may be unavailable; the crash dump still lands.
       }

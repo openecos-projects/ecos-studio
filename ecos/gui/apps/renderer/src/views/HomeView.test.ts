@@ -1773,7 +1773,7 @@ it.each(['Open in Sources', 'Fork Verification Branch'])(
   },
 )
 
-it.each(['before save', 'during save'])(
+it.each(['before save', 'during save', 'during save via contextBridge'])(
   'refreshes the clock preview when the SDC changes %s',
   async (when) => {
     managedProject()
@@ -1800,9 +1800,11 @@ it.each(['before save', 'during save'])(
       } else {
         writeSource.mockImplementationOnce(async () => {
           readSource.mockResolvedValue(changed)
-          throw Object.assign(new Error('File changed on disk since it was loaded'), {
+          const failure = {
+            message: 'File changed on disk since it was loaded',
             code: 'STUDIO_SOURCE_WRITE_CONFLICT',
-          })
+          }
+          throw when === 'during save' ? Object.assign(new Error(), failure) : failure
         })
       }
       await dialog

@@ -39,7 +39,7 @@ function operationProjection(): EccBackgroundOperationProjection {
   })
 }
 
-function setup(currentProjection = projection()) {
+function setup(currentProjection = projection(), cleanupTimeoutMs?: number) {
   let snapshot = currentProjection
   const approve = vi.fn()
   const requestRendererCleanup = vi.fn()
@@ -53,6 +53,7 @@ function setup(currentProjection = projection()) {
   const coordinator = new ShutdownCoordinator({
     approve,
     cancelOperation,
+    cleanupTimeoutMs,
     forceTerminate,
     flushRuntimeState,
     listWindowIds: () => [7],
@@ -98,6 +99,79 @@ describe('ShutdownCoordinator', () => {
     expect(state.approve).toHaveBeenCalledOnce()
     await state.coordinator.completeRendererCleanup(attemptId, 7, true)
     expect(state.approve).toHaveBeenCalledOnce()
+  })
+
+  it('rechecks blockers when the last pending application window closes', async () => {
+    const state = setup()
+    await state.coordinator.requestApplicationQuit()
+    state.setProjection(operationProjection())
+    state.coordinator.windowClosed(7)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.coordinator.status()).toMatchObject({
+      state: 'draining',
+      activeFlows: 1,
+    })
+    expect(state.approve).not.toHaveBeenCalled()
+    state.setProjection(projection())
+    await state.coordinator.notifyBlockersChanged()
+    state.coordinator.windowClosed(7)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.approve).toHaveBeenCalledExactlyOnceWith({ kind: 'application' })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('allows retry after the cleanup deadline without approving on timeout or late replies', async () => {
+    const state = setup()
+    await state.coordinator.requestApplicationQuit()
+    const id = state.coordinator.status().attemptId!
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(state.coordinator.status().state).toBe('cleaning-renderers')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.coordinator.status()).toMatchObject({
+      state: 'error',
+      forceEligible: true,
+      issue: 'Renderer cleanup timed out.',
+    })
+    await state.coordinator.completeRendererCleanup(id, 7, true)
+    expect(state.approve).not.toHaveBeenCalled()
+    await state.coordinator.reviewShutdownOptions()
+    expect(state.promptForce).toHaveBeenCalledOnce()
+    expect(state.requestRendererCleanup).toHaveBeenCalledTimes(2)
+    expect(state.coordinator.status().issue).toBeUndefined()
+    await state.coordinator.completeRendererCleanup(id, 7, true)
+    expect(state.approve).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('allows explicit Force Quit after timeout even if the runtime idle wait rejects', async () => {
+    const state = setup(projection(), 20)
+    state.waitForRuntimeIdle.mockRejectedValueOnce(new Error('runtime exited'))
+    state.promptForce.mockResolvedValueOnce('force')
+    await state.coordinator.requestWindowClose(7)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(state.coordinator.status().state).toBe('error')
+    const forcing = state.coordinator.reviewShutdownOptions()
+    await vi.runAllTimersAsync()
+    await forcing
+    expect(state.forceTerminate).toHaveBeenCalledOnce()
+    expect(state.approve).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('drops the previous cleanup deadline when a window close escalates or is cancelled', async () => {
+    const state = setup(projection(), 20)
+    await state.coordinator.requestWindowClose(7)
+    await vi.advanceTimersByTimeAsync(10)
+    await state.coordinator.requestApplicationQuit()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(state.coordinator.status()).toMatchObject({
+      state: 'cleaning-renderers',
+      scope: 'application',
+    })
+    expect(state.requestRendererCleanup).toHaveBeenCalledTimes(2)
+    await state.coordinator.cancelShutdown()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(state.approve).not.toHaveBeenCalled()
   })
 
   it('exposes Force quit without interrupting stalled Renderer cleanup', async () => {

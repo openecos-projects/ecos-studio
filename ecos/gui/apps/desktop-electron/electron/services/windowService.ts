@@ -12,6 +12,7 @@ const closeApprovedWindows = new WeakSet<BrowserWindowLike>()
 
 export interface BrowserWindowLike {
   close(): void
+  isDestroyed(): boolean
   isMaximized(): boolean
   maximize(): void
   minimize(): void
@@ -25,6 +26,7 @@ export interface BrowserWindowLike {
   setTitle(title: string): void
   unmaximize(): void
   webContents: {
+    isDestroyed(): boolean
     send(channel: string, ...args: unknown[]): void
     setZoomFactor?(factor: number): void
   }
@@ -64,25 +66,23 @@ export function bindWindowEvents(
   window: BrowserWindowLike,
   options: { onCloseRequest: () => void },
 ): () => void {
+  const canSend = () => !window.isDestroyed() && !window.webContents.isDestroyed()
+  const sendMaximized = (maximized?: boolean) => {
+    if (canSend())
+      window.webContents.send(
+        desktopApiEventChannels.windowMaximizedChanged,
+        maximized ?? window.isMaximized(),
+      )
+  }
   const listeners: Array<['maximize' | 'resize' | 'unmaximize', WindowEventListener]> = [
     [
       'resize',
       () => {
-        window.webContents.send(desktopApiEventChannels.windowResized)
+        if (canSend()) window.webContents.send(desktopApiEventChannels.windowResized)
       },
     ],
-    [
-      'maximize',
-      () => {
-        window.webContents.send(desktopApiEventChannels.windowMaximizedChanged, true)
-      },
-    ],
-    [
-      'unmaximize',
-      () => {
-        window.webContents.send(desktopApiEventChannels.windowMaximizedChanged, false)
-      },
-    ],
+    ['maximize', () => sendMaximized(true)],
+    ['unmaximize', () => sendMaximized(false)],
   ]
   const handleCloseRequest: WindowCloseListener = (event) => {
     if (closeApprovedWindows.has(window)) {
@@ -99,10 +99,7 @@ export function bindWindowEvents(
   }
   window.on('close', handleCloseRequest)
   // The initial maximization can finish before these listeners are attached.
-  window.webContents.send(
-    desktopApiEventChannels.windowMaximizedChanged,
-    window.isMaximized(),
-  )
+  sendMaximized()
 
   return () => {
     for (const [eventName, listener] of listeners) {

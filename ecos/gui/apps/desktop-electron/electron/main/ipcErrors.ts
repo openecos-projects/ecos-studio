@@ -129,6 +129,35 @@ function fallbackEnvelope(
   }
 }
 
+// Mask only complete public identifiers while the audience projector redacts the rest.
+const publicEccCode =
+  /^ECC_(?:CLI_PLATFORM_UNSUPPORTED|(?:AREA|TIMING)_ESTIMATE_(?:CANCELLED|TIMEOUT|UNSUPPORTED))$/
+
+function projectIpcEnvelope(envelope: EcosError): EcosError {
+  const identifiers = new Map<string, string>()
+  const message = envelope.message.replace(/\bECC_[\w-]+/g, (token) => {
+    if (
+      !publicEccCode.test(token) &&
+      !legacyCodes.has(token) &&
+      token !== 'ECC_TIMING_ESTIMATE_BIN' &&
+      token !== 'ECC_AREA_ESTIMATE_BIN'
+    )
+      return token
+    const masked = token.replace('ECC_', 'ECC~')
+    identifiers.set(masked, token)
+    return masked
+  })
+  if (!identifiers.size) return projectEnvelope(envelope)
+  const projected = projectEnvelope({ ...envelope, message })
+  return {
+    ...projected,
+    message: projected.message.replace(
+      /\bECC~[\w-]+/g,
+      (token) => identifiers.get(token) ?? token,
+    ),
+  }
+}
+
 export function serializeIpcError(
   error: unknown,
   requestId: string,
@@ -139,28 +168,29 @@ export function serializeIpcError(
     typeof source.code === 'string' && /^[\w.-]{1,128}$/.test(source.code)
       ? source.code
       : ''
-  // Known ECC_* identifiers resemble credential prefixes to the free-text redactor.
-  const measurementCode =
-    /^ECC_(AREA|TIMING)_ESTIMATE_(CANCELLED|TIMEOUT|UNSUPPORTED)$/.test(rawCode)
+  const publicCode = publicEccCode.test(rawCode)
   const legacyCode =
-    legacyCodes.has(rawCode) || measurementCode ? rawCode : desktopText(rawCode)
+    legacyCodes.has(rawCode) || publicCode ? rawCode : desktopText(rawCode)
   const details = source.details
   const diagnostic = projectRecord(
     source.diagnostic ??
+      (isRecord(source.ecos_error) ? source.ecos_error.diagnostic : undefined) ??
       (isRecord(source.ecosError) ? source.ecosError.diagnostic : undefined) ??
       (isRecord(details) ? details.diagnostic : undefined),
   )
-  const envelope =
-    incoming ??
-    fallbackEnvelope(
-      rawCode,
-      error instanceof Error && error.message ? error.message : 'Desktop request failed.',
-      requestId,
-      diagnostic,
-    )
-  const projected = projectEnvelope(envelope)
-  const code = incoming && !measurementCode ? projected.code : legacyCode
-  const safeDetails = incoming ? projected.details : details
+  const envelope = incoming
+    ? { ...incoming, request_id: incoming.request_id ?? requestId }
+    : fallbackEnvelope(
+        rawCode,
+        typeof source.message === 'string' && source.message
+          ? source.message
+          : 'Desktop request failed.',
+        requestId,
+        diagnostic,
+      )
+  const projected = projectIpcEnvelope(envelope)
+  const code = incoming && !publicCode ? projected.code : legacyCode
+  const safeDetails = incoming?.details === undefined ? details : projected.details
   return {
     ...(code ? { code } : {}),
     ...(isRecord(safeDetails) || Array.isArray(safeDetails)

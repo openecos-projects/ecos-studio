@@ -749,6 +749,17 @@ it('prefills the project clock budget from ecc.toml without a workspace', async 
   )
 })
 
+it('shows the timing timeout message when the bridge returns no synthesis facts', async () => {
+  timingRun.mockRejectedValueOnce({
+    code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+    message: 'STA timeout',
+  })
+  currentProject.value = { name: 'alu', path: '/w' }
+  const view = await mountView('/area-estimate?run=1')
+  await flushPromises()
+  expect(view.get('[role="alert"]').text()).toContain('STA timeout')
+})
+
 it('shows legacy synthesis statistics without enabling projections and clears them on retry', async () => {
   timingRun.mockRejectedValueOnce(
     Object.assign(new Error('STA timeout'), {

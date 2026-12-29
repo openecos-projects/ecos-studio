@@ -248,7 +248,7 @@ export function useRtlAssessment() {
     return bridge
   }
   function message(e: unknown) {
-    return e instanceof Error ? e.message : String(e)
+    return isRecord(e) && typeof e.message === 'string' ? e.message : String(e)
   }
   function selectMode(next: keyof typeof modes.value) {
     if (mode.value === next || locked.value) return

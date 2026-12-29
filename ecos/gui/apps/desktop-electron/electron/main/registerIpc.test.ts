@@ -1001,6 +1001,25 @@ describe('registerIpc', () => {
 
     expect(services.shutdownCoordinator.beginAcceptedWork).toHaveBeenCalledWith(7)
     expect(finish).toHaveBeenCalledOnce()
+    expect(
+      services.backendProjectComparisonService.invalidateWorkspace,
+    ).toHaveBeenCalledExactlyOnceWith('/work/demo')
+  })
+
+  it.each([
+    desktopApiIpcChannels.projectManagementImportWorkspace,
+    desktopApiIpcChannels.projectManagementRepairConsistency,
+    desktopApiIpcChannels.projectEccConfigWrite,
+    desktopApiIpcChannels.areaEstimateApplyProjectCoreUtil,
+  ])('balances accepted work for %s even on invalid input', async (channel) => {
+    const { handlers, services } = registerHandlers()
+    const finish = vi.fn()
+    services.shutdownCoordinator.beginAcceptedWork.mockReturnValueOnce(finish)
+    await handlers.get(channel)!({ sender: { id: 7 } }, null)
+    expect(
+      services.shutdownCoordinator.beginAcceptedWork,
+    ).toHaveBeenCalledExactlyOnceWith(7)
+    expect(finish).toHaveBeenCalledOnce()
   })
 
   it('imports macro location files through the workspace service', async () => {
@@ -2281,6 +2300,98 @@ describe('registerIpc', () => {
     expect(JSON.stringify(failure)).not.toContain('hidden-message')
   })
 
+  it('keeps only public ECC identifiers in projected messages and reads plain failures', () => {
+    const message =
+      'ECC_CLI_PLATFORM_UNSUPPORTED: set ECC_TIMING_ESTIMATE_BIN or ECC_AREA_ESTIMATE_BIN'
+    const dto = serializeIpcError(
+      {
+        code: 'ECC_CLI_PLATFORM_UNSUPPORTED',
+        message: `${message} ECC_TIMING_ESTIMATE_BIN-hidden ECC_pat_hiddenvalue token=hidden`,
+      },
+      'request',
+    )
+    expect(dto.code).toBe('ECC_CLI_PLATFORM_UNSUPPORTED')
+    expect(dto.message).toContain(message)
+    expect(dto.ecos_error.message).toBe(dto.message)
+    expect(JSON.stringify(dto)).not.toContain('hidden')
+  })
+
+  it('keeps sanitized partial results and supplies the missing upstream request id', () => {
+    const dto = serializeIpcError(
+      {
+        code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+        details: {
+          stage: 'post_synth_sta',
+          cellCount: 12,
+          stderr: 'hidden',
+          password: 'hidden',
+        },
+        ecos_error: {
+          schema_version: 1,
+          occurrence_id: 'err_12345678',
+          code: 'resource.wall_timeout',
+          category: 'resource',
+          retry_mode: 'with_resources',
+          retryable: false,
+          message: 'ECC_TIMING_ESTIMATE_TIMEOUT: check ECC_TIMING_ESTIMATE_BIN',
+        },
+      },
+      'request',
+    )
+    expect(dto).toMatchObject({
+      code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+      message: 'ECC_TIMING_ESTIMATE_TIMEOUT: check ECC_TIMING_ESTIMATE_BIN',
+      details: { stage: 'post_synth_sta', cellCount: 12 },
+      ecos_error: { code: 'resource.wall_timeout', request_id: 'request' },
+    })
+    expect(JSON.stringify(dto)).not.toContain('hidden')
+  })
+
+  it('projects full diagnostic records nested under ecos_error', () => {
+    const diagnostic = {
+      schema_version: 2,
+      occurrence_id: 'diag_12345678',
+      fingerprint: `v2:${'a'.repeat(32)}`,
+      scope: 'step',
+      category: 'domain_gate',
+      code: 'operation.compilation_failed',
+      severity: 'error',
+      confidence: 'confirmed',
+      origin: 'native',
+      producer: {
+        component: 'ecc',
+        adapter: 'synth',
+        tool: 'yosys',
+        tool_version: '1',
+        rule_id: 'synth.failed',
+        rule_version: 1,
+        rule_maturity: 'canonical',
+      },
+      outcome: {
+        execution: 'failed',
+        domain: 'unknown',
+        gate: 'fail',
+        integrity: 'verified',
+      },
+      correlation: {},
+      termination_refs: [],
+      relations: [],
+      summary: 'Synthesis failed token=hidden',
+      facts: {},
+      evidence: [],
+      actions: [],
+      privacy_tags: {
+        sensitivity: 'project',
+        data_types: ['runtime'],
+        allowed_purposes: ['local_diagnostics'],
+        handling: ['display'],
+      },
+    }
+    const dto = serializeIpcError({ ecos_error: { diagnostic } }, 'request')
+    expect(dto.diagnostic?.summary).toContain('Synthesis failed')
+    expect(JSON.stringify(dto)).not.toContain('hidden')
+  })
+
   it('preserves legacy cancellation codes alongside the canonical envelope', () => {
     const failure = serializeIpcError(
       Object.assign(new Error('cancelled'), {
@@ -2968,8 +3079,14 @@ describe('registerIpc', () => {
     await expect(
       invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'unknown' }),
     ).resolves.toMatchObject({ ok: false })
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'macro' }),
+    ).resolves.toMatchObject({ ok: false })
     await invoke(desktopApiIpcChannels.chipViewerOpen, open)
     expect(api.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(open))
+    const routing = { ...open, editDomain: 'routing' }
+    await invoke(desktopApiIpcChannels.chipViewerOpen, routing)
+    expect(api.open).toHaveBeenLastCalledWith(routing)
   })
 
   it('routes viewer state and selection only to live web contents authorized for the workspace', async () => {
@@ -4157,6 +4274,12 @@ describe('registerIpc', () => {
       expect(services.eccRuntimeService.openWorkspace).toHaveBeenCalledOnce(),
     )
 
+    realpathMock.mockResolvedValueOnce('/work/demo').mockResolvedValueOnce('/work/demo')
+    const sameWindow = openBackendWorkspace(
+      handlers,
+      { sender: ownerSender },
+      { directory: '/alias' },
+    )
     await expect(
       openBackendWorkspace(
         handlers,
@@ -4169,10 +4292,36 @@ describe('registerIpc', () => {
     })
 
     finishOpen?.({ directory: '/work/demo', workspaceHandle: 'workspace-handle-1' })
+    await expect(sameWindow).resolves.toMatchObject({
+      workspaceHandle: 'workspace-handle-1',
+    })
+    expect(ownerSender.listenerCount('destroyed')).toBe(1)
     await expect(firstOpen).resolves.toMatchObject({
       workspaceHandle: 'workspace-handle-1',
     })
     expect(services.eccRuntimeService.openWorkspace).toHaveBeenCalledOnce()
+  })
+
+  it('releases a failed shared open claim so another window can retry', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { directory: '/work/demo' }
+    const owner = { sender: { id: 7 } }
+    const runtime = services.eccRuntimeService
+    realpathMock
+      .mockResolvedValueOnce(request.directory)
+      .mockResolvedValueOnce(request.directory)
+    runtime.openWorkspace.mockRejectedValueOnce(new Error('open failed'))
+    const failed = await Promise.all([
+      openBackendWorkspace(handlers, owner, request),
+      openBackendWorkspace(handlers, owner, request),
+    ])
+    for (const result of failed)
+      expect(result).toMatchObject({ ok: false, error: { message: 'open failed' } })
+    expect(runtime.openWorkspace).toHaveBeenCalledOnce()
+    runtime.openWorkspace.mockResolvedValueOnce({ workspaceHandle: 'retry' })
+    await expect(
+      openBackendWorkspace(handlers, { sender: { id: 8 } }, request),
+    ).resolves.toMatchObject({ workspaceHandle: 'retry' })
   })
 
   it('loads bounded Operation logs only for the window that owns the handle', async () => {
@@ -4417,6 +4566,21 @@ describe('registerIpc', () => {
     expect(
       services.backendProjectComparisonService.invalidateExecution,
     ).toHaveBeenCalledTimes(3)
+
+    listener?.({
+      type: 'operation.completed',
+      method: 'flow',
+      operationId: 'operation-2',
+    })
+    listener?.(stepProgress('operation-2', 'Floorplan', 5))
+    const invalidate = services.backendProjectComparisonService.invalidateExecution
+    expect(invalidate).toHaveBeenCalledTimes(4)
+    for (let i = 3; i <= 257; i++) listener?.(stepProgress(`operation-${i}`, 'Synth', i))
+    invalidate.mockClear()
+    listener?.(stepProgress('operation-2', 'Floorplan', 258))
+    expect(invalidate).not.toHaveBeenCalled()
+    listener?.(stepProgress('operation-1', 'Floorplan', 259))
+    expect(invalidate).toHaveBeenCalledOnce()
   })
 
   it('does not invalidate Project execution snapshots for progress events without a step', () => {
@@ -5170,6 +5334,27 @@ describe('registerIpc', () => {
     expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toContain('hidden-')
   })
 
+  it('untracks and closes the frontend session when its renderer is destroyed', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), { id: 7 })
+    services.frontendRpcRuntimeService.openWorkspace.mockResolvedValueOnce({
+      workspaceHandle: 'fe',
+    })
+    services.frontendRpcRuntimeService.closeWorkspace.mockResolvedValueOnce({ ok: true })
+    await handlers.get(desktopApiIpcChannels.designRuntimeWorkspaceOpen)!(
+      { sender },
+      { designTool: 'frontend', directory: '/work/fe' },
+    )
+    sender.emit('destroyed')
+    expect(
+      services.shutdownCoordinator.untrackWorkspaceHandle,
+    ).toHaveBeenCalledExactlyOnceWith('fe')
+    expect(
+      services.frontendRpcRuntimeService.closeWorkspace,
+    ).toHaveBeenCalledExactlyOnceWith('fe')
+    expect(services.eccRuntimeService.releaseWorkspace).not.toHaveBeenCalled()
+  })
+
   it('marks a destroyed renderer Workspace lease for lifecycle-aware release', async () => {
     const { handlers, services } = registerHandlers()
     const sender = Object.assign(new EventEmitter(), {
@@ -5198,6 +5383,9 @@ describe('registerIpc', () => {
 
     await explicitClose
 
+    expect(services.shutdownCoordinator.untrackWorkspaceHandle).toHaveBeenCalledWith(
+      'workspace-handle-1',
+    )
     expect(services.eccRuntimeService.closeWorkspace).not.toHaveBeenCalled()
     expect(services.eccRuntimeService.releaseWorkspace).toHaveBeenCalledWith({
       workspaceHandle: 'workspace-handle-1',
@@ -5357,6 +5545,7 @@ describe('registerIpc', () => {
       { sender },
       { cols: 80, rows: 24 },
     )
+    services.shellService.kill.mockRejectedValueOnce(new Error('shell already exited'))
     sender.emit('destroyed')
 
     await vi.waitFor(() => {
