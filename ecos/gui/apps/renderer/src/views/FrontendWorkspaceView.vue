@@ -122,7 +122,12 @@
           class="run-btn"
           :class="{ danger: runBusy }"
           :disabled="!runBusy && (!workspaceRuntimeReady || !!reviewRuns.notice.value)"
-          :title="reviewRuns.notice.value || undefined"
+          :title="
+            reviewRuns.notice.value ||
+            (runBusy || selectedAction
+              ? undefined
+              : 'Reuse the saved result if it is still current')
+          "
           @click="runBusy ? cancelCurrentRun() : runCurrentStep()"
         >
           <i
@@ -138,6 +143,21 @@
                   : 'Run ' + selectedAction?.label
                 : 'Run'
           }}
+        </button>
+        <button
+          v-if="
+            !runBusy &&
+            !selectedAction &&
+            !isGlobalSrcView &&
+            (!isSimStep || isGenericRtl)
+          "
+          type="button"
+          class="icon-action setup-btn rerun-step"
+          :disabled="!workspaceRuntimeReady"
+          title="Run this step again even if its saved result is current"
+          @click="runCurrentStep(true)"
+        >
+          <i class="ri-restart-line" aria-hidden="true"></i> ReRun
         </button>
         <button
           type="button"
@@ -665,9 +685,15 @@
               View full Review result
             </button>
           </div>
-          <div v-else-if="stepStaleReason" class="sim-stale-banner step-stale-banner">
+          <div
+            v-else-if="stepStaleReason || previousSuccess"
+            class="sim-stale-banner step-stale-banner"
+          >
             <i class="ri-time-line"></i>
-            <span>{{ stepStaleReason }}</span>
+            <span v-if="stepStaleReason">{{ stepStaleReason }}</span>
+            <span v-if="previousSuccess"
+              >Last successful run · {{ previousSuccess }}</span
+            >
           </div>
 
           <main class="tab-content">
@@ -3081,11 +3107,22 @@ const simRegressionTiles = computed(() => [
     tone: simRegression.value.fixed?.length ? 'ok' : 'neutral',
   },
 ])
+const stepInfo = computed(() =>
+  currentStep.value?.info?.stale
+    ? currentStep.value.info
+    : (detail.value?.info ?? currentStep.value?.info),
+)
 const stepStaleReason = computed(() =>
-  detail.value?.info?.stale === true
-    ? String(detail.value.info.stale_reason || 'Step inputs changed.')
+  stepInfo.value?.stale === true
+    ? String(stepInfo.value.stale_reason || 'Step inputs changed.')
     : '',
 )
+const previousSuccess = computed(() => {
+  if (runBusy.value || currentStepDisplayState.value === 'Success') return ''
+  const finished = stepInfo.value?.previous_success_at
+  if (typeof finished !== 'string' || !Number.isFinite(Date.parse(finished))) return ''
+  return new Date(finished).toLocaleString()
+})
 const detailWaveItems = computed<WaveSelection[]>(() =>
   uniqueWaveItems([
     ...cases.value
@@ -4745,9 +4782,10 @@ async function onReviewSaved(run: boolean) {
 }
 
 async function runCurrentStep(
-  suiteOverride?: SimSuite,
+  force = false,
   allowStaleResources = false,
   action = selectedAction.value,
+  suiteOverride?: SimSuite,
 ): Promise<void> {
   const isCurrentContext = captureResourceStalenessContext()
   const projectPath = currentProject.value?.path?.trim() || ''
@@ -4785,7 +4823,8 @@ async function runCurrentStep(
         directory: projectPath,
         workspaceHandle,
         step: stepName,
-        rerun: true,
+        // Isolated diagnostics and explicitly selected CPU suites always run.
+        rerun: force || !!action || !!payload.sim_test_suite,
         ...payload,
         ...(allowStaleResources ? { allowStaleResources: true } : {}),
       },
@@ -4806,7 +4845,11 @@ async function runCurrentStep(
     showToast({
       severity: response.data?.state === StateEnum.Success ? 'success' : 'error',
       summary:
-        response.data?.state === StateEnum.Success ? 'Step Completed' : 'Step Failed',
+        response.data?.state !== StateEnum.Success
+          ? 'Step Failed'
+          : response.data.reused
+            ? 'Reused saved result'
+            : 'Step Completed',
       detail:
         response.data?.state === StateEnum.Success
           ? stepName
@@ -4821,7 +4864,7 @@ async function runCurrentStep(
         err,
         `${stepName} step`,
         async (allowStale) => {
-          await runCurrentStep(suiteOverride, allowStale, action)
+          await runCurrentStep(force, allowStale, action, suiteOverride)
         },
         isCurrentContext,
       )
@@ -6717,6 +6760,13 @@ h2 {
 .header-actions :is(.run-btn, .refresh-btn),
 .workbench-action {
   height: 28px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.header-actions .rerun-step {
+  height: 28px;
+  padding: 0 9px;
   border-radius: 5px;
   font-size: 12px;
 }

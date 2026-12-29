@@ -1041,9 +1041,15 @@ Three steps (the left step strip allows going back):
   bar, the step list with per-step peak memory and runtime, and (on Home) the
   run-mode dropdown (**Run Frontend Flow** / **ReRun Frontend Flow**) plus the
   **Run** button.
-- **Step header** — workspace context,
-  **Run / Cancel** for eligible steps, and **Refresh**. The simulation suite
-  has its own run controls.
+- **Step header** — **Run** reuses a successful result when ECC-FE verifies
+  its inputs, tool versions and outputs. **ReRun** executes the current step
+  again. With incremental rerun support, matching results keep verified
+  downstream steps complete. A failed or interrupted attempt leaves them
+  stale. The last successful run time is historical. Use **Cancel** to stop
+  an active run and **Refresh** to reload the workspace.
+- **Simulation** has its own run controls. Explicit CPU suites and individual
+  Review checks always execute. Use **ReRun Frontend Flow** to start every
+  step again.
 - **Bottom console** — a draggable height panel with **Problems** (issues in
   the current log; click to open) and **Log** (log-file selector + viewer)
   tabs.
@@ -1117,7 +1123,7 @@ keep the setting without running Review.
    folder containing `bin/eqy` or `bin/sta`. **Recheck tools** preserves
    unsaved edits. **Ready** means the tool is available.
 2. Return to **Checks** and select **Save & run** after changing settings.
-   Select **RTL Review** and **Run** to repeat the configured checks. Saved project runs
+   Select **RTL Review** and **ReRun** to repeat the configured checks. Saved project runs
    keep their original settings.
 3. In **Checks**, expand a row to read its evidence. ClockCross lists clock
    domain crossings (CDC) separately from reset domain crossings (RDC).

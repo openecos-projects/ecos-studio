@@ -139,6 +139,7 @@ export interface RunStepRequest {
 }
 
 export interface RunStepResponse {
+  reused?: boolean
   step: string
   state: StateEnum
 }

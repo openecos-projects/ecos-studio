@@ -716,6 +716,21 @@ export class WorkspaceResourceService {
   private async buildFrontendDetailInfo(
     step: WorkspaceStepResource,
   ): Promise<StepInfoBuildResult> {
+    // A single-step rerun can leave the previous report on disk while the
+    // engine revalidates it. The live flow state takes precedence over that snapshot.
+    if (step.info.stale === true) {
+      return stepInfo({
+        step: step.name,
+        tool: step.tool,
+        state: step.state,
+        runtime: step.runtime,
+        info: step.info,
+        summary: { status: step.state },
+        logs: [],
+        reports: [],
+        artifacts: [],
+      })
+    }
     const detailPath = nestedResource(step.resources.report, 'frontend_detail')?.path
     if (detailPath) {
       const detail = await this.readJsonOrNull(detailPath)
