@@ -16,7 +16,10 @@ import type {
 import { EccRpcRuntimeService } from './frontendRpc/runtimeService'
 import { normalizeFrontendRuntimeEvent } from './frontendRpcRuntime'
 
-export type FrontendRpcHelloResult = DesignRuntimeHelloResult & { eccFeVersion: string }
+export type FrontendRpcHelloResult = DesignRuntimeHelloResult & {
+  eccFeVersion: string
+  supportsPortDiscovery?: boolean
+}
 
 export interface FrontendRpcRuntimeServiceOptions {
   runtime: EccRpcRuntimeService
@@ -109,8 +112,16 @@ export class FrontendRpcRuntimeService {
     })
   }
 
-  async inspectInputs(directory: string, approved: string[]): Promise<unknown> {
-    return this.runtime.callRuntime('project.inspect', { directory, approved })
+  async inspectInputs(
+    directory: string,
+    approved: string[],
+    discoverPorts = false,
+  ): Promise<unknown> {
+    return this.runtime.callRuntime('project.inspect', {
+      directory,
+      approved,
+      ...(discoverPorts ? { discover_ports: true } : {}),
+    })
   }
 
   catalogList(): Promise<Record<string, unknown>> {

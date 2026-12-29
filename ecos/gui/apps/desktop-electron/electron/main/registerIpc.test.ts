@@ -613,7 +613,34 @@ describe('registerIpc', () => {
       create: { 'top.v': 'module top; endmodule' },
     }
     const save = handlers.get(desktopApiIpcChannels.workspaceSaveFrontendSources)!
-    await handlers.get(desktopApiIpcChannels.workspaceFrontendInputs)!({ sender })
+    const inspect = handlers.get(desktopApiIpcChannels.workspaceFrontendInputs)!
+    await inspect({ sender })
+    await expect(inspect({ sender }, true)).resolves.toBeNull()
+    expect(runtime.inspectInputs).toHaveBeenCalledTimes(1)
+    runtime.rpcHello.mockResolvedValue({
+      capabilities: ['project.inspect', 'project.update_sources'],
+      supportsPortDiscovery: true,
+    })
+    const ports = [{ name: 'clk', direction: 'input', width: 1 }]
+    runtime.inspectInputs
+      .mockResolvedValueOnce({ requires_filelist: '/external.sv' })
+      .mockResolvedValueOnce({ ...updated, ports })
+    await expect(inspect({ sender }, true)).resolves.toMatchObject({ ports })
+    expect(runtime.inspectInputs).toHaveBeenLastCalledWith(root, ['/external.sv'], true)
+    expect(showMessageBox).not.toHaveBeenCalled()
+    services.workspaceService.requestProjectPathAccess.mockRejectedValueOnce({
+      code: 'PROJECT_PATH_ACCESS_DENIED',
+    })
+    runtime.inspectInputs.mockResolvedValueOnce({ requires_filelist: '/other.sv' })
+    fromWebContents.mockReturnValueOnce(createWindowDouble())
+    showMessageBox.mockResolvedValueOnce({ response: 0 })
+    await expect(inspect({ sender }, true)).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('declined') },
+    })
+    expect(showMessageBox).toHaveBeenCalledOnce()
+    await expect(inspect({ sender }, 'true')).resolves.toMatchObject({ ok: false })
+    // Discovering ports must leave the existing source editor's revision intact.
     await expect(save({ sender: { id: 8 } }, change)).resolves.toMatchObject({
       ok: false,
       error: { message: expect.stringMatching(/Reopen/) },

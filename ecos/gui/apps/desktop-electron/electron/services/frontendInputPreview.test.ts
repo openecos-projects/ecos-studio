@@ -66,6 +66,9 @@ it('validates the RPC response and grants only explicitly accepted filelists', a
   expect(await inspectFrontendInputs(root, inspect, async () => true)).toEqual(answer)
   for (const bad of [
     { root: '/' },
+    { ports: [{ name: 'a', direction: 'unknown', width: 1 }] },
+    { ports: [{ name: 'a', direction: 'input', width: 0 }] },
+    { port_error: 1 },
     { runs: ['../x'] },
     { files: [{ role: 'unknown' }] },
   ]) {

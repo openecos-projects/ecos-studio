@@ -461,7 +461,9 @@ export interface DesktopApi {
     readFrontendRevision(root: string, revision: string, path: string): Promise<string>
     exportFrontendRevision(root: string, revision: string): Promise<string | null>
     restoreFrontendRevision(root: string, revision: string): Promise<boolean>
-    frontendInputs(): Promise<import('../types/frontendInputs.ts').FrontendInputs | null>
+    frontendInputs(
+      discoverPorts?: boolean,
+    ): Promise<import('../types/frontendInputs.ts').FrontendInputs | null>
     closeFrontendPreview(root: string): Promise<void>
     previewFrontendInput(path: string): Promise<string>
     resetLayoutEdits(

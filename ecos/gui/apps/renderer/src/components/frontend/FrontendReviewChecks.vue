@@ -34,6 +34,16 @@
         </button>
       </header>
       <p v-if="warning" role="alert"><i class="ri-alert-line"></i> {{ warning }}</p>
+      <aside v-for="issue in blockers" :key="issue.cause" class="blocker" role="note">
+        <strong>
+          <i class="ri-alert-line" aria-hidden="true"></i>
+          {{ t('frontendReviewResolveFirst', { check: prerequisiteLabel(issue.cause) }) }}
+        </strong>
+        <div v-if="issue.reason" data-user-content>{{ issue.reason }}</div>
+        <small>{{
+          t('frontendReviewBlockedChecks', { checks: issue.affected.join(' · ') })
+        }}</small>
+      </aside>
       <template v-if="target === 'clockcross'">
         <header>
           <strong>{{
@@ -139,6 +149,7 @@ import { useReviewScope, type ReviewRun } from './useReviewScope'
 
 import { reviewTarget } from './selectedReview'
 import { checkOutcome, outcomes, reviewChecks } from './frontendSections'
+import { reviewDependencies, type Prerequisite } from './reviewDependencies'
 
 const props = defineProps<ReviewRun & { section?: string }>()
 const target = computed(() => props.section && reviewTarget(props.section))
@@ -237,9 +248,21 @@ function reviewGuidance(
   return ''
 }
 
+function prerequisiteLabel(id: Prerequisite) {
+  return id === 'mapping' ? ui('Mapping & area') : t('frontendReviewYosysPrecheck')
+}
+
+function blockerNote(prerequisite: Prerequisite, cause: Prerequisite) {
+  const check = prerequisiteLabel(prerequisite)
+  return prerequisite === cause
+    ? t('frontendReviewBlockedBy', { check })
+    : t('frontendReviewBlockedChain', { check, cause: prerequisiteLabel(cause) })
+}
+
 const rows = computed(() => {
   const checks = record(scope.value?.checks)
   const snapshot = record(props.report)
+  const dependency = reviewDependencies(scope.value)
   return reviewChecks.map(([id, label]) => {
     const check = record(checks?.[id])
     const native = text(check?.status)
@@ -254,7 +277,8 @@ const rows = computed(() => {
     const detail = record(snapshot?.[id])
     const report = detail && Object.keys(detail).length ? detail : check
     const reason = text(check?.reason)
-    const hint = setupHint(id, outcome, reason)
+    const blocker = dependency(id)
+    const hint = blocker ? undefined : setupHint(id, outcome, reason)
     // OpenSTA prefixes the failing corner's explanation with its full Liberty path.
     const corner =
       id === 'timing' && Array.isArray(detail?.corners)
@@ -292,7 +316,8 @@ const rows = computed(() => {
       labelStatus,
       tone,
       icon,
-      note,
+      blocker,
+      note: blocker ? blockerNote(blocker.prerequisite, blocker.cause) : note,
       focus: hint?.focus,
       guidance: reviewGuidance(id, outcome, reason, text(check?.missing_tool)),
       reason,
@@ -306,6 +331,25 @@ const rows = computed(() => {
 const visibleRows = computed(() =>
   target.value ? rows.value.filter((row) => row.id === target.value) : rows.value,
 )
+const blockers = computed(() => {
+  // Single-check snapshots already show their recorded blocker as an alert.
+  if (props.snapshot?.warning && props.snapshot.selection.blocked_by) return []
+  const issues = new Map<
+    Prerequisite,
+    { cause: Prerequisite; reason: string; affected: string[] }
+  >()
+  for (const { blocker, label, id } of rows.value) {
+    if (
+      !blocker ||
+      (target.value && target.value !== id && target.value !== blocker.cause)
+    )
+      continue
+    const issue = issues.get(blocker.cause)
+    if (issue) issue.affected.push(ui(label))
+    else issues.set(blocker.cause, { ...blocker, affected: [ui(label)] })
+  }
+  return [...issues.values()]
+})
 const attention = computed(() =>
   rows.value.filter((row) => row.outcome !== 'passed' && row.outcome !== 'not_requested'),
 )
@@ -390,6 +434,20 @@ header span:first-letter {
 .count {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+.blocker {
+  display: grid;
+  gap: 3px;
+  padding: 9px 12px;
+  background: var(--warn-bg);
+  user-select: text;
+}
+.blocker strong {
+  color: var(--warn-color);
+}
+.blocker small {
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 .domain-findings {
   padding: 5px 12px;

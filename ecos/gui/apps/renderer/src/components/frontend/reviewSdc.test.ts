@@ -85,3 +85,18 @@ it('rejects unsafe port names, ambiguous wildcard and non-literal numbers', () =
   }
   expect(frontendSdcText({ ...spec, inputs: [] })).not.toContain('set_input_delay')
 })
+
+it('rejects incomplete, duplicated or malformed port contracts from the RTL parser', () => {
+  const params = { ...parameters, frontend_design_kind: 'generic_rtl' }
+  const port = { name: 'clk', direction: 'input', width: 1 }
+  for (const ports of [
+    [],
+    [port, port],
+    [port, { ...port, name: 'data', width: 0 }],
+    [{ ...port, name: 'bad;name' }],
+    [{ ...port, direction: 'unknown' }],
+  ]) {
+    expect(clockDesign(params, null, { top: 'sim', ports })).toBeNull()
+  }
+  expect(clockDesign(params, null, { top: 'other', ports: [port] })).toBeNull()
+})

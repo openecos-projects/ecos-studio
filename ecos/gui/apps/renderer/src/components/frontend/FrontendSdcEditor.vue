@@ -15,9 +15,7 @@
     <template v-else>
       <div class="source" :title="design.top">
         <i class="ri-cpu-line" aria-hidden="true"></i>{{ design.top }}
-        <span>{{
-          t(design.source === 'netlist' ? 'frontendSdcNetlist' : 'frontendSdcContract')
-        }}</span>
+        <span>{{ t(sourceLabels[design.source]) }}</span>
       </div>
       <div class="fields">
         <label
@@ -55,6 +53,7 @@
           />
         </label>
       </div>
+      <p v-if="design.source === 'rtl'">{{ t('frontendSdcConfirmClock') }}</p>
       <p v-if="!restored">{{ t('frontendSdcAssumption') }}</p>
       <div v-if="preview?.spec" class="preview">
         <div class="bar">
@@ -89,7 +88,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onBeforeUnmount, watch } from 'vue'
 import { frontendSdcText, joinLocalPath, type FrontendSdc } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
 import { useI18n } from '@/i18n'
@@ -103,6 +102,11 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [spec: FrontendSdc]; back: [] }>()
 const { t } = useI18n()
+const sourceLabels = {
+  rtl: 'frontendSdcRtl',
+  netlist: 'frontendSdcNetlist',
+  contract: 'frontendSdcContract',
+} as const
 const design = ref<ClockDesign | null>(null)
 const loading = ref(true)
 const failure = ref('')
@@ -123,6 +127,7 @@ const inputs = computed(() =>
 const period = computed(() => Number((1000 / Number(frequency.value)).toFixed(9)))
 const problem = computed(() => {
   if (!design.value) return ''
+  if (!clocks.value.length) return t('frontendSdcUnsupported')
   if (design.value.candidates.length > 1) return t('frontendSdcMultiple')
   if (!clocks.value.includes(clock.value)) return t('frontendSdcSelect')
   if (
@@ -157,41 +162,77 @@ const preview = computed(() => {
   }
 })
 
+async function readDesign(root: string, token: number) {
+  const api = getDesktopApi().workspace
+  const params = JSON.parse(
+    await api.readProjectTextFile(joinLocalPath(root, 'home/parameters.json')),
+  )
+  if (token !== request) return null
+  if (params.frontend_design_kind === 'generic_rtl') {
+    const inputs = await api.frontendInputs(true)
+    if (token !== request) return null
+    if (
+      inputs &&
+      (inputs.root !== root ||
+        inputs.layout !== 'workspace' ||
+        inputs.top !== params['Top module'])
+    ) {
+      throw new Error(t('frontendSdcChanged'))
+    }
+    // Only runtimes without port discovery fall back to the old Review report.
+    if (inputs?.port_error) {
+      throw new Error(t('frontendSdcDiscoveryError') + ' ' + inputs.port_error)
+    }
+    if (inputs?.ports !== undefined) {
+      const info = clockDesign(params, null, { top: inputs.top, ports: inputs.ports })
+      if (!info) throw new Error(t('frontendSdcRtlMissing'))
+      return info
+    }
+  }
+  const raw = await api.readOptionalProjectTextFile(
+    joinLocalPath(root, 'review_fe/report/yosys_precheck_netlist.json'),
+  )
+  return clockDesign(params, raw ? JSON.parse(raw) : null)
+}
+
+let request = 0
 async function load() {
+  const token = ++request
+  const root = props.root
   loading.value = true
   failure.value = ''
+  design.value = null
   try {
-    const api = getDesktopApi().workspace
-    const params = await api.readProjectTextFile(
-      joinLocalPath(props.root, 'home/parameters.json'),
-    )
-    const raw = await api.readOptionalProjectTextFile(
-      joinLocalPath(props.root, 'review_fe/report/yosys_precheck_netlist.json'),
-    )
-    const info = clockDesign(JSON.parse(params), raw ? JSON.parse(raw) : null)
-    design.value = info
-    if (!info) return
+    const info = await readDesign(root, token)
+    if (token !== request || !info) return
     let existing = props.draft
     if (
       !existing &&
-      props.current.startsWith(joinLocalPath(props.root, 'home/review-')) &&
+      props.current.startsWith(joinLocalPath(root, 'home/review-')) &&
       /review-[a-f0-9-]{36}\.sdc$/.test(props.current)
     ) {
-      const text = await api.readOptionalProjectTextFile(props.current)
+      const text = await getDesktopApi().workspace.readOptionalProjectTextFile(
+        props.current,
+      )
+      if (token !== request) return
       if (text) existing = savedSdc(text, info)
     }
+    design.value = info
     clock.value = existing?.clock ?? info.clock
     frequency.value = String(existing?.frequencyMHz ?? info.frequencyMHz ?? '')
     inputDelay.value = String(existing?.inputDelayNs ?? 1)
     outputDelay.value = String(existing?.outputDelayNs ?? 1)
     restored.value = !!existing
   } catch (e) {
-    failure.value = e instanceof Error ? e.message : String(e)
+    if (token === request) failure.value = e instanceof Error ? e.message : String(e)
   } finally {
-    loading.value = false
+    if (token === request) loading.value = false
   }
 }
-onMounted(load)
+watch(() => props.root, load, { immediate: true })
+onBeforeUnmount(() => {
+  request++
+})
 </script>
 <style scoped>
 .sdc-editor {
