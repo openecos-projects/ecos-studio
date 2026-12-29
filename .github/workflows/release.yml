@@ -65,10 +65,6 @@ jobs:
           extra-packages: >-
             git curl ca-certificates build-essential pkg-config
             python3 python3-venv python3-pip python3-dev
-            cmake ninja-build tcl-dev
-            libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev
-            flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison
-            libhwloc-dev libcurl4-openssl-dev libtbb-dev
             patchelf jq wget
 
       - name: Setup Node.js

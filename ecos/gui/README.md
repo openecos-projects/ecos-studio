@@ -304,8 +304,10 @@ pnpm --filter @ecos-studio/desktop-electron exec vitest run \
   --config vitest.e2e.config.ts e2e/rtl2gds.e2e.ts
 ```
 
-CI runs three independent GCD journeys: `rtl2gds`, `cli-flow`, and
-`flow-concurrency`. **Product E2E** requires all three to pass. ECC owns the
+CI runs four GCD journeys in parallel: `rtl2gds`, `cli-flow`, `flow-concurrency`,
+and `gui-p0`. A separate native editing job reuses the Linux Chip Viewer binary
+built for the AppImage. **Product E2E** requires the pinned runtime setup, the
+viewer build, all four journeys, and native editing to pass. ECC owns the
 broader design matrix; Studio verifies its product integration against the
 pinned ECC artifacts and toolchain lock. See [GUI validation instructions](AGENTS.md#validation-by-scope)
 for the current prerequisites and CI-specific settings.
@@ -328,16 +330,16 @@ which files changed.
 
 ## Source layout (overview)
 
-| Path                                     | Description                                                                        |
-| ---------------------------------------- | ---------------------------------------------------------------------------------- |
-| `apps/desktop-electron/`                 | Electron main/preload process code, package config, and release metadata           |
-| `apps/renderer/src/applications/editor/` | Canvas editor core, layout rendering, plugins, tile logic                          |
-| `apps/renderer/src/components/`          | Reusable UI (toolbar, sidebars, panels, etc.)                                      |
-| `apps/renderer/src/views/`               | Routed pages                                                                       |
-| `apps/renderer/src/composables/`         | Composables (workspace state, menus, desktop integration wrappers, etc.)           |
-| `apps/renderer/src/stores/`              | Pinia state                                                                        |
-| `apps/renderer/src/api/`                 | Desktop runtime bridge wrappers and event-stream helpers                           |
-| `packages/`                              | Shared internal workspace packages (desktop bridge, tile helper, shared contracts) |
+| Path                                     | Description                                                                       |
+| ---------------------------------------- | --------------------------------------------------------------------------------- |
+| `apps/desktop-electron/`                 | Electron main/preload process code, package config, and release metadata          |
+| `apps/renderer/src/applications/editor/` | Canvas editor core, layout rendering, plugins, tile logic                         |
+| `apps/renderer/src/components/`          | Reusable UI (toolbar, sidebars, panels, etc.)                                     |
+| `apps/renderer/src/views/`               | Routed pages                                                                      |
+| `apps/renderer/src/composables/`         | Composables (workspace state, menus, desktop integration wrappers, etc.)          |
+| `apps/renderer/src/stores/`              | Pinia state                                                                       |
+| `apps/renderer/src/api/`                 | Desktop runtime bridge wrappers and event-stream helpers                          |
+| `packages/`                              | Shared internal workspace packages (desktop bridge, contracts, and AI/error kits) |
 
 ## Related docs
 

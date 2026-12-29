@@ -29,7 +29,7 @@ MATRIX = "e2e-desktop-flow"
 NATIVE = "e2e-native-editing"
 LINUX = "build-appimage"
 CROSS = ("build-macos", "build-windows")
-FILTERS = ("version", "gui", "packaging", "chip_viewer", "build", "ci", "e2e", "docs_only")
+FILTERS = ("version", "gui", "packaging", "chip_viewer", "build", "ci", "e2e")
 
 
 def expression(text, key):
@@ -145,7 +145,8 @@ class GateTests(unittest.TestCase):
         gui = {"check-version", "gui-checks", VIEWER, LINUX}
         cross = set(CROSS)
         for event, branch, filters, labels, expected in [
-            ("pull_request", "main", ["docs_only"], [], set()),
+            ("pull_request", "main", [], [], set()),
+            ("pull_request", "main", ["e2e"], [], e2e),
             ("pull_request", "main", ["gui"], [], gui | e2e),
             ("pull_request", "main", ["gui"], ["build-cross-platform"], gui | e2e | cross),
             ("pull_request", "main", ["build"], [], gui | cross),
@@ -170,7 +171,7 @@ class GateTests(unittest.TestCase):
                     self.assertEqual(evaluate(setting, context), value)
 
     def test_valid_classification(self):
-        for filters in ((), FILTERS, ("docs_only",)):
+        for filters in ((), FILTERS):
             with self.subTest(filters=filters):
                 context = context_for(filters=filters)
                 self.assertEqual(context["needs.changes.result"], "success")

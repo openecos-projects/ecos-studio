@@ -13,11 +13,7 @@ export async function viewerPids(workspaceDir: string) {
     if (!argv.some((arg) => arg === workspaceDir || arg.startsWith(workspaceDir + '/')))
       continue
     const executable = await readlink(join(proc, 'exe')).catch(() => '')
-    if (
-      basename(executable) === 'chip-viewer-native' ||
-      argv.some((arg) => basename(arg) === 'chip-viewer-native-wrapper.sh')
-    )
-      pids.push(Number(entry))
+    if (basename(executable) === 'chip-viewer-native') pids.push(Number(entry))
   }
   return pids
 }

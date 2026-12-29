@@ -11,14 +11,11 @@
         "ms-python.python",
         "ms-python.vscode-pylance",
         "ms-toolsai.jupyter",
-        "rust-lang.rust-analyzer",
-        "tauri-apps.tauri-vscode",
-        "esbenp.prettier-vscode",
-        "dbaeumer.vscode-eslint"
+        "rust-lang.rust-analyzer"
       ]
     }
   },
-  "forwardPorts": [8765, 5173, 1420],
+  "forwardPorts": [5173, 1420],
   "containerEnv": {
     "PROJECT_ROOT": "${containerWorkspaceFolder}"
   },
