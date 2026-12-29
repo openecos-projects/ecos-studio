@@ -203,17 +203,27 @@ it.skipIf(process.env.ECOS_E2E_FRONTEND_RUNTIME !== '1')(
       expect(
         await checks.locator('[data-check="timing"] .outcome').innerText(),
       ).toContain('Not requested')
+      const runAll = page.getByRole('button', { name: 'Run all 7', exact: true })
+      await expect.poll(() => runAll.isEnabled(), { timeout: 30_000 }).toBe(true)
       const setup = page.getByRole('dialog', { name: 'Review setup' })
       await checks.getByRole('button', { name: 'Configure OpenSTA timing' }).click()
-      await setup.locator('#review_timing').waitFor()
+      const timing = setup.locator('#review_timing')
+      await timing.waitFor()
+      // Verify the final focus after the dialog's own focus management runs.
+      await page
+        .locator('[role="dialog"].p-dialog-enter-active')
+        .waitFor({ state: 'hidden' })
       await expect
-        .poll(() => page.evaluate(() => document.activeElement?.id))
-        .toBe('review_timing')
+        .poll(() => timing.evaluate((el) => el === document.activeElement), {
+          timeout: 5_000,
+        })
+        .toBe(true)
+      await page.screenshot({ path: join(out, 'review-timing-focus.png') })
       await setup.getByRole('button', { name: 'Cancel' }).click()
       await setup.waitFor({ state: 'hidden' })
       const settingsPath = join(workspace, 'home', 'parameters.json')
       const original = await readFile(settingsPath, 'utf8')
-      await page.getByRole('button', { name: 'Run all 7', exact: true }).click()
+      await runAll.click()
       const all = setup.getByRole('button', { name: 'Save & run all 7' })
       await all.waitFor()
       expect(await all.isDisabled()).toBe(true)

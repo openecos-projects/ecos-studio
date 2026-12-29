@@ -292,6 +292,7 @@ describe('Run all Review checks', () => {
 
   it('focuses a specific field without enabling or running any checks', async () => {
     const w = await open({}, 'review_timing')
+    expect(w.get('[autofocus]').element).toBe(w.get('#review_timing').element)
     expect(document.activeElement).toBe(w.get('#review_timing').element)
     expect((w.get('#review_timing').element as HTMLInputElement).checked).toBe(false)
     expect(update).not.toHaveBeenCalled()
@@ -306,6 +307,7 @@ describe('Run all Review checks', () => {
     expect(w.get('footer').text()).toContain('SDC')
     expect(w.get('footer').text()).toContain('Liberty')
     expect(w.get('footer .primary').attributes('disabled')).toBeDefined()
+    expect(w.get('[autofocus]').element).toBe(w.get('#review_sdc').element)
     expect(document.activeElement).toBe(w.get('#review_sdc').element)
     await w.get('footer button').trigger('click')
     expect(update).not.toHaveBeenCalled()

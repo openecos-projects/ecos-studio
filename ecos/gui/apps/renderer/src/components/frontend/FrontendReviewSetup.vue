@@ -502,8 +502,15 @@ async function load() {
             (!draft.value[file.key] || warnings.value[file.check]),
         )?.key
       : props.initialFocus
-    if (focus?.startsWith('review_'))
-      layout.value?.querySelector<HTMLInputElement>('#' + focus)?.focus()
+    if (focus?.startsWith('review_')) {
+      const target = layout.value?.querySelector<HTMLInputElement>('#' + focus)
+      if (target) {
+        // PrimeVue restores focus after the enter transition. Settings may
+        // resolve on either side of it, so both paths need the same target.
+        target.autofocus = true
+        target.focus()
+      }
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
