@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path'
+import { dirname } from 'node:path'
 import { dialog, type IpcMainInvokeEvent } from 'electron'
 import {
   desktopApiIpcChannels as channels,
@@ -19,9 +19,18 @@ import {
 } from '../services/ai/rtlStudioService'
 import { createDemoProject } from '../services/ai/demoTemplateService'
 import type { AutoClosureService } from '../services/ai/autoClosureService'
-import { readProjectManifest } from '../services/eccCli/persistedState'
+import {
+  assertOutsideWorkspaces,
+  loadProjectRtlContext,
+  previewDraftAgainstProject,
+} from '../services/ai/projectRtlContext'
+import { syncProjectEccToml } from '../services/ai/projectEccTomlSync'
+import {
+  captureRoot,
+  projectScope,
+  workspaceOutputs,
+} from '../services/ai/projectSources'
 import { isPathWithinRoot } from '../services/pathScope'
-import { sourceRoot } from '../services/studioSourcesJail'
 
 export interface AiWorkspaceServices {
   assess?: import('../services/ai/ppaPreflight').PpaPreflight
@@ -32,6 +41,13 @@ export interface AiWorkspaceServices {
     'launch' | 'status' | 'selectBaseline' | 'openCandidate'
   >
   authorize(root: string): Promise<string>
+  managedWorkspaceRoots?: () => readonly string[]
+  windowGeneration?: () => number
+  recordManagedWorkspaceRoots?: (
+    ownerRoot: string,
+    workspaceRoots: readonly string[],
+  ) => void
+  managedWorkspace?: () => { projectRoot: string; workspacePath: string } | null
   register(root: string): Promise<string>
   defaultPdk(): Promise<string | undefined>
   policy(): Promise<'read-only' | 'candidate' | 'workspace-write'>
@@ -79,10 +95,26 @@ export function registerAiWorkspaceIpc(
     )
       throw Error('Choose local RTL sources first')
   }
+  async function blockedRoots(s: AiWorkspaceServices, root: string) {
+    const blocked = [...(s.managedWorkspaceRoots?.() ?? [])]
+    const active = s.managedWorkspace?.()?.workspacePath
+    if (active) blocked.push(active)
+    // A destination may have been declared before it existed.
+    const outputs = await workspaceOutputs(root, blocked)
+    if (outputs.some((output) => isPathWithinRoot(root, output)))
+      throw Error('Workspace outputs cannot be project roots')
+    return outputs
+  }
   async function authorize(s: AiWorkspaceServices, path: string) {
-    const root = await sourceRoot(path)
-    if ((await s.authorize(root)) !== root) throw Error('Unauthorized project')
-    return root
+    if (typeof path !== 'string') throw Error('Invalid project root')
+    const project = await captureRoot(path)
+    const excludedWorkspaces = await blockedRoots(s, project.root)
+    if ((await s.authorize(project.root)) !== project.root)
+      throw Error('Unauthorized project')
+    return { ...project, excludedWorkspaces }
+  }
+  async function authorizedRoot(s: AiWorkspaceServices, path: string) {
+    return (await authorize(s, path)).root
   }
   on<'pickLocalRtl'>(
     channels.aiWorkspacePickLocalRtl,
@@ -124,7 +156,7 @@ export function registerAiWorkspaceIpc(
       )
         throw Error('Invalid verification flag')
       if (input.projectRoot !== undefined) {
-        const projectRoot = await authorize(s, input.projectRoot)
+        const projectRoot = await authorizedRoot(s, input.projectRoot)
         return inspectLocalRtl(
           { ...input, projectRoot, sourcePaths: [] },
           undefined,
@@ -161,7 +193,7 @@ export function registerAiWorkspaceIpc(
     channels.aiWorkspaceCreateProjectFromIntake,
     async (input, s, allowed) => {
       if (input.existingProjectRoot !== undefined) {
-        const existingProjectRoot = await authorize(s, input.existingProjectRoot)
+        const existingProjectRoot = await authorizedRoot(s, input.existingProjectRoot)
         if (input.pdkRoot !== undefined && !allowed.get(input.pdkRoot)?.has('pdk')) {
           throw Error('Select project destination and PDK via the dialog')
         }
@@ -185,9 +217,29 @@ export function registerAiWorkspaceIpc(
       return result
     },
   )
-  on<'generateDraft'>(channels.aiWorkspaceGenerateDraft, (input, s) =>
-    s.studio.generateDraft(input),
+  async function authorizeStudioProject(s: AiWorkspaceServices, path: string) {
+    const generation = s.windowGeneration?.()
+    const project = await authorize(s, path)
+    const scope = await projectScope(project)
+    if (s.windowGeneration?.() !== generation) throw Error('Unauthorized project')
+    s.recordManagedWorkspaceRoots?.(project.root, scope.declaredWorkspaceRoots)
+    const excludedWorkspaces = await blockedRoots(s, project.root)
+    if (s.windowGeneration?.() !== generation) throw Error('Unauthorized project')
+    return { ...project, excludedWorkspaces }
+  }
+  on<'loadProjectRtlContext'>(
+    channels.aiWorkspaceLoadProjectRtlContext,
+    async (input, s) =>
+      loadProjectRtlContext(await authorizeStudioProject(s, input.projectRoot)),
   )
+  on<'previewDraft'>(channels.aiWorkspacePreviewDraft, async (input, s) =>
+    previewDraftAgainstProject(input, await authorizeStudioProject(s, input.projectRoot)),
+  )
+  on<'generateDraft'>(channels.aiWorkspaceGenerateDraft, async (input, s) => {
+    if (input.projectRoot === undefined) return s.studio.generateDraft(input)
+    const project = await authorizeStudioProject(s, input.projectRoot)
+    return s.studio.generateDraft({ ...input, projectRoot: project.root }, project)
+  })
   on<'simulateDraft'>(channels.aiWorkspaceSimulateDraft, (input) =>
     runIsolatedSimulation(input),
   )
@@ -199,22 +251,32 @@ export function registerAiWorkspaceIpc(
       await s.register(result.project.projectPath)
       return result
     }
-    const projectRoot = await authorize(s, input.projectRoot)
-    const { workspaces } = await readProjectManifest(projectRoot)
-    if (
-      !Array.isArray(input.files) ||
-      input.files.length > 32 ||
-      input.files.some((f) =>
-        workspaces.some((w) =>
-          isPathWithinRoot(
-            resolve(projectRoot, f.path),
-            resolve(projectRoot, w.workspace_path),
-          ),
-        ),
-      )
+    const project = await authorizeStudioProject(s, input.projectRoot)
+    if (!Array.isArray(input.files) || input.files.length > 32)
+      throw Error('Invalid draft file count')
+    await assertOutsideWorkspaces(
+      project,
+      input.files.map((f) => f.path),
     )
-      throw Error('Expected project sources outside workspace outputs')
-    return applyDraftTransactionally({ projectRoot, files: input.files })
+    const config = input.syncProjectConfig
+    let sync: Awaited<ReturnType<typeof syncProjectEccToml>> | undefined
+    const result = await applyDraftTransactionally(
+      { projectRoot: project.root, files: input.files },
+      async () => {
+        if (config && config.syncEccToml !== false)
+          sync = await syncProjectEccToml(project, input.files, config, s.cli)
+      },
+      undefined,
+      project,
+    )
+    return config
+      ? {
+          ...result,
+          eccTomlSynced: sync?.synced ?? false,
+          syncedTopModule: sync?.topModule,
+          syncedRtlFiles: sync?.rtlFiles,
+        }
+      : result
   })
   on<'launchAutoClosure'>(channels.aiWorkspaceLaunchAutoClosure, async (input, s) => {
     const policy = await s.policy()
@@ -225,16 +287,22 @@ export function registerAiWorkspaceIpc(
       throw Error('Closure policy denied')
     return s.closure.launch({
       ...input,
-      projectRoot: await authorize(s, input.projectRoot),
+      projectRoot: await authorizedRoot(s, input.projectRoot),
     })
   })
   on<'autoClosureStatus'>(channels.aiWorkspaceAutoClosureStatus, async (input, s) =>
-    s.closure.status(await authorize(s, input.projectRoot)),
+    s.closure.status(await authorizedRoot(s, input.projectRoot)),
   )
   on<'selectBaseline'>(channels.aiWorkspaceSelectBaseline, async (input, s) =>
-    s.closure.selectBaseline(await authorize(s, input.projectRoot), input.workspaceId),
+    s.closure.selectBaseline(
+      await authorizedRoot(s, input.projectRoot),
+      input.workspaceId,
+    ),
   )
   on<'openCandidate'>(channels.aiWorkspaceOpenCandidate, async (input, s) =>
-    s.closure.openCandidate(await authorize(s, input.projectRoot), input.workspaceId),
+    s.closure.openCandidate(
+      await authorizedRoot(s, input.projectRoot),
+      input.workspaceId,
+    ),
   )
 }

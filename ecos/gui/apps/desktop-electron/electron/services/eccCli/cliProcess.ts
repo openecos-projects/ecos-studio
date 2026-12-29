@@ -32,6 +32,7 @@ export interface EccCliProcessOptions {
 }
 
 export interface EccCliRunOptions {
+  beforeSpawn?: () => Promise<void> | void
   cwd?: string
   logFile?: string
   maxStderrBytes?: number
@@ -130,6 +131,8 @@ export class EccCliProcess {
     const signals = options.signal ? [options.signal] : []
     if (options.timeoutMs && options.timeoutMs > 0)
       signals.push(AbortSignal.timeout(options.timeoutMs))
+    await options.beforeSpawn?.()
+    options.signal?.throwIfAborted()
     const child = spawn(launch.command, [...(launch.args ?? []), ...args], {
       cwd: options.cwd,
       detached: grouped,

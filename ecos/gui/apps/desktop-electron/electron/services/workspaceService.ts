@@ -52,6 +52,10 @@ export interface ProjectScopeProvider {
   requestWritableProjectPathAccess(path: string): Promise<string>
   registerProjectManagementReadRoot(path: string): Promise<string>
   authorizeProjectManagementReadRoot(path: string): Promise<string>
+  managedWorkspaceRoots?(): string[]
+  windowGeneration?(): number
+  recordManagedWorkspaceRoots?(ownerRoot: string, workspaceRoots: readonly string[]): void
+  managedWorkspaceScope?(): { projectRoot: string; workspacePath: string } | null
   registerProjectReadRoot(path: string): Promise<string>
   registerProjectRoot(path: string): Promise<string>
   scanPdkDirectory(path: string): Promise<ScannedPdkDirectory>
@@ -394,6 +398,25 @@ export class WorkspaceService {
         expectedRoots,
       )) ?? []
     )
+  }
+
+  managedWorkspaceRoots(): string[] {
+    return this.projectScopeProvider.managedWorkspaceRoots?.() ?? []
+  }
+
+  windowGeneration(): number {
+    return this.projectScopeProvider.windowGeneration?.() ?? 0
+  }
+
+  recordManagedWorkspaceRoots(
+    ownerRoot: string,
+    workspaceRoots: readonly string[],
+  ): void {
+    this.projectScopeProvider.recordManagedWorkspaceRoots?.(ownerRoot, workspaceRoots)
+  }
+
+  managedWorkspaceScope() {
+    return this.projectScopeProvider.managedWorkspaceScope?.() ?? null
   }
 
   async registerProjectReadRoot(path: string): Promise<string> {

@@ -18,7 +18,7 @@ const cards = computed(
         icon: 'spark',
         title: ui('AI 一句话写芯片'),
         description: ui(
-          '描述需求，生成可综合 RTL 与仿真。支持本机模型或离线参考模板，一键进入工作区。',
+          'AI 生成可仿真 RTL 草案，自动执行静态检查与冒烟仿真，再进入工作区探索 55nm 物理实现。',
         ),
         ctaLabel: ui('打开 RTL Studio'),
         primary: true,

@@ -6,6 +6,8 @@ import { RTL_STUDIO_OFFLINE_TEMPLATES } from '@ecos/ai-core/rtl-studio'
 import DesktopRtlStudioModal from './DesktopRtlStudioModal.vue'
 const {
   generateDraft,
+  loadProjectRtlContext,
+  previewDraft,
   simulateDraft,
   applyDraft,
   pickLocalRtl,
@@ -15,6 +17,8 @@ const {
   config,
 } = vi.hoisted(() => ({
   generateDraft: vi.fn(),
+  loadProjectRtlContext: vi.fn(),
+  previewDraft: vi.fn(),
   simulateDraft: vi.fn(),
   applyDraft: vi.fn(),
   pickLocalRtl: vi.fn(),
@@ -24,7 +28,14 @@ const {
   config: { mode: 'byok', sourceKind: 'offline', model: 'rtl' },
 }))
 vi.mock('@/api/aiWorkspace', () => ({
-  aiWorkspaceApi: { generateDraft, simulateDraft, applyDraft, pickLocalRtl },
+  aiWorkspaceApi: {
+    generateDraft,
+    loadProjectRtlContext,
+    previewDraft,
+    simulateDraft,
+    applyDraft,
+    pickLocalRtl,
+  },
 }))
 vi.mock('@/utils/projectHistory', () => ({ rememberProjectHistoryEntry: vi.fn() }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ openProject }) }))
@@ -38,7 +49,12 @@ afterEach(() => useI18n().setLocale('en'))
 enableAutoUnmount(afterEach)
 const template = RTL_STUDIO_OFFLINE_TEMPLATES.sync_counter_8bit!
 const [rtl, tb] = template.files.map(({ path, content }) => ({ path, content }))
-const simulation = { simulatorAvailable: true, passed: true, summary: 'PASS' }
+const simulation = {
+  available: true,
+  simulatorAvailable: true,
+  passed: true,
+  summary: 'PASS',
+}
 const draft = {
   topModule: template.topModule,
   testbenchTop: 'tb_' + template.topModule,
@@ -52,6 +68,16 @@ beforeEach(() => {
   vi.resetAllMocks()
   config.sourceKind = 'offline'
   generateDraft.mockResolvedValue(draft)
+  loadProjectRtlContext.mockResolvedValue({ files: [] })
+  previewDraft.mockResolvedValue({
+    filePreviews: [rtl, tb].map(({ path }) => ({
+      path,
+      status: 'create',
+      addedLines: 1,
+      removedLines: 0,
+      unifiedDiff: '',
+    })),
+  })
   simulateDraft.mockResolvedValue({
     ...simulation,
     passed: false,
@@ -241,4 +267,226 @@ it('shows new project settings before the project and Autopilot actions', async 
     text.indexOf('新工程配置'),
   )
   expect(modal.get('input[type=checkbox]').element).toHaveProperty('checked', false)
+})
+
+const changes = {
+  filePreviews: [
+    {
+      path: rtl.path,
+      status: 'overwrite',
+      baseSha256: 'a'.repeat(64),
+      unifiedDiff: '--- a/old.v\n+++ b/old.v\n@@ -1 +1 @@\n-old\n+new',
+      addedLines: 1,
+      removedLines: 1,
+    },
+    { path: tb.path, status: 'create', addedLines: 1, removedLines: 0, unifiedDiff: '' },
+  ],
+  eccTomlPreview: {
+    exists: true,
+    eccTomlSha256: 'b'.repeat(64),
+    manifestSha256: 'd'.repeat(64),
+    filelistSha256s: { 'rtl/list.f': 'c'.repeat(64) },
+    currentTopModule: 'old',
+    nextTopModule: template.topModule,
+    nextRtlFiles: [rtl.path],
+    addedRtlFiles: [rtl.path],
+    noClock: false,
+    clockPort: 'clk',
+  },
+}
+it('selects at most six refinement files, gates reviewed overwrites and forwards sync options', async () => {
+  config.sourceKind = 'local-discovered'
+  const paths = Array.from({ length: 7 }, (_, i) => 'rtl/existing' + i + '.v')
+  loadProjectRtlContext.mockResolvedValue({
+    hasEccToml: true,
+    topModule: 'old',
+    files: paths.map((path) => ({ path, testbench: false })),
+  })
+  generateDraft.mockResolvedValue({
+    ...draft,
+    ...changes,
+    source: 'llm',
+    readyToApply: true,
+    verificationPassed: true,
+  })
+  const modal = mount(DesktopRtlStudioModal, {
+    props: { projectRoot: '/project', initialPrompt: 'refine' },
+  })
+  await flushPromises()
+  expect(loadProjectRtlContext).toHaveBeenCalledWith({ projectRoot: '/project' })
+  const targets = modal.findAll('input[name=targetFiles]')
+  expect(targets[6].attributes('disabled')).toBeDefined()
+  await targets[0].setValue(false)
+  await targets[6].setValue(true)
+  await modal.get('.ai-btn.primary').trigger('click')
+  await flushPromises()
+  expect(generateDraft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mode: 'refine',
+      targetFiles: paths.slice(1),
+      projectRoot: '/project',
+    }),
+  )
+  expect(modal.text()).toContain('将覆盖')
+  expect(modal.text()).toContain('+1 / -1')
+  expect(modal.get('.added').text()).toBe('+new')
+  expect(modal.text()).toContain('冒烟 PASS')
+  expect(modal.text()).not.toMatch(/以 ECC 综合为准|仅新增文件/)
+  const apply = modal.get('footer .primary')
+  expect(apply.attributes('disabled')).toBeDefined()
+  await apply.trigger('click')
+  expect(applyDraft).not.toHaveBeenCalled()
+  await modal.get('input[name=confirmOverwrite]').setValue(true)
+  await modal.get('input[name=syncEccToml]').setValue(false)
+  expect(apply.attributes('disabled')).toBeUndefined()
+  await apply.trigger('click')
+  await flushPromises()
+  expect(applyDraft).toHaveBeenCalledWith({
+    projectRoot: '/project',
+    files: [{ ...rtl, expectedBaseSha256: 'a'.repeat(64) }, tb],
+    syncProjectConfig: {
+      syncEccToml: false,
+      expectedEccTomlSha256: 'b'.repeat(64),
+      expectedManifestSha256: 'd'.repeat(64),
+      expectedFilelistSha256s: { 'rtl/list.f': 'c'.repeat(64) },
+      topModule: template.topModule,
+      testbenchPath: tb.path,
+      clockPort: 'clk',
+      noClock: false,
+    },
+  })
+})
+it('refreshes edited diffs, invalidates consent, and shows sync success only after apply', async () => {
+  generateDraft.mockResolvedValue({ ...draft, ...changes })
+  previewDraft.mockResolvedValue(changes)
+  applyDraft.mockResolvedValue({ eccTomlSynced: true })
+  const modal = mount(DesktopRtlStudioModal, {
+    props: { example: true, projectRoot: '/project' },
+  })
+  await flushPromises()
+  await modal.get('input[name=confirmOverwrite]').setValue(true)
+  await modal.get('[role=tabpanel] textarea').setValue(rtl.content + '\n// edited')
+  await flushPromises()
+  expect(previewDraft).toHaveBeenCalledOnce()
+  expect(modal.get('footer .primary').attributes('disabled')).toBeDefined()
+  await modal.get('input[name=confirmOverwrite]').setValue(true)
+  await modal.get('footer .primary').trigger('click')
+  await flushPromises()
+  expect(applyDraft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      syncProjectConfig: expect.objectContaining({
+        syncEccToml: true,
+        expectedEccTomlSha256: 'b'.repeat(64),
+        expectedManifestSha256: 'd'.repeat(64),
+        expectedFilelistSha256s: { 'rtl/list.f': 'c'.repeat(64) },
+      }),
+    }),
+  )
+  expect(modal.text()).toContain('已安全写入当前项目并同步 ecc.toml')
+})
+it('shows structured waveforms and rejected attempts with distinct localized verification states', async () => {
+  const diagnostics = {
+    failureKind: 'xz_unknown',
+    summary: 'FAIL',
+    failedChecks: ['FAIL: saw x'],
+    xzSignals: ['dut.io_out'],
+    signals: [
+      { name: 'dut.io_out', width: 1, transitions: 17, lastValue: 'X', hasUnknown: true },
+    ],
+    tailEvents: [{ time: 9, changes: { 'dut.io_out': 'X' } }],
+    waveformSummary: {
+      endTime: 9,
+      timescale: '1ns',
+      signalCount: 1,
+      totalTransitions: 17,
+      truncated: false,
+    },
+  }
+  generateDraft.mockResolvedValue({
+    ...draft,
+    readyToApply: true,
+    verificationPassed: false,
+    simulation: { ...simulation, passed: false, diagnostics },
+    attempts: [
+      { phase: 'simulation_repair', round: 2, note: '仿真修复更改了顶层模块名，已拒绝' },
+    ],
+  })
+  const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
+  await flushPromises()
+  expect(modal.get('.wave table').text()).toContain('dut.io_out')
+  expect(modal.get('.ai-sim-details').text()).toContain('dut.io_out=X')
+  for (const text of [
+    '检测到 X/Z 不定态',
+    '仿真修复更改了顶层模块名',
+    'AI 自生成 Testbench',
+    '当前草案尚未通过全部自动自检',
+    'ECC 综合仅验证可综合性',
+    '功能正确性需独立验证',
+  ])
+    expect(modal.text()).toContain(text)
+  expect(modal.get('footer .primary').attributes('disabled')).toBeUndefined()
+  useI18n().setLocale('en')
+  await flushPromises()
+  for (const text of [
+    'smoke check',
+    'place-and-route',
+    'independent verification',
+    'not passed all automated',
+    'Rejected a simulation repair',
+  ])
+    expect(modal.text()).toContain(text)
+  useI18n().setLocale('zh-CN')
+  await flushPromises()
+  expect(modal.text()).toContain('检测到 X/Z 不定态')
+})
+it('blocks writing a structurally rejected result', async () => {
+  generateDraft.mockResolvedValue({ ...draft, readyToApply: false })
+  const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
+  await flushPromises()
+  expect(modal.get('[role=alert]').text()).toContain('结构或接口契约')
+  expect(modal.get('footer .primary').attributes('disabled')).toBeDefined()
+})
+
+it('keeps Apply disabled across child file tab changes until overwrite is confirmed', async () => {
+  generateDraft.mockResolvedValue({ ...draft, ...changes })
+  const modal = mount(DesktopRtlStudioModal, {
+    props: { example: true, projectRoot: '/project' },
+  })
+  await flushPromises()
+  for (const index of [1, 0]) {
+    await modal.findAll('[role=tab]')[index].trigger('click')
+    expect(modal.get('[role=tabpanel] textarea').element).toHaveProperty(
+      'value',
+      [rtl, tb][index].content,
+    )
+    expect(modal.get('input[name=confirmOverwrite]').element).toHaveProperty(
+      'checked',
+      false,
+    )
+    expect(modal.get('footer .primary').attributes('disabled')).toBeDefined()
+    await modal.get('footer .primary').trigger('click')
+  }
+  expect(applyDraft).not.toHaveBeenCalled()
+})
+
+it('reports static checks only if simulation was skipped', async () => {
+  generateDraft.mockResolvedValue({
+    ...draft,
+    verificationPassed: true,
+    simulation: {
+      simulatorAvailable: false,
+      available: false,
+      passed: false,
+      summary: '未请求仿真',
+    },
+  })
+  const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
+  await flushPromises()
+  expect(modal.get('.verification [role=status]').text()).toContain('未运行仿真')
+  expect(modal.text()).not.toContain('冒烟 PASS')
+  useI18n().setLocale('en')
+  await flushPromises()
+  expect(modal.get('.verification [role=status]').text()).toContain(
+    'Simulation did not run',
+  )
 })
