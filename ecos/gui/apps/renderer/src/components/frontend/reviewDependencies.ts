@@ -2,8 +2,7 @@ import { checkOutcome, type reviewChecks } from './frontendSections'
 import { record, text } from './reviewMeasurements'
 
 type Check = (typeof reviewChecks)[number][0]
-type Prerequisite = 'yosys_precheck' | 'mapping'
-const labels = { yosys_precheck: 'Yosys precheck', mapping: 'Mapping & area' }
+export type Prerequisite = 'yosys_precheck' | 'mapping'
 
 // A failed check alone does not prove that another check depends on its
 // failure. In particular, missing SDC, absent tools and opt-outs are separate.
@@ -63,14 +62,6 @@ export function reviewDependencies(scope: Record<string, unknown> | undefined) {
     const prerequisite = direct(id)
     if (!prerequisite) return
     const cause = direct(prerequisite) ?? prerequisite
-    return {
-      cause,
-      label: labels[cause],
-      reason: reason(cause),
-      note:
-        'Blocked by ' +
-        labels[prerequisite] +
-        (cause !== prerequisite ? ' · ' + labels[cause] + ' required first' : ''),
-    }
+    return { cause, prerequisite, reason: reason(cause) }
   }
 }

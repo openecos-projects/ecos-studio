@@ -35,12 +35,14 @@
       </header>
       <p v-if="warning" role="alert"><i class="ri-alert-line"></i> {{ warning }}</p>
       <aside v-for="issue in blockers" :key="issue.cause" class="blocker" role="note">
-        <strong
-          ><i class="ri-alert-line" aria-hidden="true"></i> Resolve
-          {{ issue.label }} first</strong
-        >
-        <div v-if="issue.reason">{{ issue.reason }}</div>
-        <small>Blocked checks · {{ issue.affected.join(' · ') }}</small>
+        <strong>
+          <i class="ri-alert-line" aria-hidden="true"></i>
+          {{ t('frontendReviewResolveFirst', { check: prerequisiteLabel(issue.cause) }) }}
+        </strong>
+        <div v-if="issue.reason" data-user-content>{{ issue.reason }}</div>
+        <small>{{
+          t('frontendReviewBlockedChecks', { checks: issue.affected.join(' · ') })
+        }}</small>
       </aside>
       <template v-if="target === 'clockcross'">
         <header>
@@ -147,7 +149,7 @@ import { useReviewScope, type ReviewRun } from './useReviewScope'
 
 import { reviewTarget } from './selectedReview'
 import { checkOutcome, outcomes, reviewChecks } from './frontendSections'
-import { reviewDependencies } from './reviewDependencies'
+import { reviewDependencies, type Prerequisite } from './reviewDependencies'
 
 const props = defineProps<ReviewRun & { section?: string }>()
 const target = computed(() => props.section && reviewTarget(props.section))
@@ -246,6 +248,17 @@ function reviewGuidance(
   return ''
 }
 
+function prerequisiteLabel(id: Prerequisite) {
+  return id === 'mapping' ? ui('Mapping & area') : t('frontendReviewYosysPrecheck')
+}
+
+function blockerNote(prerequisite: Prerequisite, cause: Prerequisite) {
+  const check = prerequisiteLabel(prerequisite)
+  return prerequisite === cause
+    ? t('frontendReviewBlockedBy', { check })
+    : t('frontendReviewBlockedChain', { check, cause: prerequisiteLabel(cause) })
+}
+
 const rows = computed(() => {
   const checks = record(scope.value?.checks)
   const snapshot = record(props.report)
@@ -304,7 +317,7 @@ const rows = computed(() => {
       tone,
       icon,
       blocker,
-      note: blocker?.note || note,
+      note: blocker ? blockerNote(blocker.prerequisite, blocker.cause) : note,
       focus: hint?.focus,
       guidance: reviewGuidance(id, outcome, reason, text(check?.missing_tool)),
       reason,
@@ -322,8 +335,8 @@ const blockers = computed(() => {
   // Single-check snapshots already show their recorded blocker as an alert.
   if (props.snapshot?.warning && props.snapshot.selection.blocked_by) return []
   const issues = new Map<
-    string,
-    { cause: string; label: string; reason: string; affected: string[] }
+    Prerequisite,
+    { cause: Prerequisite; reason: string; affected: string[] }
   >()
   for (const { blocker, label, id } of rows.value) {
     if (
@@ -332,8 +345,8 @@ const blockers = computed(() => {
     )
       continue
     const issue = issues.get(blocker.cause)
-    if (issue) issue.affected.push(label)
-    else issues.set(blocker.cause, { ...blocker, affected: [label] })
+    if (issue) issue.affected.push(ui(label))
+    else issues.set(blocker.cause, { ...blocker, affected: [ui(label)] })
   }
   return [...issues.values()]
 })

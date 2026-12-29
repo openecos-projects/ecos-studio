@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useI18n } from '@/i18n'
 import FrontendReviewChecks from './FrontendReviewChecks.vue'
 
 const { read } = vi.hoisted(() => ({ read: vi.fn() }))
@@ -400,6 +401,33 @@ describe('Review dependencies', () => {
     await w.setProps({ section: 'cdc' })
     expect(w.get('.blocker').text()).toContain(reason)
     expect(w.get('.blocker').text()).not.toContain('OpenSTA')
+  })
+
+  it('updates blocker guidance on language changes and preserves tool diagnostics', async () => {
+    read.mockResolvedValue(available({ scope: { checks, outcomes } }))
+    const { locale, setLocale } = useI18n()
+    const original = locale.value
+    const w = mount(FrontendReviewChecks, { props })
+    try {
+      await flushPromises()
+      setLocale('zh-CN')
+      await flushPromises()
+      expect(w.get('.blocker strong').text()).toBe('请先解决“Yosys 预检查”的问题')
+      expect(w.get('.blocker small').text()).toContain('受阻检查 ·')
+      expect(w.get('.blocker small').text()).toContain('OpenSTA 时序分析')
+      expect(w.get('.blocker [data-user-content]').text()).toBe(reason)
+      expect(w.get('[data-check=mapping] .reason').text()).toBe('受阻于“Yosys 预检查”')
+      expect(w.get('[data-check=timing] .reason').text()).toBe(
+        '受阻于“映射与面积” · 请先解决“Yosys 预检查”的问题',
+      )
+      setLocale('en')
+      await flushPromises()
+      expect(w.get('.blocker strong').text()).toBe('Resolve Yosys precheck first')
+      expect(w.get('[data-check=timing] .full-reason').text()).toBe(checks.timing.reason)
+    } finally {
+      w.unmount()
+      setLocale(original)
+    }
   })
 
   it('isolates an independent mapping failure and excludes opt-outs and unresolved results', async () => {
