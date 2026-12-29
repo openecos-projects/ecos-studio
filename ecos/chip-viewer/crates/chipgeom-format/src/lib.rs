@@ -19,7 +19,8 @@ mod replay_object;
 pub mod transform;
 pub use clock_tree::*;
 pub use transform::{
-    normalize_rect, transform_instance_point, transform_instance_rect, transform_via_rect,
+    normalize_rect, orient_name, transform_instance_point, transform_instance_rect,
+    transform_via_rect,
 };
 
 pub type ShapeId = u64;

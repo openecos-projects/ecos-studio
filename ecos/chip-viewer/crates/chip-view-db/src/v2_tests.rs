@@ -89,11 +89,13 @@ layers=layers.txt
         "1\t1\trouting\tx\t2\t3\t4\tM1\n2\t2\tcut\ty\t2\t3\t4\tV1\n",
     )
     .unwrap();
-    fs::write(
-        dir.join("grids.txt"),
-        "track\t4\tx\t5\t20\t3\t3\tM1\ngcell\t7\ty\t12\t100\t2\t0\t\n",
-    )
-    .unwrap();
+    if !dir.join("grids.txt").exists() {
+        fs::write(
+            dir.join("grids.txt"),
+            "track\t4\tx\t5\t20\t3\t3\tM1\ngcell\t7\ty\t12\t100\t2\t0\t\n",
+        )
+        .unwrap();
+    }
     write::<u8>(&dir.join("payload.bin"), Payload, &[]);
     write::<WireSegmentRecord>(&dir.join("wires.bin"), Wires, &[]);
     write_via(&dir, flat_count + 1);
@@ -233,6 +235,43 @@ fn compact_routes_preserve_overlap_picking_cold_search_and_via_bounds() {
     fs::write(dir.join("grids.txt"), "").unwrap();
     fs::write(dir.join("geometry.manifest"), manifest).unwrap();
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    assert!(!db.is_layer_spatial_ready(1));
+    assert!(db.is_layer_spatial_ready(2));
+    let prefix = |n| db.try_query_layer_primitives_prefix(1, bbox, FullDetail, limits(n), |_| true);
+    assert!(prefix(3).is_none());
+    let sample = db.query_layer_primitives_sample(1, bbox, FullDetail, 4);
+    assert_eq!(
+        sample.iter().map(|p| p.shape_id).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert!(db.v2.as_ref().unwrap().wires.is_ready(2));
+    assert!(!db.v2.as_ref().unwrap().wires.is_ready(1));
+    assert_eq!(db.layer_index.initialized_spatial_tree_count(), 0);
+    db.layer_index.spatial_tree(db.snapshot.shapes(), 1);
+    assert!(
+        prefix(3).is_none(),
+        "a warm flat index must not hide cold wires"
+    );
+    db.prewarm_spatial_indexes();
+    assert!(db.is_layer_spatial_ready(1));
+    assert!(prefix(2).is_none());
+    assert_eq!(
+        prefix(3)
+            .unwrap()
+            .iter()
+            .map(|p| p.shape_id)
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert!(db
+        .try_query_layer_primitives_prefix(1, bbox, FullDetail, limits(2), |_| false)
+        .is_none());
+    let wire_hit = db.query_primitives_bounded("ig", None, 1, || true).unwrap();
+    assert_eq!(
+        wire_hit.hits[0].primitive.primitive,
+        PrimitiveRef::WireSegment(0)
+    );
+    assert!(!wire_hit.truncated);
     let pattern = Regex::new("^sig$").unwrap();
     let search = || {
         db.query_owner_name_pattern_bounded(
@@ -312,6 +351,10 @@ fn fixture(boundary: OwnerType, run: impl FnOnce(&ChipViewDb)) {
 }
 
 fn write_spatial_fixture(dir: &Path, boundary: OwnerType) {
+    write_spatial_fixture_with_master_size(dir, boundary, 201);
+}
+
+fn write_spatial_fixture_with_master_size(dir: &Path, boundary: OwnerType, rect_count: u32) {
     use GeometryFileKind::*;
     let owner = OwnerRef {
         owner_type: boundary as u8,
@@ -373,7 +416,7 @@ fn write_spatial_fixture(dir: &Path, boundary: OwnerType) {
             width: 20100,
             height: 100,
             rect_first: 1,
-            rect_count: 201,
+            rect_count,
             has_high_layers: 1,
             ..Default::default()
         },
@@ -386,11 +429,14 @@ fn write_spatial_fixture(dir: &Path, boundary: OwnerType) {
         local_rect: rect(0, -10, 20, 1),
         ..Default::default()
     }];
-    rects.extend((0..201).map(|i| MasterLocalRectRecord {
-        kind: 1,
-        layer_id: 129,
-        local_rect: rect(100 * i, 20, 100 * i + 2, 30),
-        ..Default::default()
+    rects.extend((0..rect_count).map(|i| {
+        let x = 100 * (i % 201) as i32;
+        MasterLocalRectRecord {
+            kind: 1,
+            layer_id: 129,
+            local_rect: rect(x, 20, x + 2, 30),
+            ..Default::default()
+        }
     }));
     let instances = [
         InstanceRecord {
@@ -465,6 +511,137 @@ fn write_via(dir: &Path, shape_id: ShapeId) {
         ViaInstances,
         &[placement],
         shape_id,
+    );
+}
+
+fn limits(max_candidates: usize) -> QueryPrefixLimits {
+    QueryPrefixLimits {
+        max_results: usize::MAX,
+        max_candidates,
+    }
+}
+
+#[test]
+fn shared_budget_includes_placements_hidden_parts_and_grid_candidates() {
+    fixture(OwnerType::Die, |db| {
+        let world = rect(-1000, -1000, 400000, 400000);
+        let query = |layer, mode, n| {
+            db.try_query_layer_primitives_prefix(layer, world, mode, limits(n), |_| true)
+        };
+        // Two placement envelopes + one detail + one via + three linear
+        // via rows (two off-layer) + three tracks. No source owns a fresh limit.
+        assert!(query(1, FullDetail, 9).is_none());
+        let hits = query(1, FullDetail, 10).unwrap();
+        assert_eq!(hits.len(), 5);
+        assert_eq!(
+            hits.iter().map(|p| p.primitive).collect::<Vec<_>>(),
+            db.query_layer_primitives(1, world, FullDetail)
+                .iter()
+                .map(|p| p.primitive)
+                .collect::<Vec<_>>()
+        );
+        assert!(db
+            .try_query_layer_primitives_prefix(
+                1,
+                world,
+                FullDetail,
+                QueryPrefixLimits {
+                    max_results: 4,
+                    ..limits(10)
+                },
+                |_| true
+            )
+            .is_none());
+        assert!(db
+            .try_query_layer_primitives_prefix(1, world, FullDetail, limits(9), |_| false)
+            .is_none());
+        assert_eq!(query(1, OverviewOnly, 7).unwrap().len(), 4);
+        assert!(query(2, FullDetail, 3).is_none());
+        assert_eq!(query(2, FullDetail, 4).unwrap().len(), 1);
+        assert!(query(129, FullDetail, 202).is_none());
+        assert_eq!(query(129, FullDetail, 203).unwrap().len(), 201);
+        assert!(query(129, OverviewOnly, 0).unwrap().is_empty());
+        assert!(query(65535, FullDetail, 0).unwrap().is_empty());
+        db.prewarm_layer_spatial_index(0);
+        assert!(query(0, OverviewOnly, 7).is_none());
+        assert_eq!(query(0, OverviewOnly, 8).unwrap().len(), 6);
+        assert!(!db.is_view_tiles_ready());
+        assert!(db.try_query_view_tiles(0, 1, world).is_none());
+        assert!(db.needs_view_tiles_prewarm());
+        db.prewarm_view_tiles();
+        assert!(!db.needs_view_tiles_prewarm());
+        let tiles = db.try_query_view_tiles(0, 1, world).unwrap();
+        assert!(!tiles.is_empty());
+        assert!(tiles.into_iter().map(std::ptr::from_ref).eq(db
+            .query_view_tiles(0, 1, world)
+            .into_iter()
+            .map(std::ptr::from_ref)));
+        let cell = db.resolve_shape_id(3).unwrap();
+        assert_eq!(db.primitive_master_name(&cell), Some("RAM"));
+        assert_eq!(db.primitive_orient(&cell), Some("R0"));
+        assert_eq!(
+            db.primitive_orient(&db.resolve_shape_id(2).unwrap()),
+            Some("R90")
+        );
+    });
+}
+
+#[test]
+fn oversized_rotated_master_charges_each_hidden_detail() {
+    snapshot_fixture(
+        1,
+        2,
+        2,
+        |dir| {
+            write_spatial_fixture_with_master_size(dir, OwnerType::Die, 32768);
+            ""
+        },
+        |db| {
+            let bbox = rect(1000, 1000, 1100, 21100);
+            let mut visited = 0;
+            let prefix =
+                db.try_query_layer_primitives_prefix(129, bbox, FullDetail, limits(32), |_| {
+                    visited += 1;
+                    false
+                });
+            assert!(prefix.is_none());
+            assert_eq!(visited, 31, "one probe went to the placement");
+            assert_eq!(
+                db.query_layer_primitives_sample(129, bbox, FullDetail, 32)
+                    .len(),
+                31
+            );
+        },
+    );
+}
+
+#[test]
+fn dense_grids_stop_at_the_first_excess_candidate() {
+    snapshot_fixture(
+        1,
+        2,
+        2,
+        |dir| {
+            write_spatial_fixture(dir, OwnerType::Die);
+            fs::write(dir.join("grids.txt"), "track\t4\tx\t5\t1\t100000\t3\tM1\n").unwrap();
+            ""
+        },
+        |db| {
+            let bbox = rect(5000, 0, 200000, 100);
+            let mut visited = 0;
+            let prefix =
+                db.try_query_layer_primitives_prefix(1, bbox, OverviewOnly, limits(17), |_| {
+                    visited += 1;
+                    false
+                });
+            assert!(prefix.is_none());
+            assert_eq!(visited, 17);
+            assert_eq!(
+                db.query_layer_primitives_sample(1, bbox, OverviewOnly, 17)
+                    .len(),
+                17
+            );
+        },
     );
 }
 
@@ -778,6 +955,8 @@ fn write_endpoints(dir: &Path) -> &'static str {
         (OwnerType::InstancePinPortShape, 13, "D[0]"),
         (OwnerType::InstanceBBox, 41, "left_alias"),
         (OwnerType::Via, 91, "alias_clk"),
+        (OwnerType::None, 0, "BUF"),
+        (OwnerType::None, 0, "master:STALE"),
     ]
     .map(|(kind, owner_id, name)| {
         let name_offset = names.len() as u64;
@@ -851,6 +1030,7 @@ fn write_endpoints(dir: &Path) -> &'static str {
         &[MasterGeomRecord {
             width: 20,
             height: 10,
+            name_id: 13,
             rect_count: 4,
             pin_rect_count: 3,
             layer_mask_low: 2,
@@ -875,6 +1055,7 @@ fn write_endpoints(dir: &Path) -> &'static str {
         InstanceRecord {
             shape_id: 6,
             name_id: 1,
+            local_name_id: 14,
             owner_id: 41,
             path0: 11,
             x: 100,
@@ -927,6 +1108,149 @@ fn write_endpoints(dir: &Path) -> &'static str {
     )
     .unwrap();
     "groups=groups.txt\nbuses=buses.txt\nconnectivity=connectivity.txt\n"
+}
+
+#[test]
+fn primitive_search_retains_pin_geometry_matched_aliases_and_cancellation() {
+    endpoint_fixture(|db| {
+        let check = || {
+            let search = |name, limit| {
+                db.query_primitives_bounded(name, None, limit, || true)
+                    .unwrap()
+            };
+            let pin = search("right/u/D[1]", 1);
+            assert!(!pin.truncated);
+            let hit = &pin.hits[0];
+            assert_eq!(hit.name, "right/u/D[1]");
+            assert_eq!(
+                hit.primitive.primitive,
+                PrimitiveRef::InstanceDetail {
+                    inst_idx: 1,
+                    local_rect_idx: 2
+                }
+            );
+            assert_eq!(hit.primitive.owner_type, OwnerType::InstancePinPortShape);
+            assert_eq!(hit.primitive.bbox, rect(302, 416, 306, 418));
+            let mixed = search("left/u/D[0]", 2);
+            assert!(!mixed.truncated);
+            assert_eq!(
+                mixed
+                    .hits
+                    .iter()
+                    .map(|h| h.primitive.shape_id)
+                    .collect::<Vec<_>>(),
+                [6, 3]
+            );
+            assert_eq!(search("right/u/D[0]", 2).hits.len(), 1);
+            assert_eq!(search("D[0]", 4).hits.len(), 4);
+            assert!(!search("D[0]", 4).truncated);
+            assert!(search("D[0]", 3).truncated);
+            assert!(search("D[0]", 0).truncated);
+            assert!(search("d[", 4).hits.is_empty());
+            assert_eq!(search("D[", 4).hits.len(), 4);
+            assert_eq!(search("alias_c", 1).hits[0].name, "alias_clk");
+            assert_eq!(search("left_a", 1).hits[0].name, "left_alias");
+            let only_pins = db
+                .query_primitives_bounded(
+                    "D[0]",
+                    Some(&[OwnerType::InstancePinPortShape]),
+                    4,
+                    || true,
+                )
+                .unwrap();
+            assert!(only_pins.hits.iter().all(|hit| hit.name == "D[0]"
+                && hit.primitive.owner_type == OwnerType::InstancePinPortShape));
+            assert!(db
+                .query_primitives_bounded("D[0]", None, 1, || false)
+                .is_none());
+        };
+        check();
+        assert!(db.name_index.get().is_none());
+        assert!(db.v2.as_ref().unwrap().pins.get().is_none());
+        db.prewarm_timing_endpoints();
+        check();
+    });
+}
+
+#[test]
+fn compact_groups_match_expansion_and_selected_owners_use_master_names() {
+    endpoint_fixture(|db| {
+        let mut counts = HashMap::new();
+        let mut groups = 0;
+        db.for_each_primitive_count_group(|g| {
+            groups += 1;
+            *counts.entry((g.layer_id, g.owner_type)).or_insert(0) += g.count;
+            if g.instance_index.is_some() {
+                assert_eq!(g.master_name, Some("BUF"));
+            }
+        });
+        assert_eq!(groups, 4 + 4 + 4 + 3);
+        let mut expected = HashMap::new();
+        for r in (0..4)
+            .map(PrimitiveRef::FlatShape)
+            .chain(db.instanced_refs())
+        {
+            let p = db.resolve_primitive(r).unwrap();
+            *expected.entry((p.layer_id, p.owner_type)).or_insert(0) += 1;
+        }
+        assert_eq!(counts, expected);
+        let mut selected = Vec::new();
+        db.for_each_owner_type_primitive(&[OwnerType::InstanceBBox, OwnerType::Blockage], |p| {
+            assert_eq!(db.primitive_master_name(&p), Some("BUF"));
+            selected.push((p.shape_id, db.primitive_orient(&p)));
+        });
+        assert_eq!(
+            selected,
+            [(6, Some("R0")), (8, Some("R90")), (9, Some("MY"))]
+        );
+    });
+}
+
+#[test]
+fn net_stream_deduplicates_direct_and_repeated_endpoint_parts_by_reference() {
+    snapshot_fixture(
+        4,
+        3,
+        1,
+        |dir| {
+            let metadata = write_endpoints(dir);
+            fs::write(dir.join("connectivity.txt"), "clk\tclock\tinstance\tleft/u\tD[0]\tBUF\tin\nclk\tclock\tinstance\tleft/u\tD[0]\tBUF\tin\nOUT\tsignal\tio\t\tOUT\t\tout\n").unwrap();
+            metadata
+        },
+        |db| {
+            let mut rows = Vec::new();
+            db.for_each_net_primitive("clk", |origin, p| rows.push((origin, p.primitive)));
+            assert_eq!(rows.len(), 7);
+            assert_eq!(rows.iter().map(|r| r.1).collect::<HashSet<_>>().len(), 7);
+            assert!(rows[..4].iter().all(|r| r.0 == NetPrimitiveOrigin::Direct));
+            assert!(rows[4..]
+                .iter()
+                .all(|r| r.0 == NetPrimitiveOrigin::Connected));
+            assert!(matches!(
+                rows[3].1,
+                PrimitiveRef::ViaPart {
+                    local_rect_idx: 2,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                rows[6].1,
+                PrimitiveRef::InstanceDetail {
+                    local_rect_idx: 1,
+                    ..
+                }
+            ));
+            let mut out = Vec::new();
+            db.for_each_net_primitive("OUT", |origin, p| out.push((origin, p.shape_id)));
+            assert_eq!(
+                out,
+                [
+                    (NetPrimitiveOrigin::Direct, 2),
+                    (NetPrimitiveOrigin::Direct, 4)
+                ]
+            );
+        },
+    );
 }
 
 #[test]

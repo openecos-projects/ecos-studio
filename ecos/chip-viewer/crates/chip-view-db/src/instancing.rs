@@ -160,7 +160,7 @@ impl InstanceSpatialIndex {
         viewport: Rect32,
         mode: PrimitiveDetailMode,
         limit: usize,
-    ) -> impl Iterator<Item = PrimitiveRef> + 'a {
+    ) -> impl Iterator<Item = Option<PrimitiveRef>> + 'a {
         self.tree
             .locate_in_envelope_intersecting(rect_envelope(viewport))
             .take(limit)
@@ -183,7 +183,7 @@ impl InstanceSpatialIndex {
                     .then(|| master_rects(s, master))
                     .into_iter()
                     .flat_map(|rows| rows.iter().enumerate())
-                    .filter_map(move |(i, local)| (local.layer_id == layer).then_some(i));
+                    .map(move |(i, local)| (local.layer_id == layer).then_some(i));
                 let indexed = (details && master.rect_count > LINEAR_RECT_LIMIT)
                     .then(|| self.masters[id].by_layer.get(&layer))
                     .flatten()
@@ -193,17 +193,17 @@ impl InstanceSpatialIndex {
                             viewport, inst, master,
                         )))
                     })
-                    .map(|local| local.index);
-                body.into_iter()
-                    .chain(halo)
-                    .chain(
-                        linear
-                            .chain(indexed)
-                            .map(move |i| PrimitiveRef::InstanceDetail {
-                                inst_idx,
-                                local_rect_idx: i as u32,
-                            }),
-                    )
+                    .map(|local| Some(local.index));
+                let parts = linear.chain(indexed).map(move |offset| {
+                    offset.map(|i| PrimitiveRef::InstanceDetail {
+                        inst_idx,
+                        local_rect_idx: i as u32,
+                    })
+                });
+                // The placement itself costs one probe, even if no part matches.
+                std::iter::once(None)
+                    .chain(body.into_iter().chain(halo).map(Some))
+                    .chain(parts)
             })
     }
 }
@@ -230,7 +230,7 @@ impl ViaSpatialIndex {
         layer: LayerId,
         viewport: Rect32,
         limit: usize,
-    ) -> impl Iterator<Item = PrimitiveRef> + 'a {
+    ) -> impl Iterator<Item = Option<PrimitiveRef>> + 'a {
         self.0
             .locate_in_envelope_intersecting(rect_envelope(viewport))
             .take(limit)
@@ -243,12 +243,12 @@ impl ViaSpatialIndex {
                 } else {
                     &[]
                 };
-                rows.iter().enumerate().filter_map(move |(i, local)| {
+                std::iter::once(None).chain(rows.iter().enumerate().map(move |(i, local)| {
                     (local.layer_id == layer).then_some(PrimitiveRef::ViaPart {
                         via_idx: hit.index as u32,
                         local_rect_idx: i as u32,
                     })
-                })
+                }))
             })
     }
 }
@@ -284,33 +284,11 @@ impl LogicalCounts {
 
     fn new(s: &GeometrySnapshot, grids: &SynthesizedGrids) -> Self {
         let mut result = Self::default();
-        let mut masters = vec![0; s.master_geometries().len()];
         let mut halos = 0;
-        for inst in s.instances() {
-            masters[inst.master_id as usize] += 1;
-            halos += usize::from(inst.has_halo != 0);
-        }
+        let masters = master_usage(s, |_, inst| halos += usize::from(inst.has_halo != 0));
         result.add(0, OwnerType::InstanceBBox, s.instances().len());
         result.add(0, OwnerType::InstanceHalo, halos);
-        for (master, n) in s.master_geometries().iter().zip(masters) {
-            for local in master_rects(s, master) {
-                let kind = if local.kind == 0 {
-                    OwnerType::InstancePinPortShape
-                } else {
-                    OwnerType::Obs
-                };
-                result.add(local.layer_id, kind, n);
-            }
-        }
-        let mut vias = vec![0; s.via_geometries().len()];
-        for via in s.via_instances() {
-            vias[via.via_master_id as usize] += 1;
-        }
-        for (master, n) in s.via_geometries().iter().zip(vias) {
-            for local in via_rects(s, master) {
-                result.add(local.layer_id, OwnerType::Via, n);
-            }
-        }
+        for_each_template_count(s, masters, |layer, kind, n| result.add(layer, kind, n));
         for line in &grids.lines {
             result.add(line.layer_id, line.kind, 1);
         }
@@ -318,10 +296,50 @@ impl LogicalCounts {
     }
 }
 
+// Collect multiplicities in the same pass as per-placement classification.
+pub(crate) fn master_usage(
+    s: &GeometrySnapshot,
+    mut visit: impl FnMut(usize, &InstanceRecord),
+) -> Vec<usize> {
+    let mut masters = vec![0; s.master_geometries().len()];
+    for (i, inst) in s.instances().iter().enumerate() {
+        masters[inst.master_id as usize] += 1;
+        visit(i, inst);
+    }
+    masters
+}
+
+// Count each template rectangle once, weighted by placement multiplicity.
+pub(crate) fn for_each_template_count(
+    s: &GeometrySnapshot,
+    masters: Vec<usize>,
+    mut add: impl FnMut(LayerId, OwnerType, usize),
+) {
+    for (master, n) in s.master_geometries().iter().zip(masters) {
+        for local in master_rects(s, master) {
+            let kind = if local.kind == 0 {
+                OwnerType::InstancePinPortShape
+            } else {
+                OwnerType::Obs
+            };
+            add(local.layer_id, kind, n);
+        }
+    }
+    let mut vias = vec![0; s.via_geometries().len()];
+    for via in s.via_instances() {
+        vias[via.via_master_id as usize] += 1;
+    }
+    for (master, n) in s.via_geometries().iter().zip(vias) {
+        for local in via_rects(s, master) {
+            add(local.layer_id, OwnerType::Via, n);
+        }
+    }
+}
+
 pub(crate) struct Instancing {
     instances: InstanceSpatialIndex,
     vias: ViaSpatialIndex,
-    wires: WireLayerIndex,
+    pub(crate) wires: WireLayerIndex,
     pub grids: SynthesizedGrids,
     pub ids: V2ShapeIdIndex,
     pub pins: OnceLock<crate::instance_pins::InstancePinIndex>,
@@ -363,6 +381,33 @@ impl Instancing {
 
     // Avoid visiting every placement on a full-chip query for a flat-only
     // layer, or every via when asking for layout geometry on layer zero.
+    // None represents work with no drawable reference: a placement probe or
+    // a linear scan of an off-layer row. Bounded callers charge both.
+    pub(crate) fn placement_candidates<'a>(
+        &'a self,
+        s: &'a GeometrySnapshot,
+        layer: LayerId,
+        viewport: Rect32,
+        mode: PrimitiveDetailMode,
+        limit: usize,
+    ) -> (
+        impl Iterator<Item = Option<PrimitiveRef>> + 'a,
+        impl Iterator<Item = Option<PrimitiveRef>> + 'a,
+    ) {
+        let cells = self.counts.instance_layers.contains(&layer)
+            && (layer == 0 || mode == PrimitiveDetailMode::FullDetail);
+        let vias = self.counts.via_layers.contains(&layer);
+        let instances = cells
+            .then(|| self.instances.query(s, layer, viewport, mode, limit))
+            .into_iter()
+            .flatten();
+        let vias = vias
+            .then(|| self.vias.query(s, layer, viewport, limit))
+            .into_iter()
+            .flatten();
+        (instances, vias)
+    }
+
     pub fn placement_refs<'a>(
         &'a self,
         s: &'a GeometrySnapshot,
@@ -371,24 +416,12 @@ impl Instancing {
         mode: PrimitiveDetailMode,
         limit: usize,
     ) -> impl Iterator<Item = PrimitiveRef> + 'a {
-        let cells = self.counts.instance_layers.contains(&layer)
-            && (layer == 0 || mode == PrimitiveDetailMode::FullDetail);
-        let vias = self.counts.via_layers.contains(&layer);
-        let instances = cells
-            .then(|| self.instances.query(s, layer, viewport, mode, limit))
-            .into_iter()
-            .flatten()
-            .take(limit);
+        let (instances, vias) = self.placement_candidates(s, layer, viewport, mode, limit);
         self.wires
             .query(s.wires(), layer, viewport)
             .take(limit)
-            .chain(instances)
-            .chain(
-                vias.then(|| self.vias.query(s, layer, viewport, limit))
-                    .into_iter()
-                    .flatten()
-                    .take(limit),
-            )
+            .chain(instances.flatten().take(limit))
+            .chain(vias.flatten().take(limit))
     }
 
     pub fn layer_counts(&self) -> &BTreeMap<LayerId, usize> {
