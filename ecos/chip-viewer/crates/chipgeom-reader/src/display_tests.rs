@@ -51,6 +51,20 @@ fn table_file(
 }
 
 #[test]
+fn decoded_records_bytes_counts_only_compressed_data_and_index_without_inflating() {
+    for (data, expected) in [
+        (file(RECORDS_ZLIB, 2, &[1, 2], &[0, 1, 2]), 2 + 3 * 8),
+        (file(RECORDS_ZLIB, 0, &[], &[0]), 8),
+        (file(RECORDS, 2, &[1, 2], &[0, 1, 2]), 0),
+        (file(CELLS, 1, &[0; CELL_SIZE], &[]), 0),
+    ] {
+        let asset = DisplayAsset::open(data.path()).unwrap();
+        assert_eq!(asset.decoded_records_bytes(), expected);
+        assert!(asset.decoded.get().is_none());
+    }
+}
+
+#[test]
 fn counts_skip_inflation_and_first_access_releases_the_asset() {
     let data = file(RECORDS_ZLIB, 3, &[1, 2, 3], &[0, 1, 2, 3]);
     let table = LazyDisplayTable::<u8>::open(

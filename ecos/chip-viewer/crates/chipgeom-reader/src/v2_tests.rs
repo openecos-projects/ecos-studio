@@ -9,10 +9,14 @@ use chipgeom_format::{
     GeometrySidMapRecord, InstanceRecord, MasterGeomRecord, MasterLocalRectRecord, OwnerRef,
     OwnerType, Rect32, ShapeRecord, ShapeState, ViaInstanceRecord, ViaLocalRectRecord,
     ViaMasterGeomRecord, WireSegmentRecord, CLOCK_NODE_OWNER_VALID, CLOCK_TREE_SCHEMA_VERSION,
-    GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC, GEOMETRY_SCHEMA_VERSION_V2,
+    GEOMETRY_FILE_FLAG_ZLIB, GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC,
+    GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
 };
 
-use crate::{read_clock_tree, read_die_bounds, read_manifest, ClockTreeOwner, GeometrySnapshot};
+use crate::{
+    read_clock_tree, read_clock_tree_summary, read_die_bounds, read_manifest, ClockTreeOwner,
+    GeometrySnapshot,
+};
 
 const MANIFEST: &str = "schema_version=2
 shape_count=1
@@ -367,7 +371,9 @@ fn rejects_invalid_template_ranges_and_instance_references() {
 
 fn add_clock_tree(dir: &Path, owner_index: u32) {
     use GeometryFileKind::*;
+    let strings = b"clk";
     let meta = ClockTreeMetaRecord {
+        string_size: strings.len() as u64,
         schema_version: CLOCK_TREE_SCHEMA_VERSION,
         stage: ClockTreeStage::Cts as u16,
         status: ClockTreeStatus::TopologyOnly as u16,
@@ -376,6 +382,7 @@ fn add_clock_tree(dir: &Path, owner_index: u32) {
         ..Default::default()
     };
     let clock = ClockRecord {
+        name_size: strings.len() as u32,
         master_clock_id: u32::MAX,
         node_count: 1,
         ..Default::default()
@@ -410,7 +417,7 @@ fn add_clock_tree(dir: &Path, owner_index: u32) {
     write_records(dir, "ct_nodes", ClockTreeNodes, &[node]);
     write_records::<chipgeom_format::ClockEdgeRecord>(dir, "ct_edges", ClockTreeEdges, &[]);
     write_records::<chipgeom_format::ClockTimingRecord>(dir, "ct_timing", ClockTreeTiming, &[]);
-    write_records::<u8>(dir, "ct_strings", ClockTreeStrings, &[]);
+    write_records(dir, "ct_strings", ClockTreeStrings, strings);
     fs::write(
         dir.join("geometry.manifest"),
         format!(
@@ -434,8 +441,161 @@ pub(crate) fn compress(bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn clock_tree_summary_reads_v1_with_a_59_byte_string_table() {
+    let dir = tempfile::tempdir().unwrap();
+    add_clock_tree(dir.path(), 0);
+    let path = dir.path().join("geometry.manifest");
+    let text = fs::read_to_string(&path).unwrap().replacen(
+        "schema_version=2",
+        "schema_version=1\nview=geometry.view.bin",
+        1,
+    );
+    fs::write(&path, text).unwrap();
+    let manifest = read_manifest(&path).unwrap();
+    for file in manifest.clock_tree_side_files() {
+        let mut bytes = fs::read(file).unwrap();
+        bytemuck::from_bytes_mut::<GeometryFileHeader>(&mut bytes[..GEOMETRY_FILE_HEADER_SIZE])
+            .schema_version = GEOMETRY_SCHEMA_VERSION;
+        fs::write(file, bytes).unwrap();
+    }
+    let strings = manifest.clock_tree_strings.as_ref().unwrap();
+    assert_eq!(fs::metadata(strings).unwrap().len(), 59);
+    let tree = read_clock_tree(&manifest).unwrap().unwrap();
+    assert_eq!(tree.clock_name(&tree.clocks[0]), Some("clk"));
+    assert_eq!(read_clock_tree_summary(&manifest).unwrap(), Some(tree.meta));
+}
+
+#[test]
+fn clock_tree_summary_distinguishes_absent_incomplete_and_missing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = fixture(dir.path());
+    let absent = read_manifest(&path).unwrap();
+    assert_eq!(read_clock_tree_summary(&absent).unwrap(), None);
+    fs::write(&path, format!("{MANIFEST}clock_tree_schema_version=1\n")).unwrap();
+    let incomplete = read_manifest(&path).unwrap();
+    assert!(read_clock_tree_summary(&incomplete)
+        .unwrap_err()
+        .to_string()
+        .contains("incomplete"));
+
+    add_clock_tree(dir.path(), 1);
+    let manifest = read_manifest(&path).unwrap();
+    fs::remove_file(manifest.clock_tree_edges.as_ref().unwrap()).unwrap();
+    assert!(read_clock_tree_summary(&manifest).is_err());
+}
+
+#[test]
+fn clock_tree_summary_and_snapshot_reject_mixed_epochs_and_bad_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    add_clock_tree(dir.path(), 1);
+    let manifest = read_manifest(&dir.path().join("geometry.manifest")).unwrap();
+    let mut mixed = manifest.clone();
+    let other = dir.path().join("other");
+    fs::create_dir(&other).unwrap();
+    let timing = other.join("geometry.ct_timing.bin");
+    fs::copy(manifest.clock_tree_timing.as_ref().unwrap(), &timing).unwrap();
+    mixed.clock_tree_timing = Some(timing);
+    let check = |manifest: &crate::GeometryManifest, reason: &str| {
+        let summary = read_clock_tree_summary(manifest).unwrap_err().to_string();
+        assert!(summary.contains(reason), "{summary}");
+        assert_eq!(read_clock_tree(manifest).unwrap_err().to_string(), summary);
+    };
+    check(&mixed, "one epoch");
+    let meta = manifest.clock_tree_meta.as_ref().unwrap();
+    let original = fs::read(meta).unwrap();
+    for (offset, reason) in [
+        (offset_of!(GeometryFileHeader, record_count), "record shape"),
+        (
+            GEOMETRY_FILE_HEADER_SIZE + offset_of!(ClockTreeMetaRecord, stage),
+            "stage",
+        ),
+        (
+            GEOMETRY_FILE_HEADER_SIZE + offset_of!(ClockTreeMetaRecord, root_count),
+            "payload length",
+        ),
+    ] {
+        let mut bytes = original.clone();
+        bytes[offset] = u8::MAX;
+        fs::write(meta, bytes).unwrap();
+        check(&manifest, reason);
+    }
+}
+
+#[test]
+fn clock_tree_summary_rejects_invalid_sibling_headers_counts_and_lengths() {
+    let dir = tempfile::tempdir().unwrap();
+    add_clock_tree(dir.path(), 1);
+    let manifest = read_manifest(&dir.path().join("geometry.manifest")).unwrap();
+    let path = manifest.clock_tree_nodes.as_ref().unwrap();
+    let original = fs::read(path).unwrap();
+    let reject = |bytes: &[u8]| {
+        fs::write(path, bytes).unwrap();
+        assert!(read_clock_tree_summary(&manifest).is_err());
+    };
+    for offset in [
+        offset_of!(GeometryFileHeader, magic),
+        offset_of!(GeometryFileHeader, header_size),
+        offset_of!(GeometryFileHeader, schema_version),
+        offset_of!(GeometryFileHeader, file_kind),
+        offset_of!(GeometryFileHeader, flags),
+        offset_of!(GeometryFileHeader, record_size),
+        offset_of!(GeometryFileHeader, payload_size),
+    ] {
+        let mut bytes = original.clone();
+        bytes[offset] ^= 2;
+        reject(&bytes);
+    }
+    reject(&original[..GEOMETRY_FILE_HEADER_SIZE - 1]);
+    reject(&original[..original.len() - 1]);
+    reject(&[original.as_slice(), &[0]].concat());
+
+    // Internally consistent table, but the metadata declares one node.
+    write_records::<ClockNodeRecord>(
+        dir.path(),
+        "ct_nodes",
+        GeometryFileKind::ClockTreeNodes,
+        &[],
+    );
+    assert!(read_clock_tree_summary(&manifest).is_err());
+    assert!(read_clock_tree(&manifest).is_err());
+
+    // Matching counts must not let an overflowing byte length wrap to zero.
+    let count = 1_u64 << 63;
+    let meta = manifest.clock_tree_meta.as_ref().unwrap();
+    let mut bytes = fs::read(meta).unwrap();
+    let start = GEOMETRY_FILE_HEADER_SIZE + offset_of!(ClockTreeMetaRecord, node_count);
+    bytes[start..start + 8].copy_from_slice(&count.to_le_bytes());
+    fs::write(meta, bytes).unwrap();
+    let mut header: GeometryFileHeader = bytemuck::pod_read_unaligned(&fs::read(path).unwrap());
+    header.record_count = count;
+    reject(bytemuck::bytes_of(&header));
+}
+
+#[test]
+fn clock_tree_summary_requires_nonempty_compressed_siblings_but_does_not_inflate_them() {
+    let dir = tempfile::tempdir().unwrap();
+    add_clock_tree(dir.path(), 1);
+    let manifest = read_manifest(&dir.path().join("geometry.manifest")).unwrap();
+    let expected = read_clock_tree(&manifest).unwrap().unwrap().meta;
+    let file = manifest.clock_tree_nodes.as_ref().unwrap();
+    let mut bytes = fs::read(file).unwrap();
+    bytes.truncate(GEOMETRY_FILE_HEADER_SIZE);
+    let header = bytemuck::from_bytes_mut::<GeometryFileHeader>(&mut bytes);
+    header.flags = GEOMETRY_FILE_FLAG_ZLIB;
+    fs::write(file, &bytes).unwrap();
+    assert!(read_clock_tree_summary(&manifest).is_err());
+    bytes.push(0); // Not a valid stream, but a catalog read only checks the header.
+    fs::write(file, &bytes).unwrap();
+    assert_eq!(read_clock_tree_summary(&manifest).unwrap(), Some(expected));
+    assert!(read_clock_tree(&manifest).is_err());
+    bytes[offset_of!(GeometryFileHeader, payload_size)] ^= 1;
+    fs::write(file, bytes).unwrap();
+    assert!(read_clock_tree_summary(&manifest).is_err());
+}
+
+#[test]
 fn compressed_v2_snapshot_with_virtual_clock_owners_and_compact_routes() {
-    use chipgeom_format::{transform_via_rect, GEOMETRY_FILE_FLAG_ZLIB};
+    use chipgeom_format::transform_via_rect;
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let path = fixture(dir);
@@ -483,9 +643,11 @@ fn compressed_v2_snapshot_with_virtual_clock_owners_and_compact_routes() {
         snapshot.via_instances()[0].world_bbox(&snapshot.via_geometries()[0]),
         transform_via_rect(snapshot.via_geometries()[0].local_bbox, 20, -4, 3)
     );
+    let tree = snapshot.clock_tree().unwrap().unwrap();
+    assert_eq!(tree.nodes[0].owner_index, 2);
     assert_eq!(
-        snapshot.clock_tree().unwrap().unwrap().nodes[0].owner_index,
-        2
+        read_clock_tree_summary(snapshot.manifest()).unwrap(),
+        Some(tree.meta)
     );
     assert_eq!(
         read_die_bounds(snapshot.manifest()).unwrap(),

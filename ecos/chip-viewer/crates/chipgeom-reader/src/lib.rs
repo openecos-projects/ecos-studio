@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use chipgeom_format::{
-    GeometryDeltaRecord, GeometryFileKind, GeometryMetaRecord, GeometryNameRecord,
-    GeometrySidMapRecord, GeometryViewTileRecord, NameId, OwnerRef, ShapeRecord,
-    GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
+    ClockTreeMetaRecord, GeometryDeltaRecord, GeometryFileKind, GeometryMetaRecord,
+    GeometryNameRecord, GeometrySidMapRecord, GeometryViewTileRecord, NameId, OwnerRef,
+    ShapeRecord, GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
 };
 use memmap2::{Mmap, MmapOptions};
 use thiserror::Error;
@@ -669,6 +669,15 @@ pub fn read_clock_tree(manifest: &GeometryManifest) -> Result<Option<ClockTreeSn
         ClockTreeRead::Available(snapshot) => Ok(Some(*snapshot)),
         ClockTreeRead::Invalid(message) => anyhow::bail!("{message}"),
     }
+}
+
+/// Read optional clock-tree metadata without decoding the four sibling tables.
+///
+/// Returns `None` when the extension is absent. Invalid manifests, metadata or
+/// sibling headers produce an error. Use [`read_clock_tree`] to also validate
+/// sibling payloads and references between records.
+pub fn read_clock_tree_summary(manifest: &GeometryManifest) -> Result<Option<ClockTreeMetaRecord>> {
+    clock_tree::read_summary(manifest)
 }
 
 /// Read the first live die rectangle using only the shape and owner tables.

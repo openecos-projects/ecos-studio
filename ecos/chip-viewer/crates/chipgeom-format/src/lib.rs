@@ -522,6 +522,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn display_records_encodings_exclude_cells_and_unknown_values() {
+        use display::{is_records_encoding, CELLS, RECORDS, RECORDS_ZLIB};
+
+        assert!(is_records_encoding(RECORDS));
+        assert!(is_records_encoding(RECORDS_ZLIB));
+        for value in [CELLS, 0, u32::MAX] {
+            assert!(!is_records_encoding(value));
+        }
+    }
+
+    #[test]
     fn c_layout_sizes_match_cpp_snapshot_schema() {
         assert_eq!(core::mem::size_of::<GeometryFileHeader>(), 56);
         assert_eq!(core::mem::size_of::<ShapeRecord>(), 56);
