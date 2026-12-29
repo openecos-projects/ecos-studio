@@ -835,6 +835,11 @@ function getDesktopServices() {
       studio: new DesktopRtlStudioService(copilotService.rtlProvider(), assess),
       policy: () => copilotService.workspacePolicy(),
       authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
+      managedWorkspaceRoots: () => workspaceService.managedWorkspaceRoots(),
+      windowGeneration: () => workspaceService.windowGeneration(),
+      recordManagedWorkspaceRoots: (owner, roots) =>
+        workspaceService.recordManagedWorkspaceRoots(owner, roots),
+      managedWorkspace: () => workspaceService.managedWorkspaceScope(),
       register: (root) => workspaceService.registerProjectManagementReadRoot(root),
       defaultPdk: async () =>
         selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,

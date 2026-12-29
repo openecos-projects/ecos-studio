@@ -12,7 +12,7 @@ import {
 } from '@ecos-studio/shared'
 import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 
-const PROJECT_MAX_BYTES = 4 * 1024 * 1024
+export const PROJECT_MAX_BYTES = 4 * 1024 * 1024
 const FLOW_MAX_BYTES = 4 * 1024 * 1024
 const WORKSPACE_COMMANDS_MAX_BYTES = 4 * 1024 * 1024
 const WORKSPACE_CREATE_OPERATIONS = new Set(['create', 'derive', 'refresh'])
@@ -45,6 +45,10 @@ export async function readProjectManifest(projectRoot: string): Promise<ProjectM
   if (!(await stat(root)).isDirectory())
     throw new Error('Project root is not a directory.')
   const raw = await readBoundedJson(join(root, 'project.json'), PROJECT_MAX_BYTES)
+  return projectManifestFromRaw(raw, root)
+}
+
+export function projectManifestFromRaw(raw: unknown, root: string): ProjectManifest {
   if (!isProjectManifest(raw)) throw new Error('Project Manifest is invalid.')
   const manifest = projectManifestForPresentation(raw, root)
   if (manifest.mpc?.contract_version === 'mpc66_v1') {

@@ -1,4 +1,4 @@
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 import {
   type PdkDetectedFiles,
@@ -6,7 +6,7 @@ import {
   type ScannedPdkDirectory,
 } from '@ecos-studio/shared'
 import { requireWindowScopeId } from './windowScopeContext'
-import { isPathWithinRoot } from './pathScope'
+import { isPathWithinRoot, resolveWorkspaceFilesystemPath } from './pathScope'
 import { normalizeFrontendFilelistToken } from './frontendFilelist'
 import { canonicalPdkFamilyId } from './ics55Pdk'
 
@@ -29,7 +29,7 @@ interface ProjectReadScope {
 
 interface RegisteredRoot {
   path: string
-  owner?: { projectRoot: string; controller: AbortController }
+  owner?: { projectRoot: string; workspaceRoots: string[]; controller: AbortController }
 }
 
 function codedError(message: string, code: string): Error {
@@ -167,9 +167,10 @@ async function manifestWorkspaceRoots(
   return await Promise.all(
     manifest.workspaces.map(async (workspace) => {
       const absolute = isAbsolute(workspace.workspace_path)
-      const workspacePath = absolute
-        ? resolve(workspace.workspace_path)
-        : resolve(projectRoot, workspace.workspace_path)
+      const workspacePath = await resolveWorkspaceFilesystemPath(
+        projectRoot,
+        workspace.workspace_path,
+      )
       if (!absolute && !isPathWithinRoot(workspacePath, projectRoot)) {
         throw new Error(
           'Project read root manifest contains a relative workspace path escape',
@@ -291,8 +292,13 @@ function getPathLeafName(path: string): string | null {
 }
 
 export class ProjectScopeService {
+  private readonly windowGenerationByWindowId = new Map<number, number>()
   private readonly rootsByWindowId = new Map<number, RegisteredRoot>()
   private readonly readScopesByWindowId = new Map<number, ProjectReadScope>()
+  private readonly verifiedWorkspaceRootsByWindowId = new Map<
+    number,
+    Map<string, string[]>
+  >()
   private readonly projectManagementReadScopesByWindowId = new Map<
     number,
     ProjectReadScope
@@ -397,6 +403,71 @@ export class ProjectScopeService {
     }
   }
 
+  windowGeneration(windowId = requireWindowScopeId()): number {
+    return this.windowGenerationByWindowId.get(windowId) ?? 0
+  }
+
+  private assertGeneration(windowId: number, generation: number) {
+    if (this.windowGeneration(windowId) !== generation)
+      throw projectRootNotRegisteredError()
+  }
+
+  // Workspace exclusions outlive replaceable read grants and owner snapshots.
+  // A local manifest at a destination cannot turn it back into a Studio project.
+  private recordVerifiedWorkspaceRoots(
+    windowId: number,
+    generation: number,
+    ownerRoot: string,
+    workspaceRoots: readonly string[],
+  ) {
+    if (this.windowGeneration(windowId) !== generation) return
+    const owners =
+      this.verifiedWorkspaceRootsByWindowId.get(windowId) ?? new Map<string, string[]>()
+    owners.set(
+      ownerRoot,
+      uniquePaths([...(owners.get(ownerRoot) ?? []), ...workspaceRoots]),
+    )
+    this.verifiedWorkspaceRootsByWindowId.set(windowId, owners)
+  }
+
+  recordManagedWorkspaceRoots(
+    ownerRoot: string,
+    workspaceRoots: readonly string[],
+  ): void {
+    const windowId = requireWindowScopeId()
+    this.recordVerifiedWorkspaceRoots(
+      windowId,
+      this.windowGeneration(windowId),
+      resolve(ownerRoot),
+      workspaceRoots.map((root) => resolve(ownerRoot, root)),
+    )
+  }
+
+  private async inspectOwner(windowId: number, generation: number, root: string) {
+    if (!this.loadProjectManifest) return
+    try {
+      // A workspace without a manifest must not trigger backend project discovery.
+      if (!(await lstat(join(root, 'project.json'))).isFile()) return
+      const manifest = await this.loadProjectManifest(root)
+      const roots = await manifestWorkspaceRoots(manifest, root)
+      this.recordVerifiedWorkspaceRoots(windowId, generation, root, roots)
+    } catch {
+      // Direct registration also supports legacy workspaces without project.json.
+    }
+  }
+
+  managedWorkspaceRoots(): string[] {
+    const windowId = requireWindowScopeId()
+    const active = this.rootsByWindowId.get(windowId)
+    const verified = this.verifiedWorkspaceRootsByWindowId.get(windowId)
+    return uniquePaths([
+      ...Array.from(verified?.values() ?? []).flat(),
+      ...(active?.owner ? [active.path, ...active.owner.workspaceRoots] : []),
+      ...(this.readScopesByWindowId.get(windowId)?.workspaceRoots ?? []),
+      ...(this.projectManagementReadScopesByWindowId.get(windowId)?.workspaceRoots ?? []),
+    ])
+  }
+
   private replaceRegisteredRoot(windowId: number, path?: string): void {
     const previous = this.rootsByWindowId.get(windowId)
     if (path) this.rootsByWindowId.set(windowId, { path })
@@ -406,6 +477,7 @@ export class ProjectScopeService {
 
   async registerProjectRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
+    const generation = this.windowGeneration(windowId)
     const canonicalPath = await this.resolveProjectRoot(path)
     const candidateExtraRoots = (await detectFrontendExtraRoots(canonicalPath)).filter(
       (root) => isSafeExternalReadRoot(root, canonicalPath),
@@ -421,6 +493,8 @@ export class ProjectScopeService {
       (candidate) => !approvedRoots.some((root) => pathsEqual(candidate, root)),
     )
 
+    await this.inspectOwner(windowId, generation, canonicalPath)
+    this.assertGeneration(windowId, generation)
     if (this.getRegisteredProjectRoot(windowId) !== canonicalPath)
       this.replaceRegisteredRoot(windowId, canonicalPath)
     this.extraRootsByWindowId.set(windowId, approvedRoots)
@@ -475,6 +549,7 @@ export class ProjectScopeService {
    */
   async registerProjectReadRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
+    const generation = this.windowGeneration(windowId)
     const registration = this.rootsByWindowId.get(windowId)
     if (!registration) {
       throw projectRootNotRegisteredError()
@@ -513,12 +588,16 @@ export class ProjectScopeService {
 
     if (this.rootsByWindowId.get(windowId) !== registration)
       throw projectRootNotRegisteredError()
+    this.recordVerifiedWorkspaceRoots(windowId, generation, canonicalPath, workspaceRoots)
     if (registration.owner?.projectRoot !== canonicalPath) {
       registration.owner?.controller.abort()
       registration.owner = {
         projectRoot: canonicalPath,
+        workspaceRoots,
         controller: new AbortController(),
       }
+    } else {
+      registration.owner.workspaceRoots = workspaceRoots
     }
     this.readScopesByWindowId.set(windowId, {
       projectRoot: canonicalPath,
@@ -537,6 +616,7 @@ export class ProjectScopeService {
    */
   async registerProjectManagementReadRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
+    const generation = this.windowGeneration(windowId)
     const canonicalPath = await this.resolveProjectRoot(path)
     let manifest: ProjectManifest
     try {
@@ -552,6 +632,8 @@ export class ProjectScopeService {
       )
     }
     const workspaceRoots = await manifestWorkspaceRoots(manifest, canonicalPath)
+    this.assertGeneration(windowId, generation)
+    this.recordVerifiedWorkspaceRoots(windowId, generation, canonicalPath, workspaceRoots)
 
     this.projectManagementReadScopesByWindowId.set(windowId, {
       projectRoot: canonicalPath,
@@ -562,27 +644,56 @@ export class ProjectScopeService {
 
   async authorizeProjectManagementReadRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
+    const generation = this.windowGeneration(windowId)
     const canonicalPath = await this.resolveProjectRoot(path)
-    if (
+    this.assertGeneration(windowId, generation)
+    const hasExactScope = () =>
       this.getRegisteredProjectRoot(windowId) === canonicalPath ||
       this.readScopesByWindowId.get(windowId)?.projectRoot === canonicalPath ||
       this.projectManagementReadScopesByWindowId.get(windowId)?.projectRoot ===
         canonicalPath
-    ) {
+    if (hasExactScope()) {
+      if (this.loadProjectManifest) {
+        let workspaceRoots: string[] | undefined
+        try {
+          const manifest = await this.loadProjectManifest(canonicalPath)
+          workspaceRoots = await manifestWorkspaceRoots(manifest, canonicalPath)
+        } catch {
+          // An authorized legacy workspace may have no project manifest.
+        }
+        this.assertGeneration(windowId, generation)
+        if (!hasExactScope())
+          throw projectPathAccessDeniedError(canonicalPath, 'project management scope')
+        if (workspaceRoots)
+          this.recordVerifiedWorkspaceRoots(
+            windowId,
+            generation,
+            canonicalPath,
+            workspaceRoots,
+          )
+      }
       return canonicalPath
     }
 
     // Project Management may inspect the project that owns the active workspace.
     // The active root is a workspace after opening one, so exact-root checks above
     // cannot authorize its containing project.
-    const activeRoot = this.getRegisteredProjectRoot(windowId)
-    if (activeRoot && this.loadProjectManifest) {
+    const activeRegistration = this.rootsByWindowId.get(windowId)
+    if (activeRegistration && this.loadProjectManifest) {
       try {
         const manifest = await this.loadProjectManifest(canonicalPath)
         const workspaceRoots = await manifestWorkspaceRoots(manifest, canonicalPath)
         if (
-          workspaceRoots.some((workspaceRoot) => pathsEqual(workspaceRoot, activeRoot))
+          this.windowGeneration(windowId) === generation &&
+          this.rootsByWindowId.get(windowId) === activeRegistration &&
+          workspaceRoots.some((root) => pathsEqual(root, activeRegistration.path))
         ) {
+          this.recordVerifiedWorkspaceRoots(
+            windowId,
+            generation,
+            canonicalPath,
+            workspaceRoots,
+          )
           return canonicalPath
         }
       } catch {
@@ -602,11 +713,13 @@ export class ProjectScopeService {
   }
 
   clearWindow(windowId: number): void {
+    this.windowGenerationByWindowId.set(windowId, this.windowGeneration(windowId) + 1)
     this.replaceRegisteredRoot(windowId)
     this.extraRootsByWindowId.delete(windowId)
     this.pendingExtraRootsByWindowId.delete(windowId)
     this.readScopesByWindowId.delete(windowId)
     this.projectManagementReadScopesByWindowId.delete(windowId)
+    this.verifiedWorkspaceRootsByWindowId.delete(windowId)
   }
 
   async requestProjectPathAccess(path: string): Promise<string> {

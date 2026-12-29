@@ -26,9 +26,13 @@ it('opens desktop entries and delegates the expert action to the shell wizard', 
   stop = installDomTranslator(hub.element)
   const initial = hub.text()
   expect(initial).not.toMatch(/\p{Script=Han}/u)
+  expect(initial).toContain('static checks and a smoke simulation')
+  expect(initial).toContain('55nm physical implementation')
   expect(initial).toContain('Detect the top module and clock')
   setLocale('zh-CN')
   await nextTick()
+  expect(hub.text()).toContain('AI 生成可仿真 RTL 草案，自动执行静态检查与冒烟仿真')
+  expect(hub.text()).not.toContain('生成可综合 RTL')
   expect(hub.text()).toContain('自动识别顶层与时钟，一键创建工作区并进入 ECC 后端流片')
   expect(hub.text()).toContain(
     `浏览 ${BUILTIN_DEMO_TEMPLATES.length + courseLabs.length} 个示范用例`,

@@ -26,3 +26,19 @@ it('passes demo options and returns the new workspace location', async () => {
   await expect(aiWorkspaceApi.createDemoProject(request)).resolves.toEqual(result)
   expect(createDemoProject).toHaveBeenCalledWith(request)
 })
+
+it('forwards project context and preview requests without modifying their contents', async () => {
+  const loadProjectRtlContext = vi.fn().mockResolvedValue({ files: [] })
+  const previewDraft = vi.fn().mockResolvedValue({ filePreviews: [] })
+  vi.stubGlobal('window', {
+    ecosDesktop: { aiWorkspace: { loadProjectRtlContext, previewDraft } },
+  })
+  const projectRoot = '/demo'
+  const input = { projectRoot, files: [], syncProjectConfig: { topModule: 'chip' } }
+  await expect(aiWorkspaceApi.loadProjectRtlContext({ projectRoot })).resolves.toEqual({
+    files: [],
+  })
+  await expect(aiWorkspaceApi.previewDraft(input)).resolves.toEqual({ filePreviews: [] })
+  expect(loadProjectRtlContext).toHaveBeenCalledWith({ projectRoot })
+  expect(previewDraft).toHaveBeenCalledWith(input)
+})

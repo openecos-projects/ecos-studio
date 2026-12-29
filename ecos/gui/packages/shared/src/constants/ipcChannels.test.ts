@@ -106,6 +106,8 @@ it('namespaces the complete AI workspace contract', () => {
     'ai-workspace:inspect-local-rtl',
     'ai-workspace:create-project-from-intake',
     'ai-workspace:create-demo-project',
+    'ai-workspace:load-project-rtl-context',
+    'ai-workspace:preview-draft',
     'ai-workspace:generate-draft',
     'ai-workspace:simulate-draft',
     'ai-workspace:apply-draft',

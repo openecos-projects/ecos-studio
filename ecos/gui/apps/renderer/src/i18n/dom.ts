@@ -58,7 +58,7 @@ const protectedSelectors = [
   '.terminal-output',
   '.diff-line',
   '.ecos-ai [role="tab"]',
-  '.ecos-ai .wave tbody',
+  '.ecos-ai .wave tbody td:not(:last-child)',
 ]
 const protectedTree = protectedSelectors.join(',')
 const protectedClasses = new Set(
@@ -104,7 +104,15 @@ export function installDomTranslator(root: Element = document.body) {
       return
     }
     if (!(node instanceof Element)) return
-    if (!restore && node.matches(protectedTree)) return
+    if (!restore && node.matches(protectedTree)) {
+      // Draft tabs contain a user filename and a separate, static file-kind
+      // label. Translate only that label, leaving the path and attributes alone.
+      if (node.matches('.ecos-ai button[role="tab"]')) {
+        const kind = node.querySelector(':scope > small')
+        if (kind?.textContent === '测试台') visit(kind)
+      }
+      return
+    }
     for (const key of attributes) update(node, key, restore)
     for (const child of node.childNodes) visit(child, restore)
   }

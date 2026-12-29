@@ -10,11 +10,13 @@ export async function ensureSourceParent(
   root: string,
   path: string,
   created: string[] = [],
+  verifyRoot?: () => Promise<void>,
 ) {
   let parent = root
   for (const part of sourcePath(path).split('/').slice(0, -1)) {
     const child = join(parent, part)
     await withSourceDirectory(parent, async (dir) => {
+      await verifyRoot?.()
       try {
         await mkdir(join(dir, part))
         created.push(child)

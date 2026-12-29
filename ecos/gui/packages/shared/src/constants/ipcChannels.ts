@@ -28,6 +28,8 @@ export const desktopApiIpcChannels = {
   aiWorkspaceInspectLocalRtl: 'ai-workspace:inspect-local-rtl',
   aiWorkspaceCreateProjectFromIntake: 'ai-workspace:create-project-from-intake',
   aiWorkspaceCreateDemoProject: 'ai-workspace:create-demo-project',
+  aiWorkspaceLoadProjectRtlContext: 'ai-workspace:load-project-rtl-context',
+  aiWorkspacePreviewDraft: 'ai-workspace:preview-draft',
   aiWorkspaceGenerateDraft: 'ai-workspace:generate-draft',
   aiWorkspaceSimulateDraft: 'ai-workspace:simulate-draft',
   aiWorkspaceApplyDraft: 'ai-workspace:apply-draft',

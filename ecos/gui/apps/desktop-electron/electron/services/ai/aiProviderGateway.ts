@@ -11,6 +11,8 @@ import {
   parseStructuredJsonWithRepair,
 } from '../copilot/providerProbe'
 
+import { cleanOutbound } from './rtlRedaction'
+
 export class AiProviderGateway {
   constructor(private readonly profiles: Pick<CopilotProfiles, 'turn'>) {}
   async diagnoseAiProvider(input: ProviderInput): Promise<AiProviderDiagnostic> {
@@ -103,6 +105,14 @@ export class AiProviderGateway {
     return result
   }
   async structured<T>(prompt: string, validate: (v: unknown) => v is T): Promise<T> {
+    const attempt = await this.completeStructuredAttempt(prompt, validate)
+    if (!attempt.ok) throw Error('模型请求失败或返回的 RTL 格式无效。')
+    return attempt.data
+  }
+  async completeStructuredAttempt<T>(
+    prompt: string | ((redact: (text: string) => string) => string),
+    validate: (v: unknown) => v is T,
+  ) {
     let policy: string | undefined
     let credential: string | null = null
     try {
@@ -114,12 +124,29 @@ export class AiProviderGateway {
         throw Error('请选择可用的模型服务。')
       const text = await requestProviderCompletion(
         { ...config, provider: config.byokProvider, apiKey: key, model },
-        redactSecrets(prompt, key),
+        typeof prompt === 'string'
+          ? cleanOutbound(prompt, key)
+          : prompt((value) => cleanOutbound(value, key)),
       )
-      const data = parseStructuredJsonWithRepair(text, validate)
-      if (data === null || (key && JSON.stringify(data).includes(key)))
+      // Check raw and decoded output before schema validation. Even a malformed
+      // answer containing a credential must terminate the entire repair loop.
+      const data = parseStructuredJsonWithRepair(text, (v): v is unknown => v !== null)
+      if (key && (text.includes(key) || JSON.stringify(data).includes(key)))
         throw Error('Invalid RTL response')
-      return data
+      try {
+        if (data !== null && validate(data))
+          return {
+            ok: true as const,
+            data,
+            redact: (value: string) => redactSecrets(value, key),
+          }
+      } catch {
+        // Schema validators may throw on invalid draft paths or sizes.
+      }
+      return {
+        ok: false as const,
+        reason: 'Invalid JSON or draft schema. Return a complete valid draft.',
+      }
     } catch (error) {
       throw sanitizedProviderError(error, policy, credential)
     }
