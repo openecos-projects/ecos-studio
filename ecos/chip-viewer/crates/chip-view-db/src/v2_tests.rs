@@ -51,7 +51,15 @@ fn snapshot_fixture(
     ));
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("geometry.manifest");
+    write::<WireSegmentRecord>(&dir.join("wires.bin"), Wires, &[]);
+    write_via(&dir, flat_count + 1);
     let metadata = setup(&dir);
+    let count = |file: &str, size: usize| {
+        (fs::metadata(dir.join(file)).unwrap().len() as usize - GEOMETRY_FILE_HEADER_SIZE) / size
+    };
+    let wires = count("wires.bin", size_of::<WireSegmentRecord>());
+    let vias = count("placements.bin", size_of::<ViaInstanceRecord>());
+    let via_masters = count("vias.bin", size_of::<ViaMasterGeomRecord>());
     fs::write(
         &path,
         format!(
@@ -60,11 +68,11 @@ shape_count={flat_count}
 owner_count={flat_count}
 payload_size=0
 instance_count={instance_count}
-wire_count=0
+wire_count={wires}
 wires=wires.bin
-via_instance_count=1
+via_instance_count={vias}
 master_geom_count={master_count}
-via_geom_count=1
+via_geom_count={via_masters}
 meta=meta.bin
 shapes=shapes.bin
 owners=owners.bin
@@ -97,8 +105,6 @@ layers=layers.txt
         .unwrap();
     }
     write::<u8>(&dir.join("payload.bin"), Payload, &[]);
-    write::<WireSegmentRecord>(&dir.join("wires.bin"), Wires, &[]);
-    write_via(&dir, flat_count + 1);
     run(&ChipViewDb::open(&path).unwrap());
     fs::remove_dir_all(dir).unwrap();
 }
@@ -236,7 +242,7 @@ fn compact_routes_preserve_overlap_picking_cold_search_and_via_bounds() {
     fs::write(dir.join("geometry.manifest"), manifest).unwrap();
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
     assert!(!db.is_layer_spatial_ready(1));
-    assert!(db.is_layer_spatial_ready(2));
+    assert!(!db.is_layer_spatial_ready(2));
     let prefix = |n| db.try_query_layer_primitives_prefix(1, bbox, FullDetail, limits(n), |_| true);
     assert!(prefix(3).is_none());
     let sample = db.query_layer_primitives_sample(1, bbox, FullDetail, 4);
@@ -521,6 +527,299 @@ fn limits(max_candidates: usize) -> QueryPrefixLimits {
     }
 }
 
+fn distributed_placements(run: impl FnOnce(&ChipViewDb)) {
+    use GeometryFileKind::*;
+    const N: u64 = 1005;
+    snapshot_fixture(
+        0,
+        N,
+        2,
+        |dir| {
+            write(
+                &dir.join("meta.bin"),
+                Meta,
+                &[GeometryMetaRecord {
+                    next_shape_id: 3 * N + 2,
+                    ..Default::default()
+                }],
+            );
+            write::<ShapeRecord>(&dir.join("shapes.bin"), Shapes, &[]);
+            write::<OwnerRef>(&dir.join("owners.bin"), Owners, &[]);
+            write::<GeometrySidMapRecord>(&dir.join("sidmap.bin"), SidMap, &[]);
+            write::<u8>(&dir.join("names.bin"), Names, &[]);
+            write::<GeometryNameRecord>(&dir.join("name_index.bin"), NameIndex, &[]);
+            let local = rect(0, 0, 5, 5);
+            let masters = [0, 1].map(|id| MasterGeomRecord {
+                master_id: id,
+                rect_first: id * 4,
+                rect_count: 4 + id,
+                width: 5,
+                height: 5,
+                layer_mask_low: if id == 0 { 2 } else { 14 },
+                ..Default::default()
+            });
+            let vias = masters.map(|m| ViaMasterGeomRecord {
+                via_master_id: m.master_id,
+                rect_first: m.rect_first,
+                rect_count: m.rect_count,
+                layer_mask_low: m.layer_mask_low,
+                local_bbox: local,
+                ..Default::default()
+            });
+            // The last five placements contribute one (not four) parts to L1
+            // and are the only placements with a part on L2.
+            let rows = [1, 1, 1, 1, 1, 3, 3, 3, 2];
+            write(&dir.join("masters.bin"), MasterGeomTable, &masters);
+            write(&dir.join("vias.bin"), ViaGeomTable, &vias);
+            write(
+                &dir.join("rects.bin"),
+                MasterGeomRects,
+                &rows.map(|layer_id| MasterLocalRectRecord {
+                    layer_id,
+                    local_rect: local,
+                    kind: 1,
+                    ..Default::default()
+                }),
+            );
+            write(
+                &dir.join("parts.bin"),
+                ViaGeomRects,
+                &rows.map(|layer_id| ViaLocalRectRecord {
+                    layer_id,
+                    local_rect: local,
+                    part: match layer_id {
+                        1 => 0,
+                        3 => 1,
+                        _ => 2,
+                    },
+                    ..Default::default()
+                }),
+            );
+            let mut wires = Vec::new();
+            let mut placements = Vec::new();
+            let mut instances = Vec::new();
+            for i in 0..N {
+                let x = i as i32 * 10;
+                let bbox = rect(x, 0, x + 5, 5);
+                let master_id = u32::from(i >= 1000);
+                wires.push(WireSegmentRecord {
+                    layer_id: 1,
+                    rect: bbox,
+                    ..Default::default()
+                });
+                placements.push(ViaInstanceRecord {
+                    via_master_id: master_id,
+                    x,
+                    ..Default::default()
+                });
+                instances.push(InstanceRecord {
+                    shape_id: 2 * N + i + 1 + u64::from(i > N / 2),
+                    has_halo: u8::from(i == N / 2),
+                    halo_shape_id_off: 1,
+                    halo_bbox: rect(x - 1, 0, x + 6, 5),
+                    master_id,
+                    x,
+                    bbox,
+                    ..Default::default()
+                });
+            }
+            write_table(&dir.join("wires.bin"), Wires, &wires, 1);
+            write_table(
+                &dir.join("placements.bin"),
+                ViaInstances,
+                &placements,
+                N + 1,
+            );
+            write(&dir.join("instances.bin"), Instances, &instances);
+            ""
+        },
+        run,
+    );
+}
+
+#[test]
+fn placement_preview_keeps_cold_layer_trees_lazy() {
+    distributed_placements(|db| {
+        let cell = rect(10000, 0, 10005, 5);
+        assert!(!db.is_layer_spatial_ready(2));
+        assert_eq!(db.placement_primitives(2, cell, 4).count(), 2);
+        assert!(!db.is_layer_spatial_ready(2));
+    });
+}
+
+#[test]
+fn bounded_overview_samples_the_sparse_halo_once() {
+    distributed_placements(|db| {
+        let world = rect(0, 0, 10045, 5);
+        let cell = rect(5020, 0, 5025, 5);
+        for (bbox, expected) in [(world, 10), (cell, 2)] {
+            let hits = db.query_layer_primitives_sample(0, bbox, OverviewOnly, 10);
+            assert_eq!(hits.len(), expected);
+            assert!(hits
+                .iter()
+                .any(|p| p.primitive == PrimitiveRef::InstanceHalo(502)));
+            assert!(hits
+                .windows(2)
+                .all(|w| w[0].primitive.logical_order() < w[1].primitive.logical_order()));
+        }
+    });
+}
+
+#[test]
+fn sparse_layer_prefix_only_charges_on_layer_parts() {
+    distributed_placements(|db| {
+        let world = rect(0, 0, 10045, 5);
+        db.prewarm_layer_spatial_index(2);
+        let query =
+            |n| db.try_query_layer_primitives_prefix(2, world, FullDetail, limits(n), |_| true);
+        assert!(query(9).is_none());
+        let hits = query(10).unwrap();
+        assert_eq!(hits.len(), 10);
+        assert!(hits.iter().all(|p| matches!(
+            p.primitive,
+            PrimitiveRef::InstanceDetail {
+                local_rect_idx: 4,
+                ..
+            } | PrimitiveRef::ViaPart {
+                local_rect_idx: 4,
+                ..
+            }
+        )));
+    });
+}
+
+#[test]
+fn full_layer_preview_strides_across_warm_cells_and_all_route_sources() {
+    distributed_placements(|db| {
+        let world = rect(0, 0, 10045, 5);
+        assert!(db.is_layer_spatial_ready(0));
+        let bodies = db.query_layer_primitives_sample(0, world, OverviewOnly, 9);
+        assert_eq!(bodies.len(), 9);
+        assert_eq!((bodies[0].bbox.lx, bodies[8].bbox.lx), (0, 10040));
+        let sample = || db.query_layer_primitives_sample(1, world, FullDetail, 90);
+        let cold = sample();
+        let cell = rect(8720, 0, 8725, 5);
+        let _ = db.query_layer_primitives_sample(1, cell, FullDetail, 3);
+        assert!(!db.is_layer_spatial_ready(1));
+        db.prewarm_layer_spatial_index(1);
+        let warm = sample();
+        assert_eq!(warm.len(), 90);
+        assert!(warm
+            .iter()
+            .map(|p| p.primitive)
+            .eq(cold.iter().map(|p| p.primitive)));
+        for (kind, count) in [
+            (OwnerType::NetWireSegment, 10),
+            (OwnerType::Obs, 40),
+            (OwnerType::Via, 40),
+        ] {
+            let xs: Vec<_> = warm
+                .iter()
+                .filter(|p| p.owner_type == kind)
+                .map(|p| p.bbox.lx)
+                .collect();
+            assert_eq!(xs.len(), count, "{kind:?}");
+            assert_eq!((xs[0], xs[count - 1]), (0, 10040));
+        }
+        for n in 0..=3 {
+            assert_eq!(
+                db.query_layer_primitives_sample(1, world, FullDetail, n)
+                    .len(),
+                n
+            );
+        }
+        // More probes than placements: spare shares from single-part masters
+        // must reach multi-part masters without losing either end of the chip.
+        let mixed = db.query_layer_primitives_sample(1, world, FullDetail, 4500);
+        assert_eq!(mixed.len(), 4500);
+        assert!(mixed
+            .windows(2)
+            .all(|w| w[0].primitive.logical_order() < w[1].primitive.logical_order()));
+        let zoom = db.query_layer_primitives_sample(1, cell, FullDetail, 3);
+        assert_eq!(zoom.len(), 3);
+        assert!(zoom.iter().all(|p| p.bbox.lx == 8720));
+    });
+}
+
+#[test]
+fn small_previews_reserve_a_probe_for_grids_and_flat_shapes() {
+    fixture(OwnerType::Die, |db| {
+        let world = rect(-1000, -1000, 400000, 400000);
+        let sample = |layer| {
+            db.query_layer_primitives_sample(layer, world, FullDetail, 3)
+                .into_iter()
+                .map(|p| p.owner_type)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sample(0),
+            [
+                OwnerType::Die,
+                OwnerType::InstanceBBox,
+                OwnerType::GCellGrid
+            ]
+        );
+        assert_eq!(
+            sample(1),
+            [
+                OwnerType::InstancePinPortShape,
+                OwnerType::Via,
+                OwnerType::TrackGrid
+            ]
+        );
+        assert!(!db.is_layer_spatial_ready(0));
+        assert!(!db.is_layer_spatial_ready(1));
+    });
+}
+
+#[test]
+fn placement_only_layers_stay_cold_until_prewarmed_independently() {
+    fixture(OwnerType::Die, |db| {
+        let world = rect(-1000, -1000, 400000, 400000);
+        for (layer, count) in [(129, 201), (2, 1)] {
+            let prefix = || {
+                db.try_query_layer_primitives_prefix(
+                    layer,
+                    world,
+                    FullDetail,
+                    limits(count),
+                    |_| true,
+                )
+            };
+            assert!(!db.is_layer_spatial_ready(layer));
+            assert!(prefix().is_none());
+            assert_eq!(
+                db.query_layer_primitives_sample(layer, world, FullDetail, 1)
+                    .len(),
+                1
+            );
+            assert_eq!(
+                db.query_layer_primitives(layer, world, FullDetail).len(),
+                count
+            );
+            assert!(!db.is_layer_spatial_ready(layer));
+            let cold = db.memory_stats().index_bytes.layer_index_bytes;
+            db.prewarm_layer_spatial_index(layer);
+            assert!(db.is_layer_spatial_ready(layer));
+            assert!(db.memory_stats().index_bytes.layer_index_bytes > cold);
+            assert_eq!(prefix().unwrap().len(), count);
+        }
+        assert!(!db.is_layer_spatial_ready(1));
+    });
+}
+
+#[test]
+fn empty_rotated_macro_costs_one_candidate() {
+    fixture(OwnerType::Die, |db| {
+        db.prewarm_layer_spatial_index(129);
+        let gap = rect(1071, 16010, 1079, 16020);
+        let query =
+            |n| db.try_query_layer_primitives_prefix(129, gap, FullDetail, limits(n), |_| true);
+        assert!(query(0).is_none());
+        assert!(query(1).unwrap().is_empty());
+    });
+}
+
 #[test]
 fn shared_budget_includes_placements_hidden_parts_and_grid_candidates() {
     fixture(OwnerType::Die, |db| {
@@ -528,10 +827,10 @@ fn shared_budget_includes_placements_hidden_parts_and_grid_candidates() {
         let query = |layer, mode, n| {
             db.try_query_layer_primitives_prefix(layer, world, mode, limits(n), |_| true)
         };
-        // Two placement envelopes + one detail + one via + three linear
-        // via rows (two off-layer) + three tracks. No source owns a fresh limit.
-        assert!(query(1, FullDetail, 9).is_none());
-        let hits = query(1, FullDetail, 10).unwrap();
+        db.prewarm_spatial_indexes();
+        // One detail, one via part, three tracks. No source owns a fresh limit.
+        assert!(query(1, FullDetail, 4).is_none());
+        let hits = query(1, FullDetail, 5).unwrap();
         assert_eq!(hits.len(), 5);
         assert_eq!(
             hits.iter().map(|p| p.primitive).collect::<Vec<_>>(),
@@ -547,24 +846,23 @@ fn shared_budget_includes_placements_hidden_parts_and_grid_candidates() {
                 FullDetail,
                 QueryPrefixLimits {
                     max_results: 4,
-                    ..limits(10)
+                    ..limits(5)
                 },
                 |_| true
             )
             .is_none());
         assert!(db
-            .try_query_layer_primitives_prefix(1, world, FullDetail, limits(9), |_| false)
+            .try_query_layer_primitives_prefix(1, world, FullDetail, limits(4), |_| false)
             .is_none());
-        assert_eq!(query(1, OverviewOnly, 7).unwrap().len(), 4);
-        assert!(query(2, FullDetail, 3).is_none());
-        assert_eq!(query(2, FullDetail, 4).unwrap().len(), 1);
-        assert!(query(129, FullDetail, 202).is_none());
-        assert_eq!(query(129, FullDetail, 203).unwrap().len(), 201);
+        assert_eq!(query(1, OverviewOnly, 4).unwrap().len(), 4);
+        assert!(query(2, FullDetail, 0).is_none());
+        assert_eq!(query(2, FullDetail, 1).unwrap().len(), 1);
+        assert!(query(129, FullDetail, 200).is_none());
+        assert_eq!(query(129, FullDetail, 201).unwrap().len(), 201);
         assert!(query(129, OverviewOnly, 0).unwrap().is_empty());
         assert!(query(65535, FullDetail, 0).unwrap().is_empty());
-        db.prewarm_layer_spatial_index(0);
-        assert!(query(0, OverviewOnly, 7).is_none());
-        assert_eq!(query(0, OverviewOnly, 8).unwrap().len(), 6);
+        assert!(query(0, OverviewOnly, 5).is_none());
+        assert_eq!(query(0, OverviewOnly, 6).unwrap().len(), 6);
         assert!(!db.is_view_tiles_ready());
         assert!(db.try_query_view_tiles(0, 1, world).is_none());
         assert!(db.needs_view_tiles_prewarm());
@@ -597,6 +895,7 @@ fn oversized_rotated_master_charges_each_hidden_detail() {
             ""
         },
         |db| {
+            db.prewarm_layer_spatial_index(129);
             let bbox = rect(1000, 1000, 1100, 21100);
             let mut visited = 0;
             let prefix =
@@ -605,11 +904,11 @@ fn oversized_rotated_master_charges_each_hidden_detail() {
                     false
                 });
             assert!(prefix.is_none());
-            assert_eq!(visited, 31, "one probe went to the placement");
+            assert_eq!(visited, 32);
             assert_eq!(
                 db.query_layer_primitives_sample(129, bbox, FullDetail, 32)
                     .len(),
-                31
+                32
             );
         },
     );
@@ -627,6 +926,7 @@ fn dense_grids_stop_at_the_first_excess_candidate() {
             ""
         },
         |db| {
+            db.prewarm_layer_spatial_index(1);
             let bbox = rect(5000, 0, 200000, 100);
             let mut visited = 0;
             let prefix =

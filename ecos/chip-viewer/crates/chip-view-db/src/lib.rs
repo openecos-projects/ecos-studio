@@ -1936,15 +1936,15 @@ impl ChipViewDb {
             .spatial_by_layer
             .get(&layer_id)
             .is_none_or(|t| t.get().is_some())
-            && self.v2.as_ref().is_none_or(|v| v.wires.is_ready(layer_id))
+            && self.v2.as_ref().is_none_or(|v| v.is_ready(layer_id))
     }
 
-    /// Build both flat and compact-wire trees on a caller-owned worker.
+    /// Build the flat, wire and placement trees for one layer on a caller-owned worker.
     pub fn prewarm_layer_spatial_index(&self, layer_id: u16) {
         self.layer_index
             .spatial_tree(self.snapshot.shapes(), layer_id);
         if let Some(v2) = &self.v2 {
-            v2.wires.prewarm(self.snapshot.wires(), layer_id);
+            v2.prewarm(&self.snapshot, layer_id);
         }
     }
 

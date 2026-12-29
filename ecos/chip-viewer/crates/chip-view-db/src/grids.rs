@@ -1,6 +1,6 @@
 //! V2 grid expansion follows GeometryBuilder's grid_reference_bounds and make_grid_line.
 use std::collections::BTreeMap;
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 
 use chipgeom_format::{LayerId, LinePayload, OwnerRef, OwnerType, Point32, Rect32, ShapeState};
 use chipgeom_reader::GeometrySnapshot;
@@ -201,31 +201,31 @@ impl SynthesizedGrids {
         self.lines.get(index as usize)
     }
 
-    pub(crate) fn query(
-        &self,
-        layer: LayerId,
-        bbox: Rect32,
-        mut visit: impl FnMut(PrimitiveRef) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
-        for (axis, lo, hi, cross_lo, cross_hi) in [
+    pub(crate) fn candidate_ranges(&self, layer: LayerId, bbox: Rect32) -> [Range<usize>; 2] {
+        [
             (Axis::X, bbox.lx, bbox.hx, bbox.ly, bbox.hy),
             (Axis::Y, bbox.ly, bbox.hy, bbox.lx, bbox.hx),
-        ] {
+        ]
+        .map(|(axis, lo, hi, cross_lo, cross_hi)| {
             let Some((range, radius)) = self.groups.get(&(layer, axis)) else {
-                continue;
+                return 0..0;
             };
             let lines = &self.lines[range.clone()];
             let (a, b) = lines[0].span;
             if a.saturating_sub(*radius) > cross_hi || b.saturating_add(*radius) < cross_lo {
-                continue;
+                return 0..0;
             }
             let start = lines.partition_point(|l| l.coordinate < lo.saturating_sub(*radius));
             let end = lines.partition_point(|l| l.coordinate <= hi.saturating_add(*radius));
-            for offset in start..end {
-                visit(PrimitiveRef::GridLine((range.start + offset) as u32))?;
-            }
-        }
-        ControlFlow::Continue(())
+            range.start + start..range.start + end
+        })
+    }
+
+    pub(crate) fn query(&self, layer: LayerId, bbox: Rect32) -> impl Iterator<Item = PrimitiveRef> {
+        self.candidate_ranges(layer, bbox)
+            .into_iter()
+            .flatten()
+            .map(|i| PrimitiveRef::GridLine(i as u32))
     }
 
     pub(crate) fn bytes(&self) -> usize {
