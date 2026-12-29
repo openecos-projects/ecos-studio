@@ -1596,7 +1596,7 @@ export class ChipViewerService {
   }
 
   async readMacroGeometry(projectPath: string, step: string) {
-    const inputs = await this.snapshotResolver.resolveSaved(projectPath, step, 'view')
+    const inputs = await this.resolveSavedSnapshot(projectPath, step)
     const values = parseGeometryManifestText(await this.readTextFile(inputs.manifestPath))
     const sidecar = (key: string) => {
       const value = values.get(key)
