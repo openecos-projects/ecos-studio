@@ -144,6 +144,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Tighten Runner Python Permissions for Agent Discovery
+        # GitHub-hosted ubuntu-22.04 runners pre-create /opt/hostedtoolcache
+        # world-writable (0777), which agentDiscovery rejects as an untrusted PATH entry.
+        run: chmod o-w "$pythonLocation/bin" "$pythonLocation/bin"/python*
+
       - name: Run GUI Typecheck
         run: pnpm run typecheck
 

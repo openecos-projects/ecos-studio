@@ -162,7 +162,7 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
     const drawer = page.locator('.step-inspector-drawer')
     await page
       .locator('.flow-step-card[data-status=succeeded]')
-      .filter({ has: page.locator('header[title="Pre Floorplan"]') })
+      .filter({ has: page.locator('header[title="Pre-floorplan"]') })
       .click()
     const actions = drawer.getByRole('button', { name: 'Step actions' })
     await page.screenshot({ path: join(launched.outDir, 'step-actions-closed.png') })

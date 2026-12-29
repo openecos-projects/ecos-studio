@@ -263,7 +263,13 @@ async function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
   expect(list.tools.length).toBeGreaterThanOrEqual(28)
 }
 
-const noBackend = { PATH: process.env.PATH, ECOS_ECC_BIN: '/missing/ecc' }
+const noBackend = {
+  PATH: process.env.PATH,
+  ...(process.env.LD_LIBRARY_PATH
+    ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+    : {}),
+  ECOS_ECC_BIN: '/missing/ecc',
+}
 it('discovers the pinned submodule and completes a real MCP handshake without ECC', async () => {
   const status = await new EcosAgentDiscoveryService({
     devRoot,

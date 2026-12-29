@@ -2300,10 +2300,11 @@ export class EccCliRuntimeService {
       isTerminal(tracked.operation.state)
     )
       return
+    const ledgerState = terminalState(flow, tracked.requestedCancel)
     const terminal =
-      failure || telemetry?.failure
+      ledgerState === 'succeeded' && (failure || telemetry?.failure)
         ? 'failed'
-        : terminalState(flow, tracked.requestedCancel)
+        : ledgerState
     const flowBlock = flowBlockOutcome(flow, tracked.operation.kind, terminal)
     tracked.operation = {
       ...tracked.operation,

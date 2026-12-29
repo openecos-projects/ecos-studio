@@ -2864,6 +2864,131 @@ describe('ECC CLI live flow projection', () => {
     },
   )
 
+  it.each([
+    ['cancelled', true, 'Ongoing'],
+    ['interrupted', false, 'Incomplete'],
+  ] as const)(
+    'preserves %s terminal state even when run record reports failure',
+    async (expectedState, requestedCancel, stepState) => {
+      const projectRoot = await mkdtemp(
+        join(tmpdir(), 'ecc-runtime-terminal-precedence-'),
+      )
+      temporaryDirectories.push(projectRoot)
+      const workspaceDirectory = join(projectRoot, 'ws_1')
+      await mkdir(join(workspaceDirectory, 'home'), { recursive: true })
+      await mkdir(join(workspaceDirectory, 'log'), { recursive: true })
+      const runId = '33333333-3333-4333-8333-333333333333'
+      const now = '2026-09-28T00:00:00.000Z'
+      await writeFile(
+        join(projectRoot, 'project.json'),
+        JSON.stringify({
+          schema_version: 1,
+          project_id: 'project-1',
+          name: 'Demo',
+          design_name: 'gcd',
+          description: '',
+          root_path: projectRoot,
+          created_at: now,
+          updated_at: now,
+          base_design: {},
+          objectives: { primary: '', directions: {} },
+          workspaces: [
+            {
+              workspace_id: 'ws_1',
+              name: 'ws_1',
+              workspace_path: workspaceDirectory,
+              source_workspace_id: null,
+              branch_from: null,
+              start_step: 'Synth',
+              end_step: 'Harden',
+              status: 'running',
+              created_at: now,
+              updated_at: now,
+              parameter_patch: {},
+            },
+          ],
+          mpc: null,
+          best_workspace: null,
+          qor_baseline: null,
+          runtime_processes: {
+            ws_1: {
+              schema_version: 1,
+              run_id: runId,
+              pid: 1234,
+              pgid: 1234,
+              process_start_id: 'start-1',
+              boot_id: 'boot-1',
+              host_id: 'host-1',
+              workspace_path: workspaceDirectory,
+              started_at: 1,
+              runtime_id: 'runtime-1',
+              log_path: `log/${runId}.log`,
+            },
+          },
+        }),
+      )
+      await writeFile(
+        join(workspaceDirectory, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 1,
+          steps: [{ name: 'macro_placement', state: 'Ongoing', tool: 'ecc' }],
+        }),
+      )
+      vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
+        exitCode: 0,
+        stderr: '',
+        stdout: '',
+      })
+      const service = new EccCliRuntimeService({
+        resolveLaunch: vi.fn(),
+        runtimeId: 'runtime-1',
+      })
+      const session = {
+        directory: workspaceDirectory,
+        handle: 'handle-1',
+        projectRoot,
+        workspaceId: 'ws_1',
+        workspaceRevision: 1,
+      }
+      await (service as any).restoreRegisteredOperation(
+        session,
+        await readProjectManifest(projectRoot),
+      )
+      const tracked = (service as any).operations.get(runId)
+      await tracked.watcher.close()
+      tracked.watcher = null
+      clearInterval(tracked.poller)
+      tracked.requestedCancel = requestedCancel
+
+      const manifest = JSON.parse(
+        await readFile(join(projectRoot, 'project.json'), 'utf8'),
+      )
+      manifest.runtime_processes = {}
+      await writeFile(join(projectRoot, 'project.json'), JSON.stringify(manifest))
+      await writeFile(
+        join(workspaceDirectory, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 1,
+          steps: [{ name: 'macro_placement', state: stepState, tool: 'ecc' }],
+        }),
+      )
+      await writeFile(
+        join(workspaceDirectory, 'log', runId + '.run.json'),
+        JSON.stringify({
+          run_id: runId,
+          state: 'failed',
+          error: { code: 'flow_failed', message: 'Manual macro placement is required' },
+        }),
+      )
+      await (service as any).refreshOperation(tracked)
+      expect(service.operationProjection().outcomes[0]).toMatchObject({
+        state: expectedState,
+        error: null,
+      })
+      await service.shutdown()
+    },
+  )
+
   it('adopts a registered CLI flow when the background projection refreshes', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-runtime-adopt-flow-'))
     temporaryDirectories.push(projectRoot)
