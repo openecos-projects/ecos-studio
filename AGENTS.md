@@ -39,16 +39,18 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 - Treat `.github/workflows/ci.yml` as the source of truth for product CI jobs
   and `.github/workflows/pr-metadata.yml` for commit and PR-title checks.
-  The `e2e-desktop-flow` job runs the product e2e suite
-  (`ecos/gui/apps/desktop-electron/e2e/`, invoked via `pnpm run desktop:e2e`)
-  with the GCD example against the pinned ECC runtime artifacts on PRs,
-  main pushes, nightly schedules, and manual runs. ECC owns the full design
-  matrix and physical-signoff regression coverage; see `ecos/gui/AGENTS.md`
-  for the local environment requirements. GUI, terminal, and concurrency
-  journeys run on separate runners; `Product E2E` requires all three to pass
-  and matches the required main-branch check. PR title or description edits only run PR Metadata and
-  do not replace or cancel product CI results. GUI integration tests exercise
-  the pinned `ecos-agent/` submodule. Its Python test suite runs upstream.
+  Product E2E runs GCD against the pinned ECC runtime on relevant PRs and
+  `release/v*` pushes, nightly schedules, and manual runs. Pushes to `main`
+  skip E2E and run fast checks and packaging for relevant paths.
+  The `e2e-desktop-flow` matrix runs `rtl2gds`, `cli-flow`, `flow-concurrency`,
+  and `gui-p0` on separate runners. The `e2e-native-editing` job reuses the
+  Linux Chip Viewer binary built for AppImage packaging. The required
+  `Product E2E` check gates all four journeys, native editing, the shared
+  viewer build, and runtime setup. See `ecos/gui/AGENTS.md` for local setup.
+  ECC owns the full design matrix and physical-signoff regression coverage.
+  PR title or description edits only run PR Metadata and do not replace or
+  cancel product CI results. GUI integration tests exercise the pinned
+  `ecos-agent/` submodule. Its Python test suite runs upstream.
 - Resolve third-party E2E inputs from a successful packaged-design job in the
   pinned ECC CI run. Keep PDK and Sizer artifacts in that same run, and reuse
   its OSS CAD Suite release and Kepler release archive. The original ECC

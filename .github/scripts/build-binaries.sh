@@ -265,8 +265,20 @@ if [[ "${1:-}" == "--sizer-only" ]]; then
   exit 0
 fi
 
+if [[ -v PREBUILT_CHIP_VIEWER_BIN ]]; then
+  if [[ ! -f "$PREBUILT_CHIP_VIEWER_BIN" || ! -x "$PREBUILT_CHIP_VIEWER_BIN" ]]; then
+    printf 'PREBUILT_CHIP_VIEWER_BIN must be an executable file: %s\n' "$PREBUILT_CHIP_VIEWER_BIN" >&2
+    exit 1
+  fi
+fi
+
 prepare_ecosup_binary
-build_chip_viewer
+if [[ -v PREBUILT_CHIP_VIEWER_BIN ]]; then
+  # The input may be in resources/. Share ecosup's temporary directory and EXIT trap.
+  cp -- "$PREBUILT_CHIP_VIEWER_BIN" "$ECOSUP_TMP/chip-viewer-native"
+else
+  build_chip_viewer
+fi
 prepare_sizer_runtime
 
 # ECC is deliberately NOT staged: packages stay slim and acquire the pinned
@@ -277,7 +289,11 @@ if [[ -d ecos/gui/apps/desktop-electron/resources/binaries/sizer ]]; then
 fi
 rm -rf ecos/gui/apps/desktop-electron/resources
 mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
+if [[ -v PREBUILT_CHIP_VIEWER_BIN ]]; then
+  install -Dm755 -- "$ECOSUP_TMP/chip-viewer-native" ecos/gui/apps/desktop-electron/resources/binaries/chip-viewer-native
+else
+  cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
+fi
 stage_ecosup_binary
 stage_sizer_runtime
 bash ecos/scripts/stage-ecos-agent.sh

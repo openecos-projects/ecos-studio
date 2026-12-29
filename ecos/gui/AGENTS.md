@@ -80,25 +80,24 @@ style project used by the journey; defaults to the gcd example),
 `ECOS_E2E_PDK_ROOT`, `ECOS_E2E_ECC_BIN_DIR` (external ECC bundle instead of
 the repo dev runtime).
 
-In CI the `e2e-desktop-flow` job runs only the GCD example on PRs, main pushes,
-nightly schedules, and manual runs. Three independent runners select
-`rtl2gds`, `cli-flow`, and `flow-concurrency` from the E2E suite so the GUI,
-terminal, and concurrency journeys can run in parallel. They cover the GUI run button, built-in
-terminal, persisted flow/checklist projections, cancellation, and concurrent
-workspace isolation against the pinned ECC runtime. ECC owns the full
-design matrix, PPA, and physical-signoff regression tests. Studio does not
-repeat that matrix. The optional signoff-lit test is explicitly skipped when
-`ECOS_E2E_LIT_SUITE` is unset; local custom-design runs can still enable it.
+CI runs the GCD example on relevant PRs and release-branch pushes, nightly
+schedules, and manual runs. Pushes to main skip the E2E journeys.
+The `e2e-desktop-flow` matrix runs `rtl2gds`, `cli-flow`, `flow-concurrency`,
+and `gui-p0` in parallel. The separate `e2e-native-editing` job uses the same
+Linux Chip Viewer binary as the AppImage build. ECC owns the full design
+matrix, PPA, and physical-signoff regression tests. The optional signoff-lit
+test is skipped when `ECOS_E2E_LIT_SUITE` is unset.
 
-Desktop E2E uses ECC CI's `ubuntu-latest` runner and the OSS CAD Suite release
+Desktop E2E uses Ubuntu 22.04 and the OSS CAD Suite release
 and Kepler artifact recorded in `.github/ecc-ci-toolchain.json`. The ECC
 bundle, PDK, and Sizer all come from the same workflow run for the exact
 pinned ECC commit. Designs without an EMIR technology file use ECC's
 synthetic ICS55 fixture for flow testing; it is not foundry signoff data.
 The GUI journey also verifies reproducible CLI export against its completed
 GCD workspace. Each journey uploads `e2e-flow-workspace-gcd-<journey>`.
-The `Product E2E` summary requires all three journeys to succeed and keeps the stable check name
-used by branch rulesets.
+The required `Product E2E` check verifies the pinned runtime setup, all four
+matrix journeys, and native editing. Failed or cancelled change detection or
+shared viewer builds also fail this check, as does a missing E2E decision.
 
 Linux CI sets `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, and
 `MALLOC_MMAP_THRESHOLD_=131072` to reduce native heap retention between EDA
@@ -107,13 +106,17 @@ do not change design parameters or signoff assertions. When reproducing memory
 failures locally, apply the memory limit to the Electron application scope and
 verify that its ECC children remain within that scope.
 
-The GCD CI job sets `ECOS_E2E_CONCURRENCY_START_AFTER_STEP=sta` for the
-finish-both scenario: the second workspace starts after the first completes
-STA while its remaining power/EMIR/Harden steps are still running. This keeps
-the two routing memory peaks apart on the hosted runner. Both flows must
-actually overlap and finish successfully. The separate simultaneous-start
-and cancellation-isolation scenarios still start both flows immediately.
-Without this override, local finish-both runs also start immediately.
+Two optional settings control only the `finish-both` concurrency scenario.
+`ECOS_E2E_CONCURRENCY_START_AFTER_STEP` delays the second workspace until
+the first completes the named step. By default both start immediately.
+`ECOS_E2E_CONCURRENCY_THROUGH_STEP` sets the last step for both workspaces.
+An empty or unset value runs all 21 steps through `harden`. The start milestone
+must precede the final step in each workspace's persisted flow. PRs start the
+second workspace after `preplace` and run both through `diff_sizing`, leaving
+`placement` and `diff_sizing` for overlap before routing. Other CI runs start
+the second workspace after `filler` and run both through `harden`.
+The simultaneous-start and cancellation scenarios always start both
+workspaces immediately with the full flow available.
 
 The rtl2gds journey starts execution with the visible Flow run button and
 observes the resulting ECC operation. The terminal journey initializes the
