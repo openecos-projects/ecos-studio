@@ -1,8 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { DesignRuntimeEvent, DesktopApi } from '@ecos-studio/shared'
+import { shallowRef } from 'vue'
+import {
+  createProjectManifestDraft,
+  registerWorkspaceInManifest,
+  type DesignRuntimeEvent,
+  type DesktopApi,
+} from '@ecos-studio/shared'
 import type { Project } from '@/types'
+import { readProjectHubRoute } from '@/components/project-hub/projectHubRoute'
 import { withWorkspaceHandle } from '@/components/project-hub/workspaceCliActions'
+import { useProjectSourceGuard } from '@/components/project-sources/useProjectSourceGuard'
+import { buildProjectManagementProject } from '@/utils/projectManagement'
+import { normalizePath } from './recentProjects'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const {
@@ -203,7 +213,7 @@ function createDesktopApiMock(overrides: Partial<DesktopApi> = {}): DesktopApi {
       removeDesignFile: vi.fn(),
     },
     runtime: {
-      workspace: { open: vi.fn() },
+      workspace: { open: vi.fn(), refreshConfig: vi.fn(), close: vi.fn() },
       events: { onEvent: runtimeEventBridge.onEvent },
     },
     ecc: {
@@ -2870,9 +2880,62 @@ describe('useWorkspace openProject', () => {
     },
   )
 
-  it.each(['succeeds', 'fails'])(
-    'keeps the Project Hub handle until same-directory activation %s',
-    async (outcome) => {
+  function sourceGuardFor(path: string) {
+    const manifest = registerWorkspaceInManifest(
+      createProjectManifestDraft({ rootPath: '/work', name: 'demo', designName: 'demo' }),
+      { projectRoot: '/work', workspacePath: path },
+    )
+    const project = buildProjectManagementProject(null, manifest)
+    return useProjectSourceGuard({
+      project: shallowRef(project),
+      selectedWorkspace: shallowRef(project.workspaces[0]!),
+      route: shallowRef(readProjectHubRoute({ hubTab: 'sources' })),
+      disabled: shallowRef(false),
+      normalizePath,
+      confirmRefresh: async () => true,
+      onRefresh: async () => {},
+      onError: (error) => {
+        throw error
+      },
+    })
+  }
+
+  it('refreshes sources on the active handle and advances its revision', async () => {
+    const path = '/work/shared'
+    const lifecycle = useWorkspaceLifecycle()
+    const session = lifecycle.beginSession({
+      workspaceId: 'active',
+      projectRoot: path,
+      workspaceRevision: 1,
+    })
+    lifecycle.activateSession(session.sessionId)
+    const runtime = desktopApi.runtime.workspace
+    vi.mocked(runtime.refreshConfig).mockResolvedValueOnce({
+      directory: path,
+      refreshed: true,
+      workspaceRevision: 2,
+    })
+
+    await sourceGuardFor(path).refresh()
+    expect(runtime.open).not.toHaveBeenCalled()
+    expect(runtime.refreshConfig).toHaveBeenCalledExactlyOnceWith({
+      designTool: 'backend',
+      workspaceHandle: 'active',
+      expectedWorkspaceRevision: 1,
+      force: true,
+    })
+    expect(lifecycle.session.value.workspaceRevision).toBe(2)
+    expect(closeWorkspaceApiMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Project Hub', 'succeeds'],
+    ['Project Hub', 'fails'],
+    ['source refresh', 'succeeds'],
+    ['source refresh', 'fails'],
+  ])(
+    'keeps the %s handle until same-directory activation %s',
+    async (action, outcome) => {
       const workspace = useWorkspace()
       const path = '/work/shared'
       const handle = { workspaceHandle: 'shared-handle', workspaceRevision: 1 }
@@ -2893,10 +2956,26 @@ describe('useWorkspace openProject', () => {
 
       const execute = vi.fn(async () => {
         await command.promise
-        return {}
+        return { directory: path, refreshed: true, workspaceRevision: 2 }
       })
-      const temporary = withWorkspaceHandle(path, execute)
-      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(handle))
+      const runtime = desktopApi.runtime.workspace
+      vi.mocked(runtime.refreshConfig).mockImplementationOnce(execute)
+      const temporary =
+        action === 'source refresh'
+          ? sourceGuardFor(path).refresh()
+          : withWorkspaceHandle(path, execute)
+      await vi.waitFor(() =>
+        expect(execute).toHaveBeenCalledWith(
+          action === 'source refresh'
+            ? {
+                designTool: 'backend',
+                workspaceHandle: handle.workspaceHandle,
+                expectedWorkspaceRevision: handle.workspaceRevision,
+                force: true,
+              }
+            : handle,
+        ),
+      )
       const opening = workspace.openProject(
         { id: path, name: 'shared', path, lastOpened: new Date() },
         { quiet: true },
@@ -2906,6 +2985,7 @@ describe('useWorkspace openProject', () => {
       )
       command.resolve()
       await temporary
+      expect.soft(runtime.close).not.toHaveBeenCalled()
       expect.soft(closeWorkspaceApiMock).not.toHaveBeenCalled()
 
       const succeeds = outcome === 'succeeds'

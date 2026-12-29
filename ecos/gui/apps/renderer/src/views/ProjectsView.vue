@@ -1921,7 +1921,6 @@ const sourceGuard = reactive(
     route: hubRoute,
     disabled: selectedProjectMutationsDisabled,
     normalizePath,
-    activeWorkspacePath: () => currentProject?.value?.path ?? '',
     onError: reportHubError,
     confirmRefresh: () =>
       requestConfirmation({
