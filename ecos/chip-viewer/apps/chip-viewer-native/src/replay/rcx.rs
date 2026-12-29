@@ -48,7 +48,7 @@ impl RcxOverlay {
                             native_name,
                             &[OwnerType::NetWireSegment, OwnerType::Via],
                         ) {
-                            for s in db.shape_parts(id) {
+                            if let Some(s) = db.find_shape(id) {
                                 let b = [
                                     s.bbox.lx.into(),
                                     s.bbox.ly.into(),

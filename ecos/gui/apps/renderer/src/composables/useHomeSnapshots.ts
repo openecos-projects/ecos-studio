@@ -12,7 +12,6 @@ export interface HomeLayoutThumbnail {
   step: string
   url: string | null
   hasGeometry: boolean
-  materializable?: boolean
   availability: WorkspaceArtifactDescriptor['availability']
   reason: string | null
 }
@@ -170,7 +169,6 @@ export function useHomeSnapshots() {
         entries.map(async (artifact) => {
           const step = artifact.stepId!.trim()
           const geometry = geometryByStep.get(step.toLowerCase())
-          const materializable = geometry?.materializable === true
           const thumbnail = (
             url: string | null,
             availability: WorkspaceArtifactDescriptor['availability'] = artifact.availability,
@@ -181,8 +179,7 @@ export function useHomeSnapshots() {
             label: `${step} Layout`,
             step,
             url,
-            hasGeometry: !!geometry && !materializable,
-            ...(materializable && { materializable }),
+            hasGeometry: !!geometry,
             availability,
             reason,
           })
