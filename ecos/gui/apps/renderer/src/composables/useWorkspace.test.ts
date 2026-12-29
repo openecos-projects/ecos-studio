@@ -2816,6 +2816,83 @@ describe('useWorkspace openProject', () => {
     })
   })
 
+  it.each(['restore', 'open'])(
+    'keeps a shared restore handle alive until the winning %s closes it',
+    async (winner) => {
+      const workspace = useWorkspace()
+      const path = '/work/shared'
+      const result = {
+        response: 'success',
+        data: { directory: path, workspace_handle: 'shared-handle' },
+        message: [],
+      }
+      const first = Promise.withResolvers<typeof result>()
+      const second = Promise.withResolvers<typeof result>()
+      const registration = Promise.withResolvers<string>()
+      vi.mocked(desktopApi.workspace.getBoundPath).mockResolvedValue(path)
+      vi.mocked(desktopApi.workspace.registerProjectRoot).mockReturnValueOnce(
+        registration.promise,
+      )
+      loadWorkspaceApiMock
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+
+      const stale = useWorkspace().loadRecentProjects()
+      await vi.waitFor(() => expect(loadWorkspaceApiMock).toHaveBeenCalledOnce())
+      const latest =
+        winner === 'restore'
+          ? workspace.loadRecentProjects()
+          : workspace.openProject({
+              id: path,
+              name: 'shared',
+              path,
+              lastOpened: new Date(),
+            })
+      await vi.waitFor(() => expect(loadWorkspaceApiMock).toHaveBeenCalledTimes(2))
+      first.resolve(result)
+      // Coalesced IPC calls can deliver the same handle in separate turns.
+      if (winner === 'open') await stale
+      second.resolve(result)
+      await stale
+      await vi.waitFor(() =>
+        expect(desktopApi.workspace.registerProjectRoot).toHaveBeenCalledWith(path),
+      )
+      expect.soft(closeWorkspaceApiMock).not.toHaveBeenCalled()
+      registration.resolve(path)
+      await latest
+      expect(workspace.workspaceSession.value.workspaceId).toBe('shared-handle')
+      expect(closeWorkspaceApiMock).not.toHaveBeenCalled()
+      await workspace.closeProject()
+      expect(closeWorkspaceApiMock).toHaveBeenCalledOnce()
+      expect(closeWorkspaceApiMock).toHaveBeenCalledWith('shared-handle', 'backend')
+    },
+  )
+
+  it('releases a shared handle once when neither open commits', async () => {
+    const workspace = useWorkspace()
+    const path = '/work/shared'
+    const project = { id: path, name: 'shared', path, lastOpened: new Date() }
+    const registration = Promise.withResolvers<string>()
+    vi.mocked(desktopApi.workspace.registerProjectRoot)
+      .mockReturnValueOnce(registration.promise)
+      .mockResolvedValueOnce('')
+    const data = { directory: path, workspace_handle: 'shared-handle' }
+    loadWorkspaceApiMock
+      .mockResolvedValueOnce({ response: 'success', data })
+      .mockResolvedValueOnce({ response: 'success', data: { ...data, reused: true } })
+
+    const stale = workspace.openProject(project)
+    await vi.waitFor(() =>
+      expect(desktopApi.workspace.registerProjectRoot).toHaveBeenCalledOnce(),
+    )
+    const latest = workspace.openProject(project, { quiet: true })
+    await vi.waitFor(() => expect(loadWorkspaceApiMock).toHaveBeenCalledTimes(2))
+    registration.resolve(path)
+    expect(await Promise.all([stale, latest])).toEqual([false, false])
+    expect(closeWorkspaceApiMock).toHaveBeenCalledOnce()
+    expect(closeWorkspaceApiMock).toHaveBeenCalledWith('shared-handle', 'backend')
+  })
+
   it.each(['open', 'create', 'restore'])(
     'releases a late %s handle without replacing the foreground workspace',
     async (first) => {

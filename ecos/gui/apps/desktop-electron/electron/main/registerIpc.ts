@@ -1762,12 +1762,25 @@ export function registerIpc(
     return result
   })
 
+  const comparisonSelections = new Map<number, symbol | null>()
   handle(
     desktopApiIpcChannels.backendProjectComparisonSelectProject,
     async (event, request) => {
       if (!isRecord(request) || typeof request.projectRootLocator !== 'string') {
         throw new Error('Backend project comparison selection is invalid.')
       }
+      const windowId = event.sender.id
+      if (!comparisonSelections.has(windowId)) {
+        event.sender.once?.('destroyed', () => comparisonSelections.delete(windowId))
+      }
+      const selection = Symbol()
+      comparisonSelections.set(windowId, selection)
+      const isCurrent = () => comparisonSelections.get(windowId) === selection
+      const superseded = {
+        ok: false,
+        code: 'invalid-project',
+        detail: 'Project selection superseded.',
+      } as const
       let projectRoot: string | undefined
       try {
         try {
@@ -1776,16 +1789,19 @@ export function registerIpc(
           if (!isNodeErrorWithCode(error, 'PROJECT_ROOT_NOT_REGISTERED')) {
             throw error
           }
+          if (!isCurrent()) return superseded
           projectRoot = await services.workspaceService.registerProjectRoot(
             request.projectRootLocator,
           )
         }
         if (!projectRoot) {
+          if (!isCurrent()) return superseded
           try {
             projectRoot = await services.workspaceService.registerProjectReadRoot(
               request.projectRootLocator,
             )
           } catch {
+            if (!isCurrent()) return superseded
             // Project Management browses projects independently of the active
             // workspace, so fall back to a dedicated read scope when the
             // selected project does not declare the active workspace.
@@ -1796,6 +1812,7 @@ export function registerIpc(
           }
         }
       } catch (error) {
+        if (!isCurrent()) return superseded
         // Neither read scope grant succeeded (for example the project manifest
         // is invalid); surface that as a selection result instead of an IPC
         // failure.
@@ -1805,12 +1822,10 @@ export function registerIpc(
           detail: error instanceof Error ? error.message : String(error),
         }
       }
-      return await services.backendProjectComparisonService.selectProject(
-        event.sender.id,
-        {
-          projectRootLocator: projectRoot,
-        },
-      )
+      if (!isCurrent()) return superseded
+      return await services.backendProjectComparisonService.selectProject(windowId, {
+        projectRootLocator: projectRoot,
+      })
     },
   )
 
@@ -1820,8 +1835,10 @@ export function registerIpc(
       if (!isRecord(request) || typeof request.projectComparisonContextId !== 'string') {
         throw new Error('Backend project comparison close request is invalid.')
       }
+      const windowId = event.sender.id
+      if (comparisonSelections.has(windowId)) comparisonSelections.set(windowId, null)
       await services.backendProjectComparisonService.closeProject(
-        event.sender.id,
+        windowId,
         request.projectComparisonContextId,
       )
     },

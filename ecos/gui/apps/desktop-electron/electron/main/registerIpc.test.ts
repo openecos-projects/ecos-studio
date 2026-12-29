@@ -109,6 +109,9 @@ import { validateEcosError } from '@ecos/error-core'
 import desktopErrors from '../../../../contracts/desktop-errors.v1.json'
 import { registerIpc, serializeIpcError, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
+import { BackendProjectComparisonService } from '../services/backendProjectComparisonService'
+import { representativeProjectComparisonFixture } from '../services/backendProjectComparison.fixture'
+import { ProjectComparisonFileWatcher } from '../services/projectComparisonFileWatcher'
 import { ProjectScopeService } from '../services/projectScopeService'
 import { runWithWindowScope } from '../services/windowScopeContext'
 
@@ -1100,6 +1103,95 @@ describe('registerIpc', () => {
       'context-1',
     )
   })
+
+  it.each(['read root', 'fallback'])(
+    'keeps the latest comparison context and watcher after a late %s grant',
+    async (scope) => {
+      const { handlers, services } = registerHandlers()
+      const sender = Object.assign(new EventEmitter(), { id: 7 })
+      const close = vi.fn(async () => undefined)
+      const comparison = new BackendProjectComparisonService(
+        {
+          resolveProjectRoot: async (root) => root,
+          readManifest: async (root) => ({
+            ...representativeProjectComparisonFixture(root).manifest,
+            workspaces: [],
+          }),
+          readEngineeringSnapshot: vi.fn(),
+        },
+        (callbacks) =>
+          Object.assign(new ProjectComparisonFileWatcher(callbacks), {
+            startProject: vi.fn(),
+            reconcile: vi.fn(),
+            close,
+          }),
+      )
+      onTestFinished(() => comparison.disposeWindow(sender.id))
+      services.backendProjectComparisonService.selectProject.mockImplementation(
+        comparison.selectProject.bind(comparison),
+      )
+      services.backendProjectComparisonService.getComparison.mockImplementation(
+        comparison.getComparison.bind(comparison),
+      )
+      const delayed = Promise.withResolvers<string>()
+      const { registerProjectReadRoot, registerProjectManagementReadRoot } =
+        services.workspaceService
+      const grant =
+        scope === 'fallback' ? registerProjectManagementReadRoot : registerProjectReadRoot
+      if (scope === 'fallback')
+        registerProjectReadRoot.mockRejectedValueOnce(new Error('unrelated'))
+      grant.mockReturnValueOnce(delayed.promise)
+      registerProjectReadRoot.mockResolvedValue('/projects/b')
+      const select = handlers.get(
+        desktopApiIpcChannels.backendProjectComparisonSelectProject,
+      )!
+      const pending = select({ sender }, { projectRootLocator: '/projects/a' })
+      await vi.waitFor(() => expect(grant).toHaveBeenCalledWith('/projects/a'))
+      const latest = await select({ sender }, { projectRootLocator: '/projects/b' })
+      expect(latest).toMatchObject({ ok: true })
+      delayed.resolve('/projects/a')
+      await expect(pending).resolves.toMatchObject({ ok: false, code: 'invalid-project' })
+      await expect(
+        handlers.get(desktopApiIpcChannels.backendProjectComparisonGetComparison)?.(
+          { sender },
+          latest,
+        ),
+      ).resolves.toMatchObject({ ok: true })
+      expect(close).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['close', 'destroyed'])(
+    'cancels pending comparison authorization on %s before fallback',
+    async (action) => {
+      const { handlers, services } = registerHandlers()
+      const sender = Object.assign(new EventEmitter(), { id: 7 })
+      const delayed = Promise.withResolvers<string>()
+      services.workspaceService.registerProjectReadRoot.mockReturnValueOnce(
+        delayed.promise,
+      )
+      const pending = handlers.get(
+        desktopApiIpcChannels.backendProjectComparisonSelectProject,
+      )?.({ sender }, { projectRootLocator: '/projects/a' })
+      await vi.waitFor(() =>
+        expect(services.workspaceService.registerProjectReadRoot).toHaveBeenCalledOnce(),
+      )
+      if (action === 'destroyed') sender.emit('destroyed')
+      else
+        await handlers.get(desktopApiIpcChannels.backendProjectComparisonCloseProject)?.(
+          { sender },
+          { projectComparisonContextId: 'context-1' },
+        )
+      delayed.reject(new Error('unrelated'))
+      await expect(pending).resolves.toMatchObject({ ok: false, code: 'invalid-project' })
+      expect(
+        services.workspaceService.registerProjectManagementReadRoot,
+      ).not.toHaveBeenCalled()
+      expect(
+        services.backendProjectComparisonService.selectProject,
+      ).not.toHaveBeenCalled()
+    },
+  )
 
   it('grants a read root for Project Comparison without replacing the active root', async () => {
     const { handlers, services } = registerHandlers()

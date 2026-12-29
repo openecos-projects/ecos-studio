@@ -99,6 +99,40 @@ let currentProjectPathMutationQueue = Promise.resolve()
 let projectRootMutationQueue = Promise.resolve()
 let activeWorkspaceCreationRequest = false
 
+interface PendingWorkspaceOpen {
+  path: string
+  designTool: DesignTool
+  handle: string
+}
+
+// App and the workspace view can restore through separate composable instances.
+const pendingWorkspaceOpens = new Set<PendingWorkspaceOpen>()
+const pendingWorkspaceHandles = new Map<
+  string,
+  { path: string; designTool: DesignTool; committed: boolean; owned: boolean }
+>()
+
+async function loadPendingWorkspace(pending: PendingWorkspaceOpen) {
+  pendingWorkspaceOpens.add(pending)
+  const { path, designTool } = pending
+  const response =
+    designTool === 'frontend'
+      ? await loadWorkspaceApi(path, designTool)
+      : await loadWorkspaceApi(path)
+  if (response.response === 'success') {
+    pending.handle = workspaceRuntimeIdFromResponseData(response.data, designTool, path)
+    const owner = pendingWorkspaceHandles.get(pending.handle) ?? {
+      path: normalizePath(path),
+      designTool,
+      committed: false,
+      owned: false,
+    }
+    owner.owned ||= !response.data.reused
+    pendingWorkspaceHandles.set(pending.handle, owner)
+  }
+  return response
+}
+
 function enqueueCurrentProjectPathMutation<T>(operation: () => Promise<T>): Promise<T> {
   const next = currentProjectPathMutationQueue.then(operation, operation)
   currentProjectPathMutationQueue = next.then(
@@ -274,6 +308,37 @@ export function useWorkspace() {
     } catch (error) {
       console.warn('Failed to close design workspace session:', error)
     }
+  }
+
+  const finishWorkspaceOpen = async (
+    pending: PendingWorkspaceOpen,
+    committed: boolean,
+  ) => {
+    pendingWorkspaceOpens.delete(pending)
+    const current = pendingWorkspaceHandles.get(pending.handle)
+    if (current && committed) current.committed = true
+    const remaining = [...pendingWorkspaceOpens]
+    const releases: Promise<void>[] = []
+    for (const [handle, owner] of pendingWorkspaceHandles) {
+      // Coalesced replies may arrive in different IPC turns. Until a reply arrives,
+      // a same-directory open is also a potential owner of this handle.
+      const inUse = remaining.some((other) =>
+        other.handle
+          ? other.handle === handle
+          : other.designTool === owner.designTool &&
+            normalizePath(other.path) === owner.path,
+      )
+      if (inUse) continue
+      pendingWorkspaceHandles.delete(handle)
+      if (
+        owner.owned &&
+        !owner.committed &&
+        handle !== workspaceLifecycle.session.value.workspaceId
+      ) {
+        releases.push(releaseWorkspaceHandle(handle, owner.designTool))
+      }
+    }
+    await Promise.all(releases)
   }
 
   const releaseWorkspaceHandleAfterFlow = (
@@ -654,7 +719,8 @@ export function useWorkspace() {
       const restoredDesignTool = restored.designTool ?? 'backend'
       const isRestoring = () =>
         canRestore() && workspaceLifecycle.isCurrentSession(session.sessionId)
-      let pendingHandle = ''
+      let pending: PendingWorkspaceOpen | undefined
+      let committed = false
       try {
         if (!(await ensureApiReady({ quiet: !onWorkspaceRoute }))) {
           workspaceLifecycle.failSession(session.sessionId)
@@ -662,17 +728,14 @@ export function useWorkspace() {
         }
         if (!isRestoring()) return
         workspaceLifecycle.setSessionLoading(session.sessionId)
-        const response =
-          restoredDesignTool === 'frontend'
-            ? await loadWorkspaceApi(normalizedBoundPath, restoredDesignTool)
-            : await loadWorkspaceApi(normalizedBoundPath)
+        pending = {
+          path: normalizedBoundPath,
+          designTool: restoredDesignTool,
+          handle: '',
+        }
+        const response = await loadPendingWorkspace(pending)
         if (response.response === 'success') {
-          const workspaceId = workspaceRuntimeIdFromResponseData(
-            response.data,
-            restoredDesignTool,
-            normalizedBoundPath,
-          )
-          if (!response.data.reused) pendingHandle = workspaceId
+          const workspaceId = pending.handle
           if (!isRestoring()) return
           const resolvedPath = normalizePath(
             response.data.directory || normalizedBoundPath,
@@ -704,7 +767,7 @@ export function useWorkspace() {
             projectRoot: canonicalProjectRoot,
             workspaceRevision: response.data.workspaceRevision,
           })
-          pendingHandle = ''
+          committed = true
           connectRuntimeEvents(workspaceId, restoredDesignTool, session.sessionId)
           await updateWindowTitle(restored.name)
         } else if (isRestoring()) {
@@ -731,12 +794,7 @@ export function useWorkspace() {
           await router.replace('/')
         }
       } finally {
-        if (
-          pendingHandle &&
-          pendingHandle !== workspaceLifecycle.session.value.workspaceId
-        ) {
-          await releaseWorkspaceHandle(pendingHandle, restoredDesignTool)
-        }
+        if (pending) await finishWorkspaceOpen(pending, committed)
         if (
           restoreSequence !== openProjectRequestSequence &&
           workspaceLifecycle.session.value.state !== 'active'
@@ -777,11 +835,8 @@ export function useWorkspace() {
         ? workspaceLifecycle.session.value.workspaceId
         : ''
     const previousDesignTool = currentProject.value?.designTool ?? 'backend'
-    let candidateDesignTool: DesignTool = 'backend'
-    let candidateWorkspaceHandle = ''
-    let candidateWorkspaceReused = false
+    let pending: PendingWorkspaceOpen | undefined
     let candidateWorkspaceCommitted = false
-    let candidateWorkspaceReleaseDeferred = false
     let candidateProjectPathPersisted = false
     let candidateProjectRootRegistered = false
     let claimedAffinityPath: string | null = null
@@ -825,7 +880,6 @@ export function useWorkspace() {
         project?.designTool ??
         recentProject?.designTool ??
         'backend'
-      candidateDesignTool = requestedDesignTool
       if (
         currentProject.value &&
         normalizePath(currentProject.value.path) === normalizedSelectedPath &&
@@ -883,18 +937,8 @@ export function useWorkspace() {
       }
 
       // 3. Load project state through the selected persistent RPC runtime.
-      const response =
-        requestedDesignTool === 'frontend'
-          ? await loadWorkspaceApi(selectedPath, requestedDesignTool)
-          : await loadWorkspaceApi(selectedPath)
-      if (response.response === 'success') {
-        candidateWorkspaceReused = Boolean(response.data.reused)
-        candidateWorkspaceHandle = workspaceRuntimeIdFromResponseData(
-          response.data,
-          requestedDesignTool,
-          selectedPath,
-        )
-      }
+      pending = { path: selectedPath, designTool: requestedDesignTool, handle: '' }
+      const response = await loadPendingWorkspace(pending)
       if (!isLatestOpenProjectRequest()) return false
       if (session && !workspaceLifecycle.isCurrentSession(session.sessionId)) return false
       if (response.response === 'success') {
@@ -948,8 +992,8 @@ export function useWorkspace() {
             requestedDesignTool === 'backend' &&
             isFlowExecutionActiveForWorkspace(loadedProject.path)
           ) {
-            candidateWorkspaceReleaseDeferred = true
-            releaseWorkspaceHandleAfterFlow(candidateWorkspaceHandle, requestedDesignTool)
+            void finishWorkspaceOpen(pending, false)
+            pending = undefined
           }
           await addToRecent(loadedProject)
           await rememberManagedProjectForWorkspace(
@@ -980,13 +1024,7 @@ export function useWorkspace() {
         currentProject.value = loadedProject
 
         // 建立 runtime event 连接
-        const workspaceId =
-          candidateWorkspaceHandle ||
-          workspaceRuntimeIdFromResponseData(
-            response.data,
-            requestedDesignTool,
-            canonicalProjectRoot,
-          )
+        const workspaceId = pending.handle
         workspaceLifecycle.activateSession(activeSession.sessionId, {
           workspaceId,
           projectRoot: canonicalProjectRoot,
@@ -1074,15 +1112,8 @@ export function useWorkspace() {
         if (candidateProjectPathPersisted) {
           await rollbackCurrentProjectPath(openProjectRequestId)
         }
-        if (
-          candidateWorkspaceHandle &&
-          candidateWorkspaceHandle !== workspaceLifecycle.session.value.workspaceId &&
-          !candidateWorkspaceReleaseDeferred &&
-          !candidateWorkspaceReused
-        ) {
-          await releaseWorkspaceHandle(candidateWorkspaceHandle, candidateDesignTool)
-        }
       }
+      if (pending) await finishWorkspaceOpen(pending, candidateWorkspaceCommitted)
       if (isLatestOpenProjectRequest()) {
         runtimeBackendConnecting.value = false
       }
