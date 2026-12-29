@@ -9,6 +9,8 @@ instruction files.
   crates so lower layers do not depend on the GUI application.
 - The native viewer runs outside Electron and is launched through the desktop
   Chip Viewer service.
+- `apps/chip-viewer-tileserver` serves web layout tiles and JSON queries over
+  HTTP using the shared v1/v2 reader, database, display, and rendering crates.
 - The probe CLI exercises the same format and database layers without starting
   the GUI.
 

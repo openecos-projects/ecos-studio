@@ -882,14 +882,14 @@ fn top_via_color(_level: u8, theme: ColorTheme) -> [u8; 3] {
 fn routing_pattern(level: u8, theme: ColorTheme) -> FillPattern {
     match theme {
         ColorTheme::Playful => {
-            if level % 2 == 0 {
+            if level.is_multiple_of(2) {
                 FillPattern::DenseDots
             } else {
                 FillPattern::SparseDots
             }
         }
         _ => {
-            if level % 2 == 0 {
+            if level.is_multiple_of(2) {
                 FillPattern::CrossHatch
             } else {
                 FillPattern::DiagonalHatch

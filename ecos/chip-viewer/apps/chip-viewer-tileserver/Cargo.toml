@@ -1,0 +1,21 @@
+[package]
+name = "chip-viewer-tileserver"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+emath.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chipgeom-format = { path = "../../crates/chipgeom-format" }
+chipgeom-reader = { path = "../../crates/chipgeom-reader" }
+chip-view-db = { path = "../../crates/chip-view-db" }
+chip-display = { path = "../../crates/chip-display" }
+chip-render = { path = "../../crates/chip-render" }
+
+[dev-dependencies]
+bytemuck.workspace = true
+rmp-serde = "1.3.1"

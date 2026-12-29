@@ -736,6 +736,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "chip-viewer-tileserver"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "chip-display",
+ "chip-render",
+ "chip-view-db",
+ "chipgeom-format",
+ "chipgeom-reader",
+ "emath",
+ "png",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "chipgeom-format"
 version = "0.1.0"
 dependencies = [
