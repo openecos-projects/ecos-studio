@@ -170,10 +170,24 @@ it('prioritizes manual placement over an interrupted run and offers one Open Chi
       .toMatchObject({ open: true, state: { mode: 'edit' } })
     const pids = await viewerPids(fixture.workspaceDir)
     expect(pids).toHaveLength(1)
-    await vi.waitFor(() => closeNativeWindow(pids[0]!), { timeout: 10000 })
+    let closeDelivered = false
     await expect
-      .poll(() => viewerPids(fixture.workspaceDir), { timeout: 10000 })
+      .poll(
+        async () => {
+          const alive = await viewerPids(fixture.workspaceDir)
+          if (alive.length === 0) return alive
+          try {
+            await closeNativeWindow(alive[0]!)
+            closeDelivered = true
+          } catch {
+            // Retry until the top-level window is viewable and accepts WM_DELETE_WINDOW.
+          }
+          return alive
+        },
+        { timeout: 15000, interval: 250 },
+      )
       .toEqual([])
+    expect(closeDelivered).toBe(true)
     await expect.poll(viewerStatus).toMatchObject({ open: false })
   })
 })

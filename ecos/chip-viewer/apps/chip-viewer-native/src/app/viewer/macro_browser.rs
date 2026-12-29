@@ -192,7 +192,7 @@ impl LoadedViewer {
                     .placed_edits
                     .get(name)
                     .map(|e| e.rect)
-                    .or_else(|| self.db.find_shape(*id).map(|s| s.bbox))?;
+                    .or_else(|| self.db.resolve_shape_id(*id).map(|s| s.bbox))?;
                 Some((
                     MacroTarget::Placed(name.clone()),
                     self.macro_review
@@ -486,7 +486,7 @@ impl LoadedViewer {
                 .placed_edits
                 .get(name)
                 .map(|e| e.rect)
-                .or_else(|| self.db.find_shape(*id).map(|s| s.bbox))
+                .or_else(|| self.db.resolve_shape_id(*id).map(|s| s.bbox))
             {
                 insert_placed(&mut by_name, name, bbox);
             }
@@ -496,7 +496,7 @@ impl LoadedViewer {
                 .placed_edits
                 .get(name)
                 .map(|e| e.rect)
-                .or_else(|| self.db.find_shape(*id).map(|s| s.bbox))
+                .or_else(|| self.db.resolve_shape_id(*id).map(|s| s.bbox))
             {
                 insert_placed(&mut by_name, name, bbox);
             }

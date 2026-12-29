@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use chip_view_db::ChipViewDb;
+use chip_view_db::{ChipViewDb, ResolvedPrimitive};
 use chipgeom_format::{OwnerType, Rect32, ShapeId};
 use eframe::egui;
 
 use crate::timing::{TimingAnalysis, TimingAnalysisType, TimingPath, TimingStage};
+use crate::timing_route::Shape as TimingRouteShape;
 
 use super::{
     contextual_map_focus_bbox, ecos_border, ecos_text_primary, ecos_text_secondary, ecos_warning,
@@ -91,8 +92,26 @@ impl TimingOverlayMode {
 #[derive(Clone, Debug, Default)]
 struct TimingStageGeometry {
     anchor_bbox: Option<Rect32>,
+    pin_shapes: Vec<TimingRouteShape>,
     wire_shape_ids: Vec<ShapeId>,
     wire_bbox: Option<Rect32>,
+}
+
+impl TimingStageGeometry {
+    fn new(anchor_bbox: Option<Rect32>, pins: Vec<ResolvedPrimitive>) -> Self {
+        let pin_shapes = pins
+            .into_iter()
+            .map(|mut pin| {
+                pin.bbox = expanded_timing_anchor(pin.bbox);
+                TimingRouteShape::from(pin)
+            })
+            .collect();
+        Self {
+            anchor_bbox,
+            pin_shapes,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,12 +148,11 @@ struct TimingPathGeometry {
     truncated_routed_shapes: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct TimingRouteShape {
-    shape_id: ShapeId,
-    layer_id: u16,
-    bbox: Rect32,
-    is_via: bool,
+fn timing_route_parts<'a>(
+    db: &'a ChipViewDb,
+    ids: &'a [ShapeId],
+) -> impl Iterator<Item = ResolvedPrimitive> + 'a {
+    ids.iter().flat_map(|&id| db.shape_parts(id))
 }
 
 pub(super) struct TimingPanelState {
@@ -461,14 +479,11 @@ impl TimingPanelState {
             self.overlay_mode,
             TimingOverlayMode::Routed | TimingOverlayMode::Both
         ) {
-            for shape_id in &geometry.wire_shape_ids {
-                let Some(shape) = db.find_shape(*shape_id) else {
-                    continue;
-                };
+            for shape in timing_route_parts(db, &geometry.wire_shape_ids) {
                 if !shape.bbox.intersects(viewport) {
                     continue;
                 }
-                let shape_geometry = db.shape_geometry(shape);
+                let shape_geometry = shape.geometry;
                 let outer = egui::Stroke::new(
                     2.2_f32,
                     egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
@@ -483,14 +498,11 @@ impl TimingPanelState {
                 (&geometry.launch_clock_path, LAUNCH_CLOCK_COLOR),
                 (&geometry.capture_clock_path, CAPTURE_CLOCK_COLOR),
             ] {
-                for shape_id in &clock_path.wire_shape_ids {
-                    let Some(shape) = db.find_shape(*shape_id) else {
-                        continue;
-                    };
+                for shape in timing_route_parts(db, &clock_path.wire_shape_ids) {
                     if !shape.bbox.intersects(viewport) {
                         continue;
                     }
-                    let shape_geometry = db.shape_geometry(shape);
+                    let shape_geometry = shape.geometry;
                     let outer = egui::Stroke::new(
                         2.6_f32,
                         egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
@@ -554,14 +566,11 @@ impl TimingPanelState {
                 timing_selected_route_stage_index(&path.stages, stage_index)
                     .and_then(|route_index| geometry.stages.get(route_index))
             {
-                for shape_id in &route_geometry.wire_shape_ids {
-                    let Some(shape) = db.find_shape(*shape_id) else {
-                        continue;
-                    };
+                for shape in timing_route_parts(db, &route_geometry.wire_shape_ids) {
                     if !shape.bbox.intersects(viewport) {
                         continue;
                     }
-                    let shape_geometry = db.shape_geometry(shape);
+                    let shape_geometry = shape.geometry;
                     paint_shape_overlay(
                         painter,
                         shape_geometry,
@@ -768,6 +777,35 @@ impl TimingPanelState {
         self.selected_bbox()
     }
 
+    #[cfg(test)]
+    pub(super) fn resolve_path_summary_for_test(
+        &self,
+        path_index: usize,
+        db: &ChipViewDb,
+    ) -> Option<(
+        Option<Rect32>,
+        Vec<Option<Rect32>>,
+        Vec<usize>,
+        usize,
+        usize,
+        usize,
+        usize,
+    )> {
+        let path = self.analysis.paths.get(path_index)?;
+        let geom = resolve_timing_path_geometry(db, path);
+        let stage_bboxes = geom.stages.iter().map(|s| s.anchor_bbox).collect();
+        let stage_pin_counts = geom.stages.iter().map(|s| s.pin_shapes.len()).collect();
+        Some((
+            geom.bbox,
+            stage_bboxes,
+            stage_pin_counts,
+            geom.missing_anchor_count,
+            geom.missing_net_count,
+            geom.untrimmed_net_count,
+            geom.net_count,
+        ))
+    }
+
     fn visible_path_indices(&self) -> Vec<usize> {
         let mut paths = self
             .analysis
@@ -921,9 +959,8 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                     .collect()
             });
             if anchor_bbox.is_none() {
-                anchor_bbox = shape_ids
-                    .first()
-                    .and_then(|shape_id| db.find_shape(*shape_id))
+                anchor_bbox = timing_route_parts(db, shape_ids)
+                    .next()
                     .map(|shape| shape.bbox);
             }
         }
@@ -935,10 +972,10 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         } else {
             geometry.missing_anchor_count += 1;
         }
-        geometry.stages[stage_index] = TimingStageGeometry {
+        geometry.stages[stage_index] = TimingStageGeometry::new(
             anchor_bbox,
-            ..TimingStageGeometry::default()
-        };
+            db.query_endpoint_pin_primitives(&stage.instance, stage.local_pin_name()),
+        );
         stage_net_names.push(net_name);
     }
 
@@ -953,11 +990,12 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         let Some(candidates) = net_shapes.get(net_name) else {
             continue;
         };
-        let source_bbox = geometry.stages[stage_index - 1].anchor_bbox;
-        let sink_bbox = geometry.stages[stage_index].anchor_bbox;
-        let trimmed = source_bbox
-            .zip(sink_bbox)
-            .and_then(|(source, sink)| trim_net_route_shapes(db, candidates, source, sink));
+        let trimmed = trim_net_route_shapes(
+            db,
+            candidates,
+            &geometry.stages[stage_index - 1],
+            &geometry.stages[stage_index],
+        );
         let stage_shape_ids = match trimmed {
             Some(shape_ids) => shape_ids,
             None => {
@@ -977,7 +1015,7 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.find_shape(shape_id) {
+            for shape in db.shape_parts(shape_id) {
                 expand_bbox(&mut geometry.bbox, shape.bbox);
                 expand_bbox(&mut stage_wire_bbox, shape.bbox);
             }
@@ -1119,9 +1157,8 @@ fn resolve_timing_clock_path_geometry(
                     .collect()
             });
             if anchor_bbox.is_none() {
-                anchor_bbox = shape_ids
-                    .first()
-                    .and_then(|shape_id| db.find_shape(*shape_id))
+                anchor_bbox = timing_route_parts(db, shape_ids)
+                    .next()
                     .map(|shape| shape.bbox);
             }
         } else if stage_index > 0 {
@@ -1130,7 +1167,10 @@ fn resolve_timing_clock_path_geometry(
         if let Some(bbox) = anchor_bbox {
             expand_bbox(&mut geometry.bbox, bbox);
         }
-        geometry.stages[stage_index].anchor_bbox = anchor_bbox;
+        geometry.stages[stage_index] = TimingStageGeometry::new(
+            anchor_bbox,
+            db.query_endpoint_pin_primitives(&stage.instance, stage.local_pin_name()),
+        );
         stage_net_names.push(net_name);
     }
 
@@ -1148,11 +1188,12 @@ fn resolve_timing_clock_path_geometry(
         let Some(candidates) = net_shapes.get(current_net) else {
             continue;
         };
-        let source_bbox = geometry.stages[stage_index - 1].anchor_bbox;
-        let sink_bbox = geometry.stages[stage_index].anchor_bbox;
-        let trimmed = source_bbox
-            .zip(sink_bbox)
-            .and_then(|(source, sink)| trim_net_route_shapes(db, candidates, source, sink));
+        let trimmed = trim_net_route_shapes(
+            db,
+            candidates,
+            &geometry.stages[stage_index - 1],
+            &geometry.stages[stage_index],
+        );
         let stage_shape_ids = match trimmed {
             Some(shape_ids) => shape_ids,
             None => {
@@ -1170,7 +1211,7 @@ fn resolve_timing_clock_path_geometry(
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.find_shape(shape_id) {
+            for shape in db.shape_parts(shape_id) {
                 expand_bbox(&mut geometry.bbox, shape.bbox);
                 expand_bbox(&mut stage_wire_bbox, shape.bbox);
             }
@@ -1279,45 +1320,49 @@ fn timing_clock_pin_score(
 fn trim_net_route_shapes(
     db: &ChipViewDb,
     shape_ids: &[ShapeId],
-    source_bbox: Rect32,
-    sink_bbox: Rect32,
+    source: &TimingStageGeometry,
+    sink: &TimingStageGeometry,
 ) -> Option<Vec<ShapeId>> {
-    let nodes = shape_ids
-        .iter()
-        .filter_map(|shape_id| {
-            let shape = db.find_shape(*shape_id)?;
-            let owner = db.owner_for_shape(shape)?;
-            let is_via = OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via);
-            Some(TimingRouteShape {
-                shape_id: *shape_id,
-                layer_id: shape.layer_id,
-                bbox: shape.bbox,
-                is_via,
-            })
-        })
+    let nodes = timing_route_parts(db, shape_ids)
+        .map(TimingRouteShape::from)
         .collect::<Vec<_>>();
     if nodes.len() < 2 {
         return None;
     }
-    let starts = timing_route_seed_indices(&nodes, source_bbox);
-    let sinks = timing_route_seed_indices(&nodes, sink_bbox);
+    let starts = timing_route_seed_indices(&nodes, source);
+    let sinks = timing_route_seed_indices(&nodes, sink);
     if starts.is_empty() || sinks.is_empty() {
         return None;
     }
     shortest_timing_route_shape_ids(&nodes, &starts, &sinks)
 }
 
-fn timing_route_seed_indices(nodes: &[TimingRouteShape], anchor: Rect32) -> Vec<usize> {
-    let anchor = Rect32 {
+fn expanded_timing_anchor(anchor: Rect32) -> Rect32 {
+    Rect32 {
         lx: anchor.lx.saturating_sub(TIMING_ANCHOR_TOLERANCE_DBU),
         ly: anchor.ly.saturating_sub(TIMING_ANCHOR_TOLERANCE_DBU),
         hx: anchor.hx.saturating_add(TIMING_ANCHOR_TOLERANCE_DBU),
         hy: anchor.hy.saturating_add(TIMING_ANCHOR_TOLERANCE_DBU),
-    };
+    }
+}
+
+fn timing_route_seed_indices(
+    nodes: &[TimingRouteShape],
+    stage: &TimingStageGeometry,
+) -> Vec<usize> {
+    let fallback = stage.anchor_bbox.map(expanded_timing_anchor);
     nodes
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| node.bbox.intersects(anchor).then_some(index))
+        .filter(|(_, node)| {
+            if stage.pin_shapes.is_empty() {
+                fallback.is_some_and(|bbox| node.bbox.intersects(bbox))
+            } else {
+                // Pins have no via key, so connects requires same-layer contact.
+                stage.pin_shapes.iter().any(|pin| node.connects(pin))
+            }
+        })
+        .map(|(index, _)| index)
         .collect()
 }
 
@@ -1332,19 +1377,20 @@ fn shortest_timing_route_shape_ids(
         starts.iter().copied(),
         |i| sinks.contains(&i),
         |i| {
-            nodes.iter().enumerate().filter_map(move |(j, other)| {
-                (i != j && timing_route_shapes_connect(&nodes[i], other)).then_some(j)
-            })
+            nodes
+                .iter()
+                .enumerate()
+                .filter_map(move |(j, other)| (i != j && nodes[i].connects(other)).then_some(j))
         },
     )
-    .map(|indices| indices.into_iter().map(|i| nodes[i].shape_id).collect())
-}
-
-fn timing_route_shapes_connect(left: &TimingRouteShape, right: &TimingRouteShape) -> bool {
-    if !left.bbox.intersects(right.bbox) {
-        return false;
-    }
-    left.is_via || right.is_via || left.layer_id == right.layer_id
+    .map(|indices| {
+        let mut seen = BTreeSet::new();
+        indices
+            .into_iter()
+            .map(|i| nodes[i].shape_id)
+            .filter(|id| seen.insert(*id))
+            .collect()
+    })
 }
 
 fn timing_stage_net_name(db: &ChipViewDb, stage: &TimingStage) -> Option<String> {
@@ -1922,12 +1968,7 @@ mod tests {
         hx: i32,
         hy: i32,
     ) -> TimingRouteShape {
-        TimingRouteShape {
-            shape_id,
-            layer_id,
-            bbox: Rect32 { lx, ly, hx, hy },
-            is_via: false,
-        }
+        TimingRouteShape::wire(shape_id, layer_id, Rect32 { lx, ly, hx, hy })
     }
 
     #[test]
@@ -1947,17 +1988,22 @@ mod tests {
 
     #[test]
     fn shortest_route_crosses_layers_only_through_a_via() {
-        let mut via = route_shape(2, 2, 8, -2, 12, 12);
-        via.is_via = true;
-        let nodes = vec![
-            route_shape(1, 1, 0, 0, 10, 10),
-            via,
-            route_shape(3, 3, 10, 0, 20, 10),
-        ];
+        crate::v2_fixture::pair(|_, db| {
+            let mut nodes = vec![route_shape(1, 1, 400, 390, 430, 410)];
+            nodes.extend(db.shape_parts(3).map(TimingRouteShape::from));
+            nodes.push(route_shape(4, 3, 490, 460, 510, 490));
+            assert_eq!(
+                shortest_timing_route_shape_ids(&nodes, &[0], &[4]),
+                Some(vec![1, 3, 4])
+            );
 
-        let route = shortest_timing_route_shape_ids(&nodes, &[0], &[2]).unwrap();
-
-        assert_eq!(route, vec![1, 2, 3]);
+            // The top extends beyond the horizontal bottom metal. M1 cannot touch it.
+            nodes[0] = route_shape(1, 1, 490, 320, 510, 340);
+            assert_eq!(shortest_timing_route_shape_ids(&nodes, &[0], &[4]), None);
+            // Inside the placement envelope, outside both arms of the cross.
+            nodes[0] = route_shape(1, 1, 400, 330, 435, 340);
+            assert_eq!(shortest_timing_route_shape_ids(&nodes, &[0], &[4]), None);
+        });
     }
 
     #[test]
@@ -1986,5 +2032,52 @@ mod tests {
         assert_eq!(endpoint.anchor_bbox, None);
         assert!(route.stages.is_empty());
         assert!(route.wire_shape_ids.is_empty());
+    }
+
+    #[test]
+    fn timing_route_trim_keeps_via_under_m2_pin_overlapping_m1_wire() {
+        crate::v2_fixture::pair(|_, db| {
+            let source = Rect32 {
+                lx: 800,
+                ly: 350,
+                hx: 850,
+                hy: 420,
+            };
+            let mut pin = db.query_endpoint_pin_primitives("U1", "A").pop().unwrap();
+            pin.layer_id = 3; // Move the pin to M2 without changing its XY projection.
+            let source = TimingStageGeometry::new(Some(source), vec![]);
+            let sink = TimingStageGeometry::new(Some(pin.bbox), vec![pin]);
+            assert_eq!(
+                trim_net_route_shapes(&db, &[2, 3], &source, &sink),
+                Some(vec![2, 3])
+            );
+        });
+    }
+
+    #[test]
+    fn timing_route_trim_keeps_three_layer_via_connection_in_v2() {
+        crate::v2_fixture::pair(|_v1, db| {
+            let nodes = db.shape_parts(3).collect::<Vec<_>>();
+            assert_eq!(
+                nodes
+                    .iter()
+                    .map(|part| part.layer_id)
+                    .collect::<BTreeSet<_>>(),
+                BTreeSet::from([1, 2, 3])
+            );
+            let anchor =
+                |lx, ly, hx, hy| TimingStageGeometry::new(Some(Rect32 { lx, ly, hx, hy }), vec![]);
+            let source = anchor(800, 350, 850, 420);
+            let top = anchor(490, 460, 510, 465);
+            let empty_corner = anchor(425, 335, 435, 340);
+            assert_eq!(
+                trim_net_route_shapes(&db, &[2, 3], &source, &top),
+                Some(vec![2, 3])
+            );
+            assert_eq!(
+                trim_net_route_shapes(&db, &[2, 3], &source, &empty_corner),
+                None
+            );
+        });
     }
 }

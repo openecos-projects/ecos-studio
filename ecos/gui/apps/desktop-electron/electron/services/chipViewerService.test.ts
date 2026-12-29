@@ -20,10 +20,20 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
-import type { ChipViewerWireCommand, WorkspaceStepInfoResult } from '@ecos-studio/shared'
+import type {
+  ChipViewerWireCommand,
+  WorkspaceStepInfoResult,
+  WorkspaceOverviewCore,
+  WorkspaceArtifactDescriptor,
+  FlowStepState,
+} from '@ecos-studio/shared'
+import { electronLogger } from './logger'
 import { ChipViewerService, type ChipViewerServiceOptions } from './chipViewerService'
+import { createEccRuntimeEnv, resolveDurableEccExecutable } from './eccCli/runtimeEnv'
 
+import * as materialization from './chipViewer/chipViewerMaterialize'
 import * as replayService from './replayService'
 
 interface ExecFileResult {
@@ -166,6 +176,7 @@ function createService(options: {
   readBinaryFile?: ChipViewerServiceOptions['readBinaryFile']
   readTextFile?: ChipViewerServiceOptions['readTextFile']
   realPath?: ChipViewerServiceOptions['realPath']
+  resolveEccExecutable?: ChipViewerServiceOptions['resolveEccExecutable']
   resourcesPath?: string
   spawnProcess?: ChipViewerServiceOptions['spawnProcess']
   stepInfoResult?: WorkspaceStepInfoResult
@@ -327,6 +338,7 @@ function createService(options: {
       }),
     realPath: options.realPath ?? (async (path) => path),
     renameFile,
+    resolveEccExecutable: options.resolveEccExecutable,
     resourcesPath: options.resourcesPath,
     spawnProcess,
     viewerLogDirectory: options.viewerLogDirectory ?? '/viewer-logs',
@@ -434,6 +446,113 @@ function createIpcViewerFixture(
   }
 }
 
+function headlessOverview(
+  state: FlowStepState = 'warning',
+  artifact: Partial<WorkspaceArtifactDescriptor> = {},
+): WorkspaceOverviewCore {
+  const unavailable = { status: 'unavailable' as const, issues: [] }
+  return {
+    identity: { workspaceName: 'test' },
+    configuration: unavailable,
+    checklist: unavailable,
+    qor: unavailable,
+    keyMetrics: unavailable,
+    baselineComparison: unavailable,
+    flow: {
+      status: 'partial',
+      issues: [],
+      data: {
+        steps: [
+          { stepId: 'Init', order: 1, name: 'Init', state: 'succeeded' },
+          { stepId: STEP_NAME, order: 2, name: STEP_NAME, state },
+          { stepId: 'Place', order: 3, name: 'Place', state: 'failed' },
+        ],
+      },
+    },
+    artifacts: {
+      status: 'ready',
+      issues: [],
+      data: {
+        items: ['Place', 'floorplan', 'Init'].map((stepId) => ({
+          stepId,
+          artifactId: stepId,
+          kind: 'layout_geometry',
+          name: stepId,
+          availability: 'available',
+          materializable: true,
+          ...artifact,
+        })),
+      },
+    },
+  }
+}
+
+// Prewarm a different step through an alias while foreground operations use PROJECT_ROOT.
+function blockedPrewarm() {
+  const alias = '/workspace-link'
+  const def = join(alias, 'Floorplan_ecc', 'output', 'floorplan.def')
+  let release!: (success: boolean) => void
+  const gate = new Promise<boolean>((resolve) => {
+    release = resolve
+  })
+  const worker = vi.fn(async () => {
+    if (!(await gate)) throw new Error('Prewarm failed')
+    return { stdout: JSON.stringify([{ manifest: GEOMETRY_MANIFEST }]), stderr: '' }
+  })
+  return {
+    release,
+    options: {
+      realPath: async (path: string) => path.replace(alias, PROJECT_ROOT),
+      resolveEccExecutable: () => 'ecc',
+      fileExists: (path: string) => path === def,
+      execFile: async (_file: string, args: string[]) =>
+        args[0] === 'chipview' ? worker() : { stdout: '', stderr: '' },
+    },
+    async start({ service, workspaceResourceService }: ReturnType<typeof createService>) {
+      workspaceResourceService.resolveStepInfoForWorkspace.mockResolvedValueOnce({
+        id: 'layout',
+        step: STEP_NAME,
+        response: 'available',
+        info: { def },
+        missing: [],
+        message: [],
+      })
+      const args = vi
+        .spyOn(materialization, 'materializeArgs')
+        .mockResolvedValue(['chipview'])
+      try {
+        service.prewarmLatestMaterializableStep(alias, headlessOverview())
+        await vi.waitFor(() => expect(worker).toHaveBeenCalledOnce())
+      } finally {
+        args.mockRestore()
+      }
+    },
+  }
+}
+
+async function createMaterializationProject() {
+  const project = await mkdtemp(join(tmpdir(), 'viewer project '))
+  const workspace = join(project, 'runs', 'physical')
+  const output = join(workspace, 'Floorplan_ecc', 'output')
+  const def = join(output, 'gcd.def.gz')
+  const manifest = join(output, 'geometry', 'geometry.manifest')
+  await mkdir(output, { recursive: true })
+  await writeFile(
+    join(project, 'project.json'),
+    JSON.stringify({
+      schema_version: 1,
+      project_id: 'p',
+      name: 'test',
+      design_name: 'gcd',
+      root_path: project,
+      base_design: {},
+      objectives: {},
+      workspaces: [{ workspace_id: 'ws-42', workspace_path: 'runs/physical' }],
+    }),
+  )
+  return { project, workspace, output, def, manifest }
+}
+
 describe('ChipViewerService', () => {
   it.each([
     ['post_floorplan', 'pdn'],
@@ -536,7 +655,9 @@ describe('ChipViewerService', () => {
         },
       ],
     }
+    const prewarm = blockedPrewarm()
     const fixture = createIpcViewerFixture({
+      ...prewarm.options,
       files: {
         [join(
           EDIT_COMMAND_DIR,
@@ -568,6 +689,7 @@ describe('ChipViewerService', () => {
       )
     try {
       await fixture.service.open({ projectPath: PROJECT_ROOT, step })
+      await prewarm.start(fixture)
       const { send, state } = fixture.connect('edit', false, true)
       send({ ...state, dirty: true })
       const control = (action: string, id: string) =>
@@ -594,6 +716,11 @@ describe('ChipViewerService', () => {
       expect(onWorkspaceRevisionChanged).not.toHaveBeenCalled()
 
       control('save', 'wire-save-1')
+      await vi.waitFor(() =>
+        expect(fixture.service.isWorkspaceMutationBusy('wire-workspace')).toBe(true),
+      )
+      expect(applyLayoutWireEdits).not.toHaveBeenCalled()
+      prewarm.release(false)
       await vi.waitFor(() => expect(applyLayoutWireEdits).toHaveBeenCalledOnce())
       expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(true)
       expect(applyLayoutWireEdits).toHaveBeenCalledWith(
@@ -1368,7 +1495,7 @@ describe('ChipViewerService', () => {
         open: false,
       })
       send({ ...state, step: 'Placement', manifest_path: nextManifest })
-      send({
+      const selection = {
         type: 'selection_changed',
         shape_id: 1,
         layer_id: null,
@@ -1380,7 +1507,8 @@ describe('ChipViewerService', () => {
         cell_kind: null,
         pin_name: null,
         bbox: null,
-      })
+      }
+      send(selection)
       await vi.waitFor(() =>
         expect(selections).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -1391,6 +1519,19 @@ describe('ChipViewerService', () => {
           }),
         ),
       )
+      expect(selections.mock.calls[0][0]).not.toHaveProperty('mask')
+      const via = { ...selection, owner_type: 'Via', shape_id: 2 }
+      const parts = [
+        { mask: 0, layerId: 3, layerName: 'M1', bbox: [0, 0, 8, 8] },
+        { mask: 2, layerId: 4, layerName: 'V1', bbox: [2, 2, 6, 6] },
+      ]
+      for (const { mask, layerId, layerName, bbox } of parts) {
+        send({ ...via, mask, layer_id: layerId, layer_name: layerName, bbox })
+      }
+      await vi.waitFor(() => expect(selections).toHaveBeenCalledTimes(3))
+      parts.forEach((part, i) => {
+        expect(selections.mock.calls[i + 1][0]).toMatchObject({ shapeId: 2, ...part })
+      })
       await service.focusTarget({
         workspacePath,
         step: 'Placement',
@@ -1615,7 +1756,326 @@ describe('ChipViewerService', () => {
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
-  it('reports missing saved geometry without launching the native viewer', async () => {
+  it.each(['success', 'failure'])(
+    'shares one prewarm with concurrent open across workspace aliases: %s',
+    async (outcome) => {
+      const { project, workspace, output, def, manifest } =
+        await createMaterializationProject()
+      const binaries = devChipViewerPaths()
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let published = false
+      let attempts = 0
+      const execFile = vi.fn(async (_file: string, args: string[]) => {
+        if (args[0] === 'chipview') {
+          attempts++
+          await gate
+          if (outcome === 'failure' && attempts === 1) throw new Error('ECC failed')
+          published = true
+        }
+        return { stdout: JSON.stringify([{ manifest }]), stderr: '' }
+      })
+      const alias = join(project, 'workspace-link')
+      const aliasDef = def.replace(workspace, alias)
+      const debug = vi.spyOn(electronLogger, 'debug')
+      const { service, spawnProcess, workspaceResourceService } = createService({
+        existingPaths: [binaries.cargoManifest, binaries.viewer, def, aliasDef],
+        realPath: async (path) => path.replace(alias, workspace),
+        resolveEccExecutable: () => binaries.ecc,
+        stepInfoResult: {
+          id: 'layout',
+          step: STEP_NAME,
+          response: 'available',
+          info: { def },
+          missing: [],
+          message: [],
+        },
+        execFile,
+        fileExists: (path) =>
+          published &&
+          (path === manifest || path.startsWith(join(output, 'geometry/epochs/'))),
+        readTextFile: async () => geometryManifest(),
+      })
+      try {
+        workspaceResourceService.resolveStepInfo.mockResolvedValueOnce({
+          id: 'layout',
+          step: STEP_NAME.toLowerCase(),
+          response: 'available',
+          info: { def: aliasDef },
+          missing: [],
+          message: [],
+        })
+        service.prewarmLatestMaterializableStep(alias, headlessOverview())
+        service.prewarmLatestMaterializableStep('/another/workspace', headlessOverview())
+        expect(
+          workspaceResourceService.resolveStepInfoForWorkspace,
+        ).toHaveBeenCalledOnce()
+        expect(workspaceResourceService.resolveStepInfoForWorkspace).toHaveBeenCalledWith(
+          { id: 'layout', step: STEP_NAME },
+          alias,
+        )
+        await vi.waitFor(() => expect(attempts).toBe(1))
+        expect(spawnProcess).not.toHaveBeenCalled()
+        const request = { projectPath: workspace, step: STEP_NAME, mode: 'view' } as const
+        const opening = service.open(request)
+        // The foreground must not probe the manifest before the shared worker settles.
+        await nextTurn()
+        expect(workspaceResourceService.resolveStepInfo).toHaveBeenCalledOnce()
+        release()
+        if (outcome === 'failure') {
+          await expect(opening).rejects.toThrow('ECC failed')
+          expect(debug).toHaveBeenCalledWith(
+            expect.stringContaining('background materialization'),
+            expect.any(Error),
+          )
+          expect(attempts).toBe(1)
+          await service.open(request)
+        } else {
+          await opening
+        }
+        expect(attempts).toBe(outcome === 'failure' ? 2 : 1)
+        expect(spawnProcess).toHaveBeenCalledOnce()
+      } finally {
+        release()
+        debug.mockRestore()
+        await service.dispose()
+        await rm(project, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each([true, false])(
+    'drains a dispatched prewarm before running a flow (success: %s)',
+    async (success) => {
+      const prewarm = blockedPrewarm()
+      const fixture = createService(prewarm.options)
+      const { service, workspaceResourceService } = fixture
+      const target = { workspacePath: PROJECT_ROOT, workspaceHandle: 'ws' }
+      const guard = vi.spyOn(service, 'isWorkspaceMutationBusy')
+      const execute = vi.fn(async () => {
+        service.prewarmLatestMaterializableStep(PROJECT_ROOT, headlessOverview())
+        return 'started'
+      })
+      try {
+        await prewarm.start(fixture)
+        const flow = executeChipViewerProtectedRun(service, target, execute)
+        await vi.waitFor(() => expect(guard).toHaveBeenCalledWith('ws'))
+        expect(execute).not.toHaveBeenCalled()
+        const other = { workspacePath: '/another/workspace', workspaceHandle: 'other' }
+        await expect(
+          executeChipViewerProtectedRun(service, other, async () => 'independent'),
+        ).resolves.toBe('independent')
+        prewarm.release(success)
+        await expect(flow).resolves.toBe('started')
+        expect(
+          workspaceResourceService.resolveStepInfoForWorkspace,
+        ).toHaveBeenCalledOnce()
+      } finally {
+        prewarm.release(false)
+        await service.dispose()
+      }
+    },
+  )
+
+  it('does not prewarm running, stale, unavailable or non-materializable results', async () => {
+    const { service, workspaceResourceService } = createService({
+      resolveEccExecutable: () => 'ecc',
+    })
+    const unavailable = { status: 'unavailable' as const, issues: [] }
+    for (const overview of [
+      headlessOverview('running'),
+      headlessOverview('succeeded', { sourceRevision: 0 }),
+      headlessOverview('succeeded', { availability: 'missing' }),
+      headlessOverview('succeeded', { materializable: false }),
+      headlessOverview('succeeded', { kind: 'layout_image' }),
+      { ...headlessOverview(), artifacts: unavailable },
+      { ...headlessOverview(), flow: unavailable },
+    ])
+      service.prewarmLatestMaterializableStep(PROJECT_ROOT, overview)
+    expect(workspaceResourceService.resolveStepInfoForWorkspace).not.toHaveBeenCalled()
+    await service.dispose()
+  })
+
+  it('skips disabled or unavailable ECC and blocks active runs, edits and disposal', async () => {
+    const env: NodeJS.ProcessEnv = { ECOS_DISABLE_CHIP_VIEWER_PREWARM: '1' }
+    const resolveEccExecutable = vi.fn<() => string | null>(() => 'ecc')
+    const { service, workspaceResourceService } = createService({
+      env,
+      resolveEccExecutable,
+    })
+    const prewarm = () =>
+      service.prewarmLatestMaterializableStep(PROJECT_ROOT, headlessOverview())
+    prewarm()
+    delete env.ECOS_DISABLE_CHIP_VIEWER_PREWARM
+    resolveEccExecutable.mockReturnValueOnce(null)
+    prewarm()
+    const finish = await service.beginWorkspaceRun(
+      { workspacePath: PROJECT_ROOT },
+      () => undefined,
+    )
+    prewarm()
+    await finish()
+    vi.spyOn(service, 'isLayoutEditActive').mockReturnValueOnce(true)
+    prewarm()
+    await service.dispose()
+    prewarm()
+    expect(workspaceResourceService.resolveStepInfoForWorkspace).not.toHaveBeenCalled()
+  })
+
+  it.each(['manifest', 'dispose', 'edit', 'run'])(
+    'rechecks %s before dispatching prewarm',
+    async (guard) => {
+      const args = vi.spyOn(materialization, 'materializeArgs')
+      const resolveEccExecutable = vi.fn(() => 'ecc')
+      const realPath = vi.fn(async (path: string) => path)
+      const { service, workspaceResourceService, execFile } = createService({
+        existingPaths: guard === 'manifest' ? [GEOMETRY_MANIFEST] : [],
+        realPath,
+        resolveEccExecutable,
+      })
+      service.prewarmLatestMaterializableStep(PROJECT_ROOT, headlessOverview())
+      expect(workspaceResourceService.resolveStepInfoForWorkspace).toHaveBeenCalledOnce()
+      const run =
+        guard === 'run'
+          ? service.beginWorkspaceRun({ workspacePath: PROJECT_ROOT }, () => undefined)
+          : undefined
+      if (guard === 'dispose') await service.dispose()
+      if (guard === 'edit') vi.spyOn(service, 'isLayoutEditActive').mockReturnValue(true)
+      await nextTurn()
+      expect(realPath).toHaveBeenCalledWith(GEOMETRY_MANIFEST)
+      if (guard === 'manifest') expect(realPath).not.toHaveBeenCalledWith(DEF_PATH)
+      else expect(realPath).toHaveBeenCalledWith(DEF_PATH)
+      expect(args).not.toHaveBeenCalled()
+      args.mockRestore()
+      expect(execFile).not.toHaveBeenCalled()
+      if (run) await (await run)()
+      await service.dispose()
+    },
+  )
+
+  it.each(['run', 'edit', 'dispose'])(
+    'does not dispatch ECC if %s starts while preparing the environment',
+    async (guard) => {
+      const args = vi
+        .spyOn(materialization, 'materializeArgs')
+        .mockResolvedValue(['chipview'])
+      let ready!: (env: NodeJS.ProcessEnv) => void
+      const envProvider = vi.fn(
+        () =>
+          new Promise<NodeJS.ProcessEnv>((resolve) => {
+            ready = resolve
+          }),
+      )
+      const { service, execFile } = createService({
+        envProvider,
+        resolveEccExecutable: () => 'ecc',
+      })
+      try {
+        service.prewarmLatestMaterializableStep(PROJECT_ROOT, headlessOverview())
+        await vi.waitFor(() => expect(envProvider).toHaveBeenCalledOnce())
+        const run =
+          guard === 'run'
+            ? service.beginWorkspaceRun({ workspacePath: PROJECT_ROOT }, () => undefined)
+            : undefined
+        if (guard === 'edit')
+          vi.spyOn(service, 'isLayoutEditActive').mockReturnValue(true)
+        if (guard === 'dispose') await service.dispose()
+        await nextTurn()
+        ready({})
+        if (run) await (await run)()
+        await nextTurn()
+        expect(execFile).not.toHaveBeenCalled()
+      } finally {
+        args.mockRestore()
+        await service.dispose()
+      }
+    },
+  )
+
+  it.each(['dev', 'external'])('materializes the DEF via %s ECC', async (kind) => {
+    const { project, workspace, output, def, manifest } =
+      await createMaterializationProject()
+    const binaries = devChipViewerPaths()
+    const externalBin = join(project, 'external-bin')
+    const externalEcc = join(externalBin, 'ecc')
+    const runtimeOptions = {
+      appPath: REPO_ROOT,
+      cwd: REPO_ROOT,
+      env: {
+        DISPLAY: ':99',
+        ECOS_ECC_BIN_DIR: kind === 'external' ? externalBin : undefined,
+      },
+      isPackaged: false,
+      platform: 'linux' as const,
+      userDataPath: project,
+      dataHome: project,
+    }
+    if (kind === 'external') {
+      await mkdir(externalBin)
+      await writeFile(externalEcc, '', { mode: 0o755 })
+    }
+    let published = false
+    const execFile = vi.fn(async (_file: string, args: string[]) => {
+      if (args[0] === 'chipview') published = true
+      return { stdout: JSON.stringify([{ manifest }]), stderr: '' }
+    })
+    const { service, spawnProcess, workspaceResourceService } = createService({
+      existingPaths: [binaries.cargoManifest, binaries.viewer, def],
+      envProvider: async () => createEccRuntimeEnv(runtimeOptions),
+      resolveEccExecutable: () =>
+        kind === 'external' ? resolveDurableEccExecutable(runtimeOptions) : binaries.ecc,
+      stepInfoResult: {
+        id: 'layout',
+        step: STEP_NAME,
+        response: 'available',
+        info: { def },
+        missing: [],
+        message: [],
+      },
+      execFile,
+      fileExists: (path) =>
+        published &&
+        (path === manifest || path.startsWith(join(output, 'geometry/epochs/'))),
+      readTextFile: async () => geometryManifest(),
+    })
+    try {
+      await service.open({ projectPath: workspace, step: STEP_NAME, mode: 'view' })
+      expect(execFile).toHaveBeenNthCalledWith(
+        1,
+        kind === 'external' ? externalEcc : binaries.ecc,
+        [
+          'chipview',
+          '--project',
+          project,
+          '--workspace',
+          'ws-42',
+          '--step',
+          STEP_NAME,
+          '--materialize-only',
+          '--json',
+        ],
+        createEccRuntimeEnv(runtimeOptions),
+      )
+      expect(execFile).toHaveBeenNthCalledWith(
+        2,
+        binaries.viewer,
+        ['--build-only'],
+        expect.any(Object),
+      )
+      expect(workspaceResourceService.resolveStepInfoForWorkspace).toHaveBeenCalledWith(
+        { id: 'layout', step: STEP_NAME },
+        workspace,
+      )
+      expect(spawnProcess).toHaveBeenCalledTimes(1)
+    } finally {
+      await service.dispose()
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+
+  it('reports missing standalone geometry without invoking ECC', async () => {
     const devBinaries = devChipViewerPaths()
     const { execFile, service, spawnProcess } = createService({
       existingPaths: [devBinaries.cargoManifest, devBinaries.viewer],
@@ -1625,10 +2085,10 @@ describe('ChipViewerService', () => {
       service.open({
         mode: 'edit',
         projectPath: PROJECT_ROOT,
-        step: 'pre_floorplan',
+        step: 'defview',
       }),
     ).rejects.toThrow(
-      `No saved layout data is available for pre_floorplan: geometry manifest is missing. Run this step again to generate layout data before opening Chip Viewer.`,
+      `No saved layout data is available for defview: geometry manifest is missing. Run this step again to generate layout data before opening Chip Viewer.`,
     )
     expect(execFile).not.toHaveBeenCalled()
     expect(spawnProcess).not.toHaveBeenCalled()
@@ -2588,7 +3048,7 @@ describe('ChipViewerService', () => {
         step: STEP_NAME,
       }),
     ).rejects.toThrow(
-      `No saved layout data is available for ${STEP_NAME}: manifest schema_version 99 is unsupported; expected 1. Run this step again to generate layout data before opening Chip Viewer.`,
+      `No saved layout data is available for ${STEP_NAME}: manifest schema_version 99 is unsupported; expected 1 or 2. Run this step again to generate layout data before opening Chip Viewer.`,
     )
     expect(execFile).not.toHaveBeenCalled()
     expect(spawnProcess).not.toHaveBeenCalled()
@@ -3697,7 +4157,9 @@ describe('ChipViewerService', () => {
       }
     })
     const onWorkspaceRevisionChanged = vi.fn()
-    const { service, watchDirectory, writeTextFile } = createService({
+    const prewarm = blockedPrewarm()
+    const fixture = createService({
+      ...prewarm.options,
       existingPaths: [
         devBinaries.cargoManifest,
         devBinaries.viewer,
@@ -3743,12 +4205,14 @@ describe('ChipViewerService', () => {
       },
       onWorkspaceRevisionChanged,
     })
+    const { service, watchDirectory, writeTextFile } = fixture
 
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
       step: 'macroPlacement',
     })
+    await prewarm.start(fixture)
     const editListener = watchDirectory.mock.calls[0]?.[1]
     editListener?.('command-1.json')
     await vi.waitFor(() => {
@@ -3759,6 +4223,10 @@ describe('ChipViewerService', () => {
     })
 
     editListener?.('control-save-2.json')
+    await nextTurn()
+    expect(service.isWorkspaceMutationBusy('workspace-handle-1')).toBe(true)
+    expect(importMacroPlacements).not.toHaveBeenCalled()
+    prewarm.release(true)
     await vi.waitFor(() => {
       expect(importMacroPlacements).toHaveBeenCalledWith({
         commandId: `${EDIT_BRIDGE_ID}:2`,

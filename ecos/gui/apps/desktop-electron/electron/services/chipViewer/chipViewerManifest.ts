@@ -8,8 +8,7 @@ interface ManifestFiles {
   realPath(path: string): Promise<string>
 }
 
-const GEOMETRY_SCHEMA_VERSION = 1
-const REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS = [
+const COMMON_FILE_KEYS = [
   'meta',
   'shapes',
   'owners',
@@ -17,26 +16,49 @@ const REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS = [
   'names',
   'name_index',
   'sidmap',
-  'view',
-] as const
-const OPTIONAL_GEOMETRY_MANIFEST_FILE_KEYS = [
+]
+const COMMON_OPTIONAL_FILE_KEYS = [
   'delta',
   'layers',
   'sites',
   'masters',
   'vias',
-  'grids',
   'connectivity',
   'nets',
   'buses',
   'groups',
   'drc',
 ] as const
-const REQUIRED_GEOMETRY_MANIFEST_NUMBER_KEYS = [
-  'shape_count',
-  'owner_count',
-  'payload_size',
-] as const
+const COMMON_NUMBER_KEYS = ['shape_count', 'owner_count', 'payload_size']
+const GEOMETRY_SCHEMAS = {
+  1: {
+    requiredNumbers: COMMON_NUMBER_KEYS,
+    requiredFiles: [...COMMON_FILE_KEYS, 'view'],
+    optionalFiles: [...COMMON_OPTIONAL_FILE_KEYS, 'grids'],
+  },
+  2: {
+    requiredNumbers: [
+      ...COMMON_NUMBER_KEYS,
+      'instance_count',
+      'via_instance_count',
+      'master_geom_count',
+      'via_geom_count',
+      'wire_count',
+    ],
+    requiredFiles: [
+      ...COMMON_FILE_KEYS,
+      'masters_geom',
+      'masters_rects',
+      'vias_geom',
+      'vias_rects',
+      'instances',
+      'via_instances',
+      'grids',
+      'wires',
+    ],
+    optionalFiles: COMMON_OPTIONAL_FILE_KEYS,
+  },
+}
 const OPTIONAL_GEOMETRY_MANIFEST_NUMBER_KEYS = [
   'dirty_lod_tile_count',
   'dirty_lod_rebuild_candidate_count',
@@ -73,18 +95,21 @@ export async function assertContainedPath(
   let candidate = root
   for (const segment of relative(root, path).split(sep).filter(Boolean)) {
     candidate = join(candidate, segment)
+    let canonical: string
     try {
-      const canonical = await realPath(candidate)
-      if (!isPathWithinRoot(canonical, canonicalRoot)) throw outside()
+      canonical = await realPath(candidate)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const entry = await lstat(candidate).catch((cause: NodeJS.ErrnoException) => {
         if (cause.code !== 'ENOENT') throw cause
       })
-      // A dangling symlink is different from an output that has yet to be written.
-      if (entry) throw outside()
-      return
+      if (!entry) return
+      if (entry.isSymbolicLink()) throw outside()
+      // ECC may have atomically published this segment since ENOENT. Retry once,
+      // checking its actual destination and every remaining segment as usual.
+      canonical = await realPath(candidate)
     }
+    if (!isPathWithinRoot(canonical, canonicalRoot)) throw outside()
   }
 }
 
@@ -138,15 +163,20 @@ export async function findInvalidSnapshotManifest(
   if (!/^[0-9]+$/.test(schemaVersion)) {
     return `manifest schema_version is not a non-negative integer: ${schemaVersion}`
   }
-  if (Number(schemaVersion) !== GEOMETRY_SCHEMA_VERSION) {
-    return `manifest schema_version ${schemaVersion} is unsupported; expected ${GEOMETRY_SCHEMA_VERSION}`
+  const version = Number(schemaVersion)
+  if (version !== 1 && version !== 2) {
+    return `manifest schema_version ${schemaVersion} is unsupported; expected 1 or 2`
   }
+  if (version === 2 && values.has('view')) {
+    return `manifest schema_version ${version} must not contain view`
+  }
+  const { requiredNumbers, requiredFiles, optionalFiles } = GEOMETRY_SCHEMAS[version]
 
   if (requireDrc && !values.get('drc')) {
     return 'manifest is missing drc'
   }
 
-  for (const key of REQUIRED_GEOMETRY_MANIFEST_NUMBER_KEYS) {
+  for (const key of requiredNumbers) {
     const invalidNumber = invalidManifestNumber(values, key)
     if (invalidNumber) {
       return invalidNumber
@@ -162,13 +192,11 @@ export async function findInvalidSnapshotManifest(
     }
   }
 
-  for (const key of [
-    ...REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS,
-    ...OPTIONAL_GEOMETRY_MANIFEST_FILE_KEYS,
-  ]) {
+  const displayFiles = [...values.keys()].filter((key) => key.startsWith('display.'))
+  for (const key of [...requiredFiles, ...optionalFiles, ...displayFiles]) {
     const value = values.get(key)
     if (!value) {
-      if (REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS.some((required) => required === key)) {
+      if (requiredFiles.includes(key)) {
         return `manifest is missing ${key}`
       }
       continue

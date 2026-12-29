@@ -216,6 +216,7 @@ impl LoadedViewer {
             highlighted: BTreeSet::new(),
             clock_tree_overlay: clock_tree::ClockTreeOverlay::default(),
             selected: None,
+            selected_primitive: None,
             pick_pixel: None,
             pending_focus: None,
             macro_interaction: None,
@@ -326,6 +327,10 @@ impl LoadedViewer {
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
+        if let Some(error) = self.db.snapshot().deferred_metadata_error() {
+            ui.colored_label(ecos_warning(), error);
+            ui.separator();
+        }
         self.right_dock(ui);
     }
 
@@ -863,14 +868,22 @@ impl LoadedViewer {
             info_panel_label(ui, "No shape selected");
             return;
         };
-        let Some(shape) = self.db.find_shape(shape_id) else {
+        let detail = self.selection_info();
+        let Some(shape) = detail
+            .as_ref()
+            .map(|d| &d.shape)
+            .or_else(|| self.db.find_shape(shape_id))
+        else {
             info_panel_label(ui, "Selected shape is no longer available");
             return;
         };
-        let owner = self.db.owner_for_shape(shape);
-        let owner_name = owner.and_then(|owner| self.db.owner_name(owner));
-        let owner_local_name = owner.and_then(|owner| self.db.owner_local_name(owner));
+        let owner = detail.as_ref().map(|d| &d.owner);
+        let owner_name = detail.as_ref().and_then(|d| d.owner_name.as_deref());
+        let owner_local_name = detail.as_ref().and_then(|d| d.owner_local_name.as_deref());
         self.selection_coordinates(ui, shape);
+        if let Some(mask) = self.selected_via_mask() {
+            info_panel_label(ui, format!("Mask {mask}"));
+        }
         if owner.is_some_and(|owner| {
             matches!(
                 OwnerType::from_raw(owner.owner_type),
@@ -942,10 +955,10 @@ impl LoadedViewer {
             self.db.master_metadata().len(),
             self.db.via_metadata().len(),
             self.db.grid_metadata().len(),
-            self.db.connectivity_metadata().len(),
-            self.db.net_metadata().len(),
-            self.db.bus_metadata().len(),
-            self.db.group_metadata().len(),
+            self.db.snapshot().connectivity_count(),
+            self.db.snapshot().net_count(),
+            self.db.snapshot().bus_count(),
+            self.db.snapshot().group_count(),
         ) {
             info_panel_label(ui, line);
         }
@@ -974,18 +987,23 @@ impl LoadedViewer {
         let radius = ruler_edge_snap_radius_dbu(world, canvas, self.zoom);
         let mut rects = Vec::new();
         if !use_view_tiles {
-            for shape_id in self.db.query_layers_near_point(layer_ids, pointer, radius) {
-                let Some(shape) = self.db.find_shape(shape_id) else {
-                    continue;
-                };
-                if !is_renderable_shape(shape)
-                    || self.special_paths.suppressed(&self.db, shape)
+            let bounds = Rect32 {
+                lx: pointer.x.saturating_sub(radius),
+                ly: pointer.y.saturating_sub(radius),
+                hx: pointer.x.saturating_add(radius),
+                hy: pointer.y.saturating_add(radius),
+            };
+            for shape in layer_ids
+                .iter()
+                .flat_map(|&layer| self.db.physical_layer_primitives(layer, bounds))
+            {
+                if !shape.drawable(&self.db, &self.special_paths)
                     || !self.shape_is_visible(shape)
                     || !self.shape_is_drawn_at_current_zoom(shape)
                 {
                     continue;
                 }
-                if let ShapeGeometry::Rect(rect) = self.db.shape_geometry(shape) {
+                if let ShapeGeometry::Rect(rect) = shape.geometry {
                     rects.push(rect);
                 }
             }
@@ -996,8 +1014,8 @@ impl LoadedViewer {
         if let Some(staging) = &self.macro_staging {
             rects.extend(staging.placed_edits.values().filter_map(|edit| {
                 self.db
-                    .find_shape(edit.shape_id)
-                    .filter(|shape| self.shape_is_visible(shape))
+                    .resolve_shape_id(edit.shape_id)
+                    .filter(|shape| self.shape_is_visible(*shape))
                     .map(|_| edit.rect)
             }));
         }
@@ -1389,17 +1407,19 @@ impl LoadedViewer {
                     )
                 });
                 if !handled {
-                    self.selected = response.interact_pointer_pos().and_then(|pos| {
-                        self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point)
-                    });
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point);
+                    } else {
+                        self.select_shape(None);
+                    }
                 }
+            } else if let Some(pos) = response
+                .interact_pointer_pos()
+                .or_else(|| response.hover_pos())
+            {
+                self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point);
             } else {
-                self.selected = response
-                    .interact_pointer_pos()
-                    .or_else(|| response.hover_pos())
-                    .and_then(|pos| {
-                        self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point)
-                    });
+                self.select_shape(None);
             }
         }
         if self.pan_drag.mode() == Some(CanvasDragMode::MacroMarquee) {
@@ -1434,10 +1454,12 @@ impl LoadedViewer {
                 self.db
                     .nearest_shape(&query_layer_ids, point, Some(radius))
                     .filter(|nearest| {
-                        self.db.find_shape(nearest.shape_id).is_some_and(|shape| {
-                            self.shape_is_visible(shape)
-                                && self.shape_is_drawn_at_current_zoom(shape)
-                        })
+                        self.db
+                            .resolve_shape_id(nearest.shape_id)
+                            .is_some_and(|shape| {
+                                self.shape_is_visible(shape)
+                                    && self.shape_is_drawn_at_current_zoom(shape)
+                            })
                     })
             })
         };
@@ -1463,6 +1485,7 @@ impl LoadedViewer {
                 layers: visibility_hash,
                 visibility: self.object_visibility,
                 selected: self.selected,
+                selected_primitive: self.selected_primitive,
             });
         let mut cached_gpu_labels = None;
         if self.visibility_rules_cache.epoch != self.geometry_epoch
@@ -1645,21 +1668,13 @@ impl LoadedViewer {
                             let screen_rect =
                                 shape_screen_rect(label.rect, world, canvas, self.zoom, self.pan);
                             let visible_rect = screen_rect.intersect(canvas);
+                            let template_pin = label.is_template_pin(&self.db);
+                            let selected = !template_pin && self.selected == Some(label.shape_id);
                             if screen_rect.is_positive()
                                 && visible_rect.is_positive()
-                                && label.kind.eligible_in(
-                                    self.selected == Some(label.shape_id),
-                                    visible_rect,
-                                )
+                                && label.kind.eligible_in(selected, visible_rect)
                             {
-                                let owner =
-                                    self.db.snapshot().owners().get(label.owner_index as usize);
-                                let Some(label) = shape_label_info(
-                                    &ShapeGeometry::Rect(label.rect),
-                                    owner,
-                                    owner.and_then(|o| self.db.owner_name(o)),
-                                    label.shape_id,
-                                ) else {
+                                let Some(label) = label.info(&self.db) else {
                                     continue;
                                 };
                                 self.label_collector.insert_cached_if_winning(
@@ -1668,8 +1683,8 @@ impl LoadedViewer {
                                     &label.text,
                                     label.kind,
                                     visible_rect.area(),
-                                    self.selected == Some(label.shape_id),
-                                    self.highlighted.contains(&label.shape_id),
+                                    selected,
+                                    !template_pin && self.highlighted.contains(&label.shape_id),
                                 );
                             }
                         }
@@ -1776,6 +1791,9 @@ impl LoadedViewer {
         }
         let geometry_drawn_shapes =
             drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
+        if geometry_drawn_shapes > 0 {
+            crate::first_frame::layout_drawn(ui.ctx());
+        }
         if !is_interacting && cached_gpu_labels.is_none() {
             self.queue_selected_pin_label(world, canvas);
         }
@@ -2014,11 +2032,14 @@ impl LoadedViewer {
         }
 
         self.paint_gpu_highlights(&painter, canvas, world);
-        for shape_id in &overlay_shape_ids {
-            let Some(shape) = self.db.find_shape(*shape_id) else {
-                continue;
-            };
-            if self.wires.suppressed_shapes.contains(shape_id) || !is_renderable_shape(shape) {
+        for shape in overlay_shape_ids
+            .iter()
+            .flat_map(|&id| self.db.shape_parts(id))
+        {
+            let shape_id = &shape.shape_id;
+            if self.wires.suppressed_shapes.contains(shape_id)
+                || !render_shape::renderable(&self.db, &shape)
+            {
                 continue;
             }
             if !self.highlighted.contains(shape_id) && !self.shape_is_visible(shape) {
@@ -2036,10 +2057,7 @@ impl LoadedViewer {
                         .values()
                         .find(|edit| edit.shape_id == *shape_id)
                 })
-                .map_or_else(
-                    || self.db.shape_geometry(shape),
-                    |edit| ShapeGeometry::Rect(edit.rect),
-                );
+                .map_or(shape.geometry, |edit| ShapeGeometry::Rect(edit.rect));
             if let Some(role) = self
                 .clock_tree_overlay
                 .highlight()
@@ -2477,7 +2495,7 @@ impl LoadedViewer {
                 select_shape_id: None,
                 transition: FocusTransition::Animated,
             });
-            self.selected = None;
+            self.select_shape(None);
             self.pan_drag.reset();
             ui.ctx().request_repaint();
         } else {
@@ -2551,7 +2569,7 @@ impl LoadedViewer {
             let [cx, cy] = world_center_dbu(r);
             self.camera_ctrl_3d
                 .focus_xy(cx as f32, cy as f32, span, self.layer_stack.height());
-            self.selected = focus.select_shape_id;
+            self.select_shape(focus.select_shape_id);
             self.pan_drag.reset();
         }
 
@@ -2660,9 +2678,11 @@ impl LoadedViewer {
 
         if response.clicked_by(egui::PointerButton::Primary) && pointer_over_layout {
             let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
-            self.selected = response
-                .interact_pointer_pos()
-                .and_then(|pos| self.pick_shape_at_3d(pos, canvas, world, &query_layer_ids));
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.pick_shape_at_3d(pos, canvas, world, &query_layer_ids);
+            } else {
+                self.select_shape(None);
+            }
         }
 
         if pointer_over_layout {
@@ -2958,7 +2978,7 @@ impl LoadedViewer {
                     || self.show_all_lvs
                     || self.selected_map_bbox.is_some()
                 {
-                    self.selected = None;
+                    self.select_shape(None);
                     self.net_selection.clear_highlight();
                     self.cancel_search();
                     self.highlighted.clear();
@@ -3128,7 +3148,7 @@ impl LoadedViewer {
             }
             if ui.input(|input| input.key_pressed(egui::Key::Z)) {
                 if let Some(shape_id) = self.selected {
-                    if let Some(shape) = self.db.find_shape(shape_id) {
+                    if let Some(shape) = self.selected_geometry() {
                         if self.view_mode == ViewMode::ThreeD {
                             let bbox = shape.bbox;
                             let span = ((bbox.hx - bbox.lx).max(bbox.hy - bbox.ly) as f32).max(1.0);
@@ -3270,6 +3290,7 @@ impl LoadedViewer {
                 solo: self.layer_panel.solo.take(),
             });
             self.view_mode = ViewMode::ThreeD;
+            self.pick_pixel = None;
             self.pan_drag.reset();
             self.focus_animation = None;
             self.view3d_fitted = false;
@@ -3283,6 +3304,7 @@ impl LoadedViewer {
     fn switch_to_2d_mode(&mut self) {
         if self.view_mode != ViewMode::TwoD {
             self.view_mode = ViewMode::TwoD;
+            self.pick_pixel = None;
             if let Some(visibility) = self.visibility_2d.take() {
                 for layer in &mut self.layers {
                     layer.visible = visibility
@@ -3394,7 +3416,13 @@ impl LoadedViewer {
         if let Some(focus) = self.pending_focus.take() {
             let (zoom, pan) = focus_view_on_bbox(world, focus.bbox, canvas);
             self.pan_drag.reset();
-            self.selected = focus.select_shape_id;
+            if self.selected != focus.select_shape_id
+                || self
+                    .selected_geometry()
+                    .is_none_or(|p| p.bbox != focus.bbox)
+            {
+                self.select_shape(focus.select_shape_id);
+            }
 
             if focus.transition == FocusTransition::AnimatedWithHistory {
                 self.record_camera(world, canvas);
@@ -3424,6 +3452,16 @@ impl LoadedViewer {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn begin_edit_drag_for_test(
+        &mut self,
+        pos: egui::Pos2,
+        world: Rect32,
+        canvas: egui::Rect,
+    ) -> bool {
+        self.begin_edit_drag(pos, world, canvas)
+    }
+
     fn begin_edit_drag(&mut self, pos: egui::Pos2, world: Rect32, canvas: egui::Rect) -> bool {
         if !can_start_edit_command(
             self.draft.is_some(),
@@ -3437,18 +3475,21 @@ impl LoadedViewer {
         let Some(shape_id) = self.selected else {
             return false;
         };
-        let Some(shape) = self.db.find_shape(shape_id) else {
+        let Some(detail) = self.db.shape_detail(shape_id) else {
             return false;
         };
+        let shape = &detail.shape;
+        let is_visible = self
+            .db
+            .resolve_shape_id(shape_id)
+            .is_some_and(|prim| self.shape_is_visible(prim));
         if shape.state != ShapeState::Alive as u8
             || shape.kind != ShapeKind::Rect as u8
-            || !self.shape_is_visible(shape)
+            || !is_visible
         {
             return false;
         }
-        let Some(owner) = self.db.owner_for_shape(shape) else {
-            return false;
-        };
+        let owner = &detail.owner;
         if !instance_move_is_allowed(owner.owner_type) {
             self.last_edit_result = Some(format!(
                 "instance move is not supported for {}",
@@ -3520,7 +3561,7 @@ impl LoadedViewer {
             return true;
         }
         if let Some(shape_id) = self.pick_editable_instance_bbox_at(point, tolerance) {
-            self.selected = Some(shape_id);
+            self.select_shape(Some(shape_id));
         }
         self.begin_edit_drag(pos, world, canvas)
     }
@@ -3740,10 +3781,10 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_ref() else {
             return false;
         };
-        let Some(shape) = self.db.find_shape(shape_id) else {
+        let Some(shape) = self.db.resolve_shape_id(shape_id) else {
             return false;
         };
-        let Some(name) = crate::macro_staging::shape_instance_name(&self.db, shape) else {
+        let Some(name) = crate::macro_staging::shape_instance_name(&self.db, &shape) else {
             return false;
         };
         staging.is_macro_instance(&self.db, name)
@@ -3764,8 +3805,8 @@ impl LoadedViewer {
         let shape_id = self
             .pick_editable_instance_bbox_at(point, tolerance_dbu)
             .filter(|shape_id| self.placed_shape_is_macro(*shape_id))?;
-        let shape = self.db.find_shape(shape_id)?;
-        let name = crate::macro_staging::shape_instance_name(&self.db, shape)?;
+        let shape = self.db.resolve_shape_id(shape_id)?;
+        let name = crate::macro_staging::shape_instance_name(&self.db, &shape)?;
         Some((MacroTarget::Placed(name.to_owned()), Some(shape_id)))
     }
 
@@ -3794,24 +3835,25 @@ impl LoadedViewer {
         };
         let preferred_is_selected = preferred.is_some_and(|shape_id| {
             self.db
-                .find_shape(shape_id)
-                .and_then(|shape| crate::macro_staging::shape_instance_name(&self.db, shape))
+                .resolve_shape_id(shape_id)
+                .and_then(|shape| crate::macro_staging::shape_instance_name(&self.db, &shape))
                 .is_some_and(|name| {
                     staging
                         .selection
                         .contains(&MacroTarget::Placed(name.to_owned()))
                 })
         });
-        self.selected = if preferred_is_selected {
+        let selected = if preferred_is_selected {
             preferred
         } else {
             staging.selection.iter().find_map(|target| match target {
-                MacroTarget::Placed(name) => {
-                    staging.placed_shape(&self.db, name).map(|shape| shape.id)
-                }
+                MacroTarget::Placed(name) => staging
+                    .placed_shape(&self.db, name)
+                    .map(|shape| shape.shape_id),
                 MacroTarget::Staged(_) => None,
             })
         };
+        self.select_shape(selected);
     }
 
     fn begin_macro_canvas_interaction(
@@ -4223,7 +4265,7 @@ impl LoadedViewer {
         let action = edit_result_action(&result);
         // Shape id 0 is the placeholder used for staged macro placements;
         // it never identifies a real snapshot shape.
-        self.selected = action.selected_shape_id.filter(|shape_id| *shape_id != 0);
+        self.select_shape(action.selected_shape_id.filter(|shape_id| *shape_id != 0));
         if action.reload_snapshot {
             let completion = ReloadCompletion::EditResult {
                 result: result.clone(),
@@ -4446,6 +4488,12 @@ impl LoadedViewer {
             snapshot_signature,
             layer_catalog,
         } = prepared;
+        let schema_changed = self.db.snapshot().schema_version() != db.snapshot().schema_version();
+        if schema_changed {
+            self.reset_snapshot_ids(&db);
+            self.edit_transport.pending = None;
+            self.edit_transport.edit_result = None;
+        }
         let visibility: BTreeMap<LayerId, bool> = self
             .layers
             .iter()
@@ -4471,13 +4519,13 @@ impl LoadedViewer {
                 };
                 if self
                     .db
-                    .find_shape(edit.shape_id)
+                    .resolve_shape_id(edit.shape_id)
                     .is_none_or(|old| old.bbox != shape.bbox)
                 {
                     return false;
                 }
-                edit.shape_id = shape.id;
-                paths.suppress_placed(&db, shape.id);
+                edit.shape_id = shape.shape_id;
+                paths.suppress_placed(&db, shape.shape_id);
                 true
             });
         }
@@ -4490,10 +4538,13 @@ impl LoadedViewer {
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
         self.layer_panel.sync_solo(&self.layers);
         self.gpu_3d_worker.reset();
-        if self.db.snapshot().manifest().path != db.snapshot().manifest().path {
+        let manifest_changed = self.db.snapshot().manifest().path != db.snapshot().manifest().path;
+        if schema_changed || manifest_changed {
             self.pending_focus = None;
             self.focus_animation = None;
             self.navigation.cancel_pending_focus();
+        }
+        if manifest_changed {
             self.selected_map_item = None;
             self.previous_map_item = None;
             self.selected_map_bbox = None;
@@ -4532,9 +4583,12 @@ impl LoadedViewer {
         } else {
             self.cancel_search();
         }
+        // Template and flat table offsets are local to the old mapping.
+        self.selected_primitive = None;
         let db = &self.db;
-        self.selected =
-            retain_existing_shape_id(self.selected, |shape_id| db.find_shape(shape_id).is_some());
+        self.selected = retain_existing_shape_id(self.selected, |shape_id| {
+            db.resolve_shape_id(shape_id).is_some()
+        });
         self.rebuild_layer_stack();
         self.view3d_fitted = false;
         self.snapshot_signature = snapshot_signature;
@@ -4619,7 +4673,7 @@ impl LoadedViewer {
     fn focus_search_highlights(&mut self) {
         if !self.search_highlighted.is_empty() {
             self.pending_focus = focus_target_for_shape_ids(&self.search_highlighted, |id| {
-                self.db.find_shape(id).map(|shape| shape.bbox)
+                self.db.resolve_shape_id(id).map(|shape| shape.bbox)
             });
         }
     }
@@ -4629,15 +4683,17 @@ impl LoadedViewer {
             return;
         }
         self.pending_focus = focus_target_for_shape_ids(&self.highlighted, |shape_id| {
-            self.db.find_shape(shape_id).map(|shape| shape.bbox)
+            self.db.resolve_shape_id(shape_id).map(|shape| shape.bbox)
         });
     }
 
     fn select_shape_id_from_input(&mut self) {
         let action = shape_id_lookup_action(&self.shape_id_text, |shape_id| {
             self.db
-                .find_shape(shape_id)
-                .filter(|shape| is_renderable_shape(shape) && self.shape_is_visible(shape))
+                .resolve_shape_id(shape_id)
+                .filter(|shape| {
+                    render_shape::renderable(&self.db, shape) && self.shape_is_visible(*shape)
+                })
                 .map(|shape| shape.bbox)
         });
         self.pending_focus = action.pending_focus;
@@ -4689,12 +4745,12 @@ impl LoadedViewer {
         canvas: egui::Rect,
     ) -> Option<ShapeLabelCandidate> {
         let shape_id = self.selected?;
-        let shape = self.db.find_shape(shape_id)?;
+        let shape = self.selected_geometry()?;
         if !self.shape_is_visible(shape) || !self.shape_is_drawn_at_current_zoom(shape) {
             return None;
         }
-        let owner = self.db.owner_for_shape(shape)?;
-        let owner_type = OwnerType::from_raw(owner.owner_type)?;
+        let owner = &shape.owner_ref;
+        let owner_type = shape.owner_type;
         if !matches!(
             owner_type,
             OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape
@@ -4702,9 +4758,9 @@ impl LoadedViewer {
             return None;
         }
         shape_label_candidate(
-            self.db.shape_geometry(shape),
+            shape.geometry,
             Some(owner),
-            self.db.owner_name(owner),
+            self.db.primitive_name(&shape),
             true,
             self.highlighted.contains(&shape_id),
             world,
@@ -4714,22 +4770,18 @@ impl LoadedViewer {
         )
     }
 
-    fn shape_is_visible(&self, shape: &ShapeRecord) -> bool {
-        let owner_type = self
-            .db
-            .owner_for_shape(shape)
-            .and_then(|owner| OwnerType::from_raw(owner.owner_type));
-        let layer_visible = if shape_uses_layer_visibility(shape, owner_type) {
+    fn shape_is_visible(&self, shape: impl RenderShape) -> bool {
+        let owner = shape.owner(&self.db);
+        let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+        let layer_visible = if shape.uses_layer(owner_type) {
             self.layers
                 .iter()
-                .find(|layer| layer.layer_id == shape.layer_id)
+                .find(|layer| layer.layer_id == shape.layer())
                 .is_some_and(|layer| layer.visible)
         } else {
             true
         };
-        let owner_visible = self
-            .db
-            .owner_for_shape(shape)
+        let owner_visible = owner
             .and_then(|owner| {
                 drawing_category_for_owner_with_context(
                     &self.db,
@@ -4781,11 +4833,9 @@ impl LoadedViewer {
 
     // drc_violation_is_visible and antenna_violation_is_visible were removed for performance reasons.
 
-    fn shape_is_drawn_at_current_zoom(&self, shape: &ShapeRecord) -> bool {
-        let owner_type = self.db.owner_for_shape(shape).and_then(|owner| {
-            let owner_type = OwnerType::from_raw(owner.owner_type)?;
-            Some(owner_type)
-        });
+    fn shape_is_drawn_at_current_zoom(&self, shape: impl RenderShape) -> bool {
+        let owner = shape.owner(&self.db);
+        let owner_type = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
         if owner_type.is_some_and(|owner_type| {
             matches!(owner_type, OwnerType::TrackGrid | OwnerType::GCellGrid)
                 && self.has_parameterized_grid_metadata(owner_type)
@@ -4793,10 +4843,7 @@ impl LoadedViewer {
             return false;
         }
         self.zoom > 1.25
-            || self
-                .db
-                .owner_for_shape(shape)
-                .is_some_and(|owner| self.special_paths.contains_detail(owner))
+            || owner.is_some_and(|owner| self.special_paths.contains_detail(owner))
             || owner_type
                 .map(|owner_type| !is_context_owner_type(owner_type as u8))
                 .unwrap_or(true)
@@ -4810,10 +4857,19 @@ impl LoadedViewer {
     }
 
     fn apply_object_visibility(&mut self) {
+        if self.selected_primitive.is_some() {
+            if !self
+                .selected_geometry()
+                .is_some_and(|p| self.primitive_is_visible(&p))
+            {
+                self.select_shape(None);
+            }
+            return;
+        }
         self.selected = retain_existing_shape_id(self.selected, |shape_id| {
             self.db
-                .find_shape(shape_id)
-                .is_some_and(|shape| self.shape_is_visible(shape))
+                .shape_parts(shape_id)
+                .any(|shape| self.shape_is_visible(shape))
         });
     }
 
@@ -4828,7 +4884,7 @@ impl LoadedViewer {
             .and_then(|staging| staging.edited_shape_at(point, tolerance_dbu))
             .filter(|id| {
                 self.db
-                    .find_shape(*id)
+                    .resolve_shape_id(*id)
                     .is_some_and(|shape| self.shape_is_visible(shape))
             })
         {
@@ -4842,14 +4898,17 @@ impl LoadedViewer {
         };
         pick_top_editable_instance_bbox(
             self.db
-                .query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, point_bbox)
+                .query_layer_primitives(
+                    LAYOUT_GEOMETRY_LAYER,
+                    point_bbox,
+                    PrimitiveDetailMode::FullDetail,
+                )
                 .into_iter()
                 .filter_map(|shape| {
-                    let owner = self.db.owner_for_shape(shape)?;
-                    (!self.special_paths.suppressed(&self.db, shape)
+                    (!self.special_paths.suppressed_primitive(&shape)
                         && self.shape_is_visible(shape)
                         && self.shape_is_drawn_at_current_zoom(shape))
-                    .then_some((shape, owner))
+                    .then_some(shape)
                 }),
             point,
             tolerance_dbu,

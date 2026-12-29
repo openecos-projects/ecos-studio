@@ -11,7 +11,8 @@ use chip_display::{FillPattern, LayerRole, LayerStack, LayerStyle};
 use chip_render::{RenderCacheStats, RenderPlanCache, ViewTilePlaneCache};
 use chip_view_db::{
     ChipViewDb, ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, GridMetadata, LayerSummary,
-    NearestShape, OwnerLocalInfo, ShapeGeometry, SnapshotStats, UnroutedNetGuide,
+    NearestShape, OwnerLocalInfo, PrimitiveDetailMode, PrimitiveRef, ResolvedPrimitive,
+    ShapeGeometry, SnapshotStats, UnroutedNetGuide,
 };
 use chipgeom_format::{
     GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, LayerId, OwnerRef,
@@ -77,6 +78,9 @@ mod snapshot_reload;
 mod step_report;
 mod step_view;
 mod theme_fonts;
+#[cfg(test)]
+#[path = "app/render/v2_gpu_e2e_tests.rs"]
+mod v2_gpu_e2e_tests;
 pub(crate) use theme_fonts::{install_cjk_fonts, UiTheme};
 #[path = "app/analysis/timing.rs"]
 mod timing;
@@ -146,11 +150,15 @@ static RENDER_STATS_LOGGER: OnceLock<Option<Mutex<LineWriter<std::fs::File>>>> =
 static LAST_RENDER_STATS_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 // Keep the state definitions in a focused file while retaining app-module privacy.
+#[path = "app/render/render_shape.rs"]
+mod render_shape;
+use render_shape::{LayerItem, RenderShape};
 mod special_instances;
 use special_instances::{special_detail_pin, SpecialInstancePaths};
 include!("app/state.rs");
 
 impl ChipViewerApp {
+    #[cfg(test)]
     pub fn open(
         manifest: PathBuf,
         edit_domain: crate::EditDomain,
@@ -169,12 +177,43 @@ impl ChipViewerApp {
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
     ) -> Self {
+        let receiver = Self::spawn_loader(manifest.clone(), edit_domain);
+        Self::open_with_receiver(
+            receiver,
+            manifest,
+            edit_domain,
+            ViewerLaunch {
+                readonly_while_running,
+                edit_command_dir,
+                edit_result_dir,
+                initial_session_dirty,
+                macro_staging_path,
+                drc_data_path,
+                drc_statis_path,
+                antenna_data_path,
+                antenna_statis_path,
+                lvs_data_path,
+                map_root_path,
+                sta_feature_dir,
+                target_format,
+                render_mode,
+            },
+        )
+    }
+
+    pub(super) fn spawn_loader(
+        manifest: PathBuf,
+        edit_domain: crate::EditDomain,
+    ) -> Receiver<Result<PreparedViewer, String>> {
         let edit_enabled = edit_domain == crate::EditDomain::Macro;
         let (sender, receiver) = mpsc::channel();
-        let load_manifest = manifest.clone();
         thread::spawn(move || {
-            let result = ChipViewDb::open_allow_empty_view(&load_manifest)
+            let opened = crate::first_frame::db_timer();
+            let result = ChipViewDb::open_for_viewer(manifest)
                 .map(|db| {
+                    if let Some(timer) = opened {
+                        timer.finish(db.snapshot());
+                    }
                     let mut prepared = PreparedViewer::from(db);
                     if !edit_enabled
                         && !env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref())
@@ -193,26 +232,22 @@ impl ChipViewerApp {
                 .map_err(|err| err.to_string());
             let _ = sender.send(result);
         });
+        receiver
+    }
+
+    pub(super) fn open_with_receiver(
+        receiver: Receiver<Result<PreparedViewer, String>>,
+        manifest: PathBuf,
+        edit_domain: crate::EditDomain,
+        launch: ViewerLaunch,
+    ) -> Self {
         Self {
             state: ViewerState::Loading(LoadingViewer {
                 manifest,
                 started_at: Instant::now(),
                 receiver,
                 edit_domain,
-                readonly_while_running,
-                initial_session_dirty,
-                edit_command_dir,
-                edit_result_dir,
-                macro_staging_path,
-                drc_data_path,
-                drc_statis_path,
-                antenna_data_path,
-                antenna_statis_path,
-                lvs_data_path,
-                map_root_path,
-                sta_feature_dir,
-                target_format,
-                render_mode,
+                launch,
             }),
             ipc: None,
             theme_initialized: false,
@@ -285,34 +320,32 @@ impl ChipViewerApp {
         let next_state = match &mut self.state {
             ViewerState::Loading(loading) => match loading.receiver.try_recv() {
                 Ok(Ok(prepared)) => {
+                    let launch = &mut loading.launch;
+                    let macro_edit = loading.edit_domain == crate::EditDomain::Macro;
                     let mut loaded = LoadedViewer::new(
                         chip_display::ColorTheme::Vivid,
                         prepared,
-                        loading.edit_domain == crate::EditDomain::Macro,
-                        loading.initial_session_dirty
-                            && loading.edit_domain == crate::EditDomain::Macro,
-                        loading.edit_command_dir.clone(),
-                        loading.edit_result_dir.clone(),
-                        loading
-                            .macro_staging_path
-                            .clone()
-                            .filter(|_| loading.edit_domain == crate::EditDomain::Macro),
+                        macro_edit,
+                        launch.initial_session_dirty && macro_edit,
+                        launch.edit_command_dir.take(),
+                        launch.edit_result_dir.take(),
+                        launch.macro_staging_path.take().filter(|_| macro_edit),
                         analysis_loader::AnalysisPaths {
-                            drc_data: loading.drc_data_path.take(),
-                            drc_stats: loading.drc_statis_path.take(),
-                            antenna_data: loading.antenna_data_path.take(),
-                            antenna_stats: loading.antenna_statis_path.take(),
-                            lvs_data: loading.lvs_data_path.take(),
-                            map_root: loading.map_root_path.take(),
+                            drc_data: launch.drc_data_path.take(),
+                            drc_stats: launch.drc_statis_path.take(),
+                            antenna_data: launch.antenna_data_path.take(),
+                            antenna_stats: launch.antenna_statis_path.take(),
+                            lvs_data: launch.lvs_data_path.take(),
+                            map_root: launch.map_root_path.take(),
                             step: std::env::var(CHIP_VIEWER_STEP_ENV).ok(),
                             ..Default::default()
                         },
-                        loading.target_format,
-                        loading.render_mode,
+                        launch.target_format,
+                        launch.render_mode,
                     );
                     loaded.configure_domain(loading.edit_domain);
-                    loaded.readonly_while_running = loading.readonly_while_running;
-                    loaded.configure_timing_feature_dir(loading.sta_feature_dir.take());
+                    loaded.readonly_while_running = launch.readonly_while_running;
+                    loaded.configure_timing_feature_dir(launch.sta_feature_dir.take());
                     Some(ViewerState::Loaded(loaded))
                 }
                 Ok(Err(err)) => Some(ViewerState::Error(err)),

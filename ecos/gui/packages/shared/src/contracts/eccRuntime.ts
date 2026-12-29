@@ -409,6 +409,8 @@ export interface EccEngineeringAnalysisArtifactRef {
   name: string
   reference: string
   stepId: string
+  /** Producer verified a headless layout for on-demand materialization. */
+  materializable?: boolean
   /** Producer declaration for the step's analysis contract. */
   required?: boolean
   sha256?: string

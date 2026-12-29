@@ -118,6 +118,23 @@ describe('useHomeSnapshots', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps materializable geometry openable without a saved manifest or PNG', async () => {
+    const items = testState.session!.projection.data.artifacts.data.items
+    items.shift()
+    Object.assign(items[0], { name: 'headless.json', materializable: true })
+    const snapshots = scope.run(() => useHomeSnapshots())!
+    await vi.waitFor(() =>
+      expect(snapshots.layoutThumbnails.value[0]).toMatchObject({
+        step: 'Place',
+        availability: 'available',
+        hasGeometry: false,
+        materializable: true,
+        url: null,
+      }),
+    )
+    expect(testState.getArtifact).not.toHaveBeenCalled()
+  })
+
   it('loads declared layout bytes by artifact identity and reuses the Blob URL', async () => {
     const snapshots = scope.run(() => useHomeSnapshots())!
     await vi.waitFor(() => expect(snapshots.layoutThumbnails.value).toHaveLength(1))

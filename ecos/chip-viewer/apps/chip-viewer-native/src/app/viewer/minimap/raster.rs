@@ -160,9 +160,47 @@ impl LoadedViewer {
 }
 
 impl Job {
+    fn draw_sample(&self, raster: &mut Raster, shape: impl RenderShape) {
+        let owner = shape.owner(&self.db);
+        let kind = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
+        let category = owner.and_then(|o| {
+            drawing_category_for_owner_with_context(&self.db, o, None, &self.special)
+        });
+        if matches!(kind, Some(OwnerType::Die | OwnerType::Core))
+            || !shape_is_visible_fast(shape, kind, category, &self.layers, &self.visibility)
+        {
+            return;
+        }
+        if let Some(style) =
+            visible_style_for_shape_fast(shape, owner, kind, category, &self.layers)
+        {
+            raster.fill(shape.bbox(), overview_tile_color(style, 1));
+        }
+    }
+
     fn draw(&self, stale: impl Fn() -> bool) -> Option<egui::ColorImage> {
         let mut raster = Raster::new(self.key.world, self.key.size, self.background);
         if self.db.view_tile_count() == 0 {
+            if self.db.snapshot().is_instanced() {
+                // A snapshot without usable overview tiles can still be entirely
+                // instanced. Bound the fallback independently of template sizes.
+                let limit = SAMPLE_LIMIT.div_ceil(self.layers.style_map.len().max(1));
+                for &layer in self.layers.style_map.keys() {
+                    for shape in self
+                        .db
+                        .placement_primitives(layer, self.key.world, limit)
+                        .take(limit)
+                    {
+                        if stale() {
+                            return None;
+                        }
+                        if self.special.suppressed_primitive(&shape) {
+                            continue;
+                        }
+                        self.draw_sample(&mut raster, shape);
+                    }
+                }
+            }
             for shape in sampled_shapes(self.db.snapshot().shapes()) {
                 if stale() {
                     return None;
@@ -172,21 +210,7 @@ impl Job {
                 {
                     continue;
                 }
-                let owner = self.db.owner_for_shape(shape);
-                let kind = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
-                let category = owner.and_then(|o| {
-                    drawing_category_for_owner_with_context(&self.db, o, None, &self.special)
-                });
-                if matches!(kind, Some(OwnerType::Die | OwnerType::Core))
-                    || !shape_is_visible_fast(shape, kind, category, &self.layers, &self.visibility)
-                {
-                    continue;
-                }
-                if let Some(style) =
-                    visible_style_for_shape_fast(shape, owner, kind, category, &self.layers)
-                {
-                    raster.fill(shape.bbox, overview_tile_color(style, 1));
-                }
+                self.draw_sample(&mut raster, shape);
             }
         } else {
             // Prefer a tile edge of roughly two raster pixels. view.bin aggregates
@@ -315,6 +339,51 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimap_uses_synthesized_tiles_for_a_via_only_layer() {
+        crate::v2_fixture::pair(|_, db| {
+            let world = crate::v2_fixture::WORLD;
+            assert!(db.snapshot().view_tiles().is_empty());
+            assert!(db.snapshot().shapes().iter().all(|s| s.layer_id != 2));
+            assert_eq!(db.query_view_tiles(0, 2, world).len(), 1);
+            let mut visibility = ObjectVisibility::default();
+            visibility.set_all_visible(false);
+            visibility.set_category_visible(DrawingCategory::Vias, true);
+            let background = egui::Color32::BLACK;
+            let mut job = Job {
+                key: Key {
+                    snapshot_epoch: 1,
+                    geometry_epoch: 1,
+                    world,
+                    dark_mode: true,
+                    color_theme: chip_display::ColorTheme::Vivid,
+                    layers_hash: 0,
+                    object_vis_bits: visibility.gpu_visibility_mask(),
+                    macro_edit_rev: 0,
+                    size: [64, 64],
+                },
+                special: Arc::new(SpecialInstancePaths::from_db(&db)),
+                db: Arc::new(db),
+                layers: LayerRenderIndex::new(&[crate::app::tests::layer_state(2, true)]),
+                visibility,
+                edits: Vec::new(),
+                die: None,
+                core: None,
+                background,
+                generation: 1,
+                ctx: egui::Context::default(),
+            };
+            assert_ne!(job.draw(|| false).unwrap()[(32, 32)], background);
+            job.layers = LayerRenderIndex::new(&[crate::app::tests::layer_state(2, false)]);
+            assert!(job
+                .draw(|| false)
+                .unwrap()
+                .pixels
+                .iter()
+                .all(|&p| p == background));
+        });
+    }
 
     #[test]
     fn minimap_tileless_sampling_is_bounded_and_strided() {

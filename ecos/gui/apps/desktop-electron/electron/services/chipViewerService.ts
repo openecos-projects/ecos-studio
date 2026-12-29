@@ -43,6 +43,7 @@ import {
   type EccWorkspaceStepConfigurationUpdateRequest,
   type EccWorkspaceOpenResult,
   type EccWorkspaceUpdateResult,
+  type WorkspaceOverviewCore,
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
 import {
@@ -67,6 +68,12 @@ import {
   snapshotPaths,
   type SnapshotInputs,
 } from './chipViewer/chipViewerSnapshotInputs'
+import {
+  findLatestMaterializableStep,
+  materializeArgs,
+  WorkspaceMaterializations,
+} from './chipViewer/chipViewerMaterialize'
+import { electronLogger } from './logger'
 import { ChipViewerSessions } from './chipViewer/chipViewerSessions'
 import type { ViewerServerFactory } from './chipViewer/chipViewerProcessRegistry'
 
@@ -166,6 +173,7 @@ interface LocalMacroPlacement {
 
 interface LayoutEditContext {
   bridgeId: string
+  canonicalWorkspace: string
   editCommandDirectory?: string
   dirty: boolean
   editSessionId: string
@@ -240,6 +248,7 @@ export interface ChipViewerServiceOptions {
   readTextFile?: ReadTextFile
   realPath?: (path: string) => Promise<string>
   renameFile?: RenameFile
+  resolveEccExecutable?: () => string | null
   resourcesPath?: string
   spawnProcess?: SpawnProcess
   closeLogFile?: CloseLogFile
@@ -605,11 +614,13 @@ export class ChipViewerService {
   onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
   private readonly openViewerCounts = new Map<string, number>()
   private readonly replayLoadingSessions = new Map<string, ReplayViewerSession>()
+  private readonly materializations = new WorkspaceMaterializations()
+  private activePrewarm = false
   private disposed = false
   private readonly processedEditCommands = new Set<string>()
   private nextEditBridgeId = 1
 
-  constructor(options: ChipViewerServiceOptions) {
+  constructor(private readonly options: ChipViewerServiceOptions) {
     this.appPath = options.appPath
     this.bridgeIdFactory =
       options.bridgeIdFactory ?? ((sequence) => `bridge-${randomUUID()}-${sequence}`)
@@ -636,6 +647,7 @@ export class ChipViewerService {
     this.watchDirectory = options.watchDirectory ?? defaultWatchDirectory
     this.writeTextFile = options.writeTextFile ?? defaultWriteTextFile
     this.snapshotResolver = new ChipViewerSnapshotResolver({
+      materialize: (workspace, step) => this.materializeStep(workspace, step),
       resolveStepInfo: (step, workspacePath) =>
         workspacePath
           ? options.workspaceResourceService.resolveStepInfoForWorkspace(
@@ -666,12 +678,7 @@ export class ChipViewerService {
           context.workspaceRevision = session.workspaceRevision
       },
       resolveSnapshot: async (path, step, fixedScope) => {
-        const inputs = await this.snapshotResolver.resolveSaved(
-          path,
-          step,
-          'view',
-          fixedScope,
-        )
+        const inputs = await this.resolveSavedSnapshot(path, step, fixedScope)
         return {
           paths: snapshotPaths(inputs),
           result: {
@@ -684,6 +691,84 @@ export class ChipViewerService {
       launch: (request, mode) =>
         this.openOnce(request.step, request.projectPath, mode, request),
     })
+  }
+
+  private async resolveSavedSnapshot(
+    projectPath: string,
+    step: string,
+    fixedScope = false,
+  ) {
+    if (this.activePrewarm) {
+      const pending = this.materializations.pending(
+        await this.realPath(projectPath),
+        step,
+      )
+      if (pending) {
+        await pending
+        // The active tab may have changed while ECC published the manifest.
+        fixedScope = true
+      }
+    }
+    return this.snapshotResolver.resolveSaved(projectPath, step, 'view', fixedScope)
+  }
+
+  private materializeStep(canonical: string, step: string): Promise<void> {
+    return this.materializations.run(canonical, step, () =>
+      this.runMaterialization(canonical, step),
+    )
+  }
+
+  private async runMaterialization(workspace: string, step: string): Promise<void> {
+    const args = await materializeArgs(workspace, step)
+    const ecc = this.options.resolveEccExecutable?.()
+    if (!ecc) throw new Error('Cannot resolve ECC. Install ECC with Resource Manager.')
+    const env = await this.envProvider()
+    if (this.disposed) throw new Error('Chip Viewer is shutting down.')
+    if (this.nativeViewers.isRunning(workspace) || this.isLayoutEditActive(workspace))
+      throw new Error('Cannot materialize geometry during a flow run or layout edit.')
+    const { stdout } = await this.execFile(ecc, args, env)
+    // Never use a returned path as authorization; the resolver reopens the published manifest.
+    const result: unknown = JSON.parse(stdout)
+    if (!Array.isArray(result) || result.length !== 1 || !result[0]?.manifest)
+      throw new Error(`Invalid ECC materialization result for ${step}`)
+  }
+
+  prewarmLatestMaterializableStep(
+    workspaceRoot: string,
+    overview: WorkspaceOverviewCore,
+  ): void {
+    const step = findLatestMaterializableStep(overview)
+    if (!step) return
+    void this.prewarmStep(workspaceRoot, step).catch((error) => {
+      electronLogger.debug('[chip-viewer] background materialization failed', error)
+    })
+  }
+
+  private prewarmBlocked(workspace: string): boolean {
+    return (
+      this.disposed ||
+      this.nativeViewers.isRunning(workspace) ||
+      this.isLayoutEditActive(workspace)
+    )
+  }
+
+  private async prewarmStep(workspace: string, step: string): Promise<void> {
+    if (
+      this.activePrewarm ||
+      process.env.ECOS_DISABLE_CHIP_VIEWER_PREWARM === '1' ||
+      this.options.env?.ECOS_DISABLE_CHIP_VIEWER_PREWARM === '1' ||
+      this.prewarmBlocked(workspace) ||
+      !this.options.resolveEccExecutable?.()
+    )
+      return
+    this.activePrewarm = true
+    try {
+      const candidate = await this.snapshotResolver.prewarmCandidate(workspace, step)
+      if (!candidate || this.prewarmBlocked(candidate.workspace)) return
+      await this.materializeStep(candidate.workspace, candidate.step)
+    } finally {
+      this.activePrewarm = false
+    }
   }
 
   async open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult> {
@@ -792,11 +877,7 @@ export class ChipViewerService {
     }
     const defView = isDefViewStep(step)
     const editDomain = mode === 'view' ? 'none' : resolveChipViewerEditDomain(step, mode)
-    const snapshotInputs = await this.snapshotResolver.resolveSaved(
-      projectPath,
-      step,
-      'view',
-    )
+    const snapshotInputs = await this.resolveSavedSnapshot(projectPath, step)
     const { viewerPath, env, repoRoot } = await this.prepareViewer()
 
     let handleEdit: ViewerEditHandler | undefined
@@ -1039,19 +1120,25 @@ export class ChipViewerService {
     }
   }
 
-  beginWorkspaceRun(
+  async beginWorkspaceRun(
     request: ChipViewerNotifyUpdatingRequest,
     guard: () => void,
   ): Promise<() => Promise<void>> {
-    const workspacePath = resolve(request.workspacePath)
-    return this.nativeViewers.beginRun({ ...request, workspacePath }, () => {
-      guard()
-      if (this.savingProjectPaths.has(workspacePath)) {
-        throw Object.assign(new Error('Chip Viewer is saving layout edits.'), {
-          code: 'WORKSPACE_MUTATION_BUSY',
-        })
-      }
-    })
+    const workspacePath = await this.realPath(resolve(request.workspacePath))
+    const finish = await this.nativeViewers.beginRun(
+      { ...request, workspacePath },
+      () => {
+        guard()
+        if (this.savingProjectPaths.has(workspacePath)) {
+          throw Object.assign(new Error('Chip Viewer is saving layout edits.'), {
+            code: 'WORKSPACE_MUTATION_BUSY',
+          })
+        }
+      },
+    )
+    // beginRun keeps isRunning true through the terminal callback, including this wait.
+    await this.materializations.drain(workspacePath)
+    return finish
   }
 
   isLayoutEditActive(workspacePath: string): boolean {
@@ -1060,7 +1147,9 @@ export class ChipViewerService {
       this.savingProjectPaths.has(root) ||
       this.nativeViewers.processes.hasDirtyProcess(root) ||
       [...this.layoutEditContexts.values()].some(
-        (context) => context.projectPath === root && context.dirty,
+        (context) =>
+          (context.projectPath === root || context.canonicalWorkspace === root) &&
+          context.dirty,
       )
     )
   }
@@ -1238,6 +1327,7 @@ export class ChipViewerService {
     if (!this.layoutEditRuntime) {
       throw new Error('ECC layout edit runtime is not configured')
     }
+    const canonicalWorkspace = await this.realPath(projectPath)
     const workspace = await this.layoutEditRuntime.openWorkspace({
       directory: projectPath,
     })
@@ -1255,6 +1345,7 @@ export class ChipViewerService {
       }
       return {
         bridgeId: this.bridgeIdFactory(this.nextEditBridgeId++),
+        canonicalWorkspace,
         dirty: editSession.dirty,
         editSessionId: editSession.editSessionId,
         geometryManifestPath: editSession.geometryManifestPath,
@@ -1278,6 +1369,7 @@ export class ChipViewerService {
     const bridgeId = this.bridgeIdFactory(this.nextEditBridgeId++)
     return {
       bridgeId,
+      canonicalWorkspace,
       dirty: false,
       editSessionId: bridgeId,
       geometryManifestPath,
@@ -1576,16 +1668,17 @@ export class ChipViewerService {
   }
 
   private changeSaveCount(layoutEdit: LayoutEditContext, delta: 1 | -1): void {
-    const { workspaceHandle, step } = layoutEdit
+    const { workspaceHandle, step, canonicalWorkspace } = layoutEdit
     const projectPath = resolve(layoutEdit.projectPath)
-    for (const [counts, key] of [
-      [this.savingWorkspaceHandles, workspaceHandle],
-      [this.savingProjectPaths, projectPath],
-    ] as const) {
+    const update = (counts: Map<string, number>, key: string) => {
       const count = (counts.get(key) ?? 0) + delta
       if (count > 0) counts.set(key, count)
       else counts.delete(key)
     }
+    update(this.savingWorkspaceHandles, workspaceHandle)
+    update(this.savingProjectPaths, projectPath)
+    if (canonicalWorkspace !== projectPath)
+      update(this.savingProjectPaths, canonicalWorkspace)
     this.nativeViewers.processes.savingChanged(projectPath, step)
   }
 
@@ -1801,12 +1894,15 @@ export class ChipViewerService {
 
       if (
         command.action !== 'discard' &&
-        this.nativeViewers.isRunning(layoutEdit.projectPath)
+        this.nativeViewers.isRunning(layoutEdit.canonicalWorkspace)
       ) {
         throw new Error(
           'Flow running. Layout edits are read-only until the run finishes.',
         )
       }
+      // Both IPC and file transports increment the save count before entering here.
+      if (command.action === 'save')
+        await this.materializations.drain(layoutEdit.canonicalWorkspace)
       if (command.edit_kind === 'wire') {
         const target =
           layoutEdit.editCommandDirectory &&

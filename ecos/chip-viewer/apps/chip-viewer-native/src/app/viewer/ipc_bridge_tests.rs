@@ -1262,6 +1262,117 @@ fn write_shared_pin_snapshot(directory: &Path) -> PathBuf {
 }
 
 #[test]
+fn v2_picks_report_pin_obs_and_individual_via_parts() {
+    use crate::v2_fixture::{pair, WORLD};
+    pair(|_, db| {
+        let mut v = picking::fixture_viewer(db);
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(1000.0));
+        let pos = |x, y| world_to_screen_point(Point32 { x, y }, WORLD, canvas, v.zoom, v.pan);
+        let pin = pos(350, 325);
+        let via = pos(500, 400);
+        let pick = |v: &mut LoadedViewer, pos, layers: &[LayerId]| {
+            v.pick_shape_at(pos, WORLD, canvas, layers, 1.0)
+        };
+        assert_eq!(pick(&mut v, pin, &[1]), Some(4));
+        assert_eq!(v.studio_selection().owner_type.as_deref(), Some("Obs"));
+        assert_eq!(pick(&mut v, pin, &[1]), Some(4));
+        assert_eq!(
+            v.selected_primitive,
+            Some(PrimitiveRef::InstanceDetail {
+                inst_idx: 0,
+                local_rect_idx: 0
+            })
+        );
+        let detail = v.selection_info().unwrap();
+        assert_eq!(detail.owner_name.as_deref(), Some("U1/A"));
+        let s = v.studio_selection();
+        assert_eq!(s.pin_name.as_deref(), Some("A"));
+        assert_eq!(s.instance_name.as_deref(), Some("U1"));
+        assert_eq!(s.net_name.as_deref(), Some("data"));
+        assert_eq!((s.layer_id, s.bbox), (Some(1), Some([250, 300, 500, 450])));
+        for (idx, layer, bbox) in [(2, 3, [450, 330, 550, 470]), (1, 2, [475, 375, 525, 425])] {
+            assert_eq!(pick(&mut v, via, &[2, 3]), Some(3));
+            assert_eq!(
+                v.selected_primitive,
+                Some(PrimitiveRef::ViaPart {
+                    via_idx: 0,
+                    local_rect_idx: idx
+                })
+            );
+            let shape = v.selection_info().unwrap().shape;
+            assert_eq!((shape.layer_id, bbox_array(shape.bbox)), (layer, bbox));
+            let s = v.studio_selection();
+            assert_eq!(
+                (s.layer_id, s.mask, s.bbox),
+                (Some(layer), Some(i32::from(layer)), Some(bbox))
+            );
+        }
+        v.object_visibility
+            .set_category_visible(DrawingCategory::InstanceMacro, false);
+        assert_eq!(pick(&mut v, pin, &[1]), None);
+        v.object_visibility.vias = false;
+        assert_eq!(pick(&mut v, via, &[2, 3]), None);
+        v.object_visibility.vias = true;
+        v.layers
+            .iter_mut()
+            .find(|l| l.layer_id == 3)
+            .unwrap()
+            .visible = false;
+        assert_eq!(pick(&mut v, via, &[3]), None);
+        assert_eq!(pick(&mut v, via, &[2]), Some(3));
+    });
+}
+
+#[test]
+fn v2_ray_cycle_publishes_each_part_and_reload_clears_the_colliding_id() {
+    use crate::v2_fixture::{pair, WORLD};
+    pair(|v1, v2| {
+        let mut app = open(v2.snapshot().manifest().path.clone());
+        wait_for(|| {
+            app.poll_loading();
+            matches!(app.state, ViewerState::Loaded(_))
+        });
+        let (client, commands, outgoing) = Client::test_channels();
+        app.ipc = Some(Box::new(IpcBridge::new(client, ViewerMode::View)));
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(400.0));
+        let v = loaded_viewer(&mut app);
+        v.rebuild_layer_stack();
+        v.camera_ctrl_3d.target.target = crate::camera3d::Vec3::new(500.0, 400.0, 150.0);
+        v.camera_ctrl_3d.target.z_scale = 0.1;
+        v.camera_ctrl_3d.target.distance = 1000.0;
+        v.camera_ctrl_3d.set_top();
+        v.camera_ctrl_3d.snap_to_target();
+        for layer in [3, 2] {
+            let v = loaded_viewer(&mut app);
+            assert_eq!(
+                v.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[2, 3]),
+                Some(3)
+            );
+            app.publish_studio_events();
+            let events =
+                receive_until(&outgoing, |e| matches!(e, ViewerEvent::SelectionChanged(_)));
+            assert!(
+                matches!(events.last(), Some(ViewerEvent::SelectionChanged(s)) if s.layer_id == Some(layer))
+            );
+        }
+        reload_snapshot(
+            &mut app,
+            &egui::Context::default(),
+            &commands,
+            &outgoing,
+            SnapshotPaths {
+                manifest: Some(v1.snapshot().manifest().path.clone()),
+                ..Default::default()
+            },
+        );
+        app.publish_studio_events();
+        receive_until(&outgoing, |e| {
+            *e == ViewerEvent::SelectionChanged(Selection::default())
+        });
+    });
+}
+
+#[test]
 fn pin_selection_matches_the_selected_instance_path() {
     let directory = temp_snapshot_dir("ipc-shared-pin");
     let mut app = open(write_shared_pin_snapshot(&directory));
@@ -1285,6 +1396,7 @@ fn pin_selection_matches_the_selected_instance_path() {
             Some(&ViewerEvent::SelectionChanged(Selection {
                 shape_id: Some(shape_id),
                 layer_id: Some(1),
+                mask: None,
                 layer_name: None,
                 bbox: Some(bbox),
                 instance_name: instance_name.map(str::to_owned),

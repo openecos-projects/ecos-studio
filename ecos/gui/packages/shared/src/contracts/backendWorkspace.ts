@@ -455,6 +455,8 @@ export interface WorkspaceCommittedRevision {
 }
 
 export interface WorkspaceArtifactDescriptor {
+  /** Layout can be reconstructed by ECC from this successful step's declared DEF. */
+  materializable?: boolean
   artifactId: string
   availability: 'available' | 'missing' | 'stale'
   kind: string

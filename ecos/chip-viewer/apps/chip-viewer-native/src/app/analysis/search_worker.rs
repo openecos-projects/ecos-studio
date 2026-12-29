@@ -268,18 +268,16 @@ fn run_search(
         if !is_current() {
             return None;
         }
-        let Some(shape) = request.db.find_shape(shape_id) else {
+        let Some(shape) = request.db.resolve_shape_id(shape_id) else {
             continue;
         };
-        let owner = request.db.owner_for_shape(shape);
         matches.push(SearchMatchItem {
             shape_id,
             bbox: shape.bbox,
-            kind: owner.map_or("shape", |owner| {
-                ChipViewDb::owner_type_label(owner.owner_type)
-            }),
-            label: owner
-                .and_then(|owner| request.db.owner_name(owner))
+            kind: ChipViewDb::owner_type_label(shape.owner_ref.owner_type),
+            label: request
+                .db
+                .primitive_name(&shape)
                 .map_or_else(|| format!("Shape {shape_id}"), str::to_owned),
         });
     }
@@ -416,5 +414,24 @@ mod tests {
         drop(worker);
         drop(db);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn search_worker_resolves_v2_wire_and_macro_matches() {
+        crate::v2_fixture::pair(|_v1, db| {
+            let request = SearchRequest {
+                generation: 0,
+                query: "data".into(),
+                mode: SearchMode::Net,
+                pattern_mode: SearchPatternMode::Literal,
+                db: Arc::new(db),
+            };
+            let result = run_search(&request, &|| true).expect("search completes");
+            assert!(result.matches.iter().any(|item| item.shape_id == 2));
+            assert!(result
+                .matches
+                .iter()
+                .all(|item| item.bbox.lx <= item.bbox.hx));
+        });
     }
 }

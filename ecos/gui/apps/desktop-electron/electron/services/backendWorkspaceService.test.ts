@@ -627,7 +627,21 @@ describe('BackendWorkspaceService', () => {
     },
   )
 
+  it('does not publish an in-flight overview after switching workspace contexts', async () => {
+    const onOverviewPublished = vi.fn()
+    const service = new BackendWorkspaceService({
+      onOverviewPublished,
+      workspaceRootProvider: workspaceRootProvider(),
+      projectManagementReadService: persistedReadService(engineeringSnapshot()),
+    })
+    const stale = runWithWindowScope(44, () => service.getOverview())
+    service.clearWindow(44)
+    await stale
+    expect(onOverviewPublished).not.toHaveBeenCalled()
+  })
+
   it('coalesces one Query per generation and refreshes with a new generation', async () => {
+    const onOverviewPublished = vi.fn()
     let resolveRoot!: (value: string) => void
     const getProjectRoot = vi
       .fn()
@@ -643,6 +657,7 @@ describe('BackendWorkspaceService', () => {
         manifestWithBaseline(),
       ),
       workspaceRootProvider: { getProjectRoot },
+      onOverviewPublished,
     })
 
     const first = runWithWindowScope(44, () => service.getOverview())
@@ -655,7 +670,17 @@ describe('BackendWorkspaceService', () => {
     await runWithWindowScope(44, () => service.getOverview())
     expect(getProjectRoot).toHaveBeenCalledTimes(1)
 
+    expect(onOverviewPublished).toHaveBeenCalledOnce()
+    expect(onOverviewPublished).toHaveBeenCalledWith(
+      '/project/ws-a',
+      firstResult.overview,
+    )
     const refreshed = await runWithWindowScope(44, () => service.refreshOverview())
+    expect(onOverviewPublished).toHaveBeenCalledTimes(2)
+    expect(onOverviewPublished).toHaveBeenLastCalledWith(
+      '/project/ws-a',
+      refreshed.overview,
+    )
     expect(refreshed.generation).toBe(1)
     expect(getProjectRoot).toHaveBeenCalledTimes(2)
   })

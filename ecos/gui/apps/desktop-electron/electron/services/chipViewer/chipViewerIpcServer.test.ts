@@ -111,6 +111,7 @@ describe('Chip Viewer IPC framing and authentication', () => {
   it.each([
     '{"type":"selection_changed","shape_id":9007199254740993,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
     '{"type":"selection_changed","shape_id":9007199254740991.1,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
+    '{"type":"selection_changed","shape_id":1,"mask":1.5,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
     JSON.stringify({ ...viewerState, edit_domain: 'unknown' }),
     JSON.stringify(viewerState).replace(
       '"snapshot_epoch":1',
