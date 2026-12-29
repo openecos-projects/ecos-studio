@@ -78,7 +78,7 @@ export class AppInfoService {
     }
   }
 
-  private async getStructuredEccVersions(): Promise<EccComponentVersions | null> {
+  private async versionPayload() {
     const stdout = await this.runEccCommand(['version', '--json'])
     if (stdout === null || !stdout.trim()) {
       return null
@@ -95,9 +95,23 @@ export class AppInfoService {
       return null
     }
 
+    return payload
+  }
+
+  async priorsFingerprint() {
+    const payload = await this.versionPayload()
+    return {
+      eccVersion: stringValue(payload?.version ?? payload?.ecc, ''),
+      buildCommit: stringValue(payload?.commit ?? payload?.build_commit, ''),
+    }
+  }
+
+  private async getStructuredEccVersions(): Promise<EccComponentVersions | null> {
+    const payload = await this.versionPayload()
+    if (!payload) return null
     return {
       dreamplace: stringValue(payload.dreamplace, UNKNOWN_VERSION),
-      ecc: stringValue(payload.ecc, UNKNOWN_VERSION),
+      ecc: stringValue(payload.version ?? payload.ecc, UNKNOWN_VERSION),
       eccTools: stringValue(payload.ecc_tools, UNKNOWN_VERSION),
       runtime: DEFAULT_RUNTIME,
     }

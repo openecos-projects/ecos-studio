@@ -30,7 +30,7 @@ it('shows values and affected stages and emits each explicit decision', async ()
       },
     },
   })
-  expect(wrapper.text()).toContain('Place · Target Density')
+  expect(wrapper.text()).toContain('Placement · Target Density')
   expect(wrapper.text()).toContain('place.target_density')
   expect(wrapper.text()).toContain('0.5 → 0.6')
   expect(wrapper.text()).toContain('Executed steps affected by these changes')
@@ -38,7 +38,7 @@ it('shows values and affected stages and emits each explicit decision', async ()
   try {
     useI18n().setLocale('zh-CN')
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('目标密度')
+    expect(wrapper.text()).toContain('Placement · 目标密度')
     expect(wrapper.text()).toContain('place.target_density')
     expect(wrapper.text()).toContain('保存并重新运行完整流程')
   } finally {

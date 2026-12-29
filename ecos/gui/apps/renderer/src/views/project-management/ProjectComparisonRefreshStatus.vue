@@ -2,16 +2,18 @@
   <div v-if="automatic === 'unavailable'" class="refresh-status" role="status">
     <span>
       <i class="ri-error-warning-line" aria-hidden="true"></i>
-      Auto-refresh unavailable
+      {{ ui('Auto-refresh unavailable') }}
     </span>
     <button type="button" :disabled="refreshing" @click="$emit('refresh')">
       <i class="ri-refresh-line" aria-hidden="true"></i>
-      <span>Refresh</span>
+      <span>{{ ui('Refresh') }}</span>
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 defineProps<{
   automatic: 'available' | 'unavailable'
   refreshing: boolean

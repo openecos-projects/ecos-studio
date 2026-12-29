@@ -32,6 +32,6 @@ describe('FrontendWorkspaceView QoR layout', () => {
     expect(frontendQorPanelSource).toContain('max-height: clamp(160px, 38vh, 360px)')
     expect(frontendQorPanelSource).toContain('overflow-y: auto')
     expect(frontendQorPanelSource).toContain('scrollbar-gutter: stable')
-    expect(frontendQorPanelSource).toContain('aria-label="QoR hotspots"')
+    expect(frontendQorPanelSource).toContain(`:aria-label="ui('QoR hotspots')"`)
   })
 })

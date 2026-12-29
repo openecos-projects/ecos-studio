@@ -1,5 +1,10 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { joinLocalPath, type ProjectManifest } from '@ecos-studio/shared'
+import {
+  clockConstraintCandidates,
+  inspectClockConstraint,
+  joinLocalPath,
+  type ProjectManifest,
+} from '@ecos-studio/shared'
 import { studioSourcesApi } from '@/api/studioSources'
 import { workspaceParameters } from '@/components/project-hub/projectHubWorkspaces'
 import { getOptionalStudioSourcesApi } from '@/platform/desktop'
@@ -7,7 +12,6 @@ import { nextWorkspaceId } from '@/utils/backendProjectManagement'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
-import { clockConstraintCandidates, inspectClockConstraint } from './clockInspector'
 import { projectSourcePath } from './logSourceLinks'
 
 export function useClockInspector(
@@ -126,5 +130,27 @@ export async function openClockVerificationBranch(
         project_json_path: joinLocalPath(root, 'project.json'),
       },
     },
+  })
+}
+
+// Read-only summary of literal SDC declarations. Never evaluate Tcl or use
+// secondary/generated clocks as rewrite targets.
+export function clockDeclarations(content = '') {
+  const lines = content.replace(/\\\r?\n/g, ' ').split(/\r?\n/)
+  return lines.flatMap((line) => {
+    if (/^\s*#/.test(line)) return []
+    return line.split(';').flatMap((command) => {
+      const match = /^\s*create_(generated_)?clock\s+(.+)$/i.exec(command)
+      if (!match) return []
+      const name = match[2].match(/(?:^|\s)-name\s+(?:\{([^}]+)\}|"([^"]+)"|(\S+))/i)
+      const port = match[2].match(/\[get_(?:ports|pins)\s+([^\]]+)\]\s*$/i)
+      return [
+        {
+          generated: Boolean(match[1]),
+          name: name?.[1] ?? name?.[2] ?? name?.[3] ?? port?.[1] ?? match[2],
+          definition: command.trim(),
+        },
+      ]
+    })
   })
 }

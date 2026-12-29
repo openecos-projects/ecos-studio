@@ -19,6 +19,7 @@ export interface StudioStorageSnapshot {
   scannedAt: string
   projects: StudioProjectStorageItem[]
   totalProjectBytes: number
+  sharedDataBytes?: number
   resourceCacheBytes: number | null
   totalBytes: number
   truncated: boolean

@@ -50,8 +50,8 @@ describe('readResourceStalenessPayload', () => {
           {
             id: 'pdk:ics55',
             display_name: 'ICS55',
-            installed_version: '1.10.102',
-            latest_version: '1.10.102',
+            installed_version: '2.0.0',
+            latest_version: '2.0.0',
             update_kind: 'rebuild',
           },
         ],
@@ -69,8 +69,8 @@ describe('readResourceStalenessPayload', () => {
         {
           id: 'pdk:ics55',
           display_name: 'ICS55',
-          installed_version: '1.10.102',
-          latest_version: '1.10.102',
+          installed_version: '2.0.0',
+          latest_version: '2.0.0',
           update_kind: 'rebuild',
         },
       ],

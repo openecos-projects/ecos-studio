@@ -497,6 +497,7 @@ fn workstation_panels_fit_both_desktop_sizes_and_themes() {
                 None,
                 wgpu::TextureFormat::Bgra8Unorm,
                 crate::RenderMode::EguiOnly,
+                None,
             )
             .with_theme(theme);
             app.state = ViewerState::Loaded(viewer);

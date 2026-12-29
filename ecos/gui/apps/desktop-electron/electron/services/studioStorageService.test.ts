@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -153,4 +153,33 @@ it('does not grant arbitrary folders through manifest-required scans', async () 
   await expect(storage.inspect([base])).resolves.toMatchObject({ projects: [] })
   await expect(storage.openInFolder(base)).resolves.toBe(false)
   expect(openPath).not.toHaveBeenCalled()
+})
+
+it('counts shared CAS inodes once across views, cache and project trees', async () => {
+  const { base, openPath } = await fixture()
+  const data = join(base, 'data'),
+    cache = join(base, 'cache')
+  await mkdir(data)
+  await mkdir(cache)
+  const file = join(data, 'object')
+  await writeFile(file, '12345')
+  for (const path of [
+    join(data, 'view'),
+    join(cache, 'copy'),
+    join(base, 'project-link'),
+  ])
+    await link(file, path)
+  await writeFile(join(cache, 'download'), 'ab')
+  const storage = new StudioStorageService({
+    openPath,
+    sharedDataRoots: [data],
+    resourceRoots: [cache],
+  })
+  expect(await storage.inspect([base])).toMatchObject({
+    sharedDataBytes: 5,
+    resourceCacheBytes: 2,
+    totalProjectBytes: 0,
+    totalBytes: 7,
+    truncated: false,
+  })
 })

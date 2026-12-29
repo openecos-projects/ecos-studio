@@ -111,4 +111,35 @@ describe('StatusBar', () => {
     await language.trigger('click')
     expect(language.get('.locale-active').text()).toBe('中文')
   })
+
+  it('shows the retained workspace chip when activeWorkspaceLabel is provided and emits open-workspace', async () => {
+    const pinia = createPinia()
+    const wrapper = mount(StatusBar, {
+      props: { activeWorkspaceLabel: 'gcd / ws_0036' },
+      global: { plugins: [pinia, testRouter()] },
+    })
+
+    const workspaceChip = wrapper.get('.status-chip.status-workspace')
+    expect(workspaceChip.text()).toContain('gcd / ws_0036')
+    expect(workspaceChip.attributes('title')).toContain('gcd / ws_0036')
+    await workspaceChip.trigger('click')
+    expect(wrapper.emitted('open-workspace')).toHaveLength(1)
+
+    await wrapper.setProps({ activeWorkspaceLabel: null })
+    expect(wrapper.find('.status-workspace').exists()).toBe(false)
+  })
+})
+
+it('round-trips the active locale without changing the workspace label', async () => {
+  const wrapper = mount(StatusBar, {
+    props: { activeWorkspaceLabel: 'Save' },
+    global: { plugins: [createPinia(), testRouter()] },
+  })
+  const button = wrapper.get('.status-locale-toggle')
+  for (const lang of ['zh-CN', 'en']) {
+    await button.trigger('click')
+    expect(document.documentElement.lang).toBe(lang)
+    expect(localStorage.getItem('ecos-studio-locale')).toBe(lang)
+    expect(wrapper.get('.status-workspace-label').text()).toBe('Save')
+  }
 })

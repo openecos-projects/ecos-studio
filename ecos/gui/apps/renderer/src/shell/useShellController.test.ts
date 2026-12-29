@@ -9,7 +9,11 @@ import { useThemeStore } from '@/stores/themeStore'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import type { WorkspaceOverviewCore } from '@ecos-studio/shared'
 import type { Project } from '@/types'
-import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
+import {
+  clearLastActiveWorkspaceRoute,
+  consumeWorkspaceWizardRequest,
+  rememberLastActiveWorkspaceRoute,
+} from '@/utils/workspaceNavigation'
 import { SHELL_ACTIONS_KEY } from './shellActions'
 import { useShellController } from './useShellController'
 
@@ -41,11 +45,13 @@ vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
 
 enableAutoUnmount(afterEach)
 beforeEach(() => {
+  clearLastActiveWorkspaceRoute()
   currentProject.value = null
   recentProjects.value = []
   openProject.mockClear()
 })
 afterEach(() => {
+  clearLastActiveWorkspaceRoute()
   consumeWorkspaceWizardRequest()
 })
 
@@ -56,6 +62,8 @@ async function mountController() {
       '/',
       '/projects',
       '/workspace/home',
+      '/workspace/autopilot',
+      '/workspace/ai-tools',
       '/workspace/projects',
       '/ecc',
       '/fe',
@@ -200,6 +208,37 @@ describe('shell controller', () => {
     await flushPromises()
     expect(router.currentRoute.value).toMatchObject({ path: '/workspace/home', query })
     expect(openProject).toHaveBeenCalledOnce()
+  })
+
+  it('restores the remembered active workspace sub-route when returning via openActiveWorkspace', async () => {
+    currentProject.value = demo
+    const { controller, router } = await mountController()
+    rememberLastActiveWorkspaceRoute(
+      {
+        path: '/workspace/autopilot',
+        query: {
+          projectRoot: '/design',
+          projectName: 'Demo',
+          workspaceId: 'gcd',
+          session: 'run-7',
+        },
+      },
+      demo.path,
+    )
+
+    await router.push('/projects')
+    await controller.openActiveWorkspace()
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({
+      path: '/workspace/autopilot',
+      query: {
+        projectRoot: '/design',
+        projectName: 'Demo',
+        workspaceId: 'gcd',
+        session: 'run-7',
+      },
+    })
+    expect(openProject).not.toHaveBeenCalled()
   })
 })
 

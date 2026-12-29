@@ -291,3 +291,23 @@ describe('useBackendFlowStages runtime projection', () => {
     ])
   })
 })
+
+it('keeps the cancelled state when ECC records an incomplete step with a cancellation summary', () => {
+  state.currentProject = ref({ path: '/project/ws-a' })
+  state.backendRuntimeEvents = ref([])
+  const stages = state.session.projection.data.flow.data.steps
+  const previous = stages[0]
+  stages[0] = {
+    ...previous,
+    state: 'failed',
+    failure: { summary: 'Run cancelled by operator' },
+  } as unknown as typeof previous
+  try {
+    expect(useBackendFlowStages().dynamicFlowStages.value[0]).toMatchObject({
+      state: 'Cancelled',
+      runtimeState: 'cancelled',
+    })
+  } finally {
+    stages[0] = previous
+  }
+})

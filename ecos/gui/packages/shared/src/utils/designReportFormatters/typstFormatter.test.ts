@@ -7,8 +7,8 @@ describe('typstFormatter', () => {
     workspacePath: '/projects/aes/ws_002',
     parameters: {
       Design: 'aes_128',
-      PDK: 'ic55',
-      PDK_VERSION: 'v1.0.0',
+      PDK: 'ics55',
+      PDK_VERSION: 'v2.0.0',
       PDK_COMMIT: 'e83fa201b9',
       ECC_TOOL: 'ecc-fe',
       ECC_VERSION: '1.4.2',
@@ -56,7 +56,7 @@ describe('typstFormatter', () => {
     )
     expect(typ).toContain('table.header([*Category*], [*Metric*], [*Value*])')
     expect(typ).toContain('table.cell(colspan: 3)[*Design and Technology*]')
-    expect(typ).toContain('ic55 (@e83fa201)')
+    expect(typ).toContain('ics55 (@e83fa201)')
     expect(typ).toContain('0.1.0-alpha.8')
     expect(typ).toContain('table.cell(colspan: 3)[*Area and Physical Design*]')
     expect(typ).toContain('450,000 $mu"m"^2$')

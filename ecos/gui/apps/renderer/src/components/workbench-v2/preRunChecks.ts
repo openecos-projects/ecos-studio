@@ -21,7 +21,9 @@ export interface PreRunConfiguration {
   frequencyMhz?: number | null
   sdcText?: string | null
   freshness?: string
+  hasExecutedSteps?: boolean
   manualMacroGate?: boolean
+  hasConfiguredMacroPlacements?: boolean
   dieAreaMode?: 'width_height' | 'utilization_margin'
   coreUtil?: number | null
   targetDensity?: number | null
@@ -123,7 +125,10 @@ export function buildPreRunIssues(
       `目标频率对应 ${expected.toPrecision(5)} ns，SDC -period 设置为 ${periods.join(', ')} ns。`,
     )
   }
-  if (['mixed', 'stale'].includes(config.freshness ?? ''))
+  if (
+    ['mixed', 'stale'].includes(config.freshness ?? '') &&
+    config.hasExecutedSteps !== false
+  )
     add(
       'stale',
       'warning',
@@ -133,7 +138,7 @@ export function buildPreRunIssues(
       'Changes to workspace inputs may require rerunning affected steps.',
       '工作区输入已变更，可能需要重跑受影响的步骤。',
     )
-  if (config.manualMacroGate)
+  if (config.manualMacroGate && !config.hasConfiguredMacroPlacements)
     add(
       'macros',
       'warning',
@@ -141,7 +146,7 @@ export function buildPreRunIssues(
       'Manual macro placement',
       '手动宏单元布局',
       'The flow pauses after preFloorplan and opens Chip Viewer to save macro positions.',
-      '流程将在 preFloorplan 后暂停，并自动打开 Chip Viewer 引导摆放宏单元。',
+      '流程将在 preFloorplan 后暂停，并自动打开版图视图 引导摆放宏单元。',
     )
   const coreUtil =
     typeof config.coreUtil === 'number' && Number.isFinite(config.coreUtil)

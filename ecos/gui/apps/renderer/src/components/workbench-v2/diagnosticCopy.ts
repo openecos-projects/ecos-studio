@@ -1,5 +1,9 @@
+import { stepTitleFor } from '@/i18n/steps'
+import { isMacroGds } from './signoffChecks'
+import { boundedCoreUtilStep, nextCoreUtilForCongestion } from '@ecos/ai-core'
 import type { PersistedStepNotice, RemediationAction } from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
+import { legacyTuningEligibility } from '@/composables/useTuningEligibility'
 
 type Label = (en: string, zh: string) => string
 
@@ -75,13 +79,15 @@ function roundToTwo(value: number): number {
 export function stepDisplayName(stepId?: string | null): string {
   if (!stepId) return ''
   const metadata = getStepMetadata(stepId)
-  if (!metadata || metadata.label.toLowerCase() === stepId.toLowerCase()) return stepId
-  return `${metadata.label} (${stepId})`
+  if (!metadata) return stepId
+  const title = stepTitleFor(stepId)
+  if (metadata.label.toLowerCase() === stepId.toLowerCase()) return title
+  return `${title} (${stepId})`
 }
 
 export function stepShortLabel(stepId?: string | null): string {
   if (!stepId) return ''
-  return getStepMetadata(stepId)?.label ?? stepId
+  return stepTitleFor(stepId)
 }
 
 export function extractActionParameters(
@@ -95,10 +101,15 @@ export function extractActionParameters(
   }
   if (action.id === 'fork_candidate') {
     const nested = record(action.params.params)
-    if (nested) return { ...nested }
     const entries = Object.entries(action.params).filter(
-      ([key]) => key !== 'from_step' && key !== 'step' && key !== 'prefer_fork',
+      ([key]) =>
+        key !== 'from_step' &&
+        key !== 'step' &&
+        key !== 'prefer_fork' &&
+        key !== 'params',
     )
+    if (Object.hasOwn(action.params, 'params'))
+      return nested && !entries.length ? { ...nested } : {}
     return Object.fromEntries(entries)
   }
   return {}
@@ -121,14 +132,14 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
     case 'floorplan.core_util':
       return {
         key,
-        title: label('Core utilization', '核心利用率'),
+        title: label('Core Utilization', '核心利用率'),
         type: 'number',
         min: 0.05,
         max: 0.95,
         step: 0.05,
         hint: label(
-          'Recommended 0.45–0.65 to leave headroom for CTS and timing optimization.',
-          '建议设为 0.45–0.65，为 CTS 时钟树和 Sizer 时序优化预留面积余量。',
+          'ICS55 v2 projects commonly start at 0.40–0.50. Check the outline before changing an existing design.',
+          'ICS55 v2 新工程常用 0.40–0.50。修改已有设计前请核对固定外形。',
         ),
         riskyHint: (value) => {
           const n = finiteNumber(value)
@@ -171,14 +182,14 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
     case 'sta.max_parallel_corners':
       return {
         key,
-        title: label('STA parallel corners', 'STA 并行 Corner 数'),
+        title: label('Max parallel STA corners', 'STA 最大并行 Corner'),
         type: 'integer',
         min: 1,
         max: 16,
         step: 1,
         hint: label(
-          'Lower parallel corners to reduce peak memory usage.',
-          '降低并行 Corner 数可显著减少峰值内存占用。',
+          'Confirm a lower parallel corner count to reduce peak memory. Runtime and memory measurements at different budgets are not directly comparable.',
+          '确认减少并行角数量后再重跑，可降低峰值内存。资源预算变化后，耗时和内存数据不宜直接比较。',
         ),
       }
     case 'cts.max_fanout':
@@ -204,8 +215,8 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
         step: 5,
         unit: 'MHz',
         hint: label(
-          'Lowering target frequency relaxes setup timing when generated clocks are used; check primary_clocks in SDC if explicitly constrained.',
-          '降低目标频率可放宽建立时间要求；若 SDC 中显式定义了 create_clock，也请同步检查 SDC 周期。',
+          'Confirm the new clock target before rerunning and check explicit SDC clocks. Timing results at different targets are not directly comparable.',
+          '请确认新的目标频率，并核对 SDC 中显式定义的时钟。时钟目标变化后，时序结果不宜直接比较。',
         ),
       }
     default:
@@ -301,6 +312,7 @@ export function buildRepairConfigPlan(
     actions: readonly RemediationAction[]
   },
   workspaceParams?: Record<string, unknown>,
+  allowed = legacyTuningEligibility,
 ): RepairConfigPlan | undefined {
   const currentUtil = finiteNumber(
     lookupWorkspaceParamValue(workspaceParams, 'floorplan.core_util'),
@@ -320,25 +332,57 @@ export function buildRepairConfigPlan(
   )
   if (primary) {
     const rawParams = extractActionParameters(primary)
-    const entries = Object.entries(rawParams).filter(([, value]) => {
-      const t = typeof value
-      return t === 'number' || t === 'string' || t === 'boolean'
-    })
-    if (!entries.length && input.code === 'placement.area_or_density_infeasible') {
-      const recommended =
-        currentUtil !== undefined && currentUtil > 0.4
-          ? roundToTwo(Math.max(0.35, Math.min(0.6, currentUtil - 0.2)))
-          : 0.55
-      entries.push(['floorplan.core_util', recommended])
-    }
-    if (entries.length) {
+    const measured = finiteNumber(input.facts?.utilization_pct)
+    const limit = finiteNumber(input.facts?.limit_pct)
+    const hardCapacityFailure =
+      input.code === 'placement.area_or_density_infeasible' &&
+      measured != null &&
+      limit != null &&
+      measured > limit
+    const currentMode = lookupWorkspaceParamValue(
+      workspaceParams,
+      'floorplan.die_builder.mode',
+    )
+    const locked =
+      workspaceParams?.fixedFrame ||
+      currentMode === 'die_size' ||
+      currentMode === 'mpc-frame'
+    const target = locked
+      ? null
+      : hardCapacityFailure
+        ? boundedCoreUtilStep(currentUtil)
+        : nextCoreUtilForCongestion(currentUtil, {
+            drcCount: finiteNumber(input.facts?.drc_count),
+            routeLaTotalOverflow: finiteNumber(input.facts?.route_la_total_overflow),
+          })
+    const entries = Object.entries(rawParams)
+      .filter(([key, value]) => {
+        if (!allowed(key)) return false
+        if (key.split(':').at(-1) === 'floorplan.core_util') return target != null
+        const t = typeof value
+        return t === 'number' || t === 'string' || t === 'boolean'
+      })
+      .map(
+        ([key, value]) =>
+          [
+            key,
+            key.split(':').at(-1) === 'floorplan.core_util' ? target : value,
+          ] as const,
+      )
+    if (entries.length && entries.length === Object.keys(rawParams).length) {
       const rerunFromStep =
         primary.rerun_from_step ??
         nonEmptyString(primary.params?.from_step) ??
         nonEmptyString(primary.params?.step) ??
         input.recoveryStartStep
       return {
-        action: primary,
+        action: {
+          ...primary,
+          params:
+            primary.id === 'fork_candidate'
+              ? { from_step: rerunFromStep, params: Object.fromEntries(entries) }
+              : { ...primary.params, value: entries[0][1] },
+        },
         rerunFromStep,
         preferFork:
           primary.id === 'fork_candidate' ||
@@ -359,79 +403,31 @@ export function buildRepairConfigPlan(
   const code = input.code
   const causeStep = input.causeStep ?? input.step ?? undefined
 
-  if (code === 'floorplan.geometry_invalid') {
-    const recUtil =
-      currentUtil !== undefined && (currentUtil > 0.7 || currentUtil < 0.1)
-        ? 0.5
-        : (currentUtil ?? 0.5)
-    const values = { 'floorplan.core_util': recUtil }
-    return {
-      action: syntheticRepairAction('fork_candidate', 'pre_floorplan', values, true),
-      rerunFromStep: 'pre_floorplan',
-      preferFork: true,
-      fields: [
-        {
-          key: 'floorplan.core_util',
-          currentValue: currentUtil,
-          recommendedValue: recUtil,
-          valueType: 'number',
-        },
-      ],
-    }
-  }
-
   if (
-    code === 'legalization.overlap_or_fixed_conflict' &&
-    (!causeStep || !sameFlowStepName(causeStep, 'macro_placement'))
+    code === 'routing.congestion_or_unrouted' &&
+    currentDensity != null &&
+    currentUtil != null &&
+    currentDensity > currentUtil
   ) {
-    const recUtil =
-      currentUtil !== undefined
-        ? roundToTwo(Math.max(0.35, Math.min(0.55, currentUtil - 0.15)))
-        : 0.5
-    const values = { 'floorplan.core_util': recUtil }
+    // A routing failure may be local pin access. Keep the die geometry unchanged.
+    const key = 'placement:place.target_density'
+    if (!allowed(key)) return
+    const density = roundToTwo(Math.max(currentUtil, currentDensity - 0.05))
+    if (density >= currentDensity || density < currentUtil) return
     return {
-      action: syntheticRepairAction('fork_candidate', 'pre_floorplan', values, true),
-      rerunFromStep: 'pre_floorplan',
+      action: syntheticRepairAction(
+        'fork_candidate',
+        'placement',
+        { [key]: density },
+        true,
+      ),
+      rerunFromStep: 'placement',
       preferFork: true,
       fields: [
         {
-          key: 'floorplan.core_util',
-          currentValue: currentUtil,
-          recommendedValue: recUtil,
-          valueType: 'number',
-        },
-      ],
-    }
-  }
-
-  if (code === 'routing.congestion_or_unrouted') {
-    const recUtil =
-      currentUtil !== undefined
-        ? roundToTwo(Math.max(0.35, Math.min(0.55, currentUtil - 0.1)))
-        : 0.5
-    const recDensity =
-      currentDensity !== undefined
-        ? roundToTwo(Math.max(recUtil, Math.min(0.75, currentDensity - 0.1)))
-        : roundToTwo(Math.min(0.75, Math.max(recUtil + 0.1, 0.65)))
-    const values = {
-      'floorplan.core_util': recUtil,
-      'placement:place.target_density': recDensity,
-    }
-    return {
-      action: syntheticRepairAction('fork_candidate', 'pre_floorplan', values, true),
-      rerunFromStep: 'pre_floorplan',
-      preferFork: true,
-      fields: [
-        {
-          key: 'floorplan.core_util',
-          currentValue: currentUtil,
-          recommendedValue: recUtil,
-          valueType: 'number',
-        },
-        {
-          key: 'placement:place.target_density',
+          key,
           currentValue: currentDensity,
-          recommendedValue: recDensity,
+          recommendedValue: density,
           valueType: 'number',
         },
       ],
@@ -507,6 +503,7 @@ export function buildNoticeConfigPlan(
   notice: PersistedStepNotice,
   stepId: string,
   workspaceParams?: Record<string, unknown>,
+  allowed = legacyTuningEligibility,
 ): RepairConfigPlan | undefined {
   if (notice.code === 'place.target_density_ignored') {
     const util = finiteNumber(notice.values?.utilization)
@@ -514,6 +511,7 @@ export function buildNoticeConfigPlan(
     if (util === undefined) return undefined
     const recDensity = roundToTwo(Math.min(1.0, Math.ceil(util * 20) / 20))
     const key = 'placement:place.target_density'
+    if (!allowed(key)) return
     const currentValue = target ?? lookupWorkspaceParamValue(workspaceParams, key)
     return {
       action: syntheticRepairAction('set_param', stepId, { [key]: recDensity }, false),
@@ -535,7 +533,7 @@ export function buildNoticeConfigPlan(
 export function localizeDiagnostic(
   code: string | undefined,
   facts: Record<string, unknown> | undefined,
-  actions: readonly RemediationAction[] | undefined,
+  _actions: readonly RemediationAction[] | undefined,
   recoveryStartStep: string | undefined,
   label: Label,
 ): LocalizedDiagnosticCopy {
@@ -561,10 +559,6 @@ export function localizeDiagnostic(
   const corner = nonEmptyString(facts?.corner)
   const fieldName = nonEmptyString(facts?.field)
   const pid = finiteNumber(facts?.pid)
-  const suggestedUtil = finiteNumber(
-    suggestedActionParamValue(actions, 'floorplan.core_util'),
-  )
-
   if (utilPct !== undefined) {
     chips.push({
       label: label('Actual utilization', '实际利用率'),
@@ -626,17 +620,10 @@ export function localizeDiagnostic(
               'Cell area exceeded available core capacity during placement or legalization.',
               '标准单元面积超出可用核心容量，导致布局或合法化无法完成。',
             )
-      const startLabel = stepShortLabel(recoveryStartStep ?? 'pre_floorplan')
-      const suggestion =
-        suggestedUtil !== undefined
-          ? label(
-              `CTS and timing optimization typically add 15–30% cell area. Lower floorplan.core_util to ${suggestedUtil} (adjustable below) and rerun from ${startLabel}.`,
-              `CTS 时钟树综合与 Sizer 时序优化通常会额外增加 15%–30% 的单元面积。建议将核心利用率 (floorplan.core_util) 降至 ${suggestedUtil}（下方可直接调整），并从「${startLabel}」开始重跑。`,
-            )
-          : label(
-              `CTS and timing optimization typically add 15–30% cell area. Lower floorplan.core_util or enlarge die area, then rerun from ${startLabel}.`,
-              `CTS 时钟树综合与 Sizer 时序优化通常会额外增加 15%–30% 的单元面积。建议降低核心利用率 (floorplan.core_util) 或增大芯片面积，并从「${startLabel}」开始重跑。`,
-            )
+      const suggestion = label(
+        'Check effective standard-cell utilization, macro blockages and the fixed outline before changing floorplan parameters.',
+        '请先核对有效标准单元利用率、宏单元阻挡与固定外形，再决定是否调整布图参数。',
+      )
       return { summary, suggestion, chips }
     }
     case 'macro.manual_placement_required':
@@ -647,7 +634,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           'Open Chip Viewer, arrange the hard macros inside the core, and click Save & Resume Flow.',
-          '请打开 Chip Viewer 将宏单元摆放在核心区域内，完成后点击「Save & Resume Flow」继续流程。',
+          '请打开版图视图 将宏单元摆放在核心区域内，完成后点击「Save & Resume Flow」继续流程。',
         ),
         chips,
       }
@@ -660,7 +647,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           'Open Chip Viewer to adjust and re-save macro placements, then rerun from Macro Placement.',
-          '请在 Chip Viewer 中重新调整并保存宏单元位置，然后从宏单元布局阶段继续重跑。',
+          '请在版图视图中重新调整并保存宏单元位置，然后从宏单元布局阶段继续重跑。',
         ),
         chips,
       }
@@ -671,8 +658,8 @@ export function localizeDiagnostic(
           '布图规划的芯片尺寸、核心边距或利用率参数不合理。',
         ),
         suggestion: label(
-          'Adjust core utilization below (or review die dimensions in parameters), then save and rerun from Pre Floorplan.',
-          '可在下方直接调整核心利用率（或在参数页检查芯片尺寸），保存后从 Pre Floorplan 重跑。',
+          'Review die dimensions, margins and core utilization before rerunning Pre Floorplan.',
+          '请在参数页检查芯片尺寸、边距及核心利用率，再从 Pre Floorplan 重跑。',
         ),
         chips,
       }
@@ -711,8 +698,8 @@ export function localizeDiagnostic(
           '合法化阶段检测到标准单元重叠或与固定宏单元发生位置冲突。',
         ),
         suggestion: label(
-          'Lower core utilization below and rerun from Pre Floorplan, or adjust macro positions in Chip Viewer if a fixed macro conflict occurred.',
-          '可在下方降低核心利用率并从 Pre Floorplan 重跑；若为固定宏单元冲突，请在 Chip Viewer 中调整宏单元位置。',
+          'Check overlap and macro constraints in Chip Viewer before retrying legalization.',
+          '请先在版图视图中检查重叠位置与固定宏单元约束，再重试合法化。',
         ),
         chips,
       }
@@ -727,8 +714,8 @@ export function localizeDiagnostic(
             : '布线阶段发生严重拥塞或引脚访问失败。',
         ),
         suggestion: label(
-          'Lower core utilization and placement target density below to create more routing space, or locate congestion hotspots in Chip Viewer.',
-          '可在下方适当降低核心利用率与布局目标密度以增加布线通道，或在 Chip Viewer 中查看拥塞热点。',
+          'Locate affected nets in Chip Viewer and check pin access, routing overflow and the final DRC count.',
+          '请在版图视图中定位未布通线网，核对引脚可达性、路由溢出与最终 DRC 总数。',
         ),
         chips,
       }
@@ -886,8 +873,8 @@ export function localizeDiagnostic(
             : '静态时序分析（STA）检测到时序违例。',
         ),
         suggestion: label(
-          'Inspect critical paths in Engineering Analysis → Timing, or relax the target frequency below.',
-          '可在「工程分析 → 时序」查看关键路径，或在下方适当降低目标频率重跑。',
+          'Inspect critical paths in Engineering Analysis → Timing, relax the target frequency below, or ask Copilot to optimize timing.',
+          '可在「工程分析 → 时序」查看关键路径，在下方适当降低目标频率重跑，或交给 Copilot 优化时序。',
         ),
         chips,
       }
@@ -999,7 +986,7 @@ export function localizeDiagnostic(
         ),
         suggestion: label(
           `Locate violations in Chip Viewer or inspect the ${checker} table in Engineering Analysis.`,
-          `可在 Chip Viewer 中直接定位违例坐标，或前往「工程分析 → ${checker}」查看详细违例列表。`,
+          `可在版图视图中直接定位违例坐标，或前往「工程分析 → ${checker}」查看详细违例列表。`,
         ),
         chips,
       }
@@ -1141,8 +1128,8 @@ export function localizeStepNotice(notice: PersistedStepNotice, label: Label): s
       const util = finiteNumber(notice.values?.utilization)
       if (target !== undefined && util !== undefined) {
         return label(
-          `place.target_density (${target}) is below the actual design utilization (${util}), so DreamPlace placed at ${util} instead. Raise place.target_density to at least ${util} below or lower floorplan.core_util.`,
-          `目标密度 place.target_density（${target}）低于当前实际利用率（${util}），DreamPlace 已自动忽略该设置并按 ${util} 布局。可在下方直接调高 place.target_density 至 ≥ ${util}，或降低核心利用率 floorplan.core_util。`,
+          `place.target_density (${target}) is below the actual design utilization (${util}), so DreamPlace placed at ${util} instead. Raise place.target_density to at least ${util}.`,
+          `目标密度 place.target_density（${target}）低于当前实际利用率（${util}），DreamPlace 已自动忽略该设置并按 ${util} 布局。可在下方直接调高 place.target_density 至 ≥ ${util}。`,
         )
       }
       return notice.message
@@ -1178,6 +1165,18 @@ export function localizeReadinessSummary(
   facts: Record<string, unknown> | undefined,
   label: Label,
 ): string {
+  if (isMacroGds(code)) {
+    const masters = facts?.masters ?? facts?.unmerged_abstract_masters
+    return [
+      label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS'),
+      Array.isArray(masters)
+        ? masters.filter((m) => typeof m === 'string').join(', ')
+        : '',
+      fallback,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   const localized = localizeDiagnostic(code, facts, undefined, undefined, label)
   return localized.summary ?? fallback
 }

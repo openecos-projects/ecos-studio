@@ -11,6 +11,15 @@ function step(
 }
 
 describe('ECC operation outcome', () => {
+  it('requires a completed step or an explicit no-op', () => {
+    const flow = { steps: [step('synth', 'Unstart'), step('sta', 'Unstart')] }
+    expect(terminalState(flow, false)).toBe('failed')
+    expect(terminalState(flow, true)).toBe('cancelled')
+    expect(terminalState(flow, false, true)).toBe('succeeded')
+    expect(terminalState({ steps: [step('sta', 'Skipped')] }, false)).toBe('failed')
+    expect(terminalState({ steps: [step('sta', 'Failed')] }, false, true)).toBe('failed')
+  })
+
   it.each(['antenna_check', 'antennaCheck', 'emir'])(
     'completes the flow after an incomplete %s without changing its execution state',
     (name) => {

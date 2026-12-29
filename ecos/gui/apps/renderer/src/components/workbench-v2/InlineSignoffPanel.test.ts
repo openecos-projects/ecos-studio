@@ -7,6 +7,8 @@ import InlineSignoffPanel from './InlineSignoffPanel.vue'
 import SignoffChecklistTable from './SignoffChecklistTable.vue'
 
 const reviewPackage = vi.fn()
+const emptyManifest = ref(false)
+const reviewError = ref('')
 const refresh = vi.fn()
 const confirmExport = vi.fn()
 const save = vi.fn()
@@ -60,8 +62,26 @@ vi.mock('@/composables/useSignoffPackageExport', () => ({
     return {
       signoffPackageReview: computed(() => ({
         visible: visible.value,
+        error: reviewError.value,
         loading: false,
-        result: visible.value ? result : null,
+        result:
+          visible.value && !reviewError.value
+            ? emptyManifest.value
+              ? {
+                  ...result,
+                  status: 'blocked',
+                  groups: [
+                    {
+                      id: 'harden',
+                      label: 'Harden',
+                      expected: 0,
+                      available: 0,
+                      summary: 'No requirements',
+                    },
+                  ],
+                }
+              : result
+            : null,
       })),
       canConfirmSignoffPackageExport: visible,
       exportSignoffPackage: () => {
@@ -95,6 +115,7 @@ vi.mock('@/composables/useDesignReportExport', () => ({
 }))
 enableAutoUnmount(afterEach)
 afterEach(() => {
+  reviewError.value = ''
   vi.clearAllMocks()
   vi.unstubAllGlobals()
 })
@@ -155,8 +176,15 @@ it('shows both delivery cards, reviews groups and risks, and guards export durin
   ])
   const confirm = button('Export Signoff Package')
   expect(confirm.attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('Review the signoff package before exporting.')
   const review = button('Review Signoff Package')
+  expect(review.classes()).toContain('wb-primary')
+  expect(confirm.classes()).not.toContain('wb-primary')
   await review.trigger('click')
+  expect(confirm.attributes('disabled')).toBeUndefined()
+  expect(confirm.classes()).toContain('wb-primary')
+  expect(review.classes()).not.toContain('wb-primary')
+  expect(wrapper.text()).not.toContain('Review the signoff package before exporting.')
   expect(reviewPackage).toHaveBeenCalledOnce()
   expect(wrapper.text()).toContain('Continued Fork')
   expect(wrapper.text()).toContain('ws_base@placement')
@@ -169,6 +197,7 @@ it('shows both delivery cards, reviews groups and risks, and guards export durin
   await confirm.trigger('click')
   expect(confirmExport).toHaveBeenCalledOnce()
   await wrapper.setProps({ running: true })
+  expect(confirm.classes()).not.toContain('wb-primary')
   for (const action of [
     review,
     confirm,
@@ -210,4 +239,65 @@ it('loads the preview on demand without saving or printing', async () => {
   expect(load).toHaveBeenCalledOnce()
   expect(wrapper.get('details table').text()).toContain('WNS')
   expect(save).not.toHaveBeenCalled()
+})
+
+it('explains running and retry states without reporting a spurious Harden failure', async () => {
+  const { wrapper, button } = render()
+  const review = button('Review Signoff Package')
+  await wrapper.setProps({ running: true })
+  expect(review.attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('Wait for the flow to finish before reviewing.')
+  await wrapper.setProps({ running: false })
+  reviewError.value = 'Signoff review timed out. Retry the review.'
+  await review.trigger('click')
+  expect(wrapper.get('.delivery').text()).toContain(reviewError.value)
+  expect(wrapper.text()).not.toContain('Harden has not completed')
+  expect(button('Export Signoff Package').attributes('disabled')).toBeDefined()
+  expect(review.attributes('disabled')).toBeUndefined()
+  await review.trigger('click')
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('replaces an empty manifest with upstream causes and prevents incomplete macro export', async () => {
+  const { wrapper, button } = render()
+  await wrapper.setProps({
+    findings: [
+      {
+        id: 'quality.sta.setup_closed',
+        state: 'failed',
+        step: 'sta',
+        blocked: true,
+        category: 'quality_gate',
+        title: 'STA setup',
+        summary: 'negative WNS',
+      },
+    ],
+  })
+  emptyManifest.value = true
+  try {
+    await button('Review Signoff Package').trigger('click')
+    expect(wrapper.text()).toContain('Blocked / Unavailable')
+    expect(wrapper.get('.delivery').text()).toContain('STA setup')
+    expect(wrapper.text()).not.toContain('0/0')
+    expect(wrapper.text()).not.toContain('No requirements')
+    expect(button('Export Signoff Package').attributes('disabled')).toBeDefined()
+  } finally {
+    emptyManifest.value = false
+  }
+  await wrapper.setProps({
+    findings: [
+      {
+        id: 'missing_macro_gds',
+        state: 'warning',
+        step: 'filler',
+        blocked: false,
+        category: 'physical',
+        title: 'Macro',
+        summary: 'SRAM_32',
+      },
+    ],
+  })
+  expect(wrapper.get('.delivery').text()).toContain('Not foundry tapeout GDS')
+  expect(wrapper.get('.delivery').text()).toContain('SRAM_32')
+  expect(button('Export Signoff Package').attributes('disabled')).toBeDefined()
 })

@@ -31,20 +31,24 @@ export function recentProjectSnapshot(
       (step) => step.state === 'succeeded' || step.state === 'skipped',
     ).length
     const failed = steps.find((step) => step.state === 'failed')
+    const cancelled = steps.find((step) => step.state === 'cancelled')
     const running = steps.find((step) => step.state === 'running')
     const pending = steps.find((step) => step.state === 'not-started')
     snapshot.status = running
       ? 'running'
       : completedSteps === steps.length && steps.length > 0
         ? 'success'
-        : failed
-          ? 'failed'
-          : completedSteps > 0
-            ? 'in_progress'
-            : 'not_started'
+        : cancelled
+          ? 'cancelled'
+          : failed
+            ? 'failed'
+            : completedSteps > 0
+              ? 'in_progress'
+              : 'not_started'
     snapshot.totalSteps = steps.length
     snapshot.completedSteps = completedSteps
-    snapshot.currentStep = running?.name ?? failed?.name ?? pending?.name
+    snapshot.currentStep =
+      running?.name ?? cancelled?.name ?? failed?.name ?? pending?.name
     if (steps.some((step) => step.runtimeSeconds !== undefined)) {
       snapshot.totalRuntime = totalRuntime(
         steps.reduce((total, step) => total + (step.runtimeSeconds ?? 0), 0),

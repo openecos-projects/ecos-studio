@@ -5,7 +5,7 @@
       class="notification-trigger"
       :class="{ active: open }"
       :aria-expanded="open"
-      aria-label="Open notifications"
+      :aria-label="ui('Open notifications')"
       title="Notifications"
       @click="toggle"
     >
@@ -28,8 +28,8 @@
           <button
             type="button"
             class="notification-icon-button"
-            aria-label="Mark all notifications as read"
-            title="Mark all as read"
+            :aria-label="ui('Mark all notifications as read')"
+            :title="ui('Mark all as read')"
             :disabled="!unreadCount"
             @click="markAllRead"
           >
@@ -38,8 +38,8 @@
           <button
             type="button"
             class="notification-icon-button"
-            aria-label="Clear all notifications"
-            title="Clear all"
+            :aria-label="ui('Clear all notifications')"
+            :title="ui('Clear all')"
             :disabled="!notifications.length"
             @click="clear"
           >
@@ -50,7 +50,7 @@
 
       <div v-if="!notifications.length" class="notification-empty">
         <i class="ri-checkbox-circle-line" aria-hidden="true" />
-        <span>No notifications</span>
+        <span>{{ ui('No notifications') }}</span>
       </div>
 
       <ul v-else class="notification-list">
@@ -77,7 +77,7 @@
               v-if="notification.detail || notification.logFile"
               class="notification-detail"
             >
-              <summary>View details</summary>
+              <summary>{{ ui('View details') }}</summary>
               <pre v-if="notification.detail">{{ notification.detail }}</pre>
               <code v-if="notification.logFile">Log: {{ notification.logFile }}</code>
             </details>
@@ -85,7 +85,7 @@
           <button
             type="button"
             class="notification-icon-button notification-dismiss"
-            aria-label="Dismiss notification"
+            :aria-label="ui('Dismiss notification')"
             title="Dismiss"
             @click.stop="remove(notification.id)"
           >
@@ -98,6 +98,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, formatLocale } from '@/i18n/messages'
+
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   useNotificationStore,
@@ -153,7 +155,7 @@ function iconFor(severity: AppNotificationSeverity): string {
 
 function formatTime(timestamp: number): string {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(formatLocale(), {
     hour: '2-digit',
     minute: '2-digit',
     timeZone,

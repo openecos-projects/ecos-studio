@@ -4,7 +4,7 @@
     <div class="app-container">
       <!-- 全局顶部菜单栏 -->
       <TopBar
-        :project-name="isWelcome ? null : currentProject?.name"
+        :project-name="currentProject?.name ?? null"
         :workspace-path="currentProject?.path ?? null"
         :has-workspace="hasWorkspace"
         :backend-workspace="backendWorkspace"
@@ -13,12 +13,14 @@
         :signoff-export-disabled="workspaceFlowRunning"
         :workspace-update-disabled="workspaceFlowRunning"
         @open-command-palette="shellActions.openCommandPalette"
+        @open-workspace="openActiveWorkspace"
         @menu-action="handleMenuAction"
       />
       <!-- 页面内容 -->
-      <div class="app-main">
+      <div ref="appMain" class="app-main">
         <ActivityRail
           :workspace-open="Boolean(currentProject?.path)"
+          :workspace-name="activeWorkspaceLabel || currentProject?.name || null"
           :active-count="backgroundOperations.activeCount"
           :resources-need-attention="resourcesNeedAttention"
           @open-workspace="openActiveWorkspace"
@@ -32,10 +34,13 @@
           :style="{ '--terminal-panel-height': terminalPanelHeight }"
         >
           <div class="app-content">
-            <router-view />
+            <EcosErrorBoundary>
+              <router-view />
+            </EcosErrorBoundary>
           </div>
           <ECOSTerminal
             :expanded="terminalExpanded"
+            :directory-request="terminalDirectoryRequest"
             :maximized="terminalPanelMaximized"
             :project-path="currentProject?.path ?? null"
             :theme-name="themeStore.themeName"
@@ -45,17 +50,30 @@
             @toggle-maximize="toggleTerminalMaximized"
           />
         </div>
+        <AiCopilotDrawer
+          :workspace-path="
+            currentProject?.designTool === 'frontend'
+              ? null
+              : (currentProject?.path ?? null)
+          "
+          :active-step="copilotStep"
+        />
       </div>
       <StatusBar
         :terminal-expanded="terminalExpanded"
+        :active-workspace-label="activeWorkspaceLabel || null"
         @toggle-terminal="shellActions.toggleTerminal"
         @open-background-tasks="topBar?.openBackgroundTasks()"
+        @open-workspace="openActiveWorkspace"
       />
     </div>
 
     <!-- 全局 Toast 通知 -->
     <Toast position="top-right" class="app-toast" />
     <AppConfirmDialog />
+    <DesktopAiModals />
+    <CopilotSettingsModal />
+    <MissingCornerNotice v-if="route.name !== 'PluginTools'" />
     <ChipViewerOpeningStatus />
 
     <!-- 全局新建工程向导 -->
@@ -80,30 +98,32 @@
           aria-modal="true"
           aria-labelledby="workspace-update-backup-title"
         >
-          <p class="workspace-update-backup-eyebrow">Update Workspace</p>
-          <h2 id="workspace-update-backup-title">Backup Original Workspace?</h2>
-          <p>Keep a copy of the current workspace before replacing it.</p>
+          <p class="workspace-update-backup-eyebrow">{{ ui('Update Workspace') }}</p>
+          <h2 id="workspace-update-backup-title">
+            {{ ui('Backup Original Workspace?') }}
+          </h2>
+          <p>{{ ui('Keep a copy of the current workspace before replacing it.') }}</p>
           <div class="workspace-update-backup-actions">
             <button
               type="button"
               class="workspace-update-backup-secondary"
               @click="cancelWorkspaceUpdateBackup"
             >
-              Cancel
+              {{ ui('Cancel') }}
             </button>
             <button
               type="button"
               class="workspace-update-backup-secondary"
               @click="runWorkspaceUpdate(false)"
             >
-              Do Not Backup
+              {{ ui('Do Not Backup') }}
             </button>
             <button
               type="button"
               class="workspace-update-backup-primary"
               @click="confirmWorkspaceUpdateBackup"
             >
-              Backup Original
+              {{ ui('Backup Original') }}
             </button>
           </div>
         </section>
@@ -137,6 +157,7 @@
     />
 
     <DesignReportExportDialog
+      :workspace-handle="workspaceSession.workspaceId"
       :content="generatedDesignReportContent"
       :error="designReportError"
       :loading="designReportLoading"
@@ -162,7 +183,7 @@
     <Dialog
       :visible="pdkNameDialogVisible"
       modal
-      header="Import PDK"
+      :header="ui('Import PDK')"
       :style="{ width: 'min(420px, calc(100vw - 32px))' }"
       :draggable="false"
       @update:visible="updatePdkNameDialogVisibility"
@@ -171,7 +192,7 @@
         for="pdk-name"
         class="mb-2 block text-sm font-semibold text-(--text-primary)"
       >
-        PDK Name
+        {{ ui('PDK Name') }}
       </label>
       <InputText
         id="pdk-name"
@@ -188,7 +209,7 @@
           class="rounded border border-(--border-color) px-3 py-1.5 text-sm text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
           @click="cancelPdkName"
         >
-          Cancel
+          {{ ui('Cancel') }}
         </button>
         <button
           type="button"
@@ -196,7 +217,7 @@
           :disabled="!pdkNameDraft.trim()"
           @click="confirmPdkName"
         >
-          Import
+          {{ ui('Import') }}
         </button>
       </div>
     </Dialog>
@@ -212,7 +233,7 @@
       :visible="showStepConfigDialog"
       modal
       maximizable
-      header="Step Configuration"
+      :header="ui('Step Configuration')"
       :style="{ width: 'min(1440px, calc(100vw - 32px))' }"
       :draggable="false"
       @update:visible="updateStepConfigDialogVisibility"
@@ -233,11 +254,11 @@
         Boolean(runPromptSession && runPromptSession === workspaceSession.sessionId)
       "
       modal
-      header="Run workspace flow?"
+      :header="ui('Run workspace flow?')"
       :draggable="false"
       @update:visible="runPromptSession = ''"
     >
-      <p>{{ currentProject?.path }}</p>
+      <p data-user-content>{{ currentProject?.path }}</p>
       <div class="workspace-update-backup-actions">
         <button
           type="button"
@@ -245,14 +266,14 @@
           autofocus
           @click="runPromptSession = ''"
         >
-          Not now
+          {{ ui('Not now') }}
         </button>
         <button
           type="button"
           class="workspace-update-backup-primary"
           @click="runRebuiltWorkspace"
         >
-          <i class="ri-play-fill" aria-hidden="true" /> Run flow
+          <i class="ri-play-fill" aria-hidden="true" /> {{ ui('Run flow') }}
         </button>
       </div>
     </Dialog>
@@ -279,7 +300,11 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
+import MissingCornerNotice from './components/MissingCornerNotice.vue'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { EcosErrorBoundary } from '@ecos/error-ui'
 import {
   appMenuActionIds,
   type AppMenuAction,
@@ -293,6 +318,7 @@ import { useAppMenuActions } from '@/composables/useAppMenuActions'
 import { useAppWindowClose } from '@/composables/useAppWindowClose'
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useDesignReportExport } from '@/composables/useDesignReportExport'
+import { useWorkspaceDeepLink } from '@/composables/useWorkspaceDeepLink'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useFlowRunner } from '@/composables/useFlowRunner'
 import {
@@ -315,6 +341,9 @@ import ShortcutsDialog from '@/shell/ShortcutsDialog.vue'
 import { useShellController } from '@/shell/useShellController'
 import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
 import '@/shell/shell.css'
+import DesktopAiModals from '@/modules/ai/entry/DesktopAiModals.vue'
+import CopilotSettingsModal from '@/components/copilot/CopilotSettingsModal.vue'
+import AiCopilotDrawer from '@/components/copilot/AiCopilotDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'
 import ECOSTerminal from '@/components/ECOSTerminal.vue'
@@ -364,18 +393,26 @@ import {
 } from '@/utils/projectManifestRegistration'
 import {
   type WorkspaceWizardInitialConfig,
+  clearLastActiveWorkspaceRoute,
   consumeWorkspaceWizardRequest,
+  formatRetainedWorkspaceLabel,
   isActiveWorkspaceRoute,
+  rememberLastActiveWorkspaceRoute,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
+import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
+import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
 
 const router = useRouter()
 const themeStore = useThemeStore()
 const pluginStore = usePluginStore()
 const userGuide = useUserGuideStore()
 const route = useRoute()
-const isWelcome = computed(() => route.path === '/')
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
+const copilotStep = computed(() => {
+  const step = route.params.step
+  return typeof step === 'string' && /^[\w-]{1,64}$/.test(step) ? step : null
+})
 const zoomFactors = [0.8, 0.9, 1, 1.1, 1.25, 1.4] as const
 const zoomFactor = ref<(typeof zoomFactors)[number]>(1)
 const zoomSettingKey = 'ui.zoomFactor'
@@ -394,6 +431,66 @@ const { runAllFlow, isRunning } = useFlowRunner()
 const backgroundOperations = useBackgroundOperationStore()
 const hasWorkspace = computed(
   () => isWorkspaceRoute.value && Boolean(currentProject.value?.path),
+)
+const activeWorkspaceManifestOwner = ref('')
+let activeWorkspaceManifestToken = 0
+
+watch(
+  () => normalizeLocalPath(currentProject.value?.path ?? ''),
+  (workspacePath) => {
+    const token = ++activeWorkspaceManifestToken
+    activeWorkspaceManifestOwner.value = ''
+    if (!workspacePath) return
+    void discoverProjectForWorkspace(workspacePath)
+      .then((manifest) => {
+        if (token !== activeWorkspaceManifestToken) return
+        const listed = manifest?.workspaces.some(
+          (workspace) => normalizeLocalPath(workspace.workspace_path) === workspacePath,
+        )
+        activeWorkspaceManifestOwner.value = listed ? (manifest?.name || '').trim() : ''
+      })
+      .catch(() => {
+        if (token === activeWorkspaceManifestToken)
+          activeWorkspaceManifestOwner.value = ''
+      })
+  },
+  { immediate: true },
+)
+
+const workspaceRouteTitle = useWorkspaceTitle({
+  workspacePath: computed(() => currentProject.value?.path ?? null),
+  fallbackName: computed(() => currentProject.value?.name ?? null),
+})
+
+const activeWorkspaceLabel = computed(() => {
+  if (!currentProject.value?.path && !currentProject.value?.name) return ''
+  if (isWorkspaceRoute.value && workspaceRouteTitle.value) {
+    return workspaceRouteTitle.value
+  }
+  return formatRetainedWorkspaceLabel({
+    workspacePath: currentProject.value?.path,
+    fallbackName: currentProject.value?.name,
+    owner: activeWorkspaceManifestOwner.value,
+  })
+})
+
+watch(
+  () => [route.fullPath, normalizeLocalPath(currentProject.value?.path ?? '')] as const,
+  ([, workspacePath], previous) => {
+    const previousWorkspacePath = previous?.[1] ?? ''
+    if (!workspacePath) {
+      clearLastActiveWorkspaceRoute()
+      return
+    }
+    if (previousWorkspacePath && previousWorkspacePath !== workspacePath) {
+      clearLastActiveWorkspaceRoute()
+      return
+    }
+    if (isActiveWorkspaceRoute(route.path)) {
+      rememberLastActiveWorkspaceRoute(route, workspacePath)
+    }
+  },
+  { immediate: true },
 )
 const backendWorkspace = computed(
   () => hasWorkspace.value && currentProject.value?.designTool !== 'frontend',
@@ -445,6 +542,7 @@ const {
   showToast,
 })
 const desktopApi = ref<DesktopApi | null>(getOptionalDesktopApi())
+useWorkspaceDeepLink(computed(() => Boolean(desktopApi.value)))
 
 function updatePdkNameDialogVisibility(visible: boolean): void {
   if (!visible) cancelPdkName()
@@ -489,7 +587,11 @@ watch(
       severity: 'info',
       summary:
         updates.length === 1 ? 'Resource update available' : 'Resource updates available',
-      detail: `${names.join(', ')}${remainder > 0 ? ` and ${remainder} more` : ''} — open Resource Manager to update.`,
+      detail: ui(
+        '{0}{1} — open Resource Manager to update.',
+        names.join(', '),
+        remainder > 0 ? ` and ${remainder} more` : '',
+      ),
       life: 6000,
     })
   },
@@ -568,11 +670,13 @@ function updateStepConfigDialogVisibility(visible: boolean): void {
 const pendingWorkspaceUpdatePath = ref('')
 const showWorkspaceUpdateBackupDialog = ref(false)
 const workspaceWizardTitle = computed(() => {
-  return reconfigureWorkspacePath.value ? 'Update Workspace' : 'New Workspace'
+  return reconfigureWorkspacePath.value ? ui('Update Workspace') : ui('New Workspace')
 })
 
 const showAboutDialog = ref(false)
+const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
+const terminalDirectoryRequest = ref<{ path: string }>()
 const topBar = ref<InstanceType<typeof TopBar> | null>(null)
 const {
   actions: shellActions,
@@ -589,7 +693,8 @@ const {
   toggleTerminal: () => {
     terminalExpanded.value = !terminalExpanded.value
   },
-  openTerminal: () => {
+  openTerminal: (directory) => {
+    if (directory) terminalDirectoryRequest.value = { path: directory }
     terminalExpanded.value = true
   },
   openTasks: () => topBar.value?.openBackgroundTasks(),
@@ -739,7 +844,7 @@ async function syncProjectManagedWorkspace(
     } catch (error) {
       showToast({
         severity: 'warn',
-        summary: 'Design Spec Not Saved',
+        summary: ui('Design Spec Not Saved'),
         detail: error instanceof Error ? error.message : String(error),
       })
     }
@@ -753,8 +858,8 @@ async function openWorkspaceReconfigureWizard() {
   if (!workspacePath) {
     showToast({
       severity: 'warn',
-      summary: 'Workspace Required',
-      detail: 'Open a workspace before updating it.',
+      summary: ui('Workspace Required'),
+      detail: ui('Open a workspace before updating it.'),
       life: 15000,
     })
     return
@@ -799,7 +904,7 @@ async function openWorkspaceReconfigureWizard() {
     console.error('Failed to prepare workspace reconfiguration:', error)
     showToast({
       severity: 'error',
-      summary: 'Failed to Update Workspace',
+      summary: ui('Failed to Update Workspace'),
       detail: error instanceof Error ? error.message : String(error),
       life: 15000,
     })
@@ -884,14 +989,14 @@ function useDefViewMenuAction() {
     if (issue) {
       showToast({
         severity: 'warn',
-        summary: 'DEF View',
+        summary: ui('DEF View'),
         detail: issue,
       })
       return
     }
     const api = desktopApi.value ?? (await waitForDesktopApi())
     const picked = await api.dialog.pickFiles({
-      title: 'Select a DEF layout to view',
+      title: ui('Select a DEF layout to view'),
       filters: [{ name: 'DEF Layout', extensions: ['def', 'def.gz'] }],
     })
     if (!picked?.length) return
@@ -915,7 +1020,7 @@ function handleViewGds(): void {
   if (issue) {
     showToast({
       severity: 'warn',
-      summary: 'GDS Layout',
+      summary: ui('GDS Layout'),
       detail: issue,
     })
     return
@@ -1121,6 +1226,31 @@ onUnmounted(() => {
 </script>
 
 <style>
+.renderer-recovery {
+  position: fixed;
+  z-index: 2147483647;
+  inset: auto 1rem 1rem;
+  margin-inline: auto;
+  max-width: 48rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--warning-color);
+  border-radius: 8px;
+  color: var(--text-primary, #222);
+  background: var(--bg-primary, white);
+  font-size: 14px;
+}
+.renderer-recovery button {
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
 /* Teleport 到 body，需非 scoped 才能作用在传送后的节点上 */
 .runtime-backend-overlay {
   position: fixed;
@@ -1335,6 +1465,12 @@ body.window-maximized .app-container {
   min-height: 0;
 }
 
+/* Preserve the available route height across the error boundary's two wrappers. */
+.app-content > :deep(.ecos-error-boundary-shell),
+.app-content > :deep(.ecos-error-boundary-shell > .ecos-error-boundary__content) {
+  height: 100%;
+  min-height: 0;
+}
 .app-content {
   flex: 1;
   min-width: 0;

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   createFrontendRpcLaunchResolver,
+  createFrontendCliLaunchResolver,
   frontendRuntimeEventFromNotification,
   normalizeFrontendRuntimeEvent,
 } from './frontendRpcRuntime'
@@ -27,6 +28,16 @@ describe('createFrontendRpcLaunchResolver', () => {
     for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true })
   })
 
+  it('uses the same discovered CLI for Review and RPC, with RPC arguments only on the sidecar', () => {
+    const root = createFrontendRoot()
+    const options = { env: {}, frontendRootSearchRoots: [root] }
+    const cli = createFrontendCliLaunchResolver(options)({})
+    const rpc = createFrontendRpcLaunchResolver(options)({})
+    expect(cli.command).toBe(join(root, 'bin', 'ecc-fe'))
+    expect(cli.args).toEqual([])
+    expect(rpc).toEqual({ ...cli, args: ['rpc', 'serve', '--stdio'] })
+  })
+
   it('prefers the explicitly selected development checkout', () => {
     const root = createFrontendRoot()
     const resolveLaunch = createFrontendRpcLaunchResolver({
@@ -41,6 +52,20 @@ describe('createFrontendRpcLaunchResolver', () => {
     expect(launch.command).toBe(join(root, 'bin', 'ecc-fe'))
     expect(launch.args).toEqual(['rpc', 'serve', '--stdio'])
     expect(launch.env?.ECOS_FE_COMPILER_ROOT).toBe(root)
+  })
+
+  it('keeps verified ECC-FE ahead of a nearby development checkout', () => {
+    const root = createFrontendRoot()
+    const launch = createFrontendRpcLaunchResolver({
+      env: {},
+      frontendRootSearchRoots: [root],
+    })({
+      ECOS_FE_CLI: '/verified/bin/ecc-fe',
+      ECOS_FE_COMPILER_ROOT: '/verified',
+      ECOS_FE_RUNTIME_SHA256: 'a'.repeat(64),
+    })
+    expect(launch.command).toBe('/verified/bin/ecc-fe')
+    expect(launch.env?.ECOS_FE_COMPILER_ROOT).toBe('/verified')
   })
 
   it('uses the Resource Manager installed runtime', () => {

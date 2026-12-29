@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { PdkInventoryService } from './pdkInventoryService'
+import type { PdkInstallationSnapshot } from '@ecos-studio/shared'
+import { PdkInventoryService, selectDefaultIcs55Pdk } from './pdkInventoryService'
 import { writeJsonAtomic } from './pdkInventoryMigration'
 
 const tempDirectories: string[] = []
@@ -22,38 +23,238 @@ afterEach(async () => {
 })
 
 describe('PdkInventoryService', () => {
-  it.each(['ics55-v1', 'ics55-v2'])(
-    'exposes resources resolved by ECC for %s',
-    async (version) => {
-      const root = await createTempDir()
-      const pdkRoot = join(root, 'ics55')
-      await mkdir(pdkRoot)
-      await writeFile(join(pdkRoot, 'VERSION'), version)
-      const defaults = {
-        techLef: join(pdkRoot, 'tech.lef'),
-        cellLefs: [join(pdkRoot, 'cells.lef')],
-        liberty: [join(pdkRoot, 'cells.lib')],
-      }
-      const service = new PdkInventoryService({
-        inventoryPath: join(root, 'inventory.json'),
-        managedRoot: join(root, 'managed'),
-        verifyIcs55Root: async (selectedRoot) => {
-          expect(selectedRoot).toBe(pdkRoot)
-          return defaults
-        },
-      })
-      const installation = await service.importInstallation({
-        displayName: 'ICS55',
-        familyId: 'ics55',
-        root: pdkRoot,
-      })
-      expect(installation).toMatchObject({
+  it('exposes ICS55 9T resources resolved by ECC', async () => {
+    const version = 'ics55-v2'
+    const root = await createTempDir()
+    const pdkRoot = join(root, 'ics55')
+    await mkdir(pdkRoot)
+    await writeFile(join(pdkRoot, 'VERSION'), version)
+    const defaults = {
+      techLef: join(pdkRoot, 'tech.lef'),
+      cellLefs: [join(pdkRoot, 'cells.lef')],
+      liberty: [join(pdkRoot, 'cells.lib')],
+    }
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      managedRoot: join(root, 'managed'),
+      verifyIcs55Root: async (selectedRoot) => {
+        expect(selectedRoot).toBe(pdkRoot)
+        return defaults
+      },
+    })
+    const installation = await service.importInstallation({
+      displayName: 'ICS55',
+      familyId: 'ics55',
+      root: pdkRoot,
+    })
+    expect(installation).toMatchObject({
+      readiness: 'ready',
+      defaultResources: defaults,
+      version,
+    })
+  })
+
+  it('recognizes unmarked 9T views and honors an explicit VERSION before verification', async () => {
+    const root = await createTempDir()
+    const verifyIcs55Root = vi.fn(async () => ({
+      techLef: 'tech.lef',
+      cellLefs: [],
+      liberty: [],
+    }))
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      verifyIcs55Root,
+    })
+    const commit = 'a'.repeat(40)
+    await expect(service.inspectIcs55Root(root, commit)).resolves.toMatchObject({
+      readiness: 'invalid',
+      supportsEccDefaults: false,
+    })
+    expect(verifyIcs55Root).not.toHaveBeenCalled()
+
+    await mkdir(join(root, 'IP', 'STD_cell', 'ICsprout55_SC9T_BASIC_SVT'), {
+      recursive: true,
+    })
+    for (const release of [commit, 'v2-2026.10.28-r1']) {
+      await expect(service.inspectIcs55Root(root, release)).resolves.toMatchObject({
         readiness: 'ready',
-        defaultResources: defaults,
+        dataVersion: 'ics55-v2',
+      })
+    }
+    const installation = await service.importInstallation({
+      familyId: 'ics55',
+      displayName: 'ICS55',
+      root,
+    })
+    expect(installation).toMatchObject({ readiness: 'ready', version: 'ics55-v2' })
+    expect(verifyIcs55Root).toHaveBeenCalledTimes(3)
+    await writeFile(join(root, 'VERSION'), 'unrecognized-pdk\n')
+    await expect(service.listInstallations()).resolves.toMatchObject([
+      { readiness: 'invalid', supportsEccDefaults: false },
+    ])
+    await expect(
+      service.bindInstallation({
+        installationId: installation.id,
+        projectId: 'gcd',
+        projectRoot: join(root, 'project'),
+        requirement: { familyId: 'ics55', version: null, manualConfig: null },
+      }),
+    ).rejects.toThrow('not eligible for Binding')
+    expect(verifyIcs55Root).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not bind an unsupported release even when the local data is 9T', async () => {
+    const root = await createTempDir()
+    await writeFile(join(root, 'VERSION'), 'ics55-v2\n')
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+    })
+    await expect(
+      service.importInstallation({
+        familyId: 'ics55',
+        displayName: 'ICS55',
+        root,
+        version: '0.9.0',
+      }),
+    ).resolves.toMatchObject({ readiness: 'invalid', supportsEccDefaults: false })
+    await expect(
+      service.resolveBinding({
+        projectId: 'gcd',
+        projectRoot: join(root, 'project'),
+        requirement: { familyId: 'ics55', version: null, manualConfig: null },
+      }),
+    ).resolves.toBeNull()
+  })
+
+  it('verifies ICS55 aliases and preserves the selected package when binding the canonical family', async () => {
+    const root = await createTempDir()
+    const version = 'a'.repeat(40)
+    const verifyIcs55Root = vi.fn(async () => ({
+      techLef: 'tech.lef',
+      cellLefs: ['cells.lef'],
+      liberty: ['cells.lib'],
+    }))
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      verifyIcs55Root,
+    })
+    await writeFile(join(root, 'VERSION'), 'ics55-v2\n')
+    const installation = await service.importInstallation({
+      root,
+      version,
+      familyId: 'ICsprout55-PDK',
+      displayName: 'Mainline',
+    })
+    expect(installation).toMatchObject({ familyId: 'ics55', version, readiness: 'ready' })
+    expect(verifyIcs55Root).toHaveBeenCalledOnce()
+    const project = { projectId: 'demo', projectRoot: join(root, 'demo') }
+    for (const familyId of [
+      'ICS55',
+      'ics-55',
+      'ics_55',
+      'ics55-9t',
+      'icsprout55',
+      'ics55',
+    ]) {
+      const request = {
+        ...project,
+        requirement: { familyId, version, manualConfig: null },
+      }
+      await expect(service.resolveBinding(request)).resolves.toMatchObject({
+        installationId: installation.id,
+      })
+      await expect(service.validateWorkspace(request)).resolves.toMatchObject({
+        familyId: 'ics55',
+        readiness: 'ready',
         version,
       })
-    },
-  )
+    }
+    await expect(
+      service.resolveBinding({
+        ...project,
+        requirement: { familyId: 'ICS55', version: '2.0.0', manualConfig: null },
+      }),
+    ).resolves.toBeNull()
+  })
+
+  it('rejects incompatible persisted ICS55 aliases even for manual bindings, while keeping them removable', async () => {
+    const root = await createTempDir()
+    const inventoryPath = join(root, 'inventory.json')
+    const id = 'pdk:ICS55:local:example'
+    const project = { projectId: 'demo', projectRoot: root }
+    const manualConfig = {
+      techLef: 'tech.lef',
+      cellLefs: ['cells.lef'],
+      liberty: ['cells.lib'],
+    }
+    for (const file of [
+      manualConfig.techLef,
+      ...manualConfig.cellLefs,
+      ...manualConfig.liberty,
+    ]) {
+      await writeFile(join(root, file), 'fixture')
+    }
+    await writeFile(join(root, 'VERSION'), 'incompatible\n')
+    const requirement = { familyId: 'ICS55', version: null, manualConfig }
+    await writeJsonAtomic(inventoryPath, {
+      schemaVersion: 1,
+      installations: [
+        {
+          id,
+          root,
+          familyId: 'ICS55',
+          displayName: 'Local',
+          ownership: 'imported',
+          version: null,
+          registrySha256: null,
+        },
+      ],
+      bindings: [{ ...project, requirement, installationId: id }],
+    })
+    const verifyIcs55Root = vi.fn()
+    const service = new PdkInventoryService({ inventoryPath, verifyIcs55Root })
+    await expect(service.listInstallations()).resolves.toMatchObject([
+      { id, familyId: 'ics55', readiness: 'invalid', supportsEccDefaults: false },
+    ])
+    await expect(service.validateWorkspace({ ...project, requirement })).rejects.toThrow(
+      'Expected ics55-v2',
+    )
+    await expect(
+      service.bindInstallation({ ...project, requirement, installationId: id }),
+    ).rejects.toThrow('not eligible')
+    expect(verifyIcs55Root).not.toHaveBeenCalled()
+    await expect(service.removeInstallation(id)).resolves.toEqual({
+      unboundProjectIds: ['demo'],
+    })
+    expect(await readFile(join(root, 'VERSION'), 'utf8')).toBe('incompatible\n')
+  })
+
+  it('keeps distinct vendor PDK names and their release numbering untouched', async () => {
+    const root = await createTempDir()
+    const verifyIcs55Root = vi.fn()
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      verifyIcs55Root,
+    })
+    for (const familyId of ['Vendor-ICS55', 'ics55-custom', 'icsprout550']) {
+      const path = join(root, familyId)
+      await mkdir(path)
+      await expect(
+        service.importInstallation({
+          root: path,
+          familyId,
+          displayName: familyId,
+          version: '1.2.3',
+        }),
+      ).resolves.toMatchObject({
+        familyId,
+        version: '1.2.3',
+        readiness: 'unverified',
+      })
+    }
+    expect(verifyIcs55Root).not.toHaveBeenCalled()
+  })
 
   it('represents a real directory and its symlink as one stable Installation', async () => {
     const root = await createTempDir()
@@ -615,9 +816,9 @@ describe('PdkInventoryService', () => {
       service.validateWorkspace({
         projectId: 'proj_demo',
         projectRoot,
-        requirement: { familyId: 'vendor-pdk', version: '1.10.102', manualConfig: null },
+        requirement: { familyId: 'vendor-pdk', version: '1.2.3', manualConfig: null },
       }),
-    ).rejects.toThrow('installation: vendor-pdk@unknown, required: vendor-pdk@1.10.102')
+    ).rejects.toThrow('installation: vendor-pdk@unknown, required: vendor-pdk@1.2.3')
   })
 
   it('locates a Missing Installation without changing its identity or Binding', async () => {
@@ -1000,18 +1201,18 @@ describe('PdkInventoryService', () => {
   it('uninstalls Managed content only from the managed root', async () => {
     const root = await createTempDir()
     const managedRoot = join(root, 'managed-pdks')
-    const pdkRoot = join(managedRoot, 'ics55', '1.10.100')
+    const pdkRoot = join(managedRoot, 'ics55', '2.0.0')
     await mkdir(pdkRoot, { recursive: true })
     const service = new PdkInventoryService({
       inventoryPath: join(root, 'state', 'pdk-inventory.json'),
       managedRoot,
     })
     const installation = await service.registerManagedInstallation({
-      id: 'pdk:ics55:managed:1.10.100',
+      id: 'pdk:ics55:managed:2.0.0',
       displayName: 'ICS55',
       familyId: 'ics55',
       root: pdkRoot,
-      version: '1.10.100',
+      version: '2.0.0',
       registrySha256: 'managed-sha',
     })
 
@@ -1030,7 +1231,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     const vendorRoot = join(root, 'vendor-pdk')
     const projectRoot = join(root, 'project')
     await mkdir(ics55Root)
-    await writeFile(join(ics55Root, 'VERSION'), 'ics55-v1')
+    await writeFile(join(ics55Root, 'VERSION'), 'ics55-v2')
     await mkdir(vendorRoot)
     await mkdir(projectRoot)
     const jsonWriter = vi.fn(writeJsonAtomic)
@@ -1079,7 +1280,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     }
     const options = { preserveDifferentBinding: true }
     jsonWriter.mockClear()
-    for (const requirement of [ics55(), ics55()]) {
+    for (const requirement of [ics55(), { ...ics55(), familyId: 'ICS-55' }]) {
       await expect(
         service.bindInstallation({ ...binding, requirement }, options),
       ).resolves.toEqual(binding)
@@ -1109,6 +1310,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
       if (change === 'Installation') {
         const root = join(projectRoot, 'second')
         await mkdir(root)
+        await writeFile(join(root, 'VERSION'), 'ics55-v2')
         const second = await service.importInstallation({
           displayName: 'Second',
           familyId: 'ics55',
@@ -1116,7 +1318,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
         })
         selected.installationId = second.id
       } else {
-        selected.requirement = ics55('ics55-v1')
+        selected.requirement = ics55('ics55-v2')
       }
       await service.bindInstallation(selected)
       const before = await readFile(inventoryPath, 'utf8')
@@ -1149,7 +1351,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     const request = {
       projectMode: 'create' as const,
       projectRoot: join(projectRoot, 'not-created'),
-      requirement: ics55(),
+      requirement: { ...ics55(), familyId: 'icsprout55' },
     }
     const before = await readFile(inventoryPath, 'utf8')
     await expect(service.previewWorkspaceInstallation(request)).resolves.toEqual(
@@ -1181,7 +1383,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     await service.bindInstallation({ ...project, installationId: installation.id })
     const root = join(projectRoot, 'second')
     await mkdir(root)
-    await writeFile(join(root, 'VERSION'), 'ics55-v1')
+    await writeFile(join(root, 'VERSION'), 'ics55-v2')
     const second = await service.importInstallation({
       displayName: 'Second',
       familyId: 'ics55',
@@ -1234,7 +1436,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
       installationId: installation.id,
       projectId: 'proj_demo',
       projectRoot,
-      requirement: ics55('ics55-v1'),
+      requirement: ics55('ics55-v2'),
     })
     const before = await readFile(inventoryPath, 'utf8')
 
@@ -1259,7 +1461,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
     const project = { projectId: 'proj_demo', projectRoot }
     const before = await readFile(inventoryPath, 'utf8')
 
-    const wrongVersion = { ...project, requirement: ics55('ics55-v2') }
+    const wrongVersion = { ...project, requirement: ics55('2.0.1') }
     expect(
       await rejection(
         service.previewWorkspaceInstallation({
@@ -1268,7 +1470,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
         }),
       ),
     ).toBe(
-      'PDK Installation does not satisfy the Project Requirement (installation: ics55@ics55-v1, required: ics55@ics55-v2)',
+      'PDK Installation does not satisfy the Project Requirement (installation: ics55@ics55-v2, required: ics55@2.0.1)',
     )
     expect(
       await rejection(
@@ -1307,11 +1509,77 @@ describe('PdkInventoryService workspace Installation preview', () => {
         service.bindInstallation({ ...wrongVersion, installationId: installation.id }),
       ),
     ).toBe(
-      'PDK Installation does not satisfy the Project Requirement (installation: ics55@ics55-v1, required: ics55@ics55-v2)',
+      'PDK Installation does not satisfy the Project Requirement (installation: ics55@ics55-v2, required: ics55@2.0.1)',
     )
     await service.bindInstallation({ ...vendorRequest, installationId: vendor.id })
     expect(await rejection(service.validateWorkspace(vendorRequest))).toBe(
       'Manual PDK Configuration is required',
     )
   })
+})
+
+it('keeps exact project bindings while only the active verified view is auto-selected', async () => {
+  const root = await createTempDir()
+  const options = {
+    inventoryPath: join(root, 'inventory.json'),
+    verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+  }
+  const service = new PdkInventoryService(options)
+  const request = {
+    projectId: 'old',
+    projectRoot: root,
+    requirement: { familyId: 'ics55', version: null, manualConfig: null },
+  }
+  async function view(hash: string) {
+    const path = join(root, hash)
+    await mkdir(path)
+    await writeFile(join(path, 'VERSION'), 'ics55-v2')
+    const item = { displayName: 'ICS55', familyId: 'ics55', root: path }
+    const local = await service.importInstallation(item)
+    const verified = await service.importInstallation({
+      ...item,
+      origin: { provider: 'ecosup', viewDigest: hash.repeat(64) },
+    })
+    expect(verified.id).toBe(local.id)
+    service.setActiveEcosupRoot(verified.root)
+    return verified
+  }
+  const old = await view('a')
+  expect((await service.resolveBinding(request))?.installationId).toBe(old.id)
+  const next = await view('b')
+  const reloaded = new PdkInventoryService(options)
+  reloaded.setActiveEcosupRoot(next.root)
+  expect((await reloaded.resolveBinding(request))?.installationId).toBe(old.id)
+  expect(
+    (await reloaded.resolveBinding({ ...request, projectId: 'new' }))?.installationId,
+  ).toBe(next.id)
+  await expect(reloaded.removeInstallation(old.id)).rejects.toThrow('ecosup')
+  expect(await reloaded.listInstallations()).toHaveLength(2)
+})
+
+it('prefers the newest ready managed ICS55 PDK with ECC defaults', () => {
+  const pdk = (root: string, overrides: Partial<PdkInstallationSnapshot> = {}) =>
+    ({
+      root,
+      familyId: 'ics55',
+      readiness: 'ready',
+      supportsEccDefaults: true,
+      ownership: 'imported',
+      version: null,
+      ...overrides,
+    }) as PdkInstallationSnapshot
+  expect(
+    selectDefaultIcs55Pdk([
+      pdk('/unversioned'),
+      pdk('/newer-import', { version: '2.1.0' }),
+      pdk('/managed-old', { version: '2.0.0', ownership: 'managed' }),
+      pdk('/managed-new', { version: '2.0.1', ownership: 'managed' }),
+      pdk('/unsupported', { version: '9.0.0', ownership: 'managed' }),
+      pdk('/no-defaults', {
+        version: '2.2.0',
+        ownership: 'managed',
+        supportsEccDefaults: false,
+      }),
+    ])?.root,
+  ).toBe('/managed-new')
 })

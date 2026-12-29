@@ -1,5 +1,6 @@
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, reactive, type InjectionKey } from 'vue'
-import { getStepMetadata, StepEnum } from '@/api/type'
+import { StepEnum } from '@/api/type'
 import { eccFlowStepKey, type EccWorkspaceParameterRecord } from '@ecos-studio/shared'
 import {
   cloneParameterValue,
@@ -16,6 +17,7 @@ export interface StagedParameterChange {
   persistedStepId: string
   param: string
   applies?: string
+  firstAffected?: string | null
   baseRevision: number | null
   committedValue: unknown
   after: unknown
@@ -100,6 +102,12 @@ export function createStepConfigSession() {
       baseline: cloneParameterValue(baseline),
       metadata: { ...metadata },
     })
+    // An open draft can survive an ECC refresh. Keep the staged value but
+    // use the latest flow boundary when the user confirms invalidation.
+    for (const [key, meta] of Object.entries(metadata)) {
+      const staged = overrides.get(overrideKey(persistedStepId, key))
+      if (staged) staged.firstAffected = meta.firstAffected
+    }
   }
 
   function draftFor(step: StepEnum) {
@@ -134,10 +142,11 @@ export function createStepConfigSession() {
       }
       overrides.set(key, {
         step,
-        stepLabel: getStepMetadata(step)?.label ?? step,
+        stepLabel: stepTitleFor(step),
         persistedStepId: entry.persistedStepId,
         param,
         applies: meta.applies,
+        firstAffected: meta.firstAffected,
         baseRevision: entry.revision,
         committedValue: cloneParameterValue(liveValue),
         after: cloneParameterValue(after),

@@ -20,6 +20,7 @@ import { ShutdownAcceptedWork } from './shutdownAcceptedWork'
 interface ShutdownCoordinatorOptions {
   approve(scope: ShutdownScope): void | Promise<void>
   cancelOperation(workspaceHandle: string, operationId: string): Promise<unknown>
+  disconnectRunnerClients?(scope: ShutdownScope): void
   creationEntries?(): Promise<EccBackgroundWorkspaceCreation[]>
   currentOperationProjection?(): EccBackgroundOperationProjection
   forceTerminate(workspaceHandles?: readonly string[]): Promise<void>
@@ -416,6 +417,7 @@ export class ShutdownCoordinator {
     else if (attempt.scope.windowId !== undefined)
       this.approvedWindows.add(attempt.scope.windowId)
     this.emit()
+    this.options.disconnectRunnerClients?.(attempt.scope)
     await this.options.approve(attempt.scope)
   }
 

@@ -16,3 +16,18 @@ export function isDrvCheck({ id, step, category, title }: ChecklistFinding) {
       /max[ _-]*(transition|capacitance|fanout)/i.test(id + ' ' + title))
   )
 }
+
+export function isMacroGds(id: string) {
+  return /(?:^|[.])missing_macro_gds$|^quality\.gds\.macro_complete$|^GATE_GDS_COMPLETENESS$/i.test(
+    id,
+  )
+}
+
+export function missingMacroGds(findings: ChecklistFinding[]) {
+  return findings.filter(
+    (f) =>
+      isMacroGds(f.id) &&
+      (f.blocked ||
+        !/^(pass|passed|success|succeeded|resolved|inactive)$/i.test(f.state)),
+  )
+}

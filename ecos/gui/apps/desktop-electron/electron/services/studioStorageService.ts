@@ -26,6 +26,7 @@ const MAX_DOCUMENT_BYTES = 1024 * 1024
 interface StorageOptions {
   resourceRoot?: string
   resourceRoots?: readonly string[]
+  sharedDataRoots?: readonly string[]
   maxDepth?: number
   maxEntries?: number
   openPath(path: string): Promise<string>
@@ -34,6 +35,7 @@ interface StorageOptions {
 }
 
 interface Scan {
+  inodes: Set<string>
   remaining: number
   truncated: boolean
 }
@@ -175,6 +177,7 @@ export class StudioStorageService {
 
   private async scan(input: unknown[], scope: object): Promise<StudioStorageSnapshot> {
     const scan: Scan = {
+      inodes: new Set(),
       remaining: this.options.maxEntries ?? 50_000,
       truncated: input.length > MAX_ROOTS,
     }
@@ -265,21 +268,43 @@ export class StudioStorageService {
       inspected.add(projectRoot)
     }
 
-    // Separate the two categories while scanning each physical directory tree once.
-    // A managed directory nested inside a project belongs to the cache.
+    // Count shared data first so a hard link in disposable cache or a
+    // project can never claim bytes owned by a shared installation.
     const projectScopes = exclusiveRoots([...inspected])
-    const managedScopes = resourceRoots.filter((root) => root !== parse(root).root)
+    const sharedScopes = exclusiveRoots([
+      ...new Set(
+        (this.options.sharedDataRoots ?? []).flatMap(
+          (path) => normalizedAbsolutePath(path) ?? [],
+        ),
+      ),
+    ]).filter((root) => root !== parse(root).root)
+    const cacheScopes = resourceRoots.filter(
+      (root) =>
+        root !== parse(root).root &&
+        !sharedScopes.some((shared) => isPathWithinRoot(root, shared)),
+    )
+    const managedScopes = [...sharedScopes, ...cacheScopes]
     const excluded = new Set(managedScopes)
     // Reserve space in the entry budget so a large project still leaves room to sample the cache.
     const cacheScan: Scan = {
+      inodes: scan.inodes,
       remaining: managedScopes.length ? Math.floor(scan.remaining / 4) : 0,
       truncated: false,
     }
     scan.remaining -= cacheScan.remaining
-    let resourceCacheBytes = 0
+    let resourceCacheBytes = 0,
+      sharedDataBytes = 0
     for (const root of managedScopes) {
       if (!(await this.checkDirectory(root, cacheScan))) continue
-      resourceCacheBytes += await this.scanTree(root, cacheScan, new Map(), new Set())
+      if (sharedScopes.includes(root))
+        sharedDataBytes += await this.scanTree(root, cacheScan, new Map(), new Set())
+      else
+        resourceCacheBytes += await this.scanTree(
+          root,
+          cacheScan,
+          new Map(),
+          new Set(sharedScopes),
+        )
       inspected.add(root)
     }
     scan.remaining += cacheScan.remaining
@@ -300,8 +325,9 @@ export class StudioStorageService {
       scannedAt: new Date().toISOString(),
       projects,
       totalProjectBytes,
-      resourceCacheBytes: managedScopes.length ? resourceCacheBytes : null,
-      totalBytes: totalProjectBytes + resourceCacheBytes,
+      ...(sharedScopes.length ? { sharedDataBytes } : {}),
+      resourceCacheBytes: cacheScopes.length ? resourceCacheBytes : null,
+      totalBytes: totalProjectBytes + resourceCacheBytes + sharedDataBytes,
       truncated: scan.truncated || cacheScan.truncated,
     }
   }
@@ -333,8 +359,13 @@ export class StudioStorageService {
       }
       scan.remaining--
       try {
-        const info = await lstat(source)
-        if (info.isFile()) return info.size
+        const info = await lstat(source, { bigint: true })
+        if (info.isFile()) {
+          const inode = info.dev + ':' + info.ino
+          if (scan.inodes.has(inode)) return 0
+          scan.inodes.add(inode)
+          return Number(info.size)
+        }
         if (!info.isDirectory() || info.isSymbolicLink()) return 0
         // On Linux, anchor child lookup to the opened directory so replacing a
         // directory with a symlink during the scan cannot redirect traversal.

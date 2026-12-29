@@ -1,0 +1,52 @@
+{
+  "name": "@ecos/ai-core",
+  "version": "0.5.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./diagnosis": {
+      "types": "./dist/diagnosis.d.ts",
+      "default": "./dist/diagnosis.js"
+    },
+    "./playbook": {
+      "types": "./dist/playbook.d.ts",
+      "default": "./dist/playbook.js"
+    },
+    "./rtl-studio": {
+      "types": "./dist/rtlStudio.d.ts",
+      "default": "./dist/rtlStudio.js"
+    },
+    "./closure": {
+      "types": "./dist/closureRecipes.d.ts",
+      "default": "./dist/closureRecipes.js"
+    },
+    "./intake": {
+      "types": "./dist/intake.d.ts",
+      "default": "./dist/intake.js"
+    },
+    "./ppa": {
+      "types": "./dist/ppaSolver.d.ts",
+      "default": "./dist/ppaSolver.js"
+    },
+    "./autopilot": {
+      "types": "./dist/autopilot.d.ts",
+      "default": "./dist/autopilot.js"
+    },
+    "./tuning": {
+      "types": "./dist/tuning.d.ts",
+      "default": "./dist/tuning.js"
+    },
+    "./demos": {
+      "types": "./dist/demoTemplates.d.ts",
+      "default": "./dist/demoTemplates.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

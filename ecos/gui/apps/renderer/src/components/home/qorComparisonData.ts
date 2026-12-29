@@ -7,7 +7,12 @@ import {
   type QorScalarStatus,
 } from '@ecos-studio/shared'
 import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
-import type { EccQorSnapshotDimension } from '@ecos-studio/shared'
+import type {
+  EccQorSnapshotCriticalPathAnatomy,
+  EccQorSnapshotDimension,
+  EccQorSnapshotPreRouteEarlyWarning,
+  EccQorSnapshotPrescription,
+} from '@ecos-studio/shared'
 
 export interface HomeQorComparisonStep {
   step: FlowStep
@@ -54,6 +59,8 @@ export interface HomeQorDetailModel {
     profile: string
     score: number | null
     scalarStatus: QorScalarStatus
+    qualityPotentialScore?: number | null
+    qualityPotentialStatus?: QorScalarStatus
     dimensions: Array<{
       name: string
       value: number | null
@@ -61,13 +68,22 @@ export interface HomeQorDetailModel {
       featureIds: string[]
     }>
     feasibility: string
+    feasibilityVerdict?: string
+    failureDomain?: string
+    closureGap?: string | null
     evidence: {
       state: string
       index: number | null
       coverage: number | null
       consistency: number | null
     }
-    power: { totalUw: number | null; budgetUw: number | null; sourceKind: string | null }
+    power: {
+      totalUw: number | null
+      budgetUw: number | null
+      sourceKind: string | null
+      normalizedUwPerMhzKgate?: number | null
+      advisoryBand?: string
+    }
     inflation: {
       iPlace: number | null
       iRoute: number | null
@@ -81,7 +97,11 @@ export interface HomeQorDetailModel {
       severity: number
       confidence: string
       affectedDimensions: string[]
+      rootCauseCode?: string | null
     }>
+    criticalPathAnatomy?: EccQorSnapshotCriticalPathAnatomy | null
+    preRouteEarlyWarning?: EccQorSnapshotPreRouteEarlyWarning | null
+    prescriptions?: EccQorSnapshotPrescription[]
   } | null
 }
 
@@ -202,15 +222,54 @@ export function buildHomeQorDetailModel(
           profile: comparison.qorSnapshotExtension.profile,
           score: comparison.qorSnapshotExtension.score,
           scalarStatus: comparison.qorSnapshotExtension.scalarStatus,
+          ...(comparison.qorSnapshotExtension.qualityPotentialScore !== undefined
+            ? {
+                qualityPotentialScore:
+                  comparison.qorSnapshotExtension.qualityPotentialScore,
+              }
+            : {}),
+          ...(comparison.qorSnapshotExtension.qualityPotentialStatus !== undefined
+            ? {
+                qualityPotentialStatus:
+                  comparison.qorSnapshotExtension.qualityPotentialStatus,
+              }
+            : {}),
           dimensions: Object.entries(comparison.qorSnapshotExtension.qphys).map(
             ([name, dimension]) => ({ name, ...dimension }),
           ),
           feasibility: comparison.qorSnapshotExtension.feasibility.status,
+          ...(comparison.qorSnapshotExtension.feasibility.verdict !== undefined
+            ? {
+                feasibilityVerdict: comparison.qorSnapshotExtension.feasibility.verdict,
+              }
+            : {}),
+          ...(comparison.qorSnapshotExtension.feasibility.failureDomain !== undefined
+            ? {
+                failureDomain: comparison.qorSnapshotExtension.feasibility.failureDomain,
+              }
+            : {}),
+          ...(comparison.qorSnapshotExtension.feasibility.closureGap !== undefined
+            ? { closureGap: comparison.qorSnapshotExtension.feasibility.closureGap }
+            : {}),
           evidence: comparison.qorSnapshotExtension.evidence,
           power: comparison.qorSnapshotExtension.power,
           inflation: comparison.qorSnapshotExtension.inflation,
           gates: comparison.qorSnapshotExtension.feasibility.gates,
           diagnoses: comparison.qorSnapshotExtension.diagnoses,
+          ...(comparison.qorSnapshotExtension.criticalPathAnatomy !== undefined
+            ? {
+                criticalPathAnatomy: comparison.qorSnapshotExtension.criticalPathAnatomy,
+              }
+            : {}),
+          ...(comparison.qorSnapshotExtension.preRouteEarlyWarning !== undefined
+            ? {
+                preRouteEarlyWarning:
+                  comparison.qorSnapshotExtension.preRouteEarlyWarning,
+              }
+            : {}),
+          ...(comparison.qorSnapshotExtension.prescriptions !== undefined
+            ? { prescriptions: comparison.qorSnapshotExtension.prescriptions }
+            : {}),
         }
       : null,
   }

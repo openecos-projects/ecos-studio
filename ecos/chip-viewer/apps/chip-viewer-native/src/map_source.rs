@@ -1,5 +1,5 @@
 //! Map inputs share selection and display without pretending IR samples are CSVs.
-use crate::map_data::HeatmapData;
+use crate::map_data::{GeometryMapKind, HeatmapData};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -7,7 +7,7 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum MapSource {
-    Geometry(PathBuf),
+    Geometry(PathBuf, GeometryMapKind),
     Csv(PathBuf),
     Ir {
         file: PathBuf,
@@ -27,7 +27,7 @@ pub enum MapKey {
 impl MapSource {
     pub fn key(&self) -> MapKey {
         match self {
-            Self::Geometry(path) => MapKey::Geometry(path.clone()),
+            Self::Geometry(path, _) => MapKey::Geometry(path.clone()),
             Self::Csv(path) => MapKey::Csv(path.clone()),
             Self::Ir {
                 file, view, layer, ..
@@ -36,14 +36,16 @@ impl MapSource {
     }
     pub fn path(&self) -> &Path {
         match self {
-            Self::Geometry(path) => path,
+            Self::Geometry(path, _) => path,
             Self::Csv(path) => path,
             Self::Ir { file, .. } => file,
         }
     }
     pub fn load(&self, layout: Option<&Path>) -> Result<HeatmapData, String> {
         match self {
-            Self::Geometry(path) => crate::geometry_maps::load(path).map_err(|e| format!("{e:#}")),
+            Self::Geometry(path, _) => {
+                crate::geometry_maps::load(path).map_err(|e| format!("{e:#}"))
+            }
             Self::Csv(path) => HeatmapData::load(path, layout.ok_or("Missing layout.csv")?),
             Self::Ir { data, .. } => Ok(data.as_ref().clone()),
         }

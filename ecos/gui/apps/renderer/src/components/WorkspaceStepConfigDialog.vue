@@ -55,7 +55,7 @@
         >
           <i :class="item.icon" aria-hidden="true" />
           <span class="workspace-step-config-step">
-            <span>{{ item.label }}</span>
+            <span>{{ stepTitleFor(item.label) }}</span>
             <small>
               <template v-if="item.tool">{{ item.tool }} ·</template>
               {{
@@ -132,7 +132,7 @@
         {{
           unavailableStep
             ? t('flowNoStepParameters', {
-                step: getStepMetadata(unavailableStep)?.label ?? unavailableStep,
+                step: stepTitleFor(unavailableStep),
               })
             : t('flowSelectConfigStep')
         }}
@@ -184,8 +184,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, provide, ref, watch } from 'vue'
-import { getStepMetadata, type StepEnum } from '@/api/type'
+import { type StepEnum } from '@/api/type'
 import StepConfigPanel from '@/components/StepConfigPanel.vue'
 import EccDbConfigPanel from './step-config/EccDbConfigPanel.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'

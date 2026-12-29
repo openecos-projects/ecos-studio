@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type {
   TechCellMaster,
@@ -171,7 +173,7 @@ watch(
     <canvas ref="canvasRef" class="tech-preview-canvas__surface" />
     <div v-if="mode === 'empty'" class="preview-empty">
       <i class="ri-crosshair-2-line"></i>
-      <span>Select a via or cell master</span>
+      <span>{{ ui('Select a via or cell master') }}</span>
     </div>
   </div>
 </template>

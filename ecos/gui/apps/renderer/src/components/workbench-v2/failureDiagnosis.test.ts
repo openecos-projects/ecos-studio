@@ -187,7 +187,7 @@ it('classifies utilization overflow as physical_capacity with localized copy and
   expect(en.category).toBe('physical_capacity')
   expect(en.summary).toContain('111.82%')
   expect(en.rawSummary).toContain('RuntimeError')
-  expect(en.suggestions[0]).toContain('0.6')
+  expect(en.suggestions[0]).toContain('fixed outline')
   expect(en.factsChips?.map((c) => c.value)).toContain('111.82%')
 
   const zh = diagnoseFailure(
@@ -196,5 +196,19 @@ it('classifies utilization overflow as physical_capacity with localized copy and
   )
   expect(zh.category).toBe('physical_capacity')
   expect(zh.summary).toContain('标准单元面积超出核心容量上限')
-  expect(zh.suggestions[0]).toContain('0.6')
+  expect(zh.suggestions[0]).toContain('固定外形')
+})
+
+it('ignores trailing Replay unavailable lines and surfaces shell exec not found errors', () => {
+  const result = diagnoseFailure({
+    step: 'preplace',
+    logs: [
+      '[ECC] Info logNumber',
+      '/stage/bin/Sizer: 3: exec: /missing/Sizer: not found',
+      'Replay unavailable for preplace: EDA step failed without a replayable diagnostic',
+    ].join('\n'),
+  })
+  expect(result.summary).toContain('exec: /missing/Sizer: not found')
+  expect(result.summary).not.toContain('Replay unavailable')
+  expect(result.excerpt.some((line) => line.includes('Replay unavailable'))).toBe(false)
 })

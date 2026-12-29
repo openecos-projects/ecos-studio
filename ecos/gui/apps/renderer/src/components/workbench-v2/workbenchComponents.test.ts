@@ -139,7 +139,7 @@ it('shows manual macro placement and resume actions in the header even when inte
       'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
     )
     await wrapper.get('.run-status').trigger('click')
-    await wrapper.findAll('.workbench-command-actions > button')[1]!.trigger('click')
+    await wrapper.get('.flow-run-start-button + button').trigger('click')
     expect(wrapper.emitted('inspectStatus')).toEqual([[]])
     expect(wrapper.emitted('action')).toEqual([['resume']])
   } finally {
@@ -188,36 +188,45 @@ it('opens saved snapshots from Parameters and forwards both drawer actions', asy
   }
 })
 
-it('can hide empty run history while retaining run rows', async () => {
-  const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
-  try {
-    expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
-    await wrapper.setProps({ hideWhenEmpty: true })
-    expect(wrapper.find('section').exists()).toBe(false)
-    await wrapper.setProps({
-      runs: [
-        {
-          operationId: 'run',
-          kind: 'flow',
-          origin: 'gui',
-          state: 'succeeded',
-          createdAt: 100,
-          updatedAt: 200,
-          currentStep: 'sta',
-          currentTool: '',
-          error: null,
-          result: null,
-          rerun: false,
-          step: '',
-          workspaceId: 'gcd',
-        },
-      ],
-    })
-    expect(wrapper.get('tbody tr').text()).toContain('sta')
-  } finally {
-    wrapper.unmount()
-  }
-})
+it.each([
+  ['seconds', 1797915746.599, 1797915759.801],
+  ['milliseconds', 1797915746599, 1797915759801],
+] as const)(
+  'hides empty run history and displays epoch %s correctly',
+  async (_, createdAt, updatedAt) => {
+    const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
+    try {
+      expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
+      await wrapper.setProps({ hideWhenEmpty: true })
+      expect(wrapper.find('section').exists()).toBe(false)
+      await wrapper.setProps({
+        runs: [
+          {
+            operationId: 'run',
+            kind: 'flow',
+            origin: 'gui',
+            state: 'succeeded',
+            createdAt,
+            updatedAt,
+            currentStep: 'sta',
+            currentTool: '',
+            error: null,
+            result: null,
+            rerun: false,
+            step: '',
+            workspaceId: 'gcd',
+          },
+        ],
+      })
+      const cells = wrapper.get('tbody tr').findAll('td')
+      expect(cells[0].text()).toBe(new Date(1797915746599).toLocaleString())
+      expect(cells[1].text()).toBe('STA')
+      expect(cells[4].text()).toBe('13.2 s')
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 it('puts the sibling selector in the title row and shows baseline and lock markers', async () => {
   const { locale, setLocale } = useI18n()
@@ -316,6 +325,7 @@ it('keeps primary commands and metric links in two compact rows', async () => {
   try {
     const actions = wrapper.get('.workbench-command-actions')
     expect(actions.findAll(':scope > button').map((button) => button.text())).toEqual([
+      'AI tuning and convergence',
       'Run Full Flow',
       'Open Chip Viewer',
     ])
@@ -324,7 +334,7 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     expect(wrapper.emitted('action')).toEqual([['run']])
     expect(actions.get('details').text()).toContain('Resume (--resume)')
     await wrapper.setProps({ resumable: true, status: 'stopped' })
-    await actions.findAll(':scope > button')[1]!.trigger('click')
+    await actions.get('.flow-run-start-button + button').trigger('click')
     expect(wrapper.emitted('action')).toEqual([['run'], ['resume']])
     expect(wrapper.get('.identity').text()).toContain('Run stopped')
 
@@ -337,6 +347,10 @@ it('keeps primary commands and metric links in two compact rows', async () => {
       'Refresh',
       'Reset Flow',
     ])
+    await menu.get('summary').trigger('click')
+    await menu.get('button').trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['run'], ['resume'], ['range']])
+    expect(menu.attributes('open')).toBeUndefined()
     expect(menu.text()).not.toContain('Edit Project Config')
     const baseline = () =>
       menu
@@ -1040,15 +1054,15 @@ it('shows actionable structured context and routes the primary ECC action', asyn
   })
   const wrapper = mount(JobFailureCard, { props: { diagnosis } })
   expect(wrapper.text()).toContain('Confirmed')
-  expect(wrapper.text()).toContain('macro_placement')
-  expect(wrapper.text()).toContain('Affected steps · placement')
+  expect(wrapper.text()).toContain('Cause · Macro placement')
+  expect(wrapper.text()).toContain('Affected steps · Placement')
   expect(wrapper.text()).toContain('Copy CLI command')
   await wrapper.get('button.wb-primary').trigger('click')
   expect(wrapper.emitted('fix')).toEqual([['open_macros']])
   wrapper.unmount()
 })
 
-it('exposes the fork preview and bundle export independently without Agent actions', async () => {
+it('exposes the fork preview, bundle export and agent handoff independently', async () => {
   const diagnosis = diagnoseFailure({ message: 'Placement failed', step: 'placement' })
   const action = {
     id: 'fork_candidate',
@@ -1065,17 +1079,166 @@ it('exposes the fork preview and bundle export independently without Agent actio
   try {
     await wrapper.get('button.wb-primary').trigger('click')
     expect(wrapper.emitted('jump')?.[0]?.[0]).toMatchObject({ step: 'placement', action })
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Export Bundle')!
-      .trigger('click')
-    expect(wrapper.emitted('bundle')).toHaveLength(1)
-    expect(wrapper.text()).not.toContain('Ask Agent')
+    for (const [label, event] of [
+      ['Export Bundle', 'bundle'],
+      ['Ask Copilot', 'agent'],
+    ] as const) {
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === label)!
+        .trigger('click')
+      expect(wrapper.emitted(event)).toHaveLength(1)
+    }
     await wrapper.setProps({
       diagnosis: { ...diagnosis, confidence: 'confirmed', actions: [] },
     })
-    expect(wrapper.text()).not.toContain('Ask Agent')
+    expect(wrapper.text()).not.toContain('Ask Copilot')
   } finally {
     wrapper.unmount()
   }
+})
+
+it('shows accurate AI autopilot entry labels and tooltips for idle, resumable, running and active states', async () => {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
+    props: { ...headerProps },
+  })
+  try {
+    const controls = wrapper.get('.workbench-ai-controls')
+    expect(controls.attributes('role')).toBe('group')
+    expect(controls.attributes('aria-label')).toBe('AI Autopilot')
+    expect(wrapper.get('.identity').text()).not.toContain('AI Autopilot')
+    const entry = () => wrapper.get('.ai-autopilot-entry')
+    expect(entry().text().trim()).toBe('AI Autopilot tapeout')
+    expect(entry().attributes('title')).toBe(
+      'Open AI Autopilot (estimate → implementation → repair → signoff)',
+    )
+    await entry().trigger('click')
+    expect(wrapper.emitted('autopilot')).toEqual([[]])
+
+    await wrapper.setProps({ resumable: true })
+    expect(entry().text().trim()).toBe('AI Autopilot')
+    expect(entry().attributes('title')).toBe(
+      'Open AI Autopilot to resume or start a new session',
+    )
+    await wrapper.setProps({ resumable: false, status: 'failed' })
+    expect(entry().text().trim()).toBe('AI Autopilot')
+
+    await wrapper.setProps({ status: 'running' })
+    expect(entry().text().trim()).toBe('Hand over to AI')
+    expect(entry().attributes('title')).toBe(
+      'Manual flow running. Open AI Autopilot to take over without interrupting or restarting it.',
+    )
+    expect(entry().classes()).toContain('wb-warn')
+
+    await wrapper.setProps({
+      status: 'running',
+      activeAutopilot: { sessionId: 'ap-1', status: 'repairing' },
+    })
+    expect(entry().text()).toMatch(/AI Autopilot running\s+·\s+Repairing/)
+    expect(entry().attributes('title')).toBe('View AI Autopilot progress')
+    expect(entry().find('.ai-status-dot').exists()).toBe(true)
+    expect(entry().classes()).toContain('wb-good')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each([true, false])(
+  'places AI tools immediately before Run Full Flow in guided mode %s',
+  async (guided) => {
+    const wrapper = mount(WorkspaceWorkbenchHeader, {
+      global: headerGlobal,
+      props: {
+        name: 'Demo',
+        items: [],
+        busy: false,
+        guided,
+        rangeAvailable: true,
+        resumable: false,
+        viewerAvailable: false,
+        score: workbenchSpecScorecard(undefined, {}),
+        specPanelOpen: false,
+        closureRecommended: true,
+      },
+    })
+    try {
+      const entry = wrapper.get('.ai-tools-entry')
+      expect(entry.isVisible()).toBe(true)
+      expect(entry.element.nextElementSibling).toBe(
+        wrapper.get('.flow-run-start-button').element,
+      )
+      expect(entry.text()).toMatch(/AI tuning and convergence\s+· Suggested convergence/)
+      expect(wrapper.find('.ai-autopilot-entry').exists()).toBe(!guided)
+      expect(wrapper.get('.workbench-more').text()).not.toContain('RTL 快速评估')
+      await wrapper.setProps({
+        activeTuning: { sessionId: 'tune-42', status: 'awaiting_approval' },
+      })
+      expect(entry.text()).toContain('Pending approval')
+      await entry.trigger('click')
+      expect(wrapper.emitted('aiTools')).toEqual([[]])
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it('shows partial GDS despite Filler success and explains the actual Harden gate', () => {
+  const filler = renderStepDrawer({
+    id: 'filler',
+    path: 'filler',
+    label: 'Filler',
+    status: 'succeeded',
+    checklist: [
+      {
+        id: 'quality.gds.macro_complete',
+        step: 'filler',
+        category: 'quality_gate',
+        title: 'GDS',
+        summary: 'SRAM_A × 2',
+        state: 'failed',
+        blocked: true,
+      },
+    ],
+  }).wrapper
+  expect(filler.get('[role=alert]').text()).toContain('Not foundry tapeout GDS')
+  expect(filler.get('[role=alert]').text()).toContain('SRAM_A × 2')
+  filler.unmount()
+  const harden = renderStepDrawer(
+    {
+      id: 'harden',
+      path: 'harden',
+      label: 'Harden',
+      status: 'queued',
+      failure: {
+        kind: 'gate_blocked',
+        summary: 'blocked by the checklist of sta',
+        message: 'setup',
+        code: 'checklist.prerequisite_blocked',
+        cause_step: 'sta',
+      },
+    },
+    { blockedBy: { stepId: 'sta', label: 'STA' } },
+  ).wrapper
+  expect(harden.text()).toContain('Blocked by STA checklist')
+  expect(harden.text()).not.toContain('did not complete')
+  expect(harden.text()).not.toContain('Queued')
+  harden.unmount()
+})
+
+it('shows main, secondary and generated clocks in the clock inspector', () => {
+  const w = mount(ClockOverrideDialog, {
+    global: { stubs },
+    props: {
+      constraint: { file: 'design.sdc', periodNs: 10 },
+      loading: false,
+      sourcesAvailable: true,
+      sweepAvailable: false,
+      rawContent:
+        'create_clock -name core_clk -period 10\ncreate_clock -name jtag_tck -period 100\ncreate_generated_clock -name SPI_SCK -divide_by 2',
+    },
+  })
+  for (const name of ['core_clk', 'jtag_tck', 'SPI_SCK', 'Generated'])
+    expect(w.text()).toContain(name)
+  w.unmount()
 })

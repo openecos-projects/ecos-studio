@@ -6,6 +6,7 @@ import PrimeVue from 'primevue/config'
 import GenericStepConfigView from './GenericStepConfigView.vue'
 import StepConfigSchemaField from './StepConfigSchemaField.vue'
 import StepConfigValueBlock from './StepConfigValueBlock.vue'
+import { toStepParameterMeta } from './stepConfigMetadata'
 
 /** PrimeVue controls need the app plugin; stub them so the block's own markup is under test. */
 const primevueStubs = {
@@ -52,6 +53,49 @@ function mountBlock(
 }
 
 describe('StepConfigValueBlock', () => {
+  it.each([
+    ['unsupported', 'unknown', false, 'does not support this option'],
+    ['supported', 'not_consumed', false, 'did not consume this setting'],
+    ['supported', 'unknown', false, 'Manual configuration only'],
+    ['supported', 'observed', true, ''],
+  ] as const)(
+    'keeps manual inputs and reports %s/%s capability',
+    (native, consumption, recommendable, hint) => {
+      const param = 'timing_opt.hold_margin'
+      const wrapper = mount(StepConfigValueBlock, {
+        props: {
+          modelValue: { [param]: 0.1 },
+          parameterMeta: {
+            [param]: toStepParameterMeta({
+              param,
+              value: 0.1,
+              type: 'float',
+              description: 'Hold',
+              default: 0.1,
+              applies: 'timing_optimization',
+              firstAffected: 'timing_optimization',
+              support: {
+                schemaVersion: 1,
+                catalogued: true,
+                native,
+                consumption,
+                recommendable,
+              },
+            }),
+          },
+        },
+        global: { stubs: primevueStubs },
+      })
+      try {
+        expect(wrapper.text()).toContain('First affected step · timing_optimization')
+        if (hint) expect(wrapper.text()).toContain(hint)
+        else expect(wrapper.text()).not.toContain('Excluded from tuning')
+        expect(wrapper.get('input').attributes('disabled')).toBeUndefined()
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
   it('renders parameter descriptions below matching keys', () => {
     const wrapper = mount(StepConfigValueBlock, {
       props: {

@@ -1,5 +1,8 @@
 import {
+  isValidMpcSpecPath,
+  MPC_SPEC_PATHS,
   normalizeProjectManifestFlowStep,
+  type ProjectManifestMpc,
   projectManifestFlowSteps,
   type BackendProjectComparison,
   type ProjectAnalysisSnapshot,
@@ -46,13 +49,10 @@ export type ProjectWorkspaceFlowStateMap = Partial<
 export type ProjectWorkspaceFlowStatesById = Record<string, ProjectWorkspaceFlowStateMap>
 export type { ProjectManifestMpc } from '@ecos-studio/shared'
 
-export interface ProjectManifestMpcCandidate {
-  resource_id: string
-  display_name: string
-  installed_version: string
-  path: string
-  spec_path: string
-}
+export type ProjectManifestMpcCandidate = Omit<
+  ProjectManifestMpc,
+  'design' | 'core_template'
+>
 
 type ProjectWorkspaceManifest = ProjectManifestWorkspace
 
@@ -804,13 +804,22 @@ export function projectMpcOptionFromResource(
   const displayName = resource.display_name.trim() || resource.name
   const installedVersion = resource.installed_version.trim()
   if (!path || !displayName || !installedVersion) return null
+  const contractVersion = resource.health.contract_version
+  const specPath =
+    typeof resource.health.spec_path === 'string'
+      ? resource.health.spec_path
+      : joinPath(path, MPC_SPEC_PATHS.legacy_spec_v0[0])
+  if (!isValidMpcSpecPath(path, specPath, contractVersion)) return null
 
   return {
     resource_id: resource.id,
     display_name: displayName,
     installed_version: installedVersion,
     path,
-    spec_path: joinPath(path, 'spec', 'spec.json.in'),
+    spec_path: specPath,
+    ...(contractVersion === 'legacy_spec_v0' || contractVersion === 'mpc66_v1'
+      ? { contract_version: contractVersion }
+      : {}),
   }
 }
 
@@ -1289,17 +1298,17 @@ function detailHintForStep(step: FlowStep): string {
     Synth: 'Open workspace Synthesis for cell type and netlist details.',
     LEC: 'Open workspace LEC for synthesis equivalence evidence.',
     Floor: 'Open workspace Floorplan for geometry, pin and fanout details.',
-    Place: 'Open workspace Place for density and congestion maps.',
+    Place: 'Open workspace Placement for density and congestion maps.',
     CTS: 'Open workspace CTS for clock tree and post-CTS congestion.',
     Legal: 'Open workspace Legalization for placement cleanup details.',
-    'Timing Opt': 'Open workspace Timing Optimization for timing repair details.',
-    Route: 'Open workspace Route for route iterations and layer pressure.',
-    'Power Analysis': 'Open workspace Power Analysis for power and budget details.',
+    'Timing Opt': 'Open workspace Timing optimization for timing repair details.',
+    Route: 'Open workspace Routing for route iterations and layer pressure.',
+    'Power Analysis': 'Open workspace Power analysis for power and budget details.',
     DRC: 'Open workspace DRC for rule/layer heatmaps and violation maps.',
-    'Antenna Check': 'Open workspace Antenna Check for advisory antenna-rule results.',
+    'Antenna Check': 'Open workspace Antenna for advisory antenna-rule results.',
     LVS: 'Open workspace LVS for netlist-to-layout connectivity and violation count.',
     Filler: 'Open workspace Filler for final filler impact details.',
-    'Post-route LEC': 'Open workspace post-route LEC for equivalence evidence.',
+    'Post-route LEC': 'Open workspace Post-route LEC for equivalence evidence.',
     RCX: 'Open workspace RCX for extraction readiness details.',
     STA: 'Open workspace STA for path detail and corner matrix.',
     EMIR: 'Open workspace EMIR for advisory power-integrity analysis results.',

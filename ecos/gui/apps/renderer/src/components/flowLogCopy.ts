@@ -1,11 +1,11 @@
+import { writeDiagnosticText } from '@/utils/writeDiagnosticText'
 export type FlowLogCopyResult =
   | { ok: true }
   | { ok: false; reason: 'empty' | 'failed'; message?: string }
 
 export async function copyFlowLogText(
   text: string,
-  writeText: (value: string) => Promise<void> = (value) =>
-    navigator.clipboard.writeText(value),
+  writeText: (value: string) => Promise<void> = writeDiagnosticText,
 ): Promise<FlowLogCopyResult> {
   if (!text) {
     return { ok: false, reason: 'empty' }

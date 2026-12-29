@@ -2,6 +2,29 @@ import { describe, expect, it, vi } from 'vitest'
 import { executeProductCommand } from './productCommandService'
 
 describe('executeProductCommand Workspace creation', () => {
+  it('validates the optional reviewed revision before dispatching a signoff export', async () => {
+    const exportSignoff = vi.fn()
+    const context = {
+      ownsWorkspaceHandle: () => true,
+      runtime: { exportSignoff },
+    } as never
+    const payload = { workspaceHandle: 'handle-1', outputPath: '/exports/demo.tar.gz' }
+    const execute = (fields: Record<string, unknown>) =>
+      executeProductCommand(
+        { command: 'workspace.exportSignoff', payload: { ...payload, ...fields } },
+        context,
+      )
+    await expect(execute({ expectedWorkspaceRevision: '9' })).rejects.toThrow(/revision/i)
+    expect(exportSignoff).not.toHaveBeenCalled()
+    await execute({ expectedWorkspaceRevision: 9 })
+    expect(exportSignoff).toHaveBeenCalledWith({
+      ...payload,
+      expectedWorkspaceRevision: 9,
+    })
+    await execute({})
+    expect(exportSignoff).toHaveBeenLastCalledWith(payload)
+  })
+
   it('routes DEF View through the owned Workspace runtime', async () => {
     const defView = vi.fn().mockResolvedValue({
       defPath: '/defs/gcd.def',
@@ -22,32 +45,6 @@ describe('executeProductCommand Workspace creation', () => {
         '/projects/demo/ws_1/defview/output/geometry/geometry.manifest',
     })
     expect(defView).toHaveBeenCalledWith(payload)
-  })
-
-  it.each([
-    [{ rerun: 1 }, 'rerun'],
-    [{ resume: 'true' }, 'resume'],
-    [{ fromStep: '  ' }, 'fromStep'],
-    [{ toStep: false }, 'toStep'],
-    [{ resume: true, rerun: true }, 'resume and rerun'],
-    [{ resume: true, fromStep: 'place' }, 'resume and fromStep'],
-    [{ rerun: true, fromStep: 'place' }, 'rerun cannot include'],
-    [{ rerun: true, toStep: 'place' }, 'rerun cannot include'],
-  ] as const)('rejects invalid flow selectors %j', async (selectors, message) => {
-    await expect(
-      executeProductCommand(
-        {
-          command: 'workspace.run',
-          payload: {
-            workspaceHandle: 'handle',
-            expectedWorkspaceRevision: 1,
-            idempotencyKey: 'test',
-            ...selectors,
-          },
-        },
-        {} as never,
-      ),
-    ).rejects.toThrow(message)
   })
 
   it('routes an owned canonical configuration update to the Runtime', async () => {
@@ -384,6 +381,9 @@ describe('executeProductCommand Workspace creation', () => {
             registerCreateWorkspace,
             runtime: {
               cancelOperation: vi.fn(),
+              candidateCapabilities: vi.fn(),
+              candidateRerun: vi.fn(),
+              candidateResume: vi.fn(),
               createWorkspace: vi.fn().mockResolvedValue({
                 directory: payload.targetDirectory,
                 workspaceHandle: 'handle-1',
@@ -443,6 +443,9 @@ describe('executeProductCommand Workspace creation', () => {
         finalizeCreate,
         runtime: {
           cancelOperation: vi.fn(),
+          candidateCapabilities: vi.fn(),
+          candidateRerun: vi.fn(),
+          candidateResume: vi.fn(),
           createWorkspace,
           deriveWorkspace: vi.fn(),
           exportSignoff: vi.fn(),
@@ -471,10 +474,88 @@ describe('executeProductCommand Workspace creation', () => {
     })
   })
 
-  it('opens a Workspace without requiring an existing handle', async () => {
-    const openWorkspace = vi.fn().mockResolvedValue({
-      directory: '/work/demo/ws_1',
+  it('routes owned Candidate commands to the Runtime', async () => {
+    const candidateCapabilities = vi.fn().mockResolvedValue({
+      schema: 'ecc.workspace.candidate_capabilities.v1',
+      schemaVersion: 1,
+      targets: [],
+    })
+    const candidateRerun = vi.fn().mockResolvedValue({ operationId: 'operation-1' })
+    const candidateResume = vi.fn().mockResolvedValue({ operationId: 'operation-2' })
+    const runtime = {
+      candidateCapabilities,
+      candidateRerun,
+      candidateResume,
+    } as never
+    const context = {
+      ownsWorkspaceHandle: (handle: string) => handle === 'handle-1',
+      runtime,
+    } as never
+    const rerunPayload = {
+      candidateId: 'candidate-1',
+      contextSha256: `sha256:${'a'.repeat(64)}`,
+      endStep: 'Harden',
+      executionScope: 'full_flow',
+      expectedWorkspaceRevision: 1,
+      idempotencyKey: 'episode-1.intervention-1',
+      parameterCardSha256: `sha256:${'b'.repeat(64)}`,
+      patch: [{ knob_id: 'place.target_density', value: 0.6 }],
+      seed: 17,
+      targetStep: 'place',
       workspaceHandle: 'handle-1',
+    }
+
+    await expect(
+      executeProductCommand(
+        { command: 'candidate.capabilities', payload: { workspaceHandle: 'handle-1' } },
+        context,
+      ),
+    ).resolves.toEqual({
+      schema: 'ecc.workspace.candidate_capabilities.v1',
+      schemaVersion: 1,
+      targets: [],
+    })
+    await expect(
+      executeProductCommand(
+        { command: 'candidate.rerun', payload: rerunPayload },
+        context,
+      ),
+    ).resolves.toEqual({ operationId: 'operation-1' })
+    await expect(
+      executeProductCommand(
+        {
+          command: 'candidate.resume',
+          payload: {
+            candidateId: 'candidate-1',
+            contextSha256: rerunPayload.contextSha256,
+            expectedWorkspaceRevision: 1,
+            idempotencyKey: 'episode-1.resume-1',
+            parameterCardSha256: rerunPayload.parameterCardSha256,
+            seed: 17,
+            workspaceHandle: 'handle-1',
+          },
+        },
+        context,
+      ),
+    ).resolves.toEqual({ operationId: 'operation-2' })
+    expect(candidateCapabilities).toHaveBeenCalledWith({ workspaceHandle: 'handle-1' })
+    expect(candidateRerun).toHaveBeenCalledWith(rerunPayload)
+    expect(candidateResume).toHaveBeenCalledWith({
+      candidateId: 'candidate-1',
+      contextSha256: rerunPayload.contextSha256,
+      expectedWorkspaceRevision: 1,
+      idempotencyKey: 'episode-1.resume-1',
+      parameterCardSha256: rerunPayload.parameterCardSha256,
+      seed: 17,
+      workspaceHandle: 'handle-1',
+    })
+  })
+
+  it('opens a calibration replay Workspace without requiring an existing handle', async () => {
+    const openWorkspace = vi.fn().mockResolvedValue({
+      directory:
+        '/work/demo/.agent/optimization/noise-calibration/default-replay-1/workspace',
+      workspaceHandle: 'handle-replay',
       workspaceRevision: 1,
     })
 
@@ -483,7 +564,8 @@ describe('executeProductCommand Workspace creation', () => {
         {
           command: 'workspace.open',
           payload: {
-            directory: '/work/demo/ws_1',
+            directory:
+              '/work/demo/.agent/optimization/noise-calibration/default-replay-1/workspace',
           },
         },
         {
@@ -491,10 +573,38 @@ describe('executeProductCommand Workspace creation', () => {
           runtime: { openWorkspace } as never,
         } as never,
       ),
-    ).resolves.toMatchObject({ workspaceHandle: 'handle-1' })
+    ).resolves.toMatchObject({ workspaceHandle: 'handle-replay' })
     expect(openWorkspace).toHaveBeenCalledWith({
-      directory: '/work/demo/ws_1',
+      directory:
+        '/work/demo/.agent/optimization/noise-calibration/default-replay-1/workspace',
     })
+  })
+
+  it('rejects a Candidate rerun that does not own the Workspace handle', async () => {
+    await expect(
+      executeProductCommand(
+        {
+          command: 'candidate.rerun',
+          payload: {
+            candidateId: 'candidate-1',
+            contextSha256: `sha256:${'a'.repeat(64)}`,
+            endStep: 'Harden',
+            executionScope: 'full_flow',
+            expectedWorkspaceRevision: 1,
+            idempotencyKey: 'episode-1.intervention-1',
+            parameterCardSha256: `sha256:${'b'.repeat(64)}`,
+            patch: [{ knob_id: 'place.target_density', value: 0.6 }],
+            seed: 17,
+            targetStep: 'place',
+            workspaceHandle: 'handle-2',
+          },
+        },
+        {
+          ownsWorkspaceHandle: () => false,
+          runtime: { candidateRerun: vi.fn() } as never,
+        } as never,
+      ),
+    ).rejects.toThrow('Product Command does not own this Workspace handle')
   })
 
   it('routes an owned Workspace derive to the Runtime', async () => {

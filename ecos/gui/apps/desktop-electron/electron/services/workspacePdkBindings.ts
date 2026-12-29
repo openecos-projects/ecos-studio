@@ -9,8 +9,12 @@ import {
   type PdkResolveBindingRequest,
   type PdkWorkspaceValidationRequest,
   type ProjectManifest,
-  validateMpcSpec,
+  DEFAULT_ICS55_FAMILY_ID,
+  MPC66_V1_INTERFACE,
+  isValidMpcSpecPath,
+  validateMpcManifest,
 } from '@ecos-studio/shared'
+import { isIcs55Family, isIcs55ReleaseCandidate } from './ics55Pdk'
 import type {
   PdkInventoryService,
   PdkWorkspacePreviewRequest,
@@ -230,16 +234,35 @@ async function createRequirement(
   dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
   request: EccWorkspaceCreateRequest,
 ): Promise<PdkRequirement | undefined> {
-  if (request.pdkRequirement) return request.pdkRequirement
-  if (request.projectMode === 'create') return undefined
+  let requirement = request.pdkRequirement
+  if (!requirement && request.projectMode === 'create') return undefined
   const projectRoot = request.projectRoot ?? ''
-  if (!projectRoot || !dependencies.projectManagementReadService) return undefined
-  const manifest =
-    await dependencies.projectManagementReadService.readManifest(projectRoot)
-  const requirement = manifest?.base_design.pdk_requirement
-  if (requirement || !request.deriveFrom) return requirement
-  const family = manifest?.base_design.pdk?.trim()
-  return family ? { familyId: family, version: null, manualConfig: null } : undefined
+  if (!requirement && projectRoot && dependencies.projectManagementReadService) {
+    const manifest =
+      await dependencies.projectManagementReadService.readManifest(projectRoot)
+    requirement = manifest?.base_design.pdk_requirement
+    const family = manifest?.base_design.pdk?.trim()
+    if (!requirement && request.deriveFrom && family)
+      requirement = { familyId: family, version: null, manualConfig: null }
+  }
+  if (!requirement || !isIcs55Family(requirement.familyId)) return requirement
+  const spec = request.workspaceSpec.pdk
+  const binding = request.workspaceBindings.pdk
+  assertIcs55Versions(
+    requirement.version,
+    isRecord(spec) ? spec.version : undefined,
+    isRecord(binding) ? binding.version : undefined,
+  )
+  return { ...requirement, familyId: DEFAULT_ICS55_FAMILY_ID }
+}
+
+function assertIcs55Versions(...versions: unknown[]): void {
+  for (const version of versions) {
+    if (version == null || version === '' || version === 'unversioned') continue
+    if (typeof version !== 'string' || !isIcs55ReleaseCandidate(version)) {
+      throw new Error('ICS55 9T required')
+    }
+  }
 }
 
 async function boundCreateRequest(
@@ -298,16 +321,20 @@ export async function prepareWorkspaceOpenBinding(
     ?.readWorkspaceBindingRequirement(directory)
     .catch(() => null)
   const pdk = bindingRequirement
-  if (!pdk || typeof pdk.familyId !== 'string') return { directory }
+  if (!pdk) return { directory }
+  const ics55 = isIcs55Family(pdk.familyId || pdk.name)
+  const familyId = ics55 ? DEFAULT_ICS55_FAMILY_ID : pdk.familyId
+  if (typeof familyId !== 'string') return { directory }
+  if (ics55) assertIcs55Versions(pdk.version, pdk.bindingVersion)
 
   const project = await dependencies.eccRuntimeService
     ?.discoverProject(directory)
     .catch(() => null)
   if (!project) return { directory }
   const { projectId, projectRoot } = project
-  // ECC pdk.version is the stdcell name, not the inventory package version.
+  // ECC records the PDK data version. The inventory pins the release or commit.
   const pdkRequirement = {
-    familyId: pdk.familyId,
+    familyId,
     version: null,
     manualConfig: manualPdkConfig(pdk),
   }
@@ -368,11 +395,7 @@ async function resolveMpcBinding(
   const resourceId = value.resourceId
   const version = value.version
   const designId = value.designId
-  if (
-    typeof resourceId !== 'string' ||
-    typeof version !== 'string' ||
-    typeof designId !== 'string'
-  ) {
+  if (typeof resourceId !== 'string' || typeof version !== 'string') {
     return null
   }
   try {
@@ -385,18 +408,56 @@ async function resolveMpcBinding(
       return null
     }
     const result = await dependencies.resourceManagerService.readMpcSpec(resourceId)
-    const spec = validateMpcSpec(result.spec)
-    const designIndex = spec.designs.findIndex(
-      (candidate) => candidate.design.design_name === designId,
-    )
-    const design = spec.designs[designIndex]
+    if (result.resource_id !== resourceId || result.installed_version !== version)
+      return null
+    const contractVersion = result.contract_version
+    if (
+      value.contractVersion !== undefined &&
+      value.contractVersion !== contractVersion
+    ) {
+      return null
+    }
+    const root =
+      result.mpc_root ??
+      (contractVersion === 'mpc66_v1'
+        ? dirname(result.spec_path)
+        : dirname(dirname(result.spec_path)))
+    if (!isValidMpcSpecPath(root, result.spec_path, contractVersion)) return null
+    const spec = validateMpcManifest(result.spec, contractVersion)
+    const design =
+      contractVersion === 'mpc66_v1'
+        ? spec.designs[0]
+        : spec.designs.find(
+            (candidate) =>
+              typeof designId === 'string' && candidate.design.design_name === designId,
+          )
     if (!design) return null
     return {
       projectMpc: {
-        designIndex,
+        ...(contractVersion ? { contractVersion } : {}),
+        ...(contractVersion === 'mpc66_v1'
+          ? {
+              interfaceName:
+                typeof value.interfaceName === 'string'
+                  ? value.interfaceName
+                  : MPC66_V1_INTERFACE,
+              uid:
+                typeof value.uid === 'string'
+                  ? value.uid
+                  : typeof spec.source.uid === 'string'
+                    ? spec.source.uid
+                    : undefined,
+              cellName:
+                typeof value.cellName === 'string'
+                  ? value.cellName
+                  : typeof spec.source.cell === 'string'
+                    ? spec.source.cell
+                    : String(design.design.design_name),
+            }
+          : { designIndex: design.index }),
         displayName: resourceId.replace(/^mpc:/, ''),
         resourceId,
-        root: dirname(dirname(result.spec_path)),
+        root,
         version,
       },
       template: design.coreTemplate,

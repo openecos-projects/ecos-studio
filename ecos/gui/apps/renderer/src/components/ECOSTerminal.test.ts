@@ -48,7 +48,7 @@ const testState = vi.hoisted(() => {
 
     write() {}
 
-    writeln() {}
+    readonly writeln = vi.fn()
 
     scrollToBottom() {}
   }
@@ -121,7 +121,7 @@ afterEach(() => {
 function mountTerminal(expanded = false) {
   testState.desktopApi.shell.createSession.mockResolvedValue({
     sessionId: 'shell',
-    shellPath: '/bin/bash',
+    shell: '/bin/bash',
   })
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0)
@@ -137,6 +137,52 @@ function mountTerminal(expanded = false) {
     },
   })
 }
+
+describe('ECOSTerminal directory navigation', () => {
+  it('changes directory via the PTY, lists once and leaves existing sessions alone', async () => {
+    const wrapper = mountTerminal()
+    const shell = testState.desktopApi.shell
+    const path = "/projects/chip's $design; test"
+    await wrapper.setProps({
+      projectPath: '/active',
+      expanded: true,
+      directoryRequest: { path },
+    })
+    await flushPromises()
+    expect(shell.createSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cwd: path }),
+    )
+    expect(shell.write).toHaveBeenCalledExactlyOnceWith('shell', 'ls -l\r')
+    expect(wrapper.get('.terminal-cwd').text()).toBe(path)
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(1)
+
+    await wrapper.setProps({ expanded: false })
+    await wrapper.setProps({ expanded: true })
+    await flushPromises()
+    expect(shell.write).toHaveBeenCalledOnce()
+    shell.createSession.mockResolvedValueOnce({ sessionId: 'second', shell: '/bin/bash' })
+    await wrapper.setProps({ directoryRequest: { path } })
+    await flushPromises()
+    expect(shell.write).toHaveBeenLastCalledWith('second', 'ls -l\r')
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(2)
+    expect(testState.FakeTerminal.instances[1].focus).toHaveBeenCalled()
+    expect(shell.kill).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('shows a startup failure without listing a different directory', async () => {
+    const wrapper = mountTerminal()
+    const shell = testState.desktopApi.shell
+    shell.createSession.mockRejectedValueOnce(new Error('Missing directory'))
+    await wrapper.setProps({ expanded: true, directoryRequest: { path: '/missing' } })
+    await flushPromises()
+    expect(shell.write).not.toHaveBeenCalled()
+    expect(testState.FakeTerminal.instances[0].writeln).toHaveBeenCalledWith(
+      '[error] Missing directory',
+    )
+    wrapper.unmount()
+  })
+})
 
 describe('ECOSTerminal clipboard behavior', () => {
   it('leaves the clipboard alone when xterm reports a selection change', async () => {

@@ -3,37 +3,23 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { compileStyle, parse } from 'vue/compiler-sfc'
 import WorkspaceWorkbench from './WorkspaceWorkbench.vue'
-import workbenchSource from './WorkspaceWorkbench.vue?raw'
 import logSource from './FlowLogPanel.vue?raw'
 
-describe('WorkspaceWorkbench layout', () => {
-  it('preserves the log minimum height in the right panel', () => {
+describe('WorkspaceWorkbench', () => {
+  it('preserves the log minimum height when expanded or collapsed', () => {
     const style = document.createElement('style')
-    style.textContent = [
-      [logSource, 'data-v-log-test', 'FlowLogPanel.vue'],
-      [workbenchSource, 'data-v-workbench-test', 'WorkspaceWorkbench.vue'],
-    ]
-      .map(
-        ([source, id, filename]) =>
-          compileStyle({
-            source: parse(source).descriptor.styles[0].content,
-            id,
-            filename,
-            scoped: true,
-          }).code,
-      )
-      .join('\n')
-    const container = document.createElement('div')
-    container.innerHTML = `
-      <div class="workspace-workbench-right" data-v-workbench-test>
-        <section class="flow-log-panel" data-v-workbench-test data-v-log-test></section>
-      </div>
-    `
+    style.textContent = compileStyle({
+      source: parse(logSource).descriptor.styles[0].content,
+      id: 'data-v-log-test',
+      filename: 'FlowLogPanel.vue',
+      scoped: true,
+    }).code
+    const log = document.createElement('section')
+    log.className = 'flow-log-panel'
+    log.setAttribute('data-v-log-test', '')
     document.head.append(style)
-    document.body.append(container)
+    document.body.append(log)
     try {
-      const log = container.querySelector('.flow-log-panel')!
-
       expect(getComputedStyle(log).minHeight).toBe('96px')
       log.classList.add('is-collapsed')
       expect(getComputedStyle(log).minHeight).toBe('34px')
@@ -42,19 +28,20 @@ describe('WorkspaceWorkbench layout', () => {
       expect(getComputedStyle(log).minHeight).toBe('96px')
     } finally {
       style.remove()
-      container.remove()
+      log.remove()
     }
   })
 
-  it('renders single-column full-width layout by default without a right-log slot', () => {
+  it('uses the full workbench for the left slot in dashboard mode', async () => {
     const wrapper = mount(WorkspaceWorkbench, {
-      props: { flowTitle: 'Flow', nodes: [] },
+      props: { flowTitle: 'Flow', nodes: [], fullWidth: true },
       slots: {
-        left: '<div class="main-dashboard">Dashboard</div>',
+        'right-log': '<div class="log">Flow log</div>',
+        left: '<div class="dashboard">Dashboard</div>',
       },
       global: {
         stubs: {
-          Splitter: { template: '<div class="splitter-stub"><slot /></div>' },
+          Splitter: { template: '<div class="splitter"><slot /></div>' },
           SplitterPanel: { template: '<div><slot /></div>' },
           FlowStatusStrip: { template: '<div class="flow-status" />' },
           FlowRunControl: true,
@@ -62,38 +49,13 @@ describe('WorkspaceWorkbench layout', () => {
         },
       },
     })
-
-    expect(wrapper.find('.main-dashboard').exists()).toBe(true)
-    expect(wrapper.find('.workspace-workbench-full').exists()).toBe(true)
-    expect(wrapper.find('.splitter-stub').exists()).toBe(false)
-    expect(wrapper.find('.flow-status').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('renders the split layout with FlowStatusStrip when a right-log slot is provided', () => {
-    const wrapper = mount(WorkspaceWorkbench, {
-      props: { flowTitle: 'Flow', nodes: [] },
-      slots: {
-        left: '<div class="main-dashboard">Dashboard</div>',
-        'right-log': '<div class="right-log">Log panel</div>',
-      },
-      global: {
-        stubs: {
-          Splitter: { template: '<div class="splitter-stub"><slot /></div>' },
-          SplitterPanel: { template: '<div><slot /></div>' },
-          FlowStatusStrip: {
-            template: '<div class="flow-status"><slot name="actions" /></div>',
-          },
-          FlowRunControl: { template: '<button />' },
-          ReplayControl: true,
-        },
-      },
-    })
-
-    expect(wrapper.find('.splitter-stub').exists()).toBe(true)
+    expect(wrapper.get('.workspace-workbench-full .dashboard').text()).toBe('Dashboard')
+    expect(wrapper.find('.splitter').exists()).toBe(false)
+    expect(wrapper.find('.log').exists()).toBe(false)
+    await wrapper.setProps({ fullWidth: false })
+    expect(wrapper.get('.splitter .dashboard').text()).toBe('Dashboard')
     expect(wrapper.find('.flow-status').exists()).toBe(true)
-    expect(wrapper.find('.right-log').exists()).toBe(true)
-    expect(wrapper.find('.workspace-workbench-full').exists()).toBe(false)
+    expect(wrapper.find('.log').exists()).toBe(true)
     wrapper.unmount()
   })
 })

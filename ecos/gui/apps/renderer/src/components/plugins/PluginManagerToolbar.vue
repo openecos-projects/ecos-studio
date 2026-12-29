@@ -28,14 +28,6 @@
   <div class="manager-table-meta">
     <strong>{{ t('resourceCount', { count: resultCount }) }}</strong>
     <div class="manager-table-actions">
-      <label class="mirror-source">
-        {{ t('downloadSource') }}
-        <select :value="mirrorPreference" :disabled="mirrorBusy" @change="changeMirror">
-          <option value="auto">{{ t('mirrorAuto') }}</option>
-          <option value="cnb">{{ t('mirrorCnb') }}</option>
-          <option value="github">GitHub</option>
-        </select>
-      </label>
       <button type="button" :disabled="refreshing" @click="emit('refresh')">
         <i
           :class="refreshing ? 'ri-loader-4-line spin' : 'ri-refresh-line'"
@@ -50,7 +42,6 @@
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
 import { onBeforeUnmount, ref, watch } from 'vue'
-import type { ResourceMirrorMode } from '@ecos-studio/shared'
 import type { StatusFilter, StatusTabItem } from '@/views/pluginManagerFilters'
 
 const { t } = useI18n()
@@ -63,23 +54,13 @@ const props = defineProps<{
   activeTab: StatusFilter
   resultCount: number
   refreshing: boolean
-  mirrorPreference: ResourceMirrorMode
-  mirrorBusy: boolean
 }>()
 
 const emit = defineEmits<{
   'update:search': [value: string]
   selectTab: [id: StatusFilter]
   refresh: []
-  mirror: [mode: ResourceMirrorMode]
 }>()
-
-function changeMirror(event: Event): void {
-  const select = event.target as HTMLSelectElement
-  const mode = select.value
-  select.value = props.mirrorPreference
-  if (mode === 'auto' || mode === 'cnb' || mode === 'github') emit('mirror', mode)
-}
 
 const searchInput = ref(props.search)
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -106,14 +87,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .manager-toolbar {
-  display: grid;
-  grid-template-columns: minmax(120px, 180px) minmax(0, auto);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: clamp(14px, 2.5vh, 24px);
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin-bottom: 14px;
 }
 
 .resource-search {
+  flex: 1 1 200px;
+  max-width: 320px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -220,21 +204,6 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-}
-
-.mirror-source {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.mirror-source select {
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  padding: 3px 6px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
 }
 
 .manager-table-meta strong {

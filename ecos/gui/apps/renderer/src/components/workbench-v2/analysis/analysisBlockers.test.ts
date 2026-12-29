@@ -17,15 +17,34 @@ import {
   resistance,
   time,
   power,
+  ratioOrPct,
   pct,
 } from './analysisFormat'
+
+const drvFinding = {
+  id: 'quality.sta.drv_clean',
+  step: 'sta',
+  category: 'quality_gate',
+  title: 'DRV',
+  summary: '',
+  state: 'failed',
+  blocked: false,
+}
+
+it('keeps non-blocking electrical failures advisory even with measured violations', () => {
+  for (const snapshot of [fixture(), null]) {
+    const rows = buildClosureBlockers(snapshot, null, null, [drvFinding])
+    const drv = rows.filter((r) => r.id === 'drv' || r.id === 'finding-' + drvFinding.id)
+    expect(drv).toMatchObject([{ severity: 'warn' }])
+  }
+})
 
 it('orders blocked DRVs before failing timing, verification and advisory signals', () => {
   const s = fixture()
   s.timing.corners[0].hold.wnsNs = -0.03
   s.verification.lvs.violationCount = 1
   s.verification.lec.status = 'incomplete'
-  const rows = buildClosureBlockers(s, null, null, [])
+  const rows = buildClosureBlockers(s, null, null, [{ ...drvFinding, blocked: true }])
   expect(rows[0]).toMatchObject({
     id: 'drv',
     severity: 'blocked',
@@ -36,14 +55,13 @@ it('orders blocked DRVs before failing timing, verification and advisory signals
     'setup',
     'hold',
     'frequency',
-    'cts',
     'drc',
     'lvs',
     'antenna',
     'lec',
     'em',
   ])
-  expect(rows.slice(10).every((row) => row.severity === 'warn')).toBe(true)
+  expect(rows.slice(9).every((row) => row.severity === 'warn')).toBe(true)
   expect(computeAnalysisTabTones(s, null, [])).toEqual({
     overview: 'bad',
     timing: 'bad',
@@ -51,6 +69,7 @@ it('orders blocked DRVs before failing timing, verification and advisory signals
     power: 'bad',
     physical: 'warn',
     convergence: 'neutral',
+    quality: 'neutral',
   })
 })
 it('requires measured thresholds including unused metals and does not mutate layer order', () => {
@@ -121,7 +140,10 @@ it('honors fail status, spec fallback, localized messages and positive counts ev
     [],
     'zh-CN',
   )
-  expect(rows[0].title).toBe('电气 DRV')
+  expect(rows.find((row) => row.id === 'drv')).toMatchObject({
+    title: '电气 DRV',
+    severity: 'warn',
+  })
   expect(rows.map((row) => row.id)).toContain('frequency')
   expect(rows.map((row) => row.id)).toContain('drc')
 })
@@ -156,4 +178,144 @@ it('flags negative TNS and nonzero NVP even if that corner is missing WNS', () =
   ).find((row) => row.id === 'hold')
   expect(hold?.detail).toContain('ff_0')
   expect(hold?.detail).toContain('— / -0.2 / 3')
+})
+it('surfaces V5 TIMING_FAIL closure gap, GATE_LEC, and pre-route early warnings distinctly', () => {
+  const c = comparisonFixture()
+  c.scalarStatus = 'FAIL'
+  c.qorSnapshotExtension = {
+    schemaVersion: 1,
+    scoringEngine: 'qor-v4',
+    status: 'available',
+    score: 0,
+    scalarStatus: 'FAIL',
+    profile: 'timing_critical',
+    qphys: {},
+    feasibility: {
+      status: 'PHYSICAL_FAIL',
+      verdict: 'TIMING_FAIL',
+      failureDomain: 'timing_only',
+      closureGap: 'Setup WNS -0.28 ns',
+      gates: [],
+    },
+    evidence: { index: 95, state: 'HIGH', integrity: 1, coverage: 1, consistency: 1 },
+    diagnoses: [],
+    inflation: {
+      iPlace: null,
+      iRoute: null,
+      iTotal: null,
+      congestionSeverity: 0.4,
+      compatibilityStatus: 'EXACT_COMPATIBLE',
+    },
+    power: { totalUw: null, budgetUw: null, sourceKind: null, corner: null },
+    preRouteEarlyWarning: {
+      triggered: true,
+      severity: 'WATCH',
+      reasons: ['std_ut 0.69 approaching guard'],
+      stdUtGuard: 0.7,
+      congestionLimit: 0.8,
+      setupWnsPeriodRatioGuard: 0.15,
+      recommendedAction: 'Inspect placement density',
+      rerunFromStep: 'placement',
+    },
+    artifactIds: [],
+  }
+  const rows = buildClosureBlockers(null, c, null, [])
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      id: 'gate',
+      severity: 'blocked',
+      domainTab: 'timing',
+      title: 'Timing fail',
+      detail: 'Setup WNS -0.28 ns',
+    }),
+  )
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      id: 'early-warning',
+      severity: 'warn',
+      domainTab: 'physical',
+      detail: 'std_ut 0.69 approaching guard',
+    }),
+  )
+
+  const warning = c.qorSnapshotExtension.preRouteEarlyWarning
+  expect(rows.find((row) => row.id === 'early-warning')?.paramStep).toBeUndefined()
+  if (!warning) throw new Error('missing early warning fixture')
+  warning.severity = 'PRUNE'
+  const pruneRows = buildClosureBlockers(null, c, null, [])
+  expect(pruneRows.find((row) => row.id === 'early-warning')?.severity).toBe('warn')
+  expect(pruneRows.find((row) => row.id === 'gate')?.severity).toBe('blocked')
+
+  for (const blocksTapeout of [false, true]) {
+    c.qorSnapshotExtension.feasibility.gates = [
+      {
+        id: 'GATE_MAX_TRANSITION',
+        stage: 'STA',
+        state: 'failed',
+        blocksTapeout,
+        metrics: ['sta_max_transition_violation_count'],
+        availability: 'available',
+      },
+    ]
+    const merged = buildClosureBlockers(fixture(), c, null, [drvFinding])
+    expect(merged.some((row) => row.id === 'gate-GATE_MAX_TRANSITION')).toBe(false)
+    expect(merged.find((row) => row.id === 'drv')?.severity).toBe(
+      blocksTapeout ? 'blocked' : 'warn',
+    )
+  }
+  c.qorSnapshotExtension.feasibility.gates = [
+    {
+      id: 'GATE_LEC',
+      stage: 'LEC',
+      state: 'failed',
+      blocksTapeout: true,
+      metrics: ['lec_status'],
+      availability: null,
+    },
+  ]
+  const lecRows = buildClosureBlockers(null, c, null, [])
+  expect(lecRows).toContainEqual(
+    expect.objectContaining({
+      id: 'gate-GATE_LEC',
+      severity: 'blocked',
+      domainTab: 'verification',
+      title: 'Signoff Gate · Logical equivalence check',
+    }),
+  )
+  c.qorSnapshotExtension.feasibility.closureGap = 'Unmerged masters: RAM_A (2 instances)'
+  c.qorSnapshotExtension.feasibility.gates[0].id = 'GATE_GDS_COMPLETENESS'
+  c.qorSnapshotExtension.feasibility.gates[0].metrics = []
+  expect(
+    buildClosureBlockers(null, c, null, []).find((row) => row.id === 'macro-gds'),
+  ).toMatchObject({
+    severity: 'blocked',
+    detail: expect.stringContaining('RAM_A (2 instances)'),
+  })
+})
+
+it('only downgrades Fmax with measured clean setup in every corner', () => {
+  const { timing } = fixture()
+  const rows = () =>
+    buildClosureBlockers({ workspacePath: '/test', timing }, null, null, [])
+  const severity = () => rows().find((r) => r.id === 'frequency')?.severity
+  expect(rows().find((r) => r.id === 'cts')).toMatchObject({
+    severity: 'warn',
+    detail: expect.stringContaining('0.053 ns'),
+  })
+  timing.corners[1].setup.wnsNs = 6.968
+  expect(severity()).toBe('fail')
+  timing.corners[1].setup.nvp = 0
+  timing.corners[1].setup.tnsNs = 0
+  expect(severity()).toBe('warn')
+  timing.corners[0].setup.wnsNs = null
+  expect(severity()).toBe('fail')
+  timing.corners = []
+  expect(severity()).toBe('fail')
+})
+
+it('normalizes only complete legacy delay fractions', () => {
+  expect(ratioOrPct(0.9983, 0.0017)).toBe('99.83% / 0.17%')
+  expect(ratioOrPct(99.83, 0.17)).toBe('99.83% / 0.17%')
+  expect(ratioOrPct(0.85, 0.15)).toBe('85% / 15%')
+  expect(ratioOrPct(null, 0.25)).toBe('— / 0.25%')
 })

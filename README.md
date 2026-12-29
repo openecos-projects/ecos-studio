@@ -30,16 +30,26 @@ Pre-verified infrastructure for composable design, including configurable SoC te
 - [ECC Documentation](https://github.com/openecos-projects/ecc)
 
 ### 4. Open Source PDK (`pdk/`)
-Enabling mainstream manufacturing processes.
+Studio and ECC use the mainline ICS55 v2 (9T) data and standard cells.
 - [ICsprout 55nm Open PDK](https://github.com/openecos-projects/icsprout55-pdk)
 
 ---
 
-**Note:** This is the initial release of ECOS Studio components. We are starting by providing these foundational open-source tools to the community. More subprojects and advanced features will be added in the future. Please stay tuned for updates!
+## Download ECOS Studio Alpha
 
-## Download
+For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
+or portable **AppImage** from [Releases](https://github.com/openecos-projects/ecos-studio/releases).
+These are Alpha test builds. To install the Debian package, run
+`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the actual filename.
 
-- [ECOS-Studio AppImage (amd64)](https://github.com/openecos-projects/ecos-studio/releases/latest/)
+The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
+Preview the download and disk requirements, then choose **standard** (~195 MB,
+recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
+corners or **CCS** as needed. The regional routes use CNB and OSS in China
+and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
+components without downloading them twice. The packaged Sizer works as an
+offline seed and stays available to `ecos-ecc` after the AppImage exits.
+See the [installation guide](ecos/docs/user-guide.md#managing-resources).
 
 [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment. For Linux Desktop x86_64 users, you can download the latest ECOS Studio AppImage from the releases page.
 ```shell
@@ -87,11 +97,15 @@ For development, validation, branch, and submodule guidelines, see
 [CONTRIBUTING.md](CONTRIBUTING.md). For GUI and release build details, see
 [ecos/README.md](ecos/README.md).
 
-### CLI Demos
+### GCD demo
+
+The demo runs the bundled GCD design in `ws/gcd` with the ICS55 9T data
+prepared by `make setup`. It uses ECC from `ecc/.venv/bin` or `PATH`.
+Set `ECC_BIN=/absolute/path/to/ecc` to select a packaged runtime.
+Start with a fresh workspace for each run.
 
 ```bash
-make demo-gcd           # GCD example
-make demo-retrosoc      # retroSoC example
+make demo-gcd
 ```
 
 ## Contributing

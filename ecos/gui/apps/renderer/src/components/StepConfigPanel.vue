@@ -253,15 +253,11 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, inject, ref, toRef, watch } from 'vue'
 import { useI18n } from '@/i18n'
 import Textarea from 'primevue/textarea'
-import {
-  formatStepToolName,
-  getStepMetadata,
-  StepEnum,
-  type StepEnum as Step,
-} from '@/api/type'
+import { formatStepToolName, StepEnum, type StepEnum as Step } from '@/api/type'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
@@ -460,7 +456,7 @@ function onReset() {
 const stepTitle = computed(() => {
   const s = currentStep.value
   if (!s) return t('stepConfigPanelStep')
-  return getStepMetadata(s)?.label ?? s
+  return stepTitleFor(s)
 })
 
 const stepHeading = computed(() => {

@@ -3,7 +3,7 @@
     <header class="mpc-preview__heading">
       <div>
         <p class="mpc-preview__eyebrow">{{ t('mpcPreviewSelectedDesign') }}</p>
-        <h3>{{ design.designName }}</h3>
+        <h3 data-user-content>{{ design.designName }}</h3>
       </div>
       <p v-if="design.directory" class="mpc-preview__directory">
         {{ design.directory }}
@@ -21,7 +21,7 @@
           <h5>{{ t('mpcPreviewDesign') }}</h5>
           <dl class="mpc-preview-details">
             <dt>{{ t('mpcPreviewName') }}</dt>
-            <dd>{{ design.designName }}</dd>
+            <dd data-user-content>{{ design.designName }}</dd>
             <dt>{{ t('mpcPreviewDirectory') }}</dt>
             <dd>{{ formatValue(design.directory) }}</dd>
             <dt>DBU</dt>

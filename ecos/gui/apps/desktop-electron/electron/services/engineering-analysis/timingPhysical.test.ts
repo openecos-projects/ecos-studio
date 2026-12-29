@@ -329,6 +329,22 @@ it('honors recorded directories and skips a stale routing database while routing
   })
 })
 
+it('limits timing artifacts to published corners, including an empty publication', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  const current = 'TT_25/TYPICAL'
+  const stale = 'FF_m40/Cbest'
+  await put('sta_ecc/feature/sta.step.json', {
+    sta: { loaded_corners: [current, stale] },
+  })
+  for (const corners of [[current], []]) {
+    await put('sta_ecc/feature/sta_published_corners.json', {
+      schema_version: 1,
+      corners,
+    })
+    expect((await read('timing')).timing?.loadedCorners).toEqual(corners)
+  }
+})
+
 it('uses the legacy STA timing index only when the step lacks coverage', async (ctx) => {
   const { put, read } = await fixture(ctx)
   await put('sta_ecc/analysis/sta_timing_issues.json', {

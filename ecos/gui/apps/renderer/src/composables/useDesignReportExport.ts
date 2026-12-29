@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, onUnmounted, reactive, ref, watch, type Ref } from 'vue'
 import {
   canonicalizeStageName,
@@ -357,7 +358,7 @@ export function useDesignReportExport({
           // ECC persists power_analysis (formerly powerAnalysis). The report
           // extractor groups power metrics under Power.
           const canonical = /^power[ _]?analysis$/i.test(stepName.trim())
-            ? 'Power'
+            ? ui('Power')
             : canonicalizeStageName(stepName)
           const resources =
             typeof stepObj.resources === 'object' && stepObj.resources !== null
@@ -730,8 +731,8 @@ export function useDesignReportExport({
     if (!currentProject.value?.path) {
       showToast({
         severity: 'warn',
-        summary: 'No Workspace Open',
-        detail: 'Open or run a workspace before exporting signoff reports.',
+        summary: ui('No Workspace Open'),
+        detail: ui('Open or run a workspace before exporting signoff reports.'),
       })
       return
     }
@@ -758,15 +759,18 @@ export function useDesignReportExport({
       await navigator.clipboard.writeText(text)
       showToast({
         severity: 'success',
-        summary: 'Copied to Clipboard',
-        detail: `Exported ${selectedFormat.value.toUpperCase()} report copied to clipboard.`,
+        summary: ui('Copied to Clipboard'),
+        detail: ui(
+          'Exported {0} report copied to clipboard.',
+          selectedFormat.value.toUpperCase(),
+        ),
         life: 3000,
       })
       return true
     } catch (err) {
       showToast({
         severity: 'error',
-        summary: 'Clipboard Error',
+        summary: ui('Clipboard Error'),
         detail: errorDetail(err) || 'Failed to copy to clipboard.',
       })
       return false
@@ -785,7 +789,7 @@ export function useDesignReportExport({
     try {
       const api = getDesktopApi()
       const destination = await api.dialog.saveFile({
-        title: `Save ${selectedFormat.value.toUpperCase()} Design Summary`,
+        title: ui('Save {0} Design Summary', selectedFormat.value.toUpperCase()),
         defaultPath,
         content: text,
         filters: [
@@ -801,15 +805,15 @@ export function useDesignReportExport({
 
       showToast({
         severity: 'success',
-        summary: 'Report Saved',
-        detail: `Report written to ${destination}`,
+        summary: ui('Report Saved'),
+        detail: ui('Report written to {0}', destination),
         life: 4000,
       })
       return true
     } catch (err) {
       showToast({
         severity: 'error',
-        summary: 'Save Failed',
+        summary: ui('Save Failed'),
         detail: errorDetail(err) || 'Could not save report file.',
       })
       return false
@@ -835,15 +839,18 @@ export function useDesignReportExport({
 
       showToast({
         severity: 'success',
-        summary: 'All Formats Exported',
-        detail: `Successfully generated .tex, .md, .typ, .csv, and .txt files in ${targetDir}`,
+        summary: ui('All Formats Exported'),
+        detail: ui(
+          'Successfully generated .tex, .md, .typ, .csv, and .txt files in {0}',
+          targetDir,
+        ),
         life: 5000,
       })
       return true
     } catch (err) {
       showToast({
         severity: 'error',
-        summary: 'Batch Export Failed',
+        summary: ui('Batch Export Failed'),
         detail: errorDetail(err) || 'Failed to export all format artifacts.',
       })
       return false

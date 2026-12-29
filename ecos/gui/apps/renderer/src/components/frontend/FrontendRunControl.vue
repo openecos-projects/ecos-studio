@@ -4,7 +4,11 @@
     :class="{ 'frontend-run-footer--compact': compact }"
   >
     <div class="frontend-run-control">
-      <span v-if="!compact" class="frontend-run-status" aria-label="Frontend flow result">
+      <span
+        v-if="!compact"
+        class="frontend-run-status"
+        :aria-label="ui('Frontend flow result')"
+      >
         <span class="status-dot" :class="flowResult === 'success' && 'is-success'" />
         <span class="status-dot" :class="flowResult === 'failed' && 'is-failed'" />
       </span>
@@ -63,6 +67,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { FlowRunModeKey } from '@/composables/useFlowRunMode'
 import { useI18n } from '@/i18n'

@@ -113,6 +113,8 @@ async function verifyStepDispatch(app: ElectronApplication, page: Page) {
     try {
       await drawer.getByRole('button', { name: 'Step actions' }).click()
       await drawer.getByRole('button', { name: label, exact: true }).click()
+      if (command === 'workspace.run')
+        await page.locator('.wb-dialog button.wb-primary').click()
       await expect
         .poll(() => received.evaluate((value) => value.args !== null), { timeout: 15000 })
         .toBe(true)
@@ -160,7 +162,7 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
     const drawer = page.locator('.step-inspector-drawer')
     await page
       .locator('.flow-step-card[data-status=succeeded]')
-      .filter({ has: page.locator('header[title="Pre Floorplan"]') })
+      .filter({ has: page.locator('header[title="Pre-floorplan"]') })
       .click()
     const actions = drawer.getByRole('button', { name: 'Step actions' })
     await page.screenshot({ path: join(launched.outDir, 'step-actions-closed.png') })
@@ -216,21 +218,27 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
       })
       .getByRole('cell')
       .first()
-    const density = Number((await densityCell.innerText()).split('→')[1])
-    expect(Number.isFinite(density)).toBe(true)
-    const preview = recipe.getByRole('row').filter({
-      has: page.getByRole('rowheader', { name: 'floorplan.core_util', exact: true }),
-    })
-    const [current, proposed] = (await preview.getByRole('cell').first().innerText())
+    const [currentDensity, density] = (await densityCell.innerText())
       .split('→')
       .map(Number)
-    expect(current).toBe(0.53)
-    expect(proposed).toBeLessThan(current)
+    expect(Number.isFinite(currentDensity)).toBe(true)
+    expect(Number.isFinite(density)).toBe(true)
+    expect(density).toBeLessThan(currentDensity)
+    // Calibrated ICS55 9T congestion recipes only lower floorplan.core_util when
+    // congestion is confirmed by both DRC > 1 and positive route LA overflow.
+    expect(
+      await recipe
+        .getByRole('row')
+        .filter({
+          has: page.getByRole('rowheader', { name: 'floorplan.core_util', exact: true }),
+        })
+        .count(),
+    ).toBe(0)
     await recipe.getByRole('button', { name: 'Fill Draft' }).click()
     await saveDraft(page, { expectConfirmation: false })
     await expect
       .poll(() => parameters(ws.workspaceDir), { timeout: 30000 })
-      .toEqual({ util: proposed, manual: true, density })
+      .toEqual({ util: 0.53, manual: true, density })
 
     await page.getByRole('button', { name: /^Snapshots/ }).click()
     const snapshot = page
@@ -265,7 +273,7 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
         ?.source_workspace_id,
     ).toBe('ws_active')
     expect(await parameters(join(fixture.root, child))).toEqual({
-      util: proposed,
+      util: 0.53,
       density,
       manual: true,
     })

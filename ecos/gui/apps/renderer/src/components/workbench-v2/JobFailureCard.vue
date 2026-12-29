@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { jumpLabel, type DiagnosticJump } from './diagnosticActions'
 import { isWorkspaceRepairAction, type RemediationAction } from '@ecos-studio/shared'
 import { computed, ref, watch } from 'vue'
@@ -8,6 +9,7 @@ import {
   type FailureDiagnosis,
   type FailureAction,
 } from './failureDiagnosis'
+import { copyFlowLogText } from '../flowLogCopy'
 import { copyText } from './workbenchExport'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
@@ -15,18 +17,14 @@ const props = defineProps<{ diagnosis: FailureDiagnosis }>()
 const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
   bundle: []
+  agent: []
   analysis: []
   fix: [action: FailureAction]
   'inspect-step': [step: string]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
 const { w, label, openSourceLabel } = useWorkbenchI18n()
-const visibleActions = computed(() =>
-  props.diagnosis.actions.filter(
-    (a) => a.ui_target !== 'agent' || isWorkspaceRepairAction(a.id),
-  ),
-)
-const primary = computed(() => visibleActions.value[0])
+const primary = computed(() => props.diagnosis.actions[0])
 const cliCommand = computed(
   () => props.diagnosis.actions.find((action) => action.cli_command)?.cli_command,
 )
@@ -36,7 +34,7 @@ function knownAction(key?: string): key is FailureAction {
 const eccActions = new Map<string, [FailureAction, string, string]>([
   [
     'open_macro_editor',
-    ['open_macros', 'Place macros in Chip Viewer', '在 Chip Viewer 中摆放宏单元'],
+    ['open_macros', 'Place macros in Chip Viewer', '在版图视图中摆放宏单元'],
   ],
   ['run_doctor', ['open_doctor', 'Check tool availability', '检查工具可用性']],
   ['reduce_parallelism', ['open_params', 'Reduce parallelism', '降低并行度']],
@@ -50,6 +48,11 @@ const eccActions = new Map<string, [FailureAction, string, string]>([
 ])
 const coords = computed(() =>
   props.diagnosis.actions.some((a) => a.ui_target === 'chip_viewer.coords'),
+)
+const ask = computed(
+  () =>
+    props.diagnosis.confidence !== 'confirmed' ||
+    props.diagnosis.actions.some((a) => a.tier === 'decision' || a.ui_target === 'agent'),
 )
 function jump(action: RemediationAction): DiagnosticJump {
   return {
@@ -80,7 +83,7 @@ function activate(action?: RemediationAction) {
   )
     return emit('open-source', props.diagnosis.location)
   if (isWorkspaceRepairAction(action.id)) return emit('jump', jump(action))
-  if (action.ui_target === 'agent') return
+  if (action.ui_target === 'agent') return emit('agent')
   if (
     action.ui_target === 'chip_viewer.macro_placement' ||
     action.id === 'open_macro_editor'
@@ -111,8 +114,9 @@ watch(
     feedback.value = ''
   },
 )
-async function copy(text: string) {
-  feedback.value = w((await copyText(text)) ? 'copied' : 'copyFailed')
+async function copy(text: string, report = false) {
+  const copied = report ? (await copyFlowLogText(text)).ok : await copyText(text)
+  feedback.value = w(copied ? 'copied' : 'copyFailed')
 }
 </script>
 
@@ -132,7 +136,8 @@ async function copy(text: string) {
         label('Inferred from log', '根据日志推断')
       }}</span>
       <span v-if="diagnosis.causeStep || diagnosis.step" class="wb-pill"
-        >{{ label('Cause', '根因') }} · {{ diagnosis.causeStep || diagnosis.step }}</span
+        >{{ label('Cause', '根因') }} ·
+        {{ stepTitleFor((diagnosis.causeStep || diagnosis.step)!) }}</span
       >
       <span v-if="diagnosis.substage" class="wb-pill">{{ diagnosis.substage }}</span>
     </div>
@@ -147,7 +152,8 @@ async function copy(text: string) {
       </span>
     </div>
     <p v-if="impacted.length" class="wb-muted">
-      {{ label('Affected steps', '受影响步骤') }} · {{ impacted.join(', ') }}
+      {{ label('Affected steps', '受影响步骤') }} ·
+      {{ impacted.map(stepTitleFor).join(', ') }}
     </p>
     <div class="wb-row">
       <button
@@ -168,7 +174,9 @@ async function copy(text: string) {
         {{ label('Open Step & Configure', '打开步骤详情与配置') }}
       </button>
       <button
-        v-for="a in visibleActions.slice(1)"
+        v-for="a in diagnosis.actions
+          .slice(1)
+          .filter((a) => a.ui_target !== 'agent' || isWorkspaceRepairAction(a.id))"
         :key="a.id"
         class="wb-button"
         @click="activate(a)"
@@ -182,6 +190,15 @@ async function copy(text: string) {
         {{ label('Export Bundle', '导出诊断包') }}
       </button>
       <button
+        v-if="
+          ask && (primary?.ui_target !== 'agent' || isWorkspaceRepairAction(primary?.id))
+        "
+        class="wb-button"
+        @click="emit('agent')"
+      >
+        {{ label('Ask Copilot', '交给 Copilot 排查') }}
+      </button>
+      <button
         v-if="cliCommand"
         class="wb-button"
         :title="cliCommand"
@@ -189,7 +206,7 @@ async function copy(text: string) {
       >
         {{ label('Copy CLI command', '复制 CLI 命令') }}
       </button>
-      <button class="wb-button" @click="copy(formatDiagnosisReport(diagnosis))">
+      <button class="wb-button" @click="copy(formatDiagnosisReport(diagnosis), true)">
         {{ w('report') }}
       </button>
       <span v-if="feedback">{{ feedback }}</span>

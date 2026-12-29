@@ -52,7 +52,7 @@ const sizerReads: ConfigTarget[] = [
   ['routing', 'RT', '-top_routing_layer'],
 ]
 
-// Config reads declared by the pinned ECC tool packages (4aca99e5).
+// Compatibility for catalogs predating firstAffected (ECC 4aca99e5).
 const stepConfigReads = new Map<string, ConfigRead[]>()
 const readsByTool: Record<string, Record<string, ConfigTarget[]>> = {
   ecc: {
@@ -173,9 +173,17 @@ export function computeDownstreamInvalidation(
     .filter(({ param }) => !outputOnly.has(param))
     .map((change) => ({
       ...change,
-      targets: configTargets(change.param),
+      targets: change.firstAffected === undefined ? configTargets(change.param) : [],
     }))
-  if (options?.flowProjectionAvailable === false && edits.length > 0) {
+  const unknownReader = edits.some(
+    ({ firstAffected }) =>
+      firstAffected !== undefined &&
+      (!firstAffected ||
+        !flowStages.some((stage) =>
+          sameFlowStepName(stage.stepId ?? stage.path, firstAffected),
+        )),
+  )
+  if (unknownReader || (options?.flowProjectionAvailable === false && edits.length > 0)) {
     return {
       changes,
       affectedSteps: [],
@@ -190,6 +198,7 @@ export function computeDownstreamInvalidation(
     const tool = stage.tool?.toLowerCase().replace(/^ecc[_-]/, '')
     const reads = stepConfigReads.get(`${tool}:${eccFlowStepKey(id)}`)
     return edits.some((change) => {
+      if (change.firstAffected) return sameFlowStepName(id, change.firstAffected)
       if (isStepScopedParameter(change.param))
         return eccFlowStepKey(id) === eccFlowStepKey(change.persistedStepId)
       return (

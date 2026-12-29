@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ const testState = vi.hoisted(() => ({
   themeStore: vi.fn(),
   toggleTheme: vi.fn(),
   desktopApi: {
+    copilot: {},
     window: {
       isMaximized: vi.fn().mockResolvedValue(false),
       onMaximizedChanged: vi.fn(() => () => undefined),
@@ -40,6 +42,7 @@ import { useI18n } from '@/i18n'
 import { appMenuActionIds } from '@ecos-studio/shared'
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.clearAllMocks()
   testState.themeStore.mockReturnValue({
     themeName: 'light',
@@ -49,10 +52,11 @@ beforeEach(() => {
   testState.route.query = {}
 })
 
+afterEach(() => {})
+
 describe('TopBar title', () => {
-  it('emits the command palette action and omits any Agent button', async () => {
+  it('emits the command palette action', async () => {
     const wrapper = mount(TopBar)
-    expect(wrapper.find('[aria-label="ECOS Agent"]').exists()).toBe(false)
     expect(wrapper.find('.topbar-center button').exists()).toBe(false)
     await wrapper.get('.topbar-right .command-trigger-btn').trigger('click')
     expect(wrapper.emitted('open-command-palette')).toHaveLength(1)
@@ -81,6 +85,48 @@ describe('TopBar title', () => {
     wrapper.unmount()
     testState.route.path = '/workspace/demo'
     testState.route.query = {}
+  })
+
+  it.each(['/', '/projects', '/workspace/projects', '/tools', '/ecc'])(
+    'shows a clickable retained workspace pill on %s and emits open-workspace',
+    async (routePath) => {
+      testState.route.path = routePath
+      testState.route.query = {
+        projectRoot: '/work/unrelated',
+        projectName: 'unrelated',
+      }
+      const wrapper = mount(TopBar, {
+        props: {
+          hasWorkspace: false,
+          workspacePath: '/work/gcd/ws_0036',
+          projectName: 'ws_0036',
+        },
+      })
+
+      const returnButton = wrapper.get('.topbar-center button.project-name-return')
+      expect(returnButton.text()).toBe('gcd / ws_0036')
+      expect(returnButton.attributes('title')).toContain('gcd / ws_0036')
+      await returnButton.trigger('click')
+      expect(wrapper.emitted('open-workspace')).toHaveLength(1)
+
+      wrapper.unmount()
+    },
+  )
+
+  it('renders a static project-name span rather than a return button while on an active workspace route', () => {
+    testState.route.path = '/workspace/home'
+    const wrapper = mount(TopBar, {
+      props: {
+        hasWorkspace: true,
+        workspacePath: '/work/gcd/ws_0036',
+        projectName: 'ws_0036',
+      },
+    })
+
+    expect(wrapper.get('.topbar-center .project-name').text()).toBe('gcd / ws_0036')
+    expect(wrapper.find('.topbar-center button.project-name-return').exists()).toBe(false)
+
+    wrapper.unmount()
   })
 })
 
@@ -370,5 +416,45 @@ describe('TopBar theme palette', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+})
+
+describe('TopBar Copilot toggle', () => {
+  it('opens and closes the drawer with an accessible pressed state', async () => {
+    const wrapper = mount(TopBar)
+    const copilot = wrapper.get('button[aria-label="EDA Copilot"]')
+    expect(copilot.attributes('aria-pressed')).toBe('false')
+    expect(copilot.find('.ri-sparkling-2-line').exists()).toBe(true)
+    await copilot.trigger('click')
+    expect(copilot.attributes('aria-pressed')).toBe('true')
+    await copilot.trigger('click')
+    expect(copilot.attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
+  })
+})
+
+describe('TopBar locale toggle', () => {
+  afterEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  it('renders a globe language toggle directly to the right of Appearance and switches locales', async () => {
+    const wrapper = mount(TopBar)
+    const palette = wrapper.get('.theme-palette-btn')
+    const localeBtn = wrapper.get('.topbar-locale-btn')
+    expect(palette.element.nextElementSibling).toBe(localeBtn.element)
+    expect(localeBtn.find('.ri-global-line').exists()).toBe(true)
+    expect(localeBtn.text()).toBe('ZH')
+    expect(localeBtn.attributes('aria-label')).toBe('Switch language to Chinese')
+
+    await localeBtn.trigger('click')
+    expect(useI18n().locale.value).toBe('zh-CN')
+    expect(localeBtn.text()).toBe('EN')
+    expect(localeBtn.attributes('aria-label')).toBe('切换为英语')
+
+    await localeBtn.trigger('click')
+    expect(useI18n().locale.value).toBe('en')
+    expect(localeBtn.text()).toBe('ZH')
+    wrapper.unmount()
   })
 })

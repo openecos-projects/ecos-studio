@@ -90,10 +90,18 @@ pub(crate) fn categories<'a>(
             .items
             .push(MapItem {
                 label: item_label,
-                source: MapSource::Geometry(path.clone()),
+                source: MapSource::Geometry(path.clone(), map_kind(kind)),
             });
     }
     groups.into_values().collect()
+}
+
+fn map_kind(kind: &str) -> GeometryMapKind {
+    match kind {
+        "ir" => GeometryMapKind::Ir,
+        "power" => GeometryMapKind::Power,
+        _ => GeometryMapKind::Grid,
+    }
 }
 
 pub fn load(path: &Path) -> Result<HeatmapData> {
@@ -165,11 +173,7 @@ pub fn load(path: &Path) -> Result<HeatmapData> {
             (rows, cols),
             values,
             layout,
-            if meta["kind"] == "power" {
-                GeometryMapKind::Power
-            } else {
-                GeometryMapKind::Grid
-            },
+            map_kind(meta["kind"].as_str().unwrap_or_default()),
             (minimum, maximum),
         ))
     }

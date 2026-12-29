@@ -1,7 +1,13 @@
-import type { EccRuntimeOperation, EccWorkspaceCreateRequest } from '@ecos-studio/shared'
+import type {
+  EccRuntimeOperation,
+  EccWorkspaceCreateRequest,
+  EccWorkspaceCreateValidationRequest,
+} from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
 import {
   access,
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -29,7 +35,7 @@ describeReal('ECC CLI runtime real integration', () => {
   afterAll(async () => {
     await Promise.allSettled(services.map((service) => service.shutdown()))
     if (testRoot && process.env.ECOS_REAL_ECC_KEEP !== '1') {
-      await rm(testRoot, { force: true, recursive: true })
+      await removeTree(testRoot)
     }
   })
 
@@ -55,7 +61,7 @@ describeReal('ECC CLI runtime real integration', () => {
         { inputId: 'sdc', role: 'sdc' },
       ]
       request.workspaceBindings.inputs = { rtl, sdc: scaffold.sdcFile }
-      const { commandId: _commandId, ...check } = request
+      const check = previewRequest(request)
 
       const before = await treeContents(root)
       const checked = await service.validateWorkspaceCreate(check)
@@ -76,7 +82,7 @@ describeReal('ECC CLI runtime real integration', () => {
       )
     } finally {
       await service.shutdown()
-      await rm(root, { force: true, recursive: true })
+      await removeTree(root)
     }
   }, 120_000)
 
@@ -97,11 +103,8 @@ describeReal('ECC CLI runtime real integration', () => {
         projectType: 'backend',
         type: 'create',
       })
-      const { commandId: _commandId, ...request } = workspaceRequest(
-        projectRoot,
-        join(projectRoot, 'ws_0001'),
-        pdkRoot,
-        rtl,
+      const request = previewRequest(
+        workspaceRequest(projectRoot, join(projectRoot, 'ws_0001'), pdkRoot, rtl),
       )
       request.workspaceSpec.parameters = { 'design.frequency_mhz': 50 }
       const before = await treeContents(projectRoot)
@@ -242,7 +245,7 @@ describeReal('ECC CLI runtime real integration', () => {
     } finally {
       await service.shutdown()
       if (process.env.ECOS_REAL_ECC_KEEP !== '1') {
-        await rm(root, { force: true, recursive: true })
+        await removeTree(root)
       }
     }
   }, 120_000)
@@ -275,6 +278,14 @@ describeReal('ECC CLI runtime real integration', () => {
     )
 
     const request = workspaceRequest(projectRoot, workspaceRoot, pdkRoot, rtl)
+    // Bind an explicit primary clock for the frequency-ownership check below.
+    // An untouched project placeholder is intentionally dropped on workspace creation.
+    const sdc = join(projectRoot, 'timing_constraints_template.tcl')
+    request.workspaceSpec.inputs = [
+      { inputId: 'rtl', role: 'rtl' },
+      { inputId: 'sdc', role: 'sdc' },
+    ]
+    request.workspaceBindings.inputs = { rtl, sdc }
     const created = await service.createWorkspace(request)
     expect(created).toMatchObject({
       directory: workspaceRoot,
@@ -476,6 +487,14 @@ function createService(wrapper: string): EccCliRuntimeService {
   })
 }
 
+function previewRequest(request: EccWorkspaceCreateRequest) {
+  const draft: EccWorkspaceCreateValidationRequest & { commandId?: string } = {
+    ...request,
+  }
+  delete draft.commandId
+  return draft
+}
+
 function workspaceRequest(
   projectRoot: string,
   targetDirectory: string,
@@ -553,4 +572,26 @@ function requiredRevision(value: { workspaceRevision?: number }): number {
     throw new Error('Workspace revision is unavailable')
   }
   return Number(value.workspaceRevision)
+}
+
+async function unsealDirectoryTree(root: string): Promise<void> {
+  let info
+  try {
+    info = await lstat(root)
+  } catch {
+    return
+  }
+  if (!info.isDirectory()) return
+  await chmod(root, 0o700).catch(() => undefined)
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => unsealDirectoryTree(join(root, entry.name))),
+  )
+}
+
+async function removeTree(root: string): Promise<void> {
+  await unsealDirectoryTree(root)
+  await rm(root, { force: true, recursive: true })
 }

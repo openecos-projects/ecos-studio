@@ -155,6 +155,12 @@ impl LoadedViewer {
                     }
                     WireObject::Via(via) => {
                         let (_, parts) = self.via_parts(shape, self.db.owner_for_shape(shape)?);
+                        let canonical_id =
+                            canonical_via_target_id(&self.db, target.shape_id, &parts)?;
+                        let target = Target {
+                            shape_id: canonical_id,
+                            ..target
+                        };
                         let id = self.wires.track_via(target, via);
                         self.wires.register_via_parts(id, parts.iter().copied());
                         (id, WirePick::Via(id))
@@ -375,5 +381,395 @@ impl LoadedViewer {
             }
             _ => None,
         }
+    }
+}
+
+fn canonical_via_target_id(
+    db: &ChipViewDb,
+    clicked_id: ShapeId,
+    parts: &[ShapeId],
+) -> Option<ShapeId> {
+    if db.snapshot().manifest().schema_version != chipgeom_format::GEOMETRY_SCHEMA_VERSION_V2 {
+        return Some(clicked_id);
+    }
+    let next_physical = db
+        .snapshot()
+        .meta_records()
+        .first()
+        .map(|meta| meta.next_shape_id)?;
+    let mut physical = parts
+        .iter()
+        .copied()
+        .filter(|part_id| *part_id < next_physical);
+    let canonical = physical.next()?;
+    if physical.next().is_some() {
+        return None;
+    }
+    Some(canonical)
+}
+
+#[cfg(test)]
+mod v2_canvas_tests {
+    use super::*;
+    use bytemuck::Pod;
+    use chipgeom_format::{
+        GeometryDeltaRecord, GeometryFileHeader, GeometryFileKind, GeometryMetaRecord,
+        GeometryNameRecord, GeometrySidMapRecord, InstanceRecord, MasterGeomRecord,
+        MasterLocalRectRecord, ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord,
+        WireSegmentRecord, GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC,
+        GEOMETRY_SCHEMA_VERSION_V2, VIA_LOCAL_RECT_BOTTOM, VIA_LOCAL_RECT_CUT, VIA_LOCAL_RECT_TOP,
+    };
+
+    fn write_v2_bin<T: Pod>(path: &Path, kind: GeometryFileKind, records: &[T], reserved0: u64) {
+        let raw = bytemuck::cast_slice::<T, u8>(records);
+        let hdr = GeometryFileHeader {
+            magic: GEOMETRY_FILE_MAGIC,
+            schema_version: GEOMETRY_SCHEMA_VERSION_V2,
+            header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
+            file_kind: kind as u16,
+            flags: 0,
+            record_size: core::mem::size_of::<T>() as u32,
+            record_count: records.len() as u64,
+            payload_size: raw.len() as u64,
+            reserved0,
+            reserved1: 0,
+        };
+        let mut bytes = bytemuck::bytes_of(&hdr).to_vec();
+        bytes.extend_from_slice(raw);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn build_native_v2_via_snapshot(dir: &Path, duplicate_via_key: bool) -> PathBuf {
+        let mut name_bytes = Vec::new();
+        let mut name_records = Vec::new();
+        let mut add_name = |kind: OwnerType, owner_id: u64, s: &str| -> u32 {
+            let off = name_bytes.len() as u64;
+            name_bytes.extend_from_slice(s.as_bytes());
+            name_records.push(GeometryNameRecord {
+                owner_type: kind as u8,
+                owner_id,
+                name_offset: off,
+                name_size: s.len() as u32,
+                ..Default::default()
+            });
+            name_records.len() as u32
+        };
+
+        let routed_via_owner = ((OwnerType::NetWireSegment as u64) << 56) | 10;
+        let pin_via_owner = ((OwnerType::InstancePinPortShape as u64) << 56) | 11;
+        add_name(OwnerType::Via, routed_via_owner, "sig0");
+        add_name(OwnerType::Via, pin_via_owner, "pin0");
+        let via_local = add_name(
+            OwnerType::None,
+            0,
+            "via:V23 master:V23 bottom:MET2 cut:VIA2 top:MET3",
+        );
+
+        let via_rects = [
+            ViaLocalRectRecord {
+                layer_id: 2,
+                part: VIA_LOCAL_RECT_BOTTOM,
+                local_rect: Rect32 {
+                    lx: -5,
+                    ly: -5,
+                    hx: 5,
+                    hy: 5,
+                },
+                ..Default::default()
+            },
+            ViaLocalRectRecord {
+                layer_id: 3,
+                part: VIA_LOCAL_RECT_CUT,
+                local_rect: Rect32 {
+                    lx: -2,
+                    ly: -2,
+                    hx: 2,
+                    hy: 2,
+                },
+                ..Default::default()
+            },
+            ViaLocalRectRecord {
+                layer_id: 4,
+                part: VIA_LOCAL_RECT_TOP,
+                local_rect: Rect32 {
+                    lx: -6,
+                    ly: -6,
+                    hx: 6,
+                    hy: 6,
+                },
+                ..Default::default()
+            },
+        ];
+        let vias = [ViaMasterGeomRecord {
+            via_master_id: 0,
+            local_name_id: via_local,
+            rect_first: 0,
+            rect_count: 3,
+            local_bbox: Rect32 {
+                lx: -6,
+                ly: -6,
+                hx: 6,
+                hy: 6,
+            },
+            ..Default::default()
+        }];
+        let mut via_instances = vec![
+            ViaInstanceRecord {
+                owner_id: routed_via_owner,
+                path0: 1,
+                path1: 2,
+                path2: 3,
+                via_master_id: 0,
+                x: 100,
+                y: 200,
+                orient: 0,
+                ..Default::default()
+            },
+            ViaInstanceRecord {
+                owner_id: pin_via_owner,
+                path0: 0,
+                path1: 0,
+                path2: 0,
+                via_master_id: 0,
+                x: 300,
+                y: 400,
+                orient: 0,
+                ..Default::default()
+            },
+        ];
+        if duplicate_via_key {
+            via_instances.push(ViaInstanceRecord {
+                owner_id: routed_via_owner,
+                path0: 1,
+                path1: 2,
+                path2: 3,
+                via_master_id: 0,
+                x: 150,
+                y: 250,
+                orient: 0,
+                ..Default::default()
+            });
+        }
+
+        let via_base = 1u64;
+        let next_shape_id = via_base + via_instances.len() as u64;
+        let meta = GeometryMetaRecord {
+            name_record_count: name_records.len() as u64,
+            name_payload_size: name_bytes.len() as u64,
+            next_shape_id,
+            ..Default::default()
+        };
+
+        write_v2_bin(
+            &dir.join("geometry.meta.bin"),
+            GeometryFileKind::Meta,
+            &[meta],
+            0,
+        );
+        write_v2_bin::<ShapeRecord>(
+            &dir.join("geometry.shapes.bin"),
+            GeometryFileKind::Shapes,
+            &[],
+            0,
+        );
+        write_v2_bin::<OwnerRef>(
+            &dir.join("geometry.owners.bin"),
+            GeometryFileKind::Owners,
+            &[],
+            0,
+        );
+        write_v2_bin::<u8>(
+            &dir.join("geometry.payload.bin"),
+            GeometryFileKind::Payload,
+            &[],
+            0,
+        );
+        write_v2_bin(
+            &dir.join("geometry.names.bin"),
+            GeometryFileKind::Names,
+            &name_bytes,
+            0,
+        );
+        write_v2_bin(
+            &dir.join("geometry.name_index.bin"),
+            GeometryFileKind::NameIndex,
+            &name_records,
+            0,
+        );
+        write_v2_bin::<GeometrySidMapRecord>(
+            &dir.join("geometry.sidmap.bin"),
+            GeometryFileKind::SidMap,
+            &[],
+            0,
+        );
+        write_v2_bin::<GeometryDeltaRecord>(
+            &dir.join("geometry.delta.bin"),
+            GeometryFileKind::Delta,
+            &[],
+            0,
+        );
+        write_v2_bin::<WireSegmentRecord>(
+            &dir.join("geometry.wires.bin"),
+            GeometryFileKind::Wires,
+            &[],
+            0,
+        );
+        write_v2_bin::<MasterGeomRecord>(
+            &dir.join("geometry.masters.geom.bin"),
+            GeometryFileKind::MasterGeomTable,
+            &[],
+            0,
+        );
+        write_v2_bin::<MasterLocalRectRecord>(
+            &dir.join("geometry.masters.rects.bin"),
+            GeometryFileKind::MasterGeomRects,
+            &[],
+            0,
+        );
+        write_v2_bin(
+            &dir.join("geometry.vias.geom.bin"),
+            GeometryFileKind::ViaGeomTable,
+            &vias,
+            0,
+        );
+        write_v2_bin(
+            &dir.join("geometry.vias.rects.bin"),
+            GeometryFileKind::ViaGeomRects,
+            &via_rects,
+            0,
+        );
+        write_v2_bin::<InstanceRecord>(
+            &dir.join("geometry.instances.bin"),
+            GeometryFileKind::Instances,
+            &[],
+            0,
+        );
+        write_v2_bin(
+            &dir.join("geometry.vias.bin"),
+            GeometryFileKind::ViaInstances,
+            &via_instances,
+            via_base,
+        );
+
+        std::fs::write(
+            dir.join("geometry.layers.txt"),
+            "layer_id\torder\ttype\tdirection\twidth\tpitch_x\tpitch_y\tname\n\
+             2\t2\trouting\thorizontal\t10\t20\t20\tMET2\n\
+             3\t3\tcut\tunknown\t4\t0\t0\tVIA2\n\
+             4\t4\trouting\tvertical\t10\t20\t20\tMET3\n",
+        )
+        .unwrap();
+        for (name, header) in [
+            ("geometry.sites.txt", "name\tclass\tsymmetry\torient\twidth\theight\tis_overlap\n"),
+            ("geometry.masters.txt", "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\n"),
+            ("geometry.vias.txt", "name\tmaster\ttype\trule\tbottom\tcut\ttop\tcut_width\tcut_height\tcut_spacing_x\tcut_spacing_y\tenclosure_bottom_x\tenclosure_bottom_y\tenclosure_top_x\tenclosure_top_y\trows\tcols\tdefault\n"),
+            ("geometry.grids.txt", "type\tindex\tdirection\tstart\tstep\tcount\twidth\tlayers\n"),
+            ("geometry.connectivity.txt", "net\tkind\tendpoint_type\tinstance\tpin\tmaster\tpin_direction\n"),
+            ("geometry.nets.txt", "name\tkind\n"),
+            ("geometry.buses.txt", "name\ttype\tleft\tright\tnet_count\tpin_count\tnets\tpins\n"),
+            ("geometry.groups.txt", "name\tregion\tinstance_count\tinstances\n"),
+        ] {
+            std::fs::write(dir.join(name), header).unwrap();
+        }
+        let manifest = dir.join("geometry.manifest");
+        std::fs::write(
+            &manifest,
+            format!(
+                "schema_version=2\n\
+                 shape_count=0\n\
+                 owner_count=0\n\
+                 payload_size=0\n\
+                 wire_count=0\n\
+                 instance_count=0\n\
+                 via_instance_count={}\n\
+                 master_geom_count=0\n\
+                 via_geom_count=1\n\
+                 meta=geometry.meta.bin\n\
+                 shapes=geometry.shapes.bin\n\
+                 owners=geometry.owners.bin\n\
+                 payload=geometry.payload.bin\n\
+                 names=geometry.names.bin\n\
+                 name_index=geometry.name_index.bin\n\
+                 sidmap=geometry.sidmap.bin\n\
+                 delta=geometry.delta.bin\n\
+                 wires=geometry.wires.bin\n\
+                 masters_geom=geometry.masters.geom.bin\n\
+                 masters_rects=geometry.masters.rects.bin\n\
+                 vias_geom=geometry.vias.geom.bin\n\
+                 vias_rects=geometry.vias.rects.bin\n\
+                 instances=geometry.instances.bin\n\
+                 via_instances=geometry.vias.bin\n\
+                 layers=geometry.layers.txt\n\
+                 sites=geometry.sites.txt\n\
+                 masters=geometry.masters.txt\n\
+                 vias=geometry.vias.txt\n\
+                 grids=geometry.grids.txt\n\
+                 connectivity=geometry.connectivity.txt\n\
+                 nets=geometry.nets.txt\n\
+                 buses=geometry.buses.txt\n\
+                 groups=geometry.groups.txt\n",
+                via_instances.len(),
+            ),
+        )
+        .unwrap();
+        manifest
+    }
+
+    #[test]
+    fn v2_via_parts_always_resolve_to_canonical_physical_shape_id_and_signature_covers_v2_files() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "chip-viewer-native-v2-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = build_native_v2_via_snapshot(&dir, false);
+        let db = ChipViewDb::open(&manifest).unwrap();
+
+        // Physical IDs: routed via = 1, pin via = 2, next_shape_id = 3.
+        // Synthetic extra parts for routed via = 3 (cut), 4 (top).
+        let parts = [1u64, 3, 4];
+        for clicked in parts {
+            assert_eq!(
+                canonical_via_target_id(&db, clicked, &parts),
+                Some(1),
+                "clicking via part {clicked} must emit canonical physical shape_id 1"
+            );
+        }
+
+        // Reload signature includes all 7 v2 binary side files.
+        let sig = snapshot_signature_for_db(&db);
+        let paths: Vec<_> = sig.files.iter().map(|(p, _)| p.as_path()).collect();
+        for required in [
+            "geometry.manifest",
+            "geometry.wires.bin",
+            "geometry.masters.geom.bin",
+            "geometry.masters.rects.bin",
+            "geometry.vias.geom.bin",
+            "geometry.vias.rects.bin",
+            "geometry.instances.bin",
+            "geometry.vias.bin",
+        ] {
+            assert!(
+                paths.iter().any(|p| p.ends_with(required)),
+                "reload signature must track {required}"
+            );
+        }
+
+        // Ambiguous v2 via key (two physical IDs < next_shape_id) is rejected for editing!
+        let dir_dup = std::env::temp_dir().join(format!(
+            "chip-viewer-native-v2-dup-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir_dup).unwrap();
+        let manifest_dup = build_native_v2_via_snapshot(&dir_dup, true);
+        let db_dup = ChipViewDb::open(&manifest_dup).unwrap();
+        assert_eq!(canonical_via_target_id(&db_dup, 1, &[1, 3, 4, 5]), None);
+
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir_dup).unwrap();
     }
 }

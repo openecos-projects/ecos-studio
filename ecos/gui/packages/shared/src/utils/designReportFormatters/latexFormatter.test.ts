@@ -7,8 +7,8 @@ describe('latexFormatter', () => {
     workspacePath: '/projects/gcd/ws_001',
     parameters: {
       Design: 'gcd_core',
-      PDK: 'ic55',
-      PDK_VERSION: 'v0.12.0',
+      PDK: 'ics55',
+      PDK_VERSION: 'v2.0.0',
       ECC_TOOL: 'ecc-fe',
       ECC_VERSION: '1.4.2',
       ECOS_STUDIO_VERSION: '0.1.0-alpha.8',

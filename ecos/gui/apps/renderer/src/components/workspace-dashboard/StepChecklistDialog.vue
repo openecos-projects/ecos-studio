@@ -2,7 +2,7 @@
   <Dialog
     :visible="true"
     modal
-    :header="`${step.label} — Checklist Details`"
+    :header="ui('{0} — Checklist Details', step.label)"
     :style="{ width: 'min(800px, calc(100vw - 32px))' }"
     :draggable="false"
     @update:visible="$emit('close')"
@@ -27,11 +27,14 @@
         <small>{{ finding.category }}</small>
         <p>{{ finding.summary }}</p>
         <p v-if="finding.reconciled">
-          Reconciled with committed flow: {{ finding.reconciled.previousState }} → pass
-          ({{ finding.reconciled.committedFlowState }})
+          {{ ui('Reconciled with committed flow:') }}
+          {{ finding.reconciled.previousState }} {{ ui('→ pass (')
+          }}{{ finding.reconciled.committedFlowState }})
         </p>
         <button type="button" @click="void toggleFinding(finding.id)">
-          {{ expandedFindingId === finding.id ? 'Hide evidence' : 'View evidence' }}
+          {{
+            expandedFindingId === finding.id ? ui('Hide evidence') : ui('View evidence')
+          }}
         </button>
         <template v-if="expandedFindingId === finding.id">
           <div v-if="expandedEvidence?.status === 'ready'" class="checklist-evidence">
@@ -47,15 +50,19 @@
           <p v-else-if="expandedEvidence?.status === 'unavailable'">
             {{ checklistEvidenceLabel(expandedEvidence.code) }}
           </p>
-          <p v-else role="status">Loading evidence…</p>
+          <p v-else role="status">{{ ui('Loading evidence…') }}</p>
         </template>
       </section>
-      <p v-if="!step.checklist.length">No checklist detail is available for this step.</p>
+      <p v-if="!step.checklist.length">
+        {{ ui('No checklist detail is available for this step.') }}
+      </p>
     </div>
   </Dialog>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'

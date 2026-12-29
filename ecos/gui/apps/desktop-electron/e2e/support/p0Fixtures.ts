@@ -405,7 +405,7 @@ async function writeClockTree(geometry: string) {
   // different physical owners, so mark the optional owner links unassigned.
   const source = join(
     repoRoot,
-    'ecos/chip-viewer/crates/chipgeom-reader/testdata/clock_tree_gcd20_cts',
+    'ecos/chip-viewer/crates/chipgeom-reader/testdata/clock_tree_gcd_9t_cts',
   )
   const manifest = ['clock_tree_schema_version=1']
   for (const part of ['meta', 'nodes', 'edges', 'timing', 'strings']) {
@@ -640,13 +640,15 @@ export async function seedLargeDataEngineeringArtifacts(workspaceDir: string) {
   await writeTimingArtifacts(stepDir('sta'), snapshot)
   await writeJson(join(stepDir('cts'), 'feature/cts.step.json'), {
     cts: {
-      buffer_num: 3,
+      buffer_num: 4,
       max_level_of_clock_tree: 2,
       clock_path_max_buffer: 2,
       timing_quality: {
         availability: 'available',
         clock_count: 1,
-        clocks: [{ clock: 'clk', sink_count: 36, optimized_skew_ns: 0.08 }],
+        clocks: [
+          { clock: 'clk', sink_count: 36, optimized_skew_ns: 0.35402046275733734 },
+        ],
       },
     },
   })

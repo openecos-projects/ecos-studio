@@ -66,7 +66,9 @@
         </span>
         <span
           class="frontend-experimental-pill"
-          title="Chip frontend design is under rapid iteration and may be unstable."
+          :title="
+            ui('Chip frontend design is under rapid iteration and may be unstable.')
+          "
           >Experimental</span
         >
       </div>
@@ -74,8 +76,8 @@
         <button type="button" class="run-btn" @click="continueFrontendFlow">
           {{
             nextPendingStep
-              ? `Continue: ${labelForStep(nextPendingStep.name)}`
-              : 'Review Flow'
+              ? ui('Continue: {0}', labelForStep(nextPendingStep.name))
+              : ui('Review Flow')
           }}
         </button>
         <button type="button" class="workbench-action" @click="openWorkspaceStep('src')">
@@ -93,6 +95,11 @@
         </button>
       </div>
       <div v-else class="header-actions">
+        <FrontendResultBadges
+          v-if="activeTab !== 'qor'"
+          :coverage="currentStepQor"
+          :no-clock="handoffClock.noClock"
+        />
         <button
           v-if="isReviewStep"
           type="button"
@@ -100,7 +107,7 @@
           :disabled="!workspaceRuntimeReady"
           @click="reviewSetupFocus = 'default'"
         >
-          <i aria-hidden="true" class="ri-equalizer-line"></i> Configure
+          <i aria-hidden="true" class="ri-equalizer-line"></i> {{ ui('Configure') }}
         </button>
         <button
           v-if="isReviewStep && !runBusy"
@@ -110,11 +117,11 @@
             !workspaceRuntimeReady ||
             isFlowExecutionActiveForWorkspace(currentProject?.path || '')
           "
-          title="Check inputs and tools, then run all seven RTL checks"
+          :title="ui('Check inputs and tools, then run all seven RTL checks')"
           @click="reviewSetupFocus = 'all'"
         >
-          <i class="ri-play-list-2-line" aria-hidden="true"></i> Run all
-          {{ reviewChecks.length }}
+          <i class="ri-play-list-2-line" aria-hidden="true"></i>
+          {{ t('frontendReviewRunAll', { count: reviewChecks.length }) }}
         </button>
         <button
           v-if="!isSimStep && !isGlobalSrcView"
@@ -136,12 +143,14 @@
           ></i>
           {{
             runBusy
-              ? `Cancel ${runPhaseDisplayLabel(runPhase)}`
+              ? ui('Cancel {0}', runPhaseDisplayLabel(runPhase))
               : selectedSection
                 ? isPrepareStep
-                  ? 'Run Prepare'
-                  : 'Run ' + selectedAction?.label
-                : 'Run'
+                  ? ui('Run Prepare')
+                  : t('frontendReviewRunSelected', {
+                      check: ui(selectedAction?.label ?? ''),
+                    })
+                : ui('Run')
           }}
         </button>
         <button
@@ -180,21 +189,21 @@
     </div>
 
     <div v-else-if="isHomeView" class="home-overview-scroll">
-      <section class="home-summary-grid" aria-label="Frontend workspace summary">
+      <section class="home-summary-grid" :aria-label="ui('Frontend workspace summary')">
         <div class="summary-tile">
-          <span>Workspace</span>
+          <span>{{ ui('Workspace') }}</span>
           <strong :title="stepTitle">{{ stepTitle }}</strong>
         </div>
         <div class="summary-tile">
-          <span>Progress</span>
+          <span>{{ ui('Progress') }}</span>
           <strong class="tabular-nums">{{ completedCount }}/{{ steps.length }}</strong>
         </div>
         <div class="summary-tile">
-          <span>Status</span>
+          <span>{{ ui('Status') }}</span>
           <strong>{{ currentOverallState }}</strong>
         </div>
         <div class="summary-tile">
-          <span>Next Step</span>
+          <span>{{ ui('Next Step') }}</span>
           <button
             v-if="nextPendingStep"
             type="button"
@@ -211,10 +220,10 @@
       <section
         ref="flowPipeline"
         class="home-card"
-        aria-label="Frontend flow pipeline"
+        :aria-label="ui('Frontend flow pipeline')"
         tabindex="-1"
       >
-        <h2 class="home-card-heading">Flow Pipeline</h2>
+        <h2 class="home-card-heading">{{ ui('Flow Pipeline') }}</h2>
         <div v-if="steps.length" class="home-flow-steps">
           <button
             v-for="step in steps"
@@ -239,13 +248,13 @@
           </button>
         </div>
         <p v-else class="home-flow-state" role="status">
-          {{ loading ? 'Loading flow…' : 'No flow steps available.' }}
+          {{ loading ? ui('Loading flow…') : ui('No flow steps available.') }}
         </p>
       </section>
 
       <div class="home-details-grid">
         <section class="home-card">
-          <h2 class="home-card-heading">Frontend Configuration</h2>
+          <h2 class="home-card-heading">{{ ui('Frontend Configuration') }}</h2>
           <div v-if="parametersLoaded" class="frontend-config-grid">
             <div
               v-for="item in frontendConfigItems"
@@ -272,25 +281,25 @@
             />
             <span>{{
               parametersLoading
-                ? 'Loading configuration...'
-                : 'Configuration unavailable.'
+                ? ui('Loading configuration...')
+                : ui('Configuration unavailable.')
             }}</span>
           </div>
         </section>
 
         <section class="home-card">
-          <h2 class="home-card-heading">Quick Inspection &amp; Runtime</h2>
+          <h2 class="home-card-heading">{{ ui('Quick Inspection & Runtime') }}</h2>
           <div class="home-inspection-metrics">
             <div class="frontend-config-item">
-              <span>Latest Tool</span>
+              <span>{{ ui('Latest Tool') }}</span>
               <strong class="frontend-config-value" :title="latestActiveTool">{{
                 latestActiveTool
               }}</strong>
             </div>
             <div class="frontend-config-item">
-              <span>{{ isGenericRtl ? 'Design Type' : 'Simulation' }}</span>
+              <span>{{ isGenericRtl ? ui('Design Type') : ui('Simulation') }}</span>
               <strong class="frontend-config-value">{{
-                isGenericRtl ? 'General RTL' : simStepState
+                isGenericRtl ? ui('General RTL') : simStepState
               }}</strong>
             </div>
           </div>
@@ -301,7 +310,7 @@
               @click="openWorkspaceStep('src')"
             >
               <i class="ri-code-s-slash-line" aria-hidden="true" />
-              Open RTL Sources
+              {{ ui('Open RTL Sources') }}
             </button>
             <button
               v-if="!isGenericRtl"
@@ -310,7 +319,7 @@
               @click="openWorkspaceStep('wave')"
             >
               <i class="ri-pulse-line" aria-hidden="true" />
-              Open Waveforms
+              {{ ui('Open Waveforms') }}
             </button>
             <button
               type="button"
@@ -318,7 +327,7 @@
               @click="router.push('/projects')"
             >
               <i class="ri-folder-line" aria-hidden="true" />
-              Project Hub
+              {{ ui('Project Hub') }}
             </button>
           </div>
         </section>
@@ -332,14 +341,14 @@
           class="state-panel"
         >
           <i class="ri-file-list-3-line"></i>
-          <span>No flow step selected.</span>
+          <span>{{ ui('No flow step selected.') }}</span>
         </div>
 
         <div v-else class="detail-content">
           <section v-if="!isGlobalSrcView && !isGlobalWaveView" class="step-compact-meta">
             <div>
               <span>{{
-                snapshot ? 'Full Review' : isReviewStep ? 'Review run' : 'Status'
+                ui(snapshot ? 'Full Review' : isReviewStep ? 'Review run' : 'Status')
               }}</span>
               <strong :class="stateClass(currentStepDisplayState)">{{
                 currentStepDisplayState
@@ -353,11 +362,15 @@
                 limited: reviewPassed < reviewChecks.length || reviewScope.warning.value,
               }"
             >
-              <span>{{ reviewScope.warning.value ? 'Recorded checks' : 'Checks' }}</span>
-              <strong>{{ reviewPassed }}/{{ reviewChecks.length }} passed</strong>
+              <span>{{
+                ui(reviewScope.warning.value ? 'Recorded checks' : 'Checks')
+              }}</span>
+              <strong>{{
+                ui('{0}/{1} passed', reviewPassed, reviewChecks.length)
+              }}</strong>
             </div>
             <div>
-              <span>Runtime</span>
+              <span>{{ ui('Runtime') }}</span>
               <strong class="runtime-value">{{ currentStepRuntime }}</strong>
             </div>
             <div>
@@ -384,7 +397,7 @@
               @click="openStepLog"
             >
               <i class="ri-terminal-box-line"></i>
-              Log
+              {{ ui('Log') }}
             </button>
           </section>
 
@@ -393,7 +406,7 @@
             class="frontend-subflow-strip"
             :loading="subflowLoading"
             :nodes="frontendSubflowNodes"
-            :title="`${stepTitle} subflow`"
+            :title="ui('{0} subflow', stepTitle)"
           />
 
           <section v-if="isSimStep" class="sim-run-card">
@@ -424,8 +437,8 @@
                     :disabled="runBusy"
                     @change="selectionInitialized = true"
                   >
-                    <option value="selected">Selected</option>
-                    <option value="all">All</option>
+                    <option value="selected">{{ ui('Selected') }}</option>
+                    <option value="all">{{ ui('All') }}</option>
                   </select>
                 </label>
                 <div
@@ -456,9 +469,9 @@
                     >
                       {{ name }}
                     </button>
-                    <span v-if="!availableCpuTests.length" class="case-picker-empty"
-                      >Run Prepare to load CPU tests.</span
-                    >
+                    <span v-if="!availableCpuTests.length" class="case-picker-empty">{{
+                      ui('Run Prepare to load CPU tests.')
+                    }}</span>
                   </div>
                 </div>
               </div>
@@ -472,7 +485,9 @@
                 <i :class="runBusy ? 'ri-stop-circle-line' : 'ri-play-circle-line'"></i>
                 <span class="sim-run-action-label">
                   {{
-                    runBusy ? `Cancel ${runningSimSuiteLabel}` : `Run ${simSuiteLabel}`
+                    runBusy
+                      ? ui('Cancel {0}', runningSimSuiteLabel)
+                      : ui('Run {0}', simSuiteLabel)
                   }}
                 </span>
                 <span
@@ -488,7 +503,7 @@
             >
               <div class="coremark-compile-grid">
                 <label class="sim-select-field">
-                  <span>Preset</span>
+                  <span>{{ ui('Preset') }}</span>
                   <select v-model="coremarkCompilePreset" :disabled="runBusy">
                     <option
                       v-for="preset in coremarkCompilePresets"
@@ -556,7 +571,7 @@
                 </label>
               </div>
               <label class="coremark-extra-flags">
-                <span>Extra CFLAGS</span>
+                <span>{{ ui('Extra CFLAGS') }}</span>
                 <input
                   v-model="coremarkExtraCflags"
                   type="text"
@@ -566,7 +581,7 @@
               </label>
               <label class="coremark-float-toggle">
                 <input v-model="coremarkHasFloat" type="checkbox" :disabled="runBusy" />
-                <span>Enable float reporting</span>
+                <span>{{ ui('Enable float reporting') }}</span>
               </label>
               <div class="coremark-compile-summary">{{ coremarkCompileSummary }}</div>
             </div>
@@ -582,19 +597,19 @@
               :class="simResultFreshness.state"
             >
               <div>
-                <span>Current Selection</span>
+                <span>{{ ui('Current Selection') }}</span>
                 <strong>{{ simContextLabel(currentSimRunContext) }}</strong>
               </div>
               <div>
-                <span>Displayed Result</span>
+                <span>{{ ui('Displayed Result') }}</span>
                 <strong>{{
                   resultSimRunContext
                     ? simContextLabel(resultSimRunContext)
-                    : 'No result yet'
+                    : ui('No result yet')
                 }}</strong>
               </div>
               <div>
-                <span>Result State</span>
+                <span>{{ ui('Result State') }}</span>
                 <strong>{{ simRunSubtitle }}</strong>
               </div>
             </div>
@@ -646,22 +661,22 @@
               >{{ reviewRuns.notice.value }}</span
             >
             <span v-if="reviewRuns.historyError.value" role="alert">{{
-              reviewRuns.historyError.value
+              ui(reviewRuns.historyError.value)
             }}</span>
             <select
               v-if="reviewRuns.history.value.length"
-              aria-label="Single run history"
+              :aria-label="ui('Single run history')"
               @change="reviewRuns.showHistory"
             >
               <option value="">
-                Single run history ({{ reviewRuns.history.value.length }})
+                {{ ui('Single run history ({0})', reviewRuns.history.value.length) }}
               </option>
               <option
                 v-for="(row, i) in reviewRuns.history.value"
                 :key="row.path"
                 :value="row.path"
               >
-                {{ i === 0 ? 'Latest · ' : '' }}{{ row.time }}
+                {{ i === 0 ? ui('Latest ·') + ' ' : '' }}{{ row.time }}
               </option>
             </select>
           </div>
@@ -670,8 +685,8 @@
             class="snapshot-strip"
             role="status"
           >
-            <i class="ri-loader-4-line animate-spin"></i> Running
-            {{ selectedAction.label }}…
+            <i class="ri-loader-4-line animate-spin"></i>
+            {{ t('frontendReviewRunningSelected', { check: ui(selectedAction.label) }) }}
           </div>
           <div v-else-if="snapshot" class="snapshot-strip" role="status">
             <i class="ri-history-line" aria-hidden="true"></i>
@@ -680,7 +695,12 @@
                 ? 'Saved single run · inputs may have changed'
                 : 'Single run'
             }}</strong>
-            <span :title="snapshot.path">{{ snapshot.chain }}</span>
+            <span :title="snapshot.path">{{
+              snapshot.chain
+                .split(' → ')
+                .map((name) => ui(name))
+                .join(' → ')
+            }}</span>
             <button type="button" class="check-link" @click="discardSnapshot">
               View full Review result
             </button>
@@ -753,7 +773,7 @@
                         <strong>{{ numberLabel(primaryRtlCount) }}</strong></span
                       >
                       <span
-                        >Total RTL
+                        >{{ ui('Total RTL') }}
                         <strong>{{
                           numberLabel(prepareInputs.total_rtl_files)
                         }}</strong></span
@@ -857,9 +877,9 @@
                     class="summary-card prepare-card"
                   >
                     <header>
-                      <span>Runtime Plan</span>
+                      <span>{{ ui('Runtime Plan') }}</span>
                       <strong>{{
-                        prepareReadiness.message ? 'Ready Check' : 'Pending'
+                        prepareReadiness.message ? ui('Ready Check') : ui('Pending')
                       }}</strong>
                     </header>
                     <p>{{ prepareReadiness.message || humanSummaryText }}</p>
@@ -892,11 +912,12 @@
                 <section class="summary-grid">
                   <div class="summary-card">
                     <header>
-                      <span>Review Delta</span>
+                      <span>{{ ui('Review Delta') }}</span>
                     </header>
                     <div class="summary-metrics">
                       <span
-                        >New <strong>{{ numberLabel(reviewDelta.new) }}</strong></span
+                        >{{ ui('New') }}
+                        <strong>{{ numberLabel(reviewDelta.new) }}</strong></span
                       >
                       <span
                         >Existing
@@ -914,13 +935,13 @@
                       >
                     </div>
                     <p v-if="numberValue(reviewWaivers.invalid?.length)">
-                      {{ numberLabel(reviewWaivers.invalid?.length) }} invalid waiver
-                      record(s)
+                      {{ numberLabel(reviewWaivers.invalid?.length) }}
+                      {{ ui('invalid waiver record(s)') }}
                     </p>
                   </div>
                   <div class="summary-card">
                     <header>
-                      <span>Yosys Precheck</span>
+                      <span>{{ ui('Yosys Precheck') }}</span>
                       <strong>{{ reviewStructuralStatus }}</strong>
                     </header>
                     <p>{{ reviewStructuralReason || reviewStructuralQualityLabel }}</p>
@@ -932,7 +953,7 @@
                         }}</strong></span
                       >
                       <span
-                        >Fanout
+                        >{{ ui('Fanout') }}
                         <strong>{{
                           numberLabel(reviewStructuralMetrics.max_fanout)
                         }}</strong></span
@@ -944,7 +965,7 @@
                         }}</strong></span
                       >
                       <span
-                        >Depth
+                        >{{ ui('Depth') }}
                         <strong>{{
                           numberLabel(reviewStructuralMetrics.max_comb_depth)
                         }}</strong></span
@@ -953,7 +974,7 @@
                   </div>
                   <div class="summary-card">
                     <header>
-                      <span>Next Action</span>
+                      <span>{{ ui('Next Action') }}</span>
                       <strong>{{ reviewNextAction.title }}</strong>
                     </header>
                     <p>{{ reviewNextAction.detail }}</p>
@@ -963,13 +984,13 @@
                       @click="openReviewMode(reviewNextAction.mode)"
                     >
                       <i class="ri-arrow-right-line"></i>
-                      Open {{ reviewNextAction.label }}
+                      {{ ui('Open') }} {{ reviewNextAction.label }}
                     </button>
                   </div>
                 </section>
                 <section class="summary-card grow">
                   <header>
-                    <span>Top Problems</span>
+                    <span>{{ ui('Top Problems') }}</span>
                     <strong>{{ reviewTopIssues.length }}</strong>
                   </header>
                   <div class="summary-issue-list">
@@ -1003,7 +1024,7 @@
                     </button>
                     <div v-if="reviewTopIssues.length === 0" class="empty-panel compact">
                       <i class="ri-checkbox-circle-line"></i>
-                      <span>No review problems reported.</span>
+                      <span>{{ ui('No review problems reported.') }}</span>
                     </div>
                   </div>
                 </section>
@@ -1023,7 +1044,7 @@
                 <section class="summary-grid elab-summary-grid">
                   <div class="summary-card">
                     <header>
-                      <span>Top Readiness</span>
+                      <span>{{ ui('Top Readiness') }}</span>
                       <strong>{{ elabReadiness.status || elabStatusLabel }}</strong>
                     </header>
                     <p>{{ elabReadiness.message || humanSummaryText }}</p>
@@ -1032,8 +1053,8 @@
                         >Top <strong>{{ elabTopModuleName }}</strong></span
                       >
                       <span
-                        >Top Found
-                        <strong>{{ elabTopFound ? 'Yes' : 'No' }}</strong></span
+                        >{{ ui('Top Found') }}
+                        <strong>{{ elabTopFound ? ui('Yes') : ui('No') }}</strong></span
                       >
                       <span
                         >Errors
@@ -1042,7 +1063,7 @@
                         }}</strong></span
                       >
                       <span
-                        >Warnings
+                        >{{ ui('Warnings') }}
                         <strong>{{
                           numberLabel(elabReadiness.warnings || elabSummary.warnings)
                         }}</strong></span
@@ -1051,17 +1072,16 @@
                   </div>
                   <div class="summary-card">
                     <header>
-                      <span>Hierarchy Inventory</span>
+                      <span>{{ ui('Hierarchy Inventory') }}</span>
                       <strong
-                        >{{
-                          numberLabel(elabReadiness.modules || elabSummary.modules)
-                        }}
-                        modules</strong
+                        >{{ numberLabel(elabReadiness.modules || elabSummary.modules) }}
+                        {{ ui('modules') }}</strong
                       >
                     </header>
                     <p>
-                      {{ numberLabel(elabTopChildren.length) }} direct child module
-                      type(s) are referenced by {{ elabTopModuleName }}.
+                      {{ numberLabel(elabTopChildren.length) }}
+                      {{ ui('direct child module type(s) are referenced by') }}
+                      {{ elabTopModuleName }}.
                     </p>
                     <div class="elab-chip-list">
                       <span
@@ -1071,24 +1091,25 @@
                       >
                         {{ child }}
                       </span>
-                      <span v-if="elabTopChildren.length === 0" class="elab-chip muted"
-                        >No direct child detected</span
-                      >
+                      <span v-if="elabTopChildren.length === 0" class="elab-chip muted">{{
+                        ui('No direct child detected')
+                      }}</span>
                     </div>
                   </div>
                   <div class="summary-card">
                     <header>
-                      <span>Compiler Result</span>
+                      <span>{{ ui('Compiler Result') }}</span>
                       <strong>{{
                         numberLabel(elabDiagnostics.length + elabUnresolvedModules.length)
                       }}</strong>
                     </header>
                     <p v-if="elabDiagnostics.length || elabUnresolvedModules.length">
-                      {{ elabAuthorityLabel }} reported diagnostics or unresolved module
-                      references.
+                      {{ elabAuthorityLabel }}
+                      {{ ui('reported diagnostics or unresolved module references.') }}
                     </p>
                     <p v-else>
-                      {{ elabAuthorityLabel }} reported no blocking diagnostics.
+                      {{ elabAuthorityLabel }}
+                      {{ ui('reported no blocking diagnostics.') }}
                     </p>
                     <div class="summary-metrics">
                       <span
@@ -1096,7 +1117,7 @@
                         <strong>{{ numberLabel(elabDiagnostics.length) }}</strong></span
                       >
                       <span
-                        >Compiler Missing
+                        >{{ ui('Compiler Missing') }}
                         <strong>{{
                           numberLabel(elabUnresolvedModules.length)
                         }}</strong></span
@@ -1120,31 +1141,31 @@
                   </div>
                   <div class="summary-card">
                     <header>
-                      <span>Next Action</span>
+                      <span>{{ ui('Next Action') }}</span>
                       <strong>{{
                         elabNextAction.title ||
                         (elabDiagnostics.length || elabUnresolvedModules.length
-                          ? 'Fix Elab'
-                          : 'Continue')
+                          ? ui('Fix Elab')
+                          : ui('Continue'))
                       }}</strong>
                     </header>
                     <p>
                       {{
                         elabNextAction.detail ||
                         (elabDiagnostics.length
-                          ? 'Open diagnostics and jump to source.'
-                          : 'Inspect modules or continue to RTL Review.')
+                          ? ui('Open diagnostics and jump to source.')
+                          : ui('Inspect modules or continue to RTL Review.'))
                       }}
                     </p>
                     <button type="button" class="text-action" @click="activeTab = 'elab'">
                       <i class="ri-arrow-right-line"></i>
-                      Open Elab
+                      {{ ui('Open Elab') }}
                     </button>
                   </div>
                 </section>
                 <section class="summary-card grow">
                   <header>
-                    <span>Largest Modules</span>
+                    <span>{{ ui('Largest Modules') }}</span>
                     <strong>{{ elabLargestModules.length }}</strong>
                   </header>
                   <div class="elab-largest-list">
@@ -1167,7 +1188,7 @@
                       <em>{{
                         moduleItem.module === elabTopModuleName
                           ? 'TOP'
-                          : `${numberLabel(moduleItem.instances)} inst`
+                          : ui('{0} inst', numberLabel(moduleItem.instances))
                       }}</em>
                     </button>
                   </div>
@@ -1188,7 +1209,7 @@
                 <section class="summary-grid">
                   <div class="summary-card">
                     <header>
-                      <span>Result Overview</span>
+                      <span>{{ ui('Result Overview') }}</span>
                       <strong>{{ humanStepTitle }}</strong>
                     </header>
                     <p>{{ humanSummaryText }}</p>
@@ -1201,7 +1222,7 @@
                   </div>
                   <div class="summary-card">
                     <header>
-                      <span>Next Action</span>
+                      <span>{{ ui('Next Action') }}</span>
                       <strong>{{ humanNextAction.title }}</strong>
                     </header>
                     <p>{{ humanNextAction.detail }}</p>
@@ -1215,7 +1236,7 @@
                       @click="activeTab = humanNextAction.tab"
                     >
                       <i class="ri-arrow-right-line"></i>
-                      Open {{ humanNextAction.label }}
+                      {{ ui('Open') }} {{ humanNextAction.label }}
                     </button>
                   </div>
                 </section>
@@ -1226,6 +1247,7 @@
               v-else-if="activeTab === 'qor'"
               :qor="currentStepQor"
               :step-label="humanStepTitle"
+              @jump-to-source="jumpToFinding"
             />
 
             <FrontendReviewDiagnostics
@@ -1275,7 +1297,12 @@
                   No findings report available.
                 </p>
                 <p v-else-if="selectedSection && !selectedCrossings.length">
-                  No {{ selectedSection.toUpperCase() }} findings listed in this report.
+                  {{
+                    ui(
+                      'No {0} findings listed in this report.',
+                      selectedSection.toUpperCase(),
+                    )
+                  }}
                 </p>
                 <button
                   v-for="issue in selectedCrossings"
@@ -1285,7 +1312,8 @@
                   @click="openReviewIssue(issue)"
                 >
                   <i :class="problemIcon(issue.severity)"></i>
-                  {{ issue.waived ? 'Waived · ' : '' }}{{ issue.title }}
+                  {{ issue.waived ? ui('Waived ·') + ' ' : ''
+                  }}<span data-user-content>{{ issue.title }}</span>
                   <span v-if="reviewIssueSource(issue)">{{
                     reviewIssueLocationLabel(issue)
                   }}</span>
@@ -1296,7 +1324,7 @@
             <section v-else-if="activeTab === 'review'" class="review-panel">
               <div v-if="!reviewReport" class="empty-panel">
                 <i class="ri-search-eye-line"></i>
-                <span>No RTL review report yet. Run RTL Review first.</span>
+                <span>{{ ui('No RTL review report yet. Run RTL Review first.') }}</span>
               </div>
               <template v-else>
                 <section class="review-overview">
@@ -1315,11 +1343,11 @@
                   v-if="reviewStructuralProbe"
                   class="review-structural-overview"
                   :class="reviewStructuralTone"
-                  aria-label="Yosys precheck overview"
+                  :aria-label="ui('Yosys precheck overview')"
                 >
                   <div class="review-structural-summary">
                     <div class="review-structural-title">
-                      <span>Yosys Precheck</span>
+                      <span>{{ ui('Yosys Precheck') }}</span>
                       <strong>{{ reviewStructuralStatus }}</strong>
                     </div>
                     <p>{{ reviewStructuralReason || reviewStructuralQualityLabel }}</p>
@@ -1327,7 +1355,9 @@
                   <div class="review-overview-metrics">
                     <span class="review-overview-metrics-label">
                       {{
-                        reviewMode === 'source' ? 'Source Metrics' : 'Structural Metrics'
+                        reviewMode === 'source'
+                          ? ui('Source Metrics')
+                          : ui('Structural Metrics')
                       }}
                     </span>
                     <dl class="review-overview-metric-grid">
@@ -1340,7 +1370,7 @@
                 </section>
 
                 <section class="review-main">
-                  <aside class="review-sidebar" aria-label="RTL review views">
+                  <aside class="review-sidebar" :aria-label="ui('RTL review views')">
                     <div class="review-mode-list">
                       <button
                         v-for="mode in reviewModeItems"
@@ -1363,40 +1393,47 @@
                     <section v-if="reviewMode === 'source'" class="review-layer">
                       <header class="review-layer-head">
                         <div>
-                          <span>Source Scan</span>
-                          <strong>RTL source rules</strong>
+                          <span>{{ ui('Source Scan') }}</span>
+                          <strong>{{ ui('RTL source rules') }}</strong>
                         </div>
                         <em>{{ sourceScanIssues.length }}</em>
                       </header>
                       <div class="review-issues">
-                        <button
+                        <div
                           v-for="issue in sourceScanIssues"
                           :key="reviewIssueKey(issue)"
-                          type="button"
-                          class="review-issue"
-                          :class="[issue.severity, { waived: issue.waived }]"
-                          @click="openReviewIssue(issue)"
+                          class="review-diagnostic-card"
                         >
-                          <div class="review-issue-icon">
-                            <i :class="problemIcon(issue.severity)"></i>
-                          </div>
-                          <div class="review-issue-body">
-                            <div class="review-issue-title">
-                              <strong>{{ issue.title }}</strong>
-                              <span>{{ reviewIssueMeta(issue) }}</span>
+                          <button
+                            type="button"
+                            class="review-issue"
+                            :class="[issue.severity, { waived: issue.waived }]"
+                            @click="openReviewIssue(issue)"
+                          >
+                            <div class="review-issue-icon">
+                              <i :class="problemIcon(issue.severity)"></i>
                             </div>
-                            <p>{{ issue.detail }}</p>
-                            <small v-if="issue.recommendation">{{
-                              issue.recommendation
-                            }}</small>
-                            <em v-if="reviewIssueSource(issue)">{{
-                              reviewIssueLocationLabel(issue)
-                            }}</em>
-                          </div>
-                        </button>
+                            <div class="review-issue-body">
+                              <div class="review-issue-title">
+                                <strong>{{ issue.title }}</strong>
+                                <span>{{ reviewIssueMeta(issue) }}</span>
+                              </div>
+                              <p>{{ issue.detail }}</p>
+                              <small v-if="issue.recommendation">{{
+                                issue.recommendation
+                              }}</small>
+                              <em v-if="reviewIssueSource(issue)">{{
+                                reviewIssueLocationLabel(issue)
+                              }}</em>
+                            </div>
+                          </button>
+                          <FrontendDiagnosticButton
+                            :prompt="reviewDiagnosticPrompt(issue)"
+                          />
+                        </div>
                         <div v-if="sourceScanIssues.length === 0" class="empty-panel">
                           <i class="ri-checkbox-circle-line"></i>
-                          <span>No source scan issues.</span>
+                          <span>{{ ui('No source scan issues.') }}</span>
                         </div>
                       </div>
                     </section>
@@ -1404,8 +1441,10 @@
                     <section v-else-if="reviewMode === 'yosys'" class="review-layer">
                       <header class="review-layer-head">
                         <div>
-                          <span>Yosys Precheck</span>
-                          <strong>Diagnostics and structural timing candidates</strong>
+                          <span>{{ ui('Yosys Precheck') }}</span>
+                          <strong>{{
+                            ui('Diagnostics and structural timing candidates')
+                          }}</strong>
                         </div>
                         <em>{{
                           reviewYosysDiagnostics.length +
@@ -1422,34 +1461,41 @@
                             }}</strong>
                           </div>
                           <div class="review-yosys-list">
-                            <button
+                            <div
                               v-for="issue in reviewYosysIssues"
                               :key="reviewIssueKey(issue)"
-                              type="button"
-                              class="review-issue"
-                              :class="[issue.severity, { waived: issue.waived }]"
-                              @click="openReviewIssue(issue)"
+                              class="review-diagnostic-card"
                             >
-                              <div class="review-issue-icon">
-                                <i :class="problemIcon(issue.severity)"></i>
-                              </div>
-                              <div class="review-issue-body">
-                                <div class="review-issue-title">
-                                  <strong>{{ issue.title }}</strong>
-                                  <span>{{ reviewIssueMeta(issue) }}</span>
+                              <button
+                                type="button"
+                                class="review-issue"
+                                :class="[issue.severity, { waived: issue.waived }]"
+                                @click="openReviewIssue(issue)"
+                              >
+                                <div class="review-issue-icon">
+                                  <i :class="problemIcon(issue.severity)"></i>
                                 </div>
-                                <p>{{ issue.detail }}</p>
-                                <small v-if="issue.recommendation">{{
-                                  issue.recommendation
-                                }}</small>
-                                <em v-if="reviewIssueSource(issue)">{{
-                                  reviewIssueLocationLabel(issue)
-                                }}</em>
-                                <em v-if="reviewEvidenceLabel(issue)">{{
-                                  reviewEvidenceLabel(issue)
-                                }}</em>
-                              </div>
-                            </button>
+                                <div class="review-issue-body">
+                                  <div class="review-issue-title">
+                                    <strong>{{ issue.title }}</strong>
+                                    <span>{{ reviewIssueMeta(issue) }}</span>
+                                  </div>
+                                  <p>{{ issue.detail }}</p>
+                                  <small v-if="issue.recommendation">{{
+                                    issue.recommendation
+                                  }}</small>
+                                  <em v-if="reviewIssueSource(issue)">{{
+                                    reviewIssueLocationLabel(issue)
+                                  }}</em>
+                                  <em v-if="reviewEvidenceLabel(issue)">{{
+                                    reviewEvidenceLabel(issue)
+                                  }}</em>
+                                </div>
+                              </button>
+                              <FrontendDiagnosticButton
+                                :prompt="reviewDiagnosticPrompt(issue)"
+                              />
+                            </div>
                             <button
                               v-for="diagnostic in reviewYosysDiagnostics"
                               :key="yosysDiagnosticKey(diagnostic)"
@@ -1484,14 +1530,14 @@
                               class="empty-panel compact"
                             >
                               <i class="ri-checkbox-circle-line"></i>
-                              <span>No Yosys diagnostics.</span>
+                              <span>{{ ui('No Yosys diagnostics.') }}</span>
                             </div>
                           </div>
                         </div>
 
                         <div class="review-yosys-column">
                           <div class="review-column-head">
-                            <span>Hotspots</span>
+                            <span>{{ ui('Hotspots') }}</span>
                             <strong>{{ reviewStructuralHotspots.length }}</strong>
                           </div>
                           <div
@@ -1515,9 +1561,9 @@
                             class="empty-panel compact"
                           >
                             <i class="ri-checkbox-circle-line"></i>
-                            <span
-                              >No fanout, fanin, or depth hotspot above threshold.</span
-                            >
+                            <span>{{
+                              ui('No fanout, fanin, or depth hotspot above threshold.')
+                            }}</span>
                           </div>
                         </div>
                       </div>
@@ -1527,7 +1573,7 @@
                       <header class="review-layer-head">
                         <div>
                           <span>Modules</span>
-                          <strong>Yosys module risk ranking</strong>
+                          <strong>{{ ui('Yosys module risk ranking') }}</strong>
                         </div>
                         <em>{{ reviewRiskyModules.length }}</em>
                       </header>
@@ -1568,7 +1614,7 @@
                               }}</strong></span
                             >
                             <span
-                              >Fanout
+                              >{{ ui('Fanout') }}
                               <strong>{{ numberLabel(module.max_fanout) }}</strong></span
                             >
                             <span
@@ -1576,13 +1622,13 @@
                               <strong>{{ numberLabel(module.max_fanin) }}</strong></span
                             >
                             <span
-                              >Depth
+                              >{{ ui('Depth') }}
                               <strong>{{
                                 numberLabel(module.max_comb_depth)
                               }}</strong></span
                             >
                             <span
-                              >Score
+                              >{{ ui('Score') }}
                               <strong>{{ numberLabel(module.score) }}</strong></span
                             >
                           </div>
@@ -1592,7 +1638,7 @@
                           class="empty-panel compact"
                         >
                           <i class="ri-checkbox-circle-line"></i>
-                          <span>No risky modules reported.</span>
+                          <span>{{ ui('No risky modules reported.') }}</span>
                         </div>
                       </div>
                     </section>
@@ -1604,7 +1650,7 @@
             <section v-else-if="activeTab === 'elab'" class="elab-panel">
               <div v-if="!elabReport" class="empty-panel">
                 <i class="ri-node-tree"></i>
-                <span>No ELAB summary yet. Run ELAB first.</span>
+                <span>{{ ui('No ELAB summary yet. Run ELAB first.') }}</span>
               </div>
               <template v-else>
                 <section class="review-overview">
@@ -1624,7 +1670,7 @@
                     <header class="review-layer-head">
                       <div>
                         <span>Authoritative</span>
-                        <strong>Slang elaboration diagnostics</strong>
+                        <strong>{{ ui('Slang elaboration diagnostics') }}</strong>
                       </div>
                       <em>{{ elabDiagnostics.length + elabUnresolvedModules.length }}</em>
                     </header>
@@ -1660,8 +1706,10 @@
                       >
                         <i class="ri-question-line"></i>
                         <span>
-                          <strong>{{ moduleName }}</strong>
-                          <small>Reported unresolved by Slang elaboration.</small>
+                          <strong data-user-content>{{ moduleName }}</strong>
+                          <small>{{
+                            ui('Reported unresolved by Slang elaboration.')
+                          }}</small>
                         </span>
                       </div>
                       <div
@@ -1671,8 +1719,10 @@
                       >
                         <i class="ri-information-line"></i>
                         <span>
-                          <strong>{{ moduleName }}</strong>
-                          <small>Source-scan candidate; excluded from readiness.</small>
+                          <strong data-user-content>{{ moduleName }}</strong>
+                          <small>{{
+                            ui('Source-scan candidate; excluded from readiness.')
+                          }}</small>
                         </span>
                       </div>
                       <div
@@ -1684,7 +1734,9 @@
                         class="empty-panel compact"
                       >
                         <i class="ri-checkbox-circle-line"></i>
-                        <span>No elaboration diagnostics or source-scan candidates.</span>
+                        <span>{{
+                          ui('No elaboration diagnostics or source-scan candidates.')
+                        }}</span>
                       </div>
                     </div>
                   </div>
@@ -1692,8 +1744,8 @@
                   <div class="elab-column">
                     <header class="review-layer-head">
                       <div>
-                        <span>Module Inventory</span>
-                        <strong>Informational source inventory</strong>
+                        <span>{{ ui('Module Inventory') }}</span>
+                        <strong>{{ ui('Informational source inventory') }}</strong>
                       </div>
                       <em>{{ elabModules.length }}</em>
                     </header>
@@ -1717,11 +1769,11 @@
                         <em>{{
                           moduleItem.module === elabTopModuleName
                             ? 'TOP'
-                            : `${numberLabel(moduleItem.instances)} inst`
+                            : ui('{0} inst', numberLabel(moduleItem.instances))
                         }}</em>
                         <div class="elab-module-meta">
                           <span
-                            >Ports
+                            >{{ ui('Ports') }}
                             <strong>{{ numberLabel(moduleItem.ports) }}</strong></span
                           >
                           <span
@@ -1740,7 +1792,7 @@
                       </button>
                       <div v-if="elabModules.length === 0" class="empty-panel compact">
                         <i class="ri-node-tree"></i>
-                        <span>No module inventory was generated.</span>
+                        <span>{{ ui('No module inventory was generated.') }}</span>
                       </div>
                     </div>
                   </div>
@@ -1751,7 +1803,7 @@
             <section v-else-if="activeTab === 'lint'" class="lint-panel">
               <div v-if="!lintReport" class="empty-panel">
                 <i class="ri-bug-line"></i>
-                <span>No lint summary yet. Run Lint first.</span>
+                <span>{{ ui('No lint summary yet. Run Lint first.') }}</span>
               </div>
               <template v-else>
                 <section class="review-overview">
@@ -1782,8 +1834,8 @@
                         <span>Diagnostics</span>
                         <strong>{{
                           lintScope === 'actionable'
-                            ? `${primaryRtlLabel} and tool diagnostics`
-                            : 'All Verilator diagnostics'
+                            ? ui('{0} and tool diagnostics', primaryRtlLabel)
+                            : ui('All Verilator diagnostics')
                         }}</strong>
                       </div>
                       <div class="lint-scope-control">
@@ -1792,7 +1844,7 @@
                           :class="{ active: lintScope === 'actionable' }"
                           @click="lintScope = 'actionable'"
                         >
-                          {{ isGenericRtl ? 'Design' : 'CPU' }}
+                          {{ isGenericRtl ? ui('Design') : 'CPU' }}
                           {{ lintActionableDiagnostics.length }}
                         </button>
                         <button
@@ -1800,7 +1852,7 @@
                           :class="{ active: lintScope === 'all' }"
                           @click="lintScope = 'all'"
                         >
-                          All {{ lintDiagnostics.length }}
+                          {{ ui('All') }} {{ lintDiagnostics.length }}
                         </button>
                       </div>
                     </header>
@@ -1839,8 +1891,8 @@
                         <i class="ri-checkbox-circle-line"></i>
                         <span>{{
                           lintScope === 'actionable'
-                            ? `No ${primaryRtlLabel} or tool lint diagnostics.`
-                            : 'No Verilator lint diagnostics.'
+                            ? ui('No {0} or tool lint diagnostics.', primaryRtlLabel)
+                            : ui('No Verilator lint diagnostics.')
                         }}</span>
                       </div>
                     </div>
@@ -1849,8 +1901,8 @@
                   <div class="lint-column">
                     <header class="review-layer-head">
                       <div>
-                        <span>Rule Breakdown</span>
-                        <strong>Which lint rules are firing</strong>
+                        <span>{{ ui('Rule Breakdown') }}</span>
+                        <strong>{{ ui('Which lint rules are firing') }}</strong>
                       </div>
                       <em>{{ lintRules.length }}</em>
                     </header>
@@ -1875,14 +1927,14 @@
                       </button>
                       <div v-if="lintRules.length === 0" class="empty-panel compact">
                         <i class="ri-checkbox-circle-line"></i>
-                        <span>No lint rule hit.</span>
+                        <span>{{ ui('No lint rule hit.') }}</span>
                       </div>
                     </div>
 
                     <header class="review-layer-head secondary">
                       <div>
-                        <span>File Hotspots</span>
-                        <strong>Where diagnostics concentrate</strong>
+                        <span>{{ ui('File Hotspots') }}</span>
+                        <strong>{{ ui('Where diagnostics concentrate') }}</strong>
                       </div>
                       <em>{{ lintFiles.length }}</em>
                     </header>
@@ -1911,7 +1963,7 @@
                       </button>
                       <div v-if="lintFiles.length === 0" class="empty-panel compact">
                         <i class="ri-file-search-line"></i>
-                        <span>No file hotspot reported.</span>
+                        <span>{{ ui('No file hotspot reported.') }}</span>
                       </div>
                     </div>
                   </div>
@@ -1934,7 +1986,7 @@
                       class="sim-insight-card"
                     >
                       <header>
-                        <span>Run Regression</span>
+                        <span>{{ ui('Run Regression') }}</span>
                       </header>
                       <div class="sim-regression-grid">
                         <div
@@ -1955,15 +2007,15 @@
                           <em
                             :class="numberValue(change.delta) > 0 ? 'slower' : 'faster'"
                           >
-                            {{ signedNumber(change.delta) }} cycles
+                            {{ signedNumber(change.delta) }} {{ ui('cycles') }}
                           </em>
                         </span>
                       </div>
                     </div>
                     <div class="sim-insight-card">
                       <header>
-                        <span>Run History</span>
-                        <strong>{{ simHistory.length }} recent</strong>
+                        <span>{{ ui('Run History') }}</span>
+                        <strong>{{ simHistory.length }} {{ ui('recent') }}</strong>
                       </header>
                       <div class="sim-history-list">
                         <div
@@ -1981,15 +2033,17 @@
                             <strong>{{ run.run_id }}</strong>
                             <small
                               >{{ titleCase(String(run.suite || 'simulation')) }} ·
-                              {{ numberLabel(run.cases) }} cases</small
+                              {{ numberLabel(run.cases) }} {{ ui('cases') }}</small
                             >
                           </span>
                           <em>{{
-                            run.ok ? 'PASS' : `${run.failed_cases?.length || 0} FAIL`
+                            run.ok
+                              ? 'PASS'
+                              : ui('{0} FAIL', run.failed_cases?.length || 0)
                           }}</em>
                         </div>
                         <div v-if="!simHistory.length" class="empty-panel compact">
-                          <span>No prior run.</span>
+                          <span>{{ ui('No prior run.') }}</span>
                         </div>
                       </div>
                     </div>
@@ -1997,13 +2051,13 @@
                   <div v-if="simResultIsStale" class="sim-stale-banner">
                     <i class="ri-time-line"></i>
                     <span
-                      >{{ simResultFreshness.message }} Run again to refresh these case
-                      results.</span
+                      >{{ simResultFreshness.message }}
+                      {{ ui('Run again to refresh these case results.') }}</span
                     >
                   </div>
                   <div v-if="cases.length === 0" class="empty-panel">
                     <i class="ri-file-list-3-line"></i>
-                    <span>No simulation case result yet.</span>
+                    <span>{{ ui('No simulation case result yet.') }}</span>
                   </div>
                   <div v-else-if="!visibleCases.length" class="no-matches" role="status">
                     No matching cases
@@ -2047,7 +2101,7 @@
                                 "
                               ></i>
                               <span>
-                                <strong>{{ testCase.name }}</strong>
+                                <strong data-user-content>{{ testCase.name }}</strong>
                                 <small
                                   v-if="caseIssue(testCase)"
                                   :title="caseIssue(testCase)"
@@ -2056,6 +2110,10 @@
                                 </small>
                               </span>
                             </div>
+                            <FrontendDiagnosticButton
+                              v-if="testCase.ok === false"
+                              :prompt="simulationDiagnosticPrompt(testCase)"
+                            />
                           </td>
                           <td>
                             <span
@@ -2099,7 +2157,9 @@
                                 "
                                 type="button"
                                 class="path-pill path-button difftest-jump"
-                                :title="`Open disassembly at ${caseDifftestPc(testCase)}`"
+                                :title="
+                                  ui('Open disassembly at {0}', caseDifftestPc(testCase))
+                                "
                                 @click.stop="
                                   openDisassembly(testCase, caseDifftestPc(testCase))
                                 "
@@ -2125,8 +2185,8 @@
                                 :title="
                                   disassemblyPanelOpen &&
                                   selectedCase?.name === testCase.name
-                                    ? 'Hide disassembly'
-                                    : `Open ${testCase.name} disassembly`
+                                    ? ui('Hide disassembly')
+                                    : ui('Open {0} disassembly', testCase.name)
                                 "
                                 @click.stop="toggleDisassembly(testCase)"
                               >
@@ -2184,7 +2244,7 @@
               class="console-resizer"
               role="separator"
               aria-orientation="horizontal"
-              title="Drag to resize console"
+              :title="ui('Drag to resize console')"
               @pointerdown="startConsoleResize"
               @dblclick="resetConsoleHeight"
             ></div>
@@ -2207,7 +2267,7 @@
                   @click="openConsoleTab('log')"
                 >
                   <i class="ri-terminal-box-line"></i>
-                  <span>Log</span>
+                  <span>{{ ui('Log') }}</span>
                 </button>
               </div>
               <div class="console-actions">
@@ -2215,7 +2275,9 @@
                 <button
                   type="button"
                   class="icon-action compact"
-                  :title="consoleCollapsed ? 'Expand console' : 'Collapse console'"
+                  :title="
+                    consoleCollapsed ? ui('Expand console') : ui('Collapse console')
+                  "
                   @click="consoleCollapsed = !consoleCollapsed"
                 >
                   <i
@@ -2245,13 +2307,17 @@
                   </span>
                   <em class="problem-target">
                     {{
-                      problem.sourcePath ? 'Src' : problem.reviewIssue ? 'Review' : 'Log'
+                      problem.sourcePath
+                        ? 'Src'
+                        : problem.reviewIssue
+                          ? ui('Review')
+                          : ui('Log')
                     }}
                   </em>
                 </button>
                 <div v-if="!consoleProblems.length" class="console-empty">
                   <i class="ri-checkbox-circle-line"></i>
-                  <span>No problems detected in the selected log.</span>
+                  <span>{{ ui('No problems detected in the selected log.') }}</span>
                 </div>
               </section>
 
@@ -2299,9 +2365,13 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
+import { ui, formatLocale } from '@/i18n/messages'
+
 import {
   difftestCounts,
   type FrontendDifftest,
+  frontendDiagnosticPrompt,
   genericRtlConfigItems,
   preparedFrontendSourceItems,
 } from '@/utils/frontendDesignPresentation'
@@ -2337,12 +2407,18 @@ import {
   confirmStaleResourceRerun,
 } from '@/composables/useResourceStalenessGuard'
 import { useParameters } from '@/composables/useParameters'
-import { readOptionalProjectTextFileTail } from '@/utils/projectFiles'
+import {
+  readOptionalProjectTextFileTail,
+  resolveProjectFilePath,
+} from '@/utils/projectFiles'
 import {
   frontendQorForStepState,
   frontendQorStatusIcon,
   frontendQorStatusLabel,
+  parseFrontendHandoffClock,
+  parseFrontendReviewFinding,
   parseFrontendStepQorArtifacts,
+  type FrontendSourceLocation,
   type FrontendStepQorArtifacts,
 } from '@/utils/frontendQor'
 import {
@@ -2355,6 +2431,7 @@ import {
 } from '@/utils/simRunContext'
 import { getDesktopApi } from '@/platform/desktop'
 import FrontendCaseFilters from '@/components/frontend/FrontendCaseFilters.vue'
+import FrontendDiagnosticButton from '@/components/frontend/FrontendDiagnosticButton.vue'
 import FrontendDisassemblyViewer from '@/components/frontend/FrontendDisassemblyViewer.vue'
 import {
   frontendSourceDraftScope,
@@ -2391,6 +2468,7 @@ import {
 } from '@/components/frontend/selectedReview'
 import FrontendReviewChecks from '@/components/frontend/FrontendReviewChecks.vue'
 import FrontendSimulationChecks from '@/components/frontend/FrontendSimulationChecks.vue'
+import FrontendResultBadges from '@/components/frontend/FrontendResultBadges.vue'
 import FrontendSrcWorkspace from '@/components/frontend/FrontendSrcWorkspace.vue'
 import FrontendWaveWorkspace from '@/components/frontend/FrontendWaveWorkspace.vue'
 import FrontendWorkspaceQorPanel from '@/components/frontend/FrontendWorkspaceQorPanel.vue'
@@ -2508,6 +2586,8 @@ interface FrontendStepDetail {
   peak_memory_mb?: number
   summary: Record<string, unknown>
   qor?: FrontendStepQorArtifacts
+  handoff?: unknown
+  coverage?: unknown
   prepare?: PrepareReport
   cases?: SimCase[]
   sim?: SimReport
@@ -3014,12 +3094,12 @@ const frontendHeaderContext = computed(() =>
 )
 const flowPipeline = ref<HTMLElement | null>(null)
 const currentOverallState = computed(() => {
-  if (steps.value.some((step) => step.state === 'Ongoing')) return 'Running'
+  if (steps.value.some((step) => step.state === 'Ongoing')) return ui('Running')
   if (steps.value.some((step) => step.state === 'Invalid' || step.state === 'Incomplete'))
     return 'Attention Needed'
   if (steps.value.length > 0 && steps.value.every((step) => step.state === 'Success'))
     return 'Complete'
-  return 'Ready'
+  return ui('Ready')
 })
 const latestActiveTool = computed(() => {
   const lastStep = steps.value.length > 0 ? steps.value[steps.value.length - 1] : null
@@ -3092,7 +3172,7 @@ const simCycleChanges = computed(() =>
 )
 const simRegressionTiles = computed(() => [
   {
-    label: 'New Failures',
+    label: ui('New Failures'),
     value: numberLabel(simRegression.value.new_failures?.length),
     tone: simRegression.value.new_failures?.length ? 'error' : 'ok',
   },
@@ -3213,7 +3293,7 @@ const simResultIsStale = computed(
   () => isSimStep.value && simResultFreshness.value.state === 'stale',
 )
 const simRunSubtitle = computed(() => {
-  if (runBusy.value) return `Running ${runningSimSuiteLabel.value}`
+  if (runBusy.value) return ui('Running {0}', runningSimSuiteLabel.value)
   if (!cases.value.length) return 'No simulation result yet'
   if (isGenericRtl.value) return `${passedCases.value}/${totalCases.value} cases passed`
   return simResultFreshness.value.message
@@ -3226,54 +3306,54 @@ const frontendConfigItems = computed<FrontendConfigItem[]>(() =>
     ? genericRtlConfigItems(config, currentProject.value?.name)
     : [
         {
-          label: 'Design',
+          label: ui('Design'),
           value: config.design || currentProject.value?.name || '--',
           highlight: true,
         },
-        { label: 'Top Module', value: config.topModule || '--' },
+        { label: ui('Top Module'), value: config.topModule || '--' },
         {
-          label: 'CPU Source',
+          label: ui('CPU Source'),
           value: displayCatalogId(
             config.frontend.coreId ||
               (config.frontend.cpuFilelist ? 'custom-filelist' : ''),
           ),
         },
         {
-          label: 'CPU Wrapper',
+          label: ui('CPU Wrapper'),
           value: displayCatalogId(
             config.frontend.cpuWrapperTop || config.frontend.cpuWrapperContract || '',
           ),
         },
         {
-          label: 'CPU Socket',
+          label: ui('CPU Socket'),
           value: displayCatalogId(config.frontend.cpuSocketContract || ''),
         },
         {
-          label: 'SoC Harness',
+          label: ui('SoC Harness'),
           value: displayCatalogId(
             config.frontend.socHarnessId || config.frontend.socVariant || '',
           ),
         },
         {
-          label: 'Toolchain',
+          label: ui('Toolchain'),
           value: displayCatalogId(config.frontend.toolchainId || ''),
         },
         {
-          label: 'Test Suite',
+          label: ui('Test Suite'),
           value: displayCatalogId(config.frontend.testSuiteId || ''),
         },
-        { label: 'Clock', value: config.clock || '--' },
+        { label: ui('Clock'), value: config.clock || '--' },
         {
-          label: 'Target Frequency',
+          label: ui('Target Frequency'),
           value: config.frequencyMax ? `${config.frequencyMax} MHz` : '--',
         },
         {
-          label: 'CPU Filelist',
+          label: ui('CPU Filelist'),
           value: config.frontend.cpuFilelist || config.frontend.inputFilelist || '--',
           wide: true,
         },
         {
-          label: 'Default Cases',
+          label: ui('Default Cases'),
           value: config.frontend.simAllTests
             ? 'All CPU tests'
             : config.frontend.simProgramNames.length
@@ -3354,7 +3434,7 @@ const prepareSummaryTiles = computed(() => [
     tone: 'neutral',
   },
   {
-    label: 'Total RTL',
+    label: ui('Total RTL'),
     value: numberLabel(prepareInputs.value.total_rtl_files),
     tone: 'neutral',
   },
@@ -3377,7 +3457,7 @@ const prepareContractSummary = computed(() => {
   const warnings = prepareContractStatuses.value.filter(
     (status) => prepareStatusTone(status) === 'warning',
   ).length
-  if (failed) return `${failed} failed`
+  if (failed) return ui('{0} failed', failed)
   if (warnings) return `${warnings} warning`
   if (
     !prepareContractStatuses.value.length ||
@@ -3391,9 +3471,13 @@ const prepareContractSummary = computed(() => {
 const allArtifacts = computed(() => {
   const fromCases = cases.value
     .flatMap((testCase) => [
-      testCase.wave ? { label: `${testCase.name} wave`, path: testCase.wave } : null,
-      testCase.image ? { label: `${testCase.name} image`, path: testCase.image } : null,
-      testCase.log ? { label: `${testCase.name} log`, path: testCase.log } : null,
+      testCase.wave
+        ? { label: ui('{0} wave', testCase.name), path: testCase.wave }
+        : null,
+      testCase.image
+        ? { label: ui('{0} image', testCase.name), path: testCase.image }
+        : null,
+      testCase.log ? { label: ui('{0} log', testCase.name), path: testCase.log } : null,
     ])
     .filter(Boolean) as PathItem[]
   return uniquePathItems([...(detail.value?.artifacts || []), ...fromCases])
@@ -3487,14 +3571,14 @@ const availableLogs = computed(() => {
   if (!selected) return logs
   const caseLogs = [
     selected.compile_log
-      ? { label: `${selected.name} compile log`, path: selected.compile_log }
+      ? { label: ui('{0} compile log', selected.name), path: selected.compile_log }
       : null,
-    selected.log ? { label: `${selected.name} log`, path: selected.log } : null,
+    selected.log ? { label: ui('{0} log', selected.name), path: selected.log } : null,
     selected.report_log
-      ? { label: `${selected.name} report log`, path: selected.report_log }
+      ? { label: ui('{0} report log', selected.name), path: selected.report_log }
       : null,
     selected.run_log
-      ? { label: `${selected.name} run log`, path: selected.run_log }
+      ? { label: ui('{0} run log', selected.name), path: selected.run_log }
       : null,
   ].filter(Boolean) as PathItem[]
   return uniquePathItems([...caseLogs, ...logs])
@@ -3519,16 +3603,22 @@ const currentStepQorRunning = computed(() => {
     .toLowerCase()
   return state === 'ongoing' || state === 'pending' || state === 'running'
 })
-const currentStepQor = computed(() =>
-  frontendQorForStepState(
-    parseFrontendStepQorArtifacts(detail.value?.qor),
+const handoffClock = computed(() => parseFrontendHandoffClock(detail.value?.handoff))
+const currentStepQor = computed(() => ({
+  ...frontendQorForStepState(
+    parseFrontendStepQorArtifacts(
+      detail.value?.qor,
+      detail.value,
+      currentProject.value?.path,
+    ),
     currentStep.value?.state,
     {
       running: currentStepQorRunning.value,
       stale: Boolean(stepStaleReason.value),
     },
   ),
-)
+  ...handoffClock.value,
+}))
 const humanSummaryStateTone = computed(() => {
   const state = currentStepDisplayState.value
   if (state === StateEnum.Success || state === 'Success') return 'ok'
@@ -3544,13 +3634,13 @@ const humanSummaryStateTone = computed(() => {
   return 'neutral'
 })
 const humanSummaryTiles = computed(() => [
-  { label: 'Step', value: humanStepTitle.value, tone: 'neutral' },
+  { label: ui('Step'), value: humanStepTitle.value, tone: 'neutral' },
   {
-    label: 'Status',
+    label: ui('Status'),
     value: currentStepDisplayState.value || '--',
     tone: humanSummaryStateTone.value,
   },
-  { label: 'Runtime', value: currentStepRuntime.value || '--', tone: 'neutral' },
+  { label: ui('Runtime'), value: currentStepRuntime.value || '--', tone: 'neutral' },
   {
     label: 'Tool',
     value: detail.value?.tool || currentStep.value?.tool || '--',
@@ -3562,7 +3652,7 @@ const humanSummaryTiles = computed(() => [
     tone: consoleProblemCount.value ? 'warning' : 'ok',
   },
   {
-    label: 'Logs',
+    label: ui('Logs'),
     value: numberLabel(availableLogs.value.length),
     tone: availableLogs.value.length ? 'neutral' : 'ok',
   },
@@ -3571,9 +3661,9 @@ const humanSummaryMetrics = computed(() => {
   if (isSimStep.value) {
     return [
       { label: 'Cases', value: numberLabel(totalCases.value) },
-      { label: 'Passed', value: numberLabel(passedCases.value) },
+      { label: ui('Passed'), value: numberLabel(passedCases.value) },
       {
-        label: 'Failed',
+        label: ui('Failed'),
         value: numberLabel(Math.max(0, totalCases.value - passedCases.value)),
       },
       { label: isGenericRtl ? 'Simulation' : 'Suite', value: simSuiteLabel.value },
@@ -3584,21 +3674,21 @@ const humanSummaryMetrics = computed(() => {
       { label: 'Files', value: numberLabel(elabSummary.value.rtl_files) },
       { label: 'Modules', value: numberLabel(elabSummary.value.modules) },
       { label: 'Diagnostics', value: numberLabel(elabDiagnostics.value.length) },
-      { label: 'Missing', value: numberLabel(elabUnresolvedModules.value.length) },
+      { label: ui('Missing'), value: numberLabel(elabUnresolvedModules.value.length) },
     ]
   }
   if (isLintStep.value && lintReport.value) {
     return [
       { label: 'Errors', value: numberLabel(lintSummary.value.errors) },
-      { label: 'Warnings', value: numberLabel(lintSummary.value.warnings) },
-      { label: 'Rules', value: numberLabel(lintRules.value.length) },
+      { label: ui('Warnings'), value: numberLabel(lintSummary.value.warnings) },
+      { label: ui('Rules'), value: numberLabel(lintRules.value.length) },
       { label: 'Files', value: numberLabel(lintFiles.value.length) },
     ]
   }
   if (isReviewStep.value && reviewReport.value) {
     return [
-      { label: 'Issues', value: numberLabel(reviewIssues.value.length) },
-      { label: 'Warnings', value: numberLabel(reviewReport.value.summary?.warnings) },
+      { label: ui('Issues'), value: numberLabel(reviewIssues.value.length) },
+      { label: ui('Warnings'), value: numberLabel(reviewReport.value.summary?.warnings) },
       { label: 'Sources', value: numberLabel(reviewReport.value.summary?.source_files) },
       { label: 'Modules', value: numberLabel(reviewReport.value.summary?.modules) },
     ]
@@ -3606,13 +3696,13 @@ const humanSummaryMetrics = computed(() => {
   if (isPrepareStep.value && prepareReport.value) {
     return [
       { label: primaryRtlLabel.value, value: numberLabel(primaryRtlCount.value) },
-      { label: 'Total RTL', value: numberLabel(prepareInputs.value.total_rtl_files) },
+      { label: ui('Total RTL'), value: numberLabel(prepareInputs.value.total_rtl_files) },
       { label: 'Contracts', value: prepareContractSummary.value },
       { label: 'Includes', value: numberLabel(prepareInputs.value.incdirs) },
     ]
   }
   return [
-    { label: 'Logs', value: numberLabel(availableLogs.value.length) },
+    { label: ui('Logs'), value: numberLabel(availableLogs.value.length) },
     { label: 'Sources', value: numberLabel(sourceArtifacts.value.length) },
     { label: 'Problems', value: numberLabel(consoleProblemCount.value) },
   ]
@@ -3664,18 +3754,20 @@ const humanNextAction = computed<{
 }>(() => {
   if (consoleProblemCount.value) {
     return {
-      title: 'Inspect Problems',
-      detail:
+      title: ui('Inspect Problems'),
+      detail: ui(
         'Start from the bottom Problems console; clickable diagnostics will open source when a location is available.',
+      ),
       label: 'Problems',
     }
   }
   if (isElabStep.value && elabReport.value) {
     return {
-      title: 'Inspect Elab',
-      detail:
+      title: ui('Inspect Elab'),
+      detail: ui(
         'Review the module inventory and unresolved module candidates before moving to RTL Review.',
-      label: 'Elab',
+      ),
+      label: ui('Elab'),
       tab: 'elab',
     }
   }
@@ -3687,29 +3779,32 @@ const humanNextAction = computed<{
       detail: lintActionableDiagnostics.value.length
         ? `Open ${primaryRtlLabel.value} and tool diagnostics to inspect source locations.`
         : `No actionable ${primaryRtlLabel.value} lint diagnostics are reported.`,
-      label: 'Lint',
+      label: ui('Lint'),
       tab: 'lint',
     }
   }
   if (isSimStep.value) {
     return {
-      title: 'Inspect Cases',
-      detail:
+      title: ui('Inspect Cases'),
+      detail: ui(
         'Open case results to check pass/fail status, logs, and waveforms when available.',
+      ),
       label: 'Cases',
       tab: 'cases',
     }
   }
   if (hasStepLogs.value) {
     return {
-      title: 'Check Log',
-      detail: 'Use the bottom Log console only when the result overview is not enough.',
-      label: 'Log',
+      title: ui('Check Log'),
+      detail: ui(
+        'Use the bottom Log console only when the result overview is not enough.',
+      ),
+      label: ui('Log'),
     }
   }
   return {
-    title: 'Run Step',
-    detail: 'Run this step to generate a result overview, logs, and reports.',
+    title: ui('Run Step'),
+    detail: ui('Run this step to generate a result overview, logs, and reports.'),
     label: '',
   }
 })
@@ -3725,6 +3820,7 @@ const reviewReport = computed<RtlReviewReport | null>(() => {
     return review
   return null
 })
+const { t } = useI18n()
 const selectedAction = computed(() =>
   isReviewStep.value ? reviewAction(selectedSection.value) : undefined,
 )
@@ -3966,9 +4062,13 @@ const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
   const hotspots: ReviewHotspot[] = []
   for (const item of readRecordList(metrics.high_fanout_nets).slice(0, 4)) {
     hotspots.push({
-      title: `High fanout · ${String(item.module || '--')}`,
+      title: ui('High fanout · {0}', String(item.module || '--')),
       value: numberLabel(item.fanout),
-      detail: `${String(item.net || 'net')} drives ${numberLabel(item.fanout)} consumers.`,
+      detail: ui(
+        '{0} drives {1} consumers.',
+        String(item.net || 'net'),
+        numberLabel(item.fanout),
+      ),
       tone: 'warning',
       source: String(item.source || ''),
       line: numberValue(item.line),
@@ -3977,9 +4077,13 @@ const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
   }
   for (const item of readRecordList(metrics.high_fanin_cells).slice(0, 4)) {
     hotspots.push({
-      title: `Wide fanin · ${String(item.module || '--')}`,
+      title: ui('Wide fanin · {0}', String(item.module || '--')),
       value: numberLabel(item.fanin),
-      detail: `${String(item.cell || 'cell')} reads ${numberLabel(item.fanin)} input bits.`,
+      detail: ui(
+        '{0} reads {1} input bits.',
+        String(item.cell || 'cell'),
+        numberLabel(item.fanin),
+      ),
       tone: 'warning',
       source: String(item.source || ''),
       line: numberValue(item.line),
@@ -3988,9 +4092,12 @@ const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
   }
   for (const item of readRecordList(metrics.deep_comb_paths).slice(0, 4)) {
     hotspots.push({
-      title: `Comb depth · ${String(item.module || '--')}`,
+      title: ui('Comb depth · {0}', String(item.module || '--')),
       value: numberLabel(item.depth),
-      detail: `${String(item.endpoint || 'endpoint')} is the current deepest structural endpoint.`,
+      detail: ui(
+        '{0} is the current deepest structural endpoint.',
+        String(item.endpoint || 'endpoint'),
+      ),
       tone: 'warning',
       source: String(item.source || ''),
       line: numberValue(item.line),
@@ -4002,9 +4109,9 @@ const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
     : []
   for (const moduleName of cycles.slice(0, 4)) {
     hotspots.push({
-      title: `Comb cycle · ${moduleName}`,
+      title: ui('Comb cycle · {0}', moduleName),
       value: 'cycle',
-      detail: 'The structural graph could not be fully topologically ordered.',
+      detail: ui('The structural graph could not be fully topologically ordered.'),
       tone: 'error',
     })
   }
@@ -4013,7 +4120,7 @@ const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
 const reviewModeItems = computed(() => [
   {
     id: 'source' as const,
-    label: 'Source Scan',
+    label: ui('Source Scan'),
     icon: 'ri-code-s-slash-line',
     count: sourceScanIssues.value.length,
   },
@@ -4054,36 +4161,40 @@ const reviewNextAction = computed<{
     reviewStructuralHotspots.value.length
   ) {
     return {
-      title: 'Inspect Yosys',
-      detail:
+      title: ui('Inspect Yosys'),
+      detail: ui(
         'Open Yosys diagnostics and hotspots first. These issues usually block or distort structural quality analysis.',
+      ),
       label: 'Yosys',
       mode: 'yosys',
     }
   }
   if (sourceScanIssues.value.some((issue) => !issue.waived)) {
     return {
-      title: 'Fix Source',
-      detail:
+      title: ui('Fix Source'),
+      detail: ui(
         'Open source scan issues, correct the RTL, and rerun the affected flow steps.',
-      label: 'Source Scan',
+      ),
+      label: ui('Source Scan'),
       mode: 'source',
     }
   }
   if (reviewRiskyModules.value.length) {
     return {
-      title: 'Review Modules',
-      detail:
+      title: ui('Review Modules'),
+      detail: ui(
         'Open module ranking to inspect large mux, arithmetic, memory, fanout, fanin, and depth hotspots.',
+      ),
       label: 'Modules',
       mode: 'modules',
     }
   }
   return {
-    title: 'Looks Clean',
-    detail:
+    title: ui('Looks Clean'),
+    detail: ui(
       'No Review issue is currently reported. Continue with the remaining flow steps or inspect source files.',
-    label: 'Source Scan',
+    ),
+    label: ui('Source Scan'),
     mode: 'source',
   }
 })
@@ -4106,7 +4217,7 @@ const reviewSummaryTiles = computed(() => {
   const summary = reviewReport.value?.summary || {}
   return [
     {
-      label: 'Status',
+      label: ui('Status'),
       value: titleCase(String(summary.status || 'pending')),
       tone: summary.status === 'clean' ? 'ok' : 'warning',
     },
@@ -4118,7 +4229,7 @@ const reviewSummaryTiles = computed(() => {
       tone: reviewActionableIssues.value.length ? 'warning' : 'ok',
     },
     {
-      label: 'New',
+      label: ui('New'),
       value: numberLabel(reviewDelta.value.new),
       tone: numberValue(reviewDelta.value.new) ? 'warning' : 'ok',
     },
@@ -4251,7 +4362,7 @@ const elabSummaryTiles = computed(() => [
     tone: elabTopFound.value ? 'ok' : 'warning',
   },
   {
-    label: 'RTL Files',
+    label: ui('RTL Files'),
     value: numberLabel(
       elabReadiness.value.rtl_files ||
         elabSummary.value.rtl_files ||
@@ -4270,7 +4381,7 @@ const elabSummaryTiles = computed(() => [
     tone: elabDiagnostics.value.length ? 'warning' : 'ok',
   },
   {
-    label: 'Compiler Missing',
+    label: ui('Compiler Missing'),
     value: numberLabel(elabUnresolvedModules.value.length),
     tone: elabUnresolvedModules.value.length ? 'warning' : 'ok',
   },
@@ -4361,17 +4472,17 @@ const primaryLintWarnings = computed(() =>
 )
 const lintSummaryTiles = computed(() => [
   {
-    label: 'Status',
+    label: ui('Status'),
     value: lintStatusLabel.value,
     tone: String(lintStatusLabel.value).toLowerCase() === 'pass' ? 'ok' : 'error',
   },
   {
-    label: `${isGenericRtl.value ? 'Design' : 'CPU'} Errors`,
+    label: `${isGenericRtl.value ? ui('Design') : 'CPU'} Errors`,
     value: numberLabel(primaryLintErrors.value),
     tone: numberValue(primaryLintErrors.value) ? 'error' : 'ok',
   },
   {
-    label: `${isGenericRtl.value ? 'Design' : 'CPU'} Warnings`,
+    label: `${isGenericRtl.value ? ui('Design') : 'CPU'} Warnings`,
     value: numberLabel(primaryLintWarnings.value),
     tone: numberValue(primaryLintWarnings.value) ? 'warning' : 'ok',
   },
@@ -4386,7 +4497,7 @@ const lintSummaryTiles = computed(() => [
     tone: lintHiddenDiagnostics.value ? 'neutral' : 'ok',
   },
   {
-    label: 'RTL Files',
+    label: ui('RTL Files'),
     value: numberLabel(
       lintSummary.value.rtl_files || lintReport.value?.inputs?.rtl_file_count,
     ),
@@ -4396,14 +4507,14 @@ const lintSummaryTiles = computed(() => [
 const reviewMetricRows = computed(() => {
   const metrics = reviewReport.value?.metrics || {}
   return [
-    { label: 'Total Lines', value: numberLabel(metrics.total_lines) },
-    { label: 'Always Blocks', value: numberLabel(metrics.always_blocks) },
+    { label: ui('Total Lines'), value: numberLabel(metrics.total_lines) },
+    { label: ui('Always Blocks'), value: numberLabel(metrics.always_blocks) },
     { label: 'Sequential', value: numberLabel(metrics.sequential_blocks) },
-    { label: 'Combinational', value: numberLabel(metrics.combinational_blocks) },
+    { label: ui('Combinational'), value: numberLabel(metrics.combinational_blocks) },
     { label: 'Assigns', value: numberLabel(metrics.continuous_assigns) },
-    { label: 'Case Statements', value: numberLabel(metrics.case_statements) },
-    { label: 'Clock Refs', value: numberLabel(metrics.clock_references) },
-    { label: 'Reset Refs', value: numberLabel(metrics.reset_references) },
+    { label: ui('Case Statements'), value: numberLabel(metrics.case_statements) },
+    { label: ui('Clock Refs'), value: numberLabel(metrics.clock_references) },
+    { label: ui('Reset Refs'), value: numberLabel(metrics.reset_references) },
   ]
 })
 const reviewStructuralMetricRows = computed(() => {
@@ -4412,12 +4523,12 @@ const reviewStructuralMetricRows = computed(() => {
     { label: 'Cells', value: numberLabel(metrics.cells) },
     { label: 'Wires', value: numberLabel(metrics.wires) },
     { label: 'Diagnostics', value: numberLabel(reviewYosysDiagnostics.value.length) },
-    { label: 'Mux Cells', value: numberLabel(metrics.mux_cells) },
+    { label: ui('Mux Cells'), value: numberLabel(metrics.mux_cells) },
     { label: 'Arithmetic', value: numberLabel(metrics.arithmetic_cells) },
-    { label: 'Memory', value: numberLabel(metrics.memory_cells) },
-    { label: 'Max Fanout', value: numberLabel(metrics.max_fanout) },
-    { label: 'Max Fanin', value: numberLabel(metrics.max_fanin) },
-    { label: 'Max Depth', value: numberLabel(metrics.max_comb_depth) },
+    { label: ui('Memory'), value: numberLabel(metrics.memory_cells) },
+    { label: ui('Max Fanout'), value: numberLabel(metrics.max_fanout) },
+    { label: ui('Max Fanin'), value: numberLabel(metrics.max_fanin) },
+    { label: ui('Max Depth'), value: numberLabel(metrics.max_comb_depth) },
   ]
 })
 const reviewOverviewMetricRows = computed(() =>
@@ -4443,15 +4554,19 @@ const consoleProblems = computed<ConsoleProblem[]>(() => {
   if (state === 'Incomplete' || state === 'Invalid') {
     problems.push({
       severity: 'error',
-      title: `${labelForStep(currentStepName.value)} needs attention`,
-      detail: 'Open the selected log for the tool failure details.',
+      title: ui('{0} needs attention', labelForStep(currentStepName.value)),
+      detail: ui('Open the selected log for the tool failure details.'),
     })
   }
   if (simResultIsStale.value) {
     problems.push({
       severity: 'warning',
-      title: 'Simulation results out of date',
-      detail: `${simContextLabel(resultSimRunContext.value || currentSimRunContext.value)} is displayed, but ${simContextLabel(currentSimRunContext.value)} is selected.`,
+      title: ui('Simulation results out of date'),
+      detail: ui(
+        '{0} is displayed, but {1} is selected.',
+        simContextLabel(resultSimRunContext.value || currentSimRunContext.value),
+        simContextLabel(currentSimRunContext.value),
+      ),
     })
   }
   for (const issue of reviewFindings.value.filter((item) => !item.waived).slice(0, 30)) {
@@ -4469,15 +4584,16 @@ const consoleProblems = computed<ConsoleProblem[]>(() => {
   for (const moduleName of elabUnresolvedModules.value.slice(0, 10)) {
     problems.push({
       severity: 'warning',
-      title: `ELAB · unresolved ${moduleName}`,
-      detail:
+      title: ui('ELAB · unresolved {0}', moduleName),
+      detail: ui(
         'This module is referenced by the RTL inventory but was not found in the current file universe.',
+      ),
     })
   }
   for (const testCase of cases.value.filter((item) => !item.ok)) {
     problems.push({
       severity: 'error',
-      title: `${testCase.name} failed`,
+      title: ui('{0} failed', testCase.name),
       detail: caseIssue(testCase) || 'Simulation case did not pass.',
       path: testCase.log || testCase.report_log || testCase.run_log,
     })
@@ -4508,19 +4624,20 @@ const visibleTabs = computed(() => {
   }
   const tabs: Array<{ id: TabId; label: string; icon: string }> = []
   if (isReviewStep.value) {
-    tabs.push({ id: 'checks', label: 'Checks', icon: 'ri-list-check-3' })
-    tabs.push({ id: 'diagnostics', label: 'Diagnostics', icon: 'ri-search-eye-line' })
-    tabs.push({ id: 'review', label: 'Analysis', icon: 'ri-node-tree' })
+    tabs.push({ id: 'checks', label: ui('Checks'), icon: 'ri-list-check-3' })
+    tabs.push({ id: 'diagnostics', label: ui('Diagnostics'), icon: 'ri-search-eye-line' })
+    tabs.push({ id: 'review', label: ui('Analysis'), icon: 'ri-node-tree' })
   } else if (isElabStep.value)
-    tabs.push({ id: 'elab', label: 'Elab', icon: 'ri-node-tree' })
-  else if (isLintStep.value) tabs.push({ id: 'lint', label: 'Lint', icon: 'ri-bug-line' })
+    tabs.push({ id: 'elab', label: ui('Elab'), icon: 'ri-node-tree' })
+  else if (isLintStep.value)
+    tabs.push({ id: 'lint', label: ui('Lint'), icon: 'ri-bug-line' })
   else if (isSimStep.value)
-    tabs.push({ id: 'cases', label: 'Cases', icon: 'ri-list-check-3' })
-  else tabs.push({ id: 'summary', label: 'Summary', icon: 'ri-dashboard-3-line' })
+    tabs.push({ id: 'cases', label: ui('Cases'), icon: 'ri-list-check-3' })
+  else tabs.push({ id: 'summary', label: ui('Summary'), icon: 'ri-dashboard-3-line' })
   if (section.value)
     tabs.unshift({
       id: 'section',
-      label: section.value[1],
+      label: ui(section.value[1]),
       icon: 'ri-corner-down-right-line',
     })
   tabs.push({
@@ -4774,8 +4891,8 @@ async function onReviewSaved(run: boolean) {
     await refresh()
     showToast({
       severity: 'success',
-      summary: 'Review settings saved',
-      detail: 'Run RTL Review to update the results.',
+      summary: ui('Review settings saved'),
+      detail: ui('Run RTL Review to update the results.'),
       life: 4000,
     })
   }
@@ -4797,8 +4914,8 @@ async function runCurrentStep(
   if (!workspaceHandle) {
     showToast({
       severity: 'warn',
-      summary: 'Workspace Is Still Starting',
-      detail: 'Wait for the new workspace to finish opening, then run Prepare again.',
+      summary: ui('Workspace Is Still Starting'),
+      detail: ui('Wait for the new workspace to finish opening, then run Prepare again.'),
       life: 5000,
     })
     return
@@ -4846,10 +4963,10 @@ async function runCurrentStep(
       severity: response.data?.state === StateEnum.Success ? 'success' : 'error',
       summary:
         response.data?.state !== StateEnum.Success
-          ? 'Step Failed'
+          ? ui('Step Failed')
           : response.data.reused
-            ? 'Reused saved result'
-            : 'Step Completed',
+            ? ui('Reused saved result')
+            : ui('Step Completed'),
       detail:
         response.data?.state === StateEnum.Success
           ? stepName
@@ -4873,7 +4990,7 @@ async function runCurrentStep(
     }
     showToast({
       severity: 'error',
-      summary: 'Run Failed',
+      summary: ui('Run Failed'),
       detail:
         err instanceof Error
           ? err.message
@@ -4912,8 +5029,8 @@ async function cancelCurrentRun(): Promise<void> {
   } catch {
     showToast({
       severity: 'error',
-      summary: 'Cancel Failed',
-      detail: 'Unable to stop the current runtime operation.',
+      summary: ui('Cancel Failed'),
+      detail: ui('Unable to stop the current runtime operation.'),
       life: 5000,
     })
   }
@@ -4991,7 +5108,8 @@ function processRuntimeStepEvent(event: unknown): void {
   const rawState = typeof eventData.state === 'string' ? eventData.state.trim() : ''
   const response = (event as { response?: unknown }).response
   const state =
-    rawState || (isStarted ? 'Ongoing' : response === 'failed' ? 'Incomplete' : 'Success')
+    rawState ||
+    (isStarted ? 'Ongoing' : response === 'failed' ? ui('Incomplete') : ui('Success'))
   const override: Partial<WorkspaceStepResource> = { state }
   if (typeof eventData.tool === 'string' && eventData.tool.trim()) {
     override.tool = eventData.tool.trim()
@@ -5097,15 +5215,15 @@ function simResultFreshnessText(): {
   message: string
 } {
   if (!isSimStep.value || isGenericRtl.value)
-    return { state: 'empty', message: 'No simulation context' }
+    return { state: 'empty', message: ui('No simulation context') }
   if (runBusy.value)
-    return { state: 'running', message: `Running ${runningSimSuiteLabel.value}` }
+    return { state: 'running', message: ui('Running {0}', runningSimSuiteLabel.value) }
   const result = resultSimRunContext.value
-  if (!result) return { state: 'empty', message: 'No result yet' }
+  if (!result) return { state: 'empty', message: ui('No result yet') }
   if (simContextsEqual(currentSimRunContext.value, result)) {
-    return { state: 'fresh', message: 'Matches current selection' }
+    return { state: 'fresh', message: ui('Matches current selection') }
   }
-  return { state: 'stale', message: 'Results out of date' }
+  return { state: 'stale', message: ui('Results out of date') }
 }
 
 function splitCompileFlags(value: string): string[] {
@@ -5122,7 +5240,7 @@ function resultCaseNames(): string[] {
 function simContextLabel(context: SimRunContext): string {
   if (context.suite === 'coremark') return 'CoreMark'
   if (context.mode === 'all') return 'CPU Tests · All'
-  return `CPU Tests · ${context.cases.length ? context.cases.join(', ') : 'Selected'}`
+  return `CPU Tests · ${context.cases.length ? context.cases.join(', ') : ui('Selected')}`
 }
 
 function simCasesForSuite(suite: SimSuite): string[] {
@@ -5270,9 +5388,25 @@ function caseIssue(testCase: SimCase): string {
   return ''
 }
 
+function simulationDiagnosticPrompt(testCase: SimCase): string {
+  return frontendDiagnosticPrompt(
+    'Simulation',
+    {
+      Case: testCase.name,
+      Status: 'failed',
+      Failure:
+        caseIssue(testCase) ||
+        testCase.metrics?.difftest?.first_mismatch?.message ||
+        'Simulation case failed',
+      ...(testCase.log ? { Log: shortPath(testCase.log) } : {}),
+    },
+    currentStepQor.value,
+  )
+}
+
 function caseCycles(testCase: SimCase): string {
   const cycles = testCase.metrics?.cycles
-  return typeof cycles === 'number' ? cycles.toLocaleString() : '-'
+  return typeof cycles === 'number' ? cycles.toLocaleString(formatLocale()) : '-'
 }
 
 function caseTermination(testCase: SimCase): string {
@@ -5440,8 +5574,8 @@ async function openWaveExternal(path: string): Promise<void> {
   } catch {
     showToast({
       severity: 'error',
-      summary: 'Open Waveform Failed',
-      detail: 'Unable to open waveform in external viewer.',
+      summary: ui('Open Waveform Failed'),
+      detail: ui('Unable to open waveform in external viewer.'),
       life: 5000,
     })
   }
@@ -5631,7 +5765,7 @@ function stateClass(state: string): string {
 function runPhaseDisplayLabel(phase: RunPhase): string {
   if (phase === 'queued') return 'Queued'
   if (phase === 'refreshing') return 'Refreshing'
-  if (phase === 'running') return 'Running'
+  if (phase === 'running') return ui('Running')
   return 'Idle'
 }
 
@@ -5763,14 +5897,16 @@ function openProblem(problem: ConsoleProblem): void {
 
 function normalizeReviewIssues(items: RtlReviewIssue[]): RtlReviewIssue[] {
   return items
-    .filter((item) => item && item.title)
+    .filter((item) => item && (item.title || item.message))
     .map((item) => ({
       severity:
         item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info',
-      category: String(item.category || 'review'),
-      title: String(item.title || 'RTL review issue'),
-      detail: String(item.detail || ''),
+      category: String(item.category || item.code || 'review'),
+      title: String(item.title || item.code || 'RTL review issue'),
+      detail: String(item.message || item.detail || ''),
       source: reviewIssueSource(item),
+      sourceLocation:
+        parseFrontendReviewFinding(item, currentProject.value?.path) ?? undefined,
       line: reviewIssueLine(item),
       column: reviewIssueColumn(item),
       evidence: item.evidence || {},
@@ -5801,7 +5937,7 @@ function reviewIssueToProblem(issue: ReviewFinding): ConsoleProblem {
   return {
     severity: issue.severity,
     reviewIssue: issue,
-    title: `RTL Review · ${issue.title}`,
+    title: ui('RTL Review · {0}', issue.title),
     detail: issue.recommendation || issue.detail,
     sourcePath: issue.target,
     line: issue.line,
@@ -5835,7 +5971,10 @@ function yosysDiagnosticToProblem(diagnostic: YosysDiagnostic): ConsoleProblem {
   const resolvedSource = resolveDiagnosticSourcePath(yosysDiagnosticSource(diagnostic))
   return {
     severity,
-    title: `Yosys Precheck · ${titleCase(String(diagnostic.category || 'diagnostic'))}`,
+    title: ui(
+      'Yosys Precheck · {0}',
+      titleCase(String(diagnostic.category || 'diagnostic')),
+    ),
     detail: message,
     sourcePath: resolvedSource,
     line: yosysDiagnosticLine(diagnostic),
@@ -5851,7 +5990,7 @@ function elabDiagnosticToProblem(diagnostic: ElabDiagnostic): ConsoleProblem {
   const source = resolveDiagnosticSourcePath(String(diagnostic.source || ''))
   return {
     severity,
-    title: `ELAB · ${titleCase(severity)}`,
+    title: ui('ELAB · {0}', titleCase(severity)),
     detail: String(diagnostic.message || 'Slang diagnostic'),
     sourcePath: source,
     line: numberValue(diagnostic.line) || 1,
@@ -5867,7 +6006,10 @@ function lintDiagnosticToProblem(diagnostic: LintDiagnostic): ConsoleProblem {
   const source = resolveDiagnosticSourcePath(String(diagnostic.source || ''))
   return {
     severity,
-    title: `Lint · ${String(diagnostic.code || titleCase(String(diagnostic.category || 'diagnostic')))}`,
+    title: ui(
+      'Lint · {0}',
+      String(diagnostic.code || titleCase(String(diagnostic.category || 'diagnostic'))),
+    ),
     detail: String(diagnostic.message || diagnostic.raw || 'Verilator lint diagnostic'),
     sourcePath: source,
     line: numberValue(diagnostic.line) || 1,
@@ -6000,7 +6142,9 @@ function titleCase(value: string): string {
 }
 
 function openReviewIssue(issue: RtlReviewIssue): void {
-  const finding = reviewFindings.value.find((item) => item.key === reviewIssueKey(issue))
+  const finding =
+    displayedFindings.value.find((item) => item.key === reviewIssueKey(issue)) ??
+    reviewFindings.value.find((item) => item.key === reviewIssueKey(issue))
   if (!finding) return
   if (activeTab.value !== 'diagnostics') reviewFilters.value = initialReviewFilters()
   reviewFilters.value.key = finding.key
@@ -6017,9 +6161,34 @@ function openReviewIssue(issue: RtlReviewIssue): void {
 }
 
 function reviewIssueLocationLabel(issue: RtlReviewIssue): string {
-  const source = reviewIssueSource(issue)
+  if (issue.sourceLocation)
+    return `${issue.sourceLocation.file}:${issue.sourceLocation.line}`
+  const source = resolveDiagnosticSourcePath(reviewIssueSource(issue))
   const line = reviewIssueLine(issue)
   return shortPath(source) + (line ? ':' + line : '')
+}
+
+function reviewDiagnosticPrompt(issue: RtlReviewIssue): string {
+  const location = issue.sourceLocation ? reviewIssueLocationLabel(issue) : ''
+  return frontendDiagnosticPrompt(
+    'RTL Review',
+    {
+      Severity: issue.severity,
+      Rule: issue.category,
+      Finding: issue.detail || issue.title,
+      ...(location ? { Location: location } : {}),
+    },
+    currentStepQor.value,
+  )
+}
+
+function jumpToFinding(location: FrontendSourceLocation, column = 1): void {
+  openSourceAt(
+    resolveProjectFilePath(location.file, currentProject.value?.path),
+    location.line,
+    column,
+    true,
+  )
 }
 
 function yosysDiagnosticLocationLabel(diagnostic: YosysDiagnostic): string {
@@ -6093,6 +6262,7 @@ function openLintRule(rule: LintRule): void {
 function reviewIssueSource(issue: Partial<RtlReviewIssue>): string {
   const evidence = issue.evidence || {}
   return firstText(
+    issue.file,
     issue.source,
     evidence.source,
     evidence.src,
@@ -6222,15 +6392,16 @@ function problemFromDiagnostic(
   }
 }
 
-function openSourceAt(path: string, line: number, column: number): void {
-  const targetPath = resolveDiagnosticSourcePath(path)
+function openSourceAt(path: string, line: number, column: number, exact = false): void {
+  const targetPath = exact ? path : resolveDiagnosticSourcePath(path)
+  const matchingSource = (item: PathItem) =>
+    exact
+      ? normalizeWorkspacePath(item.path) === normalizeWorkspacePath(targetPath)
+      : diagnosticMatchesPath(targetPath, item.path) ||
+        diagnosticMatchesPath(path, item.path)
   const source =
-    sourceArtifacts.value.find((item) => diagnosticMatchesPath(targetPath, item.path)) ||
-    sourceArtifacts.value.find((item) => diagnosticMatchesPath(path, item.path)) ||
-    reviewSourceArtifacts.value.find((item) =>
-      diagnosticMatchesPath(targetPath, item.path),
-    ) ||
-    reviewSourceArtifacts.value.find((item) => diagnosticMatchesPath(path, item.path))
+    sourceArtifacts.value.find(matchingSource) ||
+    reviewSourceArtifacts.value.find(matchingSource)
   focusSource(normalizeWorkspacePath(source?.path || targetPath), source, line, column)
 }
 
@@ -8186,6 +8357,13 @@ button:disabled {
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
+}
+
+.review-diagnostic-card {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
 }
 
 .review-issue:hover {

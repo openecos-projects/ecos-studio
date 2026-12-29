@@ -204,4 +204,34 @@ describe('backendWorkspaceSession', () => {
       status: 'ready',
     })
   })
+
+  it('refreshes silently without flickering status or degrading committed data on transient errors', async () => {
+    backendWorkspace.getOverview.mockResolvedValue(result('Workspace A', 0))
+    let resolveSilent!: (value: BackendWorkspaceOverviewResult) => void
+    backendWorkspace.refreshOverview
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveSilent = resolve
+        }),
+      )
+      .mockRejectedValueOnce(new Error('transient NFS read'))
+    const session = useBackendWorkspaceSession()
+    await session.start('/work/a')
+
+    const silentRun = session.refresh({ silent: true })
+    await nextTick()
+    expect(session.projection.status).toBe('ready')
+    resolveSilent(result('Workspace A v2', 1))
+    await silentRun
+    expect(session.projection).toMatchObject({
+      data: { identity: { workspaceName: 'Workspace A v2' } },
+      status: 'ready',
+    })
+
+    await session.refresh({ silent: true })
+    expect(session.projection).toMatchObject({
+      data: { identity: { workspaceName: 'Workspace A v2' } },
+      status: 'ready',
+    })
+  })
 })

@@ -24,11 +24,11 @@
       </div>
       <div v-if="state?.versionDir" class="cli-installer__meta-row">
         <dt>{{ t('cliInstallerCardBundle') }}</dt>
-        <dd class="break-all">{{ state.versionDir }}</dd>
+        <dd class="break-all" data-user-content>{{ state.versionDir }}</dd>
       </div>
       <div v-if="state?.shimPath" class="cli-installer__meta-row">
         <dt>{{ t('cliInstallerCardShim') }}</dt>
-        <dd class="break-all">{{ state.shimPath }}</dd>
+        <dd class="break-all" data-user-content>{{ state.shimPath }}</dd>
       </div>
     </dl>
 
@@ -56,7 +56,11 @@
     </p>
 
     <p v-if="state?.error" class="cli-installer__error selectable" role="alert">
-      {{ state.error }}
+      <template v-if="pdkFailure">
+        <span data-user-content>{{ pdkFailure[1] }}</span> —
+        <span>{{ runtimeText(pdkFailure[2]) }}</span>
+      </template>
+      <template v-else>{{ state.error }}</template>
     </p>
 
     <div v-if="actionsVisible" class="cli-installer__actions">
@@ -84,6 +88,7 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
+import { runtimeText } from '@/i18n/messages'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   fetchCliInstallerStatus,
@@ -97,8 +102,11 @@ import {
 const { t } = useI18n()
 
 defineProps<{ compact?: boolean }>()
+const emit = defineEmits<{ refresh: [] }>()
 
 const state = ref<CliInstallState | null>(null)
+// cliSelfCheck prefixes PDK failures with the user's installation path.
+const pdkFailure = computed(() => state.value?.error?.match(/^(.+) — (PDK .+)$/))
 /** Latest non-terminal progress event; cleared on done/error/cancelled. */
 const activeJob = ref<CliInstallerProgressEvent | null>(null)
 const busy = ref(false)
@@ -221,6 +229,7 @@ async function runInstall(): Promise<void> {
   } finally {
     busy.value = false
     await refreshStatus()
+    emit('refresh')
   }
 }
 
@@ -238,6 +247,7 @@ async function runUninstall(): Promise<void> {
   } finally {
     busy.value = false
     await refreshStatus()
+    emit('refresh')
   }
 }
 
@@ -247,6 +257,7 @@ onMounted(() => {
     if (terminalPhases.has(event.phase)) {
       activeJob.value = null
       void refreshStatus()
+      emit('refresh')
       return
     }
     // Startup acquisition (or another window) may be installing without any
@@ -262,6 +273,8 @@ onUnmounted(() => {
   unsubscribe?.()
   unsubscribe = null
 })
+
+defineExpose({ refreshStatus })
 
 function emptyState(): CliInstallState {
   return {

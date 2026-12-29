@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { prepareDesignProject, prepareGcdProject } from './design'
@@ -55,5 +55,26 @@ describe('E2E design preparation', () => {
       parameters: { 'floorplan.core_util': 0.35 },
       rtlImport: { verilog: [join(workRoot, 'design-case-src', 'core.v')] },
     })
+  })
+
+  it('stages the timing file declared by a 9T case separately from RTL', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-e2e-timing-'))
+    temporaryRoots.push(root)
+    const designDir = join(root, 'gcd_icg')
+    await mkdir(designDir)
+    const timing =
+      'primary_clocks = "create_clock -name clk -period 10 [get_ports clk]"\n'
+    await writeFile(join(root, 'timing_inputs.tcl'), timing)
+    await writeFile(join(designDir, 'gcd.v'), 'module gcd(input clk); endmodule\n')
+    await writeFile(
+      join(designDir, 'ecc.toml'),
+      '[design]\nrtl = ["gcd.v"]\nsdc = "../timing_inputs.tcl"\n',
+    )
+    const work = join(root, 'work')
+    const design = await prepareDesignProject(designDir, work)
+    expect(design.rtlImport).toEqual({ verilog: [join(work, 'gcd_icg-src', 'gcd.v')] })
+    const path = join(work, 'gcd_icg-timing.tcl')
+    expect(design.inputs).toEqual([{ inputId: 'timing', role: 'sdc', path }])
+    expect(await readFile(path, 'utf8')).toBe(timing)
   })
 })

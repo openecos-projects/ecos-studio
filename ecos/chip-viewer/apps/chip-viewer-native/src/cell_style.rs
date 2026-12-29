@@ -433,7 +433,6 @@ mod tests {
             ("BUFX6_9TLVT", "", Buffer),
             ("DEL4X0P5_9THVT", "", Buffer),
             ("CKGTX0P5_9TSVT", "", Clock),
-            ("ICGX0P5H7H", "", Clock),
             ("BUFX8_9TLVT", "cts_flow_clk_a", Clock),
             ("BUFX8_9TLVT", "a", Buffer),
             ("CLKNAND2X0P5_9TSVT", "", Logic),

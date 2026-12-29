@@ -5,14 +5,18 @@ import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDas
 import { diagnoseFailure } from './failureDiagnosis'
 import StepDiagnosticPanel from './StepDiagnosticPanel.vue'
 
-const { previewWorkspaceRepair, applyWorkspaceRepair } = vi.hoisted(() => ({
-  previewWorkspaceRepair: vi.fn(),
-  applyWorkspaceRepair: vi.fn(),
-}))
+const { previewWorkspaceRepair, applyWorkspaceRepair, creationModel } = vi.hoisted(
+  () => ({
+    previewWorkspaceRepair: vi.fn(),
+    applyWorkspaceRepair: vi.fn(),
+    creationModel: vi.fn(),
+  }),
+)
 
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
     diagnostics: { previewWorkspaceRepair, applyWorkspaceRepair },
+    workspaceCreationModel: { get: creationModel },
   }),
 }))
 
@@ -76,9 +80,50 @@ function makeUtilizationDiagnosis() {
 beforeEach(() => {
   previewWorkspaceRepair.mockReset()
   applyWorkspaceRepair.mockReset()
+  creationModel.mockReset()
 })
 
 describe('StepDiagnosticPanel', () => {
+  it('allows a future native option only with fresh metadata, rejecting explicit vetoes and ambiguous patches', async () => {
+    const key = 'route.RT.-enable_timing'
+    const support = {
+      schemaVersion: 1,
+      catalogued: true,
+      native: 'supported',
+      consumption: 'unknown',
+      recommendable: true,
+    }
+    for (const [parameter, capability, expected] of [
+      [key, support, true],
+      [key, { ...support, native: 'unsupported' }, false],
+      ['timing_opt.hold_margin', { ...support, recommendable: false }, false],
+      ['timing_opt.vt_suffixes', undefined, false],
+    ] as const) {
+      creationModel.mockResolvedValueOnce({
+        discovery: { parameterCatalog: [{ id: parameter, support: capability }] },
+      })
+      const diagnosis = makeUtilizationDiagnosis()!
+      const wrapper = mount(StepDiagnosticPanel, {
+        props: {
+          diagnosis: {
+            ...diagnosis,
+            overflowPct: undefined,
+            actions: [
+              { ...diagnosis.actions[0], params: { step: 'routing', [parameter]: 1 } },
+            ],
+          },
+          step: makeStep(),
+          repairContext,
+        },
+      })
+      await flushPromises()
+      expect(wrapper.find(`input[id="repair-param-${parameter}"]`).exists()).toBe(
+        expected,
+      )
+      wrapper.unmount()
+    }
+    expect(previewWorkspaceRepair).not.toHaveBeenCalled()
+  })
   it('exposes editable recommended config and executes one-click save & rerun from pre_floorplan', async () => {
     previewWorkspaceRepair.mockResolvedValue({
       availability: 'available',
@@ -125,7 +170,7 @@ describe('StepDiagnosticPanel', () => {
       expect(wrapper.text()).toContain('Physical capacity')
       expect(wrapper.text()).toContain('111.82%')
       expect(wrapper.text()).toContain('Current: 0.8')
-      expect(wrapper.text()).toContain('Recommended: 0.6')
+      expect(wrapper.text()).toContain('Recommended: 0.75')
       expect(wrapper.text()).toContain('pre_floorplan')
 
       const candidateInput = wrapper.get<HTMLInputElement>('#step-repair-candidate-id')
@@ -134,7 +179,7 @@ describe('StepDiagnosticPanel', () => {
       const paramInput = wrapper.get<HTMLInputElement>(
         'input[id="repair-param-floorplan.core_util"]',
       )
-      expect(paramInput.element.value).toBe('0.6')
+      expect(paramInput.element.value).toBe('0.75')
 
       // Invalid value blocks save button
       await paramInput.setValue('1.5')
@@ -232,12 +277,12 @@ describe('StepDiagnosticPanel', () => {
       expect(previewWorkspaceRepair).toHaveBeenCalledWith({
         ...repairContext,
         action: 'set_param',
-        params: { key: 'floorplan.core_util', value: 0.6 },
+        params: { key: 'floorplan.core_util', value: 0.75 },
       })
       expect(applyWorkspaceRepair).toHaveBeenCalledWith({
         ...repairContext,
         action: 'set_param',
-        params: { key: 'floorplan.core_util', value: 0.6 },
+        params: { key: 'floorplan.core_util', value: 0.75 },
         expectedFingerprint: 'fp-inplace',
       })
       expect(wrapper.emitted('repairedAndRun')).toEqual([
@@ -303,7 +348,7 @@ describe('StepDiagnosticPanel', () => {
   })
 
   it('provides inline guided config and actions across routing congestion, OOM, STA timing, stale reports, notices, and readiness', async () => {
-    // 1. Routing congestion exposes both core_util and target_density + Locate in Chip Viewer
+    // 1. A routing error alone leaves the outline unchanged.
     const routingDiag = diagnoseFailure({
       step: 'routing',
       persistedFailure: {
@@ -339,14 +384,14 @@ describe('StepDiagnosticPanel', () => {
       expect(routingWrapper.text()).toContain('Physical capacity')
       expect(
         routingWrapper.find('input[id="repair-param-floorplan.core_util"]').exists(),
-      ).toBe(true)
+      ).toBe(false)
       expect(
         routingWrapper
           .find('input[id="repair-param-placement:place.target_density"]')
           .exists(),
       ).toBe(true)
       expect(routingWrapper.text()).toContain('Locate in Chip Viewer')
-      expect(routingWrapper.text()).toContain('pre_floorplan')
+      expect(routingWrapper.text()).toContain('placement')
     } finally {
       routingWrapper.unmount()
     }
@@ -375,6 +420,7 @@ describe('StepDiagnosticPanel', () => {
         'input[id="repair-param-sta.max_parallel_corners"]',
       )
       expect(parallelInput.element.value).toBe('3')
+      expect(oomWrapper.text()).toContain('not directly comparable')
     } finally {
       oomWrapper.unmount()
     }
@@ -512,3 +558,107 @@ describe('StepDiagnosticPanel', () => {
     }
   })
 })
+
+it.each([
+  ['input_error', '103.04'],
+  ['tool_error', '103.44'],
+])('forks only the utilization after a Sizer %s', async (kind, pct) => {
+  const diagnosis = diagnoseFailure({
+    step: 'timing_optimization',
+    persistedFailure: {
+      kind,
+      summary: 'Sizer failed',
+      code: 'step.failed',
+      message: 'Sizer failed',
+      evidence: [{ text: `utilization ${pct}% is larger than the 99.00% limit` }],
+    },
+  })
+  expect(diagnosis.category).toBe('physical_capacity')
+  expect(diagnosis.summary).toContain(pct)
+  const wrapper = mount(StepDiagnosticPanel, {
+    props: {
+      step: makeStep(),
+      diagnosis,
+      repairContext,
+      workspaceParams: { 'floorplan.core_util': 0.78, 'design.frequency_mhz': 200 },
+    },
+  })
+  expect(wrapper.text()).toContain('+7%')
+  expect(wrapper.text()).toContain('fixed frame')
+  previewWorkspaceRepair.mockResolvedValue({
+    availability: 'available',
+    status: 'planned',
+    fingerprint: 'fp',
+  })
+  applyWorkspaceRepair.mockResolvedValue({
+    availability: 'available',
+    status: 'applied',
+    target_workspace: 'ws_0006_fix',
+  })
+  await wrapper.get('section.tech-card button').trigger('click')
+  await flushPromises()
+  expect(applyWorkspaceRepair).toHaveBeenCalledWith({
+    ...repairContext,
+    action: 'fork_candidate',
+    expectedFingerprint: 'fp',
+    targetWorkspace: 'ws_0006_fix',
+    params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.73 } },
+  })
+  expect(wrapper.emitted('repairedAndRun')?.[0]).toEqual([
+    {
+      workspaceId: 'ws_0006_fix',
+      rerunFromStep: 'pre_floorplan',
+      actionId: 'fork_candidate',
+    },
+  ])
+  wrapper.unmount()
+})
+it('does not offer a rescue for a limit or an unrelated percentage', () => {
+  expect(
+    diagnoseFailure({ logs: 'Sizer utilization 99% progress 103.44%' }).overflowPct,
+  ).toBeUndefined()
+})
+
+it('stops before apply when the rescue preview points at the source workspace', async () => {
+  const wrapper = mount(StepDiagnosticPanel, {
+    props: {
+      step: makeStep(),
+      repairContext,
+      diagnosis: { ...makeUtilizationDiagnosis(), actions: [] },
+      workspaceParams: { 'floorplan.core_util': 0.78 },
+    },
+  })
+  previewWorkspaceRepair.mockResolvedValue({
+    availability: 'available',
+    status: 'planned',
+    fingerprint: 'fp',
+    target_workspace: repairContext.workspaceId,
+  })
+  await wrapper.get('section.tech-card button').trigger('click')
+  await flushPromises()
+  expect(applyWorkspaceRepair).not.toHaveBeenCalled()
+  expect(wrapper.emitted('repairedAndRun')).toBeUndefined()
+  expect(wrapper.get('[role="alert"]').text()).toContain('Unexpected fork target')
+  wrapper.unmount()
+})
+
+it.each([{ fixedFrame: true }, { 'floorplan.die_builder.mode': 'die_size' }])(
+  'prevents automatic expansion of fixed frames %o',
+  (frame) => {
+    const wrapper = mount(StepDiagnosticPanel, {
+      props: {
+        step: makeStep(),
+        diagnosis: makeUtilizationDiagnosis(),
+        repairContext,
+        workspaceParams: { ...frame, 'floorplan.core_util': 0.78 },
+      },
+    })
+    expect(wrapper.text()).toContain('Fixed frame')
+    expect(wrapper.text()).not.toContain('Fork low-utilization')
+    expect(wrapper.text()).not.toContain('core_util = 0.6')
+    expect(wrapper.find('input[id="repair-param-floorplan.core_util"]').exists()).toBe(
+      false,
+    )
+    wrapper.unmount()
+  },
+)

@@ -1,12 +1,15 @@
+import { ui } from '@/i18n/messages'
 import {
   frontendWorkspaceOptions,
   frontendInputsRequireBackup,
 } from '@/utils/frontendWorkspaceConfig'
 import { ref, getCurrentInstance } from 'vue'
+import { getActivePinia } from 'pinia'
 import type {
   DesignRuntimeEvent,
   DesignTool,
   DesktopSettingsValue,
+  ProjectManifest,
   WorkspaceDirectoryReplacement,
 } from '@ecos-studio/shared'
 import type { Project, ProjectStatus, WorkspaceConfig } from '../types'
@@ -42,6 +45,7 @@ import { clearBackendOptimisticRun } from './backendFlowOptimisticRun'
 import { finishRuntimeStepRender } from './runtimeStepRenderSync'
 import { setDesktopWindowTitle } from './windowTitle'
 import { useNotificationStore } from '@/stores/notificationStore'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import {
   useWorkspaceLifecycle,
   WORKSPACE_RESULT_INVALIDATION_SCOPES,
@@ -66,6 +70,14 @@ import {
   resolveProjectRouteContextForWorkspace,
   type ProjectRouteContext,
 } from '@/utils/projectManifestRegistration'
+import {
+  rememberProjectHistoryEntry,
+  rememberProjectHistoryFromManifest,
+} from '@/utils/projectHistory'
+import {
+  discoverProjectForWorkspace,
+  readProjectManagementManifest,
+} from '@/utils/projectManagementRead'
 import { recentProjectFreshness, recentProjectSnapshot } from './recentProjectSnapshot'
 import { classifyWorkspaceOpenError } from '@ecos-studio/shared'
 import { useSnapshotOpenRecovery } from './useSnapshotOpenRecovery'
@@ -297,9 +309,10 @@ export function useWorkspace() {
       if (!options.quiet) {
         showToast({
           severity: 'error',
-          summary: 'Desktop runtime unavailable',
-          detail:
+          summary: ui('Desktop runtime unavailable'),
+          detail: ui(
             'The desktop runtime bridge is not available. Restart the application and try again.',
+          ),
           life: 8000,
         })
       }
@@ -402,20 +415,72 @@ export function useWorkspace() {
   const registerProjectManagedReadScope = (
     workspacePath: string,
     explicitProjectContext?: ProjectRouteContext | null,
-  ): Promise<void> =>
+  ): Promise<ProjectRouteContext | null> =>
     enqueueProjectRootMutation(async () => {
+      let projectContext: ProjectRouteContext | null = null
       try {
-        const projectContext =
+        projectContext =
           explicitProjectContext ??
           (await resolveProjectRouteContextForWorkspace(workspacePath))
-        if (!projectContext) return
+        if (!projectContext) return null
 
         const desktopApi = getDesktopApi()
         await desktopApi.workspace.registerProjectReadRoot(projectContext.projectRoot)
       } catch (error) {
         console.warn('Failed to register managed project read scope:', error)
       }
+      return projectContext
     })
+
+  const rememberProjectInBackgroundStore = (projectRoot: string): void => {
+    try {
+      if (!getActivePinia()) return
+      useBackgroundOperationStore().rememberProject(projectRoot)
+    } catch {
+      // Ignore when Pinia or the background operation store is unavailable in tests.
+    }
+  }
+
+  const rememberManagedProjectForWorkspace = async (
+    workspacePath: string,
+    projectContext: ProjectRouteContext | null | undefined,
+    lastOpened: Date,
+    designTool: DesignTool,
+  ): Promise<void> => {
+    try {
+      const explicitRoot = projectContext?.projectRoot
+        ? normalizePath(projectContext.projectRoot)
+        : ''
+      let manifest: ProjectManifest | null = null
+      if (explicitRoot) {
+        manifest = await readProjectManagementManifest(explicitRoot).catch(() => null)
+      } else {
+        manifest = await discoverProjectForWorkspace(workspacePath).catch(() => null)
+      }
+      const projectRoot = manifest?.root_path
+        ? normalizePath(manifest.root_path)
+        : explicitRoot
+      if (!projectRoot) return
+
+      if (manifest) {
+        await rememberProjectHistoryFromManifest(manifest, projectRoot, lastOpened)
+      } else {
+        await rememberProjectHistoryEntry({
+          id: projectRoot,
+          name:
+            projectContext?.projectName?.trim() ||
+            workspaceNameFromPath(projectRoot) ||
+            'project',
+          path: projectRoot,
+          lastOpened,
+          projectType: designTool,
+        })
+      }
+      rememberProjectInBackgroundStore(projectRoot)
+    } catch (error) {
+      console.warn('Failed to remember managed project history entry:', error)
+    }
+  }
 
   const clearProjectRoot = (): Promise<void> =>
     enqueueProjectRootMutation(async () => {
@@ -535,15 +600,13 @@ export function useWorkspace() {
         recentProjects.value = [...projects]
       }
 
-      // 4. Reload only when this window is already on /workspace and still bound
-      // in the main-process registry. Never steal another window's project via the
-      // shared current_project_path hint or "first recent project" fallback.
+      // 4. Restore only when this window is still bound in the main-process
+      // registry. Never steal another window's project via the shared
+      // current_project_path hint or "first recent project" fallback.
       if (currentProject.value) return
 
       await router.isReady()
-      if (!router.currentRoute.value.path.startsWith('/workspace')) {
-        return
-      }
+      const onWorkspaceRoute = router.currentRoute.value.path.startsWith('/workspace')
 
       const desktopApi = getDesktopApi()
       const boundPath =
@@ -551,7 +614,9 @@ export function useWorkspace() {
           ? await desktopApi.workspace.getBoundPath()
           : null
       if (!boundPath) {
-        await router.replace('/')
+        if (onWorkspaceRoute) {
+          await router.replace('/')
+        }
         return
       }
 
@@ -571,7 +636,9 @@ export function useWorkspace() {
 
       const affinity = await resolveWorkspaceWindowAffinity(normalizedBoundPath)
       if (affinity.action === 'focused') {
-        await router.replace('/')
+        if (onWorkspaceRoute) {
+          await router.replace('/')
+        }
         return
       }
 
@@ -579,7 +646,7 @@ export function useWorkspace() {
         projectRoot: normalizedBoundPath,
       })
       try {
-        if (!(await ensureApiReady())) return
+        if (!(await ensureApiReady({ quiet: !onWorkspaceRoute }))) return
         workspaceLifecycle.setSessionLoading(session.sessionId)
         const restoredDesignTool = restored.designTool ?? 'backend'
         const response =
@@ -595,7 +662,9 @@ export function useWorkspace() {
           if (!workspaceLifecycle.isCurrentSession(session.sessionId)) return
           if (!canonicalProjectRoot) {
             workspaceLifecycle.failSession(session.sessionId)
-            await router.replace('/')
+            if (onWorkspaceRoute) {
+              await router.replace('/')
+            }
             return
           }
           const routeProjectRoot = asString(router.currentRoute.value.query.projectRoot)
@@ -624,22 +693,26 @@ export function useWorkspace() {
           connectRuntimeEvents(workspaceId, restoredDesignTool, session.sessionId)
         } else {
           workspaceLifecycle.failSession(session.sessionId)
-          await router.replace('/')
+          if (onWorkspaceRoute) {
+            await router.replace('/')
+          }
         }
       } catch (error) {
         workspaceLifecycle.failSession(session.sessionId)
         console.error('Failed to reload workspace after restore:', error)
-        const snapshotOpenError = classifyWorkspaceOpenError(error)
-        if (snapshotOpenError) {
-          const { requestSnapshotOpenRecovery } = useSnapshotOpenRecovery()
-          requestSnapshotOpenRecovery({
-            code: snapshotOpenError,
-            detail: error instanceof Error ? error.message : String(error),
-            directory: normalizedBoundPath,
-            retry: () => openProject(restored),
-          })
+        if (onWorkspaceRoute) {
+          const snapshotOpenError = classifyWorkspaceOpenError(error)
+          if (snapshotOpenError) {
+            const { requestSnapshotOpenRecovery } = useSnapshotOpenRecovery()
+            requestSnapshotOpenRecovery({
+              code: snapshotOpenError,
+              detail: error instanceof Error ? error.message : String(error),
+              directory: normalizedBoundPath,
+              retry: () => openProject(restored),
+            })
+          }
+          await router.replace('/')
         }
-        await router.replace('/')
       }
     } catch (error) {
       console.error('Load recent projects error:', error)
@@ -705,8 +778,8 @@ export function useWorkspace() {
         if (!quiet) {
           showToast({
             severity: 'error',
-            summary: 'Not an ECOS Workspace',
-            detail: 'Please select a directory created by ECOS Studio.',
+            summary: ui('Not an ECOS Workspace'),
+            detail: ui('Please select a directory created by ECOS Studio.'),
           })
         }
         return false
@@ -809,14 +882,15 @@ export function useWorkspace() {
           if (!quiet) {
             showToast({
               severity: 'error',
-              summary: 'Permission Setup Failed',
-              detail:
+              summary: ui('Permission Setup Failed'),
+              detail: ui(
                 'The project directory could not be registered for local file access.',
+              ),
             })
           }
           return false
         }
-        await registerProjectManagedReadScope(
+        const resolvedProjectContext = await registerProjectManagedReadScope(
           canonicalProjectRoot,
           options.projectContext,
         )
@@ -848,6 +922,12 @@ export function useWorkspace() {
             releaseWorkspaceHandleAfterFlow(candidateWorkspaceHandle, requestedDesignTool)
           }
           await addToRecent(loadedProject)
+          await rememberManagedProjectForWorkspace(
+            canonicalProjectRoot,
+            resolvedProjectContext,
+            loadedProject.lastOpened,
+            requestedDesignTool,
+          )
           return true
         }
 
@@ -893,6 +973,12 @@ export function useWorkspace() {
 
         // 添加到最近项目列表（包含路径标准化和持久化）
         await addToRecent(loadedProject)
+        await rememberManagedProjectForWorkspace(
+          canonicalProjectRoot,
+          resolvedProjectContext,
+          loadedProject.lastOpened,
+          requestedDesignTool,
+        )
 
         return true
       } else {
@@ -901,7 +987,7 @@ export function useWorkspace() {
         if (!quiet) {
           showToast({
             severity: 'error',
-            summary: 'Failed to Open Project',
+            summary: ui('Failed to Open Project'),
             detail: response.message?.join('; ') || 'Unknown error',
           })
         }
@@ -935,7 +1021,7 @@ export function useWorkspace() {
       if (!quiet) {
         showToast({
           severity: 'error',
-          summary: 'Failed to Open Project',
+          summary: ui('Failed to Open Project'),
           detail: String(error),
         })
       }
@@ -1063,7 +1149,7 @@ export function useWorkspace() {
           'Cannot update a workspace while its flow is running. Wait for it to finish, or create another Workspace for a parallel comparison.'
         showToast({
           severity: 'warn',
-          summary: 'Workspace Update Unavailable',
+          summary: ui('Workspace Update Unavailable'),
           detail: lastWorkspaceCreationError.value,
           life: 5000,
         })
@@ -1153,8 +1239,8 @@ export function useWorkspace() {
         runtimeBackendConnecting.value = false
         showToast({
           severity: 'success',
-          summary: 'Workspace Updated',
-          detail: 'The engineering specification was committed.',
+          summary: ui('Workspace Updated'),
+          detail: ui('The engineering specification was committed.'),
           life: 4000,
         })
         return true
@@ -1271,9 +1357,10 @@ export function useWorkspace() {
           await restoreReplacement()
           showToast({
             severity: 'error',
-            summary: 'Permission Setup Failed',
-            detail:
+            summary: ui('Permission Setup Failed'),
+            detail: ui(
               'The project directory could not be registered for local file access.',
+            ),
           })
           lastWorkspaceCreationError.value =
             'The project directory could not be registered for local file access.'
@@ -1298,8 +1385,8 @@ export function useWorkspace() {
           candidateCreationCompleted = true
           showToast({
             severity: 'success',
-            summary: 'Workspace Created',
-            detail: 'The new Workspace is available in Project Management.',
+            summary: ui('Workspace Created'),
+            detail: ui('The new Workspace is available in Project Management.'),
             life: 5000,
           })
           return true
@@ -1360,7 +1447,7 @@ export function useWorkspace() {
         console.error('Failed to create project:', response.message)
         showToast({
           severity: 'error',
-          summary: 'Failed to Create Project',
+          summary: ui('Failed to Create Project'),
           detail: error,
         })
         return false
@@ -1381,8 +1468,8 @@ export function useWorkspace() {
       showToast({
         severity: 'error',
         summary: config?.replaceExistingWorkspace
-          ? 'Failed to Update Workspace'
-          : 'Failed to Create Project',
+          ? ui('Failed to Update Workspace')
+          : ui('Failed to Create Project'),
         detail: String(error),
       })
       return false
@@ -1650,7 +1737,7 @@ export function useWorkspace() {
           isRecord(failure.details) && failure.details.previousRun === true
         const stepTitle = failure.step
           ? `${failure.step.charAt(0).toUpperCase()}${failure.step.slice(1)}`
-          : 'Flow'
+          : ui('Flow')
         notificationStore.addNotification({
           key: failure.operationId,
           severity: 'error',
@@ -1660,7 +1747,7 @@ export function useWorkspace() {
               ? `Previous ${stepTitle} run was interrupted`
               : failure.code === 'interrupted' || failure.terminalState === 'interrupted'
                 ? `${stepTitle} interrupted`
-                : `${stepTitle} failed`,
+                : ui('{0} failed', stepTitle),
           message: message?.trim() || 'ECC runtime operation failed.',
           detail:
             detailLines.join('\n').trim() ||
@@ -1748,7 +1835,7 @@ export function useWorkspace() {
           errorDetails.previousRun === true
         const stepTitle = step
           ? `${step.charAt(0).toUpperCase()}${step.slice(1)}`
-          : 'Flow'
+          : ui('Flow')
         notificationStore.addNotification({
           key: operationId,
           severity: 'error',
@@ -1759,7 +1846,7 @@ export function useWorkspace() {
                 ? `Previous ${stepTitle} run was interrupted`
                 : interrupted
                   ? `${stepTitle} interrupted`
-                  : `${stepTitle} failed`,
+                  : ui('{0} failed', stepTitle),
           message: message?.trim() || 'ECC runtime operation failed.',
           detail:
             detailLines.join('\n').trim() ||

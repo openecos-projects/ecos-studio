@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watchPostEffect } from 'vue'
 import type { SweepBatchRecord } from '@ecos-studio/shared'
 import { rollupSweepBatch, type SweepStatus, type SweepWorkspace } from './sweepPlanner'
@@ -151,7 +152,7 @@ const present = computed(() => new Set(props.workspaces.map(({ id }) => id)))
       </p>
       <p class="hub-note">
         {{ summary.batch.summary }} · {{ t('from') }}
-        {{ summary.batch.sourceWorkspaceId }} @ {{ summary.batch.fromStep }}
+        {{ summary.batch.sourceWorkspaceId }} @ {{ stepTitleFor(summary.batch.fromStep) }}
       </p>
       <div
         v-for="variant in summary.variants"

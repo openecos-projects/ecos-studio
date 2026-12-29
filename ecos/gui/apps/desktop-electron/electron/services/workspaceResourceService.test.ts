@@ -66,6 +66,23 @@ async function writeWorkspace(
 }
 
 describe('WorkspaceResourceService', () => {
+  it('uses the latest available candidate geometry without changing the active scope', async () => {
+    const root = await tempWorkspace()
+    const active = provider(await tempWorkspace())
+    const service = new WorkspaceResourceService({ projectScopeProvider: active })
+    await writeWorkspace(
+      root,
+      ['floorplan', 'route', 'harden'].map((name) => ({ name, tool: 'ecc' })),
+    )
+    await expect(service.latestLayoutStepForWorkspace(root)).rejects.toThrow(/版图/)
+    for (const step of ['floorplan', 'route']) {
+      const geometry = join(root, step + '_ecc/output/geometry')
+      await mkdir(geometry, { recursive: true })
+      await writeFile(join(geometry, 'geometry.manifest'), 'schema_version=1')
+    }
+    expect(await service.latestLayoutStepForWorkspace(root)).toBe('route')
+    expect(active.getProjectRoot).not.toHaveBeenCalled()
+  })
   it('resolves terminal refresh inputs from the captured workspace after the window root changes', async () => {
     const workspaceA = await tempWorkspace()
     const workspaceB = await tempWorkspace()
@@ -920,6 +937,46 @@ describe('WorkspaceResourceService', () => {
       info: { state: 'Unstart', info },
     })
     expect(result.info).not.toHaveProperty('qor')
+  })
+
+  it('adds local coverage counts and clockless handoff metadata to a completed sim snapshot', async () => {
+    const root = await tempWorkspace()
+    await writeWorkspace(root, [{ name: 'sim', tool: 'verilator' }])
+    const reportDir = join(root, 'sim_verilator', 'report')
+    await mkdir(reportDir, { recursive: true })
+    await mkdir(join(root, 'handoff'), { recursive: true })
+    const design = { clock_port: null, clock_port_source: 'none' }
+    const snapshot = {
+      artifacts: [],
+      logs: [],
+      reports: [],
+      summary: {},
+      cases: [{ name: 'tb', ok: true }],
+      qor: {},
+    }
+    const coverage = {
+      status: 'ok',
+      by_ownership: { design: { line: { covered: 0, total: 3 } } },
+    }
+    await Promise.all([
+      writeJson(join(reportDir, 'frontend_detail.json'), snapshot),
+      writeJson(join(reportDir, 'coverage.json'), {
+        ...coverage,
+        files: [{ file: 'top.sv' }],
+      }),
+      writeJson(join(root, 'handoff', 'handoff.json'), { schema_version: 1, design }),
+    ])
+
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+    const request = { step: 'sim', id: 'frontend_detail' } as const
+    const result = await service.resolveStepInfo(request)
+    expect(result.info).toEqual({ ...snapshot, coverage, handoff: { design } })
+
+    await writeFile(join(reportDir, 'coverage.json'), '{', 'utf8')
+    expect((await service.resolveStepInfo(request)).info).toEqual({
+      ...snapshot,
+      handoff: { design },
+    })
   })
 
   it('hydrates a completed frontend detail snapshot with local QoR artifacts', async () => {

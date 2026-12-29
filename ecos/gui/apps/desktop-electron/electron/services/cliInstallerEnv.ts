@@ -20,6 +20,7 @@ export interface CliEnvWriterOptions {
   resourceManager: CliEnvWriterResourceManager
   platform: NodeJS.Platform
   eccRuntimeOptions: () => EccRuntimeEnvOptions
+  profileEnv?: () => NodeJS.ProcessEnv
 }
 
 /**
@@ -32,7 +33,7 @@ export class CliInstallerEnvWriter {
   private readonly platform: NodeJS.Platform
   private readonly eccRuntimeOptions: () => EccRuntimeEnvOptions
 
-  constructor(options: CliEnvWriterOptions) {
+  constructor(private readonly options: CliEnvWriterOptions) {
     this.resourceManager = options.resourceManager
     this.platform = options.platform
     this.eccRuntimeOptions = options.eccRuntimeOptions
@@ -40,9 +41,25 @@ export class CliInstallerEnvWriter {
 
   async buildRuntimeEnv(binariesDirOverride?: string): Promise<NodeJS.ProcessEnv> {
     const baseEccEnv = createEccRuntimeEnv(this.eccRuntimeOptions())
-    const runtimeEnv = await this.resourceManager.createRuntimeEnv(baseEccEnv, {
+    const base = await this.resourceManager.createRuntimeEnv(baseEccEnv, {
       platform: this.platform,
     })
+    const profile = this.options.profileEnv?.()
+    const runtimeEnv = { ...base, ...profile }
+    if (
+      base.ECOS_FE_DEV_ROOT &&
+      base.ECOS_FE_COMPILER_ROOT === base.ECOS_FE_DEV_ROOT.trim() &&
+      base.ECOS_FE_CLI
+    ) {
+      runtimeEnv.ECOS_FE_CLI = base.ECOS_FE_CLI
+      runtimeEnv.ECOS_FE_COMPILER_ROOT = runtimeEnv.CHIPCOMPILER_ECC_FE_ROOT =
+        base.ECOS_FE_COMPILER_ROOT
+      delete runtimeEnv.ECOS_FE_RUNTIME_SHA256
+    }
+    if (profile?.PATH)
+      runtimeEnv.PATH = [profile.PATH, base.PATH]
+        .filter(Boolean)
+        .join(pathSeparator(this.platform))
     if (!binariesDirOverride) return runtimeEnv
     const separator = pathSeparator(this.platform)
     const libDir = join(binariesDirOverride, '_internal', 'ecc_tools_bin', 'lib')
@@ -88,7 +105,9 @@ export class CliInstallerEnvWriter {
     )
     return composeEnvFileContent({
       runtimeEnv,
-      toolPathValue: toolOnlyEnv.PATH ?? '',
+      toolPathValue: [this.options.profileEnv?.().PATH, toolOnlyEnv.PATH]
+        .filter(Boolean)
+        .join(pathSeparator(this.platform)),
       platform: this.platform,
       eccBinDir,
       libDirProbe,

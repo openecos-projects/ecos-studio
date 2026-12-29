@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import type { PdkInstallationSnapshot } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
+import { useI18n } from '@/i18n'
 import { useWorkspace } from './useWorkspace'
 import type { ImportedPdk } from '../types'
 
@@ -78,6 +79,7 @@ async function importPath(path: string): Promise<ImportedPdk> {
 
 export function usePdkManager() {
   const { showToast } = useWorkspace()
+  const { t } = useI18n()
 
   const loadPdks = async (force = false): Promise<void> => {
     if (isLoaded.value && !force) return
@@ -99,14 +101,26 @@ export function usePdkManager() {
         title: 'Select PDK Root Directory',
       })
       if (!path) return null
-      const imported = await importPath(path)
+      const linked = await importPath(path)
       await loadPdks(true)
-      const linked = importedPdks.value.find((pdk) => pdk.id === imported.id) ?? imported
-      showToast({
-        severity: 'success',
-        summary: 'PDK Linked',
-        detail: `${linked.name} is ready at ${linked.path}. Files remain in the source directory.`,
-      })
+      if (linked.readiness === 'invalid' || linked.readiness === 'missing') {
+        showToast({
+          severity: 'error',
+          summary: t('pdkCheckFailed'),
+          detail:
+            linked.description ||
+            t(linked.readiness === 'missing' ? 'pdkUnavailable' : 'pdkValidationFailed'),
+        })
+      } else {
+        showToast({
+          severity: 'success',
+          summary: 'PDK Linked',
+          detail:
+            linked.readiness === 'unverified'
+              ? t('manualPdkRequired')
+              : `${linked.name} is ready at ${linked.path}. Files remain in the source directory.`,
+        })
+      }
       return linked
     } catch (error) {
       if (error === pdkImportCancelled) return null
@@ -126,7 +140,7 @@ export function usePdkManager() {
     try {
       const imported = await importPath(path)
       await loadPdks(true)
-      return importedPdks.value.find((pdk) => pdk.id === imported.id) ?? imported
+      return imported
     } catch (error) {
       if (error === pdkImportCancelled) return null
       showToast({

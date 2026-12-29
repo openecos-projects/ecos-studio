@@ -1,13 +1,13 @@
 <template>
   <div v-if="stimulus" class="simulation-checks">
     <span
-      >Samples <b>{{ count(stimulus.samples) ?? '—' }}</b></span
+      >{{ ui('Samples') }} <b>{{ count(stimulus.samples) ?? '—' }}</b></span
     >
     <span :class="checkTone(stimulus.input_check)"
-      >Inputs <b>{{ checkLabel(stimulus.input_check) }}</b></span
+      >{{ ui('Inputs') }} <b>{{ checkLabel(stimulus.input_check) }}</b></span
     >
     <span :class="checkTone(stimulus.reference_check)">
-      Output comparison
+      {{ ui('Output comparison') }}
       <b>{{ checkLabel(stimulus.reference_check) }}</b>
       <template v-if="reference"> · {{ reference }}</template>
     </span>
@@ -22,10 +22,12 @@
     </span>
   </div>
   <div v-if="genericRtl && guidance" class="simulation-checks attention">
-    {{ selectedCase?.name }} · {{ guidance }}
+    {{ selectedCase?.name }} · {{ ui(guidance) }}
   </div>
   <div v-else-if="!genericRtl && cases.length" class="simulation-checks">
-    <span v-if="diff.disabled">Difftest <b>disabled</b></span>
+    <span v-if="diff.disabled"
+      >Difftest <b>{{ ui('disabled') }}</b></span
+    >
     <span v-else :class="{ attention: diff.passed !== cases.length }">
       Difftest <b>{{ diff.passed }}/{{ cases.length }} cases passed</b>
     </span>
@@ -39,7 +41,7 @@
       <summary>{{ selectedCase?.name }} · Comparison details</summary>
       <div class="comparison">
         <span v-if="selected.source"
-          >Source <b>{{ selected.source }}</b></span
+          >{{ ui('Source') }} <b>{{ selected.source }}</b></span
         >
         <span v-if="counts"
           >{{ counts.compared }} compared / {{ counts.commits }} committed</span
@@ -52,9 +54,8 @@
           >Unchecked {{ selected.unchecked.join(', ') }}</span
         >
         <span v-if="mismatch" class="failed">
-          First mismatch<template v-if="mismatch.seq != null">
-            #{{ mismatch.seq }}</template
-          >
+          {{ ui('First mismatch')
+          }}<template v-if="mismatch.seq != null"> #{{ mismatch.seq }}</template>
           <template v-if="mismatch.pc"> at PC {{ mismatch.pc }}</template>
           <template v-if="mismatch.field">
             · {{ mismatch.field }} expected {{ mismatch.expected ?? '—' }}, got
@@ -65,12 +66,13 @@
       </div>
     </details>
     <span v-if="guidance" class="attention"
-      >{{ selectedCase?.name }} · {{ guidance }}</span
+      >{{ selectedCase?.name }} · {{ ui(guidance) }}</span
     >
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 import { computed } from 'vue'
 import { difftestCounts, type FrontendDifftest } from '@/utils/frontendDesignPresentation'
 

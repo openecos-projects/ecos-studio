@@ -23,7 +23,8 @@ const error = ref<string | null>(null)
 const recentProjects = ref<Project[]>([])
 const currentProject = ref<Project>()
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+const currentRoute = ref({ path: '/' })
+vi.mock('vue-router', () => ({ useRouter: () => ({ push, currentRoute }) }))
 vi.mock('@/stores/pluginStore', () => ({
   usePluginStore: () => ({
     get resources() {
@@ -85,6 +86,94 @@ describe('ECOSView', () => {
     error.value = null
     recentProjects.value = []
     currentProject.value = undefined
+  })
+
+  it.each([
+    ['tuning', '/workspace/ai-tools', 'tuning'],
+    ['autopilot', '/workspace/autopilot', 'session'],
+  ] as const)(
+    'resumes a %s runner in the owning workspace',
+    async (kind, path, queryKey) => {
+      const workspace = project('main')
+      const projectRoot = '/projects/demo'
+      vi.stubGlobal('ecosDesktop', {
+        projectManagement: {
+          readManifest: vi.fn(async () => ({
+            root_path: projectRoot,
+            name: 'Demo',
+            workspaces: [{ workspace_id: workspace.id, workspace_path: workspace.path }],
+          })),
+        },
+      })
+      openProject.mockResolvedValue(true)
+      const wrapper = mountHome()
+      wrapper.background.runnerSessions = [
+        {
+          kind,
+          projectRoot,
+          workspaceId: workspace.id,
+          sessionId: 'runner-1',
+          status: kind === 'tuning' ? 'running_round' : 'running_first_pass',
+          seq: 1,
+          stage: null,
+          round: 0,
+          updatedAt: '2026-01-01',
+          persistenceMode: 'detached_daemon',
+          blocksWindowClose: false,
+        },
+      ]
+      await flushPromises()
+      const button = wrapper
+        .findAll('.dashboard-actions button')
+        .find((item) => item.text().includes('Resume viewing'))
+      await button!.trigger('click')
+      await flushPromises()
+      expect(openProject).toHaveBeenCalledWith(
+        expect.objectContaining({ path: workspace.path }),
+        expect.objectContaining({ projectContext: { projectRoot, projectName: 'Demo' } }),
+      )
+      expect(push).toHaveBeenCalledExactlyOnceWith({
+        path,
+        query: {
+          projectRoot,
+          projectName: 'Demo',
+          workspaceId: workspace.id,
+          [queryKey]: 'runner-1',
+        },
+      })
+    },
+  )
+
+  it('places the hub first when idle and gives an active operation priority', async () => {
+    const workspace = project('main')
+    currentProject.value = workspace
+    const wrapper = mountHome()
+    const order = () =>
+      wrapper
+        .findAll('.hub, .dashboard-resume')
+        .map((el) => (el.classes().includes('hub') ? 'hub' : 'resume'))
+    expect(order()).toEqual(['hub', 'resume'])
+    wrapper.background.operations = [
+      {
+        operationId: 'flow-1',
+        workspaceId: 'main',
+        workspaceHandle: 'main',
+        workspaceDirectory: workspace.path,
+        kind: 'flow',
+        state: 'running',
+        createdAt: 1,
+        updatedAt: 2,
+        origin: 'gui',
+        currentStep: 'sta',
+        currentTool: '',
+        step: '',
+        rerun: false,
+        error: null,
+        result: null,
+      },
+    ]
+    await flushPromises()
+    expect(order()).toEqual(['resume', 'hub'])
   })
 
   it('fetches silently, shows readiness counts and links to Resource Manager', async () => {

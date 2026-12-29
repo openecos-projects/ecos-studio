@@ -4,17 +4,25 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import {
+  ECC_CATALOG_END_STEP,
+  ECC_DEFAULT_STEP_TOOLS,
   ECC_FLOW_STEPS,
   ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
   persistedStepName,
 } from './eccFlowSteps'
 
-// Golden contract fixture pinning the ECC persisted step name mappings.
 const GOLDEN_PATH = fileURLToPath(
   new URL('./fixtures/persisted_step_names.json', import.meta.url),
 )
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, string>
+
+it('keeps the 22-step executable catalog ending at Harden with ECC macro placement', () => {
+  expect(ECC_FLOW_STEPS).toHaveLength(22)
+  expect(ECC_CATALOG_END_STEP).toBe('Harden')
+  expect(ECC_DEFAULT_STEP_TOOLS.macroPlacement).toBe('ecc')
+  expect(Object.keys(ECC_DEFAULT_STEP_TOOLS).sort()).toEqual([...ECC_FLOW_STEPS].sort())
+})
 
 describe('ECC_PERSISTED_STEP_NAMES', () => {
   it('matches the shared golden contract', () => {
@@ -30,7 +38,7 @@ describe('ECC_PERSISTED_STEP_NAMES', () => {
 })
 
 describe('persistedStepName', () => {
-  it('translates stage ids to ECC persisted names', () => {
+  it('translates stage ids to ECC persisted names (Python parity)', () => {
     expect(persistedStepName('Harden')).toBe('harden')
     expect(persistedStepName('Floorplan')).toBe('floorplan')
     expect(persistedStepName('place')).toBe('placement')
@@ -62,8 +70,6 @@ describe('persistedStepName', () => {
 })
 
 describe('flowStepNameMatches', () => {
-  // A flow record names its stage in the spelling of the ledger's era,
-  // while callers may speak the RPC-era stage id.
   it('matches a flow record name to its stage under either spelling', () => {
     expect(flowStepNameMatches('place', 'place')).toBe(true)
     expect(flowStepNameMatches('placement', 'place')).toBe(true)

@@ -2,16 +2,18 @@
   <table v-for="(corner, index) in corners" :key="index" class="corner">
     <caption>
       <span class="library">
-        <strong>Corner {{ index + 1 }}</strong>
-        <span :title="corner.library">{{ corner.library.split(/[\\/]/).pop() }}</span>
-        <span v-if="corner.period">Period {{ corner.period }}</span>
+        <strong>{{ ui('Corner') }} {{ index + 1 }}</strong>
+        <span data-user-content :title="corner.library">{{
+          corner.library.split(/[\\/]/).pop()
+        }}</span>
+        <span v-if="corner.period">{{ ui('Period') }} {{ corner.period }}</span>
       </span>
     </caption>
     <thead>
       <tr>
-        <th scope="col">Check</th>
-        <th scope="col">Worst slack</th>
-        <th scope="col">Startpoint → Endpoint</th>
+        <th scope="col">{{ ui('Check') }}</th>
+        <th scope="col">{{ ui('Worst slack') }}</th>
+        <th scope="col">{{ ui('Startpoint → Endpoint') }}</th>
       </tr>
     </thead>
     <tbody>
@@ -30,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 import type { TimingCorner } from './reviewMeasurements'
 
 defineProps<{ corners: TimingCorner[] }>()
