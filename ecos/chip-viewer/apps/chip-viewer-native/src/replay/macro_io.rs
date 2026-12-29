@@ -184,11 +184,8 @@ impl MacroIoCatalog {
                                 master: master.into(),
                                 snapshot_bbox: bbox,
                                 snapshot_orient: placement
-                                    .and_then(|inst| {
-                                        ["R0", "R90", "R180", "R270", "MX", "MY", "MX90", "MY90"]
-                                            .get(inst.orient as usize)
-                                            .map(|s| s.to_string())
-                                    })
+                                    .and_then(|inst| chipgeom_format::orient_name(inst.orient))
+                                    .map(str::to_owned)
                                     .or_else(|| final_orients.get(name).cloned()),
                                 shapes: Vec::new(),
                             },

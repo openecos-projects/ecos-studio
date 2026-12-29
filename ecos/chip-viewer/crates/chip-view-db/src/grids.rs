@@ -1,6 +1,6 @@
 //! V2 grid expansion follows GeometryBuilder's grid_reference_bounds and make_grid_line.
 use std::collections::BTreeMap;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 use chipgeom_format::{LayerId, LinePayload, OwnerRef, OwnerType, Point32, Rect32, ShapeState};
 use chipgeom_reader::GeometrySnapshot;
@@ -201,7 +201,12 @@ impl SynthesizedGrids {
         self.lines.get(index as usize)
     }
 
-    pub(crate) fn query(&self, layer: LayerId, bbox: Rect32, mut visit: impl FnMut(PrimitiveRef)) {
+    pub(crate) fn query(
+        &self,
+        layer: LayerId,
+        bbox: Rect32,
+        mut visit: impl FnMut(PrimitiveRef) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         for (axis, lo, hi, cross_lo, cross_hi) in [
             (Axis::X, bbox.lx, bbox.hx, bbox.ly, bbox.hy),
             (Axis::Y, bbox.ly, bbox.hy, bbox.lx, bbox.hx),
@@ -217,9 +222,10 @@ impl SynthesizedGrids {
             let start = lines.partition_point(|l| l.coordinate < lo.saturating_sub(*radius));
             let end = lines.partition_point(|l| l.coordinate <= hi.saturating_add(*radius));
             for offset in start..end {
-                visit(PrimitiveRef::GridLine((range.start + offset) as u32));
+                visit(PrimitiveRef::GridLine((range.start + offset) as u32))?;
             }
         }
+        ControlFlow::Continue(())
     }
 
     pub(crate) fn bytes(&self) -> usize {

@@ -10,7 +10,125 @@ pub struct BoundedShapeSearch {
     pub truncated: bool,
 }
 
+/// A matched owner alias or pin name and its actual world-space geometry.
+#[derive(Clone, Debug)]
+pub struct PrimitiveSearchHit {
+    pub name: String,
+    pub primitive: ResolvedPrimitive,
+}
+
+/// One representative per physical shape ID, exact names first.
+#[derive(Clone, Debug, Default)]
+pub struct BoundedPrimitiveSearch {
+    pub hits: Vec<PrimitiveSearchHit>,
+    /// Another distinct matching ID was found beyond the limit.
+    pub truncated: bool,
+}
+
 impl ChipViewDb {
+    /// Case-sensitive literal search, including local and instance-qualified pins.
+    /// `None` means the caller cancelled; no lazy index builds are required.
+    pub fn query_primitives_bounded(
+        &self,
+        query: &str,
+        owner_types: Option<&[OwnerType]>,
+        limit: usize,
+        is_current: impl Fn() -> bool,
+    ) -> Option<BoundedPrimitiveSearch> {
+        let mut result = BoundedPrimitiveSearch::default();
+        let mut seen = HashSet::new();
+        let mut add = |primitive: ResolvedPrimitive, name: &str| {
+            if !seen.insert(primitive.shape_id) {
+                return false;
+            }
+            if result.hits.len() == limit {
+                result.truncated = true;
+                return true;
+            }
+            result.hits.push(PrimitiveSearchHit {
+                name: name.to_owned(),
+                primitive,
+            });
+            false
+        };
+        let names = BTreeSet::from([Cow::Borrowed(query)]);
+        let pins = owner_types.is_none_or(|types| types.contains(&OwnerType::InstancePinPortShape));
+        for search in [
+            NameSearch::Exact(&names),
+            NameSearch::LiteralSubstring(query),
+        ] {
+            if pins
+                && self.visit_master_pins(
+                    query,
+                    &search,
+                    &is_current,
+                    |inst_idx, local_rect_idx, name| {
+                        self.resolve_primitive(PrimitiveRef::InstanceDetail {
+                            inst_idx,
+                            local_rect_idx,
+                        })
+                        .is_some_and(|p| add(p, name))
+                    },
+                )?
+            {
+                break;
+            }
+            if pins
+                && matches!(search, NameSearch::Exact(_))
+                && self.visit_qualified_flat_pins(query, &is_current, &mut add)?
+            {
+                break;
+            }
+            if self.visit_named_shapes(search, owner_types, &is_current, |id, name| {
+                self.resolve_shape_id(id).is_some_and(|p| add(p, name))
+            })? {
+                break;
+            }
+        }
+        is_current().then_some(result)
+    }
+
+    // Flat export can store just the local pin name. Scope it by path0 rather
+    // than treating every pin with the same suffix as an exact match. Use the
+    // cancellable visitor, not the lazily built timing endpoint index.
+    fn visit_qualified_flat_pins(
+        &self,
+        query: &str,
+        is_current: &impl Fn() -> bool,
+        mut emit: impl FnMut(ResolvedPrimitive, &str) -> bool,
+    ) -> Option<bool> {
+        let Some((instance, pin)) = query.rsplit_once('/') else {
+            return Some(false);
+        };
+        if self.snapshot.shapes().is_empty() || instance.is_empty() || pin.is_empty() {
+            return Some(false);
+        }
+        let mut paths = HashSet::new();
+        self.visit_named_shapes(
+            NameSearch::Exact(&BTreeSet::from([Cow::Borrowed(instance)])),
+            Some(&[OwnerType::InstanceBBox, OwnerType::InstanceHalo]),
+            is_current,
+            |id, _| {
+                if let Some(p) = self.resolve_shape_id(id) {
+                    paths.insert(p.owner_ref.path0);
+                }
+                false
+            },
+        )?;
+        if paths.is_empty() {
+            return Some(false);
+        }
+        self.visit_named_shapes(
+            NameSearch::Exact(&BTreeSet::from([Cow::Borrowed(pin)])),
+            Some(&[OwnerType::InstancePinPortShape]),
+            is_current,
+            |id, _| {
+                self.resolve_shape_id(id)
+                    .is_some_and(|p| paths.contains(&p.owner_ref.path0) && emit(p, query))
+            },
+        )
+    }
+
     /// Searches owner names, including aliases. Returns `None` when cancelled.
     pub fn query_owner_name_pattern_bounded(
         &self,
@@ -83,40 +201,92 @@ impl ChipViewDb {
         if result.truncated || self.v2.is_none() || pin_name.is_empty() {
             return Some(result);
         }
-        let (instance, pin) = pin_name
-            .rsplit_once('/')
-            .map_or((None, pin_name), |(inst, pin)| (Some(inst), pin));
         let mut results = SearchResults::new(limit);
         results.ids.extend(result.shape_ids);
+        let names = BTreeSet::from([Cow::Borrowed(pin_name)]);
+        self.visit_master_pins(
+            pin_name,
+            &NameSearch::Exact(&names),
+            is_current,
+            |inst_idx, _, _| results.insert(self.snapshot.instances()[inst_idx as usize].shape_id),
+        )?;
+        results.finish(is_current)
+    }
+
+    // Cache only the first matching local rectangle per master: the search
+    // contract returns one representative per physical ID, not every port part.
+    fn visit_master_pins(
+        &self,
+        query: &str,
+        search: &NameSearch<'_>,
+        is_current: &impl Fn() -> bool,
+        mut emit: impl FnMut(u32, u32, &str) -> bool,
+    ) -> Option<bool> {
+        let Some(v2) = &self.v2 else {
+            return Some(false);
+        };
+        let (instance, pin) = query
+            .rsplit_once('/')
+            .map_or((None, query), |(i, p)| (Some(i), p));
+        let exact = matches!(search, NameSearch::Exact(_));
         let mut matching = HashMap::new();
-        let mut visit = |inst: &chipgeom_format::InstanceRecord| -> Option<bool> {
-            let matches = match matching.entry(inst.master_id) {
+        let mut visit = |idx: u32| -> Option<bool> {
+            let inst = &self.snapshot.instances()[idx as usize];
+            let instance_name = self.snapshot.name_by_id(inst.name_id).unwrap_or_default();
+            if instance.is_some_and(|name| {
+                if exact {
+                    instance_name != name
+                } else {
+                    !instance_name.ends_with(name)
+                }
+            }) {
+                return Some(false);
+            }
+            let hit = match matching.entry(inst.master_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let master = &self.snapshot.master_geometries()[inst.master_id as usize];
-                    let mut found = false;
+                    let mut found = None;
                     for (i, local) in instancing::master_rects(&self.snapshot, master)
                         .iter()
                         .enumerate()
                     {
                         check_current(i, is_current)?;
-                        if local.kind == 0
-                            && self.snapshot.name_by_id(local.pin_name_id) == Some(pin)
-                        {
-                            found = true;
+                        if local.kind != 0 {
+                            continue;
+                        }
+                        let Some(name) = self.snapshot.name_by_id(local.pin_name_id) else {
+                            continue;
+                        };
+                        let matches = if exact {
+                            name == pin
+                        } else if instance.is_some() {
+                            name.starts_with(pin)
+                        } else {
+                            search.matches(name)
+                        };
+                        if matches {
+                            found = Some((i as u32, name));
                             break;
                         }
                     }
                     *entry.insert(found)
                 }
             };
-            Some(matches && results.insert(inst.shape_id))
+            let Some((local_rect_idx, name)) = hit else {
+                return Some(false);
+            };
+            Some(if instance.is_some() {
+                emit(idx, local_rect_idx, &format!("{instance_name}/{name}"))
+            } else {
+                emit(idx, local_rect_idx, name)
+            })
         };
         let lookup = self
             .name_index
             .get()
             .and_then(|index| index.owner_shapes.get());
-        if let (Some(name), Some(lookup), Some(v2)) = (instance, lookup, &self.v2) {
+        if let (Some(name), Some(lookup)) = (instance.filter(|_| exact), lookup) {
             for (i, &id) in lookup
                 .by_name
                 .get(name)
@@ -128,22 +298,19 @@ impl ChipViewDb {
                 let Some(PrimitiveRef::InstanceBBox(idx)) = v2.ids.find(&self.snapshot, id) else {
                     continue;
                 };
-                let inst = &self.snapshot.instances()[idx as usize];
-                if self.snapshot.name_by_id(inst.name_id) == Some(name) && visit(inst)? {
-                    break;
+                if visit(idx)? {
+                    return Some(true);
                 }
             }
         } else {
-            for (i, inst) in self.snapshot.instances().iter().enumerate() {
+            for i in 0..self.snapshot.instances().len() {
                 check_current(i, is_current)?;
-                if instance.is_none_or(|name| self.snapshot.name_by_id(inst.name_id) == Some(name))
-                    && visit(inst)?
-                {
-                    break;
+                if visit(i as u32)? {
+                    return Some(true);
                 }
             }
         }
-        results.finish(is_current)
+        Some(false)
     }
 
     /// Searches shapes for a bus and its members. Returns `None` when cancelled.
@@ -200,29 +367,42 @@ impl ChipViewDb {
         limit: usize,
         is_current: &impl Fn() -> bool,
     ) -> Option<BoundedShapeSearch> {
+        let mut results = SearchResults::new(limit);
+        self.visit_named_shapes(search, owner_types, is_current, |id, _| results.insert(id))?;
+        results.finish(is_current)
+    }
+
+    // Both ID-only and primitive searches share cold mapped scans and warm
+    // name rows. Preserve the matched alias rather than re-reading the canonical name.
+    fn visit_named_shapes(
+        &self,
+        search: NameSearch<'_>,
+        owner_types: Option<&[OwnerType]>,
+        is_current: &impl Fn() -> bool,
+        mut emit: impl FnMut(ShapeId, &str) -> bool,
+    ) -> Option<bool> {
         let allows_shape =
             |shape_id| owner_types.is_none_or(|types| self.shape_has_owner_type(shape_id, types));
-        let mut results = SearchResults::new(limit);
         if let Some(lookup) = self
             .name_index
             .get()
             .and_then(|index| index.owner_shapes.get())
         {
-            let mut add_matches = |shape_ids: &[ShapeId]| -> Option<bool> {
+            let mut add_matches = |name: &str, shape_ids: &[ShapeId]| -> Option<bool> {
                 for (index, &id) in shape_ids.iter().enumerate() {
                     check_current(index, is_current)?;
-                    if allows_shape(id) && results.insert(id) {
+                    if allows_shape(id) && emit(id, name) {
                         return Some(true);
                     }
                 }
                 Some(false)
             };
             match search {
-                NameSearch::Pattern(pattern) => {
+                NameSearch::Pattern(_) | NameSearch::LiteralSubstring(_) => {
                     for (index, (name, shape_ids)) in lookup.by_name.iter().enumerate() {
                         check_current(index, is_current)?;
-                        if pattern.is_match(name) && add_matches(shape_ids)? {
-                            break;
+                        if search.matches(name) && add_matches(name, shape_ids)? {
+                            return Some(true);
                         }
                     }
                 }
@@ -233,8 +413,8 @@ impl ChipViewDb {
                             continue;
                         }
                         if let Some(shape_ids) = lookup.by_name.get(name.as_ref()) {
-                            if add_matches(shape_ids)? {
-                                break;
+                            if add_matches(name, shape_ids)? {
+                                return Some(true);
                             }
                         }
                     }
@@ -243,50 +423,82 @@ impl ChipViewDb {
         } else {
             // Query the mapped data directly while the optional lookup is cold.
             // Its full build sorts and copies live shape IDs, which would delay cancellation.
-            let mut matching_owners = HashSet::new();
+            let mut matching_owners = HashMap::new();
             for (index, record) in self.snapshot.name_records().iter().enumerate() {
                 check_current(index, is_current)?;
-                if record.owner_type != OwnerType::None as u8
-                    && self
-                        .snapshot
-                        .owner_name(record)
-                        .is_some_and(|name| search.matches(name))
+                if record.owner_type == OwnerType::None as u8
+                    || owner_types
+                        .is_some_and(|types| !types.iter().any(|&t| t as u8 == record.owner_type))
                 {
-                    matching_owners.insert((record.owner_type, record.owner_id));
+                    continue;
+                }
+                if let Some(name) = self
+                    .snapshot
+                    .owner_name(record)
+                    .filter(|name| search.matches(name))
+                {
+                    matching_owners
+                        .entry((record.owner_type, record.owner_id))
+                        .or_insert(name);
                 }
             }
             if !matching_owners.is_empty() {
                 for (index, shape) in self.snapshot.shapes().iter().enumerate() {
                     check_current(index, is_current)?;
                     if shape.state == ShapeState::Alive as u8
-                        && self.owner_for_shape(shape).is_some_and(|owner| {
-                            matching_owners.contains(&(owner.owner_type, owner.owner_id))
-                        })
-                        && allows_shape(shape.id)
-                        && results.insert(shape.id)
+                        && self
+                            .owner_for_shape(shape)
+                            .and_then(|owner| {
+                                matching_owners.get(&(owner.owner_type, owner.owner_id))
+                            })
+                            .is_some_and(|name| allows_shape(shape.id) && emit(shape.id, name))
                     {
-                        return results.finish(is_current);
+                        return Some(true);
                     }
                 }
-                for (index, wire) in self.snapshot.wires().iter().enumerate() {
+                let wires = if owner_types.is_none_or(|types| {
+                    types.contains(&OwnerType::NetWireSegment)
+                        || types.contains(&OwnerType::SpecialWireSegment)
+                }) {
+                    self.snapshot.wires()
+                } else {
+                    &[]
+                };
+                for (index, wire) in wires.iter().enumerate() {
                     check_current(index, is_current)?;
                     let kind = wire.owner_type();
-                    if matching_owners.contains(&(kind as u8, wire.owner_id))
-                        && owner_types.is_none_or(|types| types.contains(&kind))
-                        && results.insert(self.snapshot.wire_base_shape_id() + index as u64)
+                    if owner_types.is_none_or(|types| types.contains(&kind))
+                        && matching_owners
+                            .get(&(kind as u8, wire.owner_id))
+                            .is_some_and(|name| {
+                                emit(self.snapshot.wire_base_shape_id() + index as u64, name)
+                            })
                     {
-                        return results.finish(is_current);
+                        return Some(true);
                     }
                 }
-                for (index, via) in self.snapshot.via_instances().iter().enumerate() {
+                let vias = if owner_types.is_none_or(|types| types.contains(&OwnerType::Via)) {
+                    self.snapshot.via_instances()
+                } else {
+                    &[]
+                };
+                for (index, via) in vias.iter().enumerate() {
                     check_current(index, is_current)?;
-                    if matching_owners.contains(&(OwnerType::Via as u8, via.owner_id))
-                        && owner_types.is_none_or(|types| types.contains(&OwnerType::Via))
-                        && results.insert(self.snapshot.via_base_shape_id() + index as u64)
+                    if matching_owners
+                        .get(&(OwnerType::Via as u8, via.owner_id))
+                        .is_some_and(|name| {
+                            emit(self.snapshot.via_base_shape_id() + index as u64, name)
+                        })
                     {
-                        return results.finish(is_current);
+                        return Some(true);
                     }
                 }
+            }
+            if owner_types.is_some_and(|types| {
+                !types.contains(&OwnerType::InstanceBBox)
+                    && !types.contains(&OwnerType::InstanceHalo)
+            }) {
+                return Some(false);
             }
             // Local name records are not owner aliases. An instance can be a
             // match even if the owner-name table had no matches at all.
@@ -295,22 +507,24 @@ impl ChipViewDb {
                 let named = self
                     .snapshot
                     .name_by_id(inst.name_id)
-                    .is_some_and(|name| search.matches(name));
+                    .filter(|name| search.matches(name));
                 for (kind, id) in owner_shapes::instance_shapes(inst) {
-                    if (named || matching_owners.contains(&(kind as u8, inst.owner_id)))
-                        && owner_types.is_none_or(|types| types.contains(&kind))
-                        && results.insert(id)
+                    let name = named
+                        .or_else(|| matching_owners.get(&(kind as u8, inst.owner_id)).copied());
+                    if owner_types.is_none_or(|types| types.contains(&kind))
+                        && name.is_some_and(|name| emit(id, name))
                     {
-                        return results.finish(is_current);
+                        return Some(true);
                     }
                 }
             }
         }
-        results.finish(is_current)
+        Some(false)
     }
 }
 
 enum NameSearch<'a> {
+    LiteralSubstring(&'a str),
     Pattern(&'a Regex),
     Exact(&'a BTreeSet<Cow<'a, str>>),
 }
@@ -318,6 +532,7 @@ enum NameSearch<'a> {
 impl NameSearch<'_> {
     fn matches(&self, name: &str) -> bool {
         match self {
+            Self::LiteralSubstring(query) => name.contains(query),
             Self::Pattern(pattern) => pattern.is_match(name),
             Self::Exact(names) => !name.is_empty() && names.contains(name),
         }
