@@ -2,16 +2,18 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WorkspaceCreationJournal } from './workspaceCreationJournal'
+import {
+  WorkspaceCreationJournal,
+  type WorkspaceCreationJournalOptions,
+} from './workspaceCreationJournal'
+import { readWorkspaceCreateCommandIds } from './eccCli/persistedState'
 import type { WorkspaceRegistrationEvidence } from './projectManifestService'
 
 const roots: string[] = []
 
 async function journal(
   isWorkspace: (path: string) => Promise<boolean> = vi.fn(async () => false),
-  inspectWorkspaceIdentity: (
-    path: string,
-  ) => Promise<{ workspaceId?: string; workspaceRevision?: number }> = vi.fn(
+  inspectWorkspaceIdentity: WorkspaceCreationJournalOptions['inspectWorkspaceIdentity'] = vi.fn(
     async () => ({}),
   ),
 ) {
@@ -38,20 +40,25 @@ async function journal(
       settings.set(key, value)
     }) as never,
   }
+  const commitDeferredPdkBinding = vi.fn().mockResolvedValue(undefined)
+  const options: WorkspaceCreationJournalOptions = {
+    canonicalizePaths: async (projectRoot, targetDirectory) => ({
+      projectRoot,
+      targetDirectory,
+    }),
+    commitDeferredPdkBinding,
+    directory: root,
+    inspectWorkspaceIdentity,
+    isWorkspace,
+    projectManifestService,
+    settingsStore,
+  }
   return {
+    commitDeferredPdkBinding,
+    options,
     projectManifestService,
     root,
-    service: new WorkspaceCreationJournal({
-      canonicalizePaths: async (projectRoot, targetDirectory) => ({
-        projectRoot,
-        targetDirectory,
-      }),
-      directory: root,
-      inspectWorkspaceIdentity,
-      isWorkspace,
-      projectManifestService,
-      settingsStore,
-    }),
+    service: new WorkspaceCreationJournal(options),
     setRegistration: (value: WorkspaceRegistrationEvidence | null) => {
       registration = value
     },
@@ -86,6 +93,324 @@ afterEach(async () => {
 })
 
 describe('WorkspaceCreationJournal', () => {
+  const deferredPdkBinding = {
+    installationId: 'pdk:ics55:local',
+    requirement: { familyId: 'ics55', version: null, manualConfig: null },
+  }
+
+  const workspaceIdentity = { workspaceId: 'ws_1', workspaceRevision: 1 }
+
+  async function pendingIntent(createCommandIds?: string[]) {
+    const fixture = await journal(
+      async () => true,
+      async () => ({ ...workspaceIdentity, createCommandIds }),
+    )
+    const { root, service } = fixture
+    const projectRoot = join(root, 'project')
+    const targetDirectory = join(projectRoot, 'ws_1')
+    const { creationId } = await service.begin(
+      7,
+      {
+        commandId: 'create-new',
+        projectMode: 'create',
+        projectRoot,
+        targetDirectory,
+        workspaceSpec: {},
+        workspaceBindings: {},
+      },
+      { deferredPdkBinding },
+    )
+    return { ...fixture, creationId, targetDirectory }
+  }
+
+  async function pendingCreation() {
+    const fixture = await pendingIntent(['create-new'])
+    const { root, service, creationId } = fixture
+    await service.markWorkspaceCreated(creationId, {}, 7)
+    await service.registerWorkspace(creationId, 7)
+    const path = join(root, `${creationId}.json`)
+    return {
+      ...fixture,
+      path,
+      stored: async () => JSON.parse(await readFile(path, 'utf8')),
+    }
+  }
+
+  it.each([
+    { created: false, createCommandIds: ['other-create'] },
+    { created: true, createCommandIds: ['other-create'] },
+    { created: true, createCommandIds: [] },
+    { created: false, createCommandIds: undefined },
+  ])(
+    'rejects unowned binding recovery before registration: %o',
+    async ({ created, createCommandIds }) => {
+      const fixture = await pendingIntent(createCommandIds)
+      const { service, creationId, targetDirectory, projectManifestService } = fixture
+      if (created) await service.markWorkspaceCreated(creationId, workspaceIdentity, 7)
+      await service.markUnfinished(creationId, 'Creation interrupted', 7)
+      // Another attempt now owns the same path, even the same workspace ID and revision.
+      fixture.setRegistration(evidence(targetDirectory))
+      fixture.settings.set('recent_projects', [recentWorkspace(targetDirectory)])
+
+      await expect(service.continueInitialization(creationId, 8)).resolves.toMatchObject({
+        recovered: false,
+        issue: expect.stringContaining('does not match'),
+      })
+      expect(fixture.commitDeferredPdkBinding).not.toHaveBeenCalled()
+      expect(projectManifestService.ensureWorkspaceRegistration).not.toHaveBeenCalled()
+      expect(projectManifestService.removeWorkspaceRegistration).not.toHaveBeenCalled()
+      expect(fixture.settingsStore.set).not.toHaveBeenCalled()
+    },
+  )
+
+  describe.each(['restart', 'continueInitialization'])(
+    '%s with an ECC ledger',
+    (mode) => {
+      it.each([
+        { operation: 'derive', commandId: 'command-1', accepted: true },
+        { operation: 'refresh', commandId: 'command-1', accepted: true },
+        { operation: 'update', commandId: 'command-1', accepted: false },
+        { operation: 'delete', commandId: 'command-1', accepted: false },
+        { operation: 'derive', commandId: 'other-command', accepted: false },
+      ])(
+        '$operation / $commandId: accepted=$accepted',
+        async ({ operation, commandId, accepted }) => {
+          const fixture = await journal(
+            async () => true,
+            async (directory) => ({
+              ...workspaceIdentity,
+              createCommandIds: await readWorkspaceCreateCommandIds(directory),
+            }),
+          )
+          const { root, service, options, settings, settingsStore } = fixture
+          const projectRoot = join(root, 'project')
+          const targetDirectory = join(projectRoot, 'ws_1')
+          const { creationId } = await service.begin(7, {
+            commandId: 'command-1',
+            projectRoot,
+            targetDirectory,
+            workspaceBindings: {},
+            workspaceSpec: {},
+          })
+          const home = join(targetDirectory, 'home')
+          await mkdir(home, { recursive: true })
+          await writeFile(
+            join(home, 'workspace-commands.json'),
+            JSON.stringify({
+              schemaVersion: 1,
+              commands: { [commandId]: { metadata: { operation } } },
+            }),
+          )
+          await service.markWorkspaceCreated(creationId, workspaceIdentity, 7)
+          fixture.setRegistration(evidence(targetDirectory))
+          if (mode === 'restart')
+            settings.set('recent_projects', [recentWorkspace(targetDirectory)])
+          const restarted = new WorkspaceCreationJournal(options)
+          if (mode === 'continueInitialization') {
+            await expect(
+              restarted.continueInitialization(creationId, 8),
+            ).resolves.toMatchObject({ recovered: accepted })
+          }
+          expect(await restarted.allEntries()).toEqual([
+            expect.objectContaining({
+              creationId,
+              status: accepted ? 'recovered' : 'unfinished',
+            }),
+          ])
+          if (accepted) {
+            expect(settings.get('recent_projects')).toEqual([
+              expect.objectContaining({ path: targetDirectory }),
+            ])
+          } else {
+            expect(settingsStore.set).not.toHaveBeenCalled()
+          }
+        },
+      )
+    },
+  )
+
+  it('recovers an interrupted intent when ECC recorded its create command', async () => {
+    const { service, creationId, targetDirectory, commitDeferredPdkBinding } =
+      await pendingIntent(['create-new'])
+    await service.markUnfinished(creationId, 'Lost create response', 7)
+    await expect(service.continueInitialization(creationId, 8)).resolves.toEqual({
+      recovered: true,
+    })
+    expect(commitDeferredPdkBinding).toHaveBeenCalledWith(
+      deferredPdkBinding,
+      targetDirectory,
+    )
+  })
+
+  it('requires the owner to commit the journaled PDK binding before completion', async () => {
+    const { service, creationId, settings, stored, targetDirectory } =
+      await pendingCreation()
+    settings.set('recent_projects', [recentWorkspace(targetDirectory)])
+    expect((await stored()).intent).toMatchObject({
+      deferredPdkBinding,
+      pdkBindingCommitted: false,
+    })
+    await expect(service.markPdkBindingCommitted(creationId, 8)).rejects.toThrow(
+      'not owned',
+    )
+    await expect(service.complete(creationId, 7)).rejects.toThrow(
+      'PDK binding is not committed',
+    )
+    await service.markPdkBindingCommitted(creationId, 7)
+    expect((await stored()).intent.pdkBindingCommitted).toBe(true)
+    await service.complete(creationId, 7)
+    expect(await service.allEntries()).toEqual([])
+  })
+
+  it('does not auto-complete an unbound creation on restart even with both registrations', async () => {
+    const {
+      options,
+      creationId,
+      settings,
+      targetDirectory,
+      commitDeferredPdkBinding,
+      stored,
+    } = await pendingCreation()
+    settings.set('recent_projects', [recentWorkspace(targetDirectory)])
+    const restarted = new WorkspaceCreationJournal(options)
+    expect(await restarted.allEntries()).toEqual([
+      expect.objectContaining({ status: 'unfinished', creationId }),
+    ])
+    expect((await stored()).intent.deferredPdkBinding).toEqual(deferredPdkBinding)
+    expect(commitDeferredPdkBinding).not.toHaveBeenCalled()
+    await expect(restarted.continueInitialization(creationId, 8)).resolves.toEqual({
+      recovered: true,
+    })
+    expect(commitDeferredPdkBinding).toHaveBeenCalledWith(
+      deferredPdkBinding,
+      targetDirectory,
+    )
+  })
+
+  it('does not trust a completed stage without a deferred binding commit marker', async () => {
+    const { options, creationId, path, stored } = await pendingCreation()
+    const record = await stored()
+    delete record.intent.pdkBindingCommitted
+    record.stage = 'completed'
+    record.applicationRegistration = {
+      beforeFingerprint: null,
+      introduced: true,
+      registeredFingerprint: 'recent',
+    }
+    await writeFile(path, JSON.stringify(record))
+    const restarted = new WorkspaceCreationJournal(options)
+    expect(await restarted.allEntries()).toEqual([
+      expect.objectContaining({ status: 'unfinished', creationId }),
+    ])
+    expect((await stored()).intent.deferredPdkBinding).toEqual(deferredPdkBinding)
+  })
+
+  it('retains a failed binding for Continue and never retries it after the commit was recorded', async () => {
+    const {
+      service,
+      options,
+      creationId,
+      settings,
+      stored,
+      targetDirectory,
+      commitDeferredPdkBinding,
+    } = await pendingCreation()
+    await service.markUnfinished(creationId, 'finalize failed', 7)
+    const conflict =
+      'Project PDK Binding already points to another Installation or Requirement'
+    commitDeferredPdkBinding.mockRejectedValueOnce(new Error(conflict))
+    await expect(service.continueInitialization(creationId, 8)).resolves.toEqual({
+      recovered: false,
+      issue: conflict,
+    })
+    expect(await stored()).toMatchObject({
+      status: 'unfinished',
+      issue: conflict,
+      intent: { deferredPdkBinding, pdkBindingCommitted: false },
+    })
+    expect(options.settingsStore.set).not.toHaveBeenCalled()
+    expect(settings.has('recent_projects')).toBe(false)
+
+    vi.mocked(options.settingsStore.set).mockRejectedValueOnce(
+      new Error('settings unavailable'),
+    )
+    await expect(service.continueInitialization(creationId, 8)).rejects.toThrow(
+      'settings unavailable',
+    )
+    expect((await stored()).intent.pdkBindingCommitted).toBe(true)
+    const restarted = new WorkspaceCreationJournal(options)
+    await expect(restarted.continueInitialization(creationId, 9)).resolves.toEqual({
+      recovered: true,
+    })
+    expect(commitDeferredPdkBinding).toHaveBeenCalledTimes(2)
+    expect(settings.get('recent_projects')).toEqual([
+      expect.objectContaining({ path: targetDirectory }),
+    ])
+  })
+
+  it('preserves manifest ownership for Abandon after failed finalization and recovery', async () => {
+    const { service, options, creationId, projectManifestService, targetDirectory } =
+      await pendingCreation()
+    await service.markUnfinished(creationId, 'finalize failed', 7)
+    const restarted = new WorkspaceCreationJournal({
+      ...options,
+      commitDeferredPdkBinding: undefined,
+    })
+    await expect(restarted.continueInitialization(creationId, 8)).resolves.toEqual({
+      recovered: false,
+      issue: expect.stringContaining('unavailable'),
+    })
+    await expect(restarted.abandon(creationId, 8)).resolves.toEqual({ abandoned: true })
+    expect(projectManifestService.removeWorkspaceRegistration).toHaveBeenCalledWith(
+      join(options.directory, 'project'),
+      evidence(targetDirectory),
+    )
+  })
+
+  it('does not claim a changed manifest registration when binding recovery fails', async () => {
+    const {
+      service,
+      creationId,
+      setRegistration,
+      targetDirectory,
+      commitDeferredPdkBinding,
+    } = await pendingCreation()
+    await service.markUnfinished(creationId, 'finalize failed', 7)
+    setRegistration({ ...evidence(targetDirectory), fingerprint: 'changed' })
+    commitDeferredPdkBinding.mockRejectedValueOnce(new Error('PDK missing'))
+    await expect(service.continueInitialization(creationId, 8)).resolves.toEqual({
+      recovered: false,
+      issue: 'PDK missing',
+    })
+    await expect(service.abandon(creationId, 8)).rejects.toThrow(
+      'ownership cannot be confirmed',
+    )
+  })
+
+  it.each([
+    { pdkBindingCommitted: 'true' },
+    { deferredPdkBinding: { ...deferredPdkBinding, installationId: ' ' } },
+    {
+      deferredPdkBinding: {
+        ...deferredPdkBinding,
+        requirement: {
+          ...deferredPdkBinding.requirement,
+          manualConfig: { techLef: 'tech', cellLefs: [1], liberty: ['lib'] },
+        },
+      },
+    },
+  ])('quarantines malformed deferred binding evidence: %o', async (invalid) => {
+    const { options, path, stored, commitDeferredPdkBinding } = await pendingCreation()
+    const record = await stored()
+    Object.assign(record.intent, invalid)
+    await writeFile(path, JSON.stringify(record))
+    const restarted = new WorkspaceCreationJournal(options)
+    expect(await restarted.allEntries()).toEqual([
+      expect.objectContaining({ status: 'invalid' }),
+    ])
+    expect(commitDeferredPdkBinding).not.toHaveBeenCalled()
+  })
+
   it('writes authorized intent atomically and removes it only after completion', async () => {
     const { root, service, setRegistration, settings } = await journal()
     const targetDirectory = join(root, 'project', 'ws_1')

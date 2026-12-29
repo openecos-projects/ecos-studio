@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -1033,8 +1033,10 @@ describe('PdkInventoryService workspace Installation preview', () => {
     await writeFile(join(ics55Root, 'VERSION'), 'ics55-v1')
     await mkdir(vendorRoot)
     await mkdir(projectRoot)
+    const jsonWriter = vi.fn(writeJsonAtomic)
     const service = new PdkInventoryService({
       inventoryPath,
+      jsonWriter,
       managedRoot: join(root, 'managed-pdks'),
       verifyIcs55Root: async () => ({
         techLef: join(ics55Root, 'tech.lef'),
@@ -1052,7 +1054,7 @@ describe('PdkInventoryService workspace Installation preview', () => {
       familyId: 'vendor-pdk',
       root: vendorRoot,
     })
-    return { ics55, inventoryPath, projectRoot, service, vendor }
+    return { ics55, inventoryPath, jsonWriter, projectRoot, service, vendor }
   }
 
   const ics55 = (version: string | null = null) => ({
@@ -1068,6 +1070,67 @@ describe('PdkInventoryService workspace Installation preview', () => {
     )
   }
 
+  it('writes a deferred Binding once and treats an equivalent retry as read-only', async () => {
+    const { ics55: installation, jsonWriter, projectRoot, service } = await inventory()
+    const binding = {
+      projectId: 'proj_demo',
+      projectRoot,
+      installationId: installation.id,
+    }
+    const options = { preserveDifferentBinding: true }
+    jsonWriter.mockClear()
+    for (const requirement of [ics55(), ics55()]) {
+      await expect(
+        service.bindInstallation({ ...binding, requirement }, options),
+      ).resolves.toEqual(binding)
+    }
+    expect(jsonWriter).toHaveBeenCalledOnce()
+    expect(await service.listBindings()).toEqual([binding])
+  })
+
+  it.each(['Installation', 'Requirement'])(
+    'preserves an explicitly reselected %s when a deferred Binding arrives late',
+    async (change) => {
+      const {
+        ics55: installation,
+        inventoryPath,
+        jsonWriter,
+        projectRoot,
+        service,
+      } = await inventory()
+      const deferred = {
+        projectId: 'proj_demo',
+        projectRoot,
+        installationId: installation.id,
+        requirement: ics55(),
+      }
+      await service.bindInstallation(deferred)
+      const selected = { ...deferred }
+      if (change === 'Installation') {
+        const root = join(projectRoot, 'second')
+        await mkdir(root)
+        const second = await service.importInstallation({
+          displayName: 'Second',
+          familyId: 'ics55',
+          root,
+        })
+        selected.installationId = second.id
+      } else {
+        selected.requirement = ics55('ics55-v1')
+      }
+      await service.bindInstallation(selected)
+      const before = await readFile(inventoryPath, 'utf8')
+      jsonWriter.mockClear()
+      await expect(
+        service.bindInstallation(deferred, { preserveDifferentBinding: true }),
+      ).rejects.toThrow(
+        'Project PDK Binding already points to another Installation or Requirement',
+      )
+      expect(jsonWriter).not.toHaveBeenCalled()
+      expect(await readFile(inventoryPath, 'utf8')).toBe(before)
+    },
+  )
+
   it('previews the Installation creation resolves, without writing the inventory', async () => {
     const { ics55: installation, inventoryPath, projectRoot, service } = await inventory()
     const request = { projectId: 'proj_demo', projectRoot, requirement: ics55() }
@@ -1079,6 +1142,90 @@ describe('PdkInventoryService workspace Installation preview', () => {
     await service.resolveBinding(request)
     expect(previewed).toEqual(await service.validateWorkspace(request))
     expect(previewed.id).toBe(installation.id)
+  })
+
+  it('previews an explicit or unique Installation before ecc init without writing a Binding', async () => {
+    const { ics55: installation, inventoryPath, projectRoot, service } = await inventory()
+    const request = {
+      projectMode: 'create' as const,
+      projectRoot: join(projectRoot, 'not-created'),
+      requirement: ics55(),
+    }
+    const before = await readFile(inventoryPath, 'utf8')
+    await expect(service.previewWorkspaceInstallation(request)).resolves.toEqual(
+      installation,
+    )
+    await expect(
+      service.previewWorkspaceInstallation({
+        ...request,
+        projectId: ' ',
+        installationId: installation.id,
+      }),
+    ).resolves.toEqual(installation)
+    await expect(
+      service.previewWorkspaceInstallation({ ...request, projectRoot: ' ' }),
+    ).rejects.toThrow('Project root is required')
+    await expect(
+      service.previewWorkspaceInstallation({
+        ...request,
+        requirement: { ...ics55(), familyId: 'vendor-pdk' },
+      }),
+    ).rejects.toThrow('Manual PDK Configuration is required')
+    expect(await readFile(inventoryPath, 'utf8')).toBe(before)
+    await expect(stat(request.projectRoot)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('requires a selection for ambiguous new Projects but honors a known Project binding', async () => {
+    const { ics55: installation, projectRoot, service } = await inventory()
+    const project = { projectRoot, projectId: 'proj_demo', requirement: ics55() }
+    await service.bindInstallation({ ...project, installationId: installation.id })
+    const root = join(projectRoot, 'second')
+    await mkdir(root)
+    await writeFile(join(root, 'VERSION'), 'ics55-v1')
+    const second = await service.importInstallation({
+      displayName: 'Second',
+      familyId: 'ics55',
+      root,
+    })
+    const request = { projectRoot, projectMode: 'create' as const, requirement: ics55() }
+    await expect(service.previewWorkspaceInstallation(request)).rejects.toThrow(
+      'Project PDK Requirement is unbound',
+    )
+    await expect(
+      service.previewWorkspaceInstallation({ ...request, installationId: second.id }),
+    ).resolves.toEqual(second)
+    await expect(
+      service.previewWorkspaceInstallation({ ...request, projectId: project.projectId }),
+    ).resolves.toEqual(installation)
+    expect(await service.listBindings()).toEqual([
+      { projectRoot, projectId: project.projectId, installationId: installation.id },
+    ])
+  })
+
+  it('still requires identity for existing Project previews and persisted operations', async () => {
+    const { ics55: installation, projectRoot, service } = await inventory()
+    const request = {
+      projectRoot,
+      projectId: ' ',
+      requirement: ics55(),
+      installationId: installation.id,
+    }
+    await expect(
+      service.previewWorkspaceInstallation({ ...request, projectMode: 'select' }),
+    ).rejects.toThrow('Project ID is required')
+    await expect(service.previewWorkspaceInstallation(request)).rejects.toThrow(
+      'Project ID is required',
+    )
+    await expect(service.resolveBinding(request)).rejects.toThrow(
+      'Project ID is required',
+    )
+    await expect(service.bindInstallation(request)).rejects.toThrow(
+      'Project ID is required',
+    )
+    await expect(service.validateWorkspace(request)).rejects.toThrow(
+      'Project ID is required',
+    )
+    expect(await service.listBindings()).toEqual([])
   })
 
   it('keeps a drifted Requirement on its bound Installation without syncing it', async () => {

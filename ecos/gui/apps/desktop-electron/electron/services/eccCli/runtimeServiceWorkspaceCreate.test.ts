@@ -193,6 +193,45 @@ function service() {
 }
 
 describe('ECC CLI Workspace creation validation', () => {
+  it('reports only create, derive and refresh command IDs and none for a missing or invalid ledger', async () => {
+    const root = await existingProject()
+    const home = join(root, 'home')
+    await mkdir(home)
+    const ledger = join(home, 'workspace-commands.json')
+    const identity = { workspaceId: 'ws_1', workspaceRevision: 1 }
+    vi.spyOn(
+      await import('./engineeringSnapshotReader'),
+      'readPersistedEngineeringSnapshot',
+    ).mockResolvedValue(identity as never)
+    const runtime = service()
+    for (const content of [undefined, '{', '{"schemaVersion":1,"commands":[]}']) {
+      if (content !== undefined) await writeFile(ledger, content)
+      await expect(runtime.inspectWorkspaceIdentity(root)).resolves.toEqual({
+        ...identity,
+        createCommandIds: [],
+      })
+    }
+    await writeFile(
+      ledger,
+      JSON.stringify({
+        schemaVersion: 1,
+        commands: {
+          first: { metadata: { operation: 'create' } },
+          fork: { metadata: { operation: 'derive' } },
+          replace: { metadata: { operation: 'refresh' } },
+          update: { metadata: { operation: 'update' } },
+          delete: { metadata: { operation: 'delete' } },
+          invalid: null,
+          second: { metadata: { operation: 'create' } },
+        },
+      }),
+    )
+    await expect(runtime.inspectWorkspaceIdentity(root)).resolves.toEqual({
+      ...identity,
+      createCommandIds: ['first', 'fork', 'replace', 'second'],
+    })
+  })
+
   it('derives a Workspace with inherited inputs and only a PDK binding', async () => {
     const root = await existingProject()
     const input = request(root, {

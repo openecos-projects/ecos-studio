@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   authorizeBackendProjectRootForCreate,
+  commitDeferredWorkspacePdkBinding,
   prepareWorkspaceCreateBinding,
+  prepareWorkspaceCreateBindingPlan,
   prepareWorkspaceOpenBinding,
   previewWorkspaceCreateBinding,
 } from './workspacePdkBindings'
@@ -39,6 +41,11 @@ function createDependencies(
       },
       pdkInventoryService: {
         bindInstallation: vi.fn(),
+        previewWorkspaceInstallation: vi.fn().mockResolvedValue({
+          id: 'pdk:ics55:new',
+          root: '/pdks/ics55',
+          version: '1.0.0',
+        }),
         resolveBinding: vi.fn(),
         validateWorkspace: vi
           .fn()
@@ -424,21 +431,102 @@ describe('previewWorkspaceCreateBinding', () => {
     },
     ...overrides,
   })
-  const previewDependencies = (
-    dependencies: ReturnType<typeof createDependencies>['dependencies'],
-  ) => ({
-    ...dependencies,
-    pdkInventoryService: {
-      ...dependencies.pdkInventoryService,
-      previewWorkspaceInstallation: vi
-        .fn()
-        .mockResolvedValue({ root: '/pdks/ics55', version: '1.0.0' }),
-    },
+
+  it('defers the resolved Installation until ECC supplies the canonical Project identity', async () => {
+    const { dependencies } = createDependencies()
+    const request = createRequest({ projectMode: 'create', projectId: undefined })
+    const inventory = dependencies.pdkInventoryService
+    const plan = await prepareWorkspaceCreateBindingPlan(dependencies, request)
+    expect(plan.deferredPdkBinding).toEqual({
+      installationId: 'pdk:ics55:new',
+      requirement,
+    })
+    expect(plan.request).toEqual(
+      await previewWorkspaceCreateBinding(dependencies, request),
+    )
+    expect(plan.request).toEqual(
+      await prepareWorkspaceCreateBinding(dependencies, request),
+    )
+    expect(plan.request.workspaceBindings).toMatchObject({
+      pdk: { root: '/pdks/ics55' },
+      mpc: { template: { name: 'frame' } },
+    })
+    expect(plan.request).not.toHaveProperty('pdkRequirement')
+    expect(inventory.previewWorkspaceInstallation).toHaveBeenCalledWith({
+      projectMode: 'create',
+      projectRoot: request.projectRoot,
+      requirement,
+    })
+    expect(inventory.resolveBinding).not.toHaveBeenCalled()
+    expect(inventory.bindInstallation).not.toHaveBeenCalled()
+    expect(inventory.validateWorkspace).not.toHaveBeenCalled()
+
+    const discoverProject = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
+      projectId: 'proj_demo_ecc',
+      projectRoot: '/canonical/demo',
+    })
+    const commit = () =>
+      commitDeferredWorkspacePdkBinding(
+        { eccRuntimeService: { discoverProject }, pdkInventoryService: inventory },
+        plan.deferredPdkBinding!,
+        request.targetDirectory,
+      )
+    await expect(commit()).rejects.toThrow('Could not discover')
+    expect(inventory.bindInstallation).not.toHaveBeenCalled()
+    await commit()
+    expect(discoverProject).toHaveBeenCalledWith(request.targetDirectory)
+    expect(inventory.bindInstallation).toHaveBeenCalledExactlyOnceWith(
+      {
+        projectId: 'proj_demo_ecc',
+        projectRoot: '/canonical/demo',
+        installationId: 'pdk:ics55:new',
+        requirement,
+      },
+      { preserveDifferentBinding: true },
+    )
+  })
+
+  it('does not read a new Project manifest for an omitted Requirement', async () => {
+    const { dependencies } = createDependencies()
+    const request = createRequest({
+      projectMode: 'create',
+      projectId: undefined,
+      pdkRequirement: undefined,
+    })
+    const readManifest = dependencies.projectManagementReadService.readManifest
+    readManifest.mockRejectedValue(new Error('ENOENT'))
+    const error = 'PDK Requirement is required for backend workspace creation'
+    await expect(
+      prepareWorkspaceCreateBindingPlan(dependencies, request),
+    ).rejects.toThrow(error)
+    await expect(previewWorkspaceCreateBinding(dependencies, request)).rejects.toThrow(
+      error,
+    )
+    expect(readManifest).not.toHaveBeenCalled()
+    await expect(
+      prepareWorkspaceCreateBindingPlan(
+        dependencies,
+        createRequest({ pdkRequirement: undefined }),
+      ),
+    ).rejects.toThrow('ENOENT')
+  })
+
+  it('binds immediately if create mode already has a Project ID', async () => {
+    const { dependencies } = createDependencies()
+    const request = createRequest({
+      projectMode: 'create',
+      pdkInstallationId: 'pdk:ics55:new',
+    })
+    const plan = await prepareWorkspaceCreateBindingPlan(dependencies, request)
+    expect(plan.deferredPdkBinding).toBeUndefined()
+    expect(dependencies.pdkInventoryService.bindInstallation).toHaveBeenCalledOnce()
+    expect(
+      dependencies.pdkInventoryService.previewWorkspaceInstallation,
+    ).not.toHaveBeenCalled()
   })
 
   it('produces the create request without binding the PDK', async () => {
-    const { dependencies } = createDependencies()
-    const preview = previewDependencies(dependencies)
+    const { dependencies: preview } = createDependencies()
     const request = createRequest({ pdkInstallationId: 'pdk:ics55:new' })
 
     const previewed = await previewWorkspaceCreateBinding(preview, request)
@@ -454,26 +542,25 @@ describe('previewWorkspaceCreateBinding', () => {
     expect(preview.pdkInventoryService.bindInstallation).not.toHaveBeenCalled()
     expect(preview.pdkInventoryService.resolveBinding).not.toHaveBeenCalled()
     expect(preview.pdkInventoryService.validateWorkspace).not.toHaveBeenCalled()
-    expect(previewed).toEqual(await prepareWorkspaceCreateBinding(dependencies, request))
+    expect(previewed).toEqual(await prepareWorkspaceCreateBinding(preview, request))
   })
 
   it('fails with the error creation stops with', async () => {
     const { dependencies } = createDependencies()
-    const preview = previewDependencies(dependencies)
     const request = createRequest({ pdkInstallationId: 'pdk:ics55:new' })
 
     const withoutRequirement = createRequest({ pdkRequirement: undefined })
     await expect(
-      previewWorkspaceCreateBinding(preview, withoutRequirement),
+      previewWorkspaceCreateBinding(dependencies, withoutRequirement),
     ).rejects.toThrow('PDK Requirement is required for backend workspace creation')
     await expect(
       prepareWorkspaceCreateBinding(dependencies, withoutRequirement),
     ).rejects.toThrow('PDK Requirement is required for backend workspace creation')
 
-    preview.pdkInventoryService.previewWorkspaceInstallation.mockRejectedValueOnce(
+    dependencies.pdkInventoryService.previewWorkspaceInstallation.mockRejectedValueOnce(
       new Error('Manual PDK Configuration is required'),
     )
-    await expect(previewWorkspaceCreateBinding(preview, request)).rejects.toThrow(
+    await expect(previewWorkspaceCreateBinding(dependencies, request)).rejects.toThrow(
       'Manual PDK Configuration is required',
     )
 
@@ -481,7 +568,7 @@ describe('previewWorkspaceCreateBinding', () => {
       installed_version: null,
       status: 'available',
     })
-    await expect(previewWorkspaceCreateBinding(preview, request)).rejects.toThrow(
+    await expect(previewWorkspaceCreateBinding(dependencies, request)).rejects.toThrow(
       'Project MPC Requirement is unbound',
     )
     await expect(prepareWorkspaceCreateBinding(dependencies, request)).rejects.toThrow(

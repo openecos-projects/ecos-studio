@@ -79,6 +79,7 @@ import {
 import { WorkspaceResourceService } from '../services/workspaceResourceService'
 import { WorkspaceService } from '../services/workspaceService'
 import { WorkspaceCreationJournal } from '../services/workspaceCreationJournal'
+import { commitDeferredWorkspacePdkBinding } from '../services/workspacePdkBindings'
 import {
   workspaceWindowRegistry,
   type WorkspaceWindowLike,
@@ -372,6 +373,12 @@ function getDesktopServices() {
   const workspaceCreationJournal = new WorkspaceCreationJournal({
     canonicalizePaths: (projectRoot, targetDirectory) =>
       creationProjectScope.canonicalizeProjectTarget(projectRoot, targetDirectory),
+    commitDeferredPdkBinding: (binding, directory) =>
+      commitDeferredWorkspacePdkBinding(
+        { eccRuntimeService, pdkInventoryService },
+        binding,
+        directory,
+      ),
     directory: join(app.getPath('userData'), 'workspace-creations'),
     inspectWorkspaceIdentity: (path) => eccRuntimeService.inspectWorkspaceIdentity(path),
     isWorkspace: (path) => workspaceService.isProjectDirectory(path),

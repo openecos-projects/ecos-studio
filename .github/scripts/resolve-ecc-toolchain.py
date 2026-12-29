@@ -13,6 +13,16 @@ import time
 ECC_REPO = "openecos-projects/ecc"
 KEPLER_REPO = "openecos-projects/kepler-formal"
 
+# ECC dependency-version log key -> lock/GITHUB_OUTPUT field and format.
+TOOLCHAIN_OUTPUTS = {
+    "oss_cad_suite_version": ("oss_cad_suite_version", r"\d{4}-\d{2}-\d{2}"),
+    "kepler_formal_release": ("kepler_release", r"v[0-9A-Za-z._-]+"),
+    "kepler_formal_git_commit": ("kepler_sha", r"[0-9a-f]{40}"),
+    "kepler_formal_archive": ("kepler_archive", r"[0-9A-Za-z._-]+\.tar\.gz"),
+    "kepler_formal_sha256": ("kepler_sha256", r"[0-9a-f]{64}"),
+    "e2e_designs_git_commit": ("designs_sha", r"[0-9a-f]{40}"),
+}
+
 
 def is_packaged_design_job(name):
     return bool(re.fullmatch(r"E2E \(.+\)", name))
@@ -32,22 +42,22 @@ def unique_match(pattern, logs, label):
     return values.pop()
 
 
-def output_value(logs, key):
-    value = unique_match(rf"^(?:\S+Z\s+)?{re.escape(key)}=(\S+)\s*$", logs, key)
-    if key == "oss_cad_suite_version" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        raise ValueError(f"Invalid {key}")
-    if key == "kepler_formal_run_id" and not value.isdigit():
-        raise ValueError(f"Invalid {key}")
-    if key == "e2e_designs_git_commit" and not re.fullmatch(r"[0-9a-f]{40}", value):
+def validate_value(key, value, pattern):
+    if not isinstance(value, str) or ".." in value or not re.fullmatch(pattern, value):
         raise ValueError(f"Invalid {key}")
     return value
 
 
+def output_value(logs, key):
+    _, pattern = TOOLCHAIN_OUTPUTS[key]
+    value = unique_match(rf"^(?:\S+Z[ \t]+)?{re.escape(key)}=([^\r\n]*)\r?$", logs, key)
+    return validate_value(key, value, pattern)
+
+
 def parse_toolchain(logs):
     return {
-        "oss_cad_suite_version": output_value(logs, "oss_cad_suite_version"),
-        "kepler_run_id": output_value(logs, "kepler_formal_run_id"),
-        "designs_sha": output_value(logs, "e2e_designs_git_commit"),
+        field: output_value(logs, key)
+        for key, (field, _) in TOOLCHAIN_OUTPUTS.items()
     }
 
 
@@ -64,6 +74,27 @@ def artifact_records(payload, names):
             key: artifact.get(key) for key in ("id", "name", "digest", "size_in_bytes")
         }
     return records
+
+
+def release_asset_record(payload, name, expected_sha256):
+    matches = [asset for asset in payload.get("assets", []) if asset.get("name") == name]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one Kepler release asset named {name}")
+    asset = matches[0]
+    for key in ("id", "size"):
+        if type(asset.get(key)) is not int or asset[key] <= 0:
+            raise ValueError(f"Invalid Kepler release asset {key} for {name}")
+    if asset.get("digest") != f"sha256:{expected_sha256}":
+        raise ValueError(f"Kepler release asset digest mismatch for {name}")
+    return {key: asset[key] for key in ("id", "name", "digest", "size")}
+
+
+def verify_kepler_release(release, expected_sha, archive, expected_sha256):
+    commit = api(f"repos/{KEPLER_REPO}/commits/{release}")
+    if commit["sha"] != expected_sha:
+        raise ValueError(f"Kepler release {release} does not match the pinned Kepler commit")
+    payload = api(f"repos/{KEPLER_REPO}/releases/tags/{release}")
+    return release_asset_record(payload, archive, expected_sha256)
 
 
 def resolve(run_id, sha, timeout):
@@ -99,14 +130,9 @@ def resolve(run_id, sha, timeout):
         api(f"repos/{ECC_REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
         ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
     )
-    kepler_run = manifest["kepler_run_id"]
-    kepler = api(f"repos/{KEPLER_REPO}/actions/runs/{kepler_run}")
-    if kepler["conclusion"] != "success":
-        raise ValueError("The Kepler run used by ECC is no longer successful")
-    manifest["kepler_sha"] = kepler["head_sha"]
-    manifest["kepler_artifacts"] = artifact_records(
-        api(f"repos/{KEPLER_REPO}/actions/runs/{kepler_run}/artifacts?per_page=100"),
-        ("kepler-formal-linux-x64",),
+    manifest["kepler_asset"] = verify_kepler_release(
+        manifest["kepler_release"], manifest["kepler_sha"],
+        manifest["kepler_archive"], manifest["kepler_sha256"],
     )
     return manifest
 
@@ -114,10 +140,8 @@ def resolve(run_id, sha, timeout):
 def verify_lock(manifest, run_id, sha):
     if manifest["ecc_sha"] != sha or manifest["ecc_run_id"] != str(run_id):
         raise ValueError("Update the ECC toolchain lock for the pinned ECC commit and runtime run")
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", manifest["oss_cad_suite_version"]):
-        raise ValueError("Invalid locked OSS CAD Suite release")
-    if not re.fullmatch(r"[0-9a-f]{40}", manifest["designs_sha"]):
-        raise ValueError("Invalid locked design-suite commit")
+    for field, pattern in TOOLCHAIN_OUTPUTS.values():
+        validate_value(field, manifest.get(field), pattern)
     run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
     if run["head_sha"] != sha:
         raise ValueError("ECC runtime run does not match the pinned ECC commit")
@@ -131,16 +155,12 @@ def verify_lock(manifest, run_id, sha):
     )
     if actual != manifest["artifacts"]:
         raise ValueError("ECC runtime artifact metadata differs from the validated lock")
-    kepler_run = manifest["kepler_run_id"]
-    kepler = api(f"repos/{KEPLER_REPO}/actions/runs/{kepler_run}")
-    if kepler["conclusion"] != "success" or kepler["head_sha"] != manifest["kepler_sha"]:
-        raise ValueError("Kepler run differs from the validated lock")
-    actual_kepler = artifact_records(
-        api(f"repos/{KEPLER_REPO}/actions/runs/{kepler_run}/artifacts?per_page=100"),
-        ("kepler-formal-linux-x64",),
+    actual_kepler_asset = verify_kepler_release(
+        manifest["kepler_release"], manifest["kepler_sha"],
+        manifest["kepler_archive"], manifest["kepler_sha256"],
     )
-    if actual_kepler != manifest["kepler_artifacts"]:
-        raise ValueError("Kepler artifact metadata differs from the validated lock")
+    if actual_kepler_asset != manifest.get("kepler_asset"):
+        raise ValueError("Kepler release asset metadata differs from the validated lock")
     return manifest
 
 
@@ -162,8 +182,8 @@ def main():
     args.output.write_text(json.dumps(manifest, indent=2) + "\n")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            for key in ("oss_cad_suite_version", "kepler_run_id", "designs_sha"):
-                output.write(f"{key}={manifest[key]}\n")
+            for field, _ in TOOLCHAIN_OUTPUTS.values():
+                output.write(f"{field}={manifest[field]}\n")
     print(json.dumps(manifest, indent=2))
 
 

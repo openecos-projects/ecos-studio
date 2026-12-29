@@ -25,6 +25,14 @@ import {
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 
+export type PdkWorkspacePreviewRequest = Omit<
+  PdkWorkspaceValidationRequest,
+  'projectId'
+> & { installationId?: string } & (
+    | { projectMode: 'create'; projectId?: string }
+    | { projectMode?: 'select'; projectId: string }
+  )
+
 export interface PdkInventoryServiceOptions {
   inventoryPath?: string
   legacyManifestPath?: string
@@ -210,7 +218,10 @@ export class PdkInventoryService {
     })
   }
 
-  async bindInstallation(request: PdkBindRequest): Promise<PdkBinding> {
+  async bindInstallation(
+    request: PdkBindRequest,
+    options?: { preserveDifferentBinding?: boolean },
+  ): Promise<PdkBinding> {
     return await this.withLock(async () => {
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
@@ -220,6 +231,22 @@ export class PdkInventoryService {
         request.installationId,
         request.requirement,
       )
+      const matchesProject = (candidate: PdkInventoryBinding) =>
+        candidate.projectId === projectId && candidate.projectRoot === projectRoot
+      if (options?.preserveDifferentBinding) {
+        const existing = inventory.bindings.find(matchesProject)
+        if (existing?.installationId) {
+          if (
+            existing.installationId === installation.id &&
+            isDeepStrictEqual(existing.requirement, request.requirement)
+          ) {
+            return publicBinding(existing)
+          }
+          throw new Error(
+            'Project PDK Binding already points to another Installation or Requirement',
+          )
+        }
+      }
       const binding: PdkInventoryBinding = {
         projectId,
         projectRoot,
@@ -227,8 +254,7 @@ export class PdkInventoryService {
         requirement: request.requirement,
       }
       inventory.bindings = inventory.bindings.filter(
-        (candidate) =>
-          candidate.projectId !== projectId || candidate.projectRoot !== projectRoot,
+        (candidate) => !matchesProject(candidate),
       )
       inventory.bindings.push(binding)
       await this.writeInventory(inventory)
@@ -241,11 +267,11 @@ export class PdkInventoryService {
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
+      const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
       const binding = inventory.bindings.find(
         (candidate) =>
-          candidate.projectId === request.projectId.trim() &&
-          candidate.projectRoot === projectRoot,
+          candidate.projectId === projectId && candidate.projectRoot === projectRoot,
       )
       if (!binding?.installationId) throw new Error('Project PDK Requirement is unbound')
       return await this.workspaceInstallation(
@@ -263,11 +289,14 @@ export class PdkInventoryService {
    * error creation would stop with.
    */
   async previewWorkspaceInstallation(
-    request: PdkWorkspaceValidationRequest & { installationId?: string },
+    request: PdkWorkspacePreviewRequest,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
-      const projectId = requiredText(request.projectId, 'Project ID')
+      const projectId =
+        request.projectMode === 'create' && !request.projectId?.trim()
+          ? undefined
+          : requiredText(request.projectId ?? '', 'Project ID')
       const inventory = await this.readInventory()
       const installationId = request.installationId?.trim()
       if (installationId) {
@@ -275,6 +304,18 @@ export class PdkInventoryService {
         return await this.workspaceInstallation(
           inventory,
           installationId,
+          request.requirement,
+        )
+      }
+      if (!projectId) {
+        const installation = await this.uniqueEligibleInstallation(
+          inventory,
+          request.requirement,
+        )
+        if (!installation) throw new Error('Project PDK Requirement is unbound')
+        return await this.workspaceInstallation(
+          inventory,
+          installation.id,
           request.requirement,
         )
       }
@@ -338,6 +379,14 @@ export class PdkInventoryService {
       return null
     }
 
+    const installation = await this.uniqueEligibleInstallation(inventory, requirement)
+    return installation ? { action: 'bind', installation, replaces: existing } : null
+  }
+
+  private async uniqueEligibleInstallation(
+    inventory: PdkInventoryFile,
+    requirement: PdkRequirement,
+  ): Promise<PdkInstallationRecord | null> {
     const matching: PdkInstallationRecord[] = []
     for (const installation of inventory.installations) {
       if (installation.familyId !== requirement.familyId) continue
@@ -350,8 +399,7 @@ export class PdkInventoryService {
         matching.push(installation)
       }
     }
-    if (matching.length !== 1) return null
-    return { action: 'bind', installation: matching[0]!, replaces: existing }
+    return matching.length === 1 ? matching[0]! : null
   }
 
   /** The Installation `bindInstallation` binds, after its eligibility checks. */

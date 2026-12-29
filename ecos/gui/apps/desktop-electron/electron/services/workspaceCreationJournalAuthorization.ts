@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { isPathWithinRoot } from './pathScope'
 import {
   normalizeCreationPath,
+  pendingPdkBinding,
   type CreationJournalRecord,
 } from './workspaceCreationJournalRecord'
 
@@ -52,10 +53,22 @@ export function requireCreationRecovery(record: CreationJournalRecord): void {
   }
 }
 
+export interface WorkspaceCreationIdentity {
+  createCommandIds?: string[]
+  workspaceId?: string
+  workspaceRevision?: number
+}
+
 export function workspaceCreationIdentityMatches(
   record: CreationJournalRecord,
-  identity: { workspaceId?: string; workspaceRevision?: number },
+  identity: WorkspaceCreationIdentity,
 ): boolean {
+  // A retry at the same path can reuse both the workspace ID and revision.
+  if (identity.createCommandIds !== undefined) {
+    if (!identity.createCommandIds.includes(record.commandId)) return false
+  } else if (pendingPdkBinding(record) && record.workspaceId === undefined) {
+    return false
+  }
   return !(
     (record.workspaceId && identity.workspaceId !== record.workspaceId) ||
     (record.workspaceRevision !== undefined &&

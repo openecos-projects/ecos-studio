@@ -4,7 +4,10 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PdkInventoryService } from './pdkInventoryService'
 import { validateWorkspaceCreate } from './workspaceCreateValidation'
-import { prepareWorkspaceCreateBinding } from './workspacePdkBindings'
+import {
+  commitDeferredWorkspacePdkBinding,
+  prepareWorkspaceCreateBindingPlan,
+} from './workspacePdkBindings'
 
 const CHECKED = { availability: 'checked' as const, issues: [] }
 
@@ -114,7 +117,7 @@ describe('Workspace creation validation request', () => {
     expect(services.eccRuntimeService.validateWorkspaceCreate).not.toHaveBeenCalled()
   })
 
-  it('stops a new Project where creation stops with a real PDK inventory', async () => {
+  it('checks and prepares the same new Project read-only with a real PDK inventory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
     try {
       const pdkRoot = join(root, 'ics55')
@@ -143,22 +146,72 @@ describe('Workspace creation validation request', () => {
         targetDirectory: join(root, 'new-project', 'ws_1'),
       }
       const services = {
-        eccRuntimeService: { validateWorkspaceCreate: vi.fn() },
+        eccRuntimeService: {
+          validateWorkspaceCreate: vi.fn().mockResolvedValue(CHECKED),
+        },
         pdkInventoryService: inventory,
       }
 
-      await expect(validateWorkspaceCreate(services, newProject)).resolves.toEqual({
-        availability: 'unavailable',
-        issues: [],
-        reason: 'Project ID is required',
+      await expect(validateWorkspaceCreate(services, newProject)).resolves.toEqual(
+        CHECKED,
+      )
+      const plan = await prepareWorkspaceCreateBindingPlan(
+        { pdkInventoryService: inventory },
+        { ...newProject, commandId: 'create-1' },
+      )
+      const { commandId: _commandId, ...runtimeRequest } = plan.request
+      expect(runtimeRequest.workspaceBindings.pdk).toEqual({ root: installation.root })
+      expect(runtimeRequest).not.toHaveProperty('projectId')
+      expect(services.eccRuntimeService.validateWorkspaceCreate).toHaveBeenCalledWith(
+        runtimeRequest,
+      )
+      expect(plan.deferredPdkBinding).toEqual({
+        installationId: installation.id,
+        requirement: newProject.pdkRequirement,
       })
-      await expect(
-        prepareWorkspaceCreateBinding(
-          { pdkInventoryService: inventory },
-          { ...newProject, commandId: 'create-1' },
-        ),
-      ).rejects.toThrow('Project ID is required')
-      expect(services.eccRuntimeService.validateWorkspaceCreate).not.toHaveBeenCalled()
+
+      for (const [invalid, reason] of [
+        [
+          { ...newProject, pdkInstallationId: 'missing' },
+          'PDK Installation was not found',
+        ],
+        [
+          { ...newProject, pdkRequirement: undefined },
+          'PDK Requirement is required for backend workspace creation',
+        ],
+        [{ ...newProject, projectMode: 'select' }, 'Project ID is required'],
+      ] as const) {
+        await expect(validateWorkspaceCreate(services, invalid)).resolves.toEqual({
+          availability: 'unavailable',
+          issues: [],
+          reason,
+        })
+        await expect(
+          prepareWorkspaceCreateBindingPlan(
+            { pdkInventoryService: inventory },
+            { ...invalid, commandId: 'create-2' },
+          ),
+        ).rejects.toThrow(reason)
+      }
+      expect(services.eccRuntimeService.validateWorkspaceCreate).toHaveBeenCalledOnce()
+      expect(await inventory.listBindings()).toEqual([])
+
+      await mkdir(newProject.projectRoot)
+      const project = { projectId: 'proj_demo_ecc', projectRoot: newProject.projectRoot }
+      const commit = () =>
+        commitDeferredWorkspacePdkBinding(
+          {
+            pdkInventoryService: inventory,
+            eccRuntimeService: { discoverProject: async () => project },
+          },
+          plan.deferredPdkBinding!,
+          newProject.targetDirectory,
+        )
+      await commit()
+      await commit()
+      expect(await inventory.listBindings()).toEqual([
+        { ...project, installationId: installation.id },
+      ])
     } finally {
       await rm(root, { force: true, recursive: true })
     }

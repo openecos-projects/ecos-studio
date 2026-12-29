@@ -1946,8 +1946,14 @@ const wizardTitle = computed(() =>
 const standaloneWorkspace = computed(() =>
   Boolean(props.initialConfig?.standaloneWorkspace),
 )
+const lockWorkspaceDirectory = computed(() =>
+  Boolean(props.initialConfig?.lockWorkspaceDirectory && props.initialConfig?.directory),
+)
 const lockProjectContext = computed(() =>
-  Boolean(props.initialConfig?.lockProjectContext && !standaloneWorkspace.value),
+  Boolean(
+    (props.initialConfig?.lockProjectContext || lockWorkspaceDirectory.value) &&
+    !standaloneWorkspace.value,
+  ),
 )
 
 onMounted(() => {
@@ -2330,9 +2336,6 @@ const sourceContext = computed<SourceContext | null>(() => {
 })
 const managedWorkspaceRoot = computed(() =>
   normalizePath(props.initialConfig?.managedWorkspaceRoot ?? ''),
-)
-const lockWorkspaceDirectory = computed(() =>
-  Boolean(props.initialConfig?.lockWorkspaceDirectory && props.initialConfig?.directory),
 )
 const shouldDeriveManagedDirectory = computed(() =>
   Boolean(props.initialConfig?.deriveDirectoryFromDesign && managedWorkspaceRoot.value),
@@ -3713,6 +3716,11 @@ function setProjectMode(mode: ProjectMode) {
     projectManifestError.value = ''
     isLoadingProjectManifest.value = false
     delete projectContext.value.project_id
+    if (!hasInitialConfigValue('pdk_requirement')) {
+      if (selectedPdk.value)
+        config.value.pdk_requirement = requirementForPdk(selectedPdk.value)
+      else delete config.value.pdk_requirement
+    }
     syncNewProjectRoot()
     syncWorkspaceConfig()
     void refreshWorkspaceCreationModel()
@@ -3858,7 +3866,9 @@ async function loadAndSelectPdks() {
   hasLoadedPdks.value = true
   await loadPdks(true)
   const requirement = config.value.pdk_requirement
-  if (requirement) {
+  const awaitingProjectId =
+    projectContext.value.mode === 'create' && !projectContext.value.project_id
+  if (requirement && !awaitingProjectId) {
     const projectRoot = projectContext.value.project_root || config.value.directory
     const projectId =
       projectContext.value.project_id ||
@@ -4132,6 +4142,10 @@ function isPdkEligible(pdk?: import('../types').ImportedPdk): boolean {
   return pdk?.readiness === 'ready' || pdk?.readiness === 'unverified'
 }
 
+function requirementForPdk(pdk: import('../types').ImportedPdk): PdkRequirement {
+  return { familyId: pdk.pdkId, version: pdk.version || null, manualConfig: null }
+}
+
 function selectPdk(
   pdk: import('../types').ImportedPdk,
   options?: { userInitiated?: boolean },
@@ -4141,11 +4155,7 @@ function selectPdk(
   config.value.pdk = pdk.pdkId
   config.value.pdk_root = pdk.path
   config.value.pdk_installation_id = pdk.id
-  config.value.pdk_requirement = {
-    familyId: pdk.pdkId,
-    version: pdk.version || null,
-    manualConfig: null,
-  }
+  config.value.pdk_requirement = requirementForPdk(pdk)
   manualPdkDetectedFiles.value = pdk.detectedFiles ?? null
   if (
     options?.userInitiated &&

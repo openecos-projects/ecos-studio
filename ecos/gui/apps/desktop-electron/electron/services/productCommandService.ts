@@ -52,6 +52,7 @@ interface ProductCommandContext {
     result: { workspaceId?: string; workspaceRevision?: number },
   ): Promise<void>
   registerCreateWorkspace?(creationId: string): Promise<void>
+  finalizeCreate?(result: unknown, creationId?: string): Promise<void>
   ownsWorkspaceHandle(workspaceHandle: string): boolean
   executeWorkspaceRun(
     workspaceHandle: string,
@@ -115,6 +116,7 @@ export async function executeProductCommand(
         )
         await context.registerCreateWorkspace?.(creationId)
       }
+      await context.finalizeCreate?.(result, creationId)
       context.trackCreateResult(result)
       return creationId && isRecord(result) ? { ...result, creationId } : result
     } catch (error) {

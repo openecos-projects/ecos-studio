@@ -75,6 +75,10 @@ function insideViewport(
   )
 }
 
+// Window resize and ResizeObserver fit/center settles can exceed Vitest's 1s
+// `expect.poll` default on a loaded xvfb CI runner; assertions remain strict.
+const LAYOUT_SETTLE_TIMEOUT_MS = 30_000
+
 describe('workspace dashboard layout', () => {
   let launched: E2EApp | undefined
   let workspaceDir: string
@@ -105,30 +109,36 @@ describe('workspace dashboard layout', () => {
       { width, height },
     )
     await expect
-      .poll(() => launched!.page.evaluate(() => [window.innerWidth, window.innerHeight]))
+      .poll(
+        () => launched!.page.evaluate(() => [window.innerWidth, window.innerHeight]),
+        { timeout: LAYOUT_SETTLE_TIMEOUT_MS },
+      )
       .toEqual([width, height])
   }
 
   async function assertClearLayout() {
     await expect
-      .poll(async () => {
-        const layout = await readLayout(launched!.page)
-        return {
-          headerInsideDashboard: insideViewport(layout.header, layout.flow),
-          commandInsideHeader: insideViewport(layout.commandRow, layout.header),
-          metricsInsideHeader: insideViewport(layout.metricsRow, layout.header),
-          rowsStacked: layout.commandRow.bottom <= layout.metricsRow.top + 1,
-          tabsAboveViewport:
-            layout.header.bottom <= layout.tabs.top + 1 &&
-            layout.tabs.bottom <= layout.viewport.top + 1,
-          compactHeader: layout.header.height <= (layout.flow.width >= 900 ? 110 : 160),
-          generousViewport:
-            insideViewport(layout.viewport, layout.flow) &&
-            layout.viewport.height >= layout.flow.height * 0.65 &&
-            layout.viewport.width >= layout.flow.width * 0.9,
-          overflowing: layout.overflowing,
-        }
-      })
+      .poll(
+        async () => {
+          const layout = await readLayout(launched!.page)
+          return {
+            headerInsideDashboard: insideViewport(layout.header, layout.flow),
+            commandInsideHeader: insideViewport(layout.commandRow, layout.header),
+            metricsInsideHeader: insideViewport(layout.metricsRow, layout.header),
+            rowsStacked: layout.commandRow.bottom <= layout.metricsRow.top + 1,
+            tabsAboveViewport:
+              layout.header.bottom <= layout.tabs.top + 1 &&
+              layout.tabs.bottom <= layout.viewport.top + 1,
+            compactHeader: layout.header.height <= (layout.flow.width >= 900 ? 110 : 160),
+            generousViewport:
+              insideViewport(layout.viewport, layout.flow) &&
+              layout.viewport.height >= layout.flow.height * 0.65 &&
+              layout.viewport.width >= layout.flow.width * 0.9,
+            overflowing: layout.overflowing,
+          }
+        },
+        { timeout: LAYOUT_SETTLE_TIMEOUT_MS },
+      )
       .toEqual({
         headerInsideDashboard: true,
         commandInsideHeader: true,
@@ -143,21 +153,24 @@ describe('workspace dashboard layout', () => {
 
   async function assertFittedDiagram() {
     await expect
-      .poll(async () => {
-        const { canvas, viewport, visibleStepCount } = await readLayout(launched!.page)
-        return {
-          fits: insideViewport(canvas, viewport),
-          // Allow for Chromium's stable scrollbar gutters and subpixel rounding.
-          centered:
-            Math.abs(
-              canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
-            ) < 12 &&
-            Math.abs(
-              canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
-            ) < 12,
-          showsSteps: visibleStepCount > 0,
-        }
-      })
+      .poll(
+        async () => {
+          const { canvas, viewport, visibleStepCount } = await readLayout(launched!.page)
+          return {
+            fits: insideViewport(canvas, viewport),
+            // Allow for Chromium's stable scrollbar gutters and subpixel rounding.
+            centered:
+              Math.abs(
+                canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
+              ) < 12 &&
+              Math.abs(
+                canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
+              ) < 12,
+            showsSteps: visibleStepCount > 0,
+          }
+        },
+        { timeout: LAYOUT_SETTLE_TIMEOUT_MS },
+      )
       .toEqual({ fits: true, centered: true, showsSteps: true })
   }
 
@@ -185,7 +198,9 @@ describe('workspace dashboard layout', () => {
 
       // Zoom fully so the graph has scrollable room even at the largest size.
       await zoom.press('End')
-      await expect.poll(() => zoom.inputValue()).toBe('1.5')
+      await expect
+        .poll(() => zoom.inputValue(), { timeout: LAYOUT_SETTLE_TIMEOUT_MS })
+        .toBe('1.5')
       const scroll = page.locator('.flow-scroll')
       const position = () =>
         scroll.evaluate((element) => [element.scrollLeft, element.scrollTop] as const)
@@ -193,7 +208,9 @@ describe('workspace dashboard layout', () => {
       const beforePan = await position()
       const [left, top] = beforePan
       await page.mouse.wheel(left > 50 ? -100 : 100, top > 50 ? -100 : 100)
-      await expect.poll(position).not.toEqual(beforePan)
+      await expect
+        .poll(position, { timeout: LAYOUT_SETTLE_TIMEOUT_MS })
+        .not.toEqual(beforePan)
       await assertClearLayout()
       expect((await readLayout(page)).visibleStepCount).toBeGreaterThan(0)
 

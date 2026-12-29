@@ -1938,6 +1938,102 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  it('keeps the selected PDK requirement after going Back and switching to Create Project', async () => {
+    wizardMocks.resolveBinding.mockReset()
+    wizardMocks.readProjectManagementManifest.mockResolvedValueOnce(
+      createProjectManifestDraft({
+        rootPath: '/projects/gcd',
+        name: 'gcd',
+        designName: 'gcd',
+        projectType: 'backend',
+      }),
+    )
+    const wrapper = mountNewWorkspace({ rtl_list: ['/rtl/gcd.v'] })
+    await flushPromises()
+    await continueWizard(wrapper)
+    expect((wrapper.vm as unknown as { selectedPdkId: string }).selectedPdkId).toBe(
+      readyPdk.id,
+    )
+    await wizardControl(wrapper, 'Back').trigger('click')
+    await wizardControl(wrapper, 'Create Project').trigger('click')
+    await continueWizard(wrapper)
+    await continueWizard(wrapper)
+    await wrapper.get('[data-testid="workspace-wizard-create"]').trigger('click')
+    expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({
+      project_context: { mode: 'create' },
+      pdk_installation_id: readyPdk.id,
+      pdk_requirement: { familyId: readyPdk.pdkId, version: null, manualConfig: null },
+    })
+    expect(wizardMocks.resolveBinding).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('locks the existing project when Project Hub locks the workspace directory', async () => {
+    wizardMocks.pickDirectory.mockClear()
+    const wrapper = mountNewWorkspace({ lockWorkspaceDirectory: true })
+    await flushPromises()
+    const labels = wrapper.findAll('button').map((button) => button.text())
+    expect(labels).not.toContain('Create Project')
+    expect(labels).not.toContain('Select Project')
+    const root = wrapper.get<HTMLInputElement>(
+      'input[placeholder="/projects/gcd_backend"]',
+    )
+    expect(root.element.value).toBe('/projects/gcd')
+    await root.trigger('click')
+    expect(wizardMocks.pickDirectory).not.toHaveBeenCalled()
+    expect(
+      wrapper.get<HTMLInputElement>('input[placeholder="gcd_backend"]').element.readOnly,
+    ).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each(['manifest', 'initialConfig'])(
+    'switches to Create without resolving a fabricated Project ID for a %s Requirement',
+    async (source) => {
+      const projectRoot = '/projects/existing'
+      const inherited = { familyId: 'old-pdk', manualConfig: null, version: null }
+      const explicit = { familyId: 'ics55', manualConfig: null, version: null }
+      const manifest = createProjectManifestDraft({
+        rootPath: projectRoot,
+        name: 'existing',
+        designName: 'gcd',
+        projectType: 'backend',
+      })
+      manifest.base_design.pdk_requirement = inherited
+      wizardMocks.readProjectManagementManifest.mockResolvedValueOnce(manifest)
+      wizardMocks.resolveBinding.mockReset()
+      const wrapper = mountNewWorkspace({
+        project_context: {
+          mode: 'select',
+          project_name: 'existing',
+          project_root: projectRoot,
+          project_json_path: `${projectRoot}/project.json`,
+        },
+        ...(source === 'initialConfig' ? { pdk_requirement: explicit } : {}),
+      })
+      await flushPromises()
+      const wizard = wrapper.vm as unknown as {
+        config: { pdk_requirement?: unknown }
+        projectContext: { project_id?: string }
+        ensurePdksLoaded(): Promise<void>
+        selectedPdkId: string
+      }
+      expect(wizard.projectContext.project_id).toBe(manifest.project_id)
+      expect(wizard.config.pdk_requirement).toEqual(
+        source === 'manifest' ? inherited : explicit,
+      )
+      await wizardControl(wrapper, 'Create Project').trigger('click')
+      expect(wizard.projectContext.project_id).toBeUndefined()
+      expect(wizard.config.pdk_requirement).toEqual(
+        source === 'manifest' ? undefined : explicit,
+      )
+      await wizard.ensurePdksLoaded()
+      expect(wizardMocks.resolveBinding).not.toHaveBeenCalled()
+      expect(wizard.selectedPdkId).toBe(readyPdk.id)
+      wrapper.unmount()
+    },
+  )
+
   it('restores the backend Binding when multiple Installations match', async () => {
     wizardMocks.importedPdks.value = [
       {
