@@ -26,10 +26,16 @@ pub(crate) fn cells() -> impl Iterator<Item = (u8, [Rect32; 3])> {
 }
 
 pub(crate) fn pair(run: impl FnOnce(ChipViewDb, ChipViewDb)) {
-    pair_with(open, run);
+    pair_with(|files| open(files, "BLOCK", &[rect(0, 0, 40, 8)]), run);
 }
 
-fn open(files: &Files<'_>) -> ChipViewDb {
+pub(crate) fn standard_cell_pair(run: impl FnOnce(ChipViewDb, ChipViewDb)) {
+    // The v2 master splits pin A into two rectangles with the same placement ID.
+    let pin_a = [rect(0, 0, 16, 8), rect(16, 0, 40, 8)];
+    pair_with(|files| open(files, "CORE", &pin_a), run);
+}
+
+fn open(files: &Files<'_>, master_type: &str, pin_a: &[Rect32]) -> ChipViewDb {
     let mut names = Vec::new();
     let mut bytes = Vec::new();
     for name in [
@@ -44,7 +50,7 @@ fn open(files: &Files<'_>) -> ChipViewDb {
     }
     fs::write(
         files.dir.join("masters"),
-        "L\tBLOCK\tcore\tX\t0\t0\t40\t28\t1\t0\n",
+        format!("L\t{master_type}\tcore\tX\t0\t0\t40\t28\t1\t0\n"),
     )
     .unwrap();
     fs::write(files.dir.join("grids"), "").unwrap();
@@ -103,7 +109,7 @@ fn open(files: &Files<'_>) -> ChipViewDb {
         (3, rect(680, 52, 720, 76)),
     ];
     let extra = if v2 {
-        placements(files);
+        placements(files, pin_a);
         let records = wires.map(|(layer_id, rect)| WireSegmentRecord {
             layer_id,
             rect,
@@ -148,7 +154,23 @@ fn open(files: &Files<'_>) -> ChipViewDb {
     files.finish(&shapes, &owners, &[], (&names, &bytes), next_id, extra)
 }
 
-fn placements(files: &Files<'_>) {
+fn placements(files: &Files<'_>, pin_a: &[Rect32]) {
+    let mut rects: Vec<_> = pin_a
+        .iter()
+        .map(|&local_rect| MasterLocalRectRecord {
+            layer_id: 1,
+            pin_name_id: 3,
+            local_rect,
+            ..Default::default()
+        })
+        .collect();
+    rects.push(MasterLocalRectRecord {
+        layer_id: 1,
+        pin_name_id: 4,
+        path1: 1,
+        local_rect: rect(0, 8, 12, 28),
+        ..Default::default()
+    });
     files.write(
         "mg",
         MasterGeomTable,
@@ -156,31 +178,13 @@ fn placements(files: &Files<'_>) {
             name_id: 1,
             width: 40,
             height: 28,
-            rect_count: 2,
-            pin_rect_count: 2,
+            rect_count: rects.len() as u32,
+            pin_rect_count: rects.len() as u32,
             layer_mask_low: 2,
             ..Default::default()
         }],
     );
-    files.write(
-        "mr",
-        MasterGeomRects,
-        &[
-            MasterLocalRectRecord {
-                layer_id: 1,
-                pin_name_id: 3,
-                local_rect: rect(0, 0, 40, 8),
-                ..Default::default()
-            },
-            MasterLocalRectRecord {
-                layer_id: 1,
-                pin_name_id: 4,
-                path1: 1,
-                local_rect: rect(0, 8, 12, 28),
-                ..Default::default()
-            },
-        ],
-    );
+    files.write("mr", MasterGeomRects, &rects);
     let instances: Vec<_> = (0..=7)
         .map(|orient| {
             let x = 240 + 56 * i32::from(orient);

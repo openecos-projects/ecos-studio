@@ -129,6 +129,12 @@ describe('geometry snapshot manifest', () => {
     expect(await validate(v2)).toBeNull()
   })
 
+  it('ignores empty keys before checking for duplicates', async () => {
+    expect(await validate({ '': 'foo', '  ': 'bar' })).toContain(
+      'manifest has no key/value entries',
+    )
+  })
+
   it.each([v1, v2])(
     'rejects duplicate keys after trimming in v$schema_version',
     async (schema) => {

@@ -75,6 +75,7 @@ export function parseGeometryManifestText(raw: string): Map<string, string> {
       continue
     }
     const key = line.slice(0, separatorIndex).trim()
+    if (!key) continue
     const value = line.slice(separatorIndex + 1).trim()
     if (values.has(key)) {
       throw new Error(`duplicate geometry manifest key: ${key}`)
