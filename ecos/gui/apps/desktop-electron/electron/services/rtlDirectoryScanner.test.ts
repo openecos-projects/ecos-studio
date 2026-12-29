@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -41,5 +41,20 @@ describe('scanRtlDirectory', () => {
       join(tempRoot, 'src', 'top_gzip.v.gz'),
       join(tempRoot, 'src', 'top.v'),
     ])
+  })
+  it('limits frontend imports to RTL and headers without following links or build output', async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), 'frontend-import-'))
+    for (const name of ['.ecc-fe', 'build', 'archive', 'runs', 'src']) {
+      await mkdir(join(tempRoot, name))
+      await writeFile(join(tempRoot, name, 'top.sv'), '')
+    }
+    for (const name of ['defs.svh', 'flags.vh', 'cpu.vhdl', 'data.f', 'top.v.gz'])
+      await writeFile(join(tempRoot, name), '')
+    await symlink(tempRoot, join(tempRoot, 'loop'))
+    await symlink(join(tempRoot, 'defs.svh'), join(tempRoot, 'alias.svh'))
+    const scanned = await scanRtlDirectory(tempRoot, 'frontend')
+    expect(scanned.files).toEqual(
+      ['defs.svh', 'flags.vh', 'src/top.sv'].map((name) => join(tempRoot, name)),
+    )
   })
 })

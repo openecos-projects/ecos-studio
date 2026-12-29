@@ -504,11 +504,20 @@
                     {{
                       isCpuCore
                         ? ui('CPU source, harness, toolchain, and tests.')
-                        : ui('Select the RTL sources and their top module.')
+                        : sharedRtl
+                          ? ui('Choose an RTL version and configure this experiment.')
+                          : ui('Select the RTL sources and their top module.')
                     }}
                   </p>
                 </div>
 
+                <FrontendRtlRevisionPicker
+                  v-if="sharedRtl"
+                  :key="projectContext.project_root"
+                  v-model="rtlRevision"
+                  :project-root="projectContext.project_root"
+                  :locked="!!initialConfig?.replaceExistingWorkspace"
+                />
                 <GenericRtlSetup
                   v-if="!isCpuCore"
                   v-model:top-module="config.parameters.top_module"
@@ -516,6 +525,9 @@
                   v-model:frequency="config.parameters.frequency_max"
                   v-model:filelist="config.filelist"
                   v-model:rtl-files="config.rtl_list"
+                  v-model:import-mode="config.rtl_import_mode"
+                  v-model:preserve-structure="config.rtl_preserve_structure"
+                  v-model:scanning="scanning"
                   v-model:stimulus="config.parameters.testbench_stimulus"
                   v-model:reset="config.parameters.testbench_reset"
                   v-model:reference="config.parameters.testbench_reference"
@@ -523,6 +535,7 @@
                   v-model:strict="config.parameters.testbench_strict"
                   v-model:overrides="config.parameters.design_parameters"
                   :issues="genericIssues"
+                  :managed-sources="!!sharedRtl"
                 />
                 <div v-else-if="catalogLoading" class="state-panel">
                   <i class="ri-loader-4-line animate-spin"></i>
@@ -1129,6 +1142,31 @@
                       :value="String(config.parameters.frequency_max)"
                     />
                     <ReviewItem
+                      v-if="sharedRtl"
+                      :label="ui('RTL Version')"
+                      :value="rtlRevision || ui('Working tree')"
+                      monospace
+                      wide
+                    />
+                    <ReviewItem
+                      v-else-if="!config.filelist"
+                      :label="ui('Import')"
+                      :value="
+                        (config.rtl_import_mode === 'copy' ? ui('Copy') : ui('Link')) +
+                        ' · ' +
+                        (config.rtl_preserve_structure
+                          ? ui('Keep folders')
+                          : ui('Flat folders')) +
+                        ' · ' +
+                        ui(
+                          config.rtl_list.length === 1 ? '{0} file' : '{0} files',
+                          config.rtl_list.length,
+                        )
+                      "
+                      wide
+                    />
+                    <ReviewItem
+                      v-if="!sharedRtl"
                       :label="ui('RTL Sources')"
                       :value="config.filelist || config.rtl_list.join(', ')"
                       wide
@@ -1299,6 +1337,7 @@ import {
   type ProjectManifest,
 } from '@ecos-studio/shared'
 import GenericRtlSetup from './frontend/GenericRtlSetup.vue'
+import FrontendRtlRevisionPicker from './frontend/FrontendRtlRevisionPicker.vue'
 import {
   genericRtlInputIssues,
   genericRtlParameters,
@@ -1391,6 +1430,7 @@ function createEmptyCatalog(): FrontendCatalogPayload {
 }
 
 const isWizardMaximized = ref(false)
+const scanning = ref(false)
 const currentStep = ref(1)
 const highestStep = ref(1)
 const isCreating = computed(() => props.creating)
@@ -1487,7 +1527,35 @@ const generatedStimulus = computed(() => {
   const mode = config.value.parameters.testbench_stimulus
   return Boolean(mode && mode !== 'off')
 })
-const genericIssues = computed(() => genericRtlInputIssues(config.value))
+const rtlRevision = ref('')
+const managedProject = computed(
+  () =>
+    !standaloneWorkspace.value &&
+    (!lockWorkspaceDirectory.value ||
+      parentPath(config.value.directory) === projectContext.value.project_root),
+)
+const sharedRtl = computed(() => {
+  if (isCpuCore.value || !managedProject.value) return null
+  const base = selectedProjectManifest.value?.base_design
+  if (!base?.rtl_list?.length || base.filelist) return null
+  if (
+    props.initialConfig?.replaceExistingWorkspace &&
+    !props.initialConfig.parameters?.rtl_project_root
+  )
+    return null
+  return base.rtl_list
+})
+const rtlConfig = computed(() => {
+  const draft = config.value
+  if (!sharedRtl.value) return draft
+  return {
+    ...draft,
+    rtl_list: [...sharedRtl.value],
+    rtl_import_mode: 'link' as const,
+    filelist: '',
+  }
+})
+const genericIssues = computed(() => genericRtlInputIssues(rtlConfig.value))
 const designKindLocked = computed(() =>
   Boolean(
     props.initialConfig?.replaceExistingWorkspace ||
@@ -1551,6 +1619,8 @@ function createFrontendWorkspaceConfig(
     },
     origin_def: initialConfig?.origin_def ?? '',
     origin_verilog: generic ? '' : (initialConfig?.origin_verilog ?? ''),
+    rtl_import_mode: initialConfig?.rtl_import_mode ?? 'link',
+    rtl_preserve_structure: initialConfig?.rtl_preserve_structure ?? true,
     rtl_list: [
       ...(initialConfig?.rtl_list ?? []),
       ...(generic && initialConfig?.origin_verilog && !initialConfig.filelist
@@ -1813,7 +1883,7 @@ const canProceed = computed(() => {
       )
     case 2:
     default:
-      if (!isCpuCore.value) return genericIssues.value.length === 0
+      if (!isCpuCore.value) return !scanning.value && genericIssues.value.length === 0
       return (
         selectedCoreId.value !== '' &&
         selectedSocHarnessId.value !== '' &&
@@ -2174,6 +2244,28 @@ async function applyProjectDefaultsForProject(projectRoot: string): Promise<void
     ) {
       setDesignKind(frontendDesignKindFromConfig(manifest.base_design))
     }
+    rtlRevision.value = ''
+    if (sharedRtl.value) {
+      const base = manifest.base_design
+      const defaults = base.parameters
+      const initial = props.initialConfig?.parameters
+      if (props.initialConfig?.replaceExistingWorkspace) {
+        rtlRevision.value = String(initial?.rtl_revision ?? '')
+      } else {
+        config.value.parameters.top_module = String(
+          initial?.top_module ?? base.top_module ?? defaults?.top_module ?? 'top',
+        )
+        config.value.parameters.clock = String(
+          initial?.clock ?? base.clock ?? defaults?.clock ?? '',
+        )
+        config.value.parameters.frequency_max = Number(
+          initial?.frequency_max ??
+            defaults?.frequency_max ??
+            defaults?.['Frequency max [MHz]'] ??
+            100,
+        )
+      }
+    }
     projectContext.value.project_id = manifest.project_id
     projectContext.value.project_name = manifest.name
     projectContext.value.project_root = root
@@ -2496,15 +2588,27 @@ const createProject = () => {
   if (!canProceed.value) return
   if (!isCpuCore.value) {
     if (isCreating.value) return
+    const draft = rtlConfig.value
+    const parameters = genericRtlParameters(draft.parameters)
+    delete parameters.rtl_project_root
+    delete parameters.rtl_revision
+    if (
+      managedProject.value &&
+      draft.project_context &&
+      draft.rtl_list.length &&
+      !draft.filelist &&
+      (!draft.replaceExistingWorkspace || sharedRtl.value)
+    ) {
+      delete parameters.input_filelist
+      parameters.rtl_project_root = draft.project_context.project_root
+      parameters.rtl_revision = sharedRtl.value ? rtlRevision.value : ''
+    }
     emit('create', {
-      ...config.value,
+      ...draft,
       frontend_design_kind: 'generic_rtl',
       cpu_rtl_files: [],
       origin_verilog: '',
-      parameters: {
-        ...genericRtlParameters(config.value.parameters),
-        frontend_design_kind: 'generic_rtl',
-      },
+      parameters: { ...parameters, frontend_design_kind: 'generic_rtl' },
     })
     return
   }

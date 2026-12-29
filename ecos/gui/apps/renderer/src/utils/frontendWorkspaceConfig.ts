@@ -120,6 +120,12 @@ export function frontendWorkspaceOptions(
       filelist: config?.filelist ?? '',
       origin_verilog: config?.origin_verilog ?? '',
       rtl_list: [...(config?.rtl_list ?? [])],
+      ...(config?.rtl_list?.length && !config.filelist
+        ? {
+            rtl_import_mode: config.rtl_import_mode,
+            rtl_preserve_structure: config.rtl_preserve_structure,
+          }
+        : {}),
     }
   }
   const list = (value: unknown): string[] =>

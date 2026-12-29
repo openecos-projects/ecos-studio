@@ -1,4 +1,7 @@
 import type {
+  FrontendSourceChange,
+  FrontendRtlProject,
+  FrontendRtlRevision,
   EccFlowRunResult,
   EccFlowRunStepResult,
   DesignRuntimeHelloResult,
@@ -54,6 +57,60 @@ export class FrontendRpcRuntimeService {
     operationId?: string,
   ): Promise<{ cancelled: boolean; operationId?: string }> {
     return this.runtime.cancelOperationLegacy(operationId)
+  }
+
+  rtlVersion(
+    directory: string,
+    revision: string,
+    action: string,
+    options: { path?: string; digest?: string } = {},
+  ): Promise<unknown> {
+    return this.runtime.callRuntime('project.rtl_version', {
+      directory,
+      revision,
+      action,
+      ...options,
+    })
+  }
+
+  rtlProject(directory: string): Promise<FrontendRtlProject | null> {
+    return this.runtime.callRuntime('project.rtl_state', { directory })
+  }
+
+  rtlHistory(directory: string): Promise<FrontendRtlRevision[]> {
+    return this.runtime.callRuntime('project.rtl_history', { directory })
+  }
+
+  commitRtl(
+    directory: string,
+    message: string,
+    expectedHead: string,
+    approved: string[],
+  ): Promise<FrontendRtlProject> {
+    return this.runtime.callRuntime('project.rtl_commit', {
+      directory,
+      message,
+      expected_head: expectedHead,
+      approved,
+    })
+  }
+
+  updateSources({
+    root,
+    revision,
+    paths,
+    create,
+  }: FrontendSourceChange): Promise<unknown> {
+    return this.runtime.callRuntime('project.update_sources', {
+      directory: root,
+      revision,
+      paths,
+      create,
+    })
+  }
+
+  async inspectInputs(directory: string, approved: string[]): Promise<unknown> {
+    return this.runtime.callRuntime('project.inspect', { directory, approved })
   }
 
   catalogList(): Promise<Record<string, unknown>> {

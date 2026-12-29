@@ -18,6 +18,10 @@ const { loadRecentProjects, openProject, push, removeRecentProject } = vi.hoiste
   push: vi.fn(),
   removeRecentProject: vi.fn(),
 }))
+const openFrontend = vi.fn()
+vi.mock('@/platform/desktop', () => ({
+  getDesktopApi: () => ({ dialog: { openFrontend } }),
+}))
 const recentProjects = ref<Project[]>([])
 let routeQuery: LocationQuery = {}
 
@@ -190,9 +194,13 @@ describe('Frontend start screen', () => {
     expect(recent.find('input[type="search"]').exists()).toBe(false)
     expect(loadRecentProjects).toHaveBeenCalledOnce()
 
+    openFrontend.mockResolvedValueOnce('/data/direct')
     await button(recent, 'Open Workspace').trigger('click')
     await flushPromises()
-    expect(openProject).toHaveBeenCalledWith(undefined, { designTool: 'frontend' })
+    expect(openProject).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/data/direct' }),
+      { designTool: 'frontend' },
+    )
     expect(push).toHaveBeenCalledWith('/workspace')
     await button(recent, 'New Workspace').trigger('click')
     expect(wrapper.findComponent(FrontendProjectWizard).exists()).toBe(true)

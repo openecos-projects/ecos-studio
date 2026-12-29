@@ -195,6 +195,35 @@ describe('project manifest presentation', () => {
   })
 })
 
+it('keeps the shared RTL defaults when the first remaining workspace is pinned', () => {
+  const project = createProjectManifestDraft({
+    rootPath: '/work/fifo',
+    name: 'fifo',
+    designName: 'fifo',
+    projectType: 'frontend',
+  })
+  project.base_design.frontend_design_kind = 'generic_rtl'
+  project.base_design.rtl_list = ['/live/fifo.sv']
+  const revision = 'a'.repeat(40)
+  const updated = registerWorkspaceInManifest(project, {
+    projectRoot: project.root_path,
+    workspacePath: '/work/fifo/experiment',
+    config: {
+      frontend_design_kind: 'generic_rtl',
+      rtl_list: ['/work/fifo/experiment/origin/rtl/fifo.sv'],
+      parameters: {
+        rtl_revision: revision,
+        input_filelist: '/work/fifo/experiment/origin/.rtl_sources.f',
+      },
+    },
+  })
+
+  expect(updated.base_design).toEqual(project.base_design)
+  expect(updated.workspaces[0].parameter_patch.rtl_revision).toMatchObject({
+    to: revision,
+  })
+})
+
 describe('QoR baseline mutation with archived entries', () => {
   it('accepts an archived entry as the QoR baseline', () => {
     const manifest = backendManifestWithArchivedBackup()

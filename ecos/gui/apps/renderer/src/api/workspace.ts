@@ -50,6 +50,8 @@ export interface FrontendWorkspaceCreateOptions {
   origin_def?: string
   origin_verilog?: string
   rtl_list?: string[]
+  rtl_import_mode?: 'link' | 'copy'
+  rtl_preserve_structure?: boolean
   pdk_root?: string
   filelist?: string
   cpu_filelist?: string
@@ -494,6 +496,16 @@ export function createWorkspaceApi(
             filelist: options.filelist || '',
             origin_verilog: options.origin_verilog || '',
             rtl_list: options.rtl_list || [],
+            ...(options.rtl_list?.length && !options.filelist
+              ? {
+                  ...(options.rtl_import_mode === 'copy'
+                    ? { rtl_import_mode: 'copy' }
+                    : {}),
+                  ...(options.rtl_preserve_structure === false
+                    ? { rtl_preserve_structure: false }
+                    : {}),
+                }
+              : {}),
           }
         : {
             frontend_design_kind: kind,
