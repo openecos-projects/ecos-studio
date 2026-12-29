@@ -29,8 +29,9 @@ def is_packaged_design_job(name):
 
 
 def api(path, *, raw=False):
+    cmd = ["gh", "api", "--allow-escape-sequences", path] if raw else ["gh", "api", path]
     result = subprocess.run(
-        ["gh", "api", path], check=True, capture_output=True, text=True, timeout=120
+        cmd, check=True, capture_output=True, text=True, timeout=120
     )
     return result.stdout if raw else json.loads(result.stdout)
 

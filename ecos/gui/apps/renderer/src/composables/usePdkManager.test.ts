@@ -11,8 +11,8 @@ const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localS
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
 
 const showToast = vi.fn()
-const settingsGet = vi.fn(
-  async (_key: string): Promise<DesktopSettingsValue | null> => null,
+const settingsGet = vi.fn<(key: string) => Promise<DesktopSettingsValue | null>>(
+  async (): Promise<DesktopSettingsValue | null> => null,
 )
 const settingsSet = vi.fn(async (_key: string, value: DesktopSettingsValue) => {
   structuredClone(value)
@@ -125,6 +125,7 @@ const desktopBridge = {
   diagnostics: {
     previewWorkspaceRepair: vi.fn(),
     applyWorkspaceRepair: vi.fn(),
+    copyText: vi.fn(),
     exportDiagnosticBundle: vi.fn(),
     checkWorkspaceReadiness: vi.fn(),
     inspectProjectDoctor: vi.fn(),
@@ -150,8 +151,8 @@ const desktopBridge = {
     toggleMaximize: async () => undefined,
     close: async () => undefined,
     create: async () => undefined,
-    setTitle: async (_title: string) => undefined,
-    setZoomFactor: async (_factor: number) => undefined,
+    setTitle: async () => undefined,
+    setZoomFactor: async () => undefined,
     isMaximized: async () => false,
     onResized: () => () => undefined,
     onMaximizedChanged: () => () => undefined,
@@ -161,7 +162,7 @@ const desktopBridge = {
     setActionEnabled: async () => undefined,
   },
   system: {
-    openExternal: async (_url: string) => undefined,
+    openExternal: async () => undefined,
   },
   settings: {
     get: async <T extends DesktopSettingsValue = DesktopSettingsValue>(key: string) => {
@@ -200,11 +201,17 @@ const desktopBridge = {
     frontendInputs: async () => null,
     closeFrontendPreview: async () => undefined,
     previewFrontendInput: async () => '',
+    previewSlim: vi.fn(),
+    slimIntermediates: vi.fn(),
+    experimentReadiness: vi.fn(),
+    exportReceipt: vi.fn(),
     readLayoutEditSummary: async () => null,
     resetLayoutEdits: async () => ({ workspace_revision: 1, geometry_manifest_path: '' }),
     openOrFocus: async () => ({ action: 'proceed' as const }),
     bindWindow: async (path: string) => path,
     unbindWindow: async () => undefined,
+    applyRtlPatch: vi.fn(),
+    runFastcheck: vi.fn(),
     getBoundPath: async () => null,
     isProjectDirectory: async () => false,
     registerProjectRoot: async (path: string) => path,
@@ -212,7 +219,7 @@ const desktopBridge = {
     clearProjectRoot: async () => undefined,
     requestProjectPathAccess: async (path: string) => path,
     authorizeWaveform: async (path: string) => path,
-    openWaveformExternal: async (_path: string) => undefined,
+    openWaveformExternal: async () => undefined,
     readProjectTextFile: async () => '',
     readOptionalProjectTextFile: async () => null,
     readProjectTextFileTail: async () => null,
@@ -332,6 +339,15 @@ const desktopBridge = {
     reloadSnapshot: async () => undefined,
     onStateChanged: () => () => undefined,
     onSelectionChanged: () => () => undefined,
+    setOverlay: async () => {
+      throw new Error('Unexpected visual IPC request')
+    },
+    visualFocusTarget: async () => {
+      throw new Error('Unexpected visual IPC request')
+    },
+    captureViewport: async () => {
+      throw new Error('Unexpected visual IPC request')
+    },
     replaySettings: async () => ({ enabled: false }),
     isOpen: async () => ({ open: false }),
     open: async () => ({
@@ -339,6 +355,10 @@ const desktopBridge = {
       spawned: true,
       workspaceStepDirectory: '/tmp/Floorplan_ecc',
     }),
+  },
+  ecosup: {
+    run: async () => ({ available: false, dataRoot: '' }),
+    onProgress: () => () => {},
   },
   cliInstaller: {
     getStatus: async () => ({
@@ -466,12 +486,43 @@ describe('usePdkManager', () => {
     })
   })
 
+  it('reports the ICS55 validation failure while keeping the linked record removable', async () => {
+    const invalid: PdkInstallationSnapshot = {
+      ...pdkInstallation,
+      readiness: 'invalid',
+      supportsEccDefaults: false,
+      reason: 'Expected ics55-v2, found PDK VERSION (missing)',
+    }
+    importPdkInstallation.mockResolvedValue(invalid)
+    listPdkInstallations.mockResolvedValue([invalid])
+    const { importPdk, importedPdks } = usePdkManager()
+
+    await expect(importPdk()).resolves.toMatchObject({ readiness: 'invalid' })
+    expect(importedPdks.value).toMatchObject([{ id: invalid.id, readiness: 'invalid' }])
+    expect(showToast).toHaveBeenCalledExactlyOnceWith({
+      severity: 'error',
+      summary: 'PDK Check Failed',
+      detail: invalid.reason,
+    })
+  })
+
   it('does not use unsupported browser prompt for an unregistered PDK', async () => {
     scanPdkDirectory.mockResolvedValue({
       ...scannedPdk,
       name: 'Vendor A Folder',
       pdkId: 'vendor_a_folder',
     })
+    const vendor: PdkInstallationSnapshot = {
+      ...pdkInstallation,
+      id: 'pdk-installation:vendor_demo',
+      displayName: 'Vendor Demo',
+      familyId: 'vendor_demo',
+      readiness: 'unverified',
+      supportsEccDefaults: false,
+      version: null,
+    }
+    importPdkInstallation.mockResolvedValue(vendor)
+    listPdkInstallations.mockResolvedValue([vendor])
     const prompt = vi.fn(() => {
       throw new Error('prompt() is not supported')
     })
@@ -491,7 +542,12 @@ describe('usePdkManager', () => {
     const imported = await pendingImport
 
     expect(prompt).not.toHaveBeenCalled()
-    expect(imported).not.toBeNull()
+    expect(imported).toMatchObject({ pdkId: 'vendor_demo', readiness: 'unverified' })
+    expect(showToast).toHaveBeenCalledExactlyOnceWith({
+      severity: 'success',
+      summary: 'PDK Linked',
+      detail: 'Manual PDK configuration is required.',
+    })
     expect(importPdkInstallation).toHaveBeenCalledWith({
       displayName: 'Vendor Demo',
       familyId: 'vendor_demo',

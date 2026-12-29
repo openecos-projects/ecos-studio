@@ -12,6 +12,9 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { resolveContainedSymlinkDir } from '../cliInstallerArtifacts'
 
+import { materializeSizer } from '../ecosup/sizerSeed'
+import { ecosRoots, temporaryMount } from '../ecosup/paths'
+
 type RuntimePlatform = NodeJS.Platform | 'linux' | 'darwin' | 'win32'
 
 export interface EccRuntimeEnvOptions {
@@ -274,11 +277,7 @@ export function resolveDurableEccExecutable(
   options: EccRuntimeEnvOptions,
 ): string | null {
   const path = resolveEccExecutable(options)
-  return path && !isTemporaryAppImagePath(path) ? path : null
-}
-
-function isTemporaryAppImagePath(path: string): boolean {
-  return /(?:^|\/)\.mount_[^/]+(?:\/|$)/.test(path) || path.startsWith('/tmp/.mount_')
+  return path && !temporaryMount(path) ? path : null
 }
 
 /**
@@ -294,7 +293,7 @@ export function resolveEccRuntimeBinDir(options: EccRuntimeEnvOptions): string |
     const packaged = resolvePackagedRuntimeBin(options)
     // AppImage mounts disappear on exit. Prefer the durable bundle for every
     // caller when the packaged binary would live in a temporary mount.
-    if (packaged && !isTemporaryAppImagePath(packaged)) return packaged
+    if (packaged && !temporaryMount(packaged)) return packaged
     return resolveBundleHomeRuntimeBin(options) ?? packaged
   }
   return resolveDevelopmentEccBinDir(options)
@@ -316,7 +315,16 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       libraryBinariesPath,
       options.platform,
     )
-    const sizerEnv = packagedSizerEnv(libraryBinariesPath, options.platform)
+    const source = join(resolvePackagedBinariesPath(options), 'sizer')
+    const sizerEnv =
+      options.platform === 'linux' && existsSync(source)
+        ? {
+            CHIPCOMPILER_ECC_SIZER_ROOT: materializeSizer(
+              source,
+              ecosRoots(options.env, options.dataHome).data,
+            ),
+          }
+        : packagedSizerEnv(libraryBinariesPath, options.platform)
     const chipViewerEnv = packagedChipViewerEnv(resourcesPath)
 
     if (runtimeBin) {

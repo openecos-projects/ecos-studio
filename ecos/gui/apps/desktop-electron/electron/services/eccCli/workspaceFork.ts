@@ -7,6 +7,7 @@ import {
   type ProjectManifest,
 } from '@ecos-studio/shared'
 import type { EccCliProcess } from './cliProcess'
+import { applyForkEmir } from './workspaceEmir'
 import { readPersistedEngineeringSnapshot } from './engineeringSnapshotReader'
 import { readProjectManifest, readWorkspaceFlow } from './persistedState'
 
@@ -153,6 +154,13 @@ export async function forkWorkspace(
     const snapshot = await readPersistedEngineeringSnapshot(directory, targetId)
     if (snapshot.workspaceRevision !== 1 || snapshot.cause !== FORK_CAUSE) {
       throw new Error('ECC did not create a fresh Workspace snapshot.')
+    }
+    if (await applyForkEmir(cli, projectRoot, snapshot, commandId)) {
+      return {
+        directory,
+        manifest,
+        snapshot: await readPersistedEngineeringSnapshot(directory, targetId),
+      }
     }
     return { directory, manifest, snapshot }
   } catch (cause) {

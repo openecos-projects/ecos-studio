@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { missingMacroGds } from './signoffChecks'
 import { checklistProbe } from '../layoutProbe'
 import ManualLayoutEdits from './ManualLayoutEdits.vue'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
+import { unplacedMacros } from '@/utils/evidenceBadges'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, onBeforeUnmount, onMounted, ref, toRef, useId, watch } from 'vue'
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
@@ -46,6 +48,7 @@ import StepDiagnosticPanel, {
 import { measurementCount } from '../step-dashboard/qorMetricPresentation'
 import StepMetricsPanel from '../step-dashboard/StepMetricsPanel.vue'
 import { useWorkbenchStepMetrics } from './useWorkbenchStepMetrics'
+import { copyFlowLogText } from '../flowLogCopy'
 import { copyText } from './workbenchExport'
 import type { StepGdsUnavailableReason } from '@/composables/useGdsViewLaunch'
 
@@ -86,12 +89,16 @@ const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
   fix: [action: FailureAction]
   openSource: [location: NonNullable<FailureDiagnosis['location']>]
+  agent: []
   bundle: []
 }>()
 const { w, label } = useWorkbenchI18n()
 const { t, locale } = useI18n()
 const { measurements, stale, retry, contextId } = useWorkbenchStepMetrics(
   () => props.step.id,
+)
+const unplaced = computed(() =>
+  stale.value == null ? unplacedMacros(measurements.value.metrics) : undefined,
 )
 const root = ref<HTMLElement>()
 const tabId = useId()
@@ -186,6 +193,17 @@ const isHardenStep = computed(
     props.step.id.trim().toLowerCase() === 'harden' ||
     props.step.path?.trim().toLowerCase() === 'harden',
 )
+const macroWarnings = computed(() => missingMacroGds(props.step.checklist))
+const checklistBlocker = computed(() => {
+  if (!isHardenStep.value || props.step.status === 'succeeded') return ''
+  const failure = props.step.failure
+  const byChecklist =
+    failure?.code === 'checklist.prerequisite_blocked' ||
+    failure?.kind === 'gate_blocked' ||
+    (props.step.checkState === 'blocked' && !props.blockedBy?.diagnosis)
+  if (!byChecklist) return ''
+  return (failure?.cause_step || props.blockedBy?.label || '').toUpperCase()
+})
 const hardenGdsTooltip = computed(() => {
   if (props.hardenGdsPath) {
     return label('Open Harden GDS in KLayout', '在 KLayout 中打开 Harden GDS 版图')
@@ -281,10 +299,10 @@ function moveTab(direction: number) {
   showTab(tab)
   root.value?.querySelector<HTMLElement>(`[id="${tabId}-${tab}"]`)?.focus()
 }
-async function copy(value: string) {
+async function copy(value: string, path = false) {
   const step = props.step.id
   const tab = activeTab.value
-  const copied = await copyText(value)
+  const copied = path ? await copyText(value) : (await copyFlowLogText(value)).ok
   if (step === props.step.id && tab === activeTab.value)
     copyStatus.value = w(copied ? 'copied' : 'copyFailed')
 }
@@ -390,9 +408,21 @@ async function copy(value: string) {
         </button>
       </div>
       <div class="wb-row tabular-nums">
-        <span class="wb-pill" :data-status="step.status">{{
-          statusLabel(step.status)
+        <span v-if="unplaced" class="wb-pill wb-warn" data-status="warning"
+          >{{ label('Unplaced macros', '未放置宏') }} · {{ unplaced }}</span
+        >
+        <span v-if="checklistBlocker" class="wb-pill wb-bad" data-status="blocked">{{
+          label(
+            `Blocked by ${checklistBlocker} checklist`,
+            `被 ${checklistBlocker} 检查清单阻塞`,
+          )
         }}</span>
+        <span
+          v-else-if="!unplaced || step.status !== 'succeeded'"
+          class="wb-pill"
+          :data-status="step.status"
+          >{{ statusLabel(step.status) }}</span
+        >
         <span v-if="step.runtime && !shownInMetrics('runtime_seconds')" class="wb-pill"
           >{{ w('duration') }} {{ step.runtime }}</span
         >
@@ -405,10 +435,21 @@ async function copy(value: string) {
         </span>
       </div>
     </header>
+    <p
+      v-for="warning in macroWarnings"
+      :key="warning.id"
+      role="alert"
+      class="wb-card wb-bad"
+    >
+      <strong>{{
+        label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS')
+      }}</strong>
+      {{ warning.summary }}
+    </p>
     <StepDiagnosticPanel
       :step="step"
       :diagnosis="diagnosis"
-      :blocked-by="blockedBy"
+      :blocked-by="blockedBy && { ...blockedBy, checklist: Boolean(checklistBlocker) }"
       :readiness-diagnostics="readinessDiagnostics"
       :repair-context="repairContext"
       :workspace-params="workspaceParams"
@@ -421,6 +462,7 @@ async function copy(value: string) {
       @jump="emit('jump', $event)"
       @fix="emit('fix', $event)"
       @open-source="emit('openSource', $event)"
+      @agent="emit('agent')"
       @bundle="emit('bundle')"
       @params="emit('params')"
       @analysis="emit('analysis')"
@@ -583,7 +625,7 @@ async function copy(value: string) {
             >
               {{ w('copy') }}
             </button>
-            <button type="button" class="wb-button" @click="copy(selectedPath)">
+            <button type="button" class="wb-button" @click="copy(selectedPath, true)">
               {{ t('flowReportCopyPath') }}
             </button>
           </div>

@@ -1,9 +1,12 @@
 import {
+  WORKSPACE_FLOW_DEFAULTS,
   assertWorkspaceCreateMaxFanout,
   frontendDesignKindFromConfig,
+  rtl2gdsRangeIncludesEmir,
 } from '@ecos-studio/shared'
+import { ICS55_DEFAULT_CORE_UTIL } from '@ecos/ai-core'
 import { toDesktopBridgeData } from './desktopPayload'
-import { CMDEnum, ResponseEnum } from './type'
+import { CMDEnum, ResponseEnum, sameFlowStepName, StepEnum } from './type'
 import { getDesktopApi } from '@/platform/desktop'
 import {
   projectIdFromName,
@@ -184,6 +187,10 @@ export function backendWorkspaceOptions(
     return Number.isFinite(number) ? number : fallback
   }
   const fixedDie = parameters.die_area_mode === 'width_height'
+  const pdkVersion = config.pdk_requirement?.version
+  const useIcs55Default =
+    (!config.pdk || config.pdk === 'ics55') &&
+    (!pdkVersion || /^v?2(?:[.-]|$)/i.test(pdkVersion))
   const flowSteps = config.flow_config?.steps ?? []
   const startStep = config.flow_config?.start_step || flowSteps[0]
   const endStep = config.flow_config?.end_step || flowSteps[flowSteps.length - 1]
@@ -201,6 +208,12 @@ export function backendWorkspaceOptions(
   )
   const parameterApplies = (aliases: string[]) =>
     normalizedSteps.size === 0 || aliases.some((alias) => normalizedSteps.has(alias))
+  const emirApplies = flowSteps.length
+    ? parameterApplies(['emir'])
+    : rtl2gdsRangeIncludesEmir(startStep, endStep)
+  const emirTechnology =
+    parameters['emir.technology_file_path'] ??
+    (parameters.emir as Record<string, unknown> | undefined)?.technology_file_path
   const synthesisApplies = parameterApplies(['synthesis'])
   const floorplanApplies = parameterApplies([
     'prefloorplan',
@@ -208,6 +221,9 @@ export function backendWorkspaceOptions(
     'postfloorplan',
   ])
   const ctsApplies = parameterApplies(['cts'])
+  const timingApplies =
+    selectedSteps.size === 0 ||
+    [...selectedSteps].some((step) => sameFlowStepName(step, StepEnum.TIMING_OPT))
   const placementApplies = parameterApplies(['placement', 'place'])
   const scopedPlacement = selectedSteps.size === 0 || selectedSteps.has('placement')
   const placementSpecKey = (displayKey: string, fallback: string) => {
@@ -217,6 +233,12 @@ export function backendWorkspaceOptions(
   const macroPlacementApplies = parameterApplies(['macroplacement'])
   const mpc = config.mpc as ProjectManifestMpc | null | undefined
   const projectContext = config.project_context
+  // Without an SDC, `ecc project apply` needs the new project's clock budget
+  // even when a supplied netlist skips synthesis.
+  const needsProjectFrequency =
+    projectContext?.mode === 'create' &&
+    config.design_input_mode === 'post_synthesis' &&
+    !config.sdc
 
   return {
     designTool: 'backend',
@@ -297,17 +319,29 @@ export function backendWorkspaceOptions(
               resourceId: mpc.resource_id,
               version: mpc.installed_version,
               designId: mpc.design.design_name || String(mpc.design.index),
+              ...(mpc.contract_version === 'mpc66_v1'
+                ? {
+                    contractVersion: mpc.contract_version,
+                    ...(mpc.interface_name ? { interfaceName: mpc.interface_name } : {}),
+                    ...(mpc.uid ? { uid: mpc.uid } : {}),
+                    ...(mpc.cell_name ? { cellName: mpc.cell_name } : {}),
+                  }
+                : {}),
             },
           }
         : {}),
       parameters: {
+        ...(emirApplies && typeof emirTechnology === 'string' && emirTechnology.trim()
+          ? { 'emir.technology_file_path': emirTechnology }
+          : {}),
         ...(parameterApplies(['sta'])
           ? {
               [specKey('sta_max_parallel_corners', 'sta.max_parallel_corners')]:
-                parameters.sta_max_parallel_corners ?? 1,
+                parameters.sta_max_parallel_corners ??
+                WORKSPACE_FLOW_DEFAULTS.sta_max_parallel_corners,
             }
           : {}),
-        ...(synthesisApplies
+        ...(synthesisApplies || needsProjectFrequency
           ? {
               [specKey('frequency_max', 'design.frequency_mhz')]: numberValue(
                 parameters.frequency_max,
@@ -321,7 +355,7 @@ export function backendWorkspaceOptions(
                 parameters.utilization ??
                   parameters.utilitization ??
                   parameters.core_utilization,
-                fixedDie ? 0.5 : 0.6,
+                fixedDie ? 0.5 : useIcs55Default ? ICS55_DEFAULT_CORE_UTIL : 0.6,
               ),
               [specKey('die_area_mode', 'floorplan.die_builder.mode')]: fixedDie
                 ? 'die_size'
@@ -349,6 +383,14 @@ export function backendWorkspaceOptions(
                 parameters.max_fanout === undefined ? 20 : parameters.max_fanout,
             }
           : {}),
+        // A reviewed timing recipe may carry a margin into the wizard. A
+        // regular workspace must keep the inherited setting or ECC default.
+        ...(timingApplies &&
+        typeof parameters.hold_margin === 'number' &&
+        Number.isFinite(parameters.hold_margin) &&
+        parameters.hold_margin >= 0
+          ? { [specKey('hold_margin', 'timing_opt.hold_margin')]: parameters.hold_margin }
+          : {}),
         ...(placementApplies
           ? {
               [placementSpecKey('target_density', 'place.target_density')]: numberValue(
@@ -369,10 +411,16 @@ export function backendWorkspaceOptions(
           : {}),
         ...(ctsApplies && clockTreeSpecKey
           ? {
-              [clockTreeSpecKey]: parameters.clock_tree === true,
+              [clockTreeSpecKey]:
+                parameters.clock_tree ?? WORKSPACE_FLOW_DEFAULTS.clock_tree,
             }
           : {}),
-        ...(replaySpecKey ? { [replaySpecKey]: parameters.replay_enabled === true } : {}),
+        ...(replaySpecKey
+          ? {
+              [replaySpecKey]:
+                parameters.replay_enabled ?? WORKSPACE_FLOW_DEFAULTS.replay_enabled,
+            }
+          : {}),
         ...(macroPlacementApplies && manualMacroPlacementSpecKey
           ? {
               [manualMacroPlacementSpecKey]: parameters.manual_macro_placement === true,

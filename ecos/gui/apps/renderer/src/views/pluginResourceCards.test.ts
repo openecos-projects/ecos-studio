@@ -138,7 +138,7 @@ describe('pluginResourceCards', () => {
         name: 'ics55',
         category: 'pdk',
         status: 'installed',
-        installed_version: '1.10.102',
+        installed_version: '2.0.1',
         path: '/pdks/ics55',
         actions: ['validate', 'uninstall'],
       }),

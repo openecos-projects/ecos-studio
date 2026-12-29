@@ -1,11 +1,32 @@
+import { TimingEstimateService } from '../services/timingEstimateService'
+import { AreaEstimateService } from '../services/areaEstimateService'
+import { randomUUID } from 'node:crypto'
+import type { AiWorkspaceServices } from './registerAiWorkspaceIpc'
+import { createIntakeWorkspace } from '../services/ai/localRtlIntakeService'
+import { createPpaPreflight } from '../services/ai/ppaPreflight'
+import { DesktopRtlStudioService } from '../services/ai/rtlStudioService'
+import { AutoClosureService } from '../services/ai/autoClosureService'
+import { AiRunnerService } from '../services/aiRunner/runnerService'
+import { EccCliAdapter } from '../services/aiRunner/eccExecutionAdapter'
+import { DesktopAgentPriorsLoader } from '../services/aiRunner/agentPriorsLoader'
+import type { PdkTierService } from '../services/ecosup/pdkTierService'
+import { applyEcosupBindingEnv } from '../services/ecosup/ecosupRuntimeEnv'
+import { createStudioRuntime } from '../services/ecosup/studioRuntime'
 import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runAfterAppReady } from './appReady'
+import { resolveCliPassthrough } from '../services/ecosup/cliPassthrough'
 import { applyHeadlessDisplayHint, parseCliInvocation, runCliCommand } from './cliEntry'
 import { createMainWindow } from './createMainWindow'
 import { configureGpuMode } from './gpuMode'
 import { registerIpc } from './registerIpc'
+import { installProcessDiagnostics, reportPreviousCrashDumps } from './processDiagnostics'
+import {
+  ChipViewerHealthStateMachine,
+  ProcessSupervisor,
+  type SidecarName,
+} from '../services/processSupervisor'
 import type { ShutdownCoordinator } from './shutdownCoordinator'
 import { createShutdownCoordinator } from './createShutdownCoordinator'
 import { handleSecondInstance } from '../services/appSecondInstance'
@@ -20,6 +41,7 @@ import {
   environmentDoctorLimits,
 } from '../services/environmentDoctorService'
 import { BackendWorkspaceService } from '../services/backendWorkspaceService'
+import { WorkspaceQualityService } from '../services/engineering-analysis/workspaceQualityService'
 import { ProjectComparisonFileWatcher } from '../services/projectComparisonFileWatcher'
 import { BackendProjectComparisonService } from '../services/backendProjectComparisonService'
 import { ProjectWorkspaceFlowService } from '../services/projectWorkspaceFlowService'
@@ -34,7 +56,20 @@ import type { EccRuntimeEnvOptions } from '../services/eccCli/runtimeEnv'
 import { EccRpcRuntimeService } from '../services/frontendRpc/runtimeService'
 import { resolveEccSidecarLogDirectory } from '../services/frontendRpc/sidecarLogDirectory'
 import { EccRpcSidecarProcess } from '../services/frontendRpc/sidecarProcess'
-import { EccCliRuntimeService } from '../services/eccCli/runtimeService'
+import {
+  declaredWorkspaceForDirectory,
+  EccCliRuntimeService,
+} from '../services/eccCli/runtimeService'
+import { readPersistedEngineeringSnapshot } from '../services/eccCli/engineeringSnapshotReader'
+import { discoverProject, readProjectManifest } from '../services/eccCli/persistedState'
+import { trustedAgentPath } from '../services/agentDiscovery'
+import { ByokMcpCopilotAdapter } from '../services/copilot/byokMcpCopilotAdapter'
+import { CopilotHistoryStore } from '../services/copilot/copilotHistoryStore'
+import { executeChipViewerProtectedRun } from '../services/chipViewer/chipViewerRunExecution'
+import { CopilotService } from '../services/copilot/copilotService'
+import { CopilotSecretStore } from '../services/copilot/copilotSecretStore'
+import { discoverLocalModels } from '../services/copilot/localModelDiscovery'
+import { LocalCliCopilotAdapter } from '../services/copilot/localCliCopilotAdapter'
 import {
   createFrontendRpcLaunchResolver,
   frontendRuntimeEventFromNotification,
@@ -42,6 +77,7 @@ import {
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
 import { CliInstallerService } from '../services/cliInstallerService'
+import { EcosAgentDiscoveryService } from '../services/eccMcpDiscoveryService'
 import { desktopApiEventChannels, type DesignTool } from '@ecos-studio/shared'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
 import {
@@ -62,7 +98,10 @@ import {
 import { ProjectWorkspaceImportService } from '../services/projectWorkspaceImportService'
 import { ResourceManagerService } from '../services/resourceManagerService'
 import { ResourceUpdateScheduler } from '../services/resourceUpdateScheduler'
-import type { PdkInventoryService } from '../services/pdkInventoryService'
+import {
+  selectDefaultIcs55Pdk,
+  type PdkInventoryService,
+} from '../services/pdkInventoryService'
 import { ProjectEccConfigService } from '../services/projectEccConfigService'
 import { SettingsStore } from '../services/settingsStore'
 import { ShellPtyService } from '../services/shellPtyService'
@@ -79,6 +118,7 @@ import {
 import { WorkspaceResourceService } from '../services/workspaceResourceService'
 import { WorkspaceService } from '../services/workspaceService'
 import { WorkspaceCreationJournal } from '../services/workspaceCreationJournal'
+import { commitDeferredWorkspacePdkBinding } from '../services/workspacePdkBindings'
 import {
   workspaceWindowRegistry,
   type WorkspaceWindowLike,
@@ -104,12 +144,19 @@ let workspaceReplacementRecoveryComplete = false
 let workspaceReplacementRecovery: Promise<void> | null = null
 let projectScopeService: ProjectScopeService | null = null
 let services: {
+  aiWorkspace: AiWorkspaceServices
   appInfoService: AppInfoService
   environmentDoctorService: EnvironmentDoctorService
   backendWorkspaceService: BackendWorkspaceService
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
+  tiers: PdkTierService
   cliInstallerService: CliInstallerService
+  areaEstimate: AreaEstimateService
+  timingEstimate: TimingEstimateService
+  aiRunner: AiRunnerService
+  copilotService: CopilotService
+  eccMcpDiscoveryService: EcosAgentDiscoveryService
   eccRuntimeService: EccCliRuntimeService
   frontendRpcRuntimeService: FrontendRpcRuntimeService
   projectManagementReadService: ProjectManagementReadService
@@ -129,6 +176,8 @@ let services: {
   workspaceService: WorkspaceService
   workspaceCreationJournal: WorkspaceCreationJournal
   shutdownCoordinator: ShutdownCoordinator
+  sidecarSupervisors: Record<SidecarName, ProcessSupervisor>
+  chipViewerHealth: ChipViewerHealthStateMachine
 } | null = null
 
 function readHostInfo(path: string): string {
@@ -150,6 +199,23 @@ configureGpuMode({
 
 const { mainLogFile, sessionDirectory: logSessionDirectory } = prepareDesktopLogs()
 configureElectronLoggerFile(mainLogFile)
+// P1-N16: Wire Studio process diagnostics, fatal signal handler, and previous crash dump reporting at startup.
+installProcessDiagnostics(app, {
+  onTerminationSignal: (sig) => {
+    electronLogger.warn('[desktop] Graceful termination initiated on %s', sig)
+    if (services) {
+      for (const supervisor of Object.values(services.sidecarSupervisors)) {
+        supervisor.markStopping()
+      }
+    }
+    app.quit()
+  },
+})
+try {
+  reportPreviousCrashDumps(app.getPath('crashDumps'))
+} catch {
+  // crashDumps path may be unavailable before app initialization in headless/test runs.
+}
 electronLogger.status('[desktop] Logs: %s', mainLogFile)
 electronLogger.status('[runtime] Runtime: ECC CLI + frontend RPC (ECC-FE only)')
 registerSurferProtocolSchemes(protocol)
@@ -168,6 +234,30 @@ function getDesktopServices() {
   if (services) {
     return services
   }
+
+  // P1-N16: Instantiate unified ProcessSupervisor across all 5 Studio sidecars + ChipViewer health state machine
+  // BEFORE creating runtime services so every sidecar binds real start/ready/stderr/exit lifecycle hooks.
+  const makeSupervisor = (name: SidecarName) =>
+    new ProcessSupervisor({
+      name,
+      onStateChange: (snapshot) => {
+        electronLogger.info(
+          '[supervisor] sidecar=%s state=%s restarts=%d/%d',
+          snapshot.name,
+          snapshot.state,
+          snapshot.restartCount,
+          snapshot.maxRestarts,
+        )
+      },
+    })
+  const sidecarSupervisors: Record<SidecarName, ProcessSupervisor> = {
+    'ecc-backend': makeSupervisor('ecc-backend'),
+    'ecc-frontend': makeSupervisor('ecc-frontend'),
+    'chip-viewer': makeSupervisor('chip-viewer'),
+    'ecos-agent': makeSupervisor('ecos-agent'),
+    'shell-pty': makeSupervisor('shell-pty'),
+  }
+  const chipViewerHealth = new ChipViewerHealthStateMachine()
 
   const settingsStore = new SettingsStore({
     filePath: join(app.getPath('userData'), 'settings.json'),
@@ -198,26 +288,37 @@ function getDesktopServices() {
   }
   const appInfoService = new AppInfoService({
     appVersionProvider: () => app.getVersion(),
-    envProvider: () => runtimeEnvProvider(),
+    envProvider: () => eccEnvironment(),
     resolveCommand: () => resolveDurableEccExecutable(eccRuntimeOptions),
   })
-  let eccRuntimeService: EccCliRuntimeService | undefined
-  const runtimeInUse = () =>
-    eccRuntimeService?.isRuntimeResourceInUse('tool:ecc') ?? false
+  const resourceInUse = (resourceId: string) =>
+    ((areaEstimate.running || timingEstimate.running || assess.isRunning()) &&
+      (resourceId === 'tool:ecc' || resourceId.startsWith('pdk:'))) ||
+    eccRuntimeService.isRuntimeResourceInUse(resourceId)
+  const runtimeInUse = async (): Promise<boolean> =>
+    (await resourceInUse('tool:ecc')) ||
+    frontendRpcCore.activeWorkspaceDirectory !== null ||
+    frontendRpcCore.hasActiveOperations() ||
+    frontendRpcCore.hasPendingRuntimeWork()
+  const frontendLaunchOptions = {
+    env: app.isPackaged ? {} : runtimeEnv,
+    frontendRootSearchRoots: app.isPackaged ? [] : [process.cwd(), app.getAppPath()],
+  }
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
+    frontendLaunchOptions,
     verifyIcs55Root: createCachedPdkVerifier(
       () => resolveDurableEccExecutable(eccRuntimeOptions),
       (root, command) =>
         verifyIcs55PdkRoot(
           new EccCliProcess({
             resolveLaunch: () => ({ command }),
-            envProvider: () => runtimeEnvProvider(),
+            onDiagnostic: (text) => tiers.report(text),
+            envProvider: () => eccEnvironment(),
           }),
           root,
         ),
     ),
-    resourceInUse: (resourceId) =>
-      eccRuntimeService?.isRuntimeResourceInUse(resourceId) ?? false,
+    resourceInUse,
   })
   // Broadcast detected updates to every window: automatic checks run outside
   // any IPC request, so the renderer relies on this push channel.
@@ -246,30 +347,54 @@ function getDesktopServices() {
     resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
     userDataPath: app.getPath('userData'),
     externalBinDir: resolveExternalEccOverride(),
-    runtimeInUse,
+    runtimeInUse: () => resourceInUse('tool:ecc'),
   })
-  const runtimeEnvProvider = (designTool: DesignTool = 'backend') => {
+  const {
+    tiers,
+    resolveLaunch,
+    profileEnv,
+    profileBinding,
+    agentEnvironment: bindAgentEnv,
+  } = createStudioRuntime(
+    eccRuntimeOptions,
+    runtimeEnv.CHIPCOMPILER_ECC_SIZER_ROOT,
+    resourceManagerService,
+    cliInstallerService,
+    runtimeInUse,
+  )
+  const runtimeEnvProvider = async (designTool: DesignTool = 'backend') => {
     // Rebuild the base env on every resolution so a bundle acquired (or
     // refreshed) by the CLI installer contributes fresh PATH and
     // LD_LIBRARY_PATH entries — the packaged mount or bundle home may not
     // have existed at startup.
-    const baseEccEnv = createEccRuntimeEnv(eccRuntimeOptions)
-    return resourceManagerService.createRuntimeEnv(baseEccEnv, {
+    const binding = profileBinding()
+    const baseEccEnv =
+      designTool === 'frontend' && binding
+        ? eccRuntimeOptions.env
+        : createEccRuntimeEnv(eccRuntimeOptions)
+    const merged = await resourceManagerService.createRuntimeEnv(baseEccEnv, {
       platform: process.platform,
       designTool,
     })
+    if (app.isPackaged) delete merged.ECOS_FE_DEV_ROOT
+    return applyEcosupBindingEnv(merged, binding, designTool)
   }
+  const eccEnvironment = async () => {
+    const executable = resolveDurableEccExecutable(eccRuntimeOptions)
+    if (executable) await cliInstallerService.assertRuntimeCompatible(executable)
+    return runtimeEnvProvider('backend')
+  }
+  const estimateRuntime = {
+    executable: () => resolveDurableEccExecutable(eccRuntimeOptions),
+    environment: eccEnvironment,
+  }
+  const assess = createPpaPreflight(estimateRuntime)
+  const areaEstimate = new AreaEstimateService(estimateRuntime)
+  const timingEstimate = new TimingEstimateService(estimateRuntime)
   const eccCliProcess = new EccCliProcess({
-    resolveLaunch: () => {
-      const executable = resolveDurableEccExecutable(eccRuntimeOptions)
-      if (!executable) {
-        throw new Error(
-          'The ECC runtime is not installed yet. Wait for the runtime installation to finish and try again.',
-        )
-      }
-      return { command: executable }
-    },
-    envProvider: () => runtimeEnvProvider(),
+    onDiagnostic: tiers.report,
+    resolveLaunch,
+    envProvider: eccEnvironment,
   })
   const environmentDoctorService = new EnvironmentDoctorService({
     runner: async (args) => {
@@ -287,17 +412,51 @@ function getDesktopServices() {
       }
     },
   })
-  eccRuntimeService = new EccCliRuntimeService({
-    envProvider: runtimeEnvProvider,
-    resolveLaunch: async () => {
-      const executable = resolveDurableEccExecutable(eccRuntimeOptions)
-      if (!executable) {
-        throw new Error(
-          'The ECC core component is not ready yet. Wait for the first-use download to finish (see Command line tools) and try again.',
+  const eccRuntimeService = new EccCliRuntimeService({
+    onDiagnostic: tiers.report,
+    envProvider: eccEnvironment,
+    resolveLaunch,
+  })
+  // P1-N16: Bind ecc-backend ProcessSupervisor to real EccCliRuntimeService lifecycle events.
+  eccRuntimeService.onEvent((event) => {
+    const sup = sidecarSupervisors['ecc-backend']
+    if (event.type === 'runtime.stderr' && typeof event.text === 'string') {
+      sup.recordLog(event.text)
+    } else if (event.type === 'runtime.exited') {
+      if (event.reason === 'shutdown') {
+        sup.markStopped()
+      } else {
+        const decision = sup.handleUnexpectedExit(
+          event.code ?? null,
+          event.signal ?? null,
+          event.message,
+        )
+        if (!decision.shouldRestart) {
+          electronLogger.error(
+            '[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s',
+            sup.snapshot().state,
+            event.message ?? 'unknown',
+          )
+        } else {
+          electronLogger.warn(
+            '[sidecar:ecc-backend] Restart scheduled after %dms backoff',
+            decision.backoffMs ?? 0,
+          )
+        }
+      }
+    } else if (event.type === 'operation.started') {
+      sup.markReady()
+    } else if (event.type === 'operation.failed') {
+      if (typeof event.message === 'string') sup.recordLog(event.message)
+      const decision = sup.handleUnexpectedExit(1, null, event.message)
+      if (!decision.shouldRestart) {
+        electronLogger.error(
+          '[sidecar:ecc-backend] Circuit breaker OPEN (%s): %s',
+          sup.snapshot().state,
+          event.message ?? 'unknown',
         )
       }
-      return { command: executable }
-    },
+    }
   })
   const projectEccConfigService = new ProjectEccConfigService(
     (projectRoot, sets, unsets) =>
@@ -309,35 +468,69 @@ function getDesktopServices() {
     readGrantProvider: projectReadGrantStore,
   })
   const workspaceResourceService = new WorkspaceResourceService({
-    reviewCapabilities: createReviewCapabilities(runtimeEnv, () =>
+    reviewCapabilities: createReviewCapabilities(frontendLaunchOptions, () =>
       runtimeEnvProvider('frontend'),
     ),
-    reviewDoctor: createReviewDoctor(runtimeEnv, () => runtimeEnvProvider('frontend')),
-    readReviewScope: createReviewScopeReader(runtimeEnv, () =>
+    reviewDoctor: createReviewDoctor(frontendLaunchOptions, () =>
+      runtimeEnvProvider('frontend'),
+    ),
+    readReviewScope: createReviewScopeReader(frontendLaunchOptions, () =>
       runtimeEnvProvider('frontend'),
     ),
     projectScopeProvider: projectScopeService,
   })
   const frontendRpcCore = new EccRpcRuntimeService({
     managementRpc: true,
-    createSidecar: (directory, onEvent) =>
-      new EccRpcSidecarProcess({
+    createSidecar: (directory, onEvent) => {
+      const feSupervisor = sidecarSupervisors['ecc-frontend']
+      feSupervisor.markStarting()
+      const wrappedOnEvent: typeof onEvent = (event) => {
+        if (event.type === 'runtime.stderr' && typeof event.text === 'string') {
+          feSupervisor.recordLog(event.text)
+        } else if (event.type === 'runtime.exited') {
+          if (event.reason === 'shutdown') {
+            feSupervisor.markStopped()
+          } else {
+            const decision = feSupervisor.handleUnexpectedExit(
+              event.code ?? null,
+              event.signal ?? null,
+              event.message,
+            )
+            if (!decision.shouldRestart) {
+              electronLogger.error(
+                '[sidecar:ecc-frontend] Circuit breaker OPEN (%s): %s',
+                feSupervisor.snapshot().state,
+                event.message ?? 'unknown',
+              )
+            } else {
+              electronLogger.warn(
+                '[sidecar:ecc-frontend] Restart scheduled after %dms backoff',
+                decision.backoffMs ?? 0,
+              )
+            }
+          }
+        } else {
+          feSupervisor.markReady()
+        }
+        onEvent(event)
+      }
+      return new EccRpcSidecarProcess({
         managementRpc: true,
         env: runtimeEnv,
         envProvider: () => runtimeEnvProvider('frontend'),
         logDirectoryProvider: () => resolveEccSidecarLogDirectory(logSessionDirectory),
-        onEvent,
+        onEvent: wrappedOnEvent,
         onNotification: (notification) => {
+          feSupervisor.markReady()
           const event = frontendRuntimeEventFromNotification(
             notification.method,
             notification.params,
           )
-          if (event) onEvent(event)
+          if (event) wrappedOnEvent(event)
         },
-        resolveLaunch: createFrontendRpcLaunchResolver({
-          env: runtimeEnv,
-        }),
-      }),
+        resolveLaunch: createFrontendRpcLaunchResolver(frontendLaunchOptions),
+      })
+    },
   })
   const frontendRpcRuntimeService = new FrontendRpcRuntimeService({
     runtime: frontendRpcCore,
@@ -372,6 +565,12 @@ function getDesktopServices() {
   const workspaceCreationJournal = new WorkspaceCreationJournal({
     canonicalizePaths: (projectRoot, targetDirectory) =>
       creationProjectScope.canonicalizeProjectTarget(projectRoot, targetDirectory),
+    commitDeferredPdkBinding: (binding, directory) =>
+      commitDeferredWorkspacePdkBinding(
+        { eccRuntimeService, pdkInventoryService },
+        binding,
+        directory,
+      ),
     directory: join(app.getPath('userData'), 'workspace-creations'),
     inspectWorkspaceIdentity: (path) => eccRuntimeService.inspectWorkspaceIdentity(path),
     isWorkspace: (path) => workspaceService.isProjectDirectory(path),
@@ -399,6 +598,11 @@ function getDesktopServices() {
   )
   const backendWorkspaceService = new BackendWorkspaceService({
     projectManagementReadService,
+    qualityService: new WorkspaceQualityService(
+      eccCliProcess,
+      projectScopeService,
+      backendProjectComparisonService,
+    ),
     snapshotWatcherFactory: (callbacks) =>
       new ProjectComparisonFileWatcher(callbacks, undefined, undefined, [
         'engineering-snapshot.json',
@@ -412,6 +616,20 @@ function getDesktopServices() {
   const shellService = new ShellPtyService({
     env: runtimeEnv,
     envProvider: runtimeEnvProvider,
+    onLifecycleEvent: (event) => {
+      const ptySupervisor = sidecarSupervisors['shell-pty']
+      if (event.type === 'started') {
+        ptySupervisor.markReady()
+      } else if (event.exitCode === 0) {
+        ptySupervisor.markStopped()
+      } else {
+        ptySupervisor.handleUnexpectedExit(
+          event.exitCode ?? null,
+          event.signal !== undefined ? String(event.signal) : null,
+          `Shell PTY session ${event.sessionId} exited with code ${event.exitCode ?? 'unknown'}`,
+        )
+      }
+    },
   })
   const surferProtocolService = new SurferProtocolService({
     appPath: app.getAppPath(),
@@ -438,19 +656,235 @@ function getDesktopServices() {
     workspaceResourceService,
   })
 
+  const agentProjectRoot = async () => {
+    const workspace = await workspaceService.getProjectRoot().catch(() => undefined)
+    if (!workspace) return undefined
+    const project = await discoverProject(workspace).catch(() => null)
+    return project?.projectRoot ?? workspace
+  }
+  const agentEnvironment = async () => {
+    // Resource Manager exports the managed FE CLI, Slang and OSS CAD directory
+    // in both profiles. Do not merge the frontend sidecar's Python environment.
+    if (tiers.client) await tiers.discover().catch(() => undefined)
+    const env = await bindAgentEnv(await eccEnvironment())
+    env.ECOS_ECC_BIN ??= resolveEccExecutable(eccRuntimeOptions) ?? undefined
+    return env
+  }
+  const eccMcpDiscoveryService = new EcosAgentDiscoveryService({
+    devRoot: app.isPackaged
+      ? undefined
+      : join(app.getAppPath(), '../../../../ecos-agent'),
+    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+    userDataPath: app.getPath('userData'),
+    get profileExecutable() {
+      return profileEnv()?.ECOS_AGENT_BIN
+    },
+    managedExecutable: async () =>
+      profileEnv()?.ECOS_AGENT_BIN ?? resourceManagerService.resolveAgentExecutable(),
+    getEnv: agentEnvironment,
+    getProjectRoot: agentProjectRoot,
+  })
+  const copilotService = new CopilotService({
+    timingEstimate,
+    launchTuning: async (id, root, proposal) => {
+      if (!services) throw Error('AI runner unavailable')
+      return services.aiRunner.launchConfirmedTuning(id, root, proposal)
+    },
+    discoverLocalModels,
+    pickLocalConfigFile: async () => {
+      const result = await dialog.showOpenDialog({
+        title: '选择本地 AI 模型配置文件（.env / .json / .toml）',
+        properties: ['openFile', 'showHiddenFiles'],
+        filters: [
+          { name: 'AI 配置文件', extensions: ['env', 'json', 'toml'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      })
+      return result.canceled || !result.filePaths[0]
+        ? { canceled: true }
+        : { canceled: false, filePath: result.filePaths[0] }
+    },
+    viewer: chipViewerService,
+    priors: new DesktopAgentPriorsLoader({
+      runtime: () => appInfoService.priorsFingerprint(),
+    }),
+    settings: settingsStore,
+    secrets: new CopilotSecretStore(app.getPath('userData')),
+    history: new CopilotHistoryStore(app.getPath('userData')),
+    local: new LocalCliCopilotAdapter(undefined, chipViewerService),
+    byok: new ByokMcpCopilotAdapter(
+      chipViewerService,
+      undefined,
+      undefined,
+      (path, step) => chipViewerService.readMacroGeometry(path, step),
+    ),
+    applyRtlPatch: workspaceService.applyRtlPatch,
+    importMacro: async (path, p) => {
+      const session = await eccRuntimeService.openWorkspace({ directory: path })
+      const updated = await executeChipViewerProtectedRun(
+        chipViewerService,
+        { workspacePath: path, workspaceHandle: session.workspaceHandle, step: p.step },
+        () =>
+          eccRuntimeService.importMacroPlacements({
+            workspaceHandle: session.workspaceHandle,
+            commandId: p.id,
+            expectedWorkspaceRevision: p.expectedRevision,
+            tcl: p.tclContent,
+          }),
+      )
+      chipViewerService.onWorkspaceRevisionChanged?.({
+        projectPath: path,
+        workspaceHandle: session.workspaceHandle,
+        workspaceRevision: updated.workspaceRevision,
+        source: 'copilot.macro.apply',
+      })
+    },
+    getEccStatus: async () => {
+      const agentSupervisor = sidecarSupervisors['ecos-agent']
+      agentSupervisor.markStarting()
+      try {
+        const status = await eccMcpDiscoveryService.getStatus()
+        if (status.availability === 'ready' || status.localAvailable === true) {
+          agentSupervisor.markReady()
+        } else {
+          agentSupervisor.handleUnexpectedExit(
+            1,
+            null,
+            status.detail ?? `ecos-agent sidecar unavailable (${status.availability})`,
+          )
+        }
+        return status
+      } catch (error) {
+        agentSupervisor.handleUnexpectedExit(
+          1,
+          null,
+          error instanceof Error ? error.message : String(error),
+        )
+        throw error
+      }
+    },
+    getAuthorizedWorkspacePath: () => workspaceService.getProjectRoot(),
+    discoverProject: (path) => eccRuntimeService.discoverProject(path),
+    findWorkspaceId: async (root, path) => {
+      const manifest = await readProjectManifest(root)
+      return (
+        (await declaredWorkspaceForDirectory(manifest, path))?.entry.workspace_id ?? null
+      )
+    },
+    getEnv: async () => {
+      const env = await agentEnvironment()
+      env.PATH = await trustedAgentPath(env.PATH ?? '', await agentProjectRoot())
+      return env
+    },
+    readWorkspaceRevision: async (path, id) =>
+      (await readPersistedEngineeringSnapshot(path, id)).workspaceRevision,
+  })
+
   const shutdownCoordinator = createShutdownCoordinator(
     eccRuntimeService,
     workspaceCreationJournal,
-    () => chipViewerService.dispose(),
+    () => {
+      sidecarSupervisors['chip-viewer'].markStopping()
+      chipViewerHealth.reset()
+      return chipViewerService.dispose()
+    },
+    () => {
+      sidecarSupervisors['ecos-agent'].markStopping()
+      return copilotService.dispose()
+    },
   )
 
   services = {
+    areaEstimate,
+    timingEstimate,
+    aiRunner: new AiRunnerService({
+      recentPaths: async () => {
+        const lists = await Promise.all(
+          ['recent_projects', 'project_history'].map((key) => settingsStore.get(key)),
+        )
+        return lists.flatMap((list) =>
+          Array.isArray(list)
+            ? list.flatMap((item) =>
+                item &&
+                typeof item === 'object' &&
+                'path' in item &&
+                typeof item.path === 'string'
+                  ? [item.path]
+                  : [],
+              )
+            : [],
+        )
+      },
+      openLayout: async (projectPath) => {
+        await chipViewerService.openCandidateLayout(
+          projectPath,
+          await workspaceResourceService.latestLayoutStepForWorkspace(projectPath),
+        )
+      },
+      authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
+      profiles: { turn: (skip) => copilotService.runnerProfile(skip) },
+      entry: join(import.meta.dirname, 'runnerEntry.js'),
+      env: async () => ({
+        ...(await eccEnvironment()),
+        ECOS_RUNNER_ECC: resolveDurableEccExecutable(eccRuntimeOptions) ?? undefined,
+      }),
+    }),
+    aiWorkspace: {
+      cli: eccCliProcess,
+      assess,
+      studio: new DesktopRtlStudioService(copilotService.rtlProvider(), assess),
+      policy: () => copilotService.workspacePolicy(),
+      authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
+      register: (root) => workspaceService.registerProjectManagementReadRoot(root),
+      defaultPdk: async () =>
+        selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,
+      closure: new AutoClosureService({
+        defaultPdk: async () =>
+          selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,
+        create: (root, id, settings) =>
+          createIntakeWorkspace(eccCliProcess, root, id, settings),
+        fork: (step) => new EccCliAdapter(eccCliProcess).prepare(step),
+        tuningParameters: (root, id) =>
+          new EccCliAdapter(eccCliProcess).tuningParameters(root, id),
+        start: async (directory) => {
+          const { workspaceHandle, workspaceRevision } =
+            await eccRuntimeService.openWorkspace({ directory })
+          try {
+            if (workspaceRevision === undefined) throw Error('Missing workspace revision')
+            await eccRuntimeService.startFlowOperation({
+              workspaceHandle,
+              expectedWorkspaceRevision: workspaceRevision,
+              idempotencyKey: randomUUID(),
+            })
+          } finally {
+            await eccRuntimeService
+              .releaseWorkspace({ workspaceHandle })
+              .catch(() => undefined)
+          }
+        },
+        baseline: async (root, workspaceId) => {
+          await eccRuntimeService.mutateProjectManifest(root, {
+            type: 'select-qor-baseline',
+            workspaceId,
+            reason: 'ICS55 9T auto-closure',
+          })
+        },
+        open: async (projectPath) =>
+          chipViewerService.openCandidateLayout(
+            projectPath,
+            await workspaceResourceService.latestLayoutStepForWorkspace(projectPath),
+          ),
+      }),
+    },
     appInfoService,
     environmentDoctorService,
     backendWorkspaceService,
     backendProjectComparisonService,
     projectWorkspaceFlowService,
+    tiers,
     cliInstallerService,
+    eccMcpDiscoveryService,
+    copilotService,
     frontendRpcRuntimeService,
     chipViewerService,
     eccRuntimeService,
@@ -478,6 +912,8 @@ function getDesktopServices() {
     workspaceService,
     workspaceCreationJournal,
     shutdownCoordinator,
+    sidecarSupervisors,
+    chipViewerHealth,
   }
 
   return services
@@ -509,6 +945,13 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       backendProjectComparisonService: desktopServices.backendProjectComparisonService,
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
+      eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
+      areaEstimate: desktopServices.areaEstimate,
+      timingEstimate: desktopServices.timingEstimate,
+      aiRunner: desktopServices.aiRunner,
+      aiWorkspace: desktopServices.aiWorkspace,
+      copilotService: desktopServices.copilotService,
+      tiers: desktopServices.tiers,
       createWindow: async (options) => {
         await launchWindow({
           initialRoute:
@@ -533,6 +976,8 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       workspaceService: desktopServices.workspaceService,
       workspaceCreationJournal: desktopServices.workspaceCreationJournal,
       shutdownCoordinator: desktopServices.shutdownCoordinator,
+      sidecarSupervisors: desktopServices.sidecarSupervisors,
+      chipViewerHealth: desktopServices.chipViewerHealth,
     })
     ipcRegistered = true
   }
@@ -562,6 +1007,10 @@ async function launchWindow(
   mainWindow.on('closed', () => {
     services?.shutdownCoordinator.windowClosed(windowId)
     workspaceWindowRegistry.unregisterByWindow(mainWindow as WorkspaceWindowLike)
+    services?.areaEstimate.clearWindow(windowId)
+    services?.timingEstimate.clearWindow(windowId)
+    services?.aiRunner.clearWindow(windowId)
+    services?.copilotService.clearWindow(windowId)
     services?.backendWorkspaceService.clearWindow(windowId)
     services?.backendProjectComparisonService.disposeWindow(windowId)
     services?.projectWorkspaceFlowService.clearWindow(windowId)
@@ -632,6 +1081,7 @@ function cliEccRuntimeOptions(): EccRuntimeEnvOptions {
  * embed it (slim packages).
  */
 function startCliInstallerStartupTasks(): void {
+  if (process.platform !== 'linux') return
   const cliInstaller = getDesktopServices().cliInstallerService
   if (!cliInstaller) return
   // Broadcast installer progress to every window: startup acquisition runs
@@ -643,25 +1093,46 @@ function startCliInstallerStartupTasks(): void {
       }
     }
   })
-  void cliInstaller.checkSyncOnStartup()
-  if (!resolveEccExecutable(cliEccRuntimeOptions())) {
-    electronLogger.info('[cli-installer] No ECC bundle resolved; acquiring on first use')
-    // installShim so the host command is usable immediately after the
-    // first-use download instead of waiting for an explicit reinstall.
-    void cliInstaller
-      .ensureBundle({ installShim: true })
-      .then((versionDir) => {
-        electronLogger.info(
-          '[cli-installer] First-use acquisition installed %s',
-          versionDir,
-        )
+  const tiers = getDesktopServices().tiers
+  if (
+    !resolveExternalEccOverride() &&
+    (app.isPackaged || process.env.ECOSUP_BIN || tiers.client)
+  ) {
+    void tiers
+      .discover()
+      .then(async () => {
+        if (!tiers.client && (await cliInstaller.status()).source !== 'external')
+          startLegacyInstall()
       })
-      .catch((error: unknown) => {
-        electronLogger.warn(
-          '[cli-installer] First-use acquisition failed: %s',
-          error instanceof Error ? error.message : String(error),
-        )
-      })
+      .catch((error) =>
+        electronLogger.warn('[ecosup] Discovery failed: %s', String(error)),
+      )
+    return
+  }
+  startLegacyInstall()
+  function startLegacyInstall() {
+    void cliInstaller.checkSyncOnStartup()
+    if (!resolveEccExecutable(cliEccRuntimeOptions())) {
+      electronLogger.info(
+        '[cli-installer] No ECC bundle resolved; acquiring on first use',
+      )
+      // installShim so the host command is usable immediately after the
+      // first-use download instead of waiting for an explicit reinstall.
+      void cliInstaller
+        .ensureBundle({ installShim: true })
+        .then((versionDir) => {
+          electronLogger.info(
+            '[cli-installer] First-use acquisition installed %s',
+            versionDir,
+          )
+        })
+        .catch((error: unknown) => {
+          electronLogger.warn(
+            '[cli-installer] First-use acquisition failed: %s',
+            error instanceof Error ? error.message : String(error),
+          )
+        })
+    }
   }
 }
 
@@ -669,16 +1140,19 @@ if (cliInvocation) {
   void app
     .whenReady()
     .then(async () => {
-      const resourceManager = new ResourceManagerService()
+      const runtime =
+        cliInvocation.command === 'ecc' && process.platform === 'linux'
+          ? await resolveCliPassthrough(
+              cliEccRuntimeOptions(),
+              new ResourceManagerService(),
+              (message) => electronLogger.warn('[cli] %s', message),
+            )
+          : undefined
       const exitCode = await runCliCommand(cliInvocation, {
         env: process.env,
         platform: process.platform,
-        resolveExecutable: () => resolveEccExecutable(cliEccRuntimeOptions()),
-        buildRuntimeEnv: async () =>
-          await resourceManager.createRuntimeEnv(
-            createEccRuntimeEnv(cliEccRuntimeOptions()),
-            { platform: process.platform },
-          ),
+        resolveExecutable: () => runtime?.executable ?? null,
+        buildRuntimeEnv: async () => runtime?.env ?? process.env,
       })
       app.exit(exitCode)
     })

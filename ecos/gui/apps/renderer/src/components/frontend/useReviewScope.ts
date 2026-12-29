@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, ref, watch, inject, provide, type InjectionKey } from 'vue'
 import { resolveWorkspaceStepInfoApi } from '@/api/workspaceResources'
 import type { SelectedReview } from './selectedReview'
@@ -67,15 +68,15 @@ function readScope(props: ReviewRun) {
   )
   const scope = computed(() => record(result.value.scope))
   const warning = computed(() => {
-    if (error.value) return 'Check outcomes unavailable. ' + error.value
+    if (error.value) return ui('Check outcomes unavailable. {0}', ui(error.value))
     if (props.staleReason || result.value.stale)
-      return (
-        'Previous run only. ' +
-        (props.staleReason || text(result.value.reason) || 'Review inputs changed.')
+      return ui(
+        'Previous run only. {0}',
+        props.staleReason || text(result.value.reason) || ui('Review inputs changed.'),
       )
     if (text(scope.value?.reason)) return text(scope.value?.reason)
     if (result.value.freshness === 'unknown')
-      return 'Run freshness unknown. ' + text(result.value.reason)
+      return ui('Run freshness unknown. {0}', text(result.value.reason))
     return ''
   })
 

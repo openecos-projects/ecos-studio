@@ -1,5 +1,8 @@
 import { assertWorkspaceCreateMaxFanout } from '@ecos-studio/shared'
 import type {
+  EccCandidateCapabilitiesRequest,
+  EccCandidateResumeRequest,
+  EccCandidateRerunRequest,
   EccRuntimeOperation,
   EccRuntimeOperationRequest,
   EccRuntimeStartFlowRequest,
@@ -18,6 +21,9 @@ import type {
 
 interface ProductCommandRuntime {
   cancelOperation(request: EccRuntimeOperationRequest): Promise<unknown>
+  candidateCapabilities(request: EccCandidateCapabilitiesRequest): Promise<unknown>
+  candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
+  candidateResume(request: EccCandidateResumeRequest): Promise<unknown>
   deriveWorkspace(
     request: EccWorkspaceDeriveRequest & { workspaceHandle: string },
   ): Promise<unknown>
@@ -52,6 +58,7 @@ interface ProductCommandContext {
     result: { workspaceId?: string; workspaceRevision?: number },
   ): Promise<void>
   registerCreateWorkspace?(creationId: string): Promise<void>
+  finalizeCreate?(result: unknown, creationId?: string): Promise<void>
   ownsWorkspaceHandle(workspaceHandle: string): boolean
   executeWorkspaceRun(
     workspaceHandle: string,
@@ -115,6 +122,7 @@ export async function executeProductCommand(
         )
         await context.registerCreateWorkspace?.(creationId)
       }
+      await context.finalizeCreate?.(result, creationId)
       context.trackCreateResult(result)
       return creationId && isRecord(result) ? { ...result, creationId } : result
     } catch (error) {
@@ -196,6 +204,12 @@ export async function executeProductCommand(
       return await context.runtime.deriveWorkspace(request.payload)
     case 'workspace.exportSignoff':
       return await context.runtime.exportSignoff(request.payload)
+    case 'candidate.capabilities':
+      return await context.runtime.candidateCapabilities(request.payload)
+    case 'candidate.rerun':
+      return await context.runtime.candidateRerun(request.payload)
+    case 'candidate.resume':
+      return await context.runtime.candidateResume(request.payload)
   }
 }
 
@@ -307,6 +321,9 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
     case 'workspace.exportSignoff':
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'outputPath')
+      if (payload.expectedWorkspaceRevision !== undefined) {
+        validateRevision(payload.expectedWorkspaceRevision)
+      }
       break
     case 'workspace.open':
       requireString(payload, 'directory')
@@ -325,6 +342,33 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
       }
       requireOptionalString(payload, 'commandId')
       requireOptionalString(payload, 'cause')
+      break
+    case 'candidate.capabilities':
+      requireString(payload, 'workspaceHandle')
+      break
+    case 'candidate.rerun':
+      requireString(payload, 'workspaceHandle')
+      requireString(payload, 'candidateId')
+      requireString(payload, 'contextSha256')
+      requireString(payload, 'executionScope')
+      requireString(payload, 'endStep')
+      requireString(payload, 'idempotencyKey')
+      requireString(payload, 'parameterCardSha256')
+      requireString(payload, 'targetStep')
+      requireOptionalString(payload, 'floorplanMode')
+      requireOptionalString(payload, 'parentCandidateRootRef')
+      requirePatch(payload)
+      requireSeed(payload.seed)
+      validateRevision(payload.expectedWorkspaceRevision)
+      break
+    case 'candidate.resume':
+      requireString(payload, 'workspaceHandle')
+      requireString(payload, 'candidateId')
+      requireString(payload, 'contextSha256')
+      requireString(payload, 'idempotencyKey')
+      requireString(payload, 'parameterCardSha256')
+      requireSeed(payload.seed)
+      validateRevision(payload.expectedWorkspaceRevision)
       break
     default:
       throw new Error('Unsupported Product Command')
@@ -370,6 +414,22 @@ function requireOptionalString(payload: Record<string, unknown>, key: string): v
 function validateRevision(value: unknown): void {
   if (!Number.isInteger(value) || Number(value) < 0) {
     throw new Error('Product Command revision must be a non-negative integer')
+  }
+}
+
+function requireSeed(value: unknown): void {
+  if (!Number.isInteger(value)) {
+    throw new Error('Product Command requires seed')
+  }
+}
+
+function requirePatch(payload: Record<string, unknown>): void {
+  if (!Array.isArray(payload.patch) || payload.patch.length !== 1) {
+    throw new Error('Product Command requires exactly one patch item')
+  }
+  const item = payload.patch[0]
+  if (!isRecord(item) || typeof item.knob_id !== 'string' || !item.knob_id.trim()) {
+    throw new Error('Product Command requires patch knob_id')
   }
 }
 

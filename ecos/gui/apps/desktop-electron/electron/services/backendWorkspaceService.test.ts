@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   projectManifestForPresentation,
   validateEngineeringSnapshot,
@@ -6,6 +9,7 @@ import {
   type WorkspaceResourceIndex,
 } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
+import { EccCliCommandError } from './eccCli/cliProcess'
 import { BackendWorkspaceService } from './backendWorkspaceService'
 import { flowSection } from './backendWorkspaceOverviewProjection'
 import { electronLogger } from './logger'
@@ -915,6 +919,62 @@ describe('BackendWorkspaceService', () => {
     expect(readEngineeringSnapshot).toHaveBeenCalledOnce()
   })
 
+  it('keeps each database measurement on its emitting floorplan or placement substep', async () => {
+    const snapshot = engineeringSnapshot()
+    const names = [
+      'pre_floorplan',
+      'macro_placement',
+      'post_floorplan',
+      'preplace',
+      'placement',
+      'diff_sizing',
+      'cts',
+    ]
+    snapshot.flow = {
+      steps: names.map((name) => ({ name, tool: 'ecc', state: 'Success' })),
+    }
+    snapshot.metrics = [
+      engineeringMetric('instance_count', 115, { scope: 'placement' }),
+      engineeringMetric('instance_count', 110, { scope: 'floorplan' }),
+      engineeringMetric('instance_count', 100, { scope: 'pre_floorplan' }),
+      engineeringMetric('instance_count', 107, { scope: 'macroplacement' }),
+      engineeringMetric('instance_count', 113, { scope: 'diff_sizing' }),
+      engineeringMetric('instance_count', 113, { scope: 'cts' }),
+      engineeringMetric('std_cell_count', 88, { scope: 'preplace' }),
+      engineeringMetric('std_cell_count', 90, { scope: 'placement' }),
+    ]
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: persistedReadService(snapshot),
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const { overview } = await runWithWindowScope(56, () => service.getOverview())
+    const insights = overview.flowInsights
+    if (insights?.status !== 'ready') throw new Error('Missing database trends')
+    const points = insights.data.trends.find(
+      (trend) => trend.id === 'instance_count',
+    )!.points
+    expect(points.map((point) => point.stepId)).toEqual(names)
+    expect(points.map((point) => point.value)).toEqual([
+      100,
+      107,
+      110,
+      null,
+      115,
+      113,
+      113,
+    ])
+    expect(points.map((point) => point.delta)).toEqual([null, 7, 3, null, 5, -2, 0])
+    expect(insights.data.composition.map((point) => point.stdCellCount)).toEqual([
+      null,
+      null,
+      null,
+      88,
+      90,
+      null,
+      null,
+    ])
+  })
+
   it('projects bounded v6 overview sections without inlined analysis payloads', async () => {
     const snapshot = engineeringSnapshot()
     snapshot.workspaceRevision = 8
@@ -1071,7 +1131,11 @@ describe('BackendWorkspaceService', () => {
         readVerifiedArtifact: async () => ({
           ok: true,
           bytes: new TextEncoder().encode(
-            JSON.stringify({ schema_version: 1, missing_corners: ['SS'] }),
+            JSON.stringify({
+              schema_version: 1,
+              missing_corners: ['SS'],
+              artifact_paths: [{ corner: 'FF', report_dir: 'report/FF' }],
+            }),
           ),
         }),
       },
@@ -1084,7 +1148,12 @@ describe('BackendWorkspaceService', () => {
         congestion: [
           { stepId: 'Place', mapKind: 'egr', direction: 'union', max: 3, total: 12 },
         ],
-        sta: { corners: [{ corner: 'SS', availability: 'missing' }] },
+        sta: {
+          corners: [
+            { corner: 'FF', availability: 'available', setupWns: null, holdWns: null },
+            { corner: 'SS', availability: 'missing' },
+          ],
+        },
       },
     })
   })
@@ -3220,6 +3289,25 @@ describe('BackendWorkspaceService', () => {
     expect(detail.workspaceRevision).toBe(6)
   })
 
+  it.each(['readManifest', 'readEngineeringSnapshot'] as const)(
+    'refreshes after process_not_found during %s',
+    async (source) => {
+      const reads = persistedReadService(engineeringSnapshot())
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: reads,
+        workspaceRootProvider: workspaceRootProvider(),
+      })
+      const initial = await runWithWindowScope(59, () => service.getOverview())
+      reads[source].mockRejectedValueOnce(
+        new EccCliCommandError(1, '', '[{"kind":"error","error":"process_not_found"}]'),
+      )
+      const refreshed = await runWithWindowScope(59, () => service.refreshOverview())
+      expect(refreshed.generation).toBe(initial.generation + 1)
+      expect(refreshed.overview.revision).toEqual(initial.overview.revision)
+      expect(reads[source]).toHaveBeenCalledTimes(3)
+    },
+  )
+
   it('retains the last verified revision when the Project Manifest is transiently invalid', async () => {
     const snapshot = engineeringSnapshot()
     snapshot.workspaceRevision = 6
@@ -3405,5 +3493,374 @@ describe('BackendWorkspaceService', () => {
     await runWithWindowScope(60, () => service.getOverview())
 
     await vi.waitFor(() => expect(watcher.close).toHaveBeenCalledOnce())
+  })
+
+  it('allows derived sections to reset during an AI repair round without a matching stale snapshot', async () => {
+    const firstPass = engineeringSnapshot()
+    firstPass.workspaceRevision = 26
+    firstPass.flow = {
+      steps: [
+        { name: 'synthesis', state: 'Success', tool: 'yosys' },
+        { name: 'placement', state: 'Success', tool: 'dreamplace' },
+        { name: 'sta', state: 'Success', tool: 'ecc' },
+      ],
+    }
+    firstPass.metrics = [engineeringMetric('instance_count', 428, { scope: 'synthesis' })]
+    firstPass.artifacts = [
+      {
+        artifactId: 'layout-placement',
+        availability: 'available',
+        kind: 'layout_image',
+        name: 'npc_placement.png',
+        reference: '06_placement_dreamplace/output/npc_placement.png',
+        stepId: 'placement',
+      },
+    ] as never
+    firstPass.signoffAssessment = {
+      status: 'ready',
+      groups: [
+        {
+          id: 'timing',
+          title: 'Timing',
+          status: 'fail',
+          summary: 'Setup violation',
+          items: [],
+        },
+      ],
+      risks: [],
+    } as never
+
+    const repairRound = structuredClone(firstPass)
+    repairRound.workspaceRevision = 28
+    repairRound.stalePredecessor = {
+      workspaceRevision: 27,
+      invalidatedStepIds: ['synthesis', 'placement', 'sta'],
+    }
+    repairRound.flow = {
+      steps: [
+        { name: 'synthesis', state: 'Ongoing', tool: 'yosys' },
+        { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+        { name: 'sta', state: 'Unstart', tool: 'ecc' },
+      ],
+    }
+    repairRound.metrics = []
+    repairRound.artifacts = []
+    repairRound.signoffAssessment = { status: 'ready', groups: [], risks: [] }
+
+    const readEngineeringSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce(persistedSnapshotResult(firstPass))
+      .mockResolvedValueOnce(persistedSnapshotResult(repairRound))
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        readEngineeringSnapshot,
+        readManifest: vi.fn().mockResolvedValue(manifestForWorkspace()),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+
+    const initial = await runWithWindowScope(71, () => service.getOverview())
+    const refreshed = await runWithWindowScope(71, () => service.refreshOverview())
+
+    expect(initial.overview.revision).toMatchObject({
+      status: 'ready',
+      data: { workspaceRevision: 26 },
+    })
+    expect(refreshed.overview.revision).toMatchObject({
+      status: 'ready',
+      data: {
+        workspaceRevision: 28,
+        stalePredecessor: {
+          workspaceRevision: 27,
+          invalidatedStepIds: ['synthesis', 'placement', 'sta'],
+        },
+      },
+    })
+    expect(refreshed.overview.flow).toMatchObject({
+      status: 'ready',
+      data: {
+        steps: [
+          { stepId: 'synthesis', state: 'running' },
+          { stepId: 'placement', state: 'not-started' },
+          { stepId: 'sta', state: 'not-started' },
+        ],
+      },
+    })
+  })
+
+  it('allows derived sections to clear when steps reset at a higher revision without stalePredecessor', async () => {
+    const first = engineeringSnapshot()
+    first.workspaceRevision = 10
+    first.flow = {
+      steps: [
+        { name: 'synthesis', state: 'Success', tool: 'yosys' },
+        { name: 'placement', state: 'Success', tool: 'dreamplace' },
+      ],
+    }
+    first.metrics = [engineeringMetric('instance_count', 300, { scope: 'synthesis' })]
+
+    const reset = structuredClone(first)
+    reset.workspaceRevision = 11
+    reset.flow = {
+      steps: [
+        { name: 'synthesis', state: 'Unstart', tool: 'yosys' },
+        { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+      ],
+    }
+    reset.metrics = []
+
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        readEngineeringSnapshot: vi
+          .fn()
+          .mockResolvedValueOnce(persistedSnapshotResult(first))
+          .mockResolvedValueOnce(persistedSnapshotResult(reset)),
+        readManifest: vi.fn().mockResolvedValue(manifestForWorkspace()),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+
+    await runWithWindowScope(72, () => service.getOverview())
+    const refreshed = await runWithWindowScope(72, () => service.refreshOverview())
+    expect(refreshed.overview.flow).toMatchObject({
+      status: 'ready',
+      data: {
+        steps: [
+          { stepId: 'synthesis', state: 'not-started' },
+          { stepId: 'placement', state: 'not-started' },
+        ],
+      },
+    })
+  })
+
+  it('still rejects empty metrics when no reset or invalidation occurred', async () => {
+    const first = engineeringSnapshot()
+    first.workspaceRevision = 10
+    first.flow = {
+      steps: [{ name: 'synthesis', state: 'Success', tool: 'yosys' }],
+    }
+    first.metrics = [engineeringMetric('instance_count', 300, { scope: 'synthesis' })]
+
+    const broken = structuredClone(first)
+    broken.workspaceRevision = 11
+    broken.metrics = []
+
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        readEngineeringSnapshot: vi
+          .fn()
+          .mockResolvedValueOnce(persistedSnapshotResult(first))
+          .mockResolvedValueOnce(persistedSnapshotResult(broken)),
+        readManifest: vi.fn().mockResolvedValue(manifestForWorkspace()),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+
+    await runWithWindowScope(73, () => service.getOverview())
+    await expect(runWithWindowScope(73, () => service.refreshOverview())).rejects.toThrow(
+      'ENGINEERING_SNAPSHOT_SECTION_INVALID',
+    )
+  })
+
+  it('retries once when manifest or snapshot briefly misses during an atomic write', async () => {
+    const first = engineeringSnapshot()
+    first.workspaceRevision = 4
+    const second = structuredClone(first)
+    second.workspaceRevision = 5
+    const readManifest = vi
+      .fn()
+      .mockResolvedValueOnce(manifestForWorkspace())
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(manifestForWorkspace())
+    const readEngineeringSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce(persistedSnapshotResult(first))
+      .mockResolvedValueOnce({
+        ok: false as const,
+        readBytes: 0,
+        issue: { code: 'ENGINEERING_SNAPSHOT_MISSING' },
+      })
+      .mockResolvedValueOnce(persistedSnapshotResult(second))
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        readEngineeringSnapshot,
+        readManifest,
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+
+    await runWithWindowScope(74, () => service.getOverview())
+    const refreshed = await runWithWindowScope(74, () => service.refreshOverview())
+
+    expect(refreshed.overview.revision).toMatchObject({
+      status: 'ready',
+      data: { workspaceRevision: 5 },
+    })
+    expect(readManifest).toHaveBeenCalledTimes(3)
+    expect(readEngineeringSnapshot).toHaveBeenCalledTimes(3)
+  })
+
+  it('falls back to home/flow.json as a partial flow when the engineering snapshot is unavailable', async () => {
+    expect(
+      flowSection({
+        ok: false,
+        issue: { code: 'ENGINEERING_SNAPSHOT_MISSING' },
+      }),
+    ).toEqual({
+      status: 'unavailable',
+      issues: [{ code: 'ENGINEERING_SNAPSHOT_MISSING' }],
+    })
+
+    const tempProject = await mkdtemp(join(tmpdir(), 'ecos-flow-fallback-'))
+    const workspaceRoot = join(tempProject, 'main')
+    try {
+      await mkdir(join(workspaceRoot, 'home'), { recursive: true })
+      await writeFile(
+        join(workspaceRoot, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 3,
+          steps: [
+            {
+              name: 'synthesis',
+              tool: 'yosys',
+              state: 'Success',
+              directory: '01_synthesis_yosys',
+              runtime: '0:0:19',
+              'peak memory (mb)': 38.5,
+            },
+            {
+              name: 'sta',
+              tool: 'ecc',
+              state: 'Ongoing',
+              directory: '18_sta_ecc',
+              runtime: '',
+              'peak memory (mb)': 0,
+            },
+          ],
+        }),
+      )
+
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: {
+          readEngineeringSnapshot: vi.fn().mockResolvedValue({
+            ok: false as const,
+            readBytes: 0,
+            issue: { code: 'ENGINEERING_SNAPSHOT_MISSING' },
+          }),
+          readManifest: vi.fn().mockResolvedValue(null),
+        },
+        workspaceRootProvider: {
+          getProjectRoot: vi.fn().mockResolvedValue(workspaceRoot),
+        },
+      })
+
+      const result = await runWithWindowScope(75, () => service.getOverview())
+      expect(result.overview.flow).toEqual({
+        status: 'partial',
+        issues: [{ code: 'ENGINEERING_SNAPSHOT_MISSING' }],
+        data: {
+          steps: [
+            {
+              stepId: 'synthesis',
+              order: 0,
+              name: 'synthesis',
+              state: 'succeeded',
+              toolId: 'yosys',
+              runtimeSeconds: 19,
+              peakMemoryMb: 38.5,
+            },
+            {
+              stepId: 'sta',
+              order: 1,
+              name: 'sta',
+              state: 'running',
+              toolId: 'ecc',
+              peakMemoryMb: 0,
+            },
+          ],
+        },
+      })
+    } finally {
+      await rm(tempProject, { recursive: true, force: true })
+    }
+  })
+
+  it('invalidates cached overview on checkForUpdates when live flow.json transitions a step without a revision bump', async () => {
+    const tempProject = await mkdtemp(join(tmpdir(), 'ecos-ws-check-flow-'))
+    const workspaceRoot = join(tempProject, 'main')
+    try {
+      await mkdir(join(workspaceRoot, 'home'), { recursive: true })
+      const snapshot = engineeringSnapshot()
+      snapshot.workspaceRevision = 12
+      snapshot.flow = {
+        steps: [
+          { name: 'synthesis', state: 'Success', tool: 'yosys' },
+          { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+        ],
+      }
+      await writeFile(
+        join(workspaceRoot, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 3,
+          steps: [
+            {
+              name: 'synthesis',
+              directory: '01_synthesis_yosys',
+              state: 'Success',
+              tool: 'yosys',
+            },
+            {
+              name: 'placement',
+              directory: '06_placement_dreamplace',
+              state: 'Unstart',
+              tool: 'dreamplace',
+            },
+          ],
+        }),
+      )
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: persistedReadService(snapshot),
+        workspaceRootProvider: {
+          getProjectRoot: vi.fn().mockResolvedValue(workspaceRoot),
+        },
+      })
+      await runWithWindowScope(76, () => service.getOverview())
+      await writeFile(
+        join(workspaceRoot, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 3,
+          steps: [
+            {
+              name: 'synthesis',
+              directory: '01_synthesis_yosys',
+              state: 'Success',
+              tool: 'yosys',
+            },
+            {
+              name: 'placement',
+              directory: '06_placement_dreamplace',
+              state: 'Ongoing',
+              tool: 'dreamplace',
+            },
+          ],
+        }),
+      )
+      const listener = vi.fn()
+      service.onInvalidated(listener)
+      await service.checkForUpdates(76)
+      expect(listener).toHaveBeenCalledOnce()
+      const next = await runWithWindowScope(76, () => service.getOverview())
+      expect(next.overview.flow).toMatchObject({
+        status: 'ready',
+        data: {
+          steps: [
+            { stepId: 'synthesis', state: 'succeeded' },
+            { stepId: 'placement', state: 'running' },
+          ],
+        },
+      })
+    } finally {
+      await rm(tempProject, { recursive: true, force: true })
+    }
   })
 })

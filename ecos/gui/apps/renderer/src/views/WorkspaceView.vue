@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { onMounted, onUnmounted } from 'vue'
 import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
 import ReplayControl from '@/components/workbench/ReplayControl.vue'
@@ -50,14 +52,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <WorkspaceWorkbench :flow-title="currentStepTitle" :loading="isLoading" :nodes="[]">
+  <WorkspaceWorkbench
+    :flow-title="currentStepTitle"
+    :loading="isLoading"
+    :nodes="[]"
+    full-width
+  >
     <template #left>
       <section class="workspace-step-view">
         <header>
           <span>{{ currentStepTitle }}</span>
-          <router-link :to="{ path: '/workspace/home', query: route.query }"
-            >Dashboard</router-link
-          >
+          <router-link :to="{ path: '/workspace/home', query: route.query }">{{
+            ui('Dashboard')
+          }}</router-link>
           <FlowRunControl />
           <ReplayControl />
         </header>

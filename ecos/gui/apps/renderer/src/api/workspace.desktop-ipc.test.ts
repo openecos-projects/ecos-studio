@@ -203,7 +203,7 @@ describe('workspace desktop bridge', () => {
             },
             parameters: {
               'cts.max_fanout': 20,
-              'sta.max_parallel_corners': 1,
+              'sta.max_parallel_corners': 5,
               'design.frequency_mhz': 100,
               'floorplan.core_margin': [0, 0],
               'floorplan.core_util': 0.5,
@@ -286,6 +286,36 @@ describe('workspace desktop bridge', () => {
     })
   })
 
+  it('keeps explicit ICS55 settings and starts a blank v2 form at the shared core utilization', () => {
+    const payload = (values: Record<string, unknown>, version: string | null = 'v2') =>
+      backendWorkspaceOptions(
+        {
+          directory: '/workspace/candidate',
+          origin_def: '',
+          origin_verilog: '/rtl/top.v',
+          rtl_list: [],
+          parameters: values,
+          pdk: 'ics55',
+          pdk_root: '/pdks/ics55',
+          pdk_requirement: { familyId: 'ics55', manualConfig: null, version },
+        },
+        '/workspace/candidate',
+      ).workspaceSpec.parameters
+    expect(payload({})).toMatchObject({ 'floorplan.core_util': 0.45 })
+    expect(payload({}, null)).toMatchObject({ 'floorplan.core_util': 0.45 })
+    expect(payload({ core_utilization: 0.48 })).toMatchObject({
+      'floorplan.core_util': 0.48,
+    })
+    expect(payload({ utilization: 0.37 })).toMatchObject({ 'floorplan.core_util': 0.37 })
+    expect(
+      payload({ die_area_mode: 'width_height', die_height: 800, die_width: 950 }),
+    ).toMatchObject({
+      'floorplan.die_builder.mode': 'die_size',
+      'floorplan.die_builder.die_size.width_micron': 950,
+      'floorplan.die_builder.die_size.height_micron': 800,
+    })
+  })
+
   it('omits RTL inputs when a filelist is present', async () => {
     const options = backendWorkspaceOptions(
       {
@@ -310,6 +340,39 @@ describe('workspace desktop bridge', () => {
       filelist: '/design/sources.f',
       sdc: '/constraints/top.sdc',
     })
+  })
+
+  it('keeps the clock budget for a new netlist project without an SDC', () => {
+    const config = {
+      directory: '/projects/minirv/ws_0001',
+      project_context: {
+        mode: 'create' as const,
+        project_name: 'minirv',
+        project_root: '/projects/minirv',
+        project_json_path: '/projects/minirv/project.json',
+      },
+      design_input_mode: 'post_synthesis' as const,
+      flow_config: {
+        start_step: 'pre_floorplan',
+        end_step: 'harden',
+        steps: ['pre_floorplan', 'harden'],
+      },
+      origin_def: '',
+      origin_verilog: '/source/MiniRV_Synthesis.v.gz',
+      parameters: { design: 'minirv', top_module: 'MiniRV', frequency_max: 75 },
+      pdk: 'ics55',
+      pdk_root: '/pdks/ics55',
+      rtl_list: [],
+    }
+    const options = backendWorkspaceOptions(config, config.directory)
+    expect(options.workspaceSpec.parameters).toMatchObject({ 'design.frequency_mhz': 75 })
+    const constrained = backendWorkspaceOptions(
+      { ...config, sdc: '/source/design.sdc' },
+      config.directory,
+    )
+    expect(constrained.workspaceSpec.parameters).not.toHaveProperty([
+      'design.frequency_mhz',
+    ])
   })
 
   it('omits parameters inapplicable to a branched flow range', async () => {
@@ -365,7 +428,7 @@ describe('workspace desktop bridge', () => {
         throughStepId: 'Harden',
       },
     })
-    expect(options.workspaceSpec.parameters).toEqual({ 'sta.max_parallel_corners': 1 })
+    expect(options.workspaceSpec.parameters).toEqual({ 'sta.max_parallel_corners': 5 })
   })
 
   it('keeps a synthesis-only Flow range when endpoints are inferred', async () => {

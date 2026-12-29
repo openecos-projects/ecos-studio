@@ -44,7 +44,10 @@ export interface PhysicalProps extends Loadable {
 export interface VerificationProps extends Loadable {
   verification: EngineeringVerificationSummary | undefined
 }
+type Qor = NonNullable<BackendWorkspaceQorComparison['qorSnapshotExtension']>
 export interface PowerProps extends Loadable {
+  qor?: Pick<Qor, 'power' | 'priorsSource'> | null
+  macroCount?: number | null
   power: EngineeringPowerIntegrity | undefined
 }
 export interface ConvergenceProps extends Loadable {

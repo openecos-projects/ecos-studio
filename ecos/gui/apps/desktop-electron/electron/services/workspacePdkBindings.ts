@@ -3,15 +3,32 @@ import {
   type EccWorkspaceCreateRequest,
   type EccWorkspaceOpenRequest,
   type MpcSpecReadResult,
-  type PdkBindRequest,
   type PdkBinding,
   type PdkInstallationSnapshot,
   type PdkRequirement,
   type PdkResolveBindingRequest,
   type PdkWorkspaceValidationRequest,
   type ProjectManifest,
-  validateMpcSpec,
+  DEFAULT_ICS55_FAMILY_ID,
+  MPC66_V1_INTERFACE,
+  isValidMpcSpecPath,
+  validateMpcManifest,
 } from '@ecos-studio/shared'
+import { isIcs55Family, isIcs55ReleaseCandidate } from './ics55Pdk'
+import type {
+  PdkInventoryService,
+  PdkWorkspacePreviewRequest,
+} from './pdkInventoryService'
+
+export interface DeferredWorkspacePdkBinding {
+  installationId: string
+  requirement: PdkRequirement
+}
+
+export interface PreparedWorkspaceCreateBinding {
+  request: EccWorkspaceCreateRequest
+  deferredPdkBinding?: DeferredWorkspacePdkBinding
+}
 
 export interface WorkspacePdkBindingDependencies {
   workspaceService?: {
@@ -20,7 +37,10 @@ export interface WorkspacePdkBindingDependencies {
     writeProjectTextFile(path: string, content: string): Promise<void>
   }
   pdkInventoryService: {
-    bindInstallation(request: PdkBindRequest): Promise<PdkBinding>
+    bindInstallation: PdkInventoryService['bindInstallation']
+    previewWorkspaceInstallation(
+      request: PdkWorkspacePreviewRequest,
+    ): Promise<PdkInstallationSnapshot>
     resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null>
     validateWorkspace(
       request: PdkWorkspaceValidationRequest,
@@ -65,11 +85,19 @@ export async function prepareWorkspaceCreateBinding(
   dependencies: WorkspacePdkBindingDependencies,
   request: EccWorkspaceCreateRequest,
 ): Promise<EccWorkspaceCreateRequest> {
-  const requirement = await createRequirement(dependencies, request)
-  if (!requirement) {
-    throw new Error('PDK Requirement is required for backend workspace creation')
-  }
+  return (await prepareWorkspaceCreateBindingPlan(dependencies, request)).request
+}
 
+export async function prepareWorkspaceCreateBindingPlan(
+  dependencies: WorkspacePdkBindingDependencies,
+  request: EccWorkspaceCreateRequest,
+): Promise<PreparedWorkspaceCreateBinding> {
+  // Only ecc init can assign this Project's identity. Pin the previewed
+  // Installation so recovery never has to guess between eligible matches.
+  if (isUninitializedProject(request)) {
+    return await previewBindingPlan(dependencies, request)
+  }
+  const requirement = await requireCreationPdk(dependencies, request)
   const projectRoot = request.projectRoot ?? ''
   const projectId = request.projectId ?? ''
   const explicitInstallationId = request.pdkInstallationId?.trim()
@@ -97,26 +125,53 @@ export async function prepareWorkspaceCreateBinding(
     projectRoot,
     requirement,
   })
-  const requestedMpc = request.workspaceSpec.mpc
-  const mpcBinding =
-    requestedMpc === undefined
-      ? null
-      : await resolveMpcBinding(dependencies, requestedMpc)
-  if (requestedMpc !== undefined && !mpcBinding) {
-    throw new Error('Project MPC Requirement is unbound')
+  return {
+    request: await boundCreateRequest(
+      dependencies,
+      request,
+      requirement,
+      installation.root,
+    ),
   }
-  return boundCreateRequest(request, requirement, installation.root, mpcBinding)
+}
+
+export async function commitDeferredWorkspacePdkBinding(
+  dependencies: {
+    eccRuntimeService: Pick<
+      NonNullable<WorkspacePdkBindingDependencies['eccRuntimeService']>,
+      'discoverProject'
+    >
+    pdkInventoryService: Pick<
+      WorkspacePdkBindingDependencies['pdkInventoryService'],
+      'bindInstallation'
+    >
+  },
+  binding: DeferredWorkspacePdkBinding,
+  directory: string,
+): Promise<void> {
+  const project = await dependencies.eccRuntimeService.discoverProject(directory)
+  if (!project?.projectId.trim() || !project.projectRoot.trim()) {
+    throw new Error('Could not discover the created Project for PDK binding')
+  }
+  await dependencies.pdkInventoryService.bindInstallation(
+    {
+      installationId: binding.installationId,
+      requirement: binding.requirement,
+      projectId: project.projectId,
+      projectRoot: project.projectRoot,
+    },
+    { preserveDifferentBinding: true },
+  )
 }
 
 export interface WorkspacePdkBindingPreviewDependencies extends Pick<
   WorkspacePdkBindingDependencies,
   'projectManagementReadService' | 'resourceManagerService'
 > {
-  pdkInventoryService: {
-    previewWorkspaceInstallation(
-      request: PdkWorkspaceValidationRequest & { installationId?: string },
-    ): Promise<PdkInstallationSnapshot>
-  }
+  pdkInventoryService: Pick<
+    WorkspacePdkBindingDependencies['pdkInventoryService'],
+    'previewWorkspaceInstallation'
+  >
 }
 
 /**
@@ -129,17 +184,93 @@ export async function previewWorkspaceCreateBinding(
   dependencies: WorkspacePdkBindingPreviewDependencies,
   request: EccWorkspaceCreateRequest,
 ): Promise<EccWorkspaceCreateRequest> {
+  return (await previewBindingPlan(dependencies, request)).request
+}
+
+function isUninitializedProject(request: EccWorkspaceCreateRequest): boolean {
+  return request.projectMode === 'create' && !request.projectId?.trim()
+}
+
+async function previewBindingPlan(
+  dependencies: WorkspacePdkBindingPreviewDependencies,
+  request: EccWorkspaceCreateRequest,
+): Promise<PreparedWorkspaceCreateBinding> {
+  const requirement = await requireCreationPdk(dependencies, request)
+  const deferred = isUninitializedProject(request)
+  const installation =
+    await dependencies.pdkInventoryService.previewWorkspaceInstallation({
+      installationId: request.pdkInstallationId,
+      ...(deferred
+        ? { projectMode: 'create' as const }
+        : { projectId: request.projectId ?? '' }),
+      projectRoot: request.projectRoot ?? '',
+      requirement,
+    })
+  return {
+    request: await boundCreateRequest(
+      dependencies,
+      request,
+      requirement,
+      installation.root,
+    ),
+    ...(deferred
+      ? { deferredPdkBinding: { installationId: installation.id, requirement } }
+      : {}),
+  }
+}
+
+async function requireCreationPdk(
+  dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
+  request: EccWorkspaceCreateRequest,
+): Promise<PdkRequirement> {
   const requirement = await createRequirement(dependencies, request)
   if (!requirement) {
     throw new Error('PDK Requirement is required for backend workspace creation')
   }
-  const installation =
-    await dependencies.pdkInventoryService.previewWorkspaceInstallation({
-      installationId: request.pdkInstallationId,
-      projectId: request.projectId ?? '',
-      projectRoot: request.projectRoot ?? '',
-      requirement,
-    })
+  return requirement
+}
+
+async function createRequirement(
+  dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
+  request: EccWorkspaceCreateRequest,
+): Promise<PdkRequirement | undefined> {
+  let requirement = request.pdkRequirement
+  if (!requirement && request.projectMode === 'create') return undefined
+  const projectRoot = request.projectRoot ?? ''
+  if (!requirement && projectRoot && dependencies.projectManagementReadService) {
+    const manifest =
+      await dependencies.projectManagementReadService.readManifest(projectRoot)
+    requirement = manifest?.base_design.pdk_requirement
+    const family = manifest?.base_design.pdk?.trim()
+    if (!requirement && request.deriveFrom && family)
+      requirement = { familyId: family, version: null, manualConfig: null }
+  }
+  if (!requirement || !isIcs55Family(requirement.familyId)) return requirement
+  const spec = request.workspaceSpec.pdk
+  const binding = request.workspaceBindings.pdk
+  assertIcs55Versions(
+    requirement.version,
+    isRecord(spec) ? spec.version : undefined,
+    isRecord(binding) ? binding.version : undefined,
+  )
+  return { ...requirement, familyId: DEFAULT_ICS55_FAMILY_ID }
+}
+
+function assertIcs55Versions(...versions: unknown[]): void {
+  for (const version of versions) {
+    if (version == null || version === '' || version === 'unversioned') continue
+    if (typeof version !== 'string' || !isIcs55ReleaseCandidate(version)) {
+      throw new Error('ICS55 9T required')
+    }
+  }
+}
+
+async function boundCreateRequest(
+  dependencies: Pick<WorkspacePdkBindingDependencies, 'resourceManagerService'>,
+  request: EccWorkspaceCreateRequest,
+  requirement: PdkRequirement,
+  installationRoot: string,
+): Promise<EccWorkspaceCreateRequest> {
   const requestedMpc = request.workspaceSpec.mpc
   const mpcBinding =
     requestedMpc === undefined
@@ -148,30 +279,6 @@ export async function previewWorkspaceCreateBinding(
   if (requestedMpc !== undefined && !mpcBinding) {
     throw new Error('Project MPC Requirement is unbound')
   }
-  return boundCreateRequest(request, requirement, installation.root, mpcBinding)
-}
-
-async function createRequirement(
-  dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
-  request: EccWorkspaceCreateRequest,
-): Promise<PdkRequirement | undefined> {
-  if (request.pdkRequirement) return request.pdkRequirement
-  const projectRoot = request.projectRoot ?? ''
-  if (!projectRoot || !dependencies.projectManagementReadService) return undefined
-  const manifest =
-    await dependencies.projectManagementReadService.readManifest(projectRoot)
-  const requirement = manifest?.base_design.pdk_requirement
-  if (requirement || !request.deriveFrom) return requirement
-  const family = manifest?.base_design.pdk?.trim()
-  return family ? { familyId: family, version: null, manualConfig: null } : undefined
-}
-
-function boundCreateRequest(
-  request: EccWorkspaceCreateRequest,
-  requirement: PdkRequirement,
-  installationRoot: string,
-  mpcBinding: Awaited<ReturnType<typeof resolveMpcBinding>>,
-): EccWorkspaceCreateRequest {
   const {
     pdkInstallationId: _pdkInstallationId,
     pdkRequirement: _pdkRequirement,
@@ -214,16 +321,20 @@ export async function prepareWorkspaceOpenBinding(
     ?.readWorkspaceBindingRequirement(directory)
     .catch(() => null)
   const pdk = bindingRequirement
-  if (!pdk || typeof pdk.familyId !== 'string') return { directory }
+  if (!pdk) return { directory }
+  const ics55 = isIcs55Family(pdk.familyId || pdk.name)
+  const familyId = ics55 ? DEFAULT_ICS55_FAMILY_ID : pdk.familyId
+  if (typeof familyId !== 'string') return { directory }
+  if (ics55) assertIcs55Versions(pdk.version, pdk.bindingVersion)
 
   const project = await dependencies.eccRuntimeService
     ?.discoverProject(directory)
     .catch(() => null)
   if (!project) return { directory }
   const { projectId, projectRoot } = project
-  // ECC pdk.version is the stdcell name, not the inventory package version.
+  // ECC records the PDK data version. The inventory pins the release or commit.
   const pdkRequirement = {
-    familyId: pdk.familyId,
+    familyId,
     version: null,
     manualConfig: manualPdkConfig(pdk),
   }
@@ -284,11 +395,7 @@ async function resolveMpcBinding(
   const resourceId = value.resourceId
   const version = value.version
   const designId = value.designId
-  if (
-    typeof resourceId !== 'string' ||
-    typeof version !== 'string' ||
-    typeof designId !== 'string'
-  ) {
+  if (typeof resourceId !== 'string' || typeof version !== 'string') {
     return null
   }
   try {
@@ -301,18 +408,56 @@ async function resolveMpcBinding(
       return null
     }
     const result = await dependencies.resourceManagerService.readMpcSpec(resourceId)
-    const spec = validateMpcSpec(result.spec)
-    const designIndex = spec.designs.findIndex(
-      (candidate) => candidate.design.design_name === designId,
-    )
-    const design = spec.designs[designIndex]
+    if (result.resource_id !== resourceId || result.installed_version !== version)
+      return null
+    const contractVersion = result.contract_version
+    if (
+      value.contractVersion !== undefined &&
+      value.contractVersion !== contractVersion
+    ) {
+      return null
+    }
+    const root =
+      result.mpc_root ??
+      (contractVersion === 'mpc66_v1'
+        ? dirname(result.spec_path)
+        : dirname(dirname(result.spec_path)))
+    if (!isValidMpcSpecPath(root, result.spec_path, contractVersion)) return null
+    const spec = validateMpcManifest(result.spec, contractVersion)
+    const design =
+      contractVersion === 'mpc66_v1'
+        ? spec.designs[0]
+        : spec.designs.find(
+            (candidate) =>
+              typeof designId === 'string' && candidate.design.design_name === designId,
+          )
     if (!design) return null
     return {
       projectMpc: {
-        designIndex,
+        ...(contractVersion ? { contractVersion } : {}),
+        ...(contractVersion === 'mpc66_v1'
+          ? {
+              interfaceName:
+                typeof value.interfaceName === 'string'
+                  ? value.interfaceName
+                  : MPC66_V1_INTERFACE,
+              uid:
+                typeof value.uid === 'string'
+                  ? value.uid
+                  : typeof spec.source.uid === 'string'
+                    ? spec.source.uid
+                    : undefined,
+              cellName:
+                typeof value.cellName === 'string'
+                  ? value.cellName
+                  : typeof spec.source.cell === 'string'
+                    ? spec.source.cell
+                    : String(design.design.design_name),
+            }
+          : { designIndex: design.index }),
         displayName: resourceId.replace(/^mpc:/, ''),
         resourceId,
-        root: dirname(dirname(result.spec_path)),
+        root,
         version,
       },
       template: design.coreTemplate,

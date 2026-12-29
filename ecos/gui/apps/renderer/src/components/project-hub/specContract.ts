@@ -89,7 +89,7 @@ export const specCriteria = [
     unit: 'mV',
     direction: -1,
     actionKind: 'power_inspect',
-    advice: 'Inspect the EMIR voltage drop and power grid.',
+    advice: 'Inspect the EMIR IR drop and power grid.',
   },
 ] as const
 

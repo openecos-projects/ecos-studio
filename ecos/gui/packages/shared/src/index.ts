@@ -1,3 +1,15 @@
+export * from './contracts/qualityAnalysis.ts'
+export { emirTechnologyProblem, sanitizeDiagnosticText } from './utils/diagnosticText.ts'
+export {
+  clockConstraintCandidates,
+  hasCreateClock,
+  inspectClockConstraint,
+  reciprocalClockValue,
+  rewritePrimaryClockPeriod,
+} from './utils/clockInspector.ts'
+export type * from './contracts/experiment.ts'
+export * from './contracts/timingEstimate.ts'
+export * from './contracts/areaEstimate.ts'
 export {
   desktopApiEventChannels,
   desktopApiIpcChannels,
@@ -34,6 +46,10 @@ export type {
   WorkspaceCreationModelRequest,
   WorkspaceCreationParameter,
 } from './contracts/workspaceCreationModel.ts'
+export {
+  WORKSPACE_FLOW_DEFAULTS,
+  workspaceFlowOverrides,
+} from './utils/workspaceFlowDefaults.ts'
 export type { WorkspaceParameterCatalogEntry } from './contracts/parameterCatalog.ts'
 export {
   assertWorkspaceCreateMaxFanout,
@@ -55,6 +71,7 @@ export type {
   BackendWorkspaceChecklistEvidenceResult,
   BackendWorkspaceInvalidatedEvent,
   BackendWorkspaceOverviewResult,
+  BackendWorkspaceQualityAnalysisRequest,
   BackendWorkspaceStepDetailRequest,
   BackendWorkspaceStepDetailResult,
   ChecklistFinding,
@@ -217,9 +234,12 @@ export {
   ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
   persistedStepName,
+  rtl2gdsRangeIncludesEmir,
   type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
 export {
+  ECC_POST_HARDEN_STEPS,
+  ECC_POST_HARDEN_STEP_DIRECTORIES,
   ECC_STEP_DIRECTORIES,
   ECC_STEP_FLOW_INDEX,
   eccStaTimingIssuesPath,
@@ -236,18 +256,34 @@ export type {
   EccStepDirectoryRow,
 } from './contracts/eccStepDirectories.ts'
 export type {
+  QorReportBottleneckClass,
+  QorReportCriticalPathAnatomy,
   QorReportDimension,
   QorReportDimensionKey,
   QorReportDimensionState,
   QorReportDiagnosis,
+  QorReportEarlyWarningSeverity,
   QorReportEvidence,
+  QorReportFailureDomain,
   QorReportFeature,
   QorReportFeasibility,
   QorReportFeasibilityGate,
+  QorReportFeasibilityStatus,
+  QorReportFeasibilityVerdict,
   QorReportInflation,
   QorReportIntervention,
+  QorReportParamPatch,
+  QorReportParamPatchValue,
+  QorReportPowerAdvisoryBand,
   QorReportPowerObservation,
+  QorReportPowerReferenceKind,
+  QorReportPreRouteEarlyWarning,
+  QorReportPrescription,
+  QorReportPriorsMatchLevel,
+  QorReportPriorsSource,
   QorReportScalarSummary,
+  QorReportStageTrajectory,
+  QorReportStageTrajectoryPoint,
   QorReportSupportingMetric,
   QorReportTimingSlack,
   QorReportV3,
@@ -255,6 +291,10 @@ export type {
   QorScoringEngine,
 } from './contracts/qorReport.ts'
 export { parseQorReport, SUPPORTED_QOR_SCORING_ENGINES } from './contracts/qorReport.ts'
+export {
+  enrichQorSnapshotExtensionWithReport,
+  validQorSnapshotExtension,
+} from './utils/qorSnapshotExtension.ts'
 export type {
   EccFlowRunRequest,
   EccFlowRunResult,
@@ -290,12 +330,18 @@ export type {
   EccEngineeringSnapshot,
   EccHotspotPreview,
   EccHotspotPreviewEntry,
+  EccQorSnapshotCriticalPathAnatomy,
   EccQorSnapshotDiagnosis,
   EccQorSnapshotDiagnosisIntervention,
   EccQorSnapshotDimension,
   EccQorSnapshotDimensionState,
   EccQorSnapshotExtension,
   EccQorSnapshotFeasibilityGate,
+  EccQorSnapshotPreRouteEarlyWarning,
+  EccQorSnapshotPrescription,
+  EccQorSnapshotPriorsSource,
+  EccQorSnapshotStageTrajectory,
+  EccQorSnapshotStageTrajectoryPoint,
   EccPersistedEngineeringSnapshot,
   EccSnapshotArtifactDescriptor,
   EccSnapshotChecklistItem,
@@ -312,6 +358,11 @@ export type {
   EccRuntimeOperationState,
   EccRuntimeProtocolEvent,
   EccRuntimeProtocolPayload,
+  EccCandidateCapabilitiesRequest,
+  EccCandidateCapabilitiesResult,
+  EccCandidatePatchItem,
+  EccCandidateResumeRequest,
+  EccCandidateRerunRequest,
   EccRuntimeStartFlowRequest,
   EccWorkspaceCreationStage,
   EccRuntimeStartStepRequest,
@@ -444,6 +495,7 @@ export { normalizeEccVersion } from './utils/eccVersion.ts'
 export {
   ECC_BUNDLE_RESOURCE_ID,
   EXPECTED_ECC_BUNDLE_VERSION,
+  EXPECTED_ECC_COMMIT,
 } from './constants/eccBundle.ts'
 export {
   appMenuActionIds,
@@ -534,7 +586,20 @@ export {
   type ChecklistDisplayState,
 } from './utils/checklistDisplay.ts'
 export { stepAnalysisAvailability } from './utils/projectAnalysisAvailability.ts'
-export { validateMpcSpec } from './utils/mpcSpec.ts'
+export {
+  isValidMpcSpecPath,
+  MPC_SPEC_PATHS,
+  MPC66_V1_INTERFACE,
+  MPC66_V1_PORTS,
+  validateMpcManifest,
+  validateMpcSpec,
+  type MpcContractVersion,
+} from './utils/mpcSpec.ts'
+export {
+  DEFAULT_ICS55_FAMILY_ID,
+  DEFAULT_ICS55_VERSION,
+  DEFAULT_ICS55_DATA_VERSION,
+} from './constants/pdk.ts'
 export type { ValidatedMpcSpec, ValidatedMpcSpecDesign } from './utils/mpcSpec.ts'
 export {
   flowStepCanonicalIds,
@@ -587,6 +652,7 @@ export type {
 export {
   applyProjectManifestMutation as applyFrontendProjectManifestMutation,
   createProjectManifestDraft,
+  normalizeProjectManifestMpc,
   parseProjectManifest,
   recordReplacementBackupInManifest,
   registerWorkspaceInManifest,
@@ -638,7 +704,7 @@ export {
   type FrontendDesignKind,
 } from './utils/frontendDesign'
 
-export type * from './contracts/chipViewerIpc.ts'
+export type * from './contracts/chipViewerVisualIpc.ts'
 
 export * from './contracts/studioMeta.ts'
 export type * from './contracts/studioStorage.ts'
@@ -668,6 +734,19 @@ export {
   isJsonValue,
 } from './contracts/workspaceRepair.ts'
 export { wirelengthDivisor } from './wirelength.ts'
+export {
+  ECOS_AGENT_RESOURCE_ID,
+  ECC_MCP_DEFAULT_CLOUD_URL,
+  ECC_MCP_DEFAULT_TOKEN_ENV,
+  type DesktopEccMcpAvailability,
+  type DesktopEccMcpMode,
+  type DesktopEccMcpPolicy,
+  type DesktopEccMcpClientId,
+  type AgentLaunch,
+  type AgentLaunchSource,
+  type DesktopEccMcpStatus,
+} from './contracts/eccMcp.ts'
+export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'
 
 export { frontendSdcText, type FrontendSdc } from './types/frontendSdc.ts'
 export {
@@ -687,3 +766,32 @@ export {
   type FrontendDiskEntry,
   type FrontendSourceChange,
 } from './types/frontendInputs.ts'
+export type * from './contracts/chipViewerIpc.ts'
+
+export * from './contracts/copilot.ts'
+export * from './utils/macroValidation.ts'
+export type * from './contracts/aiWorkspace.ts'
+export * from './contracts/aiRunner.ts'
+export type {
+  RuntimeManagementMode,
+  EcosupSuite,
+  ResourceProvider,
+  EcosupTaskOrigin,
+  EcosupTaskOperation,
+  EcosupTaskPhase,
+  EcosupTaskOutcome,
+  EcosupPlanComponent,
+  EcosupSelection,
+  EcosupPlan,
+  EcosupComponentProgress,
+  EcosupTask,
+  EcosupTaskResult,
+  EcosupMigrationHint,
+  EcosupDiscoveryStatus,
+  EcosupUpdateInfo,
+  EcosupEvent,
+  EcosupRequest,
+  EcosupState,
+  PdkTier,
+  PdkAddition,
+} from './contracts/ecosup.ts'

@@ -176,6 +176,38 @@ describe('buildSnapshotFlowInsights', () => {
     expect(result?.drcRelated.routeLaOverflow).toBe(2)
   })
 
+  it('matches points by step ID and marks only adjacent structural jumps', () => {
+    const steps = ['routing', 'filler', 'drc', 'rcx'].map((name, index) => ({
+      name,
+      stepId: 'step-' + index,
+      state: 'succeeded',
+    }))
+    const points = steps.map(({ stepId }, index) => ({
+      stepId,
+      value: [100, 300, null, 800][index],
+      delta: [null, 200, null, 500][index],
+      verdict: 'not-comparable',
+    }))
+    const overview = {
+      revision: { status: 'ready', data: { workspaceId: 'a', workspaceRevision: 1 } },
+      flow: { status: 'ready', data: { steps } },
+      flowInsights: {
+        status: 'ready',
+        data: {
+          trends: [{ id: 'instance_count', points: points.reverse() }],
+          composition: [{ stepId: 'step-1', stdCellCount: 95 }],
+          drc: { totalCount: null, hotspots: [] },
+        },
+      },
+    } as unknown as WorkspaceOverviewCore
+    const result = buildSnapshotFlowInsights(overview)
+    expect(result?.dbTrends?.rows[0]).toMatchObject({
+      values: [100, 300, null, 800],
+      deltaStates: ['neutral', 'structural', 'missing', 'neutral'],
+    })
+    expect(result?.instanceComposition?.num.classes[0].values[1]).toBe(95)
+  })
+
   it('preserves an explicitly missing STA corner', () => {
     const result = staOverviewFromSnapshot({
       corners: [

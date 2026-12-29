@@ -46,11 +46,20 @@ export type ShellPtyEventListener = (
   event: DesktopShellDataEvent | DesktopShellExitEvent,
 ) => void
 
+export interface ShellPtyLifecycleEvent {
+  type: 'started' | 'exited'
+  sessionId: string
+  pid?: number
+  exitCode?: number
+  signal?: number
+}
+
 export interface ShellPtyServiceOptions {
   env?: NodeJS.ProcessEnv
   envProvider?: RuntimeEnvProvider
   platform?: ShellPlatform
   ptyBackend?: PtyBackend
+  onLifecycleEvent?: (event: ShellPtyLifecycleEvent) => void
   /**
    * Directory prepended to PATH in interactive shells so the generated
    * ecos-ecc shim (and the user's other tools there) resolve by name. Linux
@@ -90,6 +99,7 @@ export class ShellPtyService {
   private readonly envProvider?: RuntimeEnvProvider
   private readonly platform: ShellPlatform
   private readonly ptyBackend: PtyBackend
+  private readonly onLifecycleEvent?: (event: ShellPtyLifecycleEvent) => void
   private readonly userBinDir?: string | null
   private readonly sessions = new Map<string, ShellSessionRecord>()
 
@@ -98,6 +108,7 @@ export class ShellPtyService {
     this.envProvider = options.envProvider
     this.platform = options.platform ?? process.platform
     this.ptyBackend = options.ptyBackend ?? { spawn: spawnPty }
+    this.onLifecycleEvent = options.onLifecycleEvent
     this.userBinDir = options.userBinDir
   }
 
@@ -127,6 +138,12 @@ export class ShellPtyService {
     })
     const exitSubscription = pty.onExit((event) => {
       this.sessions.delete(sessionId)
+      this.onLifecycleEvent?.({
+        type: 'exited',
+        sessionId,
+        exitCode: event.exitCode,
+        signal: event.signal,
+      })
       listener({
         exitCode: event.exitCode,
         sessionId,
@@ -138,6 +155,11 @@ export class ShellPtyService {
       dataSubscription,
       exitSubscription,
       pty,
+    })
+    this.onLifecycleEvent?.({
+      type: 'started',
+      sessionId,
+      pid: pty.pid,
     })
 
     return {

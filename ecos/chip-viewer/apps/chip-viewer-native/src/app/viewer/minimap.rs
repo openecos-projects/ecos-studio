@@ -186,7 +186,6 @@ impl LoadedViewer {
         world: Rect32,
         canvas: Rect,
         viewport: Rect32,
-        layers_hash: u64,
     ) {
         let painter = ui.painter_at(canvas);
         let outer = map.outer;
@@ -240,7 +239,7 @@ impl LoadedViewer {
                 "Fit",
                 "Fit die",
             );
-            if let Some(texture) = self.minimap_texture(ui.ctx(), map, layers_hash) {
+            if let Some(texture) = self.minimap_texture(ui.ctx(), map) {
                 painter.image(
                     texture,
                     map.body,

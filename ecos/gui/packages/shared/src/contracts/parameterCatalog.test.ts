@@ -23,7 +23,7 @@ const DISCOVERY = {
       default: 0.6,
     },
     {
-      // Agent-only knob: no display key.
+      // Knob without a wizard display key.
       id: 'place.routability_opt',
       knob_id: 'place.routability_opt',
       type: 'boolean',

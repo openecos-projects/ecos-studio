@@ -43,6 +43,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
     diagnostics: {
       previewWorkspaceRepair: vi.fn(),
       applyWorkspaceRepair: vi.fn(),
+      copyText: vi.fn(),
       exportDiagnosticBundle: vi.fn(),
       checkWorkspaceReadiness: vi.fn(),
       inspectProjectDoctor: vi.fn(),
@@ -68,8 +69,8 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       toggleMaximize: async () => undefined,
       close: async () => undefined,
       create: async () => undefined,
-      setTitle: async (_title: string) => undefined,
-      setZoomFactor: async (_factor: number) => undefined,
+      setTitle: async () => undefined,
+      setZoomFactor: async () => undefined,
       isMaximized: async () => false,
       onResized: () => () => undefined,
       onMaximizedChanged: () => () => undefined,
@@ -79,7 +80,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       setActionEnabled: async () => undefined,
     },
     system: {
-      openExternal: async (_url: string) => undefined,
+      openExternal: async () => undefined,
     },
     settings: {
       get: async () => null,
@@ -116,6 +117,10 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       frontendInputs: async () => null,
       closeFrontendPreview: async () => undefined,
       previewFrontendInput: async () => '',
+      previewSlim: vi.fn(),
+      slimIntermediates: vi.fn(),
+      experimentReadiness: vi.fn(),
+      exportReceipt: vi.fn(),
       readLayoutEditSummary: async () => null,
       resetLayoutEdits: async () => ({
         workspace_revision: 1,
@@ -124,6 +129,8 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       openOrFocus: async () => ({ action: 'proceed' as const }),
       bindWindow: async (path: string) => path,
       unbindWindow: async () => undefined,
+      applyRtlPatch: vi.fn(),
+      runFastcheck: vi.fn(),
       getBoundPath: async () => null,
       isProjectDirectory: async () => false,
       registerProjectRoot: async (path: string) => path,
@@ -131,7 +138,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       clearProjectRoot: async () => undefined,
       requestProjectPathAccess: async (path: string) => path,
       authorizeWaveform: async (path: string) => path,
-      openWaveformExternal: async (_path: string) => undefined,
+      openWaveformExternal: async () => undefined,
       readProjectTextFile: async () => '',
       readOptionalProjectTextFile: async () => null,
       readProjectTextFileTail: async () => null,
@@ -268,6 +275,15 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       reloadSnapshot: async () => undefined,
       onStateChanged: () => () => undefined,
       onSelectionChanged: () => () => undefined,
+      setOverlay: async () => {
+        throw new Error('Unexpected visual IPC request')
+      },
+      visualFocusTarget: async () => {
+        throw new Error('Unexpected visual IPC request')
+      },
+      captureViewport: async () => {
+        throw new Error('Unexpected visual IPC request')
+      },
       replaySettings: async () => ({ enabled: false }),
       isOpen: async () => ({ open: false }),
       open: async () => ({
@@ -275,6 +291,10 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
         spawned: true,
         workspaceStepDirectory: '/tmp/Floorplan_ecc',
       }),
+    },
+    ecosup: {
+      run: async () => ({ available: false, dataRoot: '' }),
+      onProgress: () => () => {},
     },
     cliInstaller: {
       getStatus: async () => ({

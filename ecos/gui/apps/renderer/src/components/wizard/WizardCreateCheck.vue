@@ -67,7 +67,11 @@
         class="text-xs text-(--text-secondary)"
         data-testid="workspace-create-check-plan"
       >
-        {{ t('eccPlanSteps', { steps: createCheck.plan.steps.join(' → ') }) }}
+        {{
+          t('eccPlanSteps', {
+            steps: createCheck.plan.steps.map(stepTitleFor).join(' → '),
+          })
+        }}
       </p>
       <p class="text-xs text-(--text-secondary)">
         {{ t('createCheckDescription') }}
@@ -77,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import type { EccWorkspaceCreateValidationResult } from '@ecos-studio/shared'
 import type { WorkspaceCreateValidationState } from '@/composables/useWorkspaceCreateValidation'
 import { useI18n } from '@/i18n'

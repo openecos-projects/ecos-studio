@@ -19,6 +19,7 @@ import {
   type WorkspaceFlowSummary,
   type WorkspaceOverviewIdentity,
 } from '@ecos-studio/shared'
+import { floorplanSettings } from './aiRunner/floorplanSettings'
 
 function stringValue(record: Record<string, unknown> | null, key: string): string {
   const value = record?.[key]
@@ -81,6 +82,7 @@ export function configurationSection(
   const core = record(parameters.core) ?? record(parameters.Core)
   const mpc = record(parameters.mpc) ?? record(parameters.MPC)
   const template = record(mpc?.template) ?? record(mpc?.core_template)
+  const settings = floorplanSettings(undefined, parameters)
   const ports = Array.isArray(template?.ports)
     ? template.ports.flatMap((value) => {
         const port = record(value)
@@ -109,9 +111,11 @@ export function configurationSection(
         firstFiniteNumber(canonicalDie, ['area', 'Area']) ??
         finiteNumber(parameters.die_area),
       coreUtilization:
+        settings.plannedCoreUtil ??
         firstFiniteNumber(canonicalDie, ['utilization', 'utilitization']) ??
         firstFiniteNumber(core, ['utilization', 'utilitization', 'Utilitization']) ??
         finiteNumber(parameters.core_utilization),
+      ...(settings.fixedOutline || template ? { fixedOutline: true } : {}),
       ...(siteWidthDbu !== null && siteWidthDbu > 0 ? { siteWidthDbu } : {}),
       maxFanout: firstFiniteNumber(parameters, ['max_fanout', 'Max fanout']),
       clock: firstStringValue(parameters, ['clock', 'Clock']),
@@ -133,28 +137,79 @@ export function configurationSection(
   }
 }
 
+type LiveFlowStepsInput = ReadonlyArray<{
+  name: string
+  state: string
+  failure?: PersistedStepFailure
+  notices?: PersistedStepNotice[]
+  runtime?: string
+  peakMemory?: number
+  tool?: string
+}>
+
+function projectLiveFlowSteps(
+  liveSteps: LiveFlowStepsInput,
+): WorkspaceFlowSummary['steps'] {
+  return liveSteps.flatMap((step, order) => {
+    if (!step || typeof step.name !== 'string') return []
+    if (isObsoleteFlowStepName(step.name)) return []
+    const failure = step.failure
+    const notices = step.notices
+    const toolId = typeof step.tool === 'string' ? step.tool : ''
+    const runtimeSeconds = parseRuntimeSeconds(String(step.runtime ?? ''))
+    const peakMemoryMb = finiteNumber(step.peakMemory)
+    const state = normalizeFlowState(String(step.state ?? ''), failure)
+    return [
+      {
+        ...(failure && { failure }),
+        ...(notices?.length && { notices }),
+        stepId: step.name,
+        order,
+        name: step.name,
+        state,
+        ...(toolId ? { toolId } : {}),
+        ...(runtimeSeconds === null ? {} : { runtimeSeconds }),
+        ...(peakMemoryMb === null ? {} : { peakMemoryMb }),
+      },
+    ]
+  })
+}
+
 export function flowSection(
   snapshot: EngineeringSnapshotValidationResult | null,
   liveFlow?: {
-    steps: ReadonlyArray<{
-      name: string
-      state: string
-      failure?: PersistedStepFailure
-      notices?: PersistedStepNotice[]
-      runtime?: string
-      peakMemory?: number
-      tool?: string
-    }>
+    steps: LiveFlowStepsInput
   },
 ): ReadSection<WorkspaceFlowSummary> {
   if (!snapshot?.ok) {
+    const issue = snapshot?.issue ?? { code: 'WORKSPACE_FLOW_UNAVAILABLE' }
+    const fallbackSteps = liveFlow?.steps.length
+      ? projectLiveFlowSteps(liveFlow.steps)
+      : []
+    if (fallbackSteps.length) {
+      return {
+        status: 'partial',
+        data: { steps: fallbackSteps },
+        issues: [issue],
+      }
+    }
     return {
       status: 'unavailable',
-      issues: [snapshot?.issue ?? { code: 'WORKSPACE_FLOW_UNAVAILABLE' }],
+      issues: [issue],
     }
   }
   const flow = snapshot.sections.flow
   if (flow.status !== 'ready' && flow.status !== 'partial') {
+    const fallbackSteps = liveFlow?.steps.length
+      ? projectLiveFlowSteps(liveFlow.steps)
+      : []
+    if (fallbackSteps.length) {
+      return {
+        status: 'partial',
+        data: { steps: fallbackSteps },
+        issues: flow.issues,
+      }
+    }
     return { status: flow.status, issues: flow.issues }
   }
   const steps = record(flow.data)?.steps
@@ -188,7 +243,10 @@ export function flowSection(
         )
         const checklistStatusRecord = record(step.checklist_status)
         const checklist = record(step.checklist)
-        const state = normalizeFlowState(String(liveStep?.state ?? step.state ?? ''))
+        const state = normalizeFlowState(
+          String(liveStep?.state ?? step.state ?? ''),
+          failure,
+        )
         const rawChecklistStatus =
           stringValue(checklistStatusRecord, 'status') || stringValue(checklist, 'status')
         const checklistStatus =

@@ -1,3 +1,5 @@
+import type { ResourceProvider, EcosupSuite } from './ecosup.ts'
+import type { MpcContractVersion } from '../utils/mpcSpec.ts'
 export type ResourceMirrorMode = 'auto' | 'cnb' | 'github'
 
 export type ResourceType = 'tool' | 'pdk' | 'mpc'
@@ -29,6 +31,9 @@ export type ResourceAction =
 export type ResourceUpdateKind = 'version' | 'rebuild'
 
 export interface ResourceInfo {
+  provider?: ResourceProvider
+  ecosup_suite?: EcosupSuite
+  pdk_origin?: 'ecosup-active' | 'ecosup-archived' | 'local' | 'managed'
   id: string
   type: ResourceType
   name: string
@@ -143,6 +148,8 @@ export interface MpcSpecReadResult {
   resource_id: string
   installed_version: string
   spec_path: string
+  contract_version?: MpcContractVersion
+  mpc_root?: string
   spec: unknown
 }
 

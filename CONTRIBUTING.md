@@ -9,6 +9,7 @@ toolchain integration used by the release build.
 - `ecos/` - ECOS Studio desktop application and packaging scripts.
 - `ecos/gui/` - Electron, Vue, TypeScript, and pnpm workspace.
 - `ecc/` - ECC submodule.
+- `ecos-agent/` - Independent MCP server for Copilot and external coding clients.
 - `ip/` - IP submodules and local templates.
 - `pdk/` - PDK submodules.
 - `.github/` - CI, release, version checks, and shared GitHub Actions.
@@ -27,10 +28,11 @@ build.
 The main tools are:
 
 - Node.js LTS and pnpm for `ecos/gui`.
-- Python 3.11 and uv for ECC CLI packaging inputs.
+- Python 3.11+ for ecos-agent integration tests and zipapp packaging, and uv
+  for ECC CLI packaging inputs.
 - Nix is optional, but recommended for entering a development shell before ECC
   dependency sync.
-- Git submodules for `ecc`, `ip/retroSoC`, and `pdk/icsprout55-pdk`.
+- Git submodules for `ecc`, `ecos-agent`, `ip/retroSoC`, and `pdk/icsprout55-pdk`.
 
 From the repository root:
 
@@ -171,17 +173,16 @@ make build
 directory. By default, the Linux release artifacts include an AppImage and deb
 package. CI checks that the expected artifacts exist in that output directory.
 
-### CLI Demos
+### GCD demo
 
-For changes that affect the ECC integration or demo flows:
+Run the GCD demo when changing the ECC integration or the demo flow.
 
 ```bash
 make demo-gcd
-make demo-retrosoc
 ```
 
-These targets require setup, the expected PDK resources, and a compatible Linux
-host.
+This target requires `make setup`, the ICS55 9T resources and a compatible
+Linux host.
 
 ## Testing Expectations
 
@@ -259,7 +260,8 @@ manager and include a short rationale in the PR.
 
 ## Version and Release Notes
 
-The release workflow checks version consistency before building an AppImage.
+The release workflow checks ECC source identity, CLI protocol and ICS55 9T capabilities
+before building the Linux AppImage and deb packages.
 When changing release versions or package metadata, update all affected version
 surfaces together and run the version check through CI or the local action path
 when practical.

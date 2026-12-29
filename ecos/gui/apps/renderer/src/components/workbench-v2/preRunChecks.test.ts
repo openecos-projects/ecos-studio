@@ -79,4 +79,28 @@ describe('preflight', () => {
       }),
     ).toEqual([])
   })
+  it('suppresses stale warning on unexecuted workspaces and macro pause warning when placements are complete', () => {
+    expect(
+      buildPreRunIssues({
+        pdk: 'ics55',
+        topModule: 'ysyxSoC_direct_clock',
+        rtlFilelist: 'rtl/files.f',
+        freshness: 'stale',
+        hasExecutedSteps: false,
+        manualMacroGate: true,
+        hasConfiguredMacroPlacements: true,
+      }),
+    ).toEqual([])
+    expect(
+      buildPreRunIssues({
+        pdk: 'ics55',
+        topModule: 'ysyxSoC_direct_clock',
+        rtlFilelist: 'rtl/files.f',
+        freshness: 'stale',
+        hasExecutedSteps: true,
+        manualMacroGate: true,
+        hasConfiguredMacroPlacements: false,
+      }).map(({ id }) => id),
+    ).toEqual(['stale', 'macros'])
+  })
 })

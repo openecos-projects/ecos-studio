@@ -1,13 +1,30 @@
-//! Build only the static chip image here. The camera never participates in the cache key.
+//! Build only the static cell-only chip image here. Camera and routing layer visibility never participate in the cache key.
 use super::*;
+use crate::cell_style::CellKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const SAMPLE_LIMIT: usize = 16_384;
+const CELL_SAMPLE_LIMIT: usize = 65_536;
 
-fn sampled_shapes(shapes: &[ShapeRecord]) -> impl Iterator<Item = &ShapeRecord> {
-    shapes
+fn sampled_indices(indices: &[usize]) -> impl Iterator<Item = usize> + '_ {
+    indices
         .iter()
-        .step_by(shapes.len().div_ceil(SAMPLE_LIMIT).max(1))
+        .copied()
+        .step_by(indices.len().div_ceil(CELL_SAMPLE_LIMIT).max(1))
+}
+
+fn minimap_cell_color(kind: CellKind, dark_mode: bool) -> egui::Color32 {
+    let base = kind.swatch_color();
+    if dark_mode {
+        base.gamma_multiply(0.75)
+    } else {
+        let [r, g, b, _] = base.to_array();
+        egui::Color32::from_rgb(
+            (u16::from(r) * 3 / 4) as u8,
+            (u16::from(g) * 3 / 4) as u8,
+            (u16::from(b) * 3 / 4) as u8,
+        )
+        .gamma_multiply(0.78)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,8 +34,6 @@ struct Key {
     world: Rect32,
     dark_mode: bool,
     color_theme: chip_display::ColorTheme,
-    layers_hash: u64,
-    object_vis_bits: u32,
     macro_edit_rev: u64,
     size: [usize; 2],
 }
@@ -27,8 +42,6 @@ struct Job {
     key: Key,
     db: Arc<ChipViewDb>,
     special: Arc<SpecialInstancePaths>,
-    layers: LayerRenderIndex,
-    visibility: ObjectVisibility,
     edits: Vec<Rect32>,
     die: Option<Rect32>,
     core: Option<Rect32>,
@@ -97,7 +110,6 @@ impl LoadedViewer {
         &mut self,
         ctx: &egui::Context,
         map: Layout,
-        layers_hash: u64,
     ) -> Option<egui::TextureId> {
         let pixels = map.body.size() * ctx.pixels_per_point().clamp(1.0, 3.0);
         let key = Key {
@@ -106,8 +118,6 @@ impl LoadedViewer {
             world: map.bounds,
             dark_mode: ctx.style().visuals.dark_mode,
             color_theme: self.color_theme,
-            layers_hash,
-            object_vis_bits: self.object_visibility.gpu_visibility_mask(),
             macro_edit_rev: self.minimap.macro_edit_rev,
             size: [pixels.x.ceil() as usize, pixels.y.ceil() as usize],
         };
@@ -134,8 +144,6 @@ impl LoadedViewer {
                 edits,
                 db: Arc::clone(&self.db),
                 special: Arc::clone(&self.special_paths),
-                layers: LayerRenderIndex::new(&self.layers),
-                visibility: self.object_visibility,
                 die: self.stats.die_bbox,
                 core: staging.and_then(|s| s.core_rect).or(self.stats.core_bbox),
                 generation: cache.generation,
@@ -162,90 +170,75 @@ impl LoadedViewer {
 impl Job {
     fn draw(&self, stale: impl Fn() -> bool) -> Option<egui::ColorImage> {
         let mut raster = Raster::new(self.key.world, self.key.size, self.background);
-        if self.db.view_tile_count() == 0 {
-            for shape in sampled_shapes(self.db.snapshot().shapes()) {
-                if stale() {
-                    return None;
-                }
-                if shape.state != ShapeState::Alive as u8
-                    || self.special.suppressed(&self.db, shape)
-                {
-                    continue;
-                }
-                let owner = self.db.owner_for_shape(shape);
-                let kind = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
-                let category = owner.and_then(|o| {
-                    drawing_category_for_owner_with_context(&self.db, o, None, &self.special)
-                });
-                if matches!(kind, Some(OwnerType::Die | OwnerType::Core))
-                    || !shape_is_visible_fast(shape, kind, category, &self.layers, &self.visibility)
-                {
-                    continue;
-                }
-                if let Some(style) =
-                    visible_style_for_shape_fast(shape, owner, kind, category, &self.layers)
-                {
-                    raster.fill(shape.bbox, overview_tile_color(style, 1));
-                }
+        let shapes = self.db.snapshot().shapes();
+        let mut std_cells = Vec::new();
+        let mut io_cells = Vec::new();
+        for (idx, shape) in shapes.iter().enumerate() {
+            if idx & 4095 == 0 && stale() {
+                return None;
             }
-        } else {
-            // Prefer a tile edge of roughly two raster pixels. view.bin aggregates
-            // by layer, so individual categories cannot be separated within a tile.
-            let scale = world_to_screen_scale(self.key.world, raster.rect, 1.0);
-            let lod = (2.0 / (4096.0 * scale)).log2().round().clamp(0.0, 3.0) as u8;
-            for (&id, &style) in &self.layers.style_map {
-                if stale() {
-                    return None;
-                }
-                if !self.layers.is_layer_visible(id)
-                    || (id == LAYOUT_GEOMETRY_LAYER
-                        && !object_visibility_needs_layout_layer(self.visibility))
-                    || self.key.object_vis_bits == 0
-                {
-                    continue;
-                }
-                for tile in self.db.query_view_tiles(lod, id, self.key.world) {
-                    if stale() {
-                        return None;
-                    }
-                    raster.fill(
-                        gpu_overview::overview_tile_rect(tile, lod),
-                        overview_tile_color(style, tile.shape_count),
-                    );
-                }
+            if shape.state != ShapeState::Alive as u8 || self.special.suppressed(&self.db, shape) {
+                continue;
             }
-        }
-        if self
-            .visibility
-            .is_category_visible(DrawingCategory::InstanceMacro)
-        {
-            let color = if self.key.dark_mode {
-                egui::Color32::from_rgb(235, 166, 91)
-            } else {
-                egui::Color32::from_rgb(159, 83, 26)
+            let Some(owner) = self.db.owner_for_shape(shape) else {
+                continue;
             };
-            for bbox in self
-                .special
-                .macro_bounds()
-                .chain(self.edits.iter().copied())
-            {
-                if stale() {
-                    return None;
-                }
-                raster.fill(bbox, color.gamma_multiply(0.45));
-                raster.outline(bbox, color);
+            if owner.owner_type != OwnerType::InstanceBBox as u8 {
+                continue;
+            }
+            match self.special.get(owner.path0) {
+                Some((CellKind::Macro, _)) => {}
+                Some((CellKind::IoCell, _)) => io_cells.push(shape.bbox),
+                _ => std_cells.push(idx),
             }
         }
-        if self
-            .visibility
-            .is_category_visible(DrawingCategory::Boundaries)
+        for (step, idx) in sampled_indices(&std_cells).enumerate() {
+            if step & 1023 == 0 && stale() {
+                return None;
+            }
+            let shape = &shapes[idx];
+            let Some(owner) = self.db.owner_for_shape(shape) else {
+                continue;
+            };
+            let kind = crate::cell_style::classify_db_instance(&self.db, owner, None);
+            if kind == CellKind::Filler {
+                continue;
+            }
+            raster.fill(shape.bbox, minimap_cell_color(kind, self.key.dark_mode));
+        }
+        let io_color = if self.key.dark_mode {
+            egui::Color32::from_rgb(132, 166, 206)
+        } else {
+            egui::Color32::from_rgb(68, 96, 134)
+        }
+        .gamma_multiply(0.85);
+        for bbox in io_cells {
+            if stale() {
+                return None;
+            }
+            raster.fill(bbox, io_color);
+        }
+        let macro_color = if self.key.dark_mode {
+            egui::Color32::from_rgb(235, 166, 91)
+        } else {
+            egui::Color32::from_rgb(159, 83, 26)
+        };
+        for bbox in self
+            .special
+            .macro_bounds()
+            .chain(self.edits.iter().copied())
         {
-            if let Some(core) = self.core {
-                raster.outline(core, egui::Color32::from_rgb(79, 188, 154));
+            if stale() {
+                return None;
             }
-            if let Some(die) = self.die {
-                raster.outline(die, egui::Color32::GRAY);
-            }
+            raster.fill(bbox, macro_color.gamma_multiply(0.55));
+            raster.outline(bbox, macro_color);
+        }
+        if let Some(core) = self.core {
+            raster.outline(core, egui::Color32::from_rgb(79, 188, 154));
+        }
+        if let Some(die) = self.die {
+            raster.outline(die, egui::Color32::GRAY);
         }
         Some(raster.image)
     }
@@ -317,13 +310,253 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minimap_tileless_sampling_is_bounded_and_strided() {
-        let mut shapes = vec![ShapeRecord::default(); SAMPLE_LIMIT * 8];
-        shapes[8].id = 123;
-        assert_eq!(sampled_shapes(&shapes).count(), SAMPLE_LIMIT);
-        assert_eq!(sampled_shapes(&shapes).nth(1).unwrap().id, 123);
-        assert_eq!(sampled_shapes(&shapes[..3]).count(), 3);
-        assert_eq!(sampled_shapes(&[]).count(), 0);
+    fn minimap_cell_sampling_is_bounded_and_strided() {
+        let indices: Vec<usize> = (0..CELL_SAMPLE_LIMIT * 8).collect();
+        assert_eq!(sampled_indices(&indices).count(), CELL_SAMPLE_LIMIT);
+        assert_eq!(sampled_indices(&indices).nth(1), Some(8));
+        assert_eq!(sampled_indices(&indices[..3]).count(), 3);
+        assert_eq!(sampled_indices(&[]).count(), 0);
+    }
+
+    #[test]
+    fn minimap_renders_only_non_filler_cells_and_excludes_wires_and_power() {
+        use crate::app::tests::{
+            temp_snapshot_dir, write_empty_geometry_file, write_empty_snapshot,
+        };
+        use chipgeom_format::{
+            GeometryFileKind, GeometryMetaRecord, GeometryNameRecord, GeometrySidMapRecord,
+            GeometryViewTileRecord,
+        };
+
+        let dir = temp_snapshot_dir("minimap-cell-only");
+        write_empty_snapshot(&dir, false);
+        let world = Rect32 {
+            lx: 0,
+            ly: 0,
+            hx: 1000,
+            hy: 1000,
+        };
+        let manifest = dir.join("geometry.manifest");
+        let text = fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("shape_count=0", "shape_count=4")
+            .replace("owner_count=0", "owner_count=4");
+        fs::write(&manifest, format!("{text}dbu_per_micron=1000\n")).unwrap();
+
+        let owners = [
+            // 0: functional std cell in top-left quadrant
+            OwnerRef {
+                owner_type: OwnerType::InstanceBBox as u8,
+                owner_id: 1,
+                path0: 1,
+                name_id: 1,
+                ..Default::default()
+            },
+            // 1: filler cell in bottom-right quadrant (must be skipped)
+            OwnerRef {
+                owner_type: OwnerType::InstanceBBox as u8,
+                owner_id: 2,
+                path0: 2,
+                name_id: 2,
+                ..Default::default()
+            },
+            // 2: special power stripe covering bottom-left quadrant (must be skipped)
+            OwnerRef {
+                owner_type: OwnerType::SpecialWireSegment as u8,
+                owner_id: 3,
+                ..Default::default()
+            },
+            // 3: signal wire covering top-right quadrant (must be skipped)
+            OwnerRef {
+                owner_type: OwnerType::NetWireSegment as u8,
+                owner_id: 4,
+                ..Default::default()
+            },
+        ];
+        let shapes = [
+            ShapeRecord {
+                id: 1,
+                layer_id: 0,
+                kind: ShapeKind::Rect as u8,
+                state: ShapeState::Alive as u8,
+                owner_index: 0,
+                bbox: Rect32 {
+                    lx: 100,
+                    ly: 600,
+                    hx: 400,
+                    hy: 900,
+                },
+                ..Default::default()
+            },
+            ShapeRecord {
+                id: 2,
+                layer_id: 0,
+                kind: ShapeKind::Rect as u8,
+                state: ShapeState::Alive as u8,
+                owner_index: 1,
+                bbox: Rect32 {
+                    lx: 600,
+                    ly: 100,
+                    hx: 900,
+                    hy: 400,
+                },
+                ..Default::default()
+            },
+            ShapeRecord {
+                id: 3,
+                layer_id: 7,
+                kind: ShapeKind::Rect as u8,
+                state: ShapeState::Alive as u8,
+                owner_index: 2,
+                bbox: Rect32 {
+                    lx: 100,
+                    ly: 100,
+                    hx: 400,
+                    hy: 400,
+                },
+                ..Default::default()
+            },
+            ShapeRecord {
+                id: 4,
+                layer_id: 3,
+                kind: ShapeKind::Rect as u8,
+                state: ShapeState::Alive as u8,
+                owner_index: 3,
+                bbox: Rect32 {
+                    lx: 600,
+                    ly: 600,
+                    hx: 900,
+                    hy: 900,
+                },
+                ..Default::default()
+            },
+        ];
+        let sidmap = (1..=4).map(|shape_id| GeometrySidMapRecord {
+            shape_id,
+            ..Default::default()
+        });
+        let sidmap: Vec<_> = sidmap.collect();
+        let logic_name = b"master:NAND2X1";
+        let filler_name = b"master:FILL16_9THVT";
+        let mut name_payloads = Vec::new();
+        name_payloads.extend_from_slice(logic_name);
+        name_payloads.extend_from_slice(filler_name);
+        let meta = GeometryMetaRecord {
+            shape_count: 4,
+            owner_count: 4,
+            name_record_count: 2,
+            name_payload_size: name_payloads.len() as u64,
+            next_shape_id: 5,
+            ..Default::default()
+        };
+        // Full-die routing tile on layer 7 that previously obscured the minimap
+        let tiles = [GeometryViewTileRecord {
+            layer_id: 7,
+            shape_count: 100,
+            bbox: world,
+            ..Default::default()
+        }];
+        let names = [
+            GeometryNameRecord {
+                owner_type: OwnerType::None as u8,
+                owner_id: 1,
+                name_offset: 0,
+                name_size: logic_name.len() as u32,
+                ..Default::default()
+            },
+            GeometryNameRecord {
+                owner_type: OwnerType::None as u8,
+                owner_id: 2,
+                name_offset: logic_name.len() as u64,
+                name_size: filler_name.len() as u32,
+                ..Default::default()
+            },
+        ];
+        for (name, kind, size, bytes) in [
+            (
+                "shapes",
+                GeometryFileKind::Shapes,
+                std::mem::size_of::<ShapeRecord>(),
+                bytemuck::cast_slice(&shapes),
+            ),
+            (
+                "owners",
+                GeometryFileKind::Owners,
+                std::mem::size_of::<OwnerRef>(),
+                bytemuck::cast_slice(&owners),
+            ),
+            (
+                "sidmap",
+                GeometryFileKind::SidMap,
+                std::mem::size_of::<GeometrySidMapRecord>(),
+                bytemuck::cast_slice(&sidmap),
+            ),
+            (
+                "meta",
+                GeometryFileKind::Meta,
+                std::mem::size_of::<GeometryMetaRecord>(),
+                bytemuck::bytes_of(&meta),
+            ),
+            (
+                "view",
+                GeometryFileKind::View,
+                std::mem::size_of::<GeometryViewTileRecord>(),
+                bytemuck::cast_slice(&tiles),
+            ),
+            (
+                "names",
+                GeometryFileKind::Names,
+                1,
+                name_payloads.as_slice(),
+            ),
+            (
+                "name_index",
+                GeometryFileKind::NameIndex,
+                std::mem::size_of::<GeometryNameRecord>(),
+                bytemuck::cast_slice(&names),
+            ),
+        ] {
+            write_empty_geometry_file(
+                &dir.join(format!("geometry.{name}.bin")),
+                kind,
+                size as u32,
+                bytes,
+            );
+        }
+
+        let db = Arc::new(ChipViewDb::open(&manifest).unwrap());
+        let bg = egui::Color32::from_rgb(16, 20, 24);
+        let job = Job {
+            key: Key {
+                snapshot_epoch: 0,
+                geometry_epoch: 0,
+                world,
+                dark_mode: true,
+                color_theme: chip_display::ColorTheme::Foundry,
+                macro_edit_rev: 0,
+                size: [100, 100],
+            },
+            db: Arc::clone(&db),
+            special: Arc::new(SpecialInstancePaths::from_db(&db)),
+            edits: Vec::new(),
+            die: None,
+            core: None,
+            background: bg,
+            generation: 1,
+            ctx: egui::Context::default(),
+        };
+        let image = job.draw(|| false).unwrap();
+        // Top-left quadrant (25, 25) has functional std cell -> painted!
+        assert_ne!(image[(25, 25)], bg);
+        // Bottom-right (75, 75) filler, bottom-left (25, 75) power stripe,
+        // and top-right (75, 25) signal wire + full-die layer 7 tile -> clean background!
+        assert_eq!(image[(75, 75)], bg);
+        assert_eq!(image[(25, 75)], bg);
+        assert_eq!(image[(75, 25)], bg);
+
+        drop(job);
+        drop(db);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -337,9 +570,7 @@ mod tests {
         let fetch = |viewer: &mut LoadedViewer| {
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
-                if let Some(id) =
-                    viewer.minimap_texture(&ctx, map, layers_visibility_hash(&viewer.layers))
-                {
+                if let Some(id) = viewer.minimap_texture(&ctx, map) {
                     return id;
                 }
                 assert!(Instant::now() < deadline);
@@ -349,11 +580,12 @@ mod tests {
         let initial = fetch(&mut viewer);
         viewer.zoom = 100.0;
         viewer.pan = vec2(-45.0, 50.0);
+        // Toggling a metal layer does not invalidate the cell-only minimap cache.
+        viewer.layers[0].visible = false;
         assert_eq!(fetch(&mut viewer), initial);
         assert_eq!(viewer.minimap.cache.generation, 1);
-        viewer.layers[0].visible = false;
-        viewer.minimap_texture(&ctx, map, layers_visibility_hash(&viewer.layers));
         viewer.minimap.macros_changed();
+        viewer.minimap_texture(&ctx, map);
         viewer.geometry_epoch += 1;
         assert_ne!(fetch(&mut viewer), initial);
         assert_eq!(viewer.minimap.cache.generation, 3);

@@ -4,9 +4,9 @@ import {
   type Page,
 } from 'playwright-core'
 import { createRequire } from 'node:module'
-import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { onTestFinished } from 'vitest'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -133,6 +133,49 @@ export async function launchE2EApp(
         closed,
         new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 5_000)),
       ])
+      // Stop any detached ecos-ai-runner spawned for this isolated XDG state dir
+      // so its 30s idle shutdown cannot race with post-test artifact archiving.
+      await stopIsolatedAiRunner(join(xdgRoot, 'state', 'ecos-ai-runner', 'runner.lock'))
     },
+  }
+}
+
+async function stopIsolatedAiRunner(lockPath: string): Promise<void> {
+  let raw: string
+  try {
+    raw = await readFile(lockPath, 'utf8')
+  } catch {
+    return
+  }
+  let pid: unknown
+  let host: unknown
+  try {
+    const parsed = JSON.parse(raw) as { pid?: unknown; host?: unknown }
+    pid = parsed.pid
+    host = parsed.host
+  } catch {
+    return
+  }
+  if (
+    typeof pid !== 'number' ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    pid === process.pid ||
+    (typeof host === 'string' && host !== hostname())
+  )
+    return
+  try {
+    process.kill(pid, 'SIGTERM')
+  } catch {
+    return
+  }
+  const deadline = Date.now() + 3_000
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return
+    }
+    await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 100))
   }
 }

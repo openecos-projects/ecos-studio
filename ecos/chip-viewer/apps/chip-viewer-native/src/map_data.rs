@@ -734,7 +734,14 @@ fn discover_category(root: &Path, id: &str, directory: &Path) -> Result<MapCateg
                 humanize_identifier(&stem)
             };
             let source = if is_gdisplay {
-                MapSource::Geometry(path)
+                MapSource::Geometry(
+                    path,
+                    if id == "power_map" {
+                        GeometryMapKind::Power
+                    } else {
+                        GeometryMapKind::Grid
+                    },
+                )
             } else {
                 MapSource::Csv(path)
             };
@@ -1308,13 +1315,14 @@ mod tests {
         assert_eq!(catalog.categories[0].items.len(), 1);
         assert!(matches!(
             catalog.categories[0].items[0].source,
-            MapSource::Geometry(ref path) if path == &display
+            MapSource::Geometry(ref path, _) if path == &display
         ));
 
         fs::remove_dir_all(root).unwrap();
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeometryMapKind {
     Grid,
     Power,

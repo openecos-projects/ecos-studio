@@ -1,4 +1,5 @@
 import { frontendReviewSettings } from '@ecos-studio/shared'
+import { sha256 } from './rtlPatch'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   mkdir,
@@ -224,6 +225,47 @@ describe('WorkspaceService', () => {
     await writeFile(join(project, 'ecc-fe.toml'), '')
     await expect(service.updateFrontendReview(update)).rejects.toThrow('read only')
   })
+  it('applies only a matching RTL snapshot and refuses escaping paths', async () => {
+    const projectRoot = await createTempDir('rtl-patch-')
+    const outside = await createTempDir('rtl-outside-')
+    const { service } = createWorkspaceService(projectRoot, projectRoot)
+    const patch = {
+      projectRoot,
+      relativePath: 'top.sv',
+      content: 'first',
+      baseSha256: sha256(''),
+    }
+    expect(await service.applyRtlPatch(patch)).toEqual({
+      ok: true,
+      nextSha256: sha256('first'),
+    })
+    expect(await service.applyRtlPatch({ ...patch, content: 'second' })).toMatchObject({
+      ok: false,
+      code: 'FILE_CONTENT_CHANGED',
+      currentSha256: sha256('first'),
+    })
+    expect(await readFile(join(projectRoot, 'top.sv'), 'utf8')).toBe('first')
+    await symlink(outside, join(projectRoot, 'escape'))
+    for (const relativePath of [
+      '../outside.sv',
+      'escape/out.sv',
+      'config/top.sv',
+      'ecc.toml',
+    ])
+      await expect(service.applyRtlPatch({ ...patch, relativePath })).rejects.toThrow(
+        /path|symlink|Protected/,
+      )
+    const results = await Promise.all(
+      ['a', 'b'].map((content) =>
+        service.applyRtlPatch({
+          ...patch,
+          content,
+          baseSha256: sha256('first').toUpperCase(),
+        }),
+      ),
+    )
+    expect(results.filter((r) => r.ok)).toHaveLength(1)
+  })
   it('reads project-scoped text through the validated canonical path', async () => {
     const directory = await createTempDir('ecos-workspace-service-')
     const filePath = join(directory, 'flow.json')
@@ -241,6 +283,57 @@ describe('WorkspaceService', () => {
     expect(projectScopeProvider.requestProjectPathAccess).toHaveBeenCalledWith(
       '/workspace/home/flow.json',
     )
+  })
+
+  it('reads optional metadata only inside an authorized discovered project', async () => {
+    const root = await createTempDir('optional-metadata-')
+    const { service, projectScopeProvider } = createWorkspaceService(root, root)
+    vi.mocked(projectScopeProvider.requestProjectPathAccess).mockRejectedValue(
+      Object.assign(new Error('denied'), { code: 'PROJECT_PATH_ACCESS_DENIED' }),
+    )
+    const path = join(root, 'ecc.toml')
+    await writeFile(path, '[design]')
+    expect(await service.readOptionalProjectTextFile(path)).toBe('[design]')
+    expect(projectScopeProvider.authorizeProjectManagementReadRoot).toHaveBeenCalledWith(
+      root,
+    )
+    await symlink(path, join(root, 'project.json'))
+    await expect(
+      service.readOptionalProjectTextFile(join(root, 'project.json')),
+    ).rejects.toThrow('denied')
+    await expect(
+      service.readOptionalProjectTextFile(join(root, 'other.txt')),
+    ).rejects.toThrow('denied')
+  })
+
+  it('allows parameter comparisons for declared workspaces before activation', async () => {
+    const root = await createTempDir('hub-comparison-')
+    const { service, projectScopeProvider } = createWorkspaceService(root, root)
+    vi.mocked(projectScopeProvider.requestProjectPathAccess).mockRejectedValue(
+      Object.assign(new Error('no active root'), { code: 'PROJECT_ROOT_NOT_REGISTERED' }),
+    )
+    await writeFile(
+      join(root, 'project.json'),
+      JSON.stringify({
+        schema_version: 1,
+        project_id: 'demo',
+        name: 'demo',
+        design_name: 'top',
+        root_path: root,
+        base_design: {},
+        objectives: {},
+        workspaces: [
+          { workspace_id: 'ws', workspace_path: join(root, 'ws'), status: 'active' },
+        ],
+      }),
+    )
+    const path = join(root, 'ws/home/params.toml')
+    await mkdir(join(root, 'ws/home'), { recursive: true })
+    await writeFile(path, '[params]')
+    expect(await service.readOptionalProjectTextFile(path)).toBe('[params]')
+    await expect(
+      service.readOptionalProjectTextFile(join(root, 'other/home/params.toml')),
+    ).rejects.toThrow('no active root')
   })
 
   it('returns null for optional project text reads when the file is absent', async () => {

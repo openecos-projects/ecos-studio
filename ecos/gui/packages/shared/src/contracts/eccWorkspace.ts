@@ -1,6 +1,8 @@
 import type { EccWorkspacePdkConfigPersist } from './projectEccConfig.ts'
 import type { PdkRequirement } from './pdkInventory.ts'
 
+import type { MpcContractVersion } from '../utils/mpcSpec.ts'
+
 export interface EccWorkspaceCreateRequest {
   commandId: string
   targetDirectory: string
@@ -20,7 +22,11 @@ export interface EccWorkspaceCreateRequest {
   projectName?: string
   projectRoot?: string
   projectMpc?: {
-    designIndex: number
+    designIndex?: number
+    contractVersion?: MpcContractVersion
+    interfaceName?: string
+    uid?: string
+    cellName?: string
     displayName: string
     resourceId: string
     root: string

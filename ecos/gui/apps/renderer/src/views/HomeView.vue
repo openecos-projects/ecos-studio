@@ -1,5 +1,10 @@
 <template>
-  <WorkspaceWorkbench flow-title="Flow status" :loading="flowLoading" :nodes="[]">
+  <WorkspaceWorkbench
+    flow-title="Flow status"
+    :loading="flowLoading"
+    :nodes="[]"
+    full-width
+  >
     <template #left>
       <div class="workbench-v2-shell">
         <main
@@ -7,7 +12,27 @@
           :class="{ 'workspace-flow-dashboard': tab === 'flow' }"
           :aria-label="w('workspace')"
         >
+          <BeginnerWorkspaceGuide
+            v-if="copilot.experienceMode === 'beginner'"
+            :state="journey.state"
+            :workspace-path="workspacePath"
+            :busy="busy"
+            :layout="Boolean(latestLayout)"
+            :stale="headerStatus === 'stale'"
+            :active-autopilot="activeAutopilot"
+            @autopilot="openAutopilot"
+            @run="action('run')"
+            @inspect="inspectStatus"
+            @viewer="action('viewer')"
+            @signoff="reviewSignoff"
+          />
           <WorkspaceWorkbenchHeader
+            @autopilot="openAutopilot"
+            @ai-tools="openAiTools"
+            :active-tuning="activeTuning"
+            :closure-recommended="closureRecommended"
+            :guided="copilot.experienceMode === 'beginner'"
+            :active-autopilot="activeAutopilot"
             :name="name"
             :pdk="configuration?.pdk"
             :frequency="clockFrequency"
@@ -117,6 +142,7 @@
                 @jump="jump"
                 @fix="fix"
                 @open-source="openSource"
+                @agent="ask"
                 @bundle="bundle"
               />
             </Transition>
@@ -145,6 +171,8 @@
           >
             <EngineeringAnalysisHub
               :tab="analysisTab"
+              :workspace-path="workspacePath"
+              :revision="revision ?? undefined"
               :snapshot="analysisSnapshot"
               :loading="analysisLoading"
               :error="analysisError"
@@ -152,10 +180,13 @@
               :spec-metrics="specMetrics"
               :findings="findings"
               :steps="steps"
+              :can-fork="canForkSuggestion"
+              @fork-suggestion="forkSuggestion"
+              @open-project-compare="openProjectHub({ hubTab: 'compare' })"
               @refresh="refreshAnalysis"
               @tab="navigate('analysis', $event)"
               @recipe="applyTiming"
-              @open-params-step="navigate('params', undefined, $event)"
+              @open-params-step="openAnalysisParameters"
               @open-layout="(step) => (step ? openLayoutStep(step) : openLayout())"
               @go-flow="navigate('flow')"
             />
@@ -217,6 +248,7 @@
           </section>
           <section v-if="tab === 'signoff'" class="workbench-body">
             <InlineSignoffPanel
+              ref="signoffPanel"
               :gates="gates"
               :workspace-path="workspacePath"
               :findings="findings"
@@ -235,6 +267,7 @@
           :checking="checking"
           @check="checkReadiness"
           @jump="jump"
+          @agent="ask"
           @bundle="bundle"
           @analysis="
             diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
@@ -340,12 +373,23 @@
     @create="experiments.launchSweep"
   />
   <PreRunPreflightDialog
+    :handle="dialog === 'reset' ? undefined : workspaceSession.workspaceId"
+    :config="preflightInputs"
+    :range="runOptions"
     :visible="dialog !== null"
     :issues="dialog === 'reset' ? [] : checks"
     :can-run="dialog !== 'inspect'"
     :title="dialog === 'reset' ? w('reset') : undefined"
     :description="confirmationDescription"
-    :confirm-label="dialog === 'reset' ? w('reset') : undefined"
+    :confirm-label="
+      dialog === 'reset'
+        ? w('reset')
+        : fullRun
+          ? undefined
+          : runOptions.resume
+            ? w('resume')
+            : w('range')
+    "
     @close="dialog = null"
     @fix="fixIssue"
     @run="confirmPreflight"
@@ -361,7 +405,11 @@
 
 <script setup lang="ts">
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
-import { parsePersistedStepFailure, type RemediationAction } from '@ecos-studio/shared'
+import {
+  normalizeLocalPath,
+  parsePersistedStepFailure,
+  type RemediationAction,
+} from '@ecos-studio/shared'
 import {
   flowDiagnosticBadges,
   rootFailure,
@@ -377,7 +425,7 @@ import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
-import { useFlowRunner } from '@/composables/useFlowRunner'
+import { useFlowRunner, type FlowRunOptions } from '@/composables/useFlowRunner'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
 import { nextForkTargets, useStepForkAction } from '@/composables/useStepForkAction'
 import { requestHomeRunArtifactReset } from '@/composables/homeRunArtifacts'
@@ -462,6 +510,12 @@ import {
 import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogView'
 import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
+import { useCopilotStore } from '@/stores/copilotStore'
+import { findActiveTuning } from '@/modules/ai/tools/activeTuning'
+import { shouldRecommendClosure } from '@/modules/ai/closure/closureRecommendation'
+import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import BeginnerWorkspaceGuide from '@/modules/ai/experience/BeginnerWorkspaceGuide.vue'
 import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
 import WorkspaceAnnotationEditor from '@/components/project-hub/WorkspaceAnnotationEditor.vue'
@@ -475,10 +529,29 @@ import '@/components/project-hub/projectHub.css'
 const { w, label, sweepCreatedLabel } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()
-const { currentProject, workspaceSession, invalidateWorkspaceResources, showToast } =
-  useWorkspace()
+const {
+  currentProject,
+  workspaceSession,
+  invalidateWorkspaceResources,
+  restoreActiveWorkspaceFileScope,
+  showToast,
+} = useWorkspace()
 const session = useBackendWorkspaceSession()
 const workspacePath = computed(() => currentProject.value?.path)
+const copilot = useCopilotStore()
+watch(
+  workspacePath,
+  () => {
+    if (!copilot.status && !copilot.refreshing) void copilot.refresh()
+  },
+  { immediate: true, flush: 'post' },
+)
+const signoffPanel = ref<InstanceType<typeof InlineSignoffPanel>>()
+async function reviewSignoff() {
+  await navigate('signoff')
+  await nextTick()
+  await signoffPanel.value?.exportSignoffPackage()
+}
 const overview = computed(() => session.projection.data)
 const configuration = computed(() => sectionData(overview.value?.configuration))
 const revision = computed(
@@ -507,7 +580,8 @@ const {
   error: analysisError,
   refresh: refreshAnalysis,
 } = useEngineeringAnalysis(workspacePath, revision, () => {
-  if (tab.value === 'analysis') return analysisTab.value
+  if (tab.value === 'analysis')
+    return analysisTab.value === 'quality' ? null : analysisTab.value
   return tab.value === 'signoff' ? 'timing' : null
 })
 const { comparison, telemetry, recipeMetrics, specMetrics, gates } = useWorkbenchOverview(
@@ -615,7 +689,12 @@ const autoOpenedMacroKeys = new Set<string>()
 const showConfiguration = ref(false)
 const configurationEditor = ref<InstanceType<typeof WorkspaceDesignConfiguration>>()
 const source = ref<{ file: string; line: number; content: string }>()
+const runOptions = ref<FlowRunOptions>({})
 const dialog = ref<'run' | 'restart' | 'inspect' | 'reset' | null>(null)
+const fullRun = computed(
+  () =>
+    !runOptions.value.fromStep && !runOptions.value.toStep && !runOptions.value.resume,
+)
 const confirmationDescription = computed(() =>
   dialog.value === 'reset'
     ? label(
@@ -623,7 +702,7 @@ const confirmationDescription = computed(() =>
         '清除已保存的结果并重置工作区的所有步骤？',
       )
     : dialog.value === 'restart' ||
-        (dialog.value === 'run' && journey.value.state === 'finished')
+        (dialog.value === 'run' && fullRun.value && journey.value.state === 'finished')
       ? label('Rerunning will replace existing flow results.', '重跑将替换现有流程结果。')
       : undefined,
 )
@@ -676,11 +755,6 @@ const {
   currentWorkspaceFlowExecutionActive,
   loadFailedLog,
 } = useWorkbenchLogView(workspacePath, stepId)
-const running = computed(() =>
-  Boolean(active.value || isRunning.value || currentWorkspaceFlowExecutionActive.value),
-)
-const workspaceBusy = computed(() => running.value || actionPending.value)
-const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
 const {
   checks,
   manifest,
@@ -693,6 +767,65 @@ const {
   computed(() => freshness.value?.status),
   computed(() => false),
 )
+const studio = useWorkbenchStudioMeta({
+  path: workspacePath,
+  sessionId: () => workspaceSession.value.sessionId,
+  identity: computed(() => overview.value?.identity),
+  manifest,
+  report,
+})
+const {
+  context: projectContext,
+  workspaceId: studioWorkspaceId,
+  metadata: studioMetadata,
+  saving: savingAnnotation,
+  annotation,
+  snapshots,
+} = studio
+const projectRoot = computed(
+  () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
+)
+const background = useBackgroundOperationStore()
+const activeAutopilot = computed(() => {
+  const workspace = studioWorkspaceId.value
+  const normalizedRoot = projectRoot.value ? normalizeLocalPath(projectRoot.value) : ''
+  if (!workspace || !normalizedRoot) return undefined
+  const s = background.runnerSessions?.find(
+    (item) =>
+      item.kind === 'autopilot' &&
+      normalizeLocalPath(item.projectRoot) === normalizedRoot &&
+      item.workspaceId === workspace &&
+      isActiveAutopilotStatus(item.status as AutopilotStatus),
+  )
+  return s && { ...s, status: s.status as AutopilotStatus }
+})
+const activeTuning = computed(() =>
+  findActiveTuning(background.runnerSessions, projectRoot.value, studioWorkspaceId.value),
+)
+const autopilotExecuting = computed(() =>
+  Boolean(
+    activeAutopilot.value &&
+    !['awaiting_decision', 'awaiting_credentials'].includes(activeAutopilot.value.status),
+  ),
+)
+const tuningExecuting = computed(() =>
+  Boolean(activeTuning.value && activeTuning.value.status !== 'awaiting_approval'),
+)
+const hasOngoingFlowStep = computed(() =>
+  steps.value.some((step) => step.state === 'running'),
+)
+const running = computed(() =>
+  Boolean(
+    active.value ||
+    isRunning.value ||
+    currentWorkspaceFlowExecutionActive.value ||
+    autopilotExecuting.value ||
+    tuningExecuting.value ||
+    hasOngoingFlowStep.value,
+  ),
+)
+const workspaceBusy = computed(() => running.value || actionPending.value)
+const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
 const overviewSteps = computed(() => sectionData(overview.value?.flow)?.steps ?? [])
 const persistedRoot = computed(() =>
   rootFailure(overviewSteps.value, latest.value?.error?.step),
@@ -718,7 +851,8 @@ const journey = computed(() =>
     ),
     manualMacroBlocked: manualMacroBlocked.value,
     failed:
-      latest.value?.state === 'failed' || (!latest.value && Boolean(persistedRoot.value)),
+      (latest.value?.state === 'failed' && !isStoppedOperation(latest.value)) ||
+      (!latest.value && Boolean(persistedRoot.value)),
   }),
 )
 watch(
@@ -760,31 +894,16 @@ watch(
       macroAutoLaunchNotice.value = opened
         ? label(
             'Chip Viewer opened. Arrange macros and click Save & Resume Flow.',
-            '已自动打开 Chip Viewer。摆放完成后点击「Save & Resume Flow」即可继续流程。',
+            '已自动打开版图视图。摆放完成后点击「Save & Resume Flow」即可继续流程。',
           )
         : label(
             'Could not auto-open Chip Viewer. Click to launch manually.',
-            '未能自动打开 Chip Viewer，请点击手动打开。',
+            '未能自动打开版图视图，请点击手动打开。',
           )
     })()
   },
   { immediate: true },
 )
-const studio = useWorkbenchStudioMeta({
-  path: workspacePath,
-  sessionId: () => workspaceSession.value.sessionId,
-  identity: computed(() => overview.value?.identity),
-  manifest,
-  report,
-})
-const {
-  context: projectContext,
-  workspaceId: studioWorkspaceId,
-  metadata: studioMetadata,
-  saving: savingAnnotation,
-  annotation,
-  snapshots,
-} = studio
 const baselineId = computed(
   () =>
     manifest.value?.qor_baseline?.workspace_id ??
@@ -797,9 +916,28 @@ const baselineWorkspacePath = computed(
       ({ workspace_id }) => workspace_id === baselineId.value,
     )?.workspace_path,
 )
-const projectRoot = computed(
-  () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
+const closureRecommended = computed(() =>
+  shouldRecommendClosure(
+    specMetrics.value,
+    recipeMetrics.value.utilization,
+    recipeMetrics.value.overflow,
+  ),
 )
+function openAiTools() {
+  const tuning = activeTuning.value?.sessionId
+  void router.push({
+    path: '/workspace/ai-tools',
+    ...(tuning ? { query: { tuning } } : {}),
+  })
+}
+function openAutopilot() {
+  if (activeAutopilot.value)
+    void router.push({
+      path: '/workspace/autopilot',
+      query: { session: activeAutopilot.value.sessionId },
+    })
+  else void router.push('/workspace/autopilot')
+}
 const {
   result: readiness,
   busy: checking,
@@ -893,16 +1031,18 @@ const recipeSweep = computed(() => {
   }
 })
 
-const { forkWorkspace, forkRecipe } = useWorkbenchFork({
-  nodes,
-  forkTargets,
-  manifest,
-  readPreflight,
-  busy,
-  openProjectHub,
-  report,
-  forkFromStep,
-})
+const { forkWorkspace, forkRecipe, canForkSuggestion, forkSuggestion } = useWorkbenchFork(
+  {
+    nodes,
+    forkTargets,
+    manifest,
+    readPreflight,
+    busy,
+    openProjectHub,
+    report,
+    forkFromStep,
+  },
+)
 const canRunStep = computed(() => {
   const selected = stepToken(selectedNode.value?.id ?? '')
   if (selected === 'harden' || selected === 'signoff') {
@@ -1060,6 +1200,7 @@ const resumable = computed(() => {
 })
 const headerStatus = computed(() => {
   if (journey.value.state === 'running') return 'running'
+  if (latest.value?.state === 'cancelled' || journey.value.stopped) return 'cancelled'
   if (journey.value.awaitingMacros) return 'awaiting_manual_macros'
   if (stopped.value) return 'stopped'
   if (journey.value.state === 'failed') return 'failed'
@@ -1077,7 +1218,7 @@ watch([headerStatus, issues], ([status, currentIssues]) => {
     statusPanel.value = undefined
 })
 const statusStep = computed(() =>
-  headerStatus.value === 'stopped'
+  headerStatus.value === 'stopped' || headerStatus.value === 'cancelled'
     ? journey.value.stopped?.id || latest.value?.currentStep || latest.value?.step
     : diagnosis.value?.causeStep || diagnosis.value?.step,
 )
@@ -1094,7 +1235,7 @@ const statusDetail = computed(() => {
         macroAutoLaunchNotice.value ||
         label(
           'Open Chip Viewer to place macros, then select Save & Resume Flow.',
-          '打开 Chip Viewer 摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
+          '打开版图视图摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
         )
       )
     case 'failed':
@@ -1102,6 +1243,7 @@ const statusDetail = computed(() => {
         .filter(Boolean)
         .join(' · ')
     case 'stopped':
+    case 'cancelled':
       return [
         statusStepLabel.value,
         latest.value?.error?.message,
@@ -1120,6 +1262,14 @@ function inspectStatus() {
   else if (statusNode.value) inspectDiagnosticStep(statusNode.value.id)
   else if (headerStatus.value === 'failed') statusPanel.value = 'failure'
   else navigate('logs')
+}
+function openAnalysisParameters(step: string) {
+  const name = step === 'timing_opt' ? 'timing_optimization' : step
+  return navigate(
+    'params',
+    undefined,
+    nodes.value.find((node) => sameFlowStepName(node.id, name))?.id ?? name,
+  )
 }
 function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
   if (next !== 'logs') clearLog()
@@ -1186,7 +1336,148 @@ function dismissDrawerOnEscape(event: KeyboardEvent) {
     void navigate('flow')
   }
 }
+let isViewActive = true
+let recoveredOnMount = false
+let externalSyncInFlight = false
+function syncExternalWorkspaceProgress(): void {
+  if (!isViewActive || externalSyncInFlight) return
+  const path = workspacePath.value
+  if (!path || currentProject.value?.designTool === 'frontend') return
+  const status = session.projection?.status
+  if (status === 'loading') return
+  externalSyncInFlight = true
+  const runSync = async () => {
+    if (!isViewActive || workspacePath.value !== path) return
+    if (status === 'idle' || status === 'error' || status === 'stale') {
+      if (typeof session.start === 'function') {
+        await session.start(path, { forceRefresh: true })
+        return
+      }
+    }
+    await session.refresh?.({ silent: true })
+  }
+  void (
+    typeof restoreActiveWorkspaceFileScope === 'function'
+      ? restoreActiveWorkspaceFileScope()
+          .catch(() => undefined)
+          .then(runSync)
+      : runSync()
+  ).finally(() => {
+    externalSyncInFlight = false
+  })
+}
+function recoverBackendWorkspaceSession(): void {
+  if (!isViewActive || recoveredOnMount) return
+  const path = workspacePath.value
+  if (!path || currentProject.value?.designTool === 'frontend') return
+  const status = session.projection?.status
+  const needsRecovery = status === 'idle' || status === 'error' || status === 'stale'
+  const shouldSyncActiveAutopilot = status === 'ready' && Boolean(activeAutopilot.value)
+  if (!needsRecovery && !shouldSyncActiveAutopilot) return
+  recoveredOnMount = true
+  const startRecovery = () => {
+    if (!isViewActive || workspacePath.value !== path) return
+    const latestStatus = session.projection?.status
+    if (latestStatus === 'loading' || latestStatus === 'refreshing') return
+    if (typeof session.start === 'function') {
+      void session.start(path, { forceRefresh: true })
+      return
+    }
+    void session.refresh?.()
+  }
+  if (typeof restoreActiveWorkspaceFileScope === 'function') {
+    void restoreActiveWorkspaceFileScope().finally(startRecovery)
+    return
+  }
+  startRecovery()
+}
+watch(
+  [
+    () => activeAutopilot.value?.sessionId,
+    () => activeAutopilot.value?.status,
+    () => activeAutopilot.value?.round,
+    () => activeAutopilot.value?.seq,
+    () => activeTuning.value?.sessionId,
+    () => activeTuning.value?.status,
+    () => activeTuning.value?.round,
+  ],
+  (
+    [
+      nextAutoId,
+      nextAutoStatus,
+      nextAutoRound,
+      nextAutoSeq,
+      nextTuneId,
+      nextTuneStatus,
+      nextTuneRound,
+    ],
+    [
+      prevAutoId,
+      prevAutoStatus,
+      prevAutoRound,
+      prevAutoSeq,
+      prevTuneId,
+      prevTuneStatus,
+      prevTuneRound,
+    ],
+  ) => {
+    if (!isViewActive) return
+    if (nextAutoId && !prevAutoId && !recoveredOnMount) {
+      if (session.projection?.status === 'ready') {
+        recoverBackendWorkspaceSession()
+        return
+      }
+    }
+    const changed =
+      nextAutoId !== prevAutoId ||
+      nextAutoStatus !== prevAutoStatus ||
+      nextAutoRound !== prevAutoRound ||
+      nextAutoSeq !== prevAutoSeq ||
+      nextTuneId !== prevTuneId ||
+      nextTuneStatus !== prevTuneStatus ||
+      nextTuneRound !== prevTuneRound
+    if (!changed) return
+    if (
+      prevAutoId === undefined &&
+      prevTuneId === undefined &&
+      nextAutoId === undefined &&
+      nextTuneId === undefined
+    )
+      return
+    syncExternalWorkspaceProgress()
+    void readPreflight()
+  },
+)
+watch(revision, (next, previous) => {
+  if (next && previous && next !== previous) void readPreflight()
+})
+const externalFlowActive = computed(
+  () =>
+    autopilotExecuting.value ||
+    tuningExecuting.value ||
+    (hasOngoingFlowStep.value && !active.value && !isRunning.value),
+)
+watch(
+  [externalFlowActive, workspacePath],
+  ([activeExternal, path], _, onCleanup) => {
+    if (!activeExternal || !path || currentProject.value?.designTool === 'frontend')
+      return
+    const timer = setInterval(() => {
+      if (!isViewActive || (typeof document !== 'undefined' && document.hidden)) return
+      void background.refreshRunnerSessions?.()
+      syncExternalWorkspaceProgress()
+    }, 3000)
+    onCleanup(() => clearInterval(timer))
+  },
+  { immediate: true },
+)
 onMounted(() => {
+  isViewActive = true
+  recoveredOnMount = false
+  void background.refreshRunnerSessions?.()
+  void nextTick(() => {
+    recoverBackendWorkspaceSession()
+  })
   document.addEventListener('pointerdown', trackDrawerPointer, true)
   document.addEventListener('pointermove', updateDrawerPointer, true)
   document.addEventListener('pointerup', updateDrawerPointer, true)
@@ -1195,6 +1486,7 @@ onMounted(() => {
   document.addEventListener('keydown', dismissDrawerOnEscape)
 })
 onUnmounted(() => {
+  isViewActive = false
   document.removeEventListener('pointerdown', trackDrawerPointer, true)
   document.removeEventListener('pointermove', updateDrawerPointer, true)
   document.removeEventListener('pointerup', updateDrawerPointer, true)
@@ -1341,7 +1633,7 @@ async function handleViewerResumeFlow(step: string) {
     workspaceSession.value.workspaceRevision = refreshed
   void runAllFlow({ resume: true })
 }
-async function check(mode: 'run' | 'restart' | 'inspect') {
+async function check(mode: 'run' | 'restart' | 'inspect', options: FlowRunOptions = {}) {
   if ((busy.value && mode !== 'inspect') || actionPending.value) return
   const target = workspacePath.value
   const sessionId = workspaceSession.value.sessionId
@@ -1350,9 +1642,8 @@ async function check(mode: 'run' | 'restart' | 'inspect') {
     await readPreflight()
     if (target !== workspacePath.value || sessionId !== workspaceSession.value.sessionId)
       return
-    if (mode === 'run' && !checks.value.length && journey.value.state !== 'finished') {
-      await runAllFlow()
-    } else dialog.value = mode
+    runOptions.value = options
+    dialog.value = mode
   } catch (error) {
     report(error)
   } finally {
@@ -1398,8 +1689,13 @@ async function confirmPreflight() {
       return
     }
     await runAllFlow({
-      rerun: mode === 'restart' || journey.value.state === 'finished',
-      allowStaleResources: checks.value.some(({ id }) => id === 'stale'),
+      ...runOptions.value,
+      ...(mode === 'restart' || (journey.value.state === 'finished' && fullRun.value)
+        ? { rerun: true }
+        : {}),
+      ...(checks.value.some(({ id }) => id === 'stale')
+        ? { allowStaleResources: true }
+        : {}),
     })
   } catch (error) {
     report(error)
@@ -1431,6 +1727,7 @@ const {
   context: diagnosticContext,
   repair,
   configKey,
+  ask,
   bundle,
   jump,
 } = useDiagnosticActions({
@@ -1454,10 +1751,12 @@ async function refreshRepair() {
     report,
   )
 }
-async function openRepairedWorkspace(id: string) {
+async function openRepairedWorkspace(id: string, signoff = false) {
   const original = workspacePath.value
   await readPreflight()
-  if (original === workspacePath.value) await switchWorkspace(id)
+  if (original !== workspacePath.value) return
+  await switchWorkspace(id)
+  if (signoff && studioWorkspaceId.value === id) await navigate('signoff')
 }
 function openCustomizedRepair(action: RemediationAction) {
   if (!diagnosticContext.value) return
@@ -1592,7 +1891,7 @@ function action(
 ) {
   if (id === 'run') void check(stopped.value ? 'restart' : 'run')
   if (id === 'preflight') void check('inspect')
-  if (id === 'resume' && !busy.value) void runAllFlow({ resume: true })
+  if (id === 'resume' && !busy.value) void check('run', { resume: true })
   if (id === 'range' && !busy.value) rangeOpen.value = true
   if (id === 'reset' && !busy.value) dialog.value = 'reset'
   if (id === 'fork' && !busy.value) void forkWorkspace()
@@ -1608,15 +1907,15 @@ function runStep(action: StepRunAction) {
   if (!step || busy.value || !canRunStep.value) return
   if (action === 'runOnly') void runFlow({ step: step.id })
   else if (action === 'force') void runFlow({ step: step.id, rerun: true })
-  else if (action === 'runFrom') void runAllFlow({ fromStep: step.id })
-  else if (action === 'runTo') void runAllFlow({ toStep: step.id })
+  else if (action === 'runFrom') void check('run', { fromStep: step.id })
+  else if (action === 'runTo') void check('run', { toStep: step.id })
 }
 function runRange(from: string, to: string) {
   rangeOpen.value = false
   if (busy.value) return
   const start = steps.value.findIndex(({ id }) => id === from)
   if (start < 0 || steps.value.findIndex(({ id }) => id === to) < start) return
-  void runAllFlow({ fromStep: from, toStep: to })
+  void check('run', { fromStep: from, toStep: to })
 }
 function forkSelected() {
   const step = selectedNode.value

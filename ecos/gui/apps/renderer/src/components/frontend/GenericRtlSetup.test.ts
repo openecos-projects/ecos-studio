@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
+import { useI18n } from '@/i18n'
 import GenericRtlSetup from './GenericRtlSetup.vue'
 
 const pickRtlSources = vi.hoisted(() => vi.fn())
@@ -108,4 +109,28 @@ it('merges overlapping folders in selection order and resets import options for 
   expect(form.emitted('update:rtlFiles')?.[1]).toEqual([[]])
   expect(form.text()).not.toContain('Keep folder structure')
   form.unmount()
+})
+
+it('switches import labels without translating user source paths', async () => {
+  const { locale, setLocale } = useI18n()
+  const previous = locale.value
+  const file = '/projects/Copy/Link.sv'
+  const form = mount(GenericRtlSetup, {
+    props: { topModule: 'dut', clock: '', frequency: 100, rtlFiles: [file], issues: [] },
+  })
+  try {
+    setLocale('zh-CN')
+    await flushPromises()
+    expect(form.text()).toContain('添加文件夹')
+    expect(form.get('[role=group]').text()).toContain('链接')
+    expect(form.get('[data-user-content]').attributes('title')).toBe(file)
+    expect(form.get('[data-user-content]').text()).toContain('Copy/Link.sv')
+    setLocale('en')
+    await flushPromises()
+    expect(form.text()).toContain('Add Folders')
+    expect(form.get('[role=group]').text()).toContain('Link')
+  } finally {
+    form.unmount()
+    setLocale(previous)
+  }
 })

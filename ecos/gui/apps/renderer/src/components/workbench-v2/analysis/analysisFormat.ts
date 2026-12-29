@@ -1,9 +1,10 @@
+import { formatLocale } from '@/i18n/messages'
 type Value = number | null | undefined
 export const dash = '—'
 export function num(v: Value, digits = 3): string {
   if (v == null || !Number.isFinite(v)) return dash
   if (v !== 0 && Math.abs(v) < 10 ** -digits) return v.toExponential(2)
-  return v.toLocaleString('en-US', { maximumFractionDigits: digits })
+  return v.toLocaleString(formatLocale(), { maximumFractionDigits: digits })
 }
 export function unit(v: Value, u: string, digits = 3) {
   const n = num(v, digits)
@@ -48,4 +49,11 @@ export function duration(s: Value) {
     (rounded % 60) +
     's'
   )
+}
+
+export function ratioOrPct(cellPct: Value, netPct: Value) {
+  const factor = cellPct != null && netPct != null && cellPct + netPct <= 1.05 ? 100 : 1
+  return [cellPct, netPct]
+    .map((value) => pct(value == null ? null : value * factor))
+    .join(' / ')
 }

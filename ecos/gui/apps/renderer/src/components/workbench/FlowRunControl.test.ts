@@ -1,8 +1,5 @@
 // @vitest-environment happy-dom
 
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import { StateEnum } from '@/api/type'
@@ -93,11 +90,6 @@ vi.mock('@/composables/useWorkspace', () => ({
 
 import FlowRunControl from './FlowRunControl.vue'
 
-const source = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), 'FlowRunControl.vue'),
-  'utf8',
-)
-
 const viewerState: ChipViewerStateEvent = {
   open: true,
   workspacePath: '/work/demo',
@@ -129,11 +121,6 @@ describe('FlowRunControl', () => {
     reloadSnapshot.mockReset()
     viewerStatus.mockReset().mockResolvedValue({ open: false, saving: false })
     runStep.mockReset().mockResolvedValue(null)
-  })
-
-  it('starts the flow without owning Agent artifact capture', () => {
-    expect(source).not.toContain('startFlowRunArtifactCapture')
-    expect(source).not.toContain('useFlowRunArtifacts')
   })
 
   it('stops only an active, cancelable operation in the selected workspace', async () => {

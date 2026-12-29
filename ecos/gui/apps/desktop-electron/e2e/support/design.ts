@@ -1,5 +1,5 @@
-import { cp, mkdir, readFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { copyFile, cp, mkdir, readFile } from 'node:fs/promises'
+import { basename, extname, join, resolve } from 'node:path'
 import { parse } from 'smol-toml'
 import { repoRoot } from './launch'
 
@@ -50,6 +50,7 @@ interface EccTomlDesign {
     name?: string
     top?: string
     rtl?: string[]
+    sdc?: string
     clock_port?: string
     frequency_mhz?: number
   }
@@ -82,15 +83,18 @@ export async function prepareDesignProject(
   const rtlImport: E2EDesignRtlImport = filelistPath
     ? { filelist: filelistPath }
     : { verilog: rtlPaths.filter((path) => roleFor(path) === 'rtl') }
-  // Non-RTL declarations (e.g. an .sdc listed alongside the RTL) stay
-  // workspace-level inputs pointing at the staged source copy.
-  const inputs = rtlPaths
-    .filter((path) => !filelistPath && roleFor(path) === 'sdc')
-    .map((path, index) => ({
-      inputId: `src-${index + 1}`,
-      role: 'sdc',
-      path,
-    }))
+  // A design can reference a shared timing file outside its own directory.
+  // Stage that file explicitly so the workspace uses the case's clock names.
+  const inputs: E2EDesignInput[] = []
+  if (design.sdc) {
+    const path = join(workRoot, `${name}-timing${extname(design.sdc)}`)
+    await copyFile(resolve(designDir, design.sdc), path)
+    inputs.push({ inputId: 'timing', role: 'sdc', path })
+  } else if (!filelistPath) {
+    for (const path of rtlPaths.filter((path) => roleFor(path) === 'sdc')) {
+      inputs.push({ inputId: `src-${inputs.length + 1}`, role: 'sdc', path })
+    }
+  }
 
   const parameters: Record<string, unknown> = {}
   for (const [section, values] of Object.entries(toml.params ?? {})) {

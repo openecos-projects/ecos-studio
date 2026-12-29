@@ -2,7 +2,9 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "place.target_overflow",
   "tool": {
-    "name": "DREAMPlace"
+    "name": "DREAMPlace",
+    "revision": "ecc.agent.dreamplace_parameter_observer.v3",
+    "source_sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
   },
   "stage": "place",
   "surface": {
@@ -22,9 +24,7 @@
       0.13, 0.14, 0.16, 0.2, 0.3, 0.4, 0.5, 0.75
     ]
   },
-  "write_mapping": {
-    "kind": "identity"
-  },
+  "write_mapping": { "kind": "identity" },
   "consumers": [
     {
       "consumer_id": "dreamplace.overflow_predicate",
@@ -38,6 +38,14 @@
   ],
   "runtime_probe_ids": ["dreamplace.overflow_predicate"],
   "source_spans": [
+    {
+      "span_id": "dreamplace.target_overflow.report",
+      "role": "runtime_report_producer",
+      "file": "ecc/agent/data/parameter_runtime_observer.py",
+      "start": 1,
+      "end": 349,
+      "sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+    },
     {
       "span_id": "dreamplace.target_overflow.stop_predicate",
       "role": "native_predicate",
@@ -55,9 +63,7 @@
       "sha256": "sha256:fb4aeb7734d852cb3da7d1efb3a98ba280b7bddf9bd3cbd150d2f8c19c1174a9"
     }
   ],
-  "review": {
-    "status": "source-audited"
-  },
+  "review": { "status": "source-audited" },
   "runtime_semantics": {
     "mechanism": "Effectiveness is determined only by final placement overflow being strictly below the actual stop_overflow threshold; reading the threshold alone is insufficient.",
     "source_span_ids": [

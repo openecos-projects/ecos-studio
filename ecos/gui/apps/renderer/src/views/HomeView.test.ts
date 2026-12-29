@@ -34,6 +34,15 @@ import {
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
 import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 
+const runnerSessions = ref<
+  {
+    kind: string
+    projectRoot: string
+    workspaceId: string
+    status: string
+    sessionId: string
+  }[]
+>([])
 const workspacePath = '/projects/demo/ws_0001'
 const workspaceHandle = 'handle-demo'
 const projectRoot = '/projects/demo'
@@ -45,6 +54,10 @@ const workspaceSession = ref({
 })
 const openProject = vi.fn()
 const refresh = vi.fn()
+const sessionStart = vi.fn()
+const sessionStatus = ref<
+  'idle' | 'loading' | 'refreshing' | 'ready' | 'stale' | 'error' | undefined
+>(undefined)
 const runFlow = vi.fn()
 const runAllFlow = vi.fn()
 const running = ref(false)
@@ -152,7 +165,11 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => ({
     workspaceContextId: 'demo',
     refresh,
+    start: sessionStart,
     projection: {
+      get status() {
+        return sessionStatus.value
+      },
       get data() {
         return overview.value
       },
@@ -160,7 +177,10 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
   }),
 }))
 vi.mock('@/stores/backgroundOperationStore', () => ({
-  useBackgroundOperationStore: () => ({ operations: [] }),
+  useBackgroundOperationStore: () => ({
+    operations: [],
+    runnerSessions: runnerSessions.value,
+  }),
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => running.value,
@@ -216,12 +236,15 @@ beforeEach(() => {
   resetSharedFlowLogWorkspaceState()
   vi.unstubAllGlobals()
   manifest.value = null
+  runnerSessions.value = []
   outcomes.length = 0
   desktop.diagnostics.checkWorkspaceReadiness.mockReset()
   currentProject.value = { path: workspacePath }
   running.value = false
   openProject.mockReset()
   refresh.mockReset()
+  sessionStart.mockReset()
+  sessionStatus.value = undefined
   runFlow.mockReset()
   workspaceSession.value.workspaceRevision = 1
   runAllFlow.mockReset()
@@ -268,6 +291,7 @@ async function render(query = '?keep=1', withFlowCards = false) {
     routes: [
       { path: '/workspace', component: HomeView },
       { path: '/workspace/projects', component: { template: '<div />' } },
+      { path: '/workspace/ai-tools', component: { template: '<div />' } },
     ],
   })
   await router.push('/workspace' + query)
@@ -297,6 +321,67 @@ async function render(query = '?keep=1', withFlowCards = false) {
   await flushPromises()
   return { wrapper, router }
 }
+
+it.each([false, true])(
+  'opens dedicated AI tools from Flow with active tuning %s',
+  async (active) => {
+    managedProject()
+    if (active)
+      runnerSessions.value = [
+        {
+          kind: 'tuning',
+          projectRoot: '/different',
+          workspaceId: 'ws_0001',
+          status: 'running',
+          sessionId: 'other-project',
+        },
+        {
+          kind: 'tuning',
+          projectRoot,
+          workspaceId: 'elsewhere',
+          status: 'running',
+          sessionId: 'other-workspace',
+        },
+        {
+          kind: 'tuning',
+          projectRoot,
+          workspaceId: 'ws_0001',
+          status: 'cancelled',
+          sessionId: 'finished',
+        },
+        {
+          kind: 'tuning',
+          projectRoot,
+          workspaceId: 'ws_0001',
+          status: 'awaiting_approval',
+          sessionId: 'tune-42',
+        },
+      ]
+    const { wrapper, router } = await render('?tab=flow')
+    try {
+      expect(wrapper.find('.tools-disclosure').exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'DesktopAutoTuningSection' }).exists()).toBe(
+        false,
+      )
+      expect(wrapper.findComponent({ name: 'DesktopAutoClosureSection' }).exists()).toBe(
+        false,
+      )
+      expect(wrapper.findComponent(WorkspaceFlowDashboard).exists()).toBe(true)
+      const button = wrapper.get('.ai-tools-entry')
+      expect(button.text()).toContain('AI tuning and convergence')
+      expect(button.text().includes('Pending approval')).toBe(active)
+      await button.trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value).toMatchObject({
+        path: '/workspace/ai-tools',
+        query: active ? { tuning: 'tune-42' } : {},
+      })
+      expect(runAllFlow).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 function layoutThumbnail(step: string): HomeLayoutThumbnail {
   return {
@@ -1233,7 +1318,7 @@ const gcdParameters = {
 }
 
 it.each([undefined, false])(
-  'runs the full flow directly after pre-floorplan with manual macro placement set to %s',
+  'reviews the full flow after pre-floorplan with manual macro placement set to %s',
   async (manualMacroPlacement) => {
     vi.stubGlobal('ecosDesktop', desktop)
     vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
@@ -1254,8 +1339,11 @@ it.each([undefined, false])(
       await wrapper.get('.flow-run-start-button').trigger('click')
       await flushPromises()
       expect.soft(wrapper.text()).not.toContain('Awaiting manual macro placement')
-      expect.soft(wrapper.find('[aria-label="Preflight Check"]').exists()).toBe(false)
-      expect(runAllFlow).toHaveBeenCalledExactlyOnceWith()
+      expect(runAllFlow).not.toHaveBeenCalled()
+      await wrapper
+        .get('[aria-label="Preflight Check"] button.wb-primary')
+        .trigger('click')
+      expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({})
     } finally {
       wrapper.unmount()
     }
@@ -1305,8 +1393,8 @@ it('sets the passing workspace as the project baseline in one click', async () =
     expect(wrapper.getComponent(WorkspaceFlowDashboard).props('minimalToolbar')).toBe(
       true,
     )
-    expect(wrapper.find('.workbench-command-actions button').text()).toBe('Run Full Flow')
-    expect(wrapper.findAll('.workbench-command-actions > button')).toHaveLength(1)
+    expect(wrapper.get('.flow-run-start-button').text()).toBe('Run Full Flow')
+    expect(wrapper.findAll('.workbench-command-actions > button')).toHaveLength(2)
 
     outcomes.push(completedRun)
     emitStepEvent('flow.completed', 'sta')
@@ -1598,7 +1686,7 @@ it('keeps design spec read-only in the workspace drawer and routes editing to Pr
   }
 })
 
-it('offers Resume for a stopped workspace loaded from disk', async () => {
+it('offers Resume for a cancelled workspace loaded from disk', async () => {
   projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'cancelled', order: 1 }]
   const { wrapper } = await render()
   try {
@@ -1606,8 +1694,8 @@ it('offers Resume for a stopped workspace loaded from disk', async () => {
       wrapper
         .findAll('.workbench-command-actions > button')
         .map((button) => button.text()),
-    ).toEqual(['Run Full Flow', 'Resume'])
-    expect(wrapper.get('.run-status').text()).toContain('Run stopped')
+    ).toEqual(['AI tuning and convergence', 'Run Full Flow', 'Resume'])
+    expect(wrapper.get('.run-status').text()).toContain('Cancelled')
     expect(wrapper.get('.run-status').attributes('title')).toContain('STA')
     await wrapper.get('.run-status').trigger('click')
     await flushPromises()
@@ -1780,6 +1868,8 @@ it('dispatches the four managed run actions for the selected persisted step', as
   projectedSteps.value = [
     { stepId: 'synthesis', name: 'Synthesis', state: 'not-started', order: 1 },
   ]
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue(gcdParameters)
   const { wrapper } = await render('?tab=flow&step=synthesis')
   try {
     const drawer = wrapper.getComponent(StepDetailDrawer)
@@ -1799,6 +1889,13 @@ it('dispatches the four managed run actions for the selected persisted step', as
         .findAll('button')
         .find((button) => button.text() === label)!
         .trigger('click')
+      if (label.startsWith('Run ')) {
+        await flushPromises()
+        await wrapper
+          .get('[aria-label="Preflight Check"] button.wb-primary')
+          .trigger('click')
+        await flushPromises()
+      }
     }
     expect(runAllFlow.mock.calls).toEqual([
       [{ fromStep: 'synthesis' }],
@@ -1807,5 +1904,119 @@ it('dispatches the four managed run actions for the selected persisted step', as
     expect(runFlow).toHaveBeenLastCalledWith({ step: 'synthesis', rerun: true })
   } finally {
     wrapper.unmount()
+  }
+})
+
+it.each(['idle', 'error', 'stale'] as const)(
+  'recovers a %s backend workspace session when HomeView mounts',
+  async (status) => {
+    sessionStatus.value = status
+    const { wrapper } = await render('?tab=flow')
+    try {
+      expect(sessionStart).toHaveBeenCalledExactlyOnceWith(workspacePath, {
+        forceRefresh: true,
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it('refreshes a ready backend workspace session on mount when AI Autopilot is active', async () => {
+  managedProject()
+  sessionStatus.value = 'ready'
+  runnerSessions.value = [
+    {
+      kind: 'autopilot',
+      projectRoot,
+      workspaceId: 'ws_0001',
+      status: 'repairing',
+      sessionId: 'ap-1',
+    },
+  ]
+  const { wrapper } = await render('?tab=flow')
+  try {
+    expect(sessionStart).toHaveBeenCalledExactlyOnceWith(workspacePath, {
+      forceRefresh: true,
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('treats an actively running detached AI Autopilot as running and live-polls workspace progress', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    managedProject()
+    sessionStatus.value = 'ready'
+    overview.value = {
+      identity: { workspaceName: 'NPC' },
+      revision: {
+        status: 'ready',
+        data: { workspaceId: 'ws_0001', workspaceRevision: 55 },
+        issues: [],
+      },
+      configuration: {
+        status: 'ready',
+        data: {
+          pdk: 'ics55',
+          design: 'NPC',
+          topModule: 'NPC',
+          clock: 'clock',
+          frequencyMaxMhz: 85,
+          dieArea: 32000,
+          coreUtilization: 0.55,
+          maxFanout: 12,
+          mpcDisplayName: null,
+          mpcConstraints: null,
+        },
+        issues: [],
+      },
+      flow: {
+        status: 'ready',
+        data: {
+          steps: [
+            { stepId: 'synthesis', name: 'Synthesis', state: 'succeeded', order: 0 },
+            { stepId: 'placement', name: 'Placement', state: 'running', order: 1 },
+            { stepId: 'sta', name: 'STA', state: 'not-started', order: 2 },
+          ],
+        },
+        issues: [],
+      },
+    }
+    projectedSteps.value = [
+      { stepId: 'synthesis', name: 'Synthesis', state: 'succeeded', order: 0 },
+      { stepId: 'placement', name: 'Placement', state: 'running', order: 1 },
+      { stepId: 'sta', name: 'STA', state: 'not-started', order: 2 },
+    ]
+    outcomes.push({
+      ...completedRun,
+      state: 'failed',
+      currentStep: 'sta',
+      error: { code: 'flow_failed', message: 'Old STA failure', step: 'sta' },
+    })
+    runnerSessions.value = [
+      {
+        kind: 'autopilot',
+        projectRoot,
+        workspaceId: 'ws_0001',
+        status: 'repairing',
+        sessionId: 'ap-repair-2',
+      },
+    ]
+    const { wrapper } = await render('?tab=flow')
+    try {
+      const header = wrapper.getComponent(WorkspaceWorkbenchHeader)
+      expect(header.props('status')).toBe('running')
+      expect(header.props('frequency')).toBe(85)
+      expect(header.props('busy')).toBe(true)
+      refresh.mockClear()
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(refresh).toHaveBeenCalledWith({ silent: true })
+    } finally {
+      wrapper.unmount()
+    }
+  } finally {
+    vi.useRealTimers()
   }
 })

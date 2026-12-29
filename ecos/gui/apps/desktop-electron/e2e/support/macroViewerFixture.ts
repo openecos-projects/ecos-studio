@@ -59,12 +59,12 @@ export async function macroViewerFixture(scenario: string, macroCount: 0 | 2 = 2
         ),
       )
       const def = gunzipSync(await readFile(geometry.defPath)).toString('utf8')
-      // ICsprout55 core7 sites are 200 x 1400 DBU. The native placer
+      // ICsprout55 SC9T_site sites are 200 x 1800 DBU. The native placer
       // derives the legal core from ROW records when it consumes the Tcl.
       const rows = Array.from(
-        { length: 32 },
+        { length: 25 },
         (_, i) =>
-          `ROW ROW_${i} core7 2000 ${2000 + i * 1400} ${i % 2 ? 'N' : 'FS'} DO 180 BY 1 STEP 200 0 ;`,
+          `ROW ROW_${i} SC9T_site 2000 ${2000 + i * 1800} ${i % 2 ? 'N' : 'FS'} DO 180 BY 1 STEP 200 0 ;`,
       ).join('\n')
       const floorplan = def
         .replace(/^COMPONENTS /m, rows + '\nCOMPONENTS ')

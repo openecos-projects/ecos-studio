@@ -192,7 +192,98 @@ function service() {
   return runtime
 }
 
+describe('ICS55 EMIR workspace settings', () => {
+  const key = 'emir.technology_file_path'
+  it.each([
+    [undefined, 'detected'],
+    ['', 'detected'],
+    [null, 'detected'],
+    ['/old/ws/config/ics55_synthetic.tech', 'detected'],
+    ['/user/chosen.tech', 'explicit'],
+    ['/test/fixtures/emir/ics55_synthetic.tech', 'explicit'],
+    [undefined, 'missing'],
+    [undefined, 'directory'],
+    [undefined, 'inherited'],
+    [undefined, 'other PDK'],
+    [undefined, 'short flow'],
+  ] as const)('handles %s (%s) during preview and creation', async (path, scenario) => {
+    const root = await existingProject()
+    const pdk = join(root, 'selected PDK')
+    const tech = join(pdk, 'techfile/tech/ICsprout55_TYP.tech')
+    await mkdir(dirname(tech), { recursive: true })
+    if (scenario === 'directory') await mkdir(tech)
+    else if (scenario !== 'missing') await writeFile(tech, '')
+    if (scenario === 'inherited')
+      await writeFile(
+        join(root, 'ecc.toml'),
+        '[params.emir]\ntechnology_file_path = "/custom/process.tech"\n',
+      )
+    const input = request(root)
+    input.workspaceBindings.pdk = { root: pdk }
+    if (scenario === 'other PDK') input.workspaceSpec.pdk = { familyId: 'other' }
+    if (scenario !== 'short flow')
+      input.workspaceSpec.flow = {
+        flowId: 'rtl2gds',
+        fromStepId: 'synthesis',
+        throughStepId: 'Harden',
+      }
+    if (path !== undefined) input.workspaceSpec.parameters = { [key]: path }
+    const commands = mockCli(eccEffect)
+    const runtime = service()
+    const { commandId: _id, ...check } = input
+    expect((await runtime.validateWorkspaceCreate(check)).availability).toBe('checked')
+    await runtime.createWorkspace(input)
+    const creates = commands.filter(([group]) => group === 'workspace')
+    expect(creates).toHaveLength(2)
+    for (const args of creates) {
+      const expected = scenario === 'detected' ? tech : path
+      expect(args.filter((arg) => arg.startsWith(key + '='))).toEqual(
+        expected ? [key + '=' + expected] : [],
+      )
+    }
+  })
+})
+
 describe('ECC CLI Workspace creation validation', () => {
+  it('reports only create, derive and refresh command IDs and none for a missing or invalid ledger', async () => {
+    const root = await existingProject()
+    const home = join(root, 'home')
+    await mkdir(home)
+    const ledger = join(home, 'workspace-commands.json')
+    const identity = { workspaceId: 'ws_1', workspaceRevision: 1 }
+    vi.spyOn(
+      await import('./engineeringSnapshotReader'),
+      'readPersistedEngineeringSnapshot',
+    ).mockResolvedValue(identity as never)
+    const runtime = service()
+    for (const content of [undefined, '{', '{"schemaVersion":1,"commands":[]}']) {
+      if (content !== undefined) await writeFile(ledger, content)
+      await expect(runtime.inspectWorkspaceIdentity(root)).resolves.toEqual({
+        ...identity,
+        createCommandIds: [],
+      })
+    }
+    await writeFile(
+      ledger,
+      JSON.stringify({
+        schemaVersion: 1,
+        commands: {
+          first: { metadata: { operation: 'create' } },
+          fork: { metadata: { operation: 'derive' } },
+          replace: { metadata: { operation: 'refresh' } },
+          update: { metadata: { operation: 'update' } },
+          delete: { metadata: { operation: 'delete' } },
+          invalid: null,
+          second: { metadata: { operation: 'create' } },
+        },
+      }),
+    )
+    await expect(runtime.inspectWorkspaceIdentity(root)).resolves.toEqual({
+      ...identity,
+      createCommandIds: ['first', 'fork', 'replace', 'second'],
+    })
+  })
+
   it('derives a Workspace with inherited inputs and only a PDK binding', async () => {
     const root = await existingProject()
     const input = request(root, {
@@ -209,6 +300,36 @@ describe('ECC CLI Workspace creation validation', () => {
     expect(runtime.openWorkspace).toHaveBeenCalledWith({
       directory: input.targetDirectory,
     })
+  })
+
+  it('applies a reviewed hold setting to the derived workspace only', async () => {
+    const root = await existingProject()
+    const input = request(root, {
+      deriveFrom: { workspaceId: 'ws_active' },
+      workspaceBindings: { pdk: { root: '/pdks/ics55' } },
+    })
+    delete input.workspaceSpec.inputs
+    input.workspaceSpec.flow = {
+      flowId: 'rtl2gds',
+      fromStepId: 'timing_optimization',
+      throughStepId: 'harden',
+    }
+    input.workspaceSpec.parameters = { 'timing_opt.hold_margin': 0.07 }
+    const commands = mockCli(() => '')
+    await service().createWorkspace(input)
+    expect(commands[0]?.slice(0, 4)).toEqual(['workspace', 'derive', 'ws_active', 'ws_1'])
+    expect(commands[0]).toContain('timing_optimization')
+    expect(commands[0]).not.toContain('--set')
+    expect(commands[1]?.slice(0, 2)).toEqual(['param', 'apply'])
+    expect(commands[1]).toEqual(
+      expect.arrayContaining([
+        '--workspace',
+        'ws_1',
+        '--set',
+        'timing_opt.hold_margin=0.07',
+      ]),
+    )
+    expect(commands[1]).not.toContain('ws_active')
   })
 
   it('rejects a derived Workspace with declared inputs and no input bindings', async () => {

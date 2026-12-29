@@ -1,5 +1,5 @@
 <template>
-  <section class="flow-status-strip" aria-label="Flow execution status">
+  <section class="flow-status-strip" :aria-label="ui('Flow execution status')">
     <header class="flow-status-header">
       <div class="flow-status-heading">
         <i class="ri-git-branch-line" aria-hidden="true" />
@@ -20,21 +20,26 @@
           class="flow-status-node"
           :class="[`is-${node.status}`, { 'is-selected': node.id === selectedId }]"
           :aria-pressed="node.id === selectedId"
-          :title="`${node.label}: ${statusLabel(node.status)}`"
+          :title="`${stepTitleFor(node.label)}: ${statusLabel(node.status)}`"
           @click="selectNode(node.id)"
         >
           <span class="flow-status-node-mark" aria-hidden="true">
             <i :class="statusIcon(node.status)" />
           </span>
-          <span class="flow-status-node-label">{{ node.label }}</span>
+          <span class="flow-status-node-label">{{ stepTitleFor(node.label) }}</span>
         </button>
       </div>
-      <div v-else class="flow-status-empty">No flow steps are available yet.</div>
+      <div v-else class="flow-status-empty">
+        {{ ui('No flow steps are available yet.') }}
+      </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import {
   initialSelectedNodeId,

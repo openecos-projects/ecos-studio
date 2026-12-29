@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { clockDeclarations } from './useClockInspector'
 import { studioSourcesApi } from '@/api/studioSources'
 import { useI18n } from '@/i18n'
 import {
   reciprocalClockValue,
   rewritePrimaryClockPeriod,
   type inspectClockConstraint,
-} from './clockInspector'
+} from '@ecos-studio/shared'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
 const props = defineProps<{
@@ -35,6 +36,7 @@ const { locale } = useI18n()
 const label = (en: string, zh: string) => (locale.value === 'zh-CN' ? zh : en)
 const frequency = ref(format(props.frequency))
 const period = ref(format(reciprocalClockValue(props.frequency)))
+const clocks = computed(() => clockDeclarations(props.rawContent))
 const targetPeriod = computed(() => reciprocalClockValue(props.frequency))
 const requestedPeriod = ref<number | null>(null)
 const saving = ref(false)
@@ -166,6 +168,13 @@ async function save() {
           {{ w('constrainedClock') }} · {{ format(constraint.periodNs) }} ns ·
           {{ format(reciprocalClockValue(constraint.periodNs)) }} MHz
         </span>
+      </div>
+      <div v-for="(clock, i) in clocks" :key="i" class="wb-row">
+        <span class="wb-pill">{{
+          clock.generated ? label('Generated', '生成时钟') : label('Primary', '主时钟')
+        }}</span>
+        <strong>{{ clock.name }}</strong>
+        <code>{{ clock.definition }}</code>
       </div>
       <p class="wb-muted">{{ w('clockRule') }}</p>
       <div class="wb-row">

@@ -1,6 +1,22 @@
 import { expect, it } from 'vitest'
 import { fixture } from './fixture'
 
+it('keeps zero VDD drop and VSS ground bounce distinct without a legacy aggregate', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('emir_ecc/feature/emir.step.json', {
+    emir: {
+      emir_vdd_worst_drop_ratio: 0,
+      emir_vss_worst_bounce_ratio: 0.04,
+    },
+  })
+  expect((await read('power')).power?.emir).toMatchObject({
+    available: true,
+    vddWorstDropRatio: 0,
+    vssWorstBounceRatio: 0.04,
+    irDropRatio: 0.04,
+  })
+})
+
 it('prefers structured power and EMIR fields, including explicit zero and empty results', async (ctx) => {
   const { put, read } = await fixture(ctx)
   await put('19_power_analysis_ecc/feature/power_analysis.step.json', {

@@ -1,5 +1,15 @@
 import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
-import type { QorScoringEngine } from './qorReport.ts'
+import type {
+  QorReportBottleneckClass,
+  QorReportEarlyWarningSeverity,
+  QorReportFailureDomain,
+  QorReportFeasibilityVerdict,
+  QorReportParamPatch,
+  QorReportPowerAdvisoryBand,
+  QorReportPowerReferenceKind,
+  QorReportPriorsMatchLevel,
+  QorScoringEngine,
+} from './qorReport.ts'
 import type {
   EccWorkspaceHandleRequest,
   EccWorkspaceStepOutputsResult,
@@ -332,6 +342,34 @@ export interface EccRuntimeStartStepRequest extends EccRuntimeStartFlowRequest {
   step: string
 }
 
+export interface EccCandidatePatchItem {
+  knob_id: string
+  value: unknown
+}
+
+export interface EccCandidateCapabilitiesRequest extends EccWorkspaceHandleRequest {}
+
+export interface EccCandidateCapabilitiesResult {
+  registrySha256?: string
+  schema: string
+  schemaVersion: number
+  targets: Record<string, unknown>[]
+}
+
+export interface EccCandidateRerunRequest extends EccWorkspaceMutationRequest {
+  candidateId: string
+  contextSha256: string
+  executionScope: string
+  endStep: string
+  floorplanMode?: string
+  idempotencyKey: string
+  parameterCardSha256: string
+  parentCandidateRootRef?: string
+  patch: EccCandidatePatchItem[]
+  seed: number
+  targetStep: string
+}
+
 export interface EccWorkspaceDeriveRequest {
   /** Defaults to "workspace.derived". */
   cause?: string
@@ -350,6 +388,14 @@ export interface EccWorkspaceDeriveResult {
   workspaceHandle: string
   workspaceId?: string
   workspaceRevision: number
+}
+
+export interface EccCandidateResumeRequest extends EccWorkspaceMutationRequest {
+  candidateId: string
+  contextSha256: string
+  idempotencyKey: string
+  parameterCardSha256: string
+  seed: number
 }
 
 export interface EccRuntimeOperationRequest extends EccWorkspaceHandleRequest {
@@ -492,6 +538,8 @@ export interface EccQorSnapshotDiagnosisIntervention {
   confidence: 'HIGH' | 'MEDIUM' | 'LOW'
   parameterKnob: string | null
   validationProcedure: string | null
+  rerunFromStep?: string | null
+  paramPatch?: QorReportParamPatch | null
 }
 
 export interface EccQorSnapshotDiagnosis {
@@ -504,6 +552,76 @@ export interface EccQorSnapshotDiagnosis {
   interventions: EccQorSnapshotDiagnosisIntervention[]
   interventionConfidence: 'HIGH' | 'MEDIUM' | 'LOW'
   validationRequired: string | null
+  priorityTier?: number | null
+  rootCauseCode?: string | null
+}
+
+export interface EccQorSnapshotPriorsSource {
+  releaseId: string | null
+  matchLevel: QorReportPriorsMatchLevel
+  active: boolean
+}
+
+export interface EccQorSnapshotCriticalPathAnatomy {
+  analysisType: string
+  worstCorner: string | null
+  slackNs: number | null
+  arrivalNs: number | null
+  requiredNs: number | null
+  startPoint: string
+  endPoint: string
+  logicLevels: number
+  bufferCount: number
+  cellDelayNs: number
+  netDelayNs: number
+  totalDataDelayNs: number
+  cellDelayPct: number | null
+  netDelayPct: number | null
+  isIoPath: boolean
+  bottleneckClass: QorReportBottleneckClass
+}
+
+export interface EccQorSnapshotStageTrajectoryPoint {
+  step: string
+  cellCount: number | null
+  cellGrowthVsSynth: number | null
+  stdUt: number | null
+  setupWnsNs: number | null
+  holdWnsNs: number | null
+  congestionSeverity: number | null
+}
+
+export interface EccQorSnapshotStageTrajectory {
+  points: EccQorSnapshotStageTrajectoryPoint[]
+  finalCellGrowth: number | null
+  sharpestGrowthStep: string | null
+  sharpestGrowthDelta: number | null
+}
+
+export interface EccQorSnapshotPreRouteEarlyWarning {
+  triggered: boolean
+  severity: QorReportEarlyWarningSeverity
+  reasons: string[]
+  stdUtGuard: number
+  congestionLimit: number
+  setupWnsPeriodRatioGuard: number
+  recommendedAction: string | null
+  rerunFromStep: string | null
+}
+
+export interface EccQorSnapshotPrescription {
+  priorityRank: number
+  priorityTier: number
+  rootCauseCode: string
+  title: string
+  summary: string
+  rerunFromStep: string | null
+  recommendedRecipe: string | null
+  paramPatch: QorReportParamPatch
+  expectedImpact: string | null
+  guardrails: string[]
+  escalation: string | null
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW'
 }
 
 export interface EccQorSnapshotExtension {
@@ -515,11 +633,17 @@ export interface EccQorSnapshotExtension {
   scalarStatus: 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED' | 'FAIL' | 'NOT_RATED'
   interimScore?: number | null
   interimStatus?: EccQorSnapshotExtension['scalarStatus']
+  qualityPotentialScore?: number | null
+  qualityPotentialStatus?: EccQorSnapshotExtension['scalarStatus']
   calibrationPreset?: string
+  priorsSource?: EccQorSnapshotPriorsSource | null
   profile: 'balanced' | 'timing_critical' | 'low_power' | 'area_optimized'
   qphys: Record<string, EccQorSnapshotDimension>
   feasibility: {
     status: 'PASS' | 'PHYSICAL_FAIL' | 'NOT_VERIFIED' | 'UNKNOWN'
+    verdict?: QorReportFeasibilityVerdict
+    failureDomain?: QorReportFailureDomain
+    closureGap?: string | null
     gates: EccQorSnapshotFeasibilityGate[]
   }
   evidence: {
@@ -530,6 +654,7 @@ export interface EccQorSnapshotExtension {
     consistency: number | null
   }
   diagnoses: EccQorSnapshotDiagnosis[]
+  prescriptions?: EccQorSnapshotPrescription[]
   inflation: {
     iPlace: number | null
     iRoute: number | null
@@ -546,7 +671,13 @@ export interface EccQorSnapshotExtension {
     budgetUw: number | null
     sourceKind: 'signoff' | 'synthesis' | null
     corner: string | null
+    normalizedUwPerMhzKgate?: number | null
+    advisoryBand?: QorReportPowerAdvisoryBand
+    referenceKind?: QorReportPowerReferenceKind
   }
+  criticalPathAnatomy?: EccQorSnapshotCriticalPathAnatomy | null
+  stageTrajectory?: EccQorSnapshotStageTrajectory | null
+  preRouteEarlyWarning?: EccQorSnapshotPreRouteEarlyWarning | null
   artifactIds: string[]
 }
 
@@ -645,7 +776,7 @@ export type EccPersistedEngineeringSnapshot = Omit<
  * Studio. Both are synthesized inside Electron (`frontendRpcRuntime.ts` maps
  * the legacy ECC-FE progress stream onto them; `registerIpc.ts` republishes
  * layout-edit saves as `workspace.committed`) — the sidecar never pushes this
- * envelope directly.
+ * envelope.
  */
 export interface EccRuntimeProtocolPayload {
   eventId: string
@@ -668,8 +799,8 @@ export interface EccRuntimeProtocolPayload {
  *
  * Compile-time pin: both `Exclude` directions below must collapse to `never`,
  * so this tuple and the `type` union cannot drift apart. When the wire-side
- * `runtime.event` vocabulary gains a kind, decide here whether ECOS Studio
- * synthesizes it on this envelope and update both.
+ * vocabulary gains a kind, decide
+ * here whether ECOS Studio synthesizes it on this envelope and update both.
  */
 export const ECC_RUNTIME_PROTOCOL_EVENT_TYPES = [
   'execution.progress',

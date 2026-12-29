@@ -28,7 +28,7 @@ import { useShellWorkspaceNavigation } from './useShellWorkspaceNavigation'
 
 export function useShellController(options: {
   toggleTerminal: () => void
-  openTerminal: () => void
+  openTerminal: ShellActions['openTerminal']
   openTasks: () => void
   openStepConfig: () => void
   exportReport: () => void
@@ -39,7 +39,8 @@ export function useShellController(options: {
   const route = useRoute()
   const router = useRouter()
   const theme = useThemeStore()
-  const { currentProject, recentProjects } = useWorkspace()
+  const { currentProject, recentProjects, restoreActiveWorkspaceFileScope } =
+    useWorkspace()
   const workspaceSession = useBackendWorkspaceSession()
   const { openWorkspace } = useShellWorkspaceNavigation()
   const overlay = ref<'palette' | 'shortcuts' | null>(null)
@@ -66,6 +67,7 @@ export function useShellController(options: {
       if (!options.mutationsDisabled())
         requestWorkspaceWizard({ initialConfig: { designTool: 'backend' } })
     },
+    openTerminal: options.openTerminal,
     toggleTerminal: options.toggleTerminal,
   }
   provide(SHELL_ACTIONS_KEY, actions)
@@ -144,6 +146,8 @@ export function useShellController(options: {
   ) {
     const project = currentProject.value
     if (!project || project.designTool === 'frontend') return
+    await restoreActiveWorkspaceFileScope?.()
+    if (currentProject.value !== project) return
     const context = await resolveProjectRouteContextForWorkspace(project.path)
     if (currentProject.value !== project) return
     const query = workspaceRouteQueryFromProjectContext(project.path, context)

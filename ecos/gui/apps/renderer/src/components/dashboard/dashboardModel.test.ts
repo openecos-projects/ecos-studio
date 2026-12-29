@@ -355,3 +355,25 @@ describe('dashboard attention', () => {
     ).toEqual({ projectCount: 5, runningCount: 1, attentionCount: 3, completedCount: 2 })
   })
 })
+
+it('excludes optional CPU simulation and archived PDKs from core readiness', () => {
+  expect(
+    summarizeResourceReadiness([
+      { status: 'missing', ecosup_suite: 'cpu-sim' },
+      { status: 'invalid', pdk_origin: 'ecosup-archived' },
+      { status: 'installed' },
+    ]),
+  ).toEqual({ installed: 1, missing: 0, attention: 0, updates: 0, status: 'ready' })
+})
+
+it('does not count a cancelled workspace in Start Hub attention', () => {
+  const activity = {
+    activeOperations: [{ ...operation, state: 'cancelled' as const }],
+    recentProjects: [{ ...gcd, status: 'cancelled' as const }],
+    runningPaths: new Set<string>(),
+  }
+  expect(buildDashboardAttentionQueue(activity)).toEqual([])
+  expect(
+    summarizeDashboardOverview({ ...activity, totalProjects: 1 }).attentionCount,
+  ).toBe(0)
+})

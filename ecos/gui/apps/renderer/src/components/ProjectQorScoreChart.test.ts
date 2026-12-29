@@ -182,7 +182,7 @@ describe('ProjectQorScoreChart', () => {
       .findAll('.qor-chart-workspace-label')
       .map((label) => label.text())
 
-    expect(labels).toContain('ws_002')
+    expect(labels).toContain('ws_2')
   })
 
   it('keeps every workspace clickable and described even when unlabelled', () => {
@@ -228,4 +228,11 @@ describe('ProjectQorScoreChart', () => {
     expect(wrapper.find('.qor-score-empty').text()).toContain('No workspace')
     expect(wrapper.find('.qor-best-chip').text()).toBe('NR')
   })
+})
+
+it('distinguishes workspaces of the same design on the axis', () => {
+  const chart = mountChart(TREND_POINTS.map((point) => ({ ...point, label: 'gcd' })))
+  expect(
+    chart.findAll('.qor-chart-workspace-label').map((label) => label.text()),
+  ).toEqual(['ws_a', 'ws_b', 'ws_c'])
 })

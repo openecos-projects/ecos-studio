@@ -1,16 +1,18 @@
 <template>
-  <section class="frontend-flow-strip" aria-label="Frontend flow tool readiness">
+  <section class="frontend-flow-strip" :aria-label="ui('Frontend flow tool readiness')">
     <div class="frontend-flow-summary">
-      <strong>Frontend Flow</strong>
-      <span>{{ summary.installedCount }}/{{ summary.totalCount }} installed</span>
+      <strong>{{ ui('Frontend Flow') }}</strong>
+      <span
+        >{{ summary.installedCount }}/{{ summary.totalCount }} {{ ui('installed') }}</span
+      >
       <em v-if="summary.availableCount">
-        {{ summary.availableCount }} ready to install
+        {{ summary.availableCount }} {{ ui('ready to install') }}
       </em>
     </div>
     <div
       class="frontend-flow-steps"
       role="list"
-      aria-label="Frontend tool readiness by workflow stage"
+      :aria-label="ui('Frontend tool readiness by workflow stage')"
     >
       <div
         v-for="item in summary.items"
@@ -27,6 +29,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import type { FrontendReadinessSummary } from '@/views/pluginManagerFilters'
 
 defineProps<{

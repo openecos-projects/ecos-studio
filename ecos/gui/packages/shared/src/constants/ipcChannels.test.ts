@@ -25,13 +25,28 @@ describe('desktop IPC channel constants', () => {
 
     expect(values).not.toHaveLength(0)
     for (const value of values) {
-      expect(value).toMatch(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/)
+      if (value.startsWith('areaEstimate:')) {
+        expect(value).toMatch(
+          /^areaEstimate:(?:run|whatIf|cancel|pickDirectory|pickFiles|applyProjectCoreUtil)$/,
+        )
+      } else if (value.startsWith('timingEstimate:')) {
+        expect(value).toMatch(/^timingEstimate:(?:run|whatIf|cancel)$/)
+      } else if (value.startsWith('copilot:')) {
+        expect(value).toMatch(
+          /^copilot:(?:discoverLocalModels|discoverLocalConfigs|pickLocalConfigFile|importLocalConfig|fetchModels|diagnoseAiProvider|probeCapabilities|setSessionApiKey|clearSessionApiKey|listThreads|createThread|selectThread|deleteThread|confirmProposal|confirmProjectConfigProposal|confirmTuningLaunchProposal|dismissProposal|focusLayoutTarget|getPriorsStatus|getStatus|saveConfig|clearApiKey|sendMessage|abort|getHistory|clearHistory|applyMacroProposal|applyRtlProposal|runFastcheck|event)$/,
+        )
+      } else {
+        expect(value).toMatch(/^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/)
+      }
     }
   })
 
   it('defines the read-only engineering analysis channel', () => {
     expect(desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis).toBe(
       'backend-workspace:read-engineering-analysis',
+    )
+    expect(desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis).toBe(
+      'backend-workspace:read-quality-analysis',
     )
   })
 
@@ -58,8 +73,13 @@ describe('desktop IPC channel constants', () => {
 
   it('defines readiness and project doctor channels', () => {
     expect(desktopApiIpcChannels).toMatchObject({
+      workspacePreviewSlim: 'workspace:preview-slim',
+      workspaceSlimIntermediates: 'workspace:slim-intermediates',
+      workspaceExportReceipt: 'workspace:export-receipt',
+      workspaceExperimentReadiness: 'workspace:experiment-readiness',
       previewWorkspaceRepair: 'workspace:preview-repair',
       applyWorkspaceRepair: 'workspace:apply-repair',
+      copyDiagnosticText: 'diagnostics:copy-text',
       exportDiagnosticBundle: 'diagnostics:export-bundle',
       checkWorkspaceReadiness: 'workspace:check-readiness',
       inspectProjectDoctor: 'project:inspect-doctor',
@@ -74,4 +94,29 @@ describe('desktop IPC channel constants', () => {
   it('defines a chip viewer open-status channel', () => {
     expect(desktopApiIpcChannels.chipViewerIsOpen).toBe('chip-viewer:is-open')
   })
+})
+
+it('namespaces the complete AI workspace contract', () => {
+  expect(
+    Object.values(desktopApiIpcChannels).filter((name) =>
+      name.startsWith('ai-workspace:'),
+    ),
+  ).toEqual([
+    'ai-workspace:pick-local-rtl',
+    'ai-workspace:inspect-local-rtl',
+    'ai-workspace:create-project-from-intake',
+    'ai-workspace:create-demo-project',
+    'ai-workspace:generate-draft',
+    'ai-workspace:simulate-draft',
+    'ai-workspace:apply-draft',
+    'ai-workspace:launch-auto-closure',
+    'ai-workspace:auto-closure-status',
+    'ai-workspace:select-baseline',
+    'ai-workspace:open-candidate',
+  ])
+})
+
+it('keeps ecosup request and progress channels stable', () => {
+  expect(desktopApiIpcChannels.ecosup).toBe('ecosup:request')
+  expect(desktopApiEventChannels.ecosupProgress).toBe('ecosup:progress')
 })

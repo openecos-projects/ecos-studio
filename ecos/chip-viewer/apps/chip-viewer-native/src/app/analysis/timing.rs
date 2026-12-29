@@ -760,6 +760,25 @@ impl TimingPanelState {
         Some(self.select_path(index, db))
     }
 
+    pub(super) fn select_ipc_path(&mut self, query: &str, db: &ChipViewDb) -> Option<Rect32> {
+        let matches =
+            |path: &crate::timing::TimingPath| path.path_id == query || path.display_id() == query;
+        let index = if query.is_empty() {
+            self.selected_path
+                .or_else(|| (!self.analysis.paths.is_empty()).then_some(0))
+        } else {
+            self.analysis
+                .paths
+                .iter()
+                .position(matches)
+                .or_else(|| query.trim_start_matches('#').parse::<usize>().ok())
+        }?;
+        self.corner = self.analysis.paths.get(index)?.corner.clone();
+        self.filter = TimingViewFilter::All;
+        self.violations_only = false;
+        self.select_path(index, db)
+    }
+
     fn select_path(&mut self, path_index: usize, db: &ChipViewDb) -> Option<Rect32> {
         let path = self.analysis.paths.get(path_index)?;
         self.selected_path = Some(path_index);

@@ -1,15 +1,63 @@
 <template>
-  <section class="workspace-qor" aria-label="Quality of Results">
+  <section class="workspace-qor" :aria-label="ui('Quality of Results')">
     <header class="workspace-qor__header">
       <div>
-        <span>Quality of Results</span>
+        <span>{{ ui('Quality of Results') }}</span>
         <strong>{{ stepLabel }}</strong>
       </div>
-      <span class="workspace-qor__status" :class="`is-${qor.status}`">
-        <i :class="frontendQorStatusIcon(qor.status)" aria-hidden="true"></i>
-        {{ frontendQorStatusLabel(qor.status) }}
-      </span>
+      <div class="workspace-qor__signals">
+        <FrontendResultBadges :coverage="qor" :no-clock="qor.noClock" />
+        <span class="workspace-qor__status" :class="`is-${qor.status}`">
+          <i :class="frontendQorStatusIcon(qor.status)" aria-hidden="true"></i>
+          {{ frontendQorStatusLabel(qor.status) }}
+        </span>
+      </div>
     </header>
+
+    <section v-if="qor.findings.length" class="workspace-qor__section">
+      <header>
+        <span>{{ ui('Review Findings') }}</span>
+      </header>
+      <ul
+        class="workspace-qor__hotspots"
+        tabindex="0"
+        :aria-label="ui('Review findings')"
+      >
+        <li v-for="(finding, index) in qor.findings" :key="index">
+          <span>
+            <strong>{{ finding.severity }} · {{ finding.code }}</strong>
+            <p>{{ finding.message }}</p>
+            <div class="workspace-qor__actions">
+              <button
+                type="button"
+                class="workspace-qor__source"
+                @click="
+                  $emit('jump-to-source', { file: finding.file, line: finding.line })
+                "
+              >
+                {{ finding.file }}:{{ finding.line }}
+              </button>
+              <FrontendDiagnosticButton :prompt="findingPrompt(finding)" />
+            </div>
+          </span>
+        </li>
+      </ul>
+    </section>
+
+    <section v-if="failedCases.length" class="workspace-qor__section">
+      <header>
+        <span>{{ ui('Failed Simulation Cases') }}</span>
+      </header>
+      <ul class="workspace-qor__hotspots">
+        <li v-for="(testCase, index) in failedCases" :key="index">
+          <span>
+            <strong data-user-content>{{ testCase.name }}</strong>
+            <p v-if="caseFailure(testCase)">{{ caseFailure(testCase) }}</p>
+            <FrontendDiagnosticButton :prompt="casePrompt(testCase)" />
+          </span>
+        </li>
+      </ul>
+    </section>
 
     <template v-if="qor.available">
       <section v-if="qor.score" class="workspace-qor__section">
@@ -22,8 +70,8 @@
 
       <section class="workspace-qor__section">
         <header>
-          <span>Quality Gates</span>
-          <small>{{ passingGateCount }}/{{ qor.gates.length }} passed</small>
+          <span>{{ ui('Quality Gates') }}</span>
+          <small>{{ passingGateCount }}/{{ qor.gates.length }} {{ ui('passed') }}</small>
         </header>
         <div class="workspace-qor__gates">
           <div v-for="gate in qor.gates" :key="gate.id" class="workspace-qor__gate">
@@ -39,8 +87,8 @@
 
       <section class="workspace-qor__section">
         <header>
-          <span>Measured Results</span>
-          <small>{{ qor.metrics.length }} metrics</small>
+          <span>{{ ui('Measured Results') }}</span>
+          <small>{{ qor.metrics.length }} {{ ui('metrics') }}</small>
         </header>
         <dl class="workspace-qor__metrics">
           <div v-for="metric in qor.metrics" :key="metric.id">
@@ -53,10 +101,10 @@
 
       <section v-if="qor.hotspots.length" class="workspace-qor__section">
         <header>
-          <span>Hotspots</span>
-          <small>{{ qor.hotspots.length }} reported</small>
+          <span>{{ ui('Hotspots') }}</span>
+          <small>{{ qor.hotspots.length }} {{ ui('reported') }}</small>
         </header>
-        <ul class="workspace-qor__hotspots" tabindex="0" aria-label="QoR hotspots">
+        <ul class="workspace-qor__hotspots" tabindex="0" :aria-label="ui('QoR hotspots')">
           <li v-for="hotspot in qor.hotspots" :key="hotspot.id">
             <i :class="frontendQorHotspotIcon(hotspot.severity)" aria-hidden="true"></i>
             <span>
@@ -73,22 +121,30 @@
       <i :class="frontendQorStatusIcon(qor.status)" aria-hidden="true"></i>
       <div>
         <strong>{{ frontendQorStatusLabel(qor.status) }}</strong>
-        <span>No complete QoR artifact set is available for this step.</span>
+        <span>{{ ui('No complete QoR artifact set is available for this step.') }}</span>
       </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed } from 'vue'
+import FrontendDiagnosticButton from '@/components/frontend/FrontendDiagnosticButton.vue'
 import FrontendQorInputSnapshot from '@/components/frontend/FrontendQorInputSnapshot.vue'
 import FrontendQorScoreBreakdown from '@/components/frontend/FrontendQorScoreBreakdown.vue'
+import FrontendResultBadges from '@/components/frontend/FrontendResultBadges.vue'
+import { frontendDiagnosticPrompt } from '@/utils/frontendDesignPresentation'
 import {
   frontendQorGateEvidence,
   frontendQorGateIcon,
   frontendQorHotspotIcon,
   frontendQorStatusIcon,
   frontendQorStatusLabel,
+  type FrontendReviewFinding,
+  type FrontendSimCase,
+  type FrontendSourceLocation,
   type FrontendStepQorAnalysis,
 } from '@/utils/frontendQor'
 
@@ -96,10 +152,51 @@ const props = defineProps<{
   qor: FrontendStepQorAnalysis
   stepLabel: string
 }>()
+defineEmits<{ 'jump-to-source': [location: FrontendSourceLocation] }>()
 
 const passingGateCount = computed(
   () => props.qor.gates.filter((gate) => gate.state === 'pass').length,
 )
+const failedCases = computed(() =>
+  props.qor.simCases.filter((testCase) => testCase.status === 'failed'),
+)
+
+function findingPrompt(finding: FrontendReviewFinding): string {
+  return frontendDiagnosticPrompt(
+    'RTL Review',
+    {
+      Location: `${finding.file}:${finding.line}`,
+      Severity: finding.severity,
+      Rule: finding.code,
+      Finding: finding.message,
+    },
+    props.qor,
+  )
+}
+
+function caseFailure(testCase: FrontendSimCase): string {
+  return (
+    props.qor.hotspots.find(
+      (hotspot) =>
+        hotspot.id.startsWith('simulation_failure-') && hotspot.label === testCase.name,
+    )?.description ?? ''
+  )
+}
+
+function casePrompt(testCase: FrontendSimCase): string {
+  return frontendDiagnosticPrompt(
+    'Simulation',
+    {
+      Case: testCase.name,
+      Status: testCase.status,
+      Failure: caseFailure(testCase) || 'Simulation case failed',
+      ...(testCase.durationMs === undefined
+        ? {}
+        : { 'Duration (ms)': testCase.durationMs }),
+    },
+    props.qor,
+  )
+}
 </script>
 
 <style scoped>
@@ -135,6 +232,22 @@ const passingGateCount = computed(
   min-width: 0;
   align-items: baseline;
   gap: 8px;
+}
+
+.workspace-qor__header > .workspace-qor__signals,
+.workspace-qor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-qor__source {
+  overflow-wrap: anywhere;
+  color: var(--accent-color);
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .workspace-qor__header span,

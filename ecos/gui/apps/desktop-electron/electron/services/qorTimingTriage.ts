@@ -146,6 +146,8 @@ function isTimingComparisonEligible(
   const currentConstraints = current.workspaceSummary?.timingConstraints
   const baselineConstraints = baseline.workspaceSummary?.timingConstraints
   return Boolean(
+    !current.timingAnalysis.truncated &&
+    !baseline.timingAnalysis.truncated &&
     current.timingAnalysis.artifactPaths.length > 0 &&
     baseline.timingAnalysis.artifactPaths.length > 0 &&
     !current.timingAnalysis.coverage &&

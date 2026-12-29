@@ -4,7 +4,7 @@
     <button
       type="button"
       :aria-expanded="expanded"
-      :aria-label="(expanded ? 'Collapse ' : 'Expand ') + stage.label"
+      :aria-label="ui(expanded ? 'Collapse {0}' : 'Expand {0}', stage.label)"
       :aria-controls="'sections-' + stage.path"
       @click="toggle"
     >
@@ -20,12 +20,12 @@
         :to="sectionLink(stage.path, route.query, id)"
         :class="{ selected: active && route.query.feSection === id }"
         :aria-current-value="active && route.query.feSection === id ? 'page' : 'false'"
-        :aria-label="label"
+        :aria-label="ui(label)"
         :data-section="id"
       >
-        <span>{{ label }}</span>
+        <span>{{ ui(label) }}</span>
         <small v-if="active && badges?.[id]" :class="badges[id].tone">{{
-          badges[id].label
+          runtimeText(badges[id].label)
         }}</small>
         <i v-else aria-hidden="true" class="ri-arrow-right-s-line" />
       </router-link>
@@ -35,6 +35,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, runtimeText } from '@/i18n/messages'
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { sectionBadgesKey, sectionLink, stageSections } from './frontendSections'

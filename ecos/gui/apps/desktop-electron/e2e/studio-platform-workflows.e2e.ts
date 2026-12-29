@@ -172,7 +172,12 @@ async function verifyProjectHub(
     .getByRole('heading', { name: projectName, exact: true })
     .waitFor()
   const tabs = page.locator('.hub-tabs').getByRole('button')
-  expect(await tabs.allTextContents()).toEqual(['Overview', 'Sources', 'Spec & Config'])
+  expect(await tabs.allTextContents()).toEqual([
+    'Overview',
+    'Sources',
+    'Spec & Config',
+    'Compare & history',
+  ])
   await expect
     .poll(() => tabs.getByText('Overview', { exact: true }).getAttribute('aria-pressed'))
     .toBe('true')

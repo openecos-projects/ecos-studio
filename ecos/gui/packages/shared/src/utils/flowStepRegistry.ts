@@ -114,7 +114,6 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
     metricIdPrefixes: [],
     qorProducerEccNames: ['post_floorplan', 'pre_floorplan', 'macro_placement'],
     qorScored: true,
-    // preFloorplan/postFloorplan run on ecc; macroPlacement runs on dreamplace.
     tool: 'ecc',
     layout: true,
   },
@@ -296,24 +295,32 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
 /** Steps ECC once persisted but the GUI no longer surfaces (removed from flows). */
 const OBSOLETE_FLOW_STEP_NAMES = ['fixfanout'] as const
 
-export function normalizeFlowState(value: string): FlowStepState {
+export function normalizeFlowState(
+  value: string,
+  failure?: { summary?: string; code?: string },
+): FlowStepState {
   switch (value.trim().toLowerCase()) {
     case 'success':
     case 'succeeded':
     case 'completed':
     case 'complete':
+    case 'reused':
       return 'succeeded'
     case 'warning':
       return 'warning'
     case 'ongoing':
     case 'running':
+    case 'in_progress':
       return 'running'
     case 'incomplete':
     case 'invalid':
     case 'failed':
     case 'failure':
     case 'error':
-      return 'failed'
+      return /\bcancell?ed\b/i.test(failure?.summary ?? '') ||
+        /(?:^|[._])cancell?ed$/i.test(failure?.code ?? '')
+        ? 'cancelled'
+        : 'failed'
     case 'blocked':
       return 'blocked'
     case 'pending':

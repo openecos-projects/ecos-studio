@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { activeEntry } from '@/modules/ai/entry/desktopAiActions'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
@@ -9,11 +12,21 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
-  currentProject: null,
+  currentProject: null as {
+    id: string
+    name: string
+    path: string
+    lastOpened: Date
+  } | null,
+  restoreActiveWorkspaceFileScope: vi.fn(async () => undefined),
+  discoverProjectForWorkspace: vi.fn(async (_directory: string) => null as unknown),
+  comparisonGeneration: 0,
+  comparisonRefresh: vi.fn(async () => undefined),
   studioMeta: null as ProjectStudioMeta | null,
   waitForSweepOperation: vi.fn(),
   execute: vi.fn(),
   openProject: vi.fn(),
+  openTerminal: vi.fn(),
   openSourcesWorkspace: vi.fn(),
   refreshSourcesWorkspace: vi.fn(),
   closeSourcesWorkspace: vi.fn(),
@@ -53,21 +66,28 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: testState.routerPush, replace: vi.fn() }),
 }))
 vi.mock('../composables/useWorkspace', async () => {
-  const { ref } = await import('vue')
+  const { computed } = await import('vue')
   return {
     useWorkspace: () => ({
-      currentProject: ref(testState.currentProject),
+      currentProject: computed(() => testState.currentProject),
       openProject: testState.openProject,
       showToast: testState.showToast,
+      restoreActiveWorkspaceFileScope: testState.restoreActiveWorkspaceFileScope,
     }),
   }
 })
-vi.mock('@/utils/projectHistory', () => ({
-  loadProjectHistory: vi.fn(),
-  rememberProjectHistoryEntry: vi.fn(),
-  removeProjectHistoryEntry: vi.fn(),
-}))
+vi.mock('@/utils/projectHistory', async () => {
+  const { ref } = await import('vue')
+  return {
+    loadProjectHistory: vi.fn(),
+    projectHistoryVersion: ref(0),
+    rememberProjectHistoryEntry: vi.fn(),
+    removeProjectHistoryEntry: vi.fn(),
+  }
+})
 vi.mock('@/utils/projectManagementRead', () => ({
+  discoverProjectForWorkspace: (directory: string) =>
+    testState.discoverProjectForWorkspace(directory),
   importProjectManagementWorkspace: vi.fn(async (projectRoot: string) => ({
     status: 'imported',
     manifest: {
@@ -120,20 +140,30 @@ vi.mock('@/utils/projectManagementRead', () => ({
       },
   ),
 }))
-vi.mock('@/stores/backendProjectComparisonSession', () => ({
-  useBackendProjectComparisonSession: () => ({
-    dispose: vi.fn(),
-    execution: { operations: [] },
-    findings: [],
+vi.mock('@/stores/backendProjectComparisonSession', async () => {
+  const { reactive } = await import('vue')
+  const state = reactive({
     generation: 0,
-    loadStepFindings: vi.fn(),
-    get projection() {
-      return testState.comparisonProjection
-    },
-    refresh: vi.fn(),
-    selectProject: (projectRoot: string) => testState.selectProject(projectRoot),
-  }),
-}))
+    projection: { data: null as unknown, status: 'idle' },
+  })
+  return {
+    __comparisonSessionState: state,
+    useBackendProjectComparisonSession: () => ({
+      dispose: vi.fn(),
+      execution: { operations: [] },
+      findings: [],
+      get generation() {
+        return state.generation
+      },
+      loadStepFindings: vi.fn(),
+      get projection() {
+        return testState.comparisonProjection
+      },
+      refresh: () => testState.comparisonRefresh(),
+      selectProject: (projectRoot: string) => testState.selectProject(projectRoot),
+    }),
+  }
+})
 vi.mock('./project-management/frontendProjectWorkspaceData', () => ({
   readFrontendProjectWorkspaceData: vi.fn(async () => ({
     flowStates: { ws_0001: { prepare: 'success' } },
@@ -203,7 +233,12 @@ import ProjectsView from './ProjectsView.vue'
 import projectsViewSource from './ProjectsView.vue?raw'
 import RtlImportStep from '@/components/RtlImportStep.vue'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
-import { loadProjectHistory, rememberProjectHistoryEntry } from '@/utils/projectHistory'
+import {
+  loadProjectHistory,
+  projectHistoryVersion,
+  rememberProjectHistoryEntry,
+} from '@/utils/projectHistory'
+import * as comparisonSessionModule from '@/stores/backendProjectComparisonSession'
 import {
   importProjectManagementWorkspace,
   readProjectManagementManifest,
@@ -223,6 +258,7 @@ import WorkspaceParameterDiffDialog from '@/components/project-hub/WorkspacePara
 function mountHub(extraStubs: Record<string, unknown> = {}) {
   return shallowMount(ProjectsView, {
     global: {
+      provide: { [SHELL_ACTIONS_KEY]: { openTerminal: testState.openTerminal } },
       stubs: {
         ProjectWorkspacesTable: false,
         ...extraStubs,
@@ -248,7 +284,22 @@ function historyProject(index: number) {
 describe('ProjectsView background lifecycle integration', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    activeEntry.value = undefined
+    testState.currentProject = null
+    testState.restoreActiveWorkspaceFileScope.mockReset()
+    testState.restoreActiveWorkspaceFileScope.mockResolvedValue(undefined)
+    testState.discoverProjectForWorkspace.mockReset()
+    testState.discoverProjectForWorkspace.mockResolvedValue(null)
+    testState.comparisonRefresh.mockReset()
+    testState.comparisonRefresh.mockResolvedValue(undefined)
+    ;(
+      comparisonSessionModule as unknown as {
+        __comparisonSessionState: { generation: number }
+      }
+    ).__comparisonSessionState.generation = 0
+    projectHistoryVersion.value = 0
     testState.openProject.mockReset()
+    testState.openTerminal.mockReset()
     testState.studioMeta = null
     testState.waitForSweepOperation.mockReset()
     testState.execute.mockReset()
@@ -298,6 +349,69 @@ describe('ProjectsView background lifecycle integration', () => {
     testState.readMpcSpecApi.mockReset()
     testState.pickDirectory.mockReset()
     testState.pickDirectory.mockResolvedValue('/projects/demo')
+  })
+
+  it.each(['active', 'archived', 'no-workspace'] as const)(
+    'opens RTL assessment for a backend project with selection %s',
+    async (status) => {
+      const manifest = await readProjectManagementManifest('/projects/demo')
+      if (!manifest) throw new Error('Missing test manifest')
+      testState.route.query = { projectRoot: '/projects/demo', workspaceId: 'ws_0001' }
+      const first = manifest.workspaces[0]
+      testState.projectManifestOverride = {
+        ...manifest,
+        workspaces:
+          status === 'no-workspace'
+            ? []
+            : [
+                { ...first, status },
+                {
+                  ...first,
+                  workspace_id: 'ws_0002',
+                  workspace_path: '/projects/demo/ws_0002',
+                },
+              ],
+      }
+      const wrapper = mountHub()
+      try {
+        await flushPromises()
+        await wrapper
+          .get('.hub-project-actions [data-testid=projects-rtl-assessment]')
+          .trigger('click')
+        const id = status === 'active' ? 'ws_0001' : 'ws_0002'
+        expect(testState.routerPush).toHaveBeenCalledExactlyOnceWith({
+          path: '/area-estimate',
+          query: {
+            from: 'projects',
+            projectRoot: '/projects/demo',
+            projectName: 'demo',
+            ...(status === 'no-workspace'
+              ? {}
+              : { workspaceId: id, workspacePath: '/projects/demo/' + id }),
+          },
+        })
+        expect(testState.openProject).not.toHaveBeenCalled()
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
+
+  it('opens RTL Studio for the backend project from its Sources tab', async () => {
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      await wrapper.findAll('.hub-tabs button')[1]!.trigger('click')
+      const sources = wrapper.getComponent({ name: 'ProjectSourcesPanel' })
+      expect(sources.props('showRtlStudio')).toBe(true)
+      sources.vm.$emit('open-rtl-studio')
+      expect(activeEntry.value).toEqual({
+        id: 'rtl_studio',
+        projectRoot: '/projects/demo',
+      })
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('imports a workspace through the main-owned import API', async () => {
@@ -436,7 +550,7 @@ describe('ProjectsView background lifecycle integration', () => {
     },
   )
 
-  it('opens row action menus upward when the trigger is near the viewport bottom', async () => {
+  it('opens row action menus upward at the bottom of the hub above an expanded terminal', async () => {
     const wrapper = mountHub()
     await flushPromises()
 
@@ -456,8 +570,15 @@ describe('ProjectsView background lifecycle integration', () => {
 
     const workspaceTrigger = wrapper.get('button[aria-label="More actions for ws_0001"]')
     const originalInnerHeight = window.innerHeight
-    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 1000, configurable: true })
     try {
+      vi.spyOn(
+        wrapper.get('.project-hub').element,
+        'getBoundingClientRect',
+      ).mockReturnValue({
+        top: 40,
+        bottom: 600,
+      } as DOMRect)
       vi.spyOn(workspaceTrigger.element, 'getBoundingClientRect').mockReturnValue({
         top: 530,
         bottom: 558,
@@ -566,6 +687,7 @@ describe('ProjectsView background lifecycle integration', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Frontend')
+    expect(wrapper.find('[data-testid=projects-rtl-assessment]').exists()).toBe(false)
     expect(wrapper.text()).toContain('prepare')
     expect(wrapper.text()).toContain('sim')
     expect(readFrontendProjectWorkspaceData).toHaveBeenCalledWith(projectRoot, manifest)
@@ -874,6 +996,102 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(request()).toEqual({ projects: [] })
   })
 
+  it('opens the comparison deep link and routes its advisor action to the same workspace', async () => {
+    vi.mocked(loadProjectHistory).mockResolvedValue([historyProject(1)])
+    testState.openProject.mockResolvedValue(true)
+    testState.route.query = {
+      projectRoot: '/projects/project-1',
+      workspaceId: 'ws_0001',
+      hubTab: 'compare',
+    }
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      expect(wrapper.get('.hub-tabs [aria-pressed=true]').text()).toBe(
+        'Compare & history',
+      )
+      const panel = wrapper.getComponent({ name: 'ProjectCompareHistoryPanel' })
+      expect(panel.props('selectedId')).toBe('ws_0001')
+      panel.vm.$emit('open', panel.props('workspaces')[0], 'quality')
+      await flushPromises()
+      expect(testState.routerPush).toHaveBeenCalledWith({
+        path: '/workspace/home',
+        query: expect.objectContaining({
+          workspaceId: 'ws_0001',
+          analysisTab: 'quality',
+          tab: 'analysis',
+        }),
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    ['en', 'Tuning Advisor'],
+    ['zh-CN', '调参建议'],
+  ] as const)(
+    'opens the tuning advisor for the selected backend workspace in %s',
+    async (locale, label) => {
+      vi.mocked(loadProjectHistory).mockResolvedValue([historyProject(1)])
+      testState.openProject.mockResolvedValue(true)
+      const { setLocale } = useI18n()
+      setLocale(locale)
+      const wrapper = mountHub()
+      await flushPromises()
+      try {
+        const button = wrapper
+          .findAll('.hub-project-actions button')
+          .find((b) => b.text() === label)
+        await button!.trigger('click')
+        await flushPromises()
+        expect(testState.routerPush).toHaveBeenCalledWith({
+          path: '/workspace/home',
+          query: expect.objectContaining({
+            workspaceId: 'ws_0001',
+            projectRoot: '/projects/project-1',
+            tab: 'analysis',
+            analysisTab: 'quality',
+          }),
+        })
+      } finally {
+        wrapper.unmount()
+        setLocale('en')
+      }
+    },
+  )
+
+  it('uses the workspace row’s external path without opening the workspace', async () => {
+    const manifest = await readProjectManagementManifest(testState.project.path)
+    if (!manifest) throw new Error('Missing test manifest')
+    const external = "/other disk/chip's workspace"
+    testState.projectManifestOverride = {
+      ...manifest,
+      workspaces: [
+        ...manifest.workspaces,
+        {
+          ...manifest.workspaces[0],
+          workspace_id: 'ws_external',
+          workspace_path: external,
+        },
+      ],
+    }
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      await wrapper
+        .get('button[aria-label="More actions for ws_external"]')
+        .trigger('click')
+      await wrapper.get('.row-action-menu-item:last-child').trigger('click')
+      expect(testState.openTerminal).toHaveBeenCalledExactlyOnceWith(external)
+      expect(wrapper.find('.row-action-menu').exists()).toBe(false)
+      expect(testState.openProject).not.toHaveBeenCalled()
+      expect(testState.routerPush).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps project actions in the sidebar and switches workspace actions with the selected project', async () => {
     vi.mocked(loadProjectHistory).mockResolvedValue([
       historyProject(1),
@@ -897,11 +1115,15 @@ describe('ProjectsView background lifecycle integration', () => {
         .find('[aria-label^="New workspace"], [aria-label^="Open workspace"]')
         .exists(),
     ).toBe(false)
-    await sidebar.get('button[aria-label="More actions for project-1"]').trigger('click')
+    await sidebar.get('button[aria-label="More actions for project-2"]').trigger('click')
     expect(sidebar.findAll('.row-action-menu-item').map((item) => item.text())).toEqual([
       'Check project',
       'Remove project',
+      'Goto',
     ])
+    await sidebar.get('.row-action-menu-item:last-child').trigger('click')
+    expect(testState.openTerminal).toHaveBeenCalledExactlyOnceWith('/projects/project-2')
+    expect(sidebar.find('.row-action-menu').exists()).toBe(false)
 
     const header = wrapper.get('.hub-project-actions')
     expect(header.find('button[aria-label="New workspace in project-1"]').exists()).toBe(
@@ -934,6 +1156,7 @@ describe('ProjectsView background lifecycle integration', () => {
       'Export Signoff',
       'Archive workspace',
       'Delete workspace',
+      'Goto',
     ])
 
     await sidebar.findAll('.project-tree-row')[1]!.trigger('click')
@@ -968,6 +1191,30 @@ describe('ProjectsView background lifecycle integration', () => {
       await flushPromises()
       expect(wrapper.find('.new-project-dialog').exists()).toBe(true)
     }
+
+    it.each([
+      ['projects-new-simple-mode', 'local_intake', 'Import local RTL'],
+      [
+        'projects-new-rtl-studio',
+        'rtl_studio',
+        'RTL Studio · Generate a new project with AI',
+      ],
+    ])(
+      'opens the creation shortcut %s inside the dialog header',
+      async (testId, id, label) => {
+        const wrapper = shallowMount(ProjectsView)
+        try {
+          await openNewProjectDialog(wrapper)
+          const action = wrapper.get(`.new-project-dialog header [data-testid=${testId}]`)
+          expect(action.text()).toContain(label)
+          await action.trigger('click')
+          expect(wrapper.find('.new-project-dialog').exists()).toBe(false)
+          expect(activeEntry.value).toEqual({ id })
+        } finally {
+          wrapper.unmount()
+        }
+      },
+    )
 
     it('keeps the dialog open and shows an error when project creation fails', async () => {
       testState.mutateProjectManifest.mockRejectedValue(new Error('ecc cli unavailable'))
@@ -1214,6 +1461,7 @@ describe('ProjectsView background lifecycle integration', () => {
         'Overview',
         'Sources',
         'Spec & Config',
+        'Compare & history',
       ])
       expect(wrapper.find('.hub-flow-analysis').exists()).toBe(false)
       expect(wrapper.findComponent({ name: 'ProjectQorScoreChart' }).exists()).toBe(true)
@@ -1536,7 +1784,7 @@ describe('ProjectsView background lifecycle integration', () => {
     )
   })
 
-  it('exposes the field names used by Quick Start project creation', async () => {
+  it('exposes the fields used to create a project', async () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
 
@@ -1701,9 +1949,9 @@ describe('ProjectsView background lifecycle integration', () => {
       const wrapper = await openBranchPopover()
 
       // Unstart rows may still carry stale artifacts from an earlier run.
-      expect((popoverRow(wrapper, 'place').element as HTMLButtonElement).disabled).toBe(
-        true,
-      )
+      expect(
+        (popoverRow(wrapper, 'Placement').element as HTMLButtonElement).disabled,
+      ).toBe(true)
       expect(
         (popoverRow(wrapper, 'Floorplan').element as HTMLButtonElement).disabled,
       ).toBe(true)
@@ -1712,7 +1960,7 @@ describe('ProjectsView background lifecycle integration', () => {
       expect((ctsRow.element as HTMLButtonElement).disabled).toBe(true)
       expect(ctsRow.find('.popover-step-add').exists()).toBe(false)
 
-      const routeRow = popoverRow(wrapper, 'route')
+      const routeRow = popoverRow(wrapper, 'Routing')
       expect((routeRow.element as HTMLButtonElement).disabled).toBe(false)
       expect(routeRow.find('.popover-step-add').exists()).toBe(true)
     })
@@ -1742,6 +1990,246 @@ describe('ProjectsView background lifecycle integration', () => {
 
       const request = useWorkspaceWizardRequest().value
       expect(request?.initialConfig?.parameters?.['start_step']).toBe('Floorplan')
+    })
+
+    it('restores the active workspace file scope after loading step outputs and importing a project', async () => {
+      const wrapper = await openBranchPopover()
+      expect(testState.restoreActiveWorkspaceFileScope).toHaveBeenCalledTimes(1)
+
+      const importButton = wrapper
+        .findAll('button.project-toolbar-action')
+        .find((button) => button.text().includes('Import'))
+      await importButton!.trigger('click')
+      await flushPromises()
+
+      expect(testState.registerProjectRoot).toHaveBeenCalledWith('/projects/demo')
+      expect(testState.restoreActiveWorkspaceFileScope).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    })
+  })
+
+  describe('AI project and live workspace synchronization', () => {
+    it('reloads project history immediately when projectHistoryVersion increments externally', async () => {
+      const wrapper = mountHub()
+      await flushPromises()
+      expect(wrapper.findAll('.project-tree-row strong').map((el) => el.text())).toEqual([
+        'demo',
+      ])
+
+      const aiProject = {
+        id: '/projects/ai_chip',
+        name: 'ai_chip',
+        path: '/projects/ai_chip',
+        designTool: 'backend' as const,
+        lastOpened: new Date('2026-12-22T10:00:00.000Z'),
+      }
+      vi.mocked(loadProjectHistory).mockResolvedValue([aiProject, testState.project])
+      projectHistoryVersion.value += 1
+      await flushPromises()
+
+      expect(wrapper.findAll('.project-tree-row strong').map((el) => el.text())).toEqual([
+        'ai_chip',
+        'demo',
+      ])
+      wrapper.unmount()
+    })
+
+    it('syncs active AI runner projects and active open workspace projects into Project Management', async () => {
+      testState.currentProject = {
+        id: '/projects/open_ai/main',
+        name: 'open_ai · main',
+        path: '/projects/open_ai/main',
+        lastOpened: new Date('2026-12-22T09:00:00.000Z'),
+      }
+      testState.discoverProjectForWorkspace.mockResolvedValue({
+        schema_version: 1,
+        project_type: 'backend',
+        project_id: 'proj_open_ai',
+        name: 'open_ai',
+        design_name: 'open_ai',
+        description: '',
+        root_path: '/projects/open_ai',
+        created_at: '2026-12-22T00:00:00.000Z',
+        updated_at: '2026-12-22T00:00:00.000Z',
+        base_design: { pdk: 'ics55', top_module: 'open_ai', parameters: {} },
+        objectives: { primary: 'timing', directions: {} },
+        workspaces: [
+          {
+            workspace_id: 'main',
+            name: 'main',
+            workspace_path: '/projects/open_ai/main',
+            status: 'not_started',
+          },
+        ],
+        best_workspace: null,
+      })
+
+      const stored: Array<{ path: string; [key: string]: unknown }> = [
+        testState.project as unknown as { path: string; [key: string]: unknown },
+      ]
+      vi.mocked(rememberProjectHistoryEntry).mockImplementation(async (entry) => {
+        const next = [entry, ...stored.filter((item) => item.path !== entry.path)]
+        stored.splice(
+          0,
+          stored.length,
+          ...(next as Array<{ path: string; [key: string]: unknown }>),
+        )
+        return next as Awaited<ReturnType<typeof rememberProjectHistoryEntry>>
+      })
+
+      const background = useBackgroundOperationStore()
+      background.runnerSessions = [
+        {
+          projectRoot: '/projects/auto_chip',
+          sessionId: 'ap-1',
+          kind: 'autopilot',
+          workspaceId: 'ws_0001',
+          status: 'diagnosing',
+          stage: 'repair',
+          round: 1,
+          seq: 3,
+          updatedAt: '2026-12-22T10:00:00.000Z',
+          persistenceMode: 'detached_daemon',
+          blocksWindowClose: false,
+        },
+      ]
+
+      const wrapper = mountHub()
+      await flushPromises()
+
+      expect(rememberProjectHistoryEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ path: '/projects/open_ai', name: 'open_ai' }),
+      )
+      expect(rememberProjectHistoryEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ path: '/projects/auto_chip', name: 'auto_chip' }),
+      )
+      expect(wrapper.findAll('.project-tree-row strong').map((el) => el.text())).toEqual(
+        expect.arrayContaining(['open_ai', 'auto_chip', 'demo']),
+      )
+      wrapper.unmount()
+    })
+
+    it('live-reloads project.json when comparison generation advances or runner sessions progress, and shows AI running status', async () => {
+      const baseManifest = {
+        schema_version: 1,
+        project_type: 'backend' as const,
+        project_id: 'project-/projects/demo',
+        name: 'demo',
+        design_name: 'gcd',
+        description: '',
+        root_path: '/projects/demo',
+        created_at: '2026-09-04T00:00:00.000Z',
+        updated_at: '2026-09-04T00:00:00.000Z',
+        base_design: { parameters: {}, rtl_list: [] },
+        objectives: { primary: 'timing', directions: {} },
+        workspaces: [
+          {
+            workspace_id: 'ws_0001',
+            name: 'ws_0001',
+            workspace_path: '/projects/demo/ws_0001',
+            status: 'not_started',
+          },
+        ],
+        best_workspace: null,
+      }
+      testState.projectManifestOverride = baseManifest
+
+      const wrapper = mountHub()
+      await flushPromises()
+      expect(wrapper.text()).toContain('ws_0001')
+      expect(wrapper.text()).not.toContain('cand_auto_1')
+
+      // 1. Live AI runner status appears on the workspace row even between ECC steps
+      const background = useBackgroundOperationStore()
+      background.runnerSessions = [
+        {
+          projectRoot: '/projects/demo',
+          sessionId: 'ap-live',
+          kind: 'autopilot',
+          workspaceId: 'ws_0001',
+          status: 'diagnosing',
+          stage: 'repair',
+          round: 1,
+          seq: 1,
+          updatedAt: '2026-12-22T10:00:00.000Z',
+          persistenceMode: 'detached_daemon',
+          blocksWindowClose: false,
+        },
+      ]
+      await flushPromises()
+      expect(
+        wrapper.findComponent({ name: 'ProjectResultStatus' }).props('hint'),
+      ).toEqual({
+        state: 'running',
+        label: 'AI Autopilot Running',
+      })
+
+      // Also verify AI Tuning running status is reflected when no ECC step is running
+      background.runnerSessions = [
+        {
+          ...background.runnerSessions[0]!,
+          sessionId: 'tune-live',
+          kind: 'tuning',
+          status: 'planning',
+          seq: 1,
+        },
+      ]
+      await flushPromises()
+      expect(
+        wrapper.findComponent({ name: 'ProjectResultStatus' }).props('hint'),
+      ).toEqual({
+        state: 'running',
+        label: 'AI Tuning Running',
+      })
+
+      // 2. When runner advances and writes a new candidate workspace into project.json, manifest & comparison refresh live
+      const manifestWithAutoCandidate = {
+        ...baseManifest,
+        updated_at: '2026-12-22T10:05:00.000Z',
+        workspaces: [
+          ...baseManifest.workspaces,
+          {
+            workspace_id: 'cand_auto_1',
+            name: 'cand_auto_1',
+            workspace_path: '/projects/demo/cand_auto_1',
+            status: 'not_started',
+          },
+        ],
+      }
+      testState.projectManifestOverride = manifestWithAutoCandidate
+      background.runnerSessions = [
+        {
+          ...background.runnerSessions[0]!,
+          round: 2,
+          seq: 2,
+        },
+      ]
+      await flushPromises()
+      expect(wrapper.text()).toContain('cand_auto_1')
+      expect(testState.comparisonRefresh).toHaveBeenCalled()
+
+      // 3. When ProjectComparisonFileWatcher increments generation, another newly added workspace appears live
+      testState.projectManifestOverride = {
+        ...manifestWithAutoCandidate,
+        updated_at: '2026-12-22T10:10:00.000Z',
+        workspaces: [
+          ...manifestWithAutoCandidate.workspaces,
+          {
+            workspace_id: 'cand_tune_r1_c1',
+            name: 'cand_tune_r1_c1',
+            workspace_path: '/projects/demo/cand_tune_r1_c1',
+            status: 'not_started',
+          },
+        ],
+      }
+      ;(
+        comparisonSessionModule as unknown as {
+          __comparisonSessionState: { generation: number }
+        }
+      ).__comparisonSessionState.generation = 2
+      await flushPromises()
+      expect(wrapper.text()).toContain('cand_tune_r1_c1')
+      wrapper.unmount()
     })
   })
 })

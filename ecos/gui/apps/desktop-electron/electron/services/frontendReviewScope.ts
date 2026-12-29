@@ -1,18 +1,21 @@
 import { resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { createFrontendCliLaunchResolver } from './frontendRpcRuntime'
+import {
+  createFrontendCliLaunchResolver,
+  type FrontendRpcLaunchResolverOptions,
+} from './frontendRpcRuntime'
 
 function record(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function createReviewQuery(
-  env: NodeJS.ProcessEnv,
+  options: FrontendRpcLaunchResolverOptions,
   runtimeEnv: () => Promise<NodeJS.ProcessEnv>,
   args: string[],
 ) {
-  const resolveLaunch = createFrontendCliLaunchResolver({ env })
+  const resolveLaunch = createFrontendCliLaunchResolver(options)
   return async (root: string): Promise<unknown[]> => {
     const launch = resolveLaunch(await runtimeEnv())
     let stdout: string
@@ -43,10 +46,10 @@ function createReviewQuery(
 }
 
 export function createReviewDoctor(
-  env: NodeJS.ProcessEnv,
+  options: FrontendRpcLaunchResolverOptions,
   runtimeEnv: () => Promise<NodeJS.ProcessEnv>,
 ) {
-  const query = createReviewQuery(env, runtimeEnv, ['doctor', '--step', 'review'])
+  const query = createReviewQuery(options, runtimeEnv, ['doctor', '--step', 'review'])
   return async (root: string) => {
     const records = await query(root)
     const checks = records.filter(record).filter((item) => item.kind === 'doctor_check')
@@ -57,10 +60,10 @@ export function createReviewDoctor(
 
 // Only ECC-FE interprets the per-tool gates, constraint coverage and waivers.
 export function createReviewScopeReader(
-  env: NodeJS.ProcessEnv,
+  options: FrontendRpcLaunchResolverOptions,
   runtimeEnv: () => Promise<NodeJS.ProcessEnv>,
 ) {
-  const query = createReviewQuery(env, runtimeEnv, ['report', 'qor'])
+  const query = createReviewQuery(options, runtimeEnv, ['report', 'qor'])
   return async (root: string) => {
     const [report] = await query(root)
     if (
@@ -93,10 +96,10 @@ export function createReviewScopeReader(
 // ECC-FE initially shipped single checks without a version change or a
 // dedicated capability. Those builds document the selector in run --help.
 export function createReviewCapabilities(
-  env: NodeJS.ProcessEnv,
+  options: FrontendRpcLaunchResolverOptions,
   runtimeEnv: () => Promise<NodeJS.ProcessEnv>,
 ) {
-  const resolveLaunch = createFrontendCliLaunchResolver({ env })
+  const resolveLaunch = createFrontendCliLaunchResolver(options)
   return async () => {
     const launch = resolveLaunch(await runtimeEnv())
     const query = async (...args: string[]) =>

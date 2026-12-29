@@ -1,3 +1,16 @@
+import type { TimingEstimateApi } from './timingEstimate.ts'
+import type { AreaEstimateApi } from './areaEstimate.ts'
+import type { AiRunnerApi } from './aiRunner.ts'
+import type { AiWorkspaceApi } from './aiWorkspace.ts'
+import type {
+  ChipViewerCaptureViewportRequest,
+  ChipViewerCaptureViewportResult,
+  ChipViewerVisualFocusTargetRequest,
+  ChipViewerVisualFocusTargetResult,
+  ChipViewerSetOverlayRequest,
+  ChipViewerSetOverlayResult,
+} from './chipViewerVisualIpc.ts'
+import type { EcosupEvent, EcosupRequest, EcosupState } from './ecosup.ts'
 import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
 import type {
   ChipViewerEditDomain,
@@ -78,6 +91,14 @@ import type {
   DesktopShellSessionOptions,
 } from './desktopShell.ts'
 import type { CliInstallState, CliInstallerProgressEvent } from './cliInstaller.ts'
+import type {
+  DesktopCopilotApi,
+  WorkspaceRtlPatch,
+  WorkspaceFastcheckRequest,
+  ApplyRtlResult,
+  FastcheckResult,
+} from './copilot.ts'
+import type { DesktopEccMcpStatus } from './eccMcp.ts'
 import type { EnvironmentDoctorResult } from './environmentDoctor.ts'
 
 export type DesktopSettingsValue =
@@ -266,6 +287,8 @@ export interface ChipViewerOpenRequest {
 }
 
 export interface ChipViewerOpenResult {
+  ipcSessionId?: string
+  captureDirectory?: string
   editCommandDirectory?: string
   editResultDirectory?: string
   geometryManifestPath: string
@@ -326,13 +349,14 @@ export interface DesktopApi {
   getPathForFile?(file: File): string
   studioMeta?: StudioMetaApi
   studioStorage?: StudioStorageApi
+  aiWorkspace?: AiWorkspaceApi
   studioSources?: StudioSourcesApi
   app: {
     getVersions(): Promise<VersionInfo>
     getEnvironmentDoctor(): Promise<EnvironmentDoctorResult>
   }
   productCommands: ProductCommandApi
-  diagnostics: WorkspaceDiagnosticsApi
+  diagnostics: WorkspaceDiagnosticsApi & { copyText(text: string): Promise<void> }
   workspaceCreationModel: WorkspaceCreationModelApi
   window: {
     minimize(): Promise<void>
@@ -397,7 +421,16 @@ export interface DesktopApi {
       options?: DesktopRtlSourceDialogOptions,
     ): Promise<PickedRtlSources | null>
   }
-  workspace: {
+  workspace: import('./experiment.ts').ExperimentApi & {
+    previewSlim(
+      handle: string,
+      workspaceId: string,
+    ): Promise<import('./experiment.ts').WorkspaceSlimPreview>
+    slimIntermediates(
+      handle: string,
+      workspaceId: string,
+      previewId: string,
+    ): Promise<import('./experiment.ts').WorkspaceSlimResult>
     openFrontendDirectory(root: string, folder: string): Promise<void>
     listFrontendDirectory(
       root: string,
@@ -439,6 +472,8 @@ export interface DesktopApi {
     readLayoutEditSummary(
       request: Pick<EccLayoutEditResetRequest, 'workspaceHandle' | 'step'>,
     ): Promise<{ count: number; tcl: string } | null>
+    applyRtlPatch(input: WorkspaceRtlPatch): Promise<ApplyRtlResult>
+    runFastcheck(input: WorkspaceFastcheckRequest): Promise<FastcheckResult>
     isProjectDirectory(path: string): Promise<boolean>
     openOrFocus(path: string): Promise<WorkspaceOpenOrFocusResult>
     bindWindow(path: string): Promise<string>
@@ -486,6 +521,14 @@ export interface DesktopApi {
     removeDesignFile(filelistEntry: string): Promise<WorkspaceDesignFileEntry | null>
   }
   chipViewer: {
+    setOverlay(request: ChipViewerSetOverlayRequest): Promise<ChipViewerSetOverlayResult>
+    visualFocusTarget(
+      request: ChipViewerVisualFocusTargetRequest,
+    ): Promise<ChipViewerVisualFocusTargetResult>
+    captureViewport(
+      request: ChipViewerCaptureViewportRequest,
+    ): Promise<ChipViewerCaptureViewportResult>
+
     replaySettings(): Promise<{ enabled: boolean }>
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
@@ -558,6 +601,17 @@ export interface DesktopApi {
   runtime: DesignRuntimeApi
   ecc: EccRuntimeApi
   shutdown?: DesktopShutdownApi
+  areaEstimate?: AreaEstimateApi
+  timingEstimate?: TimingEstimateApi
+  aiRunner?: AiRunnerApi
+  copilot?: DesktopCopilotApi
+  eccMcp?: {
+    getStatus(): Promise<DesktopEccMcpStatus>
+  }
+  ecosup: {
+    run(request: EcosupRequest): Promise<EcosupState>
+    onProgress(listener: (event: EcosupEvent) => void): () => void
+  }
   cliInstaller: {
     getStatus(): Promise<CliInstallState>
     install(): Promise<CliInstallState>

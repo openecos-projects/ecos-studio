@@ -485,20 +485,20 @@ const STRUCTURAL_STEP_KEYS: ReadonlySet<string> = new Set(
   flowStepRegistry.filter((step) => step.structural).map((step) => step.id),
 )
 
+export function isStructuralJump(key: string, previous: number, delta: number) {
+  return (
+    STRUCTURAL_STEP_KEYS.has(key) && delta > Math.abs(previous) * STRUCTURAL_JUMP_RATIO
+  )
+}
+
 function deltaStateFor(
   polarity: DbTrendMetricRow['polarity'],
   delta: number,
-  ratio: number,
+  previous: number,
   currentKey: string,
 ): MetricDeltaState {
   if (!Number.isFinite(delta) || delta === 0) return 'neutral'
-  if (
-    ratio > STRUCTURAL_JUMP_RATIO &&
-    delta > 0 &&
-    STRUCTURAL_STEP_KEYS.has(currentKey)
-  ) {
-    return 'structural'
-  }
+  if (isStructuralJump(currentKey, previous, delta)) return 'structural'
   if (polarity === 'trend_only' || polarity === 'target_range') return 'neutral'
   const improving = polarity === 'lower_is_better' ? delta < 0 : delta > 0
   return improving ? 'improvement' : 'regression'
@@ -537,10 +537,10 @@ export function buildDbTrendModel(
         return
       }
       const delta = value - previous
-      const ratio =
-        previous !== 0 ? Math.abs(delta / previous) : delta === 0 ? 0 : Infinity
       deltas.push(delta)
-      deltaStates.push(deltaStateFor(definition.polarity, delta, ratio, steps[index].key))
+      deltaStates.push(
+        deltaStateFor(definition.polarity, delta, previous, steps[index].key),
+      )
       previousIndex = index
     })
 

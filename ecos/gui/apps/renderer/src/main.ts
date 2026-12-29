@@ -1,3 +1,4 @@
+import { installDomTranslator } from './i18n/dom'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import PrimeVue from 'primevue/config'
@@ -12,10 +13,13 @@ import '@fontsource/noto-sans-sc/500.css'
 import '@fontsource/noto-sans-sc/600.css'
 import '@fontsource/noto-sans-sc/700.css'
 import './styles/index.css'
+import '@ecos/ai-ui/styles/tokens.css'
 import { installScrollbarReveal } from './styles/scrollbarReveal'
 import 'remixicon/fonts/remixicon.css'
 import { DEFAULT_THEME_PRESET, getThemePreset } from './styles/themePresets'
+import { installRendererRecovery } from './utils/rendererRecovery'
 
+const recovery = installRendererRecovery()
 installScrollbarReveal()
 
 const app = createApp(App)
@@ -83,7 +87,21 @@ app.use(PrimeVue, {
 })
 app.use(ToastService)
 
+app.config.errorHandler = (err, _instance, info) => {
+  const summary = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+  console.error('[ECOS Studio UI Error]', { info, summary })
+  recovery.show(false)
+}
+
+router.onError((err, to) => {
+  const summary = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+  console.error('[ECOS Studio Router Error]', { path: to?.fullPath ?? null, summary })
+  recovery.show(true)
+})
+
 app.use(pinia)
 app.use(router)
 
 app.mount('#app')
+const stopTranslation = installDomTranslator()
+app.onUnmount(stopTranslation)

@@ -3,8 +3,8 @@
 This guide explains how to use ECOS Studio to implement a chip from RTL to GDS.
 It covers managing resources and PDKs, creating projects and workspaces,
 running and inspecting the RTL-to-GDS flow from the GUI or terminal, using the
-Chip Viewer, and working with the experimental frontend (RTL verification)
-environment.
+Chip Viewer, and working with the experimental frontend
+(RTL verification) environment.
 
 ## Table of Contents
 
@@ -33,6 +33,7 @@ environment.
   - [Navigation Sidebar](#navigation-sidebar)
   - [Workbench Layout](#workbench-layout)
   - [Home Dashboard](#home-dashboard)
+  - [Project tuning](#project-tuning)
   - [Timing](#timing)
 - [Running the RTL-to-GDS Flow](#running-the-rtl-to-gds-flow)
   - [Starting and Re-running](#starting-and-re-running)
@@ -55,6 +56,7 @@ environment.
   - [Analysis Tabs](#analysis-tabs)
   - [Macro Placement Editing](#macro-placement-editing)
   - [Keyboard Shortcuts](#keyboard-shortcuts)
+- [ECC MCP (External Coding Agents)](#ecc-mcp-external-coding-agents)
 - [Frontend Design (Experimental)](#frontend-design-experimental)
   - [Frontend Landing Page](#frontend-landing-page)
   - [Frontend Workspace Wizard](#frontend-workspace-wizard)
@@ -84,7 +86,14 @@ environment.
 
 ### Launching ECOS Studio
 
-**Linux (AppImage):**
+**Linux Alpha packages**
+
+For Debian or Ubuntu, download the amd64 `.deb` from
+[Releases](https://github.com/openecos-projects/ecos-studio/releases), run
+`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the exact file
+name and open ECOS Studio from the desktop menu.
+
+**Portable AppImage**
 
 Download the [AppImage](https://en.wikipedia.org/wiki/AppImage) from the
 [release page](https://github.com/openecos-projects/ecos-studio/releases/latest).
@@ -102,7 +111,7 @@ have different navigation and workspace setup screens.
 
 For source development, including the optional Nix development shell, follow
 the [development instructions](https://github.com/openecos-projects/ecos-studio/blob/main/ecos/README.md#development).
-Use the AppImage instructions above for the supported release installation.
+Use either Linux package described above.
 
 ### Home Screen
 
@@ -125,7 +134,8 @@ The footer shows environment readiness and the host CLI installation status.
   lower buttons for **Environment Doctor**, **Keyboard Shortcuts**, and
   **Local Storage & Cleanup**.
 - **Top bar** — use the menus, the search icon for the **Command Palette**,
-  background tasks, notifications, and **Appearance**.
+  the **EDA Copilot** button where available, background tasks, notifications,
+  and **Appearance**.
 - **Help → User Guide** opens this guide alongside your work. Drag the guide's
   right edge to resize it. Studio remembers the width.
 - **Status bar** — view the version, open active jobs or a parameter sweep
@@ -176,20 +186,62 @@ Global shortcuts on Linux:
 
 ### Command Line Tools
 
-The **Command line tools** card (on the home screen and in Resource Manager)
-manages the `ecos-ecc` host command that exposes the packaged RTL-to-GDS
-runtime on your shell.
+Linux x86_64 packages include `ecosup`. For development builds, install
+a trusted `ecosup` with JSON protocol v1 in `~/.local/bin` or on PATH.
+Set `ECOSUP_BIN` to an absolute executable path to override discovery.
+In **Resource Manager**, choose the installation
+profile for ICS55 9T (`ics55-v2`), click **Preview**, check the destination,
+download, reuse and peak space, then click **Install**. Allow 15 GB for a
+cold full installation. The sizes below cover the PDK downloads only.
 
-The built-in terminal provides the command as `ecc`. Studio downloads its
-pinned ECC bundle on first use; wait for runtime readiness before creating a
-workspace or starting a flow. Installing the host shim lets you run the same
-CLI as `ecos-ecc` from a separate system terminal.
+| Selection | Approximate size | Timing coverage |
+|---|---:|---|
+| standard (default) | 195 MB | Five 1.2 V STA corners across HVT, LVT and SVT |
+| lite | 126 MB | SS, TT and FF core corners |
+| full | 578 MB | All 16 NLDM corners, including lower voltages |
+| CCS supplement | Varies | Current source models on top of any NLDM tier |
 
-- The status pill shows one of: _Unsupported_, _Development_, _Not installed_,
-  _Installing_, _Ready_, _Self-check failed_, _Failed_.
-- When installed, the card shows the version plus bundle and shim paths.
-- **Install / Reinstall** downloads and verifies the bundle (a progress bar
-  with percentage is shown); **Uninstall** removes it. Linux only.
+Choose **+ extra** for extended NLDM or **+ CCS** for current source models.
+When ECC reports a missing corner, click **Download missing corners** and
+retry the operation. Lite uses the standard supplement for WCL and ML.
+Studio supports only the mainline ICS55 v2 (9T) layout. The root `VERSION`
+file identifies it as `ics55-v2`. Local trees without a marker must have
+the 9T standard-cell layout and pass ECC verification. For the default 13
+STA scenarios, select **standard** or **full**. If a project points to an
+incompatible installation, select a verified 9T installation in project
+settings and create a fresh workspace before running the flow.
+
+The download selector maps Auto, CNB and GitHub to `ecosup --mirror auto`,
+`--mirror cn` (CNB with OSS backup) and `--mirror global` (GitHub Releases
+with OSS backup). For preloaded machines use `ecosup --offline install
+--profile studio --version v<compatible-ecc-version>`. Use **Verify integrity**
+for a full check. A failed signature or self-check prevents activation.
+
+Studio uses its own Alpha profile. The CLI can independently track Alpha
+(`stable` alias) or Nightly. Both reuse verified objects, trees and PDK views
+under `$XDG_DATA_HOME/ecos` (default `~/.local/share/ecos`) or `$ECOS_HOME/data`.
+Studio looks for compatible CLI installations at startup. Legacy
+`~/.config/ecc/ecc-receipt.json` is only a hint. Studio checks the versioned
+binary and leaves its directory in place. Running jobs keep their starting
+snapshot. The external terminal command is `~/.local/bin/ecos-ecc`.
+
+Both Linux packages include an offline Sizer seed. First use verifies it
+against the package digest and publishes it atomically to
+`trees/<tree_sha256>`. The GUI and terminal use the persistent tree after
+the AppImage unmounts. Other components still require a verified download
+or a compatible local installation.
+
+Without `ecosup`, **Command line tools** installs the embedded ECC bundle or
+downloads it from the resource registry. Studio checks the pinned commit, CLI
+protocol 2 and ICS55 9T profiles before activation. If the check fails, use a
+compatible Studio release or set [a verified external ECC](../gui/README.md#external-ecc-runtime)
+with `ECOS_ECC_BIN_DIR`. Studio keeps external installations read-only.
+
+The resource registry can contain several ICS55 releases. Only mainline v2
+packages are eligible for use. Studio checks the extracted files with
+`ecc pdk verify` before installation. If an ECC tool in **Resources & PDK**
+is marked invalid after an upgrade, reinstall it or import a verified copy
+again. Studio keeps unverified tools out of the runtime search path.
 
 ### Resource Manager
 
@@ -440,7 +492,7 @@ For backend projects, use the selected project's tabs:
   sweep batches. Expand **Design Spec** to compare measured results against
   project targets, or **Flow Analysis** for additional project metrics.
   Under **Flow Analysis**, use **Dashboard** to inspect project health, QoR
-  trends and the recommended workspace. Select **Step Analysis** to compare
+  trends and the best workspace by QoR. Select **Step Analysis** to compare
   a specific step or investigate a flagged metric across workspaces.
   Start a parameter sweep from a selected workspace to create
   variants. Use the batch controls to queue runs and inspect their progress.
@@ -504,6 +556,26 @@ fit controls to follow the connections to Harden and the signoff review.
 
 A stale-result notice identifies evidence produced with an earlier
 configuration. Rerun the affected steps before using it for signoff.
+
+### Project tuning
+
+Select a backend workspace and open **Project tuning** from the project page
+or **Engineering Analysis → Project tuning** from the workspace. QoR remains
+the source of scores and quality assessments. Its diagnostic clues describe
+what to investigate. Use Project tuning to decide which experiment to try.
+
+1. Choose objectives and constraints. Compare the current results with an
+   earlier workspace in this project. Review any missing evidence or blockers
+   before interpreting a change in power, performance or area.
+2. Check the source of a candidate and any conflicting observations. A recorded
+   QoR hint or a default value alone does not select a candidate.
+3. Preview a parameter change to see the first affected step and the estimated
+   runtime and peak memory. Check the sample counts and missing steps. A single
+   run gives a reference value, and a partial estimate leaves out missing data.
+
+The preview leaves saved parameters and flow results unchanged. Use the
+existing workspace controls when you decide to run an experiment. Return to
+QoR and the signoff checklist to assess its measured result.
 
 ### Timing
 
@@ -980,6 +1052,14 @@ the viewport as a PNG.
 
 ---
 
+## ECC MCP (External Coding Agents)
+
+Studio Agent runs strictly locally. Copilot and ECC MCP require `ecos-agent`, `ecc` with Yosys, ECC Sizer and Kepler Formal, the ICS55 9T PDK (`ics55-v2`, lite or higher), `ecc-fe`, `slang` and `verilator`. Studio does not use the cloud MCP proxy.
+
+Open **Copilot** or **Resource Manager → ECC MCP** and select **Install missing components**. Studio uses `ecosup` to reuse compatible CLI tools and PDK trees, defaults to the standard PDK for a new installation, and rechecks readiness when setup finishes. You can also run `ecosup install --with-agent` before starting Studio. The RISC-V toolchain and CPU SoC simulation assets are optional. Without `ecosup`, use **Resource Manager → Setup Suites** and select **Recheck** after installation.
+
+Once ready, select **Configure MCP…**, choose a client and copy its configuration into the client's MCP settings. The client launches `ecos-agent mcp --mode local` over standard input and output. Studio prefers the managed Agent executable. The bundled Python archive requires Python 3.11 or newer.
+
 ## Frontend Design (Experimental)
 
 The frontend environment has two design profiles: **General RTL** for source
@@ -1284,12 +1364,11 @@ Closing Studio leaves detached backend ECC flows running. Reopen their
 workspace to observe the current state, or use `ecc status` in a terminal.
 Use **Cancel Flow** to stop a backend run explicitly.
 
-Workspace creation and pending saves have their own close handling. When
-**Work is still in progress** appears, choose **Wait and Close Safely** or
-**Cancel**. The close-status indicator lets you view background tasks, **Keep
-App Open**, or review **Force Quit…**. Force quitting can leave unfinished
-creation or local state requiring recovery. Frontend runs do not inherit the
-detached backend flow lifecycle.
+Workspace creation and pending saves have their own close
+handling. When **Work is still in progress** appears, choose **Wait and Close
+Safely** or **Cancel**. The close-status indicator lets you view background
+tasks, **Keep App Open**, or review **Force Quit…**. Force quitting can leave
+unfinished creation or local state requiring recovery. Frontend runs do not inherit the detached backend flow lifecycle.
 
 ### Terminal Panel
 

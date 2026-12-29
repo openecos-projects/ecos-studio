@@ -2,8 +2,11 @@ import type {
   ProjectManifestFlowStep as FlowStep,
   ProjectManifestWorkspaceStatus as ProjectWorkspaceStatus,
   EccQorSnapshotExtension,
+  EccTimingPreview,
   ProjectAnalysisReportItem,
   ProjectStepStatus,
+  QorReportFailureDomain,
+  QorReportFeasibilityVerdict,
   QorScalarStatus,
   ProjectQorMetricRecord as SharedMetricRecord,
   ProjectQorTrendSummary as SharedTrendSummary,
@@ -60,6 +63,7 @@ export interface ProjectQorWorkspaceInput {
   /** True when per-step QoR summaries were read for the overview status. */
   analysisSummaryLoaded?: boolean
   staTimingIssuesText?: string | null
+  staTimingPreview?: EccTimingPreview
   stepStatuses: Record<string, ProjectStepStatus>
   normalizedMetrics?: ProjectQorMetricRecord[]
   /** Present on production inputs, including null when ECC has no valid Snapshot. */
@@ -68,6 +72,10 @@ export interface ProjectQorWorkspaceInput {
     score: number | null
     scalarStatus: QorScalarStatus
     signoffStatus: 'ready' | 'attention' | 'blocked'
+    feasibilityVerdict?: QorReportFeasibilityVerdict
+    failureDomain?: QorReportFailureDomain
+    closureGap?: string | null
+    qualityPotentialScore?: number | null
   } | null
   qorSnapshotExtension?: EccQorSnapshotExtension | null
 }

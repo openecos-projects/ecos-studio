@@ -1,3 +1,4 @@
+import type { EcosupEvent } from '@ecos-studio/shared'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
   desktopApiEventChannels,
@@ -14,6 +15,9 @@ import type {
   ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
+  ChipViewerSetOverlayRequest,
+  ChipViewerVisualFocusTargetRequest,
+  ChipViewerCaptureViewportRequest,
   DesktopMenuEventId,
   ProjectManifestMutationRequest,
   ResourceJob,
@@ -29,8 +33,31 @@ import type {
   WorkspaceStepInfoRequest,
 } from '@ecos-studio/shared'
 
+export interface DesktopBridgeErrorDto {
+  code?: string
+  details?: unknown
+  ecos_error?: {
+    schema_version: 1
+    occurrence_id: string
+    code: string
+    category: string
+    retryable: boolean
+    retry_mode: string
+    message: string
+    request_id?: string | null
+  }
+  message: string
+  name: string
+  requestId?: string
+  retryable?: boolean
+}
+
+export type DesktopBridgeResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: DesktopBridgeErrorDto }
+
 function isDesktopBridgeErrorResult(value: unknown): value is {
-  error: { code?: string; details?: unknown; message: string; name: string }
+  error: DesktopBridgeErrorDto
   ok: false
 } {
   return (
@@ -46,14 +73,27 @@ function isDesktopBridgeErrorResult(value: unknown): value is {
   )
 }
 
-function toErrorFromIpcResult(result: {
-  error: { code?: string; details?: unknown; message: string; name: string }
-}): Error {
+function toErrorFromIpcResult(result: { error: DesktopBridgeErrorDto }): Error {
   return Object.assign(new Error(result.error.message), {
     code: result.error.code,
     details: result.error.details,
+    ecos_error: result.error.ecos_error,
     name: result.error.name,
+    requestId: result.error.requestId,
+    retryable: result.error.retryable,
   })
+}
+
+/** SPI-15: Pure structured DTO invocation across contextBridge (never throws an Error subclass across bridge). */
+export async function invokeDesktopResult<T = unknown>(
+  channel: string,
+  ...args: unknown[]
+): Promise<DesktopBridgeResult<T>> {
+  const result = await ipcRenderer.invoke(channel, ...args)
+  if (isDesktopBridgeErrorResult(result)) {
+    return { ok: false, error: result.error }
+  }
+  return { ok: true, data: result as T }
 }
 
 async function invokeDesktop<T = unknown>(
@@ -111,6 +151,7 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.productCommandExecute, request),
   },
   diagnostics: {
+    copyText: (text) => invokeDesktop(desktopApiIpcChannels.copyDiagnosticText, text),
     previewWorkspaceRepair: (input) =>
       invokeDesktop(desktopApiIpcChannels.previewWorkspaceRepair, input),
     applyWorkspaceRepair: (input) =>
@@ -195,6 +236,30 @@ const desktopApi: DesktopApi = {
     openInFolder: (path) =>
       invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
   },
+  aiWorkspace: {
+    pickLocalRtl: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspacePickLocalRtl, input),
+    inspectLocalRtl: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceInspectLocalRtl, input),
+    createProjectFromIntake: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceCreateProjectFromIntake, input),
+    createDemoProject: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceCreateDemoProject, input),
+    generateDraft: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceGenerateDraft, input),
+    simulateDraft: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceSimulateDraft, input),
+    applyDraft: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceApplyDraft, input),
+    launchAutoClosure: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceLaunchAutoClosure, input),
+    autoClosureStatus: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceAutoClosureStatus, input),
+    selectBaseline: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceSelectBaseline, input),
+    openCandidate: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiWorkspaceOpenCandidate, input),
+  },
   studioSources: {
     scaffoldTemplate: (targetDir, templateId) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesScaffoldTemplate, {
@@ -230,6 +295,8 @@ const desktopApi: DesktopApi = {
         desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
         request,
       ),
+    readQualityAnalysis: (request) =>
+      invokeDesktop(desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis, request),
     getArtifact: (request) =>
       invokeDesktop(desktopApiIpcChannels.backendWorkspaceGetArtifact, request),
     getChecklistEvidence: (request) =>
@@ -381,10 +448,27 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.workspaceCloseFrontendPreview, root),
     previewFrontendInput: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspacePreviewFrontendInput, path),
+    previewSlim: (handle, id) =>
+      invokeDesktop(desktopApiIpcChannels.workspacePreviewSlim, handle, id),
+    slimIntermediates: (handle, id, previewId) =>
+      invokeDesktop(
+        desktopApiIpcChannels.workspaceSlimIntermediates,
+        handle,
+        id,
+        previewId,
+      ),
+    experimentReadiness: (handle) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceExperimentReadiness, handle),
+    exportReceipt: (handle) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceExportReceipt, handle),
     resetLayoutEdits: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceResetLayoutEdits, request),
     readLayoutEditSummary: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceReadLayoutEditSummary, request),
+    applyRtlPatch: (input) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceApplyRtlPatch, input),
+    runFastcheck: (input) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceRunFastcheck, input),
     isProjectDirectory: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceIsProjectDirectory, path),
     openOrFocus: (path) =>
@@ -481,6 +565,12 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerOpen, request),
     isOpen: (request: ChipViewerOpenRequest) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerIsOpen, request),
+    setOverlay: (request: ChipViewerSetOverlayRequest) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerSetOverlay, request),
+    visualFocusTarget: (request: ChipViewerVisualFocusTargetRequest) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerVisualFocusTarget, request),
+    captureViewport: (request: ChipViewerCaptureViewportRequest) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerCaptureViewport, request),
     focusTarget: (request) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerFocusTarget, request),
     setTheme: (request) =>
@@ -654,6 +744,124 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeWaitForOperation, request),
     },
   },
+  timingEstimate: {
+    run: (input) => invokeDesktop(desktopApiIpcChannels.timingEstimateRun, input),
+    whatIf: (input) => invokeDesktop(desktopApiIpcChannels.timingEstimateWhatIf, input),
+    cancel: () => invokeDesktop(desktopApiIpcChannels.timingEstimateCancel),
+  },
+  areaEstimate: {
+    pickDirectory: () => invokeDesktop(desktopApiIpcChannels.areaEstimatePickDirectory),
+    run: (input) => invokeDesktop(desktopApiIpcChannels.areaEstimateRun, input),
+    whatIf: (input) => invokeDesktop(desktopApiIpcChannels.areaEstimateWhatIf, input),
+    cancel: () => invokeDesktop(desktopApiIpcChannels.areaEstimateCancel),
+    pickFiles: () => invokeDesktop(desktopApiIpcChannels.areaEstimatePickFiles),
+    applyProjectCoreUtil: (input) =>
+      invokeDesktop(desktopApiIpcChannels.areaEstimateApplyProjectCoreUtil, input),
+  },
+  aiRunner: {
+    getStatus: () => invokeDesktop(desktopApiIpcChannels.aiRunnerGetStatus),
+    startAutopilot: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerStartAutopilot, input),
+    getAutopilot: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerGetAutopilot, input),
+    submitDecision: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerSubmitDecision, input),
+    resumeWithCredentials: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerResumeWithCredentials, input),
+    startTuning: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerStartTuning, input),
+    getTuning: (input) => invokeDesktop(desktopApiIpcChannels.aiRunnerGetTuning, input),
+    approveTuningRound: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerApproveTuningRound, input),
+    hardenTuningCandidate: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerHardenTuningCandidate, input),
+    cancelSession: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerCancelSession, input),
+    listSessions: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerListSessions, input),
+    reconcileSessions: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerReconcileSessions, input),
+    openLayout: (input) => invokeDesktop(desktopApiIpcChannels.aiRunnerOpenLayout, input),
+    getActiveOperationSummaries: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerGetActiveOperationSummaries, input),
+    subscribe: (input) => invokeDesktop(desktopApiIpcChannels.aiRunnerSubscribe, input),
+    unsubscribe: (input) =>
+      invokeDesktop(desktopApiIpcChannels.aiRunnerUnsubscribe, input),
+    onEvent: (listener) =>
+      subscribeToDesktopEvent(desktopApiEventChannels.aiRunnerEvent, (_, event) =>
+        listener(event as import('@ecos-studio/shared').AiRunnerEvent),
+      ),
+  },
+  copilot: {
+    runFastcheck: (id) => invokeDesktop(desktopApiIpcChannels.runFastcheck, id),
+    applyRtlProposal: (id) => invokeDesktop(desktopApiIpcChannels.applyRtlProposal, id),
+    applyMacroProposal: (id) =>
+      invokeDesktop(desktopApiIpcChannels.applyMacroProposal, id),
+    discoverLocalModels: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotDiscoverLocalModels),
+    discoverLocalConfigs: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotDiscoverLocalConfigs),
+    pickLocalConfigFile: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotPickLocalConfigFile),
+    importLocalConfig: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotImportLocalConfig, input),
+    fetchModels: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotFetchModels, input),
+    diagnoseAiProvider: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotDiagnoseAiProvider, input),
+    probeCapabilities: (input) =>
+      invokeDesktop(desktopApiIpcChannels.copilotProbeCapabilities, input),
+    setSessionApiKey: (key, endpoint) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSetSessionApiKey, { key, endpoint }),
+    clearSessionApiKey: () =>
+      invokeDesktop(desktopApiIpcChannels.copilotClearSessionApiKey),
+    listThreads: () => invokeDesktop(desktopApiIpcChannels.copilotListThreads),
+    createThread: (title) =>
+      invokeDesktop(desktopApiIpcChannels.copilotCreateThread, title),
+    selectThread: (threadId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSelectThread, threadId),
+    deleteThread: (threadId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotDeleteThread, threadId),
+    confirmProposal: (proposalId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotConfirmProposal, proposalId),
+    confirmProjectConfigProposal: (proposalId) =>
+      invokeDesktop(
+        desktopApiIpcChannels.copilotConfirmProjectConfigProposal,
+        proposalId,
+      ),
+    confirmTuningLaunchProposal: (proposalId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotConfirmTuningLaunchProposal, proposalId),
+    dismissProposal: (proposalId) =>
+      invokeDesktop(desktopApiIpcChannels.copilotDismissProposal, proposalId),
+    focusLayoutTarget: (target, options) =>
+      invokeDesktop(desktopApiIpcChannels.copilotFocusLayoutTarget, { target, options }),
+    getPriorsStatus: () => invokeDesktop(desktopApiIpcChannels.copilotGetPriorsStatus),
+    getStatus: () => invokeDesktop(desktopApiIpcChannels.copilotGetStatus),
+    saveConfig: (request) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSaveConfig, request),
+    clearApiKey: () => invokeDesktop(desktopApiIpcChannels.copilotClearApiKey),
+    sendMessage: (request) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSendMessage, request),
+    getHistory: (path) => invokeDesktop(desktopApiIpcChannels.copilotGetHistory, path),
+    clearHistory: (path) =>
+      invokeDesktop(desktopApiIpcChannels.copilotClearHistory, path),
+    abort: (runId) => invokeDesktop(desktopApiIpcChannels.copilotAbort, runId),
+    onEvent: (listener) =>
+      subscribeToDesktopEvent(desktopApiEventChannels.copilotEvent, (_event, payload) =>
+        listener(payload as Parameters<typeof listener>[0]),
+      ),
+  },
+  eccMcp: {
+    getStatus: () => invokeDesktop(desktopApiIpcChannels.eccMcpGetStatus),
+  },
+  ecosup: {
+    run: (request) => invokeDesktop(desktopApiIpcChannels.ecosup, request),
+    onProgress: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.ecosupProgress,
+        (_event, payload: unknown) => listener(payload as EcosupEvent),
+      ),
+  },
   cliInstaller: {
     getStatus: () => invokeDesktop(desktopApiIpcChannels.cliInstallerGetStatus),
     install: () => invokeDesktop(desktopApiIpcChannels.cliInstallerInstall),
@@ -692,6 +900,27 @@ const desktopApi: DesktopApi = {
 }
 
 contextBridge.exposeInMainWorld('ecosDesktop', desktopApi)
+// SPI-15 / P1-N15: Expose ONLY explicit allowlisted pure-DTO DesktopResult bridge methods
+// (NO generic arbitrary-channel invoke and NO thrown Error subclasses across contextBridge!).
+contextBridge.exposeInMainWorld('ecosDesktopResult', {
+  getSidecarHealth: () =>
+    invokeDesktopResult(desktopApiIpcChannels.diagnosticsGetSidecarHealth),
+  getVersions: () => invokeDesktopResult(desktopApiIpcChannels.appGetVersions),
+  getEnvironmentDoctor: () =>
+    invokeDesktopResult(desktopApiIpcChannels.appGetEnvironmentDoctor),
+  previewWorkspaceRepair: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.previewWorkspaceRepair, input),
+  applyWorkspaceRepair: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.applyWorkspaceRepair, input),
+  exportDiagnosticBundle: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.exportDiagnosticBundle, input),
+  checkWorkspaceReadiness: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.checkWorkspaceReadiness, input),
+  inspectProjectDoctor: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.inspectProjectDoctor, input),
+  repairProjectDoctor: (input: unknown) =>
+    invokeDesktopResult(desktopApiIpcChannels.repairProjectDoctor, input),
+})
 
 if (process.env.ECOS_ELECTRON_SMOKE === '1') {
   contextBridge.exposeInMainWorld('electronSmoke', {

@@ -2,7 +2,7 @@
   <Dialog
     :visible="visible"
     modal
-    header="Signoff Package Review"
+    :header="ui('Signoff Package Review')"
     :style="{ width: 'min(920px, calc(100vw - 32px))' }"
     :closable="!loading"
     :draggable="false"
@@ -12,7 +12,7 @@
     <div class="signoff-package-review-content">
       <div v-if="loading" class="signoff-package-review-loading" role="status">
         <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
-        <span>Rechecking current signoff outputs...</span>
+        <span>{{ ui('Rechecking current signoff outputs...') }}</span>
       </div>
 
       <div v-else-if="error" class="signoff-package-review-error" role="alert">
@@ -30,8 +30,8 @@
           <button
             type="button"
             class="signoff-package-review-refresh"
-            title="Recheck current outputs"
-            aria-label="Recheck current outputs"
+            :title="ui('Recheck current outputs')"
+            :aria-label="ui('Recheck current outputs')"
             @click="emit('refresh')"
           >
             <i class="ri-refresh-line" aria-hidden="true" />
@@ -43,7 +43,7 @@
             class="signoff-package-review-panel signoff-package-review-resource-panel"
             aria-labelledby="signoff-resource-summary"
           >
-            <h3 id="signoff-resource-summary">Resource Summary</h3>
+            <h3 id="signoff-resource-summary">{{ ui('Resource Summary') }}</h3>
             <ul class="signoff-package-review-groups">
               <li v-for="group in result.groups" :key="group.id">
                 <i
@@ -67,7 +67,7 @@
             class="signoff-package-review-panel signoff-package-review-risk-panel"
             aria-labelledby="signoff-risk-summary"
           >
-            <h3 id="signoff-risk-summary">Risk Details</h3>
+            <h3 id="signoff-risk-summary">{{ ui('Risk Details') }}</h3>
             <ul class="signoff-package-review-risks">
               <li
                 v-for="risk in result.risks"
@@ -94,8 +94,8 @@
                         class="signoff-package-review-policy"
                         :data-policy="detail.policy"
                       >
-                        {{ detail.owner === 'qor' ? 'QoR' : 'Checklist' }} ·
-                        {{ detail.policy === 'block' ? 'Blocking' : 'Attention' }}
+                        {{ detail.owner === 'qor' ? 'QoR' : ui('Checklist') }} ·
+                        {{ detail.policy === 'block' ? 'Blocking' : ui('Attention') }}
                       </span>
                       <strong>{{ detail.label }}</strong>
                     </dt>
@@ -113,7 +113,7 @@
 
       <div v-else class="signoff-package-review-loading" role="status">
         <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
-        <span>Preparing signoff package review...</span>
+        <span>{{ ui('Preparing signoff package review...') }}</span>
       </div>
     </div>
 
@@ -124,7 +124,7 @@
           class="signoff-package-review-secondary"
           @click="emit('close')"
         >
-          Cancel
+          {{ ui('Cancel') }}
         </button>
         <button
           v-if="error"
@@ -132,7 +132,7 @@
           class="signoff-package-review-secondary"
           @click="emit('refresh')"
         >
-          Retry
+          {{ ui('Retry') }}
         </button>
         <button
           type="button"
@@ -140,7 +140,7 @@
           :disabled="loading || Boolean(error) || !result || result.status === 'blocked'"
           @click="emit('export')"
         >
-          Export Package
+          {{ ui('Export Package') }}
         </button>
       </div>
     </template>
@@ -148,6 +148,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import type {
   EccSignoffReviewDetail,
   EccSignoffReviewStatus,
@@ -193,14 +195,14 @@ function statusSummary(status: EccSignoffReviewStatus): string {
 }
 
 function detailKindLabel(kind: EccSignoffReviewDetail['kind']): string {
-  if (kind === 'flow') return 'Flow'
+  if (kind === 'flow') return ui('Flow')
   if (kind === 'quality_gate') return 'QoR Gate'
   if (kind === 'artifact') return 'Artifact'
   if (kind === 'configuration') return 'Configuration'
   if (kind === 'provenance') return 'Provenance'
   if (kind === 'report') return 'Report'
   if (kind === 'freshness') return 'Analysis Refresh'
-  return 'Checklist'
+  return ui('Checklist')
 }
 
 function detailKey(detail: EccSignoffReviewDetail): string {

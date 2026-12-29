@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import {
   extractDesignReportData,
@@ -8,13 +9,17 @@ import {
   type EccWorkspaceInspectSignoffResult,
   type SignoffAdditionalFile,
 } from '@ecos-studio/shared'
+import { useI18n } from '@/i18n'
 import { getDesktopApi } from '@/platform/desktop'
+
+const REVIEW_TIMEOUT_MS = 30_000
 
 interface SignoffProject {
   path?: string
 }
 
 interface SignoffWorkspaceSession {
+  sessionId?: string
   state: string
   workspaceId: string
   workspaceRevision?: number
@@ -34,6 +39,7 @@ interface SignoffPackageExportDependencies {
 }
 
 interface SignoffPackageReviewState {
+  reviewedRevision?: number
   error: string
   loading: boolean
   result: EccWorkspaceInspectSignoffResult | null
@@ -110,6 +116,7 @@ export function useSignoffPackageExport({
   showToast,
   workspaceSession,
 }: SignoffPackageExportDependencies) {
+  const { t } = useI18n()
   const signoffPackageReview = ref<SignoffPackageReviewState>({
     error: '',
     loading: false,
@@ -122,70 +129,39 @@ export function useSignoffPackageExport({
       review.visible &&
       !review.loading &&
       !review.error &&
-      review.result?.status !== 'blocked'
+      (review.result?.status === 'ready' || review.result?.status === 'attention')
     )
   })
-  let reviewGeneration = 0
-  let reviewWorkspacePath = ''
-  let reviewWorkspaceHandle = ''
-  let reviewWorkspaceRevision: number | undefined
-
-  watch(
-    () => [
-      currentProject.value?.path,
-      workspaceSession.value.workspaceId,
-      workspaceSession.value.workspaceRevision,
-    ],
-    () => {
-      if (
-        signoffPackageReview.value.visible &&
-        (currentProject.value?.path !== reviewWorkspacePath ||
-          workspaceSession.value.workspaceId !== reviewWorkspaceHandle ||
-          (reviewWorkspaceRevision !== undefined &&
-            workspaceSession.value.workspaceRevision !== undefined &&
-            workspaceSession.value.workspaceRevision !== reviewWorkspaceRevision))
-      ) {
-        closeSignoffPackageReview()
-      }
-    },
-  )
-
-  onUnmounted(() => {
-    closeSignoffPackageReview()
-  })
+  // The active session can lag the committed snapshot after an external run.
+  // Track the session that requested review separately from the revision reviewed.
+  type ReviewTarget = NonNullable<ReturnType<typeof activeWorkspaceSnapshot>>
+  let reviewTarget: ReviewTarget | null = null
 
   function activeWorkspaceSnapshot() {
     const workspacePath = currentProject.value?.path
-    const workspaceHandle =
-      workspaceSession.value.state === 'active' ? workspaceSession.value.workspaceId : ''
-    if (!workspacePath || !workspaceHandle) return null
+    const session = workspaceSession.value
+    if (!workspacePath || session.state !== 'active' || !session.workspaceId) return null
     return {
-      workspaceHandle,
+      sessionId: session.sessionId,
+      workspaceHandle: session.workspaceId,
       workspacePath,
-      workspaceRevision: workspaceSession.value.workspaceRevision,
+      workspaceRevision: session.workspaceRevision,
     }
   }
 
-  function isActiveWorkspace(
-    workspacePath: string,
-    workspaceHandle: string,
-    workspaceRevision?: number,
-  ): boolean {
+  function isActiveWorkspace(target: ReviewTarget): boolean {
+    const current = activeWorkspaceSnapshot()
     return (
-      currentProject.value?.path === workspacePath &&
-      workspaceSession.value.state === 'active' &&
-      workspaceSession.value.workspaceId === workspaceHandle &&
-      (workspaceRevision === undefined ||
-        workspaceSession.value.workspaceRevision === undefined ||
-        workspaceSession.value.workspaceRevision === workspaceRevision)
+      current !== null &&
+      current.sessionId === target.sessionId &&
+      current.workspacePath === target.workspacePath &&
+      current.workspaceHandle === target.workspaceHandle &&
+      current.workspaceRevision === target.workspaceRevision
     )
   }
 
   function closeSignoffPackageReview(): void {
-    reviewGeneration += 1
-    reviewWorkspacePath = ''
-    reviewWorkspaceHandle = ''
-    reviewWorkspaceRevision = undefined
+    reviewTarget = null
     signoffPackageReview.value = {
       error: '',
       loading: false,
@@ -194,6 +170,11 @@ export function useSignoffPackageExport({
     }
   }
 
+  watch(activeWorkspaceSnapshot, () => {
+    if (reviewTarget && !isActiveWorkspace(reviewTarget)) closeSignoffPackageReview()
+  })
+  onUnmounted(closeSignoffPackageReview)
+
   async function refreshSignoffPackageReview(): Promise<void> {
     const workspace = activeWorkspaceSnapshot()
     if (!workspace) {
@@ -201,11 +182,7 @@ export function useSignoffPackageExport({
       return
     }
 
-    const generation = ++reviewGeneration
-    const expectedRevision = workspace.workspaceRevision ?? reviewWorkspaceRevision
-    reviewWorkspacePath = workspace.workspacePath
-    reviewWorkspaceHandle = workspace.workspaceHandle
-    reviewWorkspaceRevision = expectedRevision
+    reviewTarget = workspace
     signoffPackageReview.value = {
       error: '',
       loading: true,
@@ -213,25 +190,21 @@ export function useSignoffPackageExport({
       visible: true,
     }
 
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const runtime = getDesktopApi().ecc.runtime
       if (!runtime) throw new Error('ECC Engineering Snapshot API is unavailable.')
-      const result = await runtime.engineeringSnapshot({
-        workspaceHandle: workspace.workspaceHandle,
-        ...(expectedRevision !== undefined
-          ? { expectedWorkspaceRevision: expectedRevision }
-          : {}),
-      })
-      if (
-        generation !== reviewGeneration ||
-        !isActiveWorkspace(
-          workspace.workspacePath,
-          workspace.workspaceHandle,
-          result.workspaceRevision,
-        )
-      ) {
-        return
-      }
+      // Read the latest commit. Only export is pinned to an exact revision.
+      const result = await Promise.race([
+        runtime.engineeringSnapshot({ workspaceHandle: workspace.workspaceHandle }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(t('signoffReviewTimeout'))),
+            REVIEW_TIMEOUT_MS,
+          )
+        }),
+      ])
+      if (reviewTarget !== workspace) return
       const validated = validateEngineeringSnapshot(result, result.workspaceId)
       if (!validated.ok) throw new Error(validated.issue.code)
       if (validated.sections.signoff.status !== 'ready') {
@@ -239,29 +212,31 @@ export function useSignoffPackageExport({
           validated.sections.signoff.issues[0]?.code ?? 'ENGINEERING_SIGNOFF_INVALID',
         )
       }
-      reviewWorkspaceRevision = result.workspaceRevision
+      if (
+        workspace.workspaceRevision !== undefined &&
+        result.workspaceRevision < workspace.workspaceRevision
+      ) {
+        throw new Error(t('signoffReviewOlderSnapshot'))
+      }
       signoffPackageReview.value = {
         error: '',
         loading: false,
         result: validated.sections.signoff.data,
+        reviewedRevision: result.workspaceRevision,
         visible: true,
       }
     } catch (error) {
-      if (
-        generation !== reviewGeneration ||
-        !isActiveWorkspace(
-          workspace.workspacePath,
-          workspace.workspaceHandle,
-          expectedRevision,
-        )
-      ) {
-        return
-      }
+      if (reviewTarget !== workspace) return
       signoffPackageReview.value = {
         error: errorDetail(error) || 'Signoff inspection failed.',
         loading: false,
         result: null,
         visible: true,
+      }
+    } finally {
+      clearTimeout(timer)
+      if (reviewTarget === workspace && !isActiveWorkspace(workspace)) {
+        closeSignoffPackageReview()
       }
     }
   }
@@ -271,8 +246,8 @@ export function useSignoffPackageExport({
     if (!workspace) {
       showToast({
         severity: 'warn',
-        summary: 'Signoff Package Not Available',
-        detail: 'Open an eligible workspace before exporting a signoff package.',
+        summary: ui('Signoff Package Not Available'),
+        detail: ui('Open an eligible workspace before exporting a signoff package.'),
       })
       return
     }
@@ -280,20 +255,25 @@ export function useSignoffPackageExport({
     await refreshSignoffPackageReview()
   }
 
+  function exportErrorDetail(error: unknown): string {
+    const detail = errorDetail(error)
+    // Electron may forward just ECC's formatted message without the error code.
+    const code =
+      /^\s*(?:kind=error\s+error=)?(revision_conflict|workspace_busy)(?:\s|:|$)/m.exec(
+        detail,
+      )?.[1] ?? (isRecord(error) ? error.code : undefined)
+    if (code === 'revision_conflict') return t('signoffReviewWorkspaceChanged')
+    if (code === 'workspace_busy' || code === 'WORKSPACE_BUSY')
+      return t('signoffReviewWorkspaceBusy')
+    return detail || 'Export failed.'
+  }
+
   async function confirmSignoffPackageExport(): Promise<void> {
     if (!canConfirmSignoffPackageExport.value) return
 
-    const workspace = activeWorkspaceSnapshot()
-    if (
-      !workspace ||
-      workspace.workspacePath !== reviewWorkspacePath ||
-      workspace.workspaceHandle !== reviewWorkspaceHandle ||
-      !isActiveWorkspace(
-        workspace.workspacePath,
-        workspace.workspaceHandle,
-        reviewWorkspaceRevision,
-      )
-    ) {
+    const workspace = reviewTarget
+    const { reviewedRevision } = signoffPackageReview.value
+    if (!workspace || reviewedRevision === undefined || !isActiveWorkspace(workspace)) {
       closeSignoffPackageReview()
       return
     }
@@ -307,37 +287,27 @@ export function useSignoffPackageExport({
         workspaceHandle: workspace.workspaceHandle,
       })
       const parameters = runtimeSnapshot.parameters
-      if (
-        !isActiveWorkspace(
-          workspace.workspacePath,
-          workspace.workspaceHandle,
-          workspace.workspaceRevision,
-        )
-      )
-        return
+      if (!isActiveWorkspace(workspace)) return
+
+      const currentRevision = runtimeSnapshot.engineeringSnapshot?.workspaceRevision
+      if (currentRevision !== undefined && currentRevision !== reviewedRevision) {
+        throw new Error(t('signoffReviewWorkspaceChanged'))
+      }
 
       const design = signoffPackageDesignName(parameters, workspace.workspacePath)
       const outputPath = await api.dialog.saveFile({
-        title: 'Export Signoff Package',
+        title: ui('Export Signoff Package'),
         defaultPath: signoffPackageDefaultPath(workspace.workspacePath, design),
         ensureDirectory: true,
         filters: [{ name: 'Signoff Package', extensions: ['tar.gz'] }],
       })
-      if (
-        !outputPath ||
-        !isActiveWorkspace(
-          workspace.workspacePath,
-          workspace.workspaceHandle,
-          workspace.workspaceRevision,
-        )
-      ) {
-        return
-      }
+      if (!outputPath || !isActiveWorkspace(workspace)) return
 
       const flow = runtimeSnapshot.flow
       const versions = await api.app
         .getVersions()
         .catch(() => ({ gui: '', ecc: '', eccTools: '' }))
+      if (!isActiveWorkspace(workspace)) return
       const reportData = extractDesignReportData({
         workspacePath: workspace.workspacePath,
         parameters: isRecord(parameters) ? parameters : undefined,
@@ -385,37 +355,27 @@ export function useSignoffPackageExport({
         command: 'workspace.exportSignoff',
         payload: {
           additionalFiles,
+          expectedWorkspaceRevision: reviewedRevision,
           outputPath,
           workspaceHandle: workspace.workspaceHandle,
         },
       })
-      if (
-        !isActiveWorkspace(
-          workspace.workspacePath,
-          workspace.workspaceHandle,
-          workspace.workspaceRevision,
-        )
-      )
-        return
+      if (!isActiveWorkspace(workspace)) return
 
       showToast({
         severity: 'success',
-        summary: 'Signoff Package Exported',
-        detail: `Saved package and design summaries to ${'outputPath' in result ? result.outputPath : outputPath}`,
+        summary: ui('Signoff Package Exported'),
+        detail: ui(
+          'Saved package and design summaries to {0}',
+          'outputPath' in result ? result.outputPath : outputPath,
+        ),
       })
     } catch (error) {
-      if (
-        !isActiveWorkspace(
-          workspace.workspacePath,
-          workspace.workspaceHandle,
-          workspace.workspaceRevision,
-        )
-      )
-        return
+      if (!isActiveWorkspace(workspace)) return
       showToast({
         severity: 'error',
-        summary: 'Failed to Export Signoff Package',
-        detail: errorDetail(error) || 'Export failed.',
+        summary: ui('Failed to Export Signoff Package'),
+        detail: exportErrorDetail(error),
       })
     }
   }

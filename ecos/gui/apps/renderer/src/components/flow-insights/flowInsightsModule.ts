@@ -50,7 +50,7 @@ export const FLOW_INSIGHT_MODULES = [
     component: PowerSummaryPanel,
     availability: () => ({
       available: true,
-      hint: 'Power summary from powerAnalysis',
+      hint: 'Power summary from Power analysis',
     }),
   },
   {
@@ -114,7 +114,7 @@ export const FLOW_INSIGHT_MODULES = [
     component: DrcPanel,
     availability: (context) => ({
       available: context.drc !== null,
-      hint: context.drc ? 'Violations by layer / type' : 'Waiting for drc step',
+      hint: context.drc ? 'Violations by layer / type' : 'Waiting for DRC step',
     }),
   },
   {
@@ -124,7 +124,7 @@ export const FLOW_INSIGHT_MODULES = [
     component: StaPanel,
     availability: (context) => ({
       available: context.sta !== null,
-      hint: context.sta ? 'Corner WNS / TNS overview' : 'Waiting for sta step',
+      hint: context.sta ? 'Corner WNS / TNS overview' : 'Waiting for STA step',
     }),
   },
 ] as const satisfies readonly FlowInsightsModuleDefinition[]

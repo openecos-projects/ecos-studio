@@ -26,6 +26,7 @@ interface MockBrowserWindow {
 }
 
 const {
+  writeClipboard,
   fromWebContents,
   getAllWindows,
   openExternal,
@@ -36,14 +37,17 @@ const {
   showSaveDialog,
   mkdirMock,
   realpathMock,
+  renameMock,
   statMock,
 } = vi.hoisted(() => ({
+  writeClipboard: vi.fn(),
   fromWebContents: vi.fn(),
   getAllWindows: vi.fn<() => MockBrowserWindow[]>(() => []),
   mkdirMock: vi.fn(),
   openExternal: vi.fn(),
   openPath: vi.fn(),
   realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
+  renameMock: vi.fn<typeof import('node:fs/promises').rename>(),
   showMessageBox: vi.fn(),
   showItemInFolder: vi.fn(),
   showOpenDialog: vi.fn(),
@@ -57,11 +61,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...actual,
     mkdir: mkdirMock,
     realpath: realpathMock.mockImplementation(actual.realpath),
+    rename: renameMock.mockImplementation(actual.rename),
     stat: statMock,
   }
 })
 
 vi.mock('electron', () => ({
+  clipboard: { writeText: writeClipboard },
   BrowserWindow: {
     fromWebContents,
     getAllWindows,
@@ -99,7 +105,9 @@ vi.mock('../services/menuService', () => ({
   setMenuActionEnabled,
 }))
 
-import { registerIpc, type DesktopBridgeServices } from './registerIpc'
+import { validateEcosError } from '@ecos/error-core'
+import desktopErrors from '../../../../contracts/desktop-errors.v1.json'
+import { registerIpc, serializeIpcError, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
 import { ProjectScopeService } from '../services/projectScopeService'
 import { runWithWindowScope } from '../services/windowScopeContext'
@@ -109,7 +117,43 @@ type RegisteredHandler = (event: { sender: unknown }, ...args: unknown[]) => unk
 function registerHandlers() {
   const handlers = new Map<string, RegisteredHandler>()
   const services = {
+    tiers: { run: vi.fn() },
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
+    copilotService: {
+      runnerProfile: vi.fn(),
+      discoverLocalModels: vi.fn(),
+      discoverLocalConfigs: vi.fn(),
+      pickLocalConfigFile: vi.fn(),
+      importLocalConfig: vi.fn(),
+      fetchModels: vi.fn(),
+      diagnoseAiProvider: vi.fn(),
+      probeCapabilities: vi.fn(),
+      setSessionApiKey: vi.fn(),
+      clearSessionApiKey: vi.fn(),
+      listThreads: vi.fn(),
+      createThread: vi.fn(),
+      selectThread: vi.fn(),
+      deleteThread: vi.fn(),
+      confirmProposal: vi.fn(),
+      confirmProjectConfigProposal: vi.fn(),
+      confirmTuningLaunchProposal: vi.fn(),
+      dismissProposal: vi.fn(),
+      focusLayoutTarget: vi.fn(),
+      getPriorsStatus: vi.fn(),
+      applyWorkspaceRtlPatch: vi.fn(),
+      runWorkspaceFastcheck: vi.fn(),
+      applyRtlProposal: vi.fn(),
+      applyMacroProposal: vi.fn(),
+      runFastcheck: vi.fn(),
+      getStatus: vi.fn(),
+      saveConfig: vi.fn(),
+      clearApiKey: vi.fn(),
+      sendMessage: vi.fn(),
+      abort: vi.fn(),
+      getHistory: vi.fn(),
+      clearHistory: vi.fn(),
+    },
+    eccMcpDiscoveryService: { getStatus: vi.fn() },
     settingsStore: {
       delete: vi.fn(),
       get: vi.fn(),
@@ -142,6 +186,7 @@ function registerHandlers() {
     },
     backendWorkspaceService: {
       readEngineeringAnalysis: vi.fn(),
+      readQualityAnalysis: vi.fn(),
       clearWindow: vi.fn(),
       getArtifact: vi.fn(),
       getChecklistEvidence: vi.fn(),
@@ -265,6 +310,9 @@ function registerHandlers() {
     createWindow: vi.fn(),
     eccRuntimeService: {
       cancelOperation: vi.fn(),
+      candidateCapabilities: vi.fn(),
+      candidateRerun: vi.fn(),
+      candidateResume: vi.fn(),
       cancelOperationLegacy: vi.fn(),
       closeWorkspace: vi.fn(),
       createWorkspace: vi.fn(),
@@ -273,13 +321,15 @@ function registerHandlers() {
       deriveWorkspace: vi.fn(),
       engineeringSnapshot: vi.fn(),
       exportSignoff: vi.fn(),
-      onEvent: vi.fn((_listener: (event: EccRuntimeEvent) => void) => () => undefined),
-      onOperationProjectionInvalidated: vi.fn(
-        (_listener: (generation: number) => void) => () => undefined,
+      onEvent: vi.fn<(listener: (event: EccRuntimeEvent) => void) => () => void>(
+        () => () => undefined,
       ),
-      onWorkspaceReleased: vi.fn(
-        (_listener: (workspaceHandle: string) => void) => () => undefined,
-      ),
+      onOperationProjectionInvalidated: vi.fn<
+        (listener: (generation: number) => void) => () => void
+      >(() => () => undefined),
+      onWorkspaceReleased: vi.fn<
+        (listener: (workspaceHandle: string) => void) => () => void
+      >(() => () => undefined),
       operationProjection: vi.fn(
         (): EccBackgroundOperationProjection => ({
           creations: [],
@@ -328,6 +378,7 @@ function registerHandlers() {
       continueInitialization: vi.fn(),
       entriesForWindow: vi.fn().mockResolvedValue([]),
       generation: 0,
+      markPdkBindingCommitted: vi.fn().mockResolvedValue(undefined),
       markUnfinished: vi.fn().mockResolvedValue(undefined),
       markWorkspaceCreated: vi.fn().mockResolvedValue(undefined),
       onInvalidated: vi.fn(() => () => undefined),
@@ -367,7 +418,9 @@ function registerHandlers() {
       catalogList: vi.fn(),
       closeWorkspace: vi.fn(),
       createWorkspace: vi.fn(),
-      onEvent: vi.fn((_listener: (event: EccRuntimeEvent) => void) => () => undefined),
+      onEvent: vi.fn<(listener: (event: EccRuntimeEvent) => void) => () => void>(
+        () => () => undefined,
+      ),
       openWorkspace: vi.fn(),
       refreshConfig: vi.fn(),
       resetFlow: vi.fn(),
@@ -386,6 +439,9 @@ function registerHandlers() {
       write: vi.fn(),
     },
     chipViewerService: {
+      setOverlay: vi.fn(),
+      visualFocusTarget: vi.fn(),
+      captureViewport: vi.fn(),
       focusTarget: vi.fn(),
       setTheme: vi.fn(),
       notifySnapshotUpdating: vi.fn(),
@@ -793,13 +849,14 @@ describe('registerIpc', () => {
       root: '/pdks/ics55',
     })
     services.eccRuntimeService.validateWorkspaceCreate.mockResolvedValue(result)
-    const { commandId: _commandId, ...request } = workspaceCreateRequest({
+    const { commandId, ...request } = workspaceCreateRequest({
       pdkInstallationId: 'pdk:ics55:1',
       pdkRequirement: { familyId: 'ics55', manualConfig: null, version: null },
       projectId: 'proj_demo',
       projectMode: 'select',
       projectRoot: '/tmp',
     })
+    expect(commandId).toBe('workspace-create')
 
     await expect(
       handlers.get(desktopApiIpcChannels.workspaceCreationValidate)?.(
@@ -833,7 +890,7 @@ describe('registerIpc', () => {
           payload: workspaceCreateRequest({ commandId: 'blocked-create' }),
         },
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'SHUTDOWN_IN_PROGRESS',
         message: 'Shutdown is in progress.',
@@ -1395,7 +1452,7 @@ describe('registerIpc', () => {
         { sender: { id: 7 } },
         '/tmp/project',
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'SHUTDOWN_IN_PROGRESS',
         message: 'Shutdown is in progress.',
@@ -1437,6 +1494,28 @@ describe('registerIpc', () => {
     expect(
       services.workspaceService.approvePendingExternalReadRoots,
     ).toHaveBeenCalledWith('/tmp/project', ['/tmp/external-rtl'])
+  })
+
+  it('keeps approval persistence errors out of the workspace log', async () => {
+    const { handlers, services } = registerHandlers()
+    fromWebContents.mockReturnValue(createWindowDouble(false))
+    services.workspaceService.registerProjectRoot.mockResolvedValue('/tmp/project')
+    services.workspaceService.listPendingExternalReadRoots.mockResolvedValue([
+      '/tmp/external',
+    ])
+    services.workspaceService.approvePendingExternalReadRoots.mockRejectedValue(
+      new Error('hidden-failure'),
+    )
+    showMessageBox.mockResolvedValue({ response: 1 })
+    await handlers.get(desktopApiIpcChannels.workspaceRegisterProjectRoot)?.(
+      { sender: { id: 7 } },
+      '/tmp/project',
+    )
+    expect(electronLogger.warn).toHaveBeenCalledWith(
+      '[workspace] Failed to persist external source approval',
+      expect.objectContaining({ code: 'desktop.ipc_handler_failed' }),
+    )
+    expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toContain('hidden-failure')
   })
 
   it('keeps external frontend roots blocked when native confirmation is denied', async () => {
@@ -1521,7 +1600,7 @@ describe('registerIpc', () => {
         id: 'pdk-installation:1',
         familyId: 'ics55',
         displayName: 'ICS55',
-        version: '1.10.100',
+        version: '2.0.0',
         root: '/tmp/pdk',
         ownership: 'managed',
         readiness: 'ready',
@@ -1646,6 +1725,107 @@ describe('registerIpc', () => {
     )
   })
 
+  it('journals the previewed Installation and binds only the identity discovered after registration', async () => {
+    const { handlers, services } = registerHandlers()
+    const {
+      eccRuntimeService: runtime,
+      pdkInventoryService: inventory,
+      workspaceCreationJournal: journal,
+    } = services
+    const requirement = { familyId: 'ics55', version: null, manualConfig: null }
+    const payload = workspaceCreateRequest({
+      projectMode: 'create',
+      projectRoot: '/link/new',
+      targetDirectory: '/link/new/ws_1',
+      pdkRequirement: requirement,
+    })
+    const result = { directory: '/real/new/ws_1', workspaceHandle: 'handle-1' }
+    const project = { projectId: 'proj_new_ecc', projectRoot: '/real/new' }
+    const binding = { installationId: 'pdk:ics55:new', requirement }
+    inventory.previewWorkspaceInstallation.mockResolvedValue({
+      id: binding.installationId,
+      root: '/pdks/ics55',
+    })
+    runtime.createWorkspace.mockResolvedValue(result)
+    runtime.discoverProject.mockResolvedValue(project)
+    await expect(
+      handlers.get(desktopApiIpcChannels.productCommandExecute)?.(
+        { sender: { id: 7 } },
+        {
+          command: 'workspace.create',
+          payload,
+        },
+      ),
+    ).resolves.toEqual({ ...result, creationId: 'creation-1' })
+
+    expect(journal.begin).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({
+        workspaceBindings: { inputs: {}, pdk: { root: '/pdks/ics55' } },
+      }),
+      { deferredPdkBinding: binding },
+    )
+    expect(runtime.createWorkspace.mock.calls[0]?.[0]).not.toHaveProperty(
+      'deferredPdkBinding',
+    )
+    expect(inventory.resolveBinding).not.toHaveBeenCalled()
+    expect(inventory.validateWorkspace).not.toHaveBeenCalled()
+    expect(journal.registerWorkspace).toHaveBeenCalledBefore(runtime.discoverProject)
+    expect(runtime.discoverProject).toHaveBeenCalledWith(result.directory)
+    expect(inventory.bindInstallation).toHaveBeenCalledExactlyOnceWith(
+      { ...binding, ...project },
+      { preserveDifferentBinding: true },
+    )
+    expect(inventory.bindInstallation).toHaveBeenCalledBefore(
+      journal.markPdkBindingCommitted,
+    )
+    expect(journal.markPdkBindingCommitted).toHaveBeenCalledWith('creation-1', 7)
+  })
+
+  it('leaves a failed post-create binding unfinished with manifest ownership recorded', async () => {
+    const { handlers, services } = registerHandlers()
+    const {
+      eccRuntimeService: runtime,
+      pdkInventoryService: inventory,
+      workspaceCreationJournal: journal,
+    } = services
+    const payload = workspaceCreateRequest({
+      projectMode: 'create',
+      projectRoot: '/new',
+      targetDirectory: '/new/ws_1',
+      pdkInstallationId: 'pdk:ics55:new',
+      pdkRequirement: { familyId: 'ics55', version: null, manualConfig: null },
+    })
+    inventory.previewWorkspaceInstallation.mockResolvedValue({
+      id: payload.pdkInstallationId,
+      root: '/pdks/ics55',
+    })
+    runtime.createWorkspace.mockResolvedValue({
+      directory: payload.targetDirectory,
+      workspaceHandle: 'handle-1',
+    })
+    runtime.discoverProject.mockResolvedValue({
+      projectId: 'proj_new_ecc',
+      projectRoot: '/new',
+    })
+    const conflict =
+      'Project PDK Binding already points to another Installation or Requirement'
+    inventory.bindInstallation.mockRejectedValue(new Error(conflict))
+    await expect(
+      handlers.get(desktopApiIpcChannels.productCommandExecute)?.(
+        { sender: { id: 7 } },
+        {
+          command: 'workspace.create',
+          payload,
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, error: { message: conflict } })
+    expect(journal.registerWorkspace).toHaveBeenCalledBefore(inventory.bindInstallation)
+    expect(journal.markPdkBindingCommitted).not.toHaveBeenCalled()
+    expect(journal.markUnfinished).toHaveBeenCalledWith('creation-1', conflict, 7)
+    expect(runtime.releaseWorkspace).toHaveBeenCalledWith({ workspaceHandle: 'handle-1' })
+  })
+
   it('preserves and rejects an invalid existing Binding before workspace creation', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 'web-contents' } }
@@ -1672,7 +1852,7 @@ describe('registerIpc', () => {
           },
         }),
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: { message: error.message, name: 'Error' },
       ok: false,
     })
@@ -1709,7 +1889,7 @@ describe('registerIpc', () => {
           commandId: 'workspace-create-missing-requirement',
         }),
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'PDK Requirement is required for backend workspace creation',
         name: 'Error',
@@ -2026,7 +2206,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.settingsGet)?.(event, 'recent_projects'),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'settings store is unavailable',
         name: 'Error',
@@ -2036,8 +2216,166 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).toHaveBeenCalledWith(
       '[ipc] Handler settings:get failed',
-      error,
+      {
+        code: 'desktop.ipc_handler_failed',
+        category: 'engine_internal',
+        occurrence_id: expect.stringMatching(/^err_/),
+        requestId: expect.any(String),
+      },
     )
+  })
+
+  it('projects a validated upstream envelope before translating legacy codes or logging', async () => {
+    const { handlers, services } = registerHandlers()
+    const diagnostic = {
+      occurrence_id: 'diag_12345678',
+      fingerprint: 'v2:' + 'b'.repeat(32),
+      code: 'operation.compilation_failed',
+      category: 'domain_gate',
+      severity: 'error',
+      confidence: 'confirmed',
+      origin: 'native',
+      summary: 'Synthesis failed. Bearer hidden-credential',
+      outcome: {
+        execution: 'failed',
+        domain: 'unknown',
+        gate: 'fail',
+        integrity: 'verified',
+      },
+    }
+    const envelope = {
+      schema_version: 1,
+      occurrence_id: 'err_12345678',
+      code: 'tool.not_available',
+      category: 'external_dependency',
+      request_id: 'upstream-request',
+      trace_id: 'a'.repeat(32),
+      retryable: true,
+      retry_mode: 'transient',
+      message: 'Missing tool. accessToken=hidden-credential',
+      diagnostic,
+    }
+    const error = Object.assign(new Error('hidden-body'), {
+      code: 'EPERM',
+      stack: 'hidden-stack',
+      details: { response: 'hidden-response' },
+      ecos_error: envelope,
+    })
+    services.settingsStore.get.mockRejectedValue(error)
+    const result = await handlers.get(desktopApiIpcChannels.settingsGet)!(
+      { sender: { id: 1 } },
+      'recent_projects',
+    )
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: envelope.code,
+        retryable: true,
+        message: expect.stringContaining('Missing tool'),
+        ecos_error: {
+          ...envelope,
+          message: expect.stringContaining('Missing tool'),
+          diagnostic: {
+            ...diagnostic,
+            summary: expect.stringContaining('Synthesis failed'),
+          },
+        },
+      },
+    })
+    expect(result).not.toHaveProperty('error.diagnostic')
+    expect(JSON.stringify(result)).not.toContain('hidden-')
+    expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toMatch(
+      /hidden-|Missing tool|Synthesis failed/,
+    )
+    expect(electronLogger.warn).toHaveBeenCalledWith(
+      '[ipc] Handler settings:get failed',
+      expect.objectContaining({
+        code: envelope.code,
+        occurrence_id: envelope.occurrence_id,
+      }),
+    )
+  })
+
+  it.each([
+    ['EACCES', 'desktop.ipc_unauthorized'],
+    ['SETTINGS_CORRUPT', 'desktop.settings_corrupt'],
+    ['ECC_SIDECAR_UNAVAILABLE', 'desktop.sidecar_unavailable'],
+    ['SOME_UNREGISTERED_CODE', 'desktop.ipc_handler_failed'],
+    ['desktop.invented', 'desktop.ipc_handler_failed'],
+    ['constructor', 'desktop.ipc_handler_failed'],
+  ])('translates %s through the registered desktop allowlist', (code, expected) => {
+    const failure = serializeIpcError(
+      Object.assign(new Error('failure'), {
+        code,
+        ecos_error: { schema_version: 1, code: 'tool.untrusted' },
+      }),
+      'ipc-request',
+    )
+    expect(failure.ecos_error.code).toBe(expected)
+    expect(desktopErrors.codes).toHaveProperty([expected], {
+      category: failure.ecos_error.category,
+      retry_mode: failure.ecos_error.retry_mode,
+      default_severity: expect.any(String),
+      summary_en: expect.any(String),
+      summary_zh: expect.any(String),
+    })
+    expect(validateEcosError(failure.ecos_error).valid).toBe(true)
+  })
+
+  it('fails closed when nested fields cannot be projected as a valid envelope', () => {
+    const failure = serializeIpcError(
+      {
+        ecos_error: {
+          schema_version: 1,
+          occurrence_id: 'err_12345678',
+          code: 'tool.not_available',
+          category: 'external_dependency',
+          retryable: false,
+          retry_mode: 'never',
+          message: 'hidden-message',
+          field_errors: [null],
+        },
+      },
+      'req-abc',
+    )
+    expect(failure.ecos_error.code).toBe('desktop.ipc_handler_failed')
+    expect(JSON.stringify(failure)).not.toContain('hidden-message')
+  })
+
+  it('preserves legacy cancellation codes alongside the canonical envelope', () => {
+    const failure = serializeIpcError(
+      Object.assign(new Error('cancelled'), {
+        code: 'ECC_AREA_ESTIMATE_CANCELLED',
+        ecos_error: {
+          schema_version: 1,
+          occurrence_id: 'err_12345678',
+          code: 'operation.cancelled',
+          category: 'engine_internal',
+          retryable: false,
+          retry_mode: 'never',
+          message: 'cancelled',
+        },
+      }),
+      'req-abc',
+    )
+    expect(failure).toMatchObject({
+      code: 'ECC_AREA_ESTIMATE_CANCELLED',
+      ecos_error: { code: 'operation.cancelled', occurrence_id: 'err_12345678' },
+    })
+  })
+
+  it('bounds the projected message by Unicode characters and sanitizes legacy details', () => {
+    const error = Object.assign(new Error('token=abcd ' + '🌳'.repeat(1100)), {
+      details: {
+        apiKey: 'hidden-api',
+        nested: { stack: 'hidden-stack', accessToken: 'hidden-value' },
+      },
+    })
+    const dto = serializeIpcError(error, 'req-abc')
+    expect(Array.from(dto.message)).toHaveLength(1024)
+    expect(dto.message.endsWith('🌳')).toBe(true)
+    expect(validateEcosError(dto.ecos_error).valid).toBe(true)
+    expect(JSON.stringify(dto)).not.toMatch(/hidden-|abcd/)
   })
 
   it('looks up the event window and uses it for window controls', async () => {
@@ -2074,7 +2412,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.windowSetZoomFactor)?.(event, 1.5),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'Zoom factor must be between 0.8 and 1.4',
         name: 'Error',
@@ -2169,7 +2507,7 @@ describe('registerIpc', () => {
         { sender: { id: 'web-contents' } },
         '/work/trace.vcd',
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message:
           'Unable to open waveform: No application is associated with this file type',
@@ -2608,7 +2946,7 @@ describe('registerIpc', () => {
         title: 'Add RTL Design Files',
         multiple: false,
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: expect.objectContaining({
         message:
           'Please select RTL design files, not folders. Use Select design folder to scan a folder.',
@@ -2803,6 +3141,75 @@ describe('registerIpc', () => {
     expect(sendB).not.toHaveBeenCalled()
     expect(deadSend).not.toHaveBeenCalled()
   })
+  it.each([
+    {
+      channel: desktopApiIpcChannels.chipViewerSetOverlay,
+      method: 'setOverlay',
+      fields: { kind: 'rudy', layer: 'M2', focusPeak: true },
+      invalidFields: [{ kind: 'invalid' }, { layer: [] }, { focusPeak: 'true' }],
+      result: { active: true, kind: 'rudy' },
+    },
+    {
+      channel: desktopApiIpcChannels.chipViewerVisualFocusTarget,
+      method: 'visualFocusTarget',
+      fields: { kind: 'clock_tree', target: 'clk', zoomPadding: 0.2 },
+      invalidFields: [{ kind: 'invalid' }, { target: ' ' }, { zoomPadding: Infinity }],
+      result: { focused: false, kind: 'clock_tree' },
+    },
+    {
+      channel: desktopApiIpcChannels.chipViewerCaptureViewport,
+      method: 'captureViewport',
+      fields: { outputPath: 'viewport.png', width: 640, height: 480, canvasOnly: false },
+      invalidFields: [
+        { outputPath: ' ' },
+        { width: 63 },
+        { width: 64.5 },
+        { height: 8193 },
+        { height: NaN },
+        { canvasOnly: 1 },
+      ],
+      result: { path: '/work/demo/viewport.png', width: 640, height: 480 },
+    },
+  ] as const)(
+    'authorizes and validates visual IPC on $channel',
+    async ({ channel, method, fields, invalidFields, result }) => {
+      const { handlers, services } = registerHandlers()
+      const handler = handlers.get(channel)!
+      const delegate = services.chipViewerService[method]
+      delegate.mockResolvedValue(result)
+      const event = { sender: {} }
+      const projectPath = '/work/demo'
+      services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
+      const request = {
+        projectPath: '/alias/demo',
+        step: ' Floorplan ',
+        mode: 'edit',
+        ...fields,
+      }
+
+      realpathMock.mockResolvedValueOnce('/outside')
+      await expect(handler(event, request)).resolves.toMatchObject({
+        ok: false,
+        error: { message: 'Chip Viewer requires the active workspace' },
+      })
+      for (const malformed of [...invalidFields, { mode: 'replay' }]) {
+        realpathMock.mockResolvedValueOnce(projectPath)
+        await expect(handler(event, { ...request, ...malformed })).resolves.toMatchObject(
+          { ok: false },
+        )
+      }
+      expect(delegate).not.toHaveBeenCalled()
+
+      realpathMock.mockResolvedValueOnce(projectPath)
+      await expect(handler(event, request)).resolves.toEqual(result)
+      expect(delegate).toHaveBeenCalledExactlyOnceWith({
+        projectPath,
+        step: 'Floorplan',
+        mode: 'edit',
+        ...fields,
+      })
+    },
+  )
 
   it.each(['ENOENT', 'EACCES'])(
     'uses a uniform viewer authorization error for %s',
@@ -2819,7 +3226,7 @@ describe('registerIpc', () => {
 
       await expect(
         handlers.get(desktopApiIpcChannels.chipViewerOpen)?.({ sender: {} }, request),
-      ).resolves.toEqual({
+      ).resolves.toMatchObject({
         error: { message: 'Chip Viewer requires the active workspace', name: 'Error' },
         ok: false,
       })
@@ -3256,6 +3663,25 @@ describe('registerIpc', () => {
     )
   })
 
+  it('delegates quality previews to the active window without starting a flow', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { workspacePath: '/project/ws-a', query: { expectedRevision: 9 } }
+    const result = { ok: false, error: 'stale' }
+    services.backendWorkspaceService.readQualityAnalysis.mockResolvedValue(result)
+    await expect(
+      handlers.get(desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis)?.(
+        { sender: { id: 41 } },
+        request,
+      ),
+    ).resolves.toEqual(result)
+    expect(
+      services.backendWorkspaceService.readQualityAnalysis,
+    ).toHaveBeenCalledExactlyOnceWith(request)
+    expect(
+      services.backendWorkspaceService.readEngineeringAnalysis,
+    ).not.toHaveBeenCalled()
+  })
+
   it('delegates Backend Workspace queries to the scenario service', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 41 } }
@@ -3375,6 +3801,39 @@ describe('registerIpc', () => {
     expect(services.eccRuntimeService.exportSignoff).toHaveBeenCalledWith(request)
   })
 
+  it('rejects a new-Project draft on workspace.update before preparing a deferred binding', async () => {
+    const { handlers, services } = registerHandlers()
+    const event = { sender: { id: 11 } }
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'handle-1',
+    })
+    await openBackendWorkspace(handlers, event, { directory: '/work/demo' })
+    await expect(
+      handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
+        command: 'workspace.update',
+        payload: {
+          commandId: 'update-1',
+          expectedWorkspaceRevision: 1,
+          workspaceHandle: 'handle-1',
+          draft: workspaceCreateRequest({
+            projectMode: 'create',
+            projectRoot: '/work',
+            pdkRequirement: { familyId: 'ics55', version: null, manualConfig: null },
+          }),
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Workspace update cannot create a Project' },
+    })
+    expect(
+      services.pdkInventoryService.previewWorkspaceInstallation,
+    ).not.toHaveBeenCalled()
+    expect(services.workspaceCreationJournal.begin).not.toHaveBeenCalled()
+    expect(services.eccRuntimeService.updateWorkspace).not.toHaveBeenCalled()
+  })
+
   it('routes workspace.update with retainBackup and invalidates workspace projections', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 11 } }
@@ -3468,7 +3927,7 @@ describe('registerIpc', () => {
           },
         },
       ),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         message: 'Product Command does not own this Workspace handle',
         name: 'Error',
@@ -4832,6 +5291,27 @@ describe('registerIpc', () => {
     expect(services.createWindow).toHaveBeenCalledWith({ initialRoute: '/' })
   })
 
+  it('keeps the handle and exception out of teardown warnings', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'hidden-handle',
+    })
+    services.eccRuntimeService.releaseWorkspace.mockRejectedValue(
+      new Error('hidden-failure'),
+    )
+    await openBackendWorkspace(handlers, { sender }, { directory: '/work/demo' })
+    sender.emit('destroyed')
+    await vi.waitFor(() =>
+      expect(electronLogger.warn).toHaveBeenCalledWith(
+        '[ipc] Failed to release workspace handle during window teardown',
+        expect.objectContaining({ code: 'desktop.ipc_handler_failed' }),
+      ),
+    )
+    expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toContain('hidden-')
+  })
+
   it('marks a destroyed renderer Workspace lease for lifecycle-aware release', async () => {
     const { handlers, services } = registerHandlers()
     const sender = Object.assign(new EventEmitter(), {
@@ -4937,7 +5417,7 @@ describe('registerIpc', () => {
       exitCode: 0,
       sessionId: 'shell-1',
     })
-    expect(sender.listenerCount('destroyed')).toBe(1)
+    expect(sender.listenerCount('destroyed')).toBe(0)
   })
 
   it('does not forward shell events after the requesting renderer is destroyed', async () => {
@@ -5035,11 +5515,125 @@ describe('registerIpc', () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 'web-contents' } }
 
+    services.shellService.createSession.mockResolvedValue({
+      pid: 4242,
+      sessionId: 'shell-1',
+      shell: '/bin/zsh',
+    })
+    await handlers.get(desktopApiIpcChannels.shellCreateSession)?.(event, {
+      cols: 80,
+      rows: 24,
+    })
     await handlers.get(desktopApiIpcChannels.shellWrite)?.(event, 'shell-1', 'pwd\r')
     await handlers.get(desktopApiIpcChannels.shellResize)?.(event, 'shell-1', 100, 28)
 
     expect(services.shellService.write).toHaveBeenCalledWith('shell-1', 'pwd\r')
     expect(services.shellService.resize).toHaveBeenCalledWith('shell-1', 100, 28)
+  })
+
+  it.each([
+    ['copilot.config', 'COPILOT.config', 'copilot.config'],
+    ['agent.profile.codex.apiKey', 'AUTH.state', 'ui.refreshToken'],
+  ])(
+    'denies generic reads, writes, and deletes of protected settings',
+    async (readKey, writeKey, deleteKey) => {
+      const { handlers, services } = registerHandlers()
+      const event = { sender: { id: 'web-contents' } }
+      await expect(
+        handlers.get(desktopApiIpcChannels.settingsGet)?.(event, readKey),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining('denied') },
+      })
+      await expect(
+        handlers.get(desktopApiIpcChannels.settingsSet)?.(event, writeKey, ''),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining('denied') },
+      })
+      await expect(
+        handlers.get(desktopApiIpcChannels.settingsDelete)?.(event, deleteKey),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining('denied') },
+      })
+      expect(services.settingsStore.get).not.toHaveBeenCalled()
+      expect(services.settingsStore.set).not.toHaveBeenCalled()
+      expect(services.settingsStore.delete).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rejects cross-window terminal controls and invalid owner payloads', async () => {
+    const { handlers, services } = registerHandlers()
+    const owner = { sender: { id: 'owner' } }
+    const other = { sender: { id: 'other' } }
+    services.shellService.createSession.mockResolvedValue({
+      pid: 4242,
+      sessionId: 'shell-1',
+      shell: '/bin/zsh',
+    })
+    await handlers.get(desktopApiIpcChannels.shellCreateSession)?.(owner, {
+      cols: 80,
+      rows: 24,
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellWrite)?.(other, 'shell-1', 'pwd'),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('Unknown shell session') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellResize)?.(other, 'shell-1', 80, 24),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('Unknown shell session') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellKill)?.(other, 'shell-1'),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('Unknown shell session') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellWrite)?.(owner, 'shell-1', 42),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('must be a string') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellResize)?.(owner, 'shell-1', 80, Infinity),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('finite numbers') },
+    })
+    expect(services.shellService.write).not.toHaveBeenCalled()
+    expect(services.shellService.resize).not.toHaveBeenCalled()
+    expect(services.shellService.kill).not.toHaveBeenCalled()
+
+    await handlers.get(desktopApiIpcChannels.shellKill)?.(owner, 'shell-1')
+    await handlers.get(desktopApiIpcChannels.shellKill)?.(other, 'shell-1')
+    expect(services.shellService.kill).toHaveBeenCalledExactlyOnceWith('shell-1')
+  })
+
+  it('returns ECC MCP discovery status through IPC', async () => {
+    const { handlers, services } = registerHandlers()
+    const status = {
+      availability: 'ready',
+      command: '/home/user/.local/bin/ecos-ecc',
+      commandSource: 'shim',
+      eccVersion: '1.2.3',
+      mcpSupported: true,
+      detail: null,
+      defaultCloudUrl: 'https://factory.openecos.com/eda',
+      defaultTokenEnv: 'ECC_API_TOKEN',
+    }
+    services.eccMcpDiscoveryService.getStatus.mockResolvedValue(status)
+    await expect(
+      handlers.get(desktopApiIpcChannels.eccMcpGetStatus)?.({
+        sender: { id: 'web-contents' },
+      }),
+    ).resolves.toEqual(status)
+    expect(services.eccMcpDiscoveryService.getStatus).toHaveBeenCalledWith()
   })
 
   it('returns a missing project manifest directory as an IPC error without warning', async () => {
@@ -5057,7 +5651,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.projectManagementReadManifest)?.(event, path),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ENOENT',
         message: `ENOENT: no such file or directory, realpath '${path}'`,
@@ -5081,7 +5675,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.projectManagementReadManifest)?.(event, path),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ENOTDIR',
         message: `Project management path is not a directory: ${path}`,
@@ -5108,7 +5702,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.workspaceReadProjectBinaryFile)?.(event, path),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ENOENT',
         message: `ENOENT: no such file or directory, open '${path}'`,
@@ -5195,7 +5789,7 @@ describe('registerIpc', () => {
 
     await expect(
       handlers.get(desktopApiIpcChannels.backendWorkspaceRefreshOverview)?.(event),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'PROJECT_ROOT_NOT_REGISTERED',
         message: 'Project root is not registered',
@@ -5220,7 +5814,7 @@ describe('registerIpc', () => {
       handlers.get(desktopApiIpcChannels.eccRuntimeWaitForOperation)?.(event, {
         operationId: 'operation-1',
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       error: {
         code: 'ECC_SIDECAR_FORCE_QUIT',
         message: 'ECC sidecar was terminated during Force quit.',
@@ -5231,4 +5825,81 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).not.toHaveBeenCalled()
   })
+})
+
+it('authorizes experiment evidence only for the sender owning the backend session', async () => {
+  const { handlers, services } = registerHandlers()
+  const event = {
+    sender: Object.assign(new EventEmitter(), {
+      id: 7,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    }),
+  }
+  const session = { directory: '/work/demo', workspaceHandle: 'handle-1' }
+  services.eccRuntimeService.openWorkspace.mockResolvedValue(session)
+  await openBackendWorkspace(handlers, event, { directory: session.directory })
+  services.pdkInventoryService.listInstallations.mockResolvedValue([])
+  services.backendWorkspaceService.readEngineeringAnalysis.mockResolvedValue({
+    workspacePath: session.directory,
+    power: { emir: { technologyIsSynthetic: true } },
+  })
+  services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
+    ...session,
+    flow: { steps: [] },
+    parameters: {},
+  })
+  for (const channel of [
+    desktopApiIpcChannels.workspaceExportReceipt,
+    desktopApiIpcChannels.workspaceExperimentReadiness,
+  ]) {
+    const read = handlers.get(channel)!
+    await expect(read({ sender: { id: 8 } }, 'handle-1')).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(read(event, { directory: '/tmp' })).resolves.toMatchObject({ ok: false })
+    await expect(read(event, 'handle-1')).resolves.toMatchObject(
+      channel === desktopApiIpcChannels.workspaceExportReceipt
+        ? { markdown: expect.stringContaining('synthetic EMIR') }
+        : { activeSteps: [] },
+    )
+  }
+  for (const channel of [
+    desktopApiIpcChannels.workspacePreviewSlim,
+    desktopApiIpcChannels.workspaceSlimIntermediates,
+  ]) {
+    const slim = handlers.get(channel)!
+    await expect(
+      slim({ sender: { id: 8 } }, 'handle-1', 'old', '1'.repeat(64)),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      slim(event, 'handle-1', { directory: '/tmp' }, '1'.repeat(64)),
+    ).resolves.toMatchObject({ ok: false })
+  }
+  expect(services.eccRuntimeService.workspaceSnapshot).toHaveBeenCalledTimes(2)
+})
+
+it('copies diagnostics without exposing the configured opaque provider key or returning clipboard contents', async () => {
+  const { services, handlers } = registerHandlers()
+  services.copilotService.runnerProfile.mockResolvedValue({
+    key: 'opaque-provider-value',
+  })
+  const copy = handlers.get(desktopApiIpcChannels.copyDiagnosticText)!
+  await copy({ sender: { id: 7 } }, 'error opaque-provider-value /home/private/project')
+  expect(writeClipboard).toHaveBeenCalledWith('error [REDACTED] [HOME]')
+  services.copilotService.runnerProfile.mockRejectedValueOnce(Error('unavailable'))
+  await expect(
+    copy({ sender: { id: 7 } }, 'opaque-provider-value'),
+  ).resolves.toMatchObject({ ok: false })
+  expect(writeClipboard).toHaveBeenCalledOnce()
+})
+
+it('routes ecosup requests to the main-process tier service', async () => {
+  const { handlers, services } = registerHandlers()
+  const request = { action: 'add', tier: 'ccs' }
+  const guided = { action: 'install', withAgent: true } as const
+  await handlers.get(desktopApiIpcChannels.ecosup)!({ sender: {} }, guided)
+  expect(services.tiers.run).toHaveBeenCalledWith(guided)
+  await handlers.get(desktopApiIpcChannels.ecosup)!({ sender: {} }, request)
+  expect(services.tiers.run).toHaveBeenCalledWith(request)
 })

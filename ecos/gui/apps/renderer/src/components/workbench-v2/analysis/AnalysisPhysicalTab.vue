@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
 import FlowTrendChart, {
   type FlowTrendSeries,
@@ -178,6 +180,13 @@ const drSeries = computed<FlowTrendSeries[]>(() => [
           {{ t('layout') }} ↗
         </button>
       </header>
+      <p class="ea-muted">
+        {{
+          ui(
+            'Core util = (Demand + Macro) / Core · Occupancy = (Logic + Macro) / Core · Q_A = Logic / (Core − Macro)',
+          )
+        }}
+      </p>
       <AnalysisKpiStrip :items="utilization" />
       <AnalysisKpiStrip :items="items" />
       <div v-if="insights.length" class="ea-note ea-stack" data-tone="warn">

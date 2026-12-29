@@ -1,3 +1,5 @@
+import { enrichMacroGds } from './backendWorkspaceMacroGds'
+import { enrichDrcPreview } from './backendWorkspaceDrc'
 import {
   readEngineeringAnalysis,
   enrichLecResources,
@@ -7,6 +9,9 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
+  isObsoleteFlowStepName,
+  normalizeFlowState,
+  parsePersistedStepFailure,
   type BackendWorkspaceOverviewResult,
   type BackendWorkspaceArtifactRequest,
   type BackendWorkspaceArtifactResult,
@@ -15,7 +20,10 @@ import {
   type BackendWorkspaceStepDetailRequest,
   type BackendWorkspaceStepDetailResult,
   type EngineeringSnapshotValidationResult,
+  type FlowStepState,
+  type PersistedStepFailure,
   type ProjectManifest,
+  type QualityAnalysisResult,
   type ReadIssue,
   type ReadSection,
   type WorkspaceDashboardMetric,
@@ -54,12 +62,26 @@ import {
   identityFromManifest,
   pathsEqual,
 } from './backendWorkspaceOverviewProjection'
-import { missingTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
+import { readTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
 import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
+import { processNotFound } from './eccCli/cliProcess'
 import { readWorkspaceFlowFile } from './eccCli/persistedState'
+import type { WorkspaceQualityService } from './engineering-analysis/workspaceQualityService'
+
+// ECC can unregister the active run between reading the manifest and inspecting
+// the process. Re-read once after that race, keeping revision checks intact.
+async function readOverviewSource<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read()
+  } catch (error) {
+    if (processNotFound(error)) return read().catch(() => null)
+    return null
+  }
+}
 
 interface BackendWorkspaceServiceOptions {
+  qualityService?: Pick<WorkspaceQualityService, 'read'>
   workspaceRootProvider: {
     getProjectRoot(): Promise<string>
   }
@@ -107,7 +129,101 @@ export interface BackendWorkspaceInvalidation {
 
 const NOT_MIGRATED_ISSUE: ReadIssue = { code: 'BACKEND_SECTION_NOT_MIGRATED' }
 const SNAPSHOT_SECTIONS = ['artifacts', 'flow', 'metrics', 'signoff'] as const
+const TRANSIENT_READ_RETRY_DELAY_MS = 75
+const TRANSIENT_SNAPSHOT_ISSUE_CODES = new Set([
+  'ENGINEERING_SNAPSHOT_MISSING',
+  'ENGINEERING_SNAPSHOT_READ_FAILED',
+  'ENGINEERING_SNAPSHOT_INVALID_JSON',
+])
 type ValidEngineeringSnapshot = Extract<EngineeringSnapshotValidationResult, { ok: true }>
+
+function isTransientSnapshotFailure(
+  snapshot: ProjectEngineeringSnapshotReadResult | null,
+): boolean {
+  return (
+    !snapshot || (!snapshot.ok && TRANSIENT_SNAPSHOT_ISSUE_CODES.has(snapshot.issue.code))
+  )
+}
+
+function delayMs(milliseconds: number): Promise<void> {
+  return new Promise((resolveDelay) => {
+    setTimeout(resolveDelay, milliseconds)
+  })
+}
+
+function isCompletedFlowState(state: FlowStepState): boolean {
+  return state === 'succeeded' || state === 'warning'
+}
+
+function isFinishedFlowState(state: FlowStepState): boolean {
+  return (
+    state === 'succeeded' ||
+    state === 'warning' ||
+    state === 'failed' ||
+    state === 'cancelled'
+  )
+}
+
+function stepStatesFromSnapshot(
+  snapshot: ValidEngineeringSnapshot,
+): Map<string, FlowStepState> {
+  const states = new Map<string, FlowStepState>()
+  const value = snapshot.sections.flow
+  if (value.status !== 'ready' && value.status !== 'partial') return states
+  const steps = value.data.steps
+  if (!Array.isArray(steps)) return states
+  for (const raw of steps) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+    const entry = raw as Record<string, unknown>
+    if (typeof entry.name !== 'string') continue
+    states.set(
+      entry.name.trim().toLowerCase(),
+      normalizeFlowState(
+        String(entry.state ?? ''),
+        parsePersistedStepFailure(entry.failure),
+      ),
+    )
+  }
+  return states
+}
+
+function workspaceResetOrRerun(
+  previous: ValidEngineeringSnapshot,
+  current: ValidEngineeringSnapshot,
+  liveFlow?: {
+    steps: ReadonlyArray<{ name: string; state: string; failure?: PersistedStepFailure }>
+  },
+): boolean {
+  if (current.snapshot.workspaceRevision <= previous.snapshot.workspaceRevision) {
+    return false
+  }
+  if (current.snapshot.stalePredecessor) return true
+  const previousStates = stepStatesFromSnapshot(previous)
+  const currentStates = stepStatesFromSnapshot(current)
+  if (liveFlow) {
+    for (const step of liveFlow.steps) {
+      currentStates.set(
+        step.name.trim().toLowerCase(),
+        normalizeFlowState(step.state, step.failure),
+      )
+    }
+  }
+  let previousCompleted = 0
+  let currentCompleted = 0
+  for (const state of previousStates.values()) {
+    if (isCompletedFlowState(state)) previousCompleted += 1
+  }
+  for (const state of currentStates.values()) {
+    if (isCompletedFlowState(state)) currentCompleted += 1
+  }
+  if (currentCompleted < previousCompleted) return true
+  for (const [stepName, previousState] of previousStates) {
+    if (!isFinishedFlowState(previousState)) continue
+    const nextState = currentStates.get(stepName)
+    if (nextState === 'not-started' || nextState === 'running') return true
+  }
+  return false
+}
 
 function unavailable<T>(): ReadSection<T> {
   return { status: 'unavailable', issues: [NOT_MIGRATED_ISSUE] }
@@ -142,7 +258,11 @@ function snapshotSectionRegressed(
   current: ValidEngineeringSnapshot & {
     staleSnapshot?: ValidEngineeringSnapshot
   },
+  liveFlow?: {
+    steps: ReadonlyArray<{ name: string; state: string; failure?: PersistedStepFailure }>
+  },
 ): boolean {
+  const allowDerivedSectionReset = workspaceResetOrRerun(previous, current, liveFlow)
   return SNAPSHOT_SECTIONS.some((section) => {
     const previousStatus = previous.sections[section].status
     const currentStatus = current.sections[section].status
@@ -152,15 +272,16 @@ function snapshotSectionRegressed(
       currentStatus === 'partial' ||
       current.staleSnapshot?.sections[section].status === 'ready' ||
       current.staleSnapshot?.sections[section].status === 'partial'
+    if (!previousAvailable) return false
+    if (!currentAvailable) return section === 'flow' || !allowDerivedSectionReset
     const currentHasData = snapshotSectionItemCount(current, section) > 0
     const previousHasData = snapshotSectionItemCount(previous, section) > 0
     const staleHasData = current.staleSnapshot
       ? snapshotSectionItemCount(current.staleSnapshot, section) > 0
       : false
-    return (
-      previousAvailable &&
-      (!currentAvailable || (previousHasData && !currentHasData && !staleHasData))
-    )
+    if (!previousHasData || currentHasData || staleHasData) return false
+    if (section === 'flow') return true
+    return !allowDerivedSectionReset
   })
 }
 
@@ -173,10 +294,17 @@ export class BackendWorkspaceService {
   constructor(private readonly options: BackendWorkspaceServiceOptions) {}
 
   async readEngineeringAnalysis(request: unknown) {
-    return readEngineeringAnalysis(
+    const snapshot = await readEngineeringAnalysis(
       request,
       await this.options.workspaceRootProvider.getProjectRoot(),
     )
+    await enrichDrcPreview(snapshot)
+    return snapshot
+  }
+
+  async readQualityAnalysis(request: unknown): Promise<QualityAnalysisResult> {
+    if (!this.options.qualityService) return { ok: false, error: 'unsupported' }
+    return this.options.qualityService.read(request)
   }
 
   async getOverview(): Promise<BackendWorkspaceOverviewResult> {
@@ -228,12 +356,16 @@ export class BackendWorkspaceService {
   async checkForUpdates(windowId: number): Promise<void> {
     const context = this.contexts.get(windowId)
     if (!context?.workspaceRoot || !context.snapshot?.ok) return
-    const latest = await this.readEngineeringSnapshot(context.workspaceRoot)
+    const [latest, liveFlow] = await Promise.all([
+      this.readEngineeringSnapshot(context.workspaceRoot),
+      this.readWorkspaceFlow(context.workspaceRoot),
+    ])
     if (!latest?.ok) return
     const current = context.snapshot.snapshot
     if (
       latest.snapshot.workspaceId === current.workspaceId &&
-      latest.snapshot.workspaceRevision === current.workspaceRevision
+      latest.snapshot.workspaceRevision === current.workspaceRevision &&
+      liveFlowMatchesCachedOverview(context.cache?.overview.flow, liveFlow ?? undefined)
     ) {
       // A snapshot watcher cannot observe referenced artifact files. Bump only
       // the renderer artifact token on focus; the committed overview and any
@@ -278,6 +410,13 @@ export class BackendWorkspaceService {
     }
     const flow = flowSection(snapshot)
     const checklist = checklistSection(snapshot, flow)
+    if (context.workspaceRoot && request.stepId.toLowerCase() === 'filler')
+      await enrichMacroGds(
+        context.workspaceRoot,
+        flow,
+        checklist,
+        snapshot.snapshot.parameters,
+      )
     const insights = context.flowInsights
     const stages = context.workspaceRoot
       ? await latestStages(context.workspaceRoot, request.stepId).catch(() => [])
@@ -594,11 +733,28 @@ export class BackendWorkspaceService {
     const previousSnapshot = context.snapshot
     const previousWorkspaceRoot = context.workspaceRoot
     const workspaceRoot = await this.options.workspaceRootProvider.getProjectRoot()
-    const [manifest, snapshot, liveFlow] = await Promise.all([
+    let [manifest, snapshot, liveFlow] = await Promise.all([
       this.readManifest(workspaceRoot),
       this.readEngineeringSnapshot(workspaceRoot),
       this.readWorkspaceFlow(workspaceRoot),
     ])
+    const retryManifest =
+      !manifest && Boolean(previousSnapshot?.ok && previousWorkspaceRoot)
+    const retrySnapshot =
+      !snapshot?.ok &&
+      Boolean(previousSnapshot?.ok) &&
+      isTransientSnapshotFailure(snapshot)
+    if (retryManifest || retrySnapshot) {
+      await delayMs(TRANSIENT_READ_RETRY_DELAY_MS)
+      const [retriedManifest, retriedSnapshot] = await Promise.all([
+        retryManifest ? this.readManifest(workspaceRoot) : Promise.resolve(manifest),
+        retrySnapshot
+          ? this.readEngineeringSnapshot(workspaceRoot)
+          : Promise.resolve(snapshot),
+      ])
+      manifest = retriedManifest
+      snapshot = retriedSnapshot
+    }
     if (!manifest && previousSnapshot?.ok && previousWorkspaceRoot) {
       throw new Error('PROJECT_MANIFEST_READ_FAILED')
     }
@@ -633,7 +789,7 @@ export class BackendWorkspaceService {
       ) {
         throw new Error('ENGINEERING_SNAPSHOT_REVISION_REGRESSION')
       }
-      if (snapshotSectionRegressed(previousSnapshot, snapshot)) {
+      if (snapshotSectionRegressed(previousSnapshot, snapshot, liveFlow ?? undefined)) {
         throw new Error('ENGINEERING_SNAPSHOT_SECTION_INVALID')
       }
     }
@@ -642,19 +798,26 @@ export class BackendWorkspaceService {
     const flow = flowSection(snapshot, liveFlow ?? undefined)
     await enrichLecResources(workspaceRoot, flow)
     const checklist = checklistSection(displaySnapshot, flow)
+    if (displaySnapshot?.ok)
+      await enrichMacroGds(
+        workspaceRoot,
+        flow,
+        checklist,
+        displaySnapshot.snapshot.parameters,
+      )
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
     const readService = this.options.projectManagementReadService
-    const missingCorners = await missingTimingCorners(
+    const corners = await readTimingCorners(
       snapshot,
       workspaceRoot,
       readService.readVerifiedArtifact?.bind(readService),
     )
-    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor, missingCorners)
+    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor, corners)
     const displayFlowInsights = flowInsightsSection(
       displaySnapshot,
       flow,
       qor.qor,
-      missingCorners,
+      corners,
     )
     const displayArtifacts = artifactSection(
       displaySnapshot,
@@ -719,26 +882,20 @@ export class BackendWorkspaceService {
   }
 
   private async readManifest(workspaceRoot: string): Promise<ProjectManifest | null> {
-    try {
-      return await this.options.projectManagementReadService.readManifest(
-        dirname(workspaceRoot),
-      )
-    } catch {
-      return null
-    }
+    return readOverviewSource(() =>
+      this.options.projectManagementReadService.readManifest(dirname(workspaceRoot)),
+    )
   }
 
   private async readEngineeringSnapshot(
     workspaceRoot: string,
   ): Promise<ProjectEngineeringSnapshotReadResult | null> {
-    try {
-      return await this.options.projectManagementReadService.readEngineeringSnapshot({
+    return readOverviewSource(() =>
+      this.options.projectManagementReadService.readEngineeringSnapshot({
         projectRoot: dirname(workspaceRoot),
         workspacePath: workspaceRoot,
-      })
-    } catch {
-      return null
-    }
+      }),
+    )
   }
 
   private async readWorkspaceFlow(workspaceRoot: string) {
@@ -952,6 +1109,26 @@ function artifactSection(
           ? [snapshot.issue]
           : [{ code: 'ENGINEERING_ARTIFACT_INVALID' }],
   }
+}
+
+function liveFlowMatchesCachedOverview(
+  cachedFlow: WorkspaceOverviewCore['flow'] | undefined,
+  liveFlow?: {
+    steps: ReadonlyArray<{ name: string; state: string; failure?: PersistedStepFailure }>
+  },
+): boolean {
+  if (!liveFlow) return true
+  if (cachedFlow?.status !== 'ready' && cachedFlow?.status !== 'partial') return false
+  const cachedByStep = new Map(
+    cachedFlow.data.steps.map((step) => [step.stepId.trim().toLowerCase(), step.state]),
+  )
+  for (const step of liveFlow.steps) {
+    if (isObsoleteFlowStepName(step.name)) continue
+    const key = step.name.trim().toLowerCase()
+    const nextState = normalizeFlowState(step.state, step.failure)
+    if (cachedByStep.get(key) !== nextState) return false
+  }
+  return true
 }
 
 function eventLoopDelayMs(): Promise<number> {

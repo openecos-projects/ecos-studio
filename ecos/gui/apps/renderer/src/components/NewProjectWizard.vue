@@ -44,6 +44,54 @@
               {{ t('workspaceSubtitle') }}
             </p>
             <div
+              v-if="canUseSimpleMode"
+              class="mt-4 grid gap-1.5 rounded-xl border border-(--border-color) bg-(--bg-primary)/75 p-1.5"
+              role="group"
+              data-testid="wizard-mode-switcher"
+              :aria-label="locale === 'zh-CN' ? '创建模式切换' : 'Creation Mode'"
+            >
+              <button
+                type="button"
+                class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors duration-200"
+                :class="
+                  wizardMode === 'simple'
+                    ? 'bg-(--accent-action) text-(--accent-text)'
+                    : 'text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)'
+                "
+                :aria-pressed="wizardMode === 'simple'"
+                :disabled="templateBusy || simpleIntakeBusy"
+                data-testid="wizard-mode-simple"
+                @click="wizardMode = 'simple'"
+              >
+                <i class="ri-flashlight-line shrink-0" aria-hidden="true"></i>
+                <span>{{
+                  locale === 'zh-CN'
+                    ? '极简模式（选 RTL 一键跑后端）'
+                    : 'Simple Mode (1-Click RTL)'
+                }}</span>
+              </button>
+              <button
+                type="button"
+                class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors duration-200"
+                :class="
+                  wizardMode === 'custom'
+                    ? 'bg-(--accent-action) text-(--accent-text)'
+                    : 'text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)'
+                "
+                :aria-pressed="wizardMode === 'custom'"
+                :disabled="simpleIntakeBusy"
+                data-testid="wizard-mode-custom"
+                @click="wizardMode = 'custom'"
+              >
+                <i class="ri-sliders-horizontal-line shrink-0" aria-hidden="true"></i>
+                <span>{{
+                  locale === 'zh-CN'
+                    ? '自定义配置（完整向导）'
+                    : 'Manual Setup (Full Wizard)'
+                }}</span>
+              </button>
+            </div>
+            <div
               v-if="sourceContext"
               class="mt-4 rounded-lg border border-(--accent-color)/35 bg-(--accent-color)/10 p-3 text-xs"
             >
@@ -51,21 +99,67 @@
               <p class="mt-1 truncate text-(--text-secondary)">
                 {{ sourceContext.projectName || projectContext.project_name }} /
                 {{ sourceContext.workspaceName || sourceContext.workspaceId }} /
-                {{ t('sourceStepOutput', { step: sourceContext.step ?? '' }) }}
+                {{
+                  t('sourceStepOutput', { step: stepTitleFor(sourceContext.step ?? '') })
+                }}
               </p>
             </div>
           </div>
 
           <WizardStepIndicator
+            v-if="wizardMode === 'custom'"
             :steps="steps"
             :current-step="currentStep"
             :highest-step="highestStep"
             @select="handleStepClick"
           />
+          <div
+            v-else
+            class="rounded-xl border border-(--border-color) bg-(--bg-primary)/60 p-4 text-xs leading-5 text-(--text-secondary)"
+            data-testid="wizard-simple-sidebar-hint"
+          >
+            <p class="font-semibold text-(--text-primary)">
+              {{
+                simpleExistingProject
+                  ? locale === 'zh-CN'
+                    ? '复用项目 RTL → 自动体检 → 一键新建工作区'
+                    : 'Reuse Project RTL → Auto-Inspect → Run'
+                  : locale === 'zh-CN'
+                    ? '选 RTL → 自动体检 → 一键运行'
+                    : 'Pick RTL → Auto-Inspect → Run'
+              }}
+            </p>
+            <p class="mt-2">
+              {{
+                simpleExistingProject
+                  ? locale === 'zh-CN'
+                    ? '默认复用当前项目已配置的 RTL 源码与参数，自动体检后直接新建工作区并启动 ECC 后端流程；也可改选其他本地 RTL 或切回自定义完整向导。'
+                    : 'Reuses the current project RTL sources and defaults to create a new workspace and start the ECC flow immediately, or pick external RTL instead.'
+                  : locale === 'zh-CN'
+                    ? '自动识别顶层模块与时钟，自动创建工程和默认工作区，并立即启动 ECC 后端流程；随时可切回自定义完整向导。'
+                    : 'Auto-discovers top module and clock, creates project + default workspace, and starts the ECC flow immediately.'
+              }}
+            </p>
+          </div>
         </aside>
 
         <main class="flex min-w-0 flex-1 flex-col">
           <section
+            v-if="wizardMode === 'simple'"
+            class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-6 md:p-8"
+          >
+            <div class="mx-auto w-full max-w-4xl">
+              <SimpleRtlIntakeForm
+                show-switch-custom
+                :existing-project="simpleExistingProject"
+                @update:busy="simpleIntakeBusy = $event"
+                @close="emit('close')"
+                @switch-custom="wizardMode = 'custom'"
+              />
+            </div>
+          </section>
+          <section
+            v-else
             class="custom-scrollbar min-h-0 flex-1"
             :class="
               currentStep === 2
@@ -223,10 +317,12 @@
                         >
                           <span class="min-w-0">
                             <span
+                              data-user-content
                               class="block truncate text-sm font-semibold text-(--text-primary)"
                               >{{ project.name }}</span
                             >
                             <span
+                              data-user-content
                               class="mt-0.5 block truncate font-mono text-[11px] text-(--text-secondary)"
                               :title="project.path"
                               >{{ project.path }}</span
@@ -469,7 +565,7 @@
                         :key="stage"
                         :value="stage"
                       >
-                        {{ stage }}
+                        {{ stepTitleFor(stage) }}
                       </option>
                     </optgroup>
                   </select>
@@ -933,6 +1029,7 @@
                             ></i>
                           </span>
                           <span
+                            data-user-content
                             class="block truncate font-mono text-xs text-(--text-secondary)"
                             :title="pdk.path"
                             >{{ pdk.path }}</span
@@ -1137,6 +1234,7 @@
                           class="flex items-center justify-between gap-3 rounded-lg border border-(--border-color) bg-(--bg-primary)/60 px-3 py-1.5"
                         >
                           <span
+                            data-user-content
                             class="min-w-0 truncate font-mono text-xs text-(--text-primary)"
                             :title="path"
                             >{{ path }}</span
@@ -1435,6 +1533,7 @@
                                     {{ displayPdkResourceName(file) }}
                                   </span>
                                   <span
+                                    data-user-content
                                     class="mt-1 block font-mono text-[11px] leading-5 break-all text-(--text-secondary)"
                                   >
                                     {{ file }}
@@ -1662,6 +1761,7 @@
           </section>
 
           <footer
+            v-if="wizardMode === 'custom'"
             class="flex shrink-0 items-center justify-between gap-4 border-t border-(--border-color) bg-(--bg-primary) px-6 py-4 md:px-8"
           >
             <div class="flex min-w-0 items-center gap-4">
@@ -1772,6 +1872,9 @@
 </template>
 
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { isNetlistOnlyFlowEntry } from '@/utils/workspaceBranchWizardRequest'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from '@/i18n'
@@ -1797,13 +1900,18 @@ import { getDesktopApi } from '@/platform/desktop'
 import { studioSourcesApi } from '@/api/studioSources'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import { loadProjectHistory } from '@/utils/projectHistory'
-import { readProjectManagementManifest } from '@/utils/projectManagementRead'
+import {
+  discoverProjectForWorkspace,
+  readProjectManagementManifest,
+} from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
-import { FLOW_START_DISABLED_STEPS, getStepMetadata, sameFlowStepName } from '@/api/type'
+import { FLOW_START_DISABLED_STEPS, sameFlowStepName } from '@/api/type'
 import {
   CTS_MAX_FANOUT_RANGE,
+  WORKSPACE_FLOW_DEFAULTS,
   isCtsMaxFanout,
   projectIdFromName,
+  workspaceFlowOverrides,
   type DesignSpecTargets,
   type DesktopFileDialogOptions,
   type EccPdkOverrides,
@@ -1819,6 +1927,8 @@ import WizardCreateCheck from './wizard/WizardCreateCheck.vue'
 import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
 import WizardFlowScopeStep from './wizard/WizardFlowScopeStep.vue'
 import WizardStepIndicator from './wizard/WizardStepIndicator.vue'
+import SimpleRtlIntakeForm from '@/modules/ai/intake/SimpleRtlIntakeForm.vue'
+import type { SimpleIntakeExistingProject } from '@/modules/ai/intake/useLocalRtlIntake'
 import RtlImportStep from './RtlImportStep.vue'
 import WorkspaceMpcSelection from './WorkspaceMpcSelection.vue'
 import TopModuleField from './TopModuleField.vue'
@@ -1826,8 +1936,10 @@ import {
   canSubmitTopModule,
   designInputFingerprint,
   nextTopModuleSelection,
+  includeProjectTop,
   topModuleBlockedReason,
 } from './topModuleConfirmation'
+import { readProjectDesignDefaults } from './project-hub/workspaceParamsToml'
 import type {
   DesignTemplateId,
   HdlModuleDiscoveryResult,
@@ -1844,6 +1956,7 @@ interface Emits {
 interface Props {
   initialConfig?: WorkspaceWizardInitialConfig
   title?: string
+  initialMode?: 'simple' | 'custom'
 }
 type ProjectMode = 'select' | 'create'
 /** Canonical ECC flow step id. The live list is discovered from ECC, so this
@@ -1933,7 +2046,7 @@ interface SourceContext {
   startStep?: string
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const emit = defineEmits<Emits>()
 const props = defineProps<Props>()
 const wizardTitle = computed(() =>
@@ -1946,8 +2059,21 @@ const wizardTitle = computed(() =>
 const standaloneWorkspace = computed(() =>
   Boolean(props.initialConfig?.standaloneWorkspace),
 )
+const lockWorkspaceDirectory = computed(() => {
+  const initial = props.initialConfig
+  const hubCreate =
+    initial?.project_context?.mode === 'select' &&
+    initial.managedWorkspaceRoot &&
+    !isReconfiguringWorkspace.value &&
+    !initial.source_context &&
+    initial.designTool !== 'frontend'
+  return Boolean(initial?.lockWorkspaceDirectory && initial.directory && !hubCreate)
+})
 const lockProjectContext = computed(() =>
-  Boolean(props.initialConfig?.lockProjectContext && !standaloneWorkspace.value),
+  Boolean(
+    (props.initialConfig?.lockProjectContext || lockWorkspaceDirectory.value) &&
+    !standaloneWorkspace.value,
+  ),
 )
 
 onMounted(() => {
@@ -1957,6 +2083,14 @@ onMounted(() => {
   if (!lockProjectContext.value) void loadProjectHistoryEntries()
   if (projectContext.value.mode === 'select') {
     void applyProjectDefaultsForProject(projectContext.value.project_root)
+  }
+  if (
+    !projectContext.value.project_root &&
+    projectContext.value.mode !== 'create' &&
+    currentProject?.value?.path &&
+    currentProject.value.designTool !== 'frontend'
+  ) {
+    void loadActiveWorkspaceProject(currentProject.value.path)
   }
 })
 
@@ -2110,6 +2244,21 @@ const isReconfiguringWorkspace = computed(() =>
     props.initialConfig?.reconfigureWorkspace || props.title === 'Update Workspace',
   ),
 )
+const canUseSimpleMode = computed(
+  () =>
+    !standaloneWorkspace.value &&
+    !lockProjectContext.value &&
+    !isReconfiguringWorkspace.value &&
+    !props.initialConfig?.source_context &&
+    props.initialConfig?.designTool !== 'frontend',
+)
+const wizardMode = ref<'simple' | 'custom'>(
+  props.initialMode === 'simple' && canUseSimpleMode.value ? 'simple' : 'custom',
+)
+const simpleIntakeBusy = ref(false)
+watch(canUseSimpleMode, (allowed) => {
+  if (!allowed && wizardMode.value === 'simple') wizardMode.value = 'custom'
+})
 const timingDefinesClock = computed(() =>
   Boolean(
     isReconfiguringWorkspace.value &&
@@ -2243,19 +2392,19 @@ watch(workspaceCreationModel, (model) => {
 
 function flowStepDescription(stepId: string): string {
   return t('wizardFlowStepDescription', {
-    step: getStepMetadata(stepId)?.label ?? stepId,
+    step: stepTitleFor(stepId),
   })
 }
 
 const pdkWizardSteps = computed<PdkWizardStep[]>(() => [
   {
     key: 'tech_lef',
-    title: 'Tech LEF',
+    title: ui('Tech LEF'),
     description: t('techLefDescription'),
   },
   {
     key: 'cell_lef',
-    title: 'Cell LEF',
+    title: ui('Cell LEF'),
     description: t('cellLefDescription'),
   },
   {
@@ -2270,6 +2419,10 @@ const projectContext = ref<ProjectContext>(
 )
 const projectSpecDraft = ref<DesignSpecTargets | null>(null)
 
+const initialFlowOverrides = {
+  ...workspaceFlowOverrides(props.initialConfig?.source_config?.parameters),
+  ...workspaceFlowOverrides(props.initialConfig?.parameters),
+}
 const config = ref<WorkspaceConfig>(createInitialConfig(props.initialConfig))
 const wizardDefaultSpecFrequencyMhz = computed(() => {
   const raw = Number(config.value.parameters.frequency_max)
@@ -2293,7 +2446,8 @@ const projectMpc = ref<ProjectManifestMpc | null>(
 )
 const projectPresetParameters = ref<Record<string, unknown>>({})
 const staParallelCornerLimit = computed(() => {
-  const range = workspaceCreationModel.value?.parameters.find(
+  if (!workspaceCreationModel.value) return null
+  const range = workspaceCreationModel.value.parameters.find(
     (parameter) => parameter.definition.id === 'sta.max_parallel_corners',
   )?.definition.range
   const maximum = Array.isArray(range) ? range[1] : null
@@ -2306,7 +2460,7 @@ const staParallelCornerLimit = computed(() => {
 watch(staParallelCornerLimit, (maximum) => {
   if (
     maximum !== null &&
-    Number(config.value.parameters.sta_max_parallel_corners ?? 1) > maximum
+    Number(config.value.parameters.sta_max_parallel_corners) > maximum
   ) {
     config.value.parameters.sta_max_parallel_corners = maximum
   }
@@ -2314,6 +2468,9 @@ watch(staParallelCornerLimit, (maximum) => {
 const projectManifestError = ref('')
 const selectedProjectIsFrontend = ref(false)
 const isLoadingProjectManifest = ref(false)
+const loadedProjectManifest = ref<ProjectManifest | null>(null)
+const loadedProjectManifestRoot = ref('')
+const activeWorkspaceProject = ref<ProjectManifest | null>(null)
 let projectManifestLoadGeneration = 0
 const mpcDieAreaValidation = computed(() =>
   validateMpcDieArea(
@@ -2330,9 +2487,6 @@ const sourceContext = computed<SourceContext | null>(() => {
 })
 const managedWorkspaceRoot = computed(() =>
   normalizePath(props.initialConfig?.managedWorkspaceRoot ?? ''),
-)
-const lockWorkspaceDirectory = computed(() =>
-  Boolean(props.initialConfig?.lockWorkspaceDirectory && props.initialConfig?.directory),
 )
 const shouldDeriveManagedDirectory = computed(() =>
   Boolean(props.initialConfig?.deriveDirectoryFromDesign && managedWorkspaceRoot.value),
@@ -2351,7 +2505,99 @@ const {
   locatePdk,
   validatePdk,
 } = usePdkManager()
-const { showToast } = useWorkspace()
+const { currentProject, showToast } = useWorkspace()
+
+function buildSimpleExistingProjectFromManifest(
+  manifest: ProjectManifest | null,
+  overrides: {
+    projectRoot: string
+    projectName: string
+    workspaceName?: string
+    workspaceNameLocked?: boolean
+    loading?: boolean
+  },
+): SimpleIntakeExistingProject {
+  const params = isRecord(manifest?.base_design.parameters)
+    ? manifest.base_design.parameters
+    : {}
+  const topModule = manifest
+    ? firstString(
+        params.top_module,
+        params.Top,
+        params['Top Module'],
+        manifest.base_design.top_module,
+      )
+    : ''
+  const clockPort = manifest
+    ? firstString(params.clock, params.Clock, manifest.base_design.clock)
+    : ''
+  const frequencyMhz = manifest
+    ? firstNumber(
+        params.frequency_max,
+        params['Frequency max [MHz]'],
+        params['design.frequency_mhz'],
+      )
+    : null
+  return {
+    projectRoot: overrides.projectRoot,
+    projectName: manifest?.name?.trim() || overrides.projectName,
+    workspaceName:
+      overrides.workspaceName ||
+      (manifest ? nextWorkspaceNameForProject(manifest) : undefined),
+    workspaceNameLocked: overrides.workspaceNameLocked,
+    topModule: topModule || undefined,
+    clockPort: clockPort || undefined,
+    frequencyMhz: frequencyMhz && frequencyMhz > 0 ? frequencyMhz : undefined,
+    mpc: Boolean(manifest?.mpc),
+    loading: overrides.loading,
+  }
+}
+
+const simpleExistingProject = computed<SimpleIntakeExistingProject | null>(() => {
+  if (standaloneWorkspace.value || selectedProjectIsFrontend.value) return null
+  if (
+    projectContext.value.mode === 'select' &&
+    projectContext.value.project_root.trim()
+  ) {
+    const root = normalizePath(projectContext.value.project_root)
+    const manifestReady =
+      !isLoadingProjectManifest.value &&
+      normalizePath(loadedProjectManifestRoot.value) === root
+    const manifest = manifestReady ? loadedProjectManifest.value : null
+    return buildSimpleExistingProjectFromManifest(manifest, {
+      projectRoot: root,
+      projectName: projectContext.value.project_name || getFileName(root),
+      workspaceName: workspaceName.value.trim() || undefined,
+      workspaceNameLocked: lockWorkspaceDirectory.value,
+      loading: !manifestReady,
+    })
+  }
+  if (
+    projectContext.value.mode !== 'create' &&
+    activeWorkspaceProject.value &&
+    activeWorkspaceProject.value.project_type !== 'frontend'
+  ) {
+    const manifest = activeWorkspaceProject.value
+    const root = normalizePath(manifest.root_path)
+    return buildSimpleExistingProjectFromManifest(manifest, {
+      projectRoot: root,
+      projectName: manifest.name || getFileName(root),
+    })
+  }
+  return null
+})
+
+async function loadActiveWorkspaceProject(workspacePath: string) {
+  if (!getDesktopApi().projectManagement?.discoverProject) return
+  try {
+    const manifest = await discoverProjectForWorkspace(workspacePath)
+    if (manifest && manifest.project_type !== 'frontend') {
+      activeWorkspaceProject.value = manifest
+    }
+  } catch {
+    // Ignore when the active workspace is standalone or project management API is unavailable.
+  }
+}
 const selectedPdkId = ref<string>(
   props.initialConfig?.pdk_installation_id ??
     props.initialConfig?.source_config?.pdk_installation_id ??
@@ -2410,20 +2656,19 @@ function createInitialConfig(
       top_module: '',
       clock: commonClockNames[0],
       frequency_max: 50,
-      max_fanout: 32,
-      clock_tree: false,
-      replay_enabled: false,
+      max_fanout: 8,
       manual_macro_placement: false,
-      sta_max_parallel_corners: 1,
       die_area_mode: dieAreaMode.value,
       die_width: 100,
       die_height: 100,
-      utilization: 0.3,
+      utilization: 0.45,
       margin: 2,
-      target_density: 0.2,
-      target_overflow: 0.1,
+      target_density: 0.55,
+      target_overflow: 0.08,
       ...source_config?.parameters,
       ...initialConfig?.parameters,
+      ...WORKSPACE_FLOW_DEFAULTS,
+      ...initialFlowOverrides,
       geometry_snapshot: initialGeometrySnapshot(initialConfig) ?? true,
     }),
     origin_def:
@@ -2538,12 +2783,13 @@ async function readProjectManifestForProject(
 
 const SYSTEM_PARAMETER_DEFAULTS: Record<string, number> = {
   frequency_max: 50,
-  max_fanout: 32,
-  sta_max_parallel_corners: 1,
+  max_fanout: 8,
   die_width: 100,
   die_height: 100,
-  utilization: 0.3,
+  utilization: 0.45,
   margin: 2,
+  target_density: 0.55,
+  target_overflow: 0.08,
 }
 
 function initialDesignInputType(startStep: FlowStepName): DesignInputKey {
@@ -2627,13 +2873,6 @@ function normalizeDieAreaMode(value: unknown): DieAreaMode {
  * cycle; new payloads only carry the canonical keys.
  */
 function normalizeInitialParameters(parameters: Record<string, unknown>) {
-  if (parameters.replay_enabled === undefined) {
-    parameters.replay_enabled =
-      firstBoolean(
-        parameters['replay.enabled'],
-        isRecord(parameters.replay) ? parameters.replay.enabled : undefined,
-      ) ?? false
-  }
   if (parameters.utilization === undefined && parameters.utilitization !== undefined) {
     parameters.utilization = parameters.utilitization
   }
@@ -3120,8 +3359,8 @@ const creationSummary = computed(() =>
           ? Number(config.value.parameters.frequency_max)
           : '',
       pdk: selectedPdk.value?.name || config.value.pdk,
-      start: flowStartStep.value,
-      end: flowEndStep.value,
+      start: stepTitleFor(flowStartStep.value),
+      end: stepTitleFor(flowEndStep.value),
     },
     t,
   ),
@@ -3306,15 +3545,37 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   projectMpc.value = null
   projectPresetParameters.value = {}
   projectManifestError.value = ''
+  loadedProjectManifest.value = null
+  loadedProjectManifestRoot.value = ''
   isLoadingProjectManifest.value = true
 
   let manifest: ProjectManifest | null = null
   try {
     manifest = await readProjectManifestForProject(projectRoot)
+    if (
+      manifest &&
+      projectContext.value.mode === 'select' &&
+      manifest.project_type !== 'frontend'
+    ) {
+      const defaults = await readProjectDesignDefaults(projectRoot)
+      const base = manifest.base_design
+      const top = firstString(defaults.top, base.top_module)
+      const rtl = stringArray(defaults.rtl)
+      manifest = {
+        ...manifest,
+        base_design: {
+          ...base,
+          parameters: { ...base.parameters, ...defaults.flowOverrides },
+          ...(top ? { top_module: top } : {}),
+          ...(rtl.length && !base.rtl_list?.length ? { rtl_list: rtl } : {}),
+        },
+      }
+    }
   } catch (error) {
     if (loadGeneration !== projectManifestLoadGeneration) return
     console.warn('Failed to read project manifest for New Workspace defaults.', error)
     projectManifestError.value = t('workspaceProjectManifestError')
+    loadedProjectManifestRoot.value = normalizePath(projectRoot)
     isLoadingProjectManifest.value = false
     syncWorkspaceConfig()
     return
@@ -3326,6 +3587,8 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   }
   if (manifest?.project_type === 'frontend') {
     selectedProjectIsFrontend.value = true
+    loadedProjectManifest.value = manifest
+    loadedProjectManifestRoot.value = normalizePath(projectRoot)
     isLoadingProjectManifest.value = false
     const initialConfig =
       initialProjectRoot(props.initialConfig) === normalizePath(projectRoot)
@@ -3353,6 +3616,8 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
     await applyProjectManifestDefaults(manifest)
     if (loadGeneration !== projectManifestLoadGeneration) return
   }
+  loadedProjectManifest.value = manifest
+  loadedProjectManifestRoot.value = normalizePath(projectRoot)
   projectMpc.value = manifest?.mpc ?? null
   projectPresetParameters.value = isRecord(manifest?.base_design.parameters)
     ? { ...manifest.base_design.parameters }
@@ -3547,13 +3812,15 @@ function applyProjectParameterDefaults(
   if (snapshot !== null && initialGeometrySnapshot(props.initialConfig) === null) {
     config.value.parameters.geometry_snapshot = snapshot
   }
-  setBooleanParameterDefault(
-    'clock_tree',
-    firstBoolean(
-      parameters.clock_tree,
-      isRecord(parameters.geometry) ? parameters.geometry.clock_tree : undefined,
-    ),
-  )
+  const flowDefaults: Record<string, unknown> = WORKSPACE_FLOW_DEFAULTS
+  for (const [key, value] of Object.entries(workspaceFlowOverrides(parameters))) {
+    if (
+      !(key in initialFlowOverrides) &&
+      config.value.parameters[key] === flowDefaults[key]
+    ) {
+      config.value.parameters[key] = value
+    }
+  }
   setBooleanParameterDefault(
     'manual_macro_placement',
     firstBoolean(
@@ -3711,8 +3978,15 @@ function setProjectMode(mode: ProjectMode) {
     importedDesignSource.value = null
     projectPresetParameters.value = {}
     projectManifestError.value = ''
+    loadedProjectManifest.value = null
+    loadedProjectManifestRoot.value = ''
     isLoadingProjectManifest.value = false
     delete projectContext.value.project_id
+    if (!hasInitialConfigValue('pdk_requirement')) {
+      if (selectedPdk.value)
+        config.value.pdk_requirement = requirementForPdk(selectedPdk.value)
+      else delete config.value.pdk_requirement
+    }
     syncNewProjectRoot()
     syncWorkspaceConfig()
     void refreshWorkspaceCreationModel()
@@ -3858,7 +4132,9 @@ async function loadAndSelectPdks() {
   hasLoadedPdks.value = true
   await loadPdks(true)
   const requirement = config.value.pdk_requirement
-  if (requirement) {
+  const awaitingProjectId =
+    projectContext.value.mode === 'create' && !projectContext.value.project_id
+  if (requirement && !awaitingProjectId) {
     const projectRoot = projectContext.value.project_root || config.value.directory
     const projectId =
       projectContext.value.project_id ||
@@ -3952,7 +4228,7 @@ function applySourceWorkspaceDefaults(initialConfig?: WorkspaceWizardInitialConf
       liberty: [...(source_config.pdk_config.liberty ?? [])],
     }
   }
-  Object.assign(config.value.parameters, source_config.parameters ?? {})
+  Object.assign(config.value.parameters, source_config.parameters, initialFlowOverrides)
   config.value.parameters.geometry_snapshot =
     initialGeometrySnapshot(initialConfig) ?? config.value.parameters.geometry_snapshot
   syncWorkspaceConfig()
@@ -4132,6 +4408,10 @@ function isPdkEligible(pdk?: import('../types').ImportedPdk): boolean {
   return pdk?.readiness === 'ready' || pdk?.readiness === 'unverified'
 }
 
+function requirementForPdk(pdk: import('../types').ImportedPdk): PdkRequirement {
+  return { familyId: pdk.pdkId, version: pdk.version || null, manualConfig: null }
+}
+
 function selectPdk(
   pdk: import('../types').ImportedPdk,
   options?: { userInitiated?: boolean },
@@ -4141,11 +4421,7 @@ function selectPdk(
   config.value.pdk = pdk.pdkId
   config.value.pdk_root = pdk.path
   config.value.pdk_installation_id = pdk.id
-  config.value.pdk_requirement = {
-    familyId: pdk.pdkId,
-    version: pdk.version || null,
-    manualConfig: null,
-  }
+  config.value.pdk_requirement = requirementForPdk(pdk)
   manualPdkDetectedFiles.value = pdk.detectedFiles ?? null
   if (
     options?.userInitiated &&
@@ -4601,7 +4877,7 @@ function syncWorkspaceConfig() {
 applySourceWorkspaceDefaults(props.initialConfig)
 
 function closeWizard() {
-  if (!templateBusy.value) emit('close')
+  if (!templateBusy.value && !simpleIntakeBusy.value) emit('close')
 }
 
 function handleWizardKeydown(event: KeyboardEvent) {
@@ -4690,12 +4966,21 @@ async function refreshTopModuleDiscovery() {
     props.initialConfig?.source_config?.parameters?.top_module ?? '',
   ).trim()
   try {
-    const result = await getDesktopApi().workspace.discoverHdlModules({
+    const discovered = await getDesktopApi().workspace.discoverHdlModules({
       ...request,
       manifestTopModule: projectManifestTopModule.value || undefined,
       sourceTopModule: sourceTop || undefined,
     })
     if (requestToken !== topModuleDiscoveryToken) return
+    const reuseTop =
+      projectContext.value.mode === 'select' &&
+      startsFromSynthesis.value &&
+      importedDesignSource.value &&
+      !filelistPath.value &&
+      !config.value.rtl_list.length
+    const result = reuseTop
+      ? includeProjectTop(discovered, projectManifestTopModule.value)
+      : discovered
     const nextValue = nextTopModuleSelection({
       currentValue: String(config.value.parameters.top_module || ''),
       designNameChanged,

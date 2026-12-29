@@ -7,8 +7,8 @@ describe('csvFormatter', () => {
     workspacePath: '/projects/picorv32/ws_003',
     parameters: {
       Design: 'picorv32',
-      PDK: 'ic55',
-      PDK_VERSION: 'v0.12.0',
+      PDK: 'ics55',
+      PDK_VERSION: 'v2.0.0',
       PDK_COMMIT: '1234567890abcdef',
       ECC_TOOL: 'ecc-fe',
       ECC_VERSION: '1.4.2',
@@ -53,7 +53,7 @@ describe('csvFormatter', () => {
     const lines = csv.split('\n')
     expect(lines[0]).toBe('Category,Metric,Value,Unit')
     expect(csv).toContain('Design & Technology,Design Name,picorv32,')
-    expect(csv).toContain('Design & Technology,PDK,ic55 (@12345678),')
+    expect(csv).toContain('Design & Technology,PDK,ics55 (@12345678),')
     expect(csv).toContain('Design & Technology,ECOS Studio Version,0.1.0-alpha.8,')
     expect(csv).toContain('Physical & Area,Die Area,250000,um2')
     expect(csv).toContain('Timing & Performance,Setup WNS,0.4,ns')

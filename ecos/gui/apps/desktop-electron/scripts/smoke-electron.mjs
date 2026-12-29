@@ -38,6 +38,13 @@ async function createSmokeRenderer() {
           if (!versions || typeof versions.gui !== 'string') {
             throw new Error('app.getVersions() returned an invalid payload')
           }
+          const analysis = await window.ecosDesktop.backendWorkspace.readQualityAnalysis({
+            workspacePath: '/unregistered',
+            query: {},
+          })
+          if (analysis.ok !== false || analysis.error !== 'unavailable') {
+            throw new Error('Quality analysis must require a managed workspace')
+          }
           window.electronSmoke?.complete?.()
         } catch (error) {
           window.electronSmoke?.failed?.(error instanceof Error ? error.message : String(error))
