@@ -190,11 +190,7 @@
       />
       <div v-for="(turn, index) in store.turns" :key="turn.runId ?? index" class="turn">
         <p class="user-message" data-user-content>{{ turn.prompt }}</p>
-        <div
-          v-if="turn.text"
-          class="markdown"
-          v-html="renderCopilotMarkdown(turn.text)"
-        ></div>
+        <div v-if="turn.text" class="markdown" v-html="turnMarkdown(turn)"></div>
         <CopilotTurnCards :turn="turn" />
         <CopilotRtlDiffCard v-for="p in turn.rtlProposals" :key="p.id" :proposal="p" />
         <CopilotMacroPreviewCard
@@ -287,11 +283,22 @@ import CopilotRtlDiffCard from './CopilotRtlDiffCard.vue'
 import CopilotMacroPreviewCard from './CopilotMacroPreviewCard.vue'
 import CopilotToolTrace from './CopilotToolTrace.vue'
 import { copilotDiagnosticMarkdown } from './copilotDiagnosticMarkdown'
+import { useI18n } from '@/i18n'
 import { renderCopilotMarkdown } from './copilotMarkdown'
 
 const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
 const router = inject(routerKey, null)
 const store = useCopilotStore()
+const { locale } = useI18n()
+// A streaming turn has no runId until acknowledged. Weak keys also release old threads.
+const rendered = new WeakMap<object, { text: string; html: string; locale: string }>()
+function turnMarkdown(turn: { text: string }) {
+  const cached = rendered.get(turn)
+  if (cached?.text === turn.text && cached.locale === locale.value) return cached.html
+  const html = renderCopilotMarkdown(turn.text)
+  rendered.set(turn, { text: turn.text, html, locale: locale.value })
+  return html
+}
 const check = useConnectionCheck()
 const { draft } = storeToRefs(store)
 const notice = ref('')
@@ -511,16 +518,12 @@ watch(
   },
   { immediate: true },
 )
-watch(
-  () => store.turns,
-  async () => {
-    const area = scrollArea.value
-    if (!area || area.scrollHeight - area.clientHeight - area.scrollTop > 100) return
-    await nextTick()
-    area.scrollTop = area.scrollHeight
-  },
-  { deep: true },
-)
+watch([() => store.turns.length, () => store.turns.at(-1)?.text.length], async () => {
+  const area = scrollArea.value
+  if (!area || area.scrollHeight - area.clientHeight - area.scrollTop > 100) return
+  await nextTick()
+  area.scrollTop = area.scrollHeight
+})
 watch(
   () => store.launchedTuningId,
   async (id) => {

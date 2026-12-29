@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, toRaw } from 'vue'
 import type { FlowStepState } from '@ecos-studio/shared'
 import { getStepMetadata, STEP_METADATA } from '@/api/type'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
@@ -56,7 +56,8 @@ function displayFlowState(state: FlowStepState): string {
 export function useBackendFlowStages() {
   const session = useBackendWorkspaceSession()
   const backgroundOperations = useBackgroundOperationStore()
-  const { backendRuntimeEvents, currentProject } = useWorkspace()
+  const { backendRuntimeEvents, backendNonLogEventVersion, currentProject } =
+    useWorkspace()
 
   const siteWidthDbu = computed(() => {
     const configuration = session.projection.data?.configuration
@@ -85,12 +86,15 @@ export function useBackendFlowStages() {
     return Boolean(operation.value?.flow) || status === 'ready' || status === 'partial'
   })
   const projectedSteps = computed(() => {
+    // Track buffer replacement and non-log pushes, not every array mutation.
+    void backendNonLogEventVersion.value
+    const events = toRaw(backendRuntimeEvents.value)
     const activeOperation = operation.value
     const steps = projectBackendFlowSteps(
       activeOperation?.flow
         ? projectRuntimeFlowSteps(activeOperation.flow.steps)
         : committedSteps.value,
-      backendRuntimeEvents.value,
+      events,
     )
     const operationStep = activeOperation?.currentStep || activeOperation?.step
     if (operationStep) {
@@ -116,9 +120,8 @@ export function useBackendFlowStages() {
     ) {
       return steps
     }
-    const latestRuntimeEvent =
-      backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1]
-    if (latestRuntimeEvent && latestRuntimeEvent !== request.runtimeEventCursor) {
+    const latestRuntimeEvent = events.at(-1)
+    if (latestRuntimeEvent && latestRuntimeEvent !== toRaw(request.runtimeEventCursor)) {
       return steps
     }
     if (steps.some((step) => step.state === 'running')) return steps

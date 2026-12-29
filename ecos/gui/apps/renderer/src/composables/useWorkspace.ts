@@ -167,8 +167,11 @@ function scheduleStepRefresh(options: {
 // Runtime event connection（workspace 级别，跟随 workspace 生命周期）
 const runtimeEventClient = ref<FrontendRuntimeEventClient | null>(null)
 const runtimeEvents = ref<FrontendRuntimeEventResponse[]>([])
+const runtimeEventVersion = ref(0)
 const backendRuntimeEventClient = ref<BackendRuntimeEventClient | null>(null)
 const backendRuntimeEvents = ref<DesignRuntimeEvent[]>([])
+const backendRuntimeEventVersion = ref(0)
+const backendNonLogEventVersion = ref(0)
 const notificationStore = useNotificationStore()
 const handledRefreshRuntimeEvents = new Set<string>()
 const handledRuntimeProtocolEvents = new Set<string>()
@@ -1786,6 +1789,13 @@ export function useWorkspace() {
         if (backendRuntimeEvents.value.length > 200) {
           backendRuntimeEvents.value.splice(0, backendRuntimeEvents.value.length - 200)
         }
+        backendRuntimeEventVersion.value++
+        if (
+          event.type !== 'runtime.protocol' ||
+          event.event.payload.sourceType !== 'step.log'
+        ) {
+          backendNonLogEventVersion.value++
+        }
       },
       onFailure: (failure) => {
         const rawMessage = failure.message
@@ -1949,6 +1959,7 @@ export function useWorkspace() {
         if (runtimeEvents.value.length > 200) {
           runtimeEvents.value.splice(0, runtimeEvents.value.length - 200)
         }
+        runtimeEventVersion.value++
         const rerunPrepared = frontendWorkspaceRerunPreparedEvent(response)
         if (rerunPrepared) {
           notifyWorkspaceRerunPrepared(rerunPrepared)
@@ -2305,7 +2316,10 @@ export function useWorkspace() {
     snapshotCurrentProject,
     restoreActiveWorkspaceFileScope,
     runtimeEvents,
+    runtimeEventVersion,
     backendRuntimeEvents,
+    backendRuntimeEventVersion,
+    backendNonLogEventVersion,
     resourceVersions: workspaceLifecycle.resourceVersions,
     workspaceSession: workspaceLifecycle.session,
     invalidateWorkspaceResources,

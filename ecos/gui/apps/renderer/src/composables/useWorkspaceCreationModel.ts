@@ -21,6 +21,7 @@ export function useWorkspaceCreationModel(options: {
 }) {
   const model = ref<WorkspaceCreationModel | null>(null)
   let generation = 0
+  const pending = new Map<string, Promise<WorkspaceCreationModel>>()
 
   async function refresh(): Promise<void> {
     if (options.designTool() === 'frontend') return
@@ -33,11 +34,18 @@ export function useWorkspaceCreationModel(options: {
         pdk: options.pdk(),
         projectPresetParameters: options.projectPresetParameters(),
       }
-      const next = await getDesktopApi().workspaceCreationModel.get(
-        toDesktopBridgeData(
-          request as unknown as Record<string, unknown>,
-        ) as WorkspaceCreationModelRequest,
-      )
+      const payload = toDesktopBridgeData(
+        request as unknown as Record<string, unknown>,
+      ) as WorkspaceCreationModelRequest
+      const key = JSON.stringify(payload)
+      let loading = pending.get(key)
+      if (!loading) {
+        loading = getDesktopApi()
+          .workspaceCreationModel.get(payload)
+          .finally(() => pending.delete(key))
+        pending.set(key, loading)
+      }
+      const next = await loading
       if (requestGeneration !== generation) return
       model.value = next
     } catch (error) {

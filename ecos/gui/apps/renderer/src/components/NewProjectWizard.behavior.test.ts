@@ -280,6 +280,32 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  it('debounces HDL discovery for project-name edits without delaying the source load', async () => {
+    const wrapper = mountNewWorkspace({ parameters: {}, rtl_list: ['/project/chip.v'] })
+    const wizard = wrapper.vm as unknown as {
+      currentStep: number
+      projectContext: { project_name: string }
+    }
+    try {
+      wizard.currentStep = 2
+      await flushPromises()
+      wizardMocks.discoverHdlModules.mockClear()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      wizard.projectContext.project_name = 'chip'
+      await vi.advanceTimersByTimeAsync(150)
+      wizard.projectContext.project_name = 'chip2'
+      await vi.advanceTimersByTimeAsync(249)
+      expect(wizardMocks.discoverHdlModules).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wizardMocks.discoverHdlModules).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ designName: 'chip2' }),
+      )
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   const templateRoot = '/projects/my-starter'
   const templateRtl = `${templateRoot}/rtl/gcd.v`
   const templateSdc = `${templateRoot}/constraints/design.sdc`

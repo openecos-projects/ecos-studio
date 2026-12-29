@@ -57,7 +57,7 @@ describe('useWorkspaceCreationModel', () => {
       projectPresetParameters: () => projectPresetParameters,
     })
 
-    await creationModel.refresh()
+    await Promise.all([creationModel.refresh(), creationModel.refresh()])
 
     expect(getWorkspaceCreationModel).toHaveBeenCalledTimes(1)
     const request = getWorkspaceCreationModel.mock.calls[0]?.[0]

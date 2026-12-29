@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { computed, nextTick, ref } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { invalidateProjectDiscovery } from '@/utils/projectManagementRead'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type {
   DesignRuntimeEvent,
@@ -151,6 +152,7 @@ vi.mock('@/api/studioMeta', () => ({ studioMetaApi: { read: vi.fn(), update: vi.
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
     backendRuntimeEvents: events,
+    backendRuntimeEventVersion: computed(() => events.value.length),
     currentProject,
     openProject,
     showToast,
@@ -233,6 +235,7 @@ vi.mock('@/composables/useChecklistEvidence', () => ({
 }))
 
 beforeEach(() => {
+  invalidateProjectDiscovery()
   resetSharedFlowLogWorkspaceState()
   vi.unstubAllGlobals()
   manifest.value = null

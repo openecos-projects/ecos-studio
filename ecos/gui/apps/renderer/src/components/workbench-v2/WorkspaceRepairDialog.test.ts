@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount, flushPromises } from '@vue/test-utils'
-import { it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 import WorkspaceRepairDialog from './WorkspaceRepairDialog.vue'
 const { preview, apply } = vi.hoisted(() => ({ preview: vi.fn(), apply: vi.fn() }))
 vi.mock('@/platform/desktop', () => ({
@@ -8,6 +8,14 @@ vi.mock('@/platform/desktop', () => ({
     diagnostics: { previewWorkspaceRepair: preview, applyWorkspaceRepair: apply },
   }),
 }))
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.clearAllMocks()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 const context = { projectPath: '/p', workspacePath: '/p/a', workspaceId: 'a' }
 const action = {
   id: 'fork_candidate',
@@ -50,10 +58,16 @@ it('requires a current preview for the edited candidate and re-previews rejected
     targetWorkspace: 'a_fix',
   })
   expect(wrapper.text()).toContain('density')
+  await wrapper.get('input').setValue('valid')
+  expect(wrapper.text()).not.toContain('density')
+  expect(wrapper.find('[data-repair-action="apply-only"]').exists()).toBe(false)
   await wrapper.get('input').setValue('../bad')
   expect(wrapper.find('button.wb-primary').exists()).toBe(false)
   await wrapper.get('input').setValue('new')
-  await flushPromises()
+  await vi.advanceTimersByTimeAsync(199)
+  expect(preview).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(preview).toHaveBeenCalledTimes(2)
   await wrapper.get('[data-repair-action="apply-only"]').trigger('click')
   await flushPromises()
   expect(apply).toHaveBeenCalledWith({
@@ -106,7 +120,7 @@ it.each(['flat', 'nested'])(
       await flushPromises()
       const paramInput = wrapper.get('input[id="dialog-param-floorplan.core_util"]')
       await paramInput.setValue('0.55')
-      await flushPromises()
+      await vi.advanceTimersByTimeAsync(200)
       await wrapper.get('[data-repair-action="apply-and-rerun"]').trigger('click')
       await flushPromises()
       expect(apply).toHaveBeenCalledWith({
@@ -152,6 +166,7 @@ it('ignores late previews after the candidate changes and presents the legacy co
   finish(plan)
   await flushPromises()
   expect(wrapper.find('.wb-primary').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(200)
   expect(wrapper.get('code').text()).toBe('ecc diagnose --json')
   wrapper.unmount()
 })

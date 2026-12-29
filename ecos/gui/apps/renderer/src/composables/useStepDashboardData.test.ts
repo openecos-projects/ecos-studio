@@ -188,6 +188,38 @@ describe('useStepDashboardData', () => {
     expect(dashboard.error.value).toBe('WORKSPACE_REVISION_UNAVAILABLE')
   })
 
+  it('bounds concurrent artifact reads and invalidates same-revision data on generation changes', async () => {
+    const result = detailResult()
+    if (result.detail.status !== 'ready') throw new Error('expected fixture detail')
+    result.detail.data.artifacts = Array.from({ length: 12 }, (_, index) => ({
+      kind: 'timing_summary',
+      availability: 'available',
+      artifactId: `summary-${index}`,
+      name: 'summary',
+      stepId: 'Place',
+    }))
+    testState.getStepDetail.mockResolvedValue(result)
+    let active = 0
+    let peak = 0
+    testState.getArtifact.mockImplementation(async () => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      --active
+      return {
+        workspaceContextId: 'context-a',
+        workspaceRevision: 9,
+        artifact: { status: 'unavailable' },
+      }
+    })
+    const dashboard = scope.run(() => useStepDashboardData())!
+    await vi.waitFor(() => expect(dashboard.loading.value).toBe(false))
+    expect(peak).toBe(4)
+    expect(testState.getArtifact).toHaveBeenCalledTimes(12)
+    testState.session!.generation++
+    await vi.waitFor(() => expect(testState.getArtifact).toHaveBeenCalledTimes(24))
+    expect(testState.getStepDetail).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects a response from another Snapshot revision', async () => {
     testState.getStepDetail.mockResolvedValue(detailResult(8))
     const dashboard = scope.run(() => useStepDashboardData())!
@@ -317,6 +349,16 @@ describe('useStepDashboardData', () => {
     ])
     expect(dashboard.timingDetailLoading.value).toEqual([])
     expect(dashboard.timingDetailErrors.value).toEqual({})
+    scope.stop()
+    scope = effectScope()
+    const restored = scope.run(() => useStepDashboardData())!
+    await restored.loadTimingCorner('TT/typical')
+    expect(restored.data.value?.timingAnalysis?.pathsByCorner).toEqual(
+      dashboard.data.value?.timingAnalysis?.pathsByCorner,
+    )
+    expect(testState.getStepDetail).toHaveBeenCalledTimes(1)
+    expect(testState.getArtifact).toHaveBeenCalledTimes(1)
+    expect(restored.timingDetailErrors.value).toEqual({})
   })
 
   it('loads per-step QoR summary and hotspots through the artifact channel', async () => {
@@ -540,17 +582,37 @@ describe('useStepDashboardData', () => {
           })),
       )
 
+      scope.stop()
+      scope = effectScope()
+      const cached = scope.run(() => useStepDashboardData())!
+      expect(cached.data.value?.staleRevision).toBe(9)
+      expect(testState.getStepDetail).toHaveBeenCalledTimes(2)
+      let fail!: (error: Error) => void
+      testState.getArtifact.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject
+        }),
+      )
+      const pending = cached.loadTimingCorner('TT')
+      expect(testState.getArtifact).toHaveBeenLastCalledWith({
+        artifactId: 'timing_paths-old',
+        workspaceContextId: 'context-a',
+        workspaceRevision: 9,
+      })
       current.detail.data.step.state = state
       current.detail.data.artifacts = previous.detail.data.artifacts.map((artifact) => ({
         ...artifact,
         artifactId: artifact.artifactId.replace('-old', '-current'),
       }))
       testState.getArtifact.mockClear()
-      await dashboard.refresh()
+      await cached.refresh()
+      fail(new Error('superseded'))
+      await pending
+      expect(cached.timingDetailErrors.value).toEqual({})
 
-      expect(dashboard.data.value?.staleRevision).toBeNull()
-      expect(dashboard.data.value?.layoutUrl).toBe('blob:layout-place')
-      expect(dashboard.data.value?.checklist.total).toBe(0)
+      expect(cached.data.value?.staleRevision).toBeNull()
+      expect(cached.data.value?.layoutUrl).toBe('blob:layout-place')
+      expect(cached.data.value?.checklist.total).toBe(0)
       expect(testState.getArtifact.mock.calls.map(([request]) => request)).toEqual(
         current.detail.data.artifacts
           .filter(({ kind }) => kind !== 'timing_paths')

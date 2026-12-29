@@ -94,16 +94,16 @@ const emit = defineEmits<{
 }>()
 const { w, label } = useWorkbenchI18n()
 const { t, locale } = useI18n()
-const { measurements, stale, retry, contextId } = useWorkbenchStepMetrics(
-  () => props.step.id,
+const tabs = ['log', 'metrics', 'reports', 'checklist'] as const
+const activeTab = ref<(typeof tabs)[number]>('log')
+const { measurements, stale, retry, contextId } = useWorkbenchStepMetrics(() =>
+  activeTab.value === 'metrics' ? props.step.id : undefined,
 )
 const unplaced = computed(() =>
   stale.value == null ? unplacedMacros(measurements.value.metrics) : undefined,
 )
 const root = ref<HTMLElement>()
 const tabId = useId()
-const tabs = ['log', 'metrics', 'reports', 'checklist'] as const
-const activeTab = ref<(typeof tabs)[number]>('log')
 function shownInMetrics(id: string) {
   return (
     activeTab.value === 'metrics' &&
@@ -125,7 +125,9 @@ const {
   truncated,
   refresh,
   selectReport,
-} = useStepReportsBrowser(toRef(() => props.step.id))
+} = useStepReportsBrowser(
+  toRef(() => (activeTab.value === 'reports' ? props.step.id : '')),
+)
 const reportQuery = ref('')
 const reportTree = computed(() => buildStepReportsTree(files.value, reportQuery.value))
 const selectedReportLabel = computed(() =>
@@ -155,7 +157,10 @@ const tabsView = computed(() => ({
   },
   reports: {
     label: t('flowStepReports'),
-    badge: reportsLoading.value || reportError.value ? '' : String(files.value.length),
+    badge:
+      activeTab.value !== 'reports' || reportsLoading.value || reportError.value
+        ? ''
+        : String(files.value.length),
   },
   checklist: {
     label: w('checklist'),

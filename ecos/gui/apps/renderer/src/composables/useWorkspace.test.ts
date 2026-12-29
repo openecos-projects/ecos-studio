@@ -113,6 +113,7 @@ vi.mock('@/utils/projectManifestRegistration', () => ({
 }))
 
 import { useWorkspace } from './useWorkspace'
+import { watchRuntimeEvents } from './watchRuntimeEvents'
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle'
 import { useSnapshotOpenRecovery } from './useSnapshotOpenRecovery'
 import { useNotificationStore } from '@/stores/notificationStore'
@@ -321,6 +322,37 @@ describe('useWorkspace openProject', () => {
       offAll: vi.fn(),
       connect: vi.fn(),
       close: vi.fn(),
+    })
+  })
+
+  it('versions every push past the event cap without invalidating the DAG for logs', async () => {
+    const workspace = await openWorkspaceAndConnectRuntimeEvents()
+    const buffer = workspace.backendRuntimeEvents.value
+    const consume = vi.fn()
+    const stop = watchRuntimeEvents(
+      workspace.backendRuntimeEvents,
+      workspace.backendRuntimeEventVersion,
+      consume,
+    )
+    const start = workspace.backendRuntimeEventVersion.value
+    const nonLog = workspace.backendNonLogEventVersion.value
+    for (let i = 0; i < 201; ++i) {
+      onRuntimeEvent?.(
+        backendProtocolEvent('step.log', { step: 'place' }, { eventId: `log-${i}` }),
+      )
+    }
+    stop()
+    expect(consume).toHaveBeenCalledTimes(201)
+    expect(consume).toHaveBeenLastCalledWith([buffer.at(-1)])
+    expect(workspace.backendRuntimeEvents.value).toBe(buffer)
+    expect(buffer).toHaveLength(200)
+    expect(workspace.backendRuntimeEventVersion.value).toBe(start + 201)
+    expect(workspace.backendNonLogEventVersion.value).toBe(nonLog)
+    onRuntimeEvent?.(backendProtocolEvent('step.started', { step: 'place' }))
+    expect(workspace.backendRuntimeEventVersion.value).toBe(start + 202)
+    expect(workspace.backendNonLogEventVersion.value).toBe(nonLog + 1)
+    expect(buffer.at(-1)).toMatchObject({
+      event: { payload: { sourceType: 'step.started' } },
     })
   })
 

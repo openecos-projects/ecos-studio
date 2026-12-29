@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest'
 import source from './App.vue?raw'
 
 describe('App workspace actions', () => {
+  it('loads the terminal on first expansion without tying its lifetime to visibility', () => {
+    const terminal = source.slice(
+      source.indexOf('<ECOSTerminal'),
+      source.indexOf('<AiCopilotDrawer'),
+    )
+    expect(terminal).toContain('v-if="terminalHasBeenOpened"')
+    expect(terminal).toContain(':expanded="terminalExpanded"')
+    expect(source).toContain("import('@/components/ECOSTerminal.vue')")
+  })
+
   it('consumes workspace wizard requests from project management', () => {
     expect(source).toContain('useWorkspaceWizardRequest()')
     expect(source).toContain('consumeWorkspaceWizardRequest()')

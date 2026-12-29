@@ -5113,25 +5113,36 @@ watch(
 )
 
 watch(
-  () => [
-    filelistPath.value,
-    config.value.origin_verilog,
-    config.value.rtl_list.join('|'),
-    importedDesignSource.value,
-    config.value.parameters.design,
-    projectManifestTopModule.value,
-    mpcDesignProject.value,
-    currentDesignInputFingerprint(),
+  [
+    () => config.value.parameters.design,
+    filelistPath,
+    () => config.value.origin_verilog,
+    () => config.value.rtl_list.join('|'),
+    importedDesignSource,
+    projectManifestTopModule,
+    mpcDesignProject,
+    currentDesignInputFingerprint,
   ],
-  () => {
+  ([name, ...inputs], [previousName, ...previous], onCleanup) => {
     if (
-      designSourceSummary.value ||
-      config.value.origin_verilog ||
-      mpcDesignProject.value ||
-      currentStep.value >= 2 ||
-      topModuleDiscovery.value
+      !designSourceSummary.value &&
+      !config.value.origin_verilog &&
+      !mpcDesignProject.value &&
+      currentStep.value < 2 &&
+      !topModuleDiscovery.value
     )
+      return
+    const onlyNameChanged =
+      name !== previousName && inputs.every((value, index) => value === previous[index])
+    if (!onlyNameChanged) {
       void refreshTopModuleDiscovery()
+      return
+    }
+    const token = ++topModuleDiscoveryToken
+    const timer = setTimeout(() => {
+      if (token === topModuleDiscoveryToken) void refreshTopModuleDiscovery()
+    }, 250)
+    onCleanup(() => clearTimeout(timer))
   },
   { immediate: true },
 )

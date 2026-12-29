@@ -11,6 +11,22 @@ function sameProjectRoot(left: string | undefined, right: string | undefined) {
   return Boolean(left && right && normalizeLocalPath(left) === normalizeLocalPath(right))
 }
 
+function sameRunnerState(previous: RunnerJobSnapshot, next: RunnerJobSnapshot) {
+  if (previous.updatedAt !== next.updatedAt || previous.status !== next.status)
+    return false
+  if ('currentStage' in previous && 'currentStage' in next) {
+    return (
+      previous.currentStage === next.currentStage &&
+      previous.repairRound === next.repairRound
+    )
+  }
+  return (
+    'currentRound' in previous &&
+    'currentRound' in next &&
+    previous.currentRound === next.currentRound
+  )
+}
+
 export function useRunnerSessions<T extends RunnerJobSnapshot>(
   root: () => string | undefined,
   accepts: (s: RunnerJobSnapshot) => s is T,
@@ -59,7 +75,11 @@ export function useRunnerSessions<T extends RunnerJobSnapshot>(
   function update(snapshot: RunnerJobSnapshot) {
     if (!accepts(snapshot) || !sameProjectRoot(snapshot.projectRoot, root())) return
     const previous = sessions.value.find((s) => s.sessionId === snapshot.sessionId)
-    if (previous && previous.updatedAt > snapshot.updatedAt) return
+    if (
+      previous &&
+      (previous.updatedAt > snapshot.updatedAt || sameRunnerState(previous, snapshot))
+    )
+      return
     projectSessions.value = [
       snapshot,
       ...projectSessions.value.filter((s) => s.sessionId !== snapshot.sessionId),

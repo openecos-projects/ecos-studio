@@ -499,6 +499,7 @@ import {
 import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogView'
 import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
+import { invalidateProjectDiscovery } from '@/utils/projectManagementRead'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { findActiveTuning } from '@/modules/ai/tools/activeTuning'
 import { shouldRecommendClosure } from '@/modules/ai/closure/closureRecommendation'
@@ -708,6 +709,7 @@ watch(
 watch([workspacePath, () => workspaceSession.value.sessionId], () => {
   specPanelOpen.value = false
   analysisMounted.value = tab.value === 'analysis'
+  paramsMounted.value = tab.value === 'params'
   macroAutoLaunchNotice.value = null
   statusPanel.value = undefined
   sawActiveRunForWorkspace = false
@@ -1755,6 +1757,7 @@ const {
   report,
 })
 async function refreshRepair() {
+  invalidateProjectDiscovery()
   await Promise.all([session.refresh(), checkReadiness('fast'), readPreflight()]).catch(
     report,
   )
@@ -1775,6 +1778,7 @@ function openCustomizedRepair(action: RemediationAction) {
   repair.value = action
 }
 async function applyRepairAndRun(payload: RepairAndRunPayload) {
+  invalidateProjectDiscovery()
   try {
     repair.value = undefined
     const originalPath = workspacePath.value

@@ -1399,6 +1399,7 @@ let internalHistoryMutationCount = 0
 let acknowledgedHistoryVersion = projectHistoryVersion?.value ?? 0
 let projectHistoryReloadSequence = 0
 let projectHistoryReady = false
+let manifestsInitialized = false
 const pendingRunnerHistorySyncRoots = new Set<string>()
 const manifestReloadInFlight = new Map<string, Promise<void>>()
 const manifestReloadPending = new Map<string, boolean>()
@@ -1627,6 +1628,7 @@ onMounted(async () => {
   projectHistoryReady = true
   await syncCurrentWorkspaceProjectIntoHistory()
   await syncRunnerProjectsIntoHistory(backgroundOperations.runnerSessions)
+  manifestsInitialized = true
   await refreshProjectManifests()
   const focused = await applyRouteProjectFocus()
   if (!focused && !selectedProjectId.value) {
@@ -1959,15 +1961,18 @@ const hubDisabled = computed(
   () => selectedProjectMutationsDisabled.value || !hub.ready || hub.saving || hub.busy,
 )
 
-watch(searchQuery, (value) => {
+watch(searchQuery, (value, _, onCleanup) => {
   if (!value.trim()) return
-  void mapWithConcurrency(
-    projectSources.value.filter((project) => !hub.byRoot[project.path]),
-    PROJECT_MANIFEST_READ_CONCURRENCY,
-    async (project) => {
-      await hub.loadMeta(project.path).catch(() => undefined)
-    },
-  )
+  const timer = setTimeout(() => {
+    void mapWithConcurrency(
+      projectSources.value.filter((project) => !hub.byRoot[project.path]),
+      PROJECT_MANIFEST_READ_CONCURRENCY,
+      async (project) => {
+        await hub.loadMeta(project.path).catch(() => undefined)
+      },
+    )
+  }, 150)
+  onCleanup(() => clearTimeout(timer))
 })
 
 function reportHubError(error: unknown) {
@@ -2192,7 +2197,7 @@ watch(selectedProjectId, () => {
 })
 
 watch(projectSources, () => {
-  void refreshProjectManifests()
+  if (manifestsInitialized) void refreshProjectManifests()
 })
 
 watch(

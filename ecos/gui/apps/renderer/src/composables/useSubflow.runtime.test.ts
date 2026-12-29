@@ -53,8 +53,10 @@ vi.mock('vue-router', () => ({
 vi.mock('./useWorkspace', () => ({
   useWorkspace: () => ({
     backendRuntimeEvents: testState.backendRuntimeEvents,
+    backendRuntimeEventVersion: () => testState.backendRuntimeEvents?.value.length,
     currentProject: testState.currentProject,
     runtimeEvents: testState.runtimeEvents,
+    runtimeEventVersion: () => testState.runtimeEvents?.value.length,
     resourceVersions: testState.resourceVersions,
   }),
 }))
