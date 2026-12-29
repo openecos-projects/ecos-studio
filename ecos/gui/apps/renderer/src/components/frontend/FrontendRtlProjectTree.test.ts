@@ -314,3 +314,34 @@ it('exports to a chosen folder, restores only clean editors and refreshes only a
   expect(w.get('article [role="status"]').text()).toContain('backup')
   w.unmount()
 })
+
+it('reopens a collapsed project on source navigation, without switching workspaces', async () => {
+  const w = await show()
+  await w.get('.directory button').trigger('click')
+  expect(w.find('.disk').exists()).toBe(false)
+  await w.setProps({ activeSource: { path: top, label: 'top.sv' } })
+  await flushPromises()
+  expect(w.get('.file.active .disk').attributes('title')).toBe(top)
+  expect(workspace.listFrontendArtifacts).not.toHaveBeenCalled()
+  w.unmount()
+})
+
+it('follows a nested file inside a pinned workspace without expanding the live tree', async () => {
+  const path = fixed + '/origin/rtl/logic/core.sv'
+  workspace.frontendInputs.mockResolvedValueOnce({
+    ...inputs,
+    root: fixed,
+    files: [{ role: 'source', path, origin: 'design.f' }],
+    selection: { reason: 'Locked' },
+  })
+  workspace.listFrontendArtifacts.mockImplementation(async (_root, folder) => {
+    const name = path.slice(folder.length + 1).split('/')[0]
+    return [{ name, path: folder + '/' + name, directory: name !== 'core.sv' }]
+  })
+  const w = await show(fixed)
+  await w.setProps({ activeSource: { path, label: 'core.sv' } })
+  await flushPromises()
+  expect(w.get('.file.active .disk').attributes('title')).toBe(path)
+  expect(workspace.listFrontendDirectory).not.toHaveBeenCalled()
+  w.unmount()
+})

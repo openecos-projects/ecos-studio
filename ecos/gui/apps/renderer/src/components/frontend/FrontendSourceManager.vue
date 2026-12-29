@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, getCurrentInstance } from 'vue'
+import { computed, ref, getCurrentInstance, watch } from 'vue'
+import { expandParents } from './revealActiveFile'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import FrontendFolderTree from './FrontendFolderTree.vue'
 import FrontendRtlProjectTree from './FrontendRtlProjectTree.vue'
@@ -89,6 +90,15 @@ const files = computed(
         .filter((f) => !props.compact || ['source', 'header'].includes(f.role))
         .map((f) => [f.path, f]),
     ),
+)
+watch(
+  () => props.active,
+  (path) => {
+    if (!path || pinned || !files.value.has(path)) return
+    const link = links[path]
+    expandParents(expanded.value, root, link ? root + '/' + link : path)
+  },
+  { immediate: true },
 )
 const pending = computed(
   () =>

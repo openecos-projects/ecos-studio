@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { FrontendInputs, FrontendInput } from '@ecos-studio/shared'
+import { vRevealActiveFile } from './revealActiveFile'
 
 const props = defineProps<{
   inputs: FrontendInputs
@@ -75,6 +76,8 @@ function selectable(file: FrontendInput) {
           type="button"
           v-for="{ file, index } in group.entries"
           :key="index"
+          v-reveal-active-file="file.path === active"
+          :aria-current="file.path === active ? 'true' : undefined"
           :class="{ active: file.path === active }"
           :disabled="!selectable(file)"
           :title="[file.path, file.origin].filter(Boolean).join('\n')"

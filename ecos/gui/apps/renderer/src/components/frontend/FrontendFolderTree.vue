@@ -4,6 +4,7 @@ import type { FrontendDiskEntry, FrontendInput } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
 
 import FrontendFolderRow from './FrontendFolderRow.vue'
+import { vRevealActiveFile } from './revealActiveFile'
 
 const props = defineProps<{
   root: string
@@ -124,6 +125,8 @@ watch(
       >
         <button
           class="disk"
+          v-reveal-active-file="active === target(item)"
+          :aria-current="active === target(item) ? 'true' : undefined"
           :aria-label="action(item) + ' ' + item.name"
           :title="(action(item) === 'Add' ? 'Add to design · ' : '') + target(item)"
           :disabled="!!sources && action(item) !== 'Add' && action(item) !== 'Open'"
