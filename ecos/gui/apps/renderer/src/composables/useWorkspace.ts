@@ -17,7 +17,6 @@ import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { getDesktopApi } from '@/platform/desktop'
 import {
-  closeWorkspaceApi,
   backendWorkspaceOptions,
   loadWorkspaceApi,
   createWorkspaceApi,
@@ -77,6 +76,13 @@ import {
   discoverProjectForWorkspace,
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
+import {
+  beginWorkspaceOpen,
+  claimWorkspaceHandle,
+  finishWorkspaceOpen,
+  releaseWorkspaceHandle,
+  type PendingWorkspaceOpen,
+} from './pendingWorkspaceHandles'
 import { recentProjectFreshness, recentProjectSnapshot } from './recentProjectSnapshot'
 import { classifyWorkspaceOpenError } from '@ecos-studio/shared'
 import { useSnapshotOpenRecovery } from './useSnapshotOpenRecovery'
@@ -99,36 +105,15 @@ let currentProjectPathMutationQueue = Promise.resolve()
 let projectRootMutationQueue = Promise.resolve()
 let activeWorkspaceCreationRequest = false
 
-interface PendingWorkspaceOpen {
-  path: string
-  designTool: DesignTool
-  handle: string
-}
-
-// App and the workspace view can restore through separate composable instances.
-const pendingWorkspaceOpens = new Set<PendingWorkspaceOpen>()
-const pendingWorkspaceHandles = new Map<
-  string,
-  { path: string; designTool: DesignTool; committed: boolean; owned: boolean }
->()
-
 async function loadPendingWorkspace(pending: PendingWorkspaceOpen) {
-  pendingWorkspaceOpens.add(pending)
   const { path, designTool } = pending
   const response =
     designTool === 'frontend'
       ? await loadWorkspaceApi(path, designTool)
       : await loadWorkspaceApi(path)
   if (response.response === 'success') {
-    pending.handle = workspaceRuntimeIdFromResponseData(response.data, designTool, path)
-    const owner = pendingWorkspaceHandles.get(pending.handle) ?? {
-      path: normalizePath(path),
-      designTool,
-      committed: false,
-      owned: false,
-    }
-    owner.owned ||= !response.data.reused
-    pendingWorkspaceHandles.set(pending.handle, owner)
+    const handle = workspaceRuntimeIdFromResponseData(response.data, designTool, path)
+    claimWorkspaceHandle(pending, handle, !response.data.reused)
   }
   return response
 }
@@ -296,49 +281,6 @@ export function useWorkspace() {
         '[useWorkspace] Toast not initialized — called outside component context?',
       )
     }
-  }
-
-  const releaseWorkspaceHandle = async (
-    workspaceHandle: string,
-    designTool: DesignTool = 'backend',
-  ): Promise<void> => {
-    if (!workspaceHandle) return
-    try {
-      await closeWorkspaceApi(workspaceHandle, designTool)
-    } catch (error) {
-      console.warn('Failed to close design workspace session:', error)
-    }
-  }
-
-  const finishWorkspaceOpen = async (
-    pending: PendingWorkspaceOpen,
-    committed: boolean,
-  ) => {
-    pendingWorkspaceOpens.delete(pending)
-    const current = pendingWorkspaceHandles.get(pending.handle)
-    if (current && committed) current.committed = true
-    const remaining = [...pendingWorkspaceOpens]
-    const releases: Promise<void>[] = []
-    for (const [handle, owner] of pendingWorkspaceHandles) {
-      // Coalesced replies may arrive in different IPC turns. Until a reply arrives,
-      // a same-directory open is also a potential owner of this handle.
-      const inUse = remaining.some((other) =>
-        other.handle
-          ? other.handle === handle
-          : other.designTool === owner.designTool &&
-            normalizePath(other.path) === owner.path,
-      )
-      if (inUse) continue
-      pendingWorkspaceHandles.delete(handle)
-      if (
-        owner.owned &&
-        !owner.committed &&
-        handle !== workspaceLifecycle.session.value.workspaceId
-      ) {
-        releases.push(releaseWorkspaceHandle(handle, owner.designTool))
-      }
-    }
-    await Promise.all(releases)
   }
 
   const releaseWorkspaceHandleAfterFlow = (
@@ -728,11 +670,7 @@ export function useWorkspace() {
         }
         if (!isRestoring()) return
         workspaceLifecycle.setSessionLoading(session.sessionId)
-        pending = {
-          path: normalizedBoundPath,
-          designTool: restoredDesignTool,
-          handle: '',
-        }
+        pending = beginWorkspaceOpen(normalizedBoundPath, restoredDesignTool)
         const response = await loadPendingWorkspace(pending)
         if (response.response === 'success') {
           const workspaceId = pending.handle
@@ -937,7 +875,7 @@ export function useWorkspace() {
       }
 
       // 3. Load project state through the selected persistent RPC runtime.
-      pending = { path: selectedPath, designTool: requestedDesignTool, handle: '' }
+      pending = beginWorkspaceOpen(selectedPath, requestedDesignTool)
       const response = await loadPendingWorkspace(pending)
       if (!isLatestOpenProjectRequest()) return false
       if (session && !workspaceLifecycle.isCurrentSession(session.sessionId)) return false

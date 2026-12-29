@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { DesignRuntimeEvent, DesktopApi } from '@ecos-studio/shared'
 import type { Project } from '@/types'
+import { withWorkspaceHandle } from '@/components/project-hub/workspaceCliActions'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const {
@@ -76,8 +77,8 @@ vi.mock('@/platform/desktop', () => ({
   getDesktopApi: getDesktopApiMock,
 }))
 
-vi.mock('@/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api')>()),
+vi.mock('@/api/workspace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/workspace')>()),
   closeWorkspaceApi: closeWorkspaceApiMock,
   loadWorkspaceApi: loadWorkspaceApiMock,
   createWorkspaceApi: createWorkspaceApiMock,
@@ -202,6 +203,7 @@ function createDesktopApiMock(overrides: Partial<DesktopApi> = {}): DesktopApi {
       removeDesignFile: vi.fn(),
     },
     runtime: {
+      workspace: { open: vi.fn() },
       events: { onEvent: runtimeEventBridge.onEvent },
     },
     ecc: {
@@ -2865,6 +2867,62 @@ describe('useWorkspace openProject', () => {
       await workspace.closeProject()
       expect(closeWorkspaceApiMock).toHaveBeenCalledOnce()
       expect(closeWorkspaceApiMock).toHaveBeenCalledWith('shared-handle', 'backend')
+    },
+  )
+
+  it.each(['succeeds', 'fails'])(
+    'keeps the Project Hub handle until same-directory activation %s',
+    async (outcome) => {
+      const workspace = useWorkspace()
+      const path = '/work/shared'
+      const handle = { workspaceHandle: 'shared-handle', workspaceRevision: 1 }
+      const command = Promise.withResolvers<void>()
+      const registration = Promise.withResolvers<string>()
+      vi.mocked(desktopApi.runtime.workspace.open).mockResolvedValueOnce({
+        directory: path,
+        ...handle,
+        reused: false,
+      })
+      loadWorkspaceApiMock.mockResolvedValueOnce({
+        response: 'success',
+        data: { directory: path, ...handle, reused: true },
+      })
+      vi.mocked(desktopApi.workspace.registerProjectRoot).mockReturnValueOnce(
+        registration.promise,
+      )
+
+      const execute = vi.fn(async () => {
+        await command.promise
+        return {}
+      })
+      const temporary = withWorkspaceHandle(path, execute)
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(handle))
+      const opening = workspace.openProject(
+        { id: path, name: 'shared', path, lastOpened: new Date() },
+        { quiet: true },
+      )
+      await vi.waitFor(() =>
+        expect(desktopApi.workspace.registerProjectRoot).toHaveBeenCalledWith(path),
+      )
+      command.resolve()
+      await temporary
+      expect.soft(closeWorkspaceApiMock).not.toHaveBeenCalled()
+
+      const succeeds = outcome === 'succeeds'
+      registration.resolve(succeeds ? path : '')
+      expect(await opening).toBe(succeeds)
+      if (succeeds) {
+        expect(workspace.workspaceSession.value).toMatchObject({
+          state: 'active',
+          workspaceId: handle.workspaceHandle,
+        })
+        expect(closeWorkspaceApiMock).not.toHaveBeenCalled()
+        await workspace.closeProject()
+      }
+      expect(closeWorkspaceApiMock).toHaveBeenCalledExactlyOnceWith(
+        handle.workspaceHandle,
+        'backend',
+      )
     },
   )
 
