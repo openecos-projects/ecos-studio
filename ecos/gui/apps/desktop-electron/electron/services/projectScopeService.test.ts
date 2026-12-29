@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -60,6 +60,38 @@ function projectScopeWithManifest(): ProjectScopeService {
 }
 
 describe('ProjectScopeService', () => {
+  it.each(['registerProjectRoot', 'registerProjectManagementReadRoot'] as const)(
+    'prevents a stale %s from overwriting a newer root',
+    async (method) => {
+      const first = await createTempDir('ecos-old-root-')
+      const second = await createTempDir('ecos-new-root-')
+      await writeProjectManifest(first, [])
+      await writeProjectManifest(second, [])
+      const service = projectScopeWithManifest()
+      const delayed = Promise.withResolvers<string>()
+      vi.spyOn(service, 'resolveProjectRoot').mockReturnValueOnce(delayed.promise)
+      await runWithWindowScope(1, async () => {
+        const pending = service[method](first)
+        await service[method](second)
+        delayed.resolve(first)
+        await expect(pending).rejects.toThrow('Project root is not registered')
+        expect(await service.authorizeProjectManagementReadRoot(second)).toBe(second)
+        await expect(
+          service.authorizeProjectManagementReadRoot(first),
+        ).rejects.toMatchObject({ code: 'PROJECT_PATH_ACCESS_DENIED' })
+      })
+    },
+  )
+
+  it('limits PDK traversal to four nested directories', async () => {
+    const root = await createTempDir('ecos-pdk-depth-')
+    const directory = join(root, 'a/b/c/d')
+    await mkdir(join(directory, 'e'), { recursive: true })
+    await writeFile(join(directory, 'cell.lib'), '')
+    await writeFile(join(directory, 'e/deep.lib'), '')
+    const result = await new ProjectScopeService().scanPdkDirectory(root)
+    expect(result.detectedFiles.files).toEqual(['a/b/c/d/cell.lib'])
+  })
   it('offers only declared source files when RTL is beside the project directory', async () => {
     const parent = await createTempDir('ecos-generic-parent-')
     const root = join(parent, 'project_rtl/ws_0001')

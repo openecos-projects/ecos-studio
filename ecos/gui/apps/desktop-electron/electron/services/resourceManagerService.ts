@@ -525,6 +525,7 @@ export class ResourceManagerService {
     ResourceOperationResult
   >()
   private manifestOperationPromise: Promise<void> = Promise.resolve()
+  private parsedManifest?: { mtimeMs: number; size: number; value: ResourceManifest }
   private externalDownloadPromise: Promise<void> = Promise.resolve()
   private readonly manifestChangeListeners = new Set<() => void | Promise<void>>()
   private readonly registryChangeListeners = new Set<() => void>()
@@ -628,7 +629,7 @@ export class ResourceManagerService {
 
   private async buildResourceList(state: RegistryState): Promise<ResourceList> {
     const pdkInstallations = await this.pdkInventoryService.listInstallations()
-    const manifest = await this.readManifestForListing()
+    const manifest = await this.readManifest()
     const updateChecks = await this.readUpdateCheckCache()
     const installedTools = mergeEcosupTools(
       this.ecosupRuntime,
@@ -2850,8 +2851,7 @@ export class ResourceManagerService {
       )
       throwIfAborted(signal)
       const registry = withBuiltinResources(remoteRegistry, this.registryUrl)
-      await mkdir(dirname(cacheFile), { recursive: true })
-      await writeFile(cacheFile, serializeRegistryCache(remoteRegistry), 'utf8')
+      await writeTextAtomic(cacheFile, serializeRegistryCache(remoteRegistry))
       this.registryMemory = registry
       this.registrySyncedAt = Date.now()
       return { registry, diagnostics }
@@ -2910,8 +2910,7 @@ export class ResourceManagerService {
           AbortSignal.timeout(REGISTRY_BACKGROUND_REFRESH_TIMEOUT_MS),
         )
         const registry = withBuiltinResources(remoteRegistry, this.registryUrl)
-        await mkdir(dirname(cacheFile), { recursive: true })
-        await writeFile(cacheFile, serializeRegistryCache(remoteRegistry), 'utf8')
+        await writeTextAtomic(cacheFile, serializeRegistryCache(remoteRegistry))
         const changed = JSON.stringify(this.registryMemory) !== JSON.stringify(registry)
         this.registryMemory = registry
         this.registrySyncedAt = Date.now()
@@ -2948,14 +2947,20 @@ export class ResourceManagerService {
   }
 
   private async writeUpdateCheckCache(cache: ResourceUpdateCheckCache): Promise<void> {
+    await writeTextAtomic(this.updateCheckCachePath(), JSON.stringify(cache, null, 2))
     this.updateCheckMemory = cache
-    const cachePath = this.updateCheckCachePath()
-    await mkdir(dirname(cachePath), { recursive: true })
-    await writeFile(cachePath, JSON.stringify(cache, null, 2), 'utf8')
   }
 
-  private async readManifest(): Promise<ResourceManifest> {
+  private readManifest(): Promise<ResourceManifest> {
+    return this.withManifestLock(() => this.readManifestLocked())
+  }
+
+  private async readManifestLocked(): Promise<ResourceManifest> {
     try {
+      const { mtimeMs, size } = await stat(this.manifestPath)
+      if (this.parsedManifest?.mtimeMs === mtimeMs && this.parsedManifest.size === size) {
+        return structuredClone(this.parsedManifest.value)
+      }
       const manifest = parseManifest(
         JSON.parse(await readFile(this.manifestPath, 'utf8')),
         this.resourcesDir,
@@ -2970,9 +2975,16 @@ export class ResourceManagerService {
       }
       if (await deduplicatePdkEntries(manifest)) changed = true
       if (changed) await this.writeManifestFile(manifest)
+      else this.parsedManifest = { mtimeMs, size, value: structuredClone(manifest) }
       return manifest
     } catch (error) {
+      this.parsedManifest = undefined
       if (isFileNotFoundError(error)) return this.emptyManifest()
+      electronLogger.warn(
+        '[resources] Failed to read manifest at %s: %s',
+        this.manifestPath,
+        error instanceof Error ? error.message : String(error),
+      )
       throw new Error(
         `Resource manifest is invalid and was left unchanged at ${this.manifestPath}: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },
@@ -2980,38 +2992,10 @@ export class ResourceManagerService {
     }
   }
 
-  private async readManifestForListing(): Promise<ResourceManifest> {
-    let manifest!: ResourceManifest
-    await this.withManifestLock(async () => {
-      manifest = await this.readManifest()
-    })
-    return manifest
-  }
-
   private async readRuntimeManifest(): Promise<ResourceManifest> {
     try {
-      const manifest = parseManifest(
-        JSON.parse(await readFile(this.manifestPath, 'utf8')),
-        this.resourcesDir,
-        this.toolsDir,
-        this.pdksDir,
-        this.mpcsDir,
-      )
-      let changed = false
-      if (manifest.schema_version < 3) {
-        await this.migratePdkManifest(manifest)
-        changed = true
-      }
-      if (await deduplicatePdkEntries(manifest)) changed = true
-      if (changed) await this.writeManifest(manifest)
-      return manifest
-    } catch (error) {
-      if (!isFileNotFoundError(error)) {
-        electronLogger.debug(
-          '[resources] Failed to read runtime manifest: %s',
-          error instanceof Error ? error.message : String(error),
-        )
-      }
+      return await this.readManifest()
+    } catch {
       return this.emptyManifest()
     }
   }
@@ -3022,7 +3006,7 @@ export class ResourceManagerService {
   ): Promise<void> {
     await this.withManifestLock(async () => {
       throwIfAborted(signal)
-      const originalManifest = await this.readManifest()
+      const originalManifest = await this.readManifestLocked()
       throwIfAborted(signal)
       const manifest = structuredClone(originalManifest)
       await mutator(manifest)
@@ -3104,14 +3088,12 @@ export class ResourceManagerService {
   }
 
   private async writeManifestJson(value: unknown): Promise<void> {
-    await mkdir(dirname(this.manifestPath), { recursive: true })
-    const tempPath = `${this.manifestPath}.${process.pid}.${randomUUID()}.tmp`
-    try {
-      await this.manifestWriter(tempPath, JSON.stringify(value, null, 2))
-      await rename(tempPath, this.manifestPath)
-    } finally {
-      await rm(tempPath, { force: true }).catch(() => undefined)
-    }
+    await writeTextAtomic(
+      this.manifestPath,
+      JSON.stringify(value, null, 2),
+      this.manifestWriter,
+    )
+    this.parsedManifest = undefined
   }
 
   private async writeManifest(manifest: ResourceManifest): Promise<void> {
@@ -5468,6 +5450,22 @@ async function downloadAssetWithMirror(
   )
 }
 
+async function writeTextAtomic(
+  path: string,
+  contents: string,
+  writer: ManifestWriter = writeFile,
+): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await writer(temporary, contents)
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined)
+    throw error
+  }
+}
+
 async function downloadAsset(
   url: string,
   destination: string,
@@ -5491,9 +5489,9 @@ async function downloadAsset(
       await writeFile(destination, Buffer.alloc(0))
       existingBytes = 0
     }
+    let response: Response | undefined
     try {
       const rangeRequested = existingBytes > 0
-      let response: Response
       try {
         response = await fetchImpl(url, {
           signal,
@@ -5509,7 +5507,9 @@ async function downloadAsset(
         })
       }
 
+      throwIfAborted(signal)
       if (response.status === 416 && rangeRequested) {
+        await response.body?.cancel().catch(() => undefined)
         const totalBytes =
           parseUnsatisfiedContentRangeTotal(response.headers.get('content-range')) ??
           parseContentRange(response.headers.get('content-range'))?.total ??
@@ -5563,10 +5563,14 @@ async function downloadAsset(
       }
 
       const reader = response.body.getReader()
-      const file = await open(destination, append ? 'a' : 'w')
+      const cancel = () => {
+        void reader.cancel().catch(() => undefined)
+      }
+      signal?.addEventListener('abort', cancel, { once: true })
+      let file: Awaited<ReturnType<typeof open>> | undefined
       let downloadedBytes = startingBytes
-      let completed = false
       try {
+        file = await open(destination, append ? 'a' : 'w')
         while (true) {
           throwIfAborted(signal)
           let result: ReadableStreamReadResult<Uint8Array>
@@ -5577,26 +5581,27 @@ async function downloadAsset(
             throw new Error('Response stream interrupted', { cause: error })
           }
           const { done, value } = result
-          if (done) {
-            completed = true
-            break
-          }
+          throwIfAborted(signal)
+          if (done) break
           if (!value) continue
           await file.write(value)
           downloadedBytes += value.byteLength
           publishProgress(downloadedBytes, false)
         }
+      } catch (error) {
+        await reader.cancel().catch(() => undefined)
+        throw error
       } finally {
+        signal?.removeEventListener('abort', cancel)
         reader.releaseLock()
-        await file.close()
-      }
-      if (!completed) {
-        throw new Error(`Download stream ended unexpectedly for ${url}`)
+        await file?.close()
       }
       assertDownloadSize(url, totalBytes, expectedSize, downloadedBytes)
       publishProgress(downloadedBytes, true)
       return
     } catch (error) {
+      if (response?.body && !response.bodyUsed)
+        await response.body.cancel().catch(() => undefined)
       if (isAbortError(error) || signal?.aborted) throw error
       lastError = error
       const receivedBytes = await fileSize(destination)

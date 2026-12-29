@@ -746,7 +746,11 @@ describe('BackendWorkspaceService', () => {
     expect(readService.readEngineeringSnapshot).toHaveBeenCalledTimes(3)
   })
 
-  it('records a bounded Snapshot-only Overview query', async () => {
+  it('records a bounded Snapshot-only Overview query', async ({ onTestFinished }) => {
+    vi.stubEnv('ECOS_ELECTRON_LOG_LEVEL', 'warning')
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
     const readService = persistedReadService(
       engineeringSnapshot(),
       manifestWithBaseline(),
@@ -775,6 +779,11 @@ describe('BackendWorkspaceService', () => {
         eventLoopDelayMs: expect.any(Number),
       }),
     )
+    expect(
+      debug.mock.calls.find(
+        ([message]) => message === '[backend-workspace] query metrics',
+      )?.[1],
+    ).not.toHaveProperty('ipcPayloadBytes')
     debug.mockRestore()
   })
 
@@ -2618,6 +2627,49 @@ describe('BackendWorkspaceService', () => {
       data: { subflow: { status: 'missing', steps: [] } },
     })
     expect(readVerifiedArtifact).not.toHaveBeenCalled()
+  })
+
+  it('starts the LEC and subflow reads without waiting for the other artifact', async () => {
+    const snapshot = engineeringSnapshot()
+    snapshot.workspaceRevision = 2
+    snapshot.flow = {
+      steps: [{ name: 'postRouteLec', tool: 'yosys_lec', state: 'Success' }],
+    }
+    snapshot.artifacts = ['subflow', 'lec_result'].map((kind) => ({
+      artifactId: kind,
+      availability: 'available',
+      kind,
+      name: `${kind}.json`,
+      reference: `postRouteLec_yosys_lec/${kind}.json`,
+      sizeBytes: 2,
+      stepId: 'postRouteLec',
+    })) as never
+    const delayed = Promise.withResolvers<void>()
+    const readVerifiedArtifact = vi.fn(async () => {
+      await delayed.promise
+      return { ok: true as const, bytes: new TextEncoder().encode('{}') }
+    })
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact,
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    await runWithWindowScope(61, async () => {
+      const overview = await service.getOverview()
+      const detail = service.getStepDetail({
+        stepId: 'postRouteLec',
+        workspaceContextId: overview.workspaceContextId,
+        workspaceRevision: 2,
+      })
+      try {
+        await vi.waitFor(() => expect(readVerifiedArtifact).toHaveBeenCalledTimes(2))
+      } finally {
+        delayed.resolve()
+        await detail
+      }
+    })
   })
 
   it('serves the LEC equivalence result with netlists reduced to basenames', async () => {

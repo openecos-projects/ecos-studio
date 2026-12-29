@@ -12,6 +12,7 @@ const services: ProjectWorkspaceFlowService[] = []
 
 async function fixture(
   authorizeProject: (root: string) => Promise<string> = async (root) => root,
+  startProject: () => Promise<void> = async () => undefined,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'ecos-visible-flows-'))
   directories.push(root)
@@ -52,7 +53,7 @@ async function fixture(
     (callbacks) => {
       const watcher = {
         callbacks,
-        startProject: vi.fn(async () => undefined),
+        startProject: vi.fn(startProject),
         reconcile: vi.fn(async () => undefined),
         close: vi.fn(async () => undefined),
       }
@@ -241,6 +242,45 @@ describe('ProjectWorkspaceFlowService', () => {
     changed.mockClear()
     await vi.advanceTimersByTimeAsync(10000)
     expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('backs off persistent misses and resets on file invalidation', async () => {
+    const { root, service, watchers, project, processIsAlive } = await fixture()
+    vi.useFakeTimers()
+    registerProcess(project, root)
+    await saveFlow(root, 'ws_1', 'Ongoing')
+    processIsAlive.mockResolvedValue(false)
+    const request = { projects: [{ projectRoot: root, workspaceIds: ['ws_1'] }] }
+    const changed = vi.fn()
+    service.onChanged(changed)
+    await service.watch(1, request)
+    for (const delay of [5000, 15000, 30000, 60000, 60000]) {
+      changed.mockClear()
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(changed).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(changed).toHaveBeenCalledOnce()
+      await service.watch(1, request)
+    }
+    changed.mockClear()
+    watchers[0]!.callbacks.onSnapshotChanged(join(root, 'ws_1'))
+    expect(changed).toHaveBeenCalledOnce()
+    await service.watch(1, request)
+    expect(processIsAlive).toHaveBeenCalledTimes(7)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the same watcher startup across simultaneous requests', async () => {
+    const ready = Promise.withResolvers<void>()
+    const { root, service, watchers } = await fixture(undefined, () => ready.promise)
+    const request = { projects: [{ projectRoot: root, workspaceIds: ['ws_1'] }] }
+    const reads = Promise.all([service.watch(1, request), service.watch(1, request)])
+    await vi.waitFor(() => expect(watchers).toHaveLength(1))
+    expect(watchers[0]!.reconcile).not.toHaveBeenCalled()
+    ready.resolve()
+    await reads
+    expect(watchers[0]!.startProject).toHaveBeenCalledOnce()
   })
 
   it('rechecks interrupted rows after a transient process inspection miss', async () => {

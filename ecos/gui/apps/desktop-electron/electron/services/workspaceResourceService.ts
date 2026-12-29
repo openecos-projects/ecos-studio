@@ -1,5 +1,6 @@
 import { open, readdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { readBoundedHandle } from './boundedFileRead'
 import { reviewHistory } from './frontendProjectRuns'
 import { isFixedReviewRun } from './frontendReviewSettings'
 import {
@@ -110,7 +111,7 @@ export class WorkspaceResourceService {
     if (this.inFlightIndex?.root === root) {
       return await this.inFlightIndex.promise
     }
-    const promise = this.buildIndex()
+    const promise = this.buildIndex(root)
       .then((result) => {
         if (result.index.status === 'available') {
           this.cachedIndex = {
@@ -183,7 +184,7 @@ export class WorkspaceResourceService {
     request: WorkspaceStepInfoRequest,
   ): Promise<WorkspaceStepInfoResult> {
     try {
-      const { index, statErrors } = await this.buildIndex()
+      const { index, statErrors } = await this.getCachedBuildIndex()
       if (index.status === 'error') {
         return {
           step: request.step,
@@ -248,8 +249,7 @@ export class WorkspaceResourceService {
     }
   }
 
-  private async buildIndex(): Promise<IndexBuildResult> {
-    const root = await this.projectScopeProvider.getProjectRoot()
+  private async buildIndex(root: string): Promise<IndexBuildResult> {
     const messages: string[] = []
     const statErrors: string[] = []
     const flowPath = join(root, 'home', 'flow.json')
@@ -609,14 +609,13 @@ export class WorkspaceResourceService {
       const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
       const handle = await open(canonicalPath, 'r')
       try {
-        const buffer = Buffer.alloc(WORKSPACE_INDEX_JSON_MAX_BYTES + 1)
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-        if (bytesRead > WORKSPACE_INDEX_JSON_MAX_BYTES) {
+        const { bytes } = await readBoundedHandle(handle, WORKSPACE_INDEX_JSON_MAX_BYTES)
+        if (!bytes) {
           throw new Error(
             `Workspace config exceeds ${WORKSPACE_INDEX_JSON_MAX_BYTES} bytes: ${path}`,
           )
         }
-        return buffer.subarray(0, bytesRead).toString('utf8')
+        return bytes.toString('utf8')
       } finally {
         await handle.close()
       }

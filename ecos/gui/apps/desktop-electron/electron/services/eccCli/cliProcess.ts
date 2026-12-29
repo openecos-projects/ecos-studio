@@ -127,7 +127,8 @@ export class EccCliProcess {
     const launch = await cancellable(this.options.resolveLaunch(), options.signal)
     const env = await cancellable(this.options.envProvider?.(), options.signal)
     options.signal?.throwIfAborted()
-    const grouped = !!options.signal && process.platform === 'linux'
+    const grouped =
+      (!!options.signal || !!options.timeoutMs) && process.platform === 'linux'
     const signals = options.signal ? [options.signal] : []
     if (options.timeoutMs && options.timeoutMs > 0)
       signals.push(AbortSignal.timeout(options.timeoutMs))

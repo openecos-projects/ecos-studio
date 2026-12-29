@@ -217,6 +217,14 @@ describe('StudioSourcesService', () => {
     })
   })
 
+  it('ignores an incomplete final UTF-8 sequence from a live writer', async () => {
+    await fixture('baseline/STA/log/STA.log', Buffer.from('ready芯').subarray(0, -1))
+    expect(await service.readWorkspaceStepLog(logRequest())).toMatchObject({
+      found: true,
+      content: 'ready',
+    })
+  })
+
   it('returns only a bounded valid UTF-8 tail', async () => {
     const content = '芯'.repeat(100_000) + '\nlast'
     await fixture('baseline/STA/log/STA.log', content)

@@ -66,6 +66,19 @@ async function writeWorkspace(
 }
 
 describe('WorkspaceResourceService', () => {
+  it('builds for the captured root and reuses its index for step info', async () => {
+    const root = await tempWorkspace()
+    await writeWorkspace(root, [{ name: 'route', tool: 'ecc' }])
+    const scope = provider(root)
+    const service = new WorkspaceResourceService({ projectScopeProvider: scope })
+    expect((await service.getIndex()).root).toBe(root)
+    expect(scope.getProjectRoot).toHaveBeenCalledOnce()
+    vi.mocked(scope.requestProjectPathAccess).mockClear()
+    await service.resolveStepInfo({ step: 'route', id: 'layout' })
+    expect(scope.requestProjectPathAccess).not.toHaveBeenCalledWith(
+      join(root, 'home', 'flow.json'),
+    )
+  })
   it('uses the latest available candidate geometry without changing the active scope', async () => {
     const root = await tempWorkspace()
     const active = provider(await tempWorkspace())

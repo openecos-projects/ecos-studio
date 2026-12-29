@@ -1348,6 +1348,47 @@ describe('ECC CLI Workspace configuration boundary', () => {
     },
   )
 
+  it('skips missing roots but still surfaces unexpected runtime lookup errors', async () => {
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    service['knownProjectRoots'].add('/missing')
+    service['knownProjectRoots'].add('/not-directory')
+    const load = vi
+      .spyOn(service, 'loadProjectManifest')
+      .mockRejectedValueOnce({ code: 'ENOENT' })
+      .mockRejectedValueOnce({ code: 'ENOTDIR' })
+    await expect(service.isRuntimeResourceInUse('tool:ecc')).resolves.toBe(false)
+    expect(load).toHaveBeenCalledTimes(2)
+    load.mockRejectedValueOnce({ code: 'EACCES' })
+    await expect(service.isRuntimeResourceInUse('tool:ecc')).rejects.toMatchObject({
+      code: 'EACCES',
+    })
+  })
+
+  it('shares concurrent workspace discovery and retries after a failed open', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'ecc-concurrent-open-'))
+    temporaryDirectories.push(directory)
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
+      exitCode: 0,
+      stderr: '',
+      stdout: JSON.stringify({ schema_version: 2, runtime: 'ECC CLI', cli_contract: 1 }),
+    })
+    const discovery = Promise.withResolvers<null>()
+    const discover = vi
+      .spyOn(service, 'discoverProject')
+      .mockReturnValue(discovery.promise)
+    const opens = Promise.allSettled([
+      service.openWorkspace({ directory }),
+      service.openWorkspace({ directory }),
+    ])
+    await vi.waitFor(() => expect(discover).toHaveBeenCalledOnce())
+    discovery.resolve(null)
+    expect(await opens).toMatchObject([{ status: 'rejected' }, { status: 'rejected' }])
+    expect(discover).toHaveBeenCalledOnce()
+    await expect(service.openWorkspace({ directory })).rejects.toThrow('not declared')
+    expect(discover).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps plain catalog support and the first reader while accepting older rows', async () => {
     const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
     const support = {
@@ -1371,7 +1412,17 @@ describe('ECC CLI Workspace configuration boundary', () => {
                   JSON.stringify(JSON.stringify(support)),
               ].join('\n'),
     }))
-    const { parameterCatalog } = await service.describeWorkspaceSpec()
+    const [catalog, concurrent] = await Promise.all([
+      service.describeWorkspaceSpec(),
+      service.describeWorkspaceSpec(),
+    ])
+    expect(concurrent).toBe(catalog)
+    expect(
+      vi
+        .mocked(EccCliProcess.prototype.run)
+        .mock.calls.filter(([args]) => args[0] === 'param'),
+    ).toHaveLength(1)
+    const { parameterCatalog } = catalog
     expect(parameterCatalog).toMatchObject([
       { id: 'cts.max_fanout' },
       { id: 'route.RT.-enable_timing', firstAffected: 'routing', support },
@@ -2329,6 +2380,26 @@ describe('ECC CLI Workspace parameter projection', () => {
 })
 
 describe('ECC CLI run registration handshake', () => {
+  it('does not overlap slow process inspections and resumes on the next tick', async () => {
+    vi.useFakeTimers()
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    const inspection = Promise.withResolvers<void>()
+    const inspect = vi.fn(() => inspection.promise)
+    service['inspectTrackedProcess'] = inspect
+    const poller = service['pollOperation'](
+      {} as Parameters<(typeof service)['pollOperation']>[0],
+    )
+    try {
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(inspect).toHaveBeenCalledOnce()
+      inspection.resolve()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(inspect).toHaveBeenCalledTimes(2)
+    } finally {
+      clearInterval(poller)
+      vi.useRealTimers()
+    }
+  })
   const entry = {
     run_id: 'run-1',
     runtime_id: 'runtime-1',
@@ -2855,7 +2926,25 @@ describe('ECC CLI live flow projection', () => {
           { flag: 'a' },
         )
       }
+      // Fill the history; finishing this run should evict only its oldest outcome.
+      for (let i = 0; i < 64; i++) {
+        const operation = {
+          ...tracked.operation,
+          operationId: `past-${i}`,
+          state: 'failed',
+        }
+        service['outcomes'].push(operation)
+        service['operations'].set(operation.operationId, {
+          ...tracked,
+          operation,
+          poller: null,
+        })
+      }
       await (service as any).refreshOperation(tracked)
+      expect(service['operations'].has('past-63')).toBe(false)
+      expect(service['operations'].has('past-62')).toBe(true)
+      expect(service['operations'].has(runId)).toBe(true)
+      expect(service['operations'].size).toBe(64)
       expect(service.operationProjection().outcomes[0]).toMatchObject({
         state: 'failed',
         error,

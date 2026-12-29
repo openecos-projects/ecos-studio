@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, opendir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 import {
   type PdkDetectedFiles,
@@ -197,11 +197,18 @@ async function scanTopLevelEntries(path: string): Promise<PdkDetectedFiles> {
   const directories: string[] = []
   const files: string[] = []
 
-  async function walk(currentPath: string, relativeDirectory = ''): Promise<void> {
-    const entries = await readdir(currentPath, { withFileTypes: true })
-    entries.sort((left, right) => left.name.localeCompare(right.name))
-
-    for (const entry of entries) {
+  const maxDepth = 4
+  const maxEntries = 5000
+  let visited = 0
+  async function walk(
+    currentPath: string,
+    relativeDirectory = '',
+    depth = 0,
+  ): Promise<void> {
+    if (depth > maxDepth || visited >= maxEntries) return
+    for await (const entry of await opendir(currentPath)) {
+      if (visited >= maxEntries) break
+      visited++
       const relativePath = relativeDirectory
         ? `${relativeDirectory}/${entry.name}`
         : entry.name
@@ -209,7 +216,7 @@ async function scanTopLevelEntries(path: string): Promise<PdkDetectedFiles> {
 
       if (entry.isDirectory()) {
         directories.push(relativePath)
-        await walk(entryPath, relativePath)
+        await walk(entryPath, relativePath, depth + 1)
         continue
       }
 
@@ -292,6 +299,8 @@ function getPathLeafName(path: string): string | null {
 }
 
 export class ProjectScopeService {
+  private readonly rootRegistrations = new Map<number, symbol>()
+  private readonly managementRegistrations = new Map<number, symbol>()
   private readonly windowGenerationByWindowId = new Map<number, number>()
   private readonly rootsByWindowId = new Map<number, RegisteredRoot>()
   private readonly readScopesByWindowId = new Map<number, ProjectReadScope>()
@@ -443,14 +452,13 @@ export class ProjectScopeService {
     )
   }
 
-  private async inspectOwner(windowId: number, generation: number, root: string) {
+  private async inspectOwner(root: string) {
     if (!this.loadProjectManifest) return
     try {
       // A workspace without a manifest must not trigger backend project discovery.
       if (!(await lstat(join(root, 'project.json'))).isFile()) return
       const manifest = await this.loadProjectManifest(root)
-      const roots = await manifestWorkspaceRoots(manifest, root)
-      this.recordVerifiedWorkspaceRoots(windowId, generation, root, roots)
+      return await manifestWorkspaceRoots(manifest, root)
     } catch {
       // Direct registration also supports legacy workspaces without project.json.
     }
@@ -477,6 +485,8 @@ export class ProjectScopeService {
 
   async registerProjectRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
+    const registration = Symbol()
+    this.rootRegistrations.set(windowId, registration)
     const generation = this.windowGeneration(windowId)
     const canonicalPath = await this.resolveProjectRoot(path)
     const candidateExtraRoots = (await detectFrontendExtraRoots(canonicalPath)).filter(
@@ -493,8 +503,12 @@ export class ProjectScopeService {
       (candidate) => !approvedRoots.some((root) => pathsEqual(candidate, root)),
     )
 
-    await this.inspectOwner(windowId, generation, canonicalPath)
+    const roots = await this.inspectOwner(canonicalPath)
     this.assertGeneration(windowId, generation)
+    if (this.rootRegistrations.get(windowId) !== registration)
+      throw projectRootNotRegisteredError()
+    if (roots)
+      this.recordVerifiedWorkspaceRoots(windowId, generation, canonicalPath, roots)
     if (this.getRegisteredProjectRoot(windowId) !== canonicalPath)
       this.replaceRegisteredRoot(windowId, canonicalPath)
     this.extraRootsByWindowId.set(windowId, approvedRoots)
@@ -616,6 +630,8 @@ export class ProjectScopeService {
    */
   async registerProjectManagementReadRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
+    const registration = Symbol()
+    this.managementRegistrations.set(windowId, registration)
     const generation = this.windowGeneration(windowId)
     const canonicalPath = await this.resolveProjectRoot(path)
     let manifest: ProjectManifest
@@ -633,6 +649,8 @@ export class ProjectScopeService {
     }
     const workspaceRoots = await manifestWorkspaceRoots(manifest, canonicalPath)
     this.assertGeneration(windowId, generation)
+    if (this.managementRegistrations.get(windowId) !== registration)
+      throw projectRootNotRegisteredError()
     this.recordVerifiedWorkspaceRoots(windowId, generation, canonicalPath, workspaceRoots)
 
     this.projectManagementReadScopesByWindowId.set(windowId, {
@@ -706,6 +724,7 @@ export class ProjectScopeService {
 
   async clearProjectRoot(): Promise<void> {
     const windowId = requireWindowScopeId()
+    this.rootRegistrations.delete(windowId)
     this.replaceRegisteredRoot(windowId)
     this.extraRootsByWindowId.delete(windowId)
     this.pendingExtraRootsByWindowId.delete(windowId)
@@ -713,6 +732,8 @@ export class ProjectScopeService {
   }
 
   clearWindow(windowId: number): void {
+    this.rootRegistrations.delete(windowId)
+    this.managementRegistrations.delete(windowId)
     this.windowGenerationByWindowId.set(windowId, this.windowGeneration(windowId) + 1)
     this.replaceRegisteredRoot(windowId)
     this.extraRootsByWindowId.delete(windowId)

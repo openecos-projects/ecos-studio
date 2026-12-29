@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { connect as connectTcp } from 'node:net'
 import { ChipViewerIpcServer } from './chipViewer/chipViewerIpcServer'
 import { createInterface } from 'node:readline'
@@ -198,11 +199,7 @@ function createService(options: {
   cwd?: string
   envProvider?: ChipViewerServiceOptions['envProvider']
   env?: NodeJS.ProcessEnv
-  execFile?: (
-    file: string,
-    args: string[],
-    env?: NodeJS.ProcessEnv,
-  ) => Promise<{ stderr: string; stdout: string }>
+  execFile?: ChipViewerServiceOptions['execFile']
   existingPaths?: string[]
   fileExists?: (path: string) => boolean
   files?: Record<string, string>
@@ -2047,6 +2044,35 @@ describe('ChipViewerService', () => {
     },
   )
 
+  it('aborts an active materialization on dispose', async () => {
+    const args = vi
+      .spyOn(materialization, 'materializeArgs')
+      .mockResolvedValue(['chipview'])
+    const started = Promise.withResolvers<AbortSignal>()
+    const execFile: NonNullable<ChipViewerServiceOptions['execFile']> = async (
+      _file,
+      _args,
+      _env,
+      signal,
+    ) => {
+      started.resolve(signal!)
+      return new Promise((_, reject) =>
+        signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }),
+      )
+    }
+    const { service } = createService({ execFile, resolveEccExecutable: () => 'ecc' })
+    try {
+      service.prewarmLatestMaterializableStep(PROJECT_ROOT, headlessOverview())
+      const signal = await started.promise
+      expect(signal.aborted).toBe(false)
+      await service.dispose()
+      expect(signal.aborted).toBe(true)
+    } finally {
+      args.mockRestore()
+      await service.dispose()
+    }
+  })
+
   it.each(['dev', 'external'])('materializes the DEF via %s ECC', async (kind) => {
     const { project, workspace, output, def, manifest } =
       await createMaterializationProject()
@@ -2109,6 +2135,7 @@ describe('ChipViewerService', () => {
           '--json',
         ],
         createEccRuntimeEnv(runtimeOptions),
+        expect.any(AbortSignal),
       )
       expect(workspaceResourceService.resolveStepInfoForWorkspace).toHaveBeenCalledWith(
         { id: 'layout', step: STEP_NAME },
@@ -2838,20 +2865,23 @@ describe('ChipViewerService', () => {
       DEF_PATH,
       GEOMETRY_MANIFEST,
     ]
-    const logContents = new Map<string, string>()
+    const viewerLogDirectory = await mkdtemp(join(tmpdir(), 'viewer-stderr-'))
+    onTestFinished(() => rm(viewerLogDirectory, { recursive: true, force: true }))
     const { service } = createService({
       existingPaths,
-      fileExists: (path) => logContents.has(path) || existingPaths.includes(path),
+      viewerLogDirectory,
+      fileExists: (path) => existingPaths.includes(path),
       openLogFile: (path) => {
         existingPaths.push(path)
         if (path.endsWith('.stderr.log')) {
-          logContents.set(path, 'Library libxkbcommon-x11.so could not be loaded.')
+          writeFileSync(
+            path,
+            'x'.repeat(128 * 1024) + 'Library libxkbcommon-x11.so could not be loaded.',
+          )
         }
         return 11
       },
       readTextFile: async (path) => {
-        const text = logContents.get(path)
-        if (text !== undefined) return text
         if (path === GEOMETRY_MANIFEST) return geometryManifest()
         throw new Error(`file not found: ${path}`)
       },
@@ -3900,10 +3930,17 @@ async function openVisualTestViewer() {
     return path
   }
 
-  return { ...fixture, target, takeCommand, reply, captureDir }
+  return { ...fixture, target, takeCommand, reply, captureDir, sessionDir }
 }
 
 describe('Chip Viewer visual IPC', () => {
+  it('removes the session directory but keeps captures on dispose', async () => {
+    const { service, sessionDir, captureDir } = await openVisualTestViewer()
+    await access(sessionDir)
+    await service.dispose()
+    await expect(access(sessionDir)).rejects.toMatchObject({ code: 'ENOENT' })
+    await access(captureDir)
+  })
   it('publishes an overlay command atomically and decodes peak data through polling', async () => {
     const { service, target, takeCommand, reply } = await openVisualTestViewer()
     await expect(

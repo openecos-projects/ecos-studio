@@ -2,6 +2,7 @@ import { readProjectManifest } from './eccCli/persistedState'
 import { applyRtlPatch } from './rtlPatch'
 import { randomUUID } from 'node:crypto'
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -191,7 +192,11 @@ async function readManifestReplacementReferences(
   projectRoot: string,
   targetPath: string,
   backupPath: string,
-): Promise<{ backupReferenced: boolean; targetReferenced: boolean }> {
+): Promise<
+  | { status: 'ok'; backupReferenced: boolean; targetReferenced: boolean }
+  | { status: 'missing' }
+  | { status: 'unreadable' }
+> {
   try {
     const parsed: unknown = JSON.parse(
       await readFile(join(projectRoot, 'project.json'), 'utf8'),
@@ -202,7 +207,7 @@ async function readManifestReplacementReferences(
       !('workspaces' in parsed) ||
       !Array.isArray(parsed.workspaces)
     ) {
-      return { backupReferenced: false, targetReferenced: false }
+      return { status: 'unreadable' }
     }
 
     const normalizedTargetPath = normalizePathForMatch(targetPath)
@@ -216,15 +221,15 @@ async function readManifestReplacementReferences(
         !('workspace_path' in workspace) ||
         typeof workspace.workspace_path !== 'string'
       ) {
-        continue
+        return { status: 'unreadable' }
       }
       const workspacePath = normalizePathForMatch(workspace.workspace_path)
       backupReferenced ||= workspacePath === normalizedBackupPath
       targetReferenced ||= workspacePath === normalizedTargetPath
     }
-    return { backupReferenced, targetReferenced }
-  } catch {
-    return { backupReferenced: false, targetReferenced: false }
+    return { status: 'ok', backupReferenced, targetReferenced }
+  } catch (error) {
+    return { status: isNodeErrorWithCode(error, 'ENOENT') ? 'missing' : 'unreadable' }
   }
 }
 
@@ -308,9 +313,12 @@ export class WorkspaceService {
    */
   async discardFailedWorkspaceCreate(path: string): Promise<boolean> {
     const canonicalPath = resolve(path)
-    if (!(await pathExists(canonicalPath))) return false
-
-    const pathStats = await stat(canonicalPath)
+    const pathStats = await lstat(canonicalPath).catch((error) => {
+      if (isNodeErrorWithCode(error, 'ENOENT')) return null
+      throw error
+    })
+    if (!pathStats) return false
+    if (pathStats.isSymbolicLink()) throw new Error('Refusing to discard a symbolic link')
     if (!pathStats.isDirectory()) {
       throw new Error(`${canonicalPath} is not a directory`)
     }
@@ -949,6 +957,13 @@ export class WorkspaceService {
     journal: DirectoryReplacementJournalRecord,
   ): Promise<void> {
     this.assertReplacementJournalPaths(journal)
+    const references = await readManifestReplacementReferences(
+      journal.projectRoot,
+      journal.targetPath,
+      journal.backupPath,
+    )
+    // Keep the durable journal and both directories for a later recovery attempt.
+    if (references.status === 'unreadable') return
     if (journal.state === 'retained') {
       await this.removeReplacementJournal(journalPath)
       return
@@ -961,23 +976,21 @@ export class WorkspaceService {
 
     const backupExists = await pathExists(journal.backupPath)
     const targetExists = await pathExists(journal.targetPath)
-    if (journal.recoveryMode !== 'rollback') {
-      const references = await readManifestReplacementReferences(
-        journal.projectRoot,
-        journal.targetPath,
-        journal.backupPath,
-      )
-      if (journal.recoveryMode === 'retain' && references.backupReferenced) {
-        await this.removeReplacementJournal(journalPath)
-        return
-      }
-      if (journal.recoveryMode === 'delete' && !references.targetReferenced) {
-        if (backupExists) {
-          await rm(journal.backupPath, { force: true, recursive: true })
-        }
-        await this.removeReplacementJournal(journalPath)
-        return
-      }
+    if (
+      journal.recoveryMode === 'retain' &&
+      references.status === 'ok' &&
+      references.backupReferenced
+    ) {
+      await this.removeReplacementJournal(journalPath)
+      return
+    }
+    if (
+      journal.recoveryMode === 'delete' &&
+      (references.status === 'missing' || !references.targetReferenced)
+    ) {
+      if (backupExists) await rm(journal.backupPath, { force: true, recursive: true })
+      await this.removeReplacementJournal(journalPath)
+      return
     }
     if (backupExists) {
       if (targetExists) {

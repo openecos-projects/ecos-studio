@@ -17,12 +17,35 @@ interface CachedFlow {
   path: string
   pending: Promise<ProjectWorkspaceFlowState>
   value?: ProjectWorkspaceFlowState
+  retryTicks?: number
+  failures: number
+}
+
+// One tick is five seconds. An expired entry retains its failure count until reread.
+const RETRY_TICKS = [1, 3, 6, 12]
+
+function cacheFlow(
+  path: string,
+  pending: Promise<ProjectWorkspaceFlowState>,
+  previous?: CachedFlow,
+): CachedFlow {
+  const entry: CachedFlow = { path, pending, failures: 0 }
+  void pending.then((value) => {
+    entry.value = value
+    if (value.running) entry.retryTicks = 1
+    else if (value.issue === 'interrupted' || value.issue === 'unavailable') {
+      const same = previous?.path === path && previous.value?.issue === value.issue
+      entry.failures = Math.min(same ? previous.failures + 1 : 1, RETRY_TICKS.length)
+      entry.retryTicks = RETRY_TICKS[entry.failures - 1]
+    }
+  })
+  return entry
 }
 
 interface VisibleFlows {
   key: string
   cache: Map<string, CachedFlow>
-  watchers: Map<string, ProjectComparisonFileWatcher>
+  watchers: Map<string, { watcher: ProjectComparisonFileWatcher; ready: Promise<void> }>
   timer: ReturnType<typeof setInterval>
 }
 
@@ -74,15 +97,8 @@ export class ProjectWorkspaceFlowService {
         watchers: new Map(),
         timer: setInterval(() => {
           let changed = false
-          for (const [entryKey, entry] of context!.cache) {
-            if (
-              !entry.value?.running &&
-              entry.value?.issue !== 'unavailable' &&
-              entry.value?.issue !== 'interrupted'
-            )
-              continue
-            context!.cache.delete(entryKey)
-            changed = true
+          for (const entry of context!.cache.values()) {
+            if (entry.retryTicks && --entry.retryTicks === 0) changed = true
           }
           if (changed) this.notify(windowId)
         }, 5000),
@@ -113,7 +129,8 @@ export class ProjectWorkspaceFlowService {
           return { id, path }
         })
         const watcherKey = `${project.projectRoot}\0`
-        if (!current.watchers.has(watcherKey)) {
+        let startup = current.watchers.get(watcherKey)
+        if (!startup) {
           const watcher = this.createWatcher({
             onError: () => this.invalidate(windowId, current, watcherKey),
             onManifestChanged: () => this.invalidate(windowId, current, watcherKey),
@@ -124,47 +141,40 @@ export class ProjectWorkspaceFlowService {
               }
             },
           })
-          current.watchers.set(watcherKey, watcher)
-          try {
-            await watcher.startProject(root)
-          } catch (error) {
+          const ready = watcher.startProject(root).catch(async (error) => {
             current.watchers.delete(watcherKey)
             await watcher.close().catch(() => undefined)
             throw error
-          }
+          })
+          startup = { watcher, ready }
+          current.watchers.set(watcherKey, startup)
         }
+        await startup.ready
         if (this.windows.get(windowId) !== current)
           return [project.projectRoot, values] as const
-        await current.watchers.get(watcherKey)!.reconcile(
+        await startup.watcher.reconcile(
           root,
           targets.map((entry) => entry.path),
         )
-        if (this.windows.get(windowId) !== current) {
-          await current.watchers.get(watcherKey)!.close()
+        if (this.windows.get(windowId) !== current)
           return [project.projectRoot, values] as const
-        }
         await mapWithConcurrency(targets, 2, async ({ id, path }) => {
           if (this.windows.get(windowId) !== current) return
           const entryKey = `${watcherKey}${id}`
           let cached = current.cache.get(entryKey)
-          if (!cached || cached.path !== path) {
-            cached = { path, pending: this.readFlow(root, id, path, manifest) }
+          if (!cached || cached.path !== path || cached.retryTicks === 0) {
+            cached = cacheFlow(path, this.readFlow(root, id, path, manifest), cached)
             current.cache.set(entryKey, cached)
-            const entry = cached
-            void cached.pending.then((value) => {
-              entry.value = value
-            })
           }
           values[id] = await cached.pending
         })
       } catch {
         for (const id of project.workspaceIds) {
           values[id] = unavailable()
-          current.cache.set(`${project.projectRoot}\0${id}`, {
-            path: '',
-            value: values[id],
-            pending: Promise.resolve(values[id]),
-          })
+          const key = `${project.projectRoot}\0${id}`
+          const previous = current.cache.get(key)
+          if (previous?.path === '' && previous.retryTicks !== 0) continue
+          current.cache.set(key, cacheFlow('', Promise.resolve(values[id]), previous))
         }
       }
       return [project.projectRoot, values] as const
@@ -182,7 +192,8 @@ export class ProjectWorkspaceFlowService {
     if (!context) return
     this.windows.delete(windowId)
     clearInterval(context.timer)
-    for (const watcher of context.watchers.values()) void watcher.close()
+    for (const { watcher } of context.watchers.values())
+      void watcher.close().catch(() => undefined)
   }
 
   private invalidate(windowId: number, context: VisibleFlows, key: string): void {

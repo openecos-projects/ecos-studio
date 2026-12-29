@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto'
 import {
   accessSync,
   chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -221,19 +225,27 @@ function ensureRepoEccDevShim(
   platform: RuntimePlatform,
 ): string {
   const runtimeBin = join(userDataPath, 'runtime-bin')
-  mkdirSync(runtimeBin, { recursive: true })
-
-  if (platform === 'win32') {
-    const shimPath = join(runtimeBin, 'ecc.cmd')
-    writeFileSync(shimPath, `@echo off\r\n"${wrapperScript}" %*\r\n`)
-    return runtimeBin
+  const shimPath = join(runtimeBin, platform === 'win32' ? 'ecc.cmd' : 'ecc')
+  const content =
+    platform === 'win32'
+      ? `@echo off\r\n"${wrapperScript}" %*\r\n`
+      : `#!/usr/bin/env bash\nexec ${shQuote(wrapperScript)} "$@"\n`
+  try {
+    if (statSync(shimPath).mode & 0o100 && readFileSync(shimPath, 'utf8') === content)
+      return runtimeBin
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-
-  // Single-quote the wrapper path so checkout paths containing $, backticks,
-  // or double quotes stay literal.
-  const shimPath = join(runtimeBin, 'ecc')
-  writeFileSync(shimPath, `#!/usr/bin/env bash\nexec ${shQuote(wrapperScript)} "$@"\n`)
-  chmodSync(shimPath, 0o755)
+  mkdirSync(runtimeBin, { recursive: true })
+  const temporary = `${shimPath}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, content, { flag: 'wx' })
+    chmodSync(temporary, 0o755)
+    renameSync(temporary, shimPath)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
   return runtimeBin
 }
 

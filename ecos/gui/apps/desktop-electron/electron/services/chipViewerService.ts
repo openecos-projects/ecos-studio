@@ -23,7 +23,7 @@ import {
   type FSWatcher,
   watch as watchFsDirectoryCallback,
 } from 'node:fs'
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
   type ChipViewerFocusTargetRequest,
@@ -91,6 +91,8 @@ import {
 const BUILD_HINT =
   'Run cd ecos/chip-viewer && cargo build --release -p chip-viewer-native from the repository root.'
 const VIEWER_STARTUP_HEALTH_CHECK_MS = 800
+const MATERIALIZATION_TIMEOUT_MS = 5 * 60_000
+const STDERR_TAIL_BYTES = 64 * 1024
 /** R-notation orientations accepted by the ECC place_instance operation. */
 const R_ORIENTATIONS = new Set(['R0', 'R90', 'R180', 'R270', 'MX', 'MY', 'MX90', 'MY90'])
 /** Placement status vocabulary accepted by the ECC place_instance operation. */
@@ -113,6 +115,7 @@ type ExecFileRunner = (
   file: string,
   args: string[],
   env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ) => Promise<ExecFileResult>
 type EnsureDirectory = (path: string) => Promise<void>
 type ReadTextFile = (path: string) => Promise<string>
@@ -120,7 +123,8 @@ type RenameFile = (from: string, to: string) => Promise<void>
 type WriteTextFile = (path: string, content: string) => Promise<void>
 type OpenLogFile = (path: string, flags: string) => number
 type CloseLogFile = (fd: number) => void
-type DirectoryWatcher = Pick<FSWatcher, 'close'>
+type DirectoryWatcher = Pick<FSWatcher, 'close'> & Partial<Pick<FSWatcher, 'on'>>
+type ViewerSession = VisualIpcSession & { projectPath: string }
 type WatchDirectory = (
   path: string,
   listener: (fileName: string) => void,
@@ -296,12 +300,13 @@ function defaultExecFile(
   file: string,
   args: string[],
   env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<ExecFileResult> {
   return new Promise((resolve, reject) => {
     execFileCallback(
       file,
       args,
-      { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 },
+      { encoding: 'utf8', env, signal, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           reject(Object.assign(error, { stderr, stdout }))
@@ -578,7 +583,8 @@ export class ChipViewerService {
   onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
   private readonly openViewerCounts = new Map<string, number>()
   private readonly replayLoadingSessions = new Map<string, ReplayViewerSession>()
-  private readonly visualIpcSessions = new Map<string, VisualIpcSession>()
+  private readonly visualIpcSessions = new Map<string, ViewerSession>()
+  private readonly materializationControllers = new Set<AbortController>()
   private readonly materializations = new WorkspaceMaterializations()
   private activePrewarm = false
   private disposed = false
@@ -701,11 +707,21 @@ export class ChipViewerService {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     if (this.nativeViewers.isRunning(workspace) || this.isLayoutEditActive(workspace))
       throw new Error('Cannot materialize geometry during a flow run or layout edit.')
-    const { stdout } = await this.execFile(ecc, args, env)
-    // Never use a returned path as authorization; the resolver reopens the published manifest.
-    const result: unknown = JSON.parse(stdout)
-    if (!Array.isArray(result) || result.length !== 1 || !result[0]?.manifest)
-      throw new Error(`Invalid ECC materialization result for ${step}`)
+    const controller = new AbortController()
+    this.materializationControllers.add(controller)
+    const timeout = setTimeout(() => controller.abort(), MATERIALIZATION_TIMEOUT_MS)
+    timeout.unref?.()
+    try {
+      const { stdout } = await this.execFile(ecc, args, env, controller.signal)
+      controller.signal.throwIfAborted()
+      // Never use a returned path as authorization; the resolver reopens the published manifest.
+      const result: unknown = JSON.parse(stdout)
+      if (!Array.isArray(result) || result.length !== 1 || !result[0]?.manifest)
+        throw new Error(`Invalid ECC materialization result for ${step}`)
+    } finally {
+      clearTimeout(timeout)
+      this.materializationControllers.delete(controller)
+    }
   }
 
   prewarmLatestMaterializableStep(
@@ -860,7 +876,8 @@ export class ChipViewerService {
     const sessionId = randomUUID()
     const visualRoot = join(snapshotInputs.workspaceStepDirectory, '.chip-viewer')
     const sessionRoot = join(visualRoot, 'visual-ipc', sessionId)
-    const visualSession: VisualIpcSession = {
+    const visualSession: ViewerSession = {
+      projectPath,
       sessionId,
       commandDir: join(sessionRoot, 'commands'),
       resultDir: join(sessionRoot, 'results'),
@@ -986,10 +1003,6 @@ export class ChipViewerService {
       '--capture-dir',
       visualSession.captureDir,
     )
-    const releaseVisualSession = () => {
-      this.closeVisualSession(visualSession)
-      this.visualIpcSessions.delete(sessionId)
-    }
     const result: ChipViewerOpenResult = {
       ipcSessionId: sessionId,
       captureDirectory: visualSession.captureDir,
@@ -1031,7 +1044,7 @@ export class ChipViewerService {
           viewStep: mode === 'view' && !defView ? step : undefined,
         },
         () => {
-          releaseVisualSession()
+          void this.releaseVisualSession(visualSession)
           ipc?.release()
           if (editCommandDirectory) this.stopEditCommandBridge(editCommandDirectory)
         },
@@ -1042,7 +1055,7 @@ export class ChipViewerService {
       visualSession.closed.signal.throwIfAborted()
       this.visualIpcSessions.set(sessionId, visualSession)
     } catch (error) {
-      releaseVisualSession()
+      await this.releaseVisualSession(visualSession)
       ipc?.release()
       if (editCommandDirectory) {
         this.stopEditCommandBridge(editCommandDirectory)
@@ -1065,12 +1078,13 @@ export class ChipViewerService {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
-    for (const session of this.visualIpcSessions.values())
-      this.closeVisualSession(session)
-    this.visualIpcSessions.clear()
+    for (const controller of this.materializationControllers) controller.abort()
     for (const directory of this.layoutEditContexts.keys())
       this.stopEditCommandBridge(directory)
     await Promise.allSettled([
+      ...[...this.visualIpcSessions.values()].map((session) =>
+        this.releaseVisualSession(session),
+      ),
       this.nativeViewers.dispose(),
       ...[...this.replayLoadingSessions.values()].map((session) =>
         this.stopLoadingReplay(session),
@@ -1171,13 +1185,27 @@ export class ChipViewerService {
     return session
   }
 
-  private closeVisualSession(session: VisualIpcSession): void {
+  private async releaseVisualSession(session: ViewerSession): Promise<void> {
+    if (session.closed.signal.aborted) return
+    this.visualIpcSessions.delete(session.sessionId)
     session.closed.abort(
       new ChipViewerVisualIpcError(
         'VIEWER_EXITED',
         'Chip Viewer closed before replying.',
       ),
     )
+    const root = dirname(session.commandDir)
+    try {
+      await assertContainedPath(
+        session.projectPath,
+        root,
+        this.realPath,
+        'Chip Viewer visual IPC',
+      )
+      await rm(root, { recursive: true, force: true })
+    } catch (error) {
+      electronLogger.warn('[chip-viewer] Failed to clean up visual IPC', error)
+    }
   }
 
   private async stopLoadingReplay(session: ReplayViewerSession): Promise<void> {
@@ -1366,9 +1394,16 @@ export class ChipViewerService {
       return ''
     }
     try {
-      const content = await this.readTextFile(logPath)
-      const lines = content.split('\n')
-      return lines.slice(-50).join('\n')
+      const handle = await open(logPath, 'r')
+      try {
+        const { size } = await handle.stat()
+        const length = Math.min(size, STDERR_TAIL_BYTES)
+        const buffer = Buffer.alloc(length)
+        const { bytesRead } = await handle.read(buffer, 0, length, size - length)
+        return buffer.toString('utf8', 0, bytesRead).split('\n').slice(-50).join('\n')
+      } finally {
+        await handle.close()
+      }
     } catch {
       return ''
     }
@@ -1658,6 +1693,9 @@ export class ChipViewerService {
         })
       },
     )
+    watcher.on?.('error', (error) => {
+      electronLogger.warn('[chip-viewer] Edit command watcher failed', error)
+    })
     this.editBridgeWatchers.set(snapshotInputs.editCommandDirectory, watcher)
   }
 

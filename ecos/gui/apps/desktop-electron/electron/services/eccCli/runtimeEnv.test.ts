@@ -5,7 +5,9 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -62,6 +64,22 @@ describe('createEccRuntimeEnv', () => {
 
     expect(env.PATH).toBe(`${runtimeBin}:/home/ecos/.local/ecos/ecc:/usr/bin`)
     expect(existsSync(shimPath)).toBe(true)
+    const refresh = () =>
+      createEccRuntimeEnv({
+        ...fixture,
+        cwd: fixture.appPath,
+        env: {},
+        isPackaged: false,
+        platform: 'linux',
+      })
+    utimesSync(shimPath, 1, 1)
+    refresh()
+    expect(statSync(shimPath).mtimeMs).toBe(1000)
+    chmodSync(shimPath, 0o644)
+    const old = statSync(shimPath)
+    refresh()
+    expect(statSync(shimPath).mode & 0o777).toBe(0o755)
+    expect(statSync(shimPath).ino).not.toBe(old.ino)
   })
 
   it('uses the repo ecc wrapper even when a venv exists', () => {

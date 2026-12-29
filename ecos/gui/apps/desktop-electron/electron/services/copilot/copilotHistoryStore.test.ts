@@ -197,6 +197,11 @@ describe('Copilot history store', () => {
   it('recovers from a truncated history file', async () => {
     await writeFile(join(dir, 'copilot-history.json'), '{')
     expect(await store.get(workspace)).toEqual([])
+    const backups = (await readdir(dir)).filter((name) =>
+      /^copilot-history\.corrupt\.\d+\.json$/.test(name),
+    )
+    expect(backups).toHaveLength(1)
+    expect(await readFile(join(dir, backups[0]!), 'utf8')).toBe('{')
     await store.append(workspace, turn('new'))
     expect(await store.get(workspace)).toMatchObject([{ runId: 'new' }])
   })

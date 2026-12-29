@@ -137,18 +137,19 @@ export class ShellPtyService {
       })
     })
     const exitSubscription = pty.onExit((event) => {
-      this.sessions.delete(sessionId)
-      this.onLifecycleEvent?.({
-        type: 'exited',
-        sessionId,
-        exitCode: event.exitCode,
-        signal: event.signal,
-      })
-      listener({
-        exitCode: event.exitCode,
-        sessionId,
-        signal: event.signal,
-      })
+      if (!this.sessions.delete(sessionId)) return
+      try {
+        this.onLifecycleEvent?.({
+          type: 'exited',
+          sessionId,
+          exitCode: event.exitCode,
+          signal: event.signal,
+        })
+        listener({ exitCode: event.exitCode, sessionId, signal: event.signal })
+      } finally {
+        dataSubscription.dispose()
+        exitSubscription.dispose()
+      }
     })
 
     this.sessions.set(sessionId, {
@@ -183,9 +184,13 @@ export class ShellPtyService {
   kill(sessionId: string): void {
     const session = this.getSession(sessionId)
     this.sessions.delete(sessionId)
-    session.dataSubscription.dispose()
-    session.exitSubscription.dispose()
-    session.pty.kill()
+    try {
+      this.onLifecycleEvent?.({ type: 'exited', sessionId })
+    } finally {
+      session.dataSubscription.dispose()
+      session.exitSubscription.dispose()
+      session.pty.kill()
+    }
   }
 
   private getSession(sessionId: string): ShellSessionRecord {

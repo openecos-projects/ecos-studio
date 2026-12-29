@@ -14,6 +14,7 @@ import type {
   QorReport,
 } from '@ecos-studio/shared'
 import { projectManagementFrontendWorkspaceSummaryPaths } from '@ecos-studio/shared'
+import { readBoundedHandle } from './boundedFileRead'
 import { hasLegacyRunsLayout } from './eccCli/legacyMigration'
 import { isPathWithinRoot } from './pathScope'
 
@@ -159,12 +160,11 @@ async function readOptionalBoundedTextFile(
   let handle: Awaited<ReturnType<typeof open>> | null = null
   try {
     handle = await open(path, 'r')
-    const buffer = Buffer.alloc(maxBytes + 1)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    if (bytesRead > maxBytes) {
+    const { bytes } = await readBoundedHandle(handle, maxBytes)
+    if (!bytes) {
       throw new Error(`Project management file exceeds ${maxBytes} bytes: ${path}`)
     }
-    return buffer.subarray(0, bytesRead).toString('utf8')
+    return bytes.toString('utf8')
   } catch (error) {
     if (isNodeErrorWithCode(error, 'ENOENT')) return null
     throw error
@@ -409,9 +409,20 @@ export class ProjectManagementReadService {
     workspacePath: string
     artifacts: Array<{ reference: string }>
   }): Promise<VerifiedProjectArtifactsReadResult> {
+    return this.readArtifactTexts(request, 4)
+  }
+
+  private async readArtifactTexts(
+    request: {
+      projectRoot: string
+      workspacePath: string
+      artifacts: Array<{ reference: string }>
+    },
+    maxArtifacts: number,
+  ): Promise<VerifiedProjectArtifactsReadResult> {
     if (
       request.artifacts.length < 1 ||
-      request.artifacts.length > 4 ||
+      request.artifacts.length > maxArtifacts ||
       new Set(request.artifacts.map((artifact) => artifact.reference)).size !==
         request.artifacts.length
     ) {
@@ -475,33 +486,7 @@ export class ProjectManagementReadService {
     workspacePath: string
     artifacts: Array<{ reference: string }>
   }): Promise<VerifiedProjectArtifactsReadResult> {
-    const references = new Set(request.artifacts.map((artifact) => artifact.reference))
-    if (
-      request.artifacts.length < 1 ||
-      request.artifacts.length > 32 ||
-      references.size !== request.artifacts.length
-    ) {
-      return { ok: false, code: 'ARTIFACT_REFERENCE_OUTSIDE_WORKSPACE', reference: '' }
-    }
-    const texts: Record<string, string> = {}
-    const issues: NonNullable<
-      Extract<VerifiedProjectArtifactsReadResult, { ok: true }>['issues']
-    > = []
-    for (let index = 0; index < request.artifacts.length; index += 4) {
-      const read = await this.readVerifiedArtifacts({
-        projectRoot: request.projectRoot,
-        workspacePath: request.workspacePath,
-        artifacts: request.artifacts.slice(index, index + 4),
-      })
-      if (!read.ok) return read
-      Object.assign(texts, read.texts)
-      if (read.issues) issues.push(...read.issues)
-    }
-    return {
-      ok: true,
-      texts,
-      ...(issues.length > 0 ? { issues } : {}),
-    }
+    return this.readArtifactTexts(request, 32)
   }
 
   async readVerifiedArtifact(request: {
@@ -525,7 +510,14 @@ export class ProjectManagementReadService {
         PROJECT_BINARY_ARTIFACT_MAX_BYTES,
       )
       if (!result.ok) return result
-      return { ok: true, bytes: Uint8Array.from(result.bytes) }
+      return {
+        ok: true,
+        bytes: new Uint8Array(
+          result.bytes.buffer,
+          result.bytes.byteOffset,
+          result.bytes.byteLength,
+        ),
+      }
     } catch {
       return { ok: false, code: 'FINDINGS_READ_FAILED', reference: '' }
     }
@@ -533,11 +525,19 @@ export class ProjectManagementReadService {
 
   private async loadProject(projectRoot: string) {
     const root = await canonicalizeExistingDirectory(projectRoot)
-    const content = await readOptionalBoundedTextFile(
-      join(root, 'project.json'),
-      PROJECT_MANIFEST_MAX_BYTES,
-    )
-    if (!content) return { manifest: null, root }
+    const path = join(root, 'project.json')
+    const info = await stat(path).catch((error) => {
+      if (isNodeErrorWithCode(error, 'ENOENT')) return null
+      throw error
+    })
+    if (!info) return { manifest: null, root }
+    if (!info.isFile()) throw new Error(`Expected a regular project manifest: ${path}`)
+    if (!info.size) return { manifest: null, root }
+    if (info.size > PROJECT_MANIFEST_MAX_BYTES) {
+      throw new Error(
+        `Project management file exceeds ${PROJECT_MANIFEST_MAX_BYTES} bytes: ${path}`,
+      )
+    }
 
     const manifest = await this.projectManifestReader.load(root)
     const manifestRoot = await canonicalizeExistingDirectory(manifest.root_path)
@@ -655,22 +655,8 @@ async function readOptionalQorReport(workspaceRoot: string): Promise<QorReport |
     if (!isPathWithinRoot(reportPath, workspaceRoot)) return null
     const handle = await open(reportPath, 'r')
     try {
-      const info = await handle.stat()
-      if (!info.isFile() || info.size > QOR_REPORT_MAX_BYTES) return null
-      const buffer = Buffer.alloc(QOR_REPORT_MAX_BYTES + 1)
-      let offset = 0
-      while (offset < buffer.length) {
-        const { bytesRead } = await handle.read(
-          buffer,
-          offset,
-          buffer.length - offset,
-          offset,
-        )
-        if (bytesRead === 0) break
-        offset += bytesRead
-      }
-      if (offset > QOR_REPORT_MAX_BYTES) return null
-      return parseQorReport(buffer.subarray(0, offset).toString('utf8'))
+      const { bytes } = await readBoundedHandle(handle, QOR_REPORT_MAX_BYTES)
+      return bytes ? parseQorReport(bytes.toString('utf8')) : null
     } finally {
       await handle.close()
     }
@@ -719,26 +705,7 @@ async function readBoundedSnapshot(
 ): Promise<{ bytes: Buffer | null; sizeBytes: number }> {
   const handle = await open(path, 'r')
   try {
-    const initialSize = (await handle.stat()).size
-    if (initialSize > ENGINEERING_SNAPSHOT_MAX_BYTES) {
-      return { bytes: null, sizeBytes: initialSize }
-    }
-    const buffer = Buffer.alloc(ENGINEERING_SNAPSHOT_MAX_BYTES + 1)
-    let offset = 0
-    while (offset < buffer.length) {
-      const { bytesRead } = await handle.read(
-        buffer,
-        offset,
-        buffer.length - offset,
-        offset,
-      )
-      if (bytesRead === 0) break
-      offset += bytesRead
-    }
-    if (offset > ENGINEERING_SNAPSHOT_MAX_BYTES) {
-      return { bytes: null, sizeBytes: Math.max(offset, (await handle.stat()).size) }
-    }
-    return { bytes: buffer.subarray(0, offset), sizeBytes: offset }
+    return await readBoundedHandle(handle, ENGINEERING_SNAPSHOT_MAX_BYTES)
   } finally {
     await handle.close()
   }

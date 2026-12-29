@@ -444,76 +444,31 @@ export class BackendWorkspaceService {
               artifactRequest,
             )
         : undefined
-      if (detail.data.subflow.status === 'missing')
-        detail.data.subflow = await readWorkspaceSubflow(
-          snapshot,
-          context.workspaceRoot,
-          request.stepId,
-          reader,
-        )
-      const analysis = detail.data.analysis
-      if (!analysis.lec) {
-        analysis.lec = await readWorkspaceLecResult(
-          snapshot,
-          context.workspaceRoot,
-          request.stepId,
-          reader,
-        )
-      }
-      if (!analysis.rcx) {
-        analysis.rcx = await readWorkspaceRcxInsights(
-          snapshot,
-          context.workspaceRoot,
-          request.stepId,
-          reader,
-        )
-      }
-      if (!analysis.database || !analysis.lvs) {
-        const facts = await readWorkspaceStepFacts(
-          snapshot,
-          context.workspaceRoot,
-          request.stepId,
-          reader,
-        )
-        if (facts.phaseTables) analysis.phaseTables = facts.phaseTables
-        if (!analysis.database) analysis.database = facts.database
-        if (!analysis.lvs) analysis.lvs = facts.lvs
-      }
-      if (detail.data.staleEvidence && snapshot.staleSnapshot) {
-        const stale = detail.data.staleEvidence
-        stale.subflow = await readWorkspaceSubflow(
-          snapshot.staleSnapshot,
-          context.workspaceRoot,
-          request.stepId,
-          reader,
-        )
-        if (!stale.analysis.lec) {
-          stale.analysis.lec = await readWorkspaceLecResult(
-            snapshot.staleSnapshot,
-            context.workspaceRoot,
-            request.stepId,
-            reader,
-          )
-        }
-        if (!stale.analysis.rcx) {
-          stale.analysis.rcx = await readWorkspaceRcxInsights(
-            snapshot.staleSnapshot,
-            context.workspaceRoot,
-            request.stepId,
-            reader,
-          )
-        }
-        if (!stale.analysis.database || !stale.analysis.lvs) {
-          const staleFacts = await readWorkspaceStepFacts(
-            snapshot.staleSnapshot,
-            context.workspaceRoot,
-            request.stepId,
-            reader,
-          )
-          if (staleFacts.phaseTables?.length)
-            stale.analysis.phaseTables = staleFacts.phaseTables
-          if (!stale.analysis.database) stale.analysis.database = staleFacts.database
-          if (!stale.analysis.lvs) stale.analysis.lvs = staleFacts.lvs
+      // Read at most four independent artifacts at once, one revision at a time.
+      const revisions = [
+        [snapshot, detail.data],
+        [snapshot.staleSnapshot, detail.data.staleEvidence],
+      ] as const
+      for (const [revision, data] of revisions) {
+        if (!revision || !data) continue
+        const args = [revision, context.workspaceRoot, request.stepId, reader] as const
+        const analysis = data.analysis
+        const [subflow, lec, rcx, facts] = await Promise.all([
+          revision !== snapshot || data.subflow.status === 'missing'
+            ? readWorkspaceSubflow(...args)
+            : data.subflow,
+          analysis.lec ?? readWorkspaceLecResult(...args),
+          analysis.rcx ?? readWorkspaceRcxInsights(...args),
+          !analysis.database || !analysis.lvs ? readWorkspaceStepFacts(...args) : null,
+        ])
+        data.subflow = subflow
+        analysis.lec = lec
+        analysis.rcx = rcx
+        if (facts) {
+          if (facts.phaseTables && (revision === snapshot || facts.phaseTables.length))
+            analysis.phaseTables = facts.phaseTables
+          analysis.database ??= facts.database
+          analysis.lvs ??= facts.lvs
         }
       }
     }
@@ -875,7 +830,9 @@ export class BackendWorkspaceService {
       eventLoopDelayMs: roundMs(await eventLoopDelay),
       snapshotFileCount: snapshot ? 1 : 0,
       snapshotBytes: snapshot?.readBytes ?? 0,
-      ipcPayloadBytes: Buffer.byteLength(JSON.stringify(result)),
+      ...(process.env.ECOS_ELECTRON_LOG_LEVEL?.trim().toLowerCase() === 'debug' && {
+        ipcPayloadBytes: Buffer.byteLength(JSON.stringify(result)),
+      }),
       normalizeMs: roundMs(performance.now() - normalizeStartedAt),
       readMs: roundMs(readMs),
       totalMs: roundMs(performance.now() - startedAt),

@@ -133,6 +133,37 @@ describe('ProjectComparisonFileWatcher', () => {
     expect(created[2]!.watcher.close).toHaveBeenCalledOnce()
   })
 
+  it('does not create a watcher after close while canonicalizing a workspace', async () => {
+    const delayed = Promise.withResolvers<string>()
+    const watch = vi.fn()
+    const watcher = new ProjectComparisonFileWatcher(
+      { onError: vi.fn(), onManifestChanged: vi.fn(), onSnapshotChanged: vi.fn() },
+      watch,
+      async (path) => (path.endsWith('home') ? delayed.promise : path),
+    )
+    const pending = watcher.reconcile('/project', ['/project/ws'])
+    await watcher.close()
+    delayed.resolve('/project/ws/home')
+    await pending
+    expect(watch).not.toHaveBeenCalled()
+  })
+
+  it('closes the previous project watcher on restart', async () => {
+    const watchers = [new FakeWatcher(), new FakeWatcher()]
+    const service = new ProjectComparisonFileWatcher(
+      { onError: vi.fn(), onManifestChanged: vi.fn(), onSnapshotChanged: vi.fn() },
+      vi.fn().mockReturnValueOnce(watchers[0]).mockReturnValueOnce(watchers[1]),
+    )
+    for (const watcher of watchers) {
+      const pending = service.startProject('/project')
+      watcher.emit('ready')
+      await pending
+    }
+    expect(watchers[0]!.close).toHaveBeenCalledOnce()
+    await service.close()
+    expect(watchers[1]!.close).toHaveBeenCalledOnce()
+  })
+
   it('rejects startup when a watcher closes before ready', async () => {
     const watcher = new FakeWatcher()
     const service = new ProjectComparisonFileWatcher(
