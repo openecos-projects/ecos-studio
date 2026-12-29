@@ -2,13 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 const resourcesBridge = vi.hoisted(() => ({
   cancel: vi.fn(),
-  get: vi.fn(),
   importLocalPath: vi.fn(),
-  importPdkPath: vi.fn(),
   install: vi.fn(),
   list: vi.fn(),
   onProgress: vi.fn(),
-  refreshRegistry: vi.fn(),
   removePdkReference: vi.fn(),
   uninstall: vi.fn(),
   update: vi.fn(),
@@ -24,7 +21,6 @@ vi.mock('@/platform/desktop', () => ({
 import {
   cancelResourceApi,
   importLocalResourcePathApi,
-  importPdkPathApi,
   pdkInstallationToResourceItem,
   resourceJobToInstallProgress,
   resourceListToResources,
@@ -249,38 +245,6 @@ describe('Resource Manager tool API adapter', () => {
     expect(item.id).toBe('pdk:local55')
     expect(item.type).toBe('pdk')
     expect(item.actions).toContain('remove_reference')
-  })
-
-  it('imports manual PDK paths through the desktop resource bridge', async () => {
-    const imported = {
-      id: 'pdk:local55',
-      type: 'pdk' as const,
-      name: 'local55',
-      display_name: 'Local 55nm',
-      description: '',
-      category: 'pdk',
-      status: 'installed' as const,
-      installed_version: null,
-      available_versions: [],
-      active_version: null,
-      active: false,
-      path: '/tmp/pdks/local55',
-      managed_root: null,
-      platform: null,
-      size: null,
-      source: 'local',
-      homepage: '',
-      actions: ['validate' as const, 'remove_reference' as const],
-      health: { managed: false },
-      error: null,
-    }
-    resourcesBridge.importPdkPath.mockResolvedValue(imported)
-
-    await expect(importPdkPathApi('/tmp/pdks/local55')).resolves.toEqual(imported)
-
-    expect(resourcesBridge.importPdkPath).toHaveBeenCalledWith({
-      path: '/tmp/pdks/local55',
-    })
   })
 
   it('imports row-bound local resource paths through the desktop resource bridge', async () => {

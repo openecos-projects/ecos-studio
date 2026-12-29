@@ -16,37 +16,10 @@
         @update:negative-first="negativeFirst = $event"
       />
 
-      <details
-        v-if="cornerSelector === 'select' && sortedRows.length > 1"
-        class="timing-chart-disclosure"
-        @toggle="activateChart"
-      >
-        <summary>
-          {{ t('timingAnalysisPanelWNSTNSByCornerCompareTimingMargins') }}
-        </summary>
-        <TimingWnsChart v-if="chartActivated" :rows="sortedRows" />
-      </details>
-      <TimingWnsChart v-else :rows="sortedRows" />
+      <TimingWnsChart :rows="sortedRows" />
 
-      <label
-        v-if="cornerTabs.length && cornerSelector === 'select'"
-        class="timing-corner-selector"
-      >
-        <span>{{ t('timingAnalysisPanelTimingPathsCorner') }}</span>
-        <select :value="cornerFilter ?? ''" @change="onCornerChange">
-          <option value="">{{ t('timingAnalysisPanelSelectACorner') }}</option>
-          <option
-            v-for="tab in cornerTabs.slice(1)"
-            :key="tab.id"
-            :value="tab.corner ?? ''"
-          >
-            {{ tab.label }}
-          </option>
-        </select>
-        <small>{{ t('timingAnalysisPanelSetupAndHoldLowestSlackFirstExpand') }}</small>
-      </label>
       <div
-        v-else-if="cornerTabs.length"
+        v-if="cornerTabs.length"
         class="timing-corner-tabs"
         role="tablist"
         :aria-label="t('timingAnalysisPanelCriticalPathCornerScope')"
@@ -76,20 +49,12 @@
           :title="t('timingAnalysisPanelTimingDetailErrorError', { error: detailError })"
           >{{ timingDetailErrorLabel(detailError) }}</span
         >
-        <button
-          v-if="cornerSelector === 'select'"
-          type="button"
-          @click="emit('retry-corner')"
-        >
-          {{ t('timingAnalysisPanelRetryPaths') }}
-        </button>
       </div>
       <p
         v-else-if="
-          cornerFilter &&
-          showCriticalPaths &&
-          !criticalPathsModel?.setup.length &&
-          !criticalPathsModel?.hold.length
+          criticalPathsModel &&
+          !criticalPathsModel.setup.length &&
+          !criticalPathsModel.hold.length
         "
         class="timing-detail-state"
         role="status"
@@ -98,12 +63,12 @@
         }}{{ t('timingAnalysisPanelThisIsSeparateFromTheTimingIssue') }}
       </p>
       <TimingCriticalPaths
-        v-else-if="showCriticalPaths"
+        v-else-if="criticalPathsModel"
         :critical-paths="criticalPathsModel"
         :workspace-path="workspacePath"
         :focus-path="focusPath"
-        :setup-corner="setupCornerTitle"
-        :hold-corner="holdCornerTitle"
+        :setup-corner="cornerTitle"
+        :hold-corner="cornerTitle"
       />
 
       <TimingRunInfo :entries="runInfo ?? []" />
@@ -118,7 +83,6 @@ import {
   selectStaCriticalPaths,
   selectStaPathGroup,
   type StaCriticalPath,
-  type StaCriticalPathsModel,
   type StaOverviewModel,
 } from '../flow-insights/flowInsightsData'
 import TimingCornerTable from './TimingCornerTable.vue'
@@ -133,8 +97,6 @@ const { t } = useI18n()
 const props = defineProps<{
   workspacePath?: string
   overview: StaOverviewModel | null
-  /** Pre-selected worst paths; ignored when pathsByCorner is provided. */
-  criticalPaths?: StaCriticalPathsModel | null
   focusPath?: (path: StaCriticalPath) => void
   /** Per-corner paths; enables the corner scope tabs in the panel. */
   pathsByCorner?: Array<{ corner: string; paths: StaCriticalPath[] }> | null
@@ -142,25 +104,18 @@ const props = defineProps<{
   selectedCorner?: string | null
   detailLoading?: boolean
   detailError?: string | null
-  cornerSelector?: 'tabs' | 'select'
-  criticalPathLimit?: number
   emptyHint?: string
 }>()
 
 const emit = defineEmits<{
   'select-corner': [corner: string | null]
-  'retry-corner': []
 }>()
 
 const negativeFirst = ref(false)
-const chartActivated = ref(false)
 const selectedPathGroup = ref('summary')
 const cornerFilter = computed(() => props.selectedCorner ?? null)
 
 const pathGroupOptions = computed(() => props.overview?.pathGroups ?? [])
-const lazyCornerDetails = computed(
-  () => props.pathsByCorner !== undefined && props.pathsByCorner !== null,
-)
 
 watch(pathGroupOptions, (groups) => {
   if (
@@ -172,7 +127,7 @@ watch(pathGroupOptions, (groups) => {
 })
 
 const cornerTabs = computed(() => {
-  if (!lazyCornerDetails.value) return []
+  if (!props.pathsByCorner) return []
   const corners = props.overview?.corners.map((corner) => corner.corner) ?? []
   if (!corners.length) return []
   return [
@@ -201,49 +156,22 @@ const sortedRows = computed(() =>
 )
 
 const criticalPathsModel = computed(() => {
-  if (!lazyCornerDetails.value) return props.criticalPaths ?? null
-  if (!cornerFilter.value) return null
-  const groups = props.pathsByCorner
-  if (groups && groups.length) {
-    const filtered =
-      selectedPathGroup.value === 'summary'
-        ? groups
-        : groups.map((group) => ({
-            ...group,
-            paths: group.paths.filter(
-              (path) => path.pathGroup === selectedPathGroup.value,
-            ),
-          }))
-    return selectStaCriticalPaths(
-      filtered,
-      cornerFilter.value,
-      props.criticalPathLimit ?? 5,
-    )
-  }
-  return props.criticalPaths ?? null
+  const corner = cornerFilter.value
+  const groups = props.pathsByCorner?.filter((group) => group.corner === corner)
+  if (!corner || !groups?.length) return null
+  const filtered =
+    selectedPathGroup.value === 'summary'
+      ? groups
+      : groups.map((group) => ({
+          ...group,
+          paths: group.paths.filter((path) => path.pathGroup === selectedPathGroup.value),
+        }))
+  return selectStaCriticalPaths(filtered, corner)
 })
-const selectedPathsLoaded = computed(() =>
-  (props.pathsByCorner ?? []).some(({ corner }) => corner === cornerFilter.value),
-)
-const showCriticalPaths = computed(() =>
-  lazyCornerDetails.value
-    ? Boolean(cornerFilter.value && selectedPathsLoaded.value)
-    : criticalPathsModel.value !== null,
-)
 
 /** Corner attribution is redundant when the summary covers a single corner. */
-const attributesCorner = computed(() => displayed.value.corners.length > 1)
-
-const setupCornerTitle = computed(() =>
-  attributesCorner.value
-    ? (cornerFilter.value ?? displayed.value.worstSetup?.corner ?? null)
-    : null,
-)
-
-const holdCornerTitle = computed(() =>
-  attributesCorner.value
-    ? (cornerFilter.value ?? displayed.value.worstHold?.corner ?? null)
-    : null,
+const cornerTitle = computed(() =>
+  displayed.value.corners.length > 1 ? cornerFilter.value : null,
 )
 
 function emptyStaOverview(): StaOverviewModel {
@@ -258,14 +186,6 @@ function emptyStaOverview(): StaOverviewModel {
     holdViolationCount: 0,
     allCornersMet: null,
   }
-}
-
-function onCornerChange(event: Event): void {
-  emit('select-corner', (event.target as HTMLSelectElement).value || null)
-}
-
-function activateChart(event: Event): void {
-  if ((event.target as HTMLDetailsElement).open) chartActivated.value = true
 }
 
 function timingDetailErrorLabel(code: string): string {
@@ -325,38 +245,6 @@ function timingDetailErrorLabel(code: string): string {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.timing-corner-selector {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: var(--text-primary);
-  font-size: 12px;
-}
-
-.timing-corner-selector select,
-.timing-detail-state button {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  color: var(--text-primary);
-  font: inherit;
-  max-width: 100%;
-  padding: 6px 10px;
-}
-
-.timing-corner-selector small {
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.timing-chart-disclosure summary {
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: 12px;
-  padding: 6px 0;
 }
 
 .timing-corner-tabs button {

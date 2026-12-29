@@ -129,7 +129,6 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       openOrFocus: async () => ({ action: 'proceed' as const }),
       bindWindow: async (path: string) => path,
       unbindWindow: async () => undefined,
-      applyRtlPatch: vi.fn(),
       runFastcheck: vi.fn(),
       getBoundPath: async () => null,
       isProjectDirectory: async () => false,
@@ -141,12 +140,10 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       openWaveformExternal: async () => undefined,
       readProjectTextFile: async () => '',
       readOptionalProjectTextFile: async () => null,
-      readProjectTextFileTail: async () => null,
       readProjectBinaryFile: async () => new Uint8Array(),
       updateFrontendReview: async () => undefined,
       writeProjectTextFile: async () => undefined,
       importMacroLocationFile: async () => undefined,
-      listProjectDirectory: async () => [],
       pathExists: async () => false,
       discardFailedWorkspaceCreate: async () => false,
       deleteEngineeringSnapshot: async () => false,
@@ -209,9 +206,6 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       getMirrorPreference: async () => 'auto',
       setMirrorPreference: async (mode) => mode,
       list: async () => ({ diagnostics: [], resources: [] }),
-      get: async () => {
-        throw new Error('not found')
-      },
       readMpcSpec: async () => {
         throw new Error('not found')
       },
@@ -234,13 +228,9 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
         status: 'removed',
         resource_id: resourceId,
       }),
-      importPdkPath: async () => {
-        throw new Error('not implemented')
-      },
       importLocalPath: async () => {
         throw new Error('not implemented')
       },
-      refreshRegistry: async () => ({ status: 'refreshed', tools_count: 0 }),
       checkUpdates: async () => ({
         status: 'checked',
         checked_count: 0,
@@ -271,8 +261,6 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
     chipViewer: {
       focusTarget: async () => undefined,
       setTheme: async () => undefined,
-      notifySnapshotUpdating: async () => undefined,
-      reloadSnapshot: async () => undefined,
       onStateChanged: () => () => undefined,
       onSelectionChanged: () => () => undefined,
       setOverlay: async () => {

@@ -301,12 +301,7 @@ async function render(query = '?keep=1', withFlowCards = false) {
       plugins: [router, createPinia()],
       stubs: {
         WorkspaceWorkbench: { template: '<div><slot name="left" /></div>' },
-        WorkspaceFlowDashboard: withFlowCards
-          ? false
-          : {
-              props: { minimalToolbar: Boolean },
-              template: '<div />',
-            },
+        WorkspaceFlowDashboard: !withFlowCards,
         Dialog: {
           props: ['visible', 'header'],
           template:
@@ -1390,9 +1385,7 @@ it('sets the passing workspace as the project baseline in one click', async () =
   const { wrapper } = await render()
   try {
     expect(wrapper.text()).not.toContain('Flow complete')
-    expect(wrapper.getComponent(WorkspaceFlowDashboard).props('minimalToolbar')).toBe(
-      true,
-    )
+    expect(wrapper.findAll('.workspace-flow-dashboard')).toHaveLength(1)
     expect(wrapper.get('.flow-run-start-button').text()).toBe('Run Full Flow')
     expect(wrapper.findAll('.workbench-command-actions > button')).toHaveLength(2)
 

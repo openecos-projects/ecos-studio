@@ -4,10 +4,6 @@ import type { EccBackgroundOperation } from '@ecos-studio/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  beginWorkspaceCreation,
-  finishWorkspaceCreation,
-} from '@/utils/workspaceNavigation'
 
 const testState = vi.hoisted(() => ({
   currentProject: { path: '/projects/open/ws_open' } as { path: string } | null,
@@ -114,7 +110,15 @@ describe('BackgroundTasksButton', () => {
   it('shows Flow and creation tasks without shifting the trigger', async () => {
     const store = useBackgroundOperationStore()
     store.operations = [operation()]
-    const creationToken = beginWorkspaceCreation('/projects/demo/ws_2')!
+    store.creations = [
+      {
+        creationId: 'creation-1',
+        stage: 'intent-recorded',
+        status: 'active',
+        targetDirectory: '/projects/demo/ws_2',
+        updatedAt: Date.now(),
+      },
+    ]
     const wrapper = mount(BackgroundTasksButton)
 
     expect(wrapper.get('.background-tasks-trigger').text()).toContain('2')
@@ -126,7 +130,6 @@ describe('BackgroundTasksButton', () => {
     expect(wrapper.text()).toContain('demo / ws_2')
     expect(wrapper.text()).toContain('Creating Workspace')
 
-    finishWorkspaceCreation(creationToken)
     wrapper.unmount()
   })
 

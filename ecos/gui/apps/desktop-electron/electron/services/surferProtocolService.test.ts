@@ -3,11 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runInNewContext } from 'node:vm'
-import {
-  resolveSurferAssetsPath,
-  SurferProtocolService,
-  surferViewerUrl,
-} from './surferProtocolService'
+import { resolveSurferAssetsPath, SurferProtocolService } from './surferProtocolService'
 import { ProjectScopeService } from './projectScopeService'
 import { runWithWindowScope } from './windowScopeContext'
 
@@ -91,7 +87,7 @@ describe('SurferProtocolService', () => {
     })
 
     service.register(harness.protocol)
-    const response = await harness.request(surferViewerUrl())
+    const response = await harness.request('ecos-surfer://viewer/')
     const text = await response.text()
 
     expect(response.status).toBe(200)
@@ -124,7 +120,7 @@ describe('SurferProtocolService', () => {
         surferAssetsPath: await createSurferAssets(),
       })
       service.register(harness.protocol)
-      const html = await (await harness.request(surferViewerUrl())).text()
+      const html = await (await harness.request('ecos-surfer://viewer/')).text()
       const script = html.slice(
         html.lastIndexOf('<script>') + '<script>'.length,
         html.lastIndexOf('</script>'),
@@ -384,20 +380,11 @@ describe('SurferProtocolService', () => {
     expect(
       resolveSurferAssetsPath({
         env: { ECOS_SURFER_ASSETS_PATH: '/data/ecos/tools/surfer/0.4.0' },
-        isPackaged: true,
-        resourcesPath: '/opt/ecos/resources',
       }),
     ).toBe('/data/ecos/tools/surfer/0.4.0')
     expect(
       resolveSurferAssetsPath({
-        isPackaged: true,
-        resourcesPath: '/opt/ecos/resources',
-      }),
-    ).not.toBe('/opt/ecos/resources/surfer')
-    expect(
-      resolveSurferAssetsPath({
         appPath: '/repo/ecos/gui/apps/desktop-electron',
-        isPackaged: false,
       }),
     ).toBe('/repo/ecos/gui/apps/desktop-electron/resources/surfer')
   })

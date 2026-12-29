@@ -36,7 +36,6 @@ export type EccRpcSidecarSpawn = (
 ) => SpawnedEccRpcSidecar
 
 export interface EccRpcSidecarProcessOptions {
-  managementRpc?: boolean
   command?: string
   commandArgs?: string[]
   env?: NodeJS.ProcessEnv
@@ -131,7 +130,6 @@ export class EccRpcSidecarProcess {
   private readonly shutdownTimeoutMs: number
   private readonly spawnImpl: EccRpcSidecarSpawn
   private readonly tempDir: string
-  private forceKillTimer: ReturnType<typeof setTimeout> | null = null
   private shuttingDown = false
   private spawnEnv: NodeJS.ProcessEnv | null = null
   private spawnLaunchKey: string | null = null
@@ -256,7 +254,6 @@ export class EccRpcSidecarProcess {
     })
 
     child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      this.clearForceKillTimer()
       const reason = this.shuttingDown ? 'shutdown' : 'unexpected'
       const message =
         reason === 'unexpected'
@@ -305,12 +302,6 @@ export class EccRpcSidecarProcess {
       return
     }
     await this.stopAndTrack(child)
-  }
-
-  async forceShutdown(): Promise<void> {
-    this.shuttingDown = true
-    this.clearForceKillTimer()
-    this.child?.kill('SIGKILL')
   }
 
   /**
@@ -376,12 +367,10 @@ export class EccRpcSidecarProcess {
     })
 
     try {
-      this.clearForceKillTimer()
       const client = this.client
-      const shutdownResult =
-        this.options.managementRpc && client
-          ? await this.requestShutdown(client)
-          : { kind: 'failed' as const }
+      const shutdownResult = client
+        ? await this.requestShutdown(client)
+        : { kind: 'failed' as const }
       if (shutdownResult.kind === 'deferred') {
         this.shuttingDown = false
         throw new EccRpcShutdownDeferredError(shutdownResult.shutdownBarrier)
@@ -442,14 +431,6 @@ export class EccRpcSidecarProcess {
       clearTimeout(timer)
     }
     return result
-  }
-
-  private clearForceKillTimer(): void {
-    if (!this.forceKillTimer) {
-      return
-    }
-    clearTimeout(this.forceKillTimer)
-    this.forceKillTimer = null
   }
 
   private async resolveEnv(): Promise<NodeJS.ProcessEnv> {

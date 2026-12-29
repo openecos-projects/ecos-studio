@@ -33,10 +33,6 @@ async function fetchDisplayKeyIndex(): Promise<Record<string, string> | null> {
   }
 }
 
-export function invalidateWorkspaceParameterDisplayIndex(): void {
-  cachedIndex = null
-}
-
 export async function loadWorkspaceParameterDisplayIndex(
   options: { force?: boolean } = {},
 ): Promise<Record<string, string> | null> {

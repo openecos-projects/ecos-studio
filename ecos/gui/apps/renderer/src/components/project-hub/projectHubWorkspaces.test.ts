@@ -1,9 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { CMDEnum } from '@/api/type'
 import { createWorkspaceApi } from '@/api/workspace'
+import { createProjectManifestDraft } from '@ecos-studio/shared'
 import {
   buildProjectManagementProject,
-  createProjectManifestDraft,
   type ProjectWorkspace,
 } from '@/utils/projectManagement'
 import { createProjectHubFork } from './projectHubWorkspaces'

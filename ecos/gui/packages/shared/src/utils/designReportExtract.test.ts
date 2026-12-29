@@ -3,7 +3,6 @@ import { ECC_PERSISTED_STEP_NAMES } from '../contracts/eccFlowSteps.ts'
 import { ECC_STEP_DIRECTORIES } from '../contracts/eccStepDirectories.ts'
 import { flowStepRegistry } from './flowStepRegistry.ts'
 import {
-  STAGE_CANONICAL_FUZZY_ALIASES,
   STAGE_CANONICAL_NAMES,
   canonicalizeStageName,
   extractDesignReportData,
@@ -534,12 +533,29 @@ describe('STAGE_CANONICAL_NAMES step vocabulary pin', () => {
 
   it('maps every key from the shared vocabulary or an explicit fuzzy alias', () => {
     const vocabulary = vocabularySpellings()
-    const fuzzy = new Set(STAGE_CANONICAL_FUZZY_ALIASES.map(normalize))
+    // Report shorthand and engine names outside the shared step vocabulary.
+    const fuzzy = new Set([
+      'floorplan_ecc',
+      'yosys',
+      'dreamplace',
+      'global_placement',
+      'detailed_placement',
+      'sizer',
+      'global_route',
+      'detail_route',
+      'sta_signoff',
+      'signoff',
+      'post_route_sta',
+      'sta_corner',
+      'sta_power',
+      'power',
+      'power_ecc',
+    ])
     for (const key of Object.keys(STAGE_CANONICAL_NAMES)) {
       const normalized = normalize(key)
       expect(
         vocabulary.has(normalized) || fuzzy.has(normalized),
-        `STAGE_CANONICAL_NAMES key ${JSON.stringify(key)} resolves through neither the step vocabulary nor STAGE_CANONICAL_FUZZY_ALIASES`,
+        `STAGE_CANONICAL_NAMES key ${JSON.stringify(key)} resolves through neither the step vocabulary nor the explicit fuzzy aliases`,
       ).toBe(true)
     }
   })

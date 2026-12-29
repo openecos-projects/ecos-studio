@@ -871,6 +871,5 @@ export function useDesignReportExport({
     saveCurrentReport,
     exportAllFormats,
     loadWorkspaceReportData,
-    refreshReportData: loadWorkspaceReportData,
   }
 }

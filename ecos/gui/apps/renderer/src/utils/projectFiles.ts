@@ -10,43 +10,12 @@ export interface ProjectFilePathOptions {
   projectPath?: string
 }
 
-export interface ProjectBlobUrlOptions extends ProjectFilePathOptions {
-  mimeType?: string
-}
-
 export function resolveProjectFilePath(path: string, projectPath?: string): string {
   if (!path || !projectPath || isAbsoluteLocalPath(path)) {
     return path
   }
 
   return joinLocalPath(projectPath, path)
-}
-
-export function getMimeTypeFromPath(path: string): string {
-  const extension = path.split('.').pop()?.toLowerCase()
-
-  switch (extension) {
-    case 'png':
-      return 'image/png'
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg'
-    case 'gif':
-      return 'image/gif'
-    case 'webp':
-      return 'image/webp'
-    case 'svg':
-      return 'image/svg+xml'
-    case 'json':
-      return 'application/json'
-    case 'csv':
-      return 'text/csv'
-    case 'txt':
-    case 'log':
-      return 'text/plain'
-    default:
-      return 'application/octet-stream'
-  }
 }
 
 function isGzipFilePath(path: string): boolean {
@@ -108,22 +77,6 @@ export async function readWorkspaceParametersFile(
   return await getDesktopApi().workspaceResources.readParameters()
 }
 
-export async function readProjectTextFileTail(
-  path: string,
-  maxChars: number,
-  options: ProjectFilePathOptions = {},
-): Promise<string | null> {
-  const resolvedPath = resolveProjectFilePath(path, options.projectPath)
-  const workspace = getDesktopApi().workspace
-  const readTail = workspace.readProjectTextFileTail
-  if (typeof readTail === 'function') {
-    return await readTail.call(workspace, resolvedPath, maxChars)
-  }
-
-  const fullContent = await readOptionalProjectTextFile(resolvedPath)
-  return fullContent === null ? null : fullContent.slice(-maxChars)
-}
-
 export async function readOptionalProjectTextFileTail(
   path: string,
   maxChars: number,
@@ -160,14 +113,6 @@ export async function readOptionalProjectTextFileChunk(
   return await readChunk.call(workspace, resolvedPath, fromOffsetBytes, maxBytes)
 }
 
-export async function readProjectBinaryFile(
-  path: string,
-  options: ProjectFilePathOptions = {},
-): Promise<Uint8Array> {
-  const resolvedPath = resolveProjectFilePath(path, options.projectPath)
-  return await getDesktopApi().workspace.readProjectBinaryFile(resolvedPath)
-}
-
 export async function writeProjectTextFile(
   path: string,
   content: string,
@@ -175,17 +120,4 @@ export async function writeProjectTextFile(
 ): Promise<void> {
   const resolvedPath = resolveProjectFilePath(path, options.projectPath)
   await getDesktopApi().workspace.writeProjectTextFile(resolvedPath, content)
-}
-
-export async function readProjectBlobUrl(
-  path: string,
-  options: ProjectBlobUrlOptions = {},
-): Promise<string> {
-  const resolvedPath = resolveProjectFilePath(path, options.projectPath)
-  const bytes = await readProjectBinaryFile(resolvedPath)
-  const blobBytes = Uint8Array.from(bytes)
-  const blob = new Blob([blobBytes], {
-    type: options.mimeType ?? getMimeTypeFromPath(resolvedPath),
-  })
-  return URL.createObjectURL(blob)
 }

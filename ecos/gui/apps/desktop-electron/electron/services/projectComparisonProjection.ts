@@ -15,7 +15,8 @@ import {
 } from '@ecos-studio/shared'
 import { buildProjectAnalysisSnapshot } from './projectAnalysisSnapshot'
 import { buildProjectQorTrendSummary } from './qorAnalysis'
-import { projectQorInputForWorkspace } from './workspaceQorAnalysis'
+import type { ProjectEngineeringSnapshotReadResult } from './projectManagementReadService'
+import { projectQorInputForWorkspace, workspaceFlowStates } from './workspaceQorAnalysis'
 
 const FLOW_STEPS = projectManifestFlowSteps
 
@@ -42,6 +43,44 @@ export function buildProjectComparisonSnapshots(
   return inputs.map((input) =>
     publicSnapshot(buildProjectAnalysisSnapshot(input, FLOW_STEPS)),
   )
+}
+
+export function applyWorkspaceResultState(
+  analysis: ProjectAnalysisSnapshot,
+  snapshot: Extract<ProjectEngineeringSnapshotReadResult, { ok: true }>,
+): void {
+  const { sections, staleSnapshot } = snapshot
+  if (sections.metrics.status !== 'ready' || sections.artifacts.status !== 'ready') return
+
+  const flowStates = workspaceFlowStates(
+    sections.flow.status === 'ready' ? sections.flow.data : undefined,
+  )
+  const pendingStepIds = (snapshot.snapshot.stalePredecessor?.invalidatedStepIds ?? [])
+    .map((step) => parseProjectManifestFlowStep(step) ?? step)
+    .filter((step) => !['success', 'reused', 'skipped'].includes(flowStates[step] ?? ''))
+  analysis.resultState = {
+    workspaceRevision: snapshot.snapshot.workspaceRevision,
+    pendingStepIds,
+  }
+
+  // Only progress comes from the predecessor, never scores or comparison metrics.
+  if (
+    !pendingStepIds.length ||
+    staleSnapshot?.sections.metrics.status !== 'ready' ||
+    staleSnapshot.sections.artifacts.status !== 'ready'
+  )
+    return
+  const { flow } = staleSnapshot.sections
+  const states = Object.values(
+    workspaceFlowStates(flow.status === 'ready' ? flow.data : undefined),
+  )
+  analysis.resultState.previous = {
+    workspaceRevision: staleSnapshot.snapshot.workspaceRevision,
+    completedStepCount: states.filter((state) =>
+      ['success', 'warning', 'reused', 'skipped'].includes(state),
+    ).length,
+    stepCount: states.length,
+  }
 }
 
 export function buildProjectComparisonSteps(

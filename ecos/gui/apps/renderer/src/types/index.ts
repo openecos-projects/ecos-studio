@@ -44,19 +44,3 @@ export interface ImportedPdk {
   supportsEccDefaults: boolean
   defaultResources?: ManualPdkConfiguration
 }
-
-export interface DesignFile {
-  id: string
-  name: string
-  path: string
-  type: 'verilog' | 'vhdl' | 'systemverilog' | 'constraint' | 'other'
-  size?: number
-}
-
-export interface WizardStep {
-  id: number
-  title: string
-  description: string
-  isCompleted: boolean
-  isActive: boolean
-}

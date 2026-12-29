@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeStaTimingIssues } from './qorTimingIssues'
 import { flowStepRegistry } from '@ecos-studio/shared'
-import {
-  buildProjectQorTrendSummary,
-  normalizeQorMetrics,
-  PROJECT_QOR_SCORED_STEPS,
-  PROJECT_GATE_STEPS,
-} from './qorAnalysis'
+import { buildProjectQorTrendSummary, normalizeQorMetrics } from './qorAnalysis'
+import { PROJECT_QOR_SCORED_STEPS } from './qorMetricRecords'
+import { PROJECT_GATE_STEPS } from './qorSignoffReadiness'
 
 function routeMetricText(value: number): string {
   return JSON.stringify({

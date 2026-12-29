@@ -12,7 +12,7 @@ import {
  * should resolve through `eccStepAnalysisPaths(step, flowSteps)` instead: the
  * step directory a workspace records always wins.
  */
-export interface ProjectManagementStepAnalysisSpec {
+interface ProjectManagementStepAnalysisSpec {
   readonly step: string
   /** ECC flow step ids that can publish this canonical step's artifacts. */
   readonly eccStepIds: readonly string[]
@@ -47,15 +47,6 @@ export const projectManagementWorkspaceStepAnalysisSpecs: readonly ProjectManage
   ]
 
 export const projectManagementStaTimingIssuesPath = eccStaTimingIssuesPath()
-
-export const projectManagementWorkspaceSummaryPaths = [
-  ...projectManagementWorkspaceStepAnalysisSpecs.flatMap((spec) => [
-    spec.metricsPath,
-    spec.summaryPath,
-    spec.hotspotsPath,
-  ]),
-  projectManagementStaTimingIssuesPath,
-]
 
 export const projectManagementFrontendWorkspaceStepAnalysisSpecs = [
   {
@@ -105,21 +96,13 @@ export const projectManagementFrontendWorkspaceSummaryPaths = [
   ]),
 ]
 
-export function projectManagementWorkspaceSummaryPathsFor(
-  projectType: 'backend' | 'frontend',
-): readonly string[] {
-  return projectType === 'frontend'
-    ? projectManagementFrontendWorkspaceSummaryPaths
-    : projectManagementWorkspaceSummaryPaths
-}
-
-export type ProjectAnalysisArtifactKind =
+type ProjectAnalysisArtifactKind =
   | 'qor_metrics'
   | 'qor_summary'
   | 'qor_hotspots'
   | 'sta_timing_issues'
 
-export interface ProjectAnalysisArtifactPolicy {
+interface ProjectAnalysisArtifactPolicy {
   requiredKinds: readonly ProjectAnalysisArtifactKind[]
   optionalKinds: readonly ProjectAnalysisArtifactKind[]
 }

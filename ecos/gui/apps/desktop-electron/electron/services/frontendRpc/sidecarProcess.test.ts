@@ -200,7 +200,6 @@ describe('EccRpcSidecarProcess', () => {
     let runtimeEnv: NodeJS.ProcessEnv = { PATH: '/tools/v1/bin' }
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       envProvider: async () => runtimeEnv,
       spawn,
     })
@@ -239,7 +238,8 @@ describe('EccRpcSidecarProcess', () => {
     const firstClient = await sidecar.start()
 
     const shutdown = sidecar.shutdown()
-    expect(firstChild.signals).toEqual(['SIGTERM'])
+    expect(firstChild.signals).toEqual([])
+    expect(firstChild.stdin.chunks[0].toString()).toContain('rpc.shutdown')
 
     const restart = sidecar.start()
     await new Promise((resolve) => setImmediate(resolve))
@@ -251,7 +251,7 @@ describe('EccRpcSidecarProcess', () => {
     const secondClient = await restart
     expect(secondClient).not.toBe(firstClient)
     expect(spawn).toHaveBeenCalledTimes(2)
-    expect(firstChild.stdin.chunks).toHaveLength(0)
+    expect(firstChild.stdin.chunks).toHaveLength(1)
   })
 
   it('reuses the live sidecar when a deferred shutdown is still settling', async () => {
@@ -259,7 +259,6 @@ describe('EccRpcSidecarProcess', () => {
     const spawn = vi.fn(() => child)
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       spawn,
     })
     const firstClient = await sidecar.start()
@@ -288,7 +287,6 @@ describe('EccRpcSidecarProcess', () => {
     let checksum = 'a'.repeat(64)
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       envProvider: async () => ({ ECOS_FE_RUNTIME_SHA256: checksum }),
       spawn,
     })
@@ -359,7 +357,6 @@ describe('EccRpcSidecarProcess', () => {
     let runtimeEnv: NodeJS.ProcessEnv = { PATH: '/tools/v1/bin' }
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       envProvider: async () => runtimeEnv,
       shutdownTimeoutMs: 25,
       spawn,
@@ -392,7 +389,6 @@ describe('EccRpcSidecarProcess', () => {
     let runtimeEnv: NodeJS.ProcessEnv = { PATH: '/tools/v1/bin' }
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       envProvider: async () => runtimeEnv,
       shutdownTimeoutMs: 25,
       spawn: () => child,
@@ -461,7 +457,6 @@ describe('EccRpcSidecarProcess', () => {
     const child = new FakeChild()
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       spawn: () => child,
     })
     await sidecar.start()
@@ -484,7 +479,6 @@ describe('EccRpcSidecarProcess', () => {
     const child = new FakeChild()
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       spawn: () => child,
     })
     await sidecar.start()
@@ -503,24 +497,6 @@ describe('EccRpcSidecarProcess', () => {
 
     expect(settled).toBe(false)
     child.emit('close', 0, null)
-    await expect(shutdown).resolves.toBeUndefined()
-  })
-
-  it('terminates the backend runtime without a management RPC', async () => {
-    const child = new FakeChild()
-    const sidecar = new EccRpcSidecarProcess({
-      ...explicitFrontendLaunch,
-      spawn: () => child,
-    })
-    await sidecar.start()
-
-    const shutdown = sidecar.shutdown()
-    await vi.waitFor(() => {
-      expect(child.signals).toEqual(['SIGTERM'])
-    })
-    expect(child.stdin.chunks).toEqual([])
-    child.emit('close', 0, null)
-
     await expect(shutdown).resolves.toBeUndefined()
   })
 
@@ -680,7 +656,6 @@ describe('EccRpcSidecarProcess', () => {
     const child = new FakeChild()
     const sidecar = new EccRpcSidecarProcess({
       ...explicitFrontendLaunch,
-      managementRpc: true,
       shutdownTimeoutMs: 25,
       spawn: () => child,
     })
@@ -697,18 +672,5 @@ describe('EccRpcSidecarProcess', () => {
     await expect(shutdown).resolves.toMatchObject({
       message: 'ECC RPC sidecar did not exit after SIGKILL.',
     })
-  })
-
-  it('force terminates the running sidecar with SIGKILL', async () => {
-    const child = new FakeChild()
-    const sidecar = new EccRpcSidecarProcess({
-      ...explicitFrontendLaunch,
-      spawn: () => child,
-    })
-    await sidecar.start()
-
-    await sidecar.forceShutdown()
-
-    expect(child.signals).toEqual(['SIGKILL'])
   })
 })

@@ -13,15 +13,8 @@ export * from './contracts/areaEstimate.ts'
 export {
   desktopApiEventChannels,
   desktopApiIpcChannels,
-  type DesktopApiEventChannel,
-  type DesktopApiIpcChannel,
 } from './constants/ipcChannels.ts'
-export type {
-  DesktopShutdownApi,
-  DesktopShutdownCleanupRequest,
-  DesktopShutdownState,
-  DesktopShutdownStatus,
-} from './contracts/shutdown.ts'
+export type { DesktopShutdownStatus } from './contracts/shutdown.ts'
 export type {
   DesktopFrontendWorkspaceTextsRequest,
   DesktopFrontendWorkspaceTextsResult,
@@ -35,16 +28,10 @@ export type {
   ProjectDoctorRepairResult,
   ProjectDoctorRepairStatus,
 } from './contracts/projectDoctor.ts'
-export type {
-  ProductCommandApi,
-  ProductCommandRequest,
-  ProductCommandResult,
-} from './contracts/productCommands.ts'
+export type { ProductCommandRequest } from './contracts/productCommands.ts'
 export type {
   WorkspaceCreationModel,
-  WorkspaceCreationModelApi,
   WorkspaceCreationModelRequest,
-  WorkspaceCreationParameter,
 } from './contracts/workspaceCreationModel.ts'
 export {
   WORKSPACE_FLOW_DEFAULTS,
@@ -53,7 +40,6 @@ export {
 export type { WorkspaceParameterCatalogEntry } from './contracts/parameterCatalog.ts'
 export {
   assertWorkspaceCreateMaxFanout,
-  CTS_MAX_FANOUT_ERROR,
   CTS_MAX_FANOUT_RANGE,
   isCtsMaxFanout,
 } from './contracts/ctsMaxFanout.ts'
@@ -63,7 +49,6 @@ export {
   workspaceParameterCatalogEntries,
 } from './contracts/parameterCatalog.ts'
 export type {
-  BackendWorkspaceApi,
   BackendWorkspaceArtifactContent,
   BackendWorkspaceArtifactRequest,
   BackendWorkspaceArtifactResult,
@@ -79,7 +64,6 @@ export type {
   FlowStepState,
   MetricComparison,
   MetricValue,
-  QorScore,
   QorStepSummary,
   ReadIssue,
   ReadSection,
@@ -89,16 +73,12 @@ export type {
   WorkspaceChecklistEvidence,
   WorkspaceConfigurationSummary,
   WorkspaceCongestionStatistic,
-  WorkspaceCommittedRevision,
   WorkspaceDashboardMetric,
   WorkspaceDatabaseFacts,
   WorkspaceDrcHotspot,
   WorkspaceDrcInsights,
   WorkspaceFlowInsightsSummary,
   WorkspaceFlowSummary,
-  WorkspaceFlowTrendMetric,
-  WorkspaceFlowTrendVerdict,
-  WorkspaceInstanceCompositionPoint,
   WorkspaceLvsInsights,
   WorkspacePhaseTable,
   WorkspaceOverviewCore,
@@ -106,20 +86,16 @@ export type {
   WorkspaceQorSummary,
   WorkspaceResultFreshness,
   WorkspaceRcxInsights,
-  WorkspaceStaCornerSummary,
   WorkspaceStaInsights,
   WorkspaceStaTimingIssue,
   WorkspaceStaTimingIssuesDetail,
-  WorkspaceStaTimingStage,
   WorkspaceTimingPathsDetail,
   WorkspaceTimingSummaryDetail,
-  WorkspaceStepAnalysis,
   WorkspaceStepDetail,
 } from './contracts/backendWorkspace.ts'
 export type * from './contracts/engineeringAnalysis.ts'
 export type {
   BackendProjectComparison,
-  BackendProjectComparisonApi,
   BackendProjectComparisonInvalidatedEvent,
   BackendProjectComparisonQueryResult,
   BackendProjectComparisonSelectResult,
@@ -127,16 +103,11 @@ export type {
   BackendProjectExecutionInvalidatedEvent,
   BackendProjectExecutionSnapshot,
   BackendProjectExecutionSnapshotResult,
-  BackendProjectFindingsIssueCode,
-  BackendProjectStepFindings,
-  BackendProjectStepFindingsResult,
   ProjectAnalysisArtifactStatus,
-  ProjectAnalysisAvailability,
   ProjectAnalysisReportItem,
   ProjectAnalysisSnapshot,
   ProjectAnalysisStepSnapshot,
   ProjectAnalysisStatus,
-  ProjectComparisonIdentity,
   ProjectQorAnalysisIntegrityIssue,
   ProjectQorBlockingIssue,
   ProjectQorCornerContext,
@@ -162,7 +133,6 @@ export type {
   ProjectQorTrendWorkspaceSummary,
   ProjectRecommendation,
   ProjectStepComparison,
-  ProjectStepWorkspaceResult,
   ProjectStepStatus,
   QorGateStatus,
   QorMetricCategory,
@@ -175,16 +145,11 @@ export type {
   ProjectWorkspaceFlowsRequest,
 } from './contracts/projectWorkspaceFlows.ts'
 export type {
-  DesignRuntimeApi,
   DesignRuntimeCancelRequest,
-  DesignRuntimeCancelResult,
   DesignRuntimeEvent,
   DesignRuntimeFlowRunRequest,
   DesignRuntimeFlowRunStepRequest,
   DesignRuntimeHelloResult,
-  DesignRuntimePingResult,
-  DesignRuntimeShutdownResult,
-  DesignRuntimeTargetRequest,
   DesignRuntimeWorkspaceCreateRequest,
   DesignRuntimeWorkspaceHandleRequest,
   DesignRuntimeWorkspaceInfoRequest,
@@ -195,23 +160,18 @@ export type {
 export type {
   DesktopApi,
   DesktopDirectoryDialogOptions,
-  DesktopFileDialogFilter,
   DesktopFileDialogOptions,
   DesktopSaveFileDialogOptions,
   DesktopRtlSourceDialogOptions,
   PickedRtlSources,
-  DesktopProjectDirectoryEntry,
   DesktopProjectManagementWorkspaceImportFailureCode,
   DesktopProjectManagementWorkspaceImportResult,
-  DesktopProjectManagementWorkspaceStepConfigurationRequest,
-  DesktopProjectManagementWorkspaceStepConfigurationResult,
   DesktopProjectTextFileChunk,
   DesktopProjectTextFileTail,
   DesktopSettingsValue,
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerOpenStatus,
-  GdsViewerFindStepRequest,
   GdsViewerFindStepResult,
   GdsViewerOpenRequest,
   GdsViewerOpenResult,
@@ -221,40 +181,25 @@ export type {
   ScannedRtlDirectory,
   HdlModuleDiscoveryRequest,
   HdlModuleDiscoveryResult,
-  HdlModuleDiscoveryStatus,
   VersionInfo,
   WorkspaceDirectoryReplacement,
   WorkspaceOpenOrFocusResult,
 } from './contracts/desktopApi.ts'
 export {
-  ECC_CATALOG_END_STEP,
-  ECC_DEFAULT_STEP_TOOLS,
   ECC_FLOW_STEPS,
-  ECC_FLOW_STEP_SET,
-  ECC_PERSISTED_STEP_NAMES,
   flowStepNameMatches,
   persistedStepName,
   rtl2gdsRangeIncludesEmir,
-  type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
 export {
   ECC_POST_HARDEN_STEPS,
   ECC_POST_HARDEN_STEP_DIRECTORIES,
   ECC_STEP_DIRECTORIES,
-  ECC_STEP_FLOW_INDEX,
   eccStaTimingIssuesPath,
   eccStepAnalysisPaths,
-  eccStepDirectoryBase,
-  eccStepDirectoryCanonical,
-  eccStepLegacyDirectory,
-  isEccFlowStepName,
   resolveEccStepDirectory,
-  resolveEccStepName,
 } from './contracts/eccStepDirectories.ts'
-export type {
-  EccFlowStepDirectoryRecord,
-  EccStepDirectoryRow,
-} from './contracts/eccStepDirectories.ts'
+export type { EccFlowStepDirectoryRecord } from './contracts/eccStepDirectories.ts'
 export type {
   QorReportBottleneckClass,
   QorReportCriticalPathAnatomy,
@@ -301,22 +246,12 @@ export type {
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
   EccLayoutEditPatch,
-  EccLayoutEditDiagnostic,
-  EccLayoutEditSummary,
   EccLayoutEditApplyRequest,
   EccLayoutEditApplyResult,
   EccLayoutEditVerifyRequest,
   EccLayoutEditVerifyResult,
   EccLayoutEditResetRequest,
   EccLayoutEditResetResult,
-  EccMacroLayoutEditApplyRequest,
-  EccMacroLayoutEditApplyResult,
-  EccLayoutEditBeginRequest,
-  EccLayoutEditBeginResult,
-  EccLayoutEditDiscardRequest,
-  EccLayoutEditDiscardResult,
-  EccLayoutEditSaveRequest,
-  EccLayoutEditSaveResult,
   EccBackgroundOperation,
   EccBackgroundFinalization,
   EccBackgroundWorkspaceCreation,
@@ -328,36 +263,23 @@ export type {
   EccEngineeringAnalysisArtifactRef,
   EccEngineeringMetric,
   EccEngineeringSnapshot,
-  EccHotspotPreview,
-  EccHotspotPreviewEntry,
   EccQorSnapshotCriticalPathAnatomy,
-  EccQorSnapshotDiagnosis,
-  EccQorSnapshotDiagnosisIntervention,
-  EccQorSnapshotDimension,
-  EccQorSnapshotDimensionState,
   EccQorSnapshotExtension,
-  EccQorSnapshotFeasibilityGate,
   EccQorSnapshotPreRouteEarlyWarning,
   EccQorSnapshotPrescription,
   EccQorSnapshotPriorsSource,
   EccQorSnapshotStageTrajectory,
   EccQorSnapshotStageTrajectoryPoint,
   EccPersistedEngineeringSnapshot,
-  EccSnapshotArtifactDescriptor,
   EccSnapshotChecklistItem,
   EccSnapshotChecklistProjection,
   EccTimingPreview,
-  EccTimingPreviewIssue,
-  EccRuntimeApi,
   EccRuntimeError,
   EccRuntimeEvent,
   EccRuntimeInterruptibility,
   EccRuntimeOperation,
-  EccRuntimeOperationKind,
   EccRuntimeOperationRequest,
   EccRuntimeOperationState,
-  EccRuntimeProtocolEvent,
-  EccRuntimeProtocolPayload,
   EccCandidateCapabilitiesRequest,
   EccCandidateCapabilitiesResult,
   EccCandidatePatchItem,
@@ -368,9 +290,6 @@ export type {
   EccRuntimeStartStepRequest,
   EccRuntimeStepSnapshot,
   EccSignoffReviewDetail,
-  EccSignoffReviewDetailKind,
-  EccSignoffReviewGroup,
-  EccSignoffReviewRisk,
   EccSignoffReviewStatus,
   EccWorkspaceCloseResult,
   EccWorkspaceCreateRequest,
@@ -385,10 +304,6 @@ export type {
   SignoffAdditionalFile,
   EccWorkspaceHandleRequest,
   EccWorkspaceRefreshConfigRequest,
-  EccSignoffLineageHop,
-  EccSignoffPackageScope,
-  EccSignoffProvenance,
-  EccSignoffResolvedStep,
   EccWorkspaceInspectSignoffResult,
   EccWorkspaceInfoRequest,
   EccWorkspaceInfoResult,
@@ -401,7 +316,6 @@ export type {
   EccWorkspaceStepConfigurationReadRequest,
   EccWorkspaceStepConfigurationReadResult,
   EccWorkspaceStepOutputArtifact,
-  EccWorkspaceStepOutputEntry,
   EccWorkspaceStepOutputsResult,
   EccWorkspaceCreateValidationRequest,
   EccWorkspaceCreateValidationResult,
@@ -412,42 +326,26 @@ export type {
   EccWorkspaceRuntimeSnapshot,
 } from './contracts/eccRuntime.ts'
 export {
-  ENGINEERING_SNAPSHOT_ARTIFACT_LIMIT,
-  ENGINEERING_SNAPSHOT_CHECKLIST_LIMIT,
   ENGINEERING_SNAPSHOT_MAX_BYTES,
-  ENGINEERING_SNAPSHOT_SCHEMA_VERSION,
   SNAPSHOT_IDENTITY_MISMATCH,
   SNAPSHOT_REBUILD_REQUIRED,
   classifyWorkspaceOpenError,
   parseEngineeringSnapshotJson,
   validateEngineeringSnapshot,
-  type EngineeringSnapshotEnvelope,
-  type EngineeringSnapshotIssue,
-  type EngineeringSnapshotSections,
   type EngineeringSnapshotValidationResult,
   type WorkspaceOpenSnapshotErrorCode,
 } from './utils/engineeringSnapshot.ts'
 export {
   advisoryStepHasAnomaly,
   isAdvisoryChecklistStep,
-  isAdvisoryFlowCompletedFinding,
   reconcileAdvisoryChecklistFindings,
-  reconcileAdvisorySignoffAssessment,
   reconcileAdvisoryStepChecklistStatus,
 } from './utils/advisoryChecklist.ts'
 export { engineeringSnapshotMetricStep } from './utils/engineeringMetricStep.ts'
-export {
-  QOR_SCORE_BAND_GREEN_MIN,
-  QOR_SCORE_BAND_ORANGE_MIN,
-  QOR_SCORE_BAND_YELLOW_MIN,
-  qorScalarStatusForScore,
-  qorScalarStatusLabel,
-  type QorScalarStatus,
-} from './utils/qorScoreBands.ts'
+export { qorScalarStatusForScore, type QorScalarStatus } from './utils/qorScoreBands.ts'
 export type {
   ResourceAction,
   ResourceImportLocalRequest,
-  ResourceImportPdkRequest,
   ResourceInfo,
   ResourceInstallRequest,
   ResourceMirrorMode,
@@ -455,11 +353,9 @@ export type {
   ResourceList,
   MpcSpecReadResult,
   ResourceOperationResult,
-  ResourceStalenessErrorPayload,
   ResourceStalenessItem,
   ResourceStatus,
   ResourceType,
-  ResourceUpdateCheckItem,
   ResourceUpdateCheckResult,
   ResourceUpdateKind,
   ResourceUpdatesDetectedEvent,
@@ -480,7 +376,6 @@ export type {
   CliInstallSelfCheck,
   CliInstallSource,
   CliInstallState,
-  CliInstallStatus,
   CliInstallerProgressEvent,
   CliManagedInstallSource,
 } from './contracts/cliInstaller.ts'
@@ -501,10 +396,8 @@ export {
   appMenuActionIds,
   desktopMenuEventIds,
   type AppMenuAction,
-  type DesktopEventUnsubscribe,
   type DesktopMenuEventId,
 } from './contracts/desktopEvents.ts'
-export type { DesktopErrorCode, DesktopErrorShape } from './contracts/errors.ts'
 export type {
   ManualPdkConfiguration,
   PdkBinding,
@@ -513,8 +406,6 @@ export type {
   PdkInstallationRecord,
   PdkInstallationSnapshot,
   PdkLocateRequest,
-  PdkOwnership,
-  PdkProjectRequest,
   PdkReadiness,
   PdkRequirement,
   PdkResolveBindingRequest,
@@ -523,16 +414,9 @@ export type {
 export type {
   EccPdkOverrides,
   EccWorkspacePdkConfigPersist,
-  ProjectEccPdkConfig,
   ProjectEccPdkConfigReadResult,
   ProjectEccPdkConfigWriteRequest,
 } from './contracts/projectEccConfig.ts'
-export type {
-  DesktopFailure,
-  DesktopResult,
-  DesktopSuccess,
-  VoidDesktopResult,
-} from './types/desktop.ts'
 export type {
   DesignTool,
   WorkspaceConfig,
@@ -543,7 +427,6 @@ export type {
 export type {
   WorkspaceDesignFileAddResult,
   WorkspaceDesignFileEntry,
-  WorkspaceDesignFileSkip,
 } from './types/designFiles.ts'
 export type {
   WorkspaceResourceFile,
@@ -556,29 +439,18 @@ export type {
 } from './types/workspaceResources.ts'
 export {
   isAbsoluteLocalPath,
-  isWindowsDrivePath,
   joinLocalPath,
   LocalPathOutsideRootError,
   normalizeLocalPath,
   resolveContainedLocalPath,
-  resolveProjectFileAbsolutePath,
 } from './utils/localPath.ts'
 export { isHdlFilePath } from './utils/hdlPath.ts'
 export { isVerilogIdentifier } from './utils/verilogIdentifier.ts'
-export { normalizeParameterKey, normalizeParameterKeys } from './utils/parameterKeys.ts'
 export {
   projectAnalysisArtifactPolicy,
-  projectManagementFrontendWorkspaceStepAnalysisSpecs,
   projectManagementFrontendWorkspaceSummaryPaths,
   projectManagementStaTimingIssuesPath,
   projectManagementWorkspaceStepAnalysisSpecs,
-  projectManagementWorkspaceSummaryPaths,
-  projectManagementWorkspaceSummaryPathsFor,
-} from './utils/projectManagementSummary.ts'
-export type {
-  ProjectAnalysisArtifactKind,
-  ProjectAnalysisArtifactPolicy,
-  ProjectManagementStepAnalysisSpec,
 } from './utils/projectManagementSummary.ts'
 export {
   checklistDisplayState,
@@ -600,20 +472,15 @@ export {
   DEFAULT_ICS55_VERSION,
   DEFAULT_ICS55_DATA_VERSION,
 } from './constants/pdk.ts'
-export type { ValidatedMpcSpec, ValidatedMpcSpecDesign } from './utils/mpcSpec.ts'
 export {
-  flowStepCanonicalIds,
   flowStepDefinition,
-  flowStepLabel,
   flowStepRegistry,
   eccFlowStepKey,
   eccCliFlowStepId,
   isLayoutFlowStep,
   isObsoleteFlowStepName,
   normalizeFlowState,
-  normalizeFlowStepName,
 } from './utils/flowStepRegistry.ts'
-export type { FlowStepDefinition } from './utils/flowStepRegistry.ts'
 export {
   normalizeProjectManifestFlowStep,
   normalizeProjectManifestStage,
@@ -623,7 +490,6 @@ export {
   projectManifestFlowSteps,
   projectManifestFrontendFlowSteps,
   isProjectManifestType,
-  projectManifestProfileFor,
   sameProjectManifestFlowStep,
 } from './utils/projectManifest.ts'
 export type {
@@ -631,22 +497,15 @@ export type {
   ProjectManifestType,
   ProjectManifestStage,
   ProjectManifestFrontendFlowStep,
-  EccProjectManifestWorkspace,
   ProjectManifest,
   ProjectManifestBaseDesign,
   ProjectManifestFlowStep,
-  ProjectManifestMetricSummary,
   ProjectManifestMpc,
-  ProjectManifestMpcDesign,
   ProjectManifestMutation,
   ProjectManifestMutationRequest,
   ProjectManifestMutationResult,
-  ProjectManifestProfile,
   ProjectRuntimeProcessEntry,
-  ProjectManifestReplacementBackupInput,
   ProjectManifestWorkspace,
-  ProjectManifestWorkspaceImportInput,
-  ProjectManifestWorkspaceRegistrationInput,
   ProjectManifestWorkspaceStatus,
 } from './utils/projectManifest.ts'
 export {
@@ -657,50 +516,26 @@ export {
   recordReplacementBackupInManifest,
   registerWorkspaceInManifest,
   serializeProjectManifest,
-  setQorBaselineInManifest,
 } from './utils/frontendProjectManifest.ts'
 export type {
-  ClockMetrics,
-  CongestionMetrics,
-  CornerTimingRecord,
-  DesignInfo,
   DesignReportData,
   DesignReportExportOptions,
   DesignReportFormat,
-  DesignReportWarning,
-  EvidenceProvenanceRecord,
-  ExecutionMetrics,
-  PhysicalMetrics,
-  PowerMetrics,
-  RoutingMetrics,
-  StageExecutionRecord,
-  TimingMetrics,
-  VerificationMetrics,
 } from './contracts/designReport.ts'
 export {
   canonicalizeStageName,
   extractDesignReportData,
-  formatDuration,
   parsePowerRpt,
   parseQorSummaryRpt,
   parseRuntimeSeconds,
-  type ExtractDesignReportInput,
   type ParsedPowerMetrics,
   type ParsedQorSummaryMetrics,
 } from './utils/designReportExtract.ts'
-export {
-  formatCsvReport,
-  formatLatexReport,
-  formatMarkdownReport,
-  formatTextReport,
-  formatTypstReport,
-  generateDesignReport,
-} from './utils/designReportFormatters/index.ts'
+export { generateDesignReport } from './utils/designReportFormatters/index.ts'
 export {
   normalizeFrontendDesignKind,
   frontendDesignKindFromConfig,
   frontendFlowSteps,
-  genericRtlFlowSteps,
   type FrontendDesignKind,
 } from './utils/frontendDesign'
 
@@ -722,9 +557,6 @@ export type {
 export {
   BUILTIN_DESIGN_TEMPLATES,
   getDesignTemplate,
-  validateDesignTemplate,
-  type DesignTemplate,
-  type DesignTemplateFile,
   type DesignTemplateId,
 } from './utils/designTemplates.ts'
 export * from './contracts/diagnostics.ts'

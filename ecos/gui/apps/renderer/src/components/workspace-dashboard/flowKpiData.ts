@@ -1,4 +1,3 @@
-import type { FlowInsightsModuleId } from '@/components/flow-insights/flowInsightsModule'
 import type { MessageKey } from '@/i18n'
 import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
 import type {
@@ -9,6 +8,15 @@ import type {
 import type { StepDetailsModel } from '@/components/flow-insights/stepDetails'
 import { formatQorScore, qorScoreTone } from '@/components/home/qorComparisonData'
 
+export type FlowInsightsModuleId =
+  | 'power'
+  | 'emir'
+  | 'lvs'
+  | 'antenna'
+  | 'resources'
+  | 'db-trends'
+  | 'drc'
+  | 'timing'
 export type FlowKpiTarget = 'qor' | 'checklist' | FlowInsightsModuleId
 
 interface FlowKpiInput {

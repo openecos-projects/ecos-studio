@@ -98,10 +98,6 @@ async function declareExternalWorkspace(
 }
 
 function createReadService(
-  readStepConfiguration?: (
-    workspacePath: string,
-    step: string,
-  ) => Promise<import('@ecos-studio/shared').EccWorkspaceStepConfigurationReadResult>,
   readWorkspaceConfiguration?: (
     workspacePath: string,
   ) => Promise<import('./projectManagementReadService').ProjectWorkspaceConfiguration>,
@@ -117,7 +113,6 @@ function createReadService(
           projectRoot,
         ),
     },
-    readStepConfiguration,
     readWorkspaceConfiguration,
   )
 }
@@ -145,7 +140,7 @@ describe('ProjectManagementReadService', () => {
     ])
   })
 
-  it('reads step configuration from an exactly declared external workspace', async () => {
+  it('limits external snapshot reads to the declared workspace', async () => {
     const container = await mkdtemp(join(tmpdir(), 'ecos-project-external-read-'))
     temporaryDirectories.push(container)
     const projectRoot = join(container, 'project')
@@ -179,33 +174,23 @@ describe('ProjectManagementReadService', () => {
     }
     await writeFile(join(projectRoot, 'project.json'), JSON.stringify(manifest))
     await writeFile(join(workspaceRoot, 'home', 'flow.json'), '{"steps":[]}')
-    const readStepConfiguration = vi.fn().mockResolvedValue({
-      options: {},
-      step: 'CTS',
-      stepId: 'CTS',
-      status: 'available',
-      workspaceId: 'recovered',
-      workspaceRevision: 1,
-    })
-    const service = createReadService(readStepConfiguration)
+    const service = createReadService()
 
     await expect(service.readManifest(projectRoot)).resolves.toMatchObject({
       workspaces: [{ workspace_id: 'recovered' }],
     })
     await expect(
-      service.readWorkspaceStepConfiguration({
+      service.readEngineeringSnapshot({
         projectRoot,
-        step: 'CTS',
         workspacePath: workspaceRoot,
       }),
-    ).resolves.toMatchObject({ step: 'CTS' })
+    ).resolves.toMatchObject({ issue: { code: 'ENGINEERING_SNAPSHOT_MISSING' } })
     await expect(
-      service.readWorkspaceStepConfiguration({
+      service.readEngineeringSnapshot({
         projectRoot,
-        step: 'CTS',
         workspacePath: join(container, 'external'),
       }),
-    ).rejects.toThrow('not declared')
+    ).resolves.toMatchObject({ issue: { code: 'WORKSPACE_PATH_OUTSIDE_PROJECT' } })
   })
 
   it('keeps declared workspaces readable when another external workspace is missing', async () => {
@@ -218,26 +203,14 @@ describe('ProjectManagementReadService', () => {
       workspace_path: join(projectRoot, '..', 'missing-external'),
     })
     await writeFile(join(projectRoot, 'project.json'), JSON.stringify(content))
-    const readStepConfiguration = vi.fn().mockResolvedValue({
-      options: {},
-      step: 'CTS',
-      stepId: 'CTS',
-      status: 'available',
-      workspaceId: 'ws_0001',
-      workspaceRevision: 1,
-    })
-    const service = createReadService(readStepConfiguration)
+    const service = createReadService()
 
     await expect(service.readManifest(projectRoot)).resolves.toMatchObject({
       workspaces: [{ workspace_id: 'ws_0001' }, { workspace_id: 'missing' }],
     })
     await expect(
-      service.readWorkspaceStepConfiguration({
-        projectRoot,
-        step: 'CTS',
-        workspacePath: workspaceRoot,
-      }),
-    ).resolves.toMatchObject({ step: 'CTS' })
+      service.readEngineeringSnapshot({ projectRoot, workspacePath: workspaceRoot }),
+    ).resolves.toMatchObject({ issue: { code: 'ENGINEERING_SNAPSHOT_MISSING' } })
   })
 
   it('derives the project root from the selected manifest directory', async () => {
@@ -265,7 +238,6 @@ describe('ProjectManagementReadService', () => {
           throw new Error('manifest load is unused')
         },
       },
-      undefined,
       undefined,
       access,
     )
@@ -303,10 +275,9 @@ describe('ProjectManagementReadService', () => {
       },
     })
 
-    const manifest = await createReadService(
-      undefined,
-      readWorkspaceConfiguration,
-    ).readManifest(projectRoot)
+    const manifest = await createReadService(readWorkspaceConfiguration).readManifest(
+      projectRoot,
+    )
 
     expect(readWorkspaceConfiguration).toHaveBeenCalledWith(workspaceRoot)
     expect(manifest?.base_design).toMatchObject({
@@ -315,21 +286,6 @@ describe('ProjectManagementReadService', () => {
       sdc: 'timing_constraints_template.tcl',
       top_module: 'gcd_top',
     })
-  })
-
-  it('rejects undeclared workspaces for Step Configuration reads', async () => {
-    const { projectRoot } = await createProject()
-    const undeclaredWorkspace = join(projectRoot, 'ws_0002')
-    await mkdir(undeclaredWorkspace)
-    const service = createReadService(vi.fn())
-
-    await expect(
-      service.readWorkspaceStepConfiguration({
-        projectRoot,
-        step: 'CTS',
-        workspacePath: undeclaredWorkspace,
-      }),
-    ).rejects.toThrow('not declared')
   })
 
   it('throws ENOTDIR when the project root exists but is not a directory', async () => {
@@ -417,35 +373,6 @@ describe('ProjectManagementReadService', () => {
     await expect(service.listProjectEntries(emptyRoot)).rejects.toThrow(
       'Project manifest does not exist.',
     )
-  })
-
-  it('reads Step Options through the ECC domain reader', async () => {
-    const { projectRoot, workspaceRoot } = await createProject()
-    const readStepConfiguration = vi.fn().mockResolvedValue({
-      options: { cts_buf_list: 'BUF' },
-      status: 'available',
-      step: 'CTS',
-      stepId: 'CTS',
-      workspaceId: 'workspace-1',
-      workspaceRevision: 1,
-    })
-    const service = createReadService(readStepConfiguration)
-
-    await expect(
-      service.readWorkspaceStepConfiguration({
-        projectRoot,
-        step: 'CTS',
-        workspacePath: workspaceRoot,
-      }),
-    ).resolves.toEqual({
-      options: { cts_buf_list: 'BUF' },
-      step: 'CTS',
-      stepId: 'CTS',
-      status: 'available',
-      workspaceId: 'workspace-1',
-      workspaceRevision: 1,
-    })
-    expect(readStepConfiguration).toHaveBeenCalledWith(workspaceRoot, 'CTS')
   })
 
   it('reads and validates one persisted Engineering Snapshot without a Runtime session', async () => {

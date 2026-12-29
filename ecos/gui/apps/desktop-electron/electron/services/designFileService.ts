@@ -234,10 +234,3 @@ export async function removeWorkspaceDesignFile(
     managedInWorkspace: isPathWithinRoot(resolvedPath, originDir),
   }
 }
-
-export async function readWorkspaceFilelistPath(
-  projectRoot: string,
-): Promise<string | null> {
-  const filelistPath = getWorkspaceFilelistPath(projectRoot)
-  return (await pathExists(filelistPath)) ? filelistPath : null
-}

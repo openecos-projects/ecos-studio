@@ -35,7 +35,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
   const creations = ref<EccBackgroundWorkspaceCreation[]>([])
   const generation = ref(-1)
   const issue = ref<string | null>(null)
-  const loading = ref(false)
   const shutdownStatus = ref<DesktopShutdownStatus>(idleShutdownStatus())
   const hiddenProjectRoots = ref<string[]>([])
   let requestSequence = 0
@@ -67,7 +66,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     const runtime = getDesktopApi().ecc?.runtime
     if (!runtime) return
     const sequence = ++requestSequence
-    loading.value = true
     try {
       const projection = await runtime.operationProjection()
       if (sequence !== requestSequence || projection.generation < generation.value) return
@@ -116,8 +114,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
       if (sequence !== requestSequence) return
       issue.value = error instanceof Error ? error.message : String(error)
       setBackendFlowProjectionReady(false)
-    } finally {
-      if (sequence === requestSequence) loading.value = false
     }
   }
 
@@ -170,7 +166,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     creations.value = []
     hiddenProjectRoots.value = []
     issue.value = null
-    loading.value = false
     shutdownStatus.value = idleShutdownStatus()
   }
 
@@ -260,32 +255,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     })
     if (!('recovered' in result) || !result.recovered) {
       throw new Error('The final Workspace snapshot is still unavailable.')
-    }
-    await refresh()
-  }
-
-  async function continueCreation(creationId: string): Promise<void> {
-    const result = await getDesktopApi().productCommands.execute({
-      command: 'workspace.continueCreation',
-      payload: { creationId },
-    })
-    if (!('recovered' in result) || !result.recovered) {
-      throw new Error(
-        'issue' in result && result.issue
-          ? result.issue
-          : 'Workspace initialization could not continue.',
-      )
-    }
-    await refresh()
-  }
-
-  async function abandonCreation(creationId: string): Promise<void> {
-    const result = await getDesktopApi().productCommands.execute({
-      command: 'workspace.abandonCreation',
-      payload: { creationId },
-    })
-    if (!('abandoned' in result) || !result.abandoned) {
-      throw new Error('Workspace recovery record could not be abandoned.')
     }
     await refresh()
   }
@@ -384,7 +353,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     activeCount,
     runnerSessions,
     refreshRunnerSessions,
-    abandonCreation,
     cancelOperation,
     cancelShutdown,
     creations,
@@ -393,8 +361,6 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     forgetProject,
     generation,
     issue,
-    continueCreation,
-    loading,
     markCancellationRequested,
     operationForWorkspace,
     operations,

@@ -6,7 +6,6 @@ import { runFastcheck } from '../fastcheckService'
 import { applyRtlPatch } from '../rtlPatch'
 import type {
   WorkspaceFastcheckRequest,
-  WorkspaceRtlPatch,
   CopilotRtlDiffProposal,
   CopilotMacroPlacementProposal,
   DiscoveredLocalConfig,
@@ -424,10 +423,6 @@ export class CopilotService {
       caller.sender.isDestroyed()
     )
       throw Error('Active project required')
-  }
-  async applyWorkspaceRtlPatch(caller: CopilotCaller, input: WorkspaceRtlPatch) {
-    await this.requireProject(caller, input.projectRoot)
-    return await (this.options.applyRtlPatch ?? applyRtlPatch)(input)
   }
   async runWorkspaceFastcheck(caller: CopilotCaller, input: WorkspaceFastcheckRequest) {
     await this.requireProject(caller, input.projectRoot)

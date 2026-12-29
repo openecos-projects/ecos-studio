@@ -80,8 +80,6 @@ export const desktopApiIpcChannels = {
   projectManagementReadFrontendWorkspaceTexts:
     'project-management:read-frontend-workspace-texts',
   projectManagementListEntries: 'project-management:list-entries',
-  projectManagementReadWorkspaceStepConfiguration:
-    'project-management:read-workspace-step-configuration',
   projectManagementImportWorkspace: 'project-management:import-workspace',
   projectManagementCheckConsistency: 'project-management:check-consistency',
   projectManagementRepairConsistency: 'project-management:repair-consistency',
@@ -97,7 +95,6 @@ export const desktopApiIpcChannels = {
   backendProjectComparisonGetComparison: 'backend-project-comparison:get-comparison',
   backendProjectComparisonGetExecutionSnapshot:
     'backend-project-comparison:get-execution-snapshot',
-  backendProjectComparisonGetStepFindings: 'backend-project-comparison:get-step-findings',
   backendProjectComparisonRefreshComparison:
     'backend-project-comparison:refresh-comparison',
   dialogOpenFrontend: 'dialog:open-frontend',
@@ -133,7 +130,6 @@ export const desktopApiIpcChannels = {
   workspaceResetLayoutEdits: 'workspace:reset-layout-edits',
   workspaceReadLayoutEditSummary: 'workspace:read-layout-edit-summary',
   workspaceReadOptionalProjectTextFile: 'workspace:read-optional-project-text-file',
-  workspaceReadProjectTextFileTail: 'workspace:read-project-text-file-tail',
   workspaceReadOptionalProjectTextFileTail:
     'workspace:read-optional-project-text-file-tail',
   workspaceReadOptionalProjectTextFileChunk:
@@ -142,7 +138,6 @@ export const desktopApiIpcChannels = {
   workspaceUpdateFrontendReview: 'workspace:update-frontend-review',
   workspaceWriteProjectTextFile: 'workspace:write-project-text-file',
   workspaceImportMacroLocationFile: 'workspace:import-macro-location-file',
-  workspaceListProjectDirectory: 'workspace:list-project-directory',
   workspacePathExists: 'workspace:path-exists',
   workspaceDiscardFailedWorkspaceCreate: 'workspace:discard-failed-workspace-create',
   workspaceDeleteEngineeringSnapshot: 'workspace:delete-engineering-snapshot',
@@ -169,7 +164,6 @@ export const desktopApiIpcChannels = {
   resourcesGetMirrorPreference: 'resources:get-mirror-preference',
   resourcesSetMirrorPreference: 'resources:set-mirror-preference',
   resourcesList: 'resources:list',
-  resourcesGet: 'resources:get',
   resourcesReadMpcSpec: 'resources:read-mpc-spec',
   resourcesInstall: 'resources:install',
   resourcesUpdate: 'resources:update',
@@ -177,9 +171,7 @@ export const desktopApiIpcChannels = {
   resourcesUninstall: 'resources:uninstall',
   resourcesValidatePdk: 'resources:validate-pdk',
   resourcesRemovePdkReference: 'resources:remove-pdk-reference',
-  resourcesImportPdkPath: 'resources:import-pdk-path',
   resourcesImportLocalPath: 'resources:import-local-path',
-  resourcesRefreshRegistry: 'resources:refresh-registry',
   resourcesCheckUpdates: 'resources:check-updates',
   pdkInventoryList: 'pdk-inventory:list',
   pdkInventoryImport: 'pdk-inventory:import',
@@ -189,7 +181,6 @@ export const desktopApiIpcChannels = {
   projectEccConfigRead: 'project-ecc-config:read',
   projectEccConfigWrite: 'project-ecc-config:write',
   applyMacroProposal: 'copilot:applyMacroProposal',
-  workspaceApplyRtlPatch: 'workspace:apply-rtl-patch',
   workspaceRunFastcheck: 'workspace:run-fastcheck',
   applyRtlProposal: 'copilot:applyRtlProposal',
   runFastcheck: 'copilot:runFastcheck',
@@ -206,7 +197,6 @@ export const desktopApiIpcChannels = {
   copilotCreateThread: 'copilot:createThread',
   copilotSelectThread: 'copilot:selectThread',
   copilotDeleteThread: 'copilot:deleteThread',
-  copilotConfirmProposal: 'copilot:confirmProposal',
   copilotConfirmProjectConfigProposal: 'copilot:confirmProjectConfigProposal',
   copilotConfirmTuningLaunchProposal: 'copilot:confirmTuningLaunchProposal',
   copilotDismissProposal: 'copilot:dismissProposal',
@@ -225,9 +215,6 @@ export const desktopApiIpcChannels = {
   cliInstallerInstall: 'cli-installer:install',
   cliInstallerUninstall: 'cli-installer:uninstall',
   designRuntimeCancel: 'design-runtime:cancel',
-  designRuntimeRpcHello: 'design-runtime:rpc-hello',
-  designRuntimeRpcPing: 'design-runtime:rpc-ping',
-  designRuntimeRpcShutdown: 'design-runtime:rpc-shutdown',
   designRuntimeFrontendCatalog: 'design-runtime:frontend-catalog',
   designRuntimeFrontendValidateConfig: 'design-runtime:frontend-validate-config',
   designRuntimeWorkspaceCreate: 'design-runtime:workspace-create',
@@ -245,8 +232,6 @@ export const desktopApiIpcChannels = {
   chipViewerIsOpen: 'chip-viewer:is-open',
   chipViewerFocusTarget: 'chip-viewer:focus-target',
   chipViewerSetTheme: 'chip-viewer:set-theme',
-  chipViewerNotifySnapshotUpdating: 'chip-viewer:notify-snapshot-updating',
-  chipViewerReloadSnapshot: 'chip-viewer:reload-snapshot',
   chipViewerSetOverlay: 'chip-viewer:set-overlay',
   chipViewerVisualFocusTarget: 'chip-viewer:visual-focus-target',
   chipViewerCaptureViewport: 'chip-viewer:capture-viewport',
@@ -299,9 +284,3 @@ export const desktopApiEventChannels = {
   shellData: 'shell:data',
   shellExit: 'shell:exit',
 } as const
-
-export type DesktopApiIpcChannel =
-  (typeof desktopApiIpcChannels)[keyof typeof desktopApiIpcChannels]
-
-export type DesktopApiEventChannel =
-  (typeof desktopApiEventChannels)[keyof typeof desktopApiEventChannels]

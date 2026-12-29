@@ -4,9 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildMacroStagingManifest,
   DefComponentScanner,
-  isMacroPlacementStep,
   parseBlockMasters,
-  parseDefComponents,
   readDefComponents,
   serializeMacroStagingManifest,
 } from './chipViewerMacroStaging'
@@ -19,6 +17,12 @@ const MASTERS_TSV = [
   'ANALOG_PAD\tPAD\tpad\t\t0\t0\t20000\t20000\t16\t0',
   'SOFT_BLK\tBLOCK SOFT\tsite9\tY\t0\t0\t9000\t7000\t12\t0',
 ].join('\n')
+
+function scanComponents(text: string) {
+  const scanner = new DefComponentScanner()
+  scanner.push(text)
+  return scanner.finish()
+}
 
 function defWithComponents(components: string): string {
   return [
@@ -40,28 +44,6 @@ function defWithComponents(components: string): string {
     'END DESIGN',
   ].join('\n')
 }
-
-describe('isMacroPlacementStep', () => {
-  it.each([
-    'pre_floorplan',
-    'macro_placement',
-    'pre-floorplan',
-    'macro-placement',
-    'Pre Floorplan',
-    'Macro Placement',
-    'preFloorplan',
-    'macroPlacement',
-    ' prefloorplan ',
-    ' MACROPLACEMENT ',
-    'PRE_FLOORPLAN',
-  ])('accepts macro edit step "%s"', (step) => {
-    expect(isMacroPlacementStep(step)).toBe(true)
-  })
-
-  it.each(['placement', 'routing', 'postFloorplan'])('rejects step "%s"', (step) => {
-    expect(isMacroPlacementStep(step)).toBe(false)
-  })
-})
 
 describe('readDefComponents', () => {
   it('decompresses gzip payloads detected by magic bytes regardless of suffix', async () => {
@@ -136,9 +118,9 @@ describe('readDefComponents', () => {
   })
 })
 
-describe('parseDefComponents', () => {
+describe('DefComponentScanner', () => {
   it('parses units, die area, and unplaced components spanning lines', () => {
-    const parsed = parseDefComponents(
+    const parsed = scanComponents(
       defWithComponents(
         [
           '    - u_rom01 ROM_16x8',
@@ -167,14 +149,14 @@ describe('parseDefComponents', () => {
   })
 
   it('ignores pin entries after the components section', () => {
-    const parsed = parseDefComponents(defWithComponents('    - u_rom01 ROM_16x8 ;'))
+    const parsed = scanComponents(defWithComponents('    - u_rom01 ROM_16x8 ;'))
 
     expect(parsed.components).toHaveLength(1)
     expect(parsed.components[0].name).toBe('u_rom01')
   })
 
   it('dispatches several statements that share one line', () => {
-    const parsed = parseDefComponents(
+    const parsed = scanComponents(
       [
         'VERSION 5.8 ;',
         'UNITS DISTANCE MICRONS 1000 ;',
@@ -198,7 +180,7 @@ describe('parseDefComponents', () => {
           `    - u_macro_${index} SRAM_64x32 + FIXED ( ${1000 + index} 2000 ) ${orient} ;`,
       )
       .join('\n')
-    const parsed = parseDefComponents(defWithComponents(components))
+    const parsed = scanComponents(defWithComponents(components))
 
     expect(parsed.components.map((component) => component.placed)).toEqual(
       orientations.map(() => true),
@@ -215,7 +197,7 @@ describe('parseDefComponents', () => {
   })
 
   it('skips unknown property groups inside component entries', () => {
-    const parsed = parseDefComponents(
+    const parsed = scanComponents(
       defWithComponents(
         '    - u_sram01 SRAM_64x32 + SOURCE DIST + WEIGHT 12 + PLACED ( 400 800 ) N ;',
       ),
@@ -234,7 +216,7 @@ describe('parseDefComponents', () => {
   })
 
   it('marks components with explicit UNPLACED status unplaced', () => {
-    const parsed = parseDefComponents(
+    const parsed = scanComponents(
       defWithComponents('    - u_sram01 SRAM_64x32 + UNPLACED ;'),
     )
 
@@ -243,7 +225,7 @@ describe('parseDefComponents', () => {
 
   it('rejects unknown placement orientations with the instance name', () => {
     expect(() =>
-      parseDefComponents(
+      scanComponents(
         defWithComponents('    - u_sram01 SRAM_64x32 + PLACED ( 1 2 ) ZZ ;'),
       ),
     ).toThrow('macro staging: unknown DEF orientation for u_sram01: ZZ')
@@ -251,7 +233,7 @@ describe('parseDefComponents', () => {
 
   it('rejects placement statements without coordinates', () => {
     expect(() =>
-      parseDefComponents(defWithComponents('    - u_sram01 SRAM_64x32 + FIXED N ;')),
+      scanComponents(defWithComponents('    - u_sram01 SRAM_64x32 + FIXED N ;')),
     ).toThrow('macro staging: FIXED placement for u_sram01 is missing coordinates')
   })
 })
@@ -283,7 +265,7 @@ describe('parseBlockMasters', () => {
 describe('buildMacroStagingManifest', () => {
   it('joins DEF components with block masters in DEF order', () => {
     const manifest = buildMacroStagingManifest({
-      defComponents: parseDefComponents(
+      defComponents: scanComponents(
         defWithComponents(
           [
             '    - ctrl.reg_p DFFQX1_9TLVT ;',
@@ -331,7 +313,7 @@ describe('buildMacroStagingManifest', () => {
 
   it('restores saved macro placements while leaving the DEF macro staged', () => {
     const manifest = buildMacroStagingManifest({
-      defComponents: parseDefComponents(
+      defComponents: scanComponents(
         defWithComponents(
           [
             '    - u_rom01 ROM_16x8 ;',
@@ -370,7 +352,7 @@ describe('buildMacroStagingManifest', () => {
   it.each([null, -1000])(
     'leaves saved placements unstaged when the DEF has no usable DBU scale (%s)',
     (dbuPerMicron) => {
-      const defComponents = parseDefComponents(
+      const defComponents = scanComponents(
         'COMPONENTS 1 ;\n    - u_rom01 ROM_16x8 ;\nEND COMPONENTS\n',
       )
       defComponents.dbuPerMicron = dbuPerMicron
@@ -393,7 +375,7 @@ describe('buildMacroStagingManifest', () => {
 
   it('aggregates unplaced non-block components into stdcellStaging', () => {
     const manifest = buildMacroStagingManifest({
-      defComponents: parseDefComponents(
+      defComponents: scanComponents(
         defWithComponents(
           [
             '    - u_buf0 BUFX1_9TLVT ;',
@@ -417,7 +399,7 @@ describe('buildMacroStagingManifest', () => {
 
   it('omits stdcellStaging when every non-block component is placed', () => {
     const manifest = buildMacroStagingManifest({
-      defComponents: parseDefComponents(
+      defComponents: scanComponents(
         defWithComponents('    - u_buf_placed BUFX1_9TLVT + PLACED ( 1000 2000 ) N ;'),
       ),
       mastersText: MASTERS_TSV,
@@ -429,7 +411,7 @@ describe('buildMacroStagingManifest', () => {
 
   it('round-trips through the serializer', () => {
     const manifest = buildMacroStagingManifest({
-      defComponents: parseDefComponents(defWithComponents('    - u_rom01 ROM_16x8 ;')),
+      defComponents: scanComponents(defWithComponents('    - u_rom01 ROM_16x8 ;')),
       mastersText: MASTERS_TSV,
     })
 

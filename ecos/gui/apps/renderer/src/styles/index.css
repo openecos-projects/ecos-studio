@@ -1,7 +1,6 @@
 /* Tailwind CSS v4 with PrimeVue CSS Layer Integration */
 @import 'tailwindcss';
 @import './themes.css';
-@import './workspaceReportDialog.css';
 
 :root {
   font-family:
@@ -172,12 +171,6 @@ body.splitter-resizing * {
 /* 保留 gutter 自身的交互 */
 body.splitter-resizing .p-splitter-gutter {
   pointer-events: auto !important;
-}
-
-/* 垂直分割条拖拽时使用 row-resize 光标 */
-body.splitter-resizing-vertical,
-body.splitter-resizing-vertical * {
-  cursor: row-resize !important;
 }
 
 /* 调整窗口大小时禁用全局文本选择 */

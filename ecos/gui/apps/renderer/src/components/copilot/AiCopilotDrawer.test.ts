@@ -83,7 +83,6 @@ function setup() {
     confirmProjectConfigProposal: vi.fn(),
     confirmTuningLaunchProposal: vi.fn(),
     focusLayoutTarget: vi.fn(),
-    confirmProposal: vi.fn(),
     dismissProposal: vi.fn(),
     getStatus: vi.fn(async () => ({
       selectedThreadId,
@@ -557,7 +556,7 @@ it('dispatches a shared layout chip and only submits saved proposal IDs on confi
   })
   dispatch({ type: 'turn.completed', runId: 'run' })
   await flushPromises()
-  expect(copilot.confirmProposal).not.toHaveBeenCalled()
+  expect(copilot.confirmProjectConfigProposal).not.toHaveBeenCalled()
   await wrapper.get('.ai-chips button').trigger('click')
   await flushPromises()
   expect(copilot.focusLayoutTarget).toHaveBeenCalledWith(
@@ -837,7 +836,6 @@ it('refreshes an open Copilot drawer when external ecosup or resource updates co
     confirmProjectConfigProposal: vi.fn(),
     confirmTuningLaunchProposal: vi.fn(),
     focusLayoutTarget: vi.fn(),
-    confirmProposal: vi.fn(),
     dismissProposal: vi.fn(),
     getStatus: vi.fn(async () => status),
     sendMessage: vi.fn(),

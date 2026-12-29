@@ -1,22 +1,7 @@
 import type {
   EccFlowRunRequest,
   EccFlowRunResult,
-  EccFlowRunStepRequest,
-  EccFlowRunStepResult,
-  EccMacroLayoutEditApplyRequest,
-  EccMacroLayoutEditApplyResult,
-  EccLayoutEditBeginRequest,
-  EccLayoutEditBeginResult,
-  EccLayoutEditDiscardRequest,
-  EccLayoutEditDiscardResult,
-  EccLayoutEditSaveRequest,
-  EccLayoutEditSaveResult,
   EccWorkspaceCloseResult,
-  EccWorkspaceConfigurationUpdateRequest,
-  EccWorkspaceCreateRequest,
-  EccWorkspaceCreateResult,
-  EccWorkspaceExportSignoffRequest,
-  EccWorkspaceExportSignoffResult,
   EccWorkspaceHandleRequest,
   EccWorkspaceInfoRequest,
   EccWorkspaceInfoResult,
@@ -25,13 +10,6 @@ import type {
   EccWorkspaceRefreshConfigRequest,
   EccWorkspaceRefreshConfigResult,
   EccWorkspaceResetFlowResult,
-  EccWorkspaceStepConfigurationUpdateRequest,
-  EccWorkspaceStepConfigurationReadRequest,
-  EccWorkspaceStepConfigurationReadResult,
-  EccWorkspaceSpecValidationRequest,
-  EccWorkspaceSpecValidationResult,
-  EccWorkspaceUpdateRequest,
-  EccWorkspaceUpdateResult,
 } from '@ecos-studio/shared'
 
 import type { EccRpcRuntimeClient, EccRpcRuntimeSidecar } from './runtimeClient'
@@ -47,7 +25,6 @@ export interface EccWorkspaceSessionResult {
 export type RuntimeOperation<T> = () => Promise<T>
 
 export interface RuntimeOperationMetadata {
-  executionScope?: 'single_step' | 'full_flow'
   rerun?: boolean
   step?: string
 }
@@ -61,8 +38,6 @@ interface WorkspaceRuntimeCommandContext {
     metadata?: RuntimeOperationMetadata,
   ): Promise<T>
   ensureStarted(): Promise<EccRpcRuntimeClient>
-  hasActiveOperations(): boolean
-  lazyWorkspaceOpen: boolean
   resolveEccWorkspaceId(workspaceHandle: string): Promise<string>
   sessions: WorkspaceSessionRegistry
   sidecar: EccRpcRuntimeSidecar
@@ -71,67 +46,8 @@ interface WorkspaceRuntimeCommandContext {
 export class WorkspaceRuntimeCommands {
   constructor(private readonly context: WorkspaceRuntimeCommandContext) {}
 
-  createWorkspace(request: EccWorkspaceCreateRequest): Promise<EccWorkspaceCreateResult> {
-    return this.context.enqueue('workspace.create', undefined, async () => {
-      const client = await this.context.ensureStarted()
-      const response = await client.call<EccWorkspaceSessionResult>('workspace.create', {
-        ...request,
-      })
-      const session = this.context.sessions.activate(
-        response.directory,
-        response.workspaceId,
-        response.workspaceRevision ?? 1,
-        request.workspaceBindings,
-      )
-      return {
-        directory: session.directory,
-        workspaceHandle: session.workspaceHandle,
-        workspaceId: session.eccWorkspaceId ?? undefined,
-        workspaceRevision: session.workspaceRevision,
-      }
-    })
-  }
-
   openWorkspace(request: EccWorkspaceOpenRequest): Promise<EccWorkspaceOpenResult> {
     return this.context.enqueue('workspace.open', undefined, async () => {
-      const existing = this.context.sessions.findByDirectory(request.directory)
-      if (existing && this.context.hasActiveOperations()) {
-        if (request.workspaceBindings) {
-          this.context.sessions.updateBindings(
-            existing.workspaceHandle,
-            request.workspaceBindings,
-          )
-        }
-        return {
-          directory: existing.directory,
-          reused: true,
-          workspaceHandle: existing.workspaceHandle,
-          workspaceId: existing.eccWorkspaceId ?? undefined,
-          workspaceRevision: existing.workspaceRevision,
-        }
-      }
-      if (this.context.lazyWorkspaceOpen) {
-        const existing = this.context.sessions.findByDirectory(request.directory)
-        if (existing && request.workspaceBindings) {
-          this.context.sessions.updateBindings(
-            existing.workspaceHandle,
-            request.workspaceBindings,
-          )
-        }
-        const session = existing
-          ? this.context.sessions.require(existing.workspaceHandle)
-          : this.context.sessions.activate(
-              request.directory,
-              null,
-              0,
-              request.workspaceBindings,
-            )
-        return {
-          directory: session.directory,
-          reused: Boolean(existing),
-          workspaceHandle: session.workspaceHandle,
-        }
-      }
       const client = await this.context.ensureStarted()
       const response = await client.call<EccWorkspaceSessionResult>('workspace.open', {
         directory: request.directory,
@@ -153,109 +69,6 @@ export class WorkspaceRuntimeCommands {
         workspaceRevision: session.workspaceRevision,
       }
     })
-  }
-
-  describeWorkspaceSpec(): Promise<Record<string, unknown>> {
-    return this.context.enqueue('workspace_spec.describe', undefined, async () => {
-      const client = await this.context.ensureStarted()
-      return await client.call<Record<string, unknown>>('workspace_spec.describe')
-    })
-  }
-
-  validateWorkspaceSpec(
-    request: EccWorkspaceSpecValidationRequest,
-  ): Promise<EccWorkspaceSpecValidationResult> {
-    return this.context.enqueue('workspace_spec.validate', undefined, async () => {
-      const client = await this.context.ensureStarted()
-      return await client.call<EccWorkspaceSpecValidationResult>(
-        'workspace_spec.validate',
-        { ...request },
-      )
-    })
-  }
-
-  async updateWorkspace(
-    request: EccWorkspaceUpdateRequest,
-  ): Promise<EccWorkspaceUpdateResult> {
-    const result = await this.workspaceCall<EccWorkspaceUpdateResult>(
-      'workspace.update',
-      request,
-      (workspaceId) => ({
-        commandId: request.commandId,
-        expectedWorkspaceRevision: request.expectedWorkspaceRevision,
-        // Omitted unless retaining so older ECC sidecars (which reject
-        // unknown fields) still accept permanent-replacement updates.
-        ...(request.retainBackup === true ? { retainBackup: true } : {}),
-        workspaceBindings: request.workspaceBindings,
-        workspaceId,
-        workspaceSpec: request.workspaceSpec,
-      }),
-    )
-    this.context.sessions.updateRevision(
-      request.workspaceHandle,
-      result.workspaceRevision,
-    )
-    this.context.sessions.updateBindings(
-      request.workspaceHandle,
-      request.workspaceBindings,
-    )
-    return result
-  }
-
-  async updateWorkspaceConfiguration(
-    request: EccWorkspaceConfigurationUpdateRequest,
-  ): Promise<EccWorkspaceUpdateResult> {
-    const session = this.context.sessions.require(request.workspaceHandle)
-    const currentBindings = session.workspaceBindings ?? {}
-    const currentPdk = currentBindings.pdk
-    const workspaceBindings = {
-      ...currentBindings,
-      pdk: {
-        ...(typeof currentPdk === 'object' && currentPdk !== null ? currentPdk : {}),
-        ...(request.pdkRoot ? { root: request.pdkRoot } : {}),
-      },
-    }
-    const result = await this.workspaceCall<EccWorkspaceUpdateResult>(
-      'workspace.configuration.update',
-      request,
-      (workspaceId) => ({
-        commandId: request.commandId,
-        configuration: request.configuration,
-        expectedWorkspaceRevision: request.expectedWorkspaceRevision,
-        workspaceBindings,
-        workspaceId,
-      }),
-    )
-    this.context.sessions.updateRevision(
-      request.workspaceHandle,
-      result.workspaceRevision,
-    )
-    this.context.sessions.updateBindings(request.workspaceHandle, workspaceBindings)
-    return result
-  }
-
-  async updateWorkspaceStepConfiguration(
-    request: EccWorkspaceStepConfigurationUpdateRequest,
-  ): Promise<EccWorkspaceUpdateResult> {
-    if (request.unsetParameters?.length) {
-      throw new Error('Clearing parameter overrides requires the ECC CLI runtime.')
-    }
-    const result = await this.workspaceCall<EccWorkspaceUpdateResult>(
-      'workspace.step_configuration.update',
-      request,
-      (workspaceId) => ({
-        commandId: request.commandId,
-        expectedWorkspaceRevision: request.expectedWorkspaceRevision,
-        parameters: request.parameters,
-        stepId: request.stepId,
-        workspaceId,
-      }),
-    )
-    this.context.sessions.updateRevision(
-      request.workspaceHandle,
-      result.workspaceRevision,
-    )
-    return result
   }
 
   closeWorkspace(request: EccWorkspaceHandleRequest): Promise<EccWorkspaceCloseResult> {
@@ -296,24 +109,6 @@ export class WorkspaceRuntimeCommands {
     }))
   }
 
-  async readWorkspaceStepConfiguration(
-    request: EccWorkspaceStepConfigurationReadRequest,
-  ): Promise<EccWorkspaceStepConfigurationReadResult> {
-    const client = await this.context.ensureStarted()
-    const workspaceId = await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-    const result = await client.call<EccWorkspaceStepConfigurationReadResult>(
-      'workspace.step_configuration.read',
-      {
-        step: request.step,
-        workspaceId,
-      },
-    )
-    if (result.workspaceId && result.workspaceId !== workspaceId) {
-      throw new Error('ECC Step Configuration response belongs to another Workspace.')
-    }
-    return result
-  }
-
   refreshConfig(
     request: EccWorkspaceRefreshConfigRequest,
   ): Promise<EccWorkspaceRefreshConfigResult> {
@@ -343,96 +138,6 @@ export class WorkspaceRuntimeCommands {
     return result
   }
 
-  exportSignoff(
-    request: EccWorkspaceExportSignoffRequest,
-  ): Promise<EccWorkspaceExportSignoffResult> {
-    return this.workspaceCall(
-      'workspace.export_signoff',
-      request,
-      (workspaceId) => ({
-        additionalFiles: request.additionalFiles,
-        outputPath: request.outputPath,
-        workspaceId,
-      }),
-      { timeoutMs: 0 },
-    )
-  }
-
-  layoutEditBegin(request: EccLayoutEditBeginRequest): Promise<EccLayoutEditBeginResult> {
-    return this.workspaceCall('layout.edit.begin', request, (workspaceId) => ({
-      ...(request.expectedSourceFingerprint
-        ? { expectedSourceFingerprint: request.expectedSourceFingerprint }
-        : {}),
-      step: request.step,
-      workspaceId,
-    }))
-  }
-
-  layoutEditApply(
-    request: EccMacroLayoutEditApplyRequest,
-  ): Promise<EccMacroLayoutEditApplyResult> {
-    return this.context.enqueue(
-      'layout.edit.apply',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccMacroLayoutEditApplyResult>('layout.edit.apply', {
-          baseRevision: request.baseRevision,
-          commandId: request.commandId,
-          editSessionId: request.editSessionId,
-          operation: request.operation,
-        })
-      },
-    )
-  }
-
-  async layoutEditSave(
-    request: EccLayoutEditSaveRequest,
-  ): Promise<EccLayoutEditSaveResult> {
-    const result = await this.context.enqueue(
-      'layout.edit.save',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccLayoutEditSaveResult>(
-          'layout.edit.save',
-          {
-            editSessionId: request.editSessionId,
-            expectedRevision: request.expectedRevision,
-            expectedWorkspaceRevision: request.expectedWorkspaceRevision,
-            ...(request.writeMacroLocation ? { writeMacroLocation: true } : {}),
-          },
-          { timeoutMs: 0 },
-        )
-      },
-    )
-    if (typeof result.workspaceRevision === 'number') {
-      this.context.sessions.updateRevision(
-        request.workspaceHandle,
-        result.workspaceRevision,
-      )
-    }
-    return result
-  }
-
-  layoutEditDiscard(
-    request: EccLayoutEditDiscardRequest,
-  ): Promise<EccLayoutEditDiscardResult> {
-    return this.context.enqueue(
-      'layout.edit.discard',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        await this.context.resolveEccWorkspaceId(request.workspaceHandle)
-        return await client.call<EccLayoutEditDiscardResult>('layout.edit.discard', {
-          editSessionId: request.editSessionId,
-        })
-      },
-    )
-  }
-
   runFlow(request: EccFlowRunRequest): Promise<EccFlowRunResult> {
     const rerun = Boolean(request.rerun)
     return this.context.enqueue(
@@ -459,58 +164,17 @@ export class WorkspaceRuntimeCommands {
     )
   }
 
-  runStep(request: EccFlowRunStepRequest): Promise<EccFlowRunStepResult> {
-    const rerun = Boolean(request.rerun)
-    return this.context.enqueue(
-      'flow.run_step',
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        if (rerun)
-          this.context.sidecar.relocateLogFileFrom?.(this.context.boundDirectory())
-        const workspaceId = await this.context.resolveEccWorkspaceId(
-          request.workspaceHandle,
-        )
-        return await client.call<EccFlowRunStepResult>(
-          'flow.run_step',
-          {
-            expectedWorkspaceRevision: request.expectedWorkspaceRevision,
-            rerun,
-            step: request.step,
-            workspaceId,
-          },
-          { timeoutMs: 0 },
-        )
-      },
-      { rerun },
-    )
-  }
-
   private workspaceCall<T>(
     method: string,
     request: EccWorkspaceHandleRequest,
-    params: (workspaceId: string, workspaceRevision: number) => Record<string, unknown>,
-    options?: { timeoutMs?: number },
-    metadata?: RuntimeOperationMetadata,
+    params: (workspaceId: string) => Record<string, unknown>,
   ): Promise<T> {
-    return this.context.enqueue(
-      method,
-      request.workspaceHandle,
-      async () => {
-        const client = await this.context.ensureStarted()
-        const workspaceId = await this.context.resolveEccWorkspaceId(
-          request.workspaceHandle,
-        )
-        const workspaceRevision = this.context.sessions.require(
-          request.workspaceHandle,
-        ).workspaceRevision
-        return await client.call<T>(
-          method,
-          params(workspaceId, workspaceRevision),
-          options,
-        )
-      },
-      metadata,
-    )
+    return this.context.enqueue(method, request.workspaceHandle, async () => {
+      const client = await this.context.ensureStarted()
+      const workspaceId = await this.context.resolveEccWorkspaceId(
+        request.workspaceHandle,
+      )
+      return await client.call<T>(method, params(workspaceId))
+    })
   }
 }

@@ -3,10 +3,9 @@ import type {
   ProjectMetricId,
   ProjectMetricPoint,
   ProjectMetricRow,
-  ProjectRunStateSlice,
 } from '@/utils/projectManagement'
 
-export const DASHBOARD_METRIC_ORDER = [
+const DASHBOARD_METRIC_ORDER = [
   'die_area',
   'core_util',
   'frequency',
@@ -16,30 +15,11 @@ export const DASHBOARD_METRIC_ORDER = [
   'hold_tns',
   'drc',
   'lvs',
-] as const satisfies readonly ProjectMetricId[]
-
-export const BEST_WORKSPACE_PPA_METRIC_ORDER = [
-  'frequency',
-  'wns',
-  'tns',
-  'hold_wns',
-  'hold_tns',
-  'drc',
-  'lvs',
-  'die_area',
-  'core_util',
 ] as const satisfies readonly ProjectMetricId[]
 
 export interface ProjectDashboardMetricCell {
   metric: ProjectMetricRow
   point: ProjectMetricPoint
-}
-
-export interface BestWorkspacePpaMetric {
-  id: ProjectMetricId
-  label: string
-  display: string
-  state: ProjectMetricPoint['state']
 }
 
 export function buildDashboardMetricRows(
@@ -70,29 +50,7 @@ export function buildDashboardMetricRows(
   ]
 }
 
-export function buildBestWorkspacePpaMetrics(
-  metrics: readonly ProjectMetricRow[],
-  workspaceId: string | null | undefined,
-): BestWorkspacePpaMetric[] {
-  if (!workspaceId) return []
-
-  return BEST_WORKSPACE_PPA_METRIC_ORDER.flatMap((metricId) => {
-    const metric = metrics.find((row) => row.id === metricId)
-    const point = metric?.points.find((item) => item.workspaceId === workspaceId)
-    if (!metric || !point) return []
-
-    return [
-      {
-        id: metric.id,
-        label: metric.label,
-        display: point.label,
-        state: point.state,
-      },
-    ]
-  })
-}
-
-export function pendingMetricPoint(workspaceId: string): ProjectMetricPoint {
+function pendingMetricPoint(workspaceId: string): ProjectMetricPoint {
   return {
     workspaceId,
     workspaceName: workspaceId,
@@ -123,7 +81,7 @@ export function metricValueClass(state: ProjectMetricPoint['state']): string {
 }
 
 export type MetricTableSortDirection = 'asc' | 'desc'
-/** Dashboard metric ids, workspace column, or step-compare metric ids. */
+/** Dashboard metric ids and workspace columns. */
 export type MetricTableSortKey = 'workspace' | ProjectMetricId | (string & {})
 
 const ASCENDING_FIRST_SORT_KEYS = new Set<string>([
@@ -140,9 +98,7 @@ export interface MetricTableSortState {
 }
 
 /** First-click direction: lower-is-better metrics ascend, others descend. */
-export function initialMetricSortDirection(
-  key: MetricTableSortKey,
-): MetricTableSortDirection {
+function initialMetricSortDirection(key: MetricTableSortKey): MetricTableSortDirection {
   return ASCENDING_FIRST_SORT_KEYS.has(key) ? 'asc' : 'desc'
 }
 
@@ -171,8 +127,4 @@ export function metricHasComparableData(
   metric: Pick<ProjectMetricRow, 'points'>,
 ): boolean {
   return metric.points.some((point) => point.value !== null)
-}
-
-export function runStateSliceClass(state: ProjectRunStateSlice['state']): string {
-  return `run-state-${state}`
 }

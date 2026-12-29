@@ -52,7 +52,6 @@ vi.mock('@/utils/projectFiles', () => ({
   readOptionalProjectTextFile: vi.fn(),
   readOptionalProjectTextFileChunk: testState.readOptionalProjectTextFileChunk,
   readOptionalProjectTextFileTail: testState.readOptionalProjectTextFileTail,
-  readProjectBlobUrl: vi.fn(),
   readProjectTextFile: vi.fn(),
 }))
 

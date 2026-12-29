@@ -8,17 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const dynamicFlowStages = vi.hoisted(() => ({ value: [] as Array<{ state: string }> }))
 const runStep = vi.hoisted(() => vi.fn())
-const {
-  viewerStatus,
-  onStateChanged,
-  notifySnapshotUpdating,
-  reloadSnapshot,
-  showToast,
-} = vi.hoisted(() => ({
+const { viewerStatus, onStateChanged, showToast } = vi.hoisted(() => ({
   viewerStatus: vi.fn(),
   onStateChanged: vi.fn(),
-  notifySnapshotUpdating: vi.fn(),
-  reloadSnapshot: vi.fn(),
   showToast: vi.fn(),
 }))
 
@@ -44,8 +36,6 @@ vi.mock('@/platform/desktop', () => ({
     chipViewer: {
       isOpen: viewerStatus,
       onStateChanged,
-      notifySnapshotUpdating,
-      reloadSnapshot,
     },
   }),
 }))
@@ -117,8 +107,6 @@ describe('FlowRunControl', () => {
     cancelOperation.mockReset()
     onStateChanged.mockReset()
     showToast.mockReset()
-    notifySnapshotUpdating.mockReset()
-    reloadSnapshot.mockReset()
     viewerStatus.mockReset().mockResolvedValue({ open: false, saving: false })
     runStep.mockReset().mockResolvedValue(null)
   })
@@ -397,8 +385,6 @@ describe('FlowRunControl', () => {
       expect(dynamicFlowStages.value).toEqual([])
       expect(button.attributes('disabled')).toBeUndefined()
       expect(button.attributes('aria-busy')).toBe('false')
-      expect(notifySnapshotUpdating).not.toHaveBeenCalled()
-      expect(reloadSnapshot).not.toHaveBeenCalled()
       wrapper.unmount()
     },
   )
@@ -467,7 +453,6 @@ describe('FlowRunControl', () => {
         .trigger('click')
       await flushPromises()
       expect(runStep).not.toHaveBeenCalled()
-      expect(notifySnapshotUpdating).not.toHaveBeenCalled()
       if (!('saving' in protection)) {
         expect(showToast).toHaveBeenCalledWith(
           expect.objectContaining({ summary: 'Unsaved Layout Edits' }),

@@ -71,15 +71,6 @@ export function isFlowExecutionActiveForWorkspace(
     : activeFlowWorkspaces.has(workspacePath)
 }
 
-export function activeFlowExecutionWorkspacePaths(): string[] {
-  return [
-    ...new Set([
-      ...activeBackendWorkspaces,
-      ...[...activeFlowWorkspaces].filter((path) => !knownBackendWorkspaces.has(path)),
-    ]),
-  ]
-}
-
 export function updateAuthoritativeBackendFlowState(
   knownPaths: Iterable<string>,
   activePaths: Iterable<string>,

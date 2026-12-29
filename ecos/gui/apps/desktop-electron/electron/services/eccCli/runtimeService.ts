@@ -43,10 +43,6 @@ import type {
   EccBackgroundOperationLogResult,
   EccBackgroundOperationProjection,
   EccEngineeringSnapshot,
-  EccFlowRunRequest,
-  EccFlowRunResult,
-  EccFlowRunStepRequest,
-  EccFlowRunStepResult,
   EccCandidateCapabilitiesRequest,
   EccCandidateRerunRequest,
   EccCandidateResumeRequest,
@@ -244,10 +240,6 @@ export class EccCliRuntimeService {
       output = error.stdout || error.stderr
     }
     return projectDoctorResult(output) as T
-  }
-
-  get activeWorkspaceDirectory(): string | null {
-    return this.sessions.values().next().value?.directory ?? null
   }
 
   onEvent(listener: (event: EccRuntimeEvent) => void): () => void {
@@ -1684,47 +1676,6 @@ export class EccCliRuntimeService {
     return await this.startOperation(request, 'step')
   }
 
-  async runFlow(request: EccFlowRunRequest): Promise<EccFlowRunResult> {
-    const session = this.requireSession(request.workspaceHandle)
-    const operation = await this.startOperation(
-      {
-        expectedWorkspaceRevision:
-          request.expectedWorkspaceRevision ?? session.workspaceRevision,
-        idempotencyKey: randomUUID(),
-        rerun: request.rerun,
-        workspaceHandle: request.workspaceHandle,
-      },
-      'flow',
-    )
-    await this.waitForOperation({ ...request, operationId: operation.operationId })
-    return { rerun: Boolean(request.rerun) }
-  }
-
-  async runStep(request: EccFlowRunStepRequest): Promise<EccFlowRunStepResult> {
-    const session = this.requireSession(request.workspaceHandle)
-    const operation = await this.startOperation(
-      {
-        expectedWorkspaceRevision:
-          request.expectedWorkspaceRevision ?? session.workspaceRevision,
-        idempotencyKey: randomUUID(),
-        rerun: request.rerun,
-        step: request.step,
-        workspaceHandle: request.workspaceHandle,
-      },
-      'step',
-    )
-    const terminal = await this.waitForOperation({
-      ...request,
-      operationId: operation.operationId,
-    })
-    return { state: terminal.state, step: request.step }
-  }
-
-  operationStatus(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation> {
-    const tracked = this.requireOperation(request)
-    return Promise.resolve({ ...tracked.operation })
-  }
-
   waitForOperation(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation> {
     const tracked = this.requireOperation(request)
     if (isTerminal(tracked.operation.state))
@@ -1753,20 +1704,6 @@ export class EccCliRuntimeService {
       operationId: tracked.operation.operationId,
       state: 'running',
     }
-  }
-
-  async cancelOperationLegacy(operationId?: string) {
-    const tracked = operationId
-      ? this.operations.get(operationId)
-      : [...this.operations.values()].find(
-          (candidate) => candidate.operation.state === 'running',
-        )
-    if (!tracked) return { cancelled: false, ...(operationId ? { operationId } : {}) }
-    await this.cancelOperation({
-      operationId: tracked.operation.operationId,
-      workspaceHandle: tracked.session.handle,
-    })
-    return { cancelled: true, operationId: tracked.operation.operationId }
   }
 
   // Candidate optimization operations are only exposed by the ECC RPC
@@ -1887,12 +1824,6 @@ export class EccCliRuntimeService {
     )
   }
 
-  activeOperations() {
-    return [...this.operations.values()]
-      .filter((tracked) => !isTerminal(tracked.operation.state))
-      .map((tracked) => tracked.operation)
-  }
-
   async isRuntimeResourceInUse(resourceId: string): Promise<boolean> {
     if (!resourceId.startsWith('tool:')) return false
     if (
@@ -1911,10 +1842,6 @@ export class EccCliRuntimeService {
         return true
       }
     }
-    return false
-  }
-
-  hasPendingRuntimeWork(): boolean {
     return false
   }
 

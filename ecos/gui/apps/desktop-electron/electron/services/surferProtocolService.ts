@@ -58,9 +58,7 @@ interface ProtocolRegistrar {
 export interface SurferProtocolServiceOptions {
   appPath?: string
   env?: NodeJS.ProcessEnv
-  isPackaged?: boolean
   projectScopeProvider: ProjectScopeProvider
-  resourcesPath?: string
   surferAssetsPath?: string
   surferAssetsPathProvider?: SurferAssetsPathProvider
 }
@@ -610,10 +608,6 @@ export class SurferProtocolService {
   }
 }
 
-export function surferViewerUrl(): string {
-  return `${SURFER_SCHEME}://viewer/`
-}
-
 export function surferWaveformUrl(path: string, token: string): string {
   const name = encodeURIComponent(basename(path))
   return `${SURFER_SCHEME}://viewer/waveform/${name}?token=${encodeURIComponent(token)}`
@@ -623,8 +617,6 @@ export function resolveSurferAssetsPath(
   options: {
     appPath?: string
     env?: NodeJS.ProcessEnv
-    isPackaged?: boolean
-    resourcesPath?: string
   } = {},
 ): string {
   const resourceManagedPath = options.env?.ECOS_SURFER_ASSETS_PATH?.trim()

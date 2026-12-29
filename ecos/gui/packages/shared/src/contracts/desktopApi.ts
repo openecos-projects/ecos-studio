@@ -15,8 +15,6 @@ import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
 import type {
   ChipViewerEditDomain,
   ChipViewerFocusTargetRequest,
-  ChipViewerNotifyUpdatingRequest,
-  ChipViewerReloadSnapshotRequest,
   ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
@@ -44,7 +42,6 @@ import type {
   WorkspaceDesignFileEntry,
 } from '../types/designFiles.ts'
 import type {
-  ResourceImportPdkRequest,
   ResourceImportLocalRequest,
   ResourceInfo,
   ResourceInstallRequest,
@@ -60,7 +57,6 @@ import type {
   EccLayoutEditResetRequest,
   EccLayoutEditResetResult,
   EccRuntimeApi,
-  EccWorkspaceStepConfigurationReadResult,
 } from './eccRuntime.ts'
 import type { DesktopShutdownApi } from './shutdown.ts'
 import type {
@@ -93,9 +89,7 @@ import type {
 import type { CliInstallState, CliInstallerProgressEvent } from './cliInstaller.ts'
 import type {
   DesktopCopilotApi,
-  WorkspaceRtlPatch,
   WorkspaceFastcheckRequest,
-  ApplyRtlResult,
   FastcheckResult,
 } from './copilot.ts'
 import type { DesktopEccMcpStatus } from './eccMcp.ts'
@@ -116,7 +110,7 @@ export interface DesktopDirectoryDialogOptions {
   title?: string
 }
 
-export interface DesktopFileDialogFilter {
+interface DesktopFileDialogFilter {
   name: string
   extensions: string[]
 }
@@ -165,7 +159,7 @@ export interface ScannedRtlDirectory {
   files: string[]
 }
 
-export type HdlModuleDiscoveryStatus =
+type HdlModuleDiscoveryStatus =
   | 'complete'
   | 'partial_read_failure'
   | 'total_read_failure'
@@ -220,21 +214,6 @@ export interface DesktopProjectTextFileChunk {
   sizeBytes: number
 }
 
-export interface DesktopProjectDirectoryEntry {
-  name: string
-  path: string
-  type: 'file' | 'directory'
-}
-
-export interface DesktopProjectManagementWorkspaceStepConfigurationRequest {
-  projectRoot: string
-  step: string
-  workspacePath: string
-}
-
-export type DesktopProjectManagementWorkspaceStepConfigurationResult =
-  EccWorkspaceStepConfigurationReadResult
-
 export type DesktopProjectManagementWorkspaceImportFailureCode =
   | 'project_invalid'
   | 'workspace_id_conflict'
@@ -255,7 +234,7 @@ export type DesktopProjectManagementWorkspaceImportResult =
       message: string
     }
 
-export interface GdsViewerFindStepRequest {
+interface GdsViewerFindStepRequest {
   workspacePath: string
   step: string
 }
@@ -401,9 +380,6 @@ export interface DesktopApi {
       request: DesktopFrontendWorkspaceTextsRequest,
     ): Promise<DesktopFrontendWorkspaceTextsResult>
     listProjectEntries(projectRoot: string): Promise<string[]>
-    readWorkspaceStepConfiguration(
-      request: DesktopProjectManagementWorkspaceStepConfigurationRequest,
-    ): Promise<DesktopProjectManagementWorkspaceStepConfigurationResult>
     importWorkspace(
       projectRoot: string,
     ): Promise<DesktopProjectManagementWorkspaceImportResult>
@@ -472,7 +448,6 @@ export interface DesktopApi {
     readLayoutEditSummary(
       request: Pick<EccLayoutEditResetRequest, 'workspaceHandle' | 'step'>,
     ): Promise<{ count: number; tcl: string } | null>
-    applyRtlPatch(input: WorkspaceRtlPatch): Promise<ApplyRtlResult>
     runFastcheck(input: WorkspaceFastcheckRequest): Promise<FastcheckResult>
     isProjectDirectory(path: string): Promise<boolean>
     openOrFocus(path: string): Promise<WorkspaceOpenOrFocusResult>
@@ -487,7 +462,6 @@ export interface DesktopApi {
     openWaveformExternal(path: string): Promise<void>
     readProjectTextFile(path: string): Promise<string>
     readOptionalProjectTextFile(path: string): Promise<string | null>
-    readProjectTextFileTail(path: string, maxChars: number): Promise<string | null>
     readOptionalProjectTextFileTail?(
       path: string,
       maxChars: number,
@@ -501,7 +475,6 @@ export interface DesktopApi {
     updateFrontendReview(update: FrontendReviewUpdate): Promise<void>
     writeProjectTextFile(path: string, content: string): Promise<void>
     importMacroLocationFile(sourcePath: string): Promise<void>
-    listProjectDirectory(path: string): Promise<DesktopProjectDirectoryEntry[]>
     pathExists(path: string): Promise<boolean>
     discardFailedWorkspaceCreate(path: string): Promise<boolean>
     deleteEngineeringSnapshot(path: string): Promise<boolean>
@@ -534,8 +507,6 @@ export interface DesktopApi {
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
     focusTarget(request: ChipViewerFocusTargetRequest): Promise<void>
     setTheme(request: ChipViewerThemeRequest): Promise<void>
-    notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void>
-    reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void>
     onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
     onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void
     onResumeFlow?(listener: (event: ChipViewerResumeFlowEvent) => void): () => void
@@ -554,7 +525,6 @@ export interface DesktopApi {
     getMirrorPreference(): Promise<ResourceMirrorMode>
     setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     list(): Promise<ResourceList>
-    get(resourceId: string): Promise<ResourceInfo>
     readMpcSpec(resourceId: string): Promise<MpcSpecReadResult>
     install(request: ResourceInstallRequest): Promise<ResourceOperationResult>
     update(resourceId: string): Promise<ResourceOperationResult>
@@ -564,9 +534,7 @@ export interface DesktopApi {
       resourceId: string,
     ): Promise<{ resource_id: string; health: { status: string } }>
     removePdkReference(resourceId: string): Promise<ResourceOperationResult>
-    importPdkPath(request: ResourceImportPdkRequest): Promise<ResourceInfo>
     importLocalPath(request: ResourceImportLocalRequest): Promise<ResourceInfo>
-    refreshRegistry(): Promise<{ status: string; tools_count: number }>
     checkUpdates(options?: {
       force?: boolean
       refreshRegistry?: boolean

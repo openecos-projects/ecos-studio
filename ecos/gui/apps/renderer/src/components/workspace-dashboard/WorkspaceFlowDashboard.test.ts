@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
-import { consumeRequestedStepConfigStep } from '@/composables/stepConfigDialogState'
-import { StepEnum } from '@/api/type'
-import { computed, nextTick, reactive, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -17,19 +15,10 @@ const state = vi.hoisted(() => ({
 vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
     projectedSteps: state.steps,
-    dynamicFlowStages: computed(() =>
-      state.steps.value.map((step: { stepId: string; name: string }) => ({
-        path: step.stepId,
-        label: step.name,
-      })),
-    ),
     isLoading: state.loading,
     error: state.error,
     refreshFlowStages: state.refreshFlowStages,
   }),
-}))
-vi.mock('@/composables/useHomeSnapshots', () => ({
-  useHomeSnapshots: () => ({ layoutThumbnails: state.layoutThumbnails }),
 }))
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => state.session,
@@ -37,13 +26,6 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
     backendWorkspace: { getStepDetail: state.getStepDetail },
-    workspaceCreationModel: {
-      get: async () => ({
-        discovery: {
-          parameterCatalog: [{ id: 'design.frequency_mhz', appliesTo: 'synthesis' }],
-        },
-      }),
-    },
   }),
 }))
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
@@ -78,54 +60,10 @@ describe('workspace flow diagram', () => {
     })
   })
 
-  function render(stubTeleport = true, withOverview = false) {
+  function render() {
     return mount(WorkspaceFlowDashboard, {
       props: {
-        log: {
-          activeStepName: '',
-          contentByKey: {},
-          ensureContent: async () => false,
-          error: null,
-          executionActive: false,
-          loading: false,
-          segments: [],
-        },
-      },
-      slots: withOverview
-        ? {
-            overview:
-              '<article class="flow-overview test-overview">Status overview</article>',
-          }
-        : {},
-      global: {
-        stubs: {
-          ReplayControl: { template: '<button class="replay-control">Replay</button>' },
-          Teleport: stubTeleport,
-          FlowRunControl: {
-            props: ['step', 'status'],
-            template: '<button class="run-control">{{ step || "Full flow" }}</button>',
-          },
-          Dialog: {
-            props: ['visible'],
-            template: '<div v-if="visible" class="test-dialog"><slot /></div>',
-          },
-          StepChecklistDialog: {
-            props: ['step'],
-            template: '<div class="checklist-dialog">{{ step.id }}</div>',
-          },
-          StepReportsDialog: {
-            props: ['step'],
-            template: '<div class="reports-dialog">{{ step.id }}</div>',
-          },
-          StepLogDialog: {
-            props: ['step'],
-            template: '<div class="log-dialog">{{ step.id }}</div>',
-          },
-          FlowSignoffCard: {
-            props: ['eligible'],
-            template: '<div class="signoff-milestone">Signoff</div>',
-          },
-        },
+        snapshots: state.layoutThumbnails.value,
       },
     })
   }
@@ -133,7 +71,7 @@ describe('workspace flow diagram', () => {
   it('highlights the selected compact card and emits the next step for the inspector', async () => {
     const wrapper = render()
     try {
-      await wrapper.setProps({ inlineDetails: true, selectedStepId: 'RCX' })
+      await wrapper.setProps({ selectedStepId: 'RCX' })
       const rcx = wrapper.get('.flow-step-card--compact[data-step="RCX"]')
       const sta = wrapper.get('.flow-step-card--compact[data-step="sta"]')
       expect(rcx.attributes('aria-pressed')).toBe('true')
@@ -166,34 +104,17 @@ describe('workspace flow diagram', () => {
     }
   })
 
-  it('renders every node and dependency and opens step-specific dialogs without routing', async () => {
+  it('renders every node and dependency and selects a step with Enter', async () => {
     const wrapper = render()
     expect(wrapper.text()).not.toContain('Checks converge before Harden and Signoff')
     expect(wrapper.findAll('.flow-step-card')).toHaveLength(12)
     expect(wrapper.get('svg').text()).toContain('RCX → sta')
-    for (const [label, dialog] of [
-      ['LVS checklist details', '.checklist-dialog'],
-      ['LVS reports', '.reports-dialog'],
-      ['LVS log', '.log-dialog'],
-      ['Antenna checklist details', '.checklist-dialog'],
-      ['EMIR reports', '.reports-dialog'],
-      ['EMIR log', '.log-dialog'],
-    ]) {
-      await wrapper.get(`button[aria-label="${label}"]`).trigger('click')
-      expect(wrapper.get(dialog).text()).toBe(
-        label.startsWith('Antenna')
-          ? 'antennaCheck'
-          : label.startsWith('EMIR')
-            ? 'emir'
-            : 'lvs',
-      )
-    }
-    state.session.workspaceContextId = 'context-b'
-    await nextTick()
-    expect(wrapper.find('.log-dialog').exists()).toBe(false)
+    await wrapper.get('[data-step="lvs"]').trigger('keydown.enter')
+    expect(wrapper.emitted('details')).toEqual([[expect.objectContaining({ id: 'lvs' })]])
+    wrapper.unmount()
   })
 
-  it('opens macro placement from preFloorplan geometry before MacroPlacement runs', async () => {
+  it('shows macro placement from preFloorplan geometry before MacroPlacement runs', async () => {
     const source = {
       id: 'preFloorplan-image',
       kind: 'layout' as const,
@@ -217,77 +138,29 @@ describe('workspace flow diagram', () => {
     const wrapper = render()
 
     const macroCard = wrapper.get('[data-step="macroPlacement"]')
-    const layoutButton = macroCard.get('button.step-layout')
-    expect(layoutButton.text()).toContain('Open Chip Viewer')
-
-    await layoutButton.trigger('click')
-    expect(wrapper.emitted('layout')).toEqual([[source]])
+    await macroCard.trigger('click')
+    expect(wrapper.emitted('details')).toEqual([
+      [expect.objectContaining({ macroPlacementSource: source })],
+    ])
     wrapper.unmount()
   })
 
-  it('keeps the status overview outside the movable canvas when fitting', async () => {
-    const wrapper = render(false, true)
-    const overview = wrapper.get('.test-overview').element
-    const viewport = wrapper.get('.flow-scroll').element as HTMLElement
-    Object.defineProperties(viewport, {
-      clientWidth: { configurable: true, value: 640 },
-      clientHeight: { configurable: true, value: 360 },
-    })
-    expect(wrapper.get('.flow-overview').text()).toContain('Status overview')
-    expect(wrapper.get('.flow-overview').element.parentElement).toBe(
-      wrapper.get('.workspace-flow-dashboard').element,
-    )
-    expect(overview.nextElementSibling).toBe(wrapper.get('.flow-viewport').element)
-    expect(wrapper.get('.flow-scroll').element.parentElement).toBe(
-      wrapper.get('.flow-viewport').element,
-    )
-    expect(wrapper.find('.flow-scroll .test-overview').exists()).toBe(false)
-    await wrapper.get('input[aria-label="Flow diagram zoom"]').setValue('1')
-    expect(wrapper.get('.test-overview').element).toBe(overview)
-    await wrapper.get('button[aria-label="Fit flow diagram"]').trigger('click')
-    await nextTick()
-    await nextTick()
-    expect(wrapper.get('.test-overview').element).toBe(overview)
-    await nextTick()
-    expect(wrapper.get('.test-overview').element).toBe(overview)
-    wrapper.unmount()
-  })
-
-  it('renders lane bands and wires the toolbar and card actions', async () => {
+  it('renders lane bands and wires the zoom controls', async () => {
     const wrapper = render()
     expect(
       wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
     ).toEqual(['floorplan', 'implementation', 'verification'])
-    const toolbar = wrapper.get('.flow-header')
-    expect(toolbar.find('.run-control').exists()).toBe(true)
-    expect(toolbar.find('.replay-control').exists()).toBe(true)
-    expect(toolbar.findAll('button').map((button) => button.text())).toContain('Config')
     await wrapper.get('[aria-label="Zoom to 100%"]').trigger('click')
     expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('100%')
     await wrapper.get('[aria-label="Zoom out"]').trigger('click')
     expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('95%')
     await wrapper.get('[aria-label="Zoom in"]').trigger('click')
     expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('100%')
-    await flushPromises()
-    expect(wrapper.find('[aria-label="Configure DRC"]').exists()).toBe(false)
-    await wrapper.get('[aria-label="Configure Synthesis"]').trigger('click')
-    expect(consumeRequestedStepConfigStep()).toBe(StepEnum.SYNTHESIS)
-    await wrapper.get('[aria-label="Fork workspace from Synthesis"]').trigger('click')
-    expect(wrapper.emitted('fork')?.[0]).toEqual([
-      expect.objectContaining({ id: 'Synthesis' }),
-      'filler',
-    ])
-    await wrapper
-      .findAll('.flow-tool')
-      .find((button) => button.text() === 'Live Log')!
-      .trigger('click')
-    expect(wrapper.emitted('toggle-log')).toEqual([[]])
     wrapper.unmount()
   })
 
   it('keeps only zoom and fit controls in the minimal toolbar', async () => {
     const wrapper = render()
-    await wrapper.setProps({ minimalToolbar: true })
     const toolbar = wrapper.get('.flow-header')
     expect(toolbar.element.parentElement).toBe(wrapper.get('.flow-viewport').element)
     expect(toolbar.find('h2').exists()).toBe(false)
@@ -331,7 +204,7 @@ describe('workspace flow diagram', () => {
           ],
         },
       }
-      await wrapper.setProps({ inlineDetails: true, operation })
+      await wrapper.setProps({ operation })
       const timers = vi.getTimerCount()
       await vi.advanceTimersByTimeAsync(2000)
       await wrapper.setProps({
@@ -390,7 +263,6 @@ describe('workspace flow diagram', () => {
       },
     })
     const wrapper = render()
-    await wrapper.setProps({ inlineDetails: true })
     await flushPromises()
     expect(state.getStepDetail).toHaveBeenCalledWith({
       workspaceContextId: 'context-a',
@@ -442,7 +314,6 @@ describe('workspace flow diagram', () => {
       },
     ]
     const wrapper = render()
-    await wrapper.setProps({ inlineDetails: true, minimalToolbar: true })
     const pill = wrapper.get('.flow-viewport > .flow-status-pill')
     expect(pill.get('.flow-status-progress').text()).toBe('2/4')
     expect(pill.find('.flow-status-live').exists()).toBe(true)
@@ -475,13 +346,11 @@ describe('workspace flow diagram', () => {
     wrapper.unmount()
   })
 
-  it('keeps finalization gated when execution succeeded but verification evidence is absent', async () => {
+  it('keeps signoff gated when execution succeeded but verification evidence is absent', async () => {
+    state.steps.value.pop()
     const wrapper = render()
-    await wrapper.get('button[aria-label="Succeeded — run Harden"]').trigger('click')
-    expect(wrapper.get('.test-dialog').text()).toContain(
-      'require mandatory verification steps',
-    )
-    expect(wrapper.findAll('.run-control')).toHaveLength(1)
+    const milestone = wrapper.get('.flow-signoff-card')
+    expect(milestone.classes()).not.toContain('is-eligible')
     state.session.projection.data.checklist.data.findings = state.steps.value
       .filter((step: { stepId: string }) =>
         ['lvs', 'drc', 'postRouteLec', 'RCX', 'sta', 'powerAnalysis'].includes(
@@ -498,11 +367,13 @@ describe('workspace flow diagram', () => {
         category: 'gate',
       }))
     await nextTick()
-    expect(wrapper.get('.step-run-action').text()).toContain('Harden')
-    expect(wrapper.findAll('.run-control')).toHaveLength(2)
+    expect(milestone.classes()).toContain('is-eligible')
+    await milestone.get('button').trigger('click')
+    expect(wrapper.emitted('signoff')).toEqual([[]])
+    wrapper.unmount()
   })
 
-  it('shows advisory attention without preventing Harden when mandatory checks pass', async () => {
+  it('shows advisory attention without preventing signoff when mandatory checks pass', async () => {
     const required = ['lvs', 'drc', 'postRouteLec', 'RCX', 'sta', 'powerAnalysis']
     const advisory = ['antennaCheck', 'emir']
     state.steps.value = state.steps.value.map((step: { stepId: string }) => ({
@@ -521,15 +392,14 @@ describe('workspace flow diagram', () => {
       summary: '',
       category: 'flow',
     }))
+    state.steps.value.pop()
     const wrapper = render()
-    for (const label of ['Antenna', 'EMIR']) {
-      const button = wrapper.get(`button[aria-label="${label} checklist details"]`)
-      expect(
-        button.element.closest('.flow-step-card')?.getAttribute('data-check-state'),
-      ).toBe('warning')
+    for (const step of advisory) {
+      expect(wrapper.get(`[data-step="${step}"]`).attributes('data-check-state')).toBe(
+        'warning',
+      )
     }
-    await wrapper.get('button[aria-label="Succeeded — run Harden"]').trigger('click')
-    expect(wrapper.get('.step-run-action').text()).toContain('Harden')
+    expect(wrapper.get('.flow-signoff-card').classes()).toContain('is-eligible')
     wrapper.unmount()
   })
 
@@ -538,13 +408,13 @@ describe('workspace flow diagram', () => {
       (step: { stepId: string }) => step.stepId !== 'Signoff',
     )
     const wrapper = render()
-    expect(wrapper.find('.signoff-milestone').exists()).toBe(true)
+    expect(wrapper.find('.flow-signoff-card').exists()).toBe(true)
     expect(wrapper.findAll('.flow-step-card')).toHaveLength(11)
     expect(wrapper.get('svg').text()).toContain('Harden → signoff-package-review')
   })
 
   it('fits and centers the existing diagram without replacing any step cards', async () => {
-    const wrapper = render(false)
+    const wrapper = render()
     const step = wrapper.find('.flow-step-card').element
     const viewport = wrapper.get('.flow-scroll').element as HTMLElement
     Object.defineProperties(viewport, {
@@ -558,7 +428,7 @@ describe('workspace flow diagram', () => {
       0.25,
       Math.min(
         1.5,
-        Math.floor(Math.min((800 - 48) / graphWidth, (600 - 48) / graphHeight) * 20) / 20,
+        Math.floor(Math.min((800 - 24) / graphWidth, (600 - 24) / graphHeight) * 20) / 20,
       ),
     )
 
@@ -579,15 +449,13 @@ describe('workspace flow diagram', () => {
     expect(viewport.scrollTop).toBeCloseTo(
       Math.max(0, canvasTop + (graphHeight * expectedZoom) / 2 - 300),
     )
-    expect(wrapper.find('.workspace-flow-dashboard').classes()).not.toContain(
-      'is-expanded',
-    )
+    expect(wrapper.find('.flow-diagram').classes()).not.toContain('is-expanded')
     await nextTick()
     wrapper.unmount()
   })
 
   it('fits the first flow layout automatically when the workspace opens', async () => {
-    const wrapper = render(false)
+    const wrapper = render()
     const viewport = wrapper.get('.flow-scroll').element as HTMLElement
     Object.defineProperties(viewport, {
       clientWidth: { configurable: true, value: 800 },
@@ -605,7 +473,7 @@ describe('workspace flow diagram', () => {
       0.25,
       Math.min(
         1.5,
-        Math.floor(Math.min((800 - 48) / graphWidth, (600 - 48) / graphHeight) * 20) / 20,
+        Math.floor(Math.min((800 - 24) / graphWidth, (600 - 24) / graphHeight) * 20) / 20,
       ),
     )
 
@@ -617,7 +485,7 @@ describe('workspace flow diagram', () => {
 
   it('waits for loaded workspace content before the initial fit', async () => {
     state.loading.value = true
-    const wrapper = render(false)
+    const wrapper = render()
     const viewport = wrapper.get('.flow-scroll').element as HTMLElement
     Object.defineProperties(viewport, {
       clientWidth: { configurable: true, value: 800 },
@@ -641,7 +509,7 @@ describe('workspace flow diagram', () => {
       0.25,
       Math.min(
         1.5,
-        Math.floor(Math.min((800 - 48) / graphWidth, (600 - 48) / graphHeight) * 20) / 20,
+        Math.floor(Math.min((800 - 24) / graphWidth, (600 - 24) / graphHeight) * 20) / 20,
       ),
     )
     expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe(
@@ -671,7 +539,7 @@ describe('workspace flow diagram', () => {
   })
 
   it('preserves the Ctrl-wheel pointer anchor instead of returning to the first step', async () => {
-    const wrapper = render(false)
+    const wrapper = render()
     await nextTick()
     const viewport = wrapper.get('.flow-scroll').element as HTMLElement
     viewport.scrollLeft = 100
@@ -692,7 +560,7 @@ describe('workspace flow diagram', () => {
   })
 
   it('shows grabbing on left-button press and pans after the drag threshold', async () => {
-    const wrapper = render(false)
+    const wrapper = render()
     await nextTick()
     const viewport = wrapper.get('.flow-scroll')
     const element = viewport.element as HTMLElement
@@ -740,15 +608,14 @@ describe('workspace flow diagram', () => {
     wrapper.unmount()
   })
 
-  it('does not pan from action buttons, right mouse button, or touch input', async () => {
-    const wrapper = render(false)
+  it('does not pan from cards, right mouse button, or touch input', async () => {
+    const wrapper = render()
     await nextTick()
     const viewport = wrapper.get('.flow-scroll')
     const element = viewport.element as HTMLElement
     element.scrollLeft = 100
     for (const [target, pointerType, button] of [
       [wrapper.get('.flow-step-card'), 'mouse', 0],
-      [wrapper.get('button[aria-label="LVS reports"]'), 'mouse', 0],
       [wrapper.get('.flow-canvas'), 'mouse', 2],
       [wrapper.get('.flow-canvas'), 'touch', 0],
     ] as const) {
@@ -769,13 +636,13 @@ describe('workspace flow diagram', () => {
       expect(element.scrollLeft).toBe(100)
       expect(viewport.classes()).not.toContain('is-panning')
     }
-    await wrapper.get('button[aria-label="LVS reports"]').trigger('click')
-    expect(wrapper.get('.reports-dialog').text()).toBe('lvs')
+    await wrapper.get('[data-step="lvs"]').trigger('click')
+    expect(wrapper.emitted('details')).toEqual([[expect.objectContaining({ id: 'lvs' })]])
     wrapper.unmount()
   })
 
   it('cleans up a pan on cancellation, lost capture, window blur, and workspace change', async () => {
-    const wrapper = render(false)
+    const wrapper = render()
     await nextTick()
     const viewport = wrapper.get('.flow-scroll')
     const canvas = wrapper.get('.flow-canvas')
@@ -804,7 +671,7 @@ describe('workspace flow diagram', () => {
     wrapper.unmount()
   })
 
-  it('renders all 21 snake_case NPC steps when sta and power_analysis run in parallel', async () => {
+  it('renders all 21 snake_case NPC steps when sta and power_analysis run in parallel', () => {
     const npcSteps = [
       'synthesis',
       'pre_floorplan',
@@ -841,10 +708,9 @@ describe('workspace flow diagram', () => {
     }))
     const wrapper = render()
     try {
-      await wrapper.setProps({ inlineDetails: true, minimalToolbar: true })
       expect(wrapper.find('.flow-empty').exists()).toBe(false)
       expect(wrapper.findAll('.flow-step-card')).toHaveLength(21)
-      expect(wrapper.find('.signoff-milestone').exists()).toBe(true)
+      expect(wrapper.find('.flow-signoff-card').exists()).toBe(true)
       expect(
         wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
       ).toEqual(['floorplan', 'placement', 'routing', 'verification'])

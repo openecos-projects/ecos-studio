@@ -14,7 +14,6 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
-  DesktopProjectDirectoryEntry,
   FrontendReviewUpdate,
   DesktopProjectTextFileChunk,
   DesktopProjectTextFileTail,
@@ -504,11 +503,6 @@ export class WorkspaceService {
     }
   }
 
-  async readProjectTextFileTail(path: string, maxChars: number): Promise<string | null> {
-    const result = await this.readOptionalProjectTextFileTail(path, maxChars)
-    return result?.content ?? null
-  }
-
   async readOptionalProjectTextFileTail(
     path: string,
     maxChars: number,
@@ -677,32 +671,6 @@ export class WorkspaceService {
       await rename(temporaryPath, targetPath)
     } catch (error) {
       await rm(temporaryPath, { force: true })
-      throw error
-    }
-  }
-
-  async listProjectDirectory(path: string): Promise<DesktopProjectDirectoryEntry[]> {
-    const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
-    try {
-      const entries = await readdir(canonicalPath, { withFileTypes: true })
-      return entries
-        .filter((entry) => entry.isFile() || entry.isDirectory())
-        .map((entry) => ({
-          name: entry.name,
-          path: join(canonicalPath, entry.name),
-          type: entry.isDirectory() ? ('directory' as const) : ('file' as const),
-        }))
-        .sort((entry, otherEntry) => {
-          if (entry.type !== otherEntry.type) {
-            return entry.type === 'directory' ? -1 : 1
-          }
-          return entry.name.localeCompare(otherEntry.name)
-        })
-    } catch (error) {
-      if (isNodeErrorWithCode(error, 'ENOENT')) {
-        return []
-      }
-
       throw error
     }
   }

@@ -134,13 +134,11 @@ function registerHandlers() {
       createThread: vi.fn(),
       selectThread: vi.fn(),
       deleteThread: vi.fn(),
-      confirmProposal: vi.fn(),
       confirmProjectConfigProposal: vi.fn(),
       confirmTuningLaunchProposal: vi.fn(),
       dismissProposal: vi.fn(),
       focusLayoutTarget: vi.fn(),
       getPriorsStatus: vi.fn(),
-      applyWorkspaceRtlPatch: vi.fn(),
       runWorkspaceFastcheck: vi.fn(),
       applyRtlProposal: vi.fn(),
       applyMacroProposal: vi.fn(),
@@ -178,7 +176,6 @@ function registerHandlers() {
       discoverProject: vi.fn().mockResolvedValue(null),
       readManifest: vi.fn(),
       listProjectEntries: vi.fn(),
-      readWorkspaceStepConfiguration: vi.fn(),
     },
     projectWorkspaceFlowService: {
       watch: vi.fn().mockResolvedValue({}),
@@ -198,10 +195,8 @@ function registerHandlers() {
     },
     backendProjectComparisonService: {
       closeProject: vi.fn(),
-      disposeWindow: vi.fn(),
       getComparison: vi.fn(),
       getExecutionSnapshot: vi.fn(),
-      getStepFindings: vi.fn(),
       invalidateExecution: vi.fn(),
       refreshComparison: vi.fn(),
       selectProject: vi.fn(),
@@ -224,16 +219,14 @@ function registerHandlers() {
       readOptionalProjectTextFileChunk: vi.fn(),
       readOptionalProjectTextFileTail: vi.fn(),
       readProjectTextFile: vi.fn(),
-      readProjectTextFileTail: vi.fn(),
       registerProjectManagementReadRoot: vi.fn(),
-      authorizeProjectManagementReadRoot: vi.fn(),
       registerProjectReadRoot: vi.fn(),
       registerProjectRoot: vi.fn(),
-      listProjectDirectory: vi.fn(),
       pathExists: vi.fn(),
       discardFailedWorkspaceCreate: vi.fn(),
       deleteEngineeringSnapshot: vi.fn(),
       requestProjectPathAccess: vi.fn(async (path: string) => path),
+      authorizeProjectManagementReadRoot: vi.fn(),
       scanPdkDirectory: vi.fn(),
       scanRtlDirectory: vi.fn(),
       discoverHdlModules: vi.fn(),
@@ -269,17 +262,14 @@ function registerHandlers() {
       getResource: vi.fn(),
       readMpcSpec: vi.fn(),
       importLocalPath: vi.fn(),
-      importPdkPath: vi.fn(),
       installResource: vi.fn(),
       listResources: vi.fn(),
       listCachedResources: vi.fn(),
-      refreshRegistry: vi.fn(),
       checkResourceUpdates: vi.fn(),
       removePdkReference: vi.fn(),
       uninstallResource: vi.fn(),
       updateResource: vi.fn(),
       validatePdk: vi.fn(),
-      validatePdkRootForWorkspace: vi.fn(),
       onRegistryChanged: vi.fn(),
     },
     pdkInventoryService: {
@@ -313,7 +303,6 @@ function registerHandlers() {
       candidateCapabilities: vi.fn(),
       candidateRerun: vi.fn(),
       candidateResume: vi.fn(),
-      cancelOperationLegacy: vi.fn(),
       closeWorkspace: vi.fn(),
       createWorkspace: vi.fn(),
       discoverProject: vi.fn(),
@@ -340,22 +329,17 @@ function registerHandlers() {
         }),
       ),
       operationLog: vi.fn(),
-      operationStatus: vi.fn(),
       waitForOperation: vi.fn(),
       openWorkspace: vi.fn(),
       readWorkspaceBindingRequirement: vi.fn().mockResolvedValue({}),
-      readWorkspaceConfiguration: vi.fn().mockResolvedValue({}),
       refreshConfig: vi.fn(),
       releaseWorkspace: vi.fn().mockResolvedValue({ ok: true }),
       resetLayoutWireEdits: vi.fn(),
       retryFinalSnapshot: vi.fn(),
       resetFlow: vi.fn(),
-      runFlow: vi.fn(),
-      runStep: vi.fn(),
       startFlowOperation: vi.fn(),
       startStepOperation: vi.fn(),
       readWorkspaceStepConfiguration: vi.fn(),
-      readWorkspaceStepConfigurationForDirectory: vi.fn(),
       workspaceStepOutputs: vi.fn(),
       updateWorkspaceConfiguration: vi.fn(),
       updateWorkspaceStepConfiguration: vi.fn(),
@@ -425,8 +409,6 @@ function registerHandlers() {
       refreshConfig: vi.fn(),
       resetFlow: vi.fn(),
       rpcHello: vi.fn(),
-      rpcPing: vi.fn(),
-      rpcShutdown: vi.fn(),
       runFlow: vi.fn(),
       runStep: vi.fn(),
       validateConfig: vi.fn(),
@@ -444,8 +426,6 @@ function registerHandlers() {
       captureViewport: vi.fn(),
       focusTarget: vi.fn(),
       setTheme: vi.fn(),
-      notifySnapshotUpdating: vi.fn(),
-      reloadSnapshot: vi.fn(),
       onStateChanged: undefined as ((event: ChipViewerStateEvent) => void) | undefined,
       onSelectionChanged: undefined as
         | ((event: ChipViewerSelectionEvent) => void)
@@ -537,7 +517,9 @@ function createWindowDouble(isMaximized = false) {
 
 describe('registerIpc', () => {
   beforeEach(() => {
-    workspaceWindowRegistry.clearAll()
+    for (const path of ['/work/demo', '/work/a', '/work/b']) {
+      workspaceWindowRegistry.unregisterByPath(path)
+    }
     fromWebContents.mockReset()
     getAllWindows.mockReset()
     getAllWindows.mockReturnValue([])
@@ -1264,37 +1246,6 @@ describe('registerIpc', () => {
     )
   })
 
-  it('queries Step Findings without accepting a Renderer path', async () => {
-    const { handlers, services } = registerHandlers()
-    const request = {
-      projectComparisonContextId: 'context-1',
-      projectWorkspaceId: 'ws_1',
-      step: 'Route',
-    }
-    const result = { ok: false, code: 'ARTIFACT_REFERENCE_MISSING' }
-    services.backendProjectComparisonService.getStepFindings.mockResolvedValue(result)
-
-    await expect(
-      handlers.get(desktopApiIpcChannels.backendProjectComparisonGetStepFindings)?.(
-        { sender: { id: 7 } },
-        request,
-      ),
-    ).resolves.toEqual(result)
-    expect(services.backendProjectComparisonService.getStepFindings).toHaveBeenCalledWith(
-      7,
-      request,
-    )
-    await expect(
-      handlers.get(desktopApiIpcChannels.backendProjectComparisonGetStepFindings)?.(
-        { sender: { id: 7 } },
-        { ...request, projectWorkspaceId: undefined, workspacePath: '/work/ws_1' },
-      ),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: { message: 'Backend project Findings query is invalid.' },
-    })
-  })
-
   it('imports only the workspace selected by the main-process directory picker', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: {} }
@@ -1660,9 +1611,6 @@ describe('registerIpc', () => {
       spec_path: '/tmp/mpc/spec/spec.json.in',
       spec: { designs: [] },
     })
-    services.resourceManagerService.importPdkPath.mockResolvedValue(
-      resources.resources[0],
-    )
     services.resourceManagerService.importLocalPath.mockResolvedValue(
       resources.resources[0],
     )
@@ -1689,11 +1637,6 @@ describe('registerIpc', () => {
       spec: { designs: [] },
     })
     await expect(
-      handlers.get(desktopApiIpcChannels.resourcesImportPdkPath)?.(event, {
-        path: '/tmp/pdk',
-      }),
-    ).resolves.toEqual(resources.resources[0])
-    await expect(
       handlers.get(desktopApiIpcChannels.resourcesImportLocalPath)?.(event, {
         resourceId: 'pdk:ics55',
         path: '/tmp/pdk',
@@ -1715,7 +1658,6 @@ describe('registerIpc', () => {
     expect(services.resourceManagerService.readMpcSpec).toHaveBeenCalledWith(
       'mpc:mpc-frame',
     )
-    expect(services.resourceManagerService.importPdkPath).toHaveBeenCalledWith('/tmp/pdk')
     expect(services.resourceManagerService.importLocalPath).toHaveBeenCalledWith(
       'pdk:ics55',
       '/tmp/pdk',
@@ -1896,9 +1838,6 @@ describe('registerIpc', () => {
       },
       ok: false,
     })
-    expect(
-      services.resourceManagerService.validatePdkRootForWorkspace,
-    ).not.toHaveBeenCalled()
     expect(services.eccRuntimeService.createWorkspace).not.toHaveBeenCalled()
   })
 
@@ -2616,7 +2555,6 @@ describe('registerIpc', () => {
       nextOffsetBytes: 12,
       sizeBytes: 12,
     })
-    services.workspaceService.readProjectTextFileTail.mockResolvedValue('tail log')
     services.workspaceService.readOptionalProjectTextFileTail.mockResolvedValue({
       content: 'tail log',
       truncated: true,
@@ -2643,13 +2581,6 @@ describe('registerIpc', () => {
       targetPath: '/tmp/project/ws_0001',
       backupPath: '/tmp/project/.ws_0001.replace-backup',
     })
-    services.workspaceService.listProjectDirectory.mockResolvedValue([
-      {
-        name: 'gcd_Floorplan.def.gz',
-        path: '/tmp/project/origin/gcd_Floorplan.def.gz',
-        type: 'file',
-      },
-    ])
     services.workspaceService.scanPdkDirectory.mockResolvedValue({
       canonicalPath: '/tmp/pdk',
       name: 'ics55',
@@ -2745,13 +2676,6 @@ describe('registerIpc', () => {
       ),
     ).resolves.toBeNull()
     await expect(
-      handlers.get(desktopApiIpcChannels.workspaceReadProjectTextFileTail)?.(
-        event,
-        '/tmp/project/Synthesis_yosys/log/Synthesis.log',
-        1024,
-      ),
-    ).resolves.toBe('tail log')
-    await expect(
       handlers.get(desktopApiIpcChannels.workspaceReadOptionalProjectTextFileTail)?.(
         event,
         '/tmp/project/Synthesis_yosys/log/Synthesis.log',
@@ -2784,18 +2708,6 @@ describe('registerIpc', () => {
       '/tmp/project/home/parameters.json',
       '{"PDK":"ics55"}',
     )
-    await expect(
-      handlers.get(desktopApiIpcChannels.workspaceListProjectDirectory)?.(
-        event,
-        '/tmp/project/origin',
-      ),
-    ).resolves.toEqual([
-      {
-        name: 'gcd_Floorplan.def.gz',
-        path: '/tmp/project/origin/gcd_Floorplan.def.gz',
-        type: 'file',
-      },
-    ])
     const replacement = {
       id: 'replacement-ws-0001',
       targetPath: '/tmp/project/ws_0001',
@@ -2844,10 +2756,6 @@ describe('registerIpc', () => {
     expect(services.workspaceService.readOptionalProjectTextFile).toHaveBeenCalledWith(
       '/tmp/project/Synthesis_yosys/log/Synthesis.log',
     )
-    expect(services.workspaceService.readProjectTextFileTail).toHaveBeenCalledWith(
-      '/tmp/project/Synthesis_yosys/log/Synthesis.log',
-      1024,
-    )
     expect(
       services.workspaceService.readOptionalProjectTextFileTail,
     ).toHaveBeenCalledWith('/tmp/project/Synthesis_yosys/log/Synthesis.log', 1024)
@@ -2860,9 +2768,6 @@ describe('registerIpc', () => {
     expect(services.workspaceService.writeProjectTextFile).toHaveBeenCalledWith(
       '/tmp/project/home/parameters.json',
       '{"PDK":"ics55"}',
-    )
-    expect(services.workspaceService.listProjectDirectory).toHaveBeenCalledWith(
-      '/tmp/project/origin',
     )
     expect(
       services.workspaceService.prepareProjectDirectoryReplacement,
@@ -3054,11 +2959,6 @@ describe('registerIpc', () => {
     await invoke(desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' })
     expect(api.setTheme).toHaveBeenCalledExactlyOnceWith('light')
 
-    const updating = { workspacePath, step: 'Route', message: 'Routing' }
-    await invoke(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating)
-    expect(api.notifySnapshotUpdating).toHaveBeenCalledExactlyOnceWith(updating)
-    await invoke(desktopApiIpcChannels.chipViewerReloadSnapshot, { workspacePath })
-    expect(api.reloadSnapshot).toHaveBeenCalledExactlyOnceWith({ workspacePath })
     const open = {
       projectPath: workspacePath,
       step: 'Route',
@@ -3589,40 +3489,6 @@ describe('registerIpc', () => {
     )
   })
 
-  it('authorizes Project Management Step Configuration reads via the manifest', async () => {
-    const { handlers, services } = registerHandlers()
-    services.workspaceService.requestProjectPathAccess.mockResolvedValue(
-      '/projects/canonical/project.json',
-    )
-    const result = { status: 'available', step: 'CTS' }
-    services.projectManagementReadService.readWorkspaceStepConfiguration.mockResolvedValue(
-      result,
-    )
-
-    await expect(
-      handlers.get(
-        desktopApiIpcChannels.projectManagementReadWorkspaceStepConfiguration,
-      )?.(
-        { sender: { id: 7 } },
-        {
-          projectRoot: '/projects/requested',
-          step: 'CTS',
-          workspacePath: '/projects/requested/ws_0001',
-        },
-      ),
-    ).resolves.toEqual(result)
-    expect(services.workspaceService.requestProjectPathAccess).toHaveBeenCalledWith(
-      '/projects/requested/project.json',
-    )
-    expect(
-      services.projectManagementReadService.readWorkspaceStepConfiguration,
-    ).toHaveBeenCalledWith({
-      projectRoot: '/projects/canonical',
-      step: 'CTS',
-      workspacePath: '/projects/requested/ws_0001',
-    })
-  })
-
   it('rejects Workspace step outputs without the backend runtime or a directory', async () => {
     const { handlers, services } = registerHandlers()
 
@@ -4024,14 +3890,6 @@ describe('registerIpc', () => {
         { workspaceHandle, operationId },
       )
       services.workspaceService.getProjectRoot.mockResolvedValue(workspaceB)
-      await expect(
-        handlers.get(desktopApiIpcChannels.chipViewerReloadSnapshot)?.(event, {
-          workspacePath: workspaceA,
-        }),
-      ).resolves.toMatchObject({
-        ok: false,
-        error: { message: 'Chip Viewer requires the active workspace' },
-      })
       expect(finish).not.toHaveBeenCalled()
       settle()
       await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce())

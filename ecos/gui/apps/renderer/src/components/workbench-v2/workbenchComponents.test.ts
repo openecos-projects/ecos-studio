@@ -26,7 +26,6 @@ import { diagnoseFailure } from './failureDiagnosis'
 import { buildWorkspaceJourney } from './workspaceJourney'
 import { workbenchSpecScorecard } from './workbenchSpecScorecard'
 import { buildPreRunIssues } from './preRunChecks'
-import { buildCliRunCommand } from './useWorkbenchRuns'
 const stubs = {
   Dialog: {
     props: ['visible'],
@@ -192,13 +191,11 @@ it.each([
   ['seconds', 1797915746.599, 1797915759.801],
   ['milliseconds', 1797915746599, 1797915759801],
 ] as const)(
-  'hides empty run history and displays epoch %s correctly',
+  'replaces empty run history and displays epoch %s correctly',
   async (_, createdAt, updatedAt) => {
     const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
     try {
       expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
-      await wrapper.setProps({ hideWhenEmpty: true })
-      expect(wrapper.find('section').exists()).toBe(false)
       await wrapper.setProps({
         runs: [
           {
@@ -637,21 +634,6 @@ it('keeps the inclusive end step at or after the start step', async () => {
   } finally {
     wrapper.unmount()
   }
-})
-it('quotes every CLI argument and rejects terminal control characters', () => {
-  expect(
-    buildCliRunCommand("/work/project's $(date)", [
-      '--from',
-      'Timing optimization',
-      '--to',
-      'sta',
-    ]),
-  ).toBe(
-    "exec ecc 'run' '--workspace' '/work/project'\\''s $(date)' '--from' 'Timing optimization' '--to' 'sta'",
-  )
-  expect(() => buildCliRunCommand('/work\nproject', ['--resume'])).toThrow(
-    'Invalid workspace path or step name.',
-  )
 })
 
 function renderStepDrawer(

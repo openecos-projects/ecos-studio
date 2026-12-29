@@ -609,7 +609,6 @@ export interface DesktopCopilotApi {
   createThread(title?: string): Promise<CopilotThread>
   selectThread(threadId: string): Promise<void>
   deleteThread(threadId: string): Promise<void>
-  confirmProposal(proposalId: string): Promise<void>
   confirmProjectConfigProposal(proposalId: string): Promise<void>
   confirmTuningLaunchProposal(proposalId: string): Promise<string | void>
   dismissProposal(proposalId: string): Promise<void>

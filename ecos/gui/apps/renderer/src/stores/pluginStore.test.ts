@@ -10,7 +10,6 @@ vi.mock('@/api/plugin', () => {
     installResourceApi: vi.fn(),
     getMirrorPreferenceApi: vi.fn(),
     setMirrorPreferenceApi: vi.fn(),
-    installToolApi: vi.fn(),
     listResourcesApi: vi.fn(),
     listPdkInstallationsApi: vi.fn(async () => []),
     pdkInstallationToResourceItem: vi.fn((installation) => ({
@@ -40,37 +39,10 @@ vi.mock('@/api/plugin', () => {
     })),
     removePdkInstallationApi: vi.fn(),
     removePdkReferenceApi: vi.fn(),
-    resourceListToTools: (payload: {
-      resources: Array<{
-        type: string
-        name: string
-        display_name: string
-        description: string
-        category: string
-        status: string
-        installed_version: string | null
-        available_versions: string[]
-        path: string | null
-      }>
-    }) =>
-      payload.resources
-        .filter((resource) => resource.type === 'tool')
-        .map((resource) => ({
-          name: resource.name,
-          display_name: resource.display_name,
-          description: resource.description,
-          category: resource.category,
-          status: resource.status,
-          installed_version: resource.installed_version,
-          available_versions: resource.available_versions,
-          install_path: resource.path,
-        })),
-    subscribePluginProgress: vi.fn(),
     subscribeResourceProgress: vi.fn(),
     subscribeResourcesChanged: vi.fn(),
     subscribeResourceUpdatesDetected: vi.fn(),
     uninstallResourceApi: vi.fn(),
-    uninstallToolApi: vi.fn(),
     updateResourceApi: vi.fn(),
     validatePdkApi: vi.fn(),
   }
@@ -228,7 +200,7 @@ describe('pluginStore', () => {
     vi.mocked(updateResourceApi).mockReset()
   })
 
-  it('fetches unified resources while keeping tools as the legacy tool projection', async () => {
+  it('fetches tools and PDKs as unified resources', async () => {
     const unifiedResources = [
       makeToolResource({
         status: 'installed',
@@ -250,18 +222,6 @@ describe('pluginStore', () => {
       'tool:yosys',
       'pdk:ics55',
       'pdk:ics55',
-    ])
-    expect(store.tools).toEqual([
-      {
-        name: 'yosys',
-        display_name: 'Yosys',
-        description: 'RTL synthesis',
-        category: 'synthesis',
-        status: 'installed',
-        installed_version: '0.61',
-        available_versions: ['0.61'],
-        install_path: '/tmp/tools/yosys/0.61',
-      },
     ])
   })
 
@@ -323,10 +283,10 @@ describe('pluginStore', () => {
       store.cleanup()
       expect(close).not.toHaveBeenCalled()
       vi.advanceTimersByTime(200)
-      expect(store.installProgress.surfer?.progress).toBe(0.4)
+      expect(store.resourceProgress['tool:surfer']?.progress).toBe(0.4)
       report({ ...item, progress: 0.7 })
       vi.advanceTimersByTime(200)
-      expect(store.installProgress.surfer?.progress).toBe(0.7)
+      expect(store.resourceProgress['tool:surfer']?.progress).toBe(0.7)
       report({ ...item, phase: 'done', progress: 1 })
       await flushMicrotasks()
       expect(close).toHaveBeenCalledOnce()
@@ -501,7 +461,6 @@ describe('pluginStore', () => {
       phase: 'downloading',
       progress: 0.25,
     })
-    expect(store.installProgress.ics55).toBeUndefined()
 
     onProgress?.({
       resourceId: 'pdk:ics55',
@@ -640,7 +599,7 @@ describe('pluginStore', () => {
     expect(store.resourceProgress['pdk:ics55']).toBeUndefined()
   })
 
-  it('updates a resource by resourceId and syncs legacy tool progress and errors', async () => {
+  it('updates a resource by resourceId and tracks progress and errors', async () => {
     const updateAvailableTool = makeToolResource({
       status: 'update_available',
       installed_version: '0.60',
@@ -679,7 +638,6 @@ describe('pluginStore', () => {
 
     expect(updateResourceApi).toHaveBeenCalledWith('tool:yosys')
     expect(store.resources[0]?.status).toBe('installing')
-    expect(store.tools[0]?.status).toBe('installing')
 
     onProgress?.({
       resourceId: 'tool:yosys',
@@ -691,11 +649,6 @@ describe('pluginStore', () => {
     })
 
     expect(store.resourceProgress['tool:yosys']).toMatchObject({
-      resourceId: 'tool:yosys',
-      phase: 'downloading',
-      progress: 0.5,
-    })
-    expect(store.installProgress.yosys).toMatchObject({
       resourceId: 'tool:yosys',
       phase: 'downloading',
       progress: 0.5,
@@ -713,10 +666,8 @@ describe('pluginStore', () => {
 
     expect(close).toHaveBeenCalledTimes(1)
     expect(store.resourceProgress['tool:yosys']).toBeUndefined()
-    expect(store.installProgress.yosys).toBeUndefined()
     expect(store.resourceErrors['tool:yosys']).toBe('Checksum mismatch')
-    expect(store.toolErrors.yosys).toBe('Checksum mismatch')
-    expect(store.tools[0]).toMatchObject({
+    expect(store.resources[0]).toMatchObject({
       name: 'yosys',
       status: 'error',
     })
@@ -819,7 +770,6 @@ describe('pluginStore', () => {
     await install
 
     expect(store.resourceErrors['tool:yosys']).toBeUndefined()
-    expect(store.toolErrors.yosys).toBeUndefined()
     expect(store.resources[0]).toMatchObject({
       id: 'tool:yosys',
       status: 'available',
@@ -869,7 +819,6 @@ describe('pluginStore', () => {
 
     expect(close).toHaveBeenCalledTimes(1)
     expect(store.resourceErrors['tool:yosys']).toBeUndefined()
-    expect(store.toolErrors.yosys).toBeUndefined()
     expect(store.resources[0]).toMatchObject({
       id: 'tool:yosys',
       status: 'update_available',

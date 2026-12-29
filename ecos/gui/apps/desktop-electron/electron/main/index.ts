@@ -480,7 +480,6 @@ function getDesktopServices() {
     projectScopeProvider: projectScopeService,
   })
   const frontendRpcCore = new EccRpcRuntimeService({
-    managementRpc: true,
     createSidecar: (directory, onEvent) => {
       const feSupervisor = sidecarSupervisors['ecc-frontend']
       feSupervisor.markStarting()
@@ -515,7 +514,6 @@ function getDesktopServices() {
         onEvent(event)
       }
       return new EccRpcSidecarProcess({
-        managementRpc: true,
         env: runtimeEnv,
         envProvider: () => runtimeEnvProvider('frontend'),
         logDirectoryProvider: () => resolveEccSidecarLogDirectory(logSessionDirectory),
@@ -579,8 +577,6 @@ function getDesktopServices() {
   })
   const projectManagementReadService = new ProjectManagementReadService(
     projectManifestService,
-    (directory, step) =>
-      eccRuntimeService.readWorkspaceStepConfigurationForDirectory(directory, step),
     (directory) =>
       eccRuntimeService.readWorkspaceConfiguration(
         directory,
@@ -636,9 +632,7 @@ function getDesktopServices() {
   const surferProtocolService = new SurferProtocolService({
     appPath: app.getAppPath(),
     env: runtimeEnv,
-    isPackaged: app.isPackaged,
     projectScopeProvider: projectScopeService,
-    resourcesPath: process.resourcesPath,
     surferAssetsPathProvider: async () => {
       const env = await runtimeEnvProvider()
       return env.ECOS_SURFER_ASSETS_PATH

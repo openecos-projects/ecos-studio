@@ -8,7 +8,6 @@ import {
   type ProjectManifestWorkspace,
 } from '@ecos-studio/shared'
 import type { Project } from '@/types'
-import { buildFrontendProjectAnalysis } from '@/views/project-management/frontendProjectAnalysis'
 import {
   buildProjectManagementProject as buildBackendProjectManagementProject,
   workspaceStatusFromFlow,
@@ -23,7 +22,6 @@ import type {
   ProjectStage,
   ProjectStepCell,
   ProjectWorkspace,
-  ProjectWorkspaceAnalysisInputsById,
 } from './model'
 
 export const FRONTEND_FLOW_STEPS = projectManifestFrontendFlowSteps
@@ -32,7 +30,6 @@ export function buildFrontendProjectManagementProject(
   project: Project | null | undefined,
   manifest: ProjectManifest,
   workspaceFlowStates: ProjectWorkspaceFlowStatesById = {},
-  workspaceAnalysisInputs: ProjectWorkspaceAnalysisInputsById = {},
 ): ProjectManagementProject {
   const base = buildBackendProjectManagementProject(project, null)
   const designKind = frontendDesignKindFromConfig(manifest.base_design)
@@ -48,31 +45,6 @@ export function buildFrontendProjectManagementProject(
       depth,
       flowSteps,
     ),
-  )
-  const frontendAnalysis = buildFrontendProjectAnalysis(
-    workspaces.map((workspace) => ({
-      designKind,
-      workspaceId: workspace.id,
-      workspaceName: workspace.name,
-      workspacePath: workspace.workspacePath,
-      status: workspace.status,
-      startStage: workspace.startStep as ProjectManifestFrontendFlowStep,
-      endStage: workspace.endStep as ProjectManifestFrontendFlowStep,
-      steps: workspace.steps.map((step) => ({
-        stage: step.step as ProjectManifestFrontendFlowStep,
-        status: step.status === 'warning' ? 'success' : step.status,
-      })),
-      detailTexts:
-        workspaceAnalysisInputs[workspace.id]?.frontendDetailTexts ?? undefined,
-      qorMetricTexts:
-        workspaceAnalysisInputs[workspace.id]?.frontendQorMetricTexts ?? undefined,
-      qorSummaryTexts:
-        workspaceAnalysisInputs[workspace.id]?.frontendQorSummaryTexts ?? undefined,
-      qorHotspotTexts:
-        workspaceAnalysisInputs[workspace.id]?.frontendQorHotspotTexts ?? undefined,
-      unavailablePaths:
-        workspaceAnalysisInputs[workspace.id]?.frontendUnavailablePaths ?? undefined,
-    })),
   )
   const bestWorkspaceId =
     workspaces.find((workspace) => workspace.status === 'success')?.id ??
@@ -103,7 +75,6 @@ export function buildFrontendProjectManagementProject(
       ...base.comparisonSummary,
       bestWorkspaceId,
     },
-    frontendAnalysis,
   }
 }
 

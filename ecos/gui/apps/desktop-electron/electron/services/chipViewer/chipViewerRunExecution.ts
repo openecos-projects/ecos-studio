@@ -1,10 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import type {
-  ChipViewerNotifyUpdatingRequest,
-  EccRuntimeOperationRequest,
-  EccRuntimeStartFlowRequest,
-} from '@ecos-studio/shared'
+import type { ChipViewerNotifyUpdatingRequest } from '@ecos-studio/shared'
 
 export interface ChipViewerRunProtection {
   isLayoutEditActive(workspacePath: string): boolean
@@ -13,25 +9,6 @@ export interface ChipViewerRunProtection {
     request: ChipViewerNotifyUpdatingRequest,
     guard: () => void,
   ): Promise<() => Promise<void>>
-}
-
-export async function startChipViewerProtectedFlow<T extends { operationId: string }>(
-  viewer: ChipViewerRunProtection,
-  runtime: {
-    workspaceSession(workspaceHandle: string): Promise<{ directory: string }>
-    startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<T>
-    waitForOperation(request: EccRuntimeOperationRequest): Promise<unknown>
-  },
-  request: EccRuntimeStartFlowRequest,
-): Promise<T> {
-  const { workspaceHandle } = request
-  const { directory } = await runtime.workspaceSession(workspaceHandle)
-  return executeChipViewerProtectedRun(
-    viewer,
-    { workspacePath: directory, workspaceHandle },
-    () => runtime.startFlowOperation(request),
-    ({ operationId }) => runtime.waitForOperation({ workspaceHandle, operationId }),
-  )
 }
 
 export async function executeChipViewerProtectedRun<T>(

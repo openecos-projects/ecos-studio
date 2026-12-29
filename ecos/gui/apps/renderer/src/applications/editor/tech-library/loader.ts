@@ -9,10 +9,6 @@ import type {
   TechViaMaster,
 } from './types'
 
-export interface TechLibraryReader {
-  readText(path: string): Promise<string>
-}
-
 export interface LoadTechLibraryOptions {
   projectPath?: string
   readText?: (path: string) => Promise<string>

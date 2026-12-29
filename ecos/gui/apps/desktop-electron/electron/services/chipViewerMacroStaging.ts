@@ -16,9 +16,6 @@ import { Readable } from 'node:stream'
  * scanned as a statement stream instead of one decoded string.
  */
 
-/** Steps whose layout edit session is the manual macro-placement entry point. */
-const MACRO_PLACEMENT_STEPS = ['prefloorplan', 'macroplacement']
-
 /** DEF orientation names mapped to the R-notation shared with ECC Tcl. */
 export const DEF_TO_R_ORIENT: Record<string, string> = {
   N: 'R0',
@@ -98,15 +95,6 @@ export interface StdcellStaging {
 }
 
 export type ReadBinaryFile = (path: string) => Promise<Buffer>
-
-export function isMacroPlacementStep(step: string): boolean {
-  return MACRO_PLACEMENT_STEPS.includes(
-    step
-      .trim()
-      .toLowerCase()
-      .replace(/[\s_-]+/g, ''),
-  )
-}
 
 /**
  * Splits DEF text into whitespace-separated tokens, keeping '(' ')' ';'
@@ -307,12 +295,6 @@ function parseComponentEntry(tokens: string[]): DefComponent {
     }
   }
   return component
-}
-
-export function parseDefComponents(defText: string): DefComponents {
-  const scanner = new DefComponentScanner()
-  scanner.push(defText)
-  return scanner.finish()
 }
 
 /**

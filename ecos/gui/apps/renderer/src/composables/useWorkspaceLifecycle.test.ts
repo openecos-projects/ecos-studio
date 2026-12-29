@@ -121,26 +121,6 @@ describe('useWorkspaceLifecycle', () => {
     expect(lifecycle.session.value.sessionId).not.toBe(session.sessionId)
   })
 
-  it('revokes registered blob URLs during session cleanup', () => {
-    const revokeObjectURL = vi
-      .spyOn(URL, 'revokeObjectURL')
-      .mockImplementation(() => undefined)
-    const lifecycle = useWorkspaceLifecycle()
-    const session = lifecycle.beginSession({
-      workspaceId: 'workspace-a',
-      projectRoot: '/workspace/a',
-    })
-
-    lifecycle.registerBlobUrl('blob:layout', { sessionId: session.sessionId })
-    lifecycle.registerBlobUrl('blob:map', { sessionId: session.sessionId })
-    lifecycle.revokeBlobUrl('blob:layout')
-    lifecycle.closeSession()
-
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:layout')
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:map')
-    expect(revokeObjectURL).toHaveBeenCalledTimes(2)
-  })
-
   it('increments only the requested structured resource versions', () => {
     const lifecycle = useWorkspaceLifecycle()
     lifecycle.beginSession({

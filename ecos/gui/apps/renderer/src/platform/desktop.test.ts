@@ -4,7 +4,6 @@ import {
   DESKTOP_BRIDGE_UNAVAILABLE_MESSAGE,
   getDesktopApi,
   getOptionalDesktopApi,
-  hasDesktopApi,
   waitForDesktopApi,
 } from './desktop'
 
@@ -32,7 +31,6 @@ describe('desktop bridge contract', () => {
     const desktopApi = {} as DesktopApi
     setWindow({ ecosDesktop: desktopApi })
 
-    expect(hasDesktopApi()).toBe(true)
     expect(getOptionalDesktopApi()).toBe(desktopApi)
     expect(getDesktopApi()).toBe(desktopApi)
   })
@@ -41,7 +39,6 @@ describe('desktop bridge contract', () => {
     const setTimeout = vi.spyOn(globalThis, 'setTimeout')
     setWindow({})
 
-    expect(hasDesktopApi()).toBe(false)
     expect(getOptionalDesktopApi()).toBeNull()
     expect(() => getDesktopApi()).toThrow(DESKTOP_BRIDGE_UNAVAILABLE_MESSAGE)
     expect(setTimeout).not.toHaveBeenCalled()

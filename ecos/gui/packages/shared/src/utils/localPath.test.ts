@@ -7,7 +7,6 @@ import {
   LocalPathOutsideRootError,
   normalizeLocalPath,
   resolveContainedLocalPath,
-  resolveProjectFileAbsolutePath,
 } from './localPath.ts'
 
 describe('local path helpers', () => {
@@ -47,31 +46,6 @@ describe('local path helpers', () => {
     ['C:\\Users\\ecos\\project', 'rtl/top.v', 'C:\\Users\\ecos\\project\\rtl\\top.v'],
   ])('joins %s and %s', (basePath, relativePath, expected) => {
     expect(joinLocalPath(basePath, relativePath)).toBe(expected)
-  })
-
-  it('resolves relative project file paths inside the project root', () => {
-    expect(
-      resolveProjectFileAbsolutePath('/home/ecos/project', 'runs/route/layout.json'),
-    ).toBe('/home/ecos/project/runs/route/layout.json')
-  })
-
-  it('normalizes absolute project file paths without prefixing the project root', () => {
-    expect(resolveProjectFileAbsolutePath('/home/ecos/project', '/tmp/layout.json')).toBe(
-      '/tmp/layout.json',
-    )
-  })
-
-  it.each([
-    ['home/ecos/project/layout.json', '/home/ecos/project/layout.json'],
-    ['Users/ecos/project/layout.json', '/Users/ecos/project/layout.json'],
-  ])('recovers missing leading slash for %s', (inputPath, expected) => {
-    expect(resolveProjectFileAbsolutePath('/workspace', inputPath)).toBe(expected)
-  })
-
-  it('throws for empty project file paths', () => {
-    expect(() => resolveProjectFileAbsolutePath('/workspace', '   ')).toThrow(
-      '布局 JSON 路径为空',
-    )
   })
 
   it('resolves contained relative paths', () => {

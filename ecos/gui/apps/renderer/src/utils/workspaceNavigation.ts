@@ -32,16 +32,9 @@ export interface WorkspaceWizardRequest {
   initialConfig?: WorkspaceWizardInitialConfig
 }
 
-export interface WorkspaceCreationRequest {
-  targetPath: string
-  token: number
-}
-
 const managementReturnRoute = ref<WorkspaceManagementReturnRoute | null>(null)
 const lastActiveWorkspaceRoute = ref<RememberedActiveWorkspaceRoute | null>(null)
 const pendingWorkspaceWizard = ref<WorkspaceWizardRequest | null>(null)
-const workspaceCreation = ref<WorkspaceCreationRequest | null>(null)
-let workspaceCreationSequence = 0
 
 function cloneQuery(query: LocationQuery | LocationQueryRaw): LocationQueryRaw {
   return Object.fromEntries(
@@ -147,10 +140,6 @@ export function consumeWorkspaceManagementReturnRoute(): RouteLocationRaw | null
   return route
 }
 
-export function clearWorkspaceManagementReturnRoute(): void {
-  managementReturnRoute.value = null
-}
-
 export function requestWorkspaceWizard(request: WorkspaceWizardRequest = {}): void {
   pendingWorkspaceWizard.value = request
 }
@@ -163,19 +152,4 @@ export function consumeWorkspaceWizardRequest(): WorkspaceWizardRequest | null {
 
 export function useWorkspaceWizardRequest() {
   return pendingWorkspaceWizard
-}
-
-export function beginWorkspaceCreation(targetPath: string): number | null {
-  if (workspaceCreation.value) return null
-  const token = ++workspaceCreationSequence
-  workspaceCreation.value = { targetPath, token }
-  return token
-}
-
-export function finishWorkspaceCreation(token: number): void {
-  if (workspaceCreation.value?.token === token) workspaceCreation.value = null
-}
-
-export function useWorkspaceCreation() {
-  return workspaceCreation
 }

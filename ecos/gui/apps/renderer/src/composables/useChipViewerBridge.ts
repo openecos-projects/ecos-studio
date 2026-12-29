@@ -10,8 +10,6 @@ import {
 } from 'vue'
 import type {
   ChipViewerFocusTargetRequest,
-  ChipViewerNotifyUpdatingRequest,
-  ChipViewerReloadSnapshotRequest,
   ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
@@ -28,10 +26,6 @@ export const chipViewerActions = {
   focusTarget: (request: ChipViewerFocusTargetRequest) =>
     viewerApi()?.focusTarget(request),
   syncTheme: (theme: ChipViewerTheme) => viewerApi()?.setTheme?.({ theme }),
-  notifySnapshotUpdating: (request: ChipViewerNotifyUpdatingRequest) =>
-    viewerApi()?.notifySnapshotUpdating(request),
-  reloadSnapshot: (request: ChipViewerReloadSnapshotRequest) =>
-    viewerApi()?.reloadSnapshot(request),
 }
 
 function sessionKey(event: ChipViewerStateEvent | ChipViewerSelectionEvent): string {

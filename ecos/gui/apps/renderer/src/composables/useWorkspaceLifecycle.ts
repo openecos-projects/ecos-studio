@@ -66,11 +66,6 @@ interface WorkspaceCleanupRecord {
   cleanup: WorkspaceCleanup
 }
 
-interface WorkspaceBlobRecord {
-  url: string
-  sessionId: string
-}
-
 let sessionSequence = 0
 let cleanupSequence = 0
 
@@ -109,7 +104,6 @@ function createSession(
 
 const session = ref<WorkspaceSession>(createSession('idle'))
 const cleanupRecords: WorkspaceCleanupRecord[] = []
-const blobRecords: WorkspaceBlobRecord[] = []
 
 function normalizeScopes(
   scopes: WorkspaceInvalidationScope | WorkspaceInvalidationScope[],
@@ -117,15 +111,6 @@ function normalizeScopes(
   const input = Array.isArray(scopes) ? scopes : [scopes]
   if (input.includes('all')) return [...WORKSPACE_INVALIDATION_SCOPES]
   return [...new Set(input)]
-}
-
-function revokeBlobRecord(index: number): void {
-  const record = blobRecords[index]
-  if (!record) return
-  blobRecords.splice(index, 1)
-  if (record.url.startsWith('blob:')) {
-    URL.revokeObjectURL(record.url)
-  }
 }
 
 function cleanupSession(sessionId: string): void {
@@ -138,12 +123,6 @@ function cleanupSession(sessionId: string): void {
       record.cleanup()
     } catch (error) {
       console.warn(`[workspace-lifecycle] cleanup failed (${record.label}):`, error)
-    }
-  }
-
-  for (let i = blobRecords.length - 1; i >= 0; i -= 1) {
-    if (blobRecords[i]?.sessionId === sessionId) {
-      revokeBlobRecord(i)
     }
   }
 }
@@ -238,20 +217,6 @@ export function useWorkspaceLifecycle() {
     }
   }
 
-  function registerBlobUrl(url: string, options: WorkspaceCleanupOptions = {}): void {
-    if (!url) return
-    blobRecords.push({
-      url,
-      sessionId: options.sessionId ?? session.value.sessionId,
-    })
-  }
-
-  function revokeBlobUrl(url: string): void {
-    for (let i = blobRecords.length - 1; i >= 0; i -= 1) {
-      if (blobRecords[i]?.url === url) revokeBlobRecord(i)
-    }
-  }
-
   function invalidate(
     scopes: WorkspaceInvalidationScope | WorkspaceInvalidationScope[],
     options: WorkspaceInvalidationOptions = {},
@@ -284,8 +249,6 @@ export function useWorkspaceLifecycle() {
     isCurrentSession,
     runForSession,
     registerCleanup,
-    registerBlobUrl,
-    revokeBlobUrl,
     invalidate,
   }
 }

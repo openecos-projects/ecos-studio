@@ -479,13 +479,11 @@ describe('BackendProjectComparisonService', () => {
     // Snapshot v6 carries one flat metrics projection with producer step
     // attribution; Step Compare reads it without touching per-step artifacts.
     const fixture = representativeProjectComparisonFixture()
-    const readVerifiedArtifacts = vi.fn()
     const service = new BackendProjectComparisonService(
       {
         readEngineeringSnapshot: async ({ workspacePath }) =>
           snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
         readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
         resolveProjectRoot: async (path) => path,
       },
       watcherHarness().create,
@@ -529,7 +527,6 @@ describe('BackendProjectComparisonService', () => {
       unit: 'ns',
       baselineComparison: { verdict: 'improvement' },
     })
-    expect(readVerifiedArtifacts).not.toHaveBeenCalled()
   })
 
   it('keeps an invalid-QoR Workspace column but excludes it from metrics and ranking', async () => {
@@ -575,6 +572,148 @@ describe('BackendProjectComparisonService', () => {
       ws_1: { Route: 'success' },
       ws_2: { Route: 'success' },
     })
+  })
+
+  it('shows previous progress without including stale results in current trends or steps', async () => {
+    const fixture = representativeProjectComparisonFixture()
+    const previous = fixture.engineeringSnapshots.ws_0002!
+    previous.flow = {
+      steps: projectManifestFlowSteps.map((name) => ({
+        name,
+        state: name === 'Synth' ? 'Warning' : 'Success',
+      })),
+    }
+    const current = {
+      ...previous,
+      workspaceRevision: previous.workspaceRevision + 1,
+      stalePredecessor: {
+        workspaceRevision: previous.workspaceRevision,
+        invalidatedStepIds: [...projectManifestFlowSteps],
+      },
+      artifacts: [],
+      metrics: [],
+      flow: {
+        steps: projectManifestFlowSteps.map((name) => ({ name, state: 'Unstart' })),
+      },
+      signoffAssessment: { status: 'attention' as const, groups: [], risks: [] },
+    }
+    const staleSnapshot = snapshotResult(previous)
+    if (!staleSnapshot.ok) throw new Error('invalid predecessor')
+    const service = new BackendProjectComparisonService(
+      {
+        readManifest: async () => fixture.manifest,
+        resolveProjectRoot: async (path) => path,
+        readEngineeringSnapshot: async ({ workspacePath }) =>
+          workspacePath.endsWith('ws_0002')
+            ? { ...snapshotResult(current), staleSnapshot }
+            : snapshotResult(fixture.engineeringSnapshots.ws_0001!),
+      },
+      watcherHarness().create,
+    )
+    const selected = await service.selectProject(11, {
+      projectRootLocator: '/projects/gcd',
+    })
+    if (!selected.ok) throw new Error('selection failed')
+    const result = await service.getComparison(11, selected.projectComparisonContextId)
+    if (!result.ok) throw new Error('comparison failed')
+    const comparison = result.data
+    expect(comparison.workspaceSnapshots).toMatchObject({
+      data: {
+        flowStates: { ws_0002: { Synth: 'unstart', Legal: 'unstart' } },
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            workspaceId: 'ws_0002',
+            resultState: {
+              workspaceRevision: 15,
+              pendingStepIds: [...projectManifestFlowSteps],
+              previous: {
+                workspaceRevision: 14,
+                completedStepCount: projectManifestFlowSteps.length,
+                stepCount: projectManifestFlowSteps.length,
+              },
+            },
+          }),
+        ]),
+      },
+    })
+    expect(comparison.trend).toMatchObject({
+      data: {
+        baselineWorkspaceId: 'ws_0001',
+        workspaces: expect.arrayContaining([
+          expect.objectContaining({
+            workspaceId: 'ws_0002',
+            overallScore: null,
+            records: [],
+          }),
+        ]),
+      },
+    })
+    expect(comparison.stepComparisons).toMatchObject({
+      data: {
+        steps: expect.arrayContaining([
+          expect.objectContaining({
+            stepId: 'Legal',
+            workspaces: expect.arrayContaining([
+              { workspaceId: 'ws_0002', status: 'unstart', metrics: [] },
+            ]),
+          }),
+        ]),
+      },
+    })
+  })
+
+  it('keeps only outstanding invalidated steps and drops previous progress after rerun', async () => {
+    const { service, readEngineeringSnapshot } = serviceFixture()
+    const previous = engineeringSnapshot('/projects/demo/ws_2')
+    previous.flow = {
+      steps: [
+        { name: 'Synth', state: 'Warning' },
+        { name: 'Route', state: 'Failed' },
+      ],
+    }
+    const current = {
+      ...previous,
+      workspaceRevision: 2,
+      stalePredecessor: {
+        workspaceRevision: 1,
+        invalidatedStepIds: ['Synth', 'Floor', 'CTS', 'route'],
+      },
+      flow: {
+        steps: [
+          { name: 'Synth', state: 'Success' },
+          { name: 'Floor', state: 'Reused' },
+          { name: 'CTS', state: 'Skipped' },
+          { name: 'Route', state: 'Warning' },
+        ],
+      },
+    }
+    readEngineeringSnapshot.mockImplementation(async ({ workspacePath }) =>
+      workspacePath.endsWith('ws_2')
+        ? { ...snapshotResult(current), staleSnapshot: snapshotResult(previous) }
+        : snapshotResult(engineeringSnapshot(workspacePath)),
+    )
+    const selected = await service.selectProject(11, {
+      projectRootLocator: '/projects/demo',
+    })
+    if (!selected.ok) throw new Error('selection failed')
+    const refreshState = async () => {
+      const result = await service.refreshComparison(
+        11,
+        selected.projectComparisonContextId,
+      )
+      if (!result.ok || !('data' in result.data.workspaceSnapshots)) {
+        throw new Error('comparison unavailable')
+      }
+      return result.data.workspaceSnapshots.data.items[1]?.resultState
+    }
+    expect(await refreshState()).toEqual({
+      workspaceRevision: 2,
+      pendingStepIds: ['Route'],
+      previous: { workspaceRevision: 1, completedStepCount: 1, stepCount: 2 },
+    })
+    current.workspaceRevision += 1
+    current.flow.steps[3]!.state = 'Success'
+    expect(await refreshState()).toEqual({ workspaceRevision: 3, pendingStepIds: [] })
   })
 
   it('does not project QoR v3 facts from a snapshot with stale predecessors', async () => {
@@ -946,94 +1085,6 @@ describe('BackendProjectComparisonService', () => {
     expect(events).toEqual([{ windowId: 11, generation: 1 }])
   })
 
-  it('lazy-loads only declared Step Findings and keeps same-revision verified cache', async () => {
-    const fixture = representativeProjectComparisonFixture()
-    const readVerifiedArtifacts = vi.fn().mockResolvedValue({ ok: true, texts: {} })
-    const service = new BackendProjectComparisonService(
-      {
-        readEngineeringSnapshot: async ({ workspacePath }) =>
-          snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
-        readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
-        resolveProjectRoot: async (path) => path,
-      },
-      watcherHarness().create,
-    )
-    const selected = await service.selectProject(11, {
-      projectRootLocator: '/projects/gcd',
-    })
-    if (!selected.ok) throw new Error('selection failed')
-    await service.getComparison(11, selected.projectComparisonContextId)
-
-    const current = await service.getStepFindings(11, {
-      projectComparisonContextId: selected.projectComparisonContextId,
-      projectWorkspaceId: 'ws_0002',
-      step: 'Route',
-    })
-
-    expect(current).toMatchObject({
-      ok: true,
-      freshness: 'current',
-      data: {
-        engineeringWorkspaceId: fixture.engineeringSnapshots.ws_0002!.workspaceId,
-        projectWorkspaceId: 'ws_0002',
-        step: 'Route',
-        workspaceRevision: 14,
-      },
-    })
-    // Findings metrics come from the committed comparison projection, not from
-    // re-reading the step's analysis files.
-    expect(current.ok && current.data.details.metrics).toHaveLength(14)
-    expect(
-      current.ok && current.data.details.metrics.map((metric) => metric.step),
-    ).toEqual(Array.from({ length: 14 }, () => 'Route'))
-    expect(
-      readVerifiedArtifacts.mock.calls[0]?.[0].artifacts.map(
-        (artifact: { reference: string }) => artifact.reference,
-      ),
-    ).toEqual([
-      '12_routing_ecc/analysis/qor_metrics.json',
-      '12_routing_ecc/analysis/qor_summary.json',
-      '12_routing_ecc/analysis/qor_hotspots.json',
-    ])
-
-    readVerifiedArtifacts.mockResolvedValueOnce({
-      ok: false,
-      code: 'FINDINGS_READ_FAILED',
-      reference: '12_routing_ecc/analysis/qor_metrics.json',
-    })
-    await expect(
-      service.getStepFindings(11, {
-        projectComparisonContextId: selected.projectComparisonContextId,
-        projectWorkspaceId: 'ws_0002',
-        step: 'Route',
-      }),
-    ).resolves.toMatchObject({
-      ok: true,
-      freshness: 'last-committed',
-      issue: { code: 'FINDINGS_READ_FAILED' },
-    })
-
-    fixture.engineeringSnapshots.ws_0002!.workspaceRevision = 15
-    await service.refreshComparison(11, selected.projectComparisonContextId)
-    readVerifiedArtifacts.mockResolvedValueOnce({
-      ok: false,
-      code: 'FINDINGS_READ_FAILED',
-      reference: '12_routing_ecc/analysis/qor_metrics.json',
-    })
-    await expect(
-      service.getStepFindings(11, {
-        projectComparisonContextId: selected.projectComparisonContextId,
-        projectWorkspaceId: 'ws_0002',
-        step: 'Route',
-      }),
-    ).resolves.toEqual({
-      ok: false,
-      code: 'FINDINGS_READ_FAILED',
-      detail: '12_routing_ecc/analysis/qor_metrics.json',
-    })
-  })
-
   it('projects overview status from the artifact index and bounded summaries', async () => {
     const fixture = representativeProjectComparisonFixture()
     const summaryText = JSON.stringify({
@@ -1053,14 +1104,12 @@ describe('BackendProjectComparisonService', () => {
           ),
         }),
       )
-    const readVerifiedArtifacts = vi.fn()
     const service = new BackendProjectComparisonService(
       {
         readEngineeringSnapshot: async ({ workspacePath }) =>
           snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
         readManifest: async () => fixture.manifest,
         readStepAnalysisSummaries,
-        readVerifiedArtifacts,
         resolveProjectRoot: async (path) => path,
       },
       watcherHarness().create,
@@ -1086,370 +1135,10 @@ describe('BackendProjectComparisonService', () => {
       analysisStatus: 'valid',
       summaryStatus: 'pass',
     })
-    expect(readStepAnalysisSummaries).toHaveBeenCalled()
-    expect(readVerifiedArtifacts).not.toHaveBeenCalled()
-  })
-
-  it('rehydrates Step Findings from verified artifact text', async () => {
-    const fixture = representativeProjectComparisonFixture()
-    const metricsText = JSON.stringify({
-      schema_version: 3,
-      integrity: {
-        invalid_detail_ids: [],
-        invalid_metric_source_ids: [],
-        status: 'pass',
-      },
-      metrics: [
-        {
-          analysis_group: 'route_quality',
-          category: 'routability_physical',
-          confidence: 'high',
-          corner: null,
-          corner_context: null,
-          direction: 'lower_is_better',
-          display_name: 'Route Wirelength',
-          id: 'route_wirelength',
-          project_role: 'final',
-          rating: { gate: false, score: true, trend: true },
-          scope: 'final_route',
-          source: {
-            kind: 'feature',
-            path: 'feature/route.step.json',
-            selector: '/metrics/route_wirelength',
-          },
-          step_role: 'primary',
-          unit: 'um',
-          value: 4210,
-        },
-      ],
-    })
-    const summaryText = JSON.stringify({
-      schema_version: 4,
-      analysis_status: 'incomplete',
-      quality_status: 'pass',
-      gates: [],
-      missing_metrics: [
-        {
-          metric_id: 'route_congestion',
-          reason: 'The congestion report is unavailable.',
-          evidence: {
-            availability: 'source_file_missing',
-            diagnosis: 'Required congestion report is unavailable.',
-            source: {
-              kind: 'feature',
-              path: 'feature/route.step.json',
-              selector: '/metrics/congestion',
-            },
-          },
-        },
-      ],
-    })
-    const hotspotsText = JSON.stringify({
-      schema_version: 3,
-      hotspots: [
-        {
-          metric_id: 'route_wirelength',
-          display_name: 'Long route',
-          severity: 'warning',
-          value: 4210,
-          source: {
-            kind: 'feature',
-            path: 'feature/route.step.json',
-            selector: '/metrics/route_wirelength',
-          },
-          description: 'The longest route exceeds the review threshold.',
-        },
-      ],
-    })
-    const readVerifiedArtifacts = vi.fn().mockResolvedValue({
-      ok: true,
-      texts: {
-        '12_routing_ecc/analysis/qor_metrics.json': metricsText,
-        '12_routing_ecc/analysis/qor_summary.json': summaryText,
-        '12_routing_ecc/analysis/qor_hotspots.json': hotspotsText,
-      },
-    })
-    const service = new BackendProjectComparisonService(
-      {
-        readEngineeringSnapshot: async ({ workspacePath }) =>
-          snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
-        readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
-        resolveProjectRoot: async (path) => path,
-      },
-      watcherHarness().create,
-    )
-    const selected = await service.selectProject(11, {
-      projectRootLocator: '/projects/gcd',
-    })
-    if (!selected.ok) throw new Error('selection failed')
-    await service.getComparison(11, selected.projectComparisonContextId)
-
-    const findings = await service.getStepFindings(11, {
-      projectComparisonContextId: selected.projectComparisonContextId,
-      projectWorkspaceId: 'ws_0002',
-      step: 'Route',
-    })
-
-    expect(findings).toMatchObject({
-      ok: true,
-      data: {
-        details: {
-          analysisStatus: 'incomplete',
-          artifactStatus: 'available',
-          hotspotArtifactStatus: 'available',
-          metrics: [{ metricName: 'route_wirelength', value: 4210 }],
-          missingMetrics: [
-            {
-              metricName: 'route_congestion',
-              reason: 'The congestion report is unavailable.',
-            },
-          ],
-          hotspots: [
-            {
-              metric: 'route_wirelength',
-              severity: 'warning',
-              value: 4210,
-            },
-          ],
-          summaryArtifactStatus: 'available',
-          summaryStatus: 'pass',
-        },
-      },
-    })
-  })
-
-  it('returns available Findings with per-artifact read warnings', async () => {
-    const fixture = representativeProjectComparisonFixture()
-    const readVerifiedArtifacts = vi.fn().mockResolvedValue({
-      ok: true,
-      texts: {},
-      issues: [
-        {
-          code: 'ARTIFACT_REFERENCE_MISSING',
-          reference: '12_routing_ecc/analysis/qor_hotspots.json',
-        },
-      ],
-    })
-    const service = new BackendProjectComparisonService(
-      {
-        readEngineeringSnapshot: async ({ workspacePath }) =>
-          snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
-        readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
-        resolveProjectRoot: async (path) => path,
-      },
-      watcherHarness().create,
-    )
-    const selected = await service.selectProject(11, {
-      projectRootLocator: '/projects/gcd',
-    })
-    if (!selected.ok) throw new Error('selection failed')
-    await service.getComparison(11, selected.projectComparisonContextId)
-
-    await expect(
-      service.getStepFindings(11, {
-        projectComparisonContextId: selected.projectComparisonContextId,
-        projectWorkspaceId: 'ws_0002',
-        step: 'Route',
-      }),
-    ).resolves.toMatchObject({
-      ok: true,
-      data: {
-        artifactIssues: [
-          {
-            code: 'ARTIFACT_REFERENCE_MISSING',
-            reference: '12_routing_ecc/analysis/qor_hotspots.json',
-          },
-        ],
-      },
-    })
-  })
-
-  it('rejects undeclared Findings and a Snapshot revision changed during the read', async () => {
-    const fixture = representativeProjectComparisonFixture()
-    let finishRead!: (value: { ok: true; texts: {} }) => void
-    const readVerifiedArtifacts = vi.fn(
-      (_request: { artifacts: unknown[] }) =>
-        new Promise<{ ok: true; texts: {} }>((resolveRead) => {
-          finishRead = resolveRead
-        }),
-    )
-    const service = new BackendProjectComparisonService(
-      {
-        readEngineeringSnapshot: async ({ workspacePath }) =>
-          snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
-        readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
-        resolveProjectRoot: async (path) => path,
-      },
-      watcherHarness().create,
-    )
-    const selected = await service.selectProject(11, {
-      projectRootLocator: '/projects/gcd',
-    })
-    if (!selected.ok) throw new Error('selection failed')
-    await service.getComparison(11, selected.projectComparisonContextId)
-
-    await expect(
-      service.getStepFindings(11, {
-        projectComparisonContextId: selected.projectComparisonContextId,
-        projectWorkspaceId: 'other',
-        step: 'Route',
-      }),
-    ).resolves.toEqual({ ok: false, code: 'FINDINGS_WORKSPACE_UNAVAILABLE' })
-    await expect(
-      service.getStepFindings(11, {
-        projectComparisonContextId: selected.projectComparisonContextId,
-        projectWorkspaceId: 'ws_0001',
-        step: 'Future',
-      }),
-    ).resolves.toEqual({ ok: false, code: 'FINDINGS_STEP_UNAVAILABLE' })
-
-    const pending = service.getStepFindings(11, {
-      projectComparisonContextId: selected.projectComparisonContextId,
-      projectWorkspaceId: 'ws_0001',
-      step: 'STA',
-    })
-    service.invalidateWorkspace('/projects/gcd/ws_0001')
-    finishRead({ ok: true, texts: {} })
-
-    await expect(pending).resolves.toEqual({
-      ok: false,
-      code: 'FINDINGS_SNAPSHOT_REVISION_CHANGED',
-    })
-    expect(readVerifiedArtifacts.mock.calls.at(-1)?.[0].artifacts).toHaveLength(4)
-  })
-
-  it('keeps readable Step Findings when one declared detail is missing', async () => {
-    for (const [stepId, kind] of [
-      ['Route', 'qor_summary'],
-      ['STA', 'sta_timing_issues'],
-    ] as const) {
-      const fixture = representativeProjectComparisonFixture()
-      const producerStepId = stepId === 'Route' ? 'route' : 'sta'
-      const artifact = fixture.engineeringSnapshots.ws_0001!.artifacts.find(
-        (candidate) => candidate.stepId === producerStepId && candidate.kind === kind,
-      )
-      if (!artifact) throw new Error(`missing ${stepId} ${kind} artifact`)
-      artifact.availability = 'missing'
-      const readVerifiedArtifacts = vi.fn().mockResolvedValue({ ok: true, texts: {} })
-      const service = new BackendProjectComparisonService(
-        {
-          readEngineeringSnapshot: async ({ workspacePath }) =>
-            snapshotResult(
-              fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!,
-            ),
-          readManifest: async () => fixture.manifest,
-          readVerifiedArtifacts,
-          resolveProjectRoot: async (path) => path,
-        },
-        watcherHarness().create,
-      )
-      const selected = await service.selectProject(11, {
-        projectRootLocator: '/projects/gcd',
-      })
-      if (!selected.ok) throw new Error('selection failed')
-      await service.getComparison(11, selected.projectComparisonContextId)
-
-      await expect(
-        service.getStepFindings(11, {
-          projectComparisonContextId: selected.projectComparisonContextId,
-          projectWorkspaceId: 'ws_0001',
-          step: stepId,
-        }),
-      ).resolves.toMatchObject({
-        ok: true,
-        data: {
-          artifactIssues: [
-            expect.objectContaining({
-              code: 'ARTIFACT_REFERENCE_MISSING',
-              reference: artifact.reference,
-            }),
-          ],
-        },
-      })
-      expect(readVerifiedArtifacts).toHaveBeenCalledOnce()
-      expect(
-        readVerifiedArtifacts.mock.calls[0]?.[0].artifacts.map(
-          (candidate: { reference: string }) => candidate.reference,
-        ),
-      ).not.toContain(artifact.reference)
+    expect(readStepAnalysisSummaries).toHaveBeenCalledTimes(2)
+    for (const [{ artifacts }] of readStepAnalysisSummaries.mock.calls) {
+      for (const { reference } of artifacts)
+        expect(reference).toMatch(/\/qor_summary\.json$/)
     }
-  })
-
-  it('keeps an optional hotspot omission out of Step Findings artifact issues', async () => {
-    const fixture = representativeProjectComparisonFixture()
-    const artifact = fixture.engineeringSnapshots.ws_0001!.artifacts.find(
-      (candidate) => candidate.stepId === 'route' && candidate.kind === 'qor_hotspots',
-    )
-    if (!artifact) throw new Error('missing Route qor_hotspots artifact')
-    artifact.availability = 'missing'
-    const readVerifiedArtifacts = vi.fn().mockResolvedValue({ ok: true, texts: {} })
-    const service = new BackendProjectComparisonService(
-      {
-        readEngineeringSnapshot: async ({ workspacePath }) =>
-          snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
-        readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
-        resolveProjectRoot: async (path) => path,
-      },
-      watcherHarness().create,
-    )
-    const selected = await service.selectProject(11, {
-      projectRootLocator: '/projects/gcd',
-    })
-    if (!selected.ok) throw new Error('selection failed')
-    await service.getComparison(11, selected.projectComparisonContextId)
-
-    const result = await service.getStepFindings(11, {
-      projectComparisonContextId: selected.projectComparisonContextId,
-      projectWorkspaceId: 'ws_0001',
-      step: 'Route',
-    })
-
-    expect(result).toMatchObject({ ok: true })
-    expect(result.ok && result.data.artifactIssues).toBeUndefined()
-    expect(
-      readVerifiedArtifacts.mock.calls[0]?.[0].artifacts.map(
-        (candidate: { reference: string }) => candidate.reference,
-      ),
-    ).not.toContain(artifact.reference)
-  })
-
-  it('keeps projection metrics visible when the step metrics artifact is missing', async () => {
-    const fixture = representativeProjectComparisonFixture()
-    const artifact = fixture.engineeringSnapshots.ws_0001!.artifacts.find(
-      (candidate) => candidate.stepId === 'route' && candidate.kind === 'qor_metrics',
-    )
-    if (!artifact) throw new Error('missing Route qor_metrics artifact')
-    artifact.availability = 'missing'
-    const readVerifiedArtifacts = vi.fn()
-    const service = new BackendProjectComparisonService(
-      {
-        readEngineeringSnapshot: async ({ workspacePath }) =>
-          snapshotResult(fixture.engineeringSnapshots[workspacePath.split('/').at(-1)!]!),
-        readManifest: async () => fixture.manifest,
-        readVerifiedArtifacts,
-        resolveProjectRoot: async (path) => path,
-      },
-      watcherHarness().create,
-    )
-    const selected = await service.selectProject(11, {
-      projectRootLocator: '/projects/gcd',
-    })
-    if (!selected.ok) throw new Error('selection failed')
-    await service.getComparison(11, selected.projectComparisonContextId)
-
-    await expect(
-      service.getStepFindings(11, {
-        projectComparisonContextId: selected.projectComparisonContextId,
-        projectWorkspaceId: 'ws_0001',
-        step: 'Route',
-      }),
-    ).resolves.toMatchObject({ ok: true, data: { resultState: 'current' } })
-    // The missing metrics artifact blocks the verified detail read, but the
-    // committed comparison projection still supplies the step's metrics.
-    expect(readVerifiedArtifacts).not.toHaveBeenCalled()
   })
 })

@@ -48,7 +48,6 @@ describe('development wrappers', () => {
     expect(env.PATH).toBe(`${runtimeBin}:/usr/bin`)
     expect(readFileSync(eccShimPath, 'utf8')).toContain(`exec '${eccWrapperPath}' "$@"`)
 
-    const chipExecFile = vi.fn(async () => ({ stderr: '', stdout: '' }))
     const chipUnref = vi.fn(() => undefined)
     const chipViewerChild = Object.assign(new EventEmitter(), {
       kill: vi.fn(() => true),
@@ -100,7 +99,6 @@ describe('development wrappers', () => {
       env: {
         DISPLAY: ':99',
       },
-      execFile: chipExecFile,
       fileExists: (path) =>
         [chipDefPath, chipManifestPath, ...chipGeometryFiles].includes(path) ||
         existsSync(path),
@@ -146,7 +144,6 @@ describe('development wrappers', () => {
       result.ipcSessionId!,
     )
 
-    expect(chipExecFile).not.toHaveBeenCalled()
     expect(chipSpawnProcess).toHaveBeenCalledWith(
       chipViewerBinaryPath,
       [

@@ -3,7 +3,6 @@ import type { WorkspaceConfig } from '@/types'
 import {
   projectContextFromWorkspaceConfig,
   registerProjectManagedWorkspace,
-  resolveManagedProjectContext,
   resolveProjectRouteContextForWorkspace,
   workspaceRouteQueryFromProjectContext,
 } from './projectManifestRegistration'
@@ -526,49 +525,5 @@ describe('projectManifestRegistration', () => {
       resolveProjectRouteContextForWorkspace('/workspaces/orphan/ws_0001'),
     ).resolves.toBeNull()
     expect(registerProjectRoot).not.toHaveBeenCalled()
-  })
-
-  it('prefers an explicit project context when resolving managed ownership', async () => {
-    await expect(
-      resolveManagedProjectContext({
-        preferred: {
-          projectRoot: '/projects/gcd/',
-          projectName: 'gcd',
-        },
-        workspacePath: '/projects/gcd/ws_0030',
-      }),
-    ).resolves.toEqual({
-      projectRoot: '/projects/gcd',
-      projectName: 'gcd',
-    })
-    expect(discoverProjectForWorkspace).not.toHaveBeenCalled()
-  })
-
-  it('falls back to a parent directory that already has project.json', async () => {
-    discoverProjectForWorkspace.mockResolvedValue({
-      name: 'gcd-project',
-      root_path: '/projects/gcd',
-      workspaces: [{ workspace_path: '/projects/gcd/ws_0030' }],
-    })
-
-    await expect(
-      resolveManagedProjectContext({
-        workspacePath: '/projects/gcd/ws_0030',
-      }),
-    ).resolves.toEqual({
-      projectRoot: '/projects/gcd',
-      projectName: 'gcd-project',
-    })
-    expect(registerProjectRoot).not.toHaveBeenCalled()
-    expect(discoverProjectForWorkspace).toHaveBeenCalledWith('/projects/gcd/ws_0030')
-  })
-
-  it('does not invent a project when the parent has no project.json', async () => {
-    await expect(
-      resolveManagedProjectContext({
-        workspacePath: '/orphan/ws_0030',
-      }),
-    ).resolves.toBeNull()
-    expect(mutateProjectManifest).not.toHaveBeenCalled()
   })
 })

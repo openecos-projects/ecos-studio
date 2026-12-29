@@ -44,7 +44,6 @@ const pdkResource: ResourceInfo = {
   },
   error: null,
 }
-const importPdkPath = vi.fn(async () => pdkResource)
 const importLocalPath = vi.fn(async () => pdkResource)
 const listResources = vi.fn(async () => ({ diagnostics: [], resources: [pdkResource] }))
 const pdkInstallation: PdkInstallationSnapshot = {
@@ -210,7 +209,6 @@ const desktopBridge = {
     openOrFocus: async () => ({ action: 'proceed' as const }),
     bindWindow: async (path: string) => path,
     unbindWindow: async () => undefined,
-    applyRtlPatch: vi.fn(),
     runFastcheck: vi.fn(),
     getBoundPath: async () => null,
     isProjectDirectory: async () => false,
@@ -222,12 +220,10 @@ const desktopBridge = {
     openWaveformExternal: async () => undefined,
     readProjectTextFile: async () => '',
     readOptionalProjectTextFile: async () => null,
-    readProjectTextFileTail: async () => null,
     readProjectBinaryFile: async () => new Uint8Array(),
     updateFrontendReview: async () => undefined,
     writeProjectTextFile: async () => undefined,
     importMacroLocationFile: async () => undefined,
-    listProjectDirectory: async () => [],
     pathExists: async () => false,
     discardFailedWorkspaceCreate: async () => false,
     deleteEngineeringSnapshot: async () => false,
@@ -277,9 +273,6 @@ const desktopBridge = {
     getMirrorPreference: async () => 'auto',
     setMirrorPreference: async (mode) => mode,
     list: listResources,
-    get: async () => {
-      throw new Error('not found')
-    },
     readMpcSpec: async () => {
       throw new Error('not found')
     },
@@ -296,9 +289,7 @@ const desktopBridge = {
       health: { status: 'ok' },
     }),
     removePdkReference,
-    importPdkPath,
     importLocalPath,
-    refreshRegistry: async () => ({ status: 'refreshed', tools_count: 0 }),
     checkUpdates: async () => ({
       status: 'checked',
       checked_count: 0,
@@ -335,8 +326,6 @@ const desktopBridge = {
   chipViewer: {
     focusTarget: async () => undefined,
     setTheme: async () => undefined,
-    notifySnapshotUpdating: async () => undefined,
-    reloadSnapshot: async () => undefined,
     onStateChanged: () => () => undefined,
     onSelectionChanged: () => () => undefined,
     setOverlay: async () => {
@@ -401,7 +390,6 @@ describe('usePdkManager', () => {
     settingsSet.mockReset()
     settingsDelete.mockReset()
     pickDirectory.mockReset()
-    importPdkPath.mockReset()
     importLocalPath.mockReset()
     listResources.mockReset()
     listPdkInstallations.mockReset()
@@ -426,7 +414,6 @@ describe('usePdkManager', () => {
       structuredClone(value)
     })
     pickDirectory.mockResolvedValue('/tmp/pdk')
-    importPdkPath.mockResolvedValue(pdkResource)
     importLocalPath.mockResolvedValue(pdkResource)
     listResources.mockResolvedValue({ diagnostics: [], resources: [pdkResource] })
     listPdkInstallations.mockResolvedValue([pdkInstallation])

@@ -16,7 +16,7 @@ import type {
 import { FLOW_STEPS } from '@/utils/projectManagement'
 import type { ProjectQorTrendSummary } from '@ecos-studio/shared'
 
-export function metricPointFixture(
+function metricPointFixture(
   workspaceId: string,
   value: number | null,
   label = value === null ? 'N/A' : String(value),
@@ -30,7 +30,7 @@ export function metricPointFixture(
   }
 }
 
-export function metricRowFixture(
+function metricRowFixture(
   id: ProjectMetricId,
   label: string,
   points: ProjectMetricPoint[],
@@ -65,9 +65,7 @@ export function workspaceFixture(
   }
 }
 
-export function dashboardSummaryFixture(
-  overrides: Partial<ProjectDashboardSummary> = {},
-): ProjectDashboardSummary {
+function dashboardSummaryFixture(): ProjectDashboardSummary {
   return {
     workspaceCount: 3,
     flowCompleteWorkspaceCount: 2,
@@ -102,12 +100,11 @@ export function dashboardSummaryFixture(
         metricPointFixture('ws_b', 980, '980 MB'),
       ],
     },
-    ...overrides,
   }
 }
 
 /** Baseline ws_a, top-scoring ws_b, and unrated ws_c so ranking paths are exercised. */
-export function trendSummaryWithScoresFixture(): ProjectQorTrendSummary {
+function trendSummaryWithScoresFixture(): ProjectQorTrendSummary {
   const summary = trendSummaryFixture(
     [{ workspaceId: 'ws_a' }, { workspaceId: 'ws_b' }, { workspaceId: 'ws_c' }],
     'ws_a',
@@ -137,46 +134,6 @@ export function trendSummaryWithScoresFixture(): ProjectQorTrendSummary {
       score: scores[workspace.workspaceId] ?? null,
       status: workspace.status,
     })),
-    risks: [
-      {
-        workspaceId: 'ws_b',
-        workspaceName: 'ws_b',
-        step: 'STA',
-        kind: 'blocking_issue',
-        severity: 'critical',
-        metric: 'setup_wns',
-        displayName: 'Setup WNS',
-        value: -0.42,
-        message: 'Setup WNS is -0.42 ns against a 0 ns target.',
-      },
-      {
-        workspaceId: 'ws_a',
-        workspaceName: 'ws_a',
-        step: 'DRC',
-        kind: 'hotspot',
-        severity: 'warning',
-        metric: 'drc_count',
-        displayName: 'DRC violations',
-        value: 12,
-        message: 'DRC reports 12 violations concentrated in the macro channel.',
-      },
-    ],
-    regressions: [
-      {
-        workspaceId: 'ws_b',
-        workspaceName: 'ws_b',
-        baselineWorkspaceId: 'ws_a',
-        baselineWorkspaceName: 'ws_a',
-        metricName: 'die_area',
-        displayName: 'Die area',
-        currentValue: 900,
-        baselineValue: 820,
-        absoluteDelta: 80,
-        relativeDeltaPct: 9.8,
-        state: 'regression',
-        message: 'Die area grew 9.8% against ws_a.',
-      },
-    ],
   }
 }
 
@@ -244,6 +201,5 @@ export function projectFixture(
     ...overrides,
     designName: overrides.designName ?? 'demo',
     flowSteps: overrides.flowSteps ?? FLOW_STEPS,
-    frontendAnalysis: overrides.frontendAnalysis ?? null,
   }
 }

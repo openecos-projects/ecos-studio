@@ -1,11 +1,10 @@
 import { updatePrimaryPalette } from '@primevue/themes'
 import { defineStore, getActivePinia } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import { syncMonacoThemeIfLoaded } from '@/styles/monacoThemeSync'
 import {
   DEFAULT_THEME_PRESET,
-  THEME_PRESETS,
   getThemePreset,
   isThemePresetId,
   type ThemePresetId,
@@ -14,12 +13,10 @@ import type { ThemeName } from '@/applications/editor'
 
 const modeStorageKey = 'theme'
 const presetStorageKey = 'ecos-theme-preset'
-const presetIds = Object.keys(THEME_PRESETS).filter(isThemePresetId)
 
 export const useThemeStore = defineStore('theme', () => {
   const themeName = ref<ThemeName>('dark')
   const themePreset = ref<ThemePresetId>(DEFAULT_THEME_PRESET)
-  const activePreset = computed(() => getThemePreset(themePreset.value))
 
   const initTheme = () => {
     const savedTheme = localStorage.getItem(modeStorageKey)
@@ -51,25 +48,13 @@ export const useThemeStore = defineStore('theme', () => {
     localStorage.setItem(presetStorageKey, id)
   }
 
-  const cycleThemePreset = () => {
-    const nextPreset =
-      presetIds[(presetIds.indexOf(themePreset.value) + 1) % presetIds.length]
-    if (nextPreset) setThemePreset(nextPreset)
-  }
-
-  const isDark = () => themeName.value === 'dark'
-
   return {
     themeName,
     themePreset,
-    activePreset,
-    presets: THEME_PRESETS,
     initTheme,
     toggleTheme,
     setTheme,
     setThemePreset,
-    cycleThemePreset,
-    isDark,
   }
 })
 
@@ -91,9 +76,4 @@ function applyTheme(mode: ThemeName, preset: ThemePresetId): void {
 export function currentStudioTheme(): ThemeName | undefined {
   const pinia = getActivePinia()
   return pinia ? useThemeStore(pinia).themeName : undefined
-}
-
-export function currentStudioThemePreset(): ThemePresetId | undefined {
-  const pinia = getActivePinia()
-  return pinia ? useThemeStore(pinia).themePreset : undefined
 }

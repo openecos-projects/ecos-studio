@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  earliestAffectedStep,
-  planParameterSweep,
-  rollupSweepBatch,
-} from './sweepPlanner'
-import type { SweepBatchRecord } from '@ecos-studio/shared'
+import { earliestAffectedStep, planParameterSweep } from './sweepPlanner'
 
 const input = {
   kind: 'parameter' as const,
@@ -42,36 +37,5 @@ describe('sweep planner', () => {
     expect(
       planParameterSweep({ ...input, kind: 'frequency', values: '100,-10' }).error,
     ).toBe('frequency')
-  })
-
-  it('rolls up progress and excludes baseline, pinned, and tied best workspaces from cleanup', () => {
-    const batch: SweepBatchRecord = {
-      id: 'b',
-      prefix: 'test',
-      sourceWorkspaceId: 'base',
-      fromStep: 'Place',
-      kind: 'parameter',
-      createdAt: '',
-      workspaceIds: ['best', 'tie', 'baseline', 'locked', 'other', 'active'],
-    }
-    const workspaces = [
-      { id: 'best', status: 'succeeded', qorScore: 90 },
-      { id: 'tie', status: 'succeeded', qorScore: 90 },
-      { id: 'baseline', status: 'succeeded', qorScore: 85 },
-      { id: 'locked', status: 'failed' },
-      { id: 'other', status: 'succeeded', qorScore: 82 },
-      { id: 'active', status: 'running' },
-    ] as const
-    expect(
-      rollupSweepBatch(batch, workspaces, new Set(['baseline', 'locked'])),
-    ).toMatchObject({
-      status: 'running',
-      counts: { succeeded: 4, failed: 1, running: 1, queued: 0 },
-      best: { id: 'best' },
-      cleanupIds: ['other'],
-    })
-    expect(rollupSweepBatch(batch, workspaces.slice(0, 5), new Set()).status).toBe(
-      'failed',
-    )
   })
 })

@@ -38,7 +38,7 @@ import {
   type EccRuntimeEnvOptions,
 } from './eccCli/runtimeEnv'
 
-export type { CliSpawnLike, CliSelfCheckChild } from './cliSelfCheck'
+export type { CliSpawnLike } from './cliSelfCheck'
 export type { CliBundleInstallRecord } from './cliInstallerArtifacts'
 
 interface EnsureBundleOptions {

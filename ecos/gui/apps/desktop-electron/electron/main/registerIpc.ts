@@ -71,13 +71,9 @@ import {
   type ChipViewerResumeFlowEvent,
   type ChipViewerSelectionEvent,
   type ChipViewerStateEvent,
-  type DesktopProjectDirectoryEntry,
-  type DesktopProjectManagementWorkspaceStepConfigurationRequest,
-  type DesktopProjectManagementWorkspaceStepConfigurationResult,
   type DesignRuntimeCancelRequest,
   type DesignRuntimeFlowRunRequest,
   type DesignRuntimeFlowRunStepRequest,
-  type DesignRuntimeTargetRequest,
   type DesignRuntimeWorkspaceCreateRequest,
   type DesignRuntimeWorkspaceHandleRequest,
   type DesignRuntimeWorkspaceInfoRequest,
@@ -88,8 +84,6 @@ import {
   type DesktopDirectoryDialogOptions,
   type EccLayoutEditResetRequest,
   type EccLayoutEditResetResult,
-  type EccFlowRunRequest,
-  type EccFlowRunStepRequest,
   type EccBackgroundOperationProjection,
   type EccBackgroundWorkspaceCreation,
   type EccRuntimeEvent,
@@ -131,7 +125,6 @@ import {
   type DesktopSettingsValue,
   type DesktopEccMcpStatus,
   type DesktopShutdownStatus,
-  type ResourceImportPdkRequest,
   type ResourceImportLocalRequest,
   type ResourceInstallRequest,
   type ResourceMirrorMode,
@@ -169,7 +162,6 @@ import type { ChipViewerWorkspaceRevisionNotification } from '../services/chipVi
 import { registerAiRunnerIpc } from './registerAiRunnerIpc'
 import type { AiRunnerService } from '../services/aiRunner/runnerService'
 import { registerCopilotIpc, type CopilotIpcService } from './registerCopilotIpc'
-import type { ProjectWorkspaceConfiguration } from '../services/projectManagementReadService'
 import {
   closeWindow,
   isWindowMaximized,
@@ -200,7 +192,6 @@ import {
 } from '../services/resourceStalenessGuard'
 import { buildWorkspaceCreationModel } from '../services/workspaceCreationModel'
 import { validateWorkspaceCreate } from '../services/workspaceCreateValidation'
-import { rememberWorkspaceParameterCatalog } from '../services/workspaceParameterCatalogCache'
 import {
   authorizeBackendProjectRootForCreate,
   commitDeferredWorkspacePdkBinding,
@@ -248,10 +239,8 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
 
 const proposalWriteChannels = new Set<string>([
   ...aiWorkspaceWrites,
-  desktopApiIpcChannels.workspaceApplyRtlPatch,
   desktopApiIpcChannels.applyRtlProposal,
   desktopApiIpcChannels.applyMacroProposal,
-  desktopApiIpcChannels.copilotConfirmProposal,
   desktopApiIpcChannels.copilotConfirmProjectConfigProposal,
   desktopApiIpcChannels.copilotConfirmTuningLaunchProposal,
 ])
@@ -303,9 +292,6 @@ export interface DesktopBridgeServices {
     ensureBundle(options?: { installShim?: boolean }): Promise<string>
     installShim(): Promise<void>
     uninstall(): Promise<void>
-    onProgress(
-      listener: (event: import('@ecos-studio/shared').CliInstallerProgressEvent) => void,
-    ): () => void
   }
   appInfoService: {
     getVersions(): Promise<VersionInfo>
@@ -341,9 +327,6 @@ export interface DesktopBridgeServices {
       request: import('@ecos-studio/shared').DesktopFrontendWorkspaceTextsRequest,
     ): Promise<import('@ecos-studio/shared').DesktopFrontendWorkspaceTextsResult>
     listProjectEntries(projectRoot: string): Promise<string[]>
-    readWorkspaceStepConfiguration(
-      request: DesktopProjectManagementWorkspaceStepConfigurationRequest,
-    ): Promise<DesktopProjectManagementWorkspaceStepConfigurationResult>
   }
   projectWorkspaceFlowService?: {
     watch(
@@ -382,7 +365,6 @@ export interface DesktopBridgeServices {
   }
   backendProjectComparisonService: {
     closeProject(windowId: number, contextId: string): Promise<void>
-    disposeWindow(windowId: number): void
     getComparison(
       windowId: number,
       contextId: string,
@@ -391,14 +373,6 @@ export interface DesktopBridgeServices {
       windowId: number,
       contextId: string,
     ): Promise<import('@ecos-studio/shared').BackendProjectExecutionSnapshotResult>
-    getStepFindings(
-      windowId: number,
-      request: {
-        projectComparisonContextId: string
-        projectWorkspaceId: string
-        step: string
-      },
-    ): Promise<import('@ecos-studio/shared').BackendProjectStepFindingsResult>
     refreshComparison(
       windowId: number,
       contextId: string,
@@ -442,7 +416,6 @@ export interface DesktopBridgeServices {
     readProjectBinaryFile(path: string): Promise<Uint8Array>
     readOptionalProjectTextFile(path: string): Promise<string | null>
     readProjectTextFile(path: string): Promise<string>
-    readProjectTextFileTail(path: string, maxChars: number): Promise<string | null>
     readOptionalProjectTextFileTail(
       path: string,
       maxChars: number,
@@ -454,10 +427,10 @@ export interface DesktopBridgeServices {
     ): Promise<DesktopProjectTextFileChunk | null>
     listPendingExternalReadRoots?(): Promise<string[]>
     registerProjectManagementReadRoot(path: string): Promise<string>
-    authorizeProjectManagementReadRoot(path: string): Promise<string>
     registerProjectReadRoot(path: string): Promise<string>
     registerProjectRoot(path: string): Promise<string>
     requestProjectPathAccess(path: string): Promise<string>
+    authorizeProjectManagementReadRoot(path: string): Promise<string>
     scanPdkDirectory(path: string): Promise<ScannedPdkDirectory>
     scanRtlDirectory(path: string): Promise<ScannedRtlDirectory>
     discoverHdlModules(
@@ -482,7 +455,6 @@ export interface DesktopBridgeServices {
     updateFrontendReview(update: FrontendReviewUpdate): Promise<void>
     writeProjectTextFile(path: string, content: string): Promise<void>
     importMacroLocationFile(sourcePath: string): Promise<void>
-    listProjectDirectory(path: string): Promise<DesktopProjectDirectoryEntry[]>
     pathExists(path: string): Promise<boolean>
     discardFailedWorkspaceCreate(path: string): Promise<boolean>
     deleteEngineeringSnapshot(path: string): Promise<boolean>
@@ -529,10 +501,7 @@ export interface DesktopBridgeServices {
     uninstallResource(resourceId: string): Promise<unknown>
     validatePdk(resourceId: string): Promise<unknown>
     removePdkReference(resourceId: string): Promise<unknown>
-    importPdkPath(path: string): Promise<unknown>
     importLocalPath(resourceId: string, path: string): Promise<unknown>
-    validatePdkRootForWorkspace(pdkRoot: string): Promise<void>
-    refreshRegistry(): Promise<unknown>
     checkResourceUpdates(options?: {
       force?: boolean
       refreshRegistry?: boolean
@@ -598,8 +567,6 @@ export interface DesktopBridgeServices {
     refreshConfig(workspaceHandle: string): Promise<unknown>
     resetFlow(workspaceHandle: string): Promise<unknown>
     rpcHello(): Promise<unknown>
-    rpcPing(): Promise<unknown>
-    rpcShutdown(): Promise<unknown>
     runFlow(workspaceHandle: string, rerun?: boolean): Promise<unknown>
     runStep(
       workspaceHandle: string,
@@ -618,9 +585,6 @@ export interface DesktopBridgeServices {
     candidateCapabilities(request: EccCandidateCapabilitiesRequest): Promise<unknown>
     candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
     candidateResume(request: EccCandidateResumeRequest): Promise<unknown>
-    cancelOperationLegacy(
-      operationId?: string,
-    ): Promise<{ cancelled: boolean; operationId?: string }>
     closeWorkspace(request: EccWorkspaceHandleRequest): Promise<unknown>
     createWorkspace(request: EccWorkspaceCreateRequest): Promise<unknown>
     discoverProject(directory: string): Promise<{
@@ -639,13 +603,11 @@ export interface DesktopBridgeServices {
     operationProjection(): EccBackgroundOperationProjection
     reconcileOperationProjection?(): Promise<EccBackgroundOperationProjection>
     operationLog(request: EccRuntimeOperationRequest): Promise<unknown>
-    operationStatus(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation>
     waitForOperation(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation>
     openWorkspace(
       request: EccWorkspaceOpenRequest,
     ): Promise<{ directory: string; workspaceHandle: string }>
     readWorkspaceBindingRequirement(directory: string): Promise<Record<string, unknown>>
-    readWorkspaceConfiguration(directory: string): Promise<ProjectWorkspaceConfiguration>
     refreshConfig(request: EccWorkspaceHandleRequest): Promise<unknown>
     releaseWorkspace(
       request: EccWorkspaceHandleRequest,
@@ -655,8 +617,6 @@ export interface DesktopBridgeServices {
     ): Promise<EccLayoutEditResetResult>
     retryFinalSnapshot(request: EccWorkspaceHandleRequest): Promise<boolean>
     resetFlow(request: EccWorkspaceHandleRequest): Promise<unknown>
-    runFlow(request: EccFlowRunRequest): Promise<unknown>
-    runStep(request: EccFlowRunStepRequest): Promise<unknown>
     startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<EccRuntimeOperation>
     startStepOperation(request: EccRuntimeStartStepRequest): Promise<EccRuntimeOperation>
     updateWorkspaceConfiguration(
@@ -667,10 +627,6 @@ export interface DesktopBridgeServices {
     ): Promise<{ workspaceRevision: number }>
     readWorkspaceStepConfiguration(
       request: import('@ecos-studio/shared').EccWorkspaceStepConfigurationReadRequest,
-    ): Promise<EccWorkspaceStepConfigurationReadResult>
-    readWorkspaceStepConfigurationForDirectory(
-      directory: string,
-      step: string,
     ): Promise<EccWorkspaceStepConfigurationReadResult>
     workspaceStepOutputs(
       directory: string,
@@ -835,20 +791,6 @@ function readWorkspaceDirectoryFromEvent(event: EccRuntimeEvent): string | undef
   if (!('workspaceDirectory' in event)) return undefined
   const directory = event.workspaceDirectory
   return typeof directory === 'string' && directory ? directory : undefined
-}
-
-/** Directory-scoped lifecycle events that should not be broadcast to every window. */
-export function isDirectoryScopedEccRuntimeEvent(event: EccRuntimeEvent): boolean {
-  return (
-    event.type === 'runtime.ready' ||
-    event.type === 'runtime.exited' ||
-    event.type === 'runtime.stderr'
-  )
-}
-
-/** @deprecated Use isDirectoryScopedEccRuntimeEvent. Kept for existing test imports. */
-export function isGlobalEccRuntimeEvent(event: EccRuntimeEvent): boolean {
-  return isDirectoryScopedEccRuntimeEvent(event)
 }
 
 let openOrFocusQueue: Promise<unknown> = Promise.resolve()
@@ -1356,8 +1298,7 @@ export function registerIpc(
     // Frontend legacy RPC progress events are directory-scoped even though
     // they do not carry the shared runtime protocol's workspaceHandle.
     if (!readWorkspaceDirectoryFromEvent(payload)) return
-    const delivered = deliverDirectoryScopedEvent(designTool, payload)
-    void delivered
+    deliverDirectoryScopedEvent(designTool, payload)
   }
 
   services.eccRuntimeService.onEvent((payload) => deliverRuntimeEvent('backend', payload))
@@ -1898,28 +1839,6 @@ export function registerIpc(
   )
 
   handle(
-    desktopApiIpcChannels.backendProjectComparisonGetStepFindings,
-    async (event, request) => {
-      if (
-        !isRecord(request) ||
-        typeof request.projectComparisonContextId !== 'string' ||
-        typeof request.projectWorkspaceId !== 'string' ||
-        typeof request.step !== 'string'
-      ) {
-        throw new Error('Backend project Findings query is invalid.')
-      }
-      return await services.backendProjectComparisonService.getStepFindings(
-        event.sender.id,
-        {
-          projectComparisonContextId: request.projectComparisonContextId,
-          projectWorkspaceId: request.projectWorkspaceId,
-          step: request.step,
-        },
-      )
-    },
-  )
-
-  handle(
     desktopApiIpcChannels.backendProjectComparisonRefreshComparison,
     async (event, request) => {
       if (!isRecord(request) || typeof request.projectComparisonContextId !== 'string') {
@@ -2029,30 +1948,6 @@ export function registerIpc(
         throw new Error('Project management projectRoot must be a string.')
       }
       return await services.projectManagementReadService.listProjectEntries(projectRoot)
-    },
-  )
-
-  handle(
-    desktopApiIpcChannels.projectManagementReadWorkspaceStepConfiguration,
-    async (_event, request) => {
-      if (!services.projectManagementReadService) {
-        throw new Error('Project management reads are unavailable.')
-      }
-      if (
-        !isRecord(request) ||
-        typeof request.projectRoot !== 'string' ||
-        typeof request.workspacePath !== 'string' ||
-        typeof request.step !== 'string'
-      ) {
-        throw new Error('Project management Step Configuration request is invalid.')
-      }
-      const manifestPath = await services.workspaceService.requestProjectPathAccess(
-        join(request.projectRoot, 'project.json'),
-      )
-      return await services.projectManagementReadService.readWorkspaceStepConfiguration({
-        ...(request as unknown as DesktopProjectManagementWorkspaceStepConfigurationRequest),
-        projectRoot: dirname(manifestPath),
-      })
     },
   )
 
@@ -2706,16 +2601,6 @@ export function registerIpc(
   )
 
   handle(
-    desktopApiIpcChannels.workspaceReadProjectTextFileTail,
-    async (_event, path, maxChars) => {
-      return await services.workspaceService.readProjectTextFileTail(
-        path as string,
-        maxChars as number,
-      )
-    },
-  )
-
-  handle(
     desktopApiIpcChannels.workspaceReadOptionalProjectTextFileTail,
     async (_event, path, maxChars) => {
       return await services.workspaceService.readOptionalProjectTextFileTail(
@@ -2800,10 +2685,6 @@ export function registerIpc(
       services.backendProjectComparisonService.invalidateWorkspace(workspaceRoot)
     },
   )
-
-  handle(desktopApiIpcChannels.workspaceListProjectDirectory, async (_event, path) => {
-    return await services.workspaceService.listProjectDirectory(path as string)
-  })
 
   handle(desktopApiIpcChannels.workspacePathExists, async (_event, path) => {
     if (typeof path !== 'string') {
@@ -3122,11 +3003,6 @@ export function registerIpc(
     return await services.resourceManagerService.listResources()
   })
 
-  handle(desktopApiIpcChannels.resourcesGet, async (_event, resourceId) => {
-    await services.tiers?.discover?.().catch(() => undefined)
-    return await services.resourceManagerService.getResource(resourceId as string)
-  })
-
   handle(desktopApiIpcChannels.resourcesReadMpcSpec, async (_event, resourceId) => {
     return await services.resourceManagerService.readMpcSpec(resourceId as string)
   })
@@ -3213,14 +3089,6 @@ export function registerIpc(
     },
   )
 
-  handle(desktopApiIpcChannels.resourcesImportPdkPath, async (_event, request) => {
-    const result = await services.resourceManagerService.importPdkPath(
-      (request as ResourceImportPdkRequest).path,
-    )
-    broadcastResourcesChanged()
-    return result
-  })
-
   handle(desktopApiIpcChannels.resourcesImportLocalPath, async (_event, request) => {
     const importRequest = request as ResourceImportLocalRequest
     const result = await services.resourceManagerService.importLocalPath(
@@ -3229,11 +3097,6 @@ export function registerIpc(
     )
     broadcastResourcesChanged()
     return result
-  })
-
-  handle(desktopApiIpcChannels.resourcesRefreshRegistry, async () => {
-    await services.tiers?.rediscover?.().catch(() => undefined)
-    return await services.resourceManagerService.refreshRegistry()
   })
 
   handle(desktopApiIpcChannels.resourcesCheckUpdates, async (_event, options) => {
@@ -3308,21 +3171,11 @@ export function registerIpc(
     )
   })
 
-  handle(desktopApiIpcChannels.designRuntimeRpcHello, async (_event, request) => {
-    if (
-      requireDesignTool((request as DesignRuntimeTargetRequest).designTool) !== 'frontend'
-    ) {
-      throw new Error('Backend runtime negotiation is not supported')
-    }
-    return await services.frontendRpcRuntimeService.rpcHello()
-  })
-
   handle(desktopApiIpcChannels.workspaceCreationModelGet, async (_event, request) => {
     const [discovery, pdkInstallations] = await Promise.all([
       services.eccRuntimeService.describeWorkspaceSpec(),
       services.pdkInventoryService.listInstallations(),
     ])
-    rememberWorkspaceParameterCatalog(discovery)
     return buildWorkspaceCreationModel(
       discovery as Record<string, unknown>,
       pdkInstallations,
@@ -3455,24 +3308,6 @@ export function registerIpc(
         }
       },
     })
-  })
-
-  handle(desktopApiIpcChannels.designRuntimeRpcPing, async (_event, request) => {
-    if (
-      requireDesignTool((request as DesignRuntimeTargetRequest).designTool) !== 'frontend'
-    ) {
-      throw new Error('Backend runtime ping is not supported')
-    }
-    return await services.frontendRpcRuntimeService.rpcPing()
-  })
-
-  handle(desktopApiIpcChannels.designRuntimeRpcShutdown, async (_event, request) => {
-    if (
-      requireDesignTool((request as DesignRuntimeTargetRequest).designTool) !== 'frontend'
-    ) {
-      throw new Error('Backend runtime shutdown RPC is not supported')
-    }
-    return await services.frontendRpcRuntimeService.rpcShutdown()
   })
 
   handle(

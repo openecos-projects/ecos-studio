@@ -25,13 +25,11 @@ function setup() {
     createThread: vi.fn(),
     selectThread: vi.fn(),
     deleteThread: vi.fn(),
-    confirmProposal: vi.fn(),
     confirmProjectConfigProposal: vi.fn(),
     confirmTuningLaunchProposal: vi.fn(),
     dismissProposal: vi.fn(),
     focusLayoutTarget: vi.fn(),
     getPriorsStatus: vi.fn(),
-    applyWorkspaceRtlPatch: vi.fn(),
     runWorkspaceFastcheck: vi.fn(),
     applyRtlProposal: vi.fn(),
     applyMacroProposal: vi.fn(),
@@ -189,9 +187,12 @@ it('validates provider fields and only accepts proposal IDs from the renderer', 
     expect(() => handlers.get(channels.copilotSaveConfig)!(event, bad)).toThrow(
       /Invalid Copilot request/,
     )
-  expect(() =>
-    handlers.get(channels.copilotConfirmProposal)!(event, { id: 'x', args: {} }),
-  ).toThrow(/Invalid Copilot request/)
-  handlers.get(channels.copilotConfirmProposal)!(event, 'p')
-  expect(service.confirmProposal).toHaveBeenCalledWith(expect.anything(), 'p')
+  const confirm = handlers.get(channels.copilotConfirmProjectConfigProposal)!
+  expect(() => confirm(event, { id: 'x', args: {} })).toThrow(/Invalid Copilot request/)
+  expect(service.confirmProjectConfigProposal).not.toHaveBeenCalled()
+  confirm(event, 'p')
+  expect(service.confirmProjectConfigProposal).toHaveBeenCalledWith(
+    expect.anything(),
+    'p',
+  )
 })

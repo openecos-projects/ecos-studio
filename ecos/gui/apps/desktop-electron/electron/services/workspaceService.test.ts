@@ -423,8 +423,11 @@ describe('WorkspaceService', () => {
     const { projectScopeProvider, service } = createWorkspaceService(directory, filePath)
 
     await expect(
-      service.readProjectTextFileTail('/workspace/Synthesis_yosys/log/Synthesis.log', 10),
-    ).resolves.toBe('third line')
+      service.readOptionalProjectTextFileTail(
+        '/workspace/Synthesis_yosys/log/Synthesis.log',
+        10,
+      ),
+    ).resolves.toMatchObject({ content: 'third line' })
     expect(projectScopeProvider.requestProjectPathAccess).toHaveBeenCalledWith(
       '/workspace/Synthesis_yosys/log/Synthesis.log',
     )
@@ -457,7 +460,10 @@ describe('WorkspaceService', () => {
     const { service } = createWorkspaceService(directory, filePath)
 
     await expect(
-      service.readProjectTextFileTail('/workspace/Synthesis_yosys/log/Synthesis.log', 10),
+      service.readOptionalProjectTextFileTail(
+        '/workspace/Synthesis_yosys/log/Synthesis.log',
+        10,
+      ),
     ).resolves.toBeNull()
   })
 
@@ -648,40 +654,6 @@ describe('WorkspaceService', () => {
       /outside the workspace/,
     )
     await expect(service.pathExists(outsideTarget)).resolves.toBe(true)
-  })
-
-  it('lists project-scoped directory entries through the validated canonical path', async () => {
-    const directory = await createTempDir('ecos-workspace-service-list-dir-')
-    const originDirectory = join(directory, 'origin')
-    await mkdir(join(originDirectory, 'reports'), { recursive: true })
-    await writeFile(join(originDirectory, 'gcd_Floorplan.def.gz'), 'def', 'utf8')
-    await writeFile(join(originDirectory, 'gcd_Floorplan.v.gz'), 'verilog', 'utf8')
-
-    const { projectScopeProvider, service } = createWorkspaceService(
-      directory,
-      originDirectory,
-    )
-
-    await expect(service.listProjectDirectory('/workspace/origin')).resolves.toEqual([
-      {
-        name: 'reports',
-        path: join(originDirectory, 'reports'),
-        type: 'directory',
-      },
-      {
-        name: 'gcd_Floorplan.def.gz',
-        path: join(originDirectory, 'gcd_Floorplan.def.gz'),
-        type: 'file',
-      },
-      {
-        name: 'gcd_Floorplan.v.gz',
-        path: join(originDirectory, 'gcd_Floorplan.v.gz'),
-        type: 'file',
-      },
-    ])
-    expect(projectScopeProvider.requestProjectPathAccess).toHaveBeenCalledWith(
-      '/workspace/origin',
-    )
   })
 
   it('prepares a workspace directory replacement by moving the current workspace aside', async () => {

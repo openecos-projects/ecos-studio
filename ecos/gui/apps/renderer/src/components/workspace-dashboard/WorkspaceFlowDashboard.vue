@@ -1,19 +1,5 @@
 <template>
-  <section
-    class="flow-diagram"
-    :class="{ 'workspace-flow-dashboard': !inlineDetails }"
-    :aria-label="ui('Flow diagram')"
-  >
-    <FlowDiagramToolbar
-      v-if="!minimalToolbar"
-      :zoom="zoom"
-      :minimum-zoom="minimumZoom"
-      :live-log-open="liveLogOpen"
-      @zoom="void setZoom($event)"
-      @fit="fitDiagram"
-      @toggle-log="emit('toggle-log')"
-    />
-    <slot name="overview" />
+  <section class="flow-diagram" :aria-label="ui('Flow diagram')">
     <div class="flow-viewport">
       <p v-if="!steps.length && flowError" class="flow-empty" role="alert">
         {{ flowError }}
@@ -129,31 +115,20 @@
               :step="node.step"
               :diagnostic="badges.get(node.step.id)"
               v-bind="liveTelemetry.get(node.step.id)"
-              :inline-details="inlineDetails"
               :selected="node.step.id === selectedStepId"
               :runtime-ratio="
                 runtime.max > 0 ? (runtime.byId.get(node.step.id) ?? 0) / runtime.max : 0
               "
-              @mouseenter="inlineDetails && (hoveredStepId = node.step.id)"
+              @mouseenter="hoveredStepId = node.step.id"
               @mouseleave="hoveredStepId = null"
               @details="emit('details', $event)"
-              :configurable="canConfigure(node.step.path)"
               class="positioned-step"
               :style="{ left: `${node.x}px`, top: `${node.y}px` }"
-              @run="openDetails('run', $event)"
-              @checklist="openDetails('checklist', $event)"
-              @reports="openDetails('reports', $event)"
-              @log="openDetails('log', $event)"
-              :has-next-step="nextForkSteps.has(node.step.id)"
-              @layout="openLayout"
-              @configure="configure($event)"
-              @fork="emit('fork', $event, nextForkSteps.get($event.id) ?? '')"
             />
             <FlowSignoffCard
               v-if="signoffPosition"
               class="positioned-step"
               :style="{ left: `${signoffPosition.x}px`, top: `${signoffPosition.y}px` }"
-              :inline-review="inlineDetails"
               @review="emit('signoff')"
               :eligible="checksPassed && steps[steps.length - 1]?.status === 'succeeded'"
             />
@@ -167,7 +142,7 @@
           {{ t('refresh') }}
         </button>
       </div>
-      <div v-if="inlineDetails && steps.length" class="flow-status-pill">
+      <div v-if="steps.length" class="flow-status-pill">
         <span class="flow-status-progress" role="status">
           <i
             v-if="runningSteps.size"
@@ -201,64 +176,12 @@
         </button>
       </div>
       <FlowDiagramToolbar
-        v-if="minimalToolbar"
         :zoom="zoom"
         :minimum-zoom="minimumZoom"
-        minimal-toolbar
         @zoom="void setZoom($event)"
         @fit="fitDiagram"
       />
     </div>
-    <StepChecklistDialog
-      v-if="selectedStep && detailKind === 'checklist'"
-      :key="selectedStep.id"
-      :step="selectedStep"
-      @close="closeDetails"
-    />
-    <StepReportsDialog
-      v-if="selectedStep && detailKind === 'reports'"
-      :key="selectedStep.id"
-      :step="selectedStep"
-      @close="closeDetails"
-    />
-    <StepLogDialog
-      :log="log"
-      v-if="selectedStep && detailKind === 'log'"
-      :key="selectedStep.id"
-      :step="selectedStep"
-      @close="closeDetails"
-    />
-    <Dialog
-      v-if="!inlineDetails"
-      :visible="Boolean(selectedStep && detailKind === 'run')"
-      modal
-      :header="ui('Run {0}', selectedStep?.label ?? 'step')"
-      :style="{ width: 'min(440px, calc(100vw - 32px))' }"
-      :draggable="false"
-      @update:visible="closeDetails"
-    >
-      <p
-        v-if="selectedStep && isFinalizationStep(selectedStep) && !checksPassed"
-        role="status"
-      >
-        {{
-          ui(
-            'Harden and Signoff require mandatory verification steps and their checklists to pass.',
-          )
-        }}
-      </p>
-      <div v-else-if="selectedStep && detailKind === 'run'" class="step-run-action">
-        <span
-          >{{ ui('Run') }} {{ selectedStep.label }}
-          {{ ui('using the current workspace configuration.') }}</span
-        >
-        <FlowRunControl
-          :key="selectedStep.id"
-          :step="selectedStep.path"
-          :status="selectedStep.status"
-        />
-      </div>
-    </Dialog>
   </section>
 </template>
 
@@ -268,24 +191,12 @@ import { ui } from '@/i18n/messages'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { useRunningStepTelemetry } from './useRunningStepTelemetry'
-import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
-import {
-  configurableFlowStep,
-  openStepConfigDialog,
-} from '@/composables/stepConfigDialogState'
 import { flowEdgePath } from './flowEdgeGeometry'
-import { nextForkTargets } from '@/composables/useStepForkAction'
 import { sameFlowStepName } from '@/api/type'
-import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
 import FlowDiagramToolbar from './FlowDiagramToolbar.vue'
-import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
-import { useConfigurableFlowSteps } from '@/composables/useConfigurableFlowSteps'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
-import {
-  useHomeSnapshots,
-  type HomeLayoutThumbnail,
-} from '@/composables/useHomeSnapshots'
+import { type HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import {
   buildFlowTopology,
@@ -294,52 +205,27 @@ import {
   type FlowEdge,
 } from './flowTopology'
 import { dashboardFlowSteps, type DashboardFlowStep } from './flowDashboardData'
-import { isUsableLayoutThumbnail } from './layoutThumbnail'
 import FlowStepCard from './FlowStepCard.vue'
-import StepChecklistDialog from './StepChecklistDialog.vue'
-import StepReportsDialog from './StepReportsDialog.vue'
-import StepLogDialog from './StepLogDialog.vue'
 import FlowSignoffCard from './FlowSignoffCard.vue'
 import { useFlowDiagramPan } from './useFlowDiagramPan'
 import { FLOW_ZOOM, useCenteredFlowViewport } from './useCenteredFlowViewport'
 import { flowDiagnosticBadges } from '../workbench-v2/flowDiagnostics'
 import { flowGraphLayout } from './flowGraphLayout'
 
-const props = withDefaults(
-  defineProps<{
-    preflightSteps?: string[]
-    awaitingMacros?: boolean
-    operation?: EccRuntimeOperation
-    liveLogOpen?: boolean
-    log: FlowLogViewProps
-    inlineDetails?: boolean
-    selectedStepId?: string
-    minimalToolbar?: boolean
-    snapshots?: HomeLayoutThumbnail[]
-  }>(),
-  { minimalToolbar: false },
-)
+const props = defineProps<{
+  preflightSteps?: string[]
+  awaitingMacros?: boolean
+  operation?: EccRuntimeOperation
+  selectedStepId?: string
+  snapshots: HomeLayoutThumbnail[]
+}>()
 const emit = defineEmits<{
-  layout: [thumbnail: HomeLayoutThumbnail]
-  fork: [step: DashboardFlowStep, nextStep: string]
-  'toggle-log': []
   details: [step: DashboardFlowStep]
-  configure: [step: DashboardFlowStep]
   signoff: []
 }>()
 const { t } = useI18n()
-const { projectedSteps, dynamicFlowStages, isLoading, error, refreshFlowStages } =
-  useBackendFlowStages()
+const { projectedSteps, isLoading, error, refreshFlowStages } = useBackendFlowStages()
 const flowError = computed(() => error?.value ?? null)
-const { configurableSteps } = useConfigurableFlowSteps(dynamicFlowStages)
-function canConfigure(path: string): boolean {
-  const step = configurableFlowStep(path)
-  return configurableSteps.value.some((entry) => entry.step === step)
-}
-const snapshots = props.snapshots === undefined ? useHomeSnapshots() : undefined
-const layoutThumbnails = computed(
-  () => props.snapshots ?? snapshots?.layoutThumbnails.value ?? [],
-)
 const session = useBackendWorkspaceSession()
 const arrowId = `flow-arrow-${useId()}`
 const accentArrowId = `${arrowId}-accent`
@@ -354,11 +240,9 @@ const {
   lostPanCapture,
   preventDragClick,
 } = useFlowDiagramPan(flowScroll)
-const selectedId = ref<string | null>(null)
 const hoveredStepId = ref<string | null>(null)
 const focusedNodeId = computed(() => hoveredStepId.value ?? props.selectedStepId ?? null)
 const lastIssueId = ref<string | null>(null)
-const detailKind = ref<'run' | 'checklist' | 'reports' | 'log' | null>(null)
 const findings = computed(() => {
   const section = session.projection.data?.checklist
   return section?.status === 'ready' || section?.status === 'partial'
@@ -375,7 +259,7 @@ const steps = computed(() => {
       ? { ...step, state: 'running' as const }
       : step,
   )
-  return dashboardFlowSteps(projected, findings.value, layoutThumbnails.value)
+  return dashboardFlowSteps(projected, findings.value, props.snapshots)
 })
 const completedSteps = computed(
   () =>
@@ -456,8 +340,7 @@ const badges = computed(() =>
     props.preflightSteps,
   ),
 )
-const nextForkSteps = computed(() => nextForkTargets(steps.value))
-const layout = computed(() => flowGraphLayout(topology.value, props.inlineDetails))
+const layout = computed(() => flowGraphLayout(topology.value, true))
 const stageLanes = computed(() =>
   layout.value.lanes.map((lane) => {
     const nodes = topology.value.nodes.filter(
@@ -509,11 +392,8 @@ const { surfaceSize, canvasOffset, minimumZoom, fitToViewport, markUserZoomed } 
     zoom,
     computed(() => session.workspaceContextId),
     flowContentReady,
-    props.inlineDetails ? 12 : undefined,
+    12,
   )
-const selectedStep = computed(
-  () => steps.value.find((step) => step.id === selectedId.value) ?? null,
-)
 const checksPassed = computed(() =>
   ['lvs', 'drc', 'postRouteLec', 'RCX', 'sta', 'powerAnalysis'].every((id) =>
     steps.value.some(
@@ -525,9 +405,6 @@ const checksPassed = computed(() =>
   ),
 )
 
-function isFinalizationStep(step: DashboardFlowStep): boolean {
-  return sameFlowStepName(step.id, 'Harden') || sameFlowStepName(step.id, 'Signoff')
-}
 function edgePath(edge: FlowEdge): string {
   const from = positions.value.get(edge.from)
   const to = positions.value.get(edge.to)
@@ -557,34 +434,9 @@ function selectNextIssue(): void {
   lastIssueId.value = next.id
   emit('details', next)
 }
-function openDetails(kind: typeof detailKind.value, step: DashboardFlowStep): void {
-  if (props.inlineDetails) {
-    emit('details', step)
-    return
-  }
-  selectedId.value = step.id
-  detailKind.value = kind
-}
-function configure(step: DashboardFlowStep): void {
-  if (props.inlineDetails) emit('configure', step)
-  else openStepConfigDialog(configurableFlowStep(step.path))
-}
-function closeDetails(): void {
-  selectedId.value = null
-  detailKind.value = null
-}
 function fitDiagram(): void {
   cancelPan()
   void fitToViewport()
-}
-function openLayout(step: DashboardFlowStep): void {
-  if (isUsableLayoutThumbnail(step.thumbnail)) {
-    emit('layout', step.thumbnail)
-    return
-  }
-  if (isUsableLayoutThumbnail(step.macroPlacementSource)) {
-    emit('layout', step.macroPlacementSource)
-  }
 }
 async function setZoom(value: number, pointer?: { x: number; y: number }): Promise<void> {
   const zoomSteps = 1 / FLOW_ZOOM.step
@@ -638,15 +490,11 @@ function onFlowWheel(event: WheelEvent): void {
 watch(
   () => session.workspaceContextId,
   () => {
-    closeDetails()
     cancelPan()
     hoveredStepId.value = null
     lastIssueId.value = null
   },
 )
-watch(selectedStep, (step) => {
-  if (!step) closeDetails()
-})
 </script>
 
 <style scoped>
@@ -914,13 +762,5 @@ watch(selectedStep, (step) => {
   padding: 12px;
   font-size: 12px;
   color: var(--text-secondary);
-}
-.step-run-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  color: var(--text-primary);
-  font-size: 13px;
 }
 </style>

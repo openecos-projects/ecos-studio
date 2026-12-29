@@ -35,7 +35,6 @@ export type {
   ProjectQorAnalysisIntegrityIssue,
   ProjectQorDetailDescriptor,
   ProjectQorDataQuality,
-  ProjectQorTrendPoint,
   ProjectQorDelta,
   ProjectQorRegression,
   ProjectQorRisk,

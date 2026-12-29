@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  WorkspaceWindowRegistry,
-  normalizeWorkspacePath,
-} from './workspaceWindowRegistry'
+import { WorkspaceWindowRegistry } from './workspaceWindowRegistry'
+import { normalizeWorkspacePath } from './workspacePath'
 
 function createWindowDouble(
   overrides: Partial<{

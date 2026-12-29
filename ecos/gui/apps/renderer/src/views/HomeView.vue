@@ -1,10 +1,5 @@
 <template>
-  <WorkspaceWorkbench
-    flow-title="Flow status"
-    :loading="flowLoading"
-    :nodes="[]"
-    full-width
-  >
+  <WorkspaceWorkbench>
     <template #left>
       <div class="workbench-v2-shell">
         <main
@@ -93,15 +88,9 @@
               :operation="active"
               :preflight-steps="preflightSteps"
               :awaiting-macros="journey.awaitingMacros"
-              inline-details
-              minimal-toolbar
-              :log="flowLogView"
               :snapshots="layouts"
               :selected-step-id="selectedNode?.id"
               @details="selectStep($event.id)"
-              @configure="navigate('params', undefined, $event.id)"
-              @layout="openLayout"
-              @fork="forkFromStep"
               @signoff="navigate('signoff')"
             />
             <Transition name="step-drawer-slide">
@@ -567,7 +556,7 @@ const name = computed(
     workspacePath.value?.split(/[/\\]/).filter(Boolean).pop() ??
     w('workspace'),
 )
-const { projectedSteps, isLoading: flowLoading } = useBackendFlowStages()
+const { projectedSteps } = useBackendFlowStages()
 const findings = computed(() => sectionData(overview.value?.checklist)?.findings ?? [])
 const { forkFromStep } = useStepForkAction()
 const tab = computed(() => workbenchTabFor(route.query))

@@ -17,8 +17,6 @@ import {
   type StepDashboardData,
 } from './stepDashboardSnapshot'
 
-export type { StepDashboardData, StepDashboardReport } from './stepDashboardSnapshot'
-
 const stepDashboardCache = new Map<string, StepDashboardData>()
 
 function revokeDashboardData(data: StepDashboardData): void {
@@ -39,7 +37,7 @@ export function clearStepDashboardDataCache(): void {
   stepDashboardCache.clear()
 }
 
-export function clearStepDashboardDataForRerun(
+function clearStepDashboardDataForRerun(
   projectPath: string,
   affectedSteps: readonly string[],
 ): void {

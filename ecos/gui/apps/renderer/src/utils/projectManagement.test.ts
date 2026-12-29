@@ -188,17 +188,10 @@ describe('project management V3 model', () => {
     )
     expect(model.flowSteps).toEqual(['prepare', 'review', 'elab', 'lint'])
     expect(model.workspaces[0]?.steps.map((step) => step.step)).toEqual(model.flowSteps)
-    expect(model.frontendAnalysis).toMatchObject({
-      completedSteps: 4,
-      totalSteps: 4,
-      completeWorkspaceCount: 1,
-    })
-    expect(
-      model.frontendAnalysis?.workspaces[0]?.steps.some((step) => step.stage === 'sim'),
-    ).toBe(false)
+    expect(model.workspaces[0]?.status).toBe('success')
   })
 
-  it('uses the frontend profile for workspace steps and analysis', () => {
+  it('uses the frontend profile for workspace steps', () => {
     const manifest = registerWorkspaceInManifest(
       createProjectManifestDraft({
         rootPath: '/projects/cpu',
@@ -222,17 +215,6 @@ describe('project management V3 model', () => {
       { ...project, projectType: 'frontend' },
       manifest,
       { ws_0001: flow },
-      null,
-      {
-        ws_0001: {
-          frontendDetailTexts: {
-            sim: JSON.stringify({
-              summary: { total_cases: 2, passed_cases: 2, failed_cases: 0 },
-              cases: [],
-            }),
-          },
-        },
-      },
     )
 
     expect(model.flowSteps).toEqual(['prepare', 'review', 'elab', 'lint', 'sim'])
@@ -258,7 +240,6 @@ describe('project management V3 model', () => {
     )
     expect(model.workspaceSummaries).toEqual([])
     expect(model.stepCompareSummaries).toEqual([])
-    expect(model.frontendAnalysis).toMatchObject({ totalCases: 2, passedCases: 2 })
     expect(createSelectionState(model).selectedStep).toBe('sim')
   })
 

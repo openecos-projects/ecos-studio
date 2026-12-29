@@ -11,7 +11,6 @@ import {
 import {
   createProjectManifestDraft,
   registerWorkspaceInManifest,
-  setQorBaselineInManifest,
 } from './frontendProjectManifest'
 
 const NOW = '2026-07-01T00:00:00.000Z'
@@ -225,31 +224,6 @@ it('keeps the shared RTL defaults when the first remaining workspace is pinned',
 })
 
 describe('QoR baseline mutation with archived entries', () => {
-  it('accepts an archived entry as the QoR baseline', () => {
-    const manifest = backendManifestWithArchivedBackup()
-
-    const updated = setQorBaselineInManifest(manifest, '.ws_0001.replace-backup-1')
-
-    expect(updated.qor_baseline).toEqual({
-      workspace_id: '.ws_0001.replace-backup-1',
-      reason: 'Selected from Project QoR Trend',
-    })
-  })
-
-  it('still rejects unknown workspace ids and non-backend projects', () => {
-    const manifest = backendManifestWithArchivedBackup()
-
-    expect(setQorBaselineInManifest(manifest, 'ws_missing')).toBe(manifest)
-
-    const frontend = createProjectManifestDraft({
-      rootPath: '/work/cpu',
-      name: 'cpu',
-      designName: 'cpu',
-      projectType: 'frontend',
-    })
-    expect(setQorBaselineInManifest(frontend, 'ws_0001')).toBe(frontend)
-  })
-
   it('keeps a baseline pointing at an archived backup across later mutations', () => {
     const manifest = {
       ...backendManifestWithArchivedBackup(),

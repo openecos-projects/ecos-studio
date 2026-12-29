@@ -5,13 +5,13 @@ import type {
   QualityAnalysisResult,
 } from '@ecos-studio/shared'
 
-export type QualityLocation =
+type QualityLocation =
   | { kind: 'timing'; path: QualityAnalysisReport['timing']['paths'][number] }
   | { kind: 'drc'; rule: string; layer: string | null }
   | { kind: 'lvs' }
 
 // A lost Web grant is a transport condition, separate from ECC report failures.
-export type QualityReadResult = QualityAnalysisResult | { ok: false; error: 'access' }
+type QualityReadResult = QualityAnalysisResult | { ok: false; error: 'access' }
 
 export interface QualitySource {
   read: (query: QualityAnalysisRequest, signal: AbortSignal) => Promise<QualityReadResult>

@@ -20,7 +20,7 @@ export const projectManifestFrontendFlowSteps = cpuCoreFlowSteps
 export type ProjectManifestFrontendFlowStep =
   (typeof projectManifestFrontendFlowSteps)[number]
 
-export const projectManifestTypes = ['backend', 'frontend'] as const
+const projectManifestTypes = ['backend', 'frontend'] as const
 
 export type ProjectManifestType = (typeof projectManifestTypes)[number]
 
@@ -31,7 +31,7 @@ export type ProjectManifestStage =
   | ProjectManifestFlowStep
   | ProjectManifestFrontendFlowStep
 
-export interface ProjectManifestProfile {
+interface ProjectManifestProfile {
   projectType: ProjectManifestType
   flowSteps: readonly ProjectManifestStage[]
   defaultStartStep: ProjectManifestStage
@@ -94,7 +94,7 @@ export interface ProjectManifestBaseDesign {
   parameters?: Record<string, unknown>
 }
 
-export interface ProjectManifestMetricSummary {
+interface ProjectManifestMetricSummary {
   wns?: number
   tns?: number
   drc_count?: number
@@ -140,7 +140,7 @@ export interface ProjectManifestMpc {
   core_template: Record<string, unknown>
 }
 
-export interface ProjectManifestMpcDesign {
+interface ProjectManifestMpcDesign {
   index: number
   design_name: string
   directory?: string
@@ -270,7 +270,6 @@ function safeWorkspacePath(value: unknown): value is string {
   )
 }
 
-export type EccProjectManifestWorkspace = ProjectManifestWorkspace
 export type EccProjectManifest = Omit<ProjectManifest, 'project_type'> & {
   project_type?: ProjectManifestType
 }
@@ -299,13 +298,13 @@ export interface ProjectManifestWorkspaceRegistrationInput {
   }
 }
 
-export interface ProjectManifestReplacementBackupInput {
+interface ProjectManifestReplacementBackupInput {
   fallbackEndStep?: ProjectManifestStage | string
   fallbackStartStep?: ProjectManifestStage | string
   replacementId: string
 }
 
-export interface ProjectManifestWorkspaceImportInput {
+interface ProjectManifestWorkspaceImportInput {
   projectRoot: string
   workspaceId?: string
   workspacePath: string
@@ -316,7 +315,7 @@ export interface ProjectManifestWorkspaceImportInput {
  * `ecc rtl import` right after `ecc init`. Exactly one of filelist, verilog or
  * feHandoff must be non-empty, mirroring the ECC CLI exclusivity.
  */
-export interface ProjectManifestRtlImport {
+interface ProjectManifestRtlImport {
   filelist?: string
   verilog?: string[]
   /** ECC-FE handoff manifest (or its directory) for `ecc rtl import --from-fe`. */

@@ -9,7 +9,7 @@ export interface GdsViewToast {
   life?: number
 }
 
-export interface GdsViewLaunchDeps {
+interface GdsViewLaunchDeps {
   showToast(toast: GdsViewToast): void
 }
 
@@ -29,7 +29,7 @@ export function gdsViewWorkspaceIssue(input: {
 
 export type StepGdsUnavailableReason = 'bridge_unavailable' | 'not_found' | 'error'
 
-export interface StepGdsLookupResult {
+interface StepGdsLookupResult {
   gdsPath: string | null
   unavailableReason: StepGdsUnavailableReason | null
   errorMessage?: string
@@ -59,14 +59,6 @@ export async function findStepGdsStatus(
       errorMessage: error instanceof Error ? error.message : String(error),
     }
   }
-}
-
-export async function findStepGdsPath(
-  workspacePath: string,
-  step = 'harden',
-): Promise<string | null> {
-  const result = await findStepGdsStatus(workspacePath, step)
-  return result.gdsPath
 }
 
 export async function launchGdsView(
