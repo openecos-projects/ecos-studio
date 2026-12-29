@@ -155,12 +155,13 @@ impl LoadedViewer {
                             .add_enabled(id.is_some(), egui::Button::new(label).small())
                             .clicked()
                         {
-                            self.pending_focus = id
-                                .and_then(|id| self.db.resolve_shape_id(id))
-                                .map(|shape| PendingFocus {
-                                    bbox: shape.bbox,
-                                    select_shape_id: Some(shape.shape_id),
-                                    transition: FocusTransition::AnimatedWithHistory,
+                            self.pending_focus =
+                                id.and_then(|id| self.db.find_shape(id)).map(|shape| {
+                                    PendingFocus {
+                                        bbox: shape.bbox,
+                                        select_shape_id: Some(shape.id),
+                                        transition: FocusTransition::AnimatedWithHistory,
+                                    }
                                 });
                         }
                     }
@@ -310,8 +311,12 @@ impl NetTrace {
                 OwnerType::Via,
             ],
         ) {
-            if let Some(shape) = db.resolve_shape_id(id).filter(|_| trace.ids.insert(id)) {
-                trace.add_route(shape.geometry, shape.owner_type == OwnerType::Via);
+            if let Some(shape) = db.find_shape(id).filter(|_| trace.ids.insert(id)) {
+                trace.add_route(
+                    db.shape_geometry(shape),
+                    db.owner_for_shape(shape)
+                        .is_some_and(|o| o.owner_type == OwnerType::Via as u8),
+                );
             }
         }
         for ep in db.connectivity_for_net(net) {
@@ -342,7 +347,7 @@ impl NetTrace {
         trace.endpoints.sort_unstable();
         let ids = std::mem::take(&mut trace.ids);
         for id in &ids {
-            for shape in db.shape_parts(*id) {
+            if let Some(shape) = db.find_shape(*id) {
                 trace.include(shape.layer_id, shape.bbox);
             }
         }

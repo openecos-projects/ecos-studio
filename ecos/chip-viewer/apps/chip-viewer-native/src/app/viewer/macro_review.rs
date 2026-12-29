@@ -75,25 +75,25 @@ impl MacroReview {
             .filter(|master| is_block_master(master))
             .map(|master| master.name.as_str())
             .collect::<BTreeSet<_>>();
-        let primitives = (0..db.snapshot().shapes().len())
-            .map(|index| PrimitiveRef::FlatShape(index))
-            .chain(db.instanced_refs())
-            .filter_map(|reference| db.resolve_primitive(reference));
-        for primitive in primitives {
-            let owner = &primitive.owner_ref;
-            match Some(primitive.owner_type) {
-                Some(OwnerType::Blockage) if primitive.layer_id == LAYOUT_GEOMETRY_LAYER => {
-                    review.keepouts.blockages.push(primitive.bbox);
+        for shape in db.snapshot().shapes() {
+            if shape.state != ShapeState::Alive as u8 {
+                continue;
+            }
+            let Some(owner) = db.owner_for_shape(shape) else {
+                continue;
+            };
+            match OwnerType::from_raw(owner.owner_type) {
+                Some(OwnerType::Blockage) if shape.layer_id == LAYOUT_GEOMETRY_LAYER => {
+                    review.keepouts.blockages.push(shape.bbox);
                 }
                 Some(OwnerType::InstanceBBox) => {
-                    let Some(name) = db.primitive_name(&primitive) else {
+                    let Some(name) = db.owner_name(owner) else {
                         continue;
                     };
                     let is_macro = orientations.contains_key(name)
                         || db
-                            .snapshot()
-                            .name_by_id(owner.name_id)
-                            .and_then(OwnerLocalInfo::parse)
+                            .owner_local_name(owner)
+                            .and_then(chip_view_db::OwnerLocalInfo::parse)
                             .is_some_and(|local| {
                                 local
                                     .field("master")
@@ -101,20 +101,17 @@ impl MacroReview {
                             });
                     if is_macro {
                         if let Some(master) = db
-                            .snapshot()
-                            .name_by_id(owner.name_id)
+                            .owner_local_name(owner)
                             .and_then(OwnerLocalInfo::parse)
                             .and_then(|local| local.field("master").map(str::to_owned))
                         {
                             review.masters.insert(name.to_owned(), master);
                         }
-                        review
-                            .placed_shape_ids
-                            .insert(name.to_owned(), primitive.shape_id);
+                        review.placed_shape_ids.insert(name.to_owned(), shape.id);
                         review.placed.insert(
                             name.to_owned(),
                             Pose {
-                                rect: primitive.bbox,
+                                rect: shape.bbox,
                                 orient: orientations
                                     .get(name)
                                     .copied()
@@ -124,10 +121,10 @@ impl MacroReview {
                     }
                 }
                 Some(OwnerType::InstanceHalo) => {
-                    if let Some(name) = db.primitive_name(&primitive) {
+                    if let Some(name) = db.owner_name(owner) {
                         review.keepouts.halos.push(Halo {
                             name: name.to_owned(),
-                            rect: primitive.bbox,
+                            rect: shape.bbox,
                             pose: None,
                         });
                     }
@@ -374,7 +371,7 @@ impl LoadedViewer {
             if review
                 .placed_shape_ids
                 .get(name)
-                .and_then(|id| self.db.resolve_shape_id(*id))
+                .and_then(|id| self.db.find_shape(*id))
                 .is_some_and(|shape| !self.shape_is_visible(shape))
             {
                 continue;

@@ -14,8 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chip_view_db::ChipViewDb;
-use chip_view_db::ResolvedPrimitive;
-use chipgeom_format::{OwnerType, Point32, Rect32, ShapeId};
+use chipgeom_format::{OwnerRef, OwnerType, Point32, Rect32, ShapeId, ShapeRecord};
 use serde::Deserialize;
 
 use crate::macro_ops::{MacroOpQueue, PlacementStatus, PlannedMacroMove};
@@ -321,19 +320,23 @@ impl MacroStagingState {
             .is_some_and(|shape| shape.bbox != rect)
     }
 
-    pub(crate) fn placed_shape(&self, db: &ChipViewDb, name: &str) -> Option<ResolvedPrimitive> {
+    pub(crate) fn placed_shape<'a>(
+        &self,
+        db: &'a ChipViewDb,
+        name: &str,
+    ) -> Option<&'a ShapeRecord> {
         if let Some(shape) = self
             .placed_shape_ids
             .borrow()
             .get(name)
-            .and_then(|&id| db.resolve_shape_id(id))
+            .and_then(|&id| db.find_shape(id))
         {
             return Some(shape);
         }
         let shape = instance_shape(db, name)?;
         self.placed_shape_ids
             .borrow_mut()
-            .insert(name.to_owned(), shape.shape_id);
+            .insert(name.to_owned(), shape.id);
         Some(shape)
     }
 
@@ -549,7 +552,7 @@ impl MacroStagingState {
             return true;
         }
         self.placed_shape(db, name)
-            .and_then(|shape| instance_master_name(db, &shape))
+            .and_then(|shape| instance_master_name(db, shape))
             .and_then(|master| db.master_by_name(&master))
             .is_some_and(is_block_master)
     }
@@ -660,7 +663,7 @@ impl MacroStagingState {
                         orient: self.orient_of(name),
                         bbox,
                         symmetry: shape
-                            .and_then(|shape| instance_master_name(db, &shape))
+                            .and_then(|shape| instance_master_name(db, shape))
                             .map(|master| master_symmetry(db, &master))
                             .unwrap_or_default(),
                         staged: false,
@@ -797,36 +800,26 @@ fn master_symmetry(db: &ChipViewDb, master: &str) -> MasterSymmetry {
         .unwrap_or_default()
 }
 
-fn instance_master_name(db: &ChipViewDb, shape: &ResolvedPrimitive) -> Option<String> {
-    let local = db.owner_local_name(&shape.owner_ref)?;
+fn instance_master_name(db: &ChipViewDb, shape: &ShapeRecord) -> Option<String> {
+    let owner = db.owner_for_shape(shape)?;
+    let local = db.owner_local_name(owner)?;
     chip_view_db::OwnerLocalInfo::parse(local)
         .and_then(|info| info.field("master").map(str::to_owned))
 }
 
-/// The placed `InstanceBBox` primitive for an instance name, if any.
-pub(crate) fn instance_shape(db: &ChipViewDb, instance: &str) -> Option<ResolvedPrimitive> {
-    if db.snapshot().is_instanced() {
-        return (0..db.snapshot().instances().len())
-            .filter_map(|index| {
-                db.resolve_primitive(chip_view_db::PrimitiveRef::InstanceBBox(index as u32))
-            })
-            .find(|shape| db.primitive_name(shape) == Some(instance));
-    }
-    db.layer_records(LAYOUT_GEOMETRY_LAYER)
-        .find(|shape| {
-            db.owner_for_shape(shape).is_some_and(|owner| {
-                owner.owner_type == OwnerType::InstanceBBox as u8
-                    && db.instance_owner_names(owner).any(|name| name == instance)
-            })
+/// The placed `InstanceBBox` shape for an instance name, if any.
+pub(crate) fn instance_shape<'a>(db: &'a ChipViewDb, instance: &str) -> Option<&'a ShapeRecord> {
+    db.layer_records(LAYOUT_GEOMETRY_LAYER).find(|shape| {
+        db.owner_for_shape(shape).is_some_and(|owner| {
+            owner_type_is(owner, OwnerType::InstanceBBox)
+                && db.instance_owner_names(owner).any(|name| name == instance)
         })
-        .and_then(|shape| db.resolve_shape_id(shape.id))
+    })
 }
 
-pub(crate) fn shape_instance_name<'a>(
-    db: &'a ChipViewDb,
-    shape: &ResolvedPrimitive,
-) -> Option<&'a str> {
-    db.primitive_name(shape)
+pub(crate) fn shape_instance_name<'a>(db: &'a ChipViewDb, shape: &ShapeRecord) -> Option<&'a str> {
+    db.owner_for_shape(shape)
+        .and_then(|owner| db.owner_name(owner))
 }
 
 /// Names of placed instances overlapping `bbox`, excluding every instance
@@ -837,21 +830,29 @@ pub(crate) fn instance_names_intersecting_except(
     bbox: Rect32,
     skipped_names: &BTreeSet<String>,
 ) -> Vec<String> {
-    db.physical_layer_primitives(LAYOUT_GEOMETRY_LAYER, bbox)
+    db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, bbox)
+        .into_iter()
         .filter(|shape| {
-            shape.owner_type == OwnerType::InstanceBBox && rects_overlap(shape.bbox, bbox)
+            db.owner_for_shape(shape)
+                .is_some_and(|owner| owner_type_is(owner, OwnerType::InstanceBBox))
         })
-        .filter_map(|shape| shape_instance_name(db, &shape).map(str::to_owned))
-        .filter(|name| !staging.placed_edits.contains_key(name))
+        .filter(|shape| rects_overlap(shape.bbox, bbox))
+        .filter_map(|shape| shape_instance_name(db, shape))
+        .filter(|name| !staging.placed_edits.contains_key(*name))
         .chain(
             staging
                 .placed_edits
                 .iter()
                 .filter(|(_, edit)| rects_overlap(edit.rect, bbox))
-                .map(|(name, _)| name.clone()),
+                .map(|(name, _)| name.as_str()),
         )
-        .filter(|name| !skipped_names.contains(name))
+        .filter(|name| !skipped_names.contains(*name))
+        .map(str::to_owned)
         .collect()
+}
+
+fn owner_type_is(owner: &OwnerRef, expected: OwnerType) -> bool {
+    OwnerType::from_raw(owner.owner_type) == Some(expected)
 }
 
 fn die_rect(db: &ChipViewDb) -> Option<Rect32> {
@@ -871,8 +872,12 @@ fn boundary_rect(db: &ChipViewDb, expected: OwnerType) -> Option<Rect32> {
         hx: i32::MAX / 2,
         hy: i32::MAX / 2,
     });
-    db.physical_layer_primitives(LAYOUT_GEOMETRY_LAYER, query_bounds)
-        .find(|shape| shape.owner_type == expected)
+    db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, query_bounds)
+        .into_iter()
+        .find(|shape| {
+            db.owner_for_shape(shape)
+                .is_some_and(|owner| owner_type_is(owner, expected))
+        })
         .map(|shape| shape.bbox)
 }
 

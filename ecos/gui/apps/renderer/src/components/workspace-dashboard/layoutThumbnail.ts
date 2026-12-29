@@ -13,9 +13,7 @@ export function isUsableLayoutThumbnail(
   thumbnail: HomeLayoutThumbnail | null | undefined,
 ): thumbnail is HomeLayoutThumbnail {
   return Boolean(
-    thumbnail &&
-    thumbnail.availability === 'available' &&
-    (thumbnail.hasGeometry || thumbnail.materializable),
+    thumbnail && thumbnail.availability === 'available' && thumbnail.hasGeometry,
   )
 }
 

@@ -4,8 +4,6 @@ use crate::wires::{OverlayVia, OverlayWire, Target};
 mod geometry;
 mod gestures;
 mod preview;
-#[cfg(test)]
-mod snapshot_tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WireTool {
@@ -137,11 +135,11 @@ impl LoadedViewer {
             WirePick::Wire(id) | WirePick::Via(id) => Some(id),
             WirePick::Snapshot(id) => {
                 let object = self.wire_snapshot_object(id)?;
-                let shape = self.db.resolve_shape_id(id)?;
+                let shape = self.db.find_shape(id)?;
                 let bbox = shape.bbox;
                 let target = Target {
                     shape_id: id,
-                    net: self.db.primitive_name(&shape)?.into(),
+                    net: self.db.owner_name(self.db.owner_for_shape(shape)?)?.into(),
                     layer: self
                         .layers
                         .iter()
@@ -156,14 +154,14 @@ impl LoadedViewer {
                         (id, WirePick::Wire(id))
                     }
                     WireObject::Via(via) => {
-                        let (_, parts) = self.via_parts(&shape);
+                        let (_, parts) = self.via_parts(shape, self.db.owner_for_shape(shape)?);
                         let id = self.wires.track_via(target, via);
                         self.wires.register_via_parts(id, parts.iter().copied());
                         (id, WirePick::Via(id))
                     }
                 };
                 self.wire_tools.selected = Some(pick);
-                self.select_shape(None);
+                self.selected = None;
                 Some(id)
             }
         }
@@ -207,7 +205,7 @@ impl LoadedViewer {
             }
         }
         self.wire_tools.selected = None;
-        self.select_shape(None);
+        self.selected = None;
         self.wire_changed();
     }
     pub(super) fn wire_toggle_fixed(&mut self) {
@@ -238,8 +236,7 @@ impl LoadedViewer {
         }
     }
 
-    fn via_parts(&self, shape: &ResolvedPrimitive) -> ViaParts {
-        let owner = &shape.owner_ref;
+    fn via_parts(&self, shape: &ShapeRecord, owner: &OwnerRef) -> ViaParts {
         let key = (owner.owner_id, owner.path0, owner.path1, owner.path2);
         let mut cache = self.wire_tools.via_cache.borrow_mut();
         if cache.epoch != self.snapshot_epoch {
@@ -250,38 +247,29 @@ impl LoadedViewer {
             .entries
             .entry(key)
             .or_insert_with(|| {
-                if self.db.snapshot().is_instanced() {
-                    let bounds = self
-                        .db
-                        .shape_parts(shape.shape_id)
-                        .fold(shape.bbox, |bounds, part| union_rect(bounds, part.bbox));
-                    return (bounds, Arc::from([shape.shape_id]));
-                }
-                // V1 allocates one ID per rectangle. The owner identifies the net,
-                // not the via; path3 distinguishes parts of the same via.
                 let mut bounds = shape.bbox;
-                let mut parts = self.db.query_owner_shapes(OwnerType::Via, owner.owner_id);
-                parts.retain(|&id| {
-                    let Some(part) = self.db.resolve_shape_id(id) else {
-                        return false;
+                let mut parts = Vec::new();
+                for id in self.db.query_owner_shapes(OwnerType::Via, owner.owner_id) {
+                    let Some(part) = self.db.find_shape(id) else {
+                        continue;
                     };
-                    let o = part.owner_ref;
-                    if (o.path0, o.path1, o.path2) != (owner.path0, owner.path1, owner.path2) {
-                        return false;
+                    if self.db.owner_for_shape(part).is_some_and(|o| {
+                        (o.path0, o.path1, o.path2) == (owner.path0, owner.path1, owner.path2)
+                    }) {
+                        bounds = union_rect(bounds, part.bbox);
+                        parts.push(id);
                     }
-                    bounds = union_rect(bounds, part.bbox);
-                    true
-                });
+                }
                 (bounds, parts.into())
             })
             .clone()
     }
 
     fn wire_snapshot_object(&self, id: u64) -> Option<WireObject> {
-        let s = self.db.resolve_shape_id(id)?;
-        let owner = &s.owner_ref;
-        let kind = s.owner_type;
-        let net = self.db.primitive_name(&s)?.to_owned();
+        let s = self.db.find_shape(id)?;
+        let owner = self.db.owner_for_shape(s)?;
+        let kind = OwnerType::from_raw(owner.owner_type)?;
+        let net = self.db.owner_name(owner)?.to_owned();
         let parent = if kind == OwnerType::Via {
             OwnerType::from_raw((owner.owner_id >> 56) as u8)?
         } else {
@@ -309,7 +297,7 @@ impl LoadedViewer {
         }
         .to_owned();
         let b = if kind == OwnerType::Via {
-            self.via_parts(&s).0
+            self.via_parts(s, owner).0
         } else {
             s.bbox
         };
@@ -322,7 +310,7 @@ impl LoadedViewer {
         ];
         match kind {
             OwnerType::NetWireSegment | OwnerType::SpecialWireSegment => {
-                let (mut points, width) = match s.geometry {
+                let (mut points, width) = match self.db.shape_geometry(s) {
                     ShapeGeometry::Line(line) => (
                         vec![[line.begin.x, line.begin.y], [line.end.x, line.end.y]],
                         line.width.max(1),
@@ -333,7 +321,7 @@ impl LoadedViewer {
                     ShapeGeometry::Rect(_) => (vec![[center[0], b.ly], [center[0], b.hy]], size[0]),
                     _ => return None,
                 };
-                if !pdn && matches!(s.geometry, ShapeGeometry::Rect(_)) {
+                if !pdn && matches!(self.db.shape_geometry(s), ShapeGeometry::Rect(_)) {
                     let axis = usize::from(size[1] > size[0]);
                     let mid = points[0][axis].midpoint(points[1][axis]);
                     points[0][axis] = points[0][axis].saturating_add(width / 2).min(mid);

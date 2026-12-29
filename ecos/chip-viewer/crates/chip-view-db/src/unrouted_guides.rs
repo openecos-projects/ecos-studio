@@ -28,33 +28,26 @@ mod pin_lookup;
 
 use pin_lookup::EndpointPinLookup;
 
-pub(super) struct GuideGeometry<'a> {
-    pub shapes: &'a [ShapeRecord],
-    pub owners: &'a [OwnerRef],
-    pub wires: &'a [chipgeom_format::WireSegmentRecord],
-}
-
 fn routed_net_names<'a>(
-    geometry: &GuideGeometry<'_>,
+    shapes: &[ShapeRecord],
+    owners: &[OwnerRef],
     name_index: &'a OwnerNameIndex,
 ) -> BTreeSet<&'a str> {
     let mut routed = BTreeSet::new();
     let mut seen_owners = HashSet::new();
-    let flat = geometry
-        .shapes
-        .iter()
-        .filter(|s| s.state == ShapeState::Alive as u8)
-        .filter_map(|s| geometry.owners.get(s.owner_index as usize))
-        .map(|o| (o.owner_type, o.owner_id));
-    let compact = geometry
-        .wires
-        .iter()
-        .map(|w| (w.owner_type() as u8, w.owner_id));
-    for (kind, id) in flat.chain(compact) {
-        if kind != OwnerType::NetWireSegment as u8 || !seen_owners.insert(id) {
+    for shape in shapes {
+        if shape.state != ShapeState::Alive as u8 {
             continue;
         }
-        if let Some(name) = name_index.name_for_owner(kind, id) {
+        let Some(owner) = owners.get(shape.owner_index as usize) else {
+            continue;
+        };
+        if owner.owner_type != OwnerType::NetWireSegment as u8
+            || !seen_owners.insert(owner.owner_id)
+        {
+            continue;
+        }
+        if let Some(name) = name_index.name_for_owner(owner.owner_type, owner.owner_id) {
             routed.insert(name);
         }
     }
@@ -110,19 +103,19 @@ struct NetGuideInputs<'a> {
     endpoints: Vec<&'a ConnectivityMetadata>,
 }
 
-pub(super) fn build_unrouted_net_guides<'a>(
-    geometry: GuideGeometry<'_>,
+pub(super) fn build_unrouted_net_guides(
+    shapes: &[ShapeRecord],
+    owners: &[OwnerRef],
     name_index: &OwnerNameIndex,
     net_index: &NetMetadataIndex,
     endpoints: &[ConnectivityMetadata],
     clock_tree: Option<&ClockTreeSnapshot>,
-    placed: impl Fn() -> Option<super::instance_pins::PlacedPins<'a>>,
 ) -> Vec<UnroutedNetGuide> {
     if endpoints.is_empty() && clock_tree.is_none_or(|tree| tree.edges.is_empty()) {
         return Vec::new();
     }
 
-    let routed_nets = routed_net_names(&geometry, name_index);
+    let routed_nets = routed_net_names(shapes, owners, name_index);
     let mut nets = BTreeMap::<&str, NetGuideInputs>::new();
     if let Some(tree) = clock_tree {
         for edge in &tree.edges {
@@ -169,9 +162,8 @@ pub(super) fn build_unrouted_net_guides<'a>(
         if endpoints.is_empty() && clock_drivers.as_ref().is_none_or(BTreeMap::is_empty) {
             continue;
         }
-        let lookup = lookup.get_or_insert_with(|| {
-            EndpointPinLookup::from_parts(geometry.shapes, geometry.owners, name_index, placed())
-        });
+        let lookup =
+            lookup.get_or_insert_with(|| EndpointPinLookup::from_parts(shapes, owners, name_index));
         let net_kind = if clock_drivers.is_some() {
             clock_net_kind(net_index, net)
         } else {

@@ -194,7 +194,6 @@ export class ChipViewerProcessRegistry {
           bbox: event.bbox,
           shapeId: event.shape_id,
           layerId: event.layer_id,
-          ...(event.mask !== undefined && { mask: event.mask }),
           layerName: event.layer_name,
           instanceName: event.instance_name,
           netName: event.net_name,

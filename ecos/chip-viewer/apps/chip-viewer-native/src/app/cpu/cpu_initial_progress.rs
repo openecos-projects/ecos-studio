@@ -13,9 +13,6 @@ const UI_CACHED_CANDIDATES: usize = 512;
 const UI_PRIORITY_CANDIDATES: usize = UI_CACHED_CANDIDATES * 3 / 4;
 const UI_MIXED_SPATIAL_CANDIDATES: usize = UI_CACHED_CANDIDATES - UI_PRIORITY_CANDIDATES;
 
-#[path = "cpu_initial_primitives.rs"]
-mod primitives;
-
 struct SeedSink(geometry::GeometryMeshSink);
 
 impl PaintSink for SeedSink {
@@ -48,9 +45,6 @@ pub(in crate::app::cpu_scene) fn build_initial_scene_with_budget(
     is_current: &(impl Fn() -> bool + Sync),
     within_budget: &impl Fn() -> bool,
 ) -> Option<CpuScene> {
-    if request.db.snapshot().is_instanced() {
-        return primitives::build(request, is_current, within_budget, MAX_CANDIDATES);
-    }
     const SHAPES_PER_CHUNK: usize = 32;
     struct LayerSeed {
         ids: Vec<ShapeId>,
@@ -189,14 +183,6 @@ pub(in crate::app::cpu_scene) fn build_ui_initial_scene(
 ) -> Option<CpuScene> {
     const UI_BUDGET: Duration = Duration::from_millis(3);
     let started = Instant::now();
-    if request.db.snapshot().is_instanced() {
-        return primitives::build(
-            request,
-            &|| true,
-            &|| started.elapsed() < UI_BUDGET,
-            UI_SPATIAL_CANDIDATES,
-        );
-    }
     // Every active layer gets a small first query before further sampling.
     // Keep already sampled geometry on deadline, rather than erasing the frame.
     // Cache selection projects cached bounds only. Reuse its result if the
@@ -327,7 +313,17 @@ fn sampled_layers(
     // when the active-layer count is larger than the per-cell allowance.
     for sample_cell in 0..cells {
         let index = sample_cell * GRID * GRID / cells;
-        let cell = sample_cell_bounds(view, index);
+        let (row, column) = (index / GRID, index % GRID);
+        let coordinate = |low: i32, high: i32, index: usize| {
+            (i64::from(low) + (i64::from(high) - i64::from(low)) * index as i64 / GRID as i64)
+                as i32
+        };
+        let cell = Rect32 {
+            lx: coordinate(view.lx, view.hx, column),
+            ly: coordinate(view.ly, view.hy, row),
+            hx: coordinate(view.lx, view.hx, column + 1),
+            hy: coordinate(view.ly, view.hy, row + 1),
+        };
         for (index, &layer) in active.iter().enumerate() {
             if !is_current() {
                 return None;
@@ -343,19 +339,6 @@ fn sampled_layers(
         layer.dedup();
     }
     is_current().then_some(layers)
-}
-
-fn sample_cell_bounds(view: Rect32, index: usize) -> Rect32 {
-    let (row, column) = (index / GRID, index % GRID);
-    let coordinate = |low: i32, high: i32, index: usize| {
-        (i64::from(low) + (i64::from(high) - i64::from(low)) * index as i64 / GRID as i64) as i32
-    };
-    Rect32 {
-        lx: coordinate(view.lx, view.hx, column),
-        ly: coordinate(view.ly, view.hy, row),
-        hx: coordinate(view.lx, view.hx, column + 1),
-        hy: coordinate(view.ly, view.hy, row + 1),
-    }
 }
 
 fn active_layers(request: &SceneRequest) -> Option<Vec<LayerId>> {

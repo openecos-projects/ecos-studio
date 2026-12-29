@@ -2,12 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chipgeom_format::{OwnerRef, OwnerType, Rect32, ShapeRecord, ShapeState};
 
-use crate::{instance_pins::PlacedPins, union_rect, OwnerNameIndex};
+use crate::{union_rect, OwnerNameIndex};
 
-#[derive(Default)]
-pub(super) struct EndpointPinLookup<'a> {
-    placed: Option<PlacedPins<'a>>,
-    placed_aliases: BTreeMap<&'a str, Option<&'a str>>,
+#[derive(Clone, Debug, Default)]
+pub(super) struct EndpointPinLookup {
     instance_paths_by_name: BTreeMap<String, BTreeSet<u32>>,
     instance_names_by_alias: BTreeMap<String, BTreeSet<String>>,
     instance_names_by_path: BTreeMap<u32, Option<String>>,
@@ -17,17 +15,13 @@ pub(super) struct EndpointPinLookup<'a> {
     io_pin_names_by_alias: BTreeMap<String, BTreeSet<String>>,
 }
 
-impl<'a> EndpointPinLookup<'a> {
+impl EndpointPinLookup {
     pub(super) fn from_parts(
         shapes: &[ShapeRecord],
         owners: &[OwnerRef],
         name_index: &OwnerNameIndex,
-        placed: Option<PlacedPins<'a>>,
     ) -> Self {
-        let mut lookup = Self {
-            placed,
-            ..Self::default()
-        };
+        let mut lookup = Self::default();
         for shape in shapes {
             if shape.state != ShapeState::Alive as u8 {
                 continue;
@@ -90,27 +84,6 @@ impl<'a> EndpointPinLookup<'a> {
                 _ => {}
             }
         }
-        if let Some(placed) = placed {
-            // Exact placement names already live in the shared index. Retain
-            // borrowed aliases only for hierarchical names, and map paths only
-            // for the rare world-space pin exceptions in the flat table.
-            for (name, inst) in placed.instances() {
-                if name.contains('/') {
-                    lookup
-                        .placed_aliases
-                        .entry(local_name(name))
-                        .and_modify(|old| {
-                            if *old != Some(name) {
-                                *old = None;
-                            }
-                        })
-                        .or_insert(Some(name));
-                }
-                if lookup.instance_pin_bboxes_by_path.contains_key(&inst.path0) {
-                    lookup.record_instance(name, inst.path0);
-                }
-            }
-        }
         lookup
     }
 
@@ -139,25 +112,17 @@ impl<'a> EndpointPinLookup<'a> {
 
     pub(super) fn instance_pin_bbox(&self, instance: &str, pin: &str) -> Option<Rect32> {
         let instance = instance.trim();
-        if instance.contains('/')
-            || self.instance_paths_by_name.contains_key(instance)
-            || self
-                .placed
-                .is_some_and(|index| index.named(instance).next().is_some())
-        {
+        if self.instance_paths_by_name.contains_key(instance) {
             return self.exact_instance_pin_bbox(instance, pin);
         }
-        let flat = self.instance_names_by_alias.get(instance);
-        if flat.is_some_and(|names| names.len() != 1) {
+        if instance.contains('/') {
             return None;
         }
-        let flat = flat.and_then(|names| names.first()).map(String::as_str);
-        let name = match self.placed_aliases.get(instance) {
-            Some(Some(name)) if flat.is_none_or(|other| other == *name) => *name,
-            Some(_) => return None,
-            None => flat?,
-        };
-        self.exact_instance_pin_bbox(name, pin)
+        let names = self.instance_names_by_alias.get(instance)?;
+        if names.len() != 1 {
+            return None;
+        }
+        self.exact_instance_pin_bbox(names.first()?, pin)
     }
 
     pub(super) fn exact_instance_pin_bbox(&self, instance: &str, pin: &str) -> Option<Rect32> {
@@ -176,17 +141,11 @@ impl<'a> EndpointPinLookup<'a> {
                     == Some(instance)
             })
             .filter_map(|path| self.instance_pin_bboxes_by_path.get(path)?.get(pin));
-        let placed = self.placed.into_iter().flat_map(|index| {
-            index
-                .named(instance)
-                .filter_map(move |inst| index.exact_bbox(inst, pin))
-        });
         self.qualified_pin_bboxes
             .get(&qualified)
             .into_iter()
             .chain(local_bboxes)
             .copied()
-            .chain(placed)
             .reduce(union_rect)
     }
 
