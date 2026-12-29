@@ -1,25 +1,26 @@
-//! Two-level v2 spatial indexes. Placements stay in the mapped tables; only
-//! one envelope per placement and one local tree per large master are retained.
-use std::collections::{BTreeMap, BTreeSet};
+//! Two-level v2 spatial indexes. Placements stay in the mapped tables; layer
+//! directories share master-local geometry and build spatial trees on demand.
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use chipgeom_format::{
-    transform_instance_rect, GeometryViewTileRecord, InstanceRecord, LayerId, MasterGeomRecord,
-    MasterLocalRectRecord, OwnerType, Rect32, ViaLocalRectRecord, ViaMasterGeomRecord,
+    GeometryViewTileRecord, InstanceRecord, LayerId, MasterGeomRecord, MasterLocalRectRecord,
+    OwnerType, Rect32, ViaLocalRectRecord, ViaMasterGeomRecord,
 };
 use chipgeom_reader::GeometrySnapshot;
 use rstar::RTree;
 
 use crate::shape_lookup::V2ShapeIdIndex;
 use crate::{
-    normalize_rect, rect_envelope, union_rect, ChipViewIndexMemoryStats, LayerSpatialEntry,
-    PrimitiveDetailMode, PrimitiveRef, SnapshotStats, SynthesizedGrids, ViewTileIndex,
+    rect_envelope, union_rect, ChipViewIndexMemoryStats, LayerSpatialEntry, PrimitiveDetailMode,
+    PrimitiveRef, SnapshotStats, SynthesizedGrids, ViewTileIndex,
 };
 
+mod placements;
 mod wires;
+use placements::{InstanceSpatialIndex, ViaSpatialIndex};
 use wires::WireLayerIndex;
 
-const LINEAR_RECT_LIMIT: u32 = 200;
 type Tree = RTree<LayerSpatialEntry>;
 
 pub(crate) fn master_rects<'a>(
@@ -38,14 +39,6 @@ pub(crate) fn via_rects<'a>(
     &s.via_rects()[first..first + master.rect_count as usize]
 }
 
-fn matches_mask(layer: LayerId, low: u64, high: u64, overflow: bool) -> bool {
-    match layer {
-        0..=63 => low & (1 << layer) != 0,
-        64..=127 => high & (1 << (layer - 64)) != 0,
-        _ => overflow,
-    }
-}
-
 fn entry(index: usize, rect: Rect32) -> LayerSpatialEntry {
     LayerSpatialEntry {
         index,
@@ -53,211 +46,9 @@ fn entry(index: usize, rect: Rect32) -> LayerSpatialEntry {
     }
 }
 
-struct MasterIndexEntry {
-    detail_local_bbox: Option<Rect32>,
-    by_layer: BTreeMap<LayerId, Tree>,
-}
-
-impl MasterIndexEntry {
-    fn new(snapshot: &GeometrySnapshot, master: &MasterGeomRecord) -> Self {
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
-        let mut detail_local_bbox = None;
-        for (i, local) in master_rects(snapshot, master).iter().enumerate() {
-            let bbox = normalize_rect(local.local_rect);
-            detail_local_bbox = Some(detail_local_bbox.map_or(bbox, |r| union_rect(r, bbox)));
-            if master.rect_count > LINEAR_RECT_LIMIT {
-                groups
-                    .entry(local.layer_id)
-                    .or_default()
-                    .push(entry(i, bbox));
-            }
-        }
-        Self {
-            detail_local_bbox,
-            by_layer: groups
-                .into_iter()
-                .map(|(layer, rows)| (layer, Tree::bulk_load(rows)))
-                .collect(),
-        }
-    }
-
-    fn world_bbox(&self, master: &MasterGeomRecord, inst: &InstanceRecord) -> Rect32 {
-        let mut bbox = normalize_rect(inst.bbox);
-        if inst.has_halo != 0 {
-            bbox = union_rect(bbox, normalize_rect(inst.halo_bbox));
-        }
-        if let Some(local) = self.detail_local_bbox {
-            bbox = union_rect(
-                bbox,
-                transform_instance_rect(
-                    local,
-                    inst.x,
-                    inst.y,
-                    master.width,
-                    master.height,
-                    inst.orient,
-                ),
-            );
-        }
-        bbox
-    }
-}
-
-// Invert the signed axis permutation in i64: translating an unbounded viewport
-// back to local coordinates can exceed i32 even for a small, valid master.
-fn local_viewport(bbox: Rect32, inst: &InstanceRecord, master: &MasterGeomRecord) -> Rect32 {
-    let inverse = |x: i32, y: i32| {
-        let x = i64::from(x) - i64::from(inst.x);
-        let y = i64::from(y) - i64::from(inst.y);
-        let (w, h) = (i64::from(master.width), i64::from(master.height));
-        let (x, y) = match inst.orient {
-            1 => (y, h - x),
-            2 => (w - x, h - y),
-            3 => (w - y, x),
-            4 => (x, h - y),
-            5 => (w - x, y),
-            6 => (y, x),
-            7 => (w - y, h - x),
-            _ => (x, y),
-        };
-        let narrow = |v: i64| v.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
-        (narrow(x), narrow(y))
-    };
-    let (lx, ly) = inverse(bbox.lx, bbox.ly);
-    let (hx, hy) = inverse(bbox.hx, bbox.hy);
-    normalize_rect(Rect32 { lx, ly, hx, hy })
-}
-
-struct InstanceSpatialIndex {
-    masters: Vec<MasterIndexEntry>,
-    tree: Tree,
-}
-
-impl InstanceSpatialIndex {
-    fn new(s: &GeometrySnapshot) -> Self {
-        let masters: Vec<_> = s
-            .master_geometries()
-            .iter()
-            .map(|m| MasterIndexEntry::new(s, m))
-            .collect();
-        let tree = Tree::bulk_load(
-            s.instances()
-                .iter()
-                .enumerate()
-                .map(|(i, inst)| {
-                    let id = inst.master_id as usize;
-                    entry(i, masters[id].world_bbox(&s.master_geometries()[id], inst))
-                })
-                .collect(),
-        );
-        Self { masters, tree }
-    }
-
-    fn query<'a>(
-        &'a self,
-        s: &'a GeometrySnapshot,
-        layer: LayerId,
-        viewport: Rect32,
-        mode: PrimitiveDetailMode,
-        limit: usize,
-    ) -> impl Iterator<Item = Option<PrimitiveRef>> + 'a {
-        self.tree
-            .locate_in_envelope_intersecting(rect_envelope(viewport))
-            .take(limit)
-            .flat_map(move |hit| {
-                let inst_idx = hit.index as u32;
-                let inst = &s.instances()[hit.index];
-                let body = (layer == 0).then_some(PrimitiveRef::InstanceBBox(inst_idx));
-                let halo = (layer == 0 && inst.has_halo != 0)
-                    .then_some(PrimitiveRef::InstanceHalo(inst_idx));
-                let id = inst.master_id as usize;
-                let master = &s.master_geometries()[id];
-                let details = mode == PrimitiveDetailMode::FullDetail
-                    && matches_mask(
-                        layer,
-                        master.layer_mask_low,
-                        master.layer_mask_high,
-                        master.has_high_layers != 0,
-                    );
-                let linear = (details && master.rect_count <= LINEAR_RECT_LIMIT)
-                    .then(|| master_rects(s, master))
-                    .into_iter()
-                    .flat_map(|rows| rows.iter().enumerate())
-                    .map(move |(i, local)| (local.layer_id == layer).then_some(i));
-                let indexed = (details && master.rect_count > LINEAR_RECT_LIMIT)
-                    .then(|| self.masters[id].by_layer.get(&layer))
-                    .flatten()
-                    .into_iter()
-                    .flat_map(move |tree| {
-                        tree.locate_in_envelope_intersecting(rect_envelope(local_viewport(
-                            viewport, inst, master,
-                        )))
-                    })
-                    .map(|local| Some(local.index));
-                let parts = linear.chain(indexed).map(move |offset| {
-                    offset.map(|i| PrimitiveRef::InstanceDetail {
-                        inst_idx,
-                        local_rect_idx: i as u32,
-                    })
-                });
-                // The placement itself costs one probe, even if no part matches.
-                std::iter::once(None)
-                    .chain(body.into_iter().chain(halo).map(Some))
-                    .chain(parts)
-            })
-    }
-}
-
-struct ViaSpatialIndex(Tree);
-
-impl ViaSpatialIndex {
-    fn new(s: &GeometrySnapshot) -> Self {
-        Self(Tree::bulk_load(
-            s.via_instances()
-                .iter()
-                .enumerate()
-                .map(|(i, via)| {
-                    let master = &s.via_geometries()[via.via_master_id as usize];
-                    entry(i, via.world_bbox(master))
-                })
-                .collect(),
-        ))
-    }
-
-    fn query<'a>(
-        &'a self,
-        s: &'a GeometrySnapshot,
-        layer: LayerId,
-        viewport: Rect32,
-        limit: usize,
-    ) -> impl Iterator<Item = Option<PrimitiveRef>> + 'a {
-        self.0
-            .locate_in_envelope_intersecting(rect_envelope(viewport))
-            .take(limit)
-            .flat_map(move |hit| {
-                let via = s.via_instances().get(hit.index).expect("indexed via");
-                let m = &s.via_geometries()[via.via_master_id as usize];
-                let overflow = m.layer_mask_low == u64::MAX && m.layer_mask_high == u64::MAX;
-                let rows = if matches_mask(layer, m.layer_mask_low, m.layer_mask_high, overflow) {
-                    via_rects(s, m)
-                } else {
-                    &[]
-                };
-                std::iter::once(None).chain(rows.iter().enumerate().map(move |(i, local)| {
-                    (local.layer_id == layer).then_some(PrimitiveRef::ViaPart {
-                        via_idx: hit.index as u32,
-                        local_rect_idx: i as u32,
-                    })
-                }))
-            })
-    }
-}
-
 #[derive(Default)]
 struct LogicalCounts {
     layers: BTreeMap<LayerId, usize>,
-    instance_layers: BTreeSet<LayerId>,
-    via_layers: BTreeSet<LayerId>,
     owners: BTreeMap<u8, usize>,
 }
 
@@ -265,18 +56,6 @@ impl LogicalCounts {
     fn add(&mut self, layer: LayerId, kind: OwnerType, n: usize) {
         if n == 0 {
             return;
-        }
-        match kind {
-            OwnerType::Via => {
-                self.via_layers.insert(layer);
-            }
-            OwnerType::InstanceBBox
-            | OwnerType::InstanceHalo
-            | OwnerType::InstancePinPortShape
-            | OwnerType::Obs => {
-                self.instance_layers.insert(layer);
-            }
-            _ => {}
         }
         *self.layers.entry(layer).or_default() += n;
         *self.owners.entry(kind as u8).or_default() += n;
@@ -379,35 +158,6 @@ impl Instancing {
         }
     }
 
-    // Avoid visiting every placement on a full-chip query for a flat-only
-    // layer, or every via when asking for layout geometry on layer zero.
-    // None represents work with no drawable reference: a placement probe or
-    // a linear scan of an off-layer row. Bounded callers charge both.
-    pub(crate) fn placement_candidates<'a>(
-        &'a self,
-        s: &'a GeometrySnapshot,
-        layer: LayerId,
-        viewport: Rect32,
-        mode: PrimitiveDetailMode,
-        limit: usize,
-    ) -> (
-        impl Iterator<Item = Option<PrimitiveRef>> + 'a,
-        impl Iterator<Item = Option<PrimitiveRef>> + 'a,
-    ) {
-        let cells = self.counts.instance_layers.contains(&layer)
-            && (layer == 0 || mode == PrimitiveDetailMode::FullDetail);
-        let vias = self.counts.via_layers.contains(&layer);
-        let instances = cells
-            .then(|| self.instances.query(s, layer, viewport, mode, limit))
-            .into_iter()
-            .flatten();
-        let vias = vias
-            .then(|| self.vias.query(s, layer, viewport, limit))
-            .into_iter()
-            .flatten();
-        (instances, vias)
-    }
-
     pub fn placement_refs<'a>(
         &'a self,
         s: &'a GeometrySnapshot,
@@ -416,12 +166,21 @@ impl Instancing {
         mode: PrimitiveDetailMode,
         limit: usize,
     ) -> impl Iterator<Item = PrimitiveRef> + 'a {
-        let (instances, vias) = self.placement_candidates(s, layer, viewport, mode, limit);
-        self.wires
-            .query(s.wires(), layer, viewport)
-            .take(limit)
-            .chain(instances.flatten().take(limit))
-            .chain(vias.flatten().take(limit))
+        // Keep only one traversal on the stack, even in debug builds.
+        enum Refs<E, P> {
+            Exact(E),
+            Preview(P),
+        }
+        let query = self.placements(s, layer, viewport, mode);
+        let mut refs = if limit == usize::MAX {
+            Refs::Exact(query.candidates(usize::MAX).flatten())
+        } else {
+            Refs::Preview(query.sample([limit; 3]))
+        };
+        std::iter::from_fn(move || match &mut refs {
+            Refs::Exact(it) => it.next(),
+            Refs::Preview(it) => it.next(),
+        })
     }
 
     pub fn layer_counts(&self) -> &BTreeMap<LayerId, usize> {
@@ -435,16 +194,8 @@ impl Instancing {
         }
         let mut include =
             |bbox| stats.bbox = Some(stats.bbox.map_or(bbox, |r| union_rect(r, bbox)));
-        for bounds in self.wires.bounds() {
+        for bounds in self.wires.bounds().chain(self.placement_bounds()) {
             include(bounds);
-        }
-        for tree in [&self.instances.tree, &self.vias.0] {
-            if tree.size() != 0 {
-                let e = tree.root().envelope();
-                let [lx, ly] = e.lower();
-                let [hx, hy] = e.upper();
-                include(Rect32 { lx, ly, hx, hy });
-            }
         }
         for line in &self.grids.lines {
             include(line.bbox());
@@ -452,25 +203,17 @@ impl Instancing {
     }
 
     fn spatial_bytes(&self) -> usize {
-        let tree_bytes = |t: &Tree| crate::tree_storage_bytes(t.root());
-        let mut spatial = size_of::<Self>()
-            + tree_bytes(&self.instances.tree)
-            + tree_bytes(&self.vias.0)
-            + self.instances.masters.capacity() * size_of::<MasterIndexEntry>()
+        size_of::<Self>()
+            + self.static_placement_bytes()
             + self.grids.bytes()
-            + (self.counts.instance_layers.len() + self.counts.via_layers.len())
-                * size_of::<LayerId>()
             + self.counts.layers.len() * size_of::<(LayerId, usize)>()
-            + self.counts.owners.len() * size_of::<(u8, usize)>();
-        for m in &self.instances.masters {
-            spatial += m.by_layer.len() * size_of::<(LayerId, Tree)>()
-                + m.by_layer.values().map(tree_bytes).sum::<usize>();
-        }
-        spatial
+            + self.counts.owners.len() * size_of::<(u8, usize)>()
     }
 
     pub fn add_memory(&self, stats: &mut ChipViewIndexMemoryStats) {
-        let spatial = *self.spatial_bytes.get_or_init(|| self.spatial_bytes()) + self.wires.bytes();
+        let spatial = *self.spatial_bytes.get_or_init(|| self.spatial_bytes())
+            + self.wires.bytes()
+            + self.placement_layer_bytes();
         let views = self
             .synthesized_view_tiles
             .get()

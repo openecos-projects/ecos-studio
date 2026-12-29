@@ -13,6 +13,9 @@ use crate::{
     SynthesizedGrids,
 };
 
+mod sample;
+pub(crate) use sample::{spatial_sample, stride};
+
 /// Stable within one open snapshot, including individual parts sharing a physical ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PrimitiveRef {
@@ -251,22 +254,6 @@ pub fn resolve_primitive(
     })
 }
 
-// Warm trees are deliberately uncapped: the shared visitor must see the first
-// excess candidate. Only preview queries may use the cold directory fallback.
-pub(crate) fn spatial_sample<'a>(
-    tree: Option<&'a rstar::RTree<crate::LayerSpatialEntry>>,
-    bbox: Rect32,
-    len: usize,
-    limit: usize,
-    index: impl Fn(usize) -> usize + 'a,
-) -> impl Iterator<Item = usize> + 'a {
-    let probes = if tree.is_none() { len.min(limit) } else { 0 };
-    tree.into_iter()
-        .flat_map(move |tree| tree.locate_in_envelope_intersecting(crate::rect_envelope(bbox)))
-        .map(|entry| entry.index)
-        .chain((0..probes).map(move |i| index((i as u128 * len as u128 / probes as u128) as usize)))
-}
-
 impl ChipViewDb {
     /// Resolve a previously returned reference against this database.
     pub fn resolve_primitive(&self, primitive: PrimitiveRef) -> Option<ResolvedPrimitive> {
@@ -423,10 +410,7 @@ impl ChipViewDb {
         };
         self.for_each_physical_ref(layer_id, bbox, detail_mode, &mut visit);
         if let Some(v2) = &self.v2 {
-            let _ = v2.grids.query(layer_id, bbox, |r| {
-                visit(r);
-                ControlFlow::Continue(())
-            });
+            v2.grids.query(layer_id, bbox).for_each(visit);
         }
     }
 
@@ -464,8 +448,8 @@ impl ChipViewDb {
             .chain(self.placement_primitives(layer, bbox, usize::MAX))
     }
 
-    /// Stream exact instance and via hits, probing at most `limit` placements and
-    /// candidate parts per source. A finite limit is for bounded previews only.
+    /// Stream exact placement hits for `usize::MAX`. Finite limits sample each
+    /// source without building or waiting for lazy spatial indexes.
     pub fn placement_primitives(
         &self,
         layer: LayerId,
@@ -511,29 +495,32 @@ impl ChipViewDb {
             }
             ControlFlow::Continue(())
         };
-        if let Some(indices) = self.layer_index.by_layer.get(&layer) {
-            let tree = self.layer_index.spatial_by_layer[&layer].get();
-            for i in spatial_sample(tree, bbox, indices.len(), max_candidates, |i| {
-                indices.get(i)
-            }) {
-                visit(Some(PrimitiveRef::FlatShape(i)))?;
+        // Readiness was checked before entering. Never cap a source here:
+        // the shared visitor needs to see the first excess candidate.
+        if let Some(tree) = self
+            .layer_index
+            .spatial_by_layer
+            .get(&layer)
+            .and_then(|t| t.get())
+        {
+            for hit in tree.locate_in_envelope_intersecting(crate::rect_envelope(bbox)) {
+                visit(Some(PrimitiveRef::FlatShape(hit.index)))?;
             }
         }
         if let Some(v2) = &self.v2 {
-            for r in v2.wires.sample(layer, bbox, max_candidates) {
-                visit(Some(r))?;
-            }
-            let (cells, vias) =
-                v2.placement_candidates(&self.snapshot, layer, bbox, mode, usize::MAX);
-            cells.chain(vias).try_for_each(&mut visit)?;
-            v2.grids.query(layer, bbox, |r| visit(Some(r)))?;
+            v2.placements(&self.snapshot, layer, bbox, mode)
+                .candidates(usize::MAX)
+                .try_for_each(&mut visit)?;
+            v2.grids
+                .query(layer, bbox)
+                .try_for_each(|r| visit(Some(r)))?;
         }
         ControlFlow::Continue(())
     }
 
     /// Return complete, filtered hits in logical order, or `None` if an index
     /// is cold or either limit would truncate the traversal. Rejected candidates,
-    /// placement probes and individual template rows all consume the same budget.
+    /// empty placement probes and template rows all consume the same budget.
     pub fn try_query_layer_primitives_prefix(
         &self,
         layer_id: LayerId,
@@ -558,23 +545,6 @@ impl ChipViewDb {
         .continue_value()?;
         hits.sort_unstable_by_key(|p| p.primitive.logical_order());
         Some(hits)
-    }
-
-    /// Bounded preview only. Never builds or waits for flat or wire trees.
-    pub fn query_layer_primitives_sample(
-        &self,
-        layer_id: LayerId,
-        bbox: Rect32,
-        detail_mode: PrimitiveDetailMode,
-        max_candidates: usize,
-    ) -> Vec<ResolvedPrimitive> {
-        let mut hits = Vec::new();
-        let _ = self.visit_bounded_layer(layer_id, bbox, detail_mode, max_candidates, |p| {
-            hits.push(p);
-            ControlFlow::Continue(())
-        });
-        hits.sort_unstable_by_key(|p| p.primitive.logical_order());
-        hits
     }
 
     /// Return intersecting primitives in logical table and template order.

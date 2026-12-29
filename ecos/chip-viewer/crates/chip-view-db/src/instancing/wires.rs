@@ -115,7 +115,14 @@ impl WireLayerIndex {
         }
     }
 
-    pub(crate) fn sample(
+    pub(super) fn sample_count(&self, layer: LayerId, bbox: Rect32) -> usize {
+        self.0
+            .get(&layer)
+            .filter(|l| l.bounds.intersects(bbox))
+            .map_or(0, |l| l.indices.len())
+    }
+
+    pub(super) fn sample(
         &self,
         layer: LayerId,
         bbox: Rect32,
@@ -126,7 +133,8 @@ impl WireLayerIndex {
             .filter(move |l| l.bounds.intersects(bbox))
             .into_iter()
             .flat_map(move |l| {
-                crate::primitives::spatial_sample(l.tree.get(), bbox, l.indices.len(), limit, |i| {
+                let tree = l.tree.get().filter(|_| union_rect(bbox, l.bounds) != bbox);
+                crate::primitives::spatial_sample(tree, bbox, l.indices.len(), limit, |i| {
                     l.indices[i] as usize
                 })
                 .map(|i| PrimitiveRef::WireSegment(i as u32))
