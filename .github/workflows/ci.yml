@@ -441,7 +441,11 @@ jobs:
           name: e2e-flow-workspace-gcd-${{ matrix.journey }}
           if-no-files-found: ignore
           retention-days: 14
-          path: ${{ runner.temp }}/e2e-out
+          path: |
+            ${{ runner.temp }}/e2e-out
+            !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.lock*
+            !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.meta.json
+            !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.sock
 
   e2e-desktop-flow-summary:
     name: Product E2E
